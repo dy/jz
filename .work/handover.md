@@ -1162,3 +1162,61 @@ b8b2282e0 tuple-x   the landing before as first recorded (52d365ac0 and a record
                     uncommitted, the trial of local lambdas (a declaration split a name, the pass to a fixpoint and
                     again after the literals are split)
 ```
+
+## Branches and worktrees resolved (2026-11-28), tips before deletion
+
+At the owner's word ("resolve all branches/worktrees"): every local branch but `main` and `release-1.0` is deleted and every worktree but the main checkout removed. Nothing is lost: all of them are in one bundle, `/Users/div/projects/jz/.claude/worktrees/tools/keep/branches-2026-11-28.bundle` (35 heads, every commit main does not hold; `git fetch <bundle> <branch>:<branch>` brings one back), and the uncommitted work of three worktrees is beside it as patches (`keep/next-x-wip.patch`, `keep/tuple-x-wip.patch`, `keep/lam-wip.patch` with `keep/lam-wip-local-lambdas.js`).
+
+Each line: tip, branch, commits ahead of main, of them not on main by patch, the tip's subject.
+
+```
+190d7bd83 acc-w                                  1   0  Run a class's accessor under a name the layout has a slot for: a class that assigns to a name through `this` (
+84ba1ae6c alias-w                                4   0  Bind what a linked module requires to the exporter's own binding: the linker gave a requirer a const of each e
+43c23852d arr-w                                  2   2  Follow the hand-back through the store under a Number, through a copy an inner loop carries, and past a read's
+fd5fbc2d7 arr-y                                  2   2  Follow the hand-back through the store under a Number, through a copy an inner loop carries, and past a read's
+39d0962be bench-versions                         2   1  Name each lane's toolchain versions in the bench page's tooltips
+dca908186 bump-w                                 2   2  Read a method only where a member stands: in an object literal's braces or a class body's. subscript reads a `
+913bb0735 ctor-w                                 2   0  Give a constructor's `return` its meaning: the instance, or the Object it names (ECMA-262 10.2.2 [[Construct]]
+099c77415 decoders-ada0                          1   1  Add the exact reduction's sums in lanes under relaxedFloat: each sum's f64x2 accumulator added once after the 
+8ad8879c1 fix-w                                 10   4  WIP a hull is of integers; the store proof asks the length (not for landing as is)
+cf8956215 grow-w                                 4   0  Hold a descent from below an array's length inside it: `for (let i = a.length - 1; i >= 0; i--) a[i] = …`, the
+094c67b6d heat-x                                 1   0  Keep no conversion on a held element's store of a value the element already holds, and take the arrays a loop 
+54e0f1275 hull-w                                 7   6  WIP a dispatcher's forwarding notes no argument, in place of the reach by spelled members (not for landing as 
+466a2c343 isum-w                                 1   0  Give the narrowing sum four accumulators at the speed tier: an integer sum over a plain array's Numbers (`s +=
+952758a2e lam-x                                  0   0  Correct two ranges in the land-c13 record: V8's time on blackhole in the three runs beside the one that tied w
+34c43740b land-au                                4   3  Leave a helper of a few instructions to the engine's inliner: the speed tier spliced every function of at most
+484082b23 land-av                                6   3  Enter the hop a growing store hands back and the helpers left to the engine in the changelog, under Unreleased
+b86e68e60 land-n                                17  17  Lock the perf ratchet's gains on both hosts: an element store whose key or receiver is of open kind emits its 
+ba56449e6 land-p                                43  43  Count the digit writer and a typed array's fill among the helpers that read a Number as one (debug.js NUMBER_H
+f24162c9d loop-w                                12   6  WIP a while that spells a for (not for landing as is)
+13c8dd1de nanbox-rest                           43  43  Count the digit writer and a typed array's fill among the helpers that read a Number as one (debug.js NUMBER_H
+ab9c4665c nanbox-rest2                          48  48  Check a value bound for an array of raw Numbers where it is read, not by its mark (debug.js assertNumberBitsUn
+a345504e5 next-w                                11  10  WIP the hull test's comment (not for landing as is)
+339744bec next-x                                 2   2  Retire a class's dispatcher and binder where no access can call them: a member's dispatcher (one function a me
+d3a226f74 next-y                                 4   2  Hold the spread and destructuring bars over the least of five calls: test/perf.js 'perf: spread + destructure'
+bd67ac5b0 release-1.0                           17  13  Release 1.0.4: a string a running call made, stored as the key of an older object, is kept with the object
+a7aa01249 rng-w                                  9   3  Rewrite the data forms' listing for the compiler as the commits before this one leave it (the recursion's rang
+348f52aaf sum-w                                  2   0  WIP an integer element of a plain array is a leaf of the int32 ring (not for landing as is)
+fd5fbc2d7 tiny-w                                 2   2  Follow the hand-back through the store under a Number, through a copy an inner loop carries, and past a read's
+b8b2282e0 tuple-x                                2   1  Record the landing of a loop's typed elements held in locals: one commit on 591201186. With it: what the pass 
+ba3bc11b5 why-w                                  6   2  WIP where a thrown error was raised (not for landing as is)
+edac56627 worktree-agent-a1be0465fdf269fbe      14   2  Report every file of the stress form, the ones that answered first and the rest in one line after: a failed as
+7306b6dec worktree-agent-a417d57c6f092b160      13   2  Read a covering loop the array split rewrote as covering
+238aedd6e worktree-agent-a4519a2dc39ff972e       3   1  Test the bound of a counter whose last step lands past the word for want of that test, and hold the counter as
+8151718b2 worktree-agent-a5f89d0c0c9d7eb2f       5   3  Sink loads read ahead of stores another base takes to where their values are read, on a copy that runs where t
+27afe59ba worktree-agent-ada0cb75ccefb0bf6       8   3  Give the SIMD advisories only for a loop no copy of which lifted, with the lift's cause
+9d2fa10a5 worktree-wf_cc3b338f-0f7-2            17  17  Lock the perf ratchet's gains on both hosts: an element store whose key or receiver is of open kind emits its 
+```
+
+Work these refs held that is on main in no form (by its commits' subjects), each restorable from the bundle:
+
+- The NaN box (`nanbox-rest2` 48 commits; `nanbox-rest`, `land-n`, `land-p`, `worktree-wf_cc3b338f-0f7-2` its earlier cuts): a float read as the canonical NaN where it leaves typed storage, and an array of raw Numbers. Stopped by the owner on 2026-11-19 with a rebase owed (module/number.js, src/summary/index.js, test/data-forms.json); main has moved some 300 commits since. Not going in as it stands.
+- Phase 12's dispatcher retirement and the `while` that spells a `for` (`next-x`, `next-y`, two commits on c59c3a568, with `keep/next-x-wip.patch`; `next-w` and `loop-w` their WIP): the plan's "dispatchers and binders no access can reach are retired". Where phase 12 picks up.
+- The counter's bound test (`worktree-agent-a4519a2dc39ff972e`, one commit): never ruled on.
+- The identity folds and the load sinking (`worktree-agent-a5f89d0c0c9d7eb2f`, three commits).
+- The exact reduction's sums in lanes under relaxedFloat (`decoders-ada0`, one commit).
+- A growing store's hand-back followed through a store under a Number (`arr-w`, `arr-y`, `tiny-w`, `land-au`, `land-av`: one commit past what landed as land-aw).
+- WIP marked "not for landing as is": `fix-w`, `hull-w`, `sum-w`, `why-w`.
+- This session's: `tuple-x` (the cells' commit as first made, landed as 058c6a9a5), `heat-x` (the refinement as made, landed as 03b8edb18), `lam-x` (no commit; the local lambdas' work in progress is `keep/lam-wip.patch`, held on the string loop's cost: the land-c13 record).
+
+`release-1.0` stays (it is origin's); its worktree `v104` is removed.
