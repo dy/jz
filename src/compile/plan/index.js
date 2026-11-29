@@ -64,6 +64,7 @@ import { forwardConditions } from './forward-conditions.js'
 import { unswitchLoops } from './unswitch-loops.js'
 import { reciprocalLoopDivisors } from './reciprocal-loops.js'
 import { splitLoopKinds } from './kind-split.js'
+import { unitCodes } from './unit-codes.js'
 import { callChosenFunctions } from './chosen-calls.js'
 import { specializeCalledArgs, splitByClosureArgs } from './called-args.js'
 import { markReadBuffers } from './read-buffers.js'
@@ -266,6 +267,11 @@ export default function plan(ast, profiler, summarize) {
     // loop under `<` (`>` stepping down), a copy for each way the step can point.
     sweep('unitWalks', unitWalks)
     sweep('guardConstants', guardConstants)
+    // A loop reading the units of a name that may hold a string: a copy where it holds one, over a name
+    // of a string's kind; then a unit read to be compared, read as its code. Ahead of the loop forms,
+    // which take the scan the codes leave (`s.charCodeAt(i)` under its counter's bound).
+    if (sweep('splitLoopStrings', () => splitLoopKinds(facts(), true))) ctx.summary = summarize()
+    if (sweep('unitCodes', unitCodes)) ctx.summary = summarize()
     // A byte array a read fills and read only where the read wrote: no zero fill.
     // After inlining, which puts the read beside the array; ahead of the loop forms.
     t('markReadBuffers', markReadBuffers)

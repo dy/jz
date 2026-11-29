@@ -21,16 +21,17 @@
  * @module compile/plan/kind-split
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, extractParams, some, walkAst } from '../../ast.js'
+import { T, ASSIGN_OPS, TYPEOF, extractParams, isReassigned, some, typeofPredicate, walkAst } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { collectBindings, nodeSize } from './common.js'
 import { SOURCE_FULL, kernelLoop } from '../../growth.js'
-import { K, core, hasTag, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
+import { K, core, hasTag, isNullable, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { frameNode } from '../../function.js'
 import { closureCensus } from '../loop-model.js'
+import { jsstringShaped } from '../narrow/jsstring-carrier.js'
 
 const LOOPS = new Set(['for', 'while'])
 const MAX_SIZE = 4000, MAX_CTORS = 3, MAX_ARMS = 4
@@ -45,6 +46,99 @@ const receivers = (node) => {
   } })
   return out
 }
+
+// The class of an arm for a name the loop reads as a string: its test is `typeof`'s.
+const STRING = 'string'
+/** The names `node` calls a string's unit reader on (`x.charCodeAt(i)`, `x.codePointAt(i)`). */
+const unitReaders = (node) => {
+  const out = new Set()
+  walkAst(node, { enter: (n) => {
+    if (n[0] === '=>') return false
+    const c = n[0] === '()' ? n[1] : null
+    if (Array.isArray(c) && c[0] === '.' && typeof c[1] === 'string' && (c[2] === 'charCodeAt' || c[2] === 'codePointAt')) out.add(c[1])
+  } })
+  return out
+}
+
+/** The names `node` reads units of as text: `x[i]` compared with a literal of one unit or none, where it
+ *  is read or through a name it is written to (`const c = x[i]`, `c = i < n ? x[i] : ''`) that is compared
+ *  with one or asked its code. An array of strings reads so too: the copy is for where the name holds a string. */
+const COMPARES = new Set(['===', '!==', '==', '!=', '<', '<=', '>', '>='])
+const unitLit = (e) => Array.isArray(e) && e[0] === 'str' && typeof e[1] === 'string' && e[1].length <= 1
+const textReaders = (node) => {
+  const out = new Set(), held = unitReaders(node), writes = []
+  const indexed = (e) => {
+    if (!Array.isArray(e)) return
+    if (e[0] === '[]' && e.length === 3 && typeof e[1] === 'string') out.add(e[1])
+    else if (e[0] === '?:' && e.length === 4) { indexed(e[2]); indexed(e[3]) }
+  }
+  const operand = (e) => { if (typeof e === 'string') held.add(e); else if (Array.isArray(e) && e[0] === '=' && typeof e[1] === 'string') held.add(e[1]); else indexed(e) }
+  walkAst(node, { enter: (n) => {
+    if (n[0] === '=>') return false
+    if (COMPARES.has(n[0]) && n.length === 3) { if (unitLit(n[2])) operand(n[1]); else if (unitLit(n[1])) operand(n[2]) }
+    if (n[0] === '=' && n.length === 3 && typeof n[1] === 'string') writes.push(n)
+  } })
+  for (const w of writes) if (held.has(w[1])) indexed(w[2])
+  // (`for (const c of x)` reads the array prepare makes of `x`, a string's code points: the name read is `x`)
+  for (const w of writes) if (out.has(w[1]) && Array.isArray(w[2]) && w[2][0] === '()' && w[2][1] === '__iter_arr') { out.delete(w[1]); if (typeof w[2][2] === 'string') out.add(w[2][2]) }
+  return out
+}
+
+/** `typeof name === 'string'` as prepare writes it: the typeof against its code (ast.js TYPEOF). */
+const stringTest = (name) => ['===', ['typeof', name], [null, TYPEOF.string]]
+/** Whether `cond`, answering `sense`, proves `name` a string (`typeof name === 'string'` under `!`, `&&`, `||`). */
+const provesString = (cond, sense, name) => {
+  if (!Array.isArray(cond)) return false
+  const op = cond[0]
+  if (op === '!') return provesString(cond[1], !sense, name)
+  if ((op === '&&' && sense) || (op === '||' && !sense)) return provesString(cond[1], sense, name) || provesString(cond[2], sense, name)
+  const t = typeofPredicate(cond)
+  return t != null && t.name === name && (t.code === TYPEOF.string || t.code === 'string') && t.eq === sense
+}
+/** Whether a statement always leaves the list it stands in. */
+const leaves = (n) => Array.isArray(n) && (n[0] === 'return' || n[0] === 'throw' || n[0] === 'break' || n[0] === 'continue' ||
+  ((n[0] === '{}' || n[0] === ';') && n.length > 1 && leaves(n[n.length - 1])))
+/** Whether `loop` is reached in `n` only where `name` (never written in the function) is a string:
+ *  in the arm of a test that proves it, or past an `if` that leaves where it is none. Null where
+ *  `n` does not hold the loop. */
+const reachedAsString = (n, loop, name, proved) => {
+  if (n === loop) return proved
+  if (!Array.isArray(n) || n[0] === '=>') return null
+  if (n[0] === ';') {
+    for (let i = 1; i < n.length; i++) {
+      const r = reachedAsString(n[i], loop, name, proved)
+      if (r != null) return r
+      const st = n[i]
+      if (Array.isArray(st) && st[0] === 'if' && st.length === 3 && leaves(st[2]) && provesString(st[1], false, name)) proved = true
+    }
+    return null
+  }
+  if (n[0] === 'if') {
+    const then = reachedAsString(n[2], loop, name, proved || provesString(n[1], true, name))
+    if (then != null) return then
+    return n.length > 3 ? reachedAsString(n[3], loop, name, proved || provesString(n[1], false, name)) : null
+  }
+  for (let i = 1; i < n.length; i++) { const r = reachedAsString(n[i], loop, name, proved); if (r != null) return r }
+  return null
+}
+
+/** The names `body` declares as the length of a name (`const n = s.length`), each by that name. */
+const lengthNames = (body) => {
+  const out = new Map()
+  walkAst(body, { enter: (n) => {
+    if (n[0] === '=>') return false
+    if (n[0] !== 'let' && n[0] !== 'const') return
+    for (let i = 1; i < n.length; i++) {
+      const d = n[i], v = Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? d[2] : null
+      if (Array.isArray(v) && v[0] === '.' && v[2] === 'length' && typeof v[1] === 'string') out.set(d[1], v[1])
+    }
+  } })
+  return out
+}
+/** Whether `node` names `name`, property names aside. */
+const names = (node, name) => typeof node === 'string' ? node === name
+  : Array.isArray(node) && node[0] != null && node[0] !== 'str' &&
+    (node[0] === '.' || node[0] === '?.' ? names(node[1], name) : node.some((c, i) => i > 0 && names(c, name)))
 
 /** The names `node` writes (an assignment's or an update's target). */
 const writtenIn = (node) => {
@@ -149,7 +243,7 @@ const sources = (e, cx, seen) => {
 
 /** Split the loops of one body: a function's, or a closure's with its own view
  *  (`frame`, the body beside the parameter defaults that run before it). */
-const splitBody = (func, body, view, params, rest, programFacts, frame) => {
+const splitBody = (func, body, view, params, rest, programFacts, frame, strings) => {
   // what a closure of the frame names, it reads or writes where the copy cannot see
   const captured = closureCensus(frame).mentioned
   const locals = new Set(params)
@@ -161,13 +255,15 @@ const splitBody = (func, body, view, params, rest, programFacts, frame) => {
     if (LOOPS.has(node[0]) && parent) loops.push([node, parent, idx])
   } })
   const done = new Set()
-  let rewrote = false, sites = null
+  let rewrote = false, sites = null, lengths = null, carried = null
   // a body past its growth budget versions its kernel loops alone (src/growth.js)
   let size = nodeSize(body)
   for (const [loop, parent, idx] of loops) {
     if (size > SOURCE_FULL && !kernelLoop(loop)) continue
     if (done.has(loop) || parent[idx] !== loop || nodeSize(loop) > MAX_SIZE) continue
     if (some(loop, n => n[0] === '=>' || n[0] === 'label' || n[0] === 'yield' || n[0] === 'await')) continue
+    // (a loop under a label is the one its `continue` names: the test would stand there in its place)
+    if (parent[0] === 'label') continue
     // a `for`'s own declarations (`for (let x = ch[c], i = 0; …)`) go before the test where it reads one
     // of them (`x instanceof Float32Array`), the copy and the loop sharing them
     const init = loop[0] === 'for' && loop.length === 5 && Array.isArray(loop[1]) && (loop[1][0] === 'let' || loop[1][0] === 'const') ? loop[1] : null
@@ -182,7 +278,7 @@ const splitBody = (func, body, view, params, rest, programFacts, frame) => {
     // width after emission (optimize/unswitch.js), one copy per width instead of one per constructor
     const storedInto = (n) => some(bare, m => ASSIGN_OPS.has(m[0]) && Array.isArray(m[1]) && m[1][0] === '[]' && m[1][1] === n)
     const split = [], several = []
-    for (const n of receivers(bare)) {
+    for (const n of strings ? [] : receivers(bare)) {
       if (!(locals.has(n) || own.has(n)) || inner.has(n) || writes.has(n) || captured.has(n) || ctx.funcs.names.has(n)) continue
       const k = view.kindOf(n)
       if (k == null || !hasTag(k, K.TYPED) || (tagOf(core(k)) === K.TYPED && typedAux(k) !== UNKNOWN)) continue
@@ -192,6 +288,21 @@ const splitBody = (func, body, view, params, rest, programFacts, frame) => {
       if (ctors.size === 1) split.push([n, [...ctors][0]])
       else if (ctors.size > 1 && ctors.size <= MAX_CTORS) several.push([n, ctors])
     }
+    // A name the loop reads units of (`s.charCodeAt(i)`, `s[i] === ' '`) whose kind holds a string among
+    // others: a copy where it is one, over a fresh name of a string's kind, whose form, data and length are
+    // then decoded once (abi/string.js) and whose units are read as codes (plan/unit-codes.js). Where a
+    // test before the loop already proves it, the copy alone.
+    let proven = true
+    for (const n of strings ? new Set([...unitReaders(bare), ...textReaders(loop)]) : []) {
+      if (!(locals.has(n) || own.has(n)) || inner.has(n) || writes.has(n) || captured.has(n) || ctx.funcs.names.has(n) || isReassigned(frame, n)) continue
+      const k = view.kindOf(n)
+      if (k == null || !hasTag(k, K.STRING) || (tagOf(k) === K.STRING && !isNullable(k))) continue
+      // (an export's parameter read by length and unit alone crosses as the host's string, uncopied: narrow/jsstring-carrier.js)
+      if (func.body === body && params.includes(n) && ((carried ??= new Map()).get(n) ?? carried.set(n, jsstringShaped(func, n)).get(n))) continue
+      split.push([n, STRING])
+      if (reachedAsString(body, loop, n, false) !== true) proven = false
+    }
+    if (!split.some(([, c]) => c === STRING) || split.some(([, c]) => c !== STRING) || several.length) proven = false
     // The names of several constructors run a copy for each choice of theirs
     // (channels of either width beside a parameter's buffer of either: a copy
     // the vectorizer lifts for each pairing, one width or two) up to MAX_ARMS
@@ -216,9 +327,18 @@ const splitBody = (func, body, view, params, rest, programFacts, frame) => {
     let choice = ['{}', [';', whole]]
     for (const arm of arms.reverse()) {
       const fresh = new Map([...arm.map(([n]) => n), ...renamed].map(n => [n, `${n}${T}k${freshId(ctx)}`]))
+      // A length of a name the arm holds as a string, declared before the loop (`const n = s.length`) and
+      // read in it, is the fresh name's in the copy: the same number, and a string's length there.
+      const lens = []
+      for (const [n, of] of arm.some(([, c]) => c === STRING) ? (lengths ??= lengthNames(body)) : []) {
+        if (!arm.some(([m, c]) => m === of && c === STRING) || fresh.has(n) || !names(whole, n) || isReassigned(frame, n)) continue
+        fresh.set(n, `${n}${T}k${freshId(ctx)}`)
+        lens.push(['=', fresh.get(n), ['.', fresh.get(of), 'length']])
+      }
       const copy = cloneWithSubst(whole, new Map(), fresh)
-      const test = arm.map(([n, c]) => ['instanceof', n, c]).reduce((a, b) => ['&&', a, b])
-      choice = ['if', test, ['{}', [';', ['const', ...arm.map(([n]) => ['=', fresh.get(n), n])], copy]], choice]
+      const test = arm.map(([n, c]) => c === STRING ? stringTest(n) : ['instanceof', n, c]).reduce((a, b) => ['&&', a, b])
+      const held = ['{}', [';', ['const', ...arm.map(([n]) => ['=', fresh.get(n), n]), ...lens], copy]]
+      choice = proven ? held : ['if', test, held, choice]
     }
     parent[idx] = hoist ? ['{}', [';', init, choice]] : choice
     size += nodeSize(whole) * arms.length
@@ -228,20 +348,22 @@ const splitBody = (func, body, view, params, rest, programFacts, frame) => {
   return rewrote
 }
 
-export const splitLoopKinds = (programFacts) => {
+/** `strings`: the copies for a name that holds a string (ahead of the loop forms, which read the scan
+ *  the copy leaves); otherwise those for one that holds a typed array. */
+export const splitLoopKinds = (programFacts, strings = false) => {
   if (ctx.transform.optimize?.splitLoopKinds === false) return false
   let changed = false
   for (const func of ctx.funcs.list) {
     if (func.raw || !func.body) continue
     const view = ctx.summary?.at(func.sig)
     if (!view) continue
-    let rewrote = splitBody(func, func.body, view, (func.sig?.params ?? []).map(p => p.name), func.rest, programFacts, frameNode(func))
+    let rewrote = splitBody(func, func.body, view, (func.sig?.params ?? []).map(p => p.name), func.rest, programFacts, frameNode(func), strings)
     // a closure's loops, in its own body with its own view
     walkAst(func.body, { enter: (n) => {
       if (n[0] !== '=>') return
       const cv = ctx.summary.at(n[1])
       const ps = extractParams(n[1]).filter(p => typeof p === 'string')
-      if (cv && splitBody(func, n[2], cv, ps, null, null, [';', n[1], n[2]])) rewrote = true
+      if (cv && splitBody(func, n[2], cv, ps, null, null, [';', n[1], n[2]], strings)) rewrote = true
     } })
     // rewritten in place: the facts cached for the body describe what it was
     if (rewrote) { invalidateProgramFactsCache(func.body); invalidateBodies([func.body]); changed = true }

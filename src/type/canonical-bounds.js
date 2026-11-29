@@ -17,7 +17,7 @@
 import { isReassigned, some, walkAst, hasOptionalChain, MUTATE_OPS, callArgs, refsName, REFS_THROUGH_ARROWS, nodeKey, nodeEqual } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, constIntExpr, intExprRange, counterInit, affineIn } from '../static.js'
-import { STRING, K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
+import { K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
 import { runsAccessor, runsConversion, primitiveKind } from '../evaluation-effects.js'
 import { frameNode } from '../function.js'
 
@@ -272,10 +272,13 @@ export function preservesLoopBounds(root, view, bindings, callees = new Map(), m
         }
         // The string proof is conditional on this very receiver being a string;
         // boundary planning may establish that carrier only after this scan.
+        // (a string that may be missing answers as a string does, or throws: no binding is written)
         if (Array.isArray(callee) && callee[0] === '.' && callee[2] === 'charCodeAt' &&
             (!mutable && callee[1] === bindings[0] && n[2] === bindings[1] ||
-              view?.kindOfExpr(callee[1]) === STRING && callArgs(n).every(a => primitiveKind(view, a)))) return false
-        if (typeof callee === 'string' && callee.startsWith('math.') && callArgs(n).every(a => primitiveKind(view, a))) return false
+              stringOrMissing(view?.kindOfExpr(callee[1])) && callArgs(n).every(a => primitiveKind(view, a)))) return false
+        // (a string made of codes writes no binding either)
+        if (typeof callee === 'string' && (callee.startsWith('math.') || callee === 'String.fromCodePoint' || callee === 'String.fromCharCode') &&
+            callArgs(n).every(a => primitiveKind(view, a))) return false
       }
       return true
     }
@@ -293,6 +296,8 @@ export function preservesLoopBounds(root, view, bindings, callees = new Map(), m
   })
 }
 const NEVER_LENGTH = bitOf(K.NUMBER) | bitOf(K.BOOL) | bitOf(K.BIGINT) | NULL_BITS
+/** A kind that holds a string and nothing else but a missing value. */
+const stringOrMissing = (k) => k != null && (tagsOf(k) & ~NULL_BITS) === bitOf(K.STRING)
 
 // The canonical head declares the induction variable and possibly its bound.
 // Inspect their initializers without treating the declarations as later writes.

@@ -147,6 +147,8 @@ export const PASS_NAMES = [
   'twinLocals',               // a versioned counted loop's checked twin writes locals of its own (compile/twin-locals.js)
   'carryElements',            // an element a loop stores for its next pass stays in a local (compile/carry-elements.js)
   'loopCells',                // the typed elements a loop reads and writes at fixed indexes stay in locals, its arrays tested apart (compile/loop-cells.js)
+  'unitCodes',                // a unit of a string read to be compared (`s[i] === ' '`, `c >= '0'`) is read as its code (plan/unit-codes.js)
+  'stringLocals',             // a string local never written again decodes once, where it is declared: its form, its data and its length (abi/string.js charCodeAt)
   'arrayViews',               // a slice read only as a spread source keeps its array and a range (compile/array-view.js)
   'wordLocals',               // a local every read of which re-applies ToInt32 holds its word (compile/analyze-scans.js narrowWordLocals)
   'intervalRanges',           // interprocedural interval fixpoints (argument and store hulls); omitted by the compile-budget tiers

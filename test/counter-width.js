@@ -554,6 +554,32 @@ test('counter width: a counter admitted by an element read stays within its rece
   }
 })
 
+// A unit's code compared admits the counter as the unit tested does: past the string's ends the code
+// is NaN, which fails `>=`, `>`, `<`, `<=` and `===` (what a string's `s[i]` tested is written as,
+// plan/unit-codes.js). NaN passes `!==`: that test bounds nothing.
+test('counter width: a counter admitted by a unit\'s code compared stays within its string\'s length', () => {
+  const source = `const upto = (s) => { let n = 0; for (let i = 0; s.charCodeAt(i) >= 48; i++) n += s.charCodeAt(i); return n }
+    const equal = (s) => { let n = 0; for (let i = 0; 32 === s.charCodeAt(i); i++) n++; return n }
+    const text = (s) => { let n = 0; for (let i = 0; s[i] !== undefined; i++) n += s.charCodeAt(i); return n }
+    const tested = (s) => { let n = 0; for (let i = 0; s[i]; i++) n += s.charCodeAt(i); return n }
+    const code = (s) => { let n = 0; for (let i = 0; s.charCodeAt(i); i++) n++; return n }
+    export function f(a) { const s = '  ab' + a; return [upto('789 ' + a), equal(s), text(s), tested(s), code(s)] }`
+  compare(source, [[1], ['x y'], [''], ['\u00e9'], [' '], ['a\u0000b']])
+  if (!onKernel()) {
+    const own = parse(source, { level: 3, watr: false, sourceInline: false }).filter(n => Array.isArray(n) && n[0] === 'func' && !String(n[1]).startsWith('$__'))
+    is(loopCount(own, n => n[0] === 'i32.trunc_sat_f64_s' || n[0] === 'f64.convert_i32_s'), 0, 'the counters index their strings as words')
+  }
+  // a test NaN passes runs on past the end, and a read's own step ends one past a length of 2^31 - 1: Numbers
+  compare(`const past = (s) => { let n = 0; for (let i = 0; s.charCodeAt(i) !== 32; i++) { n += i; if (i > 40) break } return n }
+    const stepped = (s) => { let c, n = 0; for (let i = 0; (c = s.charCodeAt(i++)) < 128;) n += c; return n }
+    export function f(a) { return [past('ab' + a), stepped('  ab' + a)] }`, [[1], ['x y'], [''], ['\u00e9']])
+  // from a start near the top of a word: a test NaN passes, and a `charCodeAt` that is no string's, count on as Numbers
+  compare(`const far = (s) => { let i = 2147483646, n = 0; for (; s.charCodeAt(i) !== 32; i++) { if (++n > 3) break } return i }
+    const o = { charCodeAt: (k) => k < 3e9 ? 65 : NaN }
+    const other = () => { let i = 2147483646, n = 0; for (; o.charCodeAt(i) >= 0; i++) { if (++n > 3) break } return i }
+    export function f(a) { return [far('ab' + a), other()] }`, [[1], ['']])
+})
+
 test('counter width: element-admitted counters keep Number semantics past what bounds them', () => {
   // a receiver the host passes (any object), bytes (a length near 2^32), a string's
   // read's own step (one past an i32 length), a receiver the loop rebinds, a start

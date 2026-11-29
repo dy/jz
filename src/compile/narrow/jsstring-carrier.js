@@ -115,6 +115,13 @@ function paramAllUsesJsstringMappable(body, name, safeCC) {
   return { ok, stringDiscriminating, reason }
 }
 
+/** Whether an exported function's parameter is read as the carrier reads a string: its length and its
+ *  units alone (whether each unit read is in bounds is asked where the carrier is chosen). A plan pass that
+ *  would name the string anew leaves such a parameter as written, for the carrier to take. */
+const EVERY = { has: () => true }
+export const jsstringShaped = (func, name) => jsstringEnabled() && !func.raw && !func.rest && isExported(func) &&
+  paramAllUsesJsstringMappable(func.body, name, EVERY).ok
+
 export function applyJsstringBoundaryCarrier(paramReps, addressTaken) {
   for (const func of ctx.funcs.list) {
     if (func.raw || !isExported(func)) continue

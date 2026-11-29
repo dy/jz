@@ -292,6 +292,9 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   // in-bounds char wrongly decodes as the OOB NaN.
   const collectParamInits = () => {
     const inits = []
+    // A string local's decomposition goes where the local is declared (emit/dispatch.js emitDecl).
+    if (ctx.func.charDecomp) for (const dec of ctx.func.charDecomp.values()) if (dec.local)
+      for (const place of ctx.func.stringDecls.get(dec.param)) { place[0] = 'block'; place.push(...emitCharDecompPrologue(dec)) }
     // Global-receiver decompositions (shape 1b) come first: a param default
     // like `(c = cur.charCodeAt(0))` must see the global's prologue locals
     // populated. Globals are readable at entry, so nothing precedes them.

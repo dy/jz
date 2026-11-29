@@ -91,6 +91,8 @@ export function createActiveFunction({
     mixedAtomReturn: false,
 
     charDecomp: null,
+    unitNames: null,     // the names whose units the body reads (`x.charCodeAt(i)`), once asked (abi/string.js readsUnits)
+    stringDecls: null,   // a string local never written again → the places its declarations left for its decomposition (emit/dispatch.js emitDecl)
     charDecompGlobals: false,
     concatBufs: null,
     probeHoist: null,
@@ -172,7 +174,7 @@ export function isInactiveFunction(ctx) {
     unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.zeroInitSeen) &&
     unallocated(frame.maybeNullish) && unallocated(frame.numShadow) && unallocated(frame.taggedLocals) &&
     frame.boxedResult === false && frame.valResult === null && frame.mixedAtomReturn === false &&
-    frame.charDecomp === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
+    frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
     frame.probeHoist === null && frame.lenHoist === null && frame.hoistTempDefs === null &&
     frame._expect === null &&
     frame._schemaSpecSlow === false && frame._selfAccumConcat === null

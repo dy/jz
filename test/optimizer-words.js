@@ -395,8 +395,9 @@ test('single-char index equality: the unit read answers alone, inline, for every
   is(run(src).main(), oracle(src).main())
   // `at` inlines into main; no other code of the module reads a string
   const body = compile(src, { wat: true, optimize: { level: 2, watr: false } })
-  is((body.match(/call \$__char_at\b/g) || []).length, 1, 'only the NUL literal reads through __char_at')
-  is((body.match(/call \$__str_length\b/g) || []).length, 1, 'only the NUL literal tests the length')
+  // (each unit is read as its code, NUL's too: plan/unit-codes.js)
+  is((body.match(/call \$__char_at\b/g) || []).length, 0, 'no unit reads through __char_at')
+  is((body.match(/call \$__str_length\b/g) || []).length, 0, 'and none asks the length by a call')
   const lean = compile(src, { wat: true, optimize: { level: 'size', watr: false } })
   is((lean.match(/call \$__char_at\b/g) || []).length, 4, 'the size tier reads each unit by one call')
   is((lean.match(/call \$__str_length\b/g) || []).length, 2, 'the size tier tests a length for NUL, and `__char_at` reads one')

@@ -238,6 +238,7 @@ const TESTS = [
   'twin-locals',
   'carry-elements',
   'loop-cells',
+  'unit-codes',
   'carry-stores',
   'sink-stores',
   'share-quotients',

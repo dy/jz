@@ -569,18 +569,27 @@ const lengthTop = (name) => {
  * loop writing neither the counter elsewhere nor the receiver, are the caller's to check.
  */
 export function elementCounter(cond, step) {
-  const read = Array.isArray(cond) && cond[0] === '=' && cond.length === 3 && typeof cond[1] === 'string' ? cond[2] : cond
-  if (!Array.isArray(read) || read[0] !== '[]' || read.length !== 3 || typeof read[1] !== 'string') return null
-  const idx = read[2]
+  const held = (e) => Array.isArray(e) && e[0] === '=' && e.length === 3 && typeof e[1] === 'string' ? e[2] : e
+  // A unit's code compared (`s.charCodeAt(i) >= 0`, what a string's `s[i]` tested is written as,
+  // plan/unit-codes.js; `s.charCodeAt(i) === 32`): past the string's ends the code is NaN, which
+  // fails the comparison as undefined fails the test.
+  let test = cond
+  if (Array.isArray(cond) && cond.length === 3 && NAN_FAILS.has(cond[0])) test = unitRead(held(cond[1])) ? cond[1] : unitRead(held(cond[2])) ? cond[2] : cond
+  const read = held(test), unit = unitRead(read)
+  if (!unit && (!Array.isArray(read) || read[0] !== '[]' || read.length !== 3 || typeof read[1] !== 'string')) return null
+  const recv = unit ? read[1][1] : read[1], idx = read[2]
   const post = Array.isArray(idx) && idx[0] === 'postfix' && Array.isArray(idx[1]) && idx[1][0] === '++' && typeof idx[1][1] === 'string'
   const name = post ? idx[1][1] : typeof idx === 'string' ? idx : null
-  if (!name || name === read[1] || read !== cond && (cond[1] === name || cond[1] === read[1])) return null
+  if (!name || name === recv || read !== test && (test[1] === name || test[1] === recv)) return null
   if (post ? step != null && isReassigned(step, name) : !unitStep(step, name)) return null
-  const top = lengthTop(read[1])
+  const top = unit ? (isStringName(recv) ? STRING_LENGTH_TOP : null) : lengthTop(recv)
   if (top == null) return null
   const last = post ? top + 1 : top
-  return last <= I32_MAX ? { name, recv: read[1], post, top: last } : null
+  return last <= I32_MAX ? { name, recv, post, top: last } : null
 }
+// The comparisons NaN fails, and a string's unit read as its code (`s.charCodeAt(i)`).
+const NAN_FAILS = new Set(['>=', '>', '<', '<=', '===', '=='])
+const unitRead = (e) => Array.isArray(e) && e[0] === '()' && e.length === 3 && Array.isArray(e[1]) && e[1][0] === '.' && e[1][2] === 'charCodeAt' && typeof e[1][1] === 'string'
 // `++i` as a loop's whole step (a Number's step by one, src/normalize.js; a step's postfix is its update).
 export const unitStep = (s, name) => Array.isArray(s) && s[0] === '++' && s.length === 2 && s[1] === name
 // The induction variable a statement increments by exactly +1, else null: `++i`, the

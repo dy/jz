@@ -1261,6 +1261,16 @@ export function emitDecl(...inits) {
     const zeroInit = isLit(coerced) && coerced[1] === 0 && !Object.is(coerced[1], -0) && !ctx.func.stack.length
     if (!zeroInit || ctx.func.zeroInitSeen?.has(name)) {
       result.push(['local.set', `$${name}`, coerced])
+      // A string never written again decodes here, once, where a read of its units asks
+      // (abi/string.js charCodeAt): the place is left, and filled when the body is emitted
+      // (emit-func.js). A copy of the statement (an unrolled or a versioned loop) leaves its own.
+      if (localType === 'f64' && ptrKind == null && ctx.transform.optimize?.stringLocals === true &&
+          valTypeOf(init) === VAL.STRING && !isReassigned(ctx.func.body, name)) {
+        const place = ['nop']
+        result.push(place)
+        const places = (ctx.func.stringDecls ??= new Map()).get(name)
+        if (places) places.push(place); else ctx.func.stringDecls.set(name, [place])
+      }
       const shadow = ctx.func.numShadow?.get(name)
       if (shadow) result.push(['local.set', `$${shadow}`, toNumF64(init, typed(['local.get', `$${name}`], 'f64'))])
       // Record the def node (by reference, not a copy) so stripCanon's single-use

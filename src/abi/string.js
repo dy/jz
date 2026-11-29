@@ -51,7 +51,7 @@
 // take. Kept as a one-liner so each op reads as a single `call`.
 const ssoI64 = (sF64) => ['i64.reinterpret_f64', sF64]
 
-import { isReassigned, isLeaf } from '../ast.js'
+import { isReassigned, isLeaf, walkAst } from '../ast.js'
 import { LAYOUT, oobNanIR, ssoBitI64Hex } from '../../layout.js'
 import { declareLocal, freshEmitId } from '../compile/active-function.js'
 
@@ -198,6 +198,58 @@ export function bodyOnlyCharCodeAtCalls(body) {
   return true
 }
 
+/** The decode locals of a string held in a name whose value never changes: a non-boxed
+ *  parameter's, read at the function's entry, or those of a local declared a string and
+ *  never written again, read where it is declared (compile/emit/dispatch.js emitDecl
+ *  leaves the place, `stringDecls`: a string a guard or a kind test proved, a line of a
+ *  list, a call's result). Null for any other receiver: a boxed parameter is read
+ *  through its cell, and `s = s + 'X'` would leave the locals behind the string. The
+ *  slot is an f64 (a parameter narrowed to an integer has none to reinterpret). */
+function decomposed(sF64, ctx) {
+  if (!Array.isArray(sF64) || sF64[0] !== 'local.get') return null
+  const raw = typeof sF64[1] === 'string' ? sF64[1] : ''
+  const name = raw.startsWith('$') ? raw.slice(1) : raw
+  const param = ctx.func.current?.params?.find(p => p.name === name)
+  const local = !param && ctx.func.stringDecls?.has(name) === true
+  if (!(local || (param && param.type === 'f64' && param.ptrKind == null))
+      || ctx.func.boxed?.has(name) || !ctx.func.body || isReassigned(ctx.func.body, name)) return null
+  if (!ctx.func.charDecomp) ctx.func.charDecomp = new Map()
+  let dec = ctx.func.charDecomp.get(name)
+  if (!dec) {
+    const base = `${name}$ccbase`
+    const len = `${name}$cclen`
+    const sso = `${name}$ccsso`
+    // `loadbase` is the address used for the per-iter `load16_u`: equal
+    // to `base` when heap (real string data) and 0 when SSO (memory[0]
+    // is always valid; the loaded unit is ignored but the outer select
+    // discards it). Pre-computing it in the prologue removes a
+    // per-iter `select` and lets V8 fold the add into the load.
+    const loadbase = `${name}$ccldb`
+    const ptr64 = `${name}$ccp64`
+    ctx.func.locals.set(base, 'i32')
+    ctx.func.locals.set(len, 'i32')
+    ctx.func.locals.set(sso, 'i32')
+    ctx.func.locals.set(loadbase, 'i32')
+    ctx.func.locals.set(ptr64, 'i64')   // full SSO payload for 7-bit char extraction
+    dec = { base, len, sso, loadbase, ptr64, param: name, local }
+    ctx.func.charDecomp.set(name, dec)
+  }
+  return dec
+}
+
+/** Whether the active function reads a unit of the string in `name` (`name.charCodeAt(i)`):
+ *  its decode locals are then made, and its length is one of them. */
+function readsUnits(ctx, name) {
+  const f = ctx.func
+  if (f.unitNames == null) {
+    const names = f.unitNames = new Set()
+    walkAst(f.body, { enter: (n) => {
+      if (n[0] === '()' && Array.isArray(n[1]) && n[1][0] === '.' && n[1][2] === 'charCodeAt' && typeof n[1][1] === 'string') names.add(n[1][1])
+    } })
+  }
+  return f.unitNames.has(name)
+}
+
 export const sso = {
   // Wasm slot type a string value occupies under this carrier: the f64
   // NaN-boxed slot (PTR.STRING tag in the high bits, SSO inline data or
@@ -209,6 +261,12 @@ export const sso = {
     /** Code-unit length. Receiver: f64 slot carrier. Returns i32 — caller widens
      *  to f64 if it needs JS-spec `.length` semantics. */
     length: (sF64, ctx) => {
+      // The length of a string local the function decodes for its unit reads is the local the decoding
+      // fills (`while (i < s.length && …)` asks it each round). A parameter's stays the call: its scans
+      // ask it once, ahead of the loop.
+      const name = Array.isArray(sF64) && sF64[0] === 'local.get' && typeof sF64[1] === 'string' ? (sF64[1].startsWith('$') ? sF64[1].slice(1) : sF64[1]) : null
+      const dec = name != null && Array.isArray(ctx.func.body) && ctx.func.stringDecls?.has(name) && readsUnits(ctx, name) ? decomposed(sF64, ctx) : null
+      if (dec) { dec.bounded = true; return ['local.get', `$${dec.len}`] }
       ctx.core.includes.add('__str_length')
       return ['call', '$__str_length', ssoI64(sF64)]
     },
@@ -264,49 +322,9 @@ export const sso = {
       const mkOob = () => oobNan ? oobNanIR() : ['i32.const', 0]
       const rt = oobNan ? 'f64' : 'i32'
       const widen = b => oobNan ? ['f64.convert_i32_u', b] : b
-      // Shape 1: receiver is a `local.get` of a non-boxed function parameter.
-      // The decomposition is correct only when the parameter's value can't
-      // change after entry — boxed params are stored in heap cells and read
-      // through `f64.load`, so we conservatively skip them. Non-param locals
-      // are excluded too: even if narrowing concludes they're never reassigned,
-      // their initialisation typically happens inside the function body and the
-      // prologue would run before the init.
-      if (Array.isArray(sF64) && sF64[0] === 'local.get') {
-        const raw = typeof sF64[1] === 'string' ? sF64[1] : ''
-        const name = raw.startsWith('$') ? raw.slice(1) : raw
-        const param = ctx.func.current?.params?.find(p => p.name === name)
-        const isBoxed = ctx.func.boxed?.has(name)
-        // The decomposition only stays in sync if the param's f64 slot is
-        // never overwritten — `s = s + 'X'` would invalidate the cached
-        // base/len/sso/loadbase locals. Also require the param's wasm slot
-        // to actually be `f64` (i64.reinterpret_f64 below would fail
-        // validation otherwise — narrowed-to-int params have type 'i32').
-        if (param && param.type === 'f64' && param.ptrKind == null
-            && !isBoxed && ctx.func.body && !isReassigned(ctx.func.body, name)) {
-          if (!ctx.func.charDecomp) ctx.func.charDecomp = new Map()
-          let dec = ctx.func.charDecomp.get(name)
-          if (!dec) {
-            const base = `${name}$ccbase`
-            const len = `${name}$cclen`
-            const sso = `${name}$ccsso`
-            // `loadbase` is the address used for the per-iter `load16_u`: equal
-            // to `base` when heap (real string data) and 0 when SSO (memory[0]
-            // is always valid; the loaded unit is ignored but the outer select
-            // discards it). Pre-computing it in the prologue removes a
-            // per-iter `select` and lets V8 fold the add into the load.
-            const loadbase = `${name}$ccldb`
-            const ptr64 = `${name}$ccp64`
-            ctx.func.locals.set(base, 'i32')
-            ctx.func.locals.set(len, 'i32')
-            ctx.func.locals.set(sso, 'i32')
-            ctx.func.locals.set(loadbase, 'i32')
-            ctx.func.locals.set(ptr64, 'i64')   // full SSO payload for 7-bit char extraction
-            dec = { base, len, sso, loadbase, ptr64, param: name }
-            ctx.func.charDecomp.set(name, dec)
-          }
-          return emitDecompCharRead(dec, iI32, ctx, oobNan, inBounds)
-        }
-      }
+      // Shape 1: receiver is a name whose string never changes (`decomposed`).
+      const dec = decomposed(sF64, ctx)
+      if (dec) return emitDecompCharRead(dec, iI32, ctx, oobNan, inBounds)
 
       // Shape 1b: receiver is a `global.get` of a module global that is STABLE
       // within this function — the layered-parser hot shape (`cur.charCodeAt(idx)`
