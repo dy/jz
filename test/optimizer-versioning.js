@@ -1006,6 +1006,24 @@ test('narrowLoopBound: a threshold no larger than a word is an i32', () => {
           is(m.f(value, bound, k), Number(strict ? value < b : value <= b), `${compare} i=${value}, n=${bound}, k=${k}`)
         }
   }
+  // the two that ask at or past the threshold keep the wide one, whatever bounds it: no i32 is
+  // above every counter, which a NaN must be
+  for (const [compare, reverse] of [['ge', false], ['gt', false], ['le', true], ['lt', true]]) {
+    const i = ['f64.convert_i32_s', ['local.get', '$i']], n = ['local.get', '$b'], strict = compare === 'gt' || compare === 'lt'
+    const fn = ['func', '$f', ['export', '"f"'], ['param', '$i', 'i32'], ['param', '$n', 'f64'], ['param', '$k', 'i32'], ['result', 'i32'], ['local', '$b', 'f64'],
+      ['local.set', '$b', ['f64.min', ['local.get', '$n'], ['f64.convert_i32_s', ['local.get', '$k']]]],
+      ['loop', '$loop', ['return', [`f64.${compare}`, ...(reverse ? [n, i] : [i, n])]]], ['i32.const', 0]]
+    narrowLoopBound(fn)
+    const m = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', fn]))).exports
+    const text = JSON.stringify(fn)
+    ok(text.includes('i64.trunc_sat_f64_s') && !text.includes('i32.trunc_sat_f64_s'), `at or past, ${compare}: the wide threshold`)
+    for (const value of [-2147483648, -1, 0, 3, 2147483646, 2147483647])
+      for (const bound of [NaN, -Infinity, -2147483649, -2.5, -0, 0.5, 3, 2147483646.5, 2147483647, 1e30, Infinity])
+        for (const k of [-2147483648, 0, 3, 2147483647]) {
+          const b = Math.min(bound, k)
+          is(m.f(value, bound, k), Number(strict ? value > b : value >= b), `at or past, ${compare}: i=${value}, n=${bound}, k=${k}`)
+        }
+  }
   // a minimum with infinity, or with a parameter alone, is no bound: the wide threshold stays
   for (const other of [['f64.const', 'inf'], ['local.get', '$n']]) {
     const fn = ['func', '$f', ['param', '$i', 'i32'], ['param', '$n', 'f64'], ['result', 'i32'], ['local', '$b', 'f64'],
@@ -1016,16 +1034,43 @@ test('narrowLoopBound: a threshold no larger than a word is an i32', () => {
   }
 })
 
+// Each of the four comparisons with the counter on either side: below the threshold (`i < n`,
+// `n > i`), at or below it, and, a ring's wrap written as a test (`if (++j >= n) j = 0`), at or
+// past it and past it.
 test('narrowLoopBound: raw i32 comparisons preserve every Number threshold', () => {
-  for (const [compare, reverse] of [['lt', false], ['le', false], ['gt', true], ['ge', true]]) {
+  const holds = { lt: (a, b) => a < b, le: (a, b) => a <= b, gt: (a, b) => a > b, ge: (a, b) => a >= b }
+  for (const compare of ['lt', 'le', 'gt', 'ge']) for (const reverse of [false, true]) {
     const i = ['f64.convert_i32_s', ['local.get', '$i']], n = ['local.get', '$n']
     const fn = ['func', '$f', ['export', '"f"'], ['param', '$i', 'i32'], ['param', '$n', 'f64'], ['result', 'i32'],
       ['loop', '$loop', ['return', [`f64.${compare}`, ...(reverse ? [n, i] : [i, n])]]], ['i32.const', 0]]
     narrowLoopBound(fn)
     const m = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', fn]))).exports
-    ok(JSON.stringify(fn).includes('i64.trunc_sat_f64_s'), 'one exact wide threshold')
+    ok(JSON.stringify(fn).includes('i64.trunc_sat_f64_s') && !JSON.stringify(fn).includes('f64.convert_i32_s'), `${compare}${reverse ? ', the counter on the right' : ''}: one exact wide threshold, no conversion of the counter`)
     for (const value of [-2147483648, -2, -1, 0, 1, 2147483646, 2147483647])
       for (const bound of [NaN, -Infinity, -1e30, -2147483649, -2147483648, -2.5, -2, -0, 0.5, 2147483646.5, 2147483647, 2147483647.5, 2147483648, 1e30, Infinity])
-        is(m.f(value, bound), Number(compare === 'lt' || compare === 'gt' ? value < bound : value <= bound), `${compare} i=${value}, n=${bound}`)
+        is(m.f(value, bound), Number(reverse ? holds[compare](bound, value) : holds[compare](value, bound)), `${reverse ? `n ${compare} i` : `i ${compare} n`}: i=${value}, n=${bound}`)
   }
+})
+
+// A ring index wrapped by a test, `j++; if (j >= n) j = 0`, as a delay line or a running window
+// writes it: the test compared the counter as a float each round, a conversion on the chain the
+// index carries, and ran 3.9 ns a round where the same ring wrapped by `%` ran 1.1.
+test('narrowLoopBound: a ring wrapped by a test compares words', () => {
+  const src = `const x = new Float64Array(64); for (let i = 0; i < x.length; i++) x[i] = (i * 37 % 29) - 11
+    export let atOrPast = (win) => { const buf = new Float64Array(8); let j = 0, sum = 0, out = 0
+      for (let i = 0; i < x.length; i++) { const v = x[i] * x[i]; sum += v - (buf[j] || 0); buf[j] = v; j++; if (j >= win) j = 0; out += sum + j } return out }
+    export let past = (win) => { const buf = new Float64Array(8); let j = 0, out = 0
+      for (let i = 0; i < x.length; i++) { buf[j & 7] = x[i]; if (j > win) j = 0; else j = (j + 1) | 0; out += j + buf[(j + 3) & 7] } return out }
+    export let mirrored = (win) => { let j = 0, out = 0
+      for (let i = 0; i < x.length; i++) { j++; if (win <= j) j = 0; out += j * x[i] } return out }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = jz(src, { optimize }).exports
+    for (const name of ['atOrPast', 'past', 'mirrored']) for (const win of [8, 1, 0, -3, 2.5, 7.999, 3, 64, 65, 1e9, 2147483647, 2147483648, NaN, Infinity, -Infinity, -0])
+      is(m[name](win), host[name](win), `${name}(${win}) at ${optimize}`)
+  }
+  if (onKernel() || belowOpt(2)) return
+  const text = compile(src, { optimize: 'speed', wat: true })
+  ok(/i64\.ge_s/.test(text) && /i64\.gt_s/.test(text), 'the wraps compare 64-bit words')
+  ok(!/f64\.(?:ge|gt|le|lt)\s*\(f64\.convert_i32_s/.test(text), 'no counter is converted to be compared')
 })

@@ -1107,6 +1107,9 @@ const heldNumbers = (loop, types) => {
   return count
 }
 
+// A float comparison as the relation of its left operand to its right, and of its right to its left.
+const RELATIONS = { 'f64.lt': ['lt', 'gt'], 'f64.le': ['le', 'ge'], 'f64.gt': ['gt', 'lt'], 'f64.ge': ['ge', 'le'] }
+
 /**
  * Snap an invariant Number threshold once for comparisons with an i32 counter.
  * An i64 threshold represents both endpoints beyond every signed word: finite
@@ -1120,6 +1123,11 @@ const heldNumbers = (loop, types) => {
  * n` is `i < ceil(n)`, `i <= n` is `i < floor(n) + 1`, the rounded threshold
  * at most 2^31 - 1, and a threshold below every word saturates to I32_MIN, as
  * NaN takes it, where no counter is below it.
+ *
+ * A counter asked whether it is at or past the threshold (`if (++j >= n) j = 0`, a
+ * ring's wrap written as a test) compares the same way, in 64 bits: `i >= n` is
+ * `i >= ceil(n)`, `i > n` is `i > floor(n)`, and NaN takes I64_MAX, which no
+ * counter reaches.
  */
 export function narrowLoopBound(fn) {
   if (!Array.isArray(fn) || fn[0] !== 'func') return
@@ -1190,17 +1198,15 @@ export function narrowLoopBound(fn) {
     return hi
   }
 
-  // `i <  bound` as `(f64.lt (convert i) bound)` or mirrored `(f64.gt bound (convert i))`.
-  // `i <= bound` as `(f64.le (convert i) bound)` or mirrored `(f64.ge bound (convert i))`.
+  // A comparison of a converted counter with a threshold, the counter on either side:
+  // `(f64.lt (convert i) bound)` is `i < bound`, `(f64.lt bound (convert i))` is `i > bound`.
   const match = (n) => {
-    const lt = n[0] === 'f64.lt', gt = n[0] === 'f64.gt', le = n[0] === 'f64.le', ge = n[0] === 'f64.ge'
-    const conv = lt || le ? n[1] : gt || ge ? n[2] : null
-    const bnd = lt || le ? n[2] : gt || ge ? n[1] : null
-    if (!Array.isArray(conv) || conv[0] !== 'f64.convert_i32_s') return null
-    const ig = conv[1]
-    if (!Array.isArray(ig) || ig[0] !== 'local.get' || typeof ig[1] !== 'string') return null
-    if (!Array.isArray(bnd) || bnd[0] !== 'local.get' || typeof bnd[1] !== 'string') return null
-    return { ctr: ig[1], bound: bnd[1], op: le || ge ? 'le' : 'lt' }
+    const rel = RELATIONS[n[0]]
+    if (!rel || n.length !== 3) return null
+    const converted = (c) => Array.isArray(c) && c[0] === 'f64.convert_i32_s' && Array.isArray(c[1]) && c[1][0] === 'local.get' && typeof c[1][1] === 'string'
+    const left = converted(n[1]), conv = left ? n[1] : converted(n[2]) ? n[2] : null, bnd = left ? n[2] : n[1]
+    if (!conv || !Array.isArray(bnd) || bnd[0] !== 'local.get' || typeof bnd[1] !== 'string') return null
+    return { ctr: conv[1][1], bound: bnd[1], op: rel[left ? 0 : 1] }
   }
 
   const processLoop = (loopNode) => {
@@ -1234,22 +1240,25 @@ export function narrowLoopBound(fn) {
     for (const { node, m } of sites) {
       const key = `${m.bound}|${m.op}`
       const b = () => ['local.get', m.bound]
+      const below = m.op === 'lt' || m.op === 'le'
       // (a threshold no larger than a word: `i < n` as `i < ceil(n)`, `i <= n` as `i < floor(n) + 1`, an i32)
-      const word = upper(b()) <= (m.op === 'le' ? 2147483646 : 2147483647)
+      const word = below && upper(b()) <= (m.op === 'le' ? 2147483646 : 2147483647)
       let snap = snapFor.get(key)
       if (!snap) {
         snap = freshLb()
         snapFor.set(key, snap)
         newLocals.push(['local', snap, word ? 'i32' : 'i64'])
+        // (`i < n` and `i >= n` round the threshold up, `i <= n` and `i > n` down; a NaN is below
+        // every counter for the two that ask below it and above every counter for the two that ask above)
         snaps.push(['local.set', snap, word
           ? ['select', ['i32.trunc_sat_f64_s', m.op === 'le' ? ['f64.add', ['f64.floor', b()], ['f64.const', 1]] : ['f64.ceil', b()]],
             ['i32.const', -2147483648], ['f64.eq', b(), b()]]
-          : ['select', ['i64.trunc_sat_f64_s', [m.op === 'le' ? 'f64.floor' : 'f64.ceil', b()]],
-            ['i64.const', '-9223372036854775808'], ['f64.eq', b(), b()]]])
+          : ['select', ['i64.trunc_sat_f64_s', [m.op === 'le' || m.op === 'gt' ? 'f64.floor' : 'f64.ceil', b()]],
+            ['i64.const', below ? '-9223372036854775808' : '9223372036854775807'], ['f64.eq', b(), b()]]])
       }
       node.length = 3
       if (word) { node[0] = 'i32.lt_s'; node[1] = ['local.get', m.ctr] }
-      else { node[0] = m.op === 'le' ? 'i64.le_s' : 'i64.lt_s'; node[1] = ['i64.extend_i32_s', ['local.get', m.ctr]] }
+      else { node[0] = `i64.${m.op}_s`; node[1] = ['i64.extend_i32_s', ['local.get', m.ctr]] }
       node[2] = ['local.get', snap]
     }
     return snaps
