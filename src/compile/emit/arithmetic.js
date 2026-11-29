@@ -929,6 +929,14 @@ export const arithmeticOps = {
             ['else', ['f64.copysign', ['f64.convert_i32_s', ['i32.rem_s', ['local.get', ta], ['local.get', tb]]], ['f64.convert_i32_s', ['local.get', ta]]]]]], 'f64')
       }
     }
+    // A remainder by one (`phase % 1`, an oscillator's wrap) is the value less its truncation, with the
+    // value's sign: exact for every Number (the two share an exponent, or the value is below one; past
+    // 2^52 the truncation is the value; an infinity less itself is the NaN `%` answers), so it takes no
+    // division and no test of magnitude. The size tier keeps its one call.
+    if (isLit(vb) && Math.abs(litVal(vb)) === 1 && !ctx.transform.optimize?.leanRuntime) {
+      const fa = toNumF64(a, va), frac = t => typed(['f64.copysign', ['f64.sub', t, ['f64.trunc', t]], t], 'f64')
+      return isPureIR(fa) ? frac(fa) : withTemp(fa, t => frac(['local.get', `$${t}`]), 'rem')
+    }
     // Fast path: a positive integer literal divisor → inline a - trunc(a/b) * b,
     // signed like the dividend: `%` gives a zero remainder the dividend's sign
     // (`-4 % 2` is -0), which the subtraction alone loses. Exact where |a| < 2^53:

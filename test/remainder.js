@@ -328,3 +328,31 @@ test('remainder: a truncated quotient of words divides in words, a zero divisor 
     ok(!funcWat(text, name).includes('f64.div'), `${name}: no float quotient`)
   }
 })
+
+// A remainder by one is the value less its truncation, with the value's sign: an oscillator's
+// phase wrapped each sample (`p = (p + inc) % 1`). Exact for every Number, so it takes no division
+// (the literal divisor's `t - trunc(t / 1) * 1` under a test of magnitude before).
+test('remainder: by one is the value less its truncation, exact for every Number', () => {
+  const src = `export let one = (x) => x % 1
+    export let minus = (x) => x % -1
+    export let half = (x) => (x * 0.5) % 1
+    export let phase = (n, inc) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { p = (p + inc) % 1; s += p } return s }
+    export let stepped = (n, inc) => { let p = 0.5, s = 0; for (let i = 0; i < n; i++) s += (p += inc) % 1; return s * 1024 + p }`
+  const host = oracle(src)
+  const more = [0.25, -0.25, 0.9999999999999999, -0.9999999999999999, 1.0000000000000002, 2 ** 52 + 0.5, 2 ** 52 + 1, -(2 ** 52) - 0.5, 2 ** 60, -(2 ** 60), 123456789.98765433, 1e-300, -1e-300]
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = run(src, { optimize })
+    for (const x of [...VALUES, ...more]) for (const f of ['one', 'minus', 'half']) is(m[f](x), host[f](x), `${f}(${Object.is(x, -0) ? '-0' : x}) at ${optimize}`)
+    for (const [n, inc] of [[0, 0.1], [1000, 0.013], [1000, 0.5], [50, -0.37], [10, 1], [10, 2.5], [5, NaN]]) {
+      is(m.phase(n, inc), host.phase(n, inc), `phase(${n}, ${inc}) at ${optimize}`)
+      // (a dividend that writes as it is read: once)
+      is(m.stepped(n, inc), host.stepped(n, inc), `stepped(${n}, ${inc}) at ${optimize}`)
+    }
+  }
+  if (belowOpt(2)) return
+  for (const optimize of levels(2, 3, 'speed')) {
+    const text = wat(src, { optimize: { level: optimize, watr: false } })
+    for (const f of ['one', 'minus', 'half', 'phase']) ok(!/\(f64\.div|call \$__rem/.test(funcWat(text, f)), `${f}: no division and no call at ${optimize}`)
+  }
+  ok(/call \$__rem/.test(funcWat(wat(src, { optimize: { level: 'size', watr: false } }), 'one')), 'the size tier keeps its one call')
+})
