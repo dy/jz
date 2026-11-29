@@ -16,6 +16,7 @@ export const LISTINGS = [
   { name: 'perf-ratchet', command: 'sh', args: ['-c', 'node test/perf-ratchet.js --update && JZ_TEST_HOST=wasi node test/perf-ratchet.js --update'], env: legEnv(), writes: 'test/perf-ratchet.json' },
   { name: 'vector-coverage', args: ['test/vector-coverage.js', '--update'], env: legEnv(), writes: 'test/vector-coverage.json' },
   { name: 'reduce-coverage', args: ['test/reduce-coverage.js', '--update'], env: legEnv(), writes: 'test/reduce-coverage.json' },
+  { name: 'silent-cliffs', args: ['test/silent-cliffs.js', '--update'], env: legEnv(), writes: 'test/silent-cliffs.json' },
 ]
 
 // the listings' contents, by the hash git gives them
