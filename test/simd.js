@@ -5788,6 +5788,35 @@ test('SIMD general-stencil i32 - toroidal wrap boundary (xw=x>0?x-1:n-1 / xe=x<n
     is(laned.fresh().exports.main(n), unlaned.fresh().exports.main(n), `n=${n} bit-exact vs scalar (incl. the peeled x=0 wrap column and sub-lanes-width n)`)
 })
 
+// The same stencil under `for` loops with its index in a name (`const c = y * W + x`): the nest's one
+// guard proves every level's reads, and the name is a word of the fast arm as an index written where
+// it is read is (emit/control-flow.js, a nest converting its Numbers to words). Held wide, each address
+// took its low word and no row was read as one: no lanes, 1.2 ns a cell where 0.24.
+test('SIMD general-stencil i32 - 2-D row-base under for loops with the index in a name, vectorizes, bit-exact', () => {
+  const body = `out[c] = a[c - W] ^ a[c + W] ^ a[c - 1] ^ a[c + 1] ^ a[c]`
+  const forms = {
+    'two for loops': `for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const c = y * W + x; ${body} }`,
+    'a for over a while': `for (let y = 1; y < H - 1; y++) { let x = 1; while (x < W - 1) { let c = y * W + x; ${body}; x++ } }`,
+    'a row base in a name of the outer body': `for (let y = 1; y < H - 1; y++) { const row = y * W; for (let x = 1; x < W - 1; x++) { const c = row + x; ${body} } }`,
+  }
+  for (const [label, loops] of Object.entries(forms)) {
+    const src = `export let main = (WIn) => {
+      const W = WIn | 0, H = 16, N = W * H
+      const a = new Int32Array(N), out = new Int32Array(N)
+      for (let i = 0; i < N; i++) a[i] = (i * 7) & 0xff
+      ${loops}
+      let h = 0; for (let i = 0; i < N; i++) h = (h + out[i]) | 0
+      return h
+    }`
+    const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC), host = oracle(src)
+    is((laned.wat.match(/v128\.xor/g) || []).length, 4, `${label}: the 5-term xor chain vectorizes (4 v128.xor)`)
+    for (const W of [16, 17, 8, 5, 3, 2, 1, 0]) {
+      is(laned.fresh().exports.main(W), unlaned.fresh().exports.main(W), `${label}: W=${W} bit-exact vs scalar`)
+      is(laned.fresh().exports.main(W), host.main(W), `${label}: W=${W} as the host`)
+    }
+  }
+})
+
 test('SIMD general-stencil i16 - 2-D 4-neighbour row-base, separate arrays, vectorizes, bit-exact', () => {
   const src = `export let main = (WIn) => {
     const W = WIn | 0, H = 16, N = W * H

@@ -878,11 +878,15 @@ export const controlFlowOps = {
           }
           return true
         }
-        // A nest takes only the words it holds as i32 locals already (a word of
-        // the plan's copy): their proofs are ranges alone, with no carrier to
-        // rename across the levels. A single loop converts Numbers to words too.
+        // A nest converts the Numbers its levels index by to words as a single loop
+        // does: an index named in an inner body (`const c = y * W + x`) is a word of
+        // the fast arm, whose every level the one guard proves, its carrier renamed
+        // through the whole arm (emitGuardedWords). Held wide, each address took its
+        // low word and no reader of the nest took the row for one (a stencil under a
+        // `for` over its rows ran 1.2 ns a cell where 0.24 with the index written inline).
+        // A slot of the guard's own (an invariant read at entry) converts in a single loop alone.
         const nested = levels.length !== 1 || containsNestedLoop(body)
-        const wordLocalAt = name => wordLocal(name) && (!nested || ctx.func.locals.get(name) === 'i32')
+        const wordLocalAt = name => wordLocal(name)
         const wordLoop = !containsNestedClosure(body) &&
           levels.some(vs => vs.cands.some(c => wordLocalAt(c.idx) || !nested && c.slots?.some(t => wordLocal(t.e))))
         const wordEntries = wordLoop ? new Map() : null, wordProofs = wordLoop ? new Map() : null
@@ -934,7 +938,7 @@ export const controlFlowOps = {
             const nT = tempI64('tvm')
             result.push(['local.set', `$${nT}`, ['i64.trunc_sat_f64_s', ['local.get', `$${nF}`]]])
             s = ['local.get', `$${nT}`]
-            if (wordLoop && wordLocalAt(slot) && !isReassigned(body, slot) && !isReassigned(step, slot) && !wordDefs.has(slot))
+            if (wordLoop && wordLocalAt(slot) && (!nested || ctx.func.locals.get(slot) === 'i32') && !isReassigned(body, slot) && !isReassigned(step, slot) && !wordDefs.has(slot))
               wordEntries.set(slot, { range: [-2147483648, 2147483647], entry: s, tests: [
                 ['i64.le_s', s, i64c(2147483647)],
                 ['i64.ne', ['i64.reinterpret_f64', ['local.get', `$${nF}`]], i64c(-9223372036854775808n)]
