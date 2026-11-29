@@ -1220,3 +1220,15 @@ Work these refs held that is on main in no form (by its commits' subjects), each
 - This session's: `tuple-x` (the cells' commit as first made, landed as 058c6a9a5), `heat-x` (the refinement as made, landed as 03b8edb18), `lam-x` (no commit; the local lambdas' work in progress is `keep/lam-wip.patch`, held on the string loop's cost: the land-c13 record).
 
 `release-1.0` stays (it is origin's); its worktree `v104` is removed.
+
+## Branches of the land-c14 landing (2026-11-29)
+
+```
+fa3cf0fa8 str-a    the two commits as made and checked, on b59fa3bf6 (a sum of two integers of any magnitude; a string's
+                   unit as its code); main after the landing but for the record. Deleted with its worktree.
+          num-c    on fa3cf0fa8, uncommitted: the loop's cells over a stage loop read written out (biquad), a nest's index
+                   names as words (a stencil's lanes under `for` loops), the remainder by one. To land next.
+7ad024aed work-x   the cherry-pick of 2d0fe56b3 (a while that spells a for) on b59fa3bf6, with, uncommitted, a counter declared
+                   among other names, the facts invalidated where a counter is adopted, and copies of the two above. Twelve
+                   pins to re-aim before it lands.
+```

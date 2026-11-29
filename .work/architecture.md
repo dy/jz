@@ -5395,6 +5395,58 @@ A factory that returns closures over variables they share is where jz is behind 
 
 The closures: the two reasons tried, then a lambda's calls inside its sibling lambdas, then the loop's test and the `break`; then decode-tta, whose bit reader is the last row.
 
+## The land-c14 landing: a string's unit read as its code where it is read to be compared, and a wrong answer of main's (2026-11-29)
+
+Two commits on b59fa3bf6, the integrator's: `541367250` and `fa3cf0fa8`. The owner's word of 2026-11-28 was "fix the string loop and biquad"; this is the string loop. Biquad, a stencil's lanes under `for` loops and the remainder by one are built and tested in a tree of their own, to land next.
+
+### What landed
+
+`541367250`, a wrong answer at levels 2, 3 and the speed tier: `let i = 1; for (let j = 0; j < 1100; j++) i += i; i -= i; return i !== i ? 1 : 0` answered 0 where Node answers 1. The optimizer's intervals (src/optimize/int-range.js) kept a float sum of two integers an integer, a finite number there, whatever their bounds; a counter doubled a round is Infinity after 1,024 rounds, and the NaN test of its difference with itself folded to false. A sum keeps `int` where one operand is below 2^969 in magnitude (the summary's rule, src/summary/num-range.js `small`). Found by a kernel of this landing's own tests, written to show that a counter stepped by a name is no integer.
+
+`fa3cf0fa8`, the units as codes (src/compile/plan/unit-codes.js, new): `s[i]` of a present string read to be compared, tested or asked its code is `s.charCodeAt(i)` (NaN where it is undefined, -1 for the empty string); a binding of such values is held as its code beside or in place of its string; `for (const ch of s)` is the walk of the string's units, with no array of its code points; a loop over a name that may hold a string runs, where it holds one, as a copy over a name of a string's kind (src/compile/plan/kind-split.js); a string local decodes its form, data and length where it is declared (src/abi/string.js `decomposed`). A digit scan over a string of 4,600 units, ns a unit at the speed tier, the string behind a `typeof` test, in a function only strings reach, and a parameter of any kind:
+
+| the unit | before | now | V8 |
+|---|---|---|---|
+| bound to a name and compared, its code asked | 6.1, 9.3, 19.6 | 1.5 to 1.7 | 1.6 to 1.8, 4.8 to 5.1, 1.6 to 1.8 |
+| compared where it is read under `>=` and `<=` | 16.3, 16.4, 18.4 | 1.4 | 1.4, 3.9, 1.3 |
+| `for (const ch of s)` | 7.9, 15.0, 22.4 | 2.4 to 2.6 | 4.7 to 5.1 |
+| counted by `s[i] === ' '` | 2.7, 2.7, 4.6 | 2.1, 1.8, 1.6 | 1.9, 1.2, 1.4 |
+| spaces skipped by `while (i < s.length && s[i] === ' ')` | 2.8, 3.0, 9.5 | 1.7 | 1.7, 1.4, 1.7 |
+
+The figures are of one machine and one run each but the first and third rows, which two runs agree on; V8's own moved by a third between runs taken while the machine was loaded.
+
+### The check
+
+The whole core suite ran on the tree before the commits (`npm test`, 7,858 tests, exit 0, before the last edits of the tests and of a decoded length), the quick tier 1,256, and the files of the work under the sweep of levels, 278 tests, 34,896 assertions. test/unit-codes.js alone: 10 tests, 12,861 assertions under the sweep.
+
+The check on fa3cf0fa8, every step exit 0, a step at a time at 6 processes (the machine was short of memory: below): the default leg 7,859 tests, level 3 armed 7,635, WASI 7,729, level 0 7,613, the self-compile gate 89, integration 241 of 242 with one skip, in 66 minutes; the examples a geomean of 1.68 and 1.69 against V8, jz ahead on 25 of 25 both times. The bench corpus's bytes moved in 10 of 105 cases at 'speed' (decode-alac, decode-qoa, decode-tta 7 fewer; jessie +79, mapstr +219, stringify +560, watr +1,230, webaudio +4, stdlib-dists +8, stdlib-special +4); timed in one lane, main and the tree alternating, four rounds (the two stdlib cases two), each is within 0.988 to 1.050 of main, the two widest (decode-alac 1.050, decode-tta 1.032) with ranges that overlap main's. On a fresh hosted compiler (39,399,446 bytes): the kernel's parity and oracle tests 19 of 19, test/unit-codes.js 10 of 10, test/counter-width.js 31 of 31, test/int-narrow.js 50 of 50, test/optimizer-words.js 45 of 45. test262: 4,137 passing, 4,045 rejected as they must be, none failing, in 1,041 seconds. The generated suite whole: 351 of 351 in 899 seconds. The vectorizer's files and test/fixed-length.js under the sweep of levels: 353 tests, 24,741 assertions.
+
+Mutations (own/mutant-str.sh under the tools directory), 49 over eight files: 46 fail a test. The two guards of a local written again (the declaration's and the decoding's) pass alone and fail together. The kind test of a `charCodeAt`'s receiver in the loop-bound proof passes: the calls it would let through are stopped ahead of it (an unknown receiver by the accessor test, an object's own method by its body). Eleven passed the first run and took a kernel each: prepare splits a straight-line reassignment into a new binding and splices a local lambda, so a kernel for "written again" reassigns under a condition and one for "captured" lets its closure escape.
+
+The machine: twice the swap filled (12.7 of 14.3 GB, then 18.7 of 20.5; the desktop's applications hold most of it) a suite at twelve processes finished no chunk in two hours, and one at six ran 561 of its tests in 66 minutes; three runs were stopped or lost chunks to the timeout before one at five processes passed in about 40 minutes. own/check-lowmem.sh runs the check's steps one after another at six.
+
+### Found on main, fixed here
+
+- The wrong answer above.
+- A loop under a label copied by kind stood under an `if` under the label, and `continue outer` failed to compile. The string copies met it first; the typed copies had the same hole. A labelled loop is left as written.
+
+### Found, for the owner
+
+- The js-string carrier (an export's parameter read by its length and its units alone crosses as the host's string, uncopied) is left as it was: the string copy skips such a parameter. The carrier's scan runs 3.5 to 4.1 ns a unit where the copied string's runs 1.6 (measured before the skip was put in). Time against memory: the owner's choice. Where the carrier declines for a bound it cannot prove (`const n = s.length` ahead of the loop, a `while`), the parameter is neither carried nor copied, and runs at 4.1.
+- A decoded parameter's `.length` read as the decoding's local moved the tokenizer case from 43 to 48 µs (1.116, four rounds, the trees alternating) with the hot loop's WAT the same but for names: the length inline in the prologue, `__str_length` later in the module. Not explained. The rule is kept to locals, whose decoding is new; the tokenizer's bytes are main's.
+
+### Found, not fixed
+
+- A 2-D stencil under a `for` over its rows with its index in a name (`const c = y * W + x; out[c] = a[c - W] ^ …`) takes no lanes: 1.1 to 1.7 ns a cell where 0.21 with the index written inline or a `while` over the rows. The nest's one guard is lifted, and the name stays a wide integer whose low word each address takes (emit/control-flow.js: "a nest takes only the words it holds as i32 locals already"). Fixed in the tree to land next: 0.17 to 0.18 in every spelling.
+- `%` on a Number a loop carries: `h = (h * 31 + a[i]) % 65521` 19 ns a round where V8 5.3, an Adler sum 14.9 where 3.6: the local stays a float and the remainder divides on the carried chain; the i32 path asks a dividend above zero because an integer hull says nothing of -0. The interval proof has what an i32 local needs (its `nz`), and nothing gives a reassigned local its lifetime's hull. `p = (p + inc) % 1`, an oscillator's phase: 8.6 where V8 4.3; in the tree to land next, 5.2 (the value less its truncation, no division).
+- A `while` that spells a `for` (`let i = 0, n = s.length; while (i < n) { …; i++ }`) is no counted loop to any reader: a unit scan under it runs 3.7 ns where 1.7 under the `for`. The commit that writes it as its `for` (2d0fe56b3 of the bundle) is taken up in a tree with a counter declared among other names; it moves twelve pins, and the pixel-pair lift of an example written with `while` loops does not reach the `for` it becomes (the lift measured no gain there: 795 ns a pixel lifted, 759 to 773 not).
+- test/limits.js's statements row at the level off stands at 4.6 to 5.3 against a bar of 6 (the file records 3.5 to 4.1): one red CI job of 952758a2e, green on a rerun. Cause not looked for.
+- The earlier lists stand.
+
+### Next
+
+The tree `num-c` (on these commits): biquad's eight stages read written out by the loop's cells, thirty-two state elements held (a kernel of its shape 11.0 to 7.6 ns a sample; native C 8.1 by the bench's own figure); a nest converting its index names to words; the remainder by one. Then the `while` as its `for`, with the pins it moves; then a carried Number's remainder as a word's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
