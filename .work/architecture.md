@@ -5447,6 +5447,57 @@ The machine: twice the swap filled (12.7 of 14.3 GB, then 18.7 of 20.5; the desk
 
 The tree `num-c` (on these commits): biquad's eight stages read written out by the loop's cells, thirty-two state elements held (a kernel of its shape 11.0 to 7.6 ns a sample; native C 8.1 by the bench's own figure); a nest converting its index names to words; the remainder by one. Then the `while` as its `for`, with the pins it moves; then a carried Number's remainder as a word's.
 
+## The land-c15 landing: a cascade's stages held in locals, a nest's index names as words, the remainder by one (2026-11-29)
+
+Four commits on 1f6d32e41, the integrator's: `4d4be8a1d`, `3b7c86479`, `01572443e`, `6ef58e37a`. The owner's word of 2026-11-28 was "fix the string loop and biquad"; land-c14 was the string loop, this is biquad, with the two numeric findings that landing left open.
+
+### What landed
+
+`4d4be8a1d`, a loop that already holds the registers' worth of Numbers takes no load out (src/optimize/licm.js `hoistInvariantLoop`, `HELD_NUMBERS` 24). A load the loop never changes, taken out, is a Number the loop holds from then on: past the registers it is a stack slot, the same load, which may take the register of a value the loop carries. Found by the commit after it: with thirty-two state elements held, the cascade's forty coefficient loads left the loop too, seventy-two values live a sample, and the bench's biquad ran 1.15 of main's time (4,563 to 5,254 µs).
+
+`3b7c86479`, a loop of a few literal trips inside a loop read written out (src/compile/loop-cells.js `writtenOut`): a cascade runs `for (let s = 0; s < 8; s++)` over `state[s * 4 + k]` a sample, and the loop's cells read the samples' loop before the emitter wrote the stages out, saw an index that is no literal, and held nothing. Where the loop as written holds nothing it is read again with each loop of 2 to 16 literal trips inside it written out; a cell's index may be constants' arithmetic; the arrays a loop stores into are held up to 32 cells where 16.
+
+`01572443e`, a nest converts its index names to words as a single loop does (src/compile/emit/control-flow.js): a stencil under a `for` over its rows with its index in a name took no lanes, the name held as a wide integer whose low word each address took.
+
+`6ef58e37a`, a remainder by one is the value less its truncation (src/compile/emit/arithmetic.js): `copysign(x - trunc(x), x)`, exact for every Number, at every level but the size tier.
+
+| what | before | now | beside it |
+|---|---|---|---|
+| the bench's biquad, µs (five rounds each, main and the tree alternating) | 4,577 | 3,276 (0.716) | native C 3,907 on this machine at the cells' landing; 3,594 on the reference machine, where jz had 4,590 |
+| a kernel of its shape, ns a sample | 9.3 | 6.6 | V8 19.4 |
+| a stencil under two `for` loops with its index in a name, ns a cell, level 2 and speed | 0.85, 0.51 | 0.17, 0.16 | V8 1.2 to 1.5; the same stencil with the index written inline 0.17, 0.16 before and now |
+| `p = (p + inc) % 1` with a sum beside it, ns a round | 7.5 | 4.6 | V8 3.7 |
+
+The figures are of one machine. The phase loop is still 1.2 of V8's time: below.
+
+### The check
+
+The whole core suite ran on the tree before the commits (`npm test`, 7,864 of 7,864), the quick tier 1,257, and the files of the work under the sweep of levels, 523 tests, 54,278 assertions.
+
+The check on 6ef58e37a, a step at a time at 5 processes (the swap was 16.4 of 17.4 GB used when it began): the default leg 7,864 tests, level 3 armed 7,640, WASI 7,734, level 0 7,618, the self-compile gate 89, integration 241 of 242 with one skip, in 68 minutes; the examples a geomean of 1.71 and 1.73 against V8, jz ahead on 25 of 25 both times. On a fresh hosted compiler (39,423,757 bytes): the kernel's parity and oracle tests 19 of 19, test/loop-cells.js 11 of 11, test/remainder.js 16 of 16, test/optimizer-licm.js 34 of 34, and test/simd.js 311 of 312, the one its known failure there (below). test262: 4,137 passing, 4,045 rejected as they must be, none failing, in 885 seconds. The generated suite whole: 351 of 351 in 1,006 seconds. The vectorizer's files and test/fixed-length.js under the sweep of levels: 354 tests, 24,792 assertions. Every step's exit was 0.
+
+The bench corpus's bytes moved in 3 of 105 cases at 'speed' (biquad +528, stdlib-special 37 fewer, watr 304 fewer: `__rem` leaves it). Timed in one lane, main and the tree alternating, five rounds: biquad 0.716, watr 1.024 with ranges that overlap (539 to 551 against 541 to 571; 0.993 in a lane before it of the same bytes), stdlib-special 0.998.
+
+Mutations (own/mutant-cells.sh, own/mutant-num.sh under the tools directory), 24 over four files: 20 fail a test. The trips' fresh names and the names of a declined reading taken back pass (prepare's rule of one declaration a name, and the summary's table kept clean: no program known to answer otherwise); a body that writes its counter passes (written out with a literal there, its store has no name to write, and the reading declines); a guard's own slot converted in a nest passes (the limit is kept out of caution: no program is known to need it).
+
+### Found, for the owner
+
+- The stencil class against native C: the bench's heat runs 2,504 µs where native C (clang -O3, no contraction) has 1,842, 1.36 on a loaded machine. The vector loop computes its addresses each pair of cells: `c = row + x`, `src + (c << 3)`, `src + ((c - 1) << 3)`, `src + ((c - 258) << 3)`, `dst + (c << 3)`, seven integer instructions beside five loads and seven float operations. Written by hand into the module as compiled, with the same answers: one base at the lowest access and the others by their memargs, 2,197 (0.918); two pointers stepped with the counter, 2,048 (0.856); an exit by the pointer, two or four pairs a round, a fused multiply-add (exact here, the coefficient a power of two): nothing more. What is left to native is the engine's: on arm64 a wasm load with a memarg past zero adds it first. watr's strength reduction (the speed tier's `lsr`) declines both forms, for three reasons read off its source: its preheader's work is spread over four trips (`LSR_TRIPS`), where this loop runs 128; a constant under a scale (`(c - 1) << 3`) is counted as the displacement of one instruction, which V8 does not make of it (a subtraction, then the scaled add); and an address a constant from the pointer is the pointer and an `i32.add`, never the memarg, the pointer holding the most frequent constant, not the lowest. The same in jz's own numbering (optimize/numbering.js, the bases named by their terms and anchored at the lowest access of the stretch a run opens in) writes the scalar loop as wanted, and the vectorizer's shape matchers (`matchLaneAddr`, `matchStrideAddr`) then refuse it: it would have to run after the lift and read accesses through the first pass's locals. Not built. The reduction's cost model is watr's, and a release of watr is the owner's.
+
+### Found, not fixed
+
+- A `while` and the `for` it spells each have what the other lacks. The `for` gives its counter a span (a store at it is inside the array, a unit scan runs 1.7 ns a unit where 3.7); the `while` alone has the versioning's box, its trip budget and its counters held as words (src/compile/plan/integral-loops.js tests `loop[0] === 'while'` for each). Writing the `while` as its `for` in the plan (2d0fe56b3 of the bundle, rebuilt on these commits) takes rfft's butterflies in words to 4 loops (test/boxed-counters.js holds them at 16 or more; 24 when the box landed), an Int32 sum's word to an i64 and a pixel loop's lift away. The landing that makes the two one is the versioning's own, one reading of a loop for both spellings; the adoption alone is not it. Its tree is removed, its two patches kept (tools/keep/while-b-commit.patch, while-b-full.patch).
+- `p = (p + inc) % 1` is 4.6 ns a round where V8 has 3.7. The chain a sample carries is an add, a truncation, a subtraction and a sign copy. Where the dividend is held inside (-1, 2) the remainder is one conditional subtraction (`x >= 1 ? x - 1 : x`, exact by Sterbenz), but the emitter has no hull of a float dividend: the proof's values reach it for integers alone (a range is an integer hull). Not built: an oscillator's step is a parameter, whose hull no walk has.
+- `s += a[i] * b[i]` over two Uint8Arrays into a Number takes no lanes: 1.37 ns an element where V8 has 1.81. The sum is of integers and stays below 2^53 whatever its order, so lanes would be exact. A table lookup, a histogram and a Q15 product over 16-bit samples run 0.41 to 0.95 ns, 2.5 to 4 times ahead of V8.
+- At the default level watr's constant pool takes an integer a module repeats into a global, a divisor among them: the engine then divides where it had a multiply-high (found by a test of the next landing whose module names one divisor sixteen times; the speed tier pools no integer). A program names its modulus once or twice, below the pool's threshold. Not measured on x64.
+- A carried remainder whose dividend may be negative (`h = (h * 3 + a[i]) % 7` over an Int8Array) stays a float with its division: an exact negative multiple leaves -0, which no word holds, and the storage rule cannot tell the binding's -0 is never observed.
+- The hosted compiler fails one test of test/simd.js, 'vectorizer pass names … cfg plumbing is live (noSimd changes output)', as it has since it was first run hosted (2026-11-25; the file is outside the hosted suite by design). Cause not found.
+- The earlier lists stand.
+
+### Next
+
+The tree `n2` (on these commits): a Number a loop carries through a remainder by a constant stored as a word (`h = (h * 31 + a[i]) % 65521` 9.9 ns a round where 3.3, V8 3.3 to 3.4, on a loaded machine; an Adler sum 9.2 where 2.7, V8 2.6 to 2.7).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -1232,3 +1232,16 @@ fa3cf0fa8 str-a    the two commits as made and checked, on b59fa3bf6 (a sum of t
                    among other names, the facts invalidated where a counter is adopted, and copies of the two above. Twelve
                    pins to re-aim before it lands.
 ```
+
+## Branches of the land-c15 landing (2026-11-29)
+
+```
+6ef58e37a num-c    the four commits as made and checked, on 1f6d32e41 (a loop holding the registers' worth takes no load
+                   out; a loop of a few literal trips read written out; a nest's index names as words; the remainder by
+                   one); main after the landing but for the record. Deleted with its worktree.
+          n2       on 6ef58e37a, uncommitted: a Number a loop carries through a remainder by a constant as a word (zero
+                   tried before the word's end in the proof's widening; a typed array's element range; a word binding
+                   typed again once the hulls are in; the unsigned remainder). To land next.
+          work-x, while-b   removed. The `while` written as its `for` is in tools/keep/while-b-commit.patch and
+                   while-b-full.patch; it waits for the versioning to read both spellings one way (the record's findings).
+```
