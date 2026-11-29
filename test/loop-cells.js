@@ -147,6 +147,9 @@ test('loop cells: each element kind\'s stores, compound stores and steps keep th
 })
 
 const SHAPES = {
+  // an index below zero names no element: its read is undefined, and it is no cell
+  below: `const f = (st, out, n) => { for (let i = 0; i < n; i++) { st[0] += 1; out[i] = st[0] + (st[-1] === undefined ? 0.5 : 0) } }
+    export let run = (n, stop) => { const st = new Float64Array(2), out = new Float64Array(n); f(st, out, n); return (n ? out[n - 1] : 0) + st[0] * 1000 }`,
   // a store under a test, a break before a store, a cell only read (the coefficients)
   gate: `const gated = (st, co, x, n, stop) => {
       let acc = 0
@@ -372,12 +375,12 @@ test('loop cells: which loops hold their cells', () => {
     const mk = (d) => d > 0 ? mk(d - 1) : new Int32Array(1)
     export let run = (n) => { const a = mk(1), b = mk(1), c = mk(1), d = mk(1), e = mk(1); f(a, b, c, d, e, n); return e[0] }`
   is(holds(many), false, 'ten pairs')
-  // seventeen cells
+  // thirty-three cells
   const wide = (cells) => `const f = (st, out, n) => { for (let i = 0; i < n; i++) { ${Array.from({ length: cells }, (_, k) => `st[${k}] += ${k + 1}`).join('; ')}; out[i] = st[0] } }
     export let run = (n) => { const st = new Int32Array(${cells}), out = new Float64Array(n); f(st, out, n); return st[${cells - 1}] + (n ? out[n - 1] : 0) }`
-  is(holds(wide(16)), true, 'sixteen cells')
-  is(holds(wide(17)), false, 'seventeen cells')
-  // a state of two beside fifteen coefficients, seventeen cells: the state is held, the coefficients are read where they are
+  is(holds(wide(32)), true, 'thirty-two cells')
+  is(holds(wide(33)), false, 'thirty-three cells')
+  // a state of two beside fifteen coefficients, seventeen cells: the state is held, the coefficients (an array only read: sixteen cells in all at most) are read where they are
   // (`f` calls itself, so no caller takes its body and its loops are its own)
   const beside = `const f = (st, co, out, n, d) => { if (d > 0) return f(st, co, out, n, d - 1); for (let i = 0; i < n; i++) { st[0] = st[0] * co[0] + ${Array.from({ length: 14 }, (_, k) => `co[${k + 1}]`).join(' + ')}; st[1] += st[0]; out[i] = st[1] } }
     const mk = (n, d) => d > 0 ? mk(n, d - 1) : new Float64Array(n)
@@ -385,6 +388,9 @@ test('loop cells: which loops hold their cells', () => {
   is(holds(beside), true, 'two cells stored into beside fifteen only read')
   const storesIn = (optimize) => loopsOf(funcWat(compile(beside, { optimize, wat: true }), 'f')).map(l => count(l, /\(f64\.store/g))
   ok(storesIn('speed').some(c => c === 1) && storesIn(CELLS_OFF).every(c => c === 3), 'a copy stores the output alone: the state is the array held')
+  // (pre-watr: the copy that stores the output alone still loads its fifteen coefficients)
+  const heldLoads = loopsOf(funcWat(compile(beside, { optimize: { level: 'speed', watr: false }, wat: true }), 'f')).filter(l => count(l, /\(f64\.store/g) === 1).map(l => count(l, /\(f64\.load/g))
+  ok(heldLoads.length > 0 && heldLoads.every(c => c >= 15), 'and reads the coefficients where they are: an array only read is held while the cells are sixteen in all')
   is(holds(THROWS.row), true, 'a table\'s row that may be missing: tested where the loop is entered')
   is(holds(THROWS.missing), true, 'an output that may be missing')
   is(holds(THROWS.rebound), false, 'a row the loop rebinds')
@@ -629,4 +635,177 @@ test('loop cells: a throw that leaves the program finds the elements stored', ()
       for (const r of [0, 1, 2, 5]) for (const n of [0, 1, 4]) is(state(ex, r, n), state(native, r, n), `${name} ${JSON.stringify(optimize)}: run(${r}, ${n})`)
     }
   }
+})
+
+// A cascade: a few stages a sample, each stage's state at `s * 2 + k`. Read with the stage loop written out, each
+// trip's `s * 2` a literal, the state of every stage is cells at literals, held across the samples.
+const CASCADE = `
+const cascade = (x, coeffs, state, out) => {
+  const n = x.length
+  for (let i = 0; i < n; i++) {
+    let v = x[i]
+    for (let s = 0; s < 4; s++) {
+      const c = s * 3, sb = s * 2
+      const y = coeffs[c] * v + coeffs[c + 1] * state[sb] - coeffs[c + 2] * state[sb + 1]
+      state[sb + 1] = state[sb]
+      state[sb] = y
+      v = y
+    }
+    out[i] = v
+  }
+}
+const fill = (x, coeffs) => {
+  for (let i = 0; i < x.length; i++) x[i] = ((i * 7919) % 201 - 100) / 64
+  for (let s = 0; s < 4; s++) { coeffs[s * 3] = 0.5 + s / 16; coeffs[s * 3 + 1] = 0.25 - s / 32; coeffs[s * 3 + 2] = 0.125 + s / 64 }
+}
+const total = (out, state) => {
+  let t = 0
+  for (let i = 0; i < out.length; i++) t = t * 0.5 + out[i] * (1 + (i & 3))
+  for (let i = 0; i < state.length; i++) t = t * 0.5 + (i + 2) * state[i]
+  return t
+}
+`
+const CASCADED = {
+  apart: `export let run = (n) => {
+    const x = new Float64Array(n), coeffs = new Float64Array(12), state = new Float64Array(8), out = new Float64Array(n)
+    fill(x, coeffs); cascade(x, coeffs, state, out)
+    return total(out, state) }`,
+  // the state over the coefficients' bytes: a stage's store is the next stage's coefficient
+  stateOverCoeffs: `export let run = (n) => {
+    const buf = new ArrayBuffer(160), x = new Float64Array(n), out = new Float64Array(n)
+    const coeffs = new Float64Array(buf, 0, 12), state = new Float64Array(buf, 16, 8)
+    fill(x, coeffs); cascade(x, coeffs, state, out)
+    return total(out, state) }`,
+  // the output over the state's bytes
+  outOverState: `export let run = (n) => {
+    const buf = new ArrayBuffer(64), x = new Float64Array(n < 8 ? n : 8), coeffs = new Float64Array(12)
+    const state = new Float64Array(buf, 0, 8), out = new Float64Array(buf, 0, x.length)
+    fill(x, coeffs); cascade(x, coeffs, state, out)
+    return total(out, state) }`,
+  // the input over the state's bytes: a sample read is a state stored
+  inOverState: `export let run = (n) => {
+    const buf = new ArrayBuffer(64), coeffs = new Float64Array(12), state = new Float64Array(buf, 0, 8)
+    const x = new Float64Array(buf, 0, n < 8 ? n : 8), out = new Float64Array(x.length)
+    fill(x, coeffs); cascade(x, coeffs, state, out)
+    return total(out, state) }`,
+  // one array as coefficients and state
+  same: `export let run = (n) => {
+    const x = new Float64Array(n), st = new Float64Array(12), out = new Float64Array(n)
+    fill(x, st); cascade(x, st, st, out)
+    return total(out, st) }`,
+  // a state one short: the last stage reads undefined and its store is dropped
+  short: `export let run = (n) => {
+    const x = new Float64Array(n), coeffs = new Float64Array(12), state = new Float64Array(7), out = new Float64Array(n)
+    fill(x, coeffs); cascade(x, coeffs, state, out)
+    return total(out, state) }`,
+}
+
+test('loop cells: a cascade\'s stages hold their state across the samples, through arrays apart and arrays that share bytes', () => {
+  for (const [name, tail] of Object.entries(CASCADED)) {
+    const src = CASCADE + tail, native = oracle(src).run
+    for (const optimize of [...levels(0, 1, 2, 3, 'size', 'speed'), CELLS_OFF, UNVERSIONED]) {
+      const wasm = jz(src, { optimize }).exports.run
+      for (const n of [0, 1, 2, 5, 8, 16, 100]) is(wasm(n), native(n), `${name} ${JSON.stringify(optimize)}: run(${n})`)
+    }
+  }
+  if (onKernel()) return
+  // pre-watr, `cascade` as the compiler wrote it: the loops that store the output
+  const loops = (optimize) => loopsOf(funcWat(compile(CASCADE + CASCADED.apart, { optimize: { ...optimize, watr: false }, wat: true }), 'cascade'))
+    .filter(l => l.includes('(f64.store'))
+  const held = loops({ level: 'speed' }), plain = loops(CELLS_OFF)
+  ok(plain.length > 0 && plain.every(l => count(l, /\(f64\.store/g) === 9), 'as written, each copy of the loop stores the eight state elements and the output a sample')
+  ok(held.some(l => count(l, /\(f64\.store/g) === 1), 'a copy holds the state in locals: it stores the output alone')
+  ok(held.some(l => count(l, /\(f64\.store/g) === 9), 'beside the loop as written, for arrays that share bytes')
+})
+
+// Eight stages of five coefficients and four state elements each (a biquad cascade): the plan leaves the stage
+// loop a loop (its own writing-out stops at fewer trips), so the cells' reading writes it out: thirty-two state
+// cells held across the samples, each stage's `s * 4` a literal.
+const BIQUADS = `
+const cascade = (x, coeffs, state, nStages, out) => {
+  const n = x.length
+  for (let i = 0; i < n; i++) {
+    let v = x[i]
+    for (let s = 0; s < nStages; s++) {
+      const c = s * 5, sb = s * 4
+      const b0 = coeffs[c + 0], b1 = coeffs[c + 1], b2 = coeffs[c + 2], a1 = coeffs[c + 3], a2 = coeffs[c + 4]
+      const x1 = state[sb + 0], x2 = state[sb + 1], y1 = state[sb + 2], y2 = state[sb + 3]
+      const y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+      state[sb + 0] = v
+      state[sb + 1] = x1
+      state[sb + 2] = y
+      state[sb + 3] = y1
+      v = y
+    }
+    out[i] = v
+  }
+}
+const fill = (x, coeffs) => {
+  for (let i = 0; i < x.length; i++) x[i] = ((i * 7919) % 201 - 100) / 64
+  for (let s = 0; s < 8; s++) { coeffs[s * 5] = 0.1 + s / 1024; coeffs[s * 5 + 1] = 0.2 - s / 2048; coeffs[s * 5 + 2] = 0.1; coeffs[s * 5 + 3] = -1.5 + s / 128; coeffs[s * 5 + 4] = 0.6 - s / 256 }
+}
+const total = (out, state) => {
+  let t = 0
+  for (let i = 0; i < out.length; i++) t = t * 0.5 + out[i] * (1 + (i & 3))
+  for (let i = 0; i < state.length; i++) t = t * 0.5 + (i + 2) * state[i]
+  return t
+}
+`
+// The stage loop left by a `break`, a stage skipped by a `continue`, a counter the body steps: no loop to write
+// out (a `break` of the stages would leave the samples, a stepped counter is no literal).
+const STAGED = {
+  left: ['', 'if (v > 0.25 && s > 2) break'],
+  skipped: ['if (v < -0.25 && s > 1) continue', ''],
+  stepped: ['', 'if (v > 0.125 && s < 6) s++'],
+}
+const staged = ([pre, post]) => BIQUADS.replace('const c = s * 5, sb = s * 4', pre + '\n      const c = s * 5, sb = s * 4').replace('      v = y\n', '      v = y\n      ' + post + '\n')
+const BIQUADED = {
+  apart: `export let run = (n) => {
+    const x = new Float64Array(n), coeffs = new Float64Array(40), state = new Float64Array(32), out = new Float64Array(n)
+    fill(x, coeffs); cascade(x, coeffs, state, 8, out)
+    return total(out, state) }`,
+  // the output over the state's bytes: a sample stored is a state element the next stage reads
+  outOverState: `export let run = (n) => {
+    const buf = new ArrayBuffer(256), x = new Float64Array(n < 32 ? n : 32), coeffs = new Float64Array(40)
+    const state = new Float64Array(buf, 0, 32), out = new Float64Array(buf, 0, x.length)
+    fill(x, coeffs); cascade(x, coeffs, state, 8, out)
+    return total(out, state) }`,
+  // the state over the coefficients' bytes
+  stateOverCoeffs: `export let run = (n) => {
+    const buf = new ArrayBuffer(640), x = new Float64Array(n), out = new Float64Array(n)
+    const coeffs = new Float64Array(buf, 0, 40), state = new Float64Array(buf, 64, 32)
+    fill(x, coeffs); cascade(x, coeffs, state, 8, out)
+    return total(out, state) }`,
+  // a state one short: the last stage's last element reads undefined and its store is dropped
+  short: `export let run = (n) => {
+    const x = new Float64Array(n), coeffs = new Float64Array(40), state = new Float64Array(31), out = new Float64Array(n)
+    fill(x, coeffs); cascade(x, coeffs, state, 8, out)
+    return total(out, state) }`,
+}
+
+test('loop cells: a loop of a few literal trips inside is read written out, and its elements at each trip held', () => {
+  for (const [name, tail] of Object.entries(BIQUADED)) {
+    const src = BIQUADS + tail, native = oracle(src).run
+    for (const optimize of [...levels(0, 1, 2, 3, 'size', 'speed'), CELLS_OFF, UNVERSIONED]) {
+      const wasm = jz(src, { optimize }).exports.run
+      for (const n of [0, 1, 2, 5, 31, 32, 33, 100]) is(wasm(n), native(n), `${name} ${JSON.stringify(optimize)}: run(${n})`)
+    }
+  }
+  for (const [name, edit] of Object.entries(STAGED)) {
+    const src = staged(edit) + BIQUADED.apart, native = oracle(src).run
+    ok(src.length > (BIQUADS + BIQUADED.apart).length + 10, `${name}: the stage loop is edited`)
+    for (const optimize of [...levels(0, 2, 3, 'speed'), CELLS_OFF]) {
+      const wasm = jz(src, { optimize }).exports.run
+      for (const n of [0, 1, 5, 33, 100]) is(wasm(n), native(n), `${name} ${JSON.stringify(optimize)}: run(${n})`)
+    }
+  }
+  if (onKernel()) return
+  // pre-watr: the loops that store through a float64, each by its stores and its loads
+  const loops = (optimize) => loopsOf(compile(BIQUADS + BIQUADED.apart, { optimize: { ...optimize, watr: false }, wat: true }))
+    .filter(l => l.includes('(f64.store')).map(l => [count(l, /\(f64\.store/g), count(l, /\(f64\.load/g)])
+  const held = loops({ level: 'speed' }), plain = loops(CELLS_OFF)
+  ok(plain.some(([st, ld]) => st === 33 && ld === 73) && !plain.some(([st, ld]) => st === 1 && ld === 41),
+    'as written, the sample loop stores the thirty-two state elements and the output, and loads them with the forty coefficients and the sample')
+  ok(held.some(([st, ld]) => st === 1 && ld === 41), 'a copy holds the state in locals: it stores the output alone and loads the coefficients and the sample')
+  ok(held.some(([st, ld]) => st === 33 && ld === 73), 'beside the loop as written, for arrays that share bytes')
 })

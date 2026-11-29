@@ -49,8 +49,9 @@
  * (optimize/static-scratch.js), which a test naming the arrays would end. An
  * array the loop only reads, apart from every store by proof, is left: its
  * reads leave the loop on their own (optimize/licm.js). A loop left with
- * nothing to test holds its cells where it stands, uncopied. At most 16 cells,
- * the arrays the loop stores into first, and 6 pairs.
+ * nothing to test holds its cells where it stands, uncopied. At most 32 cells
+ * of the arrays the loop stores into, taken first; an array it only reads
+ * while the cells are 16 at most in all; and 6 pairs.
  * Arrays, objects and strings are other storage. With a memory other threads
  * write nothing is held: a cell the loop left unwritten is stored back as read.
  * An integer cell is a word by its conversion. Speed tiers.
@@ -73,7 +74,8 @@ import { withBodyTypedFacts } from './flow-state.js'
 import { invalidateRewrittenBody } from './analyze/body-facts.js'
 import { representationProgramHasBigint } from './representation-plan.js'
 import { CONVERT } from './carry-elements.js'
-import { intExprRange } from '../static.js'
+import { intExprRange, constIntExpr } from '../static.js'
+import { smallConstForTripCount, containsNestedLoop, containsNestedClosure, containsDeclOf } from '../type/loop-unroll.js'
 import { scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND } from './analyze-scans.js'
 
 const isArr = Array.isArray
@@ -86,8 +88,10 @@ const NOT_HELD = /^(?:Big|Float16|Uint8Clamped)/
 // The integers an integer element holds, by its code.
 const RANGE = { 0: [-128, 127], 1: [0, 255], 2: [-32768, 32767], 3: [0, 65535], 4: [-2147483648, 2147483647] }
 const BIG = /^new\.Big/
-// The most tests of two arrays a loop's entry runs, and the most cells it holds.
-const MAX_PAIRS = 6, MAX_CELLS = 16
+// The most tests of two arrays a loop's entry runs; the most cells it holds of the arrays it stores into
+// (an element stored into waits behind a store every round, whatever holds it); and the most it holds in
+// all where it takes an array it only reads (a cell read is a load saved while a register holds it).
+const MAX_PAIRS = 6, MAX_CELLS = 32, READ_CELLS = 16
 // The operators of code that runs to its end, where its receivers are there and no BigInt meets a Number.
 const QUIET = new Set([';', '{}', ',', 'let', 'const', 'if', 'while', 'for', 'do', 'break', 'continue',
   'postfix', '?:', '&&', '||', '??', '__eager&&', '__eager||', '!', '~', 'u-', 'u+', '+1', '-1',
@@ -107,8 +111,9 @@ const heldCode = (ctor) => {
 }
 /** A name's typed constructor: the function's own record of it, or the one the summary holds every value of it to. */
 const ctorOf = (name, view) => typedStorageNameCtor(ctx, name) ?? view?.typedCtorOf(name) ?? null
-/** A non-negative integer literal's value, or null. */
-const cellOf = (x) => isArr(x) && x[0] == null && Number.isInteger(x[1]) && x[1] >= 0 ? x[1] : null
+/** The non-negative integer an index is wherever it is read (a literal, or constants' arithmetic: `sb + 1` of a
+ *  `const sb = 2 * 4` a written-out loop leaves), or null. */
+const cellOf = (x) => { const k = isArr(x) && x[0] == null ? x[1] : constIntExpr(x); return Number.isInteger(k) && k >= 0 ? k : null }
 const writesNames = (n, names) => some(n, x => MUTATE_OPS.has(x[0]) && names.has(x[1]), { skipArrow: false })
   || [...collectAllBoundNames(n)].some(x => names.has(x))
 /** A `Math` function of Numbers: it reads and writes no memory. */
@@ -202,6 +207,62 @@ function quietLoop(L, view) {
   return ok ? { acc, present } : null
 }
 
+// A loop of a few literal trips inside (`for (let s = 0; s < 8; s++)` over `state[s * 4 + k]`, a cascade's
+// stages per sample), written out for the reading: each trip's statements with its counter's literal, the
+// constants made of it folded (`const sb = s * 4`), its other names its own. The elements the trips reach
+// at `s * 4 + k` are then cells at literals, which the loop around them holds.
+const MAX_TRIPS = 16, MAX_WRITTEN = 2400
+const size = (n) => isArr(n) ? n.reduce((s, c, i) => i ? s + size(c) : s, 1) : 1
+/** `n` with each name a literal of `lits` (filled along the way: a `const` of an integer the literals make),
+ *  and each index of them folded. In place. */
+const folded = (n, lits) => {
+  if (typeof n === 'string') return lits.has(n) ? num(lits.get(n)) : n
+  if (!isArr(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return n
+  if (n[0] === '.' || n[0] === '?.') { n[1] = folded(n[1], lits); return n }
+  if (n[0] === 'let' || n[0] === 'const') {
+    for (let i = 1; i < n.length; i++) {
+      const d = n[i]
+      if (!isArr(d) || d[0] !== '=') continue
+      d[2] = folded(d[2], lits)
+      const v = n[0] === 'const' && typeof d[1] === 'string' ? constIntExpr(d[2]) : null
+      if (v != null && Number.isInteger(v) && !Object.is(v, -0)) lits.set(d[1], v)
+    }
+    return n
+  }
+  for (let i = 1; i < n.length; i++) n[i] = folded(n[i], lits)
+  if (n[0] === '[]' && n.length === 3) { const v = constIntExpr(n[2]); if (v != null && Number.isInteger(v) && v >= 0) n[2] = num(v) }
+  return n
+}
+/** A copy of loop `L` with the loops of a few literal trips inside it written out, or null where it has
+ *  none. `named(fresh, name)` takes each name a trip declares anew. */
+function writtenOut(L, named) {
+  let any = false
+  const trips = (f) => {
+    const count = smallConstForTripCount(f[1], f[2], f[3], MAX_TRIPS)
+    if (count == null || count < 2) return null
+    const name = f[1][1][1], body = f[4]
+    if (containsNestedLoop(body) || containsNestedClosure(body) || containsDeclOf(body, name) || writesNames(body, new Set([name]))) return null
+    if (some(body, n => n[0] === 'break' || n[0] === 'continue' || n[0] === 'return') || count * size(body) > MAX_WRITTEN) return null
+    const own = [...collectAllBoundNames(body)], list = []
+    for (let k = 0; k < count; k++) {
+      const ren = new Map()
+      for (const x of own) { const fresh = `${T}lu${freshId(ctx)}_${x}`; ren.set(x, fresh); named(fresh, x) }
+      list.push(['{}', folded(cloneWithSubst(body, new Map([[name, num(k)]]), ren), new Map())])
+    }
+    return ['{}', [';', ...list]]
+  }
+  const visit = (n) => {
+    if (!isArr(n) || n[0] === '=>') return
+    for (let i = 1; i < n.length; i++) {
+      const c = n[i], w = isArr(c) && c[0] === 'for' && c.length === 5 ? trips(c) : null
+      if (w) { n[i] = w; any = true } else visit(c)
+    }
+  }
+  const copy = cloneWithSubst(L, new Map(), new Map())
+  visit(copy)
+  return any ? copy : null
+}
+
 /** Whether `e` names `x` other than for its length. */
 const names = (e, x) => e === x || isArr(e) && !(e[0] === '.' && e[1] === x && e[2] === 'length') && e.some((c, i) => i > 0 && names(c, x))
 
@@ -233,7 +294,7 @@ function planOf(L, view, distinct, defOf) {
   const held = new Map()
   let count = 0
   for (const first of [true, false]) for (const [R, h] of fit) {
-    if (stored(R) !== first || count + h.cells.size > MAX_CELLS) continue
+    if (stored(R) !== first || count + h.cells.size > (first ? MAX_CELLS : READ_CELLS)) continue
     held.set(R, h)
     count += h.cells.size
   }
@@ -278,7 +339,14 @@ export function holdLoopCells(body, facts, distinct, reanalyze) {
   withBodyTypedFacts(facts, () => walkAst(body, { enter: (n, parent, index) => {
     if (n[0] === '=>' || n.cold === true) return false
     if (!(n[0] === 'for' && n.length === 5 || n[0] === 'while' && n.length === 3) || !parent || (parent[0] !== ';' && parent[0] !== '{}')) return
-    const plan = planOf(n, view, distinct, defOf)
+    let plan = planOf(n, view, distinct, defOf), H = n
+    if (!plan) {
+      // nothing held as written: read again with its inner loops of a few literal trips written out
+      const made = []
+      const U = writtenOut(n, (fresh, name) => { made.push(fresh); view?.alias(fresh, name, false) })
+      plan = U && planOf(U, view, distinct, defOf)
+      if (plan) H = U; else for (const x of made) view?.unalias(x)
+    }
     if (!plan) return   // (a loop inside it may hold its own)
     // the test: the receivers, the lengths the body does not prove, the arrays apart
     const tests = []
@@ -290,7 +358,7 @@ export function holdLoopCells(body, facts, distinct, reanalyze) {
       if (!typedIdxProven(R, num(last))) tests.push(['>', ['.', R, 'length'], num(last)])
     }
     for (const [R, S] of plan.pairs) tests.push(['()', '__typed_apart', [',', R, S]])
-    splits.push({ L: n, parent, p: index, plan, tests })
+    splits.push({ L: n, H, parent, p: index, plan, tests })
     return false
   } }))
   // (the length queries proved the body as it stands, under this analysis's facts)
@@ -331,7 +399,7 @@ export function holdLoopCells(body, facts, distinct, reanalyze) {
       a.holder[a.at] = ['=', c, fits(cell.code, value) ? value : HELD[cell.code](value)]
       if (!cell.back) cell.back = ['[]', cell.R, num(cell.k)]
     }
-    const held = ['{}', [';', ...cells.map(x => ['let', ['=', x.c, x.read]]), s.L, ...cells.filter(x => x.back).map(x => ['=', x.back, x.c])]]
+    const held = ['{}', [';', ...cells.map(x => ['let', ['=', x.c, x.read]]), s.H, ...cells.filter(x => x.back).map(x => ['=', x.back, x.c])]]
     s.parent[s.p] = s.tests.length ? ['if', s.tests.reduce((a, t) => ['&&', a, t]), held, ['{}', [';', s.written]]] : held
   }
   invalidateRewrittenBody(body)
