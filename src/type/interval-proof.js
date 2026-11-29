@@ -63,8 +63,8 @@ const within = (b, a) => !!b && (empty(b) && !b.nan || (empty(b) || b.lo >= a.lo
 // thresholds K - 1, K, K + 1: the nearest one the back edge has not passed
 // comes first, the verify pass deciding.
 const widen = (a, b, K = null) => nrValue(
-  b.lo < a.lo ? (K != null && b.lo >= K - 1 ? Math.min(b.lo, K + 1, Math.max(K - 1, Math.floor(b.lo))) : b.lo >= I32_MIN ? I32_MIN : -Infinity) : Math.min(a.lo, b.lo),
-  b.hi > a.hi ? (K != null && b.hi <= K + 1 ? Math.max(b.hi, K - 1, Math.min(K + 1, Math.ceil(b.hi))) : b.hi <= I32_MAX ? I32_MAX : Infinity) : Math.max(a.hi, b.hi),
+  b.lo < a.lo ? (K != null && b.lo >= K - 1 ? Math.min(b.lo, K + 1, Math.max(K - 1, Math.floor(b.lo))) : b.lo >= 0 ? 0 : b.lo >= I32_MIN ? I32_MIN : -Infinity) : Math.min(a.lo, b.lo),
+  b.hi > a.hi ? (K != null && b.hi <= K + 1 ? Math.max(b.hi, K - 1, Math.min(K + 1, Math.ceil(b.hi))) : b.hi <= 0 ? 0 : b.hi <= I32_MAX ? I32_MAX : Infinity) : Math.max(a.hi, b.hi),
   a.int && b.int, a.nz && b.nz, a.nan || b.nan, a.whole && b.whole)
 const opened = (v) => v.lo === -Infinity || v.lo === I32_MIN || v.hi === Infinity || v.hi === I32_MAX
 // A theorem that caps a name from above alone: no fact of its values but the cap.

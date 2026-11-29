@@ -1726,3 +1726,32 @@ test('interval proof: a hull the tests found versions its nest, whatever a word 
   const consts = (name) => new Set([...funcWat(wat, name).matchAll(/\(i64\.const (\d+)\)/g)].map(m => +m[1]))
   ok(!consts('wide').has(2 ** 29 - 1), 'the word operator over a field still bounds no guard')
 })
+
+// The widening join takes an end the back edge moved past the entry's to the word's end, and the
+// verify pass may then move the other end: a remainder's dividend of either sign answers both
+// signs. Zero is tried first for an end that moves toward it without crossing: a carried
+// remainder entered above zero (`let h = 1; … h = (h + 1) % 1000`) is held no less than zero, as
+// one entered at zero was, and one entered below it no more.
+test('interval proof: an end that moves toward zero stops there before the word\'s end', () => {
+  const prior = ctx.func
+  // (a loop no count bounds: nine trips would bound a fall by themselves)
+  const hull = (init, step) => {
+    const after = ['()', 'take', 'h'], bindings = new Map([['h', undefined]]), calls = new Map([[after, undefined]])
+    const body = [';', ['let', ['=', 'h', init]], ['while', ['()', 'more'], step], after]
+    try { ctx.func = createActiveFunction({ body }); scanIntervalIdx(body, () => null, { calls, bindings }) } finally { ctx.func = prior }
+    const v = bindings.get('h')
+    return v && [v.lo, v.hi, v.nz]
+  }
+  is(hull(1, ['=', 'h', ['%', ['+', 'h', 1], 1000]]), [0, 999, true], 'entered at 1: the lower end at zero')
+  is(hull(0, ['=', 'h', ['%', ['+', 'h', 1], 1000]]), [0, 999, true], 'entered at 0')
+  is(hull(5, ['=', 'h', ['%', ['+', 'h', 3], 4]]), [0, 5, true], 'a first back edge below the entry')
+  is(hull(1, ['=', 'h', ['%', ['+', ['*', 'h', 31], 7], 65521]]), [0, 65520, true], 'a product under the remainder')
+  is(hull(-1, ['=', 'h', ['u-', ['%', ['-', 1, 'h'], 8]]]), [-7, 0, false], 'entered below zero: the upper end at zero')
+  // (a count that falls while it is above zero, a word halved: neither passes zero)
+  is(hull(3, ['=', 'h', ['?:', ['>', 'h', 0], ['-', 'h', 1], 'h']]), [0, 3, true], 'a fall a test stops at zero')
+  is(hull(-3, ['=', 'h', ['?:', ['<', 'h', 0], ['+', 'h', 1], 'h']]), [-3, 0, true], 'a rise a test stops at zero')
+  is(hull(300, ['=', 'h', ['>>', 'h', 1]]), [0, 300, true], 'a word halved')
+  // (an end that goes on through zero goes to the word's end and then opens, as it did)
+  is(hull(3, ['=', 'h', ['-', 'h', 2]]), [-Infinity, 3, true], 'a fall through zero')
+  is(hull(-3, ['=', 'h', ['+', 'h', 2]]), [-3, Infinity, true], 'a rise through zero')
+})
