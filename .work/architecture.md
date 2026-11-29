@@ -5498,6 +5498,49 @@ Mutations (own/mutant-cells.sh, own/mutant-num.sh under the tools directory), 24
 
 The tree `n2` (on these commits): a Number a loop carries through a remainder by a constant stored as a word (`h = (h * 31 + a[i]) % 65521` 9.9 ns a round where 3.3, V8 3.3 to 3.4, on a loaded machine; an Adler sum 9.2 where 2.7, V8 2.6 to 2.7).
 
+## The land-c16 landing: a Number carried through a remainder as a word, and the silent cliff's gate in its first form (2026-11-29)
+
+Three commits on 92dbf91d4, the integrator's: `fccee20d0`, `9bdf709f2`, `8a618e6e5`. The first two are the numeric finding the land-c14 record left open (`%` on a Number a loop carries, three to four times V8's time); the third begins phase 15.
+
+### What landed
+
+`fccee20d0`, zero tried before the word's end in the proof's widening (src/type/interval-proof.js `widen`). A loop's invariant is found by a widening join, a verify pass and two narrowing passes; an end the back edge moved went straight to the word's end, and where the verify pass then moved the other end, that one went too: `let h = 1; … h = (h + 1) % 1000` came out [-997, 999] where the same loop entered at 0 was [0, 999]. An end that moves toward zero without passing it stops there first.
+
+`9bdf709f2`, the binding stored as a word. Three things stood between the proof and the storage: the walk that types a function's locals typed each write before any binding had its hull, and a float it made of a product or a remainder stayed one (a binding the proof holds to words now starts as a word again once the hulls are in, src/compile/analyze/body-facts.js); an element of a typed array of integers read inside its count had no range for the storage rule or the emitter (summary `typedReadRange`, from one table of the widths, layout.js `intElemSpan`, where the summary and the proof each had a copy); and a dividend no less than zero takes `i32.rem_u` by the divisor's magnitude (src/compile/emit/arithmetic.js), which the module's intervals now bound too (src/optimize/int-range.js).
+
+| the kernel, ns a round at the speed tier (three rounds, main and the tree alternating) | before | now | V8 |
+|---|---|---|---|
+| `h = (h * 31 + a[i]) % 65521` over bytes | 8.5 to 9.4 | 2.8 to 3.1 | 2.9 to 3.1 |
+| an Adler sum, two carried names | 7.6 to 8.6 | 2.2 to 2.4 | 2.3 to 2.4 |
+| `h = h * 10 % 1000003 + a[i]` | 8.3 to 9.4 | 3.6 to 4.1 | 3.7 to 4.1 |
+
+Level with V8, which reduces the same remainder the same way: the engine is the same. Where a value may be a fraction, -0, the NaN of a read past the end or past a word, the binding stays the Number it is.
+
+`8a618e6e5`, the silent cliff's gate (test/silent-cliffs.js, test/silent-cliffs.json): the plan's guarantee 4, "where a loop leaves the static path, an advisory names the place and the cause", had no gate and no measure. Each bench case is compiled at 'speed' and read before watr inlines; a row of the listing is a function whose loops call a helper that asks at run time what the compiler did not know (`__dyn_get…`, `__typed_idx…`, `__to_num`, `__cmp`, `__is_str_key`, `__ext_…`) while no advisory names the function. The listing only shrinks. Of the 105 cases, 22 hold such a function: 471 functions call a dynamic helper in a loop, an advisory names 83 of them, and the listing holds the other 388 with 3,037 calls (webaudio 166 functions and 2,044 calls, watr 109 and 445, the three.js cases 48 and 218, eleven cases ten calls or fewer). `__to_num`, 712 of the calls, has no advisory at all. Guarantee 4 holds today for under a fifth of the functions it speaks of. What the gate does not hold yet: an advisory answers for its whole function, not the call's line; a loop is any loop of the module; memory's helpers are no part of it; the corpus is the bench's alone.
+
+### The check
+
+The check on 8a618e6e5, every step exit 0, a step at a time at 5 processes: the listings rewritten first, the new one among them, none moved; the default leg 7,868 tests, level 3 armed 7,644, WASI 7,738, level 0 7,622, the self-compile gate 89, integration 241 of 242 with one skip, in 67 minutes; the examples a geomean of 1.68 against V8 both times, jz ahead on 25 of 25. On a fresh hosted compiler (39,426,923 bytes): the kernel's parity and oracle tests 19 of 19, test/remainder.js 17 of 17, test/interval-proof.js 66 of 66, test/int-narrow.js 51 of 51, test/flow-range.js 8 of 8. test262: 4,137 passing, 4,045 rejected as they must be, none failing, in 902 seconds. The generated suite whole, the gate in it: 352 of 352 in 1,087 seconds. The vectorizer's files and test/fixed-length.js under the sweep of levels: 354 tests, 24,792 assertions.
+
+The whole core suite ran on the first two commits' tree (`npm test`, 7,868 of 7,868, after the correction below), the quick tier 1,259 with the gate registered, the files of the work under the sweep of levels 569 tests, 121,424 assertions; the first commit alone 275 tests of the files near it and the quick tier 1,257. The bench corpus's bytes moved in 31 of 105 cases, 17 of them by their text alone (at 'speed' 2,002 bytes fewer in all: sdf 1,144, trace 792; upfirdn 151 more: a gcd's `a % b`, its operands now held integral, takes the i64 remainder inline where it called `__rem`). Timed in one lane, main and the tree alternating, three rounds: 30 cases within 0.968 to 1.018 of main.
+
+Mutations (own/mutant-n2.sh under the tools directory), 21 over seven files: 19 fail a test. The DataView's exclusion from the element span passes (no walk was found to value a DataView's subscript as an element); the proof asked of a binding before it is typed again passes (the storage decision after it asks the same of every word binding). The gate's three failure modes were checked by hand on an edited listing.
+
+### Found on the way
+
+- The first run of the whole suite on the work failed one test that was no pin: the width's span of a typed array's element answered ahead of the hull of the array's writers (`a[i & 15]` of an Int32Array holding 0 to 15), and a square of it was a float product again (test/audit-regressions.js). The hull is asked first; a mutation holds the order.
+- `x % 16384` of a counter no less than zero is the unsigned remainder, which is a mask: two pins that asked for `i32.rem_s` are re-aimed (test/perf.js, test/flow-range.js).
+
+### Found, not fixed
+
+- The bench's upfirdn runs in one of two modes, about 1,035 and 1,390 µs, on main and on the tree alike (nine runs each: main five in the fast and four in the slow, the tree four and five; its three-round lane ratio came out 1.330 and a six-round one 0.782). The module's hot loops are the same text on both. Cause not found: a case whose time is one of two says little in any lane until it is.
+- The silent cliff's listing is the work left of guarantee 4: 388 functions. The first of it is an advisory that does not exist (a conversion of a value of no known kind, `__to_num`) and the positions of calls, so an advisory answers for a line and not a function.
+- The earlier lists stand.
+
+### Next
+
+Phase 15 goes on by shrinking the listing. The numeric items measured and not built: sums of integer expressions in lanes (`s += a[i] * b[i]` over bytes, 1.3 ns an element with no lanes); one reading of a loop for the `while` and the `for` in the versioning; the stencil's addresses, which are watr's to reduce (the land-c15 record). Phase 11's reference run, whose evidence the claims gate has waited for since the rivals' releases moved, comes after this landing's CI.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

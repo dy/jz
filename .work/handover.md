@@ -1245,3 +1245,15 @@ fa3cf0fa8 str-a    the two commits as made and checked, on b59fa3bf6 (a sum of t
           work-x, while-b   removed. The `while` written as its `for` is in tools/keep/while-b-commit.patch and
                    while-b-full.patch; it waits for the versioning to read both spellings one way (the record's findings).
 ```
+
+## Branches of the land-c16 landing (2026-11-29)
+
+```
+8a618e6e5 n2       the three commits as made and checked, on 92dbf91d4 (zero tried before the word's end in the proof's
+                   widening; a Number carried through a remainder by a constant stored as a word; the silent cliff's gate
+                   and its listing); main after the landing but for the record. Deleted with its worktree.
+          n2m, cliff, n5, while-b   helper and trial trees of the day, removed: the mutants' copy, the gate's first tree,
+                   the base-anchoring trial (the land-c15 record's finding), the `while` as its `for` (two patches kept
+                   under tools/keep).
+```
+No branch but main and release-1.0 is left, and no worktree but the main checkout.
