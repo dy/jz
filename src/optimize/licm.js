@@ -1023,6 +1023,7 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
   const hardOpCache = new Map()
   const consts = constLocals(fn, bodyStart)
   const fixedLoad = fixedTypedLoad(fn)
+  let types = null
   // Parent links are an occurrence proof, not a function-wide load license.
   // A moved read can climb inner loops only while its owning loop remains a
   // strict ancestor of the destination. Missing/rebuilt metadata fails closed.
@@ -1058,10 +1059,52 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
       } : null
       const { pureGiven, hasV128 } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays: presentOf(loop), presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, fixedLoad, scopedLoad })
       const arith = !hasV128 && (nested || everyLoop)
-      return (node, bound) => !constTree(node) &&
+      const moves = (node, bound) => !constTree(node) &&
         (hasHardOp(node, hardOpCache) || isPtrBaseDecode(node) || arith && doesWork(node) && !foldsToConst(node, consts)) && pureGiven(node, bound)
+      // A load taken out of the loop is a Number the loop holds: with room in the registers it is a
+      // load saved a round, past them a stack slot (the same load) that may take the register of a
+      // value the loop carries. A loop already holding HELD_NUMBERS takes none out: a cascade whose
+      // thirty-two state elements are locals kept its forty coefficients' loads out too, seventy-two
+      // values live a sample, and ran 1.15 of the time it took with every element in memory.
+      let room = null
+      const taken = new Set()
+      return (node, bound) => {
+        if (!moves(node, bound)) return false
+        if (node[0] !== 'f64.load' && node[0] !== 'f32.load') return true
+        const key = keyOf(node)
+        if (taken.has(key)) return true
+        room ??= HELD_NUMBERS - heldNumbers(loop, types ??= localTypes(fn, bodyStart))
+        if (room <= 0) return false
+        room--
+        taken.add(key)
+        return true
+      }
     },
   })
+}
+// The Numbers a loop may hold in registers before a load taken out of it stops paying: V8 allocates
+// 28 float registers on arm64 and 15 on x64, less what a round's own arithmetic takes.
+const HELD_NUMBERS = 24
+const keyOf = (n) => Array.isArray(n) ? '(' + n.map(keyOf).join(' ') + ')' : String(n)
+const localTypes = (fn, bodyStart) => {
+  const types = new Map()
+  for (let i = 2; i < bodyStart; i++) { const d = fn[i]; if (Array.isArray(d) && (d[0] === 'param' || d[0] === 'local') && typeof d[1] === 'string') types.set(d[1], d[2]) }
+  return types
+}
+/** The float locals a round of `loop` reads before it writes them: the values it carries from the
+ *  round before and the ones it holds unchanged. A local written first is the round's own. */
+const heldNumbers = (loop, types) => {
+  const first = new Map()
+  const walk = (n) => {
+    if (!Array.isArray(n)) return
+    if (n[0] === 'local.get') { if (!first.has(n[1])) first.set(n[1], true); return }
+    for (let i = 1; i < n.length; i++) walk(n[i])
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && !first.has(n[1])) first.set(n[1], false)
+  }
+  walk(loop)
+  let count = 0
+  for (const [name, read] of first) if (read && (types.get(name) === 'f64' || types.get(name) === 'f32')) count++
+  return count
 }
 
 /**

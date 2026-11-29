@@ -891,3 +891,46 @@ export let h = () => { for (let i = 0; i < a.length; i += 3) { m.apply(a, i); ot
     for (const k of ['f', 'h']) is(e[k](), want[k](), `${k} after it O${level}`)
   }
 })
+
+// A load taken out of a loop is a Number the loop holds from then on. With room in the registers it is a
+// load saved a round; past them it is a stack slot, the same load, and may take the register of a value
+// the loop carries. A loop already holding 24 Numbers takes no load out, and one below takes out what
+// brings it there (optimize/licm.js HELD_NUMBERS: V8 allocates 28 float registers on arm64, 15 on x64).
+test('a loop holding more Numbers than the registers keeps its loads in it', () => {
+  // n Numbers carried, each fed a load from an address of its own no store of the loop reaches
+  const seq = (n, f) => Array.from({ length: n }, (_, k) => f(k)).join(' ')
+  const build = (n) => {
+    const ast = parseWat(`(module (memory (export "memory") 1)
+      (func $f (export "f") ${seq(n, k => `(param $c${k} i32)`)} (param $dst i32) (param $len i32) (result f64)
+        ${seq(n, k => `(local $a${k} f64)`)} (local $t0 f64) (local $t1 f64) (local $t2 f64) (local $i i32)
+        (block $out (loop $loop
+          (br_if $out (i32.ge_s (local.get $i) (local.get $len)))
+          ;; three Numbers of the round's own: written before they are read
+          (local.set $t0 (f64.convert_i32_s (local.get $i)))
+          (local.set $t1 (f64.mul (local.get $t0) (f64.const 0.25)))
+          (local.set $t2 (f64.add (local.get $t0) (local.get $t1)))
+          ${seq(n, k => `(local.set $a${k} (f64.add (f64.mul (local.get $a${k}) (f64.const 0.5)) (f64.load (local.get $c${k}))))`)}
+          ;; a load of an address read above: the same Number, held once
+          (local.set $a0 (f64.add (local.get $a0) (f64.mul (local.get $t2) (f64.load (local.get $c0)))))
+          (f64.store (local.get $dst) (local.get $a0))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $loop)))
+        (f64.add (local.get $a0) (local.get $a${n - 1}))))`)
+    const fn = findFunc(ast, '$f')
+    fn.distinctParams = new Set([...Array.from({ length: n }, (_, k) => '$c' + k), '$dst'])
+    return { ast, fn }
+  }
+  const answer = (ast, n) => {
+    const { f, memory } = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ast))).exports
+    const cells = new Float64Array(memory.buffer)
+    for (let k = 0; k < n; k++) cells[k] = 1 / (k + 2)
+    return f(...Array.from({ length: n }, (_, k) => k * 8), 4096, 7)
+  }
+  // (n + 1 loads: the first address is read twice)
+  for (const [n, left, what] of [[4, 0, 'its four addresses are read once, before the loop'], [20, 16, 'four addresses leave the loop (five loads), sixteen stay'], [24, 25, 'every load stays'], [30, 31, 'every load stays']]) {
+    const before = answer(build(n).ast, n), moved = build(n)
+    hoistInvariantLoop(moved.fn)
+    is(loopCount(moved.fn, x => x[0] === 'f64.load'), left, `${n} carried: ${what}`)
+    is(answer(moved.ast, n), before, `${n} carried: the same answer`)
+  }
+})
