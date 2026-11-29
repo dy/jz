@@ -1755,3 +1755,21 @@ test('interval proof: an end that moves toward zero stops there before the word\
   is(hull(3, ['=', 'h', ['-', 'h', 2]]), [-Infinity, 3, true], 'a fall through zero')
   is(hull(-3, ['=', 'h', ['+', 'h', 2]]), [-3, Infinity, true], 'a rise through zero')
 })
+
+// An element of a float array is a float. The integers a typed array's element holds
+// (layout.js intElemSpan) are the integer widths' alone: a half float rides the 16-bit
+// code and a double the widest, and either valued as its width's integers would round
+// nothing, truncate nothing and leave no remainder by one.
+test('interval proof: an element of a float array is no integer', () => {
+  const kernel = (ctor, value) => `(n, k) => { const a = new ${ctor}(n); for (let i = 0; i < n; i++) a[i] = ${value}
+    let s = 0; for (let i = 0; i < a.length; i++) { const x = a[i]; s += Math.floor(x) + (x | 0) + (x === Math.trunc(x) ? 1 : 0) + x % 1 } return s }`
+  const src = `export let doubles = ${kernel('Float64Array', '(i + k) * 0.75')}
+    export let singles = ${kernel('Float32Array', '(i + k) * 0.75 - 3')}
+    export let halves = ${kernel('Float16Array', '(i + k) * 0.75')}`
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = jz(src, { optimize }).exports
+    for (const name of ['doubles', 'singles', 'halves']) for (const [n, k] of [[0, 0], [1, 1], [7, 0], [300, 3]])
+      is(m[name](n, k), host[name](n, k), `${name}(${n}, ${k}) at ${optimize}`)
+  }
+})

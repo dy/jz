@@ -1110,3 +1110,22 @@ test('int-range: a sum of two integers of any magnitude may be an infinity', () 
   is(sums[1]?.int, true, 'a widened integer and a literal sum to an integer')
   is(sums[1]?.hi, Infinity, 'of any magnitude')
 })
+
+// An unsigned remainder by a positive constant is below it, whatever word the dividend is; of a
+// dividend no less than zero and below the divisor it is the dividend. A divisor past 2^31 reads
+// as a negative literal, and one no constant names bounds nothing.
+test('int-range: an unsigned remainder by a positive constant is below it', () => {
+  const read = (expr) => {
+    const ir = parseWat(`(module (func $f (param $x i32) (param $b i32) (result i32) (i32.popcnt ${expr})))`)
+    const fn = ir[1], find = n => !Array.isArray(n) ? null : n[0] === 'i32.popcnt' ? n : n.reduce((r, c) => r ?? find(c), null)
+    const v = intRanges(fn, 5)?.av.get(find(fn)[1])
+    return v ? [v.lo, v.hi] : null
+  }
+  const word = [-2147483648, 2147483647]
+  is(read('(i32.rem_u (local.get $x) (i32.const 1000))'), [0, 999], 'any word by 1000')
+  is(read('(i32.rem_u (i32.and (local.get $x) (i32.const 255)) (i32.const 1000))'), [0, 255], 'a dividend below the divisor')
+  // (-5 read unsigned is 4294967291, whose remainder is 291: a signed interval's end is no bound)
+  is(read('(i32.rem_u (i32.sub (i32.and (local.get $x) (i32.const 7)) (i32.const 5)) (i32.const 1000))'), [0, 999], 'a dividend that may be negative')
+  is(read('(i32.rem_u (local.get $x) (i32.const -7))'), word, 'a divisor past 2^31')
+  is(read('(i32.rem_u (local.get $x) (local.get $b))'), word, 'a divisor no constant names')
+})

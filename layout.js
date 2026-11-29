@@ -169,6 +169,17 @@ export const DYN_CACHE_EMPTY = 1
 export const TYPED_ELEM_NAMES = ['Int8Array', 'Uint8Array', 'Int16Array', 'Uint16Array',
   'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array']
 
+/** The integers an element of an integer typed array holds, `[lo, hi]` by its
+ *  aux: its width's, signed or not (a clamped byte's are a byte's). null for a
+ *  float (a half float rides the 16-bit code), a BigInt (the code of the widest
+ *  float), a DataView, and for an aux that names no one constructor (the
+ *  summary's several: every bit set, or all but one, a float's code either way). */
+export const intElemSpan = (aux) => {
+  if (aux == null || (aux & 7) > 5 || aux & (TYPED_ELEM_F16_FLAG | DATA_VIEW_FLAG)) return null
+  const bits = 8 << ((aux & 7) >> 1)
+  return aux & 1 ? [0, 2 ** bits - 1] : [-(2 ** (bits - 1)), 2 ** (bits - 1) - 1]
+}
+
 /** Encode element-type name (+ optional view/bigint flags) to PTR.TYPED aux bits. */
 export function encodeTypedElemAux(name, isView = false) {
   const et = TYPED_ELEM_CODE[name]

@@ -854,7 +854,10 @@ export const arithmeticOps = {
             ? typed(['i32.trunc_sat_f64_s', toNumF64(a, va)], 'i32') : null
       if (pa) {
         const divisor = ['i32.const', litVal(vb) | 0]
-        if (range && range[0] >= 0) return typed(['i32.rem_s', pa, divisor], 'i32')
+        // (a dividend no less than zero has no sign to keep: the unsigned remainder by the divisor's
+        // magnitude, which an engine takes by a multiply-high and a shift with no correction for a
+        // negative quotient; the intervals of the module cannot find a carried dividend's sign again)
+        if (range && range[0] >= 0) return typed(['i32.rem_u', pa, ['i32.const', Math.abs(litVal(vb))]], 'i32')
         // An exact negative multiple produces -0 in JS. Preserve the original
         // dividend once, including calls, while computing the remainder in i32.
         const t = `$${tempI32('rem')}`

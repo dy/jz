@@ -210,14 +210,18 @@ export function intExprRange(n, nameRange = null) {
   // A present typed element retains the all-writers hull proved for its
   // receiver. A possible miss is undefined, not an integer in that hull.
   if (op === '[]' && n.length === 3 && typeof n[1] === 'string') {
-    // (an element of a dense array of words, read inside its length: summary wordReadRange)
-    const words = ctx.summary?.at(ctx.func.current)?.wordReadRange?.(n)
+    // (an element of a dense array of words read inside its length: summary wordReadRange)
+    const view = ctx.summary?.at(ctx.func.current), words = view?.wordReadRange?.(n)
     if (words) return words
     const rep = repOf(n[1]), range = rep?.arrayElemRange
-    if (!range) return null
-    const len = ctx.func?.typedLen?.get(n[1]) ?? rep.arrayLen
-    const index = intExprRange(n[2], nameRange)
-    return len != null && index && index[0] >= 0 && index[1] < len ? range : null
+    if (range) {
+      const len = ctx.func?.typedLen?.get(n[1]) ?? rep.arrayLen
+      const index = intExprRange(n[2], nameRange)
+      if (len != null && index && index[0] >= 0 && index[1] < len) return range
+    }
+    // (no hull of its writers: a typed array's integers are its width's, where the summary
+    // holds the read inside the count, typedReadRange)
+    return view?.typedReadRange?.(n) ?? null
   }
   // A typed array's `.length` (element count) is bounded by wasm32's own hard
   // linear-memory ceiling: a SINGLE allocation can span at most the whole

@@ -356,3 +356,61 @@ test('remainder: by one is the value less its truncation, exact for every Number
   }
   ok(/call \$__rem/.test(funcWat(wat(src, { optimize: { level: 'size', watr: false } }), 'one')), 'the size tier keeps its one call')
 })
+
+// A Number a loop carries through a remainder by a constant (a checksum, a hash, a generator's
+// state: `h = (h * 31 + a[i]) % 65521`) is a word where every value it takes is one. The proof
+// holds it between zero and the divisor (type/interval-proof.js: zero is tried before the word's
+// end for an end that moves toward it), an element of a typed array of integers read inside its
+// count is its width's (summary typedReadRange), the binding the walk typed before it had its
+// hull is stored as a word again (analyze/body-facts.js finalizeLocals), and a dividend no less
+// than zero takes the unsigned remainder. Where a value may be a fraction, -0, the NaN of a miss
+// or past a word, the binding stays the Number it is.
+const fill = (ctor, value) => `const a = new ${ctor}(n); for (let i = 0; i < n; i++) a[i] = ${value}`
+const BYTES = fill('Uint8Array', 'Math.imul(i + k, 2654435761) >>> 24')
+const CARRIED_WORDS = {
+  hash: [1, `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 31 + a[i]) % 65521; return h`],
+  sum: [1, `${BYTES}; let h = 0; for (let i = 0; i < a.length; i++) h = (h + a[i]) % 1000; return h`],
+  adler: [2, `${BYTES}; let x = 1, y = 0; for (let i = 0; i < a.length; i++) { x = (x + a[i]) % 65521; y = (y + x) % 65521 } return y * 65536 + x`],
+  shorts: [1, `${fill('Uint16Array', 'Math.imul(i + k, 2654435761) >>> 16')}; let h = 2; for (let i = 0; i < a.length; i++) h = (h * 3 + a[i]) % 46337; return h`],
+  generator: [1, `let s = 7; for (let i = 0; i < n; i++) s = (s * 75 + 74) % 65537; return s + k`],
+  fromZero: [1, `let s = 0; for (let i = 0; i < n; i++) s = (s * 75 + 74) % 65537; return s + k`],
+  below: [1, `let h = 5; for (let i = 0; i < n; i++) h = (h + 3) % 6; return h + k`],
+  // (by a negative divisor: the remainder by its magnitude, as the answers show)
+  negated: [1, `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 31 + a[i]) % -65521; return h`],
+}
+const CARRIED_NUMBERS = {
+  // (an exact negative multiple leaves -0, which no word holds)
+  signed: `${fill('Int8Array', '(i * 7 + k) % 15 - 7')}; let h = 0; for (let i = 0; i < a.length; i++) h = (h * 3 + a[i]) % 7; return h`,
+  fraction: `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 0.5 + a[i]) % 65521; return h`,
+  minusZero: `${BYTES}; let h = -0; for (let i = 0; i < a.length; i++) h = (h + a[i]) % 9; return h`,
+  past: `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 65536 + a[i]) % 65521; return h`,
+  // (the read past the end is undefined: NaN from there on)
+  miss: `${BYTES}; let h = 1; for (let i = 0; i <= a.length; i++) h = (h * 31 + a[i] + 1) % 65521; return h`,
+  written: `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) { h = (h * 31 + a[i]) % 65521; if (i === k) h = 0.5 } return h`,
+  wide: `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 31 + a[i]) % 2147483647; return h`,
+  unsigned: `${fill('Uint32Array', 'Math.imul(i + k, 2654435761) >>> 0')}; let h = 1; for (let i = 0; i < a.length; i++) h = (h + a[i] + 1) % 65521; return h`,
+  floats: `${fill('Float64Array', '(i + k) * 0.75')}; let h = 1; for (let i = 0; i < a.length; i++) h = (h + a[i]) % 65521; return h`,
+}
+test('remainder: a Number a loop carries through a remainder by a constant is a word', () => {
+  const bodies = { ...Object.fromEntries(Object.entries(CARRIED_WORDS).map(([name, [, body]]) => [name, body])), ...CARRIED_NUMBERS }
+  const src = Object.entries(bodies).map(([name, body]) => `export let ${name} = (n, k) => { ${body} }`).join('\n')
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = run(src, { optimize })
+    for (const name of Object.keys(bodies)) for (const n of [0, 1, 2, 7, 300, 5000]) for (const k of [0, 3]) {
+      const got = m[name](n, k), want = host[name](n, k)
+      ok(Object.is(got, want), `${name}(${n}, ${k}) at ${optimize}: ${Object.is(got, -0) ? '-0' : got}, the host ${Object.is(want, -0) ? '-0' : want}`)
+    }
+  }
+  if (belowOpt(2)) return
+  for (const optimize of levels(2, 3, 'speed')) {
+    const text = wat(src, { optimize: { level: optimize, watr: false } })
+    for (const [name, [count]] of Object.entries(CARRIED_WORDS)) {
+      const f = funcWat(text, name)
+      ok(!/\(f64\.div|call \$__rem/.test(f), `${name}: no float division and no call at ${optimize}`)
+      // (a loop bounded by a parameter is written twice, for a counter that is a word and one that is not)
+      ok((f.match(/\(i32\.rem_u/g) || []).length >= count, `${name}: the unsigned remainder of words at ${optimize}`)
+      ok(!/\(i32\.rem_s|\(i64\.rem_/.test(f), `${name}: no other remainder at ${optimize}`)
+    }
+  }
+})

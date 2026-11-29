@@ -23,7 +23,7 @@ import {
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, typedCtorRawOf, intExprRange, staticObjectProps } from '../static.js'
-import { typedElemAux, TYPED_ELEM_F16_FLAG, TYPED_ELEM_BIGINT_FLAG } from '../../layout.js'
+import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
 import { idxKey, redeclaresName, collectDecls, isUnitDecrement, maxAdvanceBudget, minAdvanceBudget, maxMovementBudget, scanBoundedLoops } from './canonical-bounds.js'
@@ -1854,12 +1854,7 @@ function ivMonotoneInc(node, iv) {
   return true
 }
 // The numbers an integer element of a typed array holds: its width's, signed or not.
-const elementNumbers = (ctor) => {
-  const aux = typedElemAux(ctor)
-  if (aux == null || (aux & 7) > 5 || aux & (TYPED_ELEM_F16_FLAG | TYPED_ELEM_BIGINT_FLAG)) return null
-  const bits = 8 << ((aux & 7) >> 1)
-  return aux & 1 ? nrInts(0, 2 ** bits - 1) : nrInts(-(2 ** (bits - 1)), 2 ** (bits - 1) - 1)
-}
+const elementNumbers = (ctor) => { const s = intElemSpan(typedElemAux(ctor)); return s && nrInts(s[0], s[1]) }
 
 /** The element counts and the parameters' ranges of the current function: the
  *  lens and entry state of its walks. */

@@ -62,7 +62,7 @@ import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
 import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue } from '../ast.js'
-import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
+import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
@@ -1020,14 +1020,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // one, a typed array's element by its width (a miss reads undefined, which
   // ToInt32 and ToUint32 take for 0, inside every width's span).
   const WORD_OPS = new Set(['&', '|', '>>>', '>>', '<<'])
-  const TYPED_SPANS = [[-128, 127], [0, 255], [-32768, 32767], [0, 65535], [-0x80000000, 0x7fffffff], [0, 0xffffffff]]
   const wordSpanOf = (e, scope, integral) => {
     if (Array.isArray(e) && e[0] === '=' && e.length === 3 && typeof e[1] === 'string') return wordSpanOf(e[2], scope, integral)
     if (Array.isArray(e) && e[0] === 'u+' && e.length === 2) return wordSpanOf(e[1], scope, integral)
     if (Array.isArray(e) && e[0] === '[]' && e.length === 3 && typeof e[1] === 'string') {
       const key = keyOf(e[1], scope ?? MODULE), k = key === null ? K.NONE : kinds[key] ?? K.NONE
-      const aux = tagOf(core(k)) === K.TYPED ? typedAux(k) : UNKNOWN
-      if (aux !== UNKNOWN && !(aux & (TYPED_ELEM_BIGINT_FLAG | TYPED_ELEM_F16_FLAG | DATA_VIEW_FLAG)) && (aux & 7) < 6) return TYPED_SPANS[aux & 7]
+      const span = tagOf(core(k)) === K.TYPED ? intElemSpan(typedAux(k)) : null
+      if (span) return span
     }
     return spanOf(e, scope, integral)
   }

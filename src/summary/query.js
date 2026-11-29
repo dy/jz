@@ -4,7 +4,7 @@
  * call.
  */
 import { ACCESSOR_GET, ACCESSOR_SET, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
-import { encodeTypedElemAux, ctorFromElemAux, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
+import { encodeTypedElemAux, ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
 import { typedElementKey } from '../typed-provenance.js'
@@ -608,6 +608,7 @@ export function summaryQueries(facts, internal = false) {
     // Public emission helpers close over this scope too; create them only for
     // published readers, after the solver has settled the facts.
     if (internal) return { kindOfExpr, calleeOf, keyOfName: keyOf }
+    const presentTyped = n => Array.isArray(n) && n[0] === '[]' && tagOf(kindOfExpr(n[1])) === K.TYPED && typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) && (typedReadPresent(scope, n, keyOf) || presentReads.has(n))
     return {
       kindOf: name => pub(readKind(name)), kindOfExpr: e => pub(kindOfExpr(e)), calleeOf, keyOfName: keyOf,
       // a binding that mixes a primitive with an array (the solver's lazy join): a loop reading it versions on the array
@@ -791,7 +792,10 @@ export function summaryQueries(facts, internal = false) {
       paramRangesOf: name => paramRanges.get(name)?.ranges ?? null,
       // A typed element read the summary holds inside the array's count: its
       // index needs no bounds test and its value is never the undefined of a miss.
-      presentTypedRead: n => Array.isArray(n) && n[0] === '[]' && tagOf(kindOfExpr(n[1])) === K.TYPED && typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) && (typedReadPresent(scope, n, keyOf) || presentReads.has(n)),
+      presentTypedRead: presentTyped,
+      // The integers such a read finds in an array of integers of one width
+      // (layout.js intElemSpan): `[lo, hi]`, never -0; null for any other read.
+      typedReadRange: n => presentTyped(n) ? intElemSpan(typedAux(kindOfExpr(n[1]))) : null,
       // An array element read the summary holds inside the array's length (a
       // counter its loop bounds by that length, the length left alone or grown):
       // no bounds test, no miss.

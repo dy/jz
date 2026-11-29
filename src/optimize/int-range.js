@@ -985,6 +985,11 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
         if (k == null || k === 0) return op === 'i32.rem_s' ? I32 : null
         return ofNum(nrBinary('%', numOf(a && !a.of ? a : op === 'i32.rem_s' ? I32 : INTEGER, true), nrPoint(k)), true)
       }
+      // (an unsigned remainder by a positive constant is below it, whatever the dividend's word)
+      case 'i32.rem_u': {
+        const k = numConst(y)
+        return k > 0 ? val(0, a && a.lo >= 0 ? Math.min(a.hi, k - 1) : k - 1) : I32
+      }
       case 'i32.div_s': case 'i64.div_s': {
         const k = numConst(y), v = a ?? (op === 'i32.div_s' ? I32 : null)
         if (k == null || k === 0 || k === -1 || !v) return op === 'i32.div_s' ? I32 : null

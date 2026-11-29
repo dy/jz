@@ -199,6 +199,11 @@ function refineStorageFacts(body, facts, cache) {
 }
 
 function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBlind) {
+  // The walk typed each write before the bindings had their hulls: a product or a remainder of
+  // a name it could not bound yet was a float, and its binding with it. A binding every value
+  // of which is a word over its lifetime (the proof's) starts as one again; the widening
+  // below holds it to that only where each of its writes is a word under the hulls.
+  if (lifetimes) for (const [name, type] of locals) if (type === 'f64' && nrWord(lifetimes.get(name))) locals.set(name, 'i32')
   const unsignedLocals = narrowUint32(body, locals, e => e[0] === '[]' &&
     typeof e[1] === 'string' && (typedElemAux(typedStorageNameCtor(ctx, e[1], locals)) & 7) === 5 && presentNodes.has(e))
   for (const nm of unsignedLocals) updateRep(nm, { unsigned: true })
