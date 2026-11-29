@@ -1257,3 +1257,12 @@ fa3cf0fa8 str-a    the two commits as made and checked, on b59fa3bf6 (a sum of t
                    under tools/keep).
 ```
 No branch but main and release-1.0 is left, and no worktree but the main checkout.
+
+## Branches of the land-c17 landing (2026-11-29)
+
+```
+6f5c97b33 adv      the two commits as made and checked, on cd3654842 (the listing's calls each round told from the ones
+                   under a test's arm; a counter at or past a Number compared as words); main after the landing but for
+                   the record. Deleted with its worktree.
+```
+No branch but main and release-1.0 is left, and no worktree but the main checkout.

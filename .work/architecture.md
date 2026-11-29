@@ -5541,6 +5541,48 @@ Mutations (own/mutant-n2.sh under the tools directory), 21 over seven files: 19 
 
 Phase 15 goes on by shrinking the listing. The numeric items measured and not built: sums of integer expressions in lanes (`s += a[i] * b[i]` over bytes, 1.3 ns an element with no lanes); one reading of a loop for the `while` and the `for` in the versioning; the stencil's addresses, which are watr's to reduce (the land-c15 record). Phase 11's reference run, whose evidence the claims gate has waited for since the rivals' releases moved, comes after this landing's CI.
 
+## The land-c17 landing: a ring's wrap test compared as words, and the listing's calls told apart (2026-11-29)
+
+Two commits on cd3654842, the integrator's: `a4de2c436` and `6f5c97b33`.
+
+### What landed
+
+`6f5c97b33`, a counter at or past a Number the loop leaves alone compared as words (src/optimize/licm.js `narrowLoopBound`). The pass snapped the threshold of `i < n` and `i <= n` once, to compare in 64 bits; it did not read the two relations a ring's wrap is written with, `if (j >= n) j = 0` and `if (j > n)`, and the test converted the counter and compared floats each round, on the chain the index carries. Each of the four comparisons is now read with the counter on either side: `i >= n` is `i >= ceil(n)`, `i > n` is `i > floor(n)`, a NaN above every counter. Found from a note of the audio plugins' session, that their rings wrap by a name; the wrap by a test is the other way the same ring is written.
+
+| a running window over 65,536 samples, ns a round at the speed tier (three rounds, main and the tree alternating) | before | now | V8 |
+|---|---|---|---|
+| `j++; if (j >= win) j = 0` | 3.38 to 3.43 | 1.04 to 1.06 | 1.01 to 1.02 |
+| `j = (j + 1) % win` | 1.05 | 1.05 | 3.02 |
+
+`a4de2c436`, the silent cliff's listing tells a call a loop makes each round from one under a test's arm (test/silent-cliffs.js). The gate's first form counted every call of a dynamic helper inside a loop as one thing, and its header said each costs ten times the load it stands for. Most do not run each round: where the compiler does not know a value's kind it writes the common case inline ahead of the helper (`x === x` before `__to_num`, the array arm of an element read before `__typed_idx…`), and the loop pays the test. Of the listing's 3,037 calls, 2,585 stand under an arm of a test inside their loop (`__to_num` 712, `__typed_idx_tagged` 561); 452, in 178 of the 388 functions, have no test before them: `__is_str_key` 117, `__key_eq` 76, `__dyn_set` 54, `__typed_get_idx` 52, `__is_truthy` 52, `__dyn_get_t` 50; by case webaudio 303, watr 62, decode-wav 28. The listing writes the first kind with a `?`. An arm is any `then` or `else` between the loop and the call: a program's own `if` counts as the compiler's fast path does.
+
+### The check
+
+The check on 6f5c97b33, every step exit 0, a step at a time at 5 processes: the listings rewritten first, none moved; the default leg 7,869 tests, level 3 armed 7,645, WASI 7,739, level 0 7,623, the self-compile gate 89, integration 241 of 242 with one skip, in 68 minutes; the examples a geomean of 1.68 and 1.70 against V8, jz ahead on 25 of 25 both times. On a fresh hosted compiler (39,428,569 bytes): the kernel's parity and oracle tests 19 of 19, test/optimizer-versioning.js 36 of 36, test/remainder.js 17 of 17. test262: 4,137 passing, 4,045 rejected as they must be, none failing, in 1,019 seconds. The generated suite whole: 352 of 352 in 1,038 seconds. The vectorizer's files and test/fixed-length.js under the sweep of levels: 354 tests, 24,792 assertions.
+
+The whole core suite ran on the tree before the second commit (`npm test`, 7,869 of 7,869), the quick tier 1,259, the files near the pass under the sweep of levels 178 tests, 21,700 assertions; for the first commit, which touches the gate's file and its listing alone, the quick tier, the gate on both hosts and the generated suite whole (352). No bench case's bytes move (105 of 105 equal at both tiers): none wraps a counter by a test against a Number. Mutations (own/mutant-ring.sh under the tools directory), seven: each fails a test.
+
+### CI and the reference run
+
+CI on cd3654842: 25 jobs success, `claims` failure, the stale evidence as before. The reference run was started on cd3654842 at 20:13Z (bench.yml, run 46305324180): it ended at 22:36Z with the claims gate failed and nothing committed. Its evidence is the run's artifact (reference.json, claims.log), of x86 runners:
+
+- No row for the compiler's own case: its speed build passed the 5,400 seconds the lane gives it. On 2026-11-23 it built and ran (1.00 s where V8 has 0.34). On this machine the same build under Node's default 4 GB heap ran out of memory after 700 seconds; under the lane's 8 GB it is not timed yet, and no landing check has watched it (the bench bytes' step leaves the case out).
+- Red against the best wasm rival: stdlib-gamma 1.240 (c-wasm), biquad 1.194 (tinygo), sosfilter 1.086, munsell 1.363, aos 1.402, entity 1.672, hash 1.254 and spmv 1.412 (c-wasm-fast), threescene 1.297 (rust-wasm); with JavaScript's floats the same but for sosfilter and munsell. Against V8: decode-dsd 1.263 (deno), crc32 1.112. Against bun and JSC: resample 1.105, decode-tta 1.162, decode-alac 1.243, decode-dsd 1.594, webaudio 1.266, and watr past its band (1.493 where 1.45). hash, spmv, aos and entity stood where they stand in the weekly run of 2026-11-23 (1.253, 1.413, 1.456, 1.634): none is this week's.
+- Four pending cases lead every class and are to promote: stdlib-exp, mapstr, setops, arraydowngrade.
+- **biquad is slower on x64 than it was, and the land-c15 record called it fixed on one machine's figure.** jz 6,606 µs where the weekly run of 2026-11-23 had 5,881 and a probe of 2026-11-28 5,415, its rivals within 5% of their own figures of the 23rd (tinygo 5,531 and 5,431, c-wasm-fast 5,861 and 5,632, c-wasm 6,254 and 6,067, native C 4,417 and 4,230). Against native C on the same runner: 1.39 on the 23rd, 1.25 on the 28th, 1.50 now; against c-wasm 0.97, 0.85, 1.06. The one change to its code since the 28th is land-c15's: thirty-two state elements held in locals, 0.716 of the time on Apple silicon, where the engine has 28 float registers; on x64 it has 15. The loads' budget of that landing (24) is past them too. Each figure is of another runner, read by its ratios; the two builds have not run on one x64 machine.
+- Where jz leads on those runners: heat 2,487 against the best other wasm's 2,753 (native 1,284: its vectors are twice as wide there); upfirdn 2,227 against 7,817 and native 8,254.
+
+### Found, not fixed
+
+- biquad on x64 (above): the cells and the loads a loop holds are budgeted by Apple silicon's registers. To do: a budget by the narrower file, measured on both.
+- The compiler's own case no longer builds at 'speed' inside its lane's limit on the reference runners (above).
+- A second counter of a `for` loop stepped with no explicit word (`if (j > win) j = 0; else j++`) stays a float: the proof has no count of the loop's trips to bound it by, which a `while` has (the land-c15 record's finding of the two spellings). Its comparison then is of two floats, with nothing to snap.
+- The earlier lists stand.
+
+### Next
+
+biquad's budget on x64, first. The compiler's own speed build. Then the listing's rows that run each round, a dynamic key's first (`__is_str_key`, `__key_eq`: 193 of the 452 calls), and the reference run's red cases by class.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
