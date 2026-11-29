@@ -68,6 +68,8 @@ export const fitsI32 = a => isInt(a) && a.lo >= I32.lo && a.hi <= I32.hi
 /** Whether the value is a number that is never NaN. */
 const real = a => !!a && !a.nan
 const unbounded = a => a.lo === -Infinity || a.hi === Infinity
+// (a magnitude a sum with any integer cannot round to an infinity: summary/num-range.js `small`)
+const modest = a => a.lo > -(2 ** 969) && a.hi < 2 ** 969
 /** An i32 word as an unsigned comparison reads it: a negative word lies 2^32
  *  higher, and a word whose sign is not known is any word. */
 const UWORD = Object.freeze({ lo: 0, hi: 2 ** 32 - 1, int: true, nz: false, nan: false })
@@ -910,7 +912,10 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
         // signs the only sum that gives NaN (of one sign, the only difference).
         const opposed = sub ? (a.hi === Infinity && b.hi === Infinity) || (a.lo === -Infinity && b.lo === -Infinity)
           : (a.hi === Infinity && b.lo === -Infinity) || (a.lo === -Infinity && b.hi === Infinity)
-        return arith(lo, hi, a, b, sub ? a.nz && b.lo <= 0 && b.hi >= 0 : a.nz && b.nz, opposed)
+        const r = arith(lo, hi, a, b, sub ? a.nz && b.lo <= 0 && b.hi >= 0 : a.nz && b.nz, opposed)
+        // Two integers of any magnitude sum past every double: an infinity, which is no integer
+        // (a counter doubled a round, `i += i`). One below 2^969 is under half the last double's step.
+        return op[0] === 'f' && r.int && !(modest(a) || modest(b)) ? { ...r, int: false } : r
       }
       case 'f64.mul': case 'i64.mul': {
         if (!a || !b) return null

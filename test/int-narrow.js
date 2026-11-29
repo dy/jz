@@ -1073,3 +1073,40 @@ test('int-narrow: a pointer a loop follows and stores through is held as its bit
     }
   })
 })
+
+// Two integers of any magnitude sum past every double: an infinity, which is no integer, and whose
+// difference with itself is NaN. A counter doubled a round reaches it in 1,024 rounds; the intervals
+// held it an integer at every bound, and folded the NaN test of what was made of it to false.
+test('int-range: a sum of two integers of any magnitude may be an infinity', () => {
+  const forms = {
+    'a doubled counter less itself': `let i = 1; for (let j = 0; j < n; j++) i += i; i -= i; return i !== i ? 1 : 0`,
+    'in a name of its own': `let i = 1; for (let j = 0; j < n; j++) i += i; const z = i - i; return z !== z ? 1 : 0`,
+    'asked by isNaN': `let i = 1; for (let j = 0; j < n; j++) i += i; return isNaN(i - i) ? 1 : 0`,
+    'a sum of the two before': `let a = 1, b = 1; for (let j = 0; j < n; j++) { const c = a + b; a = b; b = c } return b - b === 0 ? 1 : b !== b ? 2 : 3`,
+    'a difference of two that grow apart': `let a = 1, b = -1; for (let j = 0; j < n; j++) { a += a; b += b } const d = a + b; return d !== d ? 1 : d === 0 ? 2 : 3`,
+    'the sum itself': `let i = 1; for (let j = 0; j < n; j++) i += i; return i === Infinity ? 1 : i > 1e300 ? 2 : 3`,
+  }
+  for (const [label, body] of Object.entries(forms)) {
+    const src = `export let f = (n) => { ${body} }`, host = oracle(src)
+    for (const optimize of ownedLevels(0, 1, 2, 3, 'size', 'speed')) {
+      const f = run(src, { optimize }).f
+      for (const n of [0, 3, 60, 1000, 1023, 1024, 1100, 1600]) is(f(n), host.f(n), `${label}, f(${n}) at ${optimize}`)
+    }
+  }
+  // the rule, read off the intervals: a local doubled a round is no integer, one stepped by a literal is
+  const fn = parseWat(`(func $g (param $n i32) (local $x f64) (local $y f64) (local $j i32)
+    (local.set $x (f64.const 1)) (local.set $y (f64.const 1))
+    (block $out (loop $l
+      (br_if $out (i32.ge_s (local.get $j) (local.get $n)))
+      (local.set $x (f64.add (local.get $x) (local.get $x)))
+      (local.set $y (f64.add (local.get $y) (f64.const 1)))
+      (local.set $j (i32.add (local.get $j) (i32.const 1)))
+      (br $l))))`)
+  const sums = [], av = intRanges(fn, 6).av
+  const walk = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'f64.add') sums.push(av.get(n)); for (let i = 1; i < n.length; i++) walk(n[i]) }
+  walk(fn)
+  is(sums.length, 2, 'two sums')
+  is(sums[0]?.int, false, 'a sum of a widened integer with itself is no integer')
+  is(sums[1]?.int, true, 'a widened integer and a literal sum to an integer')
+  is(sums[1]?.hi, Infinity, 'of any magnitude')
+})
