@@ -1,47 +1,48 @@
 {
  "arraydowngrade/mutateDowngradedArray": {
-  "is_str_key": 6
+  "is_str_key": 5,
+  "is_str_key?": 1
  },
  "arraydowngrade/main": {
-  "to_num": 1
+  "to_num?": 1
  },
  "async/~closure16": {
-  "to_str": 1
+  "to_str?": 1
  },
  "async/__drain": {
-  "ext_invoke": 4
+  "ext_invoke?": 4
  },
  "decode-alac/~closure5": {
-  "arr_prop": 2
+  "arr_prop?": 2
  },
  "decode-alac/~closure1": {
-  "to_num": 2
+  "to_num?": 2
  },
  "decode-dsd/~closure3$s0": {
-  "dyn_get_expr_t_h": 2
+  "dyn_get_expr_t_h?": 2
  },
  "decode-dsd/~closure3$s1": {
-  "to_num": 2
+  "to_num?": 2
  },
  "decode-dsd/~closure3$s0$s0": {
-  "dyn_get_expr_t_h": 1
+  "dyn_get_expr_t_h?": 1
  },
  "decode-dsd/~closure3$s0$s1": {
-  "dyn_get_expr_t_h": 2
+  "dyn_get_expr_t_h?": 2
  },
  "decode-dsd/~closure3$s0$s2": {
-  "dyn_get_expr_t_h": 1
+  "dyn_get_expr_t_h?": 1
  },
  "decode-dsd/~closure3$s0$s1$s0": {
-  "dyn_get_expr_t_h": 1
+  "dyn_get_expr_t_h?": 1
  },
  "decode-tta/merge": {
-  "dyn_get_any_t": 1,
-  "typed_idx_tagged": 1
+  "dyn_get_any_t?": 1,
+  "typed_idx_tagged?": 1
  },
  "decode-tta/~closure4": {
-  "arr_prop": 4,
-  "typed_idx": 4
+  "arr_prop?": 4,
+  "typed_idx?": 4
  },
  "decode-wav/__Float16Array": {
   "typed_get_idx": 2
@@ -62,50 +63,50 @@
   "typed_get_idx": 2
  },
  "decode-wav/scale": {
-  "to_num": 1
+  "to_num?": 1
  },
  "decode-wav/scanWavHdr.s0": {
-  "is_str_key": 3,
+  "is_str_key?": 3,
   "key_eq": 4
  },
  "decode-wav/scanWavHdr.s1": {
-  "is_str_key": 3,
+  "is_str_key?": 3,
   "key_eq": 4
  },
  "decode-wav/scanWavHdr.s4": {
-  "is_str_key": 2,
+  "is_str_key?": 2,
   "key_eq": 4
  },
  "decode-wav/scanWavHdr.s5": {
-  "is_str_key": 2,
+  "is_str_key?": 2,
   "key_eq": 4
  },
  "decode-wav/decodeMsWav.s0": {
-  "dyn_get": 4
+  "dyn_get?": 4
  },
  "decode-wav/decodeMsWav.s1": {
-  "dyn_get": 8
+  "dyn_get?": 8
  },
  "jessie/parse.asi": {
-  "typed_idx_tagged": 3
+  "typed_idx_tagged?": 3
  },
  "jessie/dispatch": {
-  "arr_prop": 1
+  "arr_prop?": 1
  },
  "jessie/parseBody": {
-  "dyn_get": 2
+  "dyn_get?": 2
  },
  "jessie/caseBody": {
-  "dyn_get": 1
+  "dyn_get?": 1
  },
  "jessie/wrapBody": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "jessie/switchBody": {
-  "dyn_get": 2
+  "dyn_get?": 2
  },
  "jessie/decl": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "jessie/~closure23": {
   "dyn_get": 1,
@@ -113,19 +114,19 @@
  },
  "jessie/~closure36": {
   "typed_get_idx": 1,
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "jessie/~closure3": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "jsontransform/main": {
-  "dyn_get_expr_t_h": 1
+  "dyn_get_expr_t_h?": 1
  },
  "mapint/main": {
-  "to_num": 2
+  "to_num?": 2
  },
  "mapobj/plan": {
-  "to_num": 3
+  "to_num?": 3
  },
  "pcmconvert/__Float32Array": {
   "typed_get_idx": 2
@@ -137,562 +138,569 @@
   "typed_get_idx": 2
  },
  "polytri/appendRange": {
-  "arr_prop": 10,
-  "typed_idx": 4
+  "arr_prop?": 10,
+  "typed_idx?": 4
  },
  "polytri/signedArea": {
-  "arr_prop": 2
+  "arr_prop?": 2
  },
  "polytri/triangulatePolygon2": {
-  "arr_prop": 2
+  "arr_prop?": 2
  },
  "polytri/decomposePolygon2Quick": {
-  "arr_prop": 8,
-  "typed_idx": 8
+  "arr_prop?": 8,
+  "typed_idx?": 8
  },
  "stdlib-dists/ibetaInvImp": {
-  "cmp": 4,
-  "to_num": 35
+  "cmp?": 4,
+  "to_num?": 35
  },
  "stdlib-dists/zeros2": {
-  "cmp": 1
+  "cmp?": 1
  },
  "stdlib-dists/spaces": {
-  "cmp": 1
+  "cmp?": 1
  },
  "stdlib-dists/kernelRempio2": {
-  "arr_prop": 5
+  "arr_prop?": 5
  },
  "stdlib-dists/newtonRaphsonIterate": {
-  "cmp": 4,
-  "to_num": 10
+  "cmp?": 4,
+  "to_num?": 10
  },
  "stdlib-dists/temme2": {
-  "cmp": 4,
-  "to_num": 10
+  "cmp?": 4,
+  "to_num?": 10
  },
  "stdlib-dists/~closure5": {
-  "cmp": 1,
-  "dyn_get_any": 4,
-  "typed_idx_tagged": 4
+  "cmp?": 1,
+  "dyn_get_any?": 4,
+  "typed_idx_tagged?": 4
  },
  "stdlib-gamma/kernelRempio2": {
-  "arr_prop": 5
+  "arr_prop?": 5
  },
  "stdlib-special/evalpoly49": {
-  "arr_prop": 1
+  "arr_prop?": 1
  },
  "stdlib-special/hyp2f1": {
-  "to_num": 2
+  "to_num?": 2
  },
  "stdlib-special/hyt2f1": {
   "is_str_key": 1,
-  "to_num": 2
+  "to_num?": 2
  },
  "stdlib-special/assign": {
-  "arr_prop": 3
+  "arr_prop?": 3
  },
  "stdlib-special/ibetaInvImp": {
-  "cmp": 4,
-  "to_num": 35
+  "cmp?": 4,
+  "to_num?": 35
  },
  "stdlib-special/kernelRempio2": {
-  "arr_prop": 5
+  "arr_prop?": 5
  },
  "stdlib-special/newtonRaphsonIterate": {
-  "cmp": 4,
-  "to_num": 10
+  "cmp?": 4,
+  "to_num?": 10
  },
  "stdlib-special/temme2": {
-  "cmp": 4,
-  "to_num": 10
+  "cmp?": 4,
+  "to_num?": 10
  },
  "stringify/makeRecord": {
   "to_str": 1
  },
  "stringify/checksum": {
-  "dyn_get_expr_t_h": 2,
-  "to_num": 2
+  "dyn_get_expr_t_h?": 2,
+  "to_num?": 2
  },
  "threeanim/~closure20": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threeanim/~closure38": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threeanim/__drain": {
-  "ext_invoke": 4
+  "ext_invoke?": 4
  },
  "threeanim/~closure11": {
-  "dyn_get_any_t_h": 2,
+  "dyn_get_any_t_h?": 2,
   "is_truthy": 1
  },
  "threeanim/~closure12": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threeanim/~closure13": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threeanim/~closure14": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threeanim/~closure15": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threeanim/~closure16": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threeanim/~closure51": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "threeanim/~closure53": {
-  "cmp": 1,
-  "dyn_get_any_t_h": 1,
+  "cmp?": 1,
+  "dyn_get_any_t_h?": 1,
   "is_truthy": 1
  },
  "threeanim/~closure54": {
-  "dyn_get_any_t_h": 3,
-  "dyn_get_expr": 1,
-  "ext_invoke": 2,
-  "ext_method": 1,
-  "is_truthy": 2,
-  "to_num": 1
+  "dyn_get_any_t_h?": 3,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 2,
+  "ext_method?": 1,
+  "is_truthy": 1,
+  "is_truthy?": 1,
+  "to_num?": 1
  },
  "threecull/~closure20": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threecull/__drain": {
-  "ext_invoke": 4
+  "ext_invoke?": 4
  },
  "threecull/~closure11": {
-  "dyn_get_any_t_h": 2,
+  "dyn_get_any_t_h?": 2,
   "is_truthy": 1
  },
  "threecull/~closure12": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threecull/~closure13": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threecull/~closure14": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threecull/~closure15": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threecull/~closure16": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threecull/~closure69": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "threecull/~closure71": {
-  "cmp": 1,
-  "dyn_get_any_t_h": 1,
+  "cmp?": 1,
+  "dyn_get_any_t_h?": 1,
   "is_truthy": 1
  },
  "threecull/~closure72": {
-  "dyn_get_any_t_h": 3,
-  "dyn_get_expr": 1,
-  "ext_invoke": 2,
-  "ext_method": 1,
-  "is_truthy": 2,
-  "to_num": 1
+  "dyn_get_any_t_h?": 3,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 2,
+  "ext_method?": 1,
+  "is_truthy": 1,
+  "is_truthy?": 1,
+  "to_num?": 1
  },
  "threegeom/bounds": {
-  "cmp": 2
+  "cmp?": 2
  },
  "threegeom/~closure20": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threegeom/~closure40": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threegeom/__drain": {
-  "ext_invoke": 4
+  "ext_invoke?": 4
  },
  "threegeom/~closure11": {
-  "dyn_get_any_t_h": 2,
+  "dyn_get_any_t_h?": 2,
   "is_truthy": 1
  },
  "threegeom/~closure12": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threegeom/~closure13": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threegeom/~closure14": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threegeom/~closure15": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threegeom/~closure16": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threegeom/~closure57": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "threegeom/~closure59": {
-  "cmp": 1,
-  "dyn_get_any_t_h": 1,
+  "cmp?": 1,
+  "dyn_get_any_t_h?": 1,
   "is_truthy": 1
  },
  "threegeom/~closure60": {
-  "dyn_get_any_t_h": 3,
-  "dyn_get_expr": 1,
-  "ext_invoke": 2,
-  "ext_method": 1,
-  "is_truthy": 2,
-  "to_num": 1
+  "dyn_get_any_t_h?": 3,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 2,
+  "ext_method?": 1,
+  "is_truthy": 1,
+  "is_truthy?": 1,
+  "to_num?": 1
  },
  "threescene/~closure20": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threescene/~closure38": {
-  "dyn_get_any_t_h": 4
+  "dyn_get_any_t_h?": 4
  },
  "threescene/__drain": {
-  "ext_invoke": 4
+  "ext_invoke?": 4
  },
  "threescene/~closure11": {
-  "dyn_get_any_t_h": 2,
+  "dyn_get_any_t_h?": 2,
   "is_truthy": 1
  },
  "threescene/~closure12": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threescene/~closure13": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threescene/~closure14": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threescene/~closure15": {
-  "dyn_get_any_t_h": 2,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 2,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threescene/~closure16": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "threescene/~closure51": {
-  "dyn_get_any_t_h": 3,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 3,
+  "ext_invoke?": 1,
   "is_truthy": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "threescene/~closure53": {
-  "cmp": 1,
-  "dyn_get_any_t_h": 1,
+  "cmp?": 1,
+  "dyn_get_any_t_h?": 1,
   "is_truthy": 1
  },
  "threescene/~closure54": {
-  "dyn_get_any_t_h": 3,
-  "dyn_get_expr": 1,
-  "ext_invoke": 2,
-  "ext_method": 1,
-  "is_truthy": 2,
-  "to_num": 1
+  "dyn_get_any_t_h?": 3,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 2,
+  "ext_method?": 1,
+  "is_truthy": 1,
+  "is_truthy?": 1,
+  "to_num?": 1
  },
  "watr/vec": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure13": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/pushRev": {
-  "dyn_get_any": 12,
-  "dyn_get_expr_t_h": 3,
-  "typed_idx_tagged": 12
+  "dyn_get_any?": 12,
+  "dyn_get_expr_t_h?": 3,
+  "typed_idx_tagged?": 12
  },
  "watr/limits": {
   "typed_get_idx": 1
  },
  "watr/~closure80": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure81": {
-  "dyn_get_any_t": 1,
+  "dyn_get_any_t?": 1,
   "typed_get_idx": 1,
-  "typed_idx_tagged": 3,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 3,
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure82": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure84": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure86": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure87": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure89": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure90": {
-  "dyn_get_any": 8,
-  "dyn_get_expr_t_h": 3,
-  "dyn_set": 2,
-  "ext_invoke": 1,
+  "dyn_get_any?": 8,
+  "dyn_get_expr_t_h": 2,
+  "dyn_get_expr_t_h?": 1,
+  "dyn_set?": 2,
+  "ext_invoke?": 1,
   "typed_get_idx": 1,
-  "typed_idx_tagged": 7
+  "typed_idx_tagged?": 7
  },
  "watr/~closure93": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/memarg": {
-  "dyn_get_expr_t_h": 1,
-  "to_num": 2,
-  "to_str": 2
+  "dyn_get_expr_t_h?": 1,
+  "to_num?": 2,
+  "to_str?": 2
  },
  "watr/~closure165": {
   "typed_get_idx": 3,
-  "typed_idx_tagged": 1,
-  "typed_set_idx_tagged": 3
+  "typed_idx_tagged?": 1,
+  "typed_set_idx_tagged?": 3
  },
  "watr/~closure0": {
-  "dyn_get_any": 1,
-  "typed_idx_tagged": 1
+  "dyn_get_any?": 1,
+  "typed_idx_tagged?": 1
  },
  "watr/~closure3": {
   "dyn_get_expr_t_h": 1
  },
  "watr/slebSize32": {
-  "to_num": 2
+  "to_num?": 2
  },
  "watr/memargEnc": {
-  "typed_idx_tagged": 5
+  "typed_idx_tagged?": 5
  },
  "watr/numdata": {
-  "typed_idx_tagged": 3
+  "typed_idx_tagged?": 3
  },
  "watr/~closure4": {
-  "dyn_get_any": 5,
+  "dyn_get_any?": 5,
   "dyn_get_expr_t_h": 1,
-  "to_num": 1,
-  "typed_idx_tagged": 4
+  "to_num?": 1,
+  "typed_idx_tagged?": 4
  },
  "watr/~closure5": {
-  "dyn_get_any": 2,
-  "to_num": 9,
-  "typed_idx_tagged": 3
+  "dyn_get_any?": 2,
+  "to_num?": 9,
+  "typed_idx_tagged?": 3
  },
  "watr/~closure14": {
-  "dyn_get_any": 3,
+  "dyn_get_any?": 3,
   "dyn_get_expr_t_h": 1,
-  "typed_idx_tagged": 4
+  "typed_idx_tagged?": 4
  },
  "watr/~closure94": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure95": {
-  "dyn_get_any": 2,
-  "dyn_get_expr_t_h": 1,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 2,
+  "dyn_get_expr_t_h?": 1,
+  "typed_idx_tagged?": 2
  },
  "watr/~closure96": {
-  "dyn_get_any": 18,
-  "dyn_get_expr_t_h": 6,
-  "is_str_key": 10,
-  "typed_idx_tagged": 24
+  "dyn_get_any?": 18,
+  "dyn_get_expr_t_h?": 6,
+  "is_str_key?": 10,
+  "typed_idx_tagged?": 24
  },
  "watr/~closure98": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure99": {
-  "dyn_get_expr_t_h": 4,
-  "to_num": 2,
-  "typed_idx_tagged": 3
+  "dyn_get_expr_t_h": 2,
+  "dyn_get_expr_t_h?": 2,
+  "to_num?": 2,
+  "typed_idx_tagged?": 3
  },
  "watr/~closure100": {
   "typed_get_idx": 1,
-  "typed_set_idx_tagged": 1
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure101": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure106": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure107": {
-  "dyn_get_expr": 1,
-  "dyn_get_expr_t_h": 2,
-  "typed_idx_tagged": 2,
-  "typed_set_idx_tagged": 1
+  "dyn_get_expr?": 1,
+  "dyn_get_expr_t_h?": 2,
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure108": {
-  "dyn_get_expr_t_h": 1
+  "dyn_get_expr_t_h?": 1
  },
  "watr/~closure109": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure128": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure129": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure130": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure131": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure132": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure133": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure134": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure135": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure136": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure137": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure138": {
-  "dyn_get_any": 1,
-  "dyn_get_expr_t_h": 4,
-  "typed_idx_tagged": 6
+  "dyn_get_any?": 1,
+  "dyn_get_expr_t_h?": 4,
+  "typed_idx_tagged?": 6
  },
  "watr/~closure139": {
-  "dyn_get_any": 1,
-  "dyn_get_expr_t_h": 4,
-  "typed_idx_tagged": 7
+  "dyn_get_any?": 1,
+  "dyn_get_expr_t_h?": 4,
+  "typed_idx_tagged?": 7
  },
  "watr/~closure140": {
-  "dyn_get_any": 1,
-  "dyn_get_expr_t_h": 4,
-  "typed_idx_tagged": 6
+  "dyn_get_any?": 1,
+  "dyn_get_expr_t_h?": 4,
+  "typed_idx_tagged?": 6
  },
  "watr/~closure162": {
   "typed_get_idx": 1
  },
  "watr/~closure163": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure164": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure180": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure182": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure183": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure17": {
-  "cmp": 1
+  "cmp?": 1
  },
  "watr/~closure18": {
-  "dyn_set": 1,
-  "to_num": 1
+  "dyn_set?": 1,
+  "to_num?": 1
  },
  "watr/~closure68": {
   "typed_get_idx": 1,
-  "typed_idx_tagged": 1,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 1,
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure69": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/assemble.s0": {
-  "dyn_get_any_t": 1,
-  "to_num": 1,
-  "typed_idx_tagged": 1
+  "dyn_get_any_t?": 1,
+  "to_num?": 1,
+  "typed_idx_tagged?": 1
  },
  "watr/assemble.s1": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/assemble.s2": {
-  "to_num": 1
+  "to_num?": 1
  },
  "watr/assemble.s6": {
-  "typed_get_idx": 2,
-  "typed_set_idx": 1
+  "typed_get_idx": 1,
+  "typed_get_idx?": 1,
+  "typed_set_idx?": 1
  },
  "watr/assemble.s9": {
   "typed_get_idx": 1,
-  "typed_set_idx_tagged": 1
+  "typed_set_idx_tagged?": 1
  },
  "watr/limits.s0": {
-  "typed_idx_tagged": 3
+  "typed_idx_tagged?": 3
  },
  "watr/limits.s1": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure89$s0": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure89$s1": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure89$s5": {
   "typed_get_idx": 1,
-  "typed_set_idx_tagged": 1
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure89$s8": {
   "typed_get_idx": 1,
-  "typed_set_idx_tagged": 1
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure90$s0": {
   "key_eq": 4
@@ -701,54 +709,55 @@
   "key_eq": 4
  },
  "watr/~closure90$s2": {
-  "dyn_get_any": 1,
-  "typed_idx_tagged": 1
+  "dyn_get_any?": 1,
+  "typed_idx_tagged?": 1
  },
  "watr/~closure90$s8": {
   "typed_get_idx": 1,
-  "typed_set_idx_tagged": 1
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure91$s0": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure91$s1": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/normalize.s1": {
-  "arr_prop": 1,
-  "dyn_has": 1,
-  "ext_has": 1,
-  "to_str": 1,
-  "typed_idx": 1
+  "arr_prop?": 1,
+  "dyn_has?": 1,
+  "ext_has?": 1,
+  "to_str?": 1,
+  "typed_idx?": 1
  },
  "watr/normalize.s2": {
-  "dyn_get_expr_t_h": 2
+  "dyn_get_expr_t_h?": 2
  },
  "watr/normalize.s3": {
-  "dyn_get_expr_t_h": 2
+  "dyn_get_expr_t_h?": 2
  },
  "watr/instr.s0": {
-  "dyn_get_any": 2,
-  "dyn_get_expr_t_h": 1,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 2,
+  "dyn_get_expr_t_h?": 1,
+  "typed_idx_tagged?": 2
  },
  "watr/instr.s1": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/instr.s2": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/instr.s3": {
-  "dyn_get_any": 3,
-  "dyn_get_expr_t_h": 2,
-  "dyn_set": 1,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 3,
+  "dyn_get_expr_t_h": 1,
+  "dyn_get_expr_t_h?": 1,
+  "dyn_set?": 1,
+  "typed_idx_tagged?": 2
  },
  "watr/instr.s4": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/align.s4": {
-  "typed_get_idx": 2
+  "typed_get_idx?": 2
  },
  "watr/~closure4$s0": {
   "key_eq": 4
@@ -770,896 +779,916 @@
  },
  "watr/~closure14$s3": {
   "typed_get_idx": 1,
-  "typed_set_idx_tagged": 1
+  "typed_set_idx_tagged?": 1
  },
  "watr/~closure96$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure96$s1": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure103$s0": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure103$s1": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure103$s2": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure11$s0": {
-  "dyn_get_expr_t_h": 4
+  "dyn_get_expr_t_h": 3,
+  "dyn_get_expr_t_h?": 1
  },
  "watr/~closure11$s1": {
-  "dyn_get_any": 4,
-  "is_str_key": 4,
-  "typed_idx_tagged": 4
+  "dyn_get_any?": 4,
+  "is_str_key?": 4,
+  "typed_idx_tagged?": 4
  },
  "watr/~closure11$s2": {
-  "to_num": 14,
-  "to_str": 2
+  "to_num?": 14,
+  "to_str?": 2
  },
  "watr/~closure12$s0": {
-  "dyn_get_any": 2,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 2,
+  "typed_idx_tagged?": 2
  },
  "watr/~closure12$s2": {
-  "dyn_get_any": 1,
-  "dyn_get_any_t_h": 2,
+  "dyn_get_any?": 1,
+  "dyn_get_any_t_h?": 2,
   "dyn_get_expr_t_h": 2,
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure12$s4": {
-  "dyn_get_any": 1,
-  "dyn_get_any_t_h": 2,
+  "dyn_get_any?": 1,
+  "dyn_get_any_t_h?": 2,
   "dyn_get_expr_t_h": 2,
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure12$s5": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/reftype.s0$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/reftype.s0$s1": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "watr/~closure11$s0$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/~closure11$s0$s2": {
-  "dyn_get_any": 2,
-  "is_str_key": 2,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 2,
+  "is_str_key?": 2,
+  "typed_idx_tagged?": 2
  },
  "watr/~closure11$s0$s3": {
-  "dyn_get_any": 2,
-  "is_str_key": 2,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 2,
+  "is_str_key?": 2,
+  "typed_idx_tagged?": 2
  },
  "watr/~closure11$s1$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "watr/reftype.s0$s0$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "webaudio/DspObject._tick": {
-  "to_num": 2,
-  "typed_idx_tagged": 2
+  "to_num?": 2,
+  "typed_idx_tagged?": 2
  },
  "webaudio/AudioParam._tick": {
-  "typed_idx_tagged": 3
+  "typed_idx_tagged?": 3
  },
  "webaudio/AudioScheduledSourceNode._tick": {
-  "typed_set_idx_tagged": 19
+  "typed_set_idx_tagged?": 19
  },
  "webaudio/i0": {
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/cInit": {
-  "to_num": 6,
+  "to_num?": 6,
   "typed_get_idx": 4
  },
  "webaudio/~closure16": {
-  "arr_prop": 2,
-  "to_num": 3,
-  "typed_idx": 2
+  "arr_prop?": 2,
+  "to_num?": 3,
+  "typed_idx?": 2
  },
  "webaudio/ChannelMixing.identityProcess": {
-  "to_num": 1,
-  "typed_idx_tagged": 4,
-  "typed_set_idx_tagged": 2
+  "to_num?": 1,
+  "typed_idx_tagged?": 4,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/ChannelMixing.discreteUpMix": {
-  "typed_idx_tagged": 4,
-  "typed_set_idx_tagged": 2
+  "typed_idx_tagged?": 4,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/ChannelMixing.discreteDownMix": {
-  "to_num": 1,
-  "typed_idx_tagged": 4,
-  "typed_set_idx_tagged": 2
+  "to_num?": 1,
+  "typed_idx_tagged?": 4,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/OscillatorNode._dsp": {
-  "typed_set_idx_tagged": 19
+  "typed_set_idx_tagged?": 19
  },
  "webaudio/__drain": {
-  "ext_invoke": 4
+  "ext_invoke?": 4
  },
  "webaudio/gegen": {
-  "cmp": 1,
+  "cmp?": 1,
   "is_str_key": 3,
-  "to_num": 8
+  "to_num?": 8
  },
  "webaudio/checksum": {
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "webaudio/main": {
-  "dyn_has": 6,
-  "dyn_set": 6,
-  "ext_has": 6
+  "dyn_has?": 6,
+  "dyn_set?": 6,
+  "ext_has?": 6
  },
  "webaudio/firwin.lanes": {
-  "dyn_get_any": 3,
-  "to_num": 3,
-  "typed_idx_tagged": 3
+  "dyn_get_any?": 3,
+  "to_num?": 3,
+  "typed_idx_tagged?": 3
  },
  "webaudio/~closure131": {
-  "typed_idx_tagged": 5,
-  "typed_set_idx_tagged": 3
+  "typed_idx_tagged?": 5,
+  "typed_set_idx_tagged?": 3
  },
  "webaudio/~closure133": {
-  "typed_idx_tagged": 2,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/~closure134": {
-  "typed_idx_tagged": 6,
-  "typed_set_idx_tagged": 3
+  "typed_idx_tagged?": 6,
+  "typed_set_idx_tagged?": 3
  },
  "webaudio/~closure136": {
-  "typed_idx_tagged": 8,
-  "typed_set_idx_tagged": 4
+  "typed_idx_tagged?": 8,
+  "typed_set_idx_tagged?": 4
  },
  "webaudio/~closure137": {
-  "typed_idx_tagged": 4,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 4,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/~closure138": {
-  "typed_idx_tagged": 8,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 8,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/~closure139": {
-  "typed_idx_tagged": 6,
-  "typed_set_idx_tagged": 2
+  "typed_idx_tagged?": 6,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/~closure140": {
-  "typed_idx_tagged": 6,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 6,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/~closure141": {
-  "typed_idx_tagged": 8,
-  "typed_set_idx_tagged": 2
+  "typed_idx_tagged?": 8,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/~closure142": {
-  "typed_idx_tagged": 10,
-  "typed_set_idx_tagged": 4
+  "typed_idx_tagged?": 10,
+  "typed_set_idx_tagged?": 4
  },
  "webaudio/~closure8": {
-  "dyn_get_any_t_h": 1,
+  "dyn_get_any_t_h?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure9": {
-  "dyn_get_any_t_h": 1,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 1,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure10": {
-  "dyn_get_any_t_h": 1,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 1,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure11": {
-  "dyn_get_any_t_h": 1,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 1,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure12": {
-  "dyn_get_any_t_h": 1,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 1,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure13": {
-  "dyn_get_any_t_h": 1,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 1,
+  "ext_invoke?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure78": {
-  "dyn_get_any": 9,
+  "dyn_get_any?": 9,
   "dyn_set": 3,
   "is_str_key": 1,
-  "to_num": 15,
+  "to_num?": 15,
   "typed_get_idx": 1,
-  "typed_idx_tagged": 6,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 6,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/~closure95": {
-  "to_num": 2,
+  "to_num?": 2,
   "typed_get_idx": 1
  },
  "webaudio/~closure118": {
-  "dyn_get_any_t_h": 1,
-  "ext_invoke": 1,
+  "dyn_get_any_t_h?": 1,
+  "ext_invoke?": 1,
   "is_truthy": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/~closure120": {
-  "cmp": 1,
-  "dyn_get_any_t_h": 1,
+  "cmp?": 1,
+  "dyn_get_any_t_h?": 1,
   "is_truthy": 1
  },
  "webaudio/~closure121": {
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1,
-  "ext_invoke": 2,
-  "ext_method": 1,
-  "is_truthy": 2,
-  "to_num": 1
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 2,
+  "ext_method?": 1,
+  "is_truthy": 1,
+  "is_truthy?": 1,
+  "to_num?": 1
  },
  "webaudio/AudioNode.disconnect.s0": {
-  "typed_get_idx": 4
+  "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s1": {
-  "dyn_get_any": 3,
-  "dyn_get_any_t_h": 4,
-  "dyn_get_expr": 3,
-  "ext_invoke": 3,
-  "ext_method": 3,
+  "dyn_get_any?": 3,
+  "dyn_get_any_t_h?": 4,
+  "dyn_get_expr?": 3,
+  "ext_invoke?": 3,
+  "ext_method?": 3,
   "is_truthy": 2,
-  "to_num": 1,
-  "typed_idx_tagged": 2
+  "to_num?": 1,
+  "typed_idx_tagged?": 2
  },
  "webaudio/AudioNode.disconnect.s2": {
-  "dyn_get_any": 6,
-  "dyn_get_any_t_h": 3,
-  "dyn_get_expr": 2,
-  "ext_invoke": 2,
-  "ext_method": 2,
+  "dyn_get_any?": 6,
+  "dyn_get_any_t_h?": 3,
+  "dyn_get_expr?": 2,
+  "ext_invoke?": 2,
+  "ext_method?": 2,
   "is_truthy": 1,
-  "to_num": 2,
-  "typed_idx_tagged": 4
+  "to_num?": 2,
+  "typed_idx_tagged?": 4
  },
  "webaudio/AudioNode.disconnect.s3": {
-  "dyn_get_any_t_h": 1,
-  "dyn_get_expr": 1,
-  "dyn_get_expr_t_h": 1,
-  "ext_invoke": 1,
-  "ext_method": 1,
+  "dyn_get_any_t_h?": 1,
+  "dyn_get_expr?": 1,
+  "dyn_get_expr_t_h?": 1,
+  "ext_invoke?": 1,
+  "ext_method?": 1,
   "is_truthy": 1,
   "typed_get_idx": 1
  },
  "webaudio/AudioNode.disconnect.s4": {
-  "dyn_get_any": 3,
-  "dyn_get_expr_t_h": 1,
-  "to_num": 1,
+  "dyn_get_any?": 3,
+  "dyn_get_expr_t_h?": 1,
+  "to_num?": 1,
   "typed_get_idx": 1,
-  "typed_idx_tagged": 2
+  "typed_idx_tagged?": 2
  },
  "webaudio/AudioNode.disconnect.s5": {
-  "dyn_get_any_t_h": 1,
-  "dyn_get_expr": 1,
-  "ext_invoke": 1,
-  "ext_method": 1,
+  "dyn_get_any_t_h?": 1,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 1,
+  "ext_method?": 1,
   "is_truthy": 1,
-  "to_str": 1,
-  "typed_get_idx": 4
+  "to_str?": 1,
+  "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s6": {
   "typed_get_idx": 1
  },
  "webaudio/AudioNode.disconnect.s7": {
-  "dyn_get_any": 3,
-  "to_num": 1,
-  "to_str": 1,
-  "typed_get_idx": 4,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 3,
+  "to_num?": 1,
+  "to_str?": 1,
+  "typed_get_idx?": 4,
+  "typed_idx_tagged?": 2
  },
  "webaudio/AudioNode.disconnect.s8": {
-  "typed_get_idx": 4
+  "typed_get_idx?": 4
  },
  "webaudio/AudioInput._tick.s0": {
-  "dyn_get_expr": 1,
+  "dyn_get_expr?": 1,
   "dyn_get_expr_t_h": 1,
-  "is_str_key": 2
+  "is_str_key?": 2
  },
  "webaudio/AudioInput._tick.s1": {
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1
  },
  "webaudio/AudioInput._tick.s3": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/AudioScheduledSourceNode._tick.s0": {
-  "arr_prop": 1,
-  "to_str": 2,
-  "typed_idx": 1,
-  "typed_idx_tagged": 2,
-  "typed_set_idx_tagged": 2
+  "arr_prop?": 1,
+  "to_str?": 2,
+  "typed_idx?": 1,
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/cTransform.spec$s0": {
-  "dyn_get_t": 2,
+  "dyn_get_t?": 2,
   "dyn_set": 4,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/cTransform.spec$s1": {
   "dyn_set": 2,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/GainNode._dsp$s0": {
-  "typed_idx_tagged": 1,
-  "typed_set_idx_tagged": 1
+  "typed_idx_tagged?": 1,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/GainNode._dsp$s1": {
-  "typed_idx_tagged": 3,
-  "typed_set_idx_tagged": 3
+  "typed_idx_tagged?": 3,
+  "typed_set_idx_tagged?": 3
  },
  "webaudio/GainNode._dsp$s2": {
-  "typed_idx_tagged": 2,
-  "typed_set_idx_tagged": 2
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/iir.s0": {
   "typed_get_idx": 2,
-  "typed_set_idx_tagged": 2
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/cInit.s0": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/cInit.s1": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/cInit.s2": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/cInit.s3": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/StereoPannerNode._tick.s0": {
-  "typed_idx_tagged": 50,
-  "typed_set_idx_tagged": 40
+  "typed_idx_tagged?": 50,
+  "typed_set_idx_tagged?": 40
  },
  "webaudio/StereoPannerNode._tick.s1": {
-  "typed_idx_tagged": 10,
-  "typed_set_idx_tagged": 10
+  "typed_idx_tagged?": 10,
+  "typed_set_idx_tagged?": 10
  },
  "webaudio/DelayNode._tick.s0": {
-  "dyn_get_any": 22,
-  "dyn_get_any_t_h": 5,
-  "dyn_set": 3,
+  "dyn_get_any?": 22,
+  "dyn_get_any_t_h?": 5,
+  "dyn_set?": 3,
   "is_str_key": 2,
-  "to_num": 31,
-  "typed_idx_tagged": 22
+  "to_num?": 31,
+  "typed_idx_tagged?": 22
  },
  "webaudio/DelayNode._tick.s1": {
-  "dyn_get_any": 12,
-  "dyn_get_any_t_h": 4,
-  "dyn_set": 1,
+  "dyn_get_any?": 12,
+  "dyn_get_any_t_h?": 4,
+  "dyn_set?": 1,
   "is_str_key": 1,
-  "to_num": 27,
-  "typed_idx_tagged": 12
+  "to_num?": 27,
+  "typed_idx_tagged?": 12
  },
  "webaudio/DelayNode._deferredWrite.s0": {
-  "dyn_get_any": 6,
-  "dyn_get_any_t_h": 1,
-  "dyn_set": 2,
+  "dyn_get_any?": 6,
+  "dyn_get_any_t_h?": 1,
+  "dyn_set?": 2,
   "is_str_key": 1,
-  "to_num": 5,
-  "typed_idx_tagged": 6
+  "to_num?": 5,
+  "typed_idx_tagged?": 6
  },
  "webaudio/BiquadFilterNode._tick.s0": {
-  "is_str_key": 63,
-  "typed_idx_tagged": 2,
-  "typed_set_idx_tagged": 1
+  "is_str_key?": 63,
+  "typed_idx_tagged": 1,
+  "typed_idx_tagged?": 1,
+  "typed_set_idx_tagged?": 1
  },
  "webaudio/BiquadFilterNode._tick.s1": {
-  "is_str_key": 42,
-  "typed_idx_tagged": 3,
-  "typed_set_idx_tagged": 2
+  "is_str_key?": 42,
+  "typed_idx_tagged": 1,
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/BiquadFilterNode._tick.s2": {
-  "typed_idx_tagged": 3,
-  "typed_set_idx_tagged": 2
+  "typed_idx_tagged": 1,
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/makeEnumerable.s0": {
-  "dyn_get_any": 5,
-  "dyn_get_any_t_h": 1,
-  "dyn_has": 1,
-  "dyn_has_chain": 4,
-  "dyn_set": 2,
-  "ext_copy_has": 1,
-  "ext_enum": 1,
-  "ext_has": 4,
-  "ext_method": 1,
-  "is_str_key": 4,
-  "is_truthy": 1,
-  "to_num": 1,
-  "typed_idx_tagged": 3
+  "dyn_get_any?": 5,
+  "dyn_get_any_t_h?": 1,
+  "dyn_has?": 1,
+  "dyn_has_chain?": 4,
+  "dyn_set?": 2,
+  "ext_copy_has?": 1,
+  "ext_enum?": 1,
+  "ext_has?": 4,
+  "ext_method?": 1,
+  "is_str_key?": 4,
+  "is_truthy?": 1,
+  "to_num?": 1,
+  "typed_idx_tagged?": 3
  },
  "webaudio/makeEnumerable.s1": {
-  "dyn_get_any": 4,
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1,
-  "dyn_has": 1,
-  "dyn_has_chain": 4,
-  "dyn_set": 2,
-  "ext_copy_has": 1,
-  "ext_enum": 1,
-  "ext_has": 4,
-  "ext_invoke": 1,
-  "ext_method": 2,
-  "is_str_key": 4,
-  "is_truthy": 2,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 4,
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1,
+  "dyn_has?": 1,
+  "dyn_has_chain?": 4,
+  "dyn_set?": 2,
+  "ext_copy_has?": 1,
+  "ext_enum?": 1,
+  "ext_has?": 4,
+  "ext_invoke?": 1,
+  "ext_method?": 2,
+  "is_str_key?": 4,
+  "is_truthy": 1,
+  "is_truthy?": 1,
+  "typed_idx_tagged?": 2
  },
  "webaudio/makeEnumerable.s2": {
   "key_eq": 4
  },
  "webaudio/kaiserBesselDerived.s0": {
-  "cmp": 1,
-  "dyn_set": 2,
-  "to_num": 6,
+  "cmp?": 1,
+  "dyn_set": 1,
+  "dyn_set?": 1,
+  "to_num?": 6,
   "typed_get_idx": 1
  },
  "webaudio/dolphChebyshev.s0": {
-  "cmp": 2,
-  "to_num": 5,
+  "cmp?": 2,
+  "to_num?": 5,
   "typed_get_idx": 2
  },
  "webaudio/taylor.s0": {
-  "dyn_set": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 3,
+  "to_num?": 3,
   "typed_get_idx": 1
  },
  "webaudio/dpss.s0": {
-  "cmp": 5,
+  "cmp?": 5,
   "dyn_get_t": 8,
   "dyn_set": 2,
-  "to_num": 27,
+  "to_num?": 27,
   "typed_get_idx": 2
  },
  "webaudio/ultraspherical.s0": {
-  "to_num": 2,
+  "to_num?": 2,
   "typed_get_idx": 1
  },
  "webaudio/WaveShaperNode._tick.s0": {
-  "dyn_get_any": 13,
-  "dyn_get_any_t_h": 1,
+  "dyn_get_any?": 13,
+  "dyn_get_any_t_h?": 1,
   "is_str_key": 1,
-  "to_num": 22,
-  "typed_idx_tagged": 13
+  "to_num?": 22,
+  "typed_idx_tagged?": 13
  },
  "webaudio/WaveShaperNode._tick.s1": {
-  "dyn_get_any": 10,
-  "dyn_get_any_t_h": 2,
-  "dyn_set": 2,
-  "typed_idx_tagged": 8
+  "dyn_get_any?": 10,
+  "dyn_get_any_t_h?": 2,
+  "dyn_set?": 2,
+  "typed_idx_tagged?": 8
  },
  "webaudio/WaveShaperNode._tick.s2": {
-  "dyn_get_any": 7,
+  "dyn_get_any?": 7,
   "is_str_key": 1,
-  "to_num": 10,
-  "typed_idx_tagged": 7
+  "to_num?": 10,
+  "typed_idx_tagged?": 7
  },
  "webaudio/ConvolverNode._tick.s0": {
-  "dyn_get_any": 74,
+  "dyn_get_any?": 74,
   "dyn_get_any_h": 29,
-  "dyn_get_any_t_h": 23,
-  "to_num": 7,
-  "typed_idx_tagged": 66
+  "dyn_get_any_t_h?": 23,
+  "to_num?": 7,
+  "typed_idx_tagged?": 66
  },
  "webaudio/ConvolverNode._tick.s5": {
-  "dyn_get_any": 4,
-  "dyn_get_any_t_h": 2,
-  "dyn_set": 1,
-  "typed_idx_tagged": 4
+  "dyn_get_any?": 4,
+  "dyn_get_any_t_h?": 2,
+  "dyn_set?": 1,
+  "typed_idx_tagged?": 4
  },
  "webaudio/ConvolverNode._tick.s6": {
   "dyn_get_any_t_h": 1
  },
  "webaudio/ConvolverNode._tick.s7": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s6": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s11": {
-  "dyn_get_any": 1,
-  "to_num": 1,
-  "typed_idx_tagged": 1
+  "dyn_get_any?": 1,
+  "to_num?": 1,
+  "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s16": {
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1,
-  "ext_invoke": 1
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s21": {
-  "dyn_get_any": 1,
-  "dyn_get_any_t_h": 2,
-  "typed_idx_tagged": 1
+  "dyn_get_any?": 1,
+  "dyn_get_any_t_h?": 2,
+  "typed_idx_tagged?": 1
  },
  "webaudio/AudioNode.disconnect.s0$s0": {
-  "dyn_get_any_t_h": 9,
-  "dyn_get_expr": 1,
-  "ext_invoke": 1,
-  "ext_method": 1,
+  "dyn_get_any_t_h?": 9,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 1,
+  "ext_method?": 1,
   "is_truthy": 1,
-  "to_str": 1,
-  "typed_get_idx": 4
+  "to_str?": 1,
+  "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s0$s1": {
-  "dyn_get_any": 3,
-  "dyn_get_any_t_h": 8,
-  "to_num": 1,
-  "to_str": 1,
-  "typed_get_idx": 4,
-  "typed_idx_tagged": 2
+  "dyn_get_any?": 3,
+  "dyn_get_any_t_h?": 8,
+  "to_num?": 1,
+  "to_str?": 1,
+  "typed_get_idx?": 4,
+  "typed_idx_tagged?": 2
  },
  "webaudio/AudioNode.disconnect.s1$s0": {
-  "typed_get_idx": 4
+  "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s1$s1": {
-  "typed_get_idx": 4
+  "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s2$s0": {
-  "typed_get_idx": 4
+  "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s2$s1": {
-  "typed_get_idx": 4
+  "typed_get_idx?": 4
  },
  "webaudio/DelayNode._tick.s0$s0": {
-  "cmp": 2,
-  "dyn_get_any": 12,
-  "dyn_get_any_t_h": 4,
-  "dyn_set": 1,
+  "cmp?": 2,
+  "dyn_get_any?": 12,
+  "dyn_get_any_t_h?": 4,
+  "dyn_set?": 1,
   "is_str_key": 1,
-  "to_num": 26,
-  "typed_idx_tagged": 12
+  "to_num?": 26,
+  "typed_idx_tagged?": 12
  },
  "webaudio/DelayNode._tick.s0$s1": {
-  "cmp": 1,
-  "dyn_get_any": 10,
-  "dyn_get_any_t_h": 1,
-  "dyn_set": 2,
+  "cmp?": 1,
+  "dyn_get_any?": 10,
+  "dyn_get_any_t_h?": 1,
+  "dyn_set?": 2,
   "is_str_key": 1,
-  "to_num": 4,
-  "typed_idx_tagged": 10
+  "to_num?": 4,
+  "typed_idx_tagged?": 10
  },
  "webaudio/DelayNode._tick.s0$s2": {
-  "dyn_set": 1
+  "dyn_set?": 1
  },
  "webaudio/DelayNode._tick.s1$s0": {
-  "cmp": 2,
-  "dyn_get_any": 12,
-  "dyn_get_any_t_h": 4,
-  "dyn_set": 1,
+  "cmp?": 2,
+  "dyn_get_any?": 12,
+  "dyn_get_any_t_h?": 4,
+  "dyn_set?": 1,
   "is_str_key": 1,
-  "to_num": 26,
-  "typed_idx_tagged": 12
+  "to_num?": 26,
+  "typed_idx_tagged?": 12
  },
  "webaudio/DelayNode._tick.s1$s1": {
-  "dyn_set": 1
+  "dyn_set?": 1
  },
  "webaudio/makeEnumerable.s0$s0": {
-  "is_str_key": 3,
+  "is_str_key?": 3,
   "key_eq": 4
  },
  "webaudio/makeEnumerable.s0$s1": {
-  "is_str_key": 3,
+  "is_str_key?": 3,
   "key_eq": 4
  },
  "webaudio/makeEnumerable.s1$s0": {
-  "is_str_key": 3,
+  "is_str_key?": 3,
   "key_eq": 4
  },
  "webaudio/makeEnumerable.s1$s1": {
-  "is_str_key": 3,
+  "is_str_key?": 3,
   "key_eq": 4
  },
  "webaudio/kaiserBesselDerived.s0$s0": {
   "is_str_key": 4,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/kaiserBesselDerived.s0$s1": {
   "is_str_key": 4,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/kaiserBesselDerived.s0$s2": {
-  "dyn_get_t": 1,
+  "dyn_get_t?": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/kaiserBesselDerived.s0$s3": {
   "is_str_key": 7,
-  "to_num": 7
+  "to_num?": 7
  },
  "webaudio/kaiserBesselDerived.s0$s4": {
-  "dyn_get_t": 1,
+  "dyn_get_t?": 1,
   "dyn_set": 2,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/kaiserBesselDerived.s0$s5": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/kaiserBesselDerived.s0$s6": {
   "is_str_key": 4,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/kaiserBesselDerived.s0$s7": {
   "is_str_key": 4,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/kaiserBesselDerived.s0$s8": {
   "is_str_key": 4,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/dolphChebyshev.s0$s0": {
-  "cmp": 6,
+  "cmp?": 6,
   "dyn_get_t": 2,
-  "dyn_set": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dolphChebyshev.s0$s1": {
-  "cmp": 6,
+  "cmp?": 6,
   "dyn_get_t": 2,
-  "dyn_set": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/dolphChebyshev.s0$s2": {
   "dyn_get_t": 7,
   "dyn_set": 2,
   "is_str_key": 7,
-  "to_num": 7
+  "to_num?": 7
  },
  "webaudio/dolphChebyshev.s0$s3": {
   "dyn_get_t": 4,
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 8
+  "to_num?": 8
  },
  "webaudio/dolphChebyshev.s0$s4": {
   "dyn_get_t": 2,
-  "dyn_set": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 5
+  "to_num?": 5
  },
  "webaudio/dolphChebyshev.s0$s5": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dolphChebyshev.s0$s6": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dolphChebyshev.s0$s7": {
   "dyn_get_t": 2,
-  "dyn_set": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/taylor.s0$s0": {
-  "cmp": 2,
-  "to_num": 4
+  "cmp?": 2,
+  "to_num?": 4
  },
  "webaudio/taylor.s0$s1": {
-  "cmp": 6,
-  "dyn_set": 2,
+  "cmp?": 6,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2
  },
  "webaudio/taylor.s0$s2": {
-  "cmp": 6,
-  "dyn_set": 2,
+  "cmp?": 6,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 3
+  "to_num?": 3
  },
  "webaudio/taylor.s0$s3": {
-  "to_num": 7
+  "to_num?": 7
  },
  "webaudio/taylor.s0$s4": {
   "dyn_set": 2,
   "is_str_key": 9,
-  "to_num": 3
+  "to_num?": 3
  },
  "webaudio/taylor.s0$s5": {
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 7
+  "to_num?": 7
  },
  "webaudio/taylor.s0$s6": {
-  "to_num": 5
+  "to_num?": 5
  },
  "webaudio/taylor.s0$s7": {
-  "dyn_set": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
   "is_str_key": 2,
-  "to_num": 5
+  "to_num?": 5
  },
  "webaudio/taylor.s0$s8": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s0": {
-  "cmp": 4,
-  "dyn_get_t": 2,
-  "dyn_set": 2,
-  "to_num": 4
+  "cmp?": 4,
+  "dyn_get_t": 1,
+  "dyn_get_t?": 1,
+  "dyn_set": 1,
+  "dyn_set?": 1,
+  "to_num?": 4
  },
  "webaudio/dpss.s0$s1": {
-  "cmp": 1,
+  "cmp?": 1,
   "dyn_get_t": 2,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/dpss.s0$s2": {
-  "dyn_get_t": 6,
+  "dyn_get_t": 2,
+  "dyn_get_t?": 4,
   "dyn_set": 2,
-  "to_num": 10
+  "to_num?": 10
  },
  "webaudio/dpss.s0$s3": {
-  "cmp": 1,
-  "dyn_get_t": 1,
+  "cmp?": 1,
+  "dyn_get_t?": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s4": {
-  "cmp": 1,
-  "dyn_get_t": 1,
+  "cmp?": 1,
+  "dyn_get_t?": 1,
   "dyn_set": 1,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s5": {
-  "cmp": 1,
+  "cmp?": 1,
   "dyn_get_t": 2,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s6": {
-  "cmp": 1,
+  "cmp?": 1,
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s7": {
   "dyn_get_t": 2,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/dpss.s0$s8": {
-  "dyn_get_t": 2,
-  "dyn_set": 2,
-  "to_num": 5
+  "dyn_get_t": 1,
+  "dyn_get_t?": 1,
+  "dyn_set": 1,
+  "dyn_set?": 1,
+  "to_num?": 5
  },
  "webaudio/dpss.s0$s9": {
   "dyn_get_t": 2,
-  "to_num": 4
+  "to_num?": 4
  },
  "webaudio/dpss.s0$s10": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s11": {
-  "dyn_get_t": 1,
+  "dyn_get_t?": 1,
   "dyn_set": 2,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s12": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s13": {
   "dyn_get_t": 2,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s14": {
   "dyn_get_t": 2,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s15": {
   "dyn_set": 1,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s16": {
   "dyn_set": 1,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s17": {
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s18": {
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s19": {
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 2
+  "to_num?": 2
  },
  "webaudio/dpss.s0$s20": {
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s21": {
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s23": {
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s24": {
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/dpss.s0$s25": {
   "dyn_get_t": 1,
   "dyn_set": 1,
-  "to_num": 1
+  "to_num?": 1
  },
  "webaudio/ultraspherical.s0$s0": {
-  "cmp": 3,
+  "cmp?": 3,
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 16
+  "to_num?": 16
  },
  "webaudio/ultraspherical.s0$s1": {
-  "cmp": 3,
+  "cmp?": 3,
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 19
+  "to_num?": 19
  },
  "webaudio/ultraspherical.s0$s2": {
   "dyn_set": 2,
   "is_str_key": 11,
-  "to_num": 36
+  "to_num?": 36
  },
  "webaudio/ultraspherical.s0$s3": {
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 20
+  "to_num?": 20
  },
  "webaudio/ultraspherical.s0$s4": {
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 20
+  "to_num?": 20
  },
  "webaudio/ultraspherical.s0$s5": {
   "dyn_set": 1,
   "is_str_key": 4,
-  "to_num": 16
+  "to_num?": 16
  },
  "webaudio/WaveShaperNode._tick.s1$s0": {
-  "cmp": 1,
-  "dyn_get_any": 4,
-  "dyn_get_any_t_h": 1,
-  "dyn_set": 1,
-  "typed_idx_tagged": 4
+  "cmp?": 1,
+  "dyn_get_any?": 4,
+  "dyn_get_any_t_h?": 1,
+  "dyn_set?": 1,
+  "typed_idx_tagged?": 4
  },
  "webaudio/OfflineAudioContext._continueRendering.s0$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s1$s0": {
-  "typed_idx_tagged": 1
+  "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s6$s0": {
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1
  },
  "webaudio/DelayNode._tick.s0$s0$s0": {
-  "dyn_set": 1
+  "dyn_set?": 1
  },
  "webaudio/DelayNode._tick.s1$s0$s0": {
-  "dyn_set": 1
+  "dyn_set?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s0$s0$s0": {
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s1$s0$s0": {
-  "dyn_get_any_t_h": 2,
-  "dyn_get_expr": 1
+  "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 1
  }
 }

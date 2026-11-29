@@ -4,17 +4,22 @@
 // arithmetic. It leaves it where it calls a helper that asks at run time what the compiler did
 // not know: a property read off a value of no known shape (`__dyn_get…`), an element of a value
 // of no known kind (`__typed_idx…`), a conversion of one (`__to_num`), a comparison of two
-// (`__cmp`), a call on what may be the host's (`__ext_…`). Such a call costs ten times the load
-// it stands for, and nothing in the program's text shows it. The advisories are the compiler's
-// word for it (`deopt-…`, `shape-lost`, `array-open`, `class-generic`, with the function they
-// stand in); this gate holds that no loop pays one in silence.
+// (`__cmp`), a call on what may be the host's (`__ext_…`). Nothing in the program's text shows
+// it. A call that runs each round costs ten times the load it stands for; one under a test's arm
+// is, most often, the other side of a fast path written inline ahead of it (the value is a
+// Number, the receiver an array), and its loop pays the test each round and the call where the
+// test fails. The advisories are the compiler's word for it (`deopt-…`, `shape-lost`,
+// `array-open`, `class-generic`, with the function they stand in); this gate holds that no loop
+// pays one in silence.
 //
 // The corpus is the bench cases (bench/<case>/<case>.js), each compiled at 'speed' as the bench
 // builds it, the module read before watr inlines its functions into one another, so a function
 // of the module is a function of the program. A row is a function of a case whose loops call a
 // dynamic helper while no advisory names the function: test/silent-cliffs.json lists each row's
-// helpers and how many calls. A row or a helper the listing does not hold fails, and so does a
-// count above its listing: a silent cliff added. A count below it, or a row gone, fails too,
+// helpers and how many calls, a helper called under an arm of a test inside its loop written
+// with a `?` (`to_num?`), one no test stands before as it is. A row or a helper the listing does
+// not hold fails, and so does a count above its listing: a silent cliff added. A count below it,
+// or a row gone, fails too,
 // until the listing is rewritten (`node test/silent-cliffs.js --update`): the listing only
 // shrinks, and each row left is a named gap.
 //
@@ -62,12 +67,17 @@ const silentOf = (id) => {
     // (an export's wrapper is its function's)
     const inner = fn[1].replace(/\$exp$/, ''), name = userName(inner) ?? listed(inner)
     const calls = {}
-    const walk = (n, inLoop) => {
+    // (`arm`: an arm of a test stands between the innermost loop and the node)
+    const walk = (n, inLoop, arm) => {
       if (!Array.isArray(n)) return
-      if (inLoop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC.test(n[1])) calls[n[1].slice(3)] = (calls[n[1].slice(3)] || 0) + 1
-      for (let i = 1; i < n.length; i++) walk(n[i], inLoop || n[0] === 'loop')
+      if (inLoop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC.test(n[1])) {
+        const helper = n[1].slice(3) + (arm ? '?' : '')
+        calls[helper] = (calls[helper] || 0) + 1
+      }
+      const loop = n[0] === 'loop'
+      for (let i = 1; i < n.length; i++) walk(n[i], inLoop || loop, !loop && (arm || inLoop && (n[0] === 'then' || n[0] === 'else')))
     }
-    walk(fn, false)
+    walk(fn, false, false)
     if (!Object.keys(calls).length) continue
     if (explained.has(name) || explained.has(listed(inner))) answered++
     else rows[name] = Object.fromEntries(Object.entries(calls).sort())
@@ -85,8 +95,9 @@ const measure = () => {
 if (process.argv.includes('--update')) {
   const { rows, answered } = measure()
   writeFileSync(KNOWN, JSON.stringify(rows, null, 1) + '\n')
-  const sites = Object.values(rows).reduce((s, c) => s + Object.values(c).reduce((a, b) => a + b, 0), 0)
-  console.log(`silent-cliffs.json: ${Object.keys(rows).length} functions, ${sites} calls; an advisory answers for ${answered} more functions`)
+  const count = (guarded) => Object.values(rows).reduce((s, c) => s + Object.entries(c).reduce((a, [h, n]) => a + (h.endsWith('?') === guarded ? n : 0), 0), 0)
+  const each = Object.values(rows).filter(c => Object.keys(c).some(h => !h.endsWith('?'))).length
+  console.log(`silent-cliffs.json: ${Object.keys(rows).length} functions, ${count(false)} calls each round (in ${each} of them) and ${count(true)} under an arm of a test; an advisory answers for ${answered} more functions`)
 } else test('silent cliffs: no loop of the bench corpus calls a dynamic helper the listing does not hold', () => {
   if (onWasi()) return
   const known = JSON.parse(readFileSync(KNOWN, 'utf8')), now = measure().rows
