@@ -946,6 +946,8 @@ test('int-narrow: a wide integer read only for its low word is that word', () =>
   // An interpreter's instruction offset `o = pc * 3`, its counter loaded from an
   // element (a range the intervals leave past i32): its reads all index memory,
   // so the word arithmetic is the product's own and each field reads off one base.
+  // (A sum of the base, not an offset: `pc` may be below zero, and `code[o + 1]` at
+  // o = -1 is code[0], the address the sum wraps to. test/address-offsets.js)
   const src = `const run = (code, reg) => {
     let pc = 0
     while (pc < 4) {
@@ -968,7 +970,8 @@ test('int-narrow: a wide integer read only for its low word is that word', () =>
   for (const n of [0, 1, 2, 5, 1023]) agree(srcBuilt, 'main', [n])
   shapes(src, text => {
     is(count(text, 'i64.mul'), 0, 'the offset multiplies in a word')
-    ok(/i32\.load offset=4/.test(text) && /i32\.load offset=8/.test(text), 'the fields read at offsets of one base')
+    const base = (k) => text.match(new RegExp(`\\(i32\\.load\\s*\\(i32\\.add\\s*\\(local\\.get (\\$[^\\s()]+)\\)\\s*\\(i32\\.const ${k}\\)`))?.[1]
+    ok(base(4) != null && base(4) === base(8), `the fields read off one base (${base(4)}, ${base(8)})`)
   })
   // The low word of each operation, a wide literal's included; a read of the
   // whole i64 keeps it.

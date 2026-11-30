@@ -89,7 +89,7 @@ export const PASSES = [
     takes: 'freshTypedGlobals effects', reads: 'boundsOwner', why: 'the raw ToInt32, offset and arithmetic shapes, before the fused walk', drops: 'schemaSid irange provenWord' }),
   P('fusedRewrite', 'func', 'fusedRewrite', {
     after: [['hoistPtrType', 'its locals in their final form'], ['hoistInvariantLoop', 'the raw shapes it folds are hoisted first']],
-    takes: 'hasBigint loweringLinks', reads: 'loweringLinks', drops: 'schemaSid irange unsigned' }),
+    takes: 'hasBigint loweringLinks', reads: 'loweringLinks rest0', drops: 'schemaSid irange unsigned' }),
   P('unswitchStringRepLoop', 'func', '+unswitchStringRepLoop', { takes: 'funcCount', drops: 'irange' }),
   P('shiftRemainder', 'func', 'shiftRemainder', { after: [['fusedRewrite', 'the quotient and its scaling are in their i32 form']], drops: 'irange' }),
   P('boolConvertToSelect', 'func', '+boolConvertToSelect'),
@@ -124,7 +124,7 @@ export const PASSES = [
     reads: 'checkedNumRead holeNumRead checkedTwin boundsSnapshot irange presentNumRead', makes: 'copies plan', lost: 'checkedNumRead checkedTwin boundsSnapshot irange presentNumRead' }),
   P('narrowInts', 'func', 'intNarrow', { after: [['specializeLoops', 'integer registers over its copies']], takes: 'copies plan', reads: 'provenWord wordOf numHull irange presentNumRead cold', drops: 'loweringLinks irange unsigned presentNumRead cold checkedTwin checkedNumRead provenWord', lost: 'provenWord irange presentNumRead cold' }),
   P('narrowWrappedWords', 'func', 'intNarrow wrappedWords', { after: [['narrowInts', 'a wide integer read only for its low word']], makes: 'wrapped', drops: 'loweringLinks cold' }),
-  P('refoldMemargs', 'func', 'intNarrow wrappedWords', { after: [['narrowWrappedWords', 'the addresses it narrowed']], takes: 'wrapped' }),
+  P('refoldMemargs', 'func', 'intNarrow wrappedWords', { after: [['narrowWrappedWords', 'the addresses it narrowed']], takes: 'wrapped', reads: 'rest0' }),
   P('combineGuards', 'func', 'intNarrow combineGuards', { after: [['narrowInts', 'over the integers: the guards of the copies']], takes: 'copies', reads: 'irange presentNumRead', lost: 'irange presentNumRead' }),
   P('wideAccumulator', 'func', '+wideAccumulator', { after: [['narrowInts', 'stronger signed-word proofs run first']], drops: 'irange iterRelease mem' }),
   P('narrowFloat32', 'func', 'narrowFloat32', { after: [['vectorizeLaneLocal', 'after the lane lift'], ['devirtFnArrays', 'and the devirtualizations, whose marks its copied nodes keep'], ['devirtSchemaReads', 'the same'], ['narrowInts', 'single-precision locals after the integer registers']], reads: 'irange presentNumRead', drops: 'loweringLinks presentNumRead', lost: 'irange presentNumRead' }),

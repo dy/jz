@@ -110,22 +110,35 @@ export function boolConvertToSelect(fn) {
 const word = (n) => Array.isArray(n) && n[0] === 'i32.const' && n.length === 2 ? immediate('i32.const', n[1]) : null
 const isConst = (n) => Array.isArray(n) && n[0] === 'i32.const' && typeof n[1] === 'number'
 const exact = (k) => k === (k | 0)
+// The constant of sum `a` that may leave it, or null: any below zero, and one above zero where the
+// sum's rest is known to be at least zero (optimize/rules.js `leaves`).
+const leaving = (a) => {
+  const k = Array.isArray(a) && a[0] === 'i32.add' && a.length === 3 ? word(a[2]) : null
+  return k !== null && (k < 0 || a.rest0 === true) ? k : null
+}
 const liftConst = (n) => {
   if (!Array.isArray(n)) return n
   const s = n[0] === 'i32.shl' && n.length === 3 ? word(n[2]) : null
   if (s !== null && s >= 0 && s < 32) {
-    const a = liftConst(n[1]), k = Array.isArray(a) && a[0] === 'i32.add' && a.length === 3 ? word(a[2]) : null
-    if (k !== null && exact(k * 2 ** s)) return ['i32.add', ['i32.shl', a[1], n[2]], ['i32.const', k * 2 ** s]]
+    const a = liftConst(n[1]), k = leaving(a)
+    if (k !== null && exact(k * 2 ** s)) {
+      const sum = ['i32.add', ['i32.shl', a[1], n[2]], ['i32.const', k * 2 ** s]]
+      if (k > 0) sum.rest0 = true
+      return sum
+    }
     return a === n[1] ? n : ['i32.shl', a, n[2]]
   }
   if (n[0] === 'i32.add' && n.length === 3) {
     let a = liftConst(n[1]), b = liftConst(n[2])
     if (word(a) !== null) [a, b] = [b, a]
-    const ka = Array.isArray(a) && a[0] === 'i32.add' && a.length === 3 ? word(a[2]) ?? 0 : 0
-    const kb = word(b) ?? (Array.isArray(b) && b[0] === 'i32.add' && b.length === 3 ? word(b[2]) ?? 0 : 0)
+    const ka = leaving(a) ?? 0
+    const kb = word(b) ?? leaving(b) ?? 0
     if ((!ka && !kb) || !exact(ka + kb)) return a === n[1] && b === n[2] ? n : ['i32.add', a, b]
     const ra = ka ? a[1] : a, rb = word(b) !== null ? null : kb ? b[1] : b
-    return ['i32.add', rb ? ['i32.add', ra, rb] : ra, ['i32.const', ka + kb]]
+    const sum = ['i32.add', rb ? ['i32.add', ra, rb] : ra, ['i32.const', ka + kb]]
+    // (one rest, at least zero where it left a marked sum or stood in one)
+    if (!rb && (ka > 0 || n.rest0 === true)) sum.rest0 = true
+    return sum
   }
   return n
 }

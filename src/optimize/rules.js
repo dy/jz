@@ -181,6 +181,22 @@ const extend = (x) => (x[0] === 'i64.extend_i32_u' || x[0] === 'i64.extend_i32_s
 const word = (m) => m.filter(x => !(typeof x === 'string' && x.startsWith('align=') && Number(x.slice(6)) > 4))
 const NULL_BITS = atomNanHex(1), UNDEF_BITS = atomNanHex(2)
 
+// A constant on its way out of a sum to the root of an address, where the memarg fold makes it the
+// access's offset (optimize/peephole.js). An offset adds without wrapping, so the address without
+// the constant has to stand inside memory still. A constant below zero leaves a rest above the sum
+// it left. One above zero leaves only a sum whose other operand is known to be at least zero:
+// `rest0`, which the emitter marks on an index `x + K` where it holds x so (compile/emit/dispatch.js
+// emitIndex). `a[i + 3]` from i = -3 reads a[0] at the array's own address; with the 3 in the
+// offset the rest is 24 bytes below the array, and below zero for an array that stands under 24.
+const leaves = (sum, k) => k < 0 || sum.rest0 === true
+// `(x << h) + (k << h)`: a sum whose rest is at least zero where x was (a constant above zero left
+// only such a sum)
+const scaledSum = (x, k, h) => {
+  const sum = ['i32.add', ['i32.shl', x, ['i32.const', h]], ['i32.const', k << h]]
+  if (k > 0) sum.rest0 = true
+  return sum
+}
+
 const ROWS = [
   // x | 0 is x
   rule('or-zero', EXACT, ['i32.or', '?x', ['i32.const', 0]], '?x'),
@@ -193,18 +209,18 @@ const ROWS = [
   rule('mul-pow2', EXACT, ['i32.mul', '?x', ['i32.const', '?k']], ['i32.shl', '?x', ['i32.const', (x, k) => log2(k)]], (x, k) => pow2(k)),
   // a scaled term moves out of a sum, so the constant beside it can reach the memarg
   rule('add-shl-assoc', EXACT, ['i32.add', '?a', ['i32.add', '?b', ['?c', ['i32.shl', '?', '?']]]], ['i32.add', ['i32.add', '?a', '?b'], '?c']),
-  // the constant of a sum lifts to its root, where the memarg fold reads it
-  rule('add-const-assoc', EXACT, ['i32.add', '?a', ['i32.add', '?b', ['?k', ['i32.const', '?']]]], ['i32.add', ['i32.add', '?a', '?b'], '?k']),
-  rule('add-const-assoc-2', EXACT, ['i32.add', '?a', ['i32.add', ['?k', ['i32.const', '?']], '?b']], ['i32.add', ['i32.add', '?a', '?b'], '?k']),
-  rule('add-const-assoc-3', EXACT, ['i32.add', ['i32.add', '?a', ['?k', ['i32.const', '?']]], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k']),
-  rule('add-const-assoc-4', EXACT, ['i32.add', ['i32.add', ['?k', ['i32.const', '?']], '?a'], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k']),
+  // the constant of a sum lifts to its root, where the memarg fold reads it (`leaves`, above the table)
+  rule('add-const-assoc', EXACT, ['i32.add', '?a', ['?s', ['i32.add', '?b', ['?k', ['i32.const', '?v']]]]], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (a, s, b, k, v) => leaves(s, v)),
+  rule('add-const-assoc-2', EXACT, ['i32.add', '?a', ['?s', ['i32.add', ['?k', ['i32.const', '?v']], '?b']]], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (a, s, k, v, b) => leaves(s, v)),
+  rule('add-const-assoc-3', EXACT, ['i32.add', ['?s', ['i32.add', '?a', ['?k', ['i32.const', '?v']]]], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (s, a, k, v, b) => leaves(s, v)),
+  rule('add-const-assoc-4', EXACT, ['i32.add', ['?s', ['i32.add', ['?k', ['i32.const', '?v']], '?a']], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (s, k, v, a, b) => leaves(s, v)),
   // a shift's count is taken mod 32
   rule('shl-zero', EXACT, ['i32.shl', '?x', ['i32.const', '?k']], '?x', (x, k) => (k & 31) === 0),
   // two shifts left are one by the sum of their counts, each taken mod 32, while it is below 32
   rule('shl-shl', EXACT, ['i32.shl', ['i32.shl', '?x', ['i32.const', '?a']], ['i32.const', '?b']], ['i32.shl', '?x', ['i32.const', (x, a, b) => (a & 31) + (b & 31)]], (x, a, b) => (a & 31) + (b & 31) < 32),
   // a shift distributes over a sum modulo 2^32: `(x + K) << S` is `(x << S) + (K << S)`, the memarg's constant
-  rule('shl-add', EXACT, ['i32.shl', ['i32.add', '?x', ['i32.const', '?k']], ['i32.const', '?s']], ['i32.add', ['i32.shl', '?x', ['i32.const', (x, k, s) => s]], ['i32.const', (x, k, s) => k << s]], (x, k, s) => s >= 0 && s < 32),
-  rule('shl-add-left', EXACT, ['i32.shl', ['i32.add', ['i32.const', '?k'], '?x'], ['i32.const', '?s']], ['i32.add', ['i32.shl', '?x', ['i32.const', (k, x, s) => s]], ['i32.const', (k, x, s) => k << s]], (k, x, s) => s >= 0 && s < 32),
+  rule('shl-add', EXACT, ['i32.shl', ['?s', ['i32.add', '?x', ['i32.const', '?k']]], ['i32.const', '?h']], (s, x, k, h) => scaledSum(x, k, h), (s, x, k, h) => h >= 0 && h < 32 && leaves(s, k)),
+  rule('shl-add-left', EXACT, ['i32.shl', ['?s', ['i32.add', ['i32.const', '?k'], '?x']], ['i32.const', '?h']], (s, k, x, h) => scaledSum(x, k, h), (s, k, x, h) => h >= 0 && h < 32 && leaves(s, k)),
   // a word converted is a constant: signed by its word, unsigned by its bits
   rule('convert-const', EXACT, ['f64.convert_i32_s', ['i32.const', '?k']], ['f64.const', (k) => k]),
   rule('convert-const-u', EXACT, ['f64.convert_i32_u', ['i32.const', '?k']], ['f64.const', (k) => k >>> 0]),

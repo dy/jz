@@ -162,6 +162,20 @@ function tryWideIndex(e) {
   return typed(form(e), 'i64')
 }
 
+// An index `x + K`, K above zero, whose x is proven at least zero: its sum is marked (`rest0`),
+// and only out of a marked sum does such a constant go to the access's offset (optimize/rules.js
+// `leaves`). An offset adds without wrapping, so the address without the constant has to be
+// inside memory: `a[i + 3]` from i = -3 keeps its 3 beside i. (`ir`: tryI32Index's sum, operand
+// for operand.)
+const markRest = (index, ir) => {
+  if (!Array.isArray(index) || index[0] !== '+' || index.length !== 3) return ir
+  const kr = constIntExpr(index[2]), k = kr ?? constIntExpr(index[1])
+  if (!(k > 0)) return ir
+  const r = intExprRange(kr != null ? index[1] : index[2])
+  if (r && r[0] >= 0) ir.rest0 = true
+  return ir
+}
+
 // `whole` proves a present integer, not its magnitude. `wide` retains a safe
 // full integer for a following bounds check. `bounded` supplies the stronger
 // proof for this typed access: its key lies in [0, receiver.length). It may
@@ -174,7 +188,7 @@ export const emitIndex = (index, whole = false, wide = false, bounded = false) =
   const exact = whole || !Array.isArray(index) || !I32_INDEX_OP[index[0]] ||
     range && range[0] >= -2147483648 && range[1] < 4294967296
   const direct = exact && tryI32Index(index)
-  if (direct) return direct
+  if (direct) return markRest(index, direct)
   // A typed access (its consumer tests the full key, or proved it in range):
   // the low word of the exact key
   const wideKey = (wide || bounded) && tryWideIndex(index)

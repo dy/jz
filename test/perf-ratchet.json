@@ -17,7 +17,7 @@
       "entered": 581
     },
     "buf": {
-      "total": 30751,
+      "total": 30781,
       "entered": 1711
     },
     "nest": {
@@ -25,7 +25,7 @@
       "entered": 1986
     },
     "slice": {
-      "total": 214840,
+      "total": 215080,
       "entered": 22654
     },
     "ring": {
@@ -33,7 +33,7 @@
       "entered": 4720
     },
     "condref": {
-      "total": 190296,
+      "total": 190536,
       "entered": 2272
     },
     "fgather": {
