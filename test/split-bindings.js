@@ -183,11 +183,17 @@ test('split bindings: a binding of its predecessor\'s type takes its slot', () =
 // Held by the pass's share of the compile (opts.profile), as the analysis's is below.
 test('split bindings: a chain of bindings takes one slot in a time in its length', () => {
   const n = 2000, name = (k) => k < 0 ? '$s' : `$s${T}s${k}`
-  const chain = () => ['func', '$f', ['export', '"f"'], ['param', '$x', 'f64'], ['result', 'f64'], ['local', '$s', 'f64'],
+  const chain = (n = 2000) => ['func', '$f', ['export', '"f"'], ['param', '$x', 'f64'], ['result', 'f64'], ['local', '$s', 'f64'],
     ...Array.from({ length: n }, (_, k) => ['local', name(k), 'f64']),
     ['local.set', '$s', ['f64.const', '1']],
     ...Array.from({ length: n }, (_, k) => ['local.set', name(k), ['f64.add', ['local.get', name(k - 1)], ['local.get', '$x']]]),
     ['local.get', name(n - 1)]]
+  // the pass alone on chains of 10,000 and 40,000 bindings: four times the time, where taking each shared
+  // declaration and each copy out of its list by a splice of its own took sixteen (the least of three runs each)
+  const least = (n) => { let best = Infinity; for (let k = 0; k < 3; k++) { const f = chain(n), t0 = performance.now(); shareSplitSlots(f); best = Math.min(best, performance.now() - t0) } return best }
+  least(2000)
+  const t1 = least(10000), t4 = least(40000)
+  ok(t4 <= 8 * t1, `40,000 bindings share in ${t4.toFixed(1)} ms, 10,000 in ${t1.toFixed(1)}: at most 8 times`)
   const answer = (fn) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', fn]))).exports.f(0.5)
   const before = answer(chain()), fn = chain()
   is(shareSplitSlots(fn), true, 'the chain shares')

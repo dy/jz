@@ -92,21 +92,30 @@ export function shareSplitSlots(fn) {
   }
   if (!rename.size) return false
 
+  // Each list is written back in one pass: a splice for each statement or declaration that goes moves
+  // the rest of the list every time, the square of a chain (40,000 statements spent 2.0 of a 6.0
+  // second compile here at the level off).
   const apply = (n) => {
     if (!isArr(n)) return
-    for (let i = n.length - 1; i >= 1; i--) {
-      const c = n[i]
-      if (!isArr(c)) continue
-      if ((c[0] === 'local.get' || WRITES.has(c[0])) && rename.has(c[1])) c[1] = rename.get(c[1])
-      apply(c)
-      // the copy a shared slot makes of itself
-      if (WRITES.has(c[0]) && c.length === 3 && isArr(c[2]) && c[2][0] === 'local.get' && c[2][1] === c[1] && c[2].length === 2) {
-        if (c[0] === 'local.tee') n[i] = c[2]
-        else if (n === fn || n[0] === 'block' || n[0] === 'loop' || n[0] === 'then' || n[0] === 'else') n.splice(i, 1)
+    const list = n === fn || n[0] === 'block' || n[0] === 'loop' || n[0] === 'then' || n[0] === 'else'
+    let to = 1
+    for (let i = 1; i < n.length; i++) {
+      let c = n[i]
+      if (isArr(c)) {
+        // (a declaration of a binding that shares, among the function's own)
+        if (n === fn && i < bodyStart && c[0] === 'local' && rename.has(c[1])) continue
+        if ((c[0] === 'local.get' || WRITES.has(c[0])) && rename.has(c[1])) c[1] = rename.get(c[1])
+        apply(c)
+        // the copy a shared slot makes of itself
+        if (WRITES.has(c[0]) && c.length === 3 && isArr(c[2]) && c[2][0] === 'local.get' && c[2][1] === c[1] && c[2].length === 2) {
+          if (c[0] === 'local.tee') c = c[2]
+          else if (list) continue
+        }
       }
+      n[to++] = c
     }
+    n.length = to
   }
   apply(fn)
-  for (let i = bodyStart - 1; i >= 2; i--) if (isArr(fn[i]) && fn[i][0] === 'local' && rename.has(fn[i][1])) fn.splice(i, 1)
   return true
 }
