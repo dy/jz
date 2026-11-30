@@ -14,6 +14,8 @@ import { parse } from '../src/parse.js'
 import { belowOpt, levels, onKernel, ownedLevels } from './_matrix.js'
 import { foldWords, funcWat, oracle, run, wat, compile } from './util.js'
 import { parse as probeParse, walk as probeWalk } from '../scripts/wat-probe.mjs'
+import { shareSplitSlots } from '../src/optimize/split-slots.js'
+import encodeWat from 'watr/compile'
 
 const ARGS = [[1, 3], [5, 3], [-2, 3], [0.5, -7], [1e3, 0]]
 
@@ -173,6 +175,50 @@ test('split bindings: a binding of its predecessor\'s type takes its slot', () =
     }
     is(compile(src, { optimize: 'size' }).length, compile(src, { optimize: { level: 'size', splitBindings: false } }).length, `${name}: the bytes of the binding left whole`)
   }
+})
+
+// A chain of bindings each continuing the one before is one slot, found by the slot's last access:
+// asked of every access before it, 10,000 statements spent 0.45 s of a second's compile there at the
+// level off (the statements row of test/limits.js: 5.9 times the time for four times the links).
+// Held by the pass's share of the compile (opts.profile), as the analysis's is below.
+test('split bindings: a chain of bindings takes one slot in a time in its length', () => {
+  const n = 2000, name = (k) => k < 0 ? '$s' : `$s${T}s${k}`
+  const chain = () => ['func', '$f', ['export', '"f"'], ['param', '$x', 'f64'], ['result', 'f64'], ['local', '$s', 'f64'],
+    ...Array.from({ length: n }, (_, k) => ['local', name(k), 'f64']),
+    ['local.set', '$s', ['f64.const', '1']],
+    ...Array.from({ length: n }, (_, k) => ['local.set', name(k), ['f64.add', ['local.get', name(k - 1)], ['local.get', '$x']]]),
+    ['local.get', name(n - 1)]]
+  const answer = (fn) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', fn]))).exports.f(0.5)
+  const before = answer(chain()), fn = chain()
+  is(shareSplitSlots(fn), true, 'the chain shares')
+  is(fn.filter(d => Array.isArray(d) && d[0] === 'local').length, 1, 'one local is left')
+  is(answer(fn), before, 'the same answer')
+  is(before, 1 + n * 0.5)
+  // a binding read before its write, one of another type and one a loop writes while it holds the slot keep their own
+  const kept = (decl, body) => { const f = ['func', '$f', ['param', '$x', 'f64'], ['result', 'f64'], ['local', '$s', 'f64'], ...decl, ...body]; shareSplitSlots(f); return f.filter(d => Array.isArray(d) && d[0] === 'local').map(d => d[1]) }
+  const s0 = name(0), s1 = name(1)
+  is(kept([['local', s0, 'f64']], [['local.set', s0, ['f64.add', ['local.get', '$s'], ['local.get', '$x']]], ['local.get', s0]]).join(), '$s', 'written after the slot\'s last access: shared')
+  is(kept([['local', s0, 'f64']], [['local.set', s0, ['local.get', '$x']], ['local.set', '$s', ['local.get', s0]], ['local.get', '$s']]).join(), ['$s', s0].join(), 'the slot accessed after the write: kept')
+  is(kept([['local', s0, 'f64']], [['drop', ['local.get', s0]], ['local.set', s0, ['local.get', '$s']], ['local.get', s0]]).join(), ['$s', s0].join(), 'read before its write: kept')
+  is(kept([['local', s0, 'f64']], [['local.set', s0, ['local.get', '$x']], ['drop', ['local.get', '$s']], ['local.get', s0]]).join(), ['$s', s0].join(), 'the slot read after the write: kept')
+  is(kept([['local', s0, 'f64']], [['local.set', s0, ['local.get', '$x']], ['local.set', '$s', ['f64.const', '2']], ['local.get', s0]]).join(), ['$s', s0].join(), 'the slot written after the write: kept')
+  is(kept([['local', s0, 'f64'], ['local', s1, 'f64']], [['local.set', s0, ['f64.add', ['local.get', '$s'], ['local.get', '$x']]], ['local.set', s1, ['local.get', '$x']], ['drop', ['local.get', s0]], ['local.get', s1]]).join(), ['$s', s1].join(), 'the binding that took the slot read after the next is written: the next is kept')
+  is(kept([['local', s0, 'i32']], [['local.set', s0, ['i32.trunc_sat_f64_s', ['local.get', '$s']]], ['f64.convert_i32_s', ['local.get', s0]]]).join(), ['$s', s0].join(), 'another type: kept')
+  is(kept([['local', s0, 'f64']], [['loop', '$l', ['local.set', s0, ['f64.add', ['local.get', '$s'], ['local.get', '$x']]], ['br_if', '$l', ['f64.lt', ['local.get', s0], ['f64.const', '9']]]], ['local.get', s0]]).join(), ['$s', s0].join(), 'a loop holds the slot\'s read and the write: kept')
+  is(kept([['local', s0, 'f64'], ['local', s1, 'f64']], [['local.set', s0, ['local.get', '$s']], ['loop', '$l', ['local.set', s1, ['f64.add', ['local.get', s0], ['local.get', '$x']]], ['br_if', '$l', ['f64.lt', ['local.get', s1], ['f64.const', '9']]]], ['local.get', s1]]).join(), ['$s', s1].join(), 'a loop holds the write and the read before it: the first shares, the second is kept')
+  is(kept([['local', s0, 'f64']], [['loop', '$l', ['br_if', '$l', ['f64.lt', ['local.get', '$s'], ['f64.const', '0']]]], ['local.set', s0, ['f64.add', ['local.get', '$s'], ['local.get', '$x']]], ['local.get', s0]]).join(), '$s', 'a loop that ends before the write: shared')
+  // the hosted compiler keeps no profile
+  if (onKernel()) return
+  const src = `export let f = (x) => { let s = 0\n${Array.from({ length: 10000 }, (_, i) => `s += x * ${i}`).join('\n')}\nreturn s }`
+  const share = () => {
+    const profile = {}, t0 = performance.now(), f = run(src, { optimize: false, profile }).f, ms = performance.now() - t0
+    is(f(3), 3 * 10000 * 9999 / 2)
+    return profile.totals.shareSplitSlots / ms
+  }
+  // a share past the bound is measured once more: a stall of the machine falls in one phase
+  let part = share()
+  if (!(part <= 0.1)) part = Math.min(part, share())
+  ok(part <= 0.1, `the pass took ${(part * 100).toFixed(1)}% of the compile of 10,000 statements, at most a tenth`)
 })
 
 // The transformation on a body: [the parameters, the statements, the statements it leaves].

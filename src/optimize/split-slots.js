@@ -67,20 +67,27 @@ export function shareSplitSlots(fn) {
   for (let i = bodyStart; i < fn.length; i++) scan(fn[i])
   if (flat) return false
 
+  // (a local's positions are in the order they were met: its first is its least, its last its greatest)
   const NONE = []
+  const lastOf = (name) => { const r = reads.get(name) ?? NONE, w = writes.get(name) ?? NONE; return Math.max(r.length ? r[r.length - 1] : -1, w.length ? w[w.length - 1] : -1) }
   const rename = new Map()
   for (const [root, c] of chains) {
     c.sort((a, b) => a[0] - b[0])
-    let slot = null, held = []   // the slot in progress and the positions of its accesses
-    if (types.has(root)) { slot = root; held = [...(reads.get(root) ?? NONE), ...(writes.get(root) ?? NONE)] }
+    // the slot in progress and the position of its last access: every access of it is before a
+    // binding's first write where the last is, and a loop that holds the last and that write holds
+    // one of each (a chain of 10,000 bindings asked each of every access before it: 0.45 s of a
+    // second's compile, 96 times the 2,500's)
+    let slot = null, last = -1
+    if (types.has(root)) { slot = root; last = lastOf(root) }
     for (const [, name] of c) {
       const w = writes.get(name) ?? NONE, r = reads.get(name) ?? NONE
       const first = w.length ? w[0] : -1
       const shares = slot != null && first >= 0 && types.get(name) === types.get(slot) &&
-        held.every(p => p < first) && r.every(p => p > first) &&
-        !loops.some(([a, b]) => held.some(p => p >= a && p < b) && w.some(p => p >= a && p < b))
-      if (shares) { rename.set(name, slot); held.push(...w, ...r) }
-      else { slot = name; held = [...w, ...r] }
+        last < first && (!r.length || r[0] > first) &&
+        !loops.some(([a, b]) => a <= last && first < b)
+      if (shares) rename.set(name, slot)
+      else slot = name
+      last = lastOf(name)
     }
   }
   if (!rename.size) return false
