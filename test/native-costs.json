@@ -1353,6 +1353,18 @@
     "test262-builtins": [1528.4, 483.9],
     "self": [470, 510.6]
    }
+  },
+  "6": {
+   "measured": "2026-11-30 at e6670d33e with changes not committed on Apple M4 Max, JZ_TEST_JOBS=6, JZ_TEST_SAMPLE=4, load average 4 at the start and 10 at the end",
+   "sample": 4,
+   "legs": {
+    "listings": [689.6, 172.2],
+    "lint": [5.1, 3.2],
+    "audit": [1.8, 1.2],
+    "quick": [720.3, 80.2],
+    "quick-invariants": [798.6, 98.3],
+    "bench-bytes": [1175.8, 207.3]
+   }
   }
  }
 }

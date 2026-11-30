@@ -390,7 +390,22 @@ import { fileURLToPath } from 'node:url'
 import { suiteArgs, suiteOf, inSuite, splits, dividesLevels } from './_suites.js'
 import { plan, arcs, estimated } from './_jobs.js'
 import { runTasks, suiteJobs, legOf, formatCosts } from '../scripts/test-tasks.mjs'
-const { suite, list, files: argFilters, jobs: jobsArg, costs, slice, legLevels } = suiteArgs(process.argv.slice(2), process.env.JZ_TEST_TARGET === 'jz.wasm')
+const { suite, list, files: named, jobs: jobsArg, costs, slice, legLevels, touched } = suiteArgs(process.argv.slice(2), process.env.JZ_TEST_TARGET === 'jz.wasm')
+// --touched=<ref>: the registered files a change touches, those that differ from the merge base with
+// <ref> (the working tree's changes with the commits') and the new ones: the landing check's own leg
+// (scripts/test-tasks.mjs landingTasks). A change that touches none runs none.
+const touchedFiles = (ref) => {
+  const cwd = fileURLToPath(new URL('..', import.meta.url))
+  const git = a => { const g = spawnSync('git', a, { cwd, encoding: 'utf8' }); if (g.status !== 0) throw new Error(`git ${a.join(' ')}: ${g.stderr}`); return g.stdout.trim() }
+  const base = git(['merge-base', 'HEAD', ref])
+  const paths = [...git(['diff', '--name-only', base, '--', 'test/']).split('\n'), ...git(['ls-files', '--others', '--exclude-standard', '--', 'test/']).split('\n')]
+  const names = new Set(paths.map(p => /^test\/([^/]+)\.js$/.exec(p)?.[1]).filter(Boolean))
+  const files = TESTS.filter(name => names.has(name))
+  console.log(`touched: ${files.length} test file${files.length === 1 ? '' : 's'} since ${base.slice(0, 9)} (${ref})${files.length ? ': ' + files.join(' ') : ''}`)
+  return files
+}
+const argFilters = touched == null ? named : touchedFiles(touched)
+if (touched != null && !argFilters.length) process.exit(0)
 // A whole core or generated run may be split over processes and machines; named files
 // and a suite whose files share artifacts run in this one (test/_suites.js).
 const splittable = !argFilters.length && splits(suite)

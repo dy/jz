@@ -56,12 +56,13 @@ export const inSuite = (name, suite) => suite === 'all' || (suite === 'quick' ? 
 export const splits = suite => suite === 'core' || suite === 'generated' || suite === 'quick'
 
 export function suiteArgs(args, kernel = false) {
-  let suite = kernel ? 'all' : 'core', list = false, costs = false, seen = false, legLevels = false, jobs, slice
+  let suite = kernel ? 'all' : 'core', list = false, costs = false, seen = false, legLevels = false, jobs, slice, touched
   const files = []
   for (const arg of args) {
     if (arg === '--list') list = true
     else if (arg === '--costs') costs = true
     else if (arg === '--leg-levels') legLevels = true
+    else if (arg.startsWith('--touched=') && arg.length > 10 && touched == null) touched = arg.slice(10)
     else if (arg.startsWith('--slice=')) {
       const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(arg.slice(8))
       if (slice || !m || +m[1] > +m[2]) throw new Error(`--slice=<i>/<n>, once, with i from 1 to n, not '${arg}'`)
@@ -81,7 +82,8 @@ export function suiteArgs(args, kernel = false) {
   }
   if (new Set(files).size !== files.length) throw new Error('A test file was selected more than once')
   if (legLevels && files.length) throw new Error('--leg-levels selects of a suite; named files run as named')
-  return { suite, list, files, jobs, costs, slice, legLevels }
+  if (touched != null && (files.length || seen || slice || jobs != null || legLevels)) throw new Error('--touched=<ref> names the files itself: the files a change touches, in one process')
+  return { suite, list, files, jobs, costs, slice, legLevels, touched }
 }
 // A file that divides its levels over the legs (test/_matrix.js levels, ownedLevels) runs
 // on each leg the levels that leg owns, and the rest nowhere when it runs on one leg alone:

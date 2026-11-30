@@ -3,13 +3,13 @@
 // bootstrap, generated population sweep, or timing run. Full retains those
 // checks, with the memory-heavy bootstrap run alone after the native work.
 // `landing` is the landing check (npm run test:landing): its legs one at a time, each
-// timed and held to a budget, the whole to an hour (scripts/test-tasks.mjs landingTasks).
+// timed and held to a budget, the whole to a quarter of an hour (scripts/test-tasks.mjs landingTasks).
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { availableParallelism, cpus, loadavg, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { runTasks, matrixTasks, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, formatCosts, legEnv, positiveInteger, suiteJobs, LANDING_PER_PROCESS } from './test-tasks.mjs'
+import { runTasks, matrixTasks, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, formatCosts, legEnv, positiveInteger, suiteJobs, LANDING_PER_PROCESS, LANDING_SECONDS } from './test-tasks.mjs'
 
 const LEG_TIMEOUT = 14_400_000
 const args = process.argv.slice(2)
@@ -75,7 +75,7 @@ async function landing() {
     // a wall-time gate's failure under load, run again alone before it is believed
     if (task.rerun && r.code && !stopped) { console.log(`${task.name}: failed, run again`); [r] = await runTasks([timed({ ...task, name: `${task.name}-again` })], { logDir, timeout: LEG_TIMEOUT }); again = true }
     const cpu = r.log ? cpuSeconds(readFileSync(r.log, 'utf8')) : null
-    legs.push({ name: task.name, code: r.code, wall: (r.ms ?? 0) / 1000, cpu, whole: !r.timedOut && !stopped && cpu != null, again })
+    legs.push({ name: task.name, code: r.code, wall: (r.ms ?? 0) / 1000, cpu, whole: !r.timedOut && !stopped && cpu != null, again, free: !!task.free })
     console.log(`${task.name}: ${((r.ms ?? 0) / 1000).toFixed(1)} s wall, ${cpu?.toFixed(1) ?? 'no'} CPU s${again ? ', its second run' : ''}`)
     if (task.refuses && r.code) refused = task.name
   }
@@ -89,7 +89,7 @@ async function landing() {
   const cell = (v, w) => String(v).padStart(w)
   console.log(`\n${'leg'.padEnd(18)}${cell('wall s', 9)}${cell('was', 7)}${cell('CPU s', 9)}${cell('budget', 9)}  state`)
   for (const r of rows) console.log(`${r.name.padEnd(18)}${cell(r.wall.toFixed(0), 9)}${cell(r.recordedWall?.toFixed(0) ?? '-', 7)}${cell(r.cpu?.toFixed(0) ?? '-', 9)}${cell(r.budget?.toFixed(0) ?? '-', 9)}  ${r.state}${r.again ? ' (its second run: the first failed)' : ''}`)
-  console.log(`${'total'.padEnd(18)}${cell(wall.toFixed(0), 9)}${cell('', 7)}${cell(legs.reduce((s, l) => s + (l.cpu ?? 0), 0).toFixed(0), 9)}${cell('', 9)}  ${(wall / 60).toFixed(1)} of 60 min`)
+  console.log(`${'total'.padEnd(18)}${cell(wall.toFixed(0), 9)}${cell('', 7)}${cell(legs.reduce((s, l) => s + (l.cpu ?? 0), 0).toFixed(0), 9)}${cell('', 9)}  ${(wall / 60).toFixed(1)} of ${LANDING_SECONDS / 60} min`)
   const at = `JZ_TEST_JOBS=${jobs}, JZ_TEST_SAMPLE=${sample}, load average ${Math.round(load)} at the start and ${Math.round(loadavg()[0])} at the end`
   const scaled = [...new Set(rows.filter(r => r.from != null && String(r.from) !== jobs).map(r => r.from))]
   if (scaled.length) console.log(`budgets: ${rows.filter(r => r.from != null && String(r.from) !== jobs).map(r => r.name).join(', ')} from the record${scaled.length > 1 ? 's' : ''} at ${scaled.join(', ')} processes, scaled by ${LANDING_PER_PROCESS * 100}% a process to ${jobs}`)

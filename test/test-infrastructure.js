@@ -42,7 +42,7 @@ test('quick tier: a few of core\'s files, run by --suite=quick, within its budge
 })
 
 test('test suites: explicit files and full sweeps remain available; invalid options fail', () => {
-  is(suiteArgs(['test/dyn-keys.js', '--list']), { suite: 'core', list: true, files: ['dyn-keys'], jobs: undefined, costs: false, slice: undefined, legLevels: false })
+  is(suiteArgs(['test/dyn-keys.js', '--list']), { suite: 'core', list: true, files: ['dyn-keys'], jobs: undefined, costs: false, slice: undefined, legLevels: false, touched: undefined })
   is(suiteArgs(['--suite=generated', '--leg-levels']).legLevels, true)
   throws(() => suiteArgs(['--leg-levels', 'limits']), /--leg-levels/)
   is(suiteArgs(['--jobs=4']).jobs, 4)
@@ -50,6 +50,8 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
   is(suiteArgs(['--slice=2/3']).slice, [2, 3])
   is(suiteArgs([], true).suite, 'all')
   is(suiteArgs(['--suite=quick']).suite, 'quick')
+  is(suiteArgs(['--touched=main', '--list']).touched, 'main')
+  for (const args of [['--touched=main', 'limits'], ['--touched=main', '--suite=core'], ['--touched=main', '--jobs=2'], ['--touched=main', '--touched=x'], ['--touched=']]) throws(() => suiteArgs(args), undefined, args.join(' '))
   for (const args of [['--suite=nope'], ['--suite=core', '--suite=all'], ['--unknown'], ['math', 'math.js'], ['--jobs=0'], ['--jobs='], ['--jobs=2', '--jobs=3'],
     ['--slice=0/3'], ['--slice=4/3'], ['--slice=1'], ['--slice=1/0'], ['--slice=1/2', '--slice=2/2']]) throws(() => suiteArgs(args))
   const source = `import { ownedLevels } from './test/_matrix.js'; console.log(JSON.stringify(ownedLevels(0, 2, 'speed', 'size')))`
@@ -67,19 +69,20 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
   is(matrixTasks()[2].env.JZ_DEBUG_INVARIANTS, undefined, 'test:matrix runs level 3 plain, as CI does')
   is(matrixTasks('core', { armed: true })[2], invariantTask(), 'armed, the matrix runs the invariant leg in its place')
   is(extendedTasks().filter(t => t.name.startsWith('generated')).length, 2)
-  // The landing battery runs level 3 armed and never plain: the two compile the same bytes.
+  // The battery runs level 3 armed and never plain: the two compile the same bytes. The landing
+  // check runs the quick tier there, armed too.
   const battery = args => {
     const r = spawnSync(process.execPath, ['scripts/battery.mjs', ...args, '--list'], { cwd: root, env: clean(), encoding: 'utf8', timeout: 30000 })
     if (r.status !== 0) throw Error(r.stderr)
     return r.stdout.trim().split('\n').map(line => line.split(':')[0])
   }
-  for (const args of [['fast'], [], ['landing']]) {
+  for (const args of [['fast'], []]) {
     const names = battery(args)
     ok(names.includes('core-invariants') && !names.includes('core-opt3'), `battery ${args.join(' ')}: ${names.join(', ')}`)
   }
   ok(battery([]).includes('integration-invariants') && !battery([]).includes('integration-opt3'), 'the full battery runs integration at level 3 armed only')
-  is(battery(['landing']), ['listings', 'lint', 'audit', 'core-wasi', 'core-default', 'core-invariants', 'core-opt0', 'generated', 'generated-opt0', 'generated-invariants', 'integration', 'test262', 'test262-builtins', 'self', 'hosted', 'bench-bytes', 'examples'],
-    'the landing check: the listings, lint, the file audit, core on four legs, the generated suite, integration, test262, the self-compile round trip, the touched hosted files, the bench bytes, the examples')
+  is(battery(['landing']), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'bench-bytes'],
+    'the landing check: the listings, lint, the file audit, the quick tier at the default level and at level 3 armed, the change\'s own files, the bench bytes')
   // the legs' names, the keys of test/native-costs.json
   is([...matrixTasks(), invariantTask()].map(t => legOf(t.env)), ['default', 'opt0', 'opt3', 'wasi', 'opt3-invariants'])
   is(legOf({ JZ_TEST_OPTIMIZE: '0', JZ_TEST_HOST: 'wasi', JZ_TEST_SWEEP: '1' }), 'opt0-wasi-sweep')
@@ -91,7 +94,7 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
   }
 })
 
-test('landing check: a leg fails on its tests, past its budget at its count of processes or with none; the hour is a target', () => {
+test('landing check: a leg fails on its tests, past its budget at its count of processes or with none; the quarter of an hour is a target', () => {
   is(timed({ name: 'x', args: ['a.js'] }).args, ['-p', process.execPath, 'a.js'])
   is(timed({ name: 'x', command: 'npm', args: ['run', 'lint'] }), { name: 'x', command: '/usr/bin/time', args: ['-p', 'npm', 'run', 'lint'] })
   // GNU's `time -p` and macOS's, and the last report where a leg's own output holds one
@@ -104,13 +107,15 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
     { name: 'a', code: 0, wall: 1000, cpu: 135 }, { name: 'b', code: 0, wall: 1000, cpu: 136 }, { name: 'c', code: 1, wall: 1000, cpu: 50 },
     { name: 'd', code: 0, wall: 300, cpu: 1 }, { name: 'e', code: 0, wall: 300, cpu: null }, { name: 'f', code: 1, wall: 0, cpu: null, skipped: true },
     { name: 'g', code: 0, wall: 1, cpu: 9 },
+    // (the change's own files: a leg of no fixed work has no budget, and fails on its tests alone)
+    { name: 'h', code: 0, wall: 0, cpu: 500, free: true }, { name: 'i', code: 1, wall: 0, cpu: 5, free: true },
   ], record, at4)
-  is(rows.map(r => r.state), ['PASS', 'OVER', 'FAIL', 'NO BUDGET', 'NO CPU', 'NOT RUN', 'PASS'], 'a quarter over the record and ten seconds is within the budget')
+  is(rows.map(r => r.state), ['PASS', 'OVER', 'FAIL', 'NO BUDGET', 'NO CPU', 'NOT RUN', 'PASS', 'PASS', 'FAIL'], 'a quarter over the record and ten seconds is within the budget')
   is(wall, 3601)
-  is(reasons, ['b is over its budget, 136 of 135 CPU s', 'c failed', 'd has no recorded budget (--record)', 'e left no CPU time', 'f did not run'], 'past the hour is no reason')
+  is(reasons, ['b is over its budget, 136 of 135 CPU s', 'c failed', 'd has no recorded budget (--record)', 'e left no CPU time', 'f did not run', 'i failed'], 'past the quarter of an hour is no reason')
   is(targets, ['a took 1000 s, past twice the 60 s recorded', 'b took 1000 s, past twice the 60 s recorded', 'c took 1000 s, past twice the 60 s recorded',
-    'e took 300 s, past twice the 60 s recorded', '60.0 of 60 min; the longest legs: a 16.7, b 16.7, c 16.7 min'], 'a slow wall and the hour are targets')
-  is(landingVerdict([{ name: 'd', code: 0, wall: 3600, cpu: 1 }], record, at4).targets, [], 'an hour is within the hour')
+    'e took 300 s, past twice the 60 s recorded', '60.0 of 15 min; the longest legs: a 16.7, b 16.7, c 16.7 min'], 'a slow wall and the quarter of an hour are targets')
+  is(landingVerdict([{ name: 'd', code: 0, wall: 900, cpu: 1 }], record, at4).targets, [], 'a quarter of an hour is within it')
   // a leg is held to the record at its own count of processes, else the nearest count's that
   // holds it, scaled by 2% a process; never to a record of another sample
   const at = (jobs, leg, cpu, sample = '4') => landingVerdict([{ name: leg, code: 0, wall: 60, cpu }], record, { jobs, sample })
@@ -124,15 +129,19 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   // --record writes a run whose every leg passed, at its count, and keeps the other counts
   const passed = [{ name: 'a', code: 0, wall: 61.04, cpu: 99.96, whole: true }]
   is(landingRecord(record, passed, { ...at4, jobs: '6', measured: 'm' }), { landing: { ...record, 6: { measured: 'm', sample: 4, legs: { a: [100, 61] } } }, refused: [] })
+  is(landingRecord(record, [...passed, { name: 'h', code: 0, wall: 9, cpu: 9, whole: true, free: true }], { ...at4, jobs: '6', measured: 'm' }).landing[6].legs, { a: [100, 61] }, 'a leg of no fixed work is no budget')
   for (const leg of [{ code: 1, whole: true, cpu: 1 }, { code: 0, whole: false, cpu: 1 }, { code: 0, whole: true, cpu: null }, { code: 1, skipped: true, cpu: null }])
     is(landingRecord(record, [...passed, { name: 'z', wall: 1, ...leg }], { ...at4, measured: 'm' }), { landing: record, refused: ['z'] }, `refused: ${JSON.stringify(leg)}`)
-  // the listings run first and a tree they move is not checked; WASI first of the core's legs;
-  // the hosted files and the bench bytes read against the base; the examples' timing run again
+  // the listings run first and a tree they move is not checked; the quick tier at the default level
+  // and at level 3 armed; the change's own files under the sweep of levels, with no budget; the
+  // bench bytes read against the base. The battery's legs are CI's.
   const tasks = landingTasks({ base: 'b' }), by = Object.fromEntries(tasks.map(t => [t.name, t]))
+  is(tasks.map(t => t.name), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'bench-bytes'])
   is(tasks.filter(t => t.refuses).map(t => t.name), ['listings'])
-  is(tasks.slice(0, 4).map(t => t.name), ['listings', 'lint', 'audit', 'core-wasi'])
-  is([by.hosted.args, by['bench-bytes'].args], [['test/bootstrap.mjs', '--touched=b'], ['scripts/bench-bytes.mjs', '--base=b']])
-  is(tasks.filter(t => t.rerun).map(t => t.name), ['examples'])
+  is([by.quick.args, by['quick-invariants'].args], [['test/index.js', '--suite=quick'], ['test/index.js', '--suite=quick']])
+  is([by.quick.env.JZ_TEST_OPTIMIZE, by['quick-invariants'].env.JZ_TEST_OPTIMIZE, by['quick-invariants'].env.JZ_DEBUG_INVARIANTS], [undefined, '3', '1'])
+  is([by.touched.args, by.touched.env.JZ_TEST_SWEEP, by['bench-bytes'].args], [['test/index.js', '--touched=b'], '1', ['scripts/bench-bytes.mjs', '--base=b']])
+  is(tasks.filter(t => t.free).map(t => t.name), ['touched'])
   // the bench bytes read against the base: a moved case, a case that no longer compiles, a new one
   const corpus = o => new Map(Object.entries(o).map(([id, [size, speed]]) => [id, { id, size, speed }]))
   is(compareRows(corpus({ a: ['10:x', '20:y'], b: ['5:p', '6:q'], c: ['7:r', '8:s'] }), corpus({ a: ['10:x', '20:y'], b: ['4:p2', '6:q2'], c: ['7:r', 'ERR boom'], d: ['1:n', '2:m'] })), {
