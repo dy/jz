@@ -1266,3 +1266,20 @@ No branch but main and release-1.0 is left, and no worktree but the main checkou
                    the record. Deleted with its worktree.
 ```
 No branch but main and release-1.0 is left, and no worktree but the main checkout.
+
+## Branches of the land-c18 landing (2026-11-30)
+
+```
+ba1bf1f69 cells2   the six commits as made and checked, on c68d66d96 (the cells a loop holds budgeted by the narrower
+                   engine; the copies a loop calls found in one walk; a split binding's slot by its last access; bytes
+                   joined into the wide read, and the walk of a bound byte's own value; `Math` brought in for a held
+                   single float); main after the landing but for the record. Deleted with its worktree.
+           rounds  in progress, not landed: on ba1bf1f69, uncommitted in its worktree
+                   (/Users/div/projects/jz/.claude/worktrees/rounds). Three passes of the speed tier: an innermost
+                   counted loop in rounds of four under one test (src/optimize/unroll-rounds.js); an array's length
+                   word marked and read once for a loop that stores only Numbers (src/ir/mem-alias.js `markHeader`,
+                   src/optimize/licm.js); two stores of Numbers into adjacent slots packed into one vector store
+                   (src/optimize/pack-pairs.js). Each passes its tests and its mutations; none is timed across the
+                   corpus, and the whole suite has not run on them.
+```
+No other branch but main and release-1.0 is left.

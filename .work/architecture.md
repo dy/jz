@@ -5583,6 +5583,100 @@ CI on cd3654842: 25 jobs success, `claims` failure, the stale evidence as before
 
 biquad's budget on x64, first. The compiler's own speed build. Then the listing's rows that run each round, a dynamic key's first (`__is_str_key`, `__key_eq`: 193 of the 452 calls), and the reference run's red cases by class.
 
+## The land-c18 landing: the cells a loop holds budgeted by the narrower engine, the compiler's own build and a chain of statements made linear, bytes joined into the wide read (2026-11-30)
+
+Six commits on c68d66d96, the integrator's: `d62e55c57`, `2eb263dc0`, `2329027df`, `8761bced7`, `6ae5c470e`, `ba1bf1f69`; and a merge, `265a1aa2c`, of the commit the weekly run made on main meanwhile (a70cf099c: bench/results-ci.json, README.md and index.html refreshed at c68d66d9).
+
+### Wrong, and put right
+
+**The land-c15 record called the bench's biquad fixed. It was fixed on Apple silicon and made slower on x64.** That landing held a cascade's thirty-two state Numbers in locals and measured it on one machine: 0.72 of the time on an M-series, where V8 has 28 float registers. On x64 it has 15. The evidence, each row a run on a Xeon 6975P-C:
+
+| biquad, µs | jz | tinygo | jz / tinygo | jz under wasmtime |
+|---|---|---|---|---|
+| weekly run of 2026-11-23, before land-c15 | 5,881 | 5,431 | 1.083 | 5,769 |
+| probe of 2026-11-28, before land-c15 | 5,415 | 5,400 | 1.003 | 5,899 |
+| reference run of 2026-11-29, with it | 6,606 | 5,531 | 1.194 | 8,887 |
+| weekly run of 2026-11-30, with it | 6,455 | 5,590 | 1.155 | 8,845 |
+
+A probe of main today on an EPYC 9V45 (run 46328719668) has jz at 1.074 of tinygo's time and 0.960 of clang's with the thirty-two held; no run before land-c15 landed on that processor.
+
+`d62e55c57` budgets what a loop holds by the narrower engine's registers, each register file apart: twelve float cells and sixteen word cells (src/compile/loop-cells.js), an array of more cells than the room left in memory, and the loads a loop takes out by the same twelve (src/optimize/licm.js). An array is held whole or not at all, because held in part the cascade gained nothing. On this M-series, µs by the number of the cascade's first cells held:
+
+| held | 0 | 8 | 12 | 16 | 20 | 24 | 28 | 32 |
+|---|---|---|---|---|---|---|---|---|
+| biquad | 4,663 | 4,614 | 4,680 | 4,465 | 4,052 | 3,582 | 3,406 | 3,340 |
+
+**What it costs is the whole gain land-c15 measured.** The bench's biquad on Apple silicon is back at 4,587 µs where 3,296 (five rounds, main and the tree alternating), still ahead of clang's wasm on this machine (5,238). A cascade of three stages, twelve Numbers, is held as before. One module runs on both engines, and nothing in it can ask which: the budget is a choice between them, and this one takes the engine the claims are measured on and the one a held value past the registers costs most (1.19 on x64 against 0.72 on arm64, 1.5 under wasmtime). The other ways are the owner's to weigh: keep thirty-two and take the x64 loss, or let the host say which engine it is (a global the instantiating code sets, read where a loop chooses its copy; a new surface, and unreliable to detect in a browser).
+
+**The time on x64 is not measured for this landing.** No x64 engine runs on this machine; a probe of main follows it.
+
+### What else landed
+
+`2eb263dc0`, the copies a loop calls found in the walk that points at them (src/optimize/inline-tiny.js). The pass asked each function of the module for each candidate, a walk of the module a candidate, and the compiler's own speed build, 16,887 functions and 4,189 candidates, spent 1,401 of its 2,973 seconds in that question on this machine. The reference run of 2026-11-29 has no row for the `jz` case because that build passed the 5,400 seconds its lane gives it; on 2026-11-23 it fit (the lane printed its first row 95 minutes in). 41 seconds for the pass now, 1,657 for the build. What is left of the build, in seconds: watr's optimizer 628, jz's function passes 293, the summary solved fourteen times 232, splitFuncs 83, forwardChecked 72.
+
+`2329027df`, a split binding's slot shared by the slot's last access (src/optimize/split-slots.js). A chain of bindings asked each of every access before it: 10,000 statements spent 0.45 s of a 1.06 s compile there at the level off. CI's run on c68d66d96 failed the statements rows of test/limits.js at 6.1 where at most 6; the ratio is 3.4.
+
+`8761bced7`, bytes read at consecutive addresses, each shifted to its place, as the wide read (src/optimize/byte-reads.js). `b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24` was four reads, three shifts and three ors; it is `i32.load`, two bytes `i32.load16_u`, signed where the program extends them. In fusedRewrite's walk and again after watr, where a byte bound to a name first (`const lo = b[i], hi = b[i + 1]`) has reached its read or stands a statement before it. The bench's hash stood at 1.25 of clang's time on the reference run for this; here it is level with it (3,384 µs, clang 3,435).
+
+| ns a sample here, the whole kernel | before | now | Node |
+|---|---|---|---|
+| 16-bit samples to floats | 1.25 | 1.05 | 2.6 |
+| the same by a cursor | 1.35 | 1.21 | 2.7 |
+| words into an Int32Array | 1.09 | 0.72 | 3.7 to 4.0 |
+
+`6ae5c470e`, `Math` brought in where a loop holds a single float. A fault of main's since land-c13: a Float32Array's element held in a local is rounded by a call of `Math.fround`, and a program that names no `Math` failed to compile at level 3 ("'math.fround' is not in scope": `for (…) { c[1] = a[k]; s = c[1] }`). No test held it: test/missing-read.js compiles such loops in a module that names `Math` in another export. Of that file's 440 forms as modules of one export, ten failed to compile on main.
+
+`ba1bf1f69`, a fault of `8761bced7`'s own, found by the check before it landed: the join after watr walked a bound byte's value for the names it sets, took the name's read inside its own value for the bound byte again, and did not end.
+
+### The check
+
+**The first check failed.** On 8761bced7 the default leg and integration passed and level 3 armed failed one test of 7,658: test/missing-read.js 'i16', "Maximum call stack size exceeded" (ba1bf1f69's fault). Taking it apart as modules of one export showed the second (6ae5c470e's). The whole suite had run on the tree at the default level alone, where neither shows: a pass of the speed tier is not checked by `npm test`. The two commits after are on that account, and the files near a speed-tier pass are run at level 3 before a check from here on.
+
+The second, on ba1bf1f69, every step exit 0, a step at a time at 5 processes: the listings rewritten first, none moved; the default leg 7,883 tests, level 3 armed 7,659, WASI 7,753, level 0 7,637, the self-compile gate 89, integration 241 of 242 with one skip, in 96 minutes (the rounds branch's level-3 leg ran beside it in one process); the examples a geomean of 1.69 and 1.68 against V8, jz ahead on 25 of 25 both times. On a fresh hosted compiler (39,489,841 bytes): the kernel's parity and oracle tests 19 of 19, test/rules.js 126 of 126, test/optimizer-array-reads.js 7 of 7, test/inline-tiny.js 11 of 11, test/split-bindings.js 21 of 21, test/loop-cells.js 12 of 12, test/integral-loops.js 72 of 72, test/optimizer-licm.js 34 of 34, test/missing-read.js 17 of 17. test262: 4,137 passing, 4,045 rejected as they must be, none failing, in 1,016 seconds. The generated suite whole: 352 of 352 in 1,143 seconds. The vectorizer's files and test/fixed-length.js under the sweep of levels: 354 tests, 24,792 assertions.
+
+Before the commits: the whole core suite on the first three (`npm test`, 7,871 of 7,871) and on the fourth (7,881 of 7,882: one pin, test/integral-loops.js counting a 24-bit sample's three byte reads, re-aimed to a halfword and a byte); the quick tier 1,270; the files near each change under the sweep of levels (77 tests, then 210). The bench corpus's bytes move in five cases of 105: biquad 528 fewer at 'speed' (the budget), hash 29, watr 24, stdlib-dists 22 and decode-wav 9 (the join). Timed in one lane, main and the tree alternating, five rounds: biquad 1.392 (above), hash 0.981, decode-wav 0.992, stdlib-dists 0.994, watr 0.993.
+
+Mutations, each failing a test: nine of the budget, eight of the slot, one of the copies' walk (own/mutant-c2.sh under the tools directory); 26 of the join (own/mutant-join.sh), after three conditions its first run could not hold were taken out of the code (a place off the byte joins as any other; the lower read of a pair is never signed; an address that reads the name it sets can only stand first of a pair).
+
+### CI and the weekly run
+
+CI on c68d66d96: 24 jobs success, `claims` failure as before, and `generated (opt0)` failure: the statements rows of test/limits.js at 6.1 (2329027df's fault, above).
+
+The weekly run of 2026-11-30 05:28Z measured c68d66d96 on the runners and committed bench/results-ci.json (a70cf099c). Read beside the reference run of the day before, each case on the processor its shard drew:
+
+- The `jz` case has no row again (its build past the lane's limit: 2eb263dc0's fault, above).
+- heat goes by the processor: on an EPYC 9V45 jz led (2,487 µs, the best other wasm 2,753); on a Xeon 6975P-C it is 4,016 where clang's wasm has 3,656 and rust's 3,571 (1.10 and 1.12).
+- hash on an EPYC 9V45 was within 4% of every rival before the join (3,011, clang 2,963); the 1.25 of the reference run was an EPYC 7763's. **8761bced7's message says the hash stood at 1.25 "for that alone", the four byte reads a block. That is not shown:** on the newer processor it was level with them in place, and no run has the join on x64 yet.
+- entity on an EPYC 9V45: 14,421 where rust's wasm has 7,144 and clang's 8,136 (2.02 and 1.77). spmv on an EPYC 9V74: 1.29 of clang's. aos on the Xeon: 1.36. threescene on the Xeon: 1.24. stdlib-gamma on the EPYC 9V45: 1.09. sosfilter there: level (1.01 of clang's fast-math, 0.99 of clang's).
+
+The merge is of data and two documents; the quick tier (1,270) and the site's tests (37) ran on the merged tree, the check on the commit before it.
+
+### The reference run's red cases against exact C, by cause
+
+Read off the modules, clang's beside jz's (`zig cc` builds the rivals on this machine: `node bench/bench.mjs --targets=jz,c-wasm --cases=…`):
+
+- **spmv, 1.22.** clang writes the row's loop out twice under one test with a counter down to zero; jz steps a counter and two pointers and tests each element. By hand here: the test on a pointer 0.974, the loop in rounds of two 0.936, of four 0.901. A pass that writes any innermost counted loop out in rounds under one test is written and passes its tests on branch `rounds` (spmv 1,907 to 1,727 µs here, clang 1,705); it moves most of the corpus's bytes and is not timed across it yet.
+- **hash, 1.25.** The four byte reads a block: this landing.
+- **aos, 1.39.** jz holds the records side by side as C does (one buffer, 24 bytes a row, read through a stepped pointer). clang takes two rows a round: three vector loads, three shuffles that sort the fields into pairs, the arithmetic in lanes, three vector stores. jz's loop is scalar, and no advisory says so: reads at a record's stride feeding unit-stride stores are not lifted here, though the vectorizer has a gather for strided reads (vectorize/aos.js, of pixels).
+- **entity, 1.64.** clang packs each record's two position fields into one vector (`[x, y] += [vx, vy'] * dt`, the pair read and stored whole, the velocities set into lanes) and writes two records a round. The same statement over adjacent fields, packed: a superword pass jz has for a dot product alone (vectorize/dot-slp.js).
+- **biquad 1.19.** Above.
+- **sosfilter 1.09, threescene 1.25.** Objects: a cascade as an array of coefficient records and an array of state arrays; a scene's vectors. Phase 12.
+- **stdlib-gamma 1.24.** jz's math kernels against musl's: not looked at.
+- munsell is behind clang with fast-math alone (1.36) and ahead of clang (0.72).
+
+### Found, not fixed
+
+- A halfword read of a byte array takes no lanes: `out[i] = (b[2 * i] | b[2 * i + 1] << 8) << 16 >> 16` stays scalar where the same loop over an Int16Array is lifted.
+- The test of a counted loop against a bound a local holds is not moved to the pointer (optimize/pointer-exits.js reads literal bounds).
+- The compiler's own build is 28 minutes here. Its dearest parts are named above; a CPU profile of it has not been taken.
+- stdlib-gamma's time is the library's own `pow` (48% of the samples) and the closure that takes `exp` and `gamma` in (50%); the C lane is a port of the same algorithm, and a double's words are read by reinterpretation in both. Where the difference goes is not found.
+- A sum of record fields through two objects (`out.x = a.x + b.x; out.y = a.y + b.y`, a scene's vectors) is not packed by the pass on branch `rounds`: after watr nothing tells one object's fields from another's, and a full superword pass follows values through locals, which that pass does not.
+- The earlier lists stand.
+
+### Next
+
+The probe of main on x64 (biquad, hash, spmv, sosfilter). The rounds, timed across the corpus. Then the two vector forms clang has and jz lacks, a record's adjacent fields packed (entity; a vector's x and y in any geometry) and reads at a record's stride (aos), and the listing of the silent cliff.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
