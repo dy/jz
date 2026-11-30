@@ -204,6 +204,7 @@ export const PASSES = [
   P('foldWrappedWords.late', 'tail', '', { after: [['guardToInt32', 'over what the propagation and the truncation\'s lowering brought together']] }),
   P('narrowFlagLocals', 'tail', '', { after: [['watOptimize', 'a flag of literals, read as the optimizer leaves it']] }),
   P('joinReads', 'tail', 'fusedRewrite', { after: [['watOptimize', 'the bytes its propagation brought to one expression'], ['propagate', 'the same, without the fixpoint']] }),
+  P('packPairs', 'tail', '+packPairs', { after: [['watOptimize', 'the statements as the optimizer leaves them, their addresses a pointer and a memarg'], ['joinReads', 'the same']], takes: 'noSimd' }),
   P('forwardChecked', 'tail', 'forwardChecked', { after: [['watOptimize', 'the checked reads and stores watr left']], takes: 'callsNothing' }),
   P('stripDeadLateData', 'tail', '', { after: [['watOptimize', 'its inlining and folding expose the last dead call']], takes: 'lazyDataSpans staticDataSpan dataRecords' }),
   P('unrollTrips', 'tail', '+unrollTrips', { after: [['watOptimize', 'on the loops the optimizer leaves']] }),

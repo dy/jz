@@ -95,6 +95,7 @@ const TESTS = [
   'optimizer-words',
   'optimizer-licm',
   'optimizer-unroll',
+  'pack-pairs',
   'optimizer-devirt',
   'optimizer-promote',
   'optimizer-induction',

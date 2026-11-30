@@ -26,6 +26,7 @@ import { poolFloatConstants } from './pool-floats.js'
 import { selectBits } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
+import { packPairs } from './pack-pairs.js'
 import { hoistVectorConsts } from './vectorize/hoist-consts.js'
 import { truncChoice } from './trunc-choice.js'
 import { constBases } from './const-bases.js'
@@ -735,6 +736,8 @@ export const TAIL = [
   ['narrowFlagLocals', (t) => { for (const n of t.m) narrowFlagLocals(n) }],
   // (again, over what the optimizer's propagation brought together: a byte bound to a name beside the bytes after it)
   ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],
+  // (two statements over adjacent Numbers, as the optimizer leaves them: one over two lanes)
+  ['packPairs', (t, cfg, x) => { if (!x.noSimd) t.time('packPairs', () => packPairs(t.m)) }],
   ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => forwardCheckedElements(t.m, t.effects(x))) }],
   ['stripDeadLateData', (t, cfg, x) => { stripDeadLateData(t.m, x.lazyDataSpans, x.staticDataSpan, x.dataRecords) }],
   ['unrollTrips', (t) => { t.time('unrollTrips', () => unrollTrips(t.m)) }],

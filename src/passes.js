@@ -209,6 +209,7 @@ export const TUNING_KEYS = [
   'pairTests',                // tests of one shape joined by | or & run two to a vector (optimize/pair-tests.js, speed tier)
   'testedChoices',            // a test of a choice between literals against a literal is the choice between its answers (optimize/tested-choices.js, speed tier)
   'unrollTrips',              // an innermost loop of 4 to 16 iterations known at compile time is its body written out (optimize/unroll-trips.js, speed tier)
+  'packPairs',                // two stores of Numbers into adjacent slots, their values one tree over two lanes, are one vector store (optimize/pack-pairs.js, speed tier)
   'hoistVectorConsts',        // a vector constant in a loop is read from a local set before it (optimize/vectorize/hoist-consts.js, speed tier)
   'pointerExits',             // a loop keeping a counter only to stop stops by the pointer strength reduction steps beside it (optimize/pointer-exits.js, speed tier)
   'jumpPointers',             // a loop variable that jumps carries the address of the record it indexes beside it (optimize/jump-pointers.js, speed tier)
