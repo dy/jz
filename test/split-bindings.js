@@ -188,12 +188,17 @@ test('split bindings: a chain of bindings takes one slot in a time in its length
     ['local.set', '$s', ['f64.const', '1']],
     ...Array.from({ length: n }, (_, k) => ['local.set', name(k), ['f64.add', ['local.get', name(k - 1)], ['local.get', '$x']]]),
     ['local.get', name(n - 1)]]
-  // the pass alone on chains of 10,000 and 40,000 bindings: four times the time, where taking each shared
-  // declaration and each copy out of its list by a splice of its own took sixteen (the least of three runs each)
-  const least = (n) => { let best = Infinity; for (let k = 0; k < 3; k++) { const f = chain(n), t0 = performance.now(); shareSplitSlots(f); best = Math.min(best, performance.now() - t0) } return best }
-  least(2000)
-  const t1 = least(10000), t4 = least(40000)
-  ok(t4 <= 8 * t1, `40,000 bindings share in ${t4.toFixed(1)} ms, 10,000 in ${t1.toFixed(1)}: at most 8 times`)
+  // the pass alone on chains of 2,000 and 8,000 bindings: four times the writes to the function's list, where
+  // taking each shared declaration and each copy out of it by a splice of its own made sixteen. Counted,
+  // not timed: on a runner three suites share, 40,000 bindings read 9.7 times the time of 10,000 and not 4.
+  const writes = (n) => {
+    let count = 0
+    const f = new Proxy(chain(n), { set: (list, key, value) => { count++; list[key] = value; return true }, deleteProperty: (list, key) => { count++; return delete list[key] } })
+    shareSplitSlots(f)
+    return count
+  }
+  const w1 = writes(2000), w4 = writes(8000)
+  ok(w1 > 0 && w4 <= 5 * w1, `8,000 bindings share in ${w4} writes of the list, 2,000 in ${w1}: at most 5 times`)
   const answer = (fn) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', fn]))).exports.f(0.5)
   const before = answer(chain()), fn = chain()
   is(shareSplitSlots(fn), true, 'the chain shares')
