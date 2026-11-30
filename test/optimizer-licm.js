@@ -935,3 +935,87 @@ test('a loop holding more Numbers than the registers keeps its loads in it', () 
     is(answer(moved.ast, n), before, `${n} carried: the same answer`)
   }
 })
+
+// An array's length word, marked by the emitter where `a.length` reads it (`h`, src/ir/mem-alias.js),
+// is read once for a loop that stores only Numbers and calls nothing: no wide store writes a
+// header. Taken from the test the loop opens with alone, whose first read it is; anywhere else
+// the array would have to be known present.
+test('a marked length word in a loop\'s opening test is read once', () => {
+  const build = (body, test = '(i32.ge_s (local.get $i) (i32.shr_u (i32.load (i32.sub (local.get $a) (i32.const 8))) (i32.const 2)))') => {
+    const ast = parseWat(`(module (memory (export "memory") 1)
+      (func $g (param $p i32) (i32.store (local.get $p) (i32.const 1)))
+      (func $f (export "f") (param $a i32) (result f64) (local $i i32) (local $s f64) (local $n i32)
+        (block $out (loop $loop
+          (br_if $out ${test})
+          ${body}
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $loop)))
+        (local.get $s)))`)
+    const fn = findFunc(ast, '$f')
+    walk(fn, n => { if (n[0] === 'i32.load' && Array.isArray(n[1]) && n[1][0] === 'i32.sub') n.mem = 'h' })
+    return { ast, fn }
+  }
+  const cell = '(i32.add (local.get $a) (i32.shl (local.get $i) (i32.const 5)))'
+  const steps = `(f64.store ${cell} (f64.add (f64.load ${cell}) (f64.const 0.5))) (local.set $s (f64.add (local.get $s) (f64.load ${cell})))`
+  const answer = (ast) => {
+    const { f, memory } = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ast))).exports
+    new Int32Array(memory.buffer)[256 / 4 - 2] = 12
+    return f(256)
+  }
+  const lengths = (fn) => loopCount(fn, n => n[0] === 'i32.load' && n.mem === 'h')
+  const marked = build(steps), want = answer(build(steps).ast)
+  hoistInvariantLoop(marked.fn)
+  is(lengths(marked.fn), 0, 'a loop that stores Numbers: the length is read ahead of it')
+  is(answer(marked.ast), want, 'the same answer')
+  const unmarked = build(steps)
+  walk(unmarked.fn, n => { delete n.mem })
+  hoistInvariantLoop(unmarked.fn)
+  is(loopCount(unmarked.fn, n => n[0] === 'i32.load'), 1, 'a word no mark names stays: it may be any word')
+  const words = build(`(i32.store ${cell} (local.get $i)) ${steps}`)
+  hoistInvariantLoop(words.fn)
+  is(lengths(words.fn), 1, 'a loop that stores a word stays: a word store may write a header')
+  const calls = build(`(call $g ${cell}) ${steps}`)
+  hoistInvariantLoop(calls.fn)
+  is(lengths(calls.fn), 1, 'a loop that calls a function that writes memory stays')
+  const moved = build(`(local.set $a (i32.add (local.get $a) (i32.const 0))) ${steps}`)
+  hoistInvariantLoop(moved.fn)
+  is(lengths(moved.fn), 1, 'an array the loop rebinds stays')
+  const inner = build(`(if (f64.gt (local.get $s) (f64.const 1)) (then (local.set $n (i32.load (i32.sub (local.get $a) (i32.const 8)))))) ${steps}`, '(i32.ge_s (local.get $i) (i32.const 3))')
+  hoistInvariantLoop(inner.fn)
+  is(lengths(inner.fn), 1, 'a length read under an arm of the body stays: no entry is known to read it')
+  const arm = build(steps, '(i32.ge_s (local.get $i) (if (result i32) (i32.lt_s (local.get $i) (i32.const 2)) (then (i32.const 3)) (else (i32.load (i32.sub (local.get $a) (i32.const 8))))))')
+  hoistInvariantLoop(arm.fn)
+  is(lengths(arm.fn), 1, 'a length read under an arm of the opening test stays: the first entry does not read it')
+})
+
+test('a loop over an array of records reads its length once, and sees it grow', () => {
+  const mk = `const mk = (n) => { const ps = []; for (let i = 0; i < n; i++) ps.push({ x: i, y: 0, vx: 1 + (i & 3), vy: 2 }); return ps }\n`
+  const KERNELS = {
+    'fields stored': `const step = (ps) => { for (let i = 0; i < ps.length; i++) { const p = ps[i]; p.x = p.x + p.vx * 0.5; p.y = p.y + p.vy * 0.25 } }
+      export let run = (n) => { const ps = mk(n); for (let f = 0; f < 3; f++) step(ps); let t = 0; for (let i = 0; i < ps.length; i++) t = t * 1.25 + ps[i].x + ps[i].y; return t }`,
+    'fields read': `const sum = (ps) => { let s = 0; for (let i = 0; i < ps.length; i++) { const p = ps[i]; s += p.x * p.vx + p.y * p.vy } return s }
+      export let run = (n) => { const ps = mk(n); return sum(ps) + sum(ps) * 0.5 }`,
+    'three fields': `const mk3 = (n) => { const ps = []; for (let i = 0; i < n; i++) ps.push({ a: i, b: 2, c: 0.5 }); return ps }
+      const step = (ps) => { for (let i = 0; i < ps.length; i++) { const p = ps[i]; p.a = p.a * p.c + p.b } }
+      export let run = (n) => { const ps = mk3(n); step(ps); step(ps); let t = 0; for (let i = 0; i < ps.length; i++) t += ps[i].a; return t + ps.length * 4096 }`,
+    // the loop pushes: its length is read each round
+    'the array grown in the loop': `export let run = (n) => { const ps = mk(n); let t = 0; for (let i = 0; i < ps.length; i++) { const p = ps[i]; t += p.x; if (ps.length < 2 * n) ps.push({ x: t, y: 0, vx: 0, vy: 0 }) } return t + ps.length }`,
+  }
+  // (the length is read once at the speed tier: every leg runs it there beside its own levels)
+  for (const [name, src] of Object.entries(KERNELS)) {
+    const want = oracle(mk + src).run
+    for (const optimize of new Set([...levels(0, 2, 3), 'speed'])) {
+      const got = jz(mk + src, { optimize }).exports.run
+      for (const n of [0, 1, 2, 3, 4, 5, 9, 40]) is(got(n), want(n), `${name} at ${JSON.stringify(optimize)}: run(${n})`)
+    }
+  }
+  if (onKernel()) return
+  // the loops that load fields, by their reads of a word and their divisions
+  const words = (src) => { const text = compile(mk + src, { optimize: 'speed', wat: true }); const out = []
+    for (let i = text.indexOf('(loop'); i >= 0; i = text.indexOf('(loop', i + 5)) { let d = 0, j = i; for (; j < text.length; j++) { if (text[j] === '(') d++; else if (text[j] === ')' && --d === 0) break }
+      const l = text.slice(i, j + 1); if (l.includes('f64.mul') && l.indexOf('(loop', 5) < 0) out.push((l.match(/\(i32\.load/g) || []).length + (l.match(/i32\.div_[su]/g) || []).length) }
+    return out }
+  ok(words(KERNELS['fields stored']).every(n => n === 0) && words(KERNELS['fields stored']).length > 0, `fields stored: no word read or division in the loop (${words(KERNELS['fields stored'])})`)
+  ok(words(KERNELS['fields read']).every(n => n === 0) && words(KERNELS['fields read']).length > 0, `fields read: none (${words(KERNELS['fields read'])})`)
+  ok(words(KERNELS['three fields']).every(n => n === 0) && words(KERNELS['three fields']).length > 0, `three fields: none (${words(KERNELS['three fields'])})`)
+})

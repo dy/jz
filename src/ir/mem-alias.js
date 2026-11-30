@@ -13,9 +13,14 @@
  *     object keeps one layout and its fields keep their slots for its life, so two
  *     fields share bytes only at one slot of one object: the same slot, and a layout
  *     both may have.
+ *   - `h`: the length word of an array's header, read for `a.length`. A header is no
+ *     element and no field, and jz writes one with a word store alone (the allocator's,
+ *     a push's, a length's assignment), so a store of a wider type never changes it
+ *     (optimize/address.js HEADER_STORE_FREE) wherever its address came from: a loop
+ *     that stores Numbers into an array's cells reads the array's length once.
  * An array's elements and an object's fields are never one allocation. Every other
- * access stays unmarked and may touch anything: a header, a typed array's buffer
- * (its views may share it), a dictionary's table, a struct-inlined array's cells,
+ * access stays unmarked and may touch anything: a header another way, a typed array's
+ * buffer (its views may share it), a dictionary's table, a struct-inlined array's cells,
  * the runtime's own memory. A pass that rebuilds a marked node drops its mark,
  * which is the unmarked answer.
  *
@@ -36,6 +41,9 @@ export const markElem = (node, arr) => {
   if (cell != null) node.mem = 'e' + cell
   return node
 }
+
+/** Mark `node`, the load of an array's length word; returns `node`. */
+export const markHeader = (node) => { if (isArr(node)) node.mem = 'h'; return node }
 
 /** Whether a layout's fields may live outside a heap object of its own: in an array's
  *  struct-inlined cells (the Array<S> carrier), in a union's packed cells. */

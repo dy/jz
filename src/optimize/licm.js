@@ -417,6 +417,8 @@ function fixedTypedLoad(fn) {
   }
 }
 
+// What ends the run of operands an opening test computes on every entry: an arm, a branch, a call.
+const CONTROL = new Set(['if', 'block', 'loop', 'br', 'br_if', 'br_table', 'return', 'call', 'call_indirect', 'call_ref', 'try', 'try_table'])
 function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_MODULE, allowPrivateSets = false, stableHeaderNames = null, presentArrays = null, presentTyped = null, defs = null, views = null, fixedLoad = null, scopedLoad = null }) {
   const presentNames = presentArrays || stableHeaderNames
     ? new Set([...(presentArrays ?? []), ...(stableHeaderNames ?? [])]) : null
@@ -452,6 +454,14 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
     }
   }
   for (let i = 1; i < loopNode.length; i++) walkAst(loopNode[i], { enter: recordEffect })
+  // the operands of the test the loop opens with (`(loop $l (br_if $out TEST) …)`): every entry
+  // computes them, so one read ahead of the loop is the test's own first read
+  const entry = new Set()
+  const opening = loopNode[typeof loopNode[1] === 'string' ? 2 : 1]
+  if (Array.isArray(opening) && opening[0] === 'br_if' && opening.length === 3) {
+    const operands = (n) => { if (!Array.isArray(n) || CONTROL.has(n[0])) return; entry.add(n); for (let i = 1; i < n.length; i++) operands(n[i]) }
+    operands(opening[2])
+  }
   // what the loop's calls may do: write memory a program value reaches, write a header word
   const callWrites = indirect || calls.some(c => fx.writes(c)), callHeader = indirect || calls.some(c => fx.header(c))
 
@@ -507,6 +517,10 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
           stableBase(a[1], stableHeaderNames, presentTyped) &&
           Array.isArray(a[2]) && a[2][0] === 'i32.const' && Number(a[2][1]) === 8 &&
           pureGiven(node[1], bound)) return true
+      // An array's length word the emitter marked (`h`, ir/mem-alias.js), read in the test
+      // the loop opens with, in a loop that writes no header and calls nothing that could:
+      // whatever is known of the array, the test's first read is the one taken ahead.
+      if (op === 'i32.load' && node.mem === 'h' && entry.has(node) && !hasHeaderStore && !callHeader && pureGiven(node[1], bound)) return true
       // Any header word (the forwarding tag at -4, the length at -8) of an
       // invariant address, in a loop that writes no header (HEADER_STORE_FREE)
       // and calls nothing that could: the element stores of the kernel it

@@ -56,7 +56,7 @@ import { bitOf, hasTag, isNullable, K, NUMBER, tagOf as summaryTagOf, core as su
 import { unbounded, unboundedPresent } from '../src/summary/contract.js'
 import { inBoundsArrIdx } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
-import { markField } from '../src/ir/mem-alias.js'
+import { markField, markHeader } from '../src/ir/mem-alias.js'
 
 const NAN_BITS = nanPrefixHex()
 // The RangeError of an allocation linear memory cannot hold: the code goes to
@@ -3226,7 +3226,7 @@ export default (ctx) => {
       const inlSid = inlineArraySid(obj)
       const inlU = inlSid == null ? inlineArrayUnion(obj) : null
       if (inlSid != null || inlU != null) {
-        const physLen = ['i32.load', ['i32.sub', arrayBaseIR(obj), ['i32.const', 8]]]
+        const physLen = markHeader(['i32.load', ['i32.sub', arrayBaseIR(obj), ['i32.const', 8]]])
         // Union arrays are BYTE-STRIDE (stride·4 B/record, header len in
         // physical 8-byte cells): logical = ⌊len·8 / strideB⌋ — exact for
         // every stride ≥ 2 (ceil(n·s/8)·8 < (n+1)·s always holds there).
@@ -3236,7 +3236,9 @@ export default (ctx) => {
             ['i32.div_s', ['i32.shl', physLen, ['i32.const', 3]], ['i32.const', strideB]]], 'f64')
         }
         const cpe = structInline(ctx.schema.list[inlSid].length, ctx.schema.inlineCellI32?.has(inlSid)).cpe
-        return typed(['f64.convert_i32_s', cpe > 1 ? ['i32.div_s', physLen, ['i32.const', cpe]] : physLen], 'f64')
+        // (a count of cells: no less than zero, so its division is the unsigned one, a shift where the cells are a power of two)
+        const count = cpe === 1 ? physLen : cpe & (cpe - 1) ? ['i32.div_u', physLen, ['i32.const', cpe]] : ['i32.shr_u', physLen, ['i32.const', 31 - Math.clz32(cpe)]]
+        return typed(['f64.convert_i32_s', count], 'f64')
       }
       const rep = typeof obj === 'string' ? repOf(obj) : null
       // lookupValType honors flow refinements before the durable rep. Reading
@@ -3250,7 +3252,7 @@ export default (ctx) => {
       // A never-relocated or own-name-current array binding reads its header
       // off the raw offset (no forwarding follow).
       if (vt === VAL.ARRAY && typeof obj === 'string' && liveArrayBinding(obj))
-        return typed(['f64.convert_i32_s', ['i32.load', ['i32.sub', arrayBaseIR(obj), ['i32.const', 8]]]], 'f64')
+        return typed(['f64.convert_i32_s', markHeader(['i32.load', ['i32.sub', arrayBaseIR(obj), ['i32.const', 8]]])], 'f64')
       // A typed array whose element kind the plan knows, whatever the receiver
       // expression (`c.b.length` of a field): the byte length's word, shifted.
       if (vt === VAL.TYPED || vt == null) { const n = ctx.core.emit['__typed_len']?.(obj); if (n) return n }
