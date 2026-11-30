@@ -277,6 +277,35 @@ test('SIMD general map: a gather over an array the loop may store runs only past
   }
 })
 
+// The records of an array of objects stand side by side in it, and a loop reads a record's fields off
+// its pointer, `p = rows + i * 24`, held in a temporary: a gather, as a typed array's strided fields are.
+const RECORDS_STEP = (N, call = 'step(rows, xs, ys, zs, r)') => `
+const N = ${N}
+const mk = () => { const rows = []; for (let i = 0; i < N; i++) rows.push({ x: i * 0.5 - 3, y: (i % 7) - 3.25, z: (i & 7) * 0.125 }); return rows }
+const step = (rows, xs, ys, zs, r) => {
+  for (let i = 0; i < rows.length; i++) { const p = rows[i]; xs[i] = p.x + p.y * 0.25 + r; ys[i] = p.y - p.z * 0.5; zs[i] = p.z + p.x * 0.125 }
+}
+export let run = (r) => {
+  const rows = mk(), xs = new Float64Array(N), ys = new Float64Array(N), zs = new Float64Array(N)
+  ${call}; ${call.replace(', r)', ', r + 1)')}
+  let s = 0
+  for (let i = 0; i < N; i++) s = s * 1.0000001 + xs[i] - 2 * ys[i] + 3 * zs[i]
+  return s
+}`
+
+test('SIMD general map: the fields of an array\'s records gather lane by lane', () => {
+  // (every count's tail, and one output passed for two: the strip runs only past its entry test)
+  for (const [N, call] of [[64], [63], [1], [2], [3], [0], [64, 'step(rows, xs, xs, zs, r)'], [63, 'step(rows, zs, ys, zs, r)']]) {
+    const src = RECORDS_STEP(N, call), host = oracle(src)
+    for (const optimize of new Set([...levels(0, 1, 2, 3, 'size'), 'speed']))
+      for (const r of [0, 1.5, -2]) is(jz(src, { optimize }).exports.run(r), host.run(r), `${N} records${call ? ', ' + call : ''}, at ${JSON.stringify(optimize)}: run(${r})`)
+  }
+  if (onKernel()) return
+  // (the kernel is inlined where it is called: the module's one loop of lane products is its strip)
+  const text = compile(RECORDS_STEP(64), { optimize: 'speed', wat: true })
+  ok(text.includes('f64x2.mul') && text.includes('v128.store'), 'the three fields in lanes, the outputs stored whole')
+})
+
 test('SIMD conditional store: tests joined by ||, && and ! form one lane mask', () => {
   const kernel = (cond) => `
 const f = (a, b, out, n, e) => {

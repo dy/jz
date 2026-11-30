@@ -574,9 +574,16 @@ export function tryGeneralMap(node, fnLocals, freshIdRef, bl) {
     return isArr(x) && x.length === 3 && INDEX_OPS.has(x[0]) && counterIndex(x[1], via, moves) && counterIndex(x[2], via, moves)
   }
   const counterGather = (addr) => {
+    // (an address held in a temporary is its definition: a record's pointer, `p = rows + i * 24`,
+    // set by a statement or teed at the first field's read, and read at the others')
+    const held = new Set()
+    while (isArr(addr) && (addr[0] === 'local.tee' && addr.length === 3 && tees.has(addr[1]) || isLocalGet(addr) && defs.has(addr[1]))) {
+      held.add(addr[1])
+      addr = defs.get(addr[1])
+    }
     if (!isArr(addr) || addr[0] !== 'i32.add' || addr.length !== 3) return null
     for (const [bi, oi] of [[1, 2], [2, 1]]) {
-      const base = addr[bi], via = new Set(), moves = { at: false }
+      const base = addr[bi], via = new Set(held), moves = { at: false }
       const invariant = (isLocalGet(base) && !writes.has(base[1])) || (isArr(base) && base[0] === 'global.get')
       if (!invariant || !counterIndex(addr[oi], via, moves) || !moves.at) continue
       for (const name of via) indexNames.add(name)
