@@ -1312,3 +1312,18 @@ d7b4b2671 ord      the five commits as made and checked, on e6670d33e (an array'
 
 Owed after it: the touched leg of the landing check split over processes (thirteen files took 7.4 minutes in one);
 provenance's 3% on x64; aos (strided reads), polytri, levenshtein and fabrik against clang; biquad on the Xeon.
+
+## Branches of the land-c21 landing (2026-11-30)
+
+```
+33afdc0f1 recs     the three commits as made and checked, on 03401bf63 (the touched files of the landing check a
+                   process each; a record's pointer read through by the general map's gather; a shared slot's lists
+                   written back in one pass); pushed as origin/probe/c21 for CI. Deleted with its worktree, and
+                   origin's probe branch with it.
+          cliff3   deleted with its worktree. Its one advisory (`deopt-add`, phase 15) is kept outside the
+                   repository as a patch that applies to 03401bf63.
+```
+
+Owed after it: two lanes against scalars on Apple silicon (the map's cost and a loop's streams); the landing check's
+CPU budgets under machine load; test262 over CI jobs; provenance's 3% on x64; entity, fabrik, levenshtein and polytri
+against clang; biquad on the Xeon.

@@ -5749,6 +5749,40 @@ Here, `npm run test:landing` on the stack: green in 15.1 minutes (the listings n
 
 On CI, `probe/rounds` (the first three commits): self-compile, test262 and examples-perf green; `test` red on `claims`, as on main, and on one job, the generated suite's files at level 0: test/limits.js, 'statements on one line at 10000 links, the level off', read a CPU ratio of 6.0 against its bound of 6 in three processes. Nothing these commits touch runs at the level off, and the same job is green on `probe/c20`: the row stands at its bound on those runners and will fail again (to look at: owed). `probe/c20` (all five): `test` green in its 22 jobs but `claims`; self-compile, test262 and examples-perf green.
 
+## The land-c21 landing: an array of records takes lanes, a shared slot's lists written back in one pass, the touched files a process each (2026-11-30)
+
+Three commits on 03401bf63, the integrator's: `7b6f1cc7d` (the touched leg), `5cef662d1` (the record gather), `33afdc0f1` (the lists).
+
+### What landed
+
+- **The record gather** (src/optimize/vectorize/map.js `counterGather`): the general map reads a record's pointer held in a temporary as its definition, so `const p = rows[i]; xs[i] = p.x + …` over an array of records gathers its fields lane by lane as `pts[3 * i + k]` of a Float64Array does, behind the same entry test of the bases.
+- **The lists in one pass** (src/optimize/split-slots.js `apply`): a shared slot's declarations and self-copies left their lists by a splice each, the square of a chain. Each list is written back once: 40,000 statements at the level off compile in 2,632 ms where 9,052, each doubling from 5,000 on 1.96, 2.21 and 2.05 times where 2.25, 2.39 and 4.62 (the least of five, a loaded machine). This is the row of test/limits.js that stood at its bound on CI in the land-c20 record.
+- **The touched leg** (test/index.js): the files a change touches run a process each where their suite's files share nothing, the others in one process after: 310 s where 441 on the thirteen files of land-c20 at six processes, of which test/audit-regressions.js alone is 280.
+
+### x64 and Apple silicon, the record gather
+
+`probe/gather` (the gather on d7b4b2671) against d7b4b2671 in seven paired rounds, clang's wasm at exact floats beside it:
+
+| processor | aos µs, before | after | ratio | of clang's time, before | after |
+|---|---|---|---|---|---|
+| EPYC 9V74 | 993 | 737 | 0.742 | 1.401 | 1.039 |
+| EPYC 7763 | 1,224 | 940 | 0.768 | 1.404 | 1.078 |
+| Apple M4 (five rounds, here) | 703 | 870 | 1.238 | leads | level (1,012 against 1,019, one run under load) |
+
+entity, spmv, particle, nbody and fftplan read 0.992 to 1.010 beside it. aos was the corpus's widest numeric gap to clang on x64 and is inside the tie band on both processors; on Apple silicon it gave up the lead the scalar rounds had there. Taken by the integrator under the owner's "the most meaningful" (a module cannot ask its processor; behind on neither): the owner may reverse it.
+
+### Open: two lanes lose to scalars on Apple silicon
+
+Not this landing's: on the M4 a three-in, three-out map over six Float64Arrays runs 0.78 to 0.80 ns a record lifted to f64x2 and 0.66 to 0.70 with the vectorizer off, on main before these commits and with the rounds alike. The same loop written by hand at the addresses jz's allocator gives the six arrays reads the same (scalars 0.63 to 0.68, lanes 0.75 to 0.80), so it is not jz's instructions. Placing the arrays differently did not settle it (one run read 0.576 for the lanes with the arrays a cache line apart and its repeat 0.76; the machine was loaded). On Zen the lanes win by a quarter. Whether the map's cost should count a loop's streams is not decided; every lifted map of this shape pays it on that processor.
+
+### Checked
+
+Here: the quick tier, 1,275 pass on the three commits. `npm run test:landing` on the first two: every leg's tests pass, and the check read red on CPU seconds alone at a machine load of 17 to 20 (the quick tier at level 3 armed 1,560 CPU seconds where 799 are recorded): the budgets do not hold under load on this machine, a rule for it owed. Bench bytes: aos alone moves for the gather (233 at the speed tier), none for the lists. The gather's test fails with the change out; the lists' test read 14 and 226 ms before (sixteen times, its bound eight).
+
+On CI, `probe/c21` (33afdc0f1): self-compile (46484960241), test262 (46484960140) and examples-perf (46484960049) green; `test` (46484960232) green in its jobs but `claims`, as on main (46482614031). The generated suite's files at level 0, where the limits row failed on `probe/rounds`, pass.
+
+test262 takes 107 minutes on CI and is the pole of every landing: its files over CI jobs, as the core suite's are, is owed.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
