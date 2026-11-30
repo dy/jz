@@ -1283,3 +1283,18 @@ ba1bf1f69 cells2   the six commits as made and checked, on c68d66d96 (the cells 
                    corpus, and the whole suite has not run on them.
 ```
 No other branch but main and release-1.0 is left.
+
+## Branches of the land-c19 landing (2026-11-30)
+
+```
+88dd9fa7f wrap     the one commit as made and checked, on 227193b0a (an index's constant kept out of the offset where the
+                   index without it may be below zero); pushed as origin/probe/offsets for CI. Deleted with its worktree.
+          ptrs     in progress, not landed: on 88dd9fa7f, uncommitted in its worktree
+                   (/Users/div/projects/jz/.claude/worktrees/ptrs). The rounds of land-c18's `rounds` branch brought
+                   over, with what that branch lacked: a round reads each array off a pointer of its own at the trip's
+                   offset (src/optimize/unroll-rounds.js `pointersOf`), so an array of numbers is walked as a typed
+                   array is and the data-form gate's listing does not grow (496 gaps where main has 500; the rounds
+                   alone made it 552). With it the length word read once and the pairs of stores packed. The
+                   `rounds` worktree is superseded by it.
+          cliff3   as in the land-c18 record: one advisory, uncommitted, on ba1bf1f69.
+```

@@ -5677,6 +5677,32 @@ Read off the modules, clang's beside jz's (`zig cc` builds the rivals on this ma
 
 The probe of main on x64 (biquad, hash, spmv, sosfilter). The rounds, timed across the corpus. Then the two vector forms clang has and jz lacks, a record's adjacent fields packed (entity; a vector's x and y in any geometry) and reads at a record's stride (aos), and the listing of the silent cliff.
 
+## The land-c19 landing: an index's constant kept out of the offset below a counter that runs under zero, and the check of a landing scoped (2026-11-30)
+
+One commit on 227193b0a, the integrator's: `88dd9fa7f`.
+
+### A miscompile of main
+
+`for (let i = -3; i < 253; i++) s += a[i + 3]` over a module's first Float64Array trapped with "memory access out of bounds" at every level but 0 (1, 2, 3, size, speed); JS reads a[0] to a[255]. The rows `shl-add` and `add-const-assoc` (src/optimize/rules.js) moved the 3 to the root of the address, the memarg fold made it the access's offset, and an offset adds without wrapping where a sum of words wraps: the address without it, `a + (i << 3)`, stood 24 bytes below an array whose elements stand at 16. Found while reading why an array of numbers keeps a scaled index where a typed array gets pointers, not by a test: the suites, the populations and the bench were green with it. How long main has had it is not looked up. Seven of the fifteen programs test/address-offsets.js now holds were wrong on main.
+
+A constant above zero leaves a sum only where the sum's other operand is known to be at least zero: the emitter marks such an index (`rest0`, src/compile/emit/dispatch.js `markRest`), the rows and the fold of a narrowed address ask the mark. One below zero leaves as before. watr's own offset fold and optimize/const-bases.js were sound already: each asks a bound of the index.
+
+Cost: six kernels at two levels compile to the same bytes; every bench case moves by a few bytes (size 2,651,281 to 2,652,676, speed 5,785,692 to 5,789,496: the runtime's number formatting writes at `pos + 1` under a `pos` of no known range). Eighteen cases timed against main on Apple silicon: 0.93 to 1.01 but glyfparse on rounds that are no figure. test/int-narrow.js's interpreter pin reads its fields by sums off one base, where it pinned offsets: its `pc` may be below zero. 22 mutations of the change each fail a test.
+
+### Checked
+
+Here: the quick tier at the default level (1,270) and at level 3 armed (1,217); the files near the change under the sweep of levels (381 tests); `npm test` whole (7,887); the bench corpus's bytes. On CI, the branch pushed as `probe/offsets` (the owner's leave of 2026-11-30 for probe branches): core on four legs, generated, integration, fuzz, test262, self-compile, examples-perf green; `claims` red as on main (the reference dataset is stale).
+
+### x64, read off two probes
+
+Main after land-c18 on an EPYC 9V74 (run 46380074807): jz leads every wasm producer on biquad (0.880 of tinygo's time), sosfilter, hash and heat; behind clang on spmv (1.088, 1.191 of `-ffast-math`), entity (1.765) and aos (1.477).
+
+This commit on a Xeon 6975P-C (run 46424376107), the processor land-c15 made biquad slower on: biquad 5,892 µs, 1.100 of tinygo's time, 1.043 of clang's `-ffast-math`, 0.969 of clang's. The four runs before it on that processor: 1.083, 1.003, then 1.194 and 1.155 with the thirty-two held. So the budget took back most of what land-c15 cost there and biquad is still two points outside the tie band against tinygo on that processor, by one probe. sdf 0.853 of clang's time (the stale reference row has it 1.237), glyfparse level with clang, vm 0.666, conv2d 0.530.
+
+### The check of a landing, scoped
+
+The owner's ruling of 2026-11-30: a check of two and a half hours for one landing is too much; a quarter of an hour. From this landing on: here, the listings, lint, the audit, the quick tier at the default level and at level 3 armed, the change's own files under the sweep of levels, and the bench corpus's bytes; the battery (core on four legs, generated, integration, test262, the self-hosted build and suite, the examples) on CI, on the branch pushed as a probe, and main moves when CI is green there but for `claims`. What this gives up: a failure only the battery finds is found an hour later, on CI, before main moves and not after.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
