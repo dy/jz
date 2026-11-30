@@ -127,16 +127,18 @@ const runtimeOnly = (x, runtime) => {
 
 /** Point each call to a function `warm` maps that the innermost loop around it makes on every
  *  iteration (outside the arms of an `if` within it), where that loop calls only the `runtime`, at
- *  the copy `warm` names, in the bodies of `fns`, in place. */
+ *  the copy `warm` names, in the bodies of `fns`, in place: the copies now called. */
 const leafLoopSites = (fns, warm, runtime) => {
+  const called = new Set()
   const walk = (x, hot) => {
     if (!isArr(x)) return
     if (x[0] === 'loop') hot = runtimeOnly(x, runtime)
     else if (x[0] === 'then' || x[0] === 'else') hot = false
-    if (hot && x[0] === 'call' && warm.has(x[1])) x[1] = warm.get(x[1])
+    if (hot && x[0] === 'call' && warm.has(x[1])) { x[1] = warm.get(x[1]); called.add(x[1]) }
     for (let i = 1; i < x.length; i++) walk(x[i], hot)
   }
   for (const n of fns) for (let i = bodyStart(n); i < n.length; i++) walk(n[i], false)
+  return called
 }
 
 // (a two-wide kernel the vectorizer lifted calls the scalar one per lane where its fast path ends)
@@ -217,9 +219,10 @@ export function inlineTiny(module, { pin = [], max = 16, loop = max, kernel = 0,
   }
   if (warm.size) {
     const defined = new Set(fns.map(n => n[1]))
-    leafLoopSites(fns.filter(n => user(n[1])), warm, name => defined.has(name) && !user(name))
-    const called = new Set()
-    for (const n of funcs(module)) for (const name of warm.values()) if (!called.has(name) && calls(n, name)) called.add(name)
+    // (a copy's name is this pass's own: its callers are the sites just pointed at it. Asked of each
+    // function for each candidate, the compiler's own build, 16,887 functions and 4,189 candidates,
+    // spent 23 of its 50 minutes here)
+    const called = leafLoopSites(fns.filter(n => user(n[1])), warm, name => defined.has(name) && !user(name))
     for (const n of fns) if (called.has(warm.get(n[1]))) { module.push(['func', warm.get(n[1]), ...copy(n.slice(2))]); tiny++ }
     for (const name of [...warm.keys()]) if (!called.has(warm.get(name))) warm.delete(name)
   }

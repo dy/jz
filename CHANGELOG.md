@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Find the copies a loop calls in the walk that points at them (src/optimize/inline-tiny.js): the pass asked each function of the module for each candidate, and the compiler's own speed build, 16,887 functions and 4,189 candidates, spent 1,401 of its 2,973 seconds there; 41 s now, the build 1,657 s.
 - Compare a counter at or past a Number the loop leaves alone as words (src/optimize/licm.js `narrowLoopBound`): a ring index wrapped by a test, `j++; if (j >= win) j = 0`, converted its counter and compared floats each round, 3.4 ns where V8 has 1.0; 1.05 now, as the ring wrapped by `%` runs.
 - Store a Number a loop carries through a remainder by a constant as a word: `h = (h * 31 + a[i]) % 65521` over bytes divided as a float each round, 8.5 to 9.4 ns where V8 has 2.9 to 3.1; 2.8 to 3.1 now, an Adler sum 2.2 to 2.4 where 7.6 to 8.6. A binding the proof holds to words is typed again once the hulls are in (src/compile/analyze/body-facts.js), an element of a typed array of integers read inside its count has its width's range (summary `typedReadRange`, layout.js `intElemSpan`), and a dividend no less than zero takes `i32.rem_u` (src/compile/emit/arithmetic.js).
 - Try zero before the word's end where a loop moves an end of a value toward it (src/type/interval-proof.js `widen`): `let h = 1; … h = (h + 1) % 1000` was held to [-997, 999], its lower end sent to the word's end when the verify pass answered 0 under the entry's 1; it is [0, 999], as the same loop entered at 0 was.

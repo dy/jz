@@ -257,3 +257,27 @@ test('inline tiny: the speed tier splices the math kernels an arm of a loop call
   is(called({ level: 'speed' }), [], 'the speed tier splices each into the loop')
   is(called({ level: 2 }), ['$math.acos', '$math.sin'], 'the default tier keeps its calls')
 })
+
+// The copies a loop calls are the sites this pass pointed at them: asked of each function for each
+// candidate, a module of 8,000 small functions took seconds here (the compiler's own build, 16,887
+// functions and 4,189 candidates, 23 minutes); the walk that points the sites is a few milliseconds.
+test('inline tiny: the copies a loop calls are found in the walk that points at them', () => {
+  const N = 8000
+  const helpers = Array.from({ length: N }, (_, k) => `(func $h${k} (param $x i32) (result i32) (i32.add (i32.mul (local.get $x) (i32.const ${k + 2})) (i32.const 1)))`).join('\n')
+  const wat = `(module ${helpers}
+    (func $sum (export "sum") (param $n i32) (result i32) (local $i i32) (local $s i32)
+      (block $done (loop $next
+        (br_if $done (i32.ge_s (local.get $i) (local.get $n)))
+        (local.set $s (i32.add (local.get $s) (call $h1 (local.get $i))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $next)))
+      (i32.add (local.get $s) (call $h${N - 1} (local.get $n)))))`
+  const ref = run(parseWat(wat)).sum(9), mod = parseWat(wat)
+  const t0 = performance.now()
+  inlineTiny(mod, { max: 0, loop: 90, user: n => n === '$sum' })
+  const ms = performance.now() - t0
+  is(callsTo(mod, '$sum', '$h1'), 0, 'the loop\'s call is spliced')
+  is(callsTo(mod, '$sum', `$h${N - 1}`), 1, 'a call outside the loop stays')
+  is(run(mod).sum(9), ref, 'the same answer')
+  ok(ms < 1500, `${N} candidates in ${ms.toFixed(0)} ms, under 1500`)
+})
