@@ -5703,6 +5703,52 @@ This commit on a Xeon 6975P-C (run 46424376107), the processor land-c15 made biq
 
 The owner's ruling of 2026-11-30: a check of two and a half hours for one landing is too much; a quarter of an hour. From this landing on: here, the listings, lint, the audit, the quick tier at the default level and at level 3 armed, the change's own files under the sweep of levels, and the bench corpus's bytes; the battery (core on four legs, generated, integration, test262, the self-hosted build and suite, the examples) on CI, on the branch pushed as a probe, and main moves when CI is green there but for `claims`. What this gives up: a failure only the battery finds is found an hour later, on CI, before main moves and not after.
 
+## The land-c20 landing: a loop in rounds reading its arrays off pointers, adjacent Numbers packed, an array's length read once; the landing check a quarter of an hour (2026-11-30)
+
+Five commits on e6670d33e, the integrator's: `ad7a24ce3` (the length word), `460c4c8b9` (the pairs), `e5ed942c1` (the rounds), `39db66351` (the landing check), `d7b4b2671` (the rounds last of the loop passes).
+
+### Wrong, and put right
+
+**`e5ed942c1` made a ring stepped `p = (p + 1) % M` 2.6 times slower, and its message said the sign of it was not looked into.** The rounds stood ahead of the ring's laps in the tail, took the loop first and kept the remainder in each of a round's four trips: a delay line over 441 samples ran 2.24 ns a sample where main has 0.86 (Apple silicon). The spellings' listing showed it as the canonical spelling 52 operations short where 27. `d7b4b2671` runs the rounds last of the tail's loop passes, after `ringLaps`, `pointerExits` and `jumpPointers`: 0.81 to 0.83 ns (its message says 0.81), the ring kernel's spellings 57 operations short of their best in all where 215. The rule taken from it: a listing gap that grows is a regression until it is shown otherwise, before the commit.
+
+The first design of the rounds, as the land-c18 record left it on the `rounds` branch, made the data forms less alike: 552 gaps where 500. A typed array's loop came with pointers and a round took its offsets in the memarg; an array of numbers kept `base + (i << 3)` in each of four copies. A rewrite of the function stage's strength reduction was tried for it and dropped (no time change without the rounds, 98 more gaps at level 2 by count, and it does not reach loops made after it). The rounds make their own pointers instead (`pointersOf`): 496 gaps.
+
+### What landed
+
+- **The rounds** (src/optimize/unroll-rounds.js, speed tier): an innermost bottom-test loop counting to a literal or a local the loop leaves alone, its body straight-line work of up to 48 instructions with no call, runs four trips under one test, the loop as written after them. A round reads each array off a pointer at the trip's offset, whatever the address was made of.
+- **The pairs** (src/optimize/pack-pairs.js, speed tier): two stores of Numbers into adjacent slots, their values one tree over two lanes, are one vector store.
+- **The length word** (src/optimize/licm.js, src/ir/mem-alias.js): `a.length` in the test a loop opens with is read once where the loop stores no word and calls nothing that writes a header.
+- **The landing check** (scripts/test-tasks.mjs `landingTasks`; the owner's ruling of 2026-11-30): the listings, lint, the audit, the quick tier at the default level and at level 3 armed, the test files the change touches under the sweep of levels (`node test/index.js --touched=<ref>`), the bench bytes. The battery is CI's on the pushed branch, and main moves when it is green there. On its own change: 8.6 minutes. On this stack: 15.1, of which the thirteen touched files 7.4 in one process (to split over processes: owed).
+
+### x64, the whole corpus against main
+
+Three probes of `e5ed942c1` against e6670d33e, 105 cases in three paired rounds, each on an EPYC 9V74 (runs 46451977844, 46451983508, 46451989787); jz against clang's wasm at exact floats beside it.
+
+| case | µs, main | µs, with it | ratio | of clang's time, before | after |
+|---|---|---|---|---|---|
+| entity | 16,781 | 10,466 | 0.624 | 1.765 | 1.101 |
+| spmv | 3,029 | 2,446 | 0.808 | 1.174 | 0.948 |
+| movavg | 515 | 449 | 0.872 | 0.639 | 0.557 |
+| radixsort | 3,892 | 3,618 | 0.930 | 0.966 | 0.898 |
+| aos | 1,043 | 983 | 0.942 | 1.471 | 1.386 |
+| trace | 755 | 734 | 0.972 | 0.997 | 0.970 |
+
+The geometric mean of the 105 ratios is 0.991. spmv leads clang on that processor where it trailed.
+
+Not figures: json read 1.323 and wordcount 0.811 in those runs; two more probes of the final commit at seven paired rounds (46462182254 on an EPYC 9V45, 46462187844 on an EPYC 9V74) read json 1.020 and 0.773, wordcount 1.009 and 1.286. The same two cases with opposite signs on one processor type: their timing there moves a quarter between builds whatever the code does. tokenizer holds no round loop and read 0.896, 0.976 and 1.057: what a case of 70 microseconds is worth on those runners.
+
+Open: provenance read 1.029, 1.037 and 1.032 in three runs on two processors and 1.000 on Apple silicon. Its rounds are a fill of a 26-instruction body and a copy; why they cost is not found. movavg held its gain on the final commit (0.932 and 0.878). The seven cases the last commit's order moves were timed on Apple silicon alone.
+
+### What is still behind clang on that processor, by more than the tie band
+
+entity 1.101, aos 1.386 (clang's interleaved loads), polytri 2.366, mapobj 1.388, fabrik 1.240, mapint 1.191, levenshtein 1.131, immutable 1.124. biquad on a Xeon 6975P-C stood at 1.100 of tinygo's time (the land-c19 record); it does not move here.
+
+### Checked
+
+Here, `npm run test:landing` on the stack: green in 15.1 minutes (the listings none moved; the quick tier 1,274 at the default level and 1,221 at level 3 armed; the thirteen touched files under the sweep of levels; the bench bytes: 102 of 105 cases moved, 5,789,496 to 5,939,038 at the speed tier). Mutations: 8 of the length word, 19 of the pairs, 45 of the rounds, each failing a test; one more of the rounds (the entry's difference read unsigned) differs only past 2^31 trips.
+
+On CI, `probe/rounds` (the first three commits): self-compile, test262 and examples-perf green; `test` red on `claims`, as on main, and on one job, the generated suite's files at level 0: test/limits.js, 'statements on one line at 10000 links, the level off', read a CPU ratio of 6.0 against its bound of 6 in three processes. Nothing these commits touch runs at the level off, and the same job is green on `probe/c20`: the row stands at its bound on those runners and will fail again (to look at: owed). `probe/c20` (all five): `test` green in its 22 jobs but `claims`; self-compile, test262 and examples-perf green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

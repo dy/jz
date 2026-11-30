@@ -1298,3 +1298,17 @@ No other branch but main and release-1.0 is left.
                    `rounds` worktree is superseded by it.
           cliff3   as in the land-c18 record: one advisory, uncommitted, on ba1bf1f69.
 ```
+
+## Branches of the land-c20 landing (2026-11-30)
+
+```
+d7b4b2671 ord      the five commits as made and checked, on e6670d33e (an array's length read once; adjacent Numbers
+                   packed into a vector store; a loop in rounds of four reading its arrays off pointers; the landing
+                   check scoped to a quarter of an hour; the rounds last of the tail's loop passes); pushed as
+                   origin/probe/c20 for CI. `l20` (the first three) and `scope` (the fourth on them) are its
+                   ancestors. All three deleted with their worktrees, and origin's probe branches with them.
+          cliff3   as in the land-c18 record: one advisory, uncommitted, on ba1bf1f69.
+```
+
+Owed after it: the touched leg of the landing check split over processes (thirteen files took 7.4 minutes in one);
+provenance's 3% on x64; aos (strided reads), polytri, levenshtein and fabrik against clang; biquad on the Xeon.
