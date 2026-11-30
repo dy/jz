@@ -88,10 +88,16 @@ const NOT_HELD = /^(?:Big|Float16|Uint8Clamped)/
 // The integers an integer element holds, by its code.
 const RANGE = { 0: [-128, 127], 1: [0, 255], 2: [-32768, 32767], 3: [0, 65535], 4: [-2147483648, 2147483647] }
 const BIG = /^new\.Big/
-// The most tests of two arrays a loop's entry runs; the most cells it holds of the arrays it stores into
-// (an element stored into waits behind a store every round, whatever holds it); and the most it holds in
-// all where it takes an array it only reads (a cell read is a load saved while a register holds it).
-const MAX_PAIRS = 6, MAX_CELLS = 32, READ_CELLS = 16
+// The most tests of two arrays a loop's entry runs, and the most cells it holds of each register file.
+// A cell held is a value the loop keeps from round to round: a register while there is one, a stack
+// slot past them. A module runs on every engine, so the float file is budgeted by the narrower one:
+// x64 has 15 float registers where arm64 has 28, and a round's own arithmetic takes a few. A
+// cascade's thirty-two Numbers held ran 0.72 of the time on Apple silicon; on a Xeon 6975P it stood
+// at 1.19 of tinygo's time where it had stood level, and under wasmtime took 1.5 times its own. An
+// array of more cells than the room left stays where it is: held in part, its first twelve of
+// thirty-two, the cascade ran as with none held.
+const MAX_PAIRS = 6, FLOAT_CELLS = 12, WORD_CELLS = 16
+const float = (code) => code === 6 || code === 7
 // The operators of code that runs to its end, where its receivers are there and no BigInt meets a Number.
 const QUIET = new Set([';', '{}', ',', 'let', 'const', 'if', 'while', 'for', 'do', 'break', 'continue',
   'postfix', '?:', '&&', '||', '??', '__eager&&', '__eager||', '!', '~', 'u-', 'u+', '+1', '-1',
@@ -292,11 +298,11 @@ function planOf(L, view, distinct, defOf) {
   }
   // the arrays the loop stores into go first: their elements wait behind a store every round, a read array's cost a load
   const held = new Map()
-  let count = 0
+  let floats = 0, words = 0
   for (const first of [true, false]) for (const [R, h] of fit) {
-    if (stored(R) !== first || count + h.cells.size > (first ? MAX_CELLS : READ_CELLS)) continue
+    if (stored(R) !== first || h.cells.size > (float(h.code) ? FLOAT_CELLS - floats : WORD_CELLS - words)) continue
     held.set(R, h)
-    count += h.cells.size
+    if (float(h.code)) floats += h.cells.size; else words += h.cells.size
   }
   // the pairs to tell apart: by proof, by a test, or not at all (two module bindings; one array made of the other)
   const global = (x) => ctx.scope.globals?.has(x) && !ctx.func.locals?.has(x)

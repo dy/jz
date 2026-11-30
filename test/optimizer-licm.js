@@ -894,8 +894,9 @@ export let h = () => { for (let i = 0; i < a.length; i += 3) { m.apply(a, i); ot
 
 // A load taken out of a loop is a Number the loop holds from then on. With room in the registers it is a
 // load saved a round; past them it is a stack slot, the same load, and may take the register of a value
-// the loop carries. A loop already holding 24 Numbers takes no load out, and one below takes out what
-// brings it there (optimize/licm.js HELD_NUMBERS: V8 allocates 28 float registers on arm64, 15 on x64).
+// the loop carries. A loop already holding 12 Numbers takes no load out, and one below takes out what
+// brings it there (optimize/licm.js HELD_NUMBERS: V8 allocates 28 float registers on arm64, 15 on x64,
+// and a module runs on both).
 test('a loop holding more Numbers than the registers keeps its loads in it', () => {
   // n Numbers carried, each fed a load from an address of its own no store of the loop reaches
   const seq = (n, f) => Array.from({ length: n }, (_, k) => f(k)).join(' ')
@@ -927,7 +928,7 @@ test('a loop holding more Numbers than the registers keeps its loads in it', () 
     return f(...Array.from({ length: n }, (_, k) => k * 8), 4096, 7)
   }
   // (n + 1 loads: the first address is read twice)
-  for (const [n, left, what] of [[4, 0, 'its four addresses are read once, before the loop'], [20, 16, 'four addresses leave the loop (five loads), sixteen stay'], [24, 25, 'every load stays'], [30, 31, 'every load stays']]) {
+  for (const [n, left, what] of [[4, 0, 'its four addresses are read once, before the loop'], [8, 4, 'four addresses leave the loop (five loads), four stay'], [12, 13, 'every load stays'], [30, 31, 'every load stays']]) {
     const before = answer(build(n).ast, n), moved = build(n)
     hoistInvariantLoop(moved.fn)
     is(loopCount(moved.fn, x => x[0] === 'f64.load'), left, `${n} carried: ${what}`)

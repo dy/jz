@@ -1083,8 +1083,9 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
   })
 }
 // The Numbers a loop may hold in registers before a load taken out of it stops paying: V8 allocates
-// 28 float registers on arm64 and 15 on x64, less what a round's own arithmetic takes.
-const HELD_NUMBERS = 24
+// 28 float registers on arm64 and 15 on x64, less what a round's own arithmetic takes. The narrower
+// file is the budget: a module runs on both.
+const HELD_NUMBERS = 12
 const keyOf = (n) => Array.isArray(n) ? '(' + n.map(keyOf).join(' ') + ')' : String(n)
 const localTypes = (fn, bodyStart) => {
   const types = new Map()
