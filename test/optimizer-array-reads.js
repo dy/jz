@@ -154,3 +154,49 @@ export let h = (n) => { const a = new Float64Array(n); for (let i = 0; i < n; i+
     ok(Number.isNaN(e.g(20)), `past the end O${level}`)
   }
 })
+
+// A word read a byte at a time, each byte shifted to its place, is the word's read
+// (optimize/byte-reads.js): a decoder's samples, a hash's blocks. The bytes may be joined by
+// `|` or `+`, bound to names first, and sign-extended by a pair of shifts after.
+const BYTES_OF = `const mk = (n) => { const b = new Uint8Array(n); let x = 0x12345678 | 0; for (let i = 0; i < n; i++) { x = (Math.imul(x, 1103515245) + 12345) | 0; b[i] = (x >>> 16) & 255 } return b }\n`
+const sumOf = (step, word, pre = '') => `${BYTES_OF}const f = (b) => { let h = 0; for (let i = 0; i + ${step} <= b.length; i += ${step}) { ${pre}h = (Math.imul(h, 31) + (${word})) | 0 } return h }
+export let run = (n) => f(mk(n))`
+const BYTE_READERS = {
+  // [the source, the reads of the loop that proved its indexes: bytes, halfwords, signed halfwords, words]
+  'a word by |': [sumOf(4, 'b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)'), [0, 0, 0, 1]],
+  'a word from its top byte down': [sumOf(4, '(b[i + 3] << 24) | (b[i + 2] << 16) | (b[i + 1] << 8) | b[i]'), [0, 0, 0, 1]],
+  'a word of bytes bound to names': [sumOf(4, 'b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)', 'const b0 = b[i], b1 = b[i + 1], b2 = b[i + 2], b3 = b[i + 3]; '), [0, 0, 0, 1]],
+  'a halfword by + and *': [sumOf(2, 'b[i] + b[i + 1] * 256'), [0, 1, 0, 0]],
+  'a halfword of bytes bound to names': [sumOf(2, 'lo | (hi << 8)', 'const lo = b[i], hi = b[i + 1]; '), [0, 1, 0, 0]],
+  'a signed halfword': [sumOf(2, '(b[i] | (b[i + 1] << 8)) << 16 >> 16'), [0, 0, 1, 0]],
+  'a signed halfword of bytes bound to names': [sumOf(2, '(lo | (hi << 8)) << 16 >> 16', 'const lo = b[i], hi = b[i + 1]; '), [0, 0, 1, 0]],
+  'three bytes': [sumOf(3, 'b[i] | (b[i + 1] << 8) | (b[i + 2] << 16)'), [1, 1, 0, 0]],
+  // the bytes in the other order are no read of the memory's
+  'a word of the other order': [sumOf(4, '(b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]'), [4, 0, 0, 0]],
+  // a store between two bytes: the second reads what it wrote
+  'a store between the bytes': [sumOf(2, 'lo | (b[i + 1] << 8)', 'const lo = b[i]; b[i + 1] = lo ^ 255; '), null],
+}
+test('bytes read in their places are the wide read', () => {
+  for (const [name, [src, reads]] of Object.entries(BYTE_READERS)) {
+    const want = oracle(src).run
+    for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+      const got = jz(src, { optimize }).exports.run
+      for (const n of [0, 1, 2, 3, 4, 5, 7, 64, 1000]) is(got(n), want(n), `${name} at ${JSON.stringify(optimize)}: run(${n})`)
+    }
+    if (onKernel() || !reads) continue
+    // the loop that sums by 31 with no test of an index in it, as the optimizer leaves it
+    for (const optimize of ownedLevels(2, 3, 'speed')) {
+      const text = compile(src, { optimize, wat: true })
+      const loops = []
+      for (let i = text.indexOf('(loop'); i >= 0; i = text.indexOf('(loop', i + 5)) {
+        let depth = 0, j = i
+        for (; j < text.length; j++) { if (text[j] === '(') depth++; else if (text[j] === ')' && --depth === 0) break }
+        loops.push(text.slice(i, j + 1))
+      }
+      const proved = loops.filter(l => l.includes('(i32.const 31)') && !l.includes('select') && !l.includes('(if') && l.indexOf('(loop', 5) < 0)
+      const n = (l, re) => (l.match(re) || []).length
+      const found = proved.map(l => [n(l, /\(i32\.load8_[su]\s/g), n(l, /\(i32\.load16_u\s/g), n(l, /\(i32\.load16_s\s/g), n(l, /\(i32\.load\s/g)].join())
+      ok(found.length > 0 && found.every(f => f === reads.join()), `${name} at ${JSON.stringify(optimize)}: reads ${found.join(' | ')}, wanted ${reads.join()}`)
+    }
+  }
+})

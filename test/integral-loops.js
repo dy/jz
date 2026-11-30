@@ -2173,11 +2173,13 @@ test('integral loops: a head beside its counter reads as the loop over it, a rec
   const seg = (from) => { let d = 0, i = from; for (; i < fn.length; i++) { if (fn[i] === '(') d++; else if (fn[i] === ')' && --d === 0) break } return fn.slice(from, i + 1) }
   const loops = []
   for (let at = fn.indexOf('(loop'); at >= 0; at = fn.indexOf('(loop', at + 5)) loops.push(seg(at))
+  // (a sample's three bytes: three reads, or a halfword and a byte where the first two are joined, optimize/byte-reads.js)
+  const bytes = (l) => (l.match(/i32\.load8_u/g) || []).length + 2 * (l.match(/i32\.load16_u/g) || []).length
   // (the one float add left is the sum of the samples)
-  ok(loops.some(l => (l.match(/i32\.load8_u/g) || []).length === 3 && !/\(loop/.test(l.slice(5)) && !/trunc_sat/.test(l) && (l.match(/f64\.add/g) || []).length <= 1),
+  ok(loops.some(l => bytes(l) === 3 && !/\(loop/.test(l.slice(5)) && !/trunc_sat/.test(l) && (l.match(/f64\.add/g) || []).length <= 1),
     'a sample loop steps its cursor in a word: no float step or truncation of it')
   // (the word's stride is no literal: the bounds guard takes the cursor's extent by it, test/dyn-keys.js)
-  ok(loops.some(l => (l.match(/i32\.load8_u/g) || []).length === 3 && !/\(loop/.test(l.slice(5)) && !/i32\.(ge|lt)_u/.test(l)),
+  ok(loops.some(l => bytes(l) === 3 && !/\(loop/.test(l.slice(5)) && !/i32\.(ge|lt)_u/.test(l)),
     'a sample loop reads its three bytes unchecked')
 })
 

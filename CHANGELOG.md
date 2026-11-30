@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read bytes at consecutive addresses, each shifted to its place, as the wide read (src/optimize/byte-reads.js): `b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24` was four reads, three shifts and three ors where Wasm memory has `i32.load`; two bytes are `i32.load16_u`, signed where the program extends them (`<< 16 >> 16`). Joined by `|`, `+` or `^`, in either order, beside other terms, the bytes bound to names first or not. 16-bit samples decoded to floats 1.05 ns each where 1.25, words into an Int32Array 0.72 where 1.09; the bench's hash level with clang's wasm here, where it stood at 1.25 of it on the reference run.
 - Share a split binding's slot by the slot's last access (src/optimize/split-slots.js): a chain of bindings asked each of every access before it, and 10,000 statements spent 0.45 s of a 1.06 s compile there at the level off, t(10,000) / t(2,500) 5.9 where test/limits.js asks at most 6; 3.4 now.
 - Find the copies a loop calls in the walk that points at them (src/optimize/inline-tiny.js): the pass asked each function of the module for each candidate, and the compiler's own speed build, 16,887 functions and 4,189 candidates, spent 1,401 of its 2,973 seconds there; 41 s now, the build 1,657 s.
 - Compare a counter at or past a Number the loop leaves alone as words (src/optimize/licm.js `narrowLoopBound`): a ring index wrapped by a test, `j++; if (j >= win) j = 0`, converted its counter and compared floats each round, 3.4 ns where V8 has 1.0; 1.05 now, as the ring wrapped by `%` runs.

@@ -15,6 +15,7 @@ import { TABLE, EXACT, NAN, FEWER_TRAPS, NO_WRAP, AFTER_TRAP, rulesOf, rewriteBy
 import { fusedRewrite, boolConvertToSelect, foldV128Memargs, refoldMemargs, foldLoadCasts, holdWordNumbers, lowerToInt32Tails } from '../src/optimize/peephole.js'
 import { guardToInt32 } from '../src/optimize/to-int32.js'
 import { foldWrappedWords, narrowInts } from '../src/optimize/int-narrow.js'
+import { joinReads } from '../src/optimize/byte-reads.js'
 import { fold } from '../src/optimize/fold.js'
 import { truncChoice } from '../src/optimize/trunc-choice.js'
 import { maskOperands } from '../src/optimize/mask-operands.js'
@@ -87,7 +88,7 @@ function* args(types, only) {
 // The spellings a constant's immediate takes, as the compiler's IR holds them (numbers, and the
 // strings a parsed helper keeps: a sign, hex, `_`, a word spelled past 2^31).
 const SPELLED = {
-  'i32.const': [0, 1, -1, 2, 3, 4, 5, 7, 8, 16, 30, 31, 32, 33, 63, 64, -31, -32, -33, 255, 256, 511, 65535, 65536, 0x7fffffff, -0x80000000,
+  'i32.const': [0, 1, -1, 2, 3, 4, 5, 7, 8, 16, 24, 30, 31, 32, 33, 63, 64, -31, -32, -33, 255, 256, 511, 65535, 65536, 0x7fffffff, -0x80000000,
     0x40000000, 0x12345678, 4294967295, 2147483648, 4294967264, '0xffffffff', '0x80000000', '-1', '1_000'],
   'i64.const': [0n, 1n, -1n, 0x7ff8000000000000n, -0x0008000000000000n, 0x100000000n, 0xffffffffn, 0x7ff8000100000001n, '0x7FF8000000000000', '0x4338000000000000', '-0x8000000000000000', '18442240474082181120'],
   'f64.const': [0, -0, 1, 2, -2, 0.5, 2 ** 31, Infinity, '2', 'nan:0x7ff8000000000001', 'inf', '-0'],
@@ -113,6 +114,9 @@ const SHAPES = {
   f64: [['$p', 'f64'], ['f64.const', 0.5], ['f64.const', -0]],
 }
 const MEMARGS = [[], ['offset=8'], ['offset=65532'], ['align=4'], ['offset=4', 'align=8']]
+// (a memarg's alignment is at most the access's bytes: the others are no module)
+const bytesOf = (op) => { const m = /(8|16|32)(?:_[su])?$/.exec(op); return m ? m[1] / 8 : op.startsWith('i32') || op.startsWith('f32') ? 4 : 8 }
+const memargs = (op) => MEMARGS.filter(m => m.every(a => !a.startsWith('align=') || a.slice(6) <= bytesOf(op)))
 // Every instance of pattern `p` at a position of `type`: holes filled with parameters, shapes and constants.
 const expand = (p, type) => {
   if (isHole(p)) return SHAPES[type]
@@ -124,7 +128,7 @@ const expand = (p, type) => {
   let out = [[op]]
   for (let i = 1; i < p.length; i++) {
     const c = p[i]
-    const subs = isHole(c) && c[1] === '*' ? MEMARGS.map(m => [...m, ['$p', 'addr']])
+    const subs = isHole(c) && c[1] === '*' ? memargs(op).map(m => [...m, ['$p', 'addr']])
       : typeof c === 'string' && c[0] === '$' ? [[c]] : expand(c, operandType(op, i)).map(s => [s])
     out = out.flatMap(x => subs.map(s => [...x, ...s]))
   }
@@ -391,6 +395,125 @@ const noWrap = (tree) => {
     ['2 x store8 shr_s', ['block', ['i32.store8', g(0), W], ['i32.store8', at(1), ['i32.shr_s', W, c(8)]]]],
     ['shl address', ['block', ['i32.store8', ['i32.shl', g(0), c(2)], W], ['i32.store8', ['i32.add', ['i32.shl', g(0), c(2)], c(1)], ['i32.shr_u', W, c(8)]]]],
   ])
+}
+// fusedRewrite's walk: bytes read at consecutive addresses, each in its place, as the wide read
+{
+  // (a byte's place is its memarg's: an address summed with a constant is the memarg fold's, equal where the sum does not wrap)
+  const rd = (ld, k) => k ? [ld, `offset=${k}`, g(0)] : [ld, g(0)]
+  const b = (k, ld = 'i32.load8_u') => rd(ld, k), sh = (n, k) => ['i32.shl', n, c(k)]
+  const h = (k, ld = 'i32.load16_u') => rd(ld, k)
+  const at = (k) => ['i32.add', g(0), c(k)]
+  const T = ['local.get', '$t']
+  const joined = table(a => {
+    for (const op of ['i32.or', 'i32.add', 'i32.xor']) {
+      a(`2 bytes ${op}`, [op, b(0), sh(b(1), 8)])
+      a(`2 bytes ${op}, the high first`, [op, sh(b(1), 8), b(0)])
+      a(`4 bytes ${op}`, [op, [op, [op, b(0), sh(b(1), 8)], sh(b(2), 16)], sh(b(3), 24)])
+      a(`4 bytes ${op}, nested to the right`, [op, b(0), [op, sh(b(1), 8), [op, sh(b(2), 16), sh(b(3), 24)]]])
+      a(`4 bytes ${op}, two pairs`, [op, [op, b(0), sh(b(1), 8)], [op, sh(b(2), 16), sh(b(3), 24)]])
+      a(`4 bytes ${op}, from the top`, [op, [op, [op, sh(b(3), 24), sh(b(2), 16)], sh(b(1), 8)], b(0)])
+      a(`4 bytes ${op}, shuffled`, [op, [op, [op, sh(b(2), 16), b(0)], sh(b(3), 24)], sh(b(1), 8)])
+    }
+    a('3 bytes', ['i32.or', ['i32.or', b(0), sh(b(1), 8)], sh(b(2), 16)])
+    a('the upper half', ['i32.or', sh(b(2), 16), sh(b(3), 24)])
+    a('the middle', ['i32.or', sh(b(5), 8), sh(b(6), 16)])
+    a('a signed top byte', ['i32.or', ['i32.or', ['i32.or', b(0), sh(b(1), 8)], sh(b(2), 16)], sh(b(3, 'i32.load8_s'), 24)])
+    a('a signed top byte of two', ['i32.or', sh(b(2), 16), sh(b(3, 'i32.load8_s'), 24)])
+    a('two halves', ['i32.or', h(0), sh(h(2), 16)])
+    a('two halves, the top signed', ['i32.or', h(0), sh(h(2, 'i32.load16_s'), 16)])
+    a('a half and two bytes', ['i32.or', ['i32.or', h(0), sh(b(2), 16)], sh(b(3), 24)])
+    a('at memory\'s end', ['i32.or', ['i32.or', ['i32.or', ['i32.load8_u', 'offset=65532', g(0)], sh(['i32.load8_u', 'offset=65533', g(0)], 8)], sh(['i32.load8_u', 'offset=65534', g(0)], 16)], sh(['i32.load8_u', 'offset=65535', g(0)], 24)])
+    a('a shifted base', ['i32.or', ['i32.load8_u', ['i32.shl', g(0), c(1)]], sh(['i32.load8_u', 'offset=1', ['i32.shl', g(0), c(1)]], 8)])
+    a('a base named where the first byte is read', ['i32.or', ['i32.or', ['i32.or', ['i32.load8_u', ['local.tee', '$t', at(4)]], sh(['i32.load8_u', 'offset=1', T], 8)], sh(['i32.load8_u', 'offset=2', T], 16)], sh(['i32.load8_u', 'offset=3', T], 24)])
+    a('a base named where the high byte is read', ['i32.or', sh(['i32.load8_u', 'offset=1', ['local.tee', '$t', at(4)]], 8), ['i32.load8_u', T]])
+    a('beside other terms', ['i32.or', ['i32.or', ['i32.or', g(1), b(0)], ['i32.and', g(1), c(0xff0000)]], sh(b(1), 8)])
+    a('beside a read', ['i32.add', ['i32.add', b(0), ['i32.load', 'offset=8', g(0)]], sh(b(1), 8)])
+    a('places off the byte', ['i32.or', sh(b(0), 4), sh(b(1), 12)])
+    a('four bytes three bits up', ['i32.or', ['i32.or', ['i32.or', sh(b(0), 3), sh(b(1), 11)], sh(b(2), 19)], sh(b(3), 27)])
+  })
+  test('rules: fusedRewrite\'s walk joins the bytes', () => {
+    const reads = (n) => printTree(n).split('i32.load').length - 1
+    for (const [label, body] of joined) {
+      const fn = ['func', '$f', ['param', '$x0', 'i32'], ['param', '$x1', 'i32'], ['result', 'i32'], ['local', '$t', 'i32'], clone(body)]
+      walk(fn)
+      ok(reads(fn.at(-1)) < reads(body), `${label}: ${printTree(fn.at(-1))}`)
+    }
+  })
+  code('joined byte loads (joinByteLoads)', EXACT, walk, ['addr', 'i32'], 'i32', joined, { locals: [['local', '$t', 'i32']] })
+  // addresses summed with their places: joined by the sums' constants, equal where no sum wraps
+  const s = (k, ld = 'i32.load8_u') => [ld, k ? at(k) : g(0)]
+  code('joined byte loads at summed addresses (joinByteLoads)', NO_WRAP, walk, ['addr'], 'i32', table(a => {
+    a('2 bytes', ['i32.or', s(0), sh(s(1), 8)])
+    a('4 bytes', ['i32.or', ['i32.or', ['i32.or', s(0), sh(s(1), 8)], sh(s(2), 16)], sh(s(3), 24)])
+    a('the upper half', ['i32.or', sh(s(2), 16), sh(s(3), 24)])
+    a('a sum and a memarg', ['i32.or', ['i32.load8_u', 'offset=1', at(1)], sh(['i32.load8_u', at(3)], 8)])
+    a('a sum of the other order', ['i32.or', ['i32.load8_u', ['i32.add', c(4), g(0)]], sh(['i32.load8_u', ['i32.add', g(0), c(5)]], 8)])
+  }), { admit: () => (a) => (a[0] >>> 0) + 8 < 2 ** 32 })
+  // what is no wide read stays as written
+  const set = ['block', ['result', 'i32'], ['i32.store8', 'offset=1', g(0), c(7)], c(0)]
+  const alone = table(a => {
+    a('bytes in the other order', ['i32.or', sh(b(0), 8), b(1)])
+    a('a gap', ['i32.or', b(0), sh(b(2), 8)])
+    a('one address twice', ['i32.or', b(0), sh(b(0), 8)])
+    a('a place skipped', ['i32.or', b(0), sh(b(1), 16)])
+    a('a signed low byte', ['i32.or', b(0, 'i32.load8_s'), sh(b(1), 8)])
+    a('a signed byte below the top', ['i32.or', b(0), sh(b(1, 'i32.load8_s'), 8)])
+    a('a half past the word', ['i32.or', sh(h(0), 8), sh(h(2), 24)])
+    a('another base', ['i32.or', b(0), sh(['i32.load8_u', 'offset=1', g(1)], 8)])
+    a('a store between', ['i32.or', ['i32.or', b(0), set], sh(b(1), 8)])
+    a('a base named where the later byte is read', ['i32.or', ['i32.load8_u', T], sh(['i32.load8_u', 'offset=1', ['local.tee', '$t', at(4)]], 8)])
+    a('a base named between', ['i32.or', ['i32.or', ['i32.load8_u', T], ['local.tee', '$t', at(4)]], sh(['i32.load8_u', 'offset=1', T], 8)])
+    a('and', ['i32.and', b(0), sh(b(1), 8)])
+    a('a name set after the base it was read into', ['i32.or', ['i32.or', ['i32.or', ['i32.load8_u', ['local.tee', '$t', ['i32.add', g(0), g(1)]]], ['local.tee', '$x1', ['i32.add', g(1), c(4)]]], sh(['i32.load8_u', 'offset=1', T], 8)], sh(['i32.load8_u', 'offset=2', ['i32.add', g(0), g(1)]], 16)])
+    a('an address that reads the name it sets', ['i32.or', ['i32.load8_u', ['i32.add', g(0), T]], sh(['i32.load8_u', 'offset=1', ['i32.add', ['local.tee', '$t', g(0)], T]], 8)])
+    a('a later byte whose address names a base', ['i32.add', ['i32.or', ['i32.load8_u', 'offset=4', g(0)], sh(['i32.load8_u', 'offset=1', ['local.tee', '$t', ['i32.add', g(0), c(4)]]], 8)], T])
+  })
+  // joinReads, after the optimizer: a byte bound to a name ahead of the statement that joins it, or teed where it is read
+  const L = (name) => ['local.get', name], S = (name, v) => ['local.set', name, v], R = ['result', 'i32']
+  const NAMES = [['local', '$t', 'i32'], ['local', '$lo', 'i32'], ['local', '$hi', 'i32'], ['local', '$b2', 'i32'], ['local', '$b3', 'i32'], ['local', '$h', 'i32']]
+  const base = ['i32.load8_u', ['local.tee', '$t', ['i32.add', g(0), c(4)]]], off = (k) => ['i32.load8_u', `offset=${k}`, T]
+  code('bytes bound to names (joinReads)', EXACT, joinReads, ['addr', 'i32'], 'i32', table(a => {
+    a('a byte bound before its statement', ['block', R, S('$lo', b(0)), ['i32.or', L('$lo'), sh(b(1), 8)]])
+    a('two bytes bound', ['block', R, S('$lo', b(0)), S('$hi', b(1)), ['i32.or', L('$lo'), sh(L('$hi'), 8)]])
+    a('two bytes bound, the high first', ['block', R, S('$hi', b(1)), S('$lo', b(0)), ['i32.add', L('$lo'), sh(L('$hi'), 8)]])
+    a('four bytes, three bound, the first naming the base', ['block', R, S('$lo', base), S('$b2', off(2)), S('$b3', off(3)), ['i32.or', ['i32.or', ['i32.or', L('$lo'), sh(off(1), 8)], sh(L('$b2'), 16)], sh(L('$b3'), 24)]])
+    a('bound bytes joined inside a statement', ['block', R, S('$lo', base), S('$hi', off(1)), S('$h', ['i32.add', ['i32.mul', g(1), c(31)], ['i32.or', L('$lo'), sh(L('$hi'), 8)]]), L('$h')])
+    a('a signed halfword of bound bytes', ['block', R, S('$lo', b(0)), S('$hi', b(1)), ['i32.extend16_s', ['i32.or', L('$lo'), sh(L('$hi'), 8)]]])
+    a('a signed halfword by shifts', ['block', R, S('$lo', b(0)), ['i32.shr_s', ['i32.shl', ['i32.or', L('$lo'), sh(b(1), 8)], c(16)], c(16)]])
+    a('a tee of a byte nothing reads', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)])
+    a('a tee of a byte naming the base', ['i32.or', ['i32.or', ['i32.or', ['local.tee', '$lo', base], sh(off(1), 8)], sh(off(2), 16)], sh(off(3), 24)])
+    a('a bound byte beside one that stays', ['block', R, S('$lo', b(0)), S('$hi', b(1)), ['i32.add', ['i32.or', L('$lo'), sh(b(1), 8)], ['i32.mul', L('$hi'), L('$hi')]]])
+    // (the second byte goes to its read; the first, which its address reads, stays bound)
+    a('a bound byte another bound byte\'s address reads', ['block', R, S('$lo', b(0)), S('$hi', ['i32.load8_u', 'offset=1', ['i32.add', g(0), ['i32.and', L('$lo'), c(3)]]]), ['i32.or', L('$lo'), sh(L('$hi'), 8)]])
+  }), { locals: NAMES })
+  const kept = table(a => {
+    a('a name read past the statement', ['block', R, S('$lo', b(0)), S('$h', ['i32.or', L('$lo'), sh(b(1), 8)]), ['i32.add', L('$h'), L('$lo')]])
+    a('a name read twice in the statement', ['block', R, S('$lo', b(0)), ['i32.add', ['i32.or', L('$lo'), sh(b(1), 8)], L('$lo')]])
+    a('a store in the statement', ['block', R, S('$lo', b(0)), ['i32.or', L('$lo'), sh(['block', R, ['i32.store8', 'offset=1', g(0), c(7)], b(1)], 8)]])
+    a('a base read ahead of the byte that names it', ['block', R, S('$lo', base), ['i32.or', sh(off(1), 8), L('$lo')]])
+    a('a byte that stays reads the base a byte that would go names', ['block', R, S('$lo', base), S('$hi', off(1)), ['i32.add', ['i32.or', L('$lo'), sh(off(2), 16)], ['i32.mul', L('$hi'), L('$hi')]]])
+    a('a tee of a byte read later in the statement', ['i32.add', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)], L('$lo')])
+    a('a tee of a byte read past the statement', ['block', R, S('$h', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)]), ['i32.add', L('$h'), L('$lo')]])
+    a('a name read in a loop the statement stands in', ['block', R, ['loop', '$l', S('$h', ['i32.add', L('$h'), L('$lo')]), S('$lo', b(0)), S('$h', ['i32.add', L('$h'), ['i32.or', L('$lo'), sh(b(1), 8)]]), ['br_if', '$l', ['i32.lt_u', L('$h'), c(9)]]], L('$h')])
+    a('a bound word that is no term of a chain', ['block', R, S('$lo', b(0)), ['i32.mul', L('$lo'), ['i32.or', g(1), sh(b(1), 8)]]])
+    // (after the optimizer no walk folds a sum into a memarg: the wide read would stand a byte below the first read's address)
+    a('a sum whose first read is the higher', ['i32.or', sh(['i32.load8_u', at(3)], 8), ['i32.load8_u', at(2)]])
+  })
+  test('rules: what the join after the optimizer may not take stays as written', () => {
+    for (const [label, body] of kept) {
+      const fn = ['func', '$f', ['param', '$x0', 'i32'], ['param', '$x1', 'i32'], R, ...clone(NAMES), clone(body)]
+      joinReads(fn)
+      ok(printTree(fn.at(-1)) === printTree(body), `${label}: ${printTree(fn.at(-1))}`)
+    }
+  })
+  test('rules: bytes that are no wide read stay as written', () => {
+    for (const [label, body] of alone) {
+      const fn = ['func', '$f', ['param', '$x0', 'i32'], ['param', '$x1', 'i32'], ['result', 'i32'], ['local', '$t', 'i32'], clone(body)]
+      walk(fn)
+      const reads = (n) => printTree(n).split('i32.load').length - 1
+      ok(reads(fn.at(-1)) === reads(body), `${label}: ${printTree(fn.at(-1))}`)
+    }
+  })
 }
 // fusedRewrite's walk: the runtime's truthiness, inline (valueTruthyIR), against its body
 code('truthiness inline', EXACT, walk, ['box'], 'i32', [['local', ['block', ['result', 'i32'], ['local.set', '$v', ['f64.reinterpret_i64', g(0)]], ['call', '$__is_truthy', ['i64.reinterpret_f64', ['local.get', '$v']]]]]],

@@ -49,6 +49,7 @@ import { issueOrder } from './issue-order.js'
 import { splitFuncs, loopPasses } from './split-funcs.js'
 import { inlineTiny } from './inline-tiny.js'
 import { forwardCheckedElements } from './forward-checked.js'
+import { joinReads } from './byte-reads.js'
 import { stage, on } from './pass-table.js'
 import { ERR, errorCodeLiteral } from '../../err-codes.js'
 
@@ -732,6 +733,8 @@ export const TAIL = [
   // optimizer leaves it, against literals, is a word)
   ['foldWrappedWords.late', (t) => { foldWrappedWords(t.m) }],
   ['narrowFlagLocals', (t) => { for (const n of t.m) narrowFlagLocals(n) }],
+  // (again, over what the optimizer's propagation brought together: a byte bound to a name beside the bytes after it)
+  ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],
   ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => forwardCheckedElements(t.m, t.effects(x))) }],
   ['stripDeadLateData', (t, cfg, x) => { stripDeadLateData(t.m, x.lazyDataSpans, x.staticDataSpan, x.dataRecords) }],
   ['unrollTrips', (t) => { t.time('unrollTrips', () => unrollTrips(t.m)) }],

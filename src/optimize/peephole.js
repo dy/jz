@@ -17,6 +17,7 @@ import { isLeaf, walkAst, nodeEqual } from '../ast.js'
 import { clearFlowRanges, tagFlowRanges } from './flow-range.js'
 import { rewriteBy, immediate, WALK, HELPERS, LOADS } from './rules.js'
 import { IR_FULL, irSize } from '../growth.js'
+import { joinByteLoads } from './byte-reads.js'
 const TWO_63 = 2 ** 63
 
 const MEMOP = /^[fi](32|64)\.(load|store)(\d+(_[su])?)?$/
@@ -1034,6 +1035,8 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
 
   if (op === 'i32.and' && node.length === 3) { const r = foldRangeChecks(node); if (r) return r }
   if (op === 'i32.or' && node.length === 3) { const r = foldRangeUnions(node); if (r) return r }
+  // (bytes read in their places: the wide read, optimize/byte-reads.js)
+  if ((op === 'i32.or' || op === 'i32.add' || op === 'i32.xor') && node.length === 3) { const r = joinByteLoads(node); if (r) return r }
 
   // (load/store (i32.add base const) ...) → (load/store offset=N base ...): the memarg fold
   if (typeof op === 'string' && MEMOP.test(op)) foldMemarg(node)

@@ -227,6 +227,11 @@ const ROWS = [
   rule('bits-of-float', EXACT, ['i64.reinterpret_f64', ['f64.reinterpret_i64', '?v']], '?v'),
   // the low word of an i64 load is the i32 load at its address (as wrap-box-load)
   rule('wrap-load', FEWER_TRAPS, ['i32.wrap_i64', ['i64.load', '?*m']], (m) => ['i32.load', ...word(m)]),
+  // a narrow read its sign extended by a pair of shifts (`(lo | hi << 8) << 16 >> 16`, a sample of sixteen bits) is the signed read
+  rule('signed-halfword', EXACT, ['i32.shr_s', ['i32.shl', ['i32.load16_u', '?*m'], ['i32.const', '?k']], ['i32.const', '?j']], ['i32.load16_s', '?*m'], (m, k, j) => k === 16 && j === 16),
+  rule('signed-byte', EXACT, ['i32.shr_s', ['i32.shl', ['i32.load8_u', '?*m'], ['i32.const', '?k']], ['i32.const', '?j']], ['i32.load8_s', '?*m'], (m, k, j) => k === 24 && j === 24),
+  rule('extended-halfword', EXACT, ['i32.extend16_s', ['i32.load16_u', '?*m']], ['i32.load16_s', '?*m']),
+  rule('extended-byte', EXACT, ['i32.extend8_s', ['i32.load8_u', '?*m']], ['i32.load8_s', '?*m']),
   // the runtime's fixed tag tests, as their bodies (module/core.js) compute them
   rule('ptr-type', EXACT, ['call', '$__ptr_type', '?x'], ['i32.and', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.TAG_SHIFT]]], ['i32.const', LAYOUT.TAG_MASK]]),
   rule('ptr-aux', EXACT, ['call', '$__ptr_aux', '?x'], ['i32.and', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.AUX_SHIFT]]], ['i32.const', LAYOUT.AUX_MASK]]),
@@ -241,10 +246,12 @@ const named = (...names) => ROWS.filter(r => names.includes(r[0]))
 /** fusedRewrite's walk, at every node. */
 export const WALK = rulesOf(named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
   'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-shl', 'shl-add', 'shl-add-left',
-  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load'))
+  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** The walk outside the runtime's own tag-test bodies. */
 export const HELPERS = rulesOf(named('ptr-type', 'ptr-aux', 'is-null', 'is-nullish'))
 /** foldWrappedWords, after watr. */
 export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u'))
+/** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
+export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */
 export const LOADS = rulesOf(named('bits-of-load', 'float-of-load', 'bits-of-float', 'wrap-load'))
