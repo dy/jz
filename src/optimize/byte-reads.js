@@ -192,16 +192,17 @@ export function joinReads(fn) {
       }
       if (!given.size) continue
       // the statement with the bytes at their reads, in the order it evaluates them: each name a byte's address sets, set before it is read
+      // (a byte's own value reads its names as they were before it: a name it binds itself among them, read there and not taken again)
       const set = new Set(), moved = new Set()
       for (const d of given.values()) for (const t of teesOf(d[2])) moved.add(t[1])
       let early = false
-      const order = (n) => {
+      const order = (n, own) => {
         if (!isArr(n) || early) return
-        if (n[0] === 'local.get') { if (given.has(n[1])) order(given.get(n[1])[2]); else if (moved.has(n[1]) && !set.has(n[1])) early = true; return }
-        for (let i = 1; i < n.length; i++) order(n[i])
+        if (n[0] === 'local.get') { if (!own && given.has(n[1])) order(given.get(n[1])[2], true); else if (moved.has(n[1]) && !set.has(n[1])) early = true; return }
+        for (let i = 1; i < n.length; i++) order(n[i], own)
         if (n[0] === 'local.tee') set.add(n[1])
       }
-      order(st)
+      order(st, false)
       if (early) continue
       const put = (n) => { for (let i = 1; i < n.length; i++) if (isArr(n[i])) { if (n[i][0] === 'local.get' && given.has(n[i][1])) n[i] = given.get(n[i][1])[2]; else put(n[i]) } }
       put(st)

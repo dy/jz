@@ -483,6 +483,8 @@ const noWrap = (tree) => {
     a('a tee of a byte nothing reads', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)])
     a('a tee of a byte naming the base', ['i32.or', ['i32.or', ['i32.or', ['local.tee', '$lo', base], sh(off(1), 8)], sh(off(2), 16)], sh(off(3), 24)])
     a('a bound byte beside one that stays', ['block', R, S('$lo', b(0)), S('$hi', b(1)), ['i32.add', ['i32.or', L('$lo'), sh(b(1), 8)], ['i32.mul', L('$hi'), L('$hi')]]])
+    // (a slot that serves two values: the byte is read at an address the name's last value gives, and the name read once after)
+    a('a bound byte whose address reads the name it binds', ['block', R, S('$lo', ['i32.and', g(1), c(3)]), S('$lo', ['i32.load8_u', ['i32.add', g(0), L('$lo')]]), ['i32.or', L('$lo'), sh(b(9), 8)]])
     // (the second byte goes to its read; the first, which its address reads, stays bound)
     a('a bound byte another bound byte\'s address reads', ['block', R, S('$lo', b(0)), S('$hi', ['i32.load8_u', 'offset=1', ['i32.add', g(0), ['i32.and', L('$lo'), c(3)]]]), ['i32.or', L('$lo'), sh(L('$hi'), 8)]])
   }), { locals: NAMES })
