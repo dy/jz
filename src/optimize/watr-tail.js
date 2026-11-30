@@ -26,6 +26,7 @@ import { poolFloatConstants } from './pool-floats.js'
 import { selectBits } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
+import { unrollRounds } from './unroll-rounds.js'
 import { packPairs } from './pack-pairs.js'
 import { hoistVectorConsts } from './vectorize/hoist-consts.js'
 import { truncChoice } from './trunc-choice.js'
@@ -741,6 +742,7 @@ export const TAIL = [
   ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => forwardCheckedElements(t.m, t.effects(x))) }],
   ['stripDeadLateData', (t, cfg, x) => { stripDeadLateData(t.m, x.lazyDataSpans, x.staticDataSpan, x.dataRecords) }],
   ['unrollTrips', (t) => { t.time('unrollTrips', () => unrollTrips(t.m)) }],
+  ['unrollRounds', (t) => { t.time('unrollRounds', () => unrollRounds(t.m)) }],
   ['ringLaps', (t) => { t.time('ringLaps', () => ringLaps(t.m)) }],
   ['pointerExits', (t) => { t.time('pointerExits', () => pointerExits(t.m)) }],
   ['jumpPointers', (t) => { t.time('jumpPointers', () => jumpPointers(t.m)) }],

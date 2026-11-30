@@ -920,7 +920,8 @@ export let f = () => {
   }
   return h
 }`
-  const w = compile(hist, { wat: true, optimize: 'speed' })
+  // (the loop as written: in rounds the increment stands four times over)
+  const w = compile(hist, { wat: true, optimize: { level: 'speed', unrollRounds: false } })
   is((w.match(/\(i32\.(?:load|store) offset=\d{3,}\s+\(i32\.shl/g) || []).length, 2, 'the count increment loads and stores at its address')
   is(run(hist, { optimize: 'speed' }).f(), oracle(hist).f())
 })

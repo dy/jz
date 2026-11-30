@@ -168,7 +168,8 @@ test('wide accumulator: a counted loop from a literal carries its sum alone', ()
   const tw = oracle(tokens).f, tg = jz(tokens, { optimize: 'speed' }).exports.f
   for (let k = 0; k < 16; k++) is(tg(k), tw(k), `tokens k=${k}`)
   if (onKernel()) return
-  const pw = funcWat(compile(prefix, { optimize: 'speed', wat: true }), 'f')
+  // (the loops counted are the copies' own: none in rounds)
+  const pw = funcWat(compile(prefix, { optimize: { level: 'speed', unrollRounds: false }, wat: true }), 'f')
   ok(/i64\.add/.test(pw) && !/\$__to_int32/.test(pw), 'the sum adds as an integer and stores its low word')
   is((pw.match(/\(loop /g) || []).length, 3, 'no loop as written beside the copy')
   const tk = funcWat(compile(tokens, { optimize: 'speed', wat: true }), 'f')

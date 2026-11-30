@@ -706,11 +706,11 @@
   "key_eq": 4
  },
  "watr/~closure90$s1": {
-  "key_eq": 4
- },
- "watr/~closure90$s2": {
   "dyn_get_any?": 1,
   "typed_idx_tagged?": 1
+ },
+ "watr/~closure90$s2": {
+  "key_eq": 4
  },
  "watr/~closure90$s8": {
   "typed_get_idx": 1,
@@ -1064,14 +1064,14 @@
   "typed_get_idx?": 4
  },
  "webaudio/AudioNode.disconnect.s6": {
-  "typed_get_idx": 1
- },
- "webaudio/AudioNode.disconnect.s7": {
   "dyn_get_any?": 3,
   "to_num?": 1,
   "to_str?": 1,
   "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
+ },
+ "webaudio/AudioNode.disconnect.s7": {
+  "typed_get_idx": 1
  },
  "webaudio/AudioNode.disconnect.s8": {
   "typed_get_idx?": 4
@@ -1218,9 +1218,8 @@
  },
  "webaudio/kaiserBesselDerived.s0": {
   "cmp?": 1,
-  "dyn_set": 1,
   "dyn_set?": 1,
-  "to_num?": 6,
+  "to_num?": 5,
   "typed_get_idx": 1
  },
  "webaudio/dolphChebyshev.s0": {
@@ -1417,6 +1416,10 @@
   "is_str_key": 4,
   "to_num?": 4
  },
+ "webaudio/kaiserBesselDerived.s0$s9": {
+  "dyn_set": 1,
+  "to_num?": 1
+ },
  "webaudio/dolphChebyshev.s0$s0": {
   "cmp?": 6,
   "dyn_get_t": 2,
@@ -1446,17 +1449,17 @@
   "to_num?": 8
  },
  "webaudio/dolphChebyshev.s0$s4": {
-  "dyn_get_t": 2,
-  "dyn_set": 1,
-  "dyn_set?": 1,
-  "is_str_key": 2,
-  "to_num?": 5
+  "to_num?": 1
  },
  "webaudio/dolphChebyshev.s0$s5": {
   "to_num?": 1
  },
  "webaudio/dolphChebyshev.s0$s6": {
-  "to_num?": 1
+  "dyn_get_t": 2,
+  "dyn_set": 1,
+  "dyn_set?": 1,
+  "is_str_key": 2,
+  "to_num?": 5
  },
  "webaudio/dolphChebyshev.s0$s7": {
   "dyn_get_t": 2,
@@ -1499,13 +1502,13 @@
   "to_num?": 5
  },
  "webaudio/taylor.s0$s7": {
+  "to_num?": 1
+ },
+ "webaudio/taylor.s0$s8": {
   "dyn_set": 1,
   "dyn_set?": 1,
   "is_str_key": 2,
   "to_num?": 5
- },
- "webaudio/taylor.s0$s8": {
-  "to_num?": 1
  },
  "webaudio/dpss.s0$s0": {
   "cmp?": 4,
@@ -1568,11 +1571,11 @@
   "to_num?": 1
  },
  "webaudio/dpss.s0$s11": {
-  "dyn_get_t?": 1,
-  "dyn_set": 2,
   "to_num?": 1
  },
  "webaudio/dpss.s0$s12": {
+  "dyn_get_t?": 1,
+  "dyn_set": 2,
   "to_num?": 1
  },
  "webaudio/dpss.s0$s13": {

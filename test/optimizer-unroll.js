@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import encodeWat from 'watr/compile'
 import { splitLoopPrivateScratch } from '../src/optimize/licm.js'
 import { unrollTrips } from '../src/optimize/unroll-trips.js'
+import { unrollRounds } from '../src/optimize/unroll-rounds.js'
 import { funcWat, run, oracle, jz, compile } from './util.js'
 import { parse, loopCount, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc } from './_optimizer.js'
@@ -718,4 +719,185 @@ test('a neighborhood walk over literals unrolls like a count from zero', () => {
   ok(!/\(loop/.test(wat), 'the walk unrolls')
   const a = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8])
   for (const level of ownedLevels(0, 2, 'speed')) is(jz(src, { optimize: { level } }).exports.f(a, 3), 2, `O${level}`)
+})
+
+// `unrollRounds` (optimize/unroll-rounds.js): a bottom-test loop counting to a bound its entry
+// knows runs in rounds of ROUND under one test, the loop as written after them. Each form is run
+// against the loop as written from every start and bound of a grid whose trips stay small, the
+// words' ends among them.
+test('unrollRounds: a loop in rounds answers as the loop written', () => {
+  const g = n => ['local.get', n], c = v => ['i32.const', String(v)], set = (n, v) => ['local.set', n, v]
+  const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
+  const byte = (addr) => ['i32.load8_u', addr], masked = (n) => ['i32.and', g(n), c(1023)]
+  const sum = (v) => set('$s', ['i32.add', ['i32.mul', g('$s'), c(31)], v])
+  const fn = (...body) => ['module', ['memory', ['export', '"m"'], 1],
+    ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$s', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'],
+      set('$q', c(4096)), ...body, ['i32.add', ['i32.add', ['i32.mul', g('$s'), c(7)], g('$k')], ['i32.add', g('$p'), ['i32.load', c(4096)]]]]]
+  const tee = (rel, s, n = g('$n')) => ['br_if', '$l', [rel, ['local.tee', '$k', ['i32.add', g('$k'), c(s)]], n]]
+  const FORMS = {
+    // [the module, the step, the relation, the bound (null: the parameter)]
+    'a pointer beside the counter': [fn(['loop', '$l', sum(byte(g('$p'))), step('$p', 3), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'the counter read in the body': [fn(['loop', '$l', sum(['i32.xor', g('$k'), byte(masked('$k'))]), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'a step of three': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$p', 1), tee('i32.lt_s', 3)]), 3, 'i32.lt_s', null],
+    'an unsigned test': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$p', 2), tee('i32.lt_u', 1)]), 1, 'i32.lt_u', null],
+    'an unsigned test by five': [fn(['loop', '$l', sum(g('$k')), tee('i32.lt_u', 5)]), 5, 'i32.lt_u', null],
+    'the counter stepped by a statement': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$k', 1), ['br_if', '$l', ['i32.lt_s', g('$k'), g('$n')]]]), 1, 'i32.lt_s', null],
+    'a literal bound': [fn(['loop', '$l', sum(byte(g('$p'))), step('$p', 1), tee('i32.lt_s', 1, c(37))]), 1, 'i32.lt_s', 37],
+    'a pointer read after its step': [fn(['loop', '$l', step('$p', 3), sum(byte(g('$p'))), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'a store through a stepped pointer': [fn(['loop', '$l', ['i32.store8', 'offset=2', g('$q'), g('$k')], sum(byte(g('$q'))), step('$q', 1), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'a pointer stepped down': [fn(set('$p', c(40000)), ['loop', '$l', sum(byte(g('$p'))), step('$p', -2), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'a block in the body': [fn(['loop', '$l', ['block', '$x', sum(byte(g('$p')))], step('$p', 3), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'a pointer stepped twice': [fn(['loop', '$l', sum(byte(g('$p'))), step('$p', 1), step('$p', 2), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    'two pointers and a store': [fn(['loop', '$l', ['i32.store8', g('$q'), ['i32.add', byte(g('$p')), g('$k')]], sum(byte(['i32.add', g('$q'), c(0)])), step('$p', 5), step('$q', 1), tee('i32.lt_u', 2)]), 2, 'i32.lt_u', null],
+  }
+  const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
+  // the trips the loop as written makes, as the words wrap (null past 3,000)
+  const trips = (k, n, s, rel) => { for (let t = 1; t <= 3000; t++) { k = (k + s) | 0; if (!(rel === 'i32.lt_u' ? (k >>> 0) < (n >>> 0) : k < n)) return t } return null }
+  const inst = (m) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports; return (k, n) => { const bytes = new Uint8Array(e.m.buffer); for (let i = 0; i < 65536; i++) bytes[i] = (i * 37 + 11) & 255; return e.f(k, n) } }
+  for (const [name, [mod, s, rel, lit]] of Object.entries(FORMS)) {
+    const written = inst(structuredClone(mod)), rounds = structuredClone(mod)
+    unrollRounds(rounds)
+    ok(JSON.stringify(rounds).includes('$__round'), `${name}: in rounds`)
+    const f = inst(rounds)
+    let ran = 0, whole = 0
+    for (const k of WORDS) for (const n of lit == null ? WORDS : [lit]) {
+      const t = trips(k, lit ?? n, s, rel)
+      if (t == null) continue
+      ran++
+      if (t >= 4) whole++
+      is(f(k, n), written(k, n), `${name}: from ${k} to ${lit ?? n}, ${t} trips`)
+    }
+    ok(ran > 10 && whole > 3, `${name}: ${ran} pairs ran, ${whole} of a round or more`)
+  }
+})
+
+// A round reads its arrays off pointers (`pointersOf`): an address that moves a constant number of
+// bytes a trip, whatever it is made of. Each form against the loop as written, and the pointers a
+// round declares for it.
+test('unrollRounds: a round reads its arrays off pointers', () => {
+  const g = n => ['local.get', n], c = v => ['i32.const', String(v)], set = (n, v) => ['local.set', n, v]
+  const add = (a, b) => ['i32.add', a, b], shl = (a, k) => ['i32.shl', a, c(k)], G = ['global.get', '$g']
+  const step = (n, s) => set(n, add(g(n), c(s)))
+  const byte = (addr, ...memarg) => ['i32.load8_u', ...memarg, addr]
+  const sum = (v) => set('$s', add(['i32.mul', g('$s'), c(31)], v))
+  const tail = add(add(['i32.mul', g('$s'), c(7)], g('$k')), add(g('$p'), ['i32.load', c(4096)]))
+  const fn = (out, ...body) => ['module', ['memory', ['export', '"m"'], 1], ['global', '$g', ['mut', 'i32'], ['i32.const', '4096']],
+    ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$s', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'], ['local', '$t', 'i32'],
+      set('$q', c(4096)), ['global.set', '$g', c(4096)], ...body, out]]
+  const loop = (...body) => ['loop', '$l', ...body, ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', add(g('$k'), c(1))], g('$n')]]]
+  const at = add(g('$q'), shl(g('$p'), 1))
+  const FORMS = {
+    // [the module, the pointers a round declares]
+    'a scaled local beside a base': [fn(tail, loop(sum(byte(at)), step('$p', 3))), 1],
+    'two reads of one sum': [fn(tail, loop(sum(byte(at)), sum(byte(add(at, c(2)), 'offset=5')), step('$p', 3))), 1],
+    'a neighbour below the first read': [fn(tail, loop(sum(byte(at)), sum(byte(add(at, c(-3)))), step('$p', 3))), 1],
+    'a scale shared through a tee': [fn(tail, loop(sum(byte(add(g('$q'), ['local.tee', '$t', shl(g('$p'), 1)]))), ['i32.store8', add(c(8192), g('$t')), g('$k')], sum(byte(add(c(8191), g('$t')))), step('$p', 3))), 2],
+    'a tee read as a number too': [fn(tail, loop(sum(byte(add(g('$q'), ['local.tee', '$t', shl(g('$p'), 1)]))), ['i32.store8', add(c(8192), g('$t')), g('$k')], sum(g('$t')), step('$p', 3))), 1],
+    'a tee read past the loop': [fn(add(tail, g('$t')), loop(sum(byte(add(g('$q'), ['local.tee', '$t', shl(g('$p'), 1)]))), ['i32.store8', add(c(8192), g('$t')), g('$k')], step('$p', 3))), 1],
+    'a temporary a statement sets': [fn(tail, loop(set('$t', shl(g('$p'), 1)), sum(byte(add(g('$q'), g('$t')))), ['i32.store8', add(c(8192), g('$t')), g('$k')], step('$p', 3))), 2],
+    'a temporary read ahead of its statement': [fn(tail, loop(sum(byte(add(g('$q'), g('$t')))), set('$t', shl(g('$p'), 1)), sum(byte(add(g('$q'), g('$t')))), step('$p', 3))), 1],
+    'a temporary set twice': [fn(tail, loop(set('$t', shl(g('$p'), 1)), sum(byte(add(g('$q'), g('$t')))), set('$t', shl(g('$p'), 2)), sum(byte(add(g('$q'), g('$t')))), step('$p', 3))), 2],
+    'an address held whole in a temporary': [fn(tail, loop(set('$t', at), sum(byte(g('$t'))), sum(byte(g('$t'), 'offset=1')), step('$p', 3))), 1],
+    'a temporary of the trip before in a moving sum': [fn(tail, loop(sum(byte(add(add(g('$q'), g('$t')), g('$p')))), set('$t', ['i32.and', g('$k'), c(7)]), step('$p', 3))), 0],
+    'a stepped local under a mask beside itself': [fn(tail, loop(sum(byte(add(at, ['i32.and', g('$p'), c(7)]))), step('$p', 3))), 0],
+    'a scaled local stepped down': [fn(tail, set('$p', c(9000)), loop(sum(byte(at)), step('$p', -3))), 0],
+    'a base in a global': [fn(tail, loop(sum(byte(add(G, shl(g('$p'), 1)))), step('$p', 3))), 1],
+    'a base in a global the loop sets': [fn(tail, loop(sum(byte(add(G, shl(g('$p'), 1)))), ['global.set', '$g', add(G, c(1))], step('$p', 3))), 0],
+    'two strides of one base': [fn(tail, loop(sum(byte(add(g('$q'), g('$p')))), sum(byte(add(g('$q'), shl(g('$p'), 2)))), step('$p', 3))), 2],
+    'a pointer the loop came with': [fn(tail, loop(sum(byte(g('$q'))), sum(byte(g('$q'), 'offset=1')), step('$q', 1))), 0],
+    'a pointer below a neighbour of its own': [fn(tail, set('$q', c(4100)), loop(sum(byte(g('$q'))), sum(byte(add(g('$q'), c(-4)))), step('$q', 1))), 1],
+    'a local under a mask': [fn(tail, loop(sum(byte(add(g('$q'), ['i32.and', g('$p'), c(1023)]))), step('$p', 3))), 0],
+    'an index read from memory': [fn(tail, loop(sum(byte(add(g('$q'), ['i32.load8_u', g('$p')]))), step('$p', 3))), 0],
+    'two stepped locals in one sum': [fn(tail, loop(sum(byte(add(g('$q'), shl(g('$p'), 1)))), step('$p', 3), step('$q', 1))), 1],
+  }
+  const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
+  const trips = (k, n) => { for (let t = 1; t <= 3000; t++) { k = (k + 1) | 0; if (!(k < n)) return t } return null }
+  const inst = (m) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports; return (k, n) => { const bytes = new Uint8Array(e.m.buffer); for (let i = 0; i < 65536; i++) bytes[i] = (i * 37 + 11) & 255; return [e.f(k, n), bytes.reduce((h, b) => (h * 33 + b) | 0, 5)].join() } }
+  for (const [name, [mod, pointers]] of Object.entries(FORMS)) {
+    const written = inst(structuredClone(mod)), rounds = structuredClone(mod)
+    unrollRounds(rounds)
+    const text = JSON.stringify(rounds)
+    ok(text.includes('$__round'), `${name}: in rounds`)
+    is((text.match(/\["local","\$__rp\d+","i32"\]/g) || []).length, pointers, `${name}: the pointers a round declares`)
+    const f = inst(rounds)
+    let whole = 0
+    for (const k of WORDS) for (const n of WORDS) {
+      const t = trips(k, n)
+      if (t == null) continue
+      if (t >= 4) whole++
+      is(f(k, n), written(k, n), `${name}: from ${k} to ${n}, ${t} trips`)
+    }
+    ok(whole > 3, `${name}: ${whole} pairs of a round or more`)
+  }
+  // an address a word's half from the lowest of its sum keeps its arithmetic
+  const far = unrollRounds(fn(tail, loop(sum(byte(at)), sum(byte(add(at, c(0x40000000)))), step('$p', 3))))
+  is((JSON.stringify(far).match(/\["local","\$__rp\d+","i32"\]/g) || []).length, 1, 'a sum a word\'s half apart: one pointer')
+  ok(JSON.stringify(far).includes('1073741824'), 'and the far address as written')
+  ok(!/offset=10737/.test(JSON.stringify(far)), 'at no offset')
+  const round = (m) => { const t = JSON.stringify(unrollRounds(m)); const a = t.indexOf('["loop","$__round'); return t.slice(a, t.indexOf('["loop","$l"', a)) }
+  // an access keeps its other memargs
+  ok(round(fn(tail, loop(sum(['i32.load16_u', 'align=1', at]), step('$p', 3)))).split('"i32.load16_u","offset=').length - 1 === 3 &&
+    round(fn(tail, loop(sum(['i32.load16_u', 'align=1', at]), step('$p', 3)))).split('"align=1"').length - 1 === 4, 'an alignment stays on each copy, past its offset')
+  // the tee of an address that went is run by no trip of a round; one kept is
+  ok(!round(FORMS['a scale shared through a tee'][0]).includes('"local.tee","$t"'), 'a tee only addresses read is not run by a round')
+  is(round(FORMS['a tee read as a number too'][0]).split('"local.tee","$t"').length - 1, 4, 'a tee read as a number is run by each trip')
+  is(round(FORMS['a tee read past the loop'][0]).split('"local.tee","$t"').length - 1, 4, 'and so is one read past the loop')
+})
+
+test('unrollRounds: which loops it leaves', () => {
+  const g = n => ['local.get', n], c = v => ['i32.const', String(v)], set = (n, v) => ['local.set', n, v]
+  const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
+  const work = set('$s', ['i32.add', g('$s'), ['i32.load8_u', g('$p')]])
+  const fn = (...body) => ['module', ['func', '$f', ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['local', '$s', 'i32'], ['local', '$p', 'i32'], ...body]]
+  const tee = (rel = 'i32.lt_s', s = 1, n = g('$n')) => ['br_if', '$l', [rel, ['local.tee', '$k', ['i32.add', g('$k'), c(s)]], n]]
+  const rounds = (m) => JSON.stringify(unrollRounds(m)).split('$__round').length - 1 > 0
+  is(rounds(fn(['loop', '$l', work, step('$p', 1), tee()])), true, 'a counted loop of straight work')
+  is(rounds(fn(['block', '$b', ['loop', '$l', ['br_if', '$b', ['i32.ge_s', g('$k'), g('$n')]], work, step('$k', 1), ['br', '$l']]])), false, 'a loop tested at its top')
+  is(rounds(fn(['loop', '$l', work, tee('i32.le_s')])), false, 'a test that admits its bound')
+  is(rounds(fn(['loop', '$l', work, tee('i32.ne')])), false, 'a test of difference')
+  is(rounds(fn(['loop', '$l', work, tee('i32.lt_s', -1)])), false, 'a counter stepped down')
+  is(rounds(fn(['loop', '$l', work, tee('i32.lt_s', 1, ['i32.load', g('$p')])])), false, 'a bound read from memory')
+  is(rounds(fn(['loop', '$l', work, step('$n', 1), tee()])), false, 'a bound the loop writes')
+  is(rounds(fn(['loop', '$l', work, step('$k', 1), tee()])), false, 'a counter stepped twice')
+  is(rounds(fn(['loop', '$l', step('$k', 1), set('$s', ['i32.add', g('$s'), g('$k')]), ['br_if', '$l', ['i32.lt_s', g('$k'), g('$n')]]])), false, 'a counter read after its step')
+  is(rounds(fn(['loop', '$l', work, ['call', '$f', g('$k'), g('$n')], tee()])), false, 'a call in the body')
+  is(rounds(fn(['block', '$b', ['loop', '$l', work, ['br_if', '$b', g('$s')], tee()]])), false, 'a way out of the body')
+  is(rounds(fn(['loop', '$l', ['if', g('$s'), ['then', work]], tee()])), false, 'a choice in the body')
+  is(rounds(fn(['loop', '$l', ...Array(12).fill(work), tee()])), false, 'a body past the bound')
+  is(rounds(fn(['loop', '$l', ...Array(8).fill(work), tee()])), true, 'a body at it')
+  const nest = unrollRounds(fn(['loop', '$o', ['loop', '$l', work, step('$p', 1), tee()], ['br_if', '$o', ['i32.lt_s', ['local.tee', '$p', ['i32.add', g('$p'), c(1)]], c(99)]]]))
+  is(JSON.stringify(nest).split('"loop"').length - 1, 3, 'a nest: the inner loop in rounds, the outer as written')
+  const one = unrollRounds(fn(['loop', '$l', work, step('$p', 1), tee()]))
+  is(JSON.stringify(one).split('"$__lim0"').length - 1, 3, 'a round\'s limit is a local of its own: declared, set and read')
+  const lit = unrollRounds(fn(['loop', '$l', work, step('$p', 1), tee('i32.lt_s', 1, c(37))]))
+  ok(JSON.stringify(lit).includes('$__round') && !JSON.stringify(lit).includes('$__lim'), 'a literal bound\'s limit is a literal: no local')
+  ok(JSON.stringify(one).includes('"offset=3"'), 'the fourth copy reads its pointer three steps on, in the memarg')
+  const blocks = unrollRounds(fn(['loop', '$l', ['block', '$x', work], step('$p', 1), tee()]))
+  is(new Set(JSON.stringify(blocks).match(/\$x_r\d+/g)).size, 4, 'each copy names its block afresh')
+})
+
+test('unrollRounds: kernels of every remainder answer what the host answers', () => {
+  const KERNELS = {
+    'a sparse row': `const dot = (ptr, col, val, x, y, rows) => { for (let r = 0; r < rows; r++) { let s = 0; const end = ptr[r + 1]; for (let k = ptr[r]; k < end; k++) s += val[k] * x[col[k]]; y[r] = s } }
+      export let run = (n) => { const rows = 9, ptr = new Int32Array(rows + 1), col = new Int32Array(rows * n + 1), val = new Float64Array(rows * n + 1), x = new Float64Array(16), y = new Float64Array(rows)
+        for (let r = 0; r <= rows; r++) ptr[r] = (r * n * (r & 1 ? 1 : 0.5)) | 0
+        for (let k = 0; k < col.length; k++) { col[k] = (k * 7) & 15; val[k] = (k % 9) - 4 + 0.25 } for (let i = 0; i < 16; i++) x[i] = i * 0.5 - 3
+        dot(ptr, col, val, x, y, rows); let t = 0; for (let r = 0; r < rows; r++) t = t * 1.5 + y[r]; return t }`,
+    'a gather of words': `const pick = (a, idx, n) => { let s = 0; for (let i = 0; i < n; i++) s = (s * 31 + a[idx[i]]) | 0; return s }
+      export let run = (n) => { const a = new Int32Array(64), idx = new Uint8Array(n + 1); for (let i = 0; i < 64; i++) a[i] = i * i - 100; for (let i = 0; i < n; i++) idx[i] = (i * 13 + 5) & 63; return pick(a, idx, n) }`,
+    'a running product': `const scan = (a, n) => { let p = 1; for (let i = 0; i < n; i++) { p = p * a[i] + 0.5; a[i] = p } return p }
+      export let run = (n) => { const a = new Float64Array(n + 1); for (let i = 0; i < n; i++) a[i] = 1 + (i & 3) * 0.125; return scan(a, n) + (n ? a[n - 1] : 0) }`,
+  }
+  for (const [name, src] of Object.entries(KERNELS)) {
+    const want = oracle(src).run
+    // (the rounds are the speed tier's: every leg runs it there, beside its own levels)
+    for (const optimize of new Set([...levels(0, 2, 3), 'speed', ...levels({ level: 'speed', unrollRounds: false })])) {
+      const got = jz(src, { optimize }).exports.run
+      for (let n = 0; n <= 21; n++) is(got(n), want(n), `${name} at ${JSON.stringify(optimize)}: run(${n})`)
+    }
+    if (onKernel()) continue
+    ok(compile(src, { optimize: 'speed', wat: true }).includes('$__round'), `${name}: a loop of it runs in rounds at speed`)
+    ok(!compile(src, { optimize: { level: 'speed', unrollRounds: false }, wat: true }).includes('$__round'), `${name}: none with the pass off`)
+    ok(!compile(src, { optimize: 2, wat: true }).includes('$__round') && !compile(src, { optimize: 'size', wat: true }).includes('$__round'), `${name}: none at the default level or at size`)
+  }
 })

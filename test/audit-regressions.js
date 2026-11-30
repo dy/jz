@@ -185,7 +185,8 @@ test('audit: cursor guards join offsets and retain negative-offset checks', () =
     // pre-watr: `run` releases what it made as it returns, so its call of `scan` is one watr inlines;
     // Keep integral-loop specialization off; counted-loop canonicalization still
     // has a word cursor copy and its original Number loop as the fallback.
-    const wat = funcWat(compile(src, { optimize: { level: 'speed', watr: false, versionIntegralLoops: false }, wat: true }), 'scan')
+    // (the loops as written, not in rounds: a round reads a cursor's elements four times over)
+    const wat = funcWat(compile(src, { optimize: { level: 'speed', watr: false, versionIntegralLoops: false, unrollRounds: false }, wat: true }), 'scan')
     ok(wat.length > 0, 'inspect cursor extents before backend inlining')
     // Number-bound rounding can precede the range guard. Inspect the guarded
     // loop's full extent test, wherever its word copy is nested.
@@ -1395,7 +1396,7 @@ test('audit: cached global typed lengths survive empty, nullish and replacement 
     const src = `let a=new Int32Array(0);export function reset(n){a=new Int32Array(n)}
       function write(n,k){for(let i=0;i<n;i++)a[k]=(a[k]|0)+1}
       export function f(n,k){write(n|0,k|0);return 1}`
-    const body = funcWat(compile(src, { optimize: { level: 'speed', sourceInline: false, watr: false }, wat: true }), 'write')
+    const body = funcWat(compile(src, { optimize: { level: 'speed', sourceInline: false, watr: false, unrollRounds: false }, wat: true }), 'write')
     ok(body.includes('(loop'), 'the fixture retains its write loop')
     const loop = body.slice(body.indexOf('(loop'))
     is((loop.match(/\(i32\.load/g) || []).length, 2, 'both loop versions load only elements, not the allocation header')

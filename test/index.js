@@ -110,6 +110,7 @@ const TESTS = [
   'optimizer-typed-bounds',
   'optimizer-array-reads',
   'address-offsets',
+  'loop-pointers',
   'optimizer-array-bounds',
   'tape',
   'summary',

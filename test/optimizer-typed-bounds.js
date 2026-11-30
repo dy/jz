@@ -195,7 +195,8 @@ test('decomposed charCodeAt unswitches SSO vs heap outside leaf byte loops', () 
   const src = `const scan=(s,n)=>{let h=0;for(let i=0;i<n;i++)h=(h+s.charCodeAt(i))|0;return h}
     export let small=()=>scan('abc',3)
     export let heap=()=>{let s='';for(let i=0;i<16;i++)s=s+'ab';return scan(s,s.length)}`
-  const w = compile(src, { wat: true, optimize: { level: 'speed', watr: false } })
+  // (the loops as written, not in rounds: a round would hold the loop past the string's length four times over)
+  const w = compile(src, { wat: true, optimize: { level: 'speed', watr: false, unrollRounds: false } })
   const sw = w.split('(func $scan')[1]?.split('\n  (func ')[0] || ''
   ok(/\$s\$ccsso/.test(sw), 'string parameter is decomposed once at entry')
   is((sw.match(/\(local\.get \$s\$ccsso\)/g) || []).length, 2,
