@@ -404,8 +404,30 @@ const touchedFiles = (ref) => {
   console.log(`touched: ${files.length} test file${files.length === 1 ? '' : 's'} since ${base.slice(0, 9)} (${ref})${files.length ? ': ' + files.join(' ') : ''}`)
   return files
 }
-const argFilters = touched == null ? named : touchedFiles(touched)
+let argFilters = touched == null ? named : touchedFiles(touched)
 if (touched != null && !argFilters.length) process.exit(0)
+// The totals of runs in processes of their own: each run's last summary (a test may print a nested run's own).
+const totalsOf = (results) => {
+  const totals = {}
+  for (const r of results) {
+    const last = {}
+    for (const [, key, n] of (r.log ? readFileSync(r.log, 'utf8') : '').matchAll(/^# (\w+) (\d+)$/gm)) last[key] = Number(n)
+    for (const key in last) totals[key] = (totals[key] || 0) + last[key]
+  }
+  return totals
+}
+// The touched files of the suites whose files share nothing (test/_suites.js `splits`) run a process
+// each, JZ_TEST_JOBS at a time: under the sweep of levels a file is its dearest run, and thirteen in
+// one process took 7.4 minutes of the landing check's fifteen. The others run in this one, after.
+if (touched != null) {
+  const apart = argFilters.filter(name => splits(suiteOf(name))), jobs = suiteJobs(process.env.JZ_TEST_JOBS || undefined, apart.length)
+  if (apart.length > 1 && jobs > 1) {
+    const results = await runTasks(apart.map(name => ({ name: `touched-${name}`, args: [fileURLToPath(import.meta.url), name], env: { JZ_TEST_JOBS: '1' } })), { jobs })
+    console.log(Object.entries(totalsOf(results)).map(([key, n]) => `# ${key} ${n}`).join('\n'))
+    argFilters = argFilters.filter(name => !apart.includes(name))
+    if (results.some(r => r.code) || !argFilters.length) process.exit(results.some(r => r.code) ? 1 : 0)
+  }
+}
 // A whole core or generated run may be split over processes and machines; named files
 // and a suite whose files share artifacts run in this one (test/_suites.js).
 const splittable = !argFilters.length && splits(suite)
@@ -564,14 +586,8 @@ if (jobs > 1) {
   const results = await runTasks(plan(selected, weight, jobs, slice ? 0 : seed).map(({ files }) => ({
     name: `${suite}-${files[0]}`, args: [fileURLToPath(import.meta.url), ...costs ? ['--costs'] : [], ...files], env: { JZ_TEST_JOBS: '1' },
   })), { jobs, timeout })
-  // The totals are each run's last summary: a test may print a nested run's own.
-  const totals = {}, times = {}
-  for (const r of results) {
-    const log = r.log ? readFileSync(r.log, 'utf8') : '', last = {}
-    for (const [, key, n] of log.matchAll(/^# (\w+) (\d+)$/gm)) last[key] = Number(n)
-    for (const key in last) totals[key] = (totals[key] || 0) + last[key]
-    Object.assign(times, JSON.parse([...log.matchAll(/^# costs (.*)$/gm)].at(-1)?.[1] ?? '{}'))
-  }
+  const totals = totalsOf(results), times = {}
+  for (const r of results) Object.assign(times, JSON.parse([...(r.log ? readFileSync(r.log, 'utf8') : '').matchAll(/^# costs (.*)$/gm)].at(-1)?.[1] ?? '{}'))
   console.log(Object.entries(totals).map(([key, n]) => `# ${key} ${n}`).join('\n'))
   if (costs) record(times, totals.fail || 0, jobs)
   process.exit(results.some(r => r.code) ? 1 : 0)
