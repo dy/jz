@@ -830,3 +830,22 @@ test('loop cells: a loop of a few literal trips inside is read written out, and 
   ok(wide.some(([st, ld]) => st === 33 && ld === 73), 'eight stages: the sample loop stores its thirty-two state elements')
   is(wide.join(' '), loops(8, CELLS_OFF).join(' '), 'and no copy holds them: the loops of the module with no cells')
 })
+
+// A single float held in a local is rounded where it is stored (`Math.fround`), which a program
+// that names no `Math` has not brought in: the hold brings it. Such a program failed to compile
+// at level 3 ("'math.fround' is not in scope").
+test('loop cells: a single float is held in a program that names no Math', () => {
+  const SRC = {
+    'stored from a word array': `export let f = (k) => { const a = new Int16Array(4); a[0] = 3; a[1] = -2; const c = new Float32Array(4); let s = 1; for (let i = 0; i < 3; i++) { c[1] = a[k]; s = c[1] } return s }`,
+    'stored from a sum': `export let f = (k) => { const c = new Float32Array(4); let s = 1; for (let i = 0; i < 3; i++) { c[1] = k * 0.1 + i; s += c[1] } return s }`,
+    'a state of single floats': `export let f = (k) => { const st = new Float32Array(2), out = new Float64Array(8); for (let i = 0; i < 8; i++) { st[0] = st[0] * 0.3 + k + 0.1; st[1] += st[0] / 3; out[i] = st[1] } return out[7] + st[0] }`,
+  }
+  for (const [name, src] of Object.entries(SRC)) {
+    const want = oracle(src).f
+    // (the hold is the higher levels': every leg runs level 3 beside its own)
+    for (const optimize of new Set([...levels(0, 1, 2, 'size'), 3, 'speed'])) {
+      const got = jz(src, { optimize }).exports.f
+      for (const k of [0, 1, 2, 3, 0.5, -1.25]) is(got(k), want(k), `${name} at ${JSON.stringify(optimize)}: f(${k})`)
+    }
+  }
+})

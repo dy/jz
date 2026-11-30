@@ -59,6 +59,7 @@
  * @module compile/loop-cells
  */
 import { ctx } from '../ctx.js'
+import { includeModule } from '../autoload.js'
 import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T } from '../ast.js'
 import { freshId } from '../ir.js'
 import { TYPED_ELEM_CODE } from '../../layout.js'
@@ -82,8 +83,9 @@ const isArr = Array.isArray
 const num = (v) => [null, v]
 // A store's conversion to its element code, in source form (carry-elements.js CONVERT), with the
 // two a carried element leaves out; a Uint32 fills no word.
+// (a single float's rounding is `Math.fround`, which a program that names no `Math` has not brought in)
 const HELD = { 0: CONVERT[0], 1: CONVERT[1], 2: CONVERT[2], 3: e => ['&', e, num(65535)], 4: CONVERT[4],
-  6: e => ['()', 'math.fround', e], 7: CONVERT[7] }
+  6: e => { includeModule('math'); return ['()', 'math.fround', e] }, 7: CONVERT[7] }
 const NOT_HELD = /^(?:Big|Float16|Uint8Clamped)/
 // The integers an integer element holds, by its code.
 const RANGE = { 0: [-128, 127], 1: [0, 255], 2: [-32768, 32767], 3: [0, 65535], 4: [-2147483648, 2147483647] }
