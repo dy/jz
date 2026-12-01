@@ -10,7 +10,8 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { onKernel } from './_matrix.js'
 import { compile } from './util.js'
-import { stageMemo, stageMemoCount } from '../src/optimize/stage-memo.js'
+import watr from 'watr/optimize'
+import { stageMemo, stageMemoCount, watrKeptCount } from '../src/optimize/stage-memo.js'
 
 // programs that link much of the runtime, each a little otherwise: strings, numbers written out, arrays,
 // objects with and without a conversion of their own, a map, typed arrays, an error caught
@@ -43,6 +44,22 @@ test('stage memo: a program compiles to the same bytes with kept results as with
     const now = stageMemoCount()
     ok(now.taken - before.taken > 200, `level ${optimize}: ${now.taken - before.taken} kept results taken over forty compiles`)
   }
+})
+
+// watr keeps its own runs of the same functions (its `kept` option, in the release after 5.13.8: an installed watr
+// without it takes the option for nothing, and the test is skipped). The bytes and the text are the test above's,
+// which turns both keepers off with the one flag; here, that watr does take, and keeps the runtime's functions alone.
+const watrKeeps = (() => { const m = new Map(); watr('(module (func $f (result i32) (i32.const 1)))', { kept: m }); return m.has('') })()
+test('stage memo: watr takes its kept runs of the runtime\'s functions', { skip: onKernel() || !watrKeeps }, () => {
+  for (const src of PROGRAMS) compile(src, { optimize: 2 })
+  const [, taken, made] = watrKeptCount()
+  for (const src of PROGRAMS) compile(src, { optimize: 2 })
+  const now = watrKeptCount()
+  ok(now[1] - taken > 2000, `${now[1] - taken} runs taken over ten compiles`)
+  // (a program's own functions are not kept: compiled again, it makes nothing the store did not have)
+  is(now[2], made, 'none made for programs compiled before')
+  compile(PROGRAMS[0].replace('i + \',\'', 'i + \';\''), { optimize: 2 })
+  ok(watrKeptCount()[2] - made < 60, `${watrKeptCount()[2] - made} made for a program whose own function is another`)
 })
 
 // The keeper on its own: a function run once, taken after; made again where a fact it read answers otherwise;

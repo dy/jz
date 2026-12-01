@@ -187,7 +187,7 @@ export const PASSES = [
   // -- the tail, around watr ----------------------------------------------------------------------------
   P('legalize', 'tail', '', { takes: 'targetProfile' }),
   P('shareSplitSlots', 'tail', 'splitBindings', { why: 'before watr: the generic optimizer then reads the function the source wrote' }),
-  P('watrOptions', 'tail', '', { takes: 'funcCount boundaryPins', makes: 'watrOpts' }),
+  P('watrOptions', 'tail', '', { takes: 'funcCount boundaryPins kept keptCheck', makes: 'watrOpts' }),
   P('foldWrappedWords', 'tail', '', { why: 'before watr: a wrapped word operation over extended words is the word operation' }),
   P('narrowBoxedLocals', 'tail', ''),
   P('stillLoads', 'tail', '+stillLoads'),

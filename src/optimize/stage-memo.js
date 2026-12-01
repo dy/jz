@@ -38,6 +38,8 @@ const keeper = typeof Proxy === 'undefined' ? null : (() => {
   // the functions kept over every level's table, past which the tables are dropped whole; the results a text
   const LIMIT = 4096, WAYS = 8
   let table = new Map(), kept = 0
+  // watr's store of its own kept runs (its `kept` option): the same functions, further down the pipeline
+  const watr = new Map()
   // (what the keeper did, for a test of it: results taken, kept, and functions it could keep nothing of)
   const count = { taken: 0, kept: 0, open: 0 }
 
@@ -163,7 +165,7 @@ const keeper = typeof Proxy === 'undefined' ? null : (() => {
       return true
     }
   }
-  return { at, count }
+  return { at, count, watr }
 })()
 
 /**
@@ -174,5 +176,17 @@ const keeper = typeof Proxy === 'undefined' ? null : (() => {
  */
 export const stageMemo = (cfg, fleeting) => keeper === null || fleeting || cfg === null || typeof cfg !== 'object' || cfg.stageMemo === false ? null : keeper.at(cfg)
 
+/**
+ * The store watr's optimizer keeps its per-function runs in from compile to compile (its `kept`
+ * option; src/optimize/watr-tail.js hands it over), under the stage keeper's terms: null where
+ * a compile keeps nothing past itself. (The terms are written out again, not shared: hosted,
+ * `keeper` is null to the compiler, and each test of it folds where it stands.)
+ */
+export const watrKept = (cfg, fleeting) => keeper === null || fleeting || cfg === null || typeof cfg !== 'object' || cfg.stageMemo === false ? null : keeper.watr
+
 /** What the keeper has done in this process (`{ taken, kept, open }`), or null where there is none. */
 export const stageMemoCount = () => keeper === null ? null : keeper.count
+
+/** What watr has done with its store in this process (`[entries, taken, made]`): null where there is none, or the
+ *  installed watr keeps nothing. */
+export const watrKeptCount = () => keeper === null ? null : keeper.watr.get('') ?? null

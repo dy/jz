@@ -711,6 +711,14 @@ export const TAIL = [
   ['watrOptions', (t, cfg, x) => {
     t.watrOpts = resolveWatrOpts(cfg, x)
     if (t.watrOpts) t.watrOpts.pure = t.m.filter(n => Array.isArray(n) && n[0] === 'func' && mathKernel(n[1])).map(n => n[1])
+    // The runtime's functions (`$__…`) are the same text in every program that links them: watr keeps what
+    // its per-function passes make of each from compile to compile (`x.kept`, optimize/stage-memo.js
+    // watrKept), and where the host is armed (`x.keptCheck`) makes every kept tree again to compare.
+    if (t.watrOpts && x.kept) {
+      t.watrOpts.kept = x.kept
+      t.watrOpts.keep = (name) => name.startsWith('$__') && !t.user(name)
+      if (x.keptCheck) t.watrOpts.keptCheck = true
+    }
   }],
   // (a wrapped word operation over extended words is the word operation: `avail & -avail` negates in the word)
   ['foldWrappedWords', (t) => { foldWrappedWords(t.m) }],
@@ -796,9 +804,9 @@ const TAIL_STEPS = stage('tail', TAIL)
  */
 export function watrTail(module, cfg, {
   funcCount = 0, boundaryPins = [], time = (n, f) => f(), targetProfile,
-  lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null,
+  lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false,
 } = {}) {
-  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd }
+  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck }
   // (an export's boundary wrapper, `$name$exp` (compile/boundary-wrap.js), is the program's own:
   // the body it calls once is inlined there)
   const user = name => !!userFuncs?.has(name.slice(1)) || name.endsWith('$exp') && !!userFuncs?.has(name.slice(1, -4))

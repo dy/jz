@@ -59,6 +59,7 @@ import { normalizeOptions, foldOptions } from './options.js'
 import compile, { tailFacts } from './compile/index.js'
 import { emitter, emissionHooks } from './compile/emit.js'
 import { watrTail } from './optimize/watr-tail.js'
+import { watrKept } from './optimize/stage-memo.js'
 
 import { serialize } from './source-literal.js'
 
@@ -354,7 +355,7 @@ const compilePipeline = (code, opts = {}, jzify) => {
   // NO post-watr generic optimizer — re-running jz's leaf pipeline here
   // miscompiled (dropped a reassigned-param tee, corrupted divergent-escape
   // SIMD). Shared VERBATIM with scripts/self.js so kernel output cannot drift.
-  const optimized = watrTail(module, cfg, { ...facts, time })
+  const optimized = watrTail(module, cfg, { ...facts, time, kept: watrKept(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), keptCheck: DBG_INVARIANTS })
   // Snapshot the final, optimized module: run hermetic init once, bake its
   // globals/heap, and remove the spent start. With stable function indices the
   // probe's encoded bodies become the final binary; otherwise the baked AST
