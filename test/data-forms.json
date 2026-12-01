@@ -276,7 +276,7 @@
   "seq/spread@module/mask/2": {"ops":1536},
   "seq/spread@module/mask/speed": {"ops":2560},
   "seq/spread@late/fill/2": {"simd":"lost","ops":36864,"mem":9280},
-  "seq/spread@late/fill/speed": {"simd":"lost","ops":32768,"mem":9280},
+  "seq/spread@late/fill/speed": {"simd":"lost","ops":28928,"mem":9280},
   "seq/spread@late/dot/2": {"ops":128},
   "seq/spread@late/isum/2": {"ops":1024},
   "seq/spread@late/isum/speed": {"ops":52},
