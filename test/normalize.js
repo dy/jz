@@ -140,6 +140,12 @@ test('normalize: a test that steps its counter down is the counted `for`', () =>
   kept('a step up tested as one down is', lit(-8), ['while', ['>', ['postfix', ['++', 'i']], lit(-20)], B()])
   kept('a step up read for truth', lit(-8), ['while', ['++', 'i'], B()])
   kept('a `for` with a step', lit(8), ['for', null, post, ['++', 's'], B()])
+  const stepped = norm(['{}', [';', 'y', ['for', ['let', ['=', 'i', lit(8)]], post, ['++', 's'], B()]]])[1][2]
+  is([show(stepped[1][1][2]), show(stepped[3])], [show(lit(8)), show(['++', 's'])], 'a `for` with its own declaration and a step')
+  // (a step down under a test that is no countdown's: it holds below its constant, or at one value)
+  kept('a step down tested from below', lit(3), ['while', ['<', post, lit(5)], B()])
+  kept('a step down tested at or below', lit(3), ['while', ['<=', pre, lit(5)], B()])
+  kept('a step down tested for one value', lit(3), ['while', ['===', post, lit(3)], B()])
   kept('a start no constant holds', 'n', ['while', post, B()])
   kept('a word of a name no Number by syntax', ['|', 'n', lit(0)], ['while', ['>', post, lit(0)], B()])
   // the declaration back along the statements, none between naming the counter: they cannot tell its start
@@ -236,6 +242,10 @@ const CASES = [
   ['export let f = (n) => { let s = 0, c = 0; let i = n >>> 28; while (i--) { if (++c > 30) break; s += i } return s * 100 + c + i }', [5, -1, 2 ** 31, NaN]],
   ['export let f = (n) => { let s = 0, c = 0; let i = n; while (i-- > 0) { if (++c > 30) break; s += i } return s * 100 + c + i }', [5, 0, -3, 2.5, NaN, 1e-20, Infinity, '6', undefined]],
   ['export let f = (n) => { const a = [3, 1, 4, 1, 5]; let s = "", i = a.length; while (i--) s += a[i]; let w = "abc", j = w.length, r = ""; while (j-- > 0) r += w[j]; return s + r + i + j + n }', [0]],
+  // a step down under a test that is no countdown's, and a `for` that declares its counter and steps another
+  ...['i-- < 5', '--i <= 2', 'i-- === 3', '--i == 2', '5 > i--'].map(t =>
+    [`export let f = (n) => { let s = 0, c = 0; let i = 3; while (${t}) { if (++c > 9) break; s = s * 3 + i } return s * 1000 + i * 10 + c + n }`, [0]]),
+  ['export let f = (n) => { let s = 0, u = 0; for (let k = 5; k-- > 0; u++) s = s * 2 + k; for (let m = 4; --m; u += 2) s += m; return s * 100 + u + n }', [0]],
   // a body that takes the counter off the integers: the test of the value before the step and of the one after part
   ['export let f = (n) => { let s = 0, c = 0; let i = 4; while (i-- > 0) { if (++c > 20) break; if (c === n) i -= 0.5; s = s * 2 + i } return s * 100 + c + i }', [2, 1, 9]],
   // a length that is no array's, and a word that starts below zero read for truth: neither is the counted loop
