@@ -800,10 +800,11 @@ test('counter width: a counter counting down from a computed start is a word of 
   // the loop runs)
   compare(`${pre}
     export function f(n) { fill(); let s = 0, c = 0, i = n - 1; const peek = [() => i, () => i * 2]; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + ${inline('at(i)')} + peek[c & 1](); i-- } return [s, c, i] }`, STARTS)
+  // (the module's reader calls itself: one the compiler writes in place is copied with the loop, and reads the copy's name)
   compare(`${pre}
     let g = 0
-    function peek() { return g }
-    export function f(n) { fill(); let s = 0, c = 0; g = n - 1; while (g >= 0) { if (++c > 30) break; s = s * 0.5 + ${inline('at(g)')} + peek(); g-- } return [s, c, g] }`, STARTS)
+    function peek(d) { return d > 0 ? peek(d - 1) + 1 : g }
+    export function f(n) { fill(); let s = 0, c = 0; g = n - 1; while (g >= 0) { if (++c > 30) break; s = s * 0.5 + ${inline('at(g)')} + peek(c & 3); g-- } return [s, c, g] }`, STARTS)
   compare(`${pre}
     export function f(n) { fill(); let s = 0, c = 0; const fs = []; for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; const k = c; fs.push(() => k * 2); s = s * 0.5 + ${inline('at(i)')} } for (const h of fs) s += h(); return [s, c] }`, STARTS)
   // a loop a `try` guards: a throw from its body is caught with the counter where the loop left it
@@ -833,6 +834,24 @@ test('counter width: a counter counting down from a computed start is a word of 
   ok(stores(map('n - 1')) > stores(map('a.length - 1')) && stores(map('a.length - 1')) === stores(map('63')), 'a length less one: no copy, as a literal takes none')
   const idle = (start) => `export function f(n) { const a = new Float64Array(8); let s = 0; for (let i = ${start}; i >= 0; i--) s += i * 0.5 + a[1]; return s }`
   is(count(findFunc(parse(idle('n - 1'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), count(findFunc(parse(idle('63'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), 'a counter that indexes nothing: no copy')
+  ok(stores(map('n | 0')) < stores(map('n - 1')), 'a word: no copy')
+  const within = (name, src) => count(findFunc(parse(src, { level: 2, watr: false }), name), n => n[0] === 'loop')
+  const handed = (make, read) => `function g(t) { let s = 0; for (let i = t.length - 1; i >= 0; i--) s += ${read}; return s }
+    export function f(n) { return g(${make('n')}) + g(${make('n + 1')}) }`
+  is(within('$g', handed(n => `new Float64Array(${n})`, 't[i]')), 1, 'the length of a typed array a function is handed, less one: no copy')
+  is(within('$g', handed(n => `"abc" + (${n})`, 't.charCodeAt(i) + t[i].length')), 1, 'the length of a string, less one: no copy')
+  // (a copy's guard asks `floor` of a start that is a Number: no `floor` where none is made)
+  const floors = (src) => count(findFunc(parse(src, { level: 2, watr: false }), '$f'), n => n[0] === 'f64.floor')
+  const shaped = (head, body) => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)
+    export function f(n, p) { for (${head}) ${body}; return o[3] }`
+  ok(floors(shaped('let i = n - 1; i >= 0; i--', 'o[i] = a[i] * 0.5 + b[i]')) > 0, 'a copy: its guard')
+  is(floors(shaped('let i = n - 1; i >= 0; i--', '{ o[i] = a[i] * 0.5 + b[i]; if (o[i] > 5) i-- }')), 0, 'a `for` whose body writes its counter: no copy')
+  is(floors(shaped('let i = n - 1; i > 0; i++', 'o[i & 63] = a[i & 63] * 0.5')), 0, 'a counter that steps up: no copy')
+  is(floors(shaped('let i = n - 1; i >= 0;', '{ o[i] = a[i] * 0.5 + b[i]; if (o[i] < 5) break }')), 0, 'a counter nothing steps: no copy')
+  is(floors(shaped('let i = n - 1; i >= 0; i--', '{ const k = o[i]; fs.push(() => k * 2) }').replace('for (', 'const fs = []; for (')), 0, 'a body that makes a closure: no copy')
+  ok(floors(shaped('let i = n > 3 ? n : "" + n; i >= 0; i--', 'o[0] += o[i]')) < floors(shaped('let i = n - 1; i >= 0; i--', 'o[0] += o[i]')), 'a start that may be a string: no copy, where a Number takes one')
+  // (a ring's cursor from a parameter takes the plan's integral copy; the loop left as written beside it is cold)
+  is(floors(shaped('let i = n - 1; i >= 0; i--', '{ o[i] = a[p]; p = (p + 1) % 64 }')), 0, 'the loop as written beside an integral copy: no copy')
   // which starts lie among the int32s whatever they read, and take no copy: the hull, over a function's bindings
   const numberOf = (name) => ({ w: { lo: -2147483648, hi: 2147483647, int: true }, u8: { lo: 0, hi: 255, int: true }, f: { lo: 0, hi: 9, int: false }, inf: { lo: 0, hi: Infinity, int: true } })[name]
   const L = (v) => [null, v], hull = (e) => startHull(e, numberOf, null)
