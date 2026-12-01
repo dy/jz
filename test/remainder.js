@@ -381,14 +381,17 @@ const CARRIED_WORDS = {
   ring: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p + 1) % 441 } return s + k`],
   stride: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (7 + p) % 441 } return s + k`],
   within: [0, `let s = 0; for (let i = 0; i < n; i++) s += ((i + k) & 255) % 300; return s`],
+  power: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p * 5 + 3) % 64 } return s + k`],
   // (a step that may pass twice the divisor divides)
   twice: [1, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p + 442) % 441 } return s + k`],
 }
 // A dividend the proof holds below twice a constant divisor takes one test for its remainder, and one
 // below the divisor none (emit/arithmetic.js): the test of a name stepped by a constant is a branch, which
-// wraps on the name's own period, and of a dividend that takes in data a select.
+// wraps on the name's own period, and of a dividend that takes in data a select. By a power of two the
+// remainder is the dividend's low bits, whatever its size.
 const TEST = /\(if\s+\(result i32\)\s+\(i32\.lt_u/, SELECT = /\(select\s+\(i32\.sub/
-const REDUCED = { sum: SELECT, adler: SELECT, below: TEST, ring: TEST, stride: TEST, within: null }
+const MASK = /\(i32\.and/, NONE = { test: (f) => !TEST.test(f) && !SELECT.test(f) }
+const REDUCED = { sum: SELECT, adler: SELECT, below: TEST, ring: TEST, stride: TEST, within: NONE, power: MASK }
 const CARRIED_NUMBERS = {
   // (an exact negative multiple leaves -0, which no word holds)
   signed: `${fill('Int8Array', '(i * 7 + k) % 15 - 7')}; let h = 0; for (let i = 0; i < a.length; i++) h = (h * 3 + a[i]) % 7; return h`,
@@ -424,7 +427,7 @@ test('remainder: a Number a loop carries through a remainder by a constant is a 
       ok(!/\(i32\.rem_s|\(i64\.rem_/.test(f), `${name}: no other remainder at ${optimize}`)
       if (!(name in REDUCED)) continue
       ok(!/\(i32\.rem_u/.test(f), `${name}: no division at ${optimize}`)
-      if (REDUCED[name]) ok(REDUCED[name].test(f), `${name}: one test at ${optimize}`)
+      ok(REDUCED[name].test(f), `${name}: its form at ${optimize}`)
     }
   }
   // (the lowering counts with the division's by a constant: off with it)

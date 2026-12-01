@@ -940,6 +940,8 @@ test('counter width: a cursor reset where it is tested equal to a constant stays
     'p++; if (p >= M) p -= M',
     'p += 3; if (p >= M) p -= M',
     'p = p > 0 ? p - 1 : M - 1',
+    // (the point stands off the name by more than one: `p + 3 >= M + 2` is `p >= M - 1`)
+    'p = p + 3 >= M + 2 ? 0 : p + 1',
     'p--; if (p < 0) p += M',
   ]
   // (no ring: a step of two passes the point, a point the cursor starts beyond, a reset out of the array)
@@ -962,6 +964,10 @@ test('counter width: a cursor reset where it is tested equal to a constant stays
     const ring = new Float64Array(M), x = new Float64Array(64), y = new Float64Array(64)
     export function f() { let p = 0, s = 0; for (let i = 0; i < 64; i++) { s += x[i] - ring[p]; ring[p] = x[i]; y[i] = s; ${ring} } return y[63] }`
   for (const ring of RINGS) is(tests(plain(ring)), 0, `${ring}: the cursor a word, its reads untested`)
+  // (entered inside the ring, above where an upward cursor is reset to and below where a downward one is: the end
+  // no point stands beyond is a constant the loop assigns, and the low point itself the end of one counting down)
+  for (const ring of ['p++; if (p >= M) p = 0', 'p++; if (p === M) p = 0', 'p--; if (p < 0) p = M - 1', 'p = p > 0 ? p - 1 : M - 1'])
+    is(tests(plain(ring).replace('let p = 0', 'let p = 5')), 0, `${ring}, entered at 5: its reads untested`)
   for (const ring of OPEN) ok(tests(plain(ring)) > 0, `${ring}: no ring, its reads tested`)
   // two cursors of one loop, the second entered above where it is reset to; a phase stepped past its table's end
   const two = `const a = new Float64Array(16), b = new Float64Array(32)
