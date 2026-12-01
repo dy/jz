@@ -793,6 +793,16 @@ test('counter width: a counter counting down from a computed start is a word of 
     'let i = n - 1; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i); i = i > 5 ? i - 2.5 : i - 1 }',
     'let i = n - 1; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i); if (c === 2) i += 3; i-- }',
   ]
+  // a counter something else reads while the loop runs keeps its one name: a closure's, a module's; and a body
+  // that holds a closure is copied with none of its own
+  compare(`${pre}
+    export function f(n) { fill(); let s = 0, c = 0, i = n - 1; const peek = () => i; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i) + peek(); i-- } return [s, c, i] }`, STARTS)
+  compare(`${pre}
+    let g = 0
+    const peek = () => g
+    export function f(n) { fill(); let s = 0, c = 0; g = n - 1; while (g >= 0) { if (++c > 30) break; s = s * 0.5 + at(g) + peek(); g-- } return [s, c, g] }`, STARTS)
+  compare(`${pre}
+    export function f(n) { fill(); let s = 0, c = 0; const fs = []; for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; const k = c; fs.push(() => k * 2); s = s * 0.5 + at(i) } for (const h of fs) s += h(); return [s, c] }`, STARTS)
   // (a word of a Number past 2^63 is the compiler's known other answer, test/audit-regressions.js: not asked here)
   for (const loop of OUTER) compare(`${pre}
     export function f(n) { fill(); let s = 0, c = 0; ${loop}; return [s, c, i, 1 / i] }`, loop.includes('n | 0') ? STARTS.filter(([v]) => !(Math.abs(v) >= 2 ** 63)) : STARTS)

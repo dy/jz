@@ -119,7 +119,9 @@ test('specialize: a counter that starts from a number', () => {
 }`
   const built = jzWat(src)
   shapes(built, w => {
-    ok(copies(w) >= 1, 'the loop has a copy')
+    // (the plan's copy, compile/plan/counted-loops.js wordStart: the counter a word from its start on, tested as
+    // one, and nothing left for the optimizer's copy, which would carry it in 64 bits, to narrow)
+    ok(/\(br_if \$\S+ \(i32\.lt_s \(local\.get \$[^\s)]*\) \(i32\.const 0\)\)/.test(w.replace(/\s+/g, ' ')) || copies(w) >= 1, 'the loop has a copy over an integer counter')
     // (unsigned where the counter is proven no less than zero: optimize/unsigned-div.js)
     ok(count(w, 'i64.rem_s') + count(w, 'i32.rem_s') + count(w, 'i64.rem_u') + count(w, 'i32.rem_u') >= 2, 'its remainders are the integers\'')
   })
