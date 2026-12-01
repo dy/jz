@@ -34,7 +34,9 @@
  * remainder below the divisor (emit/arithmetic.js belowDivisorRem: `t <u m ? t :
  * t - m <u m ? t - m : t % m`, whose division a cursor below m never reaches), a
  * remainder `(p + 1) % m` (signed, under `m > 0` as well), a mask `(p + 1) & k`
- * of a ring of `k + 1 = 2^j` slots. So the cursor holds `p0 + t` on pass t of a
+ * of a ring of `k + 1 = 2^j` slots, a reset of the step where it reaches the size
+ * (`t == m ? 0 : t`, t the step `p + 1`: the ternary a source writes, and the
+ * `p++; if (p === m) p = 0` the optimizer folds to it). So the cursor holds `p0 + t` on pass t of a
  * lap and wraps where t = m - p0, and the lap runs `min(N - i, m - p)` passes,
  * one at least: the counter leaves where the loop would. S1 and S2 run in the
  * order they did, with the counter and cursor they saw; the wrap's work runs at
@@ -74,6 +76,7 @@ const getOf = (n, x) => isArr(n) && n[0] === 'local.get' && n[1] === x && n.leng
 const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
 const names = (n, x) => has(n, c => (c[0] === 'local.get' || c[0] === 'local.set' || c[0] === 'local.tee') && c[1] === x)
 const reads = (n, x) => has(n, c => c[0] === 'local.get' && c[1] === x)
+const gets = (n, x) => !isArr(n) ? 0 : n.reduce((sum, c) => sum + gets(c, x), getOf(n, x) ? 1 : 0)
 const writes = (n, x) => has(n, c => (c[0] === 'local.set' || c[0] === 'local.tee') && c[1] === x)
 const same = (a, b) => nodeEqual(a, b)
 const copy = (n) => isArr(n) ? n.map(copy) : n
@@ -97,6 +100,8 @@ const ringOf = (e, p) => {
     const c = e[2], t = c?.[0] === 'i32.lt_u' && c.length === 3 ? tee(c[1]) : null
     if (!t || !plusOne(t[2], p) || !getOf(armValue(e[3], 'then'), t[1])) return null
     const m = c[2], inner = armValue(e[4], 'else')
+    // (its first two arms alone, a step proved below twice a constant size: t <u m ? t : t - m)
+    if (isArr(inner) && inner[0] === 'i32.sub' && inner.length === 3 && getOf(inner[1], t[1]) && same(inner[2], m)) return { m, temps: [t[1]], signed: false }
     if (!isArr(inner) || inner[0] !== 'if' || inner.length !== 5 || !same(inner[1], e[1])) return null
     const c2 = inner[2], s = c2?.[0] === 'i32.lt_u' && c2.length === 3 && same(c2[2], m) ? tee(c2[1]) : null
     if (!s || !isArr(s[2]) || s[2][0] !== 'i32.sub' || s[2].length !== 3 || !getOf(s[2][1], t[1]) || !same(s[2][2], m)) return null
@@ -113,7 +118,41 @@ const ringOf = (e, p) => {
     const v = plusOne(e[1], p) ? constOf(e[2]) : plusOne(e[2], p) ? constOf(e[1]) : null
     if (v !== null && v > 0 && (v & (v + 1)) === 0) return { m: k((v + 1) | 0), temps: [], signed: false }
   }
+  // a reset where the step reaches the size: `t == m ? 0 : t`, or `t != m ? t : 0`, `t < m ? t : 0`, t the step
+  // p + 1, written out, kept in a temporary or in the cursor itself (`p++; if (p === m) p = 0`)
+  if (e[0] === 'select' && e.length === 4 && isArr(e[3]) && e[3].length === 3) {
+    const [, x, y, c] = e, op = c[0]
+    // the step: teed once, in the operand evaluated first that holds it, and read back after; or written out each time
+    const teeOf = (n) => tee(n) ?? (isArr(n) && n[0] === 'i32.sub' && n.length === 3 ? tee(n[1]) : null)
+    const t = teeOf(x) ?? tee(y), T = t && plusOne(t[2], p) ? t[1] : null
+    if (t && (!T || t !== teeOf(x) && constOf(x) !== 0)) return null
+    const stepped = (n) => T ? n === t || getOf(n, T) : plusOne(n, p)
+    const m = stepped(c[1]) ? c[2] : (op === 'i32.eq' || op === 'i32.ne') && stepped(c[2]) ? c[1] : null
+    if (!m) return null
+    // (0, or the step less the size, which is 0 where the step reaches it)
+    const zero = (n) => constOf(n) === 0 || isArr(n) && n[0] === 'i32.sub' && n.length === 3 && stepped(n[1]) && same(n[2], m)
+    const wraps = op === 'i32.eq' || op === 'i32.ge_s' || op === 'i32.ge_u', stays = op === 'i32.ne' || op === 'i32.lt_s' || op === 'i32.lt_u'
+    const v = constOf(m)
+    if ((wraps ? zero(x) && stepped(y) : stays && stepped(x) && zero(y)) && (v !== null ? v > 0 : isArr(m) && m[0] === 'local.get' && m.length === 2))
+      return { m, temps: T && T !== p ? [T] : [], signed: v === null && (op === 'i32.lt_s' || op === 'i32.ge_s') }
+  }
   return null
+}
+
+/**
+ * The ring a statement steps its cursor around where the step stands in a test and the wrap under it,
+ * `(if (i32.ge_s (local.tee $p (i32.add (local.get $p) (i32.const 1))) m) (then (local.set $p Z)))`, Z 0 or the
+ * cursor less m (`if (++p >= m) p -= m`, `if (++p === m) p = 0`): { p, m, temps, signed }, or null.
+ */
+const ringStep = (s) => {
+  if (!isArr(s) || s[0] !== 'if' || s.length !== 3 || !isArr(s[1]) || s[1].length !== 3 || !isArr(s[2]) || s[2][0] !== 'then' || s[2].length !== 2) return null
+  const c = s[1], t = tee(c[1]), w = s[2][1]
+  if (!t || !plusOne(t[2], t[1]) || (c[0] !== 'i32.eq' && c[0] !== 'i32.ge_s' && c[0] !== 'i32.ge_u')) return null
+  const p = t[1], m = c[2], v = constOf(m)
+  if (!isArr(w) || w[0] !== 'local.set' || w.length !== 3 || w[1] !== p) return null
+  const zero = constOf(w[2]) === 0 || isArr(w[2]) && w[2][0] === 'i32.sub' && w[2].length === 3 && getOf(w[2][1], p) && same(w[2][2], m)
+  if (!zero || !(v !== null ? v > 0 : isArr(m) && m[0] === 'local.get' && m.length === 2)) return null
+  return { p, m, temps: [], signed: v === null && c[0] === 'i32.ge_s' }
 }
 
 /** The wrap's work `W` of `(if (p == 0) (then W))`, or null. */
@@ -150,13 +189,13 @@ const rewriteFunc = (fn) => {
     // the cursor: one statement steps it around its ring
     let at = -1, ring = null
     for (let j = 0; j < S.length - 1; j++) {
-      const s = S[j], r = isArr(s) && s[0] === 'local.set' && s.length === 3 && typeof s[1] === 'string' ? ringOf(s[2], s[1]) : null
+      const s = S[j], r = isArr(s) && s[0] === 'local.set' && s.length === 3 && typeof s[1] === 'string' ? ringOf(s[2], s[1]) : ringStep(s)
       if (!r) continue
       if (ring) return null
       at = j; ring = r
     }
     if (!ring) return null
-    const p = S[at][1], m = ring.m
+    const p = ring.p ?? S[at][1], m = ring.m
     if (p === i || !invariant(m) || getOf(m, i) || getOf(m, p) || getOf(N, p)) return null
     // the counter steps at the back edge alone, the cursor at its step alone
     if (writes(S.slice(0, -1), i) || writes(S.slice(0, at), p) || writes(S.slice(at + 1), p)) return null
@@ -168,6 +207,8 @@ const rewriteFunc = (fn) => {
     // step writes at the wrap alone, the lap writes where it wraps, after S2, which must leave it alone
     const [t, s] = ring.temps
     if (t === p || t === i || s === p || s === i || s && (s === t || names(S2, s))) return null
+    // (a first temporary nothing but the step reads is the step's own: the lap need not write it)
+    const lone = !!t && gets(fn, t) === gets(S[at], t)
     // the loop leaves by its own test alone: no branch out, back but at the end, or call
     const inside = new Set()
     const defs = (n) => { if (!isArr(n)) return; if (LABELED.has(n[0]) && label(n)) inside.add(n[1]); for (const c of n) defs(c) }
@@ -181,11 +222,11 @@ const rewriteFunc = (fn) => {
     }
     S.slice(0, -1).forEach(scan)
     if (escapes) return null
-    return { L, S, at, i, N, p, m, ring, S2, W, op: test[0] }
+    return { L, S, at, i, N, p, m, ring, S2, W, op: test[0], lone }
   }
 
   // the laps of a plan beside the loop as written
-  const laps = ({ L, S, at, i, N, p, m, ring, S2, W, op }) => {
+  const laps = ({ L, S, at, i, N, p, m, ring, S2, W, op, lone }) => {
     const e = fresh(), a = fresh(), b = fresh(), outer = fresh(), inner = fresh()
     locals.push(e, a, b)
     // entered with the cursor in its ring and a pass to run
@@ -195,7 +236,7 @@ const rewriteFunc = (fn) => {
       ['i32.lt_u', g(a), g(b)]]]]
     const [t, s] = ring.temps
     const step = ['i32.add', g(p), k(1)]
-    const lap = ['loop', inner, ...S.slice(0, at).map(copy), ['local.set', p, t ? ['local.tee', t, step] : step], ...S2.map(copy),
+    const lap = ['loop', inner, ...S.slice(0, at).map(copy), ['local.set', p, t && !lone ? ['local.tee', t, step] : step], ...S2.map(copy),
       ['br_if', inner, ['i32.ne', ['local.tee', i, ['i32.add', g(i), k(1)]], g(e)]]]
     const wrap = ['if', ['i32.eq', g(p), copy(m)], ['then', ['local.set', p, s ? ['local.tee', s, ['i32.sub', g(p), copy(m)]] : k(0)], ...(W ?? []).map(copy)]]
     return ['if', guard, ['then', ['loop', outer, end, lap, wrap, ['br_if', outer, [op, g(i), copy(N)]]]], ['else', L]]

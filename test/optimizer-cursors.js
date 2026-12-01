@@ -198,13 +198,19 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
     ['else', ['if', ['result', 'i32'], ['i32.lt_u', ['local.tee', '$u', ['i32.sub', g('$t'), m]], m], ['then', g('$u')], ['else', ['i32.rem_s', g('$t'), m]]]]]
   const rem = (op, m) => [op, ['i32.add', g('$p'), k(1)], m]
   const mask = (v) => ['i32.and', ['i32.add', k(1), g('$p')], k(v)]
+  // a reset of the step where it reaches the size: the ternary a source writes (`p + 1 === m ? 0 : p + 1`), and
+  // the `p++; if (p === m) p = 0` the optimizer folds to it, its step kept in the cursor itself
+  const stepTo = (t) => ['local.tee', t, ['i32.add', g('$p'), k(1)]]
+  const reset = (m, t = '$t') => ['select', k(0), stepTo(t), ['i32.eq', g(t), m]]
+  const unless = (op, m) => ['select', stepTo('$t'), k(0), [op, g('$t'), m]]
   // S1 reads the cursor, S2 the counter; the wrap's work, where there is one, ends the body
   const fn = (ring, { s1 = [], s2 = [], wrap = [set('$s', ['i32.add', g('$s'), k(1000)])], after = [], pre = true } = {}) =>
     ['func', '$f', ['param', '$n', 'i32'], ['param', '$m', 'i32'], ['param', '$p0', 'i32'], ['result', 'i32'],
       ['local', '$i', 'i32'], ['local', '$p', 'i32'], ['local', '$s', 'i32'], ['local', '$t', 'i32'], ['local', '$u', 'i32'],
       set('$p', g('$p0')),
       ['block', '$B', ...(pre ? [['br_if', '$B', ['i32.ge_s', g('$i'), g('$n')]]] : []),
-        ['loop', '$L', ...s1, set('$s', ['i32.add', ['i32.mul', g('$s'), k(31)], g('$p')]), set('$p', ring),
+        // (a ring is the value its cursor takes, or a statement that steps the cursor in its test and wraps it under it)
+        ['loop', '$L', ...s1, set('$s', ['i32.add', ['i32.mul', g('$s'), k(31)], g('$p')]), ring[0] === 'if' && ring.length === 3 ? ring : set('$p', ring),
           set('$s', ['i32.xor', g('$s'), g('$i')]), ...s2, ...(wrap ? [['if', ['i32.eqz', g('$p')], ['then', ...wrap]]] : []), ...after,
           ['br_if', '$L', ['i32.lt_s', ['local.tee', '$i', ['i32.add', g('$i'), k(1)]], g('$n')]]]],
       ['i32.add', ['i32.mul', g('$s'), k(7)], g('$p')]]
@@ -219,6 +225,24 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
     'a signed remainder by a local': fn(rem('i32.rem_s', g('$m'))),
     'an unsigned remainder by a constant': fn(rem('i32.rem_u', k(7))),
     'a mask of 16 slots': fn(mask(15)),
+    'a reset where the step reaches a local size': fn(reset(g('$m'))),
+    'a reset, the size on the left': fn(['select', k(0), stepTo('$t'), ['i32.eq', g('$m'), g('$t')]]),
+    'a reset, the step kept in the cursor': fn(reset(k(7), '$p')),
+    'a reset, the step written twice': fn(['select', k(0), ['i32.add', g('$p'), k(1)], ['i32.eq', ['i32.add', k(1), g('$p')], g('$m')]]),
+    'the step unless it reaches the size': fn(unless('i32.ne', k(16))),
+    'the step while below a local size, signed': fn(unless('i32.lt_s', g('$m'))),
+    'the step while below a local size, unsigned': fn(unless('i32.lt_u', g('$m'))),
+    // the first two arms of the remainder: a step the emitter proved below twice a constant size, and a local one
+    'the step, or the step less a constant size': fn(['if', ['result', 'i32'], ['i32.lt_u', stepTo('$t'), k(7)], ['then', g('$t')], ['else', ['i32.sub', g('$t'), k(7)]]]),
+    'the step, or the step less a local size': fn(['if', ['result', 'i32'], ['i32.lt_u', stepTo('$t'), g('$m')], ['then', g('$t')], ['else', ['i32.sub', g('$t'), g('$m')]]]),
+    // the step less the size where it reaches it (`if (++p >= m) p -= m` folded to a select), which is 0 there
+    'the step less a local size where it reaches it': fn(['select', ['i32.sub', stepTo('$t'), g('$m')], g('$t'), ['i32.ge_s', g('$t'), g('$m')]]),
+    'the step less a constant size, kept in the cursor': fn(['select', ['i32.sub', stepTo('$p'), k(16)], g('$p'), ['i32.ge_u', g('$p'), k(16)]]),
+    'zero where the step reaches a local size, unsigned': fn(['select', k(0), stepTo('$t'), ['i32.ge_u', g('$t'), g('$m')]]),
+    // the step in a test and the wrap under it, left a statement
+    'a statement: the cursor less a local size': fn(['if', ['i32.ge_s', stepTo('$p'), g('$m')], ['then', set('$p', ['i32.sub', g('$p'), g('$m')])]]),
+    'a statement: zero at a constant size': fn(['if', ['i32.eq', stepTo('$p'), k(7)], ['then', set('$p', k(0))]]),
+    'a statement: zero at a local size, unsigned': fn(['if', ['i32.ge_u', stepTo('$p'), g('$m')], ['then', set('$p', k(0))]]),
     // the wrap's work reads the cursor (0 there, not m) and the temporaries the step wrote
     'wrap work reading the cursor and the temporaries': fn(below(g('$m')), { s1: [set('$u', ['i32.mul', g('$i'), k(5)])],
       s2: [set('$s', ['i32.add', g('$s'), g('$t')])], wrap: [set('$s', ['i32.add', ['i32.add', g('$s'), ['i32.mul', g('$p'), k(13)]], g('$u')])] }),
@@ -251,6 +275,21 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
   kept(fn(below(g('$m')), { s2: [set('$m', g('$m'))] }), 'a ring size the loop writes stays')
   kept(fn(below(g('$m')), { s2: [set('$u', k(0))] }), 'the wrap temporary written after the step stays')
   kept(fn(mask(12)), 'a mask of no power of two stays')
+  kept(fn(['select', k(1), stepTo('$t'), ['i32.eq', g('$t'), g('$m')]]), 'a reset to no zero stays')
+  kept(fn(['select', k(0), ['local.tee', '$t', ['i32.add', g('$p'), k(2)]], ['i32.eq', g('$t'), g('$m')]]), 'a step of two stays')
+  kept(fn(['select', k(0), stepTo('$t'), ['i32.eq', g('$u'), g('$m')]]), 'a test of another local than the step stays')
+  kept(fn(['select', k(0), stepTo('$t'), ['i32.lt_s', g('$t'), g('$m')]]), 'zero while the step is below the size stays')
+  kept(fn(['select', stepTo('$t'), k(0), ['i32.eq', g('$t'), g('$m')]]), 'the step where it reaches the size stays')
+  kept(fn(reset(k(0))), 'a reset at a size of zero stays')
+  kept(fn(unless('i32.lt_s', ['i32.add', g('$m'), k(1)])), 'a size that is no local or constant stays')
+  kept(fn(['select', ['i32.sub', g('$t'), g('$m')], stepTo('$t'), ['i32.ge_s', g('$t'), g('$m')]]), 'a step read before it is made stays')
+  kept(fn(['select', ['i32.sub', stepTo('$t'), k(3)], g('$t'), ['i32.ge_s', g('$t'), g('$m')]]), 'the step less another amount than the size stays')
+  kept(fn(['if', ['result', 'i32'], ['i32.lt_u', stepTo('$t'), k(7)], ['then', g('$t')], ['else', ['i32.sub', g('$t'), k(6)]]]), 'the step less another amount than its test\'s stays')
+  kept(fn(['if', ['i32.ge_s', stepTo('$p'), g('$m')], ['then', set('$p', k(3))]]), 'a statement that wraps to another place stays')
+  kept(fn(['if', ['i32.lt_s', stepTo('$p'), g('$m')], ['then', set('$p', k(0))]]), 'a statement that wraps short of the size stays')
+  kept(fn(['if', ['i32.ge_s', ['local.tee', '$p', ['i32.add', g('$p'), k(2)]], g('$m')], ['then', set('$p', k(0))]]), 'a statement that steps by two stays')
+  kept(fn(['if', ['i32.ge_s', stepTo('$p'), g('$m')], ['then', set('$u', k(0))]]), 'a statement that wraps another local stays')
+  kept(fn(['if', ['i32.eq', stepTo('$p'), k(0)], ['then', set('$p', k(0))]]), 'a statement at a size of zero stays')
   kept(fn(rem('i32.rem_s', k(0))), 'a remainder by zero stays')
 
   // a boxcar running sum over a window kept in a parameters record (a DSP library's idiom), its
