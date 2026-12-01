@@ -508,14 +508,21 @@ function canonicalize(node, parent, idx, live, captured, view) {
 
 /** The integers `e` lies among whatever it reads, as their least and greatest, or null where it may be none: an
  *  integer literal, a name the function's bindings hold within integer ends (`numberOf`: type/interval-proof.js
- *  bindingNumbers), a typed array's or a string's length, a word operation, and their sums, differences and products. */
+ *  bindingNumbers), a typed array's or a string's length, a word operation (a mask's and a shift's by their
+ *  constant), and their sums, differences and products. */
 const WORD_OPS = new Set(['&', '|', '^', '<<', '>>', '~'])
-const hullOf = (e, numberOf, view) => {
+export const hullOf = (e, numberOf, view) => {
   if (typeof e === 'string') { const v = numberOf(e); return v && v.int && Number.isFinite(v.lo) && Number.isFinite(v.hi) ? [v.lo, v.hi] : null }
   if (!Array.isArray(e)) return null
   if (e[0] == null) return Number.isInteger(e[1]) ? [e[1], e[1]] : null
   if (e[0] === '.' && e[2] === 'length') return pure(e, view) ? [0, 0x7fffffff] : null
-  if (e[0] === '>>>' && e.length === 3) return [0, 0xffffffff]
+  // (an unsigned shift by k leaves 32 - k bits, a signed one the word's top k bits its sign; a mask of no sign
+  // bit, its bits)
+  const by = e.length === 3 && (e[0] === '>>>' || e[0] === '>>') ? intOf(e[2]) : null, k = by == null ? 0 : by & 31
+  if (e[0] === '>>>' && e.length === 3) return [0, 2 ** (32 - k) - 1]
+  if (e[0] === '>>' && e.length === 3) return [-(2 ** (31 - k)), 2 ** (31 - k) - 1]
+  const mask = e[0] === '&' && e.length === 3 ? intOf(e[1]) ?? intOf(e[2]) : null
+  if (mask != null && mask >= 0) return [0, mask]
   if (WORD_OPS.has(e[0])) return [-0x80000000, 0x7fffffff]
   if ((e[0] !== '+' && e[0] !== '-' && e[0] !== '*') || e.length !== 3) return null
   const l = hullOf(e[1], numberOf, view), r = l && hullOf(e[2], numberOf, view)

@@ -4,6 +4,7 @@ import { run, oracle, compile } from './util.js'
 import { levels, onKernel, belowOpt } from './_matrix.js'
 import { parse, loopCount, count } from '../scripts/wat-probe.mjs'
 import { findFunc } from './_optimizer.js'
+import { hullOf as startHull } from '../src/compile/plan/counted-loops.js'
 import { forCounterBounds, forCounterRange, intExprRange } from '../src/static.js'
 import { typedStaticLen } from '../src/type/loop-versioning.js'
 import { minAdvanceBudget, maxAdvanceBudget } from '../src/type/canonical-bounds.js'
@@ -809,9 +810,26 @@ test('counter width: a counter counting down from a computed start is a word of 
   ok(lanes(outer('let i = n | 0; while (i-- > 0) o[i] = a[i] * 0.5 + b[i]')), 'a countdown in a `while`\'s test from a word: in lanes')
   ok(lanes(outer('let i = n - 1; for (; i >= 0; i--) o[i] = a[i] * 0.5 + b[i]')), 'a `for` with no declaration: in lanes')
   // not where the start is an integer already, nor where the counter is no index or is written
-  is(loops(map('a.length - 1')), loops(map('63')), 'a length less one: no copy')
-  ok(loops(map('(n | 0) - 1')) > loops(map('63')) && lanes(map('(n | 0) - 1')), 'a word less one lies one below the words: a copy, in lanes')
-  is(loops(map('(n & 63) - 1')), loops(map('63')), 'a word within the words whatever it reads: no copy')
-  const plain = `export function f(n) { let s = 0; for (let i = n - 1; i >= 0; i--) s += i * 0.5; return s }`
-  is(count(findFunc(parse(plain, { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), 1, 'a counter that indexes nothing: no copy')
+  ok(lanes(map('(n | 0) - 1')), 'a word less one lies one below the words: a copy, in lanes')
+  // (a copy stores where the loop as written stores: a start within the words takes none)
+  const stores = (src) => count(findFunc(parse(src, { level: 2, watr: false }), '$f'), n => n[0] === 'f64.store')
+  ok(stores(map('(n | 0) - 1')) > stores(map('(n & 63) - 1')), 'a masked word less one lies within the words: no copy, where a word less one takes one')
+  ok(stores(map('n - 1')) > stores(map('a.length - 1')) && stores(map('a.length - 1')) === stores(map('63')), 'a length less one: no copy, as a literal takes none')
+  const idle = (start) => `export function f(n) { const a = new Float64Array(8); let s = 0; for (let i = ${start}; i >= 0; i--) s += i * 0.5 + a[1]; return s }`
+  is(count(findFunc(parse(idle('n - 1'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), count(findFunc(parse(idle('63'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), 'a counter that indexes nothing: no copy')
+  // which starts lie among the int32s whatever they read, and take no copy: the hull, over a function's bindings
+  const numberOf = (name) => ({ w: { lo: -2147483648, hi: 2147483647, int: true }, u8: { lo: 0, hi: 255, int: true }, f: { lo: 0, hi: 9, int: false }, inf: { lo: 0, hi: Infinity, int: true } })[name]
+  const L = (v) => [null, v], hull = (e) => startHull(e, numberOf, null)
+  is(hull(L(7)), [7, 7], 'a literal')
+  is(hull(L(2.5)), null, 'a fraction')
+  is(hull('u8'), [0, 255], 'a binding within integer ends')
+  is([hull('f'), hull('inf'), hull('x')], [null, null, null], 'a binding of fractions, of no end, of no number')
+  is(hull(['-', 'w', L(1)]), [-2147483649, 2147483646], 'a word less one: one below the words')
+  is(hull(['|', 'x', L(0)]), [-2147483648, 2147483647], 'a word operation, whatever it reads')
+  is(hull(['&', 'x', L(63)]), [0, 63], 'a mask of no sign bit')
+  is(hull(['&', L(-8), 'x']), [-2147483648, 2147483647], 'a mask with the sign bit')
+  is([hull(['>>>', 'x', L(0)]), hull(['>>>', 'x', L(1)]), hull(['>>>', 'x', L(28)])], [[0, 4294967295], [0, 2147483647], [0, 15]], 'an unsigned shift by its count')
+  is([hull(['>>', 'x', L(0)]), hull(['>>', 'x', L(24)])], [[-2147483648, 2147483647], [-128, 127]], 'a signed shift by its count')
+  is(hull(['+', ['*', 'u8', L(-3)], ['-', L(10), 'u8']]), [-765 - 245, 10], 'sums, differences and products of hulls')
+  is([hull(['/', 'u8', L(2)]), hull(['+', 'u8', 'f']), hull(['~', 'x'])], [null, null, [-2147483648, 2147483647]], 'a quotient is none, nor a sum with none; a complement is a word')
 })
