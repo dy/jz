@@ -5783,6 +5783,65 @@ On CI, `probe/c21` (33afdc0f1): self-compile (46484960241), test262 (46484960140
 
 test262 takes 107 minutes on CI and is the pole of every landing: its files over CI jobs, as the core suite's are, is owed.
 
+## The land-c22 landing: a round's stores an array at a time, a strip of lanes in rounds, a counter's bound at its own loop's literals; main moves on the landing check (2026-12-01)
+
+Six commits on 52cadb424, the integrator's: `b350937d8` (the test that made main red), `bb2a693e8` (the bound), `86235c87c` (the rounds), `3952fb688` (the landing rule), `1a6d1b7e5` (a cell that stands still), `96aeb4e6e` (its listing).
+
+### Wrong, and put right
+
+**Main was red from land-c21 on, by a test of mine.** test/split-bindings.js timed the slot-sharing pass at two lengths and asked a ratio of at most 8; a CI runner three suites share read 9.7 (run 46499242332, core (default) 2/3; the same code had passed on the probe branch). The test now counts the pass's writes of the function's list through a proxy: 2,000 and 8,000 bindings, at most 5 times; the splices land-c21 took out read 16 and fail it. A timing ratio is no assertion for a shared runner.
+
+**land-c20's rounds made a loop of scalars that stores to two arrays three times slower on an Apple M4 past its cache, and land-c21's record called what it saw "two lanes lose to scalars".** It is the order of a trip's stores. Handed stores to two or more arrays in turn the M4 spends about 5.3 ns a trip past its first-level cache whatever the trip holds; handed each array's stores together it streams at 85 to 110 bytes a nanosecond. Placement, gap and alignment change nothing, inside the cache the order is all one, and JavaScriptCore reads as V8 does. A map of two arrays into two over 16,384 doubles, jz's output: 1.32 ns an element in rounds as land-c20 wrote them, 0.47 as written, 0.42 now; its lifted strip 0.66 before and 0.27 now.
+
+**Three things of this landing's own first build, found by its x64 timing before it landed.** A loop of scalars counted as a round holds it let a box's six extremes into rounds: threegeom 1.08 and 1.09 on two runners, 1.11 here; a loop of scalars keeps land-c20's count. The rounds' literals in a function ran the word ranges out of walks (below): levenshtein 1.06 and 1.05. And a rule that left a strip with an accumulator as written, taken on matmul's 1.04 alone, gave up poly's 0.93 and was taken back out: a rule from one case.
+
+**The landing check passed a tree that fails the core suite.** The rounds' commit counted each store at an address off no pointer as an array of its own, and `st[0] += i; st[1] ^= st[0] * 3`, two fields of one state, lost its rounds: test/loop-cells.js failed on every leg of the probe branch's battery (run 46535217381). That file is outside the quick tier and the change did not touch it. Under the rule this landing writes, main would have been red by it; the probe branch pushed for the x64 timing had run the battery by then, and it was read before main moved. `1a6d1b7e5`: a store to a cell no trip moves is no array's. What the rule costs is in this: a check of a quarter of an hour does not hold what the battery holds, and the battery of a branch that was pushed anyway is read where it has ended.
+
+### What landed
+
+- **The stores** (src/optimize/unroll-rounds.js `storesOf`): a round that stores to two to four arrays holds each store's value in a local and writes the stores after the round's work, an array's together, behind tests of the arrays' distances where the rounds are entered (one unsigned compare a pair of pointers that move alike; the runs apart for a pair that moves unlike). In place passes; an output a few elements ahead of an input runs the loop as written. Where the question cannot be asked (an access off no pointer, a division that may trap) a loop that stores to several arrays is left as written.
+- **The strips** (the same file): a loop tested at its top, the vectorizer's strip, is written out in rounds of four strips, each access off a pointer; counted as a round holds it (a map of three arrays through temporaries: 49 instructions as written, 30 so).
+- **The bound** (src/optimize/word-ranges.js): a bound still moving climbs the literals its own loop's comparisons name, then the ends of the intervals the function's tests compared with, where it climbed every literal of the function in turn and ran out of walks in a function that names many. On main alone 11 bench cases lose 2 to 8 bytes.
+- **The landing rule** (AGENTS.md, CONTRIBUTING.md): main moves on the landing check, a quarter of an hour, and CI's battery runs on that push, an hour and a quarter; it is read when it ends and a red one is put right before the next landing. The integrator's reading of the owner's "each run 10 to 15 minutes" (2026-11-30); the owner may reverse it. A timing claimed for x64 is measured before, on a probe branch.
+
+### Measured
+
+x64 against main, five paired rounds, the kernels as landed (runs 46521607734 and 46521611875, EPYC 7763, 59 cases; geometric mean 0.994 and 0.992), clang's wasm at exact floats beside:
+
+| case | ratio to main | of clang's time, before | after |
+|---|---|---|---|
+| arraynumeric | 0.87, 0.86 | 0.52 | 0.45 |
+| heat | 0.91, 0.91 | 0.91 | 0.83 |
+| poly | 0.93, 0.93 | 0.21 | 0.19 |
+| upfirdn | 0.96, 0.95 | 0.32 | 0.31 |
+| provenance | 0.96, 0.97 | 0.82, 0.83 | 0.79, 0.80 |
+| particle | 0.98, 0.97 | 0.82 to 0.85 | 0.81 to 0.83 |
+| aos | 0.98, 0.98 | 1.08 | 1.06 |
+| matmul | 1.04, 1.04 | 0.22 | 0.23 |
+| spmv | 1.09, 1.09 | 1.07 to 1.09 | 1.16 to 1.19 |
+
+On other processors, the cases whose bytes are the landed ones (runs 46506709631 Xeon 6975P-C, 46506714016 EPYC 9V74, 46535216555 EPYC 9V45, 46535220284 Xeon 8370C): arraynumeric 0.60, 0.86, 0.70, 0.85; heat 0.99 (EPYC 9V45), 0.74 (Xeon 8370C); particle 0.88, 0.97, 0.88, 0.99; aos 1.00, 0.97, 1.01, 0.93.
+
+On the M4 (three paired rounds at a load of 5, the 38 cases whose bytes are the landed ones): aos 564 µs where 850, arraynumeric 0.80, particle 0.93; gainclass, a gain over buffers of half a megabyte, 78 µs where 76.
+
+### Open
+
+- **spmv on the EPYC 7763: 1.09 of main's time twice.** Its row loop is main's text; the function gained a round for `x[i] = x[i] + 1` after it. The same build reads 0.986 (Xeon 6975P-C), 0.993 (EPYC 9V74), 0.957 (EPYC 9V45), 0.983 (Xeon 8370C), 0.988 (M4). levenshtein is the same the other way: main's nest, 1.000 and 0.999 on the EPYC 7763s, 1.005 on the EPYC 9V45, 1.078 on the Xeon 8370C. Taken for placement on one processor, not shown.
+- **matmul on the EPYC 7763: 1.04 twice** (0.985 on the Xeon 6975P-C, 1.023 on the EPYC 9V74, 1.006 on the M4, of the first build). Its strip of four accumulators is in rounds; why that costs there is not found.
+- **A loop that counts down is not written out**, of lanes or of scalars: test/spellings.json grows from 13 rows to 39, the descending spelling of a dot product and of a map now the one with the fewest operations (a round's copies count there) and the others listed past it. Owed next.
+- **The 21 bench cases whose bytes changed after the M4 lane were not timed again here**: the machine ran at a load of 10 to 25 for the rest of the day. All 59 were timed on x64.
+- Still behind clang on the EPYC 7763 by more than the tie band: levenshtein 1.25 (0.71 on the EPYC 9V45), spmv 1.16 to 1.19, entity 1.10, polytri 2.23.
+
+### Checked
+
+Here, `npm run test:landing` on the six commits: green in 9.3 minutes at five processes (the listings none moved; lint; the audit; the quick tier at the default level and at level 3 armed; the four touched files under the sweep of levels; the bench bytes: 57 of 105 cases moved, 5,939,271 to 5,997,013 at the speed tier). A run of it two commits earlier, the machine at a load of 8 to 25, passed every leg's tests in 22.5 minutes and read red on CPU seconds alone, as land-c21's did.
+
+Mutations: 48 of the rounds and 3 of the bound, each failing a test. Seven survived their first run: five showed tests missing, since added (the runs' ends and a later round's reads for arrays that move unlike, three forms of a loop tested at its top); two showed parts of the bound's change that no test needed, taken out.
+
+On CI, the probe branch (`probe/strm`, three builds pushed, each cancelling what the one before had left running): self-compile green on each (runs 46506677307, 46521608243, 46535217315), so the hosted build takes the pass; `test` on the second build (46521608185, the strips as landed) red on `claims`, on the listings and the top-test expectation its tree did not carry, and on test/loop-cells.js, put right since; test262 did not finish on any. The landed tree's own battery is main's, the first read under the new rule.
+
+Not checked: "20 at a time" in `3952fb688`'s message is GitHub's limit of jobs as I take it for this account, not looked up. `96aeb4e6e`'s message says the cells' counts are what they were: one row of the listing is.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

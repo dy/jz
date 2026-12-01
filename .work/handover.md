@@ -1327,3 +1327,19 @@ provenance's 3% on x64; aos (strided reads), polytri, levenshtein and fabrik aga
 Owed after it: two lanes against scalars on Apple silicon (the map's cost and a loop's streams); the landing check's
 CPU budgets under machine load; test262 over CI jobs; provenance's 3% on x64; entity, fabrik, levenshtein and polytri
 against clang; biquad on the Xeon.
+
+## Branches of the land-c22 landing (2026-12-01)
+
+```
+96aeb4e6e strm     the six commits as made and checked, on 52cadb424 (the counted test for the slot-sharing pass; a
+                   counter's bound at its own loop's literals; a round's stores an array at a time and a strip of
+                   lanes in rounds; main moves on the landing check; a cell that stands still; its listing).
+          slotfix  its first commit, an ancestor. strmp: the pass alone, pushed three times as origin/probe/strm
+                   for the x64 timing. strmm: a copy for the mutation runs. All deleted with their worktrees, and
+                   origin's probe branch with them.
+```
+
+Owed after it: rounds for a counter stepped down (test/spellings.json, 39 rows where 13); spmv and matmul on the
+EPYC 7763; the M4 timing of the 21 cases whose bytes changed after the lane; the landing check's CPU budgets under
+load; a still cell beside two arrays (a pointer that does not move would let it be tested). Next by the owner's word
+of 2026-11-30: a stdlib function optimized once a process, for the suites' time.
