@@ -1,0 +1,42 @@
+name: loop-probe
+# Small loops timed under two builds of the compiler on CI's processors (scripts/loop-probe.mjs, the sets under
+# bench/_loops): this branch against `base`. Run by hand on any branch, and on every push of a branch named
+# probe/loops/…, against main.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: the commit or branch to time against
+        default: origin/main
+      sets:
+        description: the sets under bench/_loops, comma separated, or all
+        default: all
+      rounds:
+        description: rounds of the two builds in turn
+        default: '5'
+  push:
+    branches: ['probe/loops/**']
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - name: the base's tree beside this one, over the same dependencies
+        run: |
+          git worktree add ../base "${{ inputs.base || 'origin/main' }}"
+          ln -s "$PWD/node_modules" ../base/node_modules
+      - name: time the loops
+        run: node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'all' }} --rounds=${{ inputs.rounds || '5' }} | tee loop-probe.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loop-probe
+          path: loop-probe.txt
+          retention-days: 14
