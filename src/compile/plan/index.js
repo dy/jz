@@ -315,8 +315,9 @@ export default function plan(ast, profiler, summarize) {
     sweep('reciprocalLoopDivisors', reciprocalLoopDivisors)
     // A loop indexing by numbers of unknown integrality: a copy over their int32s, where they are ones.
     sweep('versionIntegralLoops', () => versionIntegralLoops(facts()))
-    // A loop that counts down from a computed start: a copy from the start's word. After the integral copies,
-    // whose words are integers already; the copy names its counter anew, so the summary is taken again.
+    // A loop that counts down from a start or to a bound that is no word by its form: a copy from the start's word
+    // to the bound's. After the integral copies, whose words are integers already; the copy names its counter anew,
+    // so the summary is taken again.
     if (sweep('wordStarts', wordStarts)) ctx.summary = summarize()
     // A DP recurrence's pairs, of the copy: its tests of a sum's wide side go with the cell they precede.
     sweep('unrollRecurrences', () => { if (!unrollRecurrences()) return false; ctx.summary = summarize(); return true })

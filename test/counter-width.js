@@ -876,6 +876,108 @@ test('counter width: a counter counting down from a computed start is a word of 
   is([hull(['/', 'u8', L(2)]), hull(['+', 'u8', 'f']), hull(['~', 'x'])], [null, null, [-2147483648, 2147483647]], 'a quotient is none, nor a sum with none; a complement is a word')
 })
 
+// A countdown toward a bound that is no constant (`for (let i = n - 1; i >= k; i--)`), and one whose test steps the
+// counter itself from a start no form makes an integer (`let i = n; while (i-- > 0)`): a copy runs from the start's
+// word to the bound's where both are int32s, the bound above the words' floor where the last step passes it, and
+// the loop as written elsewhere (compile/plan/counted-loops.js wordStart, downTest). A `while` over words that
+// steps at the end of its body, an integral copy's among them, is the `for` of that step in place.
+test('counter width: a countdown to a bound that is no constant, and one its test steps, are words of a copy', () => {
+  const pre = `const x = new Float64Array(12), y = new Float64Array(12)
+    const fill = () => { for (let j = 0; j < 12; j++) { x[j] = j + 0.25; y[j] = 0 } }`
+  const inline = (loop) => loop.replace(/at\(([^()]+)\)/g, '(x[$1] === undefined ? 1000 : x[$1])')
+  const program = (loop) => `${pre}
+    export function f(n, k) { fill(); let s = 0, c = 0; ${inline(loop)}; return [s, c, y[2], y[7]] }`
+  // starts and bounds: among the elements, past them, fractions, no numbers, the words' ends and one past each;
+  // and the two from which a counter reaches the words' floor, where a word would wrap
+  const PAIRS = [[-2147483646, -2147483648], [-2147483646, -2147483647]]
+  for (const n of [5, 12, 13, 0, 2.5, NaN, 2147483647, 2147483648, -2147483648]) for (const k of [0, 2, -0, -2, 3.5, -1.5, NaN, 12, -2147483648, -2147483647, -2147483649, 2147483647, Infinity, -Infinity]) PAIRS.push([n, k])
+  const BOUND = [
+    'for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; i > k; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; k <= i; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; i >= k - 2; i -= 2) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; i >= k; i--) { if (++c > 30) break; if (i === 3) continue; y[i] = at(i) * 2; s += y[i] }',
+    'const kk = k | 0; for (let i = n - 1; i >= kk; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'const kk = k & 7; for (let i = n - 1; i >= kk; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = x.length - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'let i = n - 1; while (i >= k) { if (++c > 30) break; s = s * 0.5 + at(i); i-- } s += i',
+    'const kk = k & 7; let i = x.length - 1; while (i > kk) { if (++c > 30) break; s = s * 0.5 + at(i); i-- } s += i',
+    // a test that steps the counter, against a bound that is no constant
+    'let i = n; while (i-- > k) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (i-- >= k) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (--i >= k) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (--i > k) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (k < i--) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (i-- !== k) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = x.length; while (i-- > k) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    // (a bound the loop writes, in its body or through a closure it calls: the loop as written)
+    'for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 4) k = 6 }',
+    'const set = [() => { k = 6 }, () => { k = 7 }]; for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 4) set[c & 1]() }',
+  ]
+  for (const loop of BOUND) compare(program(loop), PAIRS)
+  const STARTS = [5, 12, 13, 1, 0, -0, -3, 2.5, 0.5, NaN, Infinity, -Infinity, 2147483647, 2147483648, -2147483648, -2147483647, -2147483649, 4294967296, 1e300].map(v => [v, 0])
+  const STEP = [
+    'let i = n; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (--i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    // (read for truth: met from above alone, and a start below runs as written, to no end)
+    'let i = n; while (i--) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (--i) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (i-- !== 2) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (i-- != 2) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (i-- >= 1) { if (++c > 30) break; if (i === 3) continue; if (i === 1) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; while (0 < i--) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'for (let i = n; i-- > 0;) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n + 1; --i > 0;) { if (++c > 30) break; s = s * 0.5 + at(i - 1) }',
+    'let i = n; for (; i-- > 0;) { if (++c > 30) break; s = s * 0.5 + at(i) } s += 1 / i',
+    'while (n-- > 0) { if (++c > 30) break; s = s * 0.5 + at(n) } s += n',
+    // (a body that writes the counter, a step beside the test's, a test that steps by two, a loop under its
+    // label: as written)
+    'let i = n; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 5) i-- } s += i',
+    'for (let i = n; i-- > 0; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'let i = n; while ((i -= 2) > 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = n; L: while (i-- > 0) { for (let j = 0; j < 2; j++) { if (++c > 30) break L; if (j === (i & 1)) continue L; s = s * 0.5 + at(i) } } s += i',
+  ]
+  for (const loop of STEP) compare(program(loop), STARTS)
+  // the same from a start and a bound the function reads from an array: the plan's integral copy names them as
+  // words first (a counter one below the words is no word of its own there), and the countdown is a copy inside it
+  const held = (loop) => `${pre}
+    const cfg = new Float64Array(2)
+    export function f(nIn, kIn) { fill(); cfg[0] = nIn; cfg[1] = kIn; let n = cfg[0], k = cfg[1], s = 0, c = 0; ${inline(loop)}; return [s, c, y[2], y[7]] }`
+  for (const loop of [BOUND[0], BOUND[1], BOUND[4], BOUND[8], BOUND[10], BOUND[11], BOUND[17]]) compare(held(loop), PAIRS)
+  for (const loop of [STEP[0], STEP[1], STEP[2]]) compare(held(loop), STARTS)
+  if (onKernel()) return
+  // the copies are made, their counters words: a map over each is in lanes at the speed tier
+  const outer = (loop) => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)
+    export function f(n, k) { ${loop}; return o[3] }`
+  const func = (src, level) => findFunc(parse(src, { level }), '$f')
+  const lanes = (loop) => /f64x2/.test(JSON.stringify(func(outer(loop), 'speed')))
+  const B = 'o[i] = a[i] * 0.5 + b[i]'
+  for (const loop of [`for (let i = n - 1; i >= k; i--) ${B}`, `for (let i = n - 1; i > k; i--) ${B}`, `for (let i = n - 1; k <= i; i--) ${B}`,
+    `const kk = k | 0; for (let i = n - 1; i >= kk; i--) ${B}`, `for (let i = a.length - 1; i >= k; i--) ${B}`,
+    `let i = n; while (i-- > 0) ${B}`, `let i = n; while (--i >= 0) ${B}`, `let i = n; while (i--) ${B}`, `while (n-- > 0) o[n] = a[n] * 0.5 + b[n]`,
+    `for (let i = n; i-- > 0;) ${B}`, `let i = n; while (i-- > k) ${B}`, `let i = n; while (i-- >= k) ${B}`, `let i = a.length; while (i-- > k) ${B}`,
+    // (an integral copy's `while`, its counter and its bound words: the `for` of its step, in place)
+    `let i = n - 1; while (i >= k) { ${B}; i-- }`, `let i = a.length - 1; while (i >= k) { ${B}; i-- }`])
+    ok(lanes(loop), `in lanes: ${loop.replace(B, 'B')}`)
+  // (a start and a bound read from an array: the copy inside the integral copy)
+  const read = (loop) => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64), cfg = new Float64Array(2)
+    export function set(n, k) { cfg[0] = n; cfg[1] = k }
+    export function f() { const n = cfg[0], k = cfg[1]; ${loop}; return o[3] }`
+  for (const loop of [`for (let i = n - 1; i >= k; i--) ${B}`, `for (let i = n - 1; i >= 0; i--) ${B}`, `let i = n; while (i-- > k) ${B}`])
+    ok(/f64x2/.test(JSON.stringify(func(read(loop), 'speed'))), `in lanes, from an array's elements: ${loop.replace(B, 'B')}`)
+  ok(/memory\.copy/.test(JSON.stringify(func(outer('for (let i = n - 1; i >= k; i--) b[i] = a[i]'), 2))), 'elements copied counting down to a parameter: a bulk move')
+  // no copy where the loop is not the countdown: its guard asks `floor` of a Number, and none is asked
+  const floors = (loop) => count(func(outer(loop), 2), n => n[0] === 'f64.floor')
+  ok(floors(`for (let i = n - 1; i >= k; i--) ${B}`) > 0 && floors(`let i = n; while (i-- > 0) ${B}`) > 0, 'a copy: its guard')
+  is(floors(`let i = n; while (i-- > 0) { ${B}; if (o[i] > 5) i-- }`), 0, 'a test that steps a counter the body writes: no copy')
+  is(floors(`for (let i = n; i-- > 0; i--) ${B}`), 0, 'a step beside the test\'s: no copy')
+  is(floors(`let i = n; while ((i -= 2) > 0) ${B}`), 0, 'a test that steps by two: no copy')
+  // (a word as written takes no copy, and a `while` of words is its `for`: the same loops)
+  const loops = (loop) => count(func(outer(loop), 2), n => n[0] === 'loop')
+  is(loops(`const kk = k & 63; let i = a.length - 1; while (i > kk) { ${B}; i-- }`), loops(`const kk = k & 63; for (let i = a.length - 1; i > kk; i--) ${B}`), 'a `while` over words that steps at its end: the loops its `for` has')
+  is(floors(`const kk = k & 63; for (let i = a.length - 1; i >= kk; i--) ${B}`), 0, 'a start and a bound among the words: no copy')
+})
+
 // A counter a `for` found declared (`let w = 60; for (; w >= 0; w--)`) leaves the loop where its test failed or a
 // `break` took it: among the head's values, a word past the loop as it is inside it (type/interval-proof.js
 // visitFor). Dropped there, the counter was a Number for its whole life and its loop in no lift, where the same

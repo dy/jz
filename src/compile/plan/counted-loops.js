@@ -74,10 +74,11 @@ const mentions = (node, name) => {
   for (let i = 1; i < node.length; i++) if (mentions(node[i], name)) return true
   return false
 }
-/** Arithmetic over proved Numbers, or immutable built-in lengths: no coercion calls. */
+/** Arithmetic over proved Numbers, or immutable built-in lengths: no coercion calls. A name is a Number by the
+ *  summary's kind, or where `held(name)` says so (a binding a sweep after the summary made, and holds to integers). */
 const PURE_OPS = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>', 'u-', 'u+', '~'])
-const pure = (n, view) => {
-  if (typeof n === 'string') return view.kindOfExpr(n) === NUMBER
+const pure = (n, view, held) => {
+  if (typeof n === 'string') return view.kindOfExpr(n) === NUMBER || !!held?.(n)
   if (typeof n === 'number') return true
   if (!Array.isArray(n)) return false
   if (n[0] == null) return typeof n[1] === 'number'
@@ -86,7 +87,7 @@ const pure = (n, view) => {
     return tag === K.TYPED || tag === K.STRING
   }
   if (!PURE_OPS.has(n[0])) return false
-  for (let i = 1; i < n.length; i++) if (!pure(n[i], view)) return false
+  for (let i = 1; i < n.length; i++) if (!pure(n[i], view, held)) return false
   return true
 }
 const namesOf = (n, out = new Set()) => {
@@ -533,54 +534,125 @@ export const hullOf = (e, numberOf, view) => {
   return [Math.min(...p), Math.max(...p)]
 }
 
+/** A step of a name down by one, as a value: `i--` (the name, true) or `--i` (the name, false). */
+const stepDown = (n) => {
+  const post = Array.isArray(n) && n[0] === 'postfix' && n.length === 2, dec = post ? n[1] : n
+  return Array.isArray(dec) && dec[0] === '--' && dec.length === 2 && typeof dec[1] === 'string' ? [dec[1], post] : null
+}
+const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
 /**
- * A counter that counts down from a computed start toward a constant, `for (let i = n - 1; i >= 0; i--)`: the start
- * a word by test. Counting up from a computed start the counter is the trip number scaled and shifted
- * (canonicalize). Counting down, every reader takes the loop as written once its counter is an integer, and what
- * keeps the counter a Number is its start alone: a parameter may hold a fraction, and a word less one lies one
- * below the words. So the loop runs from `v | 0` where the start `v` is an int32 and no minus zero, and as written
- * where it is not. Not where the start lies among the int32s whatever it reads (`a.length - 1`): the counter is a
- * word as written.
+ * The test of a loop that counts down, read over integers: `{ i, B, rel, from, stepped }`, the loop going round
+ * while `i rel B`, the counter read as its step left it.
+ *
+ * The counter above a bound, `i > B` or `i >= B` (the bound on either side); or the test steps it down by one
+ * itself, compared or read for truth (`i-- > B`, `--i >= B`, `i--`: `stepped`). A postfix step's test read the
+ * counter one above where the step left it: `i-- > B` holds exactly where `i >= B` holds after, `i-- >= B` where
+ * `i >= B - 1` does (the bound returned is that one). A test of inequality (`i--` is `i-- !== 0`) is met from
+ * above alone: `from`, the least the counter may hold after its first step, as an offset from B, and null where
+ * any start will do.
  */
+const downTest = (test) => {
+  let op = '!==', a = test, B = lit(0)
+  if (Array.isArray(test) && test.length === 3 && (MIRROR.has(test[0]) || test[0] === '!==' || test[0] === '!=')) {
+    op = test[0]; a = test[1]; B = test[2]
+    if (typeof a !== 'string' && !stepDown(a)) { a = test[2]; B = test[1]; op = MIRROR.get(op) ?? op }
+  }
+  const s = stepDown(a)
+  if (!s) return typeof a === 'string' && (op === '>' || op === '>=') ? { i: a, B, rel: op, from: null, stepped: false } : null
+  const post = s[1], k = intOf(B)
+  if (op === '>') return { i: s[0], B, rel: post ? '>=' : '>', from: null, stepped: true }
+  if (op === '>=') return { i: s[0], B: !post ? B : k != null ? lit(k - 1) : ['-', B, lit(1)], rel: '>=', from: null, stepped: true }
+  if (op === '!==' || op === '!=') return { i: s[0], B, rel: post ? '>=' : '>', from: post ? -1 : 0, stepped: true }
+  return null
+}
+
+/**
+ * A counter that counts down toward a bound, `for (let i = n - 1; i >= k; i--)`, `let i = n; while (i-- > 0)`: its
+ * start and its bound words by test. Counting up from a computed start the counter is the trip number scaled and
+ * shifted (canonicalize). Counting down, every reader takes the loop as written once its counter is an integer no
+ * step takes below the words, and what keeps it a Number is its start (a parameter may hold a fraction, and a word
+ * less one lies one below the words), a bound that is one (`i >= k` of a fraction is `i >= ceil(k)`), or a bound at
+ * the words' floor, which the last step passes. So the loop runs from `v | 0` to `B | 0` where the start `v` is an
+ * int32 and no minus zero and the bound an int32 its last step stays within, and as written where they are not. A
+ * test that steps the counter itself is written out there as the `for` it is over integers (downTest; src/normalize.js
+ * does so where the start is an integer by its form and the bound a constant). Not where the start and the bound
+ * lie among such words whatever they read (`a.length - 1` to a literal) and the step is a statement: the counter is
+ * a word as written.
+ */
+const WORD_MIN = -0x80000000, WORD_MAX = 0x7fffffff
 function wordStart(node, parent, idx, live, captured, view, numberOf) {
-  const loop = node[0] === 'for', init = loop ? node[1] : null, test = node[loop ? 2 : 1], step = loop ? node[3] : null, body = node[loop ? 4 : 2]
+  const loop = node[0] === 'for', init = loop ? node[1] : null, step = loop ? node[3] : null, body = node[loop ? 4 : 2]
   // the loop's own counter, or one it found declared (`let i = n; for (; i >= 0; --i)`, as a countdown in a
   // `while`'s test is written out, src/normalize.js; `while (i >= 0) { …; i-- }`): its value as the loop begins
   // is the start
   const own = Array.isArray(init) && init[0] === 'let' && init.length === 2 && Array.isArray(init[1]) && init[1][0] === '=' && typeof init[1][1] === 'string'
   // (a loop under its label stays the label's statement: a `continue` of the label names a loop)
   if (!own && init != null || parent[0] === 'label') return false
-  if (!Array.isArray(test) || (test[0] !== '>' && test[0] !== '>=') || typeof test[1] !== 'string' || intOf(test[2]) == null) return false
-  const i = test[1], start = own ? init[1][2] : i
+  const t = downTest(node[loop ? 2 : 1])
+  if (!t) return false
+  const { i, B, rel, stepped } = t, start = own ? init[1][2] : i
   if (own ? init[1][1] !== i : ctx.scope.globals.has(i)) return false
-  // every write of the counter a step down by a constant: the `for`'s step, or statements of a `while`'s body
-  let falls = step != null && stepOf(step, i) < 0 ? 1 : 0, other = step != null && !falls
-  walkAst(body, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === i) { if (!loop && stepOf(n, i) < 0) falls++; else other = true } } })
-  if (!falls || other || !pure(start, view) || captured.has(i)) return false
-  const hull = hullOf(start, numberOf, view)
-  if (hull && hull[0] >= -0x80000000 && hull[1] <= 0x7fffffff) return false
+  // every write of the counter a step down by a constant: the test's own, the `for`'s step, or statements of a
+  // `while`'s body
+  let falls = stepped || step != null && stepOf(step, i) < 0 ? 1 : 0, other = step != null && (stepped || !falls)
+  walkAst(body, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === i) { if (!stepped && !loop && stepOf(n, i) < 0) falls++; else other = true } } })
+  if (!falls || other || captured.has(i)) return false
   if (some(body, n => n[0] === '=>')) return false
   // (the counter an element's index: what an integer counter buys)
   if (!some(body, n => n[0] === '[]' && n.length === 3 && mentions(n[2], i))) return false
+  // the least the counter is left at, as an offset from the bound: its last step passes a bound it may reach
+  const K = intOf(B), under = rel === '>=' ? -1 : 0
+  if (K != null && K + under < WORD_MIN) return false
+  // the first value the counter holds in a round: the start, a step below it where the test steps
+  const first = (e) => stepped ? ['-', e, lit(1)] : e
+  const hull = hullOf(first(start), numberOf, view), wordly = hull != null && hull[0] >= WORD_MIN && hull[1] <= WORD_MAX
+  const bHull = K != null ? [K, K] : hullOf(B, numberOf, view), bWord = bHull != null && bHull[0] >= WORD_MIN && bHull[1] <= WORD_MAX
+  // (a bound the counter stops at is passed by no step)
+  const above = under === 0 || bWord && bHull[0] + under >= WORD_MIN
+  // (a `while` whose one step ends its body, no `continue` in it, is the `for` of that step: the form a counter's
+  // readers take it by; one whose test steps is the `for` of that step whatever its body)
+  const ends = (list, x) => !loop && !stepped && list?.length > 1 && stepOf(list[list.length - 1], x) < 0 && !some(body, n => n[0] === 'continue')
+  if (wordly && bWord && above && !stepped) {
+    // words as written: the loop is its own copy, a `while` in the `for`'s form
+    const list = stmtList(body)
+    if (!ends(list, i)) return false
+    parent[idx] = like(node, ['for', null, node[1], list[list.length - 1], ['{}', [';', ...list.slice(0, -1)]]])
+    return true
+  }
+  // the bound: a constant, or what the loop leaves alone (a local no closure names and nothing in the loop writes)
+  const still = (n) => typeof n === 'string' ? n !== i && (ctx.scope.constInts?.has(n) || !ctx.scope.globals.has(n) && !captured.has(n) && !writes(node, n))
+    : !Array.isArray(n) || n[0] == null || (n[0] === '.' ? still(n[1]) : n.every((x, j) => j === 0 || still(x)))
+  // (an integral copy's words are named after the summary was taken: Numbers by the integers their bindings hold)
+  const held = (name) => !!numberOf(name)?.int
+  if (!pure(start, view, held) || K == null && !(pure(B, view, held) && still(B))) return false
   includeModule('math')
-  const v = own ? fresh('cls') : i, a = fresh('cla')
-  const guard = [['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(0x7fffffff)], ['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]].reduce((l, r) => ['&&', l, r])
+  const ahead = [], tests = []
+  // (a start the loop computes is computed once, for both arms)
+  const s = own ? fresh('cls') : i
+  if (own) { ahead.push(['const', ['=', s, start]]); node[1] = like(init, ['let', ['=', i, s]]) }
+  const v = stepped ? fresh('clv') : s
+  if (stepped) ahead.push(['const', ['=', v, first(s)]])
+  // (a step below a Number is no minus zero)
+  if (!wordly) tests.push(['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(WORD_MAX)], ...(stepped ? [] : [['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]]))
+  // the bound as a word: itself where it is one by name or by value, its `| 0` where that is what it holds
+  const kb = K != null || bWord && typeof B === 'string' ? B : fresh('clb')
+  if (kb !== B) { ahead.push(['const', ['=', kb, ['|', B, lit(0)]]]); if (!bWord) tests.push(['===', kb, B]) }
+  if (!above) tests.push(['>', kb, lit(WORD_MIN - under - 1)])
+  if (t.from != null) tests.push(['>=', v, t.from === 0 ? kb : K != null ? lit(K + t.from) : ['-', kb, lit(-t.from)]])
   // (the copy's counter under a name of its own: a name has one representation, and the loop as written keeps its
   // Number; a counter declared outside the loop takes the copy's where anything reads it after)
-  const word = fresh(i), copy = cloneWithSubst(node, new Map(), new Map([[i, word]]))
-  // (a `while` whose one step ends its body, no `continue` in it, is the `for` of that step: the form the copy's
-  // readers take a counter by)
-  const stmts = loop ? null : stmtList(copy[2]), last = stmts?.[stmts.length - 1]
-  const tail = !loop && stmts?.length > 1 && stepOf(last, word) < 0 && !some(body, n => n[0] === 'continue')
-  const fast = loop ? copy : tail ? ['for', null, copy[1], last, ['{}', [';', ...stmts.slice(0, -1)]]] : copy
+  const word = fresh(i), copy = cloneWithSubst(node, new Map(), new Map([[i, word]])), test = [rel, word, kb]
+  const stmts = loop || stepped ? null : stmtList(copy[2]), tail = ends(stmts, word)
+  const fast = stepped ? ['for', null, test, ['--', word], copy[loop ? 4 : 2]] : tail ? ['for', null, test, stmts[stmts.length - 1], ['{}', [';', ...stmts.slice(0, -1)]]] : copy
+  if (fast === copy) copy[loop ? 2 : 1] = test
   // (a counter read after its loop is declared ahead of it, as the loop as written declares one: a `for`'s own
   // counter read past the `for` is a Number to the emitter, and its loop in no lanes)
-  const lands = !own && live(i), heads = (loop || tail) && !lands
+  const lands = !own && live(i), heads = fast[0] === 'for' && !lands
+  const a = wordly ? v : fresh('cla')
   if (heads) fast[1] = ['let', ['=', word, a]]
-  if (own) node[1] = like(init, ['let', ['=', i, v]])
-  const run = [['const', ['=', a, ['|', v, lit(0)]]], ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [landing(['=', i, word], node)] : [])]
-  const arms = ['if', guard, ['{}', [';', ...run]], ['{}', [';', node]]]
-  parent[idx] = own ? ['{}', [';', ['const', ['=', v, start]], arms]] : arms
+  const run = [...(wordly ? [] : [['const', ['=', a, ['|', v, lit(0)]]]]), ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [landing(['=', i, word], node)] : [])]
+  const arms = tests.length ? ['if', tests.reduce((l, r) => ['&&', l, r]), ['{}', [';', ...run]], ['{}', [';', node]]] : ['{}', [';', ...run]]
+  parent[idx] = ahead.length ? ['{}', [';', ...ahead, arms]] : arms
   return true
 }
 
@@ -748,9 +820,11 @@ export const canonicalizeCountedLoops = () => {
 }
 
 /**
- * Plan sweep, after the integral copies: a copy from the start's word for every loop that counts down from a
- * computed start (wordStart). After them: a loop an integral copy runs over words has its start among integers
- * already, and the loop left as written beside such a copy (cold) runs where the words failed.
+ * Plan sweep, after the integral copies: a copy from the start's word to the bound's for every loop that counts
+ * down from a start or to a bound no form makes a word (wordStart). After them: a loop an integral copy runs over
+ * words has its start and its bound among integers already, a `while` of it that steps at its end is its `for`
+ * here, a counter of it that starts one below the words takes its copy inside, and the loop left as written
+ * beside such a copy (cold) runs where the words failed.
  */
 export const wordStarts = () => {
   const cfg = ctx.transform.optimize
