@@ -6086,6 +6086,48 @@ Two cases' bytes move, both at the speed tier: stdlib-dists 534 more (the word s
 - The landing check on e97c1c762 against 93d427e9e: green in 9.5 minutes at five processes (load average 4 to 6); listings none moved; the two touched test files under the sweep of levels; bench bytes moved 2 (stdlib-dists 534 more, stdlib-special 151 fewer, both at the speed tier). On 93b022011 it had been green too, with the battery red behind it; its first two runs in this branch were not green: refused on the first commit (the alias battery's listing moved), red on the third (test/specialize.js in the quick tier).
 - CI on the pushed branch before main moved (`probe/ws` at e97c1c762; the two commits after it change test/spellings.js alone, run here under the sweep of levels with the touched files, green): `self-compile` green (run 46623375553: bootstrap, and the hosted suite's four slices), `test262` green, `examples-perf` green, `test` green but `claims` (run 46623376087: test/loop-forms.js and test/kernel-marks.js among them). The hosted suite's slices took 49, 62, 57 and 58 minutes where main's last took 30, 49, 43 and 36, and the first slice's own build of the compiler, a native one, 781 s where 532; the bootstrap job took 31 minutes where 44. test/summary.js run here on main and on the branch in turn took 141.5 and 141.6 CPU seconds on main, 139.7 and 142.0 on the branch. So the runners differ, and no slower compile is shown; none is ruled out for the hosted compiler, which no run here timed on one machine.
 
+## The land-c28 landing: CI's battery cut into more jobs, three quarters of an hour where an hour and twenty minutes (2026-12-01)
+
+Four commits on ff7667885, the integrator's (made on 93d427e9e and rebased): `fb8712c26` (test262's language run in six arcs and a join), `229c11e6d` (the fuzz in five jobs of a thousand seeds), `66d52d810` (the core, generated and hosted suites in more jobs), `107cb604d` (what the battery costs as cut, in AGENTS.md and CONTRIBUTING.md). The owner asked for runs of ten to fifteen minutes: the landing check is that; this is the battery behind it.
+
+### What it was
+
+Main's battery before it (runs 46599385348, 46599385647 and 46599385386): 30 jobs, 766 job-minutes, 80.6 minutes from the first start to the last end. Its longest jobs: test262's language run 80 minutes, the fuzz 53 of its limit of 60 (the comment beside it said four), a slice of the hosted suite 49, generated 46, the bootstrap 44, a slice of the core 39.
+
+### What landed
+
+- **test262's language run in arcs** (test/test262.js, test/_test262.js). `--slice=<i>/<n>` runs every n-th file from the i-th, so the heavy directories spread over the arcs as they spread over a run's workers; `--tally=<file>` writes what a run counted; `--join=<dir>` reads every arc's tally in place of running and gates them as one run. An arc is red on a failure or an unexpected pass of its own; the pass floor and the accepted-negative ledger are the whole run's, held by the join, which refuses a missing arc, arcs of another dealing, and arcs whose files do not add up to the checkout's. The workflow: six arc jobs, their tallies artifacts, `test262-language` joining them.
+- **The fuzz in five jobs**: test/fuzz.js already took `--seedStart` and `--count`; the workflow deals the same 5,000 seeds a thousand a job.
+- **More slices** of what was already cut by recorded seconds: the core's default leg five, level 3 and WASI four each, generated four and three, the hosted suite six.
+
+### Measured, on the pushed branch's battery (probe/t262 at ecad1db55: runs 46630515698, 46630515924, 46630515681)
+
+49 jobs, 831 job-minutes, 43.4 minutes from the first start to the last end. Minutes a job:
+
+| | before | now |
+|---|---|---|
+| test262's language run | 80 | six arcs of 11 to 16, the join a third of a minute |
+| the fuzz | 53 | five jobs of 6 to 13 |
+| the core's jobs | 16 to 39 | 12 to 26 |
+| generated | 21 to 46 | 12 to 29 |
+| the hosted suite's slices | 30 to 49 | 24 to 43 |
+| the bootstrap | 44 | 28 |
+
+The joined arcs count what main's whole run counts: 4,137 pass, 4,045 rejected negatives, 15,478 skipped, no failure, 23,660 of 24,007 files.
+
+### Open
+
+- The hosted suite is the longest job now, and six slices bought it little: each slice begins with its own build of the compiler (532 to 781 s on the runners read this day), and a slice is no shorter than its longest file. The build made once and handed to the slices, and the hosted files' own costs, are the next cut.
+- The bootstrap job is one build and three suites over it (28 to 44 minutes by the runner).
+- test/loop-forms.js alone is twenty minutes of a core job.
+- The hosted suite's four slices took 30 to 49 minutes on one battery and 49 to 62 on another this day, the same tests: a battery's wall moves with the runners it draws.
+
+### Checked
+
+- Over one directory here (statements/for-of, 751 files): whole, and in three arcs joined, the same counts; two tallies of three refused; three tallies read against another directory's files refused.
+- The pushed branch's battery: every job green but `claims`.
+- The landing check on 107cb604d against ff7667885: green; listings none moved; no test file touched; bench bytes moved 0.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

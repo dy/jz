@@ -1415,3 +1415,19 @@ eq                 on 3d294214f, uncommitted: the loop fixpoint's tested points 
 Owed after it: the hosted compiler timed on one machine (its CI slices ran 49 to 62 minutes on this landing's battery where 30 to 49); a word start inside an integral copy, unmeasured; a counter counting down to a bound that is a name, and `let i = n; while (i-- > 0)` of a parameter; a
 `while` with its step in its body read as the `for` is; two ring spellings at 0.83 and 1.76 where 0.69; watr's branch
 `kept`, the owner's to release, and its module passes; spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.
+
+## Branches of the land-c28 landing (2026-12-01)
+
+```
+107cb604d t262     the four commits as made and checked, on ff7667885 (CI's test262 language run in six arcs and a join,
+                   the fuzz in five jobs, more slices of the core, generated and hosted suites, the battery's cost
+                   stated). Pushed as origin/probe/t262 at ecad1db55 (on 93d427e9e) for its first battery. Deleted
+                   with its worktree, and origin's probe branch with it.
+eq                 on ff7667885, uncommitted, the next landing: the loop fixpoint's tested points (a cursor reset at a
+                   constant stays in its ring), the laps pass's reset forms, a remainder below twice its constant
+                   divisor as a test.
+```
+
+Owed after it: the hosted suite's build made once for its slices; the hosted compiler timed on one machine; watr's
+branch `kept`, the owner's to release; a wrap of a carried step left a branch at 'speed' (a phase stepped by 37 runs
+0.72 ns an element at 'speed' where 0.36 at level 2).
