@@ -16,8 +16,8 @@ import { parse, walk } from '../scripts/wat-probe.mjs'
 // name → [the program, the kinds of its four views]; each exports run(da, db, dp, dq, n): the views a, b
 // (read) and p, q (stored) start da, db, dp, dq elements into the buffer, the kernel runs n trips, and the
 // answer is a sum over the whole buffer that tells every element's place.
-const program = (kind, kernel, fill = '(i * 7 % 23) - 9.5') => `const buf = new ${kind}(96)
-const kernel = (a, b, p, q, n, r) => { for (let i = 0; i < n; i++) { ${kernel} } }
+const program = (kind, kernel, fill = '(i * 7 % 23) - 9.5', loop = 'let i = 0; i < n; i++') => `const buf = new ${kind}(96)
+const kernel = (a, b, p, q, n, r) => { for (${loop}) { ${kernel} } }
 export let run = (da, db, dp, dq, n) => {
   for (let i = 0; i < 96; i++) buf[i] = ${fill}
   kernel(buf.subarray(8 + da), buf.subarray(8 + db), buf.subarray(8 + dp), buf.subarray(8 + dq), n, 3)
@@ -33,6 +33,10 @@ const KERNELS = {
   'words': program('Int32Array', 'p[i] = (a[i] * 3 + r) | 0; q[i] = b[i] ^ a[i]', '(i * 7 % 23) - 9'),
   'bytes': program('Uint8Array', 'p[i] = a[i] + r; q[i] = b[i] ^ a[i]', '(i * 7 % 23) + 9'),
   'a read a neighbour ahead': program('Float64Array', 'p[i] = a[i] + a[i + 1]; q[i] = b[i] - r'),
+  // walked downward: the stores of a round wait while the trips below them read
+  'two arrays from two, downward': program('Float64Array', 'p[i] = a[i] * 0.5 + r; q[i] = b[i] - a[i]', undefined, 'let i = n - 1; i >= 0; i--'),
+  'the second reads the first array, downward': program('Float64Array', 'p[i] = a[i] * 0.5 + r; q[i] = p[i] + b[i]', undefined, 'let i = n - 1; i >= 0; i--'),
+  'words, downward to above zero': program('Int32Array', 'p[i] = (a[i] * 3 + r) | 0; q[i] = b[i] ^ a[i]', '(i * 7 % 23) - 9', 'let i = n; i > 0; i--'),
 }
 const D = [0, 1, 2, 3, 4, 8, 16], N = [0, 1, 3, 4, 5, 8, 9, 17, 40]
 

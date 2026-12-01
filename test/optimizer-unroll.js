@@ -730,7 +730,7 @@ test('unrollRounds: a loop in rounds answers as the loop written', () => {
   const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
   const byte = (addr) => ['i32.load8_u', addr], masked = (n) => ['i32.and', g(n), c(1023)]
   const sum = (v) => set('$s', ['i32.add', ['i32.mul', g('$s'), c(31)], v])
-  const fn = (...body) => ['module', ['memory', ['export', '"m"'], 1],
+  const fn = (...body) => ['module', ['memory', ['export', '"m"'], 1], ['global', '$hit', ['export', '"hit"'], ['mut', 'i32'], c(0)],
     ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$s', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'],
       set('$q', c(4096)), ...body, ['i32.add', ['i32.add', ['i32.mul', g('$s'), c(7)], g('$k')], ['i32.add', g('$p'), ['i32.load', c(4096)]]]]]
   const tee = (rel, s, n = g('$n')) => ['br_if', '$l', [rel, ['local.tee', '$k', ['i32.add', g('$k'), c(s)]], n]]
@@ -746,28 +746,44 @@ test('unrollRounds: a loop in rounds answers as the loop written', () => {
     'a pointer read after its step': [fn(['loop', '$l', step('$p', 3), sum(byte(g('$p'))), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'a store through a stepped pointer': [fn(['loop', '$l', ['i32.store8', 'offset=2', g('$q'), g('$k')], sum(byte(g('$q'))), step('$q', 1), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'a pointer stepped down': [fn(set('$p', c(40000)), ['loop', '$l', sum(byte(g('$p'))), step('$p', -2), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
+    // a counter stepped down: past its bound, to it, unsigned, by a subtraction, by its own statement, to a literal
+    'a counter stepped down': [fn(['loop', '$l', sum(['i32.xor', g('$k'), byte(masked('$k'))]), step('$p', 3), tee('i32.gt_s', -1)]), -1, 'i32.gt_s', null],
+    'down to its bound': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$p', 1), tee('i32.ge_s', -1)]), -1, 'i32.ge_s', null],
+    'down by three, unsigned': [fn(['loop', '$l', sum(g('$k')), tee('i32.gt_u', -3)]), -3, 'i32.gt_u', null],
+    'down by two to its bound, unsigned': [fn(['loop', '$l', sum(byte(masked('$k'))), tee('i32.ge_u', -2)]), -2, 'i32.ge_u', null],
+    'down by a subtraction': [fn(['loop', '$l', sum(byte(masked('$k'))), ['br_if', '$l', ['i32.ge_s', ['local.tee', '$k', ['i32.sub', g('$k'), c(1)]], g('$n')]]]), -1, 'i32.ge_s', null],
+    'down by a statement': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$k', -2), ['br_if', '$l', ['i32.gt_s', g('$k'), g('$n')]]]), -2, 'i32.gt_s', null],
+    'down to zero': [fn(['loop', '$l', sum(byte(masked('$k'))), step('$p', 1), tee('i32.ge_s', -1, c(0))]), -1, 'i32.ge_s', 0],
+    'down with a pointer beside it': [fn(set('$p', c(40000)), ['loop', '$l', sum(byte(g('$p'))), ['i32.store8', 'offset=1', g('$q'), g('$k')], step('$p', -2), step('$q', -1), tee('i32.gt_s', -1)]), -1, 'i32.gt_s', null],
     'a block in the body': [fn(['loop', '$l', ['block', '$x', sum(byte(g('$p')))], step('$p', 3), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'a pointer stepped twice': [fn(['loop', '$l', sum(byte(g('$p'))), step('$p', 1), step('$p', 2), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'two pointers and a store': [fn(['loop', '$l', ['i32.store8', g('$q'), ['i32.add', byte(g('$p')), g('$k')]], sum(byte(['i32.add', g('$q'), c(0)])), step('$p', 5), step('$q', 1), tee('i32.lt_u', 2)]), 2, 'i32.lt_u', null],
   }
   const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
   // the trips the loop as written makes, as the words wrap (null past 3,000)
-  const trips = (k, n, s, rel) => { for (let t = 1; t <= 3000; t++) { k = (k + s) | 0; if (!(rel === 'i32.lt_u' ? (k >>> 0) < (n >>> 0) : k < n)) return t } return null }
-  const inst = (m) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports; return (k, n) => { const bytes = new Uint8Array(e.m.buffer); for (let i = 0; i < 65536; i++) bytes[i] = (i * 37 + 11) & 255; return e.f(k, n) } }
+  const HOLDS = { 'i32.lt_s': (k, n) => k < n, 'i32.lt_u': (k, n) => (k >>> 0) < (n >>> 0), 'i32.gt_s': (k, n) => k > n, 'i32.gt_u': (k, n) => (k >>> 0) > (n >>> 0),
+    'i32.ge_s': (k, n) => k >= n, 'i32.ge_u': (k, n) => (k >>> 0) >= (n >>> 0) }
+  const trips = (k, n, s, rel) => { for (let t = 1; t <= 3000; t++) { k = (k + s) | 0; if (!HOLDS[rel](k, n)) return t } return null }
+  const inst = (m) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports; const f = (k, n) => { const bytes = new Uint8Array(e.m.buffer); for (let i = 0; i < 65536; i++) bytes[i] = (i * 37 + 11) & 255; e.hit.value = 0; return e.f(k, n) }; f.entered = () => e.hit.value === 1; return f }
+  // (a round raises the flag: the test sees the rounds entered, not only that their answer is the loop's)
+  const flagged = (m) => { walk(m, n => { if (n[0] === 'loop' && String(n[1]).startsWith('$__round')) n.splice(2, 0, ['global.set', '$hit', c(1)]) }); return m }
+  const small = (v) => v >= 0 && v <= 1000
   for (const [name, [mod, s, rel, lit]] of Object.entries(FORMS)) {
     const written = inst(structuredClone(mod)), rounds = structuredClone(mod)
     unrollRounds(rounds)
     ok(JSON.stringify(rounds).includes('$__round'), `${name}: in rounds`)
-    const f = inst(rounds)
-    let ran = 0, whole = 0
+    const f = inst(flagged(rounds))
+    let ran = 0, whole = 0, entered = 0
     for (const k of WORDS) for (const n of lit == null ? WORDS : [lit]) {
       const t = trips(k, lit ?? n, s, rel)
       if (t == null) continue
       ran++
       if (t >= 4) whole++
       is(f(k, n), written(k, n), `${name}: from ${k} to ${lit ?? n}, ${t} trips`)
+      // away from the words' ends the rounds are entered exactly where four trips are left
+      if (small(k) && small(lit ?? n)) { is(f.entered(), t >= 4, `${name}: from ${k} to ${lit ?? n}, ${t} trips: the rounds entered`); if (t >= 4) entered++ }
     }
-    ok(ran > 10 && whole > 3, `${name}: ${ran} pairs ran, ${whole} of a round or more`)
+    ok(ran > 10 && whole > 3 && entered > 2, `${name}: ${ran} pairs ran, ${whole} of a round or more, ${entered} of them seen entered`)
   }
 })
 
@@ -800,7 +816,8 @@ test('unrollRounds: a round reads its arrays off pointers', () => {
     'an address held whole in a temporary': [fn(tail, loop(set('$t', at), sum(byte(g('$t'))), sum(byte(g('$t'), 'offset=1')), step('$p', 3))), 1],
     'a temporary of the trip before in a moving sum': [fn(tail, loop(sum(byte(add(add(g('$q'), g('$t')), g('$p')))), set('$t', ['i32.and', g('$k'), c(7)]), step('$p', 3))), 0],
     'a stepped local under a mask beside itself': [fn(tail, loop(sum(byte(add(at, ['i32.and', g('$p'), c(7)]))), step('$p', 3))), 0],
-    'a scaled local stepped down': [fn(tail, set('$p', c(9000)), loop(sum(byte(at)), step('$p', -3))), 0],
+    'a scaled local stepped down': [fn(tail, set('$p', c(9000)), loop(sum(byte(at)), step('$p', -3))), 1],
+    'two reads of a sum stepped down, and a store': [fn(tail, set('$p', c(9000)), loop(sum(byte(at)), sum(byte(add(at, c(-2)), 'offset=5')), ['i32.store8', add(at, c(1)), g('$k')], step('$p', -3))), 1],
     'a base in a global': [fn(tail, loop(sum(byte(add(G, shl(g('$p'), 1)))), step('$p', 3))), 1],
     'a base in a global the loop sets': [fn(tail, loop(sum(byte(add(G, shl(g('$p'), 1)))), ['global.set', '$g', add(G, c(1))], step('$p', 3))), 0],
     'two strides of one base': [fn(tail, loop(sum(byte(add(g('$q'), g('$p')))), sum(byte(add(g('$q'), shl(g('$p'), 2)))), step('$p', 3))), 2],
@@ -834,6 +851,9 @@ test('unrollRounds: a round reads its arrays off pointers', () => {
   is((JSON.stringify(far).match(/\["local","\$__rp\d+","i32"\]/g) || []).length, 1, 'a sum a word\'s half apart: one pointer')
   ok(JSON.stringify(far).includes('1073741824'), 'and the far address as written')
   ok(!/offset=10737/.test(JSON.stringify(far)), 'at no offset')
+  // nor does a sum that moves a word's quarter a trip take a pointer, up or down: a round's offsets would pass the half
+  for (const s of [0x08000000, -0x08000000])
+    is((JSON.stringify(unrollRounds(fn(tail, loop(sum(byte(at)), step('$p', s))))).match(/\["local","\$__rp\d+","i32"\]/g) || []).length, 0, `a sum stepped by ${s * 2} a trip: no pointer`)
   const round = (m) => { const t = JSON.stringify(unrollRounds(m)); const a = t.indexOf('["loop","$__round'); return t.slice(a, t.indexOf('["loop","$l"', a)) }
   // an access keeps its other memargs
   ok(round(fn(tail, loop(sum(['i32.load16_u', 'align=1', at]), step('$p', 3)))).split('"i32.load16_u","offset=').length - 1 === 3 &&
@@ -872,7 +892,10 @@ test('unrollRounds: which loops it leaves', () => {
   is(rounds(topped(['i32.ge_s', g('$k'), g('$n')], ...Array(9).fill(indexed), step('$k', 1))), false, 'a top-test body of 54 off pointers')
   is(rounds(fn(['loop', '$l', work, tee('i32.le_s')])), false, 'a test that admits its bound')
   is(rounds(fn(['loop', '$l', work, tee('i32.ne')])), false, 'a test of difference')
-  is(rounds(fn(['loop', '$l', work, tee('i32.lt_s', -1)])), false, 'a counter stepped down')
+  is(rounds(fn(['loop', '$l', work, tee('i32.lt_s', -1)])), false, 'a counter stepped away from its bound')
+  is(rounds(fn(['loop', '$l', work, tee('i32.gt_s', 1)])), false, 'and one stepped up under a test from above')
+  is(rounds(fn(['loop', '$l', work, tee('i32.gt_s', -1)])), true, 'a counter stepped down to a bound')
+  is(rounds(fn(['loop', '$l', work, tee('i32.ge_s', -1)])), true, 'and one that may reach it')
   is(rounds(fn(['loop', '$l', work, tee('i32.lt_s', 1, ['i32.load', g('$p')])])), false, 'a bound read from memory')
   is(rounds(fn(['loop', '$l', work, step('$n', 1), tee()])), false, 'a bound the loop writes')
   is(rounds(fn(['loop', '$l', work, step('$k', 1), tee()])), false, 'a counter stepped twice')
@@ -900,7 +923,7 @@ test('unrollRounds: a loop tested at its top answers as the loop written', () =>
   const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
   // (a map: each trip stores a byte of the second kilobyte from one of the first, and hands the next nothing)
   const put = (v) => ['i32.store8', ['i32.add', ['i32.and', g('$k'), c(1023)], c(1024)], v]
-  const fn = (test, ...body) => ['module', ['memory', ['export', '"m"'], 1],
+  const fn = (test, ...body) => ['module', ['memory', ['export', '"m"'], 1], ['global', '$hit', ['export', '"hit"'], ['mut', 'i32'], c(0)],
     ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$p', 'i32'],
       ['block', '$b', ['loop', '$l', ['br_if', '$b', test], ...body, ['br', '$l']]],
       ['i32.add', ['i32.mul', g('$k'), c(7)], g('$p')]]]
@@ -909,35 +932,48 @@ test('unrollRounds: a loop tested at its top answers as the loop written', () =>
     'a signed test': [fn(['i32.ge_s', g('$k'), g('$n')], put(['i32.add', byte, g('$p')]), step('$p', 3), step('$k', 1)), 1, false],
     'an unsigned test by three': [fn(['i32.ge_u', g('$k'), g('$n')], put(['i32.xor', g('$k'), byte]), step('$k', 3)), 3, true],
     'a literal bound': [fn(['i32.ge_s', g('$k'), c(37)], put(['i32.mul', byte, c(3)]), step('$k', 2), step('$p', 1)), 2, false, 37],
+    // a strip that counts down leaves below its bound, or at it
+    'down, leaving at its bound': [fn(['i32.le_s', g('$k'), g('$n')], put(['i32.add', byte, g('$p')]), step('$p', 3), step('$k', -1)), -1, false, null, 'gt'],
+    'down, leaving below it': [fn(['i32.lt_s', g('$k'), g('$n')], put(['i32.xor', g('$k'), byte]), step('$k', -2)), -2, false, null, 'ge'],
+    'down unsigned by three': [fn(['i32.le_u', g('$k'), g('$n')], put(byte), step('$k', -3)), -3, true, null, 'gt'],
+    'down to minus one, as a strip of lanes leaves': [fn(['i32.le_s', g('$k'), c(-1)], put(['i32.mul', byte, c(5)]), step('$k', -2), step('$p', 1)), -2, false, -1, 'gt'],
   }
   const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
-  const trips = (k, n, s, unsigned) => { for (let t = 0; t <= 3000; t++) { if (!(unsigned ? (k >>> 0) < (n >>> 0) : k < n)) return t; k = (k + s) | 0 } return null }
+  // (the relation the loop goes round by: below its bound, above it, or at it and above)
+  const goes = { lt: (k, n) => k < n, gt: (k, n) => k > n, ge: (k, n) => k >= n }
+  const trips = (k, n, s, unsigned, by = 'lt') => { for (let t = 0; t <= 3000; t++) { if (!(unsigned ? goes[by](k >>> 0, n >>> 0) : goes[by](k, n))) return t; k = (k + s) | 0 } return null }
   // (the answer and the bytes stored, in one word)
   const inst = (m) => {
     const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports
-    return (k, n) => {
+    const f = (k, n) => {
       const bytes = new Uint8Array(e.m.buffer)
       for (let i = 0; i < 2048; i++) bytes[i] = (i * 37 + 11) & 255
+      e.hit.value = 0
       let h = e.f(k, n)
       for (let i = 1024; i < 2048; i++) h = (Math.imul(h, 31) + bytes[i]) | 0
       return h
     }
+    f.entered = () => e.hit.value === 1
+    return f
   }
-  for (const [name, [mod, s, unsigned, lit]] of Object.entries(FORMS)) {
+  const flagged = (m) => { walk(m, n => { if (n[0] === 'loop' && String(n[1]).startsWith('$__round')) n.splice(2, 0, ['global.set', '$hit', c(1)]) }); return m }
+  const small = (v) => v >= 0 && v <= 1000
+  for (const [name, [mod, s, unsigned, lit, by]] of Object.entries(FORMS)) {
     const written = inst(structuredClone(mod)), rounds = structuredClone(mod)
     unrollRounds(rounds)
     ok(JSON.stringify(rounds).includes('$__round'), `${name}: in rounds`)
-    const f = inst(rounds)
-    let ran = 0, whole = 0, none = 0
+    const f = inst(flagged(rounds))
+    let ran = 0, whole = 0, none = 0, entered = 0
     for (const k of WORDS) for (const n of lit == null ? WORDS : [lit]) {
-      const t = trips(k, lit ?? n, s, unsigned)
+      const t = trips(k, lit ?? n, s, unsigned, by)
       if (t == null) continue
       ran++
       if (t >= 4) whole++
       if (t === 0) none++
       is(f(k, n), written(k, n), `${name}: from ${k} to ${lit ?? n}, ${t} trips`)
+      if (small(k) && (lit != null || small(n))) { is(f.entered(), t >= 4, `${name}: from ${k} to ${lit ?? n}, ${t} trips: the rounds entered`); if (t >= 4) entered++ }
     }
-    ok(ran > 10 && whole > 3 && none > 0, `${name}: ${ran} pairs ran, ${whole} of a round or more, ${none} of no trip`)
+    ok(ran > 10 && whole > 3 && none > 0 && entered > 1, `${name}: ${ran} pairs ran, ${whole} of a round or more, ${none} of no trip, ${entered} seen entered`)
   }
 })
 
@@ -950,9 +986,16 @@ test('unrollRounds: a round\'s stores to several arrays stand together, wherever
   const step = (n, s) => set(n, ['i32.add', g(n), c(s)])
   const P = ['$a', '$b', '$p', '$q', '$r']
   // f(a, b, p, q, r, n): five pointers, each a distance from the middle of the page, and the trips
-  const fn = (...body) => ['module', ['memory', ['export', '"m"'], 1], ['global', '$hit', ['export', '"hit"'], ['mut', 'i32'], c(0)],
-    ['func', '$f', ['export', '"f"'], ...P.map(p => ['param', p, 'i32']), ['param', '$n', 'i32'], ['local', '$k', 'i32'],
-      ...P.map(p => set(p, ['i32.add', g(p), c(2048)])), ['loop', '$l', ...body, ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', ['i32.add', g('$k'), c(1)]], g('$n')]]]]]
+  // the counter climbs to n; a body that ends in `down` counts from n - 1 to zero and with it: n trips either way
+  const up = ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', ['i32.add', g('$k'), c(1)]], g('$n')]]
+  const down = ['br_if', '$l', ['i32.ge_s', ['local.tee', '$k', ['i32.add', g('$k'), c(-1)]], c(0)]]
+  const fn = (...body) => {
+    const own = body[body.length - 1] === down
+    return ['module', ['memory', ['export', '"m"'], 1], ['global', '$hit', ['export', '"hit"'], ['mut', 'i32'], c(0)],
+      ['func', '$f', ['export', '"f"'], ...P.map(p => ['param', p, 'i32']), ['param', '$n', 'i32'], ['local', '$k', 'i32'],
+        ...P.map(p => set(p, ['i32.add', g(p), c(2048)])), ...(own ? [set('$k', ['i32.sub', g('$n'), c(1)])] : []),
+        ['loop', '$l', ...body, ...(own ? [] : [up])]]]
+  }
   const ld = (p, off = 0) => ['i32.load8_u', ...(off ? [`offset=${off}`] : []), g(p)]
   const st = (p, v, off = 0) => ['i32.store8', ...(off ? [`offset=${off}`] : []), g(p), v]
   const all = (s) => P.map(p => step(p, s))
@@ -968,6 +1011,14 @@ test('unrollRounds: a round\'s stores to several arrays stand together, wherever
     // read of a's fourth round meets a store of the trip before it, 27 to 29 for seventeen)
     'a record beside two runs': [[st('$p', ['i32.add', ld('$a'), ld('$a', 2)]), st('$q', ld('$a', 1)), step('$a', 3), step('$p', 1), step('$q', 1)], 'ppppqqqq', [...near, 10, 11, 12, 27, 28, 29, 30], [1, 4, 5, 9, 13, 17]],
     'a constant stored': [[st('$p', c(5)), st('$q', ['i32.add', ld('$a'), ld('$p', 1)]), ...all(1)], 'ppppqqqq', near],
+    // arrays walked downward: a store that waits is passed by the reads below it
+    'two arrays from two, downward': [[st('$p', ['i32.add', ld('$a'), c(7)]), st('$q', ['i32.mul', ld('$b'), c(3)]), ...all(-1)], 'ppppqqqq', near],
+    'three arrays, downward': [[st('$p', ['i32.add', ld('$a'), c(7)]), st('$q', ['i32.xor', ld('$b'), g('$k')]), st('$r', ['i32.add', ld('$a', 1), ld('$b')]), ...all(-1)], 'ppqqrrppqqrr', near],
+    'words, downward': [[['i32.store', g('$p'), ['i32.add', ['i32.load', g('$a')], c(7)]], ['i32.store', g('$q'), ['i32.mul', ['i32.load', g('$b')], c(3)]], ...all(-4)], 'ppppqqqq', wide],
+    'one array up and one down': [[st('$p', ['i32.add', ld('$a'), c(7)]), st('$q', ['i32.mul', ld('$b'), c(3)]), step('$a', 1), step('$b', 1), step('$p', 1), step('$q', -1)], 'ppppqqqq', [...near, 10, 11, 12, 13, 27, 28, 29, 30], [1, 4, 5, 9, 13, 17]],
+    // (the counter itself counting down to zero and with it: the trips left are its distance and one; q at 2n - 3
+    // from a is where the last trip of the last round reads what the trip before stored, 13 for 8 trips and 29 for 16)
+    'a counter that counts down, one array up and one down': [[st('$p', ['i32.add', ld('$a'), c(7)]), st('$q', ['i32.mul', ld('$b'), c(3)]), step('$a', 1), step('$b', 1), step('$p', 1), step('$q', -1), down], 'ppppqqqq', [...near, 10, 11, 12, 13, 27, 28, 29, 30], [1, 4, 5, 8, 9, 13, 16, 17]],
   }
   const inst = (m) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports
   const run = (e, args) => {
@@ -986,7 +1037,10 @@ test('unrollRounds: a round\'s stores to several arrays stand together, wherever
     walk(rounds, n => { if (n[0] === 'loop' && String(n[1]).startsWith('$__round')) round = n })
     ok(round, `${name}: in rounds`)
     if (!round) continue
-    is(round.filter(n => Array.isArray(n) && /\.store/.test(n[0])).map(n => n.find(x => Array.isArray(x) && x[0] === 'local.get')[1].slice(-1)).join(''), order, `${name}: each array's stores together`)
+    // (the stores' pointers in the order they are written, named p, q, r by first appearance)
+    const names = []
+    const letter = (ptr) => { if (!names.includes(ptr)) names.push(ptr); return 'pqr'[names.indexOf(ptr)] }
+    is(round.filter(n => Array.isArray(n) && /\.store/.test(n[0])).map(n => letter(n.find(x => Array.isArray(x) && x[0] === 'local.get')[1])).join(''), order, `${name}: each array's stores together`)
     round.splice(2, 0, ['global.set', '$hit', c(1)])
     const e = inst(rounds)
     let entered = 0, kept = 0, wrong = 0
@@ -1013,6 +1067,15 @@ test('unrollRounds: a round\'s stores to several arrays stand together, wherever
   is(enters(0, 40, 3, 120, 100), false, 'three ahead: the round\'s last trip reads the first\'s')
   is(enters(0, 40, 4, 120, 100), true, 'four ahead: no trip of a round reads another\'s')
   is(enters(0, 40, 80, 81, 100), false, 'q a byte ahead of p: p\'s later stores would be written over the wrong way round')
+  // an array walked down covers the bytes below its start: one that climbs from the byte above it is apart
+  const mixed = fn(...FORMS['one array up and one down'][0]), turned = structuredClone(mixed)
+  unrollRounds(turned)
+  walk(turned, n => { if (n[0] === 'loop' && String(n[1]).startsWith('$__round')) n.splice(2, 0, ['global.set', '$hit', c(1)]) })
+  const t = inst(turned), goes = (...args) => { run(t, [...args, 8]); return t.hit.value === 1 }
+  is(goes(0, 40, -29, -30, 100), true, 'p climbing from the byte above q, which is walked down: apart')
+  is(goes(0, 40, -30, -29, 100), false, 'p starting on q\'s first byte but one: they meet')
+  is(goes(0, 40, -44, -30, 100), false, 'p climbing in eight trips onto the last byte q walks down to')
+  is(goes(0, 40, -45, -30, 100), true, 'p ending a byte short of it')
 })
 
 test('unrollRounds: stores to several arrays that cannot stand together leave the loop as written', () => {
@@ -1033,7 +1096,8 @@ test('unrollRounds: stores to several arrays that cannot stand together leave th
   ok(rounds(cell(64, ['i32.add', ['i32.load8_u', c(64)], g('$k')]), cell(65, ['i32.load8_u', c(64)])) && !held(cell(64, g('$k')), cell(65, g('$k'))), 'two cells that stand still: in rounds, nothing held')
   ok(rounds(st('$p', ld('$a')), cell(64, g('$k'))) && !held(st('$p', ld('$a')), cell(64, g('$k'))), 'an array and a cell: the same')
   is(rounds(st('$p', ld('$a')), st('$q', ld('$a')), cell(64, g('$k'))), false, 'two arrays and a cell: the cell is an access off no pointer')
-  is(rounds(st('$p', ld('$a')), ['i32.store8', ['i32.sub', c(4000), g('$k')], ld('$a')]), false, 'an array and one written downward: two arrays, the second off no pointer')
+  ok(rounds(st('$p', ld('$a')), ['i32.store8', ['i32.sub', c(4000), g('$k')], ld('$a')]) && held(st('$p', ld('$a')), ['i32.store8', ['i32.sub', c(4000), g('$k')], ld('$a')]), 'an array and one written downward: two arrays, apart over the trips left')
+  is(rounds(st('$p', ld('$a')), ['i32.store8', ['i32.mul', g('$k'), g('$k')], ld('$a')]), false, 'an array and one written at an address no step moves evenly')
   is(rounds(st('$p', ['i32.div_u', ld('$a'), g('$k')]), st('$q', ld('$a'))), false, 'a division beside two arrays: a trap would find a store missing')
   is(rounds(st('$p', ['i32.div_u', ld('$a'), g('$k')])), true, 'a division beside one array')
   is(rounds(st('$p', ld('$a')), ['i32.store8', ['i32.and', g('$k'), c(255)], ld('$a')]), false, 'a store at an address no pointer reads')
