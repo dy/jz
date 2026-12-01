@@ -1471,3 +1471,28 @@ inclusive (`i <= m`, m a word: a counter past the word, no lift); a copy whose i
 (`b[i - lo] = a[i - lo]`: lanes, no bulk move); a shifted test from a start that is no constant; the hosted suite's
 build made once for its slices; the hosted compiler timed on one machine; watr's branch `kept`, the owner's to
 release, and `ifset` declining a counter's wrap there.
+
+## Branches of the land-c31 landing (2026-12-01)
+
+```
+c3667852b down     the commits as made and checked, on 4a3f70b29 (the countdown sweep; the bulk move to an end one off
+                   a local; what taking the parts out showed; an integer start under the loop's own first test;
+                   three cases; a listing; two core tests CI found red and a false cause of mine; the quick tier's
+                   new file). Pushed as origin/probe/loops/dn at each stage: the pushes are the loop probe's runs
+                   and the branch's batteries. dnm1, dnm2, dnm3: copies for the mutation runs. Deleted with their
+                   worktrees, and origin's probe branch with them.
+ci2                on 4a3f70b29, three commits pushed as origin/probe/ci2, the next landing: CI's self-compiled
+                   compiler built once a run and handed to the jobs that test on it (test/bootstrap.mjs --build,
+                   JZ_BOOTSTRAP_KERNEL), the recursive check in a job of its own, the hosted suite in ten slices
+                   weighed by CI's own times (test/hosted-costs.json).
+```
+
+The rule this landing adds for the integrator: a change to a plan sweep runs the whole core suite (`npm test`)
+before its branch is pushed. The landing check passed a tree that failed two core tests.
+
+Owed after it: ci2; the bench's levenshtein (three tests of a sum's wide side a cell, where a proof that an integer
+array's elements stay small, or the sums carried in 64 bits to a store that wraps, would have none); counting up to
+a word inclusive (`i <= m`); a copy whose index is the counter less a local; a shifted test from a start that is no
+constant; fabrik, threescene, entity, mapint and polytri against their wasm rivals (run 46701043293); the hosted
+compiler timed on one machine; watr's branch `kept`, the owner's to release, and `ifset` declining a counter's wrap
+there.

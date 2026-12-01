@@ -6264,6 +6264,84 @@ The spellings gate lists 22 gaps where 20: three cells of the ring's kernels are
 - The landing check on the head, green: 12.4 of 15 minutes at five processes, every leg inside its budget (listings 666 CPU seconds of 855, quick 696 of 892, quick-invariants 756 of 988, the bench's bytes 1,024 of 1,450), a load average of 4 at its start and 6 at its end.
 - CI on the pushed branch before main moved (`probe/loops/kp`). At 5c14f145f: `self-compile` green (46684952641), `test262` green (46684952576), `test` green but `claims` (46684952637). At the head, a clause and three cases later: `self-compile` green (46698798253: bootstrap and the hosted suite's six slices), `test262` green (46698798373), `examples-perf` green (46698798299), `test` green but `claims` (46698798252).
 
+## The land-c31 landing: a countdown to any bound, or stepped in its own test, runs over words; a bulk move to an end one off a local (2026-12-01)
+
+Nine commits on 4a3f70b29, the integrator's: `2495ac4b2` (the countdown sweep), `c546827fc` (the bulk move), `1ce15b62a` (what taking the parts out showed), `5a47b2953` (an integer start under the loop's own first test), `3d9411934` (three cases), `5707bd282` (a listing, the changelog's figures), `f5c07d12a` (two core tests the branch's battery found red), `15e3727f4` (a false cause of that commit's), `c3667852b` (the quick tier's new file).
+
+### What it was
+
+land-c27 gave a loop that counts down from a computed start a word for its counter, where the bound is a constant and the step a statement. It listed open, a map over 1,024 elements at 'speed' on the M4: `for (let i = n - 1; i >= k; i--)` at 0.70 ns an element and `let i = n; while (i-- > 0)` of a parameter at 1.05, where the countdowns it took ran 0.13. Read off the code, four shapes kept a Number or a 64-bit integer for a counter, a conversion and a test at every read:
+
+- a bound that is no constant: the sweep asked for a literal;
+- a test that steps the counter itself from a start no form makes an integer (`while (i--)` of a parameter): src/normalize.js writes such a loop out as its `for` only from a start it can call an integer;
+- a `while` that steps at the end of its body, where its counter is a word already: the plan's integral copy of `while (i >= k)` is one, and no reader of a counted loop took a `while` counting down from a start it had to test;
+- the integral copy's own `for`, which counts from a word less one: one below the words, an i64 counter, no lanes.
+
+### What landed
+
+**The countdown sweep** (src/compile/plan/counted-loops.js `wordStart`, `downTest`). A countdown's test is read over integers: the counter above a bound (`i > B`, `i >= B`), or stepped in the test itself, compared or read for truth (`i-- > B`, `--i >= B`, `i--`; a postfix step's test read the counter one above where the step left it). The copy runs from the start's word to the bound's where both are int32s, the bound above the words' floor where the last step passes it, and for a test of inequality where the first step leaves the counter at the bound or above; the loop as written elsewhere. A bound is one the loop leaves alone: a constant integer, or a local no closure names and nothing in the loop writes; a literal that is no int32 (`i >= 0.5`) takes no copy. A `while` over words that steps at its end is the `for` of that step, in place. An integral copy's words are read as Numbers by the integers their bindings hold, having been named after the summary was taken.
+
+**An integer start under the loop's own first test.** A start that is an integer whatever it reads, its top a word (`(n | 0) - 1`, an integral copy's word less one), lies below the words only from the words' floor, where the loop runs no pass. The loop's own first test, the start against the bound, holds it a word: the loop runs under that test with a word for its counter, and where it fails nothing runs. No copy and no guard. Not for a start that may be minus zero, one whose top is past the words, a test of inequality, or a bound that needs a test of its own: those take the copy. land-c27's copy of `for (let i = (n | 0) - 1; i >= 0; i--)` goes with it: a map over it is three loops at level 2 where five.
+
+**A bulk move to an end one off a local** (src/optimize/vectorize/memcpy.js, scaffold.js `fits`). `for (let i = hi; i > lo; i--) b[i] = a[i]`, the form the integral copy leaves a countdown in, was lanes and never `memory.copy`: the strips' end (lo + 1) is the loop's exit only where it stays a word, and the move asked for an end known to be. The scaffold hands the test that it is, and the move is made under it, the loop as written where it fails and where a copy's windows meet.
+
+### Measured
+
+The loop probe's new set (bench/_loops/down.mjs: a map, a dot product and a copy over 4,096 elements, the start and the bound read from an array), the head against main, the least of five rounds, ns an element: CI's run of the head on a Xeon 6975P-C (46735945464), and the M4 at a load average of 6 to 8:
+
+| | Xeon 6975P-C, level 2 | 'speed' | M4 Max, level 2 | 'speed' |
+|---|---|---|---|---|
+| map, `for (let i = k; i < n; i++)` (counting up: not touched) | 0.391 | 0.213 | 0.192 | 0.104 |
+| map, `for (let i = n - 1; i >= 0; i--)` | 0.354 where 0.354 | 0.220 where 0.217 | 0.179 where 0.178 | 0.106 where 0.105 |
+| map, `for (let i = n - 1; i >= k; i--)` | 0.354 where 0.560 | 0.214 where 0.562 | 0.179 where 0.343 | 0.105 where 0.331 |
+| map, `for (let i = n; i > k; i--)` over `i - 1` | 0.375 where 0.374 | 0.219 where 0.218 | 0.192 where 0.192 | 0.105 where 0.105 |
+| map, `let i = n - 1; while (i >= k) { …; i-- }` | 0.354 where 1.060 | 0.218 where 1.063 | 0.180 where 0.801 | 0.105 where 0.758 |
+| map, `let i = n; while (i-- > 0)` | 0.355 where 4.220 | 0.218 where 2.243 | 0.179 where 1.187 | 0.105 where 1.215 |
+| map, `let i = n; while (--i >= 0)` | 0.354 where 1.119 | 0.215 where 1.124 | 0.179 where 0.847 | 0.104 where 0.828 |
+| map, `let i = n; while (i--)` | 0.356 where 4.541 | 0.214 where 2.687 | 0.178 where 1.223 | 0.104 where 1.232 |
+| map, `let i = n; while (i-- > k)` | 0.353 where 4.211 | 0.217 where 2.225 | 0.177 where 1.158 | 0.104 where 1.174 |
+| dot, `for (let i = k; i < n; i++)` (counting up: not touched) | 0.532 | 0.183 | 0.593 | 0.097 |
+| dot, `for (let i = n - 1; i >= k; i--)` | 0.532 where 0.538 | 0.182 where 0.539 | 0.617 where 0.645 | 0.096 where 0.675 |
+| dot, `let i = n; while (i--)` | 0.533 where 3.521 | 0.183 where 2.002 | 0.614 where 0.975 | 0.098 where 0.706 |
+| copy, `for (let i = k; i < n; i++)` (counting up: not touched) | 0.224 | 0.176 | 0.157 | 0.079 |
+| copy, `for (let i = n - 1; i >= k; i--)` | 0.166 where 0.340 | 0.166 where 0.336 | 0.072 where 0.293 | 0.073 where 0.297 |
+| copy, `for (let i = n - 1; i > k - 1; i--)` | 0.166 where 0.338 | 0.167 where 0.338 | 0.074 where 0.298 | 0.074 where 0.298 |
+| copy, `let i = n; while (i--)` | 0.167 where 3.462 | 0.166 where 3.282 | 0.073 where 0.875 | 0.073 where 1.055 |
+
+The three counting up read 0.984 to 1.012 of their base in those runs. An earlier commit of the branch read the same way on an EPYC 9V45 (run 46719886717, at `3d9411934`: the map at 'speed' 0.151 to 0.173 under the six spellings where 0.329 to 2.457) and an EPYC 9V74 (46704287297, at the first two commits).
+
+The bench: four cases' bytes move, at the speed tier alone, against land-c30: decode-alac +164, decode-tta -2, stdlib-special -66, watr +2,089. Timed at `5a47b2953` against land-c30, five rounds, two runs on an EPYC 9V74 (46714080853, 46714087361; the commits after it leave the corpus's bytes at the same total, 5,998,025 at the speed tier): decode-alac 1.001 and 1.006, decode-tta 0.999 and 1.002, stdlib-special 0.998 and 1.002, watr 0.993 and 1.007.
+
+### Wrong, and put right
+
+**The landing check was green on a tree that failed two core tests, and CI's battery of the pushed branch is what showed it** (runs 46720945434 and 46720945614, at `5707bd282`: every core leg, and hosted). Neither file is in the quick tier or among the files the change touched. `for (let i = 7; i >= 0.5; i--) a[i] = x` took a copy: a bound that is no constant integer was read as a bound to test, and `(0.5 | 0) === 0.5` never holds. The copy never ran, so no answer was wrong; its store, at a counter no range holds, cost the module's array its fixed length in every function that stores to it (test/array-scan.js). And test/inference.js found a counter by its name where the i32 counter is now a copy's: `let i = N >>> 1; while (--i)` is in lanes at level 2 where it was scalar. Had main moved on the landing check, as the rule allows, its battery would have been red. A change to a plan sweep runs the whole core suite before its branch is pushed, from here on: the landing check does not stand in for it. And test/array-scan.js, 13 CPU seconds, is in the quick tier (`c3667852b`): 111 files, 558 recorded CPU seconds of the 600 it is held to.
+
+**`f5c07d12a` says a fraction the module names "is a literal by this sweep".** It is not: it comes as the word the plan's integral copy named it, in a copy that never runs. I wrote the cause from a part's surviving and did not read it; read, the comment and an assertion that held nothing went (`15e3727f4`). The third cause in three landings that I wrote without reading it (`ed9ee4f2f` in land-c27, `531aa1c66` in land-c29, this one).
+
+**The branch's first build made decode-alac slower on x64, the way land-c27's first build had.** It gave an integral copy's `for` a copy of its own inside the integral copy, the three tests of a Number's start ahead of it: decode-alac 1.020 and 1.023 of its base (runs 46708821469, 46708827838) and 6,399 bytes larger, by two loops. land-c27's record says of its own first build that a test and a second copy inside those loops made two decoders slower, and I built it again. Found by timing the cases whose bytes moved before the landing; `5a47b2953` puts the loop under its own first test in its place, and the case is at 1.001 and 1.006.
+
+**A test with its step on the right was not turned round.** `k < i--` was not taken at all: the turning round asked whether the left side was a name, and `k` is one. Found by taking the part out, which changed nothing.
+
+**Cases of mine that did not reach the part they were written for**: a bound the module holds, which took no copy as I wrote it (`lim = k`) and takes one assigned a Number (`lim = k - 0`: the kind is my reading of why, not read off the summary); and three of the first test's (a counter found declared has its lifetime's hull, not its declaration's; a product whose top is past the words). Each found by its part surviving, each fails a test now.
+
+**`1ce15b62a` says twenty-nine of thirty-five parts failed a test.** One of the twenty-nine, the minus zero's clause, was a mutation that did not parse, and failed for that. Run as written it fails a test.
+
+### Open
+
+- One part held by no test: that a bound the counter stops at needs no test of the floor. With it out the guard gains a test that always holds.
+- A copy of a loop that indexes a value of no known kind buys an integer key and costs its bytes: watr's pushRev, four more dynamic reads listed, the case's time within 0.7% of its base.
+- Counting up to a word inclusive, `for (let i = 0; i <= m; i++)` with m any word: the counter may pass the words' top by its last step, and the loop takes no lift. The mirror of this landing.
+- A copy whose index is the counter less a local, `b[i - lo] = a[i - lo]`: lanes, no bulk move. A shifted test from a start that is no constant, `for (let i = lo; i + 1 < hi; i++)`: no lift.
+- The bench's levenshtein, 1.13 of clang's wasm on an EPYC 9V74 (run 46701043293): its inner loop tests three sums for the words' top every pass. With the sums written to wrap, by hand and as an experiment, 0.592 ns a cell where 0.707 at 'speed' on the M4. What would take the tests out is a proof that an integer array's elements stay small. Next.
+
+### Checked
+
+- test/counter-width.js: 39 loops to a bound that is no constant, or stepped in their test, against Node at levels 0 to 3 and 'size', over starts and bounds among the elements, past them, fractions, NaN, the infinities, the words' ends and one past each, and the two pairs from which a counter reaches the words' floor; ten more from integer starts; ten again with the start and the bound read from an array; a bound the module holds that a function the loop calls writes; twenty-two spellings in lanes at 'speed'; what takes no copy. test/loop-forms.js: nine loops to an end one off a local as bulk moves at levels 2 and 3 over thirteen pairs of ends, and the lift of a loop that reads no length beside the loop as written over nine.
+- Forty-one parts taken out or changed one at a time in copies of the tree, on the final source: forty fail a test; the one that does not is named under Open.
+- The whole core suite on `f5c07d12a`'s tree (`npm test`, fourteen processes): thirteen pass, and one fails one test of 326, a five-second limit in test/host-globals.js at a load average of 30 to 46 from other sessions; that file passes alone.
+- The landing check on `15e3727f4`, green: 13.2 of 15 minutes at five processes, every leg inside its budget, the three touched files under the sweep of levels, four bench cases' bytes moved. On the head, a test list and a line of AGENTS.md later, the quick tier: 1,302 tests pass.
+- CI on the pushed branch before main moved (`probe/loops/dn` at `15e3727f4`): `self-compile` green (46735944908: bootstrap and the hosted suite's six slices), `test` green but `claims` (46735945446), `test262` green (46735944802), `examples-perf` green (46735945448). The one commit after it adds a file to the quick tier's list and changes two lines of AGENTS.md.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
