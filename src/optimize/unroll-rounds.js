@@ -151,7 +151,7 @@ const pointersOf = (work, stride, outside, fresh) => {
   const moves = (m) => some(m, x => x[0] === 'local.get' && (stride.has(x[1]) || wrote.has('l:' + x[1])) || x[0] === 'global.get' && wrote.has('g:' + x[1]))
 
   let sites = []
-  const lows = new Map()
+  const lows = new Map(), still = new Set()
   const find = (m) => {
     if (!isArr(m)) return
     for (let i = 1; i < m.length; i++) find(m[i])
@@ -167,6 +167,8 @@ const pointersOf = (work, stride, outside, fresh) => {
       if (leaf && key === 'l:' + t.node[1] && stride.has(t.node[1])) c += t.scale * stride.get(t.node[1])
       else if (!leaf && moves(t.node)) return
     }
+    // (an address no trip moves is one cell: `still`)
+    if (c === 0) still.add(m)
     if (!(c > 0)) return
     const tees = [], key = termsKey(lin)
     some(m[a], x => { if (x[0] === 'local.tee') tees.push(x[1]); return false })
@@ -196,13 +198,14 @@ const pointersOf = (work, stride, outside, fresh) => {
     if (!own) { inits.push(['local.set', p, entry(addr)]); bumps.push(['local.set', p, ['i32.add', ['local.get', p], ['i32.const', ROUND * low.c]]]) }
     for (const x of g) at.set(x.node, { p, a: x.a, at: x.k - low.k + x.off, c: x.c })
   }
-  return { at, inits, bumps }
+  return { at, inits, bumps, still }
 }
 
 /**
  * The stores of a round that goes to several arrays, each array's together: `{ hold, order, tests }`,
  * `hold` 0 where a round stores to one array or to none (its stores stay where they are); null
- * where it stores to several and they cannot stand together.
+ * where it stores to several and they cannot stand together. A store to a cell no trip moves
+ * (`still`: a state's field, a counter in memory) is no array's: it is the same line every trip.
  *
  * The stores of `hold` trips wait for the last of them: a store statement leaves its value in a
  * local where it stood and is written after that trip's work, an array at a time (`order`: the
@@ -236,7 +239,7 @@ const mayTrap = (n) => {
   const d = n[2], k = isArr(d) && d.length === 2 && (d[0] === 'i32.const' || d[0] === 'i64.const') ? Number(d[1]) : 0
   return !(k < 0 || k > 0) || k === -1 && op.endsWith('.div_s')
 }
-const storesOf = (work, at, trips) => {
+const storesOf = (work, at, still, trips) => {
   const acc = []
   let plain = true
   work.forEach((st, i) => some(st, (m) => {
@@ -244,11 +247,11 @@ const storesOf = (work, at, trips) => {
     if (mayTrap(m)) plain = false
     if (!MEMOP.test(m[0])) return false
     const site = at.get(m), mo = memop(m)
-    acc.push({ p: site ? site.p : null, o: site ? site.at : 0, c: site ? site.c : 0, w: mo.bytes, store: mo.store, i, kind: m === st ? storedAs(m[0]) : null })
+    acc.push({ p: site ? site.p : null, o: site ? site.at : 0, c: site ? site.c : 0, w: mo.bytes, store: mo.store, i, kind: m === st ? storedAs(m[0]) : null, still: still.has(m) })
     return false
   }))
   const stores = acc.filter(a => a.store), order = []
-  for (const a of stores) if (a.p == null || !order.includes(a.p)) order.push(a.p)
+  for (const a of stores) if (a.p == null ? !a.still : !order.includes(a.p)) order.push(a.p)
   if (order.length < 2) return { hold: 0, order: [], tests: [] }
   const hold = order.length === 2 ? ROUND : 2
   if (!plain || order.length * hold > HELD || acc.some(a => a.p == null) || stores.some(a => !a.kind)) return null
@@ -370,7 +373,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
   const stride = new Map(), work = body.filter((st, i) => !(steps.has(st[1]) && steps.get(st[1])[1] === i))
   for (const [name, [d]] of steps) stride.set(name, d)
   if (K[0] === 'local.tee') stride.set(k, s)
-  const { at, inits, bumps } = pointersOf(work, stride, outside, () => local('rp', 'i32'))
+  const { at, inits, bumps, still } = pointersOf(work, stride, outside, () => local('rp', 'i32'))
   // a trip as a round holds it: an access off a pointer has no address of its own to compute
   const lean = (n) => {
     if (!isArr(n)) return 0
@@ -383,7 +386,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
   const bound = () => isArr(E) ? [...E] : E
   // (where the rounds are entered the counter is below the bound: the trips left, rounded up)
   const left = () => ['i32.div_u', ['i32.add', ['i32.sub', bound(), ['local.get', k]], ['i32.const', s - 1]], ['i32.const', s]]
-  const stores = storesOf(work, at, left)
+  const stores = storesOf(work, at, still, left)
   if (!stores) return null
   // trip j of each run of `hold` trips: its work where it stood, its stores after the run's last, an array at a time
   const copies = [], hold = stores.hold || ROUND, held = new Map()

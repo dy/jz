@@ -1028,6 +1028,12 @@ test('unrollRounds: stores to several arrays that cannot stand together leave th
   ok(rounds(st('$p', ld('$a'))) && !held(st('$p', ld('$a'))), 'one array: in rounds, its stores where they stood')
   ok(rounds(st('$p', ld('$a')), ['i32.store8', 'offset=1', g('$p'), ld('$a')]) && !held(st('$p', ld('$a')), ['i32.store8', 'offset=1', g('$p'), ld('$a')]), 'one array stored twice: the same')
   ok(rounds(set('$n', ['i32.add', ld('$a'), c(0)])) === false, '(a bound the loop writes)')
+  // a cell no trip moves is no array's: two of them are stores where they stood, and one beside an array too
+  const cell = (at, v) => ['i32.store8', c(at), v]
+  ok(rounds(cell(64, ['i32.add', ['i32.load8_u', c(64)], g('$k')]), cell(65, ['i32.load8_u', c(64)])) && !held(cell(64, g('$k')), cell(65, g('$k'))), 'two cells that stand still: in rounds, nothing held')
+  ok(rounds(st('$p', ld('$a')), cell(64, g('$k'))) && !held(st('$p', ld('$a')), cell(64, g('$k'))), 'an array and a cell: the same')
+  is(rounds(st('$p', ld('$a')), st('$q', ld('$a')), cell(64, g('$k'))), false, 'two arrays and a cell: the cell is an access off no pointer')
+  is(rounds(st('$p', ld('$a')), ['i32.store8', ['i32.sub', c(4000), g('$k')], ld('$a')]), false, 'an array and one written downward: two arrays, the second off no pointer')
   is(rounds(st('$p', ['i32.div_u', ld('$a'), g('$k')]), st('$q', ld('$a'))), false, 'a division beside two arrays: a trap would find a store missing')
   is(rounds(st('$p', ['i32.div_u', ld('$a'), g('$k')])), true, 'a division beside one array')
   is(rounds(st('$p', ld('$a')), ['i32.store8', ['i32.and', g('$k'), c(255)], ld('$a')]), false, 'a store at an address no pointer reads')
