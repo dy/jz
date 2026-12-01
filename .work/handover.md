@@ -1448,3 +1448,26 @@ Owed after it: the wrap's pass timed on a quiet machine, both orders against the
 bench cases it moves; `(x += c) CMP K` as a stepped test in the interval walk; the hosted suite's build made once
 for its slices; the hosted compiler timed on one machine; watr's branch `kept`, the owner's to release; the two
 parts of the tested points no test holds.
+
+## Branches of the land-c30 landing (2026-12-01)
+
+```
+b6bc9abba kprobe   the five commits as made and checked, on 54a72e356 (the loop probe; a step compared in its own
+                   test; a counter's wrap as a branch; the spellings listing; three pins and a clause out). Pushed
+                   as origin/probe/loops/kp three times (9bd658f6e, 5c14f145f, b6bc9abba): the pushes are the loop
+                   probe's runs. kpm: the copy for the mutation runs. wrap: the work in progress kprobe was built
+                   from, superseded. Deleted with their worktrees, and origin's probe branch with them.
+down               on b6bc9abba, three commits pushed as origin/probe/loops/dn, the next landing: a countdown to a bound that is no constant
+                   (`for (let i = n - 1; i >= k; i--)`), one whose test steps its counter from a start no form makes
+                   an integer (`let i = n; while (i-- > 0)`, `while (i--)`), a `while` over words that steps at its
+                   end as its `for` in place (src/compile/plan/counted-loops.js wordStart, downTest), and a bulk
+                   move to an end one off a local under a test that the end fits (src/optimize/vectorize/memcpy.js,
+                   scaffold.js `fits`); bench/_loops/down.mjs for the probe.
+```
+
+Owed after it: the countdown landing; an integral copy's counter one below the words kept a word (its `for` runs an
+i64 counter and no lanes, where the same loop of a function's parameters is in lanes); a loop counting up to a word
+inclusive (`i <= m`, m a word: a counter past the word, no lift); a copy whose index is the counter less a local
+(`b[i - lo] = a[i - lo]`: lanes, no bulk move); a shifted test from a start that is no constant; the hosted suite's
+build made once for its slices; the hosted compiler timed on one machine; watr's branch `kept`, the owner's to
+release, and `ifset` declining a counter's wrap there.

@@ -6206,6 +6206,64 @@ Not timed on the M4: the machine was under another session's load from the after
 - CI on the pushed branch before main moved (`probe/eq` at 5de653ea8): `self-compile` green (run 46659263160: bootstrap and the hosted suite's six slices), `test262` green, `examples-perf` green, `test` green but `claims` (run 46659263193). One job of it, the generated suite's files at level 0, died on its runner at 46 minutes with no step's result where it takes six, and passed when run again; the same files pass here (54 tests).
 - **The landing check never ran green as a whole on this head, and main moved all the same: the integrator's decision, to be reversed if the owner holds the rule to its letter.** The machine was under other sessions' load (its load average 7 to 23) for the three hours of it. Four runs: on `8214cfc4d` every leg passed and four were over their CPU budgets; on `5de653ea8` every leg passed and three were over (listings 1,408 CPU seconds of 855, quick 1,459 of 892, quick-invariants 1,652 of 988; 40 minutes); again, on a quiet stretch, listings and quick ran within their budgets (612 of 855, 688 of 892; main's quick the same quarter of an hour, 657), then the load came back and quick-invariants failed on one test's limit of five seconds (a session test that passed in the two runs before, nothing of this change); the fourth was stopped under the load. So on this head every leg has passed, no listing moved, the five touched files pass under the sweep of levels, the bench bytes move as said, and the two legs that ran quiet were inside their budgets; what did not happen is one run with all of it at once. CI's battery of the head, above, ran before main moved.
 
+## The land-c30 landing: small loops timed on CI's processors, and a counter's wrap as a branch (2026-12-01)
+
+Five commits on 54a72e356, the integrator's: `bde0c1e01` (the loop probe), `687131292` (a step compared in its own test), `9bd658f6e` (a counter's wrap as a branch), `5c14f145f` (the spellings listing), `b6bc9abba` (three pins, a clause out).
+
+### What it was
+
+Two records of this week say of their own tables that nothing in them was timed on x64 (c26, c27), and c29's were read on the M4 alone: a change to how one spelling of a loop compiles moves no bench case, so `bench-probe.yml` has nothing to time, and the figures were read by hand on one Apple processor. And c29 left open a select on a carried step's own path: a wrap the optimizer folds to a select (watr's `ifset`, speed tier; the source's own conditional at any level) stands on the path the cursor carries from pass to pass.
+
+### What landed
+
+**The loop probe** (scripts/loop-probe.mjs, bench/_loops, .github/workflows/loop-probe.yml). The sets under bench/_loops are small loops under their spellings (a delay line's cursor, a ring's step, a remainder): a module head, an `init`, and the bodies of `run`. A process compiles and times one set at one level with one tree's compiler, this tree and a base in turn round after round, and a kernel's figure is its least. The workflow runs it on any push to `probe/loops/**` against origin/main, and by hand with a base. Its floor, read by timing the tool's own commit against main (run 46679462113, a Xeon 8370C, 40 rows): every row within 0.4% of its base.
+
+A row is compared with its base in the same run, never with another row: the phase's two spellings compile to one module at level 2 (the same bytes), and read 0.656 and 0.717 in one run (46698798383) and 0.655 and 0.718 in the run before it (46684952688), each time in the one process.
+
+**A step compared in its own test** (src/type/interval-proof.js `steppedOf`). `if ((ph += 37) >= 1024) ph -= 1024` reads the name as its step left it: the walk took `++x` and `x++` so, and now `x += c` and `x -= c`. Before it the comparison refined nothing, the phase's hull ran to the word's end, and every read of the table by it was tested: 2.09 ns an element at level 2 on an EPYC 7763 where the statement form ran 0.65, 6.48 on a Xeon 8370C where 0.72.
+
+**A counter's wrap as a branch** (src/optimize/wrap-branches.js `branchWraps`, a tail pass after the rounds, off at the size tier). `(local.set $x (select Z S C))`, S the local stepped by a constant, C the step against a bound that is a constant or a local, Z what the wrap leaves (a constant, a local, the step and one of them added or subtracted), becomes a test of the step, teed into the local, with the wrap under it: the form `if (++p >= m) p -= m` has, which the laps read a ring's step in. A select is taken every pass, its compare and its choice on the path the local carries; a local that only steps by a constant wraps on its own period, which a branch predicts. Only where the constants say the wrap comes no oftener than a pass in eight, or the step is one where they do not say; a value that takes in data (a clamp, a checksum) keeps its select.
+
+It runs after the rounds are written: a round is written of passes that are statements, and taken before them the phase's loop was in no rounds.
+
+### Measured
+
+Against main, the least of five rounds, ns an element (the rows that moved; on the EPYC every other row of the three sets within 0.2% of its base in the same run):
+
+| | EPYC 7763, the head (46698798383) | EPYC 9V74, the next landing's branch, which holds the head (46704287297) | M4 Max, the head | Xeon 6973P-C, the wraps before the rounds (46680909606) |
+|---|---|---|---|---|
+| delay line, `p = p + 1 === M ? 0 : p + 1`, level 2 | 0.893 where 0.956 | 0.715 where 0.873 | 0.504 where 0.743 | 0.753 where 0.842 |
+| delay line, `p = p + 1 < M ? p + 1 : 0`, level 2 | 0.893 where 0.956 | 0.713 where 0.873 | 0.512 where 0.773 | 0.752 where 0.841 |
+| ring of 16, the ternary, level 2 | 0.956 where 1.004 | 0.839 where 0.880 | 0.680 where 0.764 | 0.588 where 0.833 |
+| phase, `ph += 37; if (ph >= 1024) ph -= 1024`, 'speed' | 0.670 where 0.951 | 0.559 where 0.835 | 0.343 where 0.789 | 0.592 where 0.785 |
+| phase, `if ((ph += 37) >= 1024) ph -= 1024`, level 2 | 0.717 where 2.092 | 0.569 where 1.707 | 0.358 where 0.953 | 0.503 where 5.654 |
+| the same, 'speed' | 0.745 where 2.355 | 0.625 where 1.690 | 0.465 where 1.092 | 0.590 where 5.604 |
+
+The Xeon's column is of an earlier order of the passes (the wraps taken before the rounds) and is kept for its direction on a second processor, not as a reading of what landed. The M4's is of the delay line's and the ring's sets, read in a stretch at a load average of 4 after a day of other sessions' load (15 to 88): its rows that did not move read 0.98 to 1.04 of their base.
+
+No bench case's bytes move: the 105 cases at both tiers, at the head against main.
+
+The spellings gate lists 22 gaps where 20: three cells of the ring's kernels are one op longer as a test and a set than as a select, at the times above.
+
+### Wrong, and put right
+
+**Two statements in this landing's commit messages are false.** `bde0c1e01`: "four of this week's records say of their own tables that nothing in them was timed on x64". Two do, in those words (c26, c27); c29's tables were read on one processor, which it says only of the remainder's forms. `9bd658f6e`: "the other spellings and both remainders' sets within 0.2%". The sets are the remainder's and the ring's, and the ring's ternary at level 2 moved too (the table above).
+
+**A clause no test needs.** Of sixteen parts taken out or changed one at a time, the sixteenth, that the step is no zero, changes nothing a program can see: out (`b6bc9abba`).
+
+### Open
+
+- The phase stepped in its own test is in no rounds at 'speed' (the rounds decline a body with an `if`, and watr's `ifset` leaves a test that tees): 0.745 where the statement form's 0.670 on the EPYC 7763, 0.625 where 0.559 on the 9V74, and on the M4 0.465 where 0.343, slower than the same spelling at level 2 (0.358). The 7763's run reads one module at 0.656 and 0.717, so its difference is not shown to be the rounds'; the 9V74's (which reads that module at 0.572 and 0.569) and the M4's are past their floors, and the cause is not read.
+- watr's `ifset` could decline a counter's wrap itself, and jz's pass go: it needs a release of watr.
+- Carried from c29: two parts of the tested points held by no test; the data-dependent remainder's form chosen on one processor; a cursor entered from a Number the program does not know.
+
+### Checked
+
+- test/wrap-branches.js: eleven shapes of the select rewritten and run against the select as written over 420 counts, bounds and entries each; sixteen that stay as written (the copy taken before the pass runs); a table read by a phase, a delay line under the conditional and a clamp against Node at every level, an instance of each a level; at levels 2 and 'speed' no select into the wrapped local, at 'size' and with the pass off the select, and the phase's loop in rounds all the same. test/counter-width.js: three rings stepped in their test, their reads untested.
+- Sixteen parts taken out or changed one at a time in a copy of the tree: twelve failed a test, three were pinned and fail one now (`b6bc9abba`), the sixteenth is the clause above.
+- The landing check on the head, green: 12.4 of 15 minutes at five processes, every leg inside its budget (listings 666 CPU seconds of 855, quick 696 of 892, quick-invariants 756 of 988, the bench's bytes 1,024 of 1,450), a load average of 4 at its start and 6 at its end.
+- CI on the pushed branch before main moved (`probe/loops/kp`). At 5c14f145f: `self-compile` green (46684952641), `test262` green (46684952576), `test` green but `claims` (46684952637). At the head, a clause and three cases later: `self-compile` green (46698798253: bootstrap and the hosted suite's six slices), `test262` green (46698798373), `examples-perf` green (46698798299), `test` green but `claims` (46698798252).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
