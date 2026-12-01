@@ -45,11 +45,11 @@ const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
 const NOT = new Map([['i32.eq', 'i32.ne'], ['i32.ne', 'i32.eq'], ['i32.lt_s', 'i32.ge_s'], ['i32.ge_s', 'i32.lt_s'], ['i32.lt_u', 'i32.ge_u'], ['i32.ge_u', 'i32.lt_u'],
   ['i32.gt_s', 'i32.le_s'], ['i32.le_s', 'i32.gt_s'], ['i32.gt_u', 'i32.le_u'], ['i32.le_u', 'i32.gt_u']])
 
-/** `x` stepped by a constant: `x + c` either order, `x - c`, c no zero. */
+/** `x` stepped by a constant: `x + c` either order, `x - c`. */
 const stepOf = (e, x) => {
   if (!isArr(e) || e.length !== 3 || (e[0] !== 'i32.add' && e[0] !== 'i32.sub')) return false
   const c = getOf(e[1], x) ? constOf(e[2]) : e[0] === 'i32.add' && getOf(e[2], x) ? constOf(e[1]) : null
-  return c !== null && c !== 0
+  return c !== null
 }
 
 /**
