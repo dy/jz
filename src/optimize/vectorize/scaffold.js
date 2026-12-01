@@ -449,7 +449,7 @@ const I32_MIN = -0x80000000, I32_MAX = 0x7fffffff
  * E or L leaves the word only where no strip may run past it (E above the word: none runs to
  * it; L below: none reaches it), so it is clamped into the word there, and `exact` says
  * whether it is the loop's own exit (no clamp, by a constant bound or the emitter's range of
- * the bound). A shift that may take the counter past the word on a strip (`i − 1 < n` near
+ * the bound), and `fits`, where that is not known of a local, the test that it is. A shift that may take the counter past the word on a strip (`i − 1 < n` near
  * −2^31, `i + 1 >= n` near 2^31) needs the emitter's range of the counter at the test to show
  * it cannot; `i + K < n` up from a positive K cannot (the strips stay below n − K).
  * E or L, when not the bound itself, is set ahead of the strips into a local of its own
@@ -474,7 +474,7 @@ export function stripScaffold(desc, opts, freshIdRef) {
   // the end as the test reads it: bound − k
   const k = shift - (rel === '<=' || rel === '>' ? 1 : 0)
   const setup = [], decls = []
-  let end, exact
+  let end, exact, fits = null
   if (isI32Const(bound)) {
     const v = constNum(bound) - k
     exact = v >= I32_MIN && v <= I32_MAX
@@ -485,14 +485,13 @@ export function stripScaffold(desc, opts, freshIdRef) {
     exact = !!r && r[0] - k >= I32_MIN && r[1] - k <= I32_MAX
     const name = `$__vend${freshIdRef.next++}`
     const v = ['i32.sub', cloneNode(bound), ['i32.const', k]]
-    setup.push(['local.set', name, exact ? v
-      : k > 0 ? ['select', v, ['i32.const', I32_MIN], ['i32.ge_s', cloneNode(bound), ['i32.const', I32_MIN + k]]]
-      : ['select', v, ['i32.const', I32_MAX], ['i32.le_s', cloneNode(bound), ['i32.const', I32_MAX + k]]]])
+    if (!exact) fits = k > 0 ? ['i32.ge_s', cloneNode(bound), ['i32.const', I32_MIN + k]] : ['i32.le_s', cloneNode(bound), ['i32.const', I32_MAX + k]]
+    setup.push(['local.set', name, exact ? v : ['select', v, ['i32.const', k > 0 ? I32_MIN : I32_MAX], fits]])
     decls.push(['local', name, 'i32'])
     end = ['local.get', name]
   }
   const boundLocal = isLocalGet(end) ? end[1] : null
   const body = loopNode.slice(3, incIdx)
   return { blockNode, blockLabel, loopNode, loopLabel, endIdx, incIdx, incVar: counter, exit, exitInfo: { ind: counter, bound: end },
-    bound: end, boundLocal, body, preamble, dir, setup, decls, exact, ...bodyFacts(body, counter) }
+    bound: end, boundLocal, body, preamble, dir, setup, decls, exact, fits, ...bodyFacts(body, counter) }
 }

@@ -53,7 +53,9 @@ const MEMOP_STORES = {
  *   for (i < N) a[i] = 0      →  memory.fill 0    (any element width)
  *   for (i < N) u8[i] = C     →  memory.fill C    (byte stores only)
  *
- * and the same loops counting down to a low end L, inclusive (`i >= L; i--`).
+ * and the same loops counting down to a low end L, inclusive (`i >= L; i--`), or to an end one off
+ * a local (`i <= n`, `i > k`: scaffold.js stripScaffold), where the end is the loop's own exit: by the
+ * local's range, or by a test of it ahead of the move (`fits`), the loop as written where it fails.
  *
  * V8 lowers memory.copy/fill to memmove/memset — typically several times the
  * throughput of even a SIMD lane loop, and a handful of bytes instead of one.
@@ -81,8 +83,8 @@ const MEMOP_STORES = {
  */
 export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
   // (the copy replaces the loop where its window is apart: the bound it reads is the loop's
-  // own exit, not a strips' end short of it, scaffold.js stripScaffold `exact`)
-  if (!bl || bl.preamble.length || bl.exact === false) return null   // no-preamble policy (was allowPreamble:false)
+  // own exit, not a strips' end short of it, scaffold.js stripScaffold `exact`, or is tested to be, `fits`)
+  if (!bl || bl.preamble.length || bl.exact === false && !bl.fits) return null   // no-preamble policy (was allowPreamble:false)
   const { loopNode, incVar, bound } = bl
   // Shape: [loop, $l, boundExit, (set,)? store, inc, br] — 1- or 2-statement body.
   if (loopNode.length !== 6 && loopNode.length !== 7) return null
@@ -184,9 +186,10 @@ export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
   if (tempName != null && srcM) finish.push(['local.set', tempName, [valNode[0], at(srcM, lastOff())]])
   if (tempName != null && srcM == null) finish.push(['local.set', tempName, cloneNode(valNode)])
 
-  let action
+  // the move, and for a copy the test that its windows are apart
+  let bulk, apart = null
   if (srcM == null) {
-    action = [['memory.fill', ['local.get', dstA], ['i32.const', fillByte], ['local.get', lenB]], ...finish]
+    bulk = [['memory.fill', ['local.get', dstA], ['i32.const', fillByte], ['local.get', lenB]], ...finish]
   } else {
     const srcA = `$__mc${id}_src`
     newLocalDecls.push(['local', srcA, 'i32'])
@@ -194,21 +197,30 @@ export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
     // Forward-loop ≡ memmove unless dst starts strictly inside (src, src+len); the loop
     // counting down unless src starts strictly inside (dst, dst+len).
     const [p, q] = down ? [srcA, dstA] : [dstA, srcA]
-    action = [['if',
-      ['i32.or',
-        ['i32.le_u', ['local.get', p], ['local.get', q]],
-        ['i32.ge_u', ['local.get', p], ['i32.add', ['local.get', q], ['local.get', lenB]]]],
-      ['then',
-        ['memory.copy', ['local.get', dstA], ['local.get', srcA], ['local.get', lenB]],
-        ...finish],
-      ['else', bl.blockNode]]]
+    apart = ['i32.or',
+      ['i32.le_u', ['local.get', p], ['local.get', q]],
+      ['i32.ge_u', ['local.get', p], ['i32.add', ['local.get', q], ['local.get', lenB]]]]
+    bulk = [['memory.copy', ['local.get', dstA], ['local.get', srcA], ['local.get', lenB]], ...finish]
   }
 
   // (a loop that leaves on `i <u bound` runs nothing from a negative i: neither does the copy)
-  const entered = down ? ['i32.ge_s', ['local.get', incVar], boundC()] : ['i32.lt_s', ['local.get', incVar], boundC()]
-  const unsigned = !down && bl.exit.op === 'i32.lt_u'
+  const reached = down ? ['i32.ge_s', ['local.get', incVar], boundC()] : ['i32.lt_s', ['local.get', incVar], boundC()]
+  const entered = !down && bl.exit.op === 'i32.lt_u' ? ['i32.and', ['i32.ge_s', ['local.get', incVar], ['i32.const', 0]], reached] : reached
+  // An end that is the loop's own exit only where its local fits (`fits`): the loop as written where it does
+  // not, and where the windows meet, the one loop for both (the chooser weighs a lift by the loops it adds).
+  if (bl.exact === false) {
+    const out = `$__mc${id}_out`, slow = `$__mc${id}_slow`
+    return { wrapper: ['block', out,
+      ['block', slow,
+        ['br_if', slow, ['i32.eqz', cloneNode(bl.fits)]],
+        ['br_if', out, ['i32.eqz', entered]],
+        ...setup,
+        ...(apart ? [['br_if', slow, ['i32.eqz', apart]]] : []),
+        ...bulk,
+        ['br', out]],
+      bl.blockNode], newLocalDecls, ordered: true }
+  }
   const wrapper = ['block',
-    ['if', unsigned ? ['i32.and', ['i32.ge_s', ['local.get', incVar], ['i32.const', 0]], entered] : entered,
-      ['then', ...setup, ...action]]]
+    ['if', entered, ['then', ...setup, ...(apart ? [['if', apart, ['then', ...bulk], ['else', bl.blockNode]]] : bulk)]]]
   return { wrapper, newLocalDecls, ordered: true }
 }

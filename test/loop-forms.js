@@ -11,6 +11,9 @@ import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { compile, jz, jzWat, oracle, funcWat } from './util.js'
 import { sample, sampled } from './_population.js'
+import encodeWat from 'watr/compile'
+import parseWat from 'watr/parse'
+import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
 
 const SIMD = /v128|[if](?:8x16|16x8|32x4|64x2)\./
 // One program over three arrays of a type, its kernel `k` taking the bound from the array (the
@@ -175,6 +178,66 @@ test('loop forms: a copy or a fill counting down moves its bytes at once', () =>
       want.init(); got.init()
       is(got.k(), want.k(), `${T} ${name}: k at ${optimize}`)
       is(got.check(), want.check(), `${T} ${name}: memory at ${optimize}`)
+    }
+  }
+})
+
+// An end one off a local (`i > lo`, `i + 1 < hi`: the strips' end, lo + 1 or hi - 1) is the loop's own exit only
+// where that sum stays a word. The move is made under a test that it does (scaffold.js `fits`), and the loop as
+// written runs where it does not.
+test('loop forms: a copy or a fill to an end one off a local moves its bytes at once', () => {
+  if (belowOpt(2)) return
+  const kernel = (body) => `const a = new Float64Array(64), b = new Float64Array(64), c = new Uint8Array(64)
+export let init = () => { for (let i = 0; i < 64; i++) { a[i] = (i * 37 % 23) - 11; b[i] = i % 7; c[i] = i * 5 % 9 } }
+export let k = (hiIn, loIn) => { const hi = hiIn | 0, lo = loIn | 0; ${body} }
+export let check = () => { let h = 0; for (let i = 0; i < 64; i++) h = (h * 31 + a[i] * 3 + b[i] + c[i] * 7) % 1000003; return h }`
+  // copies, fills, and copies in place a move answers (a shift toward where the loop goes) and does not (one
+  // against it: the windows meet, and the loop runs); the counter read after
+  for (const body of [
+    'let i = hi; for (; i > lo; i--) b[i] = a[i]; return i',
+    'let i = hi; for (; i > lo; i--) b[i] = 0; return i',
+    'let i = hi; for (; i > lo; i--) c[i] = 7; return i',
+    'let i = hi; for (; i > lo; i--) a[i + 1] = a[i]; return i',
+    'let i = hi; for (; i > lo; i--) a[i] = a[i + 1]; return i',
+    'let i = 0; for (; i + 1 < hi; i++) b[i] = a[i]; return i',
+    'let i = 0; for (; i + 1 < hi; i++) b[i] = 0; return i',
+    'let i = 0; for (; i + 1 < hi; i++) a[i] = a[i + 1]; return i',
+    'let i = 0; for (; i + 1 < hi; i++) a[i + 1] = a[i]; return i',
+  ]) {
+    const src = kernel(body), want = oracle(src)
+    for (const optimize of levels(2, 3)) {
+      const m = jzWat(src, { optimize }), got = m.exports
+      ok(/memory\.(copy|fill)/.test(funcWat(m.wat, 'k')), `${body}: a bulk move at ${optimize}`)
+      for (const [hi, lo] of [[40, 3], [40, 39], [40, 40], [40, 41], [5, -1], [62, 0], [0, 0], [2147483647, 2147483647], [3, 2147483647], [-2147483648, -2147483648], [40, -2147483648], [70, 3], [40, -5]]) {
+        want.init(); got.init()
+        is(got.k(hi, lo), want.k(hi, lo), `${body}: k(${hi}, ${lo}) at ${optimize}`)
+        is(got.check(), want.check(), `${body}: memory after k(${hi}, ${lo}) at ${optimize}`)
+      }
+    }
+  }
+  // The test that the end fits, on the lift itself: a loop that reads no length (the emitter's own guard of the
+  // arrays' ends holds a counter at the word's top out of the copy above). From `lo` at the word's top no pass
+  // runs; a move to the end clamped there would take the element one below the arrays.
+  compile('export const ready = () => 0')
+  const at = (p) => `(i32.add (local.get $${p}) (i32.shl (local.get $i) (i32.const 3)))`
+  {
+    const source = `(module (memory (export "memory") 1)
+      (func (export "f") (param $i i32) (param $lo i32) (param $d i32) (param $s i32) (result i32)
+        (block $break (loop $loop
+          (br_if $break (i32.eqz (i32.gt_s (local.get $i) (local.get $lo))))
+          (f64.store ${at('d')} (f64.load ${at('s')}))
+          (local.set $i (i32.sub (local.get $i) (i32.const 1))) (br $loop)))
+        (local.get $i)))`
+    const tree = parseWat(source)
+    vectorizeLaneLocal(tree.find(n => n[0] === 'func'), {})
+    ok(/memory\.(copy|fill)/.test(JSON.stringify(tree)), 'the loop is a bulk move')
+    const build = (t) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(t))).exports
+    const scalar = build(parseWat(source)), lifted = build(tree)
+    const MAX = 2147483647
+    for (const [i, lo] of [[20, 3], [20, 19], [20, 20], [20, 21], [0, -1], [MAX, MAX], [MAX, MAX - 1], [5, MAX], [-2147483648, -2147483648]]) {
+      for (const e of [scalar, lifted]) new Float64Array(e.memory.buffer, 0, 1024).set(Float64Array.from({ length: 1024 }, (_, j) => j * 1.5 + 1))
+      is(lifted.f(i, lo, 1024, 4096), scalar.f(i, lo, 1024, 4096), `the counter after f(${i}, ${lo})`)
+      is(Array.from(new Float64Array(lifted.memory.buffer, 0, 1024)), Array.from(new Float64Array(scalar.memory.buffer, 0, 1024)), `memory after f(${i}, ${lo})`)
     }
   }
 })
