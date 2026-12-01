@@ -368,10 +368,17 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // innermost last: a value written by `=` hulls in, a step (`++`, `+=`)
   // marks the name as riding on itself (loopFixpoint's assigned hulls).
   const assigned = []
-  const noteAssigned = (name, plain) => {
+  // (and the constants each name is tested equal to there: loopFixpoint's tested points)
+  const notePoint = (name, K) => {
+    for (const a of assigned) { let s = a.points.get(name); if (!s) a.points.set(name, s = new Set()); s.add(K) }
+  }
+  const noteAssigned = (name, plain, way = 0) => {
     const v = env.get(name) ?? null
     for (const a of assigned) {
-      if (!plain) { a.steps.add(name); continue }
+      // (a step, and the way it went: up, down, or either where its amount's sign is not known)
+      if (!plain) { a.steps.add(name); if (way >= 0) a.rises.add(name); if (way <= 0) a.falls.add(name); continue }
+      // (and the constants it was assigned, least and most: a reset's)
+      if (v && v.int && v.lo === v.hi) { const r = a.resets.get(name); a.resets.set(name, r ? [Math.min(r[0], v.lo), Math.max(r[1], v.lo)] : [v.lo, v.lo]) }
       const p = a.values.get(name)
       a.values.set(name, p === undefined ? v : p && v ? nrJoin(p, v) : null)
     }
@@ -587,6 +594,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // A known integer of finite ends proves `name ± c` exact; a fresh full-i32
     // seed does not, so only bare-name comparisons seed.
     const known = valueOf(l)
+    // (a name of known numbers against a number: `==` is `===` there, no conversion to run)
+    if (known && (op === '==' || op === '!=')) op = op === '==' ? '===' : '!=='
+    if (assigned.length && NEGATED[op] && R.int && R.lo === R.hi) notePoint(l, R.lo - bias)
     const v = known ?? (seedUnknown && !bias ? fullI32Range(l) : null)
     if (!v) return null
     if (bias) {
@@ -820,18 +830,22 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     let last = null
     const walkFrom = (m) => {
       if (last && last.from.size === m.size && [...m].every(([k2, v2]) => nrEqual(last.from.get(k2), v2))) return restore(last.end)
-      restore(m); seedFn(); walkPass()
+      restore(m); seed(); walkPass()
       last = { from: new Map(m), end: new Map(env) }
     }
     // (the head's entry state is the seeded one: a seed is a theorem of every
     // head state, the first among them, so a seeded counter is no name the
     // join widens)
-    seedFn()
+    const before = new Map(env)
+    // (a seed states what its caller proved of every head state: a hull this fixpoint proved tighter stands under it)
+    const tight = new Map()
+    const seed = () => { seedFn(); for (const [k2, t] of tight) { const v = env.get(k2); if (v) env.set(k2, meet(v, t)) } }
+    seed()
     const entryEnv = new Map(env)
     const prevRec = recording
     const plain = !recording && steps > budget
     recording = false
-    const writes = { values: new Map(), steps: new Set() }
+    const writes = { values: new Map(), steps: new Set(), rises: new Set(), falls: new Set(), points: new Map(), resets: new Map() }
     assigned.push(writes)
     walkPass()                                          // pass A: discovery
     const stepEnv = new Map(env)
@@ -918,6 +932,61 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         failed.clear()
       }
     }
+    // TESTED POINTS: a name the loop tests against a constant and takes back by it: one it assigns, or steps both
+    // ways (a ring's cursor, `p = p + 1 === M ? 0 : p + 1`, `p++; if (p >= M) p = 0`, `if (++p >= M) p -= M`; a
+    // clamp, `x += d; if (x > 255) x = 255`). A test of equality takes one point out, which clamps nothing of a hull
+    // that runs past it, and a caller's seed of a cursor's budget, its trips, stands whatever the loop's own test
+    // would leave: where the hull that ends at the point, or one short of it, may be closed under the loop. The
+    // candidates, the tighter first, two an end at most, are verified by walking the loop from them.
+    if (writes.points.size && !plain) {
+      const ends = new Map()
+      for (const [k2, j] of joined) {
+        const points = writes.points.get(k2), e = wordSpan(before.get(k2)), b = wordSpan(stepEnv.get(k2))
+        if (!j || !points || !e || !b || !(writes.values.has(k2) || writes.rises.has(k2) && writes.falls.has(k2))) continue
+        const top = Math.max(e[1], b[1]), bottom = Math.min(e[0], b[0]), his = [], los = []
+        for (const K of [...points].sort((x, y) => x - y)) {
+          if (K - 1 >= top) his.push(K - 1)
+          if (K >= top) his.push(K)
+          if (K <= bottom) los.unshift(K)
+          if (K + 1 <= bottom) los.unshift(K + 1)
+        }
+        // (an end no point stands beyond: the entry's own first, since the first pass walks an arm no entry reaches
+        // too, `p === 0 ? M - 1 : p - 1` from 0; then the first pass's and the constants the loop assigned, a
+        // reset below an entry inside its ring)
+        const r = writes.resets.get(k2)
+        if (!his.length) for (const x of [e[1], Math.max(top, r ? r[1] : top)]) if (!his.includes(x)) his.push(x)
+        if (!los.length) for (const x of [e[0], Math.min(bottom, r ? r[0] : bottom)]) if (!los.includes(x)) los.push(x)
+        ends.set(k2, { his, los })
+      }
+      // A failed name that takes no candidate is unknown from here on, as it is below; a pass holds the names
+      // settled so far and the ones it tries, and a name that does not hold is dropped and the pass walked again,
+      // so the names a pass settles were verified under one another and under nothing that failed.
+      const base = new Map(joined), settled = new Map(), pending = new Map(ends)
+      for (const k2 of failed) if (!ends.has(k2)) base.delete(k2)
+      for (const [l, h] of ends.size ? [[0, 0], [0, 1], [1, 0], [1, 1]] : []) {
+        const tried = new Map()
+        for (const [k2, { his, los }] of pending) {
+          if ((l || h) && l >= los.length && h >= his.length) continue
+          const j = joined.get(k2), lo = Math.max(j.lo, los[Math.min(l, los.length - 1)]), hi = Math.min(j.hi, his[Math.min(h, his.length - 1)])
+          if ((lo > j.lo || hi < j.hi) && lo <= hi && lo >= I32_MIN && hi <= I32_MAX) tried.set(k2, nrInts(lo, hi))
+        }
+        while (tried.size) {
+          const trial = new Map(base)
+          for (const k2 of pending.keys()) if (failed.has(k2) && !tried.has(k2)) trial.delete(k2)
+          tight.clear()
+          for (const [k2, t] of [...settled, ...tried]) { trial.set(k2, t); tight.set(k2, t) }
+          last = null
+          walkFrom(trial)
+          for (const [k2, t] of settled) if (!holds(k2, t)) settled.delete(k2)
+          const lost = [...tried.keys()].filter(k2 => !holds(k2, tried.get(k2)))
+          if (!lost.length && settled.size + tried.size === tight.size) { for (const [k2, t] of tried) { settled.set(k2, t); pending.delete(k2) } break }
+          for (const k2 of lost) tried.delete(k2)
+        }
+      }
+      tight.clear()
+      last = null
+      for (const [k2, t] of settled) { joined.set(k2, t); tight.set(k2, t); failed.delete(k2) }
+    }
     for (const k2 of failed) joined.delete(k2)
     // ASSIGNED HULLS: a name the join widened (to a word's end, or to a bit
     // field), written only by `=` (`best = j` under a test), holds its entry
@@ -968,7 +1037,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     tighten?.(joined)
     recording = prevRec
-    restore(joined); seedFn()
+    restore(joined); seed()
     const lcF = walkPass()                              // FINAL: record on the stable env
     // exit state, where the condition failed:
     //  - default: the head invariant (joined) — sound for any trip count.
@@ -1624,14 +1693,17 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         // accumulator keeps a computable back-edge for the loop fixpoint
         // (cond-clamped by the widening join); anything else is unknown
         const cur = valueOf(n[1])
-        let nv = null
-        if (op === '++' || op === '--') nv = cur && nrBinary(op === '++' ? '+' : '-', cur, nrPoint(1))
-        else if (op === '+=' || op === '-=') { const a = ev(n[1]), v = ev(n[2]); logStep(n, v); nv = nrBinary(op[0], a, v) }
+        let nv = null, way = 0
+        if (op === '++' || op === '--') { nv = cur && nrBinary(op === '++' ? '+' : '-', cur, nrPoint(1)); way = op === '++' ? 1 : -1 }
+        else if (op === '+=' || op === '-=') {
+          const a = ev(n[1]), v = ev(n[2]); logStep(n, v); nv = nrBinary(op[0], a, v)
+          way = !v || v.nan ? 0 : v.lo >= 0 ? (op === '+=' ? 1 : -1) : v.hi <= 0 ? (op === '+=' ? -1 : 1) : 0
+        }
         else if (ARITH.has(op.slice(0, -1))) nv = ev([op.slice(0, -1), n[1], n[2]])
         else for (let k = 2; k < n.length; k++) visit(n[k])
         setEnv(n[1], nv)
         recordWrite(n, nv)
-        if (assigned.length) noteAssigned(n[1], false)
+        if (assigned.length) noteAssigned(n[1], false, way)
       }
       else {
         visit(n[1])   // records the member-write access proof (`out[idx] = …`)

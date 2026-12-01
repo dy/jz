@@ -909,3 +909,65 @@ test('counter width: a counter a `for` found declared keeps its range past the l
   ok(lifted('let w = a.length - 4; for (; w >= 0; w--) b[w] = a[w]; return w', /memory\.copy/), 'from a length: a bulk move')
   ok(lifted('let w = 60; for (; w >= 0; w--) o[w] = a[w] * 0.5 + b[w]; return w', /f64x2/), 'a map, its counter read after: in lanes')
 })
+
+// A cursor a loop steps and resets where it is tested equal to a constant (`p = p + 1 === M ? 0 : p + 1`,
+// `p++; if (p === M) p = 0`): the test takes one point out, which bounds nothing of a hull open past it, and the
+// hull that ends at the point is closed under the loop. The loop's fixpoint tries it (type/interval-proof.js
+// loopFixpoint, tested points): the cursor is a word and its reads of the ring are in bounds.
+test('counter width: a cursor reset where it is tested equal to a constant stays in its ring', () => {
+  const pre = `const M = 16
+    const ring = new Float64Array(M), x = new Float64Array(64)
+    const fill = () => { for (let j = 0; j < 64; j++) x[j] = (j * 7 % 13) - 6; for (let j = 0; j < M; j++) ring[j] = 0 }`
+  const RINGS = [
+    'p = p + 1 === M ? 0 : p + 1',
+    'p = p + 1 == M ? 0 : p + 1',
+    'p = p === M - 1 ? 0 : p + 1',
+    'p = p + 1 !== M ? p + 1 : 0',
+    'p++; if (p === M) p = 0',
+    'p += 1; if (p == M) p = 0',
+    'if (++p === M) p = 0',
+    // (the reset is to another place, and the point another than the ring's size: a ring of fewer slots)
+    'p++; if (p === M) p = 3',
+    'p++; if (p === 8) p = 0',
+    // (down to a point below)
+    'p--; if (p === -1) p = M - 1',
+    'p = p === 0 ? M - 1 : p - 1',
+    'p = p - 1 === -1 ? M - 1 : p - 1',
+    // (a test of order: the loop's own budget for the cursor, its trips, stood over what the test leaves)
+    'p++; if (p >= M) p = 0',
+    'p += 1; if (p > M - 1) p = 0',
+    'if (++p >= M) p -= M',
+    'p++; if (p >= M) p -= M',
+    'p += 3; if (p >= M) p -= M',
+    'p = p > 0 ? p - 1 : M - 1',
+    'p--; if (p < 0) p += M',
+  ]
+  // (no ring: a step of two passes the point, a point the cursor starts beyond, a reset out of the array)
+  const OPEN = ['p += 2; if (p === M + 1) p = 0', 'p++; if (p === -5) p = 0', 'p++; if (p === 4) p = 40']
+  const loop = (ring, entry) => `${pre}
+    export function f(n, p0) { fill(); let p = ${entry}, s = 0; for (let i = 0; i < n; i++) { s += x[i] - (ring[p] === undefined ? 1000 : ring[p]); ring[p] = x[i]; ${ring} } return [s, p, ring[3], ring[15]] }`
+  for (const ring of [...RINGS, ...OPEN]) {
+    // (entered from a literal, the form the fixpoint tries a hull for; and from a parameter, any Number)
+    compare(loop(ring, '0'), [[0, 0], [1, 0], [15, 0], [16, 0], [17, 0], [40, 0], [64, 0]])
+    compare(loop(ring, '5'), [[0, 0], [11, 0], [12, 0], [64, 0]])
+    compare(loop(ring, 'p0'), [[0, 0], [40, 0], [64, 5], [64, 15], [64, 16], [64, -1], [64, 17], [20, 2.5]])
+  }
+  // a `while` over the same cursors, and a cursor two loops share
+  for (const ring of RINGS.slice(0, 5)) compare(`${pre}
+    export function f(n) { fill(); let p = 0, s = 0, i = 0; while (i < n) { s += x[i & 63] - ring[p]; ring[p] = x[i & 63]; ${ring}; i++ } for (let k = 0; k < 5; k++) { s += ring[p]; ${ring} } return [s, p] }`, [[0], [1], [16], [33], [200]])
+  if (onKernel()) return
+  // the ring's reads are in bounds: no conversion of the cursor and no test of it against the length
+  const tests = (src) => count(findFunc(parse(src, { level: 2 }), '$f'), n => n[0] === 'i32.lt_u' || /trunc_sat/.test(n[0]) || n[0] === 'f64.eq')
+  const plain = (ring) => `const M = 16
+    const ring = new Float64Array(M), x = new Float64Array(64), y = new Float64Array(64)
+    export function f() { let p = 0, s = 0; for (let i = 0; i < 64; i++) { s += x[i] - ring[p]; ring[p] = x[i]; y[i] = s; ${ring} } return y[63] }`
+  for (const ring of RINGS) is(tests(plain(ring)), 0, `${ring}: the cursor a word, its reads untested`)
+  for (const ring of OPEN) ok(tests(plain(ring)) > 0, `${ring}: no ring, its reads tested`)
+  // two cursors of one loop, the second entered above where it is reset to; a phase stepped past its table's end
+  const two = `const a = new Float64Array(16), b = new Float64Array(32)
+    export function f(n) { let p = 0, q = 5, s = 0; for (let i = 0; i < n; i++) { s += a[p] * b[q]; a[p] = i; b[q] = s; if (++p === 16) p = 0; q++; if (q >= 32) q = 0 } return [s, p, q] }`
+  const phase = `const t = new Float64Array(1024)
+    export function f(n) { let ph = 0, s = 0; for (let i = 0; i < n; i++) { s += t[ph]; t[ph] = i; ph += 37; if (ph >= 1024) ph -= 1024 } return [s, ph] }`
+  // (counted to a literal: a parameter's bound is converted, which the count of tests would take for one)
+  for (const src of [two, phase]) { compare(src, [[0], [1], [33], [100], [4096]]); is(tests(src.replace('i < n', 'i < 4096')), 0, 'each cursor in its ring') }
+})
