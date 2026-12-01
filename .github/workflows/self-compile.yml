@@ -36,12 +36,14 @@ jobs:
   # from the same tree alone). In one job the suite outgrew four hours on the slower runners
   # (run 43869637359, cancelled).
   #
-  # What it cost with a build a job (runs of 2026-12-01): the build 625 s; six slices and one
-  # job of the four parts took 216 to 236 job-minutes and 47 to 55 minutes, the longest a
-  # slice on a slow runner (46678278648, 46698798253); ten slices and two jobs of the parts,
-  # each building, 318 job-minutes and 32 minutes (46726998466). The runner pool is the
-  # account's and the battery's other workflows wait on it, so the minutes count as the
-  # longest job does: one build takes ten of each job's out.
+  # What it costs (runs of 2026-12-01). With a build a job, 625 s of each: six slices and one
+  # job of the four parts, 216 to 236 job-minutes and 47 to 55 minutes, the longest a slice on
+  # a slow runner (46678278648, 46698798253); ten slices and two jobs of the parts, 318
+  # job-minutes and 32 minutes (46726998466). On one build: 203 job-minutes and 35 minutes
+  # (46736975322), the kernel 12 and then a slice 10 to 22. The runner pool is the account's
+  # and the battery's other workflows wait on it, so the minutes count as the longest job
+  # does. A slice is no shorter than its dearest file (try-population, 1,319 s of the 22-minute
+  # slice on that run): more slices would not cut the longest.
   kernel:
     runs-on: ubuntu-latest
     timeout-minutes: 45
