@@ -128,9 +128,8 @@ const same = (a, b) => Array.isArray(a) ? Array.isArray(b) && a.length === b.len
 const show = v => JSON.stringify(v, (k, x) => Object.is(x, -0) ? '-0' : typeof x === 'number' && !isFinite(x) ? String(x) : x).slice(0, 200)
 
 // The entry's functions: `$f`, its export wrapper and its element-kind variants.
-// (an i64 constant parses as a BigInt, which no JSON holds)
 const hasSimd = (tree, entry) => tree.some(n => Array.isArray(n) && n[0] === 'func' &&
-  (n[1] === '$' + entry || String(n[1]).startsWith(`$${entry}$`)) && SIMD.test(JSON.stringify(n, (k, x) => typeof x === 'bigint' ? String(x) : x)))
+  (n[1] === '$' + entry || String(n[1]).startsWith(`$${entry}$`)) && SIMD.test(JSON.stringify(n)))
 
 // A program at a level: what each call answers, the ops of the loops entered
 // at instantiation and by each call, whether each ran a trip, and whether the
