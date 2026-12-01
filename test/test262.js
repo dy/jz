@@ -6,6 +6,8 @@
  *   node test/test262.js --quick          # run first 100 per category
  *   node test/test262.js --filter=String  # only run String tests
  *   node test/test262.js --jobs=2         # override the worker count (JZ_TEST_JOBS)
+ *   node test/test262.js --slice=1/4 --tally=t/1.json   # one arc of four, its counts written (a CI job each)
+ *   node test/test262.js --join=t         # the arcs' tallies gated as one run, nothing run
  *
  * Requires: test262 checkout at ./test262 (auto-cloned if missing).
  *
@@ -21,7 +23,7 @@ import { AUDITED_OUT } from './test262-out.js'
 import { join, relative } from 'path'
 import { isMainThread } from 'worker_threads'
 import { collect } from './_gc.js'
-import { TEST262, LOCK, FILTER, ensureTest262, walk, countJs, ASYNC_DONE_SHIM, runWorker, fanOut } from './_test262.js'
+import { TEST262, LOCK, FILTER, SLICE, TALLY, JOIN, arcOf, joinTallies, ensureTest262, walk, countJs, ASYNC_DONE_SHIM, runWorker, fanOut } from './_test262.js'
 
 const ROOT = join(import.meta.dirname, '..')
 if (isMainThread) ensureTest262()
@@ -1021,10 +1023,15 @@ else {
   // Main: collect work, fan out to a worker pool, aggregate
   const languageTest262Files = countJs(testDir)
   const allTest262Files = countJs(join(TEST262, 'test'))
-  const { work, dirSkip } = collectWork()
+  const { work: all, dirSkip } = collectWork()
+  // (an arc runs its share and holds no test of the whole; the directories skipped unread are the first arc's,
+  // and the joined run's own)
+  const work = arcOf(all)
+  if (SLICE && SLICE.i !== 1) for (const subdir in dirSkip) delete dirSkip[subdir]
 
   const t0 = Date.now()
-  const chunkResults = await fanOut(import.meta.filename, work)
+  const chunkResults = JOIN ? joinTallies(JOIN, all.length) : await fanOut(import.meta.filename, work)
+  if (TALLY) writeFileSync(TALLY, JSON.stringify({ i: SLICE?.i ?? 1, n: SLICE?.n ?? 1, of: all.length, files: work.length, chunks: chunkResults }) + '\n')
 
   // Merge worker tallies with the dir-level skips counted during collection.
   const perDir = Object.create(null)
@@ -1124,7 +1131,8 @@ else {
     console.error(`\nFAIL: ${xpasses.length} test(s) in EXPECTED_FAIL now pass — prune them (listed above).`)
     process.exit(1)
   }
-  if (!QUICK && !FILTER) {
+  if (SLICE) console.log(`\narc ${SLICE.i} of ${SLICE.n}: the pass floor and the accepted-negative ledger are held over the arcs joined (--join)`)
+  if (!QUICK && !FILTER && !SLICE) {
     const baseline = Number(process.env.JZ_TEST262_BASELINE) || LOCK.language
     if (results.pass < baseline) {
       console.error(`\nFAIL: pass count ${results.pass} below baseline ${baseline}`)

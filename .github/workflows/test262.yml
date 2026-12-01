@@ -20,8 +20,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  test262-language:
+  # The language suite dealt over six jobs, an arc each (every sixth file, so the heavy
+  # directories spread over them), an hour and twenty minutes of one job otherwise. An arc is
+  # red on a failure or an unexpected pass of its own; the pass floor and the accepted-negative
+  # ledger are held over the six joined, below.
+  language-arc:
+    name: test262-language ${{ matrix.arc }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arc: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,6 +50,36 @@ jobs:
         with:
           path: test/test262
           key: test262-pinned-v1
+      - name: Run test262 language suite, arc ${{ matrix.arc }} of ${{ strategy.job-total }}
+        run: npm run test:262 -- --slice=${{ matrix.arc }}/${{ strategy.job-total }} --tally=tally-${{ matrix.arc }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test262-language-${{ matrix.arc }}
+          path: tally-${{ matrix.arc }}.json
+          retention-days: 3
+
+  test262-language:
+    needs: language-arc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - name: Cache test262 corpus
+        id: cache-test262
+        uses: actions/cache@v4
+        with:
+          path: test/test262
+          key: test262-pinned-v1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test262-language-*
+          path: tallies
+          merge-multiple: true
       # Baseline lives in test/test262-baseline.json (audit-#12 item 3 — one
       # committed lock for both the language and built-ins runners, same as
       # the built-ins job below). The runner gates on FOUR guards: in-scope
@@ -48,9 +87,10 @@ jobs:
       # EXPECTED_FAIL entries), the `language` pass-count ratchet, and the
       # `negAcceptCeiling` ratchet (downward-only). JZ_TEST262_BASELINE can
       # still override the file's `language` floor for a one-off CI
-      # diagnostic run.
-      - name: Run test262 language suite
-        run: npm run test:262
+      # diagnostic run. Nothing runs here: the six arcs' tallies are read as
+      # one run's (--join refuses a missing arc, or arcs of another dealing).
+      - name: Gate the six arcs as one run
+        run: npm run test:262 -- --join=tallies
 
   test262-builtins:
     runs-on: ubuntu-latest

@@ -40,6 +40,28 @@ export function ensureTest262(pin = LOCK.corpus) {
 
 export const FILTER = process.argv.find(a => a.startsWith('--filter='))?.split('=')[1]
 const JOBS_ARG = process.argv.find(a => a.startsWith('--jobs='))?.slice(7)
+// A run dealt over CI's jobs. `--slice=<i>/<n>` keeps every n-th file from the i-th: an arc, the heavy
+// directories spread over the arcs as fanOut spreads them over workers. `--tally=<file>` writes what a run
+// counted, and `--join=<dir>` reads every arc's tally there in place of running, to be gated as one run.
+const SLICE_ARG = process.argv.find(a => a.startsWith('--slice='))?.slice(8)
+export const SLICE = SLICE_ARG == null ? null : (() => {
+  const [i, n] = SLICE_ARG.split('/').map(Number)
+  if (!(Number.isInteger(i) && Number.isInteger(n) && i >= 1 && i <= n)) throw new Error(`--slice=${SLICE_ARG}: takes <i>/<n>, i from 1 to n`)
+  return { i, n }
+})()
+export const TALLY = process.argv.find(a => a.startsWith('--tally='))?.slice(8)
+export const JOIN = process.argv.find(a => a.startsWith('--join='))?.slice(7)
+export const arcOf = work => SLICE ? work.filter((_, k) => k % SLICE.n === SLICE.i - 1) : work
+// The arcs' tallies under `dir`, as the results of one run's workers: every arc of one dealing of `files` files.
+export function joinTallies(dir, files) {
+  const tallies = readdirSync(dir).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(dir, f), 'utf8')))
+  const n = tallies[0]?.n, arcs = new Set(tallies.map(t => t.i))
+  if (!tallies.length || tallies.length !== n || arcs.size !== n || tallies.some(t => t.n !== n || t.of !== files))
+    throw new Error(`--join=${dir}: ${tallies.length} tallies (arcs ${[...arcs].sort((a, b) => a - b).join(', ')}) of ${n ?? '?'}, dealt of ${tallies.map(t => t.of).join(', ')} files where this checkout has ${files}`)
+  const ran = tallies.reduce((sum, t) => sum + t.files, 0)
+  if (ran !== files) throw new Error(`--join=${dir}: the arcs ran ${ran} files of ${files}`)
+  return tallies.flatMap(t => t.chunks)
+}
 
 export function* walk(dir) {
   try {
