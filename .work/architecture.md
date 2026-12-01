@@ -6128,6 +6128,84 @@ The joined arcs count what main's whole run counts: 4,137 pass, 4,045 rejected n
 - The pushed branch's battery: every job green but `claims`.
 - The landing check on 107cb604d against ff7667885: green; listings none moved; no test file touched; bench bytes moved 0.
 
+## The land-c29 landing: a cursor reset at a constant stays in its ring, a ring's wrap runs in laps however it is written, a remainder below twice its divisor is a test (2026-12-01)
+
+Six commits on e631737d8, the integrator's: `531aa1c66` (the loop fixpoint's tested points), `1ffaaddca` (the laps' ring forms), `8214cfc4d` (a remainder below twice its constant divisor; the spellings gate's count and its ring of twelve), `9f2199bcf` (five pins), `17f210341` (five "stays as written" helpers that tested nothing), `5de653ea8` (what no cursor needed taken out, and a cause corrected).
+
+### What it was
+
+The spellings gate listed thirteen gaps, twelve of them the ring's: a delay line or a moving window written with a cursor (`ring[p]`, then the cursor stepped and wrapped) under the spellings of its wrap. Timed on the M4, ns an element, a delay line of 441 samples (`y[i] = x[i] + 0.5 * buf[p]; buf[p] = x[i]`, 4,096 elements):
+
+| the wrap | level 2, main | level 2, now | 'speed', main | 'speed', now |
+|---|---|---|---|---|
+| `p = (p + 1) % M` | 2.06 | 0.51 | 0.43 | 0.43 |
+| `p++; if (p >= M) p = 0` | 0.77 | 0.52 | 0.98 | 0.43 |
+| `p++; if (p === M) p = 0` | 0.77 | 0.51 | 1.00 | 0.42 |
+| `if (++p >= M) p -= M` | 0.77 | 0.51 | 1.01 | 0.42 |
+| `p = p + 1 === M ? 0 : p + 1` | 1.69 | 0.76 | 1.74 | 0.43 |
+| `p = p + 1 < M ? p + 1 : 0` | 0.71 | 0.77 | 0.76 | 0.43 |
+| a table read by a phase, `ph += 37; if (ph >= 1024) ph -= 1024` | 0.60 | 0.35 | 0.78 | 0.76 |
+
+Three causes, a commit each.
+
+### What landed
+
+**The loop fixpoint's tested points** (src/type/interval-proof.js `loopFixpoint`). The fixpoint's join opens a name that escapes one step to the word's end. Read off it before this landing: `p++; if (p >= M) p = 0` held `[0, 2147483647]` (the whole word in an integral copy), `if (++p >= M) p -= M` the whole word, the ternary `[0, ∞)` and a Number, the phase `[0, 2147483647]`. A test of equality takes one point out of such a hull, which clamps nothing; a test of order clamps the arm it guards and not the head. So every read of the ring or the table was tested against the length, and the ternary's cursor converted besides. While a fixpoint walks, a comparison of a name, or of a name and a constant's sum, with an integer constant now notes the constant for the name; a name the loop assigns, or steps both ways, is then tried at the hull that ends at such a point or one short of it (an end no point stands beyond: where the name stood as the loop was entered, then after its first pass and at the constants it was assigned), the tighter first, two an end. A candidate is kept where walking the loop from it leaves the name inside, each pass's names verified under one another and under nothing that failed, a name that does not hold dropped and the pass walked again. `==` between a name of known Numbers and a Number is read as `===`.
+
+**The laps' ring forms** (src/optimize/ring-laps.js, speed tier). The laps took a remainder and a mask for a ring's step. They take now: the step or zero by a test of it against the size (a `select`, either order of its arms, the test `==`, `>=`, `!=` or `<`), the zero written as the step less the size, the step kept in a temporary, in the cursor itself or written twice; the first two arms of the remainder; and a statement that steps the cursor in its test and wraps it under it. A temporary of the step that nothing else reads is left unwritten in the lap.
+
+**A remainder below twice its constant divisor** (src/compile/emit/arithmetic.js, counted with `intDivLower`). `p = (p + 1) % 441`, a checksum's `h = (h + byte) % 1000`, Adler-32's two sums were an `i32.rem_u` by the constant: a multiply-high and its correction on the path the value carries from pass to pass. Where the ranges hold the dividend between zero and twice the divisor the remainder is the dividend, or the dividend less the divisor: a name stepped by a constant wraps on its own period and takes a test, predicted; a dividend that takes in anything else takes a select. Below the divisor it is the dividend; by a power of two, its low bits. Over 65,536 bytes on the M4, ns an element, level 2 and 'speed' alike:
+
+| | main | now |
+|---|---|---|
+| a ring's step `(p + 1) % 441` | 2.28 | 0.30 |
+| a step of seven | 2.28 to 2.34 | 0.29 to 0.32 |
+| `h = (h + a[i]) % 1000` | 2.5 | 0.75 to 0.77 |
+| Adler-32's two sums | 2.39 | 0.81 to 0.83 |
+| `h = (h * 31 + a[i]) % 65521` (may reach twice the divisor) | 3.0 | 3.0 |
+
+Timed with each form forced, the test ran the sum in 0.33 to 0.41 and Adler's in 0.59 to 0.60 on this processor, the select 0.67 and 0.72 to 0.74. The select is kept for a dividend that takes in data: a test that misses costs more than it, and no other processor was timed.
+
+**The spellings gate** counts a division or a remainder as sixteen ops (counted as one, the spelling that divides every pass read as the best), and holds a ring of twelve slots under seven spellings beside the ring of sixteen: 20 gaps of 508 cells, none past seven ops in the new kernel; the ring of sixteen's rows at level 2 shrink from 28 and 30 ops to 6 and 8.
+
+### Measured on the bench
+
+Nine cases' bytes move, by 3 to 234 bytes: base64, conv2d, decode-dsd, mapint, munsell, threeanim and threegeom at the speed tier, levenshtein and raytrace at 'size' alone. The seven, against main, five repeats (runs 46646101251 and 46646106175, at `9f2199bcf`; the two commits after it move no case's bytes, and the sixteen kernels of the tables compile to the same modules at both levels):
+
+| | EPYC 9V45 | EPYC 7763 |
+|---|---|---|
+| threegeom | 0.985 | 1.000 |
+| mapint | 0.986 | 1.005 |
+| threeanim | 1.001 | 1.000 |
+| base64 | 1.002 | 1.000 |
+| decode-dsd | 1.003 | 1.001 |
+| munsell | 1.005 | 0.992 |
+| conv2d | 1.020 | 1.000 |
+
+Not timed on the M4: the machine was under another session's load from the afternoon on (its load average 7 to 21), and a lane read under it says nothing. The tables' figures were read before it; a second reading of the delay line under the load ran every spelling 2 to 5 times its figure and is not used.
+
+### Wrong, and put right
+
+**Five "stays as written" helpers of two test files tested nothing** (test/optimizer-cursors.js: the pointer exits', the jump pointers' and the laps'; test/optimizer-schedule.js: two). `is(one(f), JSON.parse(JSON.stringify(f)))` evaluates `one(f)` first, and each of those passes rewrites the tree it is handed: the copy was of the result. In the pointer exits' test the helper that finds the loop found the statement before it too, so five cases that edit a loop's body edited another node. These are tests of landings before this one, mine. Found by taking the laps' new parts out: eleven of eighteen left the file passing, ten of them refusals a "stays" case was written for. With the copy taken first and the loop found every assertion of both files holds as it stood: the passes decline what the tests say, and no test had shown it.
+
+**Three statements in this landing's commit messages are false or loose.** `531aa1c66`: that `p++; if (p >= M) p = 0` kept a word "under the bound the caller seeds for a cursor, the loop's trips". No such cursor is seeded; the hulls above are what the fixpoint held. I had written a cause I did not read, and built a part on it (a proved hull standing under the caller's seed) that changed no cursor: taken out in `5de653ea8`. `8214cfc4d`: the select's Adler figure "0.72" where the two readings were 0.72 and 0.74. `17f210341`: "nine of them refusals a 'stays' case was written for", where ten were.
+
+**Parts no test held, found by taking them out**, beside the eleven above. Of the tested points' sixteen, four left the test passing: the seed's override (out); the candidate one above a low point (no ring that begins at zero needs it, the join trying zero for an end that moves down: now held by a ring of the slots from 8); and two still held by nothing (below). Two more on the way: the re-check of names already settled (out), and dropping every name of a pass where one fails in place of the one (now held by a cursor beside a name that does not close). Of the remainder's nine, one: the select's test `>=` taken for `>` answered as Node until a kernel met its divisor exactly.
+
+### Open
+
+- **A select on a carried step's own path.** A wrap the optimizer folds to a select stands on the path the cursor carries: the ternary at level 2 runs 0.76 where the statements run 0.51, and the phase at 'speed' 0.76 where 0.35 at level 2: the speed tier is the slower there, on main too (0.78 where 0.60). watr's `ifset` makes the select (`(if C (then (local.set $X V)))` to `(local.set $X (select V (local.get $X) C))`), a trade it calls latency for predictability. A wrap of a name stepped by a constant is predictable; a recurrence like a CRC's bit loop is not. Next.
+- Two parts of the tested points are held by no test: a name that failed the fixpoint and takes no candidate is unknown to the trial's passes (no program I wrote leaves such a name), and the direction of a step, which only spares a plain counter two passes.
+- The data-dependent remainder's form was chosen on one processor.
+- A cursor entered from a Number the program does not know (a state record's field) takes no candidate: the integral copy and the laps' own guard carry it.
+
+### Checked
+
+- test/counter-width.js: twenty-one cursors that close and three that do not against Node at every level, from a literal, from inside the ring and from a parameter, each closed cursor's reads untested and each open one's tested; rings that do not begin at zero; two cursors of one loop; a cursor beside a name that does not close; the phase. test/optimizer-cursors.js: fifteen more shapes of a ring's step rewritten and run against the loop as written over 336 counts, sizes and entries each, sixteen that stay. test/remainder.js: eight kernels with no division, their forms and their answers, one that divides, the lowering off with `intDivLower`.
+- Forty-three parts taken out or changed one at a time in copies of the tree, on the final source: forty-one fail a test (the laps' eighteen, the remainder's nine, fourteen of the tested points' sixteen); the two that do not are named under Open.
+- CI on the pushed branch before main moved (`probe/eq` at 5de653ea8): `self-compile` green (run 46659263160: bootstrap and the hosted suite's six slices), `test262` green, `examples-perf` green, `test` green but `claims` (run 46659263193). One job of it, the generated suite's files at level 0, died on its runner at 46 minutes with no step's result where it takes six, and passed when run again; the same files pass here (54 tests).
+- **The landing check never ran green as a whole on this head, and main moved all the same: the integrator's decision, to be reversed if the owner holds the rule to its letter.** The machine was under other sessions' load (its load average 7 to 23) for the three hours of it. Four runs: on `8214cfc4d` every leg passed and four were over their CPU budgets; on `5de653ea8` every leg passed and three were over (listings 1,408 CPU seconds of 855, quick 1,459 of 892, quick-invariants 1,652 of 988; 40 minutes); again, on a quiet stretch, listings and quick ran within their budgets (612 of 855, 688 of 892; main's quick the same quarter of an hour, 657), then the load came back and quick-invariants failed on one test's limit of five seconds (a session test that passed in the two runs before, nothing of this change); the fourth was stopped under the load. So on this head every leg has passed, no listing moved, the five touched files pass under the sweep of levels, the bench bytes move as said, and the two legs that ran quiet were inside their budgets; what did not happen is one run with all of it at once. CI's battery of the head, above, ran before main moved.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

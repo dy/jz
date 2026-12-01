@@ -1431,3 +1431,20 @@ eq                 on ff7667885, uncommitted, the next landing: the loop fixpoin
 Owed after it: the hosted suite's build made once for its slices; the hosted compiler timed on one machine; watr's
 branch `kept`, the owner's to release; a wrap of a carried step left a branch at 'speed' (a phase stepped by 37 runs
 0.72 ns an element at 'speed' where 0.36 at level 2).
+
+## Branches of the land-c29 landing (2026-12-01)
+
+```
+5de653ea8 eq       the six commits as made and checked, on e631737d8 (the loop fixpoint's tested points; the laps' ring
+                   forms; a remainder below twice its constant divisor; five pins; five "stays" helpers that tested
+                   nothing; what no cursor needed taken out). Pushed twice as origin/probe/eq, at 9f2199bcf (the x64
+                   timing, CI) and at 5de653ea8 (CI). eqm1, eqm2, eqm3: copies for the mutation runs. Deleted with
+                   their worktrees, and origin's probe branch with them.
+wrap               on 5de653ea8, uncommitted, the next landing: a counter's wrap is a branch
+                   (src/optimize/wrap-branches.js, a tail pass after the laps; test/wrap-branches.js).
+```
+
+Owed after it: the wrap's pass timed on a quiet machine, both orders against the rounds, and on x64 through the
+bench cases it moves; `(x += c) CMP K` as a stepped test in the interval walk; the hosted suite's build made once
+for its slices; the hosted compiler timed on one machine; watr's branch `kept`, the owner's to release; the two
+parts of the tested points no test holds.
