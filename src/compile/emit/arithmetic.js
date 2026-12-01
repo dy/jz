@@ -857,7 +857,27 @@ export const arithmeticOps = {
         // (a dividend no less than zero has no sign to keep: the unsigned remainder by the divisor's
         // magnitude, which an engine takes by a multiply-high and a shift with no correction for a
         // negative quotient; the intervals of the module cannot find a carried dividend's sign again)
-        if (range && range[0] >= 0) return typed(['i32.rem_u', pa, ['i32.const', Math.abs(litVal(vb))]], 'i32')
+        if (range && range[0] >= 0) {
+          // (a dividend below the divisor is its own remainder, and one below twice it its difference with the
+          // divisor where it reaches it: a ring's step `(p + 1) % M` of a cursor in its ring, a checksum's
+          // `(h + byte) % K`. The division, a multiply-high and its correction, stands on the path the value
+          // carries from pass to pass. A name stepped by a constant wraps on its own period: a test, predicted,
+          // the first two arms of belowDivisorRem above. A dividend that takes in anything else may wrap as its
+          // data will: a select, no branch to miss. Counted with the lowering of a division by a constant.)
+          const K = Math.abs(litVal(vb)), o = ctx.transform.optimize
+          // (by a power of two, its low bits, whatever the dividend's size)
+          if (o && o.intDivLower !== false && (K & (K - 1)) === 0 && range[1] <= 0x7fffffff) return typed(['i32.and', pa, ['i32.const', K - 1]], 'i32')
+          if (o && o.intDivLower !== false && range[1] < 2 * K) {
+            if (range[1] < K) return pa
+            const t = `$${tempI32('rem')}`, constant = (n) => intLiteralValue(n) != null
+            const stepped = Array.isArray(a) && a[0] === '+' && a.length === 3 && (typeof a[1] === 'string' && constant(a[2]) || typeof a[2] === 'string' && constant(a[1]))
+            return stepped
+              ? typed(['if', ['result', 'i32'], ['i32.lt_u', ['local.tee', t, pa], ['i32.const', K]],
+                ['then', ['local.get', t]], ['else', ['i32.sub', ['local.get', t], ['i32.const', K]]]], 'i32')
+              : typed(['select', ['i32.sub', ['local.tee', t, pa], ['i32.const', K]], ['local.get', t], ['i32.ge_u', ['local.get', t], ['i32.const', K]]], 'i32')
+          }
+          return typed(['i32.rem_u', pa, ['i32.const', K]], 'i32')
+        }
         // An exact negative multiple produces -0 in JS. Preserve the original
         // dividend once, including calls, while computing the remainder in i32.
         const t = `$${tempI32('rem')}`

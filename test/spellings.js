@@ -120,6 +120,24 @@ export let sum = () => { let t = 0; for (let i = 0; i < N; i++) t += y[i]; retur
       'step first, use old q': ringBody('', 'q', 'const q = p; p = (p + 1) % M; '),
     },
   },
+  // (a ring of no power of two: its remainder is no mask, and each reset is a test)
+  ring12: {
+    pre: `const M = 12, N = 4096
+const ring = new Float64Array(M), x = new Float64Array(N), y = new Float64Array(N)
+export let init = () => { for (let i = 0; i < N; i++) x[i] = (i * 7 % 13) - 6 }
+export let sum = () => { let t = 0; for (let i = 0; i < N; i++) t += y[i]; return t }
+`,
+    calls: ['init', 'run', 'sum'],
+    spellings: {
+      'p=(p+1)%M (canonical)': ringBody('p = (p + 1) % M'),
+      'p++; if(p===M)p=0': ringBody('p++; if (p === M) p = 0'),
+      'p++; if(p>=M)p=0': ringBody('p++; if (p >= M) p = 0'),
+      'if(++p>=M)p-=M': ringBody('if (++p >= M) p -= M'),
+      'p=p+1===M?0:p+1': ringBody('p = p + 1 === M ? 0 : p + 1'),
+      'p=p+1<M?p+1:0': ringBody('p = p + 1 < M ? p + 1 : 0'),
+      'step first, use old q': ringBody('', 'q', 'const q = p; p = (p + 1) % M; '),
+    },
+  },
 }
 
 // What each call answers: its return and its array arguments after it.
@@ -131,6 +149,11 @@ const show = v => JSON.stringify(v, (k, x) => Object.is(x, -0) ? '-0' : typeof x
 const hasSimd = (tree, entry) => tree.some(n => Array.isArray(n) && n[0] === 'func' &&
   (n[1] === '$' + entry || String(n[1]).startsWith(`$${entry}$`)) && SIMD.test(JSON.stringify(n)))
 
+// An op counts one, a division or a remainder sixteen: by a constant it is a multiply-high and its correction,
+// some eight cycles where a test is one (a ring's step `(p + 1) % 441` ran 2.03 ns an element on an M4 as a
+// remainder and 0.28 as a test). Counted as one, the spelling that divides every pass read as the best.
+const weigh = (n) => typeof n[0] !== 'string' ? 0 : /^[if](32|64)\.(div|rem)(_[su])?$/.test(n[0]) ? 16 : 1
+
 // A program at a level: what each call answers, the ops of the loops entered
 // at instantiation and by each call, whether each ran a trip, and whether the
 // entry holds a SIMD op.
@@ -139,7 +162,7 @@ const measure = (src, level, calls, entry) => {
   const { start, runs } = runEntered(tree, calls), entered = [start, ...runs.map(r => r.loops)]
   return {
     out: runs.map((r, i) => answer(r.ret, calls[i][1])),
-    ops: entered.map(m => loopBodyOps(tree, m)),
+    ops: entered.map(m => loopBodyOps(tree, m, weigh)),
     trips: entered.map(m => [...m.values()].some(heads => heads > 1)),
     simd: hasSimd(tree, entry),
   }

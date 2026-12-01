@@ -369,15 +369,26 @@ const fill = (ctor, value) => `const a = new ${ctor}(n); for (let i = 0; i < n; 
 const BYTES = fill('Uint8Array', 'Math.imul(i + k, 2654435761) >>> 24')
 const CARRIED_WORDS = {
   hash: [1, `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 31 + a[i]) % 65521; return h`],
-  sum: [1, `${BYTES}; let h = 0; for (let i = 0; i < a.length; i++) h = (h + a[i]) % 1000; return h`],
-  adler: [2, `${BYTES}; let x = 1, y = 0; for (let i = 0; i < a.length; i++) { x = (x + a[i]) % 65521; y = (y + x) % 65521 } return y * 65536 + x`],
+  // (a dividend below twice its divisor takes no division: REDUCED below)
+  sum: [0, `${BYTES}; let h = 0; for (let i = 0; i < a.length; i++) h = (h + a[i]) % 1000; return h`],
+  adler: [0, `${BYTES}; let x = 1, y = 0; for (let i = 0; i < a.length; i++) { x = (x + a[i]) % 65521; y = (y + x) % 65521 } return y * 65536 + x`],
   shorts: [1, `${fill('Uint16Array', 'Math.imul(i + k, 2654435761) >>> 16')}; let h = 2; for (let i = 0; i < a.length; i++) h = (h * 3 + a[i]) % 46337; return h`],
   generator: [1, `let s = 7; for (let i = 0; i < n; i++) s = (s * 75 + 74) % 65537; return s + k`],
   fromZero: [1, `let s = 0; for (let i = 0; i < n; i++) s = (s * 75 + 74) % 65537; return s + k`],
-  below: [1, `let h = 5; for (let i = 0; i < n; i++) h = (h + 3) % 6; return h + k`],
+  below: [0, `let h = 5; for (let i = 0; i < n; i++) h = (h + 3) % 6; return h + k`],
   // (by a negative divisor: the remainder by its magnitude, as the answers show)
   negated: [1, `${BYTES}; let h = 1; for (let i = 0; i < a.length; i++) h = (h * 31 + a[i]) % -65521; return h`],
+  ring: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p + 1) % 441 } return s + k`],
+  stride: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (7 + p) % 441 } return s + k`],
+  within: [0, `let s = 0; for (let i = 0; i < n; i++) s += ((i + k) & 255) % 300; return s`],
+  // (a step that may pass twice the divisor divides)
+  twice: [1, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p + 442) % 441 } return s + k`],
 }
+// A dividend the proof holds below twice a constant divisor takes one test for its remainder, and one
+// below the divisor none (emit/arithmetic.js): the test of a name stepped by a constant is a branch, which
+// wraps on the name's own period, and of a dividend that takes in data a select.
+const TEST = /\(if\s+\(result i32\)\s+\(i32\.lt_u/, SELECT = /\(select\s+\(i32\.sub/
+const REDUCED = { sum: SELECT, adler: SELECT, below: TEST, ring: TEST, stride: TEST, within: null }
 const CARRIED_NUMBERS = {
   // (an exact negative multiple leaves -0, which no word holds)
   signed: `${fill('Int8Array', '(i * 7 + k) % 15 - 7')}; let h = 0; for (let i = 0; i < a.length; i++) h = (h * 3 + a[i]) % 7; return h`,
@@ -411,6 +422,12 @@ test('remainder: a Number a loop carries through a remainder by a constant is a 
       // (a loop bounded by a parameter is written twice, for a counter that is a word and one that is not)
       ok((f.match(/\(i32\.rem_u/g) || []).length >= count, `${name}: the unsigned remainder of words at ${optimize}`)
       ok(!/\(i32\.rem_s|\(i64\.rem_/.test(f), `${name}: no other remainder at ${optimize}`)
+      if (!(name in REDUCED)) continue
+      ok(!/\(i32\.rem_u/.test(f), `${name}: no division at ${optimize}`)
+      if (REDUCED[name]) ok(REDUCED[name].test(f), `${name}: one test at ${optimize}`)
     }
   }
+  // (the lowering counts with the division's by a constant: off with it)
+  const off = funcWat(wat(src, { optimize: { level: 2, watr: false, intDivLower: false } }), 'ring')
+  ok(/\(i32\.rem_u/.test(off), 'intDivLower: false keeps the remainder')
 })
