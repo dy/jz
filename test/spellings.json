@@ -6,7 +6,7 @@
   "kernel/ring/p++; if(p===M)p=0/speed": {"ops":27},
   "kernel/ring/if(++p>=M)p-=M/2": {"ops":8},
   "kernel/ring/if(++p>=M)p-=M/speed": {"ops":27},
-  "kernel/ring/p=p+1===M?0:p+1/2": {"ops":6},
+  "kernel/ring/p=p+1===M?0:p+1/2": {"ops":7},
   "kernel/ring/p=p+1===M?0:p+1/speed": {"ops":28},
   "kernel/ring/p=(p+1)&(M-1)/2": {"ops":2},
   "kernel/ring/p=(p+1)&(M-1)/speed": {"ops":27},
@@ -15,7 +15,9 @@
   "kernel/ring12/p=(p+1)%M (canonical)/2": {"ops":5},
   "kernel/ring12/p=(p+1)%M (canonical)/speed": {"ops":1},
   "kernel/ring12/if(++p>=M)p-=M/2": {"ops":2},
+  "kernel/ring12/p=p+1===M?0:p+1/2": {"ops":1},
   "kernel/ring12/p=p+1===M?0:p+1/speed": {"ops":1},
+  "kernel/ring12/p=p+1<M?p+1:0/2": {"ops":1},
   "kernel/ring12/p=p+1<M?p+1:0/speed": {"ops":1},
   "kernel/ring12/step first, use old q/2": {"ops":7},
   "kernel/ring12/step first, use old q/speed": {"ops":2}
