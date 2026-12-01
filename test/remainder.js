@@ -382,6 +382,8 @@ const CARRIED_WORDS = {
   stride: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (7 + p) % 441 } return s + k`],
   within: [0, `let s = 0; for (let i = 0; i < n; i++) s += ((i + k) & 255) % 300; return s`],
   power: [0, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p * 5 + 3) % 64 } return s + k`],
+  // (a dividend that meets its divisor exactly, every few passes)
+  exact: [0, `let h = 0, s = 0; for (let i = 0; i < n; i++) { h = (h + (i & 3) + 1) % 10; s += h } return s + k`],
   // (a step that may pass twice the divisor divides)
   twice: [1, `let p = 0, s = 0; for (let i = 0; i < n; i++) { s += p; p = (p + 442) % 441 } return s + k`],
 }
@@ -391,7 +393,7 @@ const CARRIED_WORDS = {
 // remainder is the dividend's low bits, whatever its size.
 const TEST = /\(if\s+\(result i32\)\s+\(i32\.lt_u/, SELECT = /\(select\s+\(i32\.sub/
 const MASK = /\(i32\.and/, NONE = { test: (f) => !TEST.test(f) && !SELECT.test(f) }
-const REDUCED = { sum: SELECT, adler: SELECT, below: TEST, ring: TEST, stride: TEST, within: NONE, power: MASK }
+const REDUCED = { sum: SELECT, adler: SELECT, below: TEST, ring: TEST, stride: TEST, within: NONE, power: MASK, exact: SELECT }
 const CARRIED_NUMBERS = {
   // (an exact negative multiple leaves -0, which no word holds)
   signed: `${fill('Int8Array', '(i * 7 + k) % 15 - 7')}; let h = 0; for (let i = 0; i < a.length; i++) h = (h * 3 + a[i]) % 7; return h`,

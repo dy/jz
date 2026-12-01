@@ -350,7 +350,8 @@ test('searchLoops: a loop whose body is a guarded loop scans for its guard in a 
         ['br_if', '$search2', latch[2]],
         ['br', '$out0']]],
       ['local.set', '$y', g('$x')], inner, tail], latch]], 'the guard scans in an innermost loop, the latch copied after it')
-  const kept = (loop, why) => is(one(loop), loop, why)
+  // (the copy is taken first: the pass writes into the tree it is handed)
+  const kept = (loop, why) => { const before = JSON.parse(JSON.stringify(loop)); is(one(loop), before, why) }
   kept(['loop', '$L', ['block', '$B', ...guard, ['local.set', '$y', g('$x')]], latch], 'a body without a loop keeps its shape')
   kept(['loop', '$L', ['block', '$B', ['br_if', '$B', ['call', '$p', g('$x')]], inner, tail], latch], 'a guard that calls keeps its shape')
   kept(['loop', '$L', ['block', '$B', ['local.set', '$y', g('$x')], ...guard, inner, tail], latch], 'a body led by anything but its guard keeps its shape')
@@ -454,7 +455,8 @@ test('leadGathers: a loop over items that searches from a gathered slot reads th
     }
     is(bad, 0, `${why}: same answer over ${runs} item counts and tables, the last item at memory's end`)
   }
-  const kept = (f, why) => is(one(f), JSON.parse(JSON.stringify(f)), why)
+  // (the copy is taken first: the pass writes into the tree it is handed)
+  const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
   kept(fn({ store: [['i32.store', g('$keys'), g('$v')]] }), 'a loop that stores stays')
   kept(fn({ s2: [['drop', ['call', '$g', g('$v')]]] }), 'a loop that calls stays')
   kept(fn({ s2: [['br_if', '$B', ['i32.eq', g('$v'), k(99)]]] }), 'a branch out of the loop stays')

@@ -33,8 +33,9 @@ test('pointerExits: a loop keeping a counter only to stop stops by the pointer s
   is(one(rot(64))[7], ['block', '$B', ['local.set', '$p', g('$b')], ['local.set', '$__pe0', ['i32.add', g('$p'), k(1280)]],
     ['loop', '$L', add, step('$p', 20), ['br_if', '$B', ['i32.eq', g('$p'), g('$__pe0')]],
       add, step('$p', 20), ['br_if', '$L', ['i32.ne', g('$p'), g('$__pe0')]]]], 'both tests ask for the end; the guard that never branches goes')
-  const kept = (f, why) => is(one(f), JSON.parse(JSON.stringify(f)), why)
-  const loopOf = (f) => f[f.length - 2][2]
+  // (the copy is taken first: the pass writes into the tree it is handed)
+  const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
+  const loopOf = (f) => f[f.length - 2].find(n => Array.isArray(n) && n[0] === 'loop')
   const withBody = (f, edit) => { const c = JSON.parse(JSON.stringify(f)); edit(loopOf(c)); return c }
   kept(withBody(top(64), L => L.splice(3, 0, ['local.set', '$s', g('$i')])), 'a counter the body reads stays')
   kept(withBody(top(64), L => L.splice(3, 0, ['if', g('$s'), ['then', ['br', '$L']]])), 'a continue past the steps keeps the counter')
@@ -132,7 +133,8 @@ test('jumpPointers: a loop variable that jumps carries the address of its record
   ok(has(after, n => n[0] === 'local.set' && n[1].startsWith('$__jp') && n[2][0] === 'i32.add' && n[2][1][0] === 'local.get' && n[2][2][1] === 24), 'a step by two advances it two records')
   const loopOf = (f) => f[f.length - 2][f[f.length - 2].length - 1]
   is(loopOf(after).slice(4, 6), [set('$op', ['i32.load', g('$__jp0')]), set('$t', ['i32.load', 'offset=8', g('$__jp0')])], 'the head reads the record through the pointer')
-  const kept = (f, why) => is(one(f), JSON.parse(JSON.stringify(f)), why)
+  // (the copy is taken first: the pass writes into the tree it is handed)
+  const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
   kept(fn({ s: 8 }), 'a stride an x64 index scales keeps its addresses')
   kept(fn({ write: (v) => ['drop', ['local.tee', '$pc', v]] }), 'a write inside an expression keeps the loop')
   kept(fn({ extra: [set('$pc', ['i32.add', g('$pc'), k(0)])] }), 'two writes a pass keep the loop')
@@ -262,7 +264,8 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
     for (const args of grid) if (!Object.is(exec(rewritten, args), exec(written, args))) bad++
     is(bad, 0, `${why}: same answer over ${grid.length} counts, sizes and entries`)
   }
-  const kept = (f, why) => is(one(f), JSON.parse(JSON.stringify(f)), why)
+  // (the copy is taken first: the pass writes into the tree it is handed)
+  const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
   kept(fn(below(g('$m')), { s2: [set('$s', ['i32.add', g('$s'), g('$p')])] }), 'a cursor read after its step stays')
   kept(fn(below(g('$m')), { wrap: [set('$s', ['i32.add', g('$s'), g('$i')])] }), 'wrap work reading the counter stays')
   kept(fn(below(g('$m')), { after: [set('$s', ['i32.add', g('$s'), k(1)])] }), 'wrap work that does not end the body stays')
@@ -282,6 +285,7 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
   kept(fn(['select', stepTo('$t'), k(0), ['i32.eq', g('$t'), g('$m')]]), 'the step where it reaches the size stays')
   kept(fn(reset(k(0))), 'a reset at a size of zero stays')
   kept(fn(unless('i32.lt_s', ['i32.add', g('$m'), k(1)])), 'a size that is no local or constant stays')
+  kept(fn(['if', ['i32.ge_s', stepTo('$p'), ['i32.add', g('$m'), k(1)]], ['then', set('$p', k(0))]]), 'a statement at a size that is no local or constant stays')
   kept(fn(['select', ['i32.sub', g('$t'), g('$m')], stepTo('$t'), ['i32.ge_s', g('$t'), g('$m')]]), 'a step read before it is made stays')
   kept(fn(['select', ['i32.sub', stepTo('$t'), k(3)], g('$t'), ['i32.ge_s', g('$t'), g('$m')]]), 'the step less another amount than the size stays')
   kept(fn(['if', ['result', 'i32'], ['i32.lt_u', stepTo('$t'), k(7)], ['then', g('$t')], ['else', ['i32.sub', g('$t'), k(6)]]]), 'the step less another amount than its test\'s stays')
@@ -291,6 +295,12 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
   kept(fn(['if', ['i32.ge_s', stepTo('$p'), g('$m')], ['then', set('$u', k(0))]]), 'a statement that wraps another local stays')
   kept(fn(['if', ['i32.eq', stepTo('$p'), k(0)], ['then', set('$p', k(0))]]), 'a statement at a size of zero stays')
   kept(fn(rem('i32.rem_s', k(0))), 'a remainder by zero stays')
+
+  // a temporary of the step that nothing else reads is the step's own, and the lap leaves it unwritten (the loop as
+  // written, the other arm, writes it once); one the body reads after the step is written in the lap too
+  const writesOfT = (f) => (JSON.stringify(one(JSON.parse(JSON.stringify(f)))).match(/\["local\.tee","\$t"/g) || []).length
+  is(writesOfT(shapes['the step, or the step less a constant size']), 1, 'a temporary nothing else reads is not written in the lap')
+  is(writesOfT(shapes['wrap work reading the cursor and the temporaries']), 2, 'a temporary the body reads is written in the lap')
 
   // a boxcar running sum over a window kept in a parameters record (a DSP library's idiom), its
   // sum refreshed once a lap: the same answers at every tier, laps at the speed tier

@@ -133,7 +133,8 @@ const ringOf = (e, p) => {
     const zero = (n) => constOf(n) === 0 || isArr(n) && n[0] === 'i32.sub' && n.length === 3 && stepped(n[1]) && same(n[2], m)
     const wraps = op === 'i32.eq' || op === 'i32.ge_s' || op === 'i32.ge_u', stays = op === 'i32.ne' || op === 'i32.lt_s' || op === 'i32.lt_u'
     const v = constOf(m)
-    if ((wraps ? zero(x) && stepped(y) : stays && stepped(x) && zero(y)) && (v !== null ? v > 0 : isArr(m) && m[0] === 'local.get' && m.length === 2))
+    // (a constant size is positive; any other the plan asks to be a local the loop leaves alone)
+    if ((wraps ? zero(x) && stepped(y) : stays && stepped(x) && zero(y)) && (v === null || v > 0))
       return { m, temps: T && T !== p ? [T] : [], signed: v === null && (op === 'i32.lt_s' || op === 'i32.ge_s') }
   }
   return null
@@ -151,7 +152,7 @@ const ringStep = (s) => {
   const p = t[1], m = c[2], v = constOf(m)
   if (!isArr(w) || w[0] !== 'local.set' || w.length !== 3 || w[1] !== p) return null
   const zero = constOf(w[2]) === 0 || isArr(w[2]) && w[2][0] === 'i32.sub' && w[2].length === 3 && getOf(w[2][1], p) && same(w[2][2], m)
-  if (!zero || !(v !== null ? v > 0 : isArr(m) && m[0] === 'local.get' && m.length === 2)) return null
+  if (!zero || v !== null && v <= 0) return null
   return { p, m, temps: [], signed: v === null && c[0] === 'i32.ge_s' }
 }
 
