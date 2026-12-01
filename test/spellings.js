@@ -69,6 +69,9 @@ const KERNELS = {
       'while --i >= 0': `let s = 0, i = N; while (--i >= 0) s += a[i] * b[i]; return s`,
       'for (i = N; i--;)': `let s = 0; for (let i = N; i--;) s += a[i] * b[i]; return s`,
       'i = a.length; while i--': `let s = 0, i = a.length; while (i--) s += a[i] * b[i]; return s`,
+      // (a counter the loop found declared, read after it: nothing past the bound, so the sum as it was)
+      'found counter, read after': `let s = 0, i = 0; for (; i < N; i++) s += a[i] * b[i]; return s + (i - N)`,
+      'found counter reversed, read after': `let s = 0, i = N - 1; for (; i >= 0; i--) s += a[i] * b[i]; return s + (i + 1)`,
       's = s + x': `let s = 0; for (let i = 0; i < N; i++) { const x = a[i] * b[i]; s = s + x } return s`,
       'for-of + idx': `let s = 0, i = 0; for (const x of a) { s += x * b[i]; i++ } return s`,
       'forEach': `let s = 0; a.forEach((x, i) => { s += x * b[i] }); return s`,
@@ -92,6 +95,8 @@ export let sum = () => { let t = 0; for (let i = 0; i < N; i++) t += c[i]; retur
       'while i-- > 0': `let i = N; while (i-- > 0) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
       'for (i = N; i--;)': `for (let i = N; i--;) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
       'i = a.length; while i--': `let i = a.length; while (i--) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
+      'found counter, read after': `let i = 0; for (; i < N; i++) c[i] = a[i] * 2.5 + b[i]; return c[7] + (i - N)`,
+      'found counter reversed, read after': `let i = N - 1; for (; i >= 0; i--) c[i] = a[i] * 2.5 + b[i]; return c[7] + (i + 1)`,
       'step 2 manual pair': `for (let i = 0; i < N; i += 2) { c[i] = a[i] * 2.5 + b[i]; c[i + 1] = a[i + 1] * 2.5 + b[i + 1] } return c[7]`,
       'offset idx i-1': `for (let i = 1; i <= N; i++) c[i - 1] = a[i - 1] * 2.5 + b[i - 1]; return c[7]`,
       'helper fn': `const f = (x, y) => x * 2.5 + y; for (let i = 0; i < N; i++) c[i] = f(a[i], b[i]); return c[7]`,
@@ -123,8 +128,9 @@ const same = (a, b) => Array.isArray(a) ? Array.isArray(b) && a.length === b.len
 const show = v => JSON.stringify(v, (k, x) => Object.is(x, -0) ? '-0' : typeof x === 'number' && !isFinite(x) ? String(x) : x).slice(0, 200)
 
 // The entry's functions: `$f`, its export wrapper and its element-kind variants.
+// (an i64 constant parses as a BigInt, which no JSON holds)
 const hasSimd = (tree, entry) => tree.some(n => Array.isArray(n) && n[0] === 'func' &&
-  (n[1] === '$' + entry || String(n[1]).startsWith(`$${entry}$`)) && SIMD.test(JSON.stringify(n)))
+  (n[1] === '$' + entry || String(n[1]).startsWith(`$${entry}$`)) && SIMD.test(JSON.stringify(n, (k, x) => typeof x === 'bigint' ? String(x) : x)))
 
 // A program at a level: what each call answers, the ops of the loops entered
 // at instantiation and by each call, whether each ran a trip, and whether the
