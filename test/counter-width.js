@@ -840,7 +840,9 @@ test('counter width: a counter counting down from a computed start is a word of 
   // (a copy stores where the loop as written stores)
   const stores = (src) => count(findFunc(parse(src, { level: 2, watr: false }), '$f'), n => n[0] === 'f64.store')
   ok(stores(map('(n | 0) - 1')) < stores(map('n - 1')), 'a word less one: no copy, where a Number takes one')
-  ok(stores(map('(n | 0) * -1')) > stores(map('(n | 0) - 1')), 'a product of a word may be minus zero: a copy')
+  // (a product may be minus zero, `0 * -3`, and its counter a Number under a first test alone: the copy. The top
+  // of this one is a word; of `(n | 0) * -1` it is past them, which takes the copy for that)
+  ok(stores(map('(n >>> 1) * -3')) > stores(map('(n | 0) - 1')), 'a product that may be minus zero: a copy')
   ok(stores(map('n - 1')) > stores(map('a.length - 1')) && stores(map('a.length - 1')) === stores(map('63')), 'a length less one: no copy, as a literal takes none')
   const idle = (start) => `export function f(n) { const a = new Float64Array(8); let s = 0; for (let i = ${start}; i >= 0; i--) s += i * 0.5 + a[1]; return s }`
   is(count(findFunc(parse(idle('n - 1'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), count(findFunc(parse(idle('63'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), 'a counter that indexes nothing: no copy')
@@ -961,6 +963,11 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
     'let i = (n | 0) + 5; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
     'for (let i = (n | 0) * -1; i >= 0; i--) { if (++c > 30) break; s += 1 / i + at(i) }',
     'for (let i = (n | 0) - 1; i >= -2147483648; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    // (a loop's own counter: its start's hull is the expression's, where a counter found declared has its
+    // lifetime's. A test of inequality from below its constant runs on; a product whose top is a word is minus
+    // zero at zero, and the loop reads it as one)
+    'for (let i = (n | 0) - 5; i--;) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = (n >>> 1) * -3; i >= 0; i--) { if (++c > 30) break; s += 1 / i + at(i) }',
   ]
   for (const loop of WORDS) compare(program(loop), PAIRS.filter(([v]) => !(Math.abs(v) >= 2 ** 63)).concat([[-5, 0], [6, 0], [7, 0], [-2147483643, 0], [2147483647, 2], [-0, 0]]))
   // the same from a start and a bound the function reads from an array: the plan's integral copy names them as
@@ -983,6 +990,8 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
     `for (let i = n; i-- > 0;) ${B}`, `let i = n; while (i-- > k) ${B}`, `let i = n; while (i-- >= k) ${B}`, `let i = a.length; while (i-- > k) ${B}`,
     // (the step on the right of its test, against a name and against a constant; a test of loose inequality)
     `let i = n; while (k < i--) ${B}`, `let i = n; while (0 < i--) ${B}`, `let i = n; while (i-- != 0) ${B}`,
+    // (an integer start whose top is past the words: no word under its first test alone, so the copy)
+    `for (let i = (n | 0) + 5; i-- > 0;) ${B}`,
     // (an integral copy's `while`, its counter and its bound words: the `for` of its step, in place)
     `let i = n - 1; while (i >= k) { ${B}; i-- }`, `let i = a.length - 1; while (i >= k) { ${B}; i-- }`])
     ok(lanes(loop), `in lanes: ${loop.replace(B, 'B')}`)
@@ -996,6 +1005,8 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
   // no copy where the loop is not the countdown: its guard asks `floor` of a Number, and none is asked
   const floors = (loop) => count(func(outer(loop), 2), n => n[0] === 'f64.floor')
   ok(floors(`for (let i = n - 1; i >= k; i--) ${B}`) > 0 && floors(`let i = n; while (i-- > 0) ${B}`) > 0, 'a copy: its guard')
+  // (an integer start under its own first test asks nothing of it; one that may be minus zero is a Number's)
+  is(floors(`for (let i = (n | 0) - 1; i >= 0; i--) ${B}`), 0, 'a word less one: no guard')
   is(floors(`let i = n; while (i-- > 0) { ${B}; if (o[i] > 5) i-- }`), 0, 'a test that steps a counter the body writes: no copy')
   is(floors(`for (let i = n; i-- > 0; i--) ${B}`), 0, 'a step beside the test\'s: no copy')
   is(floors(`let i = n; while ((i -= 2) > 0) ${B}`), 0, 'a test that steps by two: no copy')
