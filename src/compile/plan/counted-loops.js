@@ -506,6 +506,74 @@ function canonicalize(node, parent, idx, live, captured, view) {
   return true
 }
 
+/** The integers `e` lies among whatever it reads, as their least and greatest, or null where it may be none: an
+ *  integer literal, a name the function's bindings hold within integer ends (`numberOf`: type/interval-proof.js
+ *  bindingNumbers), a typed array's or a string's length, a word operation, and their sums, differences and products. */
+const WORD_OPS = new Set(['&', '|', '^', '<<', '>>', '~'])
+const hullOf = (e, numberOf, view) => {
+  if (typeof e === 'string') { const v = numberOf(e); return v && v.int && Number.isFinite(v.lo) && Number.isFinite(v.hi) ? [v.lo, v.hi] : null }
+  if (!Array.isArray(e)) return null
+  if (e[0] == null) return Number.isInteger(e[1]) ? [e[1], e[1]] : null
+  if (e[0] === '.' && e[2] === 'length') return pure(e, view) ? [0, 0x7fffffff] : null
+  if (e[0] === '>>>' && e.length === 3) return [0, 0xffffffff]
+  if (WORD_OPS.has(e[0])) return [-0x80000000, 0x7fffffff]
+  if ((e[0] !== '+' && e[0] !== '-' && e[0] !== '*') || e.length !== 3) return null
+  const l = hullOf(e[1], numberOf, view), r = l && hullOf(e[2], numberOf, view)
+  if (!r) return null
+  if (e[0] === '+') return [l[0] + r[0], l[1] + r[1]]
+  if (e[0] === '-') return [l[0] - r[1], l[1] - r[0]]
+  const p = [l[0] * r[0], l[0] * r[1], l[1] * r[0], l[1] * r[1]]
+  return [Math.min(...p), Math.max(...p)]
+}
+
+/**
+ * A counter that counts down from a computed start toward a constant, `for (let i = n - 1; i >= 0; i--)`: the start
+ * a word by test. Counting up from a computed start the counter is the trip number scaled and shifted
+ * (canonicalize). Counting down, every reader takes the loop as written once its counter is an integer, and what
+ * keeps the counter a Number is its start alone: a parameter may hold a fraction, and a word less one lies one
+ * below the words. So the loop runs from `v | 0` where the start `v` is an int32 and no minus zero, and as written
+ * where it is not. Not where the start lies among the int32s whatever it reads (`a.length - 1`): the counter is a
+ * word as written.
+ */
+function wordStart(node, parent, idx, live, captured, view, numberOf) {
+  const loop = node[0] === 'for', init = loop ? node[1] : null, test = node[loop ? 2 : 1], step = loop ? node[3] : null, body = node[loop ? 4 : 2]
+  // the loop's own counter, or one it found declared (`let i = n; for (; i >= 0; --i)`, as a countdown in a
+  // `while`'s test is written out, src/normalize.js; `while (i >= 0) { …; i-- }`): its value as the loop begins
+  // is the start
+  const own = Array.isArray(init) && init[0] === 'let' && init.length === 2 && Array.isArray(init[1]) && init[1][0] === '=' && typeof init[1][1] === 'string'
+  // (a loop under its label stays the label's statement: a `continue` of the label names a loop)
+  if (!own && init != null || parent[0] === 'label') return false
+  if (!Array.isArray(test) || (test[0] !== '>' && test[0] !== '>=') || typeof test[1] !== 'string' || intOf(test[2]) == null) return false
+  const i = test[1], start = own ? init[1][2] : i
+  if (own ? init[1][1] !== i : ctx.scope.globals.has(i)) return false
+  // every write of the counter a step down by a constant: the `for`'s step, or statements of a `while`'s body
+  let falls = step != null && stepOf(step, i) < 0 ? 1 : 0, other = step != null && !falls
+  walkAst(body, { enter: n => { if (MUTATE_OPS.has(n[0]) && n[1] === i) { if (!loop && stepOf(n, i) < 0) falls++; else other = true } } })
+  if (!falls || other || !pure(start, view) || captured.has(i)) return false
+  const hull = hullOf(start, numberOf, view)
+  if (hull && hull[0] >= -0x80000000 && hull[1] <= 0x7fffffff) return false
+  if (some(body, n => n[0] === '=>')) return false
+  // (the counter an element's index: what an integer counter buys)
+  if (!some(body, n => n[0] === '[]' && n.length === 3 && mentions(n[2], i))) return false
+  includeModule('math')
+  const v = own ? fresh('cls') : i, a = fresh('cla')
+  const guard = [['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(0x7fffffff)], ['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]].reduce((l, r) => ['&&', l, r])
+  // (the copy's counter under a name of its own: a name has one representation, and the loop as written keeps its
+  // Number; a counter declared outside the loop takes the copy's where anything reads it after)
+  const word = fresh(i), copy = cloneWithSubst(node, new Map(), new Map([[i, word]]))
+  // (a `while` whose one step ends its body, no `continue` in it, is the `for` of that step: the form the copy's
+  // readers take a counter by)
+  const stmts = loop ? null : stmtList(copy[2]), last = stmts?.[stmts.length - 1]
+  const tail = !loop && stmts?.length > 1 && stepOf(last, word) < 0 && !some(body, n => n[0] === 'continue')
+  const fast = loop ? copy : tail ? ['for', null, copy[1], last, ['{}', [';', ...stmts.slice(0, -1)]]] : copy
+  if (loop || tail) fast[1] = ['let', ['=', word, a]]
+  if (own) node[1] = like(init, ['let', ['=', i, v]])
+  const run = [['const', ['=', a, ['|', v, lit(0)]]], ...(loop || tail ? [] : [['let', ['=', word, a]]]), fast, ...(own || !live(i) ? [] : [landing(['=', i, word], node)])]
+  const arms = ['if', guard, ['{}', [';', ...run]], ['{}', [';', node]]]
+  parent[idx] = own ? ['{}', [';', ['const', ['=', v, start]], arms]] : arms
+  return true
+}
+
 /**
  * A cursor stepped by a name (`ix += strideX`) walks its array one element at a
  * time when the name is 1, the stride nearly every caller passes: the loop is
@@ -651,11 +719,11 @@ export const canonicalizeCountedLoops = () => {
     walkAst(func.body, { enter: (node, parent, idx) => {
       if (node[0] === '=>') return false
       if (guarded.has(node)) return false
-      if (node[0] === 'for' && node.length === 5 && parent) loops.push([node, parent, idx])
+      if ((node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx])
     } })
     let levels = null
     const view = loops.length ? ctx.summary.at(func.sig) : null
-    for (const [node] of loops) if (offsetTest(node, func, () => levels ??= bindingNumbers(func), census.assigned)) changed = true
+    for (const [node] of loops) if (node[0] === 'for' && offsetTest(node, func, () => levels ??= bindingNumbers(func), census.assigned)) changed = true
     // innermost first: an outer loop is matched over its rewritten body
     for (let n = loops.length - 1; n >= 0; n--) {
       const [node, parent, idx] = loops[n]
@@ -663,7 +731,8 @@ export const canonicalizeCountedLoops = () => {
       // a cursor lives on when anything outside the loop names it, or an enclosing loop runs the loop again
       const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
       const live = (name) => nested || occursOutside(func.body, node, name)
-      if (canonicalize(node, parent, idx, live, captured, view)) changed = true
+      if (node[0] === 'for' && canonicalize(node, parent, idx, live, captured, view)) changed = true
+      else if (wordStart(node, parent, idx, live, captured, view, (name) => (levels ??= bindingNumbers(func)).get(name))) changed = true
     }
   }
   return changed

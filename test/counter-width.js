@@ -2,7 +2,8 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { run, oracle, compile } from './util.js'
 import { levels, onKernel, belowOpt } from './_matrix.js'
-import { parse, loopCount } from '../scripts/wat-probe.mjs'
+import { parse, loopCount, count } from '../scripts/wat-probe.mjs'
+import { findFunc } from './_optimizer.js'
 import { forCounterBounds, forCounterRange, intExprRange } from '../src/static.js'
 import { typedStaticLen } from '../src/type/loop-versioning.js'
 import { minAdvanceBudget, maxAdvanceBudget } from '../src/type/canonical-bounds.js'
@@ -751,4 +752,66 @@ test('counter width: a step keeps a word only under a test that holds it there',
     for (const name in forms) for (const args of [[2147483647, 3], [2147483646, 3], [-2147483648, 3], [-2147483647, 3], [5, 3], [2147483645, 2147483647], [3, 2147483647], [2147483647, 4294967295]])
       ok(same(got[name](...args), want[name](...args)), `${name} at ${optimize}: f(${args}) = ${got[name](...args)}, node ${want[name](...args)}`)
   }
+})
+
+// A counter that counts down from a computed start toward a constant (`for (let i = n - 1; i >= 0; i--)`, n a
+// parameter): a copy of the loop runs from the start's word where the start is an int32 and no minus zero, the
+// loop as written elsewhere (compile/plan/counted-loops.js wordStart).
+test('counter width: a counter counting down from a computed start is a word of a copy', () => {
+  const pre = `const x = new Float64Array(12), y = new Float64Array(12)
+    const fill = () => { for (let j = 0; j < 12; j++) { x[j] = j + 0.25; y[j] = 0 } }
+    const at = (j) => x[j] === undefined ? 1000 : x[j]`
+  const STARTS = [[5], [12], [13], [1], [0], [-0], [-3], [2.5], [0.5], [NaN], [Infinity], [-Infinity], [2147483647], [2147483648], [2147483653], [-2147483648], [4294967296], [1e300]]
+  const LOOPS = [
+    'for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n; i > 0; i--) { if (++c > 30) break; s = s * 0.5 + at(i - 1) }',
+    'for (let i = n * 2 - 1; i >= 3; i -= 2) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; i > -3; --i) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    // (a start of minus zero: the counter is read as a number, and stays minus zero)
+    'for (let i = n; i >= 0; i--) { if (++c > 30) break; s += 1 / i + at(i) }',
+    'for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; if (i === 3) continue; if (i === 1) break; y[i] = at(i) * 2; s += y[i] }',
+    'for (let i = n - 1; i >= 0; i--) { for (let k = i - 1; k >= 0; k--) { if (++c > 60) break; s += at(k) } if (c > 60) break }',
+  ]
+  for (const loop of LOOPS) compare(`${pre}
+    export function f(n) { fill(); let s = 0, c = 0; ${loop}; return [s, c, y[2], y[7]] }`, STARTS)
+  // a counter declared before its loop, read after it: a `for` with no declaration (a countdown in a `while`'s
+  // test written out), a `while` whose body steps it, at its end, at its head, twice, under a label
+  const OUTER = [
+    'let i = n | 0; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'let i = n - 1; for (; i >= 0; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'let i = n - 1; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i); i-- }',
+    'let i = n - 1; while (i > -2) { if (++c > 30) break; s = s * 0.5 + at(i); i -= 3 }',
+    'let i = n; while (i >= 1) { i--; if (++c > 30) break; if (i === 3) continue; s = s * 0.5 + at(i) }',
+    'let i = n - 1; while (i >= 0) { if (++c > 30) break; if (i % 2 === 1) { s += at(i); i-- } else { s -= at(i); i -= 2 } }',
+    'let i = n - 1; L: while (i >= 0) { for (let k = 0; k < 3; k++) { if (++c > 60) break L; if (k === i) { i--; continue L } s += at(i) + k } i-- }',
+    'let i = n - 1; for (let r = 0; r < 2; r++) { while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i); i-- } i += 3 }',
+    // (a `continue` ahead of the step that ends the body does not take the step: the body is no `for`'s)
+    'let i = n - 1; while (i >= 0) { if (++c > 30) break; if (i === 3 && c < 6) continue; s = s * 0.5 + at(i); i-- }',
+    'let i = n - 1; while (i >= 0) { if (++c > 30) break; if (i === 4) i--; s = s * 0.5 + at(i); i-- }',
+    // (a body that takes the counter off the integers, or up: the copy is the same loop, whatever it does)
+    'let i = n - 1; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i); i = i > 5 ? i - 2.5 : i - 1 }',
+    'let i = n - 1; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i); if (c === 2) i += 3; i-- }',
+  ]
+  // (a word of a Number past 2^63 is the compiler's known other answer, test/audit-regressions.js: not asked here)
+  for (const loop of OUTER) compare(`${pre}
+    export function f(n) { fill(); let s = 0, c = 0; ${loop}; return [s, c, i, 1 / i] }`, loop.includes('n | 0') ? STARTS.filter(([v]) => !(Math.abs(v) >= 2 ** 63)) : STARTS)
+  if (onKernel()) return
+  // the copy is made, and its counter is a word: the map over it is in lanes at the speed tier
+  const map = (start, test = 'i >= 0') => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)
+    export function f(n) { for (let i = ${start}; ${test}; i--) o[i] = a[i] * 0.5 + b[i]; return o[3] }`
+  const loops = (src) => count(findFunc(parse(src, { level: 2, watr: false }), '$f'), n => n[0] === 'loop')
+  const lanes = (src) => /f64x2/.test(JSON.stringify(findFunc(parse(src, { level: 'speed' }), '$f')))
+  ok(loops(map('n - 1')) > loops(map('a.length - 1')), 'a start of a parameter: a copy beside the loop as written')
+  ok(lanes(map('n - 1')) && lanes(map('n', 'i > 0').replace(/\[i\]/g, '[i - 1]')), 'in lanes')
+  const outer = (loop) => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)
+    export function f(n) { ${loop}; return o[3] }`
+  ok(lanes(outer('let i = n - 1; while (i >= 0) { o[i] = a[i] * 0.5 + b[i]; i-- }')), 'a `while` that steps its counter at the end of its body: in lanes')
+  ok(lanes(outer('let i = n | 0; while (i-- > 0) o[i] = a[i] * 0.5 + b[i]')), 'a countdown in a `while`\'s test from a word: in lanes')
+  ok(lanes(outer('let i = n - 1; for (; i >= 0; i--) o[i] = a[i] * 0.5 + b[i]')), 'a `for` with no declaration: in lanes')
+  // not where the start is an integer already, nor where the counter is no index or is written
+  is(loops(map('a.length - 1')), loops(map('63')), 'a length less one: no copy')
+  ok(loops(map('(n | 0) - 1')) > loops(map('63')) && lanes(map('(n | 0) - 1')), 'a word less one lies one below the words: a copy, in lanes')
+  is(loops(map('(n & 63) - 1')), loops(map('63')), 'a word within the words whatever it reads: no copy')
+  const plain = `export function f(n) { let s = 0; for (let i = n - 1; i >= 0; i--) s += i * 0.5; return s }`
+  is(count(findFunc(parse(plain, { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), 1, 'a counter that indexes nothing: no copy')
 })
