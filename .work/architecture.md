@@ -6326,6 +6326,8 @@ The bench: four cases' bytes move, at the speed tier alone, against land-c30: de
 
 **`1ce15b62a` says twenty-nine of thirty-five parts failed a test.** One of the twenty-nine, the minus zero's clause, was a mutation that did not parse, and failed for that. Run as written it fails a test.
 
+**The message of the commit that records this landing gives a copy's time as one figure a processor** (0.166 on the Xeon, 0.073 on the M4). The three rows of the table read 0.166 to 0.167 and 0.073 to 0.074.
+
 ### Open
 
 - One part held by no test: that a bound the counter stops at needs no test of the floor. With it out the guard gains a test that always holds.
