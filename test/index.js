@@ -107,6 +107,7 @@ const TESTS = [
   'optimizer-nan-canon',
   'optimizer-schedule',
   'optimizer-cursors',
+  'wrap-branches',
   'optimizer-typed-bounds',
   'optimizer-array-reads',
   'address-offsets',

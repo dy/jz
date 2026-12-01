@@ -212,6 +212,7 @@ export const PASSES = [
   P('pointerExits', 'tail', '+pointerExits', { after: [['ringLaps', 'before the counters become pointer tests'], ['watOptimize', 'the pointers its strength reduction left']] }),
   P('jumpPointers', 'tail', '+jumpPointers', { after: [['watOptimize', 'the variables its strength reduction leaves for their jumps']] }),
   P('unrollRounds', 'tail', '+unrollRounds', { after: [['unrollTrips', 'the loops a literal count did not write out'], ['packPairs', 'a round of the statements it packed'], ['ringLaps', 'a lap is a loop of its own'], ['pointerExits', 'a loop that tests a pointer counts by it'], ['jumpPointers', 'the same']] }),
+  P('branchWraps', 'tail', 'branchWraps', { after: [['watOptimize', 'the selects its one-armed tests became'], ['ringLaps', 'a ring the laps took runs no wrap a pass'], ['unrollRounds', 'a round is written of passes that are statements']] }),
   P('leadChains', 'tail', '+leadChains', { after: [['watOptimize', 'its own passes would merge the split values back']] }),
   P('issueOrder', 'tail', '+issueOrder', { after: [['leadChains', 'a run they leave as written']] }),
   P('maskOperands', 'tail', '+maskOperands'),

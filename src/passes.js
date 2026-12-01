@@ -215,6 +215,7 @@ export const TUNING_KEYS = [
   'pointerExits',             // a loop keeping a counter only to stop stops by the pointer strength reduction steps beside it (optimize/pointer-exits.js, speed tier)
   'jumpPointers',             // a loop variable that jumps carries the address of the record it indexes beside it (optimize/jump-pointers.js, speed tier)
   'ringLaps',                 // a counted loop stepping a cursor around a ring runs a lap at a time (optimize/ring-laps.js, speed tier)
+  'branchWraps',              // a counter's wrap is a branch: the select a conditional or watr's ifset made of it stands on the counter's carried path (optimize/wrap-branches.js)
   'earlyStores',              // a store ready before a long computation it does not read goes ahead of it (optimize/early-stores.js, speed tier)
   'leadChains',               // a loop body of arithmetic computes its chain a few links ahead of the work hanging off it (optimize/lead-chains.js, speed tier)
   'issueOrder',               // a loop body of floating-point arithmetic is written in the order that issues its chain soonest (optimize/issue-order.js, speed tier)

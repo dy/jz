@@ -46,6 +46,7 @@ import { carryStores } from './carry-stores.js'
 import { pointerExits } from './pointer-exits.js'
 import { jumpPointers } from './jump-pointers.js'
 import { ringLaps } from './ring-laps.js'
+import { branchWraps } from './wrap-branches.js'
 import { leadChains } from './lead-chains.js'
 import { issueOrder } from './issue-order.js'
 import { splitFuncs, loopPasses } from './split-funcs.js'
@@ -754,6 +755,9 @@ export const TAIL = [
   ['pointerExits', (t) => { t.time('pointerExits', () => pointerExits(t.m)) }],
   ['jumpPointers', (t) => { t.time('jumpPointers', () => jumpPointers(t.m)) }],
   ['unrollRounds', (t) => { t.time('unrollRounds', () => unrollRounds(t.m)) }],
+  // (what the laps left: a wrap they declined, a step of more than one, the loop as written beside them; after the
+  // rounds, which take a pass that is statements and no test)
+  ['branchWraps', (t) => { t.time('branchWraps', () => branchWraps(t.m)) }],
   ['leadChains', (t) => { t.time('leadChains', () => leadChains(t.m)) }],
   // (a run they leave as written, an integrator's stages, the order the core issues soonest)
   ['issueOrder', (t) => { t.time('issueOrder', () => issueOrder(t.m)) }],
