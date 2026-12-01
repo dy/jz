@@ -1381,3 +1381,16 @@ watr: kept         four commits on watr's main 48cb00f, in the watr repository's
 Owed after it: watr's module passes made incremental (a quarter of a small compile); `while (i-- > 0)` (branch cd2);
 a counter that counts down from a parameter (0.74 ns an element where 0.13 counting up); a gather in neither rounds
 nor lanes; spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.
+
+## Branches of the land-c26 landing (2026-12-01)
+
+```
+bf182a7e1 cd2      the two commits as made and checked, on 6a4b44f63 (a loop whose test steps its counter down is
+                   the counted `for`, such a test refines its counter; two edges held). As 0bc615074 on c2e398e54 the first was pushed as
+                   origin/probe/cd2 for CI's self-compile. cdn: its first draft, never committed. cdnm: a copy
+                   for the mutation runs. All deleted with their worktrees, and origin's probe branch with them.
+```
+
+Owed after it: a counter that counts down from a parameter (0.74 and 1.1 ns an element where 0.13 counting up);
+two ring spellings at 0.83 and 1.76 where 0.69; a gather in neither rounds nor lanes; watr's branch `kept`, the
+owner's to release, and its module passes; spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.

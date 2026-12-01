@@ -5965,6 +5965,49 @@ A quarter of such a compile is its module passes, which walk every function in e
 - The landing check on d5a7c7242 against c2e398e54 with the installed watr: green in 10.4 minutes at five processes; listings none moved; bench bytes moved 0.
 - CI on the pushed branch before main moved (`probe/kw` at d5a7c7242): `self-compile` green (run 46585146143: the hosted build takes the new exports), `examples-perf` green; `test` and `test262` still running, read on main's own battery; `bench` red at its install of QuickJS (the download answered 618), nothing of the change.
 
+## The land-c26 landing: a loop whose test steps its counter down is the counted `for` it is (2026-12-01)
+
+Two commits on 6a4b44f63, the integrator's: `b8d151b19` (the form and the refinement; as 0bc615074 on c2e398e54 it was pushed for CI before the rebase), `bf182a7e1` (two edges of the form no test held).
+
+### What it was
+
+Timing land-c24's kernels over the three spellings of a loop that counts down, the third was 7 to 21 times the other two. Over the module's own typed arrays, 1,024 elements at 'speed' on the M4, ns an element:
+
+| loop | `for (let i = N - 1; i >= 0; i--)` | `let i = N; while (i-- > 0)`, before | now |
+|---|---|---|---|
+| a dot product | 0.12 | 0.82 | 0.12 |
+| `o[i] = a[i] * 0.5 + b[i]` | 0.12 | 0.93 | 0.12 |
+| a map into two arrays | 0.17 | 1.64 | 0.17 |
+| a sum of words | 0.21 | 4.6 | 0.21 |
+
+The step stands in the test, where no reader of a counter took it: the counter stayed a Number, every read was tested against the length, the loop reached neither lanes nor rounds.
+
+### What landed
+
+- **The form** (src/normalize.js `stepTest`, `countdown`). A `while`, or a `for` with no step, whose test steps a name down by one, read for truth or compared with an integer constant (`i--`, `i-- > 0`, `--i >= 0`, `i-- !== 0`, `0 < i--`), is `for (; i >= K; --i)` with the first step taken into the counter's declaration. Over integers the test of the value before a postfix step holds exactly where the test of the value after does; a `continue` reaches the step and the test in both; the counter is left where the last step left it. It applies where the counter is declared by the `for` or back along the statements of the loop's block, none between naming it, from an integer whatever it reads (a constant that is one, the length of an array, a typed array or a string, a word operation), and is written by the test's step alone. Read for truth or by `!==` the start must not lie below the value: a length never does, a signed word may.
+- **The refinement** (src/type/interval-proof.js `steppedOf`). A comparison whose operand is a step of a name refines the name: a prefix step tested the name as left, a postfix one a step back. Where the form does not apply (a statement between reads the counter) the counter is a word and its reads in bounds are untested: 0.37 ns an element where 0.94 and 4.7. A ring's cursor under `if (++p >= M) p -= M` is a word by it: 0.69 where 1.04, what `p = (p + 1) % M` takes; its row in test/spellings.json reads 30 ops where 29, a copy where a conversion stood.
+
+No bench case's bytes move, so nothing of the bench was timed, and nothing on x64.
+
+### Written and taken out
+
+A stamp of the counter's hull for a test-borne countdown (analyze-scans.js `stampCountdowns` made general). With the refinement in place no test and no kernel needed it, and five ways of getting its bound wrong made wrong code. The existing stamp, for a countdown in the arm of `||`, is as it was.
+
+### Open, found by it
+
+**A counter that counts down from a Number no integer by its form, in any spelling.** The map over 1,024 elements, `f(k, n)` of parameters, ns an element: counting up `for (let i = 0; i < n; i++)` 0.11, from `k` 0.13, from `k + 1` 0.14, all in lanes and rounds; counting down `for (let i = n - 1; i >= 0; i--)` 0.76, `for (let i = n; i > 0; i--)` over `i - 1` 0.67, down to `k` 0.68, `let i = n - 1; while (i >= 0) { …; i-- }` 0.73, `let i = n; while (i-- > 0)` 1.1, none in lanes. The guard of the loop's version proves the start an integer in range and each length above it, and the counter stays a float converted every trip (from `(n | 0) - 1` an i64: its hull runs one below the word). A copy written by hand, the start a word under one test, runs 0.12. It is the plan's to make (src/compile/plan/integral-loops.js copies a loop over fresh words for a bound of unknown integrality and for names the loop writes, not for a counter that enters from one): next.
+
+**Two ring spellings**: `p = p + 1 === M ? 0 : p + 1` 1.76 ns an element and `p++; if (p === M) p = 0` 0.83, where the others run 0.69.
+
+**The gather land-c24's record left unread**: `s += a[ix[i]]` over an index array the program writes tests each read against the length (an index read from memory may lie anywhere), and a body with a test in it is in neither rounds nor lanes: 0.66 to 0.70 ns an element. Over an index array nothing writes, all zeros, the read is untested and the loop is in rounds.
+
+### Checked
+
+- test/normalize.js: the rewrite over prepared trees and each case it leaves, a length and a word against the `for` written out, and 43 programs against Node at every level (the trips, the counter after the loop, a break, a continue, a labeled continue, starts of every kind of value). test/counter-width.js: fourteen compared countdowns at three placements stay words, answer as Node through reads at the counter after the loop, and leave reads in bounds untested. test/spellings.js: eight spellings added; 13 gaps of 486 cells, none of them theirs.
+- Twenty-six parts of the form and the refinement taken out one at a time in a copy of the tree: each fails a test. Two had left every test passing (the comparisons a countdown's test may be, so that `while (i-- < 5)` was rewritten as holding above its constant; a `for` that declares its counter and has a step of its own, whose step was replaced) and `bf182a7e1` holds them. Of the stamp that was taken out, five wrong bounds made wrong code and its absence changed no test.
+- The landing check on b8d151b19 against 6a4b44f63: green in 10.7 minutes at five processes (load average 6 to 7); listings none moved; the three touched test files under the sweep of levels; bench bytes moved 0. `bf182a7e1` adds to test/normalize.js alone: the touched files again under the sweep, green.
+- CI on the pushed branch before main moved (`probe/cd2` at 0bc615074, the first commit before its rebase): `self-compile` green (run 46590574542: the hosted build takes the normalizer and the proof as changed, and its hosted suite's four slices pass), `examples-perf` green; `test`, `test262` and `bench` still running, read on main's own battery.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
