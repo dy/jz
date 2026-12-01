@@ -122,7 +122,8 @@ export function wordRanges(fn) {
   }
   const params = new Set(fn.filter(d => isArr(d) && d[0] === 'param').map(d => d[1]))
   const out = new Map(), labels = []
-  // the bounds the comparisons name, each and one on either side: where a widened bound comes to rest
+  // the ends of the intervals the function's tests compare a local with, each and one on either side: where a
+  // widened bound comes to rest that its own loop names no literal for
   const steps = new Set([0])
   let abort = false
   // A loop walks its body until its head holds, and each walk walks the loops
@@ -250,7 +251,11 @@ export function wordRanges(fn) {
       }
       // a loop: its head joins the entry and every branch back, walked until it holds; then,
       // from a head that holds, the entry and the branches back alone narrow it while they lie within
-      thresholds(n, steps)
+      // (the bounds this loop's own comparisons name are where its counters rest: a bound climbs them first.
+      // Climbing every bound the function names, a step a walk, a counter ran out of walks among the literals
+      // of loops before its own, a round's limit and its trips among them, and lost its range.)
+      const own = new Set()
+      thresholds(n, own)
       const plain = visits > budget
       let head = env, narrowing = 0, mayNarrow = !plain
       for (let pass = 0; ; pass++) {
@@ -274,8 +279,9 @@ export function wordRanges(fn) {
           if (sameEnv(back, head) || !mayNarrow) return res
           head = back; narrowing = 1; continue
         }
-        // a bound still moving widens to the next bound a comparison names, then to none
-        head = plain ? widen(head, next, []) : pass < WIDEN_AFTER ? next : widen(head, next, pass < WIDEN_AFTER + PASSES ? [...steps] : [])
+        // a bound still moving widens to the next literal a comparison of the loop names (where it names none
+        // past the bound, to the next end of an interval a test of the function compared with), then to none
+        head = plain || pass >= WIDEN_AFTER + PASSES ? widen(head, next, [], []) : pass < WIDEN_AFTER ? next : widen(head, next, [...own], [...steps])
       }
     }
     if (op === 'br') { walkOperands(n, env); leave(n[1], env); return null }
@@ -339,13 +345,15 @@ export function wordRanges(fn) {
   return abort ? null : out
 }
 
-// widen each bound still moving to the next literal the loop compares with, then to none
-function widen(head, next, steps) {
+// widen each bound still moving to the next literal of `steps` (of `more`, where `steps` has none past it), then to none
+function widen(head, next, steps, more) {
+  const below = (list, lo) => list.filter(s => s <= lo).reduce((m, s) => Math.max(m, s), MIN)
+  const above = (list, hi) => list.filter(s => s >= hi).reduce((m, s) => Math.min(m, s), MAX)
   const slot = (r, h) => {
     if (!r || within(r, h)) return r
     let lo = r.lo, hi = r.hi
-    if (lo < h.lo) lo = steps.filter(s => s <= lo).reduce((m, s) => Math.max(m, s), MIN)
-    if (hi > h.hi) hi = steps.filter(s => s >= hi).reduce((m, s) => Math.min(m, s), MAX)
+    if (lo < h.lo) { lo = below(steps, r.lo); if (lo === MIN) lo = below(more, r.lo) }
+    if (hi > h.hi) { hi = above(steps, r.hi); if (hi === MAX) hi = above(more, r.hi) }
     return lo > MIN || hi < MAX ? { lo, hi } : null
   }
   return zipEnv(next, head, (q, p) => zipRun(q, p, slot))

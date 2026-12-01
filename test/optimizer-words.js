@@ -1119,6 +1119,31 @@ test('wordRanges: every interval holds where its value is computed', () => {
   is(loopTrips(loop, wordRanges(fn)), Infinity, 'a loop no counter stops has no bound')
 })
 
+// A counter's bound climbs to rest at a literal a comparison names, a literal a walk. The literals its own loop
+// names come first: climbing every literal of the function in turn, a counter ran out of walks among the bounds
+// of the loops before its own (a loop written out in rounds names its limit, its trips and its remainder beside
+// the bound), its range was lost, and an index under it read as one that may be below zero.
+test('wordRanges: a counter rests at its own loop\'s bound, however many bounds the function names', () => {
+  const g = (n) => ['local.get', n], k = (v) => ['i32.const', v]
+  const add = (v) => ['local.set', '$s', ['i32.add', g('$s'), v]]
+  const loop = (label, from, to, body) => [['local.set', '$i', k(from)], ['loop', label, body, ['br_if', label, ['i32.lt_s', ['local.tee', '$i', ['i32.add', g('$i'), k(1)]], to]]]]
+  const read = g('$i')
+  const fn = ['func', '$f', ['result', 'i32'], ['local', '$i', 'i32'], ['local', '$s', 'i32'],
+    ...[8, 13, 21, 34, 55, 89, 144, 233].flatMap((to, j) => loop(`$l${j}`, 0, k(to), add(k(1)))), ...loop('$z', 1, k(513), add(read)), g('$s')]
+  is(wordRanges(fn).get(read), { lo: 1, hi: 512 }, 'after eight loops to other bounds')
+  // a bound the loop names no literal for rests at one the function names: a count tested ahead of the loop
+  const under = g('$i'), n = () => g('$n')
+  const guarded = ['func', '$f', ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$i', 'i32'], ['local', '$s', 'i32'],
+    ['if', ['i32.gt_s', n(), k(100)], ['then', ['return', k(0)]]], ['if', ['i32.lt_s', n(), k(1)], ['then', ['return', k(0)]]],
+    ...loop('$z', 0, n(), add(under)), g('$s')]
+  is(wordRanges(guarded).get(under), { lo: 0, hi: 99 }, 'a counter under a count the function bounds')
+  const over = g('$i')
+  const down = ['func', '$f', ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$i', 'i32'], ['local', '$s', 'i32'],
+    ['if', ['i32.lt_s', n(), k(-50)], ['then', ['return', k(0)]]], ['if', ['i32.gt_s', n(), k(-1)], ['then', ['return', k(0)]]],
+    ['loop', '$z', add(over), ['br_if', '$z', ['i32.gt_s', ['local.tee', '$i', ['i32.sub', g('$i'), k(1)]], n()]]], g('$s')]
+  is(wordRanges(down).get(over), { lo: -49, hi: 0 }, 'and one that steps down to it')
+})
+
 // The walk holds the locals' intervals at a point as a value, shared between points
 // in runs of 32: a write costs a run and a join the runs that differ. The bound is
 // the old cost with a wide margin.
