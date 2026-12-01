@@ -76,16 +76,20 @@ jobs:
         # job below still exercises opt1 numerically; `npm run test:opt1` runs it
         # ad-hoc.
         include:
-          - { variant: default, slice: 1, slices: 3 }
-          - { variant: default, slice: 2, slices: 3 }
-          - { variant: default, slice: 3, slices: 3 }
+          - { variant: default, slice: 1, slices: 5 }
+          - { variant: default, slice: 2, slices: 5 }
+          - { variant: default, slice: 3, slices: 5 }
+          - { variant: default, slice: 4, slices: 5 }
+          - { variant: default, slice: 5, slices: 5 }
           - { variant: opt0, slice: 1, slices: 1 }
-          - { variant: opt3, slice: 1, slices: 3 }
-          - { variant: opt3, slice: 2, slices: 3 }
-          - { variant: opt3, slice: 3, slices: 3 }
-          - { variant: wasi, slice: 1, slices: 3 }
-          - { variant: wasi, slice: 2, slices: 3 }
-          - { variant: wasi, slice: 3, slices: 3 }
+          - { variant: opt3, slice: 1, slices: 4 }
+          - { variant: opt3, slice: 2, slices: 4 }
+          - { variant: opt3, slice: 3, slices: 4 }
+          - { variant: opt3, slice: 4, slices: 4 }
+          - { variant: wasi, slice: 1, slices: 4 }
+          - { variant: wasi, slice: 2, slices: 4 }
+          - { variant: wasi, slice: 3, slices: 4 }
+          - { variant: wasi, slice: 4, slices: 4 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -150,10 +154,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: default, slice: 1, slices: 2 }
-          - { variant: default, slice: 2, slices: 2 }
-          - { variant: wasi, slice: 1, slices: 2 }
-          - { variant: wasi, slice: 2, slices: 2 }
+          - { variant: default, slice: 1, slices: 4 }
+          - { variant: default, slice: 2, slices: 4 }
+          - { variant: default, slice: 3, slices: 4 }
+          - { variant: default, slice: 4, slices: 4 }
+          - { variant: wasi, slice: 1, slices: 3 }
+          - { variant: wasi, slice: 2, slices: 3 }
+          - { variant: wasi, slice: 3, slices: 3 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
