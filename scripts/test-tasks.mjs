@@ -161,7 +161,7 @@ export const extendedTasks = ({ armed = false } = {}) => [
 // The battery is CI's, on every push to any branch: the core on its four legs, the generated
 // suite, integration, the fuzz (test.yml), test262 (test262.yml), the self-hosted build and
 // suite (self-compile.yml), the examples' timing (examples-perf.yml). Main moves on this check
-// and the battery runs on that push, an hour and a quarter: it is read when it ends, and a red
+// and the battery runs on that push, a little over half an hour: it is read when it ends, and a red
 // one is put right before the next landing. `npm run test:battery` runs the legs here for a
 // machine with no CI.
 export const landingTasks = ({ base = 'main' } = {}) => [

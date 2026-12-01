@@ -6377,7 +6377,7 @@ The two probe runs ran with their own other workflows cancelled, the last beside
 
 ### Open
 
-- The battery's wall on main with this workflow is not read: its first battery is this landing's own.
+- The battery's wall on main with this workflow, read after the landing (the runs of 0d8764fea: `test` 46755702465, `self-compile` 46755702230, `test262` 46755702310): 33 minutes where the battery of the landing before it took 46 (724f619da: 46746547778, 46746547645, 46746547808), 774 job-minutes of those three workflows where 828. The self-compile workflow ended 30 minutes in, 194 job-minutes, its longest job a slice of 21 minutes, where 46 minutes in, 238 and a slice of 46. The last job to end is now the test workflow's, a slice of the generated suite that ran 33 minutes; `test` green but `claims`, the others green. AGENTS.md, CONTRIBUTING.md and scripts/test-tasks.mjs say a little over half an hour.
 - The dearest hosted files bound a slice (try-population 1,319 s, loop-forms 1,110, dyn-keys 811 on run 46736975322): a population file run in parts would cut the longest job.
 - The test workflow's own tail: at land-c30 its last job started 28 minutes after its first.
 
