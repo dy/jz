@@ -232,6 +232,8 @@ export const TUNING_KEYS = [
                               // source, at EVERY tier: what a parameter is used as (README, "Numeric
                               // export parameters") is read off it, and may not differ by level.
                               // Opt-out only, for a test of what a second write does to a binding.
+  'stageMemo',                // a runtime function's result of the function stage is kept from compile to compile
+                              // (optimize/stage-memo.js): opt-out, for a test of what the stage makes without it
   'whyNotSimd',               // diagnostic: print vectorizer rejection reasons
   'crPow',                    // opt-in experimental pow vectorization
   'inlinePureFns',            // opt-in pure-function WAT inlining (assemble)

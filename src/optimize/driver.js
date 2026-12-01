@@ -49,7 +49,7 @@ export const RUN = [
   ['hoistInvariantLoop', (fn, cfg, facts) => hoistInvariantLoop(fn, facts)],
   ['fusedRewrite', (fn, cfg, facts) => fusedRewrite(fn, !!facts.hasBigint, !cfg?.leanRuntime, facts.loweringLinks)],
   ['unswitchStringRepLoop', (fn, cfg, facts) => {
-    if ((facts.funcCount ?? 0) <= 64 && fn.some(n => Array.isArray(n) && n[0] === 'local' && typeof n[1] === 'string' && n[1].endsWith('$ccsso'))) unswitchStringRepLoop(fn)
+    if ((facts.fewFuncs ?? true) && fn.some(n => Array.isArray(n) && n[0] === 'local' && typeof n[1] === 'string' && n[1].endsWith('$ccsso'))) unswitchStringRepLoop(fn)
   }],
   ['shiftRemainder', (fn) => foldShiftRemainder(fn)],
   ['boolConvertToSelect', (fn) => boolConvertToSelect(fn)],

@@ -74,7 +74,7 @@ export const PASSES = [
   P('pureFuncMap', 'module', '+vectorizeLaneLocal', { makes: 'pureFuncMap', why: 'the pure functions the lane lift may inline, as clean scalar bodies' }),
   P('inlinePureFns', 'module', '+vectorizeLaneLocal +inlinePureFns', { takes: 'pureFuncMap', why: 'the vectorizer sees the callee arithmetic' }),
   P('dvArmFns', 'module', '', { takes: 'constFnArrays', makes: 'dvArmFns', why: 'a function pass cannot see its siblings' }),
-  P('optimizeFuncs', 'module', '', { makes: 'effects', why: 'each function by the func entries below, what each call does known' }),
+  P('optimizeFuncs', 'module', '', { makes: 'effects vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
   // -- each function --------------------------------------------------------------------------------------
   P('holdWordNumbers', 'func', 'fusedRewrite', { first: true, reads: 'wordOf', why: 'a word local only float code reads holds its number', drops: 'irange' }),
   P('promoteCells', 'func', 'promoteCells', {
@@ -90,7 +90,7 @@ export const PASSES = [
   P('fusedRewrite', 'func', 'fusedRewrite', {
     after: [['hoistPtrType', 'its locals in their final form'], ['hoistInvariantLoop', 'the raw shapes it folds are hoisted first']],
     takes: 'hasBigint loweringLinks', reads: 'loweringLinks rest0', drops: 'schemaSid irange unsigned' }),
-  P('unswitchStringRepLoop', 'func', '+unswitchStringRepLoop', { takes: 'funcCount', drops: 'irange' }),
+  P('unswitchStringRepLoop', 'func', '+unswitchStringRepLoop', { takes: 'fewFuncs', drops: 'irange' }),
   P('shiftRemainder', 'func', 'shiftRemainder', { after: [['fusedRewrite', 'the quotient and its scaling are in their i32 form']], drops: 'irange' }),
   P('boolConvertToSelect', 'func', '+boolConvertToSelect'),
   P('hoistAddrBase', 'func', 'hoistAddrBase', { drops: 'irange' }),
@@ -114,9 +114,9 @@ export const PASSES = [
   P('guardedUpdate', 'func', '+guardedUpdate', { after: [['vectorizeLaneLocal', 'the vectorizer reads a conditional update in its branch form']], drops: 'irange' }),
   P('typedDecode', 'func', '+typedDecode', { after: [['unswitchTypedParamLoop', 'the accesses it left to the helpers'], ['vectorizeLaneLocal', 'the same']], takes: 'resizable', drops: 'irange' }),
   P('devirtFnArrays', 'func', 'devirtFnArrays', {
-    takes: 'constFnArrays dvArmFns staticArrs arrResized nameEscapes', reads: 'dvArr dvOpen dvKey dvKeyed',
+    takes: 'hasFnArrays constFnArrays dvArmFns staticArrs arrResized nameEscapes', reads: 'dvArr dvOpen dvKey dvKeyed',
     why: 'the table\'s candidates fill only when module init emits, after the bodies', drops: 'dvArr' }),
-  P('devirtSchemaReads', 'func', 'devirtSchemaReads', { takes: 'schemas schemasByProp fieldKind includes icSite', reads: 'dvProp dvObject', lost: 'dvProp dvObject', drops: 'dvProp dvObject' }),
+  P('devirtSchemaReads', 'func', 'devirtSchemaReads', { takes: 'hasSchemas schemas schemasByProp fieldKind includes icSite', reads: 'dvProp dvObject', lost: 'dvProp dvObject', drops: 'dvProp dvObject' }),
   P('lowerToInt32Tails', 'func', 'fusedRewrite inlineToNum', {
     after: [['vectorizeLaneLocal', 'the lift reads the exact conversion as the kernel call'], ['devirtFnArrays', 'the devirtualizations read emit\'s marks'], ['devirtSchemaReads', 'the same']] }),
   P('specializeLoops', 'func', 'intNarrow +specializeLoops', {
@@ -237,6 +237,16 @@ export const PASSES = [
   P('relaxExtremes', 'tail', '+relaxExtremes +relaxedSimd', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
   P('hoistVectorConsts', 'tail', '+hoistVectorConsts', { last: true, why: 'on the vector loops every pass above left, each where it will run' }),
 ]
+
+// The step that walks the function stage keeps a runtime function's result from compile to compile and asks
+// the facts again that the function's steps asked (optimize/stage-memo.js): it takes what they take.
+{
+  const walk = PASSES.find(e => e.id === 'optimizeFuncs'), names = walk.takes ? walk.takes.split(' ') : []
+  // (but what one of them makes for the next, a function's own)
+  const own = PASSES.filter(e => e.at === 'func').flatMap(e => e.makes.split(' '))
+  for (const e of PASSES) if (e.at === 'func') for (const k of e.takes.split(' ')) if (k && !own.includes(k) && !names.includes(k)) names.push(k)
+  walk.takes = names.join(' ')
+}
 
 // The stages a step walks, each function in turn: their entries stand behind it.
 export const WALKS = { hoistGlobalPtr: 'globalPtr', optimizeFuncs: 'func', hoistGlobalConstLoads: 'globalLoads', bodies: 'bodies' }

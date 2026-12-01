@@ -194,8 +194,10 @@ const NUMERIC_INDEX = /^(i32|i64)\.trunc(_sat)?_f64_[su]$/, TEST_OP = /^[if](32|
 // analyzeParamDistinctness) and the module bindings that only hold buffers of
 // their own (analyzeFreshTypedGlobals, `freshGlobals`), keyed `global $name`.
 const distinctBases = (fn, freshGlobals) => {
-  if (!freshGlobals) return fn.distinctParams || null
-  return new Set([...fn.distinctParams ?? [], ...[...freshGlobals].map(g => `global ${g}`)])
+  const params = fn.distinctParams || null
+  if (!freshGlobals) return params
+  // (asked a name at a time: the list of a program's arrays is no fact of a function that names none of them)
+  return { has: (base) => !!params && params.has(base) || base.startsWith('global ') && freshGlobals.has(base.slice(7)) }
 }
 
 // Resolve an address to one parameter through pure arithmetic and single-def

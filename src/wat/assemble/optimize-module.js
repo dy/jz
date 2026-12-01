@@ -30,6 +30,7 @@ import { appendLateStdlib } from './stdlib-pull.js'
 import { insertLoopRewinds } from '../../optimize/loop-rewind.js'
 import { insertLoopCompacts } from '../../optimize/loop-compact.js'
 import { quietOptimizedLoops } from '../../optimize/quiet-loops.js'
+import { stageMemo } from '../../optimize/stage-memo.js'
 import { outlineToInt32 } from '../../optimize/to-int32.js'
 import { hoistForwardHops } from '../../optimize/forward-hops.js'
 import { resetVectorizeState } from '../../optimize/vectorize/lift.js'
@@ -51,7 +52,7 @@ registerResetHook(resetVectorizeState)
 export const passFacts = (cfg) => ({
   // the program
   hasBigint: representationProgramHasBigint(ctx),
-  funcCount: ctx.funcs.list.length,
+  funcCount: ctx.funcs.list.length, fewFuncs: ctx.funcs.list.length <= 64,
   exports: ctx.funcs.exports,
   imports: ctx.module.imports, callsNothing: ctx.module.callsNothing,
   f16: ctx.linkDemand.f16, typedView: ctx.linkDemand.typedView,
@@ -67,9 +68,9 @@ export const passFacts = (cfg) => ({
     ? new Map([...ctx.scope.globalTypes].map(([k, v]) => [`$${k}`, v])) : null,
   // what the emitter proved and marked
   loweringLinks: ctx.plans.loweringLinks,
-  staticArrs: ctx.scope.staticArrs, constFnArrays: ctx.scope.constFnArrays,
+  staticArrs: ctx.scope.staticArrs, constFnArrays: ctx.scope.constFnArrays, hasFnArrays: (ctx.scope.constFnArrays?.size ?? 0) > 0,
   arrResized: ctx.types.arrResized, nameEscapes: ctx.types.nameEscapes,
-  schemas: ctx.schema.list, schemasByProp: ctx.schema._byProp,
+  schemas: ctx.schema.list, schemasByProp: ctx.schema._byProp, hasSchemas: (ctx.schema.list?.length ?? 0) > 0,
   fieldKind: ctx.summary ? (sid, prop) => ctx.summary.fieldKind(sid, prop) : null,
   // the runtime
   includes: ctx.core.includes, stdlib: ctx.core.stdlib,
@@ -167,8 +168,12 @@ export const MODULE = [
   }],
   ['optimizeFuncs', (sec, cfg, facts, ms) => ms.t('optimizeFuncs', () => {
     facts.effects = ms.effects()
+    // a runtime function's result is kept from compile to compile (optimize/stage-memo.js), but where a
+    // compile's garbage dies with its phases
+    const kept = stageMemo(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), lib = kept && new Set(sec.stdlib)
+    const run = (func, read, flags) => optimizeFunc(func, flags, read)
     // (each function's passes keep nothing of their own past it: a hosted compile's phases)
-    eachChecked(ms.funcs(), func => optimizeFunc(func, cfg, facts))
+    eachChecked(ms.funcs(), func => { if (!(lib && lib.has(func) && kept(func, facts, run))) optimizeFunc(func, cfg, facts) })
   })],
   // The functions the lane vectorizer lifted, for the pins of watr's inliner (compile/index.js programPins).
   ['vectorizedFns', (sec, cfg, facts) => { ctx.plans.vectorizedFns = facts.vectorized }],

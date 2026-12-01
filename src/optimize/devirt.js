@@ -45,9 +45,10 @@ const PURE_I64 = new Set(['i64.const', 'i64.reinterpret_f64', 'f64.reinterpret_i
  *  summary's kind of a schema's field (`fieldKind`), the runtime's names
  *  (`includes`: `__ptr_type`, `__jp_obj`), and `icSite`, which declares an inline
  *  cache's two globals and answers its number. */
-export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fieldKind = null, includes = null, icSite = null } = {}, cfg = null) {
+export function devirtSchemaReads(fn, { schemas = null, schemasByProp = null, fieldKind = null, includes = null, icSite = null, hasSchemas = null } = {}, cfg = null) {
   if (!Array.isArray(fn) || fn[0] !== 'func') return
-  if (!schemas || !schemas.length) return
+  // (whether the program has a schema at all is asked as that: how many it has is no fact of a function that reads none)
+  if (hasSchemas == null ? !schemas || !schemas.length : !hasSchemas) return
   if (!includes?.has('__ptr_type')) return
   // Receiver-stable sid cache: a devirt read whose receiver is a bare local that
   // is NEVER written in this function (param or single-init const — this pass
@@ -521,9 +522,9 @@ const foldImpossibleConvertGuards = (n) => {
  *  test and the generic call leave the dispatch.
  *  Facts: the tables and their arrows (`constFnArrays`), the arrows' bodies
  *  (`dvArmFns`, optimize-module.js), the static tables and their resize and escape facts. */
-export function devirtConstFnArrayCalls(fn, { constFnArrays: cfa = null, dvArmFns = null, staticArrs = null, arrResized = null, nameEscapes = null } = {}, cfg = null) {
+export function devirtConstFnArrayCalls(fn, { constFnArrays: cfa = null, dvArmFns = null, staticArrs = null, arrResized = null, nameEscapes = null, hasFnArrays = null } = {}, cfg = null) {
   if (!Array.isArray(fn) || fn[0] !== 'func') return
-  if (!cfa || !cfa.size) return
+  if (hasFnArrays == null ? !cfa || !cfa.size : !hasFnArrays) return
   const armInline = !cfg || cfg.inlineDevirtArms !== false
   let uid = null
   const newDecls = []
