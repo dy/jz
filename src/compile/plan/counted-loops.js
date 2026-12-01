@@ -566,6 +566,15 @@ const downTest = (test) => {
   return null
 }
 
+/** `e`, an integer by its hull, is no minus zero: a literal that is none, a binding that holds none, a length, a word
+ *  operation's result, a sum or a difference with a literal that is not zero. (A product may be one: `0 * -1`.) */
+const noMinusZero = (e, numberOf) => typeof e === 'string' ? !!numberOf(e)?.nz
+  : !Array.isArray(e) ? false
+  : e[0] == null ? !Object.is(e[1], -0)
+  : e[0] === '.' ? e[2] === 'length'
+  : WORD_OPS.has(e[0]) || e[0] === '>>>' ? true
+  : (e[0] === '+' || e[0] === '-') && e.length === 3 && (!!intOf(e[2]) || e[0] === '+' && !!intOf(e[1]))
+
 /**
  * A counter that counts down toward a bound, `for (let i = n - 1; i >= k; i--)`, `let i = n; while (i-- > 0)`: its
  * start and its bound words by test. Counting up from a computed start the counter is the trip number scaled and
@@ -578,6 +587,11 @@ const downTest = (test) => {
  * does so where the start is an integer by its form and the bound a constant). Not where the start and the bound
  * lie among such words whatever they read (`a.length - 1` to a literal) and the step is a statement: the counter is
  * a word as written.
+ *
+ * A start that is an integer whatever it reads, its top a word, lies below the words only where the loop runs no
+ * pass (`(n | 0) - 1` from the floor; an integral copy's `n$ - 1`): the loop's own first test holds it at the bound
+ * or above it, a word. Such a loop takes no copy and no guard: it runs under that test, and where it fails nothing
+ * runs. Not under a test of inequality, which a start below its constant passes.
  */
 const WORD_MIN = -0x80000000, WORD_MAX = 0x7fffffff
 function wordStart(node, parent, idx, live, captured, view, numberOf) {
@@ -624,7 +638,8 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   // (an integral copy's words are named after the summary was taken: Numbers by the integers their bindings hold)
   const held = (name) => !!numberOf(name)?.int
   if (!pure(start, view, held) || K == null && !(pure(B, view, held) && still(B))) return false
-  includeModule('math')
+  // (the loop's own first test for the guard: an integer start no minus zero, a bound that needs no test)
+  const entered = !wordly && hull != null && hull[1] <= WORD_MAX && !t.met && above && (K != null || bWord && typeof B === 'string') && (stepped || noMinusZero(start, numberOf))
   const ahead = [], tests = []
   // (a start the loop computes is computed once, for both arms)
   const s = own ? fresh('cls') : i
@@ -632,7 +647,10 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   const v = stepped ? fresh('clv') : s
   if (stepped) ahead.push(['const', ['=', v, first(s)]])
   // (a step below a Number is no minus zero)
-  if (!wordly) tests.push(['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(WORD_MAX)], ...(stepped ? [] : [['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]]))
+  if (!wordly && !entered) {
+    includeModule('math')
+    tests.push(['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(WORD_MAX)], ...(stepped ? [] : [['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]]))
+  }
   // the bound as a word: itself where it is one by name or by value, its `| 0` where that is what it holds
   const kb = K != null || bWord && typeof B === 'string' ? B : fresh('clb')
   if (kb !== B) { ahead.push(['const', ['=', kb, ['|', B, lit(0)]]]); if (!bWord) tests.push(['===', kb, B]) }
@@ -647,10 +665,12 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   // (a counter read after its loop is declared ahead of it, as the loop as written declares one: a `for`'s own
   // counter read past the `for` is a Number to the emitter, and its loop in no lanes)
   const lands = !own && live(i), heads = fast[0] === 'for' && !lands
-  const a = wordly ? v : fresh('cla')
+  const a = wordly || entered ? v : fresh('cla')
   if (heads) fast[1] = ['let', ['=', word, a]]
-  const run = [...(wordly ? [] : [['const', ['=', a, ['|', v, lit(0)]]]]), ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [landing(['=', i, word], node)] : [])]
-  const arms = tests.length ? ['if', tests.reduce((l, r) => ['&&', l, r]), ['{}', [';', ...run]], ['{}', [';', node]]] : ['{}', [';', ...run]]
+  const run = [...(a === v ? [] : [['const', ['=', a, ['|', v, lit(0)]]]]), ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [landing(['=', i, word], node)] : [])]
+  // (under its own first test the loop that fails it has run: a test that steps has stepped once)
+  const arms = entered ? ['if', [rel, v, kb], ['{}', [';', ...run]], ...(stepped && lands ? [['{}', [';', ['=', i, v]]]] : [])]
+    : tests.length ? ['if', tests.reduce((l, r) => ['&&', l, r]), ['{}', [';', ...run]], ['{}', [';', node]]] : ['{}', [';', ...run]]
   parent[idx] = ahead.length ? ['{}', [';', ...ahead, arms]] : arms
   return true
 }

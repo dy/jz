@@ -834,10 +834,13 @@ test('counter width: a counter counting down from a computed start is a word of 
   ok(lanes(read('let i = n - 1; for (; i >= 0; i--) o[i] = a[i] * 0.5 + b[i]')), 'a found counter of a `for` read after it: in lanes')
   ok(/memory\.copy/.test(JSON.stringify(findFunc(parse(read('let i = n - 1; while (i >= 0) { b[i] = a[i]; i-- }'), { level: 2 }), '$f'))), 'elements copied counting down, the counter read after: a bulk move')
   // not where the start is an integer already, nor where the counter is no index or is written
-  ok(lanes(map('(n | 0) - 1')), 'a word less one lies one below the words: a copy, in lanes')
-  // (a copy stores where the loop as written stores: a start within the words takes none)
+  // (a start that is an integer whatever it reads, one below the words at most: the loop under its own first test,
+  // which holds the start a word; no copy)
+  ok(lanes(map('(n | 0) - 1')), 'a word less one lies one below the words: in lanes under its own first test')
+  // (a copy stores where the loop as written stores)
   const stores = (src) => count(findFunc(parse(src, { level: 2, watr: false }), '$f'), n => n[0] === 'f64.store')
-  ok(stores(map('(n | 0) - 1')) > stores(map('(n & 63) - 1')), 'a masked word less one lies within the words: no copy, where a word less one takes one')
+  ok(stores(map('(n | 0) - 1')) < stores(map('n - 1')), 'a word less one: no copy, where a Number takes one')
+  ok(stores(map('(n | 0) * -1')) > stores(map('(n | 0) - 1')), 'a product of a word may be minus zero: a copy')
   ok(stores(map('n - 1')) > stores(map('a.length - 1')) && stores(map('a.length - 1')) === stores(map('63')), 'a length less one: no copy, as a literal takes none')
   const idle = (start) => `export function f(n) { const a = new Float64Array(8); let s = 0; for (let i = ${start}; i >= 0; i--) s += i * 0.5 + a[1]; return s }`
   is(count(findFunc(parse(idle('n - 1'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), count(findFunc(parse(idle('63'), { level: 2, watr: false }), '$f'), n => n[0] === 'loop'), 'a counter that indexes nothing: no copy')
@@ -945,6 +948,21 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
     'let i = n; L: while (i-- > 0) { for (let j = 0; j < 2; j++) { if (++c > 30) break L; if (j === (i & 1)) continue L; s = s * 0.5 + at(i) } } s += i',
   ]
   for (const loop of STEP) compare(program(loop), STARTS)
+  // A start that is an integer whatever it reads, its top a word: the loop under its own first test, no copy. Where
+  // that test fails the loop has run: a test that steps has stepped once. A start that may be minus zero (a
+  // product), or whose top is past the words, takes the copy; a test of inequality the loop as written beside it.
+  // (a word of a Number past 2^63 is the compiler's known other answer, test/audit-regressions.js: not asked here)
+  const WORDS = [
+    'for (let i = (n | 0) - 1; i >= 0; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = (n | 0) - 3; i > k; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'let i = (n | 0) - 5; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = (n | 0) - 5; while (--i >= 2) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = (n | 0) - 5; while (i--) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'let i = (n | 0) + 5; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
+    'for (let i = (n | 0) * -1; i >= 0; i--) { if (++c > 30) break; s += 1 / i + at(i) }',
+    'for (let i = (n | 0) - 1; i >= -2147483648; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+  ]
+  for (const loop of WORDS) compare(program(loop), PAIRS.filter(([v]) => !(Math.abs(v) >= 2 ** 63)).concat([[-5, 0], [6, 0], [7, 0], [-2147483643, 0], [2147483647, 2], [-0, 0]]))
   // the same from a start and a bound the function reads from an array: the plan's integral copy names them as
   // words first (a counter one below the words is no word of its own there), and the countdown is a copy inside it
   const held = (loop) => `${pre}
