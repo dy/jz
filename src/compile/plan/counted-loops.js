@@ -616,6 +616,9 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   if (!some(body, n => n[0] === '[]' && n.length === 3 && mentions(n[2], i))) return false
   // the least the counter is left at, as an offset from the bound: its last step passes a bound it may reach
   const K = intOf(B), under = rel === '>=' ? -1 : 0
+  // (a bound that is a constant and no int32, `i >= 0.5`, a literal by now where the module names it: a copy's test
+  // of it never holds, and the loop as written keeps what its own ranges prove)
+  if (K == null && Array.isArray(B) && B[0] == null) return false
   // the first value the counter holds in a round: the start, a step below it where the test steps
   const first = (e) => stepped ? ['-', e, lit(1)] : e
   const hull = hullOf(first(start), numberOf, view), wordly = hull != null && hull[0] >= WORD_MIN && hull[1] <= WORD_MAX

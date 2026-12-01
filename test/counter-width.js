@@ -887,7 +887,7 @@ test('counter width: a counter counting down from a computed start is a word of 
 // the loop as written elsewhere (compile/plan/counted-loops.js wordStart, downTest). A `while` over words that
 // steps at the end of its body, an integral copy's among them, is the `for` of that step in place.
 test('counter width: a countdown to a bound that is no constant, and one its test steps, are words of a copy', () => {
-  const pre = `const x = new Float64Array(12), y = new Float64Array(12)
+  const pre = `const x = new Float64Array(12), y = new Float64Array(12), HALF = 2.5
     const fill = () => { for (let j = 0; j < 12; j++) { x[j] = j + 0.25; y[j] = 0 } }`
   const inline = (loop) => loop.replace(/at\(([^()]+)\)/g, '(x[$1] === undefined ? 1000 : x[$1])')
   const program = (loop) => `${pre}
@@ -918,6 +918,10 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
     // (a bound the loop writes, in its body or through a closure it calls: the loop as written)
     'for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 4) k = 6 }',
     'const set = [() => { k = 6 }, () => { k = 7 }]; for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 4) set[c & 1]() }',
+    // (a bound that is a constant and no int32, a literal's or the module's: no copy, the loop as written)
+    'for (let i = n - 1; i >= 0.5; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; i > HALF; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
+    'for (let i = n - 1; i >= 4294967296; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
     // (a constant at the words' floor: the last step passes below them, and the copy's test of it never holds)
     'for (let i = n - 1; i >= -2147483648; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
   ]
@@ -1010,6 +1014,8 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
   is(floors(`let i = n; while (i-- > 0) { ${B}; if (o[i] > 5) i-- }`), 0, 'a test that steps a counter the body writes: no copy')
   is(floors(`for (let i = n; i-- > 0; i--) ${B}`), 0, 'a step beside the test\'s: no copy')
   is(floors(`let i = n; while ((i -= 2) > 0) ${B}`), 0, 'a test that steps by two: no copy')
+  is(floors(`for (let i = n - 1; i >= 0.5; i--) ${B}`), 0, 'a bound that is a fraction: no copy')
+  is(count(func(`const HALF = 2.5\n${outer(`for (let i = n - 1; i > HALF; i--) ${B}`)}`, 2), n => n[0] === 'f64.floor'), 0, 'a bound that is the module\'s fraction: no copy')
   // (a word as written takes no copy, and a `while` of words is its `for`: the same loops)
   const loops = (loop) => count(func(outer(loop), 2), n => n[0] === 'loop')
   is(loops(`const kk = k & 63; let i = a.length - 1; while (i > kk) { ${B}; i-- }`), loops(`const kk = k & 63; for (let i = a.length - 1; i > kk; i--) ${B}`), 'a `while` over words that steps at its end: the loops its `for` has')

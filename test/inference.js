@@ -1368,7 +1368,10 @@ test('safe control: a counter a loop tests keeps i32 storage', () => {
       export let f = () => mag(x, out).join()`
     const wat = compile(src, { wat: true, optimize: 2 })
     const fn = funcWat(wat, 'f')
-    ok(/[$_]i i32\)/.test(fn) && !/[$_]i f64\)/.test(fn), `${k}: the counter is an i32 local`)
+    // (the counter, or the word a copy of the loop counts by under the counter's name behind the compiler's
+    // mark: `while (--i)` from a start that may be zero runs on below it, and takes a copy where it does not,
+    // compile/plan/counted-loops.js wordStart)
+    ok(/[$_]?i i32\)/.test(fn) && !/[$_]?i f64\)/.test(fn), `${k}: the counter is an i32 local`)
     for (const optimize of levels(0, 2)) is(run(src, { optimize }).f(), oracle(src).f(), `${k}: agrees with JavaScript at ${optimize}`)
   }
   const unsigned = `export let f = (x) => { let i = x >>> 0, s = 0, k = 0; while (i-- && k++ < 3) s += i; return s }`
