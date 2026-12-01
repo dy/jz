@@ -18,7 +18,8 @@ export const suiteOf = name => bootstrap.has(name) ? 'bootstrap' : generated.has
 // leg's row of test/native-costs.json, under two minutes at 8 jobs.
 export const QUICK = new Set([
   // the gates: one compile a source, the passes' order and registry
-  'determinism', 'session-reentrancy', 'node-keys', 'pass-table', 'passes',
+  // (kernel-marks: a plan sweep or an optimizer step the phase table does not name)
+  'determinism', 'session-reentrancy', 'node-keys', 'pass-table', 'passes', 'kernel-marks',
   // parse, rejections, jzify (classes, arguments, async and generators), prepare
   'parse-list', 'shift-precedence', 'identifiers', 'error-location',
   'definite-init', 'rest-params', 'conditional-spread', 'async-factory',
