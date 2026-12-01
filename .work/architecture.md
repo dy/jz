@@ -6344,6 +6344,49 @@ The bench: four cases' bytes move, at the speed tier alone, against land-c30: de
 - The landing check on `15e3727f4`, green: 13.2 of 15 minutes at five processes, every leg inside its budget, the three touched files under the sweep of levels, four bench cases' bytes moved. On the head, a test list and a line of AGENTS.md later, the quick tier: 1,302 tests pass.
 - CI on the pushed branch before main moved (`probe/loops/dn` at `15e3727f4`): `self-compile` green (46735944908: bootstrap and the hosted suite's six slices), `test` green but `claims` (46735945446), `test262` green (46735944802), `examples-perf` green (46735945448). The one commit after it adds a file to the quick tier's list and changes two lines of AGENTS.md.
 
+## The land-c32 landing: CI builds its self-compiled compiler once a run (2026-12-01)
+
+Four commits on 724f619da, the integrator's: `010c90167` (the recursive check in a job of its own, ten slices), `21807dae7` (the hosted files weighed by CI's own times), `f3860c274` (one build a run, handed on), `de8310192` (the figures, in the workflow).
+
+### What it was
+
+The self-compile workflow is what a landing of compiler source waits for on its pushed branch, and the battery's longest: its longest job over three runs of this day took 36, 47 and 55 minutes (46684952641, 46678278648, 46698798253), the job of four parts twice and a slice of the hosted suite once. Each of its seven jobs built the compiler by itself before running on it, 625 s of each. And the battery's other workflows wait on the same runners: read off main's battery at land-c30 (the six runs of 4a3f70b29), 55 jobs and 866 job-minutes ran at most 34 at a time, and the nine jobs of the test workflow that ended last started 16 to 32 minutes after its first.
+
+### What landed
+
+- **One build a run** (test/bootstrap.mjs). `--build=<dir>` builds the fresh compiler into `<dir>` (`jz.wasm`, and `jz.wasm.json`: a hash of the tree it was built from, the commit and every tracked change over it, and of its bytes) and runs nothing. `JZ_BOOTSTRAP_KERNEL=<dir>/jz.wasm` has any other mode take that kernel for its fresh one. It is refused where the tree's state is another or the bytes are not the ones written, and nothing is built in its place: one fresh kernel a run, never dist/. scripts/test-tasks.mjs `legEnv` clears the variable for every task.
+- **The workflow** (.github/workflows/self-compile.yml): a job `kernel` builds and uploads it; `bootstrap` (the round-trip, parity, the checkpoint overlay), `recursive` (the recursive check alone, `--recursive-only`) and ten slices of the hosted suite wait for it, fetch it and are handed it.
+- **The hosted files' weights** (test/hosted-costs.json): CI's own times of a run of ten slices, 330 files and 25,647 s, where an M4's of 19 November, 317 files; thirteen files had come since, each weighed as the dearest.
+
+### Measured
+
+| | jobs | job-minutes | wall, minutes | longest job |
+|---|---|---|---|---|
+| main at land-c29 (46678278648) | 7 | 236 | 47 | the job of four parts, 47 |
+| main at land-c30 (46710326202) | 7 | 216 | 50 | a slice, 47 |
+| ten slices and two jobs of the parts, a build each (46726998466) | 12 | 318 | 32 | the recursive check and two slices, 31 |
+| the same on one build (46736975322) | 13 | 203 | 35 | a slice, 22, behind the kernel's 12 |
+
+The two probe runs ran with their own other workflows cancelled, the last beside another branch's battery; main's runs shared the pool with their own battery. The longest slice of the last is its dearest file's: try-population ran 1,319 s of its 22 minutes, so more slices would not shorten it.
+
+### Wrong, and put right
+
+**`f3860c274` says the fixture that runs test/bootstrap.mjs hosted "would have" taken the job's kernel without the `legEnv` line.** That is reasoned from the code, and was not run.
+
+**The first cut added job-minutes to shorten a job.** Ten slices and two jobs, each building, are 318 job-minutes where 216 to 236, and I had pushed it before reading how the battery's jobs wait on one pool. The build shared is what makes it a cut of both.
+
+### Open
+
+- The battery's wall on main with this workflow is not read: its first battery is this landing's own.
+- The dearest hosted files bound a slice (try-population 1,319 s, loop-forms 1,110, dyn-keys 811 on run 46736975322): a population file run in parts would cut the longest job.
+- The test workflow's own tail: at land-c30 its last job started 28 minutes after its first.
+
+### Checked
+
+- test/test-infrastructure.js: `--recursive-only` makes one build and runs the one task, no kernel in its environment (the gate takes it by path); a build writes the kernel, its hash and the tree's state, and runs nothing; a mode handed it builds nothing and runs from a copy of its own, no task inheriting it; a kernel of another tree's state, or of other bytes, is refused with nothing built and nothing run; a build takes none; the workflow builds in one job, three wait for it, and its ten slices are disjoint and whole.
+- The workflow itself, on the pushed branch (`probe/ci2`, run 46736975322, at the third commit before its rebase): the kernel's job, the two jobs of the parts and the ten slices green, each on the kernel handed to it. The fourth commit changes a comment of the workflow.
+- The landing check on the head, green: 10.7 of 15 minutes at five processes, every leg inside its budget, no bench case's bytes moved. No compiler source is touched; the branch's own `test`, `test262` and `bench` runs were cancelled to leave the pool to the branch before it, so main's battery of this landing is the first whole one.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

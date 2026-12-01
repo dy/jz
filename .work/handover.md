@@ -1496,3 +1496,15 @@ a word inclusive (`i <= m`); a copy whose index is the counter less a local; a s
 constant; fabrik, threescene, entity, mapint and polytri against their wasm rivals (run 46701043293); the hosted
 compiler timed on one machine; watr's branch `kept`, the owner's to release, and `ifset` declining a counter's wrap
 there.
+
+## Branches of the land-c32 landing (2026-12-01)
+
+```
+de8310192 ci2      the four commits as made and checked, on 724f619da (the recursive check in a job of its own and ten
+                   slices; the hosted files weighed by CI's own times; one build a run, handed on; the figures in
+                   the workflow). Pushed as origin/probe/ci2 three times: the pushes are the workflow's own runs.
+                   Deleted with its worktree, and origin's probe branch with it.
+```
+
+Owed after it: main's battery read whole with this workflow (its wall, and AGENTS.md's line of it); a population file
+of the hosted suite run in parts; then what land-c31 owes.
