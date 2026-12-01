@@ -1353,3 +1353,17 @@ of 2026-11-30: a stdlib function optimized once a process, for the suites' time.
 
 Owed after it: watr's per-function passes kept the same way (its fresh names a function's own first); rounds for a
 counter stepped down (test/spellings.json at 39 rows); spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.
+
+## Branches of the land-c24 landing (2026-12-01)
+
+```
+20399d879 down     the two commits as made and checked, on 1b8207ee3 (a loop that counts down in rounds; its
+                   changelog line). downp: the pass alone, pushed as origin/probe/down for the x64 timing.
+                   downm: a copy for the mutation runs. All deleted with their worktrees, and origin's probe
+                   branch with them.
+```
+
+Owed after it: `while (i-- > 0)`, 7 to 21 times the `for` over the same body (branch cdn); a gather in neither rounds
+nor lanes; a map counting up that reads 0.25 or 0.17 ns an element from run to run on main; watr's kept runs handed a
+store (branch kw, with watr's branch `kept`, the owner's to release); spmv and matmul on the EPYC 7763; the M4 timing
+of 21 cases.

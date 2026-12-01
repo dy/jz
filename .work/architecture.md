@@ -5880,6 +5880,48 @@ The larger part is in watr, the owner's to release (jz's CI installs it from npm
 - test/stage-memo.js fails twice with the comparison of a function's kept reads taken out: a program's bytes against a compile that keeps nothing, and a flag that answers otherwise.
 - CI on the pushed branch before main moved (`probe/once` at 05226213c): `test` green but `claims` (run 46568435819), `self-compile` green (run 46568435839: the hosted build takes the new source), `examples-perf` green. `test262` and `bench` were still running; they are read on main's own battery.
 
+## The land-c24 landing: a loop that counts down in rounds (2026-12-01)
+
+Two commits on 1b8207ee3, the integrator's: `6f17f28dd` (the rounds), `20399d879` (its changelog line).
+
+### What landed
+
+`src/optimize/unroll-rounds.js`: the rounds read one counter, stepped up to a bound it stays below, and land-c22's strips and store groups came to loops counting up alone; test/spellings.json went from 13 rows to 39 by it. A counter stepped down by a constant (an add below zero, a subtraction) to a bound it stays above or may reach (`>`, `>=`, signed or unsigned), tested at the bottom or the top, now runs four trips under one test. The rounds are entered where the distance to the bound holds a round, one less where the counter may reach the bound; the limit is the bound moved three steps toward the counter. A sum that moves down a trip is lowest in the round's last trip: its pointer stands there and the trips before read above it. The test that lets stores to several arrays stand together reads each array's run by the way it is walked.
+
+### Wrong, and put right
+
+**The rounds' commit message says three things that are false**, and `20399d879`'s says so: that `while (i-- > 0)` is in rounds now, that no timing moves, and that the vectorizer takes no loop that counts down. I had timed kernels whose arrays came as parameters of no known kind: they are in neither rounds nor lanes on either tree, so nothing I read of them was the change, and I wrote a cause for one figure (a sum bound by its chain of adds) that I had not looked at. Found by asking of each kernel whether its loop was in rounds at all, before the landing.
+
+### Measured
+
+Over the module's own typed arrays, 1,024 Numbers at 'speed' on the M4, ns an element, the least of 11 batches, six runs a tree:
+
+| loop | main | with it | the same loop counting up |
+|---|---|---|---|
+| `o[i] = a[i] * 0.5 + b[i]`, `for (let i = N - 1; i >= 0; i--)` | 0.16 to 0.17 | 0.12 | 0.12 |
+| a map into two arrays | 0.23 | 0.16 to 0.17 | 0.17 (0.24 to 0.25 in three of six runs on main) |
+| a dot product | 0.12 | 0.12 | 0.11 |
+| a sum of words | 0.20 | 0.19 | 0.19 to 0.20 |
+
+The `for` counting down was already lifted to lanes and left a strip at a time: the rounds are what it gains.
+
+The bench: 27 cases' bytes move at the speed tier, by a loop of the runtime that counts down (66 bytes less in most; decode-tta 70 more, stdlib-special 126 more). Twenty-five timed, jessie and watr not. x64, five repeats against main with two unmoved cases beside (runs 46571080256 and 46571083241): geomean 1.0009 on an EPYC 7763 and 1.0012 on an EPYC 9V74; past 1.5% on the first alone, decode-tta 1.025 and async 1.018, which read 0.997 and 1.002 on the second. The M4, three rounds alternating at load 3 to 8: 0.88 to 1.05, none of it repeated on x64. A loop of a program's own that counts down was not timed on x64.
+
+### Open, found by it
+
+**`let i = n; while (i-- > 0)` runs 7 to 21 times slower than the `for` over the same body**: 0.8 ns an element for the dot product, 0.9 and 1.6 for the maps, 4.6 for the sum of words. Its counter is a Number (the step stands in the test, and no reader of a counter takes it there), each read is tested against the length, and the loop reaches neither lanes nor rounds. Begun on the branch `cdn`: the loop in the one form (src/normalize.js), its counter's hull where the form does not apply, the test refining the counter in the body.
+
+**The same map counting up reads 0.24 to 0.25 ns an element in three of six runs on main and 0.17 in the other three**, one module; with this landing 0.17 in all six. Not looked into.
+
+**A gather is in neither rounds nor lanes, whichever way it counts** (`s += a[ix[i]]`, 0.66 to 0.70 ns an element). Not looked into.
+
+### Checked
+
+- test/optimizer-unroll.js (34 tests): eight forms of a bottom test and four of a top test counting down, each against the loop as written over every pair of 21 words, the rounds entered exactly where four trips are left; four store forms walked down or mixed, one under a counter that itself counts down, at every distance of two pointers; the placements where an array that climbs meets one walked down; a sum that moves a quarter of a word a trip takes no pointer either way. test/store-streams.js: three kernels walked down over `subarray` views at 7^4 placements.
+- Seventeen parts of the change taken out one at a time in a copy of the tree: each fails a test. Six had survived the first run (a counter that may reach its bound, in the rel read, the test of entry and the trips left; the span's direction; an array's end by the way it is walked; the bound on a round's offsets by a stride's size) and tests were added until each failed.
+- The landing check on 6f17f28dd against 1b8207ee3: green in 9.9 minutes at five processes (load average 3 to 6); listings none moved; the quick tier at the default level and at level 3 armed; the two touched test files under the sweep of levels; the bench corpus's bytes, 105 cases, 27 moved, the speed tier 1,336 bytes less in all.
+- The battery of the pushed probe branch (the pass alone, c539e2f75, its tests and listings those of main): read before main moved. Red by the two tests of test/optimizer-unroll.js this landing rewrites (a sum that moves down takes a pointer now; an array walked down stands with the others) on every core leg, and by the two listings it rewrites (test/spellings.json, test/data-forms.json) in the generated suite; `self-compile` and `test262` green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
