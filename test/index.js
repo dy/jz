@@ -111,6 +111,7 @@ const TESTS = [
   'optimizer-array-reads',
   'address-offsets',
   'loop-pointers',
+  'store-streams',
   'optimizer-array-bounds',
   'tape',
   'summary',

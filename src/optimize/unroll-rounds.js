@@ -16,9 +16,16 @@
  *   - it is a bottom-test loop `(loop $l BODY (br_if $l (i32.lt_s K E)))` (or `lt_u`), K the
  *     counter stepped up by a constant, in the test (`(local.tee $k (i32.add (local.get $k)
  *     (i32.const s)))`) or by a statement of the body, E a literal or a local the loop does not
- *     write;
+ *     write; or a top-test loop `(loop $l (br_if $out (i32.ge_s K E)) BODY (br $l))`, the form
+ *     the lane vectorizer's strips keep (optimize/rotate-loops.js leaves a loop of vectors), K a
+ *     read of the counter a statement of the body steps;
  *   - its body is straight-line work with no call: no loop, no branch, no `if`, no handler, no
- *     result (as optimize/unroll-trips.js asks), of at most MAX_BODY instructions;
+ *     result (as optimize/unroll-trips.js asks), of at most MAX_BODY instructions. A strip of
+ *     lanes is counted as a round holds a trip of it, an access off a round's pointer its
+ *     address as one and the steps the round's: a map of three arrays through temporaries is
+ *     49 instructions as written and 30 so. A loop of scalars keeps the count of its body as
+ *     written: counted the other way, a box's six extremes over a Float32Array of points went
+ *     into rounds and the bench's threegeom ran 8% to 11% slower on three processors;
  *   - the counter is read by no statement after its step.
  * A local the body steps once by a constant, in a statement of its own that nothing after reads
  * it past, is read in copy j as itself and j steps, and stepped once a round; every other local
@@ -33,10 +40,21 @@
  * written runs where its own test still passes, and from the start where no round fits (its first
  * iteration is then its own, as written).
  *
+ * A round that stores to several arrays writes each array's stores together (`storesOf`), their
+ * values held in locals until then. A processor that streams a line it is handed whole takes a
+ * round's four stores to one array as a run; handed the arrays in turn, a store each, an Apple M4
+ * past its first-level cache spends 5.3 ns a trip whatever the trip holds: a map of two arrays
+ * into two ran 1.32 ns an element in rounds where 0.47 as written, and 0.38 with each array's
+ * stores together; its two-lane strips 0.66 one at a time and 0.30 in rounds so ordered. Inside
+ * the cache the order is all one. A store that waits passes the reads and the other arrays' stores
+ * of the trips after it, so the rounds are entered only where none of those can meet it (the
+ * pointers' distances, tested once), and where that cannot be asked the loop stays as written:
+ * no round is better than one that stores in turns.
+ *
  * @module optimize/unroll-rounds
  */
 
-import { linear, termsKey } from './address.js'
+import { linear, termsKey, memop } from './address.js'
 import { liveSeq } from './liveness.js'
 
 const isArr = Array.isArray
@@ -181,6 +199,91 @@ const pointersOf = (work, stride, outside, fresh) => {
   return { at, inits, bumps }
 }
 
+/**
+ * The stores of a round that goes to several arrays, each array's together: `{ hold, order, tests }`,
+ * `hold` 0 where a round stores to one array or to none (its stores stay where they are); null
+ * where it stores to several and they cannot stand together.
+ *
+ * The stores of `hold` trips wait for the last of them: a store statement leaves its value in a
+ * local where it stood and is written after that trip's work, an array at a time (`order`: the
+ * pointers, by their first store). What a waiting store is passed by that ran after it before: the
+ * reads of the trips after its own, the reads of its own trip's later statements, and the stores
+ * to the arrays written ahead of its array. None may touch its bytes. An access `x` bytes wide at
+ * `p + a` that passes a store `y` wide at `q + b` of m trips before meets it where `-x < (p + a +
+ * c*m) - (q + b) < y`, c the bytes both move a trip: off one pointer the offsets say so here; off
+ * two, p - q may not lie in the hull of those intervals, one unsigned compare where the rounds are
+ * entered (`tests`). Two arrays that move unlike a trip (a record's fields beside a plain run) are
+ * apart over all the trips left, `trips()` of them: the runs they cover do not meet.
+ *
+ * Asked of a body whose every access reads off a round's pointer, whose stores are statements of
+ * their own, and that holds nothing else that may trap (`mayTrap`): a store that waited behind a
+ * trap would be missing from memory where the loop as written had made it.
+ *
+ * Two arrays hold a round's four stores each, three and four hold two trips': HELD values wait in
+ * registers, what the narrower engine has past the work's own.
+ */
+const HELD = 8
+const storedAs = (op) => op === 'v128.store' ? 'v128' : op.startsWith('v128') ? null
+  : op.endsWith('.store') || op.endsWith('.store8') || op.endsWith('.store16') || op.endsWith('.store32') ? op.slice(0, 3) : null
+// what may trap, or touch memory, beside the accesses: a division or a remainder (but by a literal that is not
+// zero, a signed division not by -1), a conversion to a word that does not saturate, a memory or table operation
+const mayTrap = (n) => {
+  const op = n[0]
+  if (op.startsWith('memory.') || op.startsWith('table.') || op.includes('.atomic.')) return true
+  if (!op.startsWith('i32.') && !op.startsWith('i64.')) return false
+  if (op.includes('.trunc_f')) return true
+  if (!op.includes('.div_') && !op.includes('.rem_')) return false
+  const d = n[2], k = isArr(d) && d.length === 2 && (d[0] === 'i32.const' || d[0] === 'i64.const') ? Number(d[1]) : 0
+  return !(k < 0 || k > 0) || k === -1 && op.endsWith('.div_s')
+}
+const storesOf = (work, at, trips) => {
+  const acc = []
+  let plain = true
+  work.forEach((st, i) => some(st, (m) => {
+    if (typeof m[0] !== 'string') return false
+    if (mayTrap(m)) plain = false
+    if (!MEMOP.test(m[0])) return false
+    const site = at.get(m), mo = memop(m)
+    acc.push({ p: site ? site.p : null, o: site ? site.at : 0, c: site ? site.c : 0, w: mo.bytes, store: mo.store, i, kind: m === st ? storedAs(m[0]) : null })
+    return false
+  }))
+  const stores = acc.filter(a => a.store), order = []
+  for (const a of stores) if (a.p == null || !order.includes(a.p)) order.push(a.p)
+  if (order.length < 2) return { hold: 0, order: [], tests: [] }
+  const hold = order.length === 2 ? ROUND : 2
+  if (!plain || order.length * hold > HELD || acc.some(a => a.p == null) || stores.some(a => !a.kind)) return null
+  // `first` runs ahead of the store `second` of m trips before it, m from m0: the distances at which their bytes meet
+  const hulls = new Map(), unlike = new Map()
+  const passes = (first, second, m0) => {
+    if (first.c !== second.c) { if (!unlike.has(second.p + ' ' + first.p)) unlike.set(first.p + ' ' + second.p, [first.p, second.p]); return true }
+    for (let m = m0; m < hold; m++) {
+      const lo = 1 - first.w - (first.o - second.o) - first.c * m, hi = second.w - 1 - (first.o - second.o) - first.c * m
+      if (first.p === second.p) { if (lo <= 0 && hi >= 0) return false; continue }
+      const key = first.p + ' ' + second.p, h = hulls.get(key)
+      if (h) { h.lo = Math.min(h.lo, lo); h.hi = Math.max(h.hi, hi) } else hulls.set(key, { p: first.p, q: second.p, lo, hi })
+    }
+    return true
+  }
+  for (const y of stores) for (const x of acc) {
+    if (x.store && (x.p === y.p || order.indexOf(x.p) > order.indexOf(y.p))) continue
+    if (!passes(x, y, y.i < x.i ? 0 : 1)) return null
+  }
+  const tests = []
+  for (const h of hulls.values())
+    tests.push(['i32.gt_u', ['i32.sub', ['i32.sub', ['local.get', h.p], ['local.get', h.q]], ['i32.const', h.lo]], ['i32.const', h.hi - h.lo]])
+  // the bytes an array's accesses cover over the trips left: from its lowest to its highest's end, the last trip's
+  const ext = new Map()
+  for (const a of acc) {
+    const e = ext.get(a.p)
+    if (e) { e.lo = Math.min(e.lo, a.o); e.hi = Math.max(e.hi, a.o + a.w) } else ext.set(a.p, { lo: a.o, hi: a.o + a.w, c: a.c })
+  }
+  const start = (p) => ['i64.add', ['i64.extend_i32_u', ['local.get', p]], ['i64.const', ext.get(p).lo]]
+  const end = (p) => ['i64.add', ['i64.add', ['i64.extend_i32_u', ['local.get', p]], ['i64.const', ext.get(p).hi]],
+    ['i64.mul', ['i64.extend_i32_u', ['i32.sub', trips(), ['i32.const', 1]]], ['i64.const', ext.get(p).c]]]
+  for (const [p, q] of unlike.values()) tests.push(['i32.or', ['i64.le_u', end(p), start(q)], ['i64.le_u', end(q), start(p)]])
+  return { hold, order, tests }
+}
+
 /** Write the qualifying loops of every function in `module` out in rounds. */
 export function unrollRounds(module) {
   if (!isArr(module)) return module
@@ -205,12 +308,13 @@ export function unrollRounds(module) {
         visit(c)
         if (c[0] !== 'loop' || !LISTS.has(n[0])) continue
         const lim = fresh('lim', locals), made = []
-        const pointer = () => { const p = fresh('rp', locals); made.push(p); return p }
+        // (a round's own locals: its pointers `rp`, the values its stores wait in `rv`)
+        const local = (stem, type) => { const p = fresh(stem, locals); made.push([p, type]); return p }
         const live = past.get(c), outside = (name) => !live || live.has(name)
-        const out = roundsOf(c, lim, fresh('rounds', taken), fresh('round', taken), taken, pointer, outside)
+        const out = roundsOf(c, lim, fresh('rounds', taken), fresh('round', taken), taken, local, outside)
         if (out) n[i] = out[0]
         if (out && out[1]) decls.push(['local', lim, 'i32']); else locals.delete(lim)
-        if (out) for (const p of made) decls.push(['local', p, 'i32']); else for (const p of made) locals.delete(p)
+        if (out) for (const [p, type] of made) decls.push(['local', p, type]); else for (const [p] of made) locals.delete(p)
       }
     }
     visit(fn)
@@ -220,20 +324,26 @@ export function unrollRounds(module) {
 }
 
 // `[the block that replaces `loop`, whether it reads the local `lim`]`, or null: the rounds, then the loop as written.
-function roundsOf(loop, lim, done, round, taken, pointer, outside) {
+function roundsOf(loop, lim, done, round, taken, local, outside) {
   const label = typeof loop[1] === 'string' && loop[1][0] === '$' ? loop[1] : null
   if (!label) return null
   const stmts = loop.slice(2)
   if (stmts.some(s => isArr(s) && (s[0] === 'result' || s[0] === 'param' || s[0] === 'type'))) return null
-  const last = stmts[stmts.length - 1]
-  if (!isArr(last) || last[0] !== 'br_if' || last[1] !== label || last.length !== 3) return null
-  const body = stmts.slice(0, -1), cond = last[2]
+  // the test, at the bottom (the loop goes round while it holds) or at the top (it leaves where it fails)
+  const first = stmts[0], last = stmts[stmts.length - 1]
+  const top = isArr(last) && last[0] === 'br' && last[1] === label && last.length === 2 &&
+    isArr(first) && first[0] === 'br_if' && first.length === 3 && typeof first[1] === 'string' && first[1] !== label
+  if (!top && !(isArr(last) && last[0] === 'br_if' && last[1] === label && last.length === 3)) return null
+  const body = top ? stmts.slice(1, -1) : stmts.slice(0, -1), cond = top ? first[2] : last[2]
   if (!body.length || body.some(s => !isArr(s) || some(s, m => STRAIGHT_OUT.has(m[0])))) return null
-  if (body.reduce((s, x) => s + size(x), 0) > MAX_BODY) return null
-  // the test: the counter below a bound the loop leaves alone
-  if (!isArr(cond) || (cond[0] !== 'i32.lt_s' && cond[0] !== 'i32.lt_u') || cond.length !== 3) return null
-  const [rel, K, E] = cond
-  const k = isArr(K) && (K[0] === 'local.get' && K.length === 2 || K[0] === 'local.tee' && K.length === 3) && typeof K[1] === 'string' ? K[1] : null
+  // (a strip of lanes is counted below, as a round holds it)
+  if (body.reduce((s, x) => s + size(x), 0) > (top ? 4 * MAX_BODY : MAX_BODY)) return null
+  // the counter below a bound the loop leaves alone
+  if (!isArr(cond) || cond.length !== 3) return null
+  const rel = top ? (cond[0] === 'i32.ge_s' ? 'i32.lt_s' : cond[0] === 'i32.ge_u' ? 'i32.lt_u' : null) : cond[0] === 'i32.lt_s' || cond[0] === 'i32.lt_u' ? cond[0] : null
+  if (!rel) return null
+  const K = cond[1], E = cond[2]
+  const k = isArr(K) && (K[0] === 'local.get' && K.length === 2 || !top && K[0] === 'local.tee' && K.length === 3) && typeof K[1] === 'string' ? K[1] : null
   if (!k) return null
   if (i32(E) == null && !(isArr(E) && E[0] === 'local.get' && E.length === 2 && typeof E[1] === 'string' && E[1] !== k && !writes(loop, E[1]))) return null
   // the locals the body steps once by a constant, each in a statement nothing after reads it past
@@ -260,27 +370,59 @@ function roundsOf(loop, lim, done, round, taken, pointer, outside) {
   const stride = new Map(), work = body.filter((st, i) => !(steps.has(st[1]) && steps.get(st[1])[1] === i))
   for (const [name, [d]] of steps) stride.set(name, d)
   if (K[0] === 'local.tee') stride.set(k, s)
-  const { at, inits, bumps } = pointersOf(work, stride, outside, pointer)
-  const copies = []
-  for (let j = 0; j < ROUND; j++) {
-    const ahead = new Map()
-    for (const [name, d] of stride) ahead.set(name, j * d)
-    for (const st of work) copies.push(copyOf(st, ahead, j, taken, at))
+  const { at, inits, bumps } = pointersOf(work, stride, outside, () => local('rp', 'i32'))
+  // a trip as a round holds it: an access off a pointer has no address of its own to compute
+  const lean = (n) => {
+    if (!isArr(n)) return 0
+    const site = at.get(n)
+    let sum = typeof n[0] === 'string' && !WRAPPER.has(n[0]) ? 1 : 0
+    for (let i = 1; i < n.length; i++) sum += site && i === site.a ? 1 : lean(n[i])
+    return sum
+  }
+  if (top && work.reduce((sum, x) => sum + lean(x), 0) > MAX_BODY) return null
+  const bound = () => isArr(E) ? [...E] : E
+  // (where the rounds are entered the counter is below the bound: the trips left, rounded up)
+  const left = () => ['i32.div_u', ['i32.add', ['i32.sub', bound(), ['local.get', k]], ['i32.const', s - 1]], ['i32.const', s]]
+  const stores = storesOf(work, at, left)
+  if (!stores) return null
+  // trip j of each run of `hold` trips: its work where it stood, its stores after the run's last, an array at a time
+  const copies = [], hold = stores.hold || ROUND, held = new Map()
+  for (let h = 0; h < ROUND; h += hold) {
+    const late = new Map()
+    for (let j = h; j < h + hold; j++) {
+      const ahead = new Map()
+      for (const [name, d] of stride) ahead.set(name, j * d)
+      work.forEach((st, i) => {
+        const c = copyOf(st, ahead, j, taken, at), site = stores.hold ? at.get(st) : null
+        if (!site || !memop(st).store) return copies.push(c)
+        const value = c[c.length - 1], key = i + ' ' + (j - h)
+        if (!(isArr(value) && value.length === 2 && typeof value[0] === 'string' && value[0].endsWith('.const'))) {
+          if (!held.has(key)) held.set(key, local('rv', storedAs(st[0])))
+          copies.push(['local.set', held.get(key), value])
+          c[c.length - 1] = ['local.get', held.get(key)]
+        }
+        if (!late.has(site.p)) late.set(site.p, [])
+        late.get(site.p).push(c)
+      })
+    }
+    for (const p of stores.order) copies.push(...(late.get(p) || []))
   }
   const stepped = [...steps].map(([name, [d]]) => ['local.set', name, ['i32.add', ['local.get', name], ['i32.const', ROUND * d]]])
   const next = K[0] === 'local.tee' ? ['local.tee', k, ['i32.add', ['local.get', k], ['i32.const', ROUND * s]]] : ['local.get', k]
-  const bound = () => isArr(E) ? [...E] : E
   // the rounds' limit: a literal where the bound is one (the round loop then counts to a literal, as the loop
   // written did, for whoever bounds a function's work by its loops), a local set where they are entered
   const lit = i32(E), skipped = (ROUND - 1) * s
   const limit = () => lit != null ? ['i32.const', (lit - skipped) | 0] : ['local.get', lim]
+  const rounds = ['loop', round, ...copies, ...stepped, ...bumps, ['br_if', round, [rel, next, limit()]]]
+  const apart = stores.tests.reduce((a, b) => a ? ['i32.and', a, b] : b, null)
   return [['block', done,
     // (below the bound, the difference is the trips left: read signed, so one past the word's half reads as none)
     ['if', ['i32.and', [rel, ['local.get', k], bound()], ['i32.gt_s', ['i32.sub', bound(), ['local.get', k]], ['i32.const', skipped]]],
       ['then',
         ...(lit != null ? [] : [['local.set', lim, ['i32.sub', bound(), ['i32.const', skipped]]]]),
         ...inits,
-        ['loop', round, ...copies, ...stepped, ...bumps, ['br_if', round, [rel, next, limit()]]],
-        ['br_if', done, [rel.replace('lt', 'ge'), ['local.get', k], bound()]]]],
+        apart ? ['if', apart, ['then', rounds]] : rounds,
+        // (a top-test loop asks its own test first)
+        ...(top ? [] : [['br_if', done, [rel.replace('lt', 'ge'), ['local.get', k], bound()]]])]],
     loop], lit == null]
 }
