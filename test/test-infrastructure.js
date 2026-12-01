@@ -475,10 +475,11 @@ function bootstrapFixture(dir) {
       return next(url, context)
     } })
   `)
-  return (name, args, outcome = 'pass') => {
+  // (`handed`: a kernel a job before built, JZ_BOOTSTRAP_KERNEL; none unless a case hands one)
+  return (name, args, outcome = 'pass', handed = undefined) => {
     const record = join(dir, name + '.jsonl')
     const r = spawnSync(process.execPath, ['--import', preload, 'test/bootstrap.mjs', ...args], {
-      cwd: root, encoding: 'utf8', timeout: 30000, env: clean({ RECORD: record, OUTCOME: outcome,
+      cwd: root, encoding: 'utf8', timeout: 30000, env: clean({ RECORD: record, OUTCOME: outcome, JZ_BOOTSTRAP_KERNEL: handed,
         JZ_KERNEL: 'stale-kernel', JZ_SELF_TEST_KERNEL: 'stale-shared', JZ_SELF_TEST_KERNEL_SHA256: 'stale-hash' }),
     })
     const read = path => existsSync(path) ? readFileSync(path, 'utf8') : ''
@@ -525,6 +526,47 @@ test('bootstrap: one private artifact, isolated child environments, cleanup on s
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+// One build for a run's jobs: `--build=<dir>` writes the kernel with what it was built from, and
+// JZ_BOOTSTRAP_KERNEL hands it to a later job, which takes it only from the same state of the tree
+// and only as the bytes written.
+test('bootstrap: a kernel built once is taken by the jobs after it, from this tree alone', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jz-bootstrap-handed-'))
+  try {
+    const run = bootstrapFixture(dir), out = join(dir, 'kernel'), path = join(out, 'jz.wasm'), stub = Buffer.from([0,97,115,109,1,0,0,0])
+    const made = run('build', [`--build=${out}`])
+    is(made.status, 0, made.stderr)
+    is(made.builds, 'build', 'one build')
+    is(made.calls.length, 0, 'and nothing run')
+    is([...readFileSync(path)], [...stub], 'the kernel as built')
+    const stamp = JSON.parse(readFileSync(path + '.json', 'utf8'))
+    is(stamp.sha256, kernelHash(stub), 'its bytes\' hash beside it')
+    ok(/^[0-9a-f]{64}$/.test(stamp.tree), 'and the state of the tree it was built from')
+    for (const [name, args, tasks] of [['handed', [], 3], ['handed-recursive', ['--recursive-only'], 1], ['handed-slice', ['--hosted=1/3'], null]]) {
+      const { status, stderr, builds, calls } = run(name, args, 'pass', path)
+      is(status, 0, stderr)
+      is(builds, '', `${name}: no build of its own`)
+      is(calls.length, 1)
+      if (tasks) is(calls[0].tasks.length, tasks)
+      // (the job's own copy, in its private directory: the handed file is read once)
+      ok(calls[0].path !== path, `${name}: runs from a copy of its own`)
+      for (const { env } of calls[0].tasks) is(env.JZ_BOOTSTRAP_KERNEL, undefined, 'no task inherits the handed kernel')
+    }
+    const refused = (name, why) => {
+      const { status, stderr, builds, calls } = run(name, [], 'pass', path)
+      is(status, 1, `${name}: refused`)
+      ok(stderr.includes(why), `${name}: ${stderr.split('\n').find(l => l.includes('bootstrap:')) ?? stderr.slice(0, 200)}`)
+      is([builds, calls.length], ['', 0], `${name}: nothing built in its place, nothing run`)
+    }
+    writeFileSync(path + '.json', JSON.stringify({ ...stamp, tree: 'f'.repeat(64) }))
+    refused('another-tree', 'built from another state of the tree')
+    writeFileSync(path + '.json', JSON.stringify(stamp))
+    writeFileSync(path, Buffer.from([0,97,115,109,1,0,0,0,0]))
+    refused('other-bytes', 'not the bytes its build wrote')
+    const both = run('build-handed', [`--build=${join(dir, 'again')}`], 'pass', path)
+    is([both.status, both.builds], [1, ''], 'a build takes no kernel')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('hosted suite: the slices CI runs are disjoint and together run what the one-process run runs', () => {
   const one = list('all', { JZ_TEST_TARGET: 'jz.wasm' })
   // The packing: every file in exactly one slice, at every count.
@@ -548,6 +590,10 @@ test('hosted suite: the slices CI runs are disjoint and together run what the on
   ok(workflow.includes('npm run test:bootstrap -- --hosted=${{ matrix.slice }}/${{ strategy.job-total }}'), 'each job runs its slice of as many as the matrix has')
   ok(/run: npm run test:bootstrap\n/.test(workflow), 'a job of its own runs the round-trip, parity and checkpoint checks')
   ok(workflow.includes('npm run test:bootstrap -- --recursive-only\n'), 'and one the recursive check')
+  // one build a run: a job makes the kernel, and each job that runs on one waits for it and is handed it
+  const n3 = (text) => workflow.split(text).length - 1
+  is([n3('run: npm run test:bootstrap -- --build=kernel\n'), n3('run: npm run test:bootstrap')], [1, 4], 'one job builds, three run')
+  is([n3('    needs: kernel\n'), n3('      JZ_BOOTSTRAP_KERNEL: kernel/jz.wasm\n'), n3('actions/download-artifact@v4')], [3, 3, 3], 'each of the three waits for the kernel, is handed it and fetches it')
   const dir = mkdtempSync(join(tmpdir(), 'jz-hosted-slices-test-'))
   try {
     const run = bootstrapFixture(dir), owner = new Map()

@@ -123,7 +123,7 @@ export async function runTasks(tasks, {
 export const legEnv = (env = {}) => ({
   JZ_TEST_OPTIMIZE: undefined, JZ_TEST_HOST: undefined, JZ_TEST_TARGET: undefined,
   JZ_TEST_SWEEP: undefined, JZ_DEBUG_INVARIANTS: undefined, JZ_KERNEL: undefined,
-  JZ_SELF_TEST_KERNEL: undefined, JZ_SELF_TEST_KERNEL_SHA256: undefined, ...env,
+  JZ_SELF_TEST_KERNEL: undefined, JZ_SELF_TEST_KERNEL_SHA256: undefined, JZ_BOOTSTRAP_KERNEL: undefined, ...env,
 })
 // The leg a process runs, named by the environment it compiles under: `default`,
 // `opt0`, `wasi`, `opt3-invariants` (the armed level 3), `sample4` (one program in 4 of

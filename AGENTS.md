@@ -91,8 +91,9 @@ What this implies for HOW we optimize:
 - `npm run test:bootstrap -- --full` — one fresh ordinary build shared across
   round-trip, O0/O2/O3 parity/oracles, checkpoint tests, the hosted suite and
   recursive compilation. The checkpoint overlay still has its own build.
-  No stale `dist/` reuse. CI runs it in two jobs (the parts but the recursive check; that
-  check alone, `--recursive-only`) beside a matrix of `--hosted=<i>/<n>` slices, each file of the hosted suite in a process of its own;
+  No stale `dist/` reuse. CI builds the compiler once (`--build=<dir>`) and hands it to two jobs
+  (the parts but the recursive check; that check alone, `--recursive-only`) and a matrix of
+  `--hosted=<i>/<n>` slices (`JZ_BOOTSTRAP_KERNEL`, taken from the same state of the tree alone), each file of the hosted suite in a process of its own;
   a new file is planned at its dearest file's cost until `test/hosted-costs.json`
   times it. `test:battery -- fast` excludes bootstrap; the full
   battery runs it alone after native checks. Subprocess logs are disk-backed.

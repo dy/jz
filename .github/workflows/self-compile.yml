@@ -27,23 +27,24 @@ concurrency:
 env:
   JZ_FUZZ_GATE: '0.15'
 jobs:
-  # `npm run test:bootstrap -- --full` split over machines, each building its own
-  # kernel: `bootstrap` the round-trip, O0/O2/O3 parity/oracles and the checkpoint
-  # overlay; `recursive` the recursive compilation alone; the hosted jobs the hosted
-  # suite, a slice a machine (test/bootstrap.mjs --hosted=<i>/<n>; test/test-infrastructure.js
-  # holds that the slices are disjoint and run every file the one-process run runs).
-  # In one job the suite outgrew four hours on the slower runners (run 43869637359,
-  # cancelled).
+  # `npm run test:bootstrap -- --full` split over machines, on one build: `kernel` builds the
+  # compiler by itself once (test/bootstrap.mjs --build) and hands it on as an artifact, with
+  # what it was built from; `bootstrap` runs the round-trip, O0/O2/O3 parity/oracles and the
+  # checkpoint overlay on it, `recursive` the recursive compilation, the hosted jobs the hosted
+  # suite, a slice a machine (--hosted=<i>/<n>; test/test-infrastructure.js holds that the slices
+  # are disjoint and run every file the one-process run runs, and that a handed kernel is taken
+  # from the same tree alone). In one job the suite outgrew four hours on the slower runners
+  # (run 43869637359, cancelled).
   #
-  # What a job costs (run 46684952641, 2026-12-01): the build 625 s, the round-trip 43,
-  # parity 75, the checkpoint overlay 645, the recursive check 748. One job of the four
-  # parts took 31 to 47 minutes over three runs and was the workflow's longest but for a
-  # slice on a slow runner: in two, each is a build and about twelve minutes. A slice of six took 25 to
-  # 40 minutes with its build (27 to 55 on run 46698798253); of ten, the files' share falls
-  # by two fifths. 90 and 120 minutes leave more than twice either.
-  bootstrap:
+  # What it cost with a build a job (runs of 2026-12-01): the build 625 s; six slices and one
+  # job of the four parts took 216 to 236 job-minutes and 47 to 55 minutes, the longest a
+  # slice on a slow runner (46678278648, 46698798253); ten slices and two jobs of the parts,
+  # each building, 318 job-minutes and 32 minutes (46726998466). The runner pool is the
+  # account's and the battery's other workflows wait on it, so the minutes count as the
+  # longest job does: one build takes ten of each job's out.
+  kernel:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -51,11 +52,38 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
+      - name: the compiler built by itself, once for the jobs below
+        run: npm run test:bootstrap -- --build=kernel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: kernel
+          retention-days: 1
+  bootstrap:
+    needs: kernel
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      JZ_BOOTSTRAP_KERNEL: kernel/jz.wasm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: kernel
       - name: bootstrap, parity and checkpoint
         run: npm run test:bootstrap
   recursive:
+    needs: kernel
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      JZ_BOOTSTRAP_KERNEL: kernel/jz.wasm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,12 +91,19 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: kernel
       - name: recursive jz × jz
         run: npm run test:bootstrap -- --recursive-only
   hosted:
     name: hosted suite ${{ matrix.slice }}/${{ strategy.job-total }}
+    needs: kernel
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      JZ_BOOTSTRAP_KERNEL: kernel/jz.wasm
     strategy:
       fail-fast: false
       matrix:
@@ -80,5 +115,9 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: kernel
       - name: hosted suite, slice ${{ matrix.slice }} of ${{ strategy.job-total }}
         run: npm run test:bootstrap -- --hosted=${{ matrix.slice }}/${{ strategy.job-total }}
