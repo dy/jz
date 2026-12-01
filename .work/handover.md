@@ -1367,3 +1367,17 @@ Owed after it: `while (i-- > 0)`, 7 to 21 times the `for` over the same body (br
 nor lanes; a map counting up that reads 0.25 or 0.17 ns an element from run to run on main; watr's kept runs handed a
 store (branch kw, with watr's branch `kept`, the owner's to release); spmv and matmul on the EPYC 7763; the M4 timing
 of 21 cases.
+
+## Branches of the land-c25 landing (2026-12-01)
+
+```
+d5a7c7242 kw       the two commits as made and checked, on c2e398e54 (watr handed a store for its kept runs; the
+                   figures as they stand). Pushed as origin/probe/kw for CI's self-compile. Deleted with its worktree.
+watr: kept         four commits on watr's main 48cb00f, in the watr repository's worktree
+                   /Users/div/projects/jz/.claude/worktrees/watr-kept, NOT pushed: 918e73a, 6419d0f, d06ca7c, 8736140.
+                   The owner's to merge and release; then "watr" in package.json moves from 5.13.8.
+```
+
+Owed after it: watr's module passes made incremental (a quarter of a small compile); `while (i-- > 0)` (branch cd2);
+a counter that counts down from a parameter (0.74 ns an element where 0.13 counting up); a gather in neither rounds
+nor lanes; spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.

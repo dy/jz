@@ -5922,6 +5922,49 @@ The bench: 27 cases' bytes move at the speed tier, by a loop of the runtime that
 - The landing check on 6f17f28dd against 1b8207ee3: green in 9.9 minutes at five processes (load average 3 to 6); listings none moved; the quick tier at the default level and at level 3 armed; the two touched test files under the sweep of levels; the bench corpus's bytes, 105 cases, 27 moved, the speed tier 1,336 bytes less in all.
 - The battery of the pushed probe branch (the pass alone, c539e2f75, its tests and listings those of main): read before main moved. Red by the two tests of test/optimizer-unroll.js this landing rewrites (a sum that moves down takes a pointer now; an array walked down stands with the others) on every core leg, and by the two listings it rewrites (test/spellings.json, test/data-forms.json) in the generated suite; `self-compile` and `test262` green.
 
+## The land-c25 landing: watr handed a store for its kept runs of the runtime's functions (2026-12-01)
+
+Two commits on c2e398e54, the integrator's: `974df9e5e` (the wiring), `d5a7c7242` (its figures as they stand). With them, in watr's repository and not in this one, the branch `kept`: four commits on watr's main 48cb00f, not pushed, the owner's to merge and release.
+
+### Wrong, and put right
+
+**watr's `918e73a` said the order across functions was free for three passes, and it is not.** It moved `guardRefine`, `unbranch` and `rettail` into the runs of per-function passes, which go over the functions that changed in the round before; as module passes the three went over every function, so a function a module pass of the round wrote into had them in that round. Left to the round after, eight bench cases came out 7 to 142 bytes larger at the speed tier (threeanim 122,418 where 122,411, webaudio 142 more). I had said "the bytes the same" of 186 small compiles at two levels and of nothing larger; the bench corpus compiled with the branch found it. `8736140` runs the three over every function again. No test of watr's own holds that order: the corpus is the test.
+
+**`974df9e5e`'s figures were measured against that build.** `d5a7c7242` gives them against the corrected one.
+
+### What is in watr's branch
+
+- `918e73a`: the names a pass makes inside a function (`$__inlN_*`, `$__tmN`, `$__ctN*`) are numbered within it, where counters of the whole compile numbered them: a function's text after a pass is a matter of the function alone, and a module prints the same whatever was optimized before it. It also closes a hole: a function that carried `$__tm0` from an earlier pipeline took a second block of that label around the first, and the exits inside branched to the inner one. A round takes a function through a whole run of per-function passes before the next function.
+- `6419d0f`: `optimize(ast, { kept })`, a Map the caller holds. What a run of per-function passes makes of a function is kept with the function's text coming to the run and the answers the module gave to what the run reads of it (the effects of its callees, whether the caller vouched for them, the constant f64 globals it reads, which callees leave nothing); a function that comes with that text where the module answers the same takes a copy. The text is compared whole. `keep` names the functions, `keptCheck` makes every taken tree again and throws where the two differ.
+- `d06ca7c`: the store is bounded by use: past 3,072 entries, and half as many made since the last sweep, the ones nothing took since are dropped.
+- `8736140`: the correction above.
+
+### What landed here
+
+`src/optimize/stage-memo.js` holds the Map beside the stage's own table and gives it out on the same terms (`watrKept`: the host's alone, off where a compile's garbage dies with its phases, off with `optimize: { stageMemo: false }`); the tail's `watrOptions` step hands it to watr with `keep` (the functions the runtime names, `$__…`, that the program does not own) and, armed, `keptCheck`. The installed watr 5.13.8 reads none of the three: nothing changes on main or on CI until the branch is released and the dependency moved.
+
+### Measured, with the branch in place of the installed watr
+
+| | both keepers | both off |
+|---|---|---|
+| 45 test262 tests with their harness in one process, ms a compile past the first four | 372 | 553 |
+| 154 of them | 391 | 581 |
+| the heap after the 154, MB | 279 | 93 (the stage's keeper alone: 153) |
+
+A third off such a compile.
+
+### Open in watr
+
+A quarter of such a compile is its module passes, which walk every function in each of six rounds for the twenty that changed: timed under a profiler, where such a compile takes 460 to 530 ms: dedupe 23, inlineOnce 21 to 27, the hashing that tells a round's changes 23 to 33, packData 14, treeshake 14, two encodes for the size guard 13. They go incremental only where each pass that writes into a function says which (globals, macro, spec, dedupe, inlineOnce, dedupTypes): not begun. The passes after the rounds are not kept either: `cse` reads its callees' result types off the module, `licm` and `lsr` its immutable globals.
+
+### Checked
+
+- The bench corpus with the branch and both keepers on, 105 cases at size and speed, five processes of some twenty cases each: every one the bytes main makes with 5.13.8.
+- test/stage-memo.js with the branch, plain and armed (watr makes every kept tree again): green; with the installed watr the new test is skipped and the others hold.
+- watr's own suite on the branch: 383 of 385 (two skipped, as on its main), and its optimizer's file 385 of 385, with five tests of this work; each of the keeper's three parts taken out fails one.
+- The landing check on d5a7c7242 against c2e398e54 with the installed watr: green in 10.4 minutes at five processes; listings none moved; bench bytes moved 0.
+- CI on the pushed branch before main moved (`probe/kw` at d5a7c7242): `self-compile` green (run 46585146143: the hosted build takes the new exports), `examples-perf` green; `test` and `test262` still running, read on main's own battery; `bench` red at its install of QuickJS (the download answered 618), nothing of the change.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
