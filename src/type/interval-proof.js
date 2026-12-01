@@ -1342,8 +1342,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (prior) activeFacts.set(name, prior)
       else activeFacts.delete(name)
     }
-    // (the names the loop's own declaration makes are its own: none outlives it)
+    // (the names the loop's own declaration makes are its own: none outlives it; a counter the loop found
+    // declared leaves it where its test failed or a `break` took it, among the head's values)
     if (Array.isArray(init) && init[0] === 'let') for (const name of decls.keys()) env.delete(name)
+    else if (iv && headRange) env.set(iv, headRange)
     else if (iv) env.delete(iv)
     for (const [name] of coupled) {
       const prior = priorCoupled.get(name)

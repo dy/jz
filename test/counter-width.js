@@ -826,6 +826,13 @@ test('counter width: a counter counting down from a computed start is a word of 
   ok(lanes(outer('let i = n - 1; while (i >= 0) { o[i] = a[i] * 0.5 + b[i]; i-- }')), 'a `while` that steps its counter at the end of its body: in lanes')
   ok(lanes(outer('let i = n | 0; while (i-- > 0) o[i] = a[i] * 0.5 + b[i]')), 'a countdown in a `while`\'s test from a word: in lanes')
   ok(lanes(outer('let i = n - 1; for (; i >= 0; i--) o[i] = a[i] * 0.5 + b[i]')), 'a `for` with no declaration: in lanes')
+  // a counter read after its loop: the copy's is declared ahead of it, a word in lanes all the same, and a copy
+  // of elements a bulk move
+  const read = (loop) => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)
+    export function f(n) { ${loop}; return i }`
+  ok(lanes(read('let i = n - 1; while (i >= 0) { o[i] = a[i] * 0.5 + b[i]; i-- }')), 'a `while`\'s counter read after it: in lanes')
+  ok(lanes(read('let i = n - 1; for (; i >= 0; i--) o[i] = a[i] * 0.5 + b[i]')), 'a found counter of a `for` read after it: in lanes')
+  ok(/memory\.copy/.test(JSON.stringify(findFunc(parse(read('let i = n - 1; while (i >= 0) { b[i] = a[i]; i-- }'), { level: 2 }), '$f'))), 'elements copied counting down, the counter read after: a bulk move')
   // not where the start is an integer already, nor where the counter is no index or is written
   ok(lanes(map('(n | 0) - 1')), 'a word less one lies one below the words: a copy, in lanes')
   // (a copy stores where the loop as written stores: a start within the words takes none)
@@ -867,4 +874,38 @@ test('counter width: a counter counting down from a computed start is a word of 
   is([hull(['>>', 'x', L(0)]), hull(['>>', 'x', L(24)])], [[-2147483648, 2147483647], [-128, 127]], 'a signed shift by its count')
   is(hull(['+', ['*', 'u8', L(-3)], ['-', L(10), 'u8']]), [-765 - 245, 10], 'sums, differences and products of hulls')
   is([hull(['/', 'u8', L(2)]), hull(['+', 'u8', 'f']), hull(['~', 'x'])], [null, null, [-2147483648, 2147483647]], 'a quotient is none, nor a sum with none; a complement is a word')
+})
+
+// A counter a `for` found declared (`let w = 60; for (; w >= 0; w--)`) leaves the loop where its test failed or a
+// `break` took it: among the head's values, a word past the loop as it is inside it (type/interval-proof.js
+// visitFor). Dropped there, the counter was a Number for its whole life and its loop in no lift, where the same
+// loop written as a `while` was.
+test('counter width: a counter a `for` found declared keeps its range past the loop', () => {
+  const pre = `const x = new Float64Array(61)
+    const fill = () => { for (let j = 0; j < 61; j++) x[j] = j + 0.25 }`
+  const FORMS = [
+    'let w = 60; for (; w >= 0; w--) s += x[w]',
+    'let w = 60; for (; w > 3; w--) s += x[w]',
+    'let w = 0; for (; w < 61; w++) s += x[w]',
+    'let w = 0; for (; w <= 60; w += 4) s += x[w]',
+    'let w = 2; for (; w + 3 <= 60; w += 5) s += x[w + 3]',
+    'let w = 0; for (; w < 61; w += 3) { if (w === k) break; s += x[w] }',
+    'let w = 60; for (; w >= 0; w--) { if (w === k) break; if (w === 7) continue; s += x[w] }',
+    // (no pass: the counter is where it was)
+    'let w = 5; for (; w < 3; w++) s += x[w]',
+    'let w = 5; for (; w >= 9; w--) s += x[w]',
+    // (assigned by the head; and a loop run twice, its counter moved between)
+    'let w = 9; for (w = 1; w < 50; w += 7) s += x[w]',
+    'let w = 0; for (let r = 0; r < 2; r++) { for (; w < 30; w += 2) s += x[w]; w -= 9 }',
+  ]
+  // (the reads past the loop stand at the counter and beside it: one past either end names no element)
+  for (const form of FORMS) compare(`${pre}
+    export function f(k) { fill(); let s = 0; ${form}; return [s, w, 1 / w, x[w] === undefined ? 1000 : x[w], x[w - 1] === undefined ? 1000 : x[w - 1]] }`, [[-1], [0], [3], [12], [60]])
+  if (onKernel()) return
+  const lifted = (body, by) => by.test(JSON.stringify(findFunc(parse(`const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)
+    export function f() { ${body} }`, { level: 2 }), '$f')))
+  ok(lifted('let w = 60; for (; w >= 0; w--) b[w] = a[w]; return w', /memory\.copy/), 'elements copied counting down, the counter read after: a bulk move')
+  ok(lifted('let w = 0; for (; w < 61; w++) b[w] = a[w]; return w', /memory\.copy/), 'counting up: a bulk move')
+  ok(lifted('let w = a.length - 4; for (; w >= 0; w--) b[w] = a[w]; return w', /memory\.copy/), 'from a length: a bulk move')
+  ok(lifted('let w = 60; for (; w >= 0; w--) o[w] = a[w] * 0.5 + b[w]; return w', /f64x2/), 'a map, its counter read after: in lanes')
 })

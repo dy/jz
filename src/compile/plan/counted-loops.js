@@ -573,9 +573,12 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   const stmts = loop ? null : stmtList(copy[2]), last = stmts?.[stmts.length - 1]
   const tail = !loop && stmts?.length > 1 && stepOf(last, word) < 0 && !some(body, n => n[0] === 'continue')
   const fast = loop ? copy : tail ? ['for', null, copy[1], last, ['{}', [';', ...stmts.slice(0, -1)]]] : copy
-  if (loop || tail) fast[1] = ['let', ['=', word, a]]
+  // (a counter read after its loop is declared ahead of it, as the loop as written declares one: a `for`'s own
+  // counter read past the `for` is a Number to the emitter, and its loop in no lanes)
+  const lands = !own && live(i), heads = (loop || tail) && !lands
+  if (heads) fast[1] = ['let', ['=', word, a]]
   if (own) node[1] = like(init, ['let', ['=', i, v]])
-  const run = [['const', ['=', a, ['|', v, lit(0)]]], ...(loop || tail ? [] : [['let', ['=', word, a]]]), fast, ...(own || !live(i) ? [] : [landing(['=', i, word], node)])]
+  const run = [['const', ['=', a, ['|', v, lit(0)]]], ...(heads ? [] : [['let', ['=', word, a]]]), fast, ...(lands ? [landing(['=', i, word], node)] : [])]
   const arms = ['if', guard, ['{}', [';', ...run]], ['{}', [';', node]]]
   parent[idx] = own ? ['{}', [';', ['const', ['=', v, start]], arms]] : arms
   return true
