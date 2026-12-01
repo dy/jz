@@ -628,6 +628,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // A step of a name as a comparison's operand: the name, and what the comparison read against where the step
   // left it: the same for a prefix step, one back for a postfix one (`i--` read the name plus one).
   const steppedOf = (e) => {
+    // (a step by any amount, `(x += c) >= K`: its value is the name as it leaves it)
+    if (Array.isArray(e) && e.length === 3 && (e[0] === '+=' || e[0] === '-=') && typeof e[1] === 'string') return [e[1], 0]
     if (!Array.isArray(e) || e.length !== 2) return null
     if ((e[0] === '++' || e[0] === '--') && typeof e[1] === 'string') return [e[1], 0]
     const s = e[0] === 'postfix' ? e[1] : null

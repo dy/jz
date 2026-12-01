@@ -944,6 +944,10 @@ test('counter width: a cursor reset where it is tested equal to a constant stays
     // (the point stands off the name by more than one: `p + 3 >= M + 2` is `p >= M - 1`)
     'p = p + 3 >= M + 2 ? 0 : p + 1',
     'p--; if (p < 0) p += M',
+    // (the step by an amount written in the test: its value is the name as the step leaves it)
+    'if ((p += 1) >= M) p = 0',
+    'if ((p += 3) >= M) p -= M',
+    'if ((p -= 1) < 0) p += M',
   ]
   // (rings of the slots from 8, and from 4 to 11)
   const SHIFTED = [['p--; if (p === 7) p = 15', 12], ['p++; if (p === 12) p = 4', 6]]
