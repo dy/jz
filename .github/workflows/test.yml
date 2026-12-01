@@ -199,10 +199,16 @@ jobs:
   # 1..200; this runs the full 5000-seed pass (jz-wasm vs JS at opt {0,1,2,3},
   # contract-aware oracle that skips inputs exceeding jz's documented i32 range,
   # shrinking on mismatch) so a miscompile on a shape the curated suite misses is
-  # caught in CI. ~4 min.
+  # caught in CI. Five jobs of a thousand seeds each: as one job it took 53 of its
+  # 60 minutes (2026-12-01).
   fuzz:
+    name: fuzz ${{ matrix.from }}+
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [1, 1001, 2001, 3001, 4001]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -215,7 +221,7 @@ jobs:
       # as a localized "[ir verify] … in $fn: duplicate local $x" here instead of
       # an opaque watr error. ~free on this job; not on by default (no per-compile
       # tax for library users — watr is the production backstop).
-      - run: npm run test:fuzz
+      - run: node test/fuzz.js --seedStart=${{ matrix.from }} --count=1000
         env:
           JZ_DEBUG_INVARIANTS: '1'
 
