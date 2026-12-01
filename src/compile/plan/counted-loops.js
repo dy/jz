@@ -541,28 +541,28 @@ const stepDown = (n) => {
 }
 const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
 /**
- * The test of a loop that counts down, read over integers: `{ i, B, rel, from, stepped }`, the loop going round
+ * The test of a loop that counts down, read over integers: `{ i, B, rel, met, stepped }`, the loop going round
  * while `i rel B`, the counter read as its step left it.
  *
  * The counter above a bound, `i > B` or `i >= B` (the bound on either side); or the test steps it down by one
  * itself, compared or read for truth (`i-- > B`, `--i >= B`, `i--`: `stepped`). A postfix step's test read the
  * counter one above where the step left it: `i-- > B` holds exactly where `i >= B` holds after, `i-- >= B` where
  * `i >= B - 1` does (the bound returned is that one). A test of inequality (`i--` is `i-- !== 0`) is met from
- * above alone: `from`, the least the counter may hold after its first step, as an offset from B, and null where
- * any start will do.
+ * above alone (`met`): it is the test returned only where the counter's first step leaves it at B or above.
  */
 const downTest = (test) => {
   let op = '!==', a = test, B = lit(0)
   if (Array.isArray(test) && test.length === 3 && (MIRROR.has(test[0]) || test[0] === '!==' || test[0] === '!=')) {
     op = test[0]; a = test[1]; B = test[2]
-    if (typeof a !== 'string' && !stepDown(a)) { a = test[2]; B = test[1]; op = MIRROR.get(op) ?? op }
+    // (a step on the right of its test; a counter alone there src/normalize.js has turned round)
+    if (stepDown(B)) { a = test[2]; B = test[1]; op = MIRROR.get(op) ?? op }
   }
   const s = stepDown(a)
-  if (!s) return typeof a === 'string' && (op === '>' || op === '>=') ? { i: a, B, rel: op, from: null, stepped: false } : null
+  if (!s) return typeof a === 'string' && (op === '>' || op === '>=') ? { i: a, B, rel: op, met: false, stepped: false } : null
   const post = s[1], k = intOf(B)
-  if (op === '>') return { i: s[0], B, rel: post ? '>=' : '>', from: null, stepped: true }
-  if (op === '>=') return { i: s[0], B: !post ? B : k != null ? lit(k - 1) : ['-', B, lit(1)], rel: '>=', from: null, stepped: true }
-  if (op === '!==' || op === '!=') return { i: s[0], B, rel: post ? '>=' : '>', from: post ? -1 : 0, stepped: true }
+  if (op === '>') return { i: s[0], B, rel: post ? '>=' : '>', met: false, stepped: true }
+  if (op === '>=') return { i: s[0], B: !post ? B : k != null ? lit(k - 1) : ['-', B, lit(1)], rel: '>=', met: false, stepped: true }
+  if (op === '!==' || op === '!=') return { i: s[0], B, rel: post ? '>=' : '>', met: true, stepped: true }
   return null
 }
 
@@ -602,7 +602,6 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   if (!some(body, n => n[0] === '[]' && n.length === 3 && mentions(n[2], i))) return false
   // the least the counter is left at, as an offset from the bound: its last step passes a bound it may reach
   const K = intOf(B), under = rel === '>=' ? -1 : 0
-  if (K != null && K + under < WORD_MIN) return false
   // the first value the counter holds in a round: the start, a step below it where the test steps
   const first = (e) => stepped ? ['-', e, lit(1)] : e
   const hull = hullOf(first(start), numberOf, view), wordly = hull != null && hull[0] >= WORD_MIN && hull[1] <= WORD_MAX
@@ -638,7 +637,7 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   const kb = K != null || bWord && typeof B === 'string' ? B : fresh('clb')
   if (kb !== B) { ahead.push(['const', ['=', kb, ['|', B, lit(0)]]]); if (!bWord) tests.push(['===', kb, B]) }
   if (!above) tests.push(['>', kb, lit(WORD_MIN - under - 1)])
-  if (t.from != null) tests.push(['>=', v, t.from === 0 ? kb : K != null ? lit(K + t.from) : ['-', kb, lit(-t.from)]])
+  if (t.met) tests.push(['>=', v, kb])
   // (the copy's counter under a name of its own: a name has one representation, and the loop as written keeps its
   // Number; a counter declared outside the loop takes the copy's where anything reads it after)
   const word = fresh(i), copy = cloneWithSubst(node, new Map(), new Map([[i, word]])), test = [rel, word, kb]

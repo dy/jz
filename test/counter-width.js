@@ -913,8 +913,15 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
     // (a bound the loop writes, in its body or through a closure it calls: the loop as written)
     'for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 4) k = 6 }',
     'const set = [() => { k = 6 }, () => { k = 7 }]; for (let i = n - 1; i >= k; i--) { if (++c > 30) break; s = s * 0.5 + at(i); if (i === 4) set[c & 1]() }',
+    // (a constant at the words' floor: the last step passes below them, and the copy's test of it never holds)
+    'for (let i = n - 1; i >= -2147483648; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
   ]
   for (const loop of BOUND) compare(program(loop), PAIRS)
+  // (a bound the module holds, written by a function the loop calls: one that calls itself is not written in place)
+  compare(`${pre}
+    let lim = 0
+    function raise(d) { if (d > 0) return raise(d - 1) + 1; lim = 6; return 0 }
+    export function f(n, k) { fill(); lim = k - 0; let s = 0, c = 0; for (let i = n - 1; i >= lim; i--) { if (++c > 30) break; s = s * 0.5 + ${inline('at(i)')}; if (i === 8) s += raise(c & 1) } return [s, c, lim] }`, PAIRS)
   const STARTS = [5, 12, 13, 1, 0, -0, -3, 2.5, 0.5, NaN, Infinity, -Infinity, 2147483647, 2147483648, -2147483648, -2147483647, -2147483649, 4294967296, 1e300].map(v => [v, 0])
   const STEP = [
     'let i = n; while (i-- > 0) { if (++c > 30) break; s = s * 0.5 + at(i) } s += i',
@@ -956,6 +963,8 @@ test('counter width: a countdown to a bound that is no constant, and one its tes
     `const kk = k | 0; for (let i = n - 1; i >= kk; i--) ${B}`, `for (let i = a.length - 1; i >= k; i--) ${B}`,
     `let i = n; while (i-- > 0) ${B}`, `let i = n; while (--i >= 0) ${B}`, `let i = n; while (i--) ${B}`, `while (n-- > 0) o[n] = a[n] * 0.5 + b[n]`,
     `for (let i = n; i-- > 0;) ${B}`, `let i = n; while (i-- > k) ${B}`, `let i = n; while (i-- >= k) ${B}`, `let i = a.length; while (i-- > k) ${B}`,
+    // (the step on the right of its test, against a name and against a constant; a test of loose inequality)
+    `let i = n; while (k < i--) ${B}`, `let i = n; while (0 < i--) ${B}`, `let i = n; while (i-- != 0) ${B}`,
     // (an integral copy's `while`, its counter and its bound words: the `for` of its step, in place)
     `let i = n - 1; while (i >= k) { ${B}; i-- }`, `let i = a.length - 1; while (i >= k) { ${B}; i-- }`])
     ok(lanes(loop), `in lanes: ${loop.replace(B, 'B')}`)
