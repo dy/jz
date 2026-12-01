@@ -464,7 +464,7 @@ function bootstrapFixture(dir) {
           export { legEnv, suiteJobs, positiveInteger } from '${tasksUrl}?actual'
           import fs from 'node:fs'
           export async function runTasks(tasks, options) {
-            const path = tasks[0].env.JZ_SELF_TEST_KERNEL ?? tasks[0].env.JZ_KERNEL
+            const path = tasks[0].env.JZ_SELF_TEST_KERNEL ?? tasks[0].env.JZ_KERNEL ?? tasks[0].args[tasks[0].args.indexOf('--kernel') + 1]
             new WebAssembly.Module(fs.readFileSync(path))
             fs.appendFileSync(process.env.RECORD, JSON.stringify({tasks, options, path}) + '\\n')
             if (process.env.OUTCOME === 'throw') throw new Error('task fixture failed')
@@ -491,7 +491,7 @@ test('bootstrap: one private artifact, isolated child environments, cleanup on s
   try {
     const run = bootstrapFixture(dir)
     for (const [name, args, outcome] of [
-      ['normal', [], 'pass'], ['recursive', ['--recursive'], 'pass'], ['full', ['--full'], 'pass'], ['slice', ['--hosted=2/3'], 'pass'],
+      ['normal', [], 'pass'], ['recursive', ['--recursive'], 'pass'], ['alone', ['--recursive-only'], 'pass'], ['full', ['--full'], 'pass'], ['slice', ['--hosted=2/3'], 'pass'],
       ['fail', ['--full'], 'fail'], ['throw', ['--full'], 'throw'],
       ['invalid', ['--unknown'], 'fail'], ['slice-zero', ['--hosted=0/3'], 'fail'], ['slice-past', ['--hosted=4/3'], 'fail'],
       ['slice-form', ['--hosted=1'], 'fail'], ['two-modes', ['--hosted=1/3', '--full'], 'fail'],
@@ -501,18 +501,19 @@ test('bootstrap: one private artifact, isolated child environments, cleanup on s
       if (outcome === 'fail' && name !== 'fail') { is(builds, '', `${name}: invalid arguments do not build`); continue }
       is(builds, 'build', 'exactly one fresh normal build')
       // the parts first, one at a time; then the hosted files, unless the parts threw
-      is(calls.length, { normal: 1, recursive: 1, full: 2, slice: 1, fail: 2, throw: 1 }[name], `${name}: runTasks calls`)
+      is(calls.length, { normal: 1, recursive: 1, alone: 1, full: 2, slice: 1, fail: 2, throw: 1 }[name], `${name}: runTasks calls`)
       const [parts, hosted] = name === 'slice' ? [null, calls[0]] : calls
       if (parts) {
         is(parts.options.jobs, 1)
-        is(parts.tasks.map(t => t.name), ['self-roundtrip', 'kernel-parity', 'checkpoint', ...(args.length ? ['recursive'] : [])])
-        for (const { env } of parts.tasks.slice(0, 3)) {
+        // (the recursive check alone: CI's job of it, on a kernel of its own)
+        is(parts.tasks.map(t => t.name), name === 'alone' ? ['recursive'] : ['self-roundtrip', 'kernel-parity', 'checkpoint', ...(args.length ? ['recursive'] : [])])
+        for (const { env } of parts.tasks.filter(t => t.name !== 'recursive')) {
           is(env.JZ_SELF_TEST_KERNEL, parts.path)
           is(env.JZ_SELF_TEST_KERNEL_SHA256, kernelHash(Buffer.from([0,97,115,109,1,0,0,0])))
           is(env.JZ_KERNEL, undefined, 'stale external kernel cannot override the fresh artifact')
         }
       }
-      for (const { name: task, env } of [...(parts?.tasks.slice(3) ?? []), ...(hosted?.tasks ?? [])]) {
+      for (const { name: task, env } of [...(parts?.tasks.filter(t => t.name === 'recursive') ?? []), ...(hosted?.tasks ?? [])]) {
         is(env.JZ_SELF_TEST_KERNEL, undefined, 'hosted build-failure fixtures must not inherit the shared-build override')
         is(env.JZ_SELF_TEST_KERNEL_SHA256, undefined)
         is(env.JZ_KERNEL, task.startsWith('hosted-') ? calls[0].path : undefined)
@@ -545,7 +546,8 @@ test('hosted suite: the slices CI runs are disjoint and together run what the on
   ok(n > 1, 'the workflow names its slices')
   is(matrix, Array.from({ length: n }, (_, i) => i + 1), 'the matrix names slices 1 to n')
   ok(workflow.includes('npm run test:bootstrap -- --hosted=${{ matrix.slice }}/${{ strategy.job-total }}'), 'each job runs its slice of as many as the matrix has')
-  ok(workflow.includes('npm run test:bootstrap -- --recursive'), 'a job of its own runs the round-trip, parity, checkpoint and recursive checks')
+  ok(/run: npm run test:bootstrap\n/.test(workflow), 'a job of its own runs the round-trip, parity and checkpoint checks')
+  ok(workflow.includes('npm run test:bootstrap -- --recursive-only\n'), 'and one the recursive check')
   const dir = mkdtempSync(join(tmpdir(), 'jz-hosted-slices-test-'))
   try {
     const run = bootstrapFixture(dir), owner = new Map()

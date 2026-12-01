@@ -169,6 +169,7 @@ Tests use [tst](https://github.com/dy/tst). Choose the owner of the work you nee
 | `npm run test:extended` | Integration matrix plus native/WASI generated owners |
 | `npm run test:bootstrap` | Fresh self compiler: round-trip, O0/O2/O3 parity/oracles, separate checkpoint overlay |
 | `npm run test:bootstrap -- --full` | Above, plus the full hosted suite and recursive compilation |
+| `npm run test:bootstrap -- --recursive-only` | The recursive check alone, on a fresh compiler of its own: CI's job of it |
 | `npm run test:bootstrap -- --hosted=<i>/<n>` | Slice i of n of the hosted suite alone, on a fresh compiler of its own: CI's matrix, the files packed by their seconds in `test/hosted-costs.json` |
 | `npm run test:battery -- fast` | Core matrix with O3 armed (`JZ_DEBUG_INVARIANTS=1`) in place of plain O3: the same bytes, and the checks besides |
 | `npm run test:battery` | Above, extended checks with integration's O3 armed too, armed fuzz, fixpoint, then exclusive full bootstrap |

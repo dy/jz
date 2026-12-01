@@ -1,8 +1,9 @@
 // One fresh ordinary kernel per invocation, plus the independently built
 // checkpoint overlay. Child processes release their entire Wasm working set.
 // --recursive adds the recursive compiler check; --full adds it and the hosted
-// suite; --hosted=<i>/<n> runs only slice i of n of the hosted suite, on a kernel of
-// its own (CI's matrix: .github/workflows/self-compile.yml); --touched=<ref> runs the
+// suite; --recursive-only runs that check alone and --hosted=<i>/<n> only slice i of
+// n of the hosted suite, each on a kernel of its own (CI's jobs:
+// .github/workflows/self-compile.yml); --touched=<ref> runs the
 // hosted suite's files that changed since the merge base of HEAD and <ref>, on a kernel
 // of its own (the landing check: a change to a test is seen hosted before CI sees it).
 //
@@ -30,8 +31,8 @@ import { runTasks, legEnv, suiteJobs } from '../scripts/test-tasks.mjs'
 const args = process.argv.slice(2), [mode] = args
 const slice = /^--hosted=([1-9]\d*)\/([1-9]\d*)$/.exec(mode ?? '')
 const touched = /^--touched=(.+)$/.exec(mode ?? '')?.[1]
-if (args.length > 1 || mode && !['--full', '--recursive'].includes(mode) && !(slice && +slice[1] <= +slice[2]) && !touched)
-  throw new Error('Usage: node test/bootstrap.mjs [--full|--recursive|--hosted=<i>/<n>|--touched=<ref>]')
+if (args.length > 1 || mode && !['--full', '--recursive', '--recursive-only'].includes(mode) && !(slice && +slice[1] <= +slice[2]) && !touched)
+  throw new Error('Usage: node test/bootstrap.mjs [--full|--recursive|--recursive-only|--hosted=<i>/<n>|--touched=<ref>]')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const hosted = { JZ_TEST_TARGET: 'jz.wasm' }
 
@@ -68,12 +69,13 @@ try {
   console.log(`bootstrap: built ${built.bytes.length} bytes in ${(built.ms / 1000).toFixed(1)}s`)
   const shared = { JZ_SELF_TEST_KERNEL: path, JZ_SELF_TEST_KERNEL_SHA256: kernelHash(built.bytes) }
   const parity = { name: 'kernel-parity', args: ['test/index.js', 'kernel-parity', 'kernel-oracle'], env: legEnv({ ...shared, JZ_TEST_SWEEP: '1' }) }
+  const recursive = { name: 'recursive', args: ['scripts/kernel-gate.mjs', '--kernel', path, '--gate', 'recursive'], env: legEnv() }
   // (--touched: the landing check's test:self does the round trip)
-  const parts = slice ? [] : touched ? [parity] : [
+  const parts = slice ? [] : touched ? [parity] : mode === '--recursive-only' ? [recursive] : [
     { name: 'self-roundtrip', args: ['test/index.js', 'self-compile'], env: legEnv(shared) },
     parity,
     { name: 'checkpoint', args: ['test/index.js', 'self-checkpoint'], env: legEnv(shared) },
-    ...(mode ? [{ name: 'recursive', args: ['scripts/kernel-gate.mjs', '--kernel', path, '--gate', 'recursive'], env: legEnv() }] : []),
+    ...(mode ? [recursive] : []),
   ]
   const suite = files.map(f => ({ name: `hosted-${f}`, args: ['--stack-size=1968', 'test/index.js', f], env: legEnv({ ...hosted, JZ_KERNEL: path }) }))
   const results = parts.length ? await runTasks(parts, { jobs: 1, cwd: root, timeout: 14_400_000 }) : []
