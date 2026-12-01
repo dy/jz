@@ -931,6 +931,7 @@ test('counter width: a cursor reset where it is tested equal to a constant stays
     'p++; if (p === 8) p = 0',
     // (down to a point below)
     'p--; if (p === -1) p = M - 1',
+    'p -= 1; if (p == -1) p = M - 1',
     'p = p === 0 ? M - 1 : p - 1',
     'p = p - 1 === -1 ? M - 1 : p - 1',
     // (a test of order: the loop's own budget for the cursor, its trips, stood over what the test leaves)
@@ -944,10 +945,13 @@ test('counter width: a cursor reset where it is tested equal to a constant stays
     'p = p + 3 >= M + 2 ? 0 : p + 1',
     'p--; if (p < 0) p += M',
   ]
+  // (rings of the slots from 8, and from 4 to 11)
+  const SHIFTED = [['p--; if (p === 7) p = 15', 12], ['p++; if (p === 12) p = 4', 6]]
   // (no ring: a step of two passes the point, a point the cursor starts beyond, a reset out of the array)
   const OPEN = ['p += 2; if (p === M + 1) p = 0', 'p++; if (p === -5) p = 0', 'p++; if (p === 4) p = 40']
   const loop = (ring, entry) => `${pre}
     export function f(n, p0) { fill(); let p = ${entry}, s = 0; for (let i = 0; i < n; i++) { s += x[i] - (ring[p] === undefined ? 1000 : ring[p]); ring[p] = x[i]; ${ring} } return [s, p, ring[3], ring[15]] }`
+  for (const [ring, entry] of SHIFTED) compare(loop(ring, String(entry)), [[0, 0], [1, 0], [5, 0], [6, 0], [40, 0], [64, 0]])
   for (const ring of [...RINGS, ...OPEN]) {
     // (entered from a literal, the form the fixpoint tries a hull for; and from a parameter, any Number)
     compare(loop(ring, '0'), [[0, 0], [1, 0], [15, 0], [16, 0], [17, 0], [40, 0], [64, 0]])
@@ -968,12 +972,19 @@ test('counter width: a cursor reset where it is tested equal to a constant stays
   // no point stands beyond is a constant the loop assigns, and the low point itself the end of one counting down)
   for (const ring of ['p++; if (p >= M) p = 0', 'p++; if (p === M) p = 0', 'p--; if (p < 0) p = M - 1', 'p = p > 0 ? p - 1 : M - 1'])
     is(tests(plain(ring).replace('let p = 0', 'let p = 5')), 0, `${ring}, entered at 5: its reads untested`)
+  // (a ring that does not begin at zero: its low end is one above the point it is tested at, or where it is reset to)
+  for (const [ring, entry] of SHIFTED) is(tests(plain(ring).replace('let p = 0', `let p = ${entry}`)), 0, `${ring}, entered at ${entry}: its reads untested`)
   for (const ring of OPEN) ok(tests(plain(ring)) > 0, `${ring}: no ring, its reads tested`)
   // two cursors of one loop, the second entered above where it is reset to; a phase stepped past its table's end
   const two = `const a = new Float64Array(16), b = new Float64Array(32)
     export function f(n) { let p = 0, q = 5, s = 0; for (let i = 0; i < n; i++) { s += a[p] * b[q]; a[p] = i; b[q] = s; if (++p === 16) p = 0; q++; if (q >= 32) q = 0 } return [s, p, q] }`
   const phase = `const t = new Float64Array(1024)
     export function f(n) { let ph = 0, s = 0; for (let i = 0; i < n; i++) { s += t[ph]; t[ph] = i; ph += 37; if (ph >= 1024) ph -= 1024 } return [s, ph] }`
+  // (a cursor that closes beside a name that is tested and reset and does not: each on its own)
+  const beside = `const a = new Float64Array(16)
+    export function f(n) { let p = 0, q = 0, s = 0; for (let i = 0; i < n; i++) { s += a[p] + q; a[p] = i; if (++p === 16) p = 0; q += 2; if (q === 17) q = 1 } return [s, p, q] }`
+  compare(beside, [[0], [1], [33], [100], [4096]])
+  is(tests(beside.replace('i < n', 'i < 4096')), 0, 'a cursor in its ring beside a name that passes its point')
   // (counted to a literal: a parameter's bound is converted, which the count of tests would take for one)
   for (const src of [two, phase]) { compare(src, [[0], [1], [33], [100], [4096]]); is(tests(src.replace('i < n', 'i < 4096')), 0, 'each cursor in its ring') }
 })

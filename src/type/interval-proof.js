@@ -830,17 +830,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     let last = null
     const walkFrom = (m) => {
       if (last && last.from.size === m.size && [...m].every(([k2, v2]) => nrEqual(last.from.get(k2), v2))) return restore(last.end)
-      restore(m); seed(); walkPass()
+      restore(m); seedFn(); walkPass()
       last = { from: new Map(m), end: new Map(env) }
     }
     // (the head's entry state is the seeded one: a seed is a theorem of every
     // head state, the first among them, so a seeded counter is no name the
     // join widens)
     const before = new Map(env)
-    // (a seed states what its caller proved of every head state: a hull this fixpoint proved tighter stands under it)
-    const tight = new Map()
-    const seed = () => { seedFn(); for (const [k2, t] of tight) { const v = env.get(k2); if (v) env.set(k2, meet(v, t)) } }
-    seed()
+    seedFn()
     const entryEnv = new Map(env)
     const prevRec = recording
     const plain = !recording && steps > budget
@@ -934,10 +931,11 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     // TESTED POINTS: a name the loop tests against a constant and takes back by it: one it assigns, or steps both
     // ways (a ring's cursor, `p = p + 1 === M ? 0 : p + 1`, `p++; if (p >= M) p = 0`, `if (++p >= M) p -= M`; a
-    // clamp, `x += d; if (x > 255) x = 255`). A test of equality takes one point out, which clamps nothing of a hull
-    // that runs past it, and a caller's seed of a cursor's budget, its trips, stands whatever the loop's own test
-    // would leave: where the hull that ends at the point, or one short of it, may be closed under the loop. The
-    // candidates, the tighter first, two an end at most, are verified by walking the loop from them.
+    // phase, `ph += 37; if (ph >= 1024) ph -= 1024`). The join opened such a name to the word's end, where it
+    // holds and stays: a test of equality takes one point out of that hull, which clamps nothing, and a test of
+    // order clamps the arm it guards and not the head. The hull that ends at the point, or one short of it, may
+    // be closed under the loop. The candidates, the tighter first, two an end at most, are verified by walking
+    // the loop from them.
     if (writes.points.size && !plain) {
       const ends = new Map()
       for (const [k2, j] of joined) {
@@ -960,7 +958,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
       // A failed name that takes no candidate is unknown from here on, as it is below; a pass holds the names
       // settled so far and the ones it tries, and a name that does not hold is dropped and the pass walked again,
-      // so the names a pass settles were verified under one another and under nothing that failed.
+      // so the names a pass settles were verified under one another and under nothing that failed. (A settled
+      // name holds on: every later pass walks from hulls no wider than the ones it was verified under.)
       const base = new Map(joined), settled = new Map(), pending = new Map(ends)
       for (const k2 of failed) if (!ends.has(k2)) base.delete(k2)
       for (const [l, h] of ends.size ? [[0, 0], [0, 1], [1, 0], [1, 1]] : []) {
@@ -973,19 +972,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         while (tried.size) {
           const trial = new Map(base)
           for (const k2 of pending.keys()) if (failed.has(k2) && !tried.has(k2)) trial.delete(k2)
-          tight.clear()
-          for (const [k2, t] of [...settled, ...tried]) { trial.set(k2, t); tight.set(k2, t) }
-          last = null
+          for (const [k2, t] of [...settled, ...tried]) trial.set(k2, t)
           walkFrom(trial)
-          for (const [k2, t] of settled) if (!holds(k2, t)) settled.delete(k2)
-          const lost = [...tried.keys()].filter(k2 => !holds(k2, tried.get(k2)))
-          if (!lost.length && settled.size + tried.size === tight.size) { for (const [k2, t] of tried) { settled.set(k2, t); pending.delete(k2) } break }
-          for (const k2 of lost) tried.delete(k2)
+          const lost = [...tried].filter(([k2, t]) => !holds(k2, t))
+          if (!lost.length) { for (const [k2, t] of tried) { settled.set(k2, t); pending.delete(k2) } break }
+          for (const [k2] of lost) tried.delete(k2)
         }
       }
-      tight.clear()
-      last = null
-      for (const [k2, t] of settled) { joined.set(k2, t); tight.set(k2, t); failed.delete(k2) }
+      for (const [k2, t] of settled) { joined.set(k2, t); failed.delete(k2) }
     }
     for (const k2 of failed) joined.delete(k2)
     // ASSIGNED HULLS: a name the join widened (to a word's end, or to a bit
@@ -1037,7 +1031,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     tighten?.(joined)
     recording = prevRec
-    restore(joined); seed()
+    restore(joined); seedFn()
     const lcF = walkPass()                              // FINAL: record on the stable env
     // exit state, where the condition failed:
     //  - default: the head invariant (joined) — sound for any trip count.
