@@ -5842,6 +5842,44 @@ On CI, the probe branch (`probe/strm`, three builds pushed, each cancelling what
 
 Not checked: "20 at a time" in `3952fb688`'s message is GitHub's limit of jobs as I take it for this account, not looked up. `96aeb4e6e`'s message says the cells' counts are what they were: one row of the listing is.
 
+## The land-c23 landing: a runtime function's result of the function stage kept from compile to compile (2026-12-01)
+
+One commit on c8aba7c18, the integrator's: `05226213c`. The owner's word of 2026-11-30: "Yes optimize stdlib once per process - we need faster tests."
+
+### Why the suites take the time they take
+
+A test262 test of 29 lines with its assert harness of 20 compiles in 475 ms at the default level and in 35 with the optimizer off. The harness links 170 functions of the runtime, 34 KB of wasm, and every compile optimizes them again: of a compile of that kind watr's optimizer is half (its rounds 40%), jz's function stage a quarter. CI's battery is 820 job-minutes of such compiles; test262's language suite alone is 22,165 of them.
+
+### What landed
+
+`src/optimize/stage-memo.js`: the function stage's result for a runtime function is kept and handed to the next compile that brings the same text. On the first run the facts and the level's flags stand behind a recorder (a Proxy): each value a pass reads is kept with the path that read it, and a later compile takes the result only where every kept read answers the same there. Up to eight results a text. A read that cannot be asked again (a walk over a table, a pass that spoke) keeps nothing for that function. The host's alone: behind a `typeof Proxy` the compiler folds where it compiles itself, and off where a compile's garbage dies with its phases.
+
+It is exact and it has to be: over 46 programs a runtime function's text in gave one text out every time, yet the effects summary answers differently of `__to_num`'s header writes from program to program, and a function that calls it is made again there. A keeper keyed by the text alone would have handed one program the other's function.
+
+Four reads of the stage asked more of the compile than the function needed and were narrowed: three counts where yes or no was wanted (`fewFuncs`, `hasSchemas`, `hasFnArrays`), and the list of a program's typed arrays copied for every function (src/optimize/licm.js asks it a name at a time). No bench case's bytes move.
+
+### Measured
+
+| | with the keeper | without |
+|---|---|---|
+| 14 test262 tests in one process, ms a compile past the first three | 444 to 457 | 536 to 540 |
+| 32 of another directory | 515 | 609 |
+| the quick tier, CPU seconds (a run each, a loaded machine) | 673, 647 | 744, 702 |
+| the bench corpus at the speed tier in one process, 104 cases twice over, seconds | 420 | 420 |
+
+A sixth off a small compile, a tenth off the quick tier, nothing off a compile that is the program's own code. In a run of such compiles the keeper hands back 169 to 172 of the 170 to 173 runtime functions each links; one compile of thirty made all of its again, its reads answering another way. After it a small compile (32 in one process, profiled) is watr's optimizer for 61% and jz's function stage for 10%, which is the program's own function: a test262 test carries its harness in one.
+
+### Open: watr's part
+
+The larger part is in watr, the owner's to release (jz's CI installs it from npm). Of the same profile its rounds are 47% of a compile: the passes that look inside one function 24%, the passes over the module and the hashing that tells a round's changes the rest. It runs six rounds, its cap, for such a program: 160 functions changed in the first, then 22, 18, 16, 5 and none, and the module passes walk all 160 in each. The first round's per-function work is what a keeper there can hand back: those passes read a function, the options, the call effects and the pool of constant globals, and nothing else of the module. Their fresh names are in the way: labels are numbered by counters of the whole compile (`ctUid`, `tmUid`), so a function's text after a round carries numbers that depend on the functions before it, and a kept tree would carry another compile's. Not begun.
+
+### Checked
+
+- The landing check on 05226213c against c8aba7c18: green in 8.9 minutes at five processes (load average 7 to 6); listings none moved; the quick tier at the default level and at level 3 armed, where every result taken from the keeper is made again and compared; the bench corpus's bytes, 105 cases, moved 0.
+- The bench corpus in one process with the keeper on against each case with it off, twice over at the speed tier (the `jz` and `watr` cases left out: a first run with them in died, its cause unread): 0 differ.
+- test/stage-memo.js fails twice with the comparison of a function's kept reads taken out: a program's bytes against a compile that keeps nothing, and a flag that answers otherwise.
+- CI on the pushed branch before main moved (`probe/once` at 05226213c): `test` green but `claims` (run 46568435819), `self-compile` green (run 46568435839: the hosted build takes the new source), `examples-perf` green. `test262` and `bench` were still running; they are read on main's own battery.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

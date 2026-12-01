@@ -1343,3 +1343,13 @@ Owed after it: rounds for a counter stepped down (test/spellings.json, 39 rows w
 EPYC 7763; the M4 timing of the 21 cases whose bytes changed after the lane; the landing check's CPU budgets under
 load; a still cell beside two arrays (a pointer that does not move would let it be tested). Next by the owner's word
 of 2026-11-30: a stdlib function optimized once a process, for the suites' time.
+
+## Branches of the land-c23 landing (2026-12-01)
+
+```
+05226213c once     the commit as made and checked, on c8aba7c18 (a runtime function's result of the function stage
+                   kept from compile to compile). Deleted with its worktree.
+```
+
+Owed after it: watr's per-function passes kept the same way (its fresh names a function's own first); rounds for a
+counter stepped down (test/spellings.json at 39 rows); spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.
