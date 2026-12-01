@@ -759,9 +759,10 @@ test('counter width: a step keeps a word only under a test that holds it there',
 // parameter): a copy of the loop runs from the start's word where the start is an int32 and no minus zero, the
 // loop as written elsewhere (compile/plan/counted-loops.js wordStart).
 test('counter width: a counter counting down from a computed start is a word of a copy', () => {
+  // (a read at the counter stands in the loop itself: behind a call the plan sees no index, and makes no copy)
   const pre = `const x = new Float64Array(12), y = new Float64Array(12)
-    const fill = () => { for (let j = 0; j < 12; j++) { x[j] = j + 0.25; y[j] = 0 } }
-    const at = (j) => x[j] === undefined ? 1000 : x[j]`
+    const fill = () => { for (let j = 0; j < 12; j++) { x[j] = j + 0.25; y[j] = 0 } }`
+  const inline = (loop) => loop.replace(/at\(([^()]+)\)/g, '(x[$1] === undefined ? 1000 : x[$1])')
   const STARTS = [[5], [12], [13], [1], [0], [-0], [-3], [2.5], [0.5], [NaN], [Infinity], [-Infinity], [2147483647], [2147483648], [2147483653], [-2147483648], [4294967296], [1e300]]
   const LOOPS = [
     'for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; s = s * 0.5 + at(i) }',
@@ -774,7 +775,7 @@ test('counter width: a counter counting down from a computed start is a word of 
     'for (let i = n - 1; i >= 0; i--) { for (let k = i - 1; k >= 0; k--) { if (++c > 60) break; s += at(k) } if (c > 60) break }',
   ]
   for (const loop of LOOPS) compare(`${pre}
-    export function f(n) { fill(); let s = 0, c = 0; ${loop}; return [s, c, y[2], y[7]] }`, STARTS)
+    export function f(n) { fill(); let s = 0, c = 0; ${inline(loop)}; return [s, c, y[2], y[7]] }`, STARTS)
   // a counter declared before its loop, read after it: a `for` with no declaration (a countdown in a `while`'s
   // test written out), a `while` whose body steps it, at its end, at its head, twice, under a label
   const OUTER = [
@@ -795,17 +796,22 @@ test('counter width: a counter counting down from a computed start is a word of 
   ]
   // a counter something else reads while the loop runs keeps its one name: a closure's, a module's; and a body
   // that holds a closure is copied with none of its own
+  // (the closure is kept in an array and called through it: one the compiler writes in place reads nothing while
+  // the loop runs)
   compare(`${pre}
-    export function f(n) { fill(); let s = 0, c = 0, i = n - 1; const peek = () => i; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + at(i) + peek(); i-- } return [s, c, i] }`, STARTS)
+    export function f(n) { fill(); let s = 0, c = 0, i = n - 1; const peek = [() => i, () => i * 2]; while (i >= 0) { if (++c > 30) break; s = s * 0.5 + ${inline('at(i)')} + peek[c & 1](); i-- } return [s, c, i] }`, STARTS)
   compare(`${pre}
     let g = 0
-    const peek = () => g
-    export function f(n) { fill(); let s = 0, c = 0; g = n - 1; while (g >= 0) { if (++c > 30) break; s = s * 0.5 + at(g) + peek(); g-- } return [s, c, g] }`, STARTS)
+    function peek() { return g }
+    export function f(n) { fill(); let s = 0, c = 0; g = n - 1; while (g >= 0) { if (++c > 30) break; s = s * 0.5 + ${inline('at(g)')} + peek(); g-- } return [s, c, g] }`, STARTS)
   compare(`${pre}
-    export function f(n) { fill(); let s = 0, c = 0; const fs = []; for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; const k = c; fs.push(() => k * 2); s = s * 0.5 + at(i) } for (const h of fs) s += h(); return [s, c] }`, STARTS)
+    export function f(n) { fill(); let s = 0, c = 0; const fs = []; for (let i = n - 1; i >= 0; i--) { if (++c > 30) break; const k = c; fs.push(() => k * 2); s = s * 0.5 + ${inline('at(i)')} } for (const h of fs) s += h(); return [s, c] }`, STARTS)
+  // a loop a `try` guards: a throw from its body is caught with the counter where the loop left it
+  compare(`${pre}
+    export function f(n) { fill(); let s = 0, c = 0, i = n - 1; try { while (i >= 0) { if (++c > 30) break; if (i === 2) throw new Error('two'); s = s * 0.5 + ${inline('at(i)')}; i-- } } catch (e) { s += 7 } return [s, c, i] }`, STARTS)
   // (a word of a Number past 2^63 is the compiler's known other answer, test/audit-regressions.js: not asked here)
   for (const loop of OUTER) compare(`${pre}
-    export function f(n) { fill(); let s = 0, c = 0; ${loop}; return [s, c, i, 1 / i] }`, loop.includes('n | 0') ? STARTS.filter(([v]) => !(Math.abs(v) >= 2 ** 63)) : STARTS)
+    export function f(n) { fill(); let s = 0, c = 0; ${inline(loop)}; return [s, c, i, 1 / i] }`, loop.includes('n | 0') ? STARTS.filter(([v]) => !(Math.abs(v) >= 2 ** 63)) : STARTS)
   if (onKernel()) return
   // the copy is made, and its counter is a word: the map over it is in lanes at the speed tier
   const map = (start, test = 'i >= 0') => `const a = new Float64Array(64), b = new Float64Array(64), o = new Float64Array(64)

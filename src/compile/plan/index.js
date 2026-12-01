@@ -78,7 +78,7 @@ import { viewGuardedTyped } from './guard-views.js'
 import { inlineHotInternalCalls, inlineLocalLambdas, specializeFixedRestCalls } from './inline.js'
 import { laneRecordParams } from './lanes.js'
 import { splitCharScanLoops, splitArrayScanLoops } from './loops.js'
-import { guardConstants, canonicalizeCountedLoops, adoptLoopCounters, unitWalks } from './counted-loops.js'
+import { guardConstants, canonicalizeCountedLoops, adoptLoopCounters, unitWalks, wordStarts } from './counted-loops.js'
 import { scalarizeModuleScratch } from './scratch.js'
 import { hoistLoopInvariants } from './loop-invariants.js'
 import { resolveAliases, splitSplicedBindings } from './alias.js'
@@ -315,6 +315,9 @@ export default function plan(ast, profiler, summarize) {
     sweep('reciprocalLoopDivisors', reciprocalLoopDivisors)
     // A loop indexing by numbers of unknown integrality: a copy over their int32s, where they are ones.
     sweep('versionIntegralLoops', () => versionIntegralLoops(facts()))
+    // A loop that counts down from a computed start: a copy from the start's word. After the integral copies,
+    // whose words are integers already; the copy names its counter anew, so the summary is taken again.
+    if (sweep('wordStarts', wordStarts)) ctx.summary = summarize()
     // A DP recurrence's pairs, of the copy: its tests of a sum's wide side go with the cell they precede.
     sweep('unrollRecurrences', () => { if (!unrollRecurrences()) return false; ctx.summary = summarize(); return true })
     // A run of accesses of one array at indexes no range holds: under one test of the indexes, in place.

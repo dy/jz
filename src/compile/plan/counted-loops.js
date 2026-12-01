@@ -726,11 +726,11 @@ export const canonicalizeCountedLoops = () => {
     walkAst(func.body, { enter: (node, parent, idx) => {
       if (node[0] === '=>') return false
       if (guarded.has(node)) return false
-      if ((node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx])
+      if (node[0] === 'for' && node.length === 5 && parent) loops.push([node, parent, idx])
     } })
     let levels = null
     const view = loops.length ? ctx.summary.at(func.sig) : null
-    for (const [node] of loops) if (node[0] === 'for' && offsetTest(node, func, () => levels ??= bindingNumbers(func), census.assigned)) changed = true
+    for (const [node] of loops) if (offsetTest(node, func, () => levels ??= bindingNumbers(func), census.assigned)) changed = true
     // innermost first: an outer loop is matched over its rewritten body
     for (let n = loops.length - 1; n >= 0; n--) {
       const [node, parent, idx] = loops[n]
@@ -738,8 +738,41 @@ export const canonicalizeCountedLoops = () => {
       // a cursor lives on when anything outside the loop names it, or an enclosing loop runs the loop again
       const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
       const live = (name) => nested || occursOutside(func.body, node, name)
-      if (node[0] === 'for' && canonicalize(node, parent, idx, live, captured, view)) changed = true
-      else if (wordStart(node, parent, idx, live, captured, view, (name) => (levels ??= bindingNumbers(func)).get(name))) changed = true
+      if (canonicalize(node, parent, idx, live, captured, view)) changed = true
+    }
+  }
+  return changed
+}
+
+/**
+ * Plan sweep, after the integral copies: a copy from the start's word for every loop that counts down from a
+ * computed start (wordStart). After them: a loop an integral copy runs over words has its start among integers
+ * already, and the loop left as written beside such a copy (cold) runs where the words failed.
+ */
+export const wordStarts = () => {
+  const cfg = ctx.transform.optimize
+  if (!cfg || !cfg.countedLoops) return false
+  let changed = false
+  for (const func of ctx.funcs.list) {
+    if (func.raw || !func.body) continue
+    const loops = []
+    let protectedDepth = 0
+    // (a loop a `try` guards is left: a throw from the copy would pass the counter's landing)
+    walkAst(func.body, { enter: (node, parent, idx) => {
+      if (node[0] === '=>') return false
+      if (TRY.has(node[0])) protectedDepth++
+      if (!protectedDepth && !node.cold && (node[0] === 'for' && node.length === 5 || node[0] === 'while' && node.length === 3) && parent) loops.push([node, parent, idx])
+    }, exit: node => { if (TRY.has(node[0])) protectedDepth-- } })
+    if (!loops.length) continue
+    const captured = closureCensus(frameNode(func)).mentioned, view = ctx.summary.at(func.sig)
+    let levels = null
+    // innermost first: an outer loop is copied with its inner loops as they stand
+    for (let n = loops.length - 1; n >= 0; n--) {
+      const [node, parent, idx] = loops[n]
+      if (parent[idx] !== node) continue
+      const nested = loops.some(([outer]) => outer !== node && some(outer, m => m === node))
+      const live = (name) => nested || occursOutside(func.body, node, name)
+      if (wordStart(node, parent, idx, live, captured, view, (name) => (levels ??= bindingNumbers(func)).get(name))) changed = true
     }
   }
   return changed
