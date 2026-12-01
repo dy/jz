@@ -1394,3 +1394,24 @@ bf182a7e1 cd2      the two commits as made and checked, on 6a4b44f63 (a loop who
 Owed after it: a counter that counts down from a parameter (0.74 and 1.1 ns an element where 0.13 counting up);
 two ring spellings at 0.83 and 1.76 where 0.69; a gather in neither rounds nor lanes; watr's branch `kept`, the
 owner's to release, and its module passes; spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.
+
+## Branches of the land-c27 landing (2026-12-01)
+
+```
+3d294214f ws       the ten commits as made and checked, on 93d427e9e (a loop that counts down from a computed start
+                   over a word; the alias battery's reverse row; the hull's bounds and tests; test/specialize.js; the
+                   word starts a sweep after the integral copies; seven parts no test held; the sweep's name in the
+                   phase table; a found counter's range past its loop; the spellings). Pushed three times as
+                   origin/probe/ws: for the x64 timing, at 93b022011 for CI (red), at e97c1c762 for CI (green but
+                   claims) and the x64 timing again. wsm: a copy for the mutation runs. Deleted with their
+                   worktrees, and origin's probe branch with them.
+ecad1db55 t262     three commits on 93d427e9e, NOT landed: CI's test262 language run in six arcs and a join, the fuzz in
+                   five jobs, the core, generated and hosted suites in more jobs. Pushed as origin/probe/t262: its
+                   first battery is the measure.
+eq                 on 3d294214f, uncommitted: the loop fixpoint's tested points (a ring's cursor reset by an equality
+                   a word in its ring) and the laps pass's reset form.
+```
+
+Owed after it: the hosted compiler timed on one machine (its CI slices ran 49 to 62 minutes on this landing's battery where 30 to 49); a word start inside an integral copy, unmeasured; a counter counting down to a bound that is a name, and `let i = n; while (i-- > 0)` of a parameter; a
+`while` with its step in its body read as the `for` is; two ring spellings at 0.83 and 1.76 where 0.69; watr's branch
+`kept`, the owner's to release, and its module passes; spmv and matmul on the EPYC 7763; the M4 timing of 21 cases.

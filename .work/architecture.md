@@ -6008,6 +6008,84 @@ A stamp of the counter's hull for a test-borne countdown (analyze-scans.js `stam
 - The landing check on b8d151b19 against 6a4b44f63: green in 10.7 minutes at five processes (load average 6 to 7); listings none moved; the three touched test files under the sweep of levels; bench bytes moved 0. `bf182a7e1` adds to test/normalize.js alone: the touched files again under the sweep, green.
 - CI on the pushed branch before main moved (`probe/cd2` at 0bc615074, the first commit before its rebase): `self-compile` green (run 46590574542: the hosted build takes the normalizer and the proof as changed, and its hosted suite's four slices pass), `examples-perf` green; `test`, `test262` and `bench` still running, read on main's own battery.
 
+## The land-c27 landing: a loop that counts down from a computed start runs over a word, and a counter a `for` found declared keeps its range past the loop (2026-12-01)
+
+Ten commits on 93d427e9e, the integrator's: `0a3b5975d` (the word start), `b1e6ad846` (the lanes it brings to the alias battery's reverse kernel, listed), `4f338db53` (a mask's and a shift's bounds in the hull of a start; the hull's tests), `d26ea44e1` (test/specialize.js takes the plan's copy), `93b022011` (the word starts a sweep of their own after the integral copies; the tests' reads in their loops), `8c8fe1216` (seven parts no test held), `8ab7b04f2` (the sweep named in the phase table, the table's test in the quick tier), `e97c1c762` (a found counter's range past its loop; a copy's counter declared ahead of it), `ed9ee4f2f` and `3d294214f` (the found counter in the spellings gate; a false line of the first corrected by the second).
+
+### What it was
+
+Found by land-c26. A map over 1,024 elements, `f(k, n)` of parameters at 'speed' on the M4, ns an element (the last column read again at the branch's head):
+
+| loop | before | now |
+|---|---|---|
+| counting up: `for (let i = 0; i < n; i++)`, from `k`, from `k + 1` | 0.11 to 0.14 | 0.12 to 0.15 |
+| `for (let i = n - 1; i >= 0; i--)` | 0.67 to 0.76 | 0.13 |
+| `for (let i = n; i > 0; i--)` over `i - 1` | 0.67 | 0.13 |
+| `let i = n - 1; while (i >= 0) { …; i-- }` | 0.73 to 0.78 | 0.13 |
+| `let i = n | 0; while (i-- > 0)` | 0.35 | 0.13 |
+
+Counting up from a computed start the counter is the trip number scaled and shifted, a word whatever the start (compile/plan/counted-loops.js `canonicalize`). Counting down the loop was left as written: its counter a Number because a parameter may hold a fraction, converted every trip; from `(n | 0) - 1` a counter of 64 bits, the start lying one below the words.
+
+### What landed
+
+`wordStart`, in the sweep `wordStarts` after `versionIntegralLoops` (src/compile/plan/counted-loops.js, src/compile/plan/index.js): where the start `v` is an int32 and no minus zero, a copy of the loop runs from `v | 0` under a counter of its own name, the loop as written elsewhere. It takes a `for` that declares its counter, a `for` with no declaration and a `while` over a counter declared before them (the counter takes the copy's value after the loop where anything reads it), tested `>` or `>=` against an integer constant, every write of the counter a step down by a constant, the counter an element's index. A `while` whose last statement is such a step, no `continue` in it, is written in the copy as the `for` of that step. Not where the start lies among the int32s whatever it reads (`hullOf`: literals, lengths, masks and shifts by their constants, the function's bindings, their sums, differences and products), nor a labeled loop, nor one a `try` guards, nor the loop an integral copy left as written beside itself. The copy is the same loop whatever its body does: which loops take one is a matter of what a word buys.
+
+**A counter a `for` found declared keeps its range past the loop** (src/type/interval-proof.js `visitFor`). Main's own, found by the red battery below. Over the module's typed arrays at level 2:
+
+| loop | main | now |
+|---|---|---|
+| `let w = 60; for (; w >= 0; w--) b[w] = a[w]; return w` | a scalar loop | a bulk move |
+| `let w = 0; for (; w < 61; w++) b[w] = a[w]; return w` | a scalar loop | a bulk move |
+| `let w = a.length - 4; for (; w >= 0; w--) b[w] = a[w]; return w` | a scalar loop | a bulk move |
+| `let w = 60; for (; w >= 0; w--) o[w] = a[w] * 0.5 + b[w]; return w` | a scalar loop | in lanes |
+| each of them as a `while`; the first with its counter unread | lifted | the same |
+
+The interval walk dropped such a counter at the loop's exit, so past the loop it held anything, and a name of one representation was a Number for its whole life: an f64 local, its exit `f64.ge`, each index through a conversion, no lift. It leaves the loop where its test failed or a `break` took it, among the values the head holds (one step past the body's): kept, the counter is a word.
+
+test/vector-coverage.json, the row `rev` (`for (let i = n - 1; i >= 0; i--) d[i] = s[i] + 1` over two views of one buffer, five element types, three ways of making the views): 15 of 15 in lanes at level 2 and at 'speed', where none.
+
+### Measured on the bench
+
+Two cases' bytes move, both at the speed tier: stdlib-dists 534 more (the word start), stdlib-special 151 fewer. Their times against main, at e97c1c762:
+
+| | EPYC 7763 | EPYC 9V74 | M4 |
+|---|---|---|---|
+| stdlib-dists | 0.999 | 0.998 | 1.000 |
+| stdlib-special | 1.001 | 1.000 | 0.995 |
+
+(runs 46623373653 and 46624333648, five repeats; the M4 three rounds, main and the branch alternating.) The kernels of the tables were not timed on x64.
+
+### Wrong, and put right
+
+**The pushed branch's battery was red on two things the landing check had passed** (93b022011: runs 46608730450 and 46608730294). The self-compile job and test/kernel-marks.js: the hosted compiler records a phase by its place in scripts/phase-marks.js `PHASE_NAMES`, and `plan:wordStarts` was not there. test/loop-forms.js at the default level, at level 3 and under WASI: `let i = n - 1; while (i >= 0) { b[i] = a[i]; i-- } return i`, n three below a length, no longer moved its bytes at once. The word start writes a `while` whose step ends its body as a `for`, and a `for` over a counter read after it was in no lift on main (above); the plan's hull of that start runs to a length's 4,294,967,291, so the copy was made, its guard folded at emission, and the copy alone was left, a scalar loop where a bulk move had been. And a second cause, the word start's own: it declared a landed counter in the `for`'s head and read it past the `for`, a Number again, so the copy from a parameter was in no lanes where its counter was read after. Neither file is in the quick tier or among the touched: test/kernel-marks.js is in the quick tier now (110 files), and test/loop-forms.js, twenty minutes of a CI job, is not. The pushed branch's battery is what the rule of reading it before main moves is for; it cost an hour.
+
+**The word start as first landed in the branch made two decoders slower on x64.** It ran inside the counted forms' sweep, ahead of the plan's integral copies, and put a test and a second copy inside loops those copies then ran over words: decode-alac's predictor (`for (let kk = numactive - 1; kk >= 0; kk--)`, a few trips each sample) and decode-tta's channel loop (one trip a sample). decode-alac 9,462 bytes more and 1.034 and 1.021 of main's time on the two EPYCs, decode-tta 3,862 more and 1.021 and 1.018; the M4 had read 0.99 and 0.91, and I would have landed on it. As a sweep after the integral copies both cases are main's bytes.
+
+**The tests against Node reached the copy in one loop of nineteen.** Their bodies read the arrays through a helper, and the plan copies a loop whose counter indexes an element: it saw none. `93b022011` writes the reads into the loops.
+
+**Four statements in the branch's commit messages are false.** `0a3b5975d`: lanes "under four spellings" (the test asserts six; said in `b1e6ad846`). `d26ea44e1`: that two of its cases fail with a part of the word start taken out (they passed: neither loop was copied). `93b022011`: that two of the nineteen loops were ever copied (one). `ed9ee4f2f`: that the spellings gate's SIMD probe failed on a function holding an i64 constant; it did not (watr's parser gives such a constant as a string), what threw was the gate printing an answer of another kind, and the change to the probe that went with the claim is taken back in `3d294214f`. Each a count, an outcome or a cause I wrote without having read it; the last after I had written the rule down again.
+
+**Seven parts of the word start were held by no test after all that, and one of them made wrong code.** Taken out one at a time against the reworked tests, seven left every test passing: the rule that a start within the int32s takes no copy, the hull of a length, the refusals of a body that makes a closure, of a module's counter, of a start that is no proved Number, of a counter the loop writes otherwise or steps up or never steps, and the loop an integral copy left as written. With the module's counter taken for a copy, a function that reads it while the loop runs read the value the loop began with (`f(5)` answered `[11.92, 5, -1]` where Node answers `[5.80, 5, -1]`, at level 2 and at 'speed'), and the test written for exactly that passed: its reader was a function the compiler writes in place, copied with the loop. I had made the same mistake with a closure two commits earlier and corrected it there alone. `8c8fe1216` makes the reader call itself and pins the other six.
+
+**The first tests of which starts take no copy tested nothing.** They compared counts of loops, which two versioning passes beside this one move together: with the rule that reads the hull taken out, and with three parts of the hull, every test passed. `4f338db53` asks the hull itself over prepared expressions, and a copy by the stores it adds. Found by taking the parts out, not by reading the tests.
+
+**The landing check refused the first commit**: a listing moved under it, the alias battery's reverse row. A gain; listed in `b1e6ad846` after test/vector-alias-population.js, which runs each kernel over its views against Node, passed with the row lifted, on the default leg and under the sweep of levels.
+
+### Open
+
+- A bound that is a name: `for (let i = n - 1; i >= k; i--)` 0.70 ns an element.
+- `let i = n; while (i-- > 0)` of a parameter, 1.05: the form of its test needs an integer start (land-c26), and none stands before the copy is made. The copy could be handed to the normalizer.
+- `let i = (n - 1) | 0; while (i >= 0) { …; i-- }`, 0.76: a word as written, and a `while` with its step in its body is not read as the `for` is. A rule `while (c) { B; step }` is `for (; c; step) B` where B holds no `continue` would serve every counter; it moves the bench's bytes and is not made.
+- Inside an integral copy (src/compile/plan/integral-loops.js) the start reads the copy's fresh name, `n$ - 1`, which the sweep's view does not hold as a Number: no word start is made there, and the counter is the i64 it was (a ring's cursor beside a countdown: `$iint2 i64`). Found by taking the purity test out. Whether a copy there pays is not measured, and the first placement's cost on the two decoders says it may not.
+- A word of a Number at or past 2^63 answers -1 where JavaScript answers 0 (`1e300 | 0`), at every level, before this landing: known (test/audit-regressions.js holds such values apart), met here by two of my tests' own bodies.
+
+### Checked
+
+- test/counter-width.js: seven `for`s and twelve loops over a counter declared before them against Node from eighteen starts at every level (the trips, a break, a continue, a continue ahead of the step that ends a body, a labeled continue, a loop run twice, a body that takes the counter off the integers or up, the counter and its reciprocal after the loop); the map in lanes under six spellings; the hull over prepared expressions; which starts and which loops take a copy, by the loops, the stores and the guards they add; a module's counter read by a function that calls itself, a closure kept in an array, a `try`.
+- Twenty-seven parts taken out or changed one at a time in a copy of the tree, of the word start, its hull and the found counter's range, against test/counter-width.js and test/normalize.js as they stand: each fails a test. Seven had left every test passing (above); the body's range in place of the head's answers wrong at level 1. The four spellings added to test/spellings.js (the dot product and the map over a found counter read after, both ways) are listed with no gap, and fail the gate with the range dropped again: not vectorized where another spelling is.
+- The landing check on e97c1c762 against 93d427e9e: green in 9.5 minutes at five processes (load average 4 to 6); listings none moved; the two touched test files under the sweep of levels; bench bytes moved 2 (stdlib-dists 534 more, stdlib-special 151 fewer, both at the speed tier). On 93b022011 it had been green too, with the battery red behind it; its first two runs in this branch were not green: refused on the first commit (the alias battery's listing moved), red on the third (test/specialize.js in the quick tier).
+- CI on the pushed branch before main moved (`probe/ws` at e97c1c762; the two commits after it change test/spellings.js alone, run here under the sweep of levels with the touched files, green): `self-compile` green (run 46623375553: bootstrap, and the hosted suite's four slices), `test262` green, `examples-perf` green, `test` green but `claims` (run 46623376087: test/loop-forms.js and test/kernel-marks.js among them). The hosted suite's slices took 49, 62, 57 and 58 minutes where main's last took 30, 49, 43 and 36, and the first slice's own build of the compiler, a native one, 781 s where 532; the bootstrap job took 31 minutes where 44. test/summary.js run here on main and on the branch in turn took 141.5 and 141.6 CPU seconds on main, 139.7 and 142.0 on the branch. So the runners differ, and no slower compile is shown; none is ruled out for the hosted compiler, which no run here timed on one machine.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
