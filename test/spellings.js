@@ -63,6 +63,12 @@ const KERNELS = {
       'bound a.length': `let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s`,
       // the sum reversed: every product and partial sum here is a multiple of 0.5 below 2^53, exact in any order
       'reverse i--': `let s = 0; for (let i = N - 1; i >= 0; i--) s += a[i] * b[i]; return s`,
+      // (the counter stepped down in the test: the same sum reversed)
+      'while i-- > 0': `let s = 0, i = N; while (i-- > 0) s += a[i] * b[i]; return s`,
+      'while i--': `let i = N, s = 0; while (i--) s += a[i] * b[i]; return s`,
+      'while --i >= 0': `let s = 0, i = N; while (--i >= 0) s += a[i] * b[i]; return s`,
+      'for (i = N; i--;)': `let s = 0; for (let i = N; i--;) s += a[i] * b[i]; return s`,
+      'i = a.length; while i--': `let s = 0, i = a.length; while (i--) s += a[i] * b[i]; return s`,
       's = s + x': `let s = 0; for (let i = 0; i < N; i++) { const x = a[i] * b[i]; s = s + x } return s`,
       'for-of + idx': `let s = 0, i = 0; for (const x of a) { s += x * b[i]; i++ } return s`,
       'forEach': `let s = 0; a.forEach((x, i) => { s += x * b[i] }); return s`,
@@ -83,6 +89,9 @@ export let sum = () => { let t = 0; for (let i = 0; i < N; i++) t += c[i]; retur
       'do-while': `let i = 0; do { c[i] = a[i] * 2.5 + b[i]; i++ } while (i < N); return c[7]`,
       'while(true) break': `let i = 0; while (true) { if (i >= N) break; c[i] = a[i] * 2.5 + b[i]; i++ } return c[7]`,
       'reverse i--': `for (let i = N - 1; i >= 0; i--) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
+      'while i-- > 0': `let i = N; while (i-- > 0) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
+      'for (i = N; i--;)': `for (let i = N; i--;) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
+      'i = a.length; while i--': `let i = a.length; while (i--) c[i] = a[i] * 2.5 + b[i]; return c[7]`,
       'step 2 manual pair': `for (let i = 0; i < N; i += 2) { c[i] = a[i] * 2.5 + b[i]; c[i + 1] = a[i + 1] * 2.5 + b[i + 1] } return c[7]`,
       'offset idx i-1': `for (let i = 1; i <= N; i++) c[i - 1] = a[i - 1] * 2.5 + b[i - 1]; return c[7]`,
       'helper fn': `const f = (x, y) => x * 2.5 + y; for (let i = 0; i < N; i++) c[i] = f(a[i], b[i]); return c[7]`,

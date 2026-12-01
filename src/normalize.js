@@ -23,6 +23,17 @@
  *   - A `for` counting an integer up by one, declared by the loop from an integer
  *     literal, tested against a constant B: `i <= B` is `i < floor(B) + 1`, and
  *     `i !== B` is `i < B` where B is an integer at or above the start.
+ *   - A `while` whose test steps its counter down by one against a constant, the
+ *     counter declared before it from an integer, no statement between naming it,
+ *     and written by that step alone: `let i = n; while (i-- > 0) B` is
+ *     `let i = n - 1; for (; i >= 0; --i) B`.
+ *     An integer: a constant that is one, a length (`lengthOf`: of an array, a typed
+ *     array or a string, from the summary), a word operation (`x | 0`, `x >>> 1`).
+ *     A postfix step's test read the counter one above where the step left it, and
+ *     over integers `i-- > K` held exactly where `i >= K` holds after; `--i > K` is
+ *     `i > K`, read for truth the step is compared with zero. The first step goes
+ *     into the declaration, a `continue` reaches the step and the test in both, and
+ *     the counter is left where the last step left it.
  *   - `do B while (c)` is lowered here, the one place: `while (c) B` where its
  *     test holds on entry (as the whole of `if (c)`, the same test, or over the
  *     literals the statement before it declares and the constants), else
@@ -42,6 +53,8 @@ import { ctx } from './ctx.js'
 import { K, tagOf, NULL_BITS } from './summary/kind.js'
 
 const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
+// (a Number's result of these is an integer of 32 bits, whatever the operands hold)
+const WORD_OPS = new Set(['|', '&', '^', '<<', '>>', '>>>', '~'])
 const NEGATE = new Map([['<', '>='], ['<=', '>'], ['>', '<='], ['>=', '<']])
 // (the do-whiles' flags, apart in a program; and the rewrites made, which tell the
 // second call whether a tree changed)
@@ -172,7 +185,7 @@ const forms = (isNumber, valueOf, isReal = isNumber, written = null) => {
 export const normalTest = (c, isNumber, valueOf = () => null) => forms(isNumber, valueOf).test(c)
 
 /** Rewrite `node`, a statement tree, into the one loop form. */
-export function normalize(node, isNumber, valueOf = () => null, isReal = isNumber) {
+export function normalize(node, isNumber, valueOf = () => null, isReal = isNumber, lengthOf = () => false) {
   const { step, test } = forms(isNumber, valueOf, isReal, collectAssignedNames(node, new Set()))
   // (a step's value unused: a postfix is its update)
   const steps = (s) => {
@@ -211,6 +224,9 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
   const loop = (n) => {
     const [at, body] = n[0] === 'for' ? [2, 4] : [1, 2]
     if (n[at] == null || truth(n[at]) === true) { const c = leadingBreak(n[body]); if (c) n[at] = not(c) }
+    // (a countdown in a `for`'s test, from its own declaration, wherever the loop stands)
+    const down = n[0] === 'for' && n[3] == null && n[1] != null ? stepTest(n[2]) : null
+    if (down) countdown(n, n[1], down)
     if (n[at] != null) n[at] = test(n[at])
     if (n[0] === 'for') { visit(n[1]); n[3] = steps(n[3]); counted(n) }
     visit(n[at])
@@ -253,12 +269,67 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     return op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b
       : op === '===' || op === '==' ? a === b : a !== b
   }
+  /** A test that steps a name down by one, read for truth or compared with an integer constant (`i--`,
+   *  `--i > 0`, `0 < i--`): the name, whether the test read it before the step, the comparison (read for
+   *  truth: `!==` with zero) and the constant. Null where the test is another. */
+  const stepTest = (c) => {
+    let cmp = '!==', K = 0, st = c
+    if (isArr(c) && c.length === 3) {
+      let [op, a, b] = c
+      if (constNumExpr(a, valueOf) != null) { const t = a; a = b; b = t; op = MIRROR.get(op) ?? op }
+      cmp = op === '!=' ? '!==' : op; K = constNumExpr(b, valueOf); st = a
+      if (K == null || !Number.isInteger(K) || Math.abs(K) >= 2 ** 52 || !(cmp === '>' || cmp === '>=' || cmp === '!==')) return null
+    }
+    const post = isArr(st) && st[0] === 'postfix' && st.length === 2, dec = post ? st[1] : st
+    return isArr(dec) && dec[0] === '--' && dec.length === 2 && typeof dec[1] === 'string' ? { i: dec[1], post, cmp, K } : null
+  }
+  /** A loop whose test `t` steps its counter down (stepTest), as the counted `for` it is (the header's
+   *  rule): `n` a `while`, or a `for` with no step; `decl` the declaration that takes the first step,
+   *  a statement before the loop or the `for`'s own. */
+  const countdown = (n, decl, { i, post, cmp, K }) => {
+    const own = n[0] === 'for', body = n[own ? 4 : 2]
+    if (!isArr(decl) || decl[0] !== 'let') return
+    // (its declarator, and none after it that names it: they read the start, which the first step leaves)
+    const at = decl.findIndex((e, k) => k > 0 && isArr(e) && e[0] === '=' && e[1] === i), d = at > 0 ? decl[at] : null
+    if (!d || decl.some((e, k) => k > at && mentions(e, i)) || !isNumber(i) || isReassigned(body, i)) return
+    // the start: the constant it is, or the least an integer of its kind can be (a Number's word operation is
+    // a word, a length is none below zero)
+    const start = d[2], E = constNumExpr(start, valueOf)
+    const least = E != null ? (Number.isInteger(E) && Math.abs(E) < 2 ** 52 ? E : null)
+      : !isArr(start) ? null : lengthOf(start) || start[0] === '>>>' && start.length === 3 ? 0
+      : WORD_OPS.has(start[0]) && start.length === (start[0] === '~' ? 2 : 3) ? -(2 ** 31) : null
+    if (least == null) return
+    // what the test read first, and the largest value it fails for: an inequality's value is met from at or above it
+    const first = post ? least : least - 1, fails = cmp === '>=' ? K - 1 : K
+    if (cmp === '!==' && first < fails) return
+    rewrites++
+    d[2] = noted(start, E != null ? [null, E - 1] : ['-', start, [null, 1]])
+    // (over the counter as each step leaves it: above what the test fails for, a postfix read a step behind; in the
+    // comparison the source wrote where it wrote one of the counter as left)
+    const test = noted(n[own ? 2 : 1], !post && cmp !== '>=' ? ['>', i, [null, fails]] : ['>=', i, [null, post ? fails : fails + 1]])
+    if (own) { n[2] = test; n[3] = ['--', i] }
+    else { n[0] = 'for'; n.splice(1, 2, null, test, ['--', i], body) }
+  }
+  /** The loop under a statement's labels whose counter is declared outside it and no step moves: a `while`, a
+   *  `for` with neither a declaration nor a step. */
+  const stepless = (s) => {
+    while (isArr(s) && s[0] === 'label' && s.length === 3) s = s[2]
+    return isArr(s) && (s[0] === 'while' && s.length === 3 || s[0] === 'for' && s.length === 5 && s[1] == null && s[3] == null) ? s : null
+  }
   const block = (list) => {
     for (let k = 1; k < list.length; k++) {
       // (a do-while the whole of `if (c)` with the same test: it holds on entry)
       const s = list[k], g = isArr(s) && s[0] === 'if' && s.length === 3 && !hasArrow(s[1]) ? only(s[2]) : null
       if (isArr(g) && g[0] === 'do' && g.length === 3 && same(g[2], s[1])) list[k] = note(s, ['while', g[2], g[1]])
       list[k] = stmt(list[k], k > 1 ? list[k - 1] : null)
+      // (a countdown in the test of a loop that declares nothing: from the counter's declaration back along the
+      // statements, none between naming it: they run with the counter a step on, and none of them can tell)
+      const w = stepless(list[k]), t = w ? stepTest(w[w[0] === 'for' ? 2 : 1]) : null
+      if (t) for (let j = k - 1; j >= 1; j--) {
+        const p = list[j]
+        if (isArr(p) && p[0] === 'let' && p.some((e, x) => x > 0 && isArr(e) && e[0] === '=' && e[1] === t.i)) { countdown(w, p, t); break }
+        if (mentions(p, t.i)) break
+      }
       visit(list[k])
     }
   }
@@ -293,7 +364,14 @@ export function normalizeProgram(ast, summary = null) {
     const { isNumber, valueOf, homeOf } = numberNames(body, constOf, params)
     const real = (x) => isNumber(x) && own(x) || consts.has(x)
     const kind = (x, at = homeOf(x)) => { const k = at !== undefined && own(x) ? summary.at(at?.[2] ?? scope).kindOfExpr(x) : 0; return tagOf(k) === K.NUMBER && !(k & NULL_BITS) }
-    normalize(body, summary ? (x) => real(x) || kind(x) : real, (x) => (own(x) ? valueOf(x) : null) ?? constOf(x), real)
+    // (the length of a name the summary holds an array, a typed array or a string, whoever writes the name: an
+    // integer, none below zero. The kind is asked where the name lives: its arrow's scope, else the body's)
+    const lengthOf = (e) => {
+      if (!summary || e[0] !== '.' || e.length !== 3 || e[2] !== 'length' || typeof e[1] !== 'string') return false
+      const k = summary.at(homeOf(e[1])?.[2] ?? scope).kindOfExpr(e[1]), t = tagOf(k)
+      return (t === K.ARRAY || t === K.TYPED || t === K.STRING) && !(k & NULL_BITS)
+    }
+    normalize(body, summary ? (x) => real(x) || kind(x) : real, (x) => (own(x) ? valueOf(x) : null) ?? constOf(x), real, lengthOf)
   }
   for (const f of ctx.funcs.list) {
     if (f.raw || !isArr(f.body)) continue

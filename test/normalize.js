@@ -101,6 +101,78 @@ test('normalize: a do-while is a while where its test holds on entry, else a fla
   is(written[1][2][0], ';', 'a declaration after the literal may write it: no value on entry')
 })
 
+test('normalize: a test that steps its counter down is the counted `for`', () => {
+  const B = () => [';', 'x'], post = ['postfix', ['--', 'i']], pre = ['--', 'i']
+  const from = (start, loop, ...more) => norm(['{}', [';', ['let', ['=', 'i', start], ...more], loop]])[1]
+  const down = (start, test, ...more) => { const [, decl, loop] = from(lit(start), ['while', test, B()], ...more); return [show(decl[1][2]), show(loop)] }
+  const forOf = (first, test) => [show(lit(first)), show(['for', null, test, ['--', 'i'], B()])]
+  // the test read the counter before a postfix step, one above where the step left it
+  is(down(8, ['>', post, lit(0)]), forOf(7, ['>=', 'i', lit(0)]), 'i-- > 0')
+  is(down(8, ['>=', post, lit(2)]), forOf(7, ['>=', 'i', lit(1)]), 'i-- >= 2')
+  is(down(8, post), forOf(7, ['>=', 'i', lit(0)]), 'i--, read for truth')
+  is(down(8, ['!==', post, lit(3)]), forOf(7, ['>=', 'i', lit(3)]), 'i-- !== 3, met from above')
+  is(down(8, ['<', lit(0), post]), forOf(7, ['>=', 'i', lit(0)]), '0 < i--')
+  is(down(8, ['>', pre, lit(0)]), forOf(7, ['>', 'i', lit(0)]), '--i > 0')
+  is(down(8, ['>=', pre, lit(0)]), forOf(7, ['>=', 'i', lit(0)]), '--i >= 0')
+  is(down(8, pre), forOf(7, ['>', 'i', lit(0)]), '--i, read for truth')
+  is(down(-3, ['>', post, lit(-6)]), forOf(-4, ['>=', 'i', lit(-6)]), 'below zero')
+  is(down(0, post), forOf(-1, ['>=', 'i', lit(0)]), 'from zero: no trip')
+  is(down(8, post, ['=', 's', lit(0)]), forOf(7, ['>=', 'i', lit(0)]), 'a declaration after the counter that does not name it')
+  // a `for` with no step, the counter its own or the statement's before it; under a label
+  const own = norm(['{}', [';', 'y', ['for', ['let', ['=', 'i', lit(8)]], post, null, B()]]])[1][2]
+  is(show(own), show(['for', ['let', ['=', 'i', lit(7)]], ['>=', 'i', lit(0)], ['--', 'i'], B()]), 'for (let i = 8; i--;)')
+  const alone = norm(['{}', ['if', 'c', ['for', ['let', ['=', 'i', lit(8)]], post, null, B()]]])[1][2]
+  is(show(alone[3]), show(['--', 'i']), 'wherever the `for` stands')
+  is(show(from(lit(8), ['for', null, ['>', post, lit(0)], null, B()])[2]), forOf(7, ['>=', 'i', lit(0)])[1], 'for (; i-- > 0;)')
+  is(show(from(lit(8), ['label', 'L', ['while', post, B()]])[2]), show(['label', 'L', ['for', null, ['>=', 'i', lit(0)], ['--', 'i'], B()]]), 'under its label')
+  // left as written: the equivalence is of integers the test alone steps
+  const kept = (name, start, loop, ...more) => { const [, decl, out] = from(start, loop, ...more); ok(out[0] !== 'for' || out[3] == null || loop[0] === 'for' && loop[3] != null, `${name}: the loop`); is(show(decl[1][2]), show(start), `${name}: the start`) }
+  kept('a start that is no integer', lit(2.5), ['while', ['>', post, lit(0)], B()])
+  kept('a constant that is none', lit(8), ['while', ['>', post, lit(0.5)], B()])
+  kept('an inequality never met', lit(2), ['while', ['!==', post, lit(5)], B()])
+  kept('read for truth from below zero', lit(-2), ['while', post, B()])
+  kept('--i read for truth from zero', lit(0), ['while', pre, B()])
+  kept('a body that writes the counter', lit(8), ['while', post, [';', ['=', 'i', 'x']]])
+  // (a Number still, and no integer after it: the two tests part)
+  kept('a body that steps the counter by a fraction', lit(8), ['while', ['>', post, lit(0)], [';', ['-=', 'i', lit(0.5)]]])
+  kept('a declaration after it that reads it', lit(8), ['while', post, B()], ['=', 'j', 'i'])
+  kept('a step up', lit(0), ['while', ['<', ['postfix', ['++', 'i']], lit(8)], B()])
+  kept('a step up tested as one down is', lit(-8), ['while', ['>', ['postfix', ['++', 'i']], lit(-20)], B()])
+  kept('a step up read for truth', lit(-8), ['while', ['++', 'i'], B()])
+  kept('a `for` with a step', lit(8), ['for', null, post, ['++', 's'], B()])
+  kept('a start no constant holds', 'n', ['while', post, B()])
+  kept('a word of a name no Number by syntax', ['|', 'n', lit(0)], ['while', ['>', post, lit(0)], B()])
+  // the declaration back along the statements, none between naming the counter: they cannot tell its start
+  const apart = norm(['{}', [';', ['let', ['=', 'i', lit(8)]], ['let', ['=', 's', lit(0)]], ['()', 'y', 's'], ['while', post, B()]]])[1]
+  is([show(apart[1][1][2]), show(apart[4])], forOf(7, ['>=', 'i', lit(0)]), 'statements between that do not name it')
+  for (const [name, between] of [['reads it', ['=', 's', 'i']], ['declares another from it', ['let', ['=', 'j', 'i']]], ['holds a closure that reads it', ['let', ['=', 'g', ['=>', 'q', 'i']]]]]) {
+    const named = norm(['{}', [';', ['let', ['=', 'i', lit(8)]], ['let', ['=', 's', lit(0)]], between, 'y', ['while', post, B()]]])[1]
+    is([named[5][0], show(named[1][1][2])], ['while', show(lit(8))], `a statement between that ${name}`)
+  }
+  const outer = norm(['{}', [';', ['let', ['=', 'i', lit(8)]], ['{}', [';', 'y', ['while', post, B()]]]]])[1]
+  is([outer[2][1][2][0], show(outer[1][1][2])], ['while', show(lit(8))], 'a declaration of another block')
+  const told = norm(['{}', [';', ['let', ['=', 'i', lit(8)]], ['while', post, [';', ['=>', 'q', ['--', 'i']]]]]])[1]
+  is(told[2][0], 'while', 'a closure that steps the counter')
+})
+
+test('normalize: once kinds are known, a stepped test from a length or a word is the counted `for`', () => {
+  const src = (loop) => `const a = new Float64Array(64)
+export let f = (n) => { let s = 0; ${loop} s += a[i]; return s }`
+  for (const optimize of ownedLevels(2, 'speed')) for (const [canon, spellings] of [
+    ['let i = a.length - 1; for (; i >= 0; --i)', ['let i = a.length; while (i--)', 'let i = a.length; while (i-- > 0)', 'let i = a.length; while (0 < i--)', 'let i = a.length; for (; i--;)']],
+    ['for (let i = a.length - 1; i >= 0; --i)', ['for (let i = a.length; i--;)', 'for (let i = a.length; i-- > 0;)']],
+    ['let i = (n | 0) - 1; for (; i >= 0; --i)', ['let i = n | 0; while (i-- > 0)']],
+    ['let i = (n >>> 1) - 1; for (; i >= 0; --i)', ['let i = n >>> 1; while (i--)', 'let i = n >>> 1; while (i-- > 0)']],
+    ['let i = (n >> 1) - 1; for (; i > 2; --i)', ['let i = n >> 1; while (--i > 2)']],
+  ]) {
+    const want = wat(src(canon), { optimize })
+    for (const s of spellings) ok(wat(src(s), { optimize }) === want, `${s} compiles as ${canon} at ${optimize}`)
+  }
+  // (read for truth a word may start below zero and never meet it: the loop stays as written)
+  const signed = wat(src('let i = n | 0; while (i--)'), { optimize: 2 })
+  ok(signed !== wat(src('let i = (n | 0) - 1; for (; i >= 0; --i)'), { optimize: 2 }), 'a signed word read for truth is no counted loop')
+})
+
 test('normalize: once kinds are known, a counter declared from a parameter is in the one form too', () => {
   const src = (loop) => `const a = new Float64Array(64)\nexport let f = (k, n, d) => { let s = 0; ${loop} s += a[i]; return s }`
   for (const optimize of ownedLevels(2, 'speed')) for (const [canon, spellings] of [
@@ -149,6 +221,36 @@ const CASES = [
   ['const N = 5\nexport let f = (n) => { let s = 0; for (let i = 7; i !== N; i++) { s++; if (s > 20) break } return s + n }', [0]],
   ['export let f = (n) => { let s = 0; for (let i = 0; i !== 4.5; i++) { s++; if (s > 9) break } return s + n }', [0]],
   ['export let f = (n) => { let s = 0; for (let i = 0; i !== 6; i++) { s += i; if (i === 2) i = 9; if (s > 40) break } return s + n }', [0]],
+  // a counter stepped down in its test: the trips, the counter where the loop leaves it, a break, a continue, a label
+  ...['i-- > 0', 'i--', '--i >= 0', '--i > 0', '--i', 'i-- >= 2', 'i-- > 1', 'i-- !== 1', '--i !== 1', 'i-- != 0', '0 < i--', 'i-- > -3', '--i >= -2', 'i-- > 7', 'i-- !== 6', 'i-- > 0.5', 'i-- > NaN'].map(t =>
+    [`export let f = (n) => { let s = 0, c = 0; let i = 6; while (${t}) { if (++c > 40) break; s = s * 3 + i } return s * 1000 + i * 10 + c + n }`, [0]]),
+  ...['i-- > 0', 'i--', '--i >= 0', '--i'].map(t =>
+    [`export let f = (n) => { let s = 0; let i = 9; while (${t}) { if (i === 7) continue; if (i === n) break; s = s * 2 + i } return s * 100 + i }`, [3, 0, -1, 8, 7]]),
+  ...['i--', 'i-- > 0', '--i > 0'].map(t =>
+    [`export let f = (n) => { let s = 0; let i = 5; L: while (${t}) { for (let j = 0; j < 4; j++) { if (j === i) continue L; if (j + i === n) break L; s += j * 10 + i } } return s * 100 + i }`, [9, 6, 3]]),
+  ['export let f = (n) => { let s = 0; for (let i = 7; i--;) s = s * 2 + i; let t = 0; for (let k = 5, m = 2; k-- > m;) t = t * 4 + k; let u = 0, j = 4; for (; j-- > 0; u++) s += j; return s * 10000 + t * 10 + u + j + n }', [0]],
+  ['export let f = (n) => { let i = 6, j = i, s = 0; while (i--) s += j + i; let k = 2.5; while (k-- > 0) s += k; let m = "4"; while (m-- > 0) s += m; return s * 10 + i + k + m + n }', [0]],
+  // from a length, a word, a parameter: every value of it, the counter read after
+  ['const a = new Float64Array(9)\nexport let f = (n) => { for (let k = 0; k < 9; k++) a[k] = k * 1.5 + 1; let s = 0, i = a.length; while (i--) s = s * 0.5 + a[i]; let t = 0; for (let j = a.length; j-- > 4;) t += a[j]; const e = new Float64Array(0); let z = e.length; while (z--) s += 1e9; return s + t * 1000 + i + z + n }', [0]],
+  ['export let f = (n) => { let s = 0, c = 0; let i = n | 0; while (i-- > 0) { if (++c > 30) break; s += i } return s * 100 + c + i }', [5, 0, -3, 2.9, NaN, 2 ** 31, -(2 ** 31), 2 ** 32 + 4, '6']],
+  ['export let f = (n) => { let s = 0, c = 0; let i = n >>> 28; while (i--) { if (++c > 30) break; s += i } return s * 100 + c + i }', [5, -1, 2 ** 31, NaN]],
+  ['export let f = (n) => { let s = 0, c = 0; let i = n; while (i-- > 0) { if (++c > 30) break; s += i } return s * 100 + c + i }', [5, 0, -3, 2.5, NaN, 1e-20, Infinity, '6', undefined]],
+  ['export let f = (n) => { const a = [3, 1, 4, 1, 5]; let s = "", i = a.length; while (i--) s += a[i]; let w = "abc", j = w.length, r = ""; while (j-- > 0) r += w[j]; return s + r + i + j + n }', [0]],
+  // a body that takes the counter off the integers: the test of the value before the step and of the one after part
+  ['export let f = (n) => { let s = 0, c = 0; let i = 4; while (i-- > 0) { if (++c > 20) break; if (c === n) i -= 0.5; s = s * 2 + i } return s * 100 + c + i }', [2, 1, 9]],
+  // a length that is no array's, and a word that starts below zero read for truth: neither is the counted loop
+  ['export let f = (n) => { const o = { length: n }; let s = 0, c = 0, i = o.length; while (i-- > 0) { if (++c > 9) break; s += i } return s * 100 + c + i }', [2.5, 3, -1, 1e-20]],
+  ['export let f = (n) => { let s = 0, c = 0; let i = n | 0; while (i--) { if (++c > 12) break; s += i } return s * 100 + c + i }', [4, 0, -3]],
+  ['export let f = (n) => { let s = 0, c = 0; let i = n >> 1; while (--i) { if (++c > 12) break; s += i } return s * 100 + c + i }', [9, 2, 0, -4]],
+  // the reads of a countdown declared back along the statements, and of one a statement between names (the form
+  // does not take it): in bounds, and past either end
+  ...['s += 1', 's += i - i', 'const g = () => i; s += g() - i'].flatMap(mid => [
+    [`const a = new Float64Array(8)\nexport let f = (n) => { for (let k = 0; k < 8; k++) a[k] = k + 0.25; let s = 0; let i = 8; ${mid}; while (i-- > 0) s += a[i]; let t = 0; let j = 9; t += 1; while (j-- > 0) t += a[j]; let u = 0; let m = 8; u += m - m; while (m-- > -2) u += a[m]; return [s, t, u, i, j, m].join() + n }`, [0]],
+    [`const a = new Int32Array(8)\nexport let f = (n) => { for (let k = 0; k < 8; k++) a[k] = k * 3 + 1; let s = 0; let i = 8; ${mid}; while (--i >= 0) s = (s + a[i] * 3) | 0; let t = 0; let j = 8; t |= j - j; while (--j) t = (t ^ a[j]) | 0; return s * 1000 + t * 10 + i + j + n }`, [0]],
+  ]),
+  // a statement between that leaves before the loop, the counter read where it went
+  ['export let f = (n) => { let i = 6; if (n > 3) return i; let s = 0; while (i-- > 0) s += i; return s * 10 + i }', [5, 1]],
+  ['export let f = (n) => { let s = 0; for (let k = 0; k < 3; k++) { let i = 4; if (k === n) continue; while (i--) s = s * 2 + i + k } return s }', [1, 7]],
 ]
 
 test('normalize: each rewrite answers what Node does', () => {

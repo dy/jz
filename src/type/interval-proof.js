@@ -102,6 +102,8 @@ const point = (v) => v && v.int && !v.nan && v.lo === v.hi ? v.lo : null
 const inWord = (h) => h != null && h[0] >= I32_MIN && h[1] <= I32_MAX
 // The test that holds where one failed, NaN aside.
 const NEGATED = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '===': '!==', '!==': '===' }
+// (a comparison read with its sides changed over)
+const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '===': '===', '!==': '!==' }
 // The most a `length` counts where the summary holds the name to only arrays,
 // typed arrays and strings: a count below 2^32, and an array's below 2^29 (its
 // 8-byte cells in a 32-bit memory, as static.js intExprRange reads it); null for
@@ -546,6 +548,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     if (!Array.isArray(c) || c.length !== 3) return null
     let [op, l, r] = c
+    // (a step of a name on the right of a constant, `0 < i--`: the comparison read the other way)
+    if (FLIPPED[op] && steppedOf(r) && !steppedOf(l) && constNum(l)) { const t = l; l = r; r = t; op = FLIPPED[op] }
     // rhs: a literal or module constant, a body-known value (`xi >= ww`, or a
     // RANGE-valued name — `child < end` inside the extract loop, where end is
     // the enclosing downward iv: the sound bound is the range's op-side
@@ -570,7 +574,11 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
     }
     let bias = 0
-    if (Array.isArray(l) && l.length === 3 && (l[0] === '+' || l[0] === '-')) {
+    // A step of the name compared (`i-- > 0`, `--i >= 0`): the test read the name where a prefix step left it, and a
+    // step back from there where the step is postfix, the name now one on. The state it refines is the one after.
+    const stepped = steppedOf(l)
+    if (stepped) { l = stepped[0]; bias = stepped[1] }
+    else if (Array.isArray(l) && l.length === 3 && (l[0] === '+' || l[0] === '-')) {
       const cR = intLiteralValue(l[2]), cL = intLiteralValue(l[1])
       if (typeof l[1] === 'string' && cR != null) { bias = l[0] === '+' ? cR : -cR; l = l[1] }
       else if (l[0] === '+' && typeof l[2] === 'string' && cL != null) { bias = cL; l = l[2] }
@@ -607,6 +615,15 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     return null
   }
+  // A step of a name as a comparison's operand: the name, and what the comparison read against where the step
+  // left it: the same for a prefix step, one back for a postfix one (`i--` read the name plus one).
+  const steppedOf = (e) => {
+    if (!Array.isArray(e) || e.length !== 2) return null
+    if ((e[0] === '++' || e[0] === '--') && typeof e[1] === 'string') return [e[1], 0]
+    const s = e[0] === 'postfix' ? e[1] : null
+    return Array.isArray(s) && s.length === 2 && (s[0] === '++' || s[0] === '--') && typeof s[1] === 'string' ? [s[1], s[0] === '--' ? 1 : -1] : null
+  }
+  const stepCompared = (c) => Array.isArray(c) && c.length === 3 && !!(steppedOf(c[1]) || steppedOf(c[2]))
   // The name a truth test reads and the value its truth turns on: a name and
   // a prefix step test the name's value against 0, a postfix step the old
   // value, the name then -1 (`x--`) or 1 (`x++`) where the old one was 0.
@@ -699,8 +716,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
       for (let i = 0; i < parts.length; i++) {
         const r = refineRaw(parts[i], false, false)
-        // (a truth test's own step is the write its refinement already takes)
-        const own = !!r && !(truthOf(parts[i]) ? after?.[i + 1] : after?.[i])?.has(r[0])
+        // (a truth test's own step, and a compared one's, is the write its refinement already takes)
+        const own = !!r && !(truthOf(parts[i]) || stepCompared(parts[i]) ? after?.[i + 1] : after?.[i])?.has(r[0])
         if (own && !unreachable(r[1])) { if (still) take(r); else out.push(r) }
         // A read's hit refines its index name, intersected with that name's other conjuncts.
         const h = readHit(parts[i])

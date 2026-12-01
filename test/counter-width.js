@@ -186,7 +186,48 @@ test('counter width: bounded countdowns include the terminal update and early ex
   }
 })
 
+// A countdown compared with a literal, `while (i-- > 0)`: the counted `for` it is where its declaration stands before
+// it with no statement between naming it (src/normalize.js); where one does, the loop as written, its counter refined
+// by the test that steps it (type/interval-proof.js).
+const COMPARED = ['i-- > 0', '--i >= 0', '--i > 0', 'i-- > 2', 'i-- >= 1', '0 < i--', 'i-- !== 0', '--i !== 0', 'i-- > -2', '--i >= -3', '--i >= 3', '3 < i--', 'i-- >= 4', '--i > 5']
+// (an inequality whose value lies above every start is never met: the counter runs on down, and is no word by this)
+const NEVER = ['i-- !== 9', '--i !== 9', 'i-- != 12']
+test('counter width: a countdown compared with a literal stays integer, and its reads in bounds are not tested', () => {
+  for (const test of COMPARED) for (const between of ['', 'count += 0; ', 'if (i !== i) count += 0; ']) {
+    // (`--i !== 0` from zero never meets its value: a start of one or more)
+    const init = test === '--i !== 0' ? '(start & 7) + 1' : 'start & 7'
+    // (the counter where the loop leaves it: read as a number, by tests a wrong hull would fold, and as an index a
+    // wrong hull would leave untested)
+    const source = `const t = new Float64Array(9)
+      export function f(start) { for (let k = 0; k < 9; k++) t[k] = k + 0.5; let out = [], count = 0, i = ${init}; ${between}while (${test}) { out.push(i); if (++count === 12) break }
+        const at = (j) => t[j] === undefined ? 'none' : t[j]
+        return [out, i, i >= 1, i < 0, i > -2 ? 5 : 6, i === -1, i < -2, at(i), at(i - 1), at(i - 2), at(i + 1), at(i + 3)] }`
+    compare(source, [[0], [1], [2], [3], [4], [5], [6], [7], [-1]])
+    if (!onKernel()) is(loopCount(parse(source, { level: 2, watr: false }), n => n[0] === 'f64.sub'), 0, `${test}${between ? ', a statement between' : ''}: the counter stays integer`)
+  }
+  for (const test of NEVER) for (const between of ['', 'count += 0; ', 'if (i !== i) count += 0; ']) compare(`const t = new Float64Array(9)
+      export function f(start) { for (let k = 0; k < 9; k++) t[k] = k + 0.5; let out = [], count = 0, i = start & 7; ${between}while (${test}) { out.push(i); if (++count === 12) break }
+        const at = (j) => t[j] === undefined ? 'none' : t[j]
+        return [out, i, i >= 1, i < 0, i < -2, at(i), at(i + 8), at(i + 12)] }`, [[0], [1], [5], [7]])
+  // a read at the counter: within the array for the whole of the loop, or past an end of it
+  const reads = (start, test, between) => `const a = new Float64Array(8)
+    export function f(k) { for (let j = 0; j < 8; j++) a[j] = j + 0.5; let s = 0, i = ${start}; ${between}while (${test}) s += a[i] === undefined ? 1000 : a[i]; return [s, i] }`
+  const tested = (src) => loopCount(parse(src, { level: 2, watr: false }), n => n[0] === 'i32.lt_u' || n[0] === 'i32.ge_u')
+  for (const between of ['', 's += 0; ', 'if (i !== i) s += 0; ']) {
+    for (const [start, test] of [[8, 'i-- > 0'], [8, '--i >= 0'], [8, '--i > 0'], [8, 'i-- >= 3'], [8, 'i-- !== 0'], [8, '0 < i--'], [5, 'i-- > 2']]) {
+      compare(reads(start, test, between), [[0]])
+      if (!onKernel()) is(tested(reads(start, test, between)), 0, `${start}, ${test}${between ? ', a statement between' : ''}: every read is in the array`)
+    }
+    // (past an end the answer is the test: where the check stands, in the loop or ahead of a trip peeled off, is the compiler's)
+    for (const [start, test] of [[9, 'i-- > 0'], [10, '--i >= 0'], [9, '--i > 0'], [8, 'i-- > -1'], [8, '--i >= -2'], [8, 'i-- !== -2'], [12, 'i-- > 5'], [3, 'i-- > -9']])
+      compare(reads(start, test, between), [[0]])
+  }
+})
+
 test('counter width: unknown countdown entries and additional writes retain Number semantics', () => {
+  for (const test of COMPARED) for (const between of ['', 'count += 0; ', 'if (i !== i) count += 0; ']) compare(
+    `export function f(start) { let out = [], count = 0, i = start; ${between}while (${test}) { out.push(i); if (++count === 5) break }; return [out, i] }`,
+    [[0], [-0], [-1], [3], [-2147483648], [2147483647], [2147483648], [4294967296], [0.5], [2.5], [NaN], [Infinity], [-Infinity]])
   for (const kind of ['pre', 'post', 'for', 'do']) {
     compare(`export function f(start) { ${countdown(kind, 'start')} }`,
       [[0], [-0], [-1], [-2147483648], [2147483647], [2147483648], [4294967296], [0.5], [NaN], [Infinity]])
