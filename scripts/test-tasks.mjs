@@ -150,9 +150,9 @@ export const extendedTasks = ({ armed = false } = {}) => [
   { name: 'generated-wasi', args: ['test/index.js', '--suite=generated'], env: legEnv({ JZ_TEST_HOST: 'wasi' }) },
 ]
 
-// The landing check (npm run test:landing, scripts/battery.mjs landing): what a writer runs
-// before a branch goes to CI, a quarter of an hour (the owner's ruling of 2026-11-30: a check
-// of two and a half hours for one landing was the battery run twice, here and on CI). The
+// The landing check (npm run test:landing, scripts/battery.mjs landing): what a change lands
+// on, a quarter of an hour (the owner's ruling of 2026-11-30: a check of two and a half hours
+// for one landing was the battery run twice, here and on CI). The
 // listings are rewritten first, and a tree they move is not checked (`refuses`). Then lint, the
 // file audit, the quick tier at the default level and at level 3 armed (the level the default
 // leg never compiles at, where land-c18's two faults were), the test files the change touches
@@ -160,8 +160,10 @@ export const extendedTasks = ({ armed = false } = {}) => [
 // bench corpus's bytes against the base's (scripts/bench-bytes.mjs).
 // The battery is CI's, on every push to any branch: the core on its four legs, the generated
 // suite, integration, the fuzz (test.yml), test262 (test262.yml), the self-hosted build and
-// suite (self-compile.yml), the examples' timing (examples-perf.yml). A branch lands when CI
-// is green on it; `npm run test:battery` runs the legs here for a machine with no CI.
+// suite (self-compile.yml), the examples' timing (examples-perf.yml). Main moves on this check
+// and the battery runs on that push, an hour and a quarter: it is read when it ends, and a red
+// one is put right before the next landing. `npm run test:battery` runs the legs here for a
+// machine with no CI.
 export const landingTasks = ({ base = 'main' } = {}) => [
   { name: 'listings', args: ['scripts/listings.mjs'], env: legEnv(), refuses: true, report: /^listings: (none moved|the rewrite moved)/ },
   { name: 'lint', command: 'npm', args: ['run', '-s', 'lint:imports'], env: legEnv() },
