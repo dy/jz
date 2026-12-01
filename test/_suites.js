@@ -30,6 +30,9 @@ export const QUICK = new Set([
   'multi-return', 'pointers', 'number-or-missing', 'number-eq', 'unknown-sum', 'index-key', 'remainder',
   // (a string the runtime makes: a wrong constant in toUpperCase's kernel fails it, and no other file here)
   'mixed-read',
+  // (a plan sweep that copies a loop it has no use for: the copy's store opens an array of fixed length, and no
+  // other file here says so)
+  'array-scan',
   'scalar-record', 'tag-literals', 'chosen-calls', 'iterate-present',
   // summary, type, kind
   'summary-keys', 'absent-member', 'element-numbers', 'param-range', 'flow-range', 'loop-square', 'kind-tests',
