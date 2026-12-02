@@ -1523,3 +1523,22 @@ Owed after it, in this order: the select conversion on a chain a round hands the
 kind of row: the record's first "found, not fixed"), which is also the default level's levenshtein; a cold loop
 left out of the tail's rounds, with its bytes; the M4's three rows; a sum of a name a later sum writes. The owner's
 three answers are still owed to me (watr `kept`; the default level; c29's rule).
+
+## Branches of the land-c34 landing (2026-12-02)
+
+```
+bdc679407 sel      the three commits as made and checked, on 9d32a3d36 (the probe's rows fresh each pass; a phase's
+                   wrap as a branch; a test of the innermost loop and the changelog). Pushed as origin/probe/sel
+                   (the battery, two bench-probe runs, a loop-probe run by hand against 866c0e72d). Deleted with
+                   its worktree, and origin's probe branch with it.
+          l2       one line over sel (the default level's one-armed select), never committed: measured and put to
+                   the owner in the record. Deleted with its worktree.
+```
+
+watr: `kept` merged into watr's main by the owner's word (8736140, four ahead of origin/main, not pushed); its
+worktree under jz's tools and the branch are gone. jz's worktrees link /Users/div/projects/jz/node_modules/watr.
+
+Owed after it, by the owner's word of the same day ("continue with architecture generic optimization and memory work
+that you outlined"): the memory cells first (40 of 85 keep every pass on the JS host), then the silent cliffs'
+advisories, then the reference run; the owner's answer on the default level's select; a cold loop left out of the
+tail's rounds; a sum of a name a later sum writes.

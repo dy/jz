@@ -6444,6 +6444,41 @@ I told the owner the sound route would recover "about two thirds of the 11.5%" t
 - **Three rows 4 to 9% slower at 'speed' on the M4.** With the loop as written a trap, or with `rotateLoops` off, the branch's row runs 0.917 and 0.923 where main's runs 0.928 and 0.940: the cost is in the loop as written standing in the function, its guard's test of an entry being no constant where main's guard folded away. Equal on x64.
 - **The tail writes a cold loop out in rounds** (src/optimize/unroll-rounds.js reads no mark, and the emitter's `cold` reaches no pass of the tail): the loop as written beside a copy is four bodies at 'speed'. Its bytes are not measured.
 
+## The land-c34 landing: a phase's wrap a branch, the probe's rows fresh each pass, and a reading of mine taken back (2026-12-02)
+
+Three commits on 9d32a3d36, the integrator's: `77041f002` (the loop probe's rows on a fresh row each pass), `90900d7e1` (a phase's wrap as a branch), `bdc679407` (a test of the innermost loop, the changelog).
+
+### A reading of the land-c33 record, taken back
+
+That record's first "found, not fixed" says the select conversion decides a dynamic program's rows both ways, and I told the owner no tier had it right. The rows it read (bench/_loops/rows.mjs as first landed) ran each recurrence again over its own result: a row that settles into a pattern, in which every conditional update is predicted. On a fresh random row each pass the speed tier leads on all four recurrences (an M4, ns a cell at the default level and at 'speed': 1.56 and 0.63, 0.56 and 0.49, 1.26 and 0.99, 1.26 and 0.56), and one row timed with the one switch turned runs 1.48 at the default level and 1.01 with watr's one-armed select on, 0.99 at 'speed' and 1.44 with it off. What stands of that item: the default level is the one tier without the one-armed select ('size' has it by `watrIfset`, 'speed' by `boolConvertToSelect`), and it is the whole of the default level's levenshtein.
+
+The same record's figures of a single row (its table, and the changelog's line) are of those settled rows. On fresh rows, x64 (a Xeon Platinum 8573C, run 46803990067, this landing's rows against 866c0e72d): the seeds give the edit distance's row 0.903 of its time at the default level and 0.995 at 'speed'; the other three 0.997, 1.037 and 0.962 at the default level and 1.019, 1.002 and 0.997 at 'speed'. The changelog's line is corrected.
+
+### What landed
+
+- **A phase's wrap is a branch** (src/optimize/wrap-branches.js). `ph += dph; if (ph >= 1) ph -= 1` came to the tail as a select on the path the phase carries from sample to sample. The pass that took a counter's wrap as a branch where the step is a constant word takes a step by any amount, a word or a float, where the innermost loop around the statement writes neither the amount, nor the bound, nor what the wrap takes off. A choice between two values the loop moves keeps its select.
+- **The probe's rows** take a fresh row and a fresh symbol each pass.
+
+### Measured
+
+Every bench case at 'speed' with the select conversion off against on (104 cases, an M4, three rounds, the cases' own medians): the geomean 1.011 of the time with it on; eight cases faster without it (synth 0.844, threeanim 0.921, glyfparse 0.927, nqueens 0.947, quatmul 0.955, jsonroundtrip 0.957, mapint 0.959, fabrik 0.96), ten slower (levenshtein 2.607, hashjoin 1.191, wordcount 1.13, threecull 1.107, worley 1.097, upfirdn 1.086, pcmconvert 1.083, stdlib-pow 1.079, mapobj 1.071, decode-alac 1.03). Synth's was watr's one-armed select alone, on its phase.
+
+Synth with the phase's wrap a branch, the branch against main: 0.84 on the M4 (1,496 µs where 1,775); 0.990 on a Xeon Platinum 8370C and 0.983 on an EPYC 7763 (runs 46805987097, 46805990048), where it runs 0.626 and 0.549 of clang's wasm. No other case's bytes move. Commit `bdc679407` says x64 takes "a twentieth" of the M4's gain: it takes a tenth to a sixteenth (1.0% and 1.7% against 16%). I wrote the fraction without dividing.
+
+Levenshtein against clang's wasm on the four processors the two landings' runs drew: 0.967 (Xeon Platinum 8573C), 1.069 (EPYC 9V74), 1.070 (EPYC 7763), 1.100 (Xeon Platinum 8370C). One ahead, two within the band of 8%, one outside it.
+
+### The check
+
+The landing check green on `bdc679407` (10.9 of 15 minutes, no listing moved, bench bytes: synth's text alone). Sixteen parts of the pass's new lines taken out or changed one at a time in a copy: each fails a test of test/wrap-branches.js. The branch's battery on `90900d7e1` (runs 46805988903, 46805988808, 46805988818): green but `claims`, which reads the reference dataset. Main's battery on the land-c33 head (`9d32a3d36`: runs 46803483115, 46803483192, 46803483105, 46803483211) was read before this landing: green but `claims`.
+
+### For the owner: the default level and the one-armed select
+
+The default level folds no one-armed conditional update into a select; 'size' and 'speed' do. Two tests hold that as a decision (test/optimizer-branches.js: "default tier keeps the branch (select is a speed-tier trade)"), so I have not changed it. What turning it on at the default level does, measured: over the bench corpus on an M4, twice (104 cases, three rounds each), the geomean 0.986 and 0.989 of the time; levenshtein 0.34 and 0.39, worley 0.85 and 0.78, sort 0.82 and 0.91, stdlib-pow 0.92 and 0.93 in both runs; hashjoin 1.08 and 1.05 slower in both; the rest of each run's list is not in the other's. Bytes -4,486 of 4,185,453. The probe's fresh rows at the default level on the M4: 0.38, 0.97, 0.80 and 0.48 of main's time. On x64 the default level runs the edit distance's fresh row 5.9 ns a cell where 'speed' runs 1.4 (the Xeon above). The change is one name in `L2_PRESET` and the two tests' expectation. The bench times no default-level lane: what `jz(src)` with no option gives is measured nowhere but in the loop probe.
+
+### watr
+
+By the owner's word of 2026-12-02 watr's branch `kept` is merged into its main (a fast-forward of four commits, 48cb00f to 8736140; its unit, propagate and spec tests run green on the branch first: 383, 39 and 268 pass). Not pushed and not released: jz's pin stays at 5.13.8 until a release carries it. jz's worktrees now link the pinned copy, not the watr checkout, so a local check reads what CI reads.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
