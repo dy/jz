@@ -38,7 +38,7 @@ import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-in
 import narrowSignatures, {
   specializeBimorphicTyped, specializeValKindDichotomy, speculateTypedParams, refineDynKeys,
   applyJsstringBoundaryCarrierStandalone, seedResultKinds,
-  strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds,
+  strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries,
 } from '../narrow.js'
 
 import { optimizing } from './common.js'
@@ -123,6 +123,10 @@ export default function plan(ast, profiler, summarize) {
     return false
   }
 
+  // An export the module also calls: the host's entry apart from the module's own function,
+  // before anything reads what a parameter holds (the summary is taken again without the
+  // host among the function's callers).
+  if (optimizing() && sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
   // The module globals' kinds are the summary's, whole-program from the start:
   // a NUMBER global reaches inferModuleIntGlobals's candidacy below.
   t('moduleGlobalKinds', () => moduleGlobalKinds(ctx.summary))

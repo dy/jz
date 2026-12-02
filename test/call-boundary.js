@@ -483,6 +483,46 @@ test('call boundary: a kernel bounded by its array\'s length has a body for each
   is(exports.charAt('abc', 1), want.charAt('abc', 1)); is(exports.charAt('abc', 7), want.charAt('abc', 7))
 })
 
+// An export the module also calls. One body served the host and the module, so the host's
+// argument, which may be anything, was every caller's: `fib(n - 1)` handed a number to a
+// parameter that had to take a string, and a kernel a second export calls had no typed slot.
+// The host's entry is a copy of its own (narrow/param-abi.js splitHostEntries); the function
+// the module calls is typed by the module's calls.
+test('call boundary: an export the module also calls has an entry of the host\'s own', () => {
+  const src = `
+    let calls = 0
+    export let fib = (n) => n < 2 ? n : fib(n - 1) + fib(n - 2)
+    export let countdown = (n) => { calls++; return n > 0 ? countdown(n - 1) : calls }
+    export let gain = (inp, out, g) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] * g }
+    export let twice = (inp, out, g) => { gain(inp, out, g); gain(out, out, 2) }
+    function scaled(n) { return n < 1 ? n : scaled(n - 1) * 2 }
+    export { scaled as doubling }
+    export let tri = (n) => n < 1 ? n : n + tri(n - 1)
+    export let applied = (n) => [1, 2, 3].map(tri).length + tri(n)`
+  // the fib the module calls is arithmetic alone: no value asked what it is, no helper called
+  const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
+  ok(at >= 0 && wat.includes('(func $fib$host'), 'fib has an entry of the host\'s own')
+  ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
+  // (a function taken as a value is called by callers nothing lists: one body, the host's too)
+  ok(!wat.includes('(func $tri$host'), 'a function taken as a value keeps one body')
+  const want = oracle(src), { exports } = jz(src)
+  // the host's argument is the host's: a string comes back the string it was, as JavaScript's does
+  for (const n of [0, 1, 2, 10, 20, '1', '0', '7', 2.5, -1]) is(exports.fib(n), want.fib(n), `fib(${JSON.stringify(n)})`)
+  is(exports.countdown(5), want.countdown(5)); is(exports.countdown(3), want.countdown(3), 'what the function keeps is one state, whoever calls')
+  is(exports.doubling(4), want.doubling(4), 'an export under another name'); is(exports.doubling(0.5), want.doubling(0.5))
+  is(exports.applied(6), want.applied(6)); for (const n of [3, '1', '0']) is(exports.tri(n), want.tri(n), `tri(${JSON.stringify(n)})`)
+  // the kernel is typed for the host though another export calls it
+  const of = Object.fromEntries(JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src)), 'jz:i64exp')[0])).map(e => [e.name, e]))
+  is(of.gain?.t?.[0], 'Float64Array', 'gain reads a typed slot'); ok(of.gain?.v?.length >= 1, 'and has a body for another kind')
+  for (const C of [Float64Array, Float32Array, Array]) {
+    const a = C.from({ length: 9 }, (_, i) => Math.round(wave(i) * 30) / 4), o1 = new C(9), o2 = new C(9)
+    exports.gain(a, o1, 0.5); want.gain(a, o2, 0.5); is([...o1], [...o2], `gain(${C.name})`)
+    exports.twice(a, o1, 0.5); want.twice(a, o2, 0.5); is([...o1], [...o2], `twice(${C.name})`)
+  }
+  // the size tier keeps one body
+  ok(!compile(src, { wat: true, optimize: 'size' }).includes('$host'), 'no entry of its own at the size tier')
+})
+
 // ── Typed lanes ──────────────────────────────────────────────────────────────
 // A block-processing export called with host buffers, `process(inp, out, gain)` once a block:
 // the general path made a copy of each array in the module's memory, a handle, a mark and a

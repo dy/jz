@@ -15,10 +15,10 @@ import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { PTR_ABI_KINDS } from './caller-ctx.js'
 import { isExported } from '../func-exports.js'
-import { paramArrayLike, paramArrayLikeList, isListLit } from '../param-numeric.js'
+import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
-import { K, NUMBER, tagOf, core } from '../../summary/kind.js'
+import { K, NUMBER, tagOf, core, isNullable } from '../../summary/kind.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'
 import { materializeVariant } from '../variant.js'
@@ -516,6 +516,55 @@ export function splitByListKinds(programFacts) {
         callSites.push(cs.synthetic ? { callee: cs.callee, argList, callerFunc: clone, node, synthetic: true } : { callee: cs.callee, argList, callerFunc: clone, node })
       }
     }
+    split = true
+  }
+  return split
+}
+
+/** An export the module also calls is two functions: the host's entry and the module's own.
+ *  One body served both, so the host's arguments, which may be anything, were every caller's:
+ *  `fib(n - 1)` passed a number to a parameter that had to take a string, a kernel a second
+ *  export calls had no typed slot, and each inside call ran the path the host's needs. The
+ *  entry is a copy the exports name in the function's place; nothing inside the module calls
+ *  it, so the boundary's contracts are its own, and the function the module calls is typed by
+ *  the module's calls alone. Split where that tells something: a parameter some inside call
+ *  hands a number or a typed array of one kind, or one the body uses as an array. A function
+ *  taken as a value stays what the host calls too (its callers are not all known), as does one
+ *  with a rest parameter; the size tier keeps one body (`splitLoopKinds` off: a copy is bytes). */
+export function splitHostEntries(programFacts) {
+  if (ctx.transform.optimize?.splitLoopKinds === false) return false
+  // (the plan asks this first, of the facts as collected: the names taken as values, no index of the program yet)
+  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
+  const sitesOf = new Map()
+  for (const cs of callSites) {
+    const list = sitesOf.get(cs.callee)
+    if (list) list.push(cs); else sitesOf.set(cs.callee, [cs])
+  }
+  let split = false
+  for (const func of ctx.funcs.list.slice()) {
+    if (!isExported(func) || func.raw || !func.body || func.rest || func.hostEntryOf || addressTaken?.has(func.name) || !func.sig.params.length) continue
+    const sites = sitesOf.get(func.name)
+    if (!sites) continue
+    const names = func.sig.params.map(q => q.name), body = frameNode(func), own = ctx.summary.at(func.sig)
+    // (a parameter the body's own uses make a number is one at the boundary already: the host's
+    // value is converted there, and the module's calls tell nothing more)
+    const given = (k, tag) => sites.every(cs => { const kind = ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k]); return kind != null && tagOf(kind) === tag && !isNullable(kind) })
+    const told = func.sig.params.some((p, k) => p.type === 'f64' && func.defaults?.[p.name] == null && (
+      paramArrayLike(body, p.name, new Set(), names) != null || given(k, K.TYPED) ||
+      given(k, K.NUMBER) && !own.numericDemand(p.name) && !paramAllUsesNumeric(body, p.name)))
+    if (!told) continue
+    const entry = materializeVariant({ origin: func, name: `${func.name}$host`, kind: 'host-entry', paramReps, eligibleSites: [], fallback: func })
+    entry.hostEntryOf = func.name
+    const twin = twinNodes(func.body, entry.body), at = n => twin.get(n) ?? n
+    for (const cs of callSites.filter(c => c.callerFunc === func)) {
+      if (!twin.has(cs.node)) continue
+      const argList = cs.argList.map(at), node = at(cs.node)
+      callSites.push(cs.synthetic ? { callee: cs.callee, argList, callerFunc: entry, node, synthetic: true } : { callee: cs.callee, argList, callerFunc: entry, node })
+    }
+    // the exports name the entry: under the function's own name where it was exported inline, and under each alias
+    if (func.exported || ctx.funcs.exports[func.name] === true) ctx.funcs.exports[func.name] = entry.name
+    for (const key in ctx.funcs.exports) if (ctx.funcs.exports[key] === func.name) ctx.funcs.exports[key] = entry.name
+    func.exported = false
     split = true
   }
   return split
