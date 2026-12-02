@@ -304,7 +304,7 @@ is a view of the module's memory, and a call that returns one it made keeps
 what it allocated (`heap-return` in `warnings`). A call that does keep a value keeps what the value reaches
 and whatever it allocated before it: the heap goes back to the end of the
 highest block kept, so state made first and temporaries after it cost the
-state alone (at `optimize: 'size'` such a call keeps all it allocated).
+state alone.
 State replaced call after call (`state = { ...state, x }`, `buf = new
 Float64Array(n)` each block, `log = log + line`) leaves what it replaced
 behind, which the module compacts: as an outermost call returns, once the

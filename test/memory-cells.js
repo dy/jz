@@ -64,15 +64,15 @@ const SHAPES = {
 const CLOSURES = new Set(['an arrow that throws, called in a loop', 'an arrow calling a callee that breaks, called in a loop'])
 const COMPACTED = new Set(['a for-of loop', 'two loops nested', 'an arrow called in a loop', 'a method of an object', 'a module binding'])
 const GAPS = [
-  ['level 1 and the size tier release no iteration',
-    (c) => c.level === 1 || c.level === 'size',
-    'The walk a release keeps what escaped by is two kilobytes of runtime, off at the size tier, memory for size (optimize/config.js arenaReach, which iterationRelease needs); level 1 runs neither. The loop keeps every pass.'],
+  ['level 1 releases no iteration',
+    (c) => c.level === 1,
+    'Level 1 runs neither the frame\'s restore nor the walk a release keeps what escaped by (optimize/config.js arenaReach, which iterationRelease needs): the loop keeps every pass. No tier of the public options is level 1.'],
   ['an arrow that stays a closure',
     (c) => CLOSURES.has(c.shape),
     'An arrow whose body throws, or holds a `break` spliced in with a callee, is not spliced into the function around it (plan/inline.js inlinableLambdaBody) and stays a closure. Its loop assigns a binding of that function through a captured cell, which no release names: every pass stays, on either host.'],
   ['a loop only the JS host\'s compaction bounds',
-    (c) => c.host === 'wasi' && COMPACTED.has(c.shape),
-    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns), and what bounds them on the JS host is its compaction (51 pages; with optimize.compact off, as many as under WASI). WASI has none (module/core/stub-log.js compactOn).'],
+    (c) => (c.host === 'wasi' || c.level === 'size') && COMPACTED.has(c.shape),
+    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns), and what bounds them on the JS host is its compaction (51 pages; with optimize.compact off, as many as under WASI). WASI has none (module/core/stub-log.js compactOn), and the size tier leaves it out on either host: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
 ]
 
 const key = (c) => `${c.shape} / ${c.level} / ${c.host}`
