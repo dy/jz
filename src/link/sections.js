@@ -166,7 +166,8 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
  *  memory the module holds already, but where the heap's top is itself a word of memory
  *  (`heapAddr`, a shared memory), which a store may move. A module without memory names none:
  *  its host enters, releases and counts nothing for any export, and reads which are handed out
- *  off the module itself (interop.js `asItIs`). */
+ *  off the module itself (interop.js `asItIs`). The size tier names none either (`rawExports`
+ *  off): the list is bytes for speed. */
 function rawExports(root, { marshalled, userGlobals, heapAddr }) {
   const FUNC = intern('func'), EXPORT = intern('export'), MEMORY = intern('memory'), IMPORT = intern('import'), GLOBAL_SET = intern('global.set')
   const writes = heapAddr == null ? /^memory\.(fill|copy)$/ : null
@@ -286,7 +287,7 @@ export function releaseSection(root, { releasable, flagged: conditional, rewound
     if (allocates(inner) && !rewound.has(inner)) host.push(name)
     if (asked?.has(inner) && allocates(inner)) ask.push(name)
   }
-  const raw = rawExports(root, boundary)
+  const raw = boundary === null ? [] : rawExports(root, boundary)
   if (!release.length && !raw.length) return
   const c = push(root, node(intern('@custom')))
   push(c, str('"jz:release"'))

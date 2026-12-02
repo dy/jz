@@ -76,7 +76,7 @@ const ALLOWED = [
   ['src/compile/emit/assignment.js', 'err(`', MESSAGE],
   ['src/link/sections.js', 'encStr(out, JSON.stringify(p)', 'a property name\'s escaped text in a custom section'],
   ['src/link/sections.js', 'encStr(out, JSON.stringify(pattern))', 'a regular expression\'s pattern in a custom section'],
-  ['src/link/sections.js', 'utf8.encode(JSON.stringify({ release', 'the release metadata section'],
+  ['src/link/sections.js', 'utf8.encode(JSON.stringify({ ...(release.length', 'the release metadata section'],
   ['module/simd.js', 'err(`', MESSAGE],
   ['module/typedarray.js', 'err(`', MESSAGE],
   ['module/json.js', "JSON.stringify(k) + ':'", 'JSON.stringify folded at compile time: a key\'s JSON text, the program\'s output'],

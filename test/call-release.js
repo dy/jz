@@ -375,10 +375,12 @@ for (const optimize of levels(0, 2, 3, 'size'))
     const want = new Function('poke', src.replace(/^import.*$/m, '').replace(/export let (\w+) =/g, 'const $1 =') +
       '\nreturn { pure, trig, rec, wide, read, stores, counts, throws, bails, fills, tick, grows, picks, asks, unread, boxed, stamp, odds, evens, held }')(host.poke)
     const { exports, instance } = jz(src, { optimize, imports: { host } }), own = instance.exports
-    const named = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src, { optimize, imports: { host } })), 'jz:release')[0])).raw
+    const named = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src, { optimize, imports: { host } })), 'jz:release')[0])).raw ?? []
     // what the link names: nothing allocated, no thrown value marked, no call through the table,
-    // no import reached, and nothing to decode (`boxed`) or leave unasked (`unread`)
-    for (const name of ['pure', 'trig', 'rec', 'wide', 'read', 'stores', 'counts', 'tick']) ok(named.includes(name), `${name} is named at ${optimize}`)
+    // no import reached, and nothing to decode (`boxed`) or leave unasked (`unread`); the size
+    // tier names none (the list is bytes for speed: the `rawExports` switch)
+    if (optimize === 'size') is(named.length, 0, 'the size tier names no export')
+    else for (const name of ['pure', 'trig', 'rec', 'wide', 'read', 'stores', 'counts', 'tick']) ok(named.includes(name), `${name} is named at ${optimize}`)
     for (const name of ['throws', 'bails', 'grows', 'picks', 'asks', 'stamp', 'odds', 'evens', 'unread', 'boxed']) ok(!named.includes(name), `${name} is not named at ${optimize}`)
     // what the host is handed: those named
     for (const name of Object.keys(want)) is(exports[name] === own[name], named.includes(name), `${name}: ${named.includes(name) ? "the module's own function" : "called through the host's function"} at ${optimize}`)
@@ -486,7 +488,8 @@ for (const optimize of levels(0, 2, 3, 'size'))
           is(exports.kept(), want.kept(), `what ${name} left${memory ? ', with memory' : ''}`)
         }
       }
-      ok(asIs >= 6, `${asIs} of them are the module's own functions${memory ? ', with memory' : ''}`)
+      // (the size tier names none of a module with memory: each is the host's function there)
+      if (!memory || optimize !== 'size') ok(asIs >= 6, `${asIs} of them are the module's own functions${memory ? ', with memory' : ''}`)
     }
   })
 

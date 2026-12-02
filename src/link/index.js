@@ -88,7 +88,7 @@ export const LINK = [
       const releases = new Map()
       for (const [name, inner] of facts.exportInner)
         if (arena.allocates(inner) || facts.copiedArgs?.has(name)) releases.set(name, inner)
-      releaseSection(root, arena, releases, facts.asked, facts.numberResult, facts)
+      releaseSection(root, arena, releases, facts.asked, facts.numberResult, cfg?.rawExports === false ? null : facts)
     })
   }],
   ['pruneThrowRuntime', (root, cfg, facts, st) => st.phase(() => pruneUnusedThrowRuntime(root, facts))],

@@ -147,6 +147,7 @@ const LEVEL_PRESETS = Object.freeze({
     wideAccumulator: false,   // i64-carried accumulator versions the loop (guarded fast clone + the f64 original) — speed-only
     specializeLoops: false,   // a specialized copy keeps the loop as written beside it: speed-only
     sourceInlineDup: false,   // shared/exported source bodies stay outlined; single-use internal bodies still inline
+    rawExports: false,        // the names of the exports the host hands out as they are, 24 bytes of a 220-byte kernel: the size tier's host calls each through its own function — speed-for-size
     rewindGuard: false,       // a comparison at each return of a rewound frame, sparing a call that allocated nothing the release: speed-for-size
     compact: false,           // the compaction of kept memory is ~4 KB of runtime where a call may keep memory: the size tier keeps what it stored — memory-for-size
     placeLargeBlocks: false,  // the allocator's placement branch and the gap before each large block: speed-for-size
