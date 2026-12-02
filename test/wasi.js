@@ -781,6 +781,23 @@ const runBoth = async (src, input, { wasmtime = false } = {}) => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
+// A read's and a write's iovec is the module's WASI words too: its three words lay in
+// the heap as the clock's eight did (the test above 'a clock read leaves the heap as it was').
+test('fs: a read and a write leave the heap as it was', async () => {
+  const { node, jz, wt } = await runBoth(`import fs from 'fs'
+    export let _start = () => {
+      const b = new Uint8Array(4), n = 64 * fs.readSync(0, b), a = new Float64Array(n)
+      for (let i = 0; i < n; i++) a[i] = i + 1
+      fs.writeSync(1, b)
+      const got = fs.readSync(0, b)
+      let s = 0
+      for (let i = 0; i < n; i++) s += a[i]
+      fs.writeSync(1, new Uint8Array(new Float64Array([s + (n ** 0.5 + Math.exp(n)) * 0 + got]).buffer))
+    }`, Buffer.from([65, 66, 67, 68, 69]), { wasmtime: true })
+  is(Buffer.compare(jz, node), 0, `jz ${JSON.stringify(jz.toString('latin1'))} vs node ${JSON.stringify(node.toString('latin1'))}`)
+  if (wt) is(Buffer.compare(wt, node), 0, `wasmtime ${JSON.stringify(wt.toString('latin1'))} vs node ${JSON.stringify(node.toString('latin1'))}`)
+})
+
 test('fs: readSync/writeSync argument forms answer what Node answers', async () => {
   const { node, jz } = await runBoth(`import fs from 'fs'
     const tryIt = (f) => { try { return f() } catch (e) { return e.name } }
@@ -969,7 +986,9 @@ test('fs: a Native Messaging host echoes length-prefixed frames byte-exact', asy
   })
   const { stdout } = globalThis.process, write = stdout.write
   stdout.write = (b) => { out.push(Buffer.from(b)); return true }
-  try { inst.exports._start() } finally { stdout.write = write }
+  // (the command's entry off the instance, as README has it: the host's namespace holds a program's `_start` only
+  // where the module has no code to run as it starts, and this one's loop compacts, whose log is made then)
+  try { inst.instance.exports._start() } finally { stdout.write = write }
   is(Buffer.compare(Buffer.concat(out), node), 0, 'byte-at-a-time reads')
 })
 
@@ -1042,6 +1061,33 @@ test('init: exports self-arm without _start (raw-instance clear + grow)', () => 
   is(b2f(call2(ex.poke, 14999, 42)), 42, 'far element writes land')
 })
 
+// An export the module names in a list (`export { run as main }`) is an entry of
+// the module's, not an export of its function's own: it ran with nothing seeded
+// where the host called it first, and read a table the start had not made.
+test('init: an export named in a list runs init where nothing has', () => {
+  const src = `
+    const table = [3, 5, 8].map((x) => x * 2)   // made as the module starts
+    let calls = 0
+    const run = (i) => { calls++; table[i] = table[i] + 1; return table[0] + table[1] + table[2] + calls }
+    const second = () => table.length
+    export { run as main, second }`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) for (const first of ['main', 'second']) {
+    const mod = new WebAssembly.Module(compile(src, { host: 'wasi', optimize })), node = oracle(src)
+    const ex = adaptI64(mod, new WebAssembly.Instance(mod, {}).exports)
+    // deliberately no _start and no __jz_init
+    if (first === 'second') is(ex.second(), node.second(), `O${optimize}: the table's length, called first`)
+    is(ex.main(1), node.main(1), `O${optimize}: ${first} first: the seeded table and one call`)
+    is(ex.main(1), node.main(1), `O${optimize}: ${first} first: init ran once`)
+  }
+  if (hasCmd('wasmtime')) {
+    writeFileSync('/tmp/jz_wasi_list.wasm', compile(`
+      const table = [3, 5, 8].map((x) => x * 2)
+      const run = () => { console.log(table[0] + table[1] + table[2]) }
+      export { run as main }`, { host: 'wasi' }))
+    is(execSync('wasmtime --invoke main /tmp/jz_wasi_list.wasm 2>/dev/null', { encoding: 'utf-8' }), '32\n', 'wasmtime --invoke')
+  }
+})
+
 
 test('WASI clocks own scratch storage without overwriting static strings', () => {
   const label = 'persistent UTF-16: Ā 😀'
@@ -1061,6 +1107,26 @@ test('WASI clocks own scratch storage without overwriting static strings', () =>
   }
 })
 
+
+// The words a WASI call answers into are a table of the module's (`$__wasi_io`,
+// src/wat/assemble/stdlib-pull.js), its global moved with the static data. A helper's
+// own bytes, their address a constant of its text, kept that address where the unused
+// static prefix was stripped and the data moved down (a module that makes no string
+// of a number; the power's and the exponential's tables put its data's end past the
+// first kilobyte): the clock answered into the heap, and one element of the array
+// read as its nanoseconds.
+test('WASI: a clock read leaves the heap as it was', () => {
+  const src = (clock) => `export let f = (n) => {
+    const a = new Float64Array(n)
+    for (let i = 0; i < n; i++) a[i] = i + 1
+    const t = ${clock}
+    let s = 0
+    for (let i = 0; i < n; i++) s += a[i]
+    return s + (n ** 0.5 + Math.exp(n)) * 0 + (${clock} >= t ? 0 : 1)
+  }`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) for (const clock of ['performance.now()', 'Date.now()'])
+    is(jz(src(clock), { host: 'wasi', optimize }).exports.f(256), oracle(src(clock)).f(256), `O${optimize}: the array's sum past ${clock}`)
+})
 
 test('WASI integer output preserves signed and unsigned 32-bit values', () => {
   for (const optimize of levels(0, 1, 2, 3)) {
@@ -1085,6 +1151,50 @@ test('WASI: a timer callback prints its literal, the clock writing beside it', a
   jz(`setTimeout(() => console.log('timer fired'), 1)`, { host: 'wasi', wasi: { write: (fd, text) => out.push(text) } })
   await new Promise(resolve => setTimeout(resolve, 40))
   is(out.join(''), 'timer fired\n')
+})
+
+// Date.now answers a time value, a finite integral Number of milliseconds (ECMA-262
+// 21.4.1.1 Time Values and Time Range; 21.4.3.1 Date.now), as Node's does. A WASI
+// clock answers nanoseconds, which were divided as a Number: wasmtime's wall clock
+// gave 1796198656268.1301.
+test('WASI: Date.now is a whole number of milliseconds', () => {
+  ok(Number.isInteger(Date.now()), 'Node: an integer')
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) for (const ns of [1796198656268130100n, 1796198629506000000n, 1796198656268999999n, 999999n, 0n]) {
+    const mod = new WebAssembly.Module(compile('export let f = () => Date.now()', { host: 'wasi', optimize }))
+    const inst = new WebAssembly.Instance(mod, { wasi_snapshot_preview1: {
+      clock_time_get: (id, precision, at) => { new DataView(inst.exports.memory.buffer).setBigUint64(at, ns, true); return 0 } } })
+    inst.exports.__jz_init?.()
+    is(inst.exports.f(), Number(ns / 1000000n), `O${optimize}: ${ns} ns`)
+  }
+  // the JS host's clock hands the module the host's own milliseconds: as a Number the
+  // product with 10^6 is past 2^53 and came back some nanoseconds off the count
+  // (1796198629505.9998 beside the host's 1796198629506, before the division above)
+  const real = Date.now
+  try {
+    for (const ms of [1796198629456, 1796198629457, 1796198629458, 1796198629459]) {
+      Date.now = () => ms
+      is(jz('export let f = () => Date.now()', { host: 'wasi' }).exports.f(), ms, `the host's ${ms}`)
+    }
+  } finally { Date.now = real }
+})
+
+// The queue's clock answers into the module's WASI words too: where its eight bytes
+// lay in the heap (the test 'a clock read leaves the heap as it was'), arming a timer
+// wrote the time into the array the callback then summed.
+test('WASI: arming a timer leaves the heap as it was', async () => {
+  const src = `const n = Date.now() > 0 ? 256 : 0, a = new Float64Array(n)
+    for (let i = 0; i < n; i++) a[i] = i + 1
+    setTimeout(() => {
+      let s = 0
+      for (let i = 0; i < n; i++) s += a[i]
+      console.log(s + (n ** 0.5 + Math.exp(n)) * 0 === 32896 ? 'the sum' : 'another')
+    }, 1)`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const out = []
+    jz(src, { host: 'wasi', optimize, wasi: { write: (fd, text) => out.push(text) } })
+    await new Promise(resolve => setTimeout(resolve, 40))
+    is(out.join(''), 'the sum\n', `O${optimize}: the array's sum in the callback`)
+  }
 })
 
 // A program's own WASI entry is honored under its name: jz's init (top-level
