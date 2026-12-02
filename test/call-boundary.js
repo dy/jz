@@ -498,18 +498,26 @@ test('call boundary: an export the module also calls has an entry of the host\'s
     function scaled(n) { return n < 1 ? n : scaled(n - 1) * 2 }
     export { scaled as doubling }
     export let tri = (n) => n < 1 ? n : n + tri(n - 1)
-    export let applied = (n) => [1, 2, 3].map(tri).length + tri(n)`
+    export let applied = (n) => [1, 2, 3].map(tri).length + tri(3) + n
+    export let fibn = (n) => { n = +n; return n < 2 ? n : fibn(n - 1) + fibn(n - 2) }
+    export let nth = (v, n) => n < 1 ? (n === 0 ? v : n) : nth(v, n - 1)`
   // the fib the module calls is arithmetic alone: no value asked what it is, no helper called
   const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
   ok(at >= 0 && wat.includes('(func $fib$host'), 'fib has an entry of the host\'s own')
   ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
-  // (a function taken as a value is called by callers nothing lists: one body, the host's too)
+  // (a function taken as a value is called by callers nothing lists: one body, the host's too;
+  // and one whose body makes its parameter a number is told nothing by the module's calls)
   ok(!wat.includes('(func $tri$host'), 'a function taken as a value keeps one body')
+  ok(!wat.includes('(func $fibn$host'), 'so does one whose body converts its parameter')
+  ok(wat.includes('(func $nth$host'), 'nth has an entry')
   const want = oracle(src), { exports } = jz(src)
   // the host's argument is the host's: a string comes back the string it was, as JavaScript's does
   for (const n of [0, 1, 2, 10, 20, '1', '0', '7', 2.5, -1]) is(exports.fib(n), want.fib(n), `fib(${JSON.stringify(n)})`)
   is(exports.countdown(5), want.countdown(5)); is(exports.countdown(3), want.countdown(3), 'what the function keeps is one state, whoever calls')
-  is(exports.doubling(4), want.doubling(4), 'an export under another name'); is(exports.doubling(0.5), want.doubling(0.5))
+  for (const n of [4, 0.5, '0.5', '3']) is(exports.doubling(n), want.doubling(n), `an export under another name: doubling(${JSON.stringify(n)})`)
+  is(exports.fibn('10'), want.fibn('10'))
+  // what the host hands the entry reaches the module's function through the entry's own calls
+  for (const [v, n] of [['x', 3], ['x', 0], [7, 2], ['x', -1], [null, 1]]) is(exports.nth(v, n), want.nth(v, n), `nth(${JSON.stringify(v)}, ${n})`)
   is(exports.applied(6), want.applied(6)); for (const n of [3, '1', '0']) is(exports.tri(n), want.tri(n), `tri(${JSON.stringify(n)})`)
   // the kernel is typed for the host though another export calls it
   const of = Object.fromEntries(JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src)), 'jz:i64exp')[0])).map(e => [e.name, e]))
