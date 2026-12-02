@@ -340,6 +340,7 @@ for (const optimize of levels(0, 2, 3, 'size'))
   })
 
 test('call boundary: the slots of a body an argument alone types take no other kind', () => {
+  if (belowOpt(2)) return   // (a body for the argument's kind is a copy: the levels that make copies)
   const entries = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(open)), 'jz:i64exp')[0]))
   const of = Object.fromEntries(entries.map(e => [e.name, e]))
   // gainr: the input is a numeric array by its product; the output, which is returned from, is open
@@ -460,7 +461,8 @@ test('call boundary: a kernel bounded by its array\'s length has a body for each
     export let charAt = (s, k) => { const ch = k < s.length ? s[k] : ''; return ch }
     export let listed = (s) => { let out = ''; for (let i = 0; i < s.length; i++) out = \`\${out}\${s[i]};\`; return out }`
   const of = Object.fromEntries(JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src)), 'jz:i64exp')[0])).map(e => [e.name, e]))
-  for (const name of ['lowpass', 'accum', 'largest', 'reverse', 'copy']) ok(of[name]?.v?.length >= 2, `${name}: a body for Float64Array and one for Float32Array`)
+  // (a body for the argument's kind is a copy: the levels that make copies)
+  if (!belowOpt(2)) for (const name of ['lowpass', 'accum', 'largest', 'reverse', 'copy']) ok(of[name]?.v?.length >= 2, `${name}: a body for Float64Array and one for Float32Array`)
   // an element joined to a string's literal, to a string the body builds, asked a member,
   // answered beside a string, set in a template
   for (const name of ['join', 'concat', 'lengths', 'charAt', 'listed']) ok(!of[name]?.v, `${name}: none for a parameter whose element is read as text`)
@@ -552,8 +554,9 @@ for (const optimize of levels(2, 3, 'size'))
     for (let i = 0; i < 64; i++) { exports.gain(a, o, 0.5); exports.scale(o, 2); exports.peak(o) }
     is(memory.used, used, 'sixty-four blocks keep nothing')
     is(codec.general, calls1, 'and are staged')
-    // (a kernel that allocates as it runs keeps nothing either, whichever path the lists give it)
-    is(exports.doubled(a, 64), want.doubled(a, 64))
+    // (a kernel that allocates as it runs keeps nothing either, whichever path the lists give it;
+    // its sum is taken in the order the level adds in)
+    ok(Math.abs(exports.doubled(a, 64) - want.doubled(a, 64)) < 1e-9, 'doubled')
     const after = memory.used
     for (let i = 0; i < 64; i++) exports.doubled(a, 64)
     is(memory.used, after, 'nor do sixty-four calls of a kernel that allocates')
