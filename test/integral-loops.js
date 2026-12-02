@@ -1586,18 +1586,175 @@ test('integral loops: a sum of int32s past the word takes a copy that tests it a
   const text = wat(src, { optimize: { level: 3, coldTrap: true } })
   is(loopFloats(text), 0, 'no Number arithmetic in the copy\'s loops')
   is(loopWide(text), 0, 'no wide arithmetic in the copy\'s loops')
-  ok(/i32\.gt_s\s*\(local\.get \$[^)]*\)\s*\(i32\.const 2147483646\)/.test(text), 'the copy tests the wide side against the word\'s top less the step')
+  // (one test a cell, of the element: `diag` and the cell the pass before stored enter each round
+  // within a seed, tested where the loop is entered; two cells a pass)
+  is(sumTests(src, 'scan'), { round: ['up > 2147483645', 'up > 2147483645'], entry: ['diag <= 2147483646', 'prev.rec <= 2147483646'] }, 'the copy tests the element alone, a step inside the word\'s top')
+  let pairs = 0
+  walkAst(planned(src, 'scan'), { enter: (n) => { if (n[0] === 'for' && n[3]?.[0] === '+=' && n[3][2]?.[1] === 2) pairs++ } })
+  is(pairs, 1, 'the copy alone runs two cells a pass: the loop as written beside it runs cold, a cell a pass')
   const m = jz(src, { optimize: { level: 3, coldTrap: true } }).exports
   is(m.main(7, 0), js.main(7, 0), 'a row within the word runs the copy')
   throws(() => m.main(7, 1), 'a row at the word\'s top leaves the copy, and the trap names it')
 })
 
+// The tests of a sum's wide side a round of the planned copy makes, in order (`up > 2147483645`), and the
+// guard's tests of a name's entry: in the function `fn` of `src` at 'speed'. A recurrence's carry reads `x.rec`.
+function sumTests(src, fn = 'f') {
+  const round = [], entry = []
+  const end = (k) => Array.isArray(k) && k[0] == null && typeof k[1] === 'number' && Math.abs(k[1]) > 2 ** 30   // (an end within half a word of the word's)
+  const name = (n) => { const parts = n.split(T); return parts.some(x => /^rec\d+$/.test(x)) ? parts[0] + '.rec' : parts[0] }
+  const leaf = (c) => { if (c[0] === '||') { leaf(c[1]); leaf(c[2]) } else if (typeof c[1] === 'string' && end(c[2])) round.push(`${name(c[1])} ${c[0]} ${c[2][1]}`) }
+  walkAst(planned(src, fn), { enter: (n) => {
+    if (n[0] === 'if' && Array.isArray(n[1]) && Array.isArray(n[2]) && n[2][0] === '{}' && n[2][1].some(st => Array.isArray(st) && st[0] === 'break')) leaf(n[1])
+    if ((n[0] === '<=' || n[0] === '>=') && typeof n[1] === 'string' && end(n[2])) entry.push(`${name(n[1])} ${n[0]} ${n[2][1]}`)
+  } })
+  return { round, entry }
+}
 // the sums the planned function takes as words (`(a + b) | 0`)
 const wordSums = (src, fn = 'f') => {
   let n = 0
   walkAst(planned(src, fn), { enter: (m) => { if (m[0] === '|' && Array.isArray(m[1]) && (m[1][0] === '+' || m[1][0] === '-') && Array.isArray(m[2]) && m[2][1] === 0) n++ } })
   return n
 }
+
+test('integral loops: a name a round hands the next is tested where the loop is entered, where every round leaves it within its seed', () => {
+  // A sum reads a name the round before wrote (`d + 1` after `d = up`). The copy tested the name each
+  // round. Where the sum takes it within ends every round leaves it in, by the end of the body and by
+  // every `continue`, one test of its entry stands in the guard instead (plan/integral-loops.js, the
+  // seeds). Each loop here is held to Node's answers over rows with values at both ends of the word
+  // (2147483647 and -2147483648, ECMA-262 Number::add: a sum of int32s past the word is a Number, no
+  // wrap), at every level; `plan` is what the copy tests at 'speed', a round and at entry.
+  const head = `const N = 24
+    const x = new Int32Array(N), out = new Float64Array(N), y8 = new Uint8Array(4)
+    const fill = (mode) => { for (let i = 0; i < N; i++) { out[i] = 0; x[i] = mode === 0 ? i * 7 - 40 : mode === 1 ? (i % 5 === 3 ? 2147483647 : i) : mode === 2 ? (i % 4 === 1 ? 2147483646 : i) : mode === 3 ? (i % 6 === 2 ? -2147483648 : -i) : mode === 4 ? (i % 3 === 0 ? -2147483647 : 2147483645) : mode === 5 ? 2147483647 - (i % 3) : mode === 6 ? -2147483648 + (i % 3) : 2147483644 - (i % 5) } }
+    const sum = () => { let h = 0; for (let i = 0; i < N; i++) h = h * 31 + out[i]; return h }`
+  const TOP = 2147483647, LOW = -2147483648
+  const SHAPES = {
+    // the seed held: the name is written from a word a test of this round holds inside the seed
+    'a DP cell': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const up = x[i]; const s = d + (up & 1); let m = up + 1; const ins = x[i - 1] + 1; if (ins < m) m = ins; if (s < m) m = s; d = up; x[i] = m }
+      for (let i = 0; i < N; i++) out[i] = x[i]
+      return sum() + d`, { round: [`up > ${TOP - 2}`, `up > ${TOP - 2}`], entry: [`d <= ${TOP - 1}`, `x.rec <= ${TOP - 1}`] }],
+    'a DP cell stepping down': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const up = x[i]; const s = d - (up & 1); let m = up - 1; const del = x[i - 1] - 1; if (del > m) m = del; if (s > m) m = s; d = up; x[i] = m }
+      for (let i = 0; i < N; i++) out[i] = x[i]
+      return sum() + d`, { round: [`up < ${LOW + 2}`, `up < ${LOW + 2}`], entry: [`d >= ${LOW + 1}`, `x.rec >= ${LOW + 1}`] }],
+    'a masked write in an arm': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; if (v & 1) d = v & 65535 }
+      return sum() + d`, { round: [], entry: [`d <= ${TOP - 1}`] }],
+    'two sums of one name, a masked write': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; const z = d + 7; out[i] = y + z; d = v >> 3 }
+      return sum() + d`, { round: [], entry: [`d <= ${TOP - 7}`] }],
+    'a literal less the name, a shifted write': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = 5 - d; out[i] = y; d = v >> 1 }
+      return sum() + d`, { round: [], entry: [`d >= ${5 - TOP}`] }],
+    'two sums, the wider first': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const z = d + 7; const y = d + 1; out[i] = y + z; d = v >> 3 }
+      return sum() + d`, { round: [], entry: [`d <= ${TOP - 7}`] }],
+    'a sum above and a difference below': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const z = d + 7; const y = d - 5; out[i] = y + z; d = v >> 3 }
+      return sum() + d`, { round: [], entry: [`d >= ${LOW + 5}`, `d <= ${TOP - 7}`] }],
+    'a sum and a write in one arm': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; if (v & 1) { const y = d + 1; out[i] = y; d = v & 255 } }
+      return sum() + d`, { round: [], entry: [`d <= ${TOP - 1}`] }],
+    'a continue before the write': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; if (v & 2) continue; d = v & 4095 }
+      return sum() + d`, { round: [], entry: [`d <= ${TOP - 1}`] }],
+    'a sum the next round takes': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const m = v + 1; const y = d + 2; out[i] = y; d = m }
+      return sum() + d`, { round: [`v > ${TOP - 3}`], entry: [`d <= ${TOP - 2}`] }],
+    'a seed beside a name no seed holds': [`let d = x[0], e = x[1]
+      for (let i = 2; i < N; i++) { const v = x[i]; const w = v & 255; const y = d + 1; const z = e + 1; out[i] = y + z; d = w; e = v }
+      return sum() + d + e`, { round: [`e > ${TOP - 1}`], entry: [`d <= ${TOP - 1}`] }],
+    // no seed holds: the name is tested each round, as before
+    'a sum the next round takes a million over': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const m = v + 1; const y = d + 1000000; out[i] = y; d = m }
+      return sum() + d`, { round: [`v > ${TOP - 1}`, `d > ${TOP - 1000000}`], entry: [] }],
+    'a copy of an element no test holds': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v }
+      return sum() + d`, { round: [`d > ${TOP - 1}`], entry: [] }],
+    'the name less a literal': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d - 3; out[i] = y; d = v }
+      return sum() + d`, { round: [`d < ${LOW + 3}`], entry: [] }],
+    'an unmasked write in an arm': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; if (v & 1) d = v }
+      return sum() + d`, { round: [`d > ${TOP - 1}`], entry: [] }],
+    'a continue past an unmasked write': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v; if (v & 2) continue; d = v & 255 }
+      return sum() + d`, { round: [`d > ${TOP - 1}`], entry: [] }],
+    'written by the loop\'s test': [`let d = x[0] & 255
+      for (let i = 1; i < N && (d = x[i - 1]) !== 7; i++) { const y = d + 1; out[i] = y }
+      return sum() + d`, { round: [`d > ${TOP - 1}`], entry: [] }],
+    'a while': [`let d = x[0], i = 1
+      while (i < N) { const v = x[i]; const y = d + 1; out[i] = y; d = v; i++ }
+      return sum() + d`, { round: [`d > ${TOP - 1}`], entry: [] }],
+    'declared with no value, written before the loop': [`let d
+      d = x[0]
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v }
+      return sum() + d`, { round: [`d > ${TOP - 1}`], entry: [] }],
+    // a sum within the word by its names' hulls: the word, no test
+    'a least of two bytes': [`let d = 0
+      for (let i = 1; i < N; i++) { const v = x[i]; const m = Math.min(v & 255, 100); const z = m + 1; out[i] = z; d = v & 7 }
+      return sum() + d`, { round: [], entry: [] }, 1],
+    'a least handed on': [`let d = 0
+      for (let i = 1; i < N; i++) { const v = x[i]; const z = d + 3; out[i] = z; d = Math.min(v & 1023, 500) }
+      return sum() + d`, { round: [], entry: [`d <= ${TOP - 3}`] }, 1],
+    // no word at all
+    'a sum no value of its side takes': [`let d = 0
+      for (let i = 1; i < N; i++) { const v = x[i]; const w = (v & 254) + 1; const y = w + 2147483647; out[i] = y; d = w }
+      return sum() + d`, { round: [], entry: [] }, 0],
+    'an element past the end in an arm': [`let d = 0
+      for (let i = 1; i < N; i++) { const v = x[i]; let m = v & 255; if (v & 1) m = y8[30]; const z = m + 1; out[i] = z; d = v & 7 }
+      return sum() + d`, null],
+    'written in a loop inside': [`let d = x[0]
+      for (let i = 1; i < N; i++) { const y = d + 1; out[i] = y; for (let k = 0; k < 2; k++) d = x[(i + k) % N] }
+      return sum() + d`, { round: [], entry: [] }],
+    'two names each the other\'s sum': [`let a = x[0], b = x[1]
+      for (let i = 2; i < N; i++) { const v = x[i] & 15; b = v; a = b + 1; b = a + 1; const y = a | 0; out[i] = y + b }
+      return sum() + a + b`, null],
+    'written by a closure': [`let d = x[0]
+      const bump = () => { d = 2147483647 }
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v & 255; if (i === 5) bump() }
+      return sum() + d`, null],
+    'given a fraction by a closure': [`let d = x[0]
+      const half = () => { d = 0.5 }
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v & 255; if (i === 5) half() }
+      return sum() + d`, null],
+  }
+  for (const [name, [body, plan, words]] of Object.entries(SHAPES)) {
+    const src = `${head}\nexport const f = (mode) => { fill(mode)\n  ${body} }`, js = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'speed')) {
+      const m = run(src, { optimize })
+      for (let mode = 0; mode < 8; mode++) is(m.f(mode), js.f(mode), `${name}: rows of mode ${mode} at ${optimize}`)
+    }
+    if (!plan || belowOpt(2)) continue
+    is(sumTests(src), plan, `${name}: what the copy tests`)
+    if (words != null) is(wordSums(src), words, `${name}: the sums taken as words`)
+    // (the loop as written and the resumption replaced by traps: rows of small values run the copy to its end)
+    is(run(src, { optimize: { level: 3, coldTrap: true } }).f(0), js.f(0), `${name}: small rows run the copy`)
+  }
+})
+
+test('integral loops: a loop with a box and a seed keeps the copy with no box below the box\'s', () => {
+  // `id = id * 2 + 1` is held in a box, a tier above the copy with no box; `d` enters under a seed. The
+  // loop read again for its seeds is read again in the pass it stood in, so both tiers are built: the
+  // box's copy, the copy below it and the loop as written. Expected values are Node's.
+  const src = `const x = new Int32Array(64), out = new Float64Array(64)
+    export const f = (n, big) => { for (let i = 0; i < 64; i++) { x[i] = big && i === 7 ? 2147483647 : i * 5; out[i] = 0 }
+      let d = x[big === 2 ? 7 : 0], id = 1
+      while (id < n) { const v = x[id]; const y = d + 1; out[id] = y; d = v & 255; id = id * 2 + 1 }
+      return d + out[1] + out[3] * 3 + out[7] * 7 + out[31] * 31 }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const m = run(src, { optimize })
+    for (const [n, big] of [[0, 0], [1, 0], [40, 0], [64, 0], [64, 1], [64, 2], [2.5, 0], [-1, 0]]) is(m.f(n, big), js.f(n, big), `f(${n}, ${big}) at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  let loops = 0
+  walkAst(planned(src, 'f'), { enter: (n) => { if (n[0] === 'while') loops++ } })
+  is(loops, 3, 'the box\'s copy, the copy below it, the loop as written')
+  is(sumTests(src), { round: [], entry: [`d <= 2147483646`, `d <= 2147483646`] }, 'each copy tests the name where it is entered')
+})
 
 test('integral loops: a name declared with no value is no int32 where a sum reads it first', () => {
   // `let d` holds undefined until a write of it runs, and `undefined + 1` is NaN (ECMA-262 ToNumber:

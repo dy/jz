@@ -142,9 +142,24 @@
  * no write of a name declared outside, no loop, no user conversion; the
  * statement nothing before the sum but reads. The test reads the wide side as
  * a name (an element read hoists to a declaration before the statement)
- * against the narrow side's literal hull, within half a word; two wide sides
- * have no such test. The recurrence pairs (loop-recurrence.js) are made after,
- * of the copy: a test in the second cell saves the counter one on.
+ * against the narrow side's literal hull (a literal's, an element's, a mask's or
+ * a shift's), within half a word; two wide sides have no such test. The
+ * recurrence pairs (loop-recurrence.js) are made after, of the copy: a test in
+ * the second cell saves the counter one on.
+ *
+ * A wide side that is a name a round hands the next (`diag`, written `diag =
+ * up` each round; a recurrence's cell, carried in a scalar before this pass
+ * reads the loop) takes no test a round where a seed holds it: the ends the
+ * sum takes it within, tested once where the loop is entered, and held by
+ * every round, which the walk shows by the name's hull where each round ends
+ * (the end of the body, every `continue`) under that seed at its start. A
+ * tested name lies within its test's ends for the rest of the round, so `diag
+ * = up` past the test of `up` hands on a word the next round's `diag + 1`
+ * takes. Where a round leaves a seeded name a little past its seed (`left =
+ * m`, `m` the least of `up + 1` and two more, one over what `left + 1` takes),
+ * the tests of wide sides stand that much inside the word (`up > 2147483645`)
+ * and the walk shows the seeds again; a name no reading holds to a seed is
+ * tested each round. A DP row's cell so tests one sum of its three.
  *
  * An integer a while writes itself by other than literal steps (rfft's
  * strides: `ix = 2 * (id - 1)`, `id *= 4`, `i0 += id`), of unknown size as
@@ -221,6 +236,8 @@ const CLOSED = new Set(['+', '-', '*', '%', 'u-'])
 const BITWISE = new Set(['|', '&', '^', '<<', '>>', '>>>', '~'])
 const STEPS = new Set(['+=', '-=', '*=', '%='])
 const MAX_SIZE = 800
+// how far inside the word's ends a tested sum is held for a carried name's seed, and the readings of a loop the seeds take
+const MAX_SLACK = 2 ** 16, MAX_SEED_TRIES = 4
 
 /** Whether `e` is an integer wherever the names in it are (an int32 result, an
  *  integer literal, a length, an element of an integer typed array by
@@ -717,6 +734,11 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     settleTrial()
   }
   const retried = new Set()
+  // What a loop's sums demand of the names a round hands the next (`sumSite`), kept while the loop is
+  // read again: `held`, name → the ends it enters each round within; `drop`, the names no reading
+  // held so; `slack`, how far inside the word's ends, below and above, a tested sum stays.
+  const seeding = new Map()
+  const seedOf = (loop) => { let s = seeding.get(loop); if (!s) seeding.set(loop, s = { held: new Map(), drop: new Set(), slack: [0, 0], tries: 0, off: false }); return s }
   // Where a box adds to a loop the planner copies without one, it is a tier above that copy,
   // never in its place. A loop with a box of its own, or with an inner version that has one, is
   // built twice: once as the planner builds it with no box, each inner node that has one read as
@@ -1765,11 +1787,21 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const invariantProduct = (e) => Array.isArray(e) && (e[0] === '*' && e.length === 3 && !isLit(e[1]) && !isLit(e[2]) && !varies(e) ||
       e.slice(1).some(invariantProduct))
     const hasProduct = (e) => Array.isArray(e) && (e[0] === '*' && e.length === 3 && !isLit(e[1]) && !isLit(e[2]) || e.slice(1).some(hasProduct))
+    // A name every write of which leaves an int32 (`int32Valued`, below), by no test of the guard's,
+    // holds one within the hull of its last write, where the walk has one.
+    const asking = new Set()
+    const wordName = (e) => {
+      if (env.get(e) == null || asking.has(e)) return false
+      asking.add(e)
+      const tests = [], yes = int32Valued(e, tests) && !tests.length
+      asking.delete(e)
+      return yes
+    }
     // the hull of `e`, its products' hulls to `ps`
     const hullOf = (e, ps = null) => {
       if (typeof e === 'string') {
         if (e === counter) return counterHull()
-        if (env.has(e)) return isIntName(e) ? env.get(e) : null
+        if (env.has(e)) return isIntName(e) || wordName(e) ? env.get(e) : null
         if (loopWrites.has(e) || inner.has(e)) return null
         const r = intExprRange(e)
         if (r && Number.isFinite(r[0]) && Number.isFinite(r[1]) && !loopWrites.has(e)) return [lit(r[0]), lit(r[1])]
@@ -1812,6 +1844,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (op === '?:' && e.length === 4) { const a = hullOf(e[2], ps), b = hullOf(e[3], ps); return a && b ? [least(a[0], b[0]), most(a[1], b[1])] : null }
       if (e.length !== 3) return null
       if (op === '&') { const m = isLit(e[1]) ? e[1][1] : isLit(e[2]) ? e[2][1] : null; return m != null && m >= 0 && m <= I32_MAX ? [lit(0), lit(m)] : [lit(I32_MIN), lit(I32_MAX)] }
+      // (the truncation of a word within literal ends is the word: no name held to an int32 for it, `x | 0` truncates any Number)
+      if (op === '|' && isLit(e[2]) && e[2][1] === 0) { const a = hullOf(e[1]); if (whole(a) && isLit(a[0]) && isLit(a[1]) && fits(a)) return a }
       // (a truncated float the walk holds within a hull, `(ysf | 0)` after `if (ysf < 0.0) ysf = 0.0; if (ysf > H - 1) ysf = H - 1`:
       // the ends truncated, each tested within int32 where the guard can; else any int32)
       if (op === '|' && isLit(e[2]) && e[2][1] === 0 && ps) {
@@ -2110,6 +2144,14 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // have no such test. Under `optimize.coldTrap` the resumption throws too.
     const bails = []   // { list, at, pre: statements before `list[at]`, swaps: [node, i, name, as written] }
     const siteSums = new Set()
+    const seed = seedOf(loops[k][0])
+    const demands = new Map()       // name → the ends this walk's sums take it within
+    const continues = []            // the hulls at each `continue`: a round ends there too
+    const headWrites = new Set((loop[0] === 'for' ? [loop[1], loop[2], loop[3]] : [loop[1]]).flatMap(h => Array.isArray(h) ? [...writesIn(h).keys()] : []))
+    // A name open to a seed where a sum reads it: a local of the function's own, declared outside the loop, that
+    // the loop's head does not write. The round has written it nowhere before the sum: a sum is taken only
+    // where the round has written no name declared outside (`prefixImpure`).
+    const carriedOpen = (n) => !seed.off && !seed.drop.has(n) && outerOk(n) && !headWrites.has(n)
     let slot = null, prefixImpure = false, bailFlag = null, bailSave = null
     const counterName = loop[0] === 'for' && loop[1]?.[0] === 'let' && Array.isArray(loop[1][1]) ? loop[1][1][1] : null
     const bailable = loop[0] === 'while' || loop[0] === 'for' && (loop[1] == null || MUTATE_OPS.has(loop[1]?.[0]) ||
@@ -2168,10 +2210,20 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         const h = op === '+' ? [add(a[0], b[0]), add(a[1], b[1])] : [sub(a[0], b[1]), sub(a[1], b[0])]
         return whole(h) && fits(h) ? h : null
       }
+      // (a bit operation within literal ends: a mask, a shift by a literal)
+      if (BITWISE.has(op)) { const h = hullOf(e); if (whole(h) && fits(h) && isLit(h[0]) && isLit(h[1])) return h }
       return int32Valued(e, ps, seen) ? FULL() : null
     }
     // `p[i]`, a sum or difference of `st`: its hull within int32 as the copy's word, with the test
-    // of its wide side before the statement where the hull leaves int32; null for no word
+    // of its wide side before the statement where the hull leaves int32; null for no word.
+    // A wide side that is a name a round hands the next (declared outside the loop, an int32 as
+    // every write leaves it, read here before the round writes it) takes no test a round: the sum
+    // demands a range of it, a seed the loop is read again under. The name enters each round
+    // within its seed where it enters the loop there (one test in the guard) and every round
+    // leaves it there, by the end of the body and by every `continue` (`diag = up` past the test
+    // of `up`). Where a round leaves it a little past (`left = m`, `m` a tested sum's result, one
+    // over what `left + 1` takes), the loop is read once more with every test of a wide side that
+    // much inside the word; a name no reading holds to its seed is tested each round, as written here.
     const sumSite = (st, p, i) => {
       const e = p[i]
       if (!bailable || !slot || prefixImpure || dead || !Array.isArray(e) || (e[0] !== '+' && e[0] !== '-') || e.length !== 3) return null
@@ -2180,20 +2232,30 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (!a || !b || !ps.every(fits)) return null
       const h = e[0] === '+' ? [add(a[0], b[0]), add(a[1], b[1])] : [sub(a[0], b[1]), sub(a[1], b[0])]
       if (!whole(h) || !isLit(h[0]) || !isLit(h[1])) return null
-      if (fits(h)) return null
       const take = () => { siteSums.add(e); prods.push(...ps); accept(ps); if (ps.some(x => x[0] === 'test')) needPresence = true }
+      // (within int32 by the hulls the walk holds its int32s in: the word, no test)
+      if (fits(h)) { take(); return h }
       // (the narrow side: the literal hull of the smaller span; the other is tested)
       const width = (x) => x[1][1] - x[0][1]
       const right = width(b) <= width(a)
-      const [nl, nu] = right ? [b[0][1], b[1][1]] : [a[0][1], a[1][1]], wi = right ? 1 : 2, wide = e[wi]
+      const [nl, nu] = right ? [b[0][1], b[1][1]] : [a[0][1], a[1][1]], wi = right ? 1 : 2, wide = e[wi], wh = right ? a : b
       if (nu - nl > 2 ** 30) return null
-      const top = h[1][1] > I32_MAX, bottom = h[0][1] < I32_MIN, tests = []
+      const top = h[1][1] > I32_MAX, bottom = h[0][1] < I32_MIN
+      const open = typeof wide === 'string' && carriedOpen(wide)
+      const hi = I32_MAX - (open ? 0 : seed.slack[1]), lo = I32_MIN + (open ? 0 : seed.slack[0])
+      // the wide side's ends for the sum within the word
+      // (`W + N`: lo - Nl ≤ W ≤ hi - Nu; `W - N`: lo + Nu ≤ W ≤ hi + Nl; `N - W`: Nu - hi ≤ W ≤ Nl - lo)
+      let wl = null, wu = null
+      if (e[0] === '+') { if (top) wu = hi - nu; if (bottom) wl = lo - nl }
+      else if (right) { if (top) wu = hi + nl; if (bottom) wl = lo + nu }
+      else { if (top) wl = nu - hi; if (bottom) wu = nl - lo }
+      const held = [wl == null ? wh[0][1] : Math.max(wh[0][1], wl), wu == null ? wh[1][1] : Math.min(wh[1][1], wu)]
+      if (held[0] > held[1]) return null
+      const out = [lit(bottom ? Math.max(h[0][1], lo) : h[0][1]), lit(top ? Math.min(h[1][1], hi) : h[1][1])]
+      // (every sum of the name in the round demands of the one seed)
+      if (open) { const d = demands.get(wide); demands.set(wide, d ? [Math.max(d[0], held[0]), Math.min(d[1], held[1])] : held); take(); return out }
       const w = typeof wide === 'string' ? wide : `wide${T}${freshId(ctx)}`
-      // (`W + N`: W > MAX - Nu, W < MIN - Nl; `W - N`: W > MAX + Nl, W < MIN + Nu; `N - W`: W < Nu - MAX, W > Nl - MIN)
-      if (e[0] === '+') { if (top) tests.push(['>', w, lit(I32_MAX - nu)]); if (bottom) tests.push(['<', w, lit(I32_MIN - nl)]) }
-      else if (right) { if (top) tests.push(['>', w, lit(I32_MAX + nl)]); if (bottom) tests.push(['<', w, lit(I32_MIN + nu)]) }
-      else { if (top) tests.push(['<', w, lit(nu - I32_MAX)]); if (bottom) tests.push(['>', w, lit(nl - I32_MIN)]) }
-      if (!tests.length) return null
+      const tests = [...(wu == null ? [] : [['>', w, lit(wu)]]), ...(wl == null ? [] : [['<', w, lit(wl)]])]
       if (!bailFlag) {
         bailFlag = `bail${T}${freshId(ctx)}`
         bailSave = counterName ? `${counterName}${T}at${freshId(ctx)}` : null
@@ -2203,8 +2265,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (w !== wide) { pre.push(['const', ['=', w, cloneNode(wide)]]); swaps.push([e, wi, w, wide]); locals.add(w) }
       pre.push(['if', tests.reduce((x, y) => ['||', x, y]), ['{}', [';', ...(bailSave ? [['=', bailSave, counterName]] : []), ['=', bailFlag, [null, 1]], ['break']]]])
       bails.push({ list: slot[0], at: slot[1], pre, swaps })
+      // (past its test the name lies where the sum takes it, until the round writes it)
+      if (w === wide && env.has(wide)) env.set(wide, [lit(held[0]), lit(held[1])])
       take()
-      return [lit(Math.max(h[0][1], I32_MIN)), lit(Math.min(h[1][1], I32_MAX))]
+      return out
     }
     let dead = false, arms = 0   // (the arms of `if`s the walk stands in: a step there runs or not)
     const step = (s) => {
@@ -2219,7 +2283,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         return
       }
       if (op === ';' || op === '{}') { for (let i = 1; i < s.length; i++) { slot = [s, i]; step(s[i]) } return }
-      if (LEAVES.has(op)) { if (s[1] != null) indexWords(s[1]); endCands(s); dead = true; return }
+      if (LEAVES.has(op)) { if (s[1] != null) indexWords(s[1]); endCands(s); if (op === 'continue') continues.push(new Map(env)); dead = true; return }
       if (op === 'if') {
         indexWords(s[1])
         endCands(s[1])
@@ -2298,6 +2362,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       forget(s)
     }
     for (const n of loopWrites.keys()) env.set(n, null)
+    // (a seeded name enters each round within its seed)
+    for (const [n, [lo, hi]] of seed.held) env.set(n, [lit(lo), lit(hi)])
     // (a held name enters each round in its box)
     for (const w of box?.held ?? []) env.set(w, [lit(0), lit(box.top)])
     // (and lies below what the loop's own test bounds it by: `i0 < N` leaves it at most N - 1)
@@ -2306,6 +2372,35 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     for (const [c, r] of cursorRange) env.set(c, r)
     // (a version in the body, a loop in it: the prefix is impure from there, as `step` reads)
     step(loop[loop[0] === 'for' ? 4 : 2])
+    // The seeds. A demand past the seeds the walk ran under: the loop again, under it. Else each seed is
+    // held where every round leaves its name within it, by the end of the body and by every `continue`;
+    // one a round leaves a little past: the loop again with that slack in every test of a wide side, once;
+    // one no reading holds: the loop again without it, its sums tested each round.
+    if (demands.size || seed.held.size) {
+      let again = false
+      for (const [n, d] of demands) {
+        const h = seed.held.get(n)
+        if (!h || d[0] > h[0] || d[1] < h[1]) { seed.held.set(n, h ? [Math.max(h[0], d[0]), Math.min(h[1], d[1])] : d); again = true }
+      }
+      if (!again) {
+        const lost = new Set(), past = [0, 0]
+        for (const [n, [lo, hi]] of seed.held) for (const at of dead ? continues : [env, ...continues]) {
+          const h = at.get(n), below = whole(h) && isLit(h[0]) ? lo - h[0][1] : Infinity, above = whole(h) && isLit(h[1]) ? h[1][1] - hi : Infinity
+          if (below <= 0 && above <= 0) continue
+          lost.add(n); past[0] = Math.max(past[0], below); past[1] = Math.max(past[1], above)
+        }
+        if (lost.size) {
+          again = true
+          if (!seed.slack[0] && !seed.slack[1] && past[0] <= MAX_SLACK && past[1] <= MAX_SLACK) seed.slack = past
+          else { seed.slack = [0, 0]; for (const n of lost) { seed.held.delete(n); seed.drop.add(n) } }
+        }
+      }
+      if (again) {
+        if (++seed.tries > MAX_SEED_TRIES) { seed.off = true; seed.held.clear(); seed.slack = [0, 0] }
+        pending.needB = false
+        k--; continue
+      }
+    }
     // (the stepped cursors the walk kept: their ends over the loop, tested where not literal)
     for (const [c, { lo, hi }] of stepCands) {
       if (lo === 0 && hi === 0) continue
@@ -2564,6 +2659,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const boxTests = box ? [...box.stable.flatMap(n => box.ownWord.has(n) ? [['>=', n, [null, 0]], ['<=', n, [null, box.top]], ...(box.zeroTested.has(n) ? [notMinusZero(n)] : [])]
       : [['>=', own.get(n), [null, 0]], ['<=', own.get(n), [null, box.top]]]),
       ...box.entryTests.filter(([op, w]) => !(op === '>=' && moving.includes(w))).map(([op, w, k]) => [op, names.includes(w) ? own.get(w) : w, k])] : []
+    // (a seeded name enters the loop within its seed: an int32 as every write leaves it, its ends the test)
+    const seedTests = [...seed.held].flatMap(([n, [lo, hi]]) => [...(lo > I32_MIN ? [['>=', n, [null, lo]]] : []), ...(hi < I32_MAX ? [['<=', n, [null, hi]]] : [])])
     const conj = {
       typeTests: typeNames.map(n => ({ n, test: numberGuard(n) })),
       nameTests: names.map(n => ({ n, alias: own.get(n), test: ['&&', ['&&', numberGuard(n), ['===', n, ['=', own.get(n), ['|', n, [null, 0]]]]], ['||', ['!==', n, [null, 0]], ['>', ['/', [null, 1], n], [null, 0]]]] })),
@@ -2571,10 +2668,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       boundPosTests: moving.length ? bounds.map(n => ({ n, alias: own.get(n), test: ['>', own.get(n), [null, 0]] })) : [],
       divisorTests: [...divisors.map(n => ({ n, alias: own.get(n), test: ['>', own.get(n), [null, 0]] })), ...heldDivisors.map(n => ({ n, test: ['>', n, [null, 0]] }))],
       numberTests: numbers.map(n => ({ n, test: ['===', ['typeof', n], [null, TYPEOF.number]] })),
-      rest: [...boundTest, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests],
+      rest: [...boundTest, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests],
     }
     const tests = [...conj.typeTests.map(t => t.test), ...boundTest, ...conj.nameTests.map(t => t.test), ...conj.movingTests.map(t => t.test), ...conj.boundPosTests.map(t => t.test), ...conj.divisorTests.map(t => t.test),
-      ...conj.numberTests.map(t => t.test), ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests]
+      ...conj.numberTests.map(t => t.test), ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests]
     const test = tests.length ? tests.reduce((a, b) => ['&&', a, b]) : null
     // (a counter enters as its literal; a cursor as its word, an int32 by the guard)
     // (the loop as written runs for the values the guard rejects: cold, with every loop in it;
