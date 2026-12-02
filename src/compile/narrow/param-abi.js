@@ -548,9 +548,9 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
       // elsewhere. Asked for (`open`) once, when the rounds have typed all they can: an
       // output's stores are numbers once its input is typed. A variant is a body more: where a loop's
       // copy for a kind is off (`splitLoopKinds`, the size tier and the level off), so is a
-      // function's. A parameter the program reads as text (the summary's demand: a unit of
-      // it compared with a string, asked its code) is a string to every caller that means it.
-      if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !ctx.summary?.at(func.sig)?.stringDemand(p.name)))
+      // function's. A parameter whose element the body reads as text (`use.text`: one compared
+      // with a string, asked its code) is a string to every caller that means it.
+      if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !use.text))
         slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric })
     })
     if (!slots.length) continue

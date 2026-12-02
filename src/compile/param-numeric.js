@@ -809,7 +809,7 @@ export const paramNumericArrayLike = (body, name, _seen = new Set(), params = nu
  *  what an element is is the argument's to say: a typed array's is a number whatever the body
  *  does with it, so such a parameter is typed in the variants a typed array of the kind takes
  *  and stays as it comes in the function a plain array or a string takes
- *  (narrow/param-abi.js). */
+ *  (narrow/param-abi.js), but where the body reads an element as text (`text`, elemText). */
 export function paramArrayLike(body, name, _seen = new Set(), params = null) {
   if (body == null) return null
   const counting = countingNames(body, params)
@@ -987,10 +987,31 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null) {
   // Proof, not mere compatibility: `buf + s[i]` over a string local never
   // forces a number, so a string parameter indexed into a concat stays a string.
   // Numeric writes or a proven forwarded receiver supply the same evidence.
-  const numeric = !loose && paramAllUsesNumeric(subst(body), elem, new Set(), !(numericUse || numericStores === true))
-  return { writes, reads, numeric }
+  const read = subst(body)
+  const numeric = !loose && paramAllUsesNumeric(read, elem, new Set(), !(numericUse || numericStores === true))
+  return { writes, reads, numeric, text: !numeric && elemText(read, elem, summary) }
 }
 
+/** An element read as text where it is read: compared with a string, joined to one, set in a
+ *  template (`strcat`, its lowering), asked a member (a character's code) or answered beside a
+ *  string (`i < n ? s[i] : ''`).
+ *  A parameter read so is a string, or a list of them, to every caller that means it. `elem`
+ *  names the element in `body` (paramArrayLike's substitution); a string is a literal or what
+ *  `summary`, the body's, knows as one (`out` of `out + s[i]`). */
+const elemText = (body, elem, summary) => {
+  const str = (n) => isStrLiteral(n) || n != null && typeof n !== 'number' && tagOf(core(summary?.kindOfExpr(n) ?? 0)) === K.STRING
+  let text = false
+  walkAst(body, { enter: (n) => {
+    if (text) return false
+    const op = n[0]
+    if (op === 'strcat' || op === 'template') text = n.includes(elem, 1)
+    else if (op === '.' || op === '?.') text = n[1] === elem
+    else if (op === '?:') text = n[2] === elem && str(n[3]) || n[3] === elem && str(n[2])
+    else if (n.length === 3 && (op === '+' || op === '+=' || EQUALITY_OPS.has(op) || RELATIONAL_OPS.has(op)))
+      text = n[1] === elem && str(n[2]) || n[2] === elem && str(n[1])
+  } })
+  return text
+}
 /** The body may store into the array `name` holds, or into an array that one
  *  holds: an element write, a mutating method, or a use that hands the storage
  *  on (an unknown callee, a callee that stores into its parameter, a binding

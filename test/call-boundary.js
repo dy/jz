@@ -440,3 +440,41 @@ test('call boundary: an exported parameter a call inside passes a string is that
     is(exports.g(5), want.g(5), `g from the host at ${optimize}`)
   }
 })
+
+// A kernel written the way JavaScript writes one, its loop bounded by its array's length. The
+// parameter was read as text for that member alone (the summary's string demand counts `.length`
+// against a number, which is another question), so no body was typed for a kind and a typed
+// array ran the body that asks each element what it is. What says text is an element used as
+// one (param-numeric.js elemText): compared with a string, joined to one, asked its code.
+test('call boundary: a kernel bounded by its array\'s length has a body for each kind', () => {
+  if (onWasi()) return
+  const src = `
+    export let lowpass = (x) => { for (let i = 1; i < x.length; i++) x[i] = x[i] * 0.3 + x[i - 1] * 0.7; return x[x.length - 1] }
+    export let accum = (x) => { for (let i = 1; i < x.length; i++) x[i] += x[i - 1] }
+    export let largest = (a) => { let m = a[0]; for (let i = 1; i < a.length; i++) if (a[i] > m) m = a[i]; return m }
+    export let reverse = (a) => { for (let i = 0, j = a.length - 1; i < j; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t } }
+    export let copy = (a, b) => { for (let i = 0; i < a.length; i++) b[i] = a[i] }
+    export let join = (s) => { let out = ''; for (let i = 0; i < s.length; i++) out += s[i] + ','; return out }
+    export let concat = (s) => { let out = ''; for (let i = 0; i < s.length; i++) out = out + s[i]; return out }
+    export let lengths = (s) => { let n = 0; for (let i = 0; i < s.length; i++) n += s[i].length; return n }
+    export let charAt = (s, k) => { const ch = k < s.length ? s[k] : ''; return ch }
+    export let listed = (s) => { let out = ''; for (let i = 0; i < s.length; i++) out = \`\${out}\${s[i]};\`; return out }`
+  const of = Object.fromEntries(JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src)), 'jz:i64exp')[0])).map(e => [e.name, e]))
+  for (const name of ['lowpass', 'accum', 'largest', 'reverse', 'copy']) ok(of[name]?.v?.length >= 2, `${name}: a body for Float64Array and one for Float32Array`)
+  // an element joined to a string's literal, to a string the body builds, asked a member,
+  // answered beside a string, set in a template
+  for (const name of ['join', 'concat', 'lengths', 'charAt', 'listed']) ok(!of[name]?.v, `${name}: none for a parameter whose element is read as text`)
+  const want = oracle(src), { exports } = jz(src)
+  for (const C of [Float64Array, Float32Array, Array, Int16Array]) {
+    const make = () => C.from({ length: 9 }, (_, i) => Math.round(wave(i) * 30) / 4)
+    for (const name of ['lowpass', 'accum', 'largest', 'reverse']) {
+      const a = make(), b = make()
+      is(exports[name](a), want[name](b), `${name}(${C.name}): result`)
+      is([...a], [...b], `${name}(${C.name}): the array after the call`)
+    }
+    const a = make(), o1 = new C(9), o2 = new C(9)
+    exports.copy(a, o1); want.copy(a, o2); is([...o1], [...o2], `copy(${C.name})`)
+  }
+  for (const name of ['join', 'concat', 'lengths', 'listed']) for (const arg of ['abc', ['x', 'yz']]) is(exports[name](arg), want[name](arg), `${name}(${JSON.stringify(arg)})`)
+  is(exports.charAt('abc', 1), want.charAt('abc', 1)); is(exports.charAt('abc', 7), want.charAt('abc', 7))
+})
