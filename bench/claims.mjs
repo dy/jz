@@ -2,7 +2,7 @@
 // release gate (test/bench-claims.js), the ledger (scripts/ledger.mjs) and the
 // harness's contenders (bench/bench.mjs --contenders). A lane is timed after its
 // engine's tiers settle, and the first pass is recorded beside it (_lib/passes.js).
-import { timedBenchmarkRow } from '../assets/headline.js'
+import { correctBenchmarkRow, timedBenchmarkRow } from '../assets/headline.js'
 
 /** "Fastest wasm": every wasm producer the reference dataset must contest, each built
  *  strict (LANE_FLAGS): no fast-math, no multiply-add contracted to one rounding. */
@@ -64,6 +64,30 @@ export const LANE_CMDS = {
  *  every aggregate; only this check passes over them. (The colour probes left it on
  *  2026-11-14: hashed at 16 significant bits, every engine's libm and jz's agree.) */
 export const PARITY_EXEMPT = new Set(['watr', 'jessie', 'jz'])
+
+/** The standalone lanes whose runtimes take everything jz emits (wasmtime, wasm2c): a row of theirs
+ *  that failed is jz's. w2c2 translates no v128, and a failed row of its lane is its own. */
+export const STANDALONE_LANES = ['jz-wasmtime', 'jz-w2c']
+/** The rows of the lanes that run jz's code standalone that are not right, as `case/lane: what`: a
+ *  differing answer of any of them where some lane of the case reproduces the reference (the case is
+ *  no libm-divergent probe), and a failed row of a lane in STANDALONE_LANES. The claims read the jz
+ *  and jz-exact lanes; these rows no test read, and ten of the wasmtime lane's stood failed in the
+ *  weekly dataset of 2026-11-30 (.work/architecture.md, the land-c37 landing). */
+// a failed row's reason in a line: the fault or the trap it names, else its first line
+const why = (reason) => {
+  if (!reason) return ''
+  const lines = String(reason).split('\n').map(l => l.trim())
+  return ` (${(lines.find(l => /fault|trap/.test(l)) ?? lines[0]).slice(0, 120)})`
+}
+export const laneAnswers = (cases) => {
+  const wrong = []
+  for (const [id, c] of Object.entries(cases)) for (const [lane, row] of Object.entries(c.targets ?? {})) {
+    if (!lane.startsWith('jz-') || lane === 'jz-exact' || lane === 'jz-base' || correctBenchmarkRow(row)) continue
+    if (row.status != null ? STANDALONE_LANES.includes(lane) : Object.values(c.targets).some(correctBenchmarkRow))
+      wrong.push(`${id}/${lane}: ${row.status != null ? row.status + why(row.reason) : `parity ${row.parity ?? 'unknown'}`}`)
+  }
+  return wrong
+}
 
 /** The claim classes as [label, rivals]. "Fastest wasm" is held twice, like against
  *  like: `wasm`, the jz lane (relaxed floats) against the best of the strict rivals and
@@ -145,9 +169,9 @@ export const CLAIM_EXCEPTIONS = [
     evidence: 'reference run 4922687e (1.102×); paired local runs at d9c9e3a4 (75.7 MB against V8\'s 70.2 MB)',
   },
   {
-    case: 'arraydowngrade', class: 'size', band: 5, open: true,
-    cause: "AssemblyScript's port is a closed tagged union that appends the literal '[object Object]1' and reads NaN where JS concatenates, so it carries no Number::toString or ToNumber of a string; jz carries both (3.9 and 2.3 kB of its 12.2) until it proves which slots hold the object and the string: `checksum + arr[0]` concatenates where slot 0 may be the string, and benchlib's mix converts that checksum",
-    evidence: "size build at e61b0ba3 (12,184 B; 4.93× asc -Oz's 2,470 B on an M4, 4.83× the 2,523 B of bench run 41843261059, which measured 14,632 B at 03c853cb), the record's keyed read a guard since b9cf12ac",
+    case: 'arraydowngrade', class: 'size', band: 5.6, open: true,
+    cause: "AssemblyScript's port is a closed tagged union that appends the literal '[object Object]1' and reads NaN where JS concatenates, so it carries no Number::toString or ToNumber of a string; jz carries both (3.9 and 2.3 kB) until it proves which slots hold the object and the string: `checksum + arr[0]` concatenates where slot 0 may be the string, and benchlib's mix converts that checksum. The size tier releases what a call and a loop no longer hold since land-c35, and the walk that does it is 2.1 kB more",
+    evidence: "size build at dbf685011 (13,594 B; 5.504× the 2,470 B of asc -Oz in bench run 46821356926; 11,480 B and 4.648× with `arenaReach: false`); at e61b0ba3, before the release walk, 12,184 B and 4.93×; the record's keyed read a guard since b9cf12ac. The band was 5 until 2026-12-02 (the owner's ruling)",
   },
 ]
 /** The cases a claim class holds to a band: case → its exception. */

@@ -6612,6 +6612,37 @@ The JS host's builds: seven cases move, 8 to 10 bytes each (decode-alac, decode-
 - **The strip of the static prefix knows an address by its shape.** A helper that addresses static data by a bare constant in any other position is moved past again; nothing checks for one. The three that did are a table now.
 - **Three cases 11 to 13% slower under wasmtime** with the compaction's sites in their loops, as above.
 
+## The land-c38 landing: the gates read what they were not reading, and the size band the release walk broke (2026-12-02)
+
+Four commits on the land-c37 head, the integrator's: `886817b9c` (a standalone lane's answer in the gates), `ae247424e` (the WASI leg without wasmtime where its download fails), `6aa28ea78` (the size tier against AssemblyScript's bytes in the landing check), `a993594c3` (arraydowngrade's band).
+
+### A red gate I did not read
+
+The bench workflow's push gate (`npm run test:bench`, over three hours a run) is no part of the battery a landing waits for, and I never read it. Run 46821356926, on the land-c36 head, failed on two tests. One stands since before: the committed Porffor evidence is alpha 13 where alpha 25 is required. The other was new: arraydowngrade's size build, 13,594 bytes, 5.504 of asc -Oz's 2,470, past the 5 of its open exception. The size tier's release walk (land-c35) put it there: the same build with `arenaReach: false` is 11,480 bytes, 4.648. The gate's runs before land-c35 (46803483168, 46763489400) fail on the Porffor evidence alone. I had checked the size tier's geomean against AssemblyScript at land-c35 and not this case's band, and land-c36 and land-c37 went in on the red gate.
+
+The owner accepts the walk's bytes there (2026-12-02): the band is 5.6. I had put the ruling to the owner as "5.5"; the measured ratio is 5.504, and 5.6 is the first tenth that holds it.
+
+### What landed
+
+- **A standalone lane's answer is a gate's** (bench/claims.mjs `laneAnswers`). The claims gate read the `jz` and `jz-exact` lanes; a failed or differing row of `jz-wasmtime` or `jz-w2c` was red nowhere, twelve of them in the weekly dataset of 2026-11-30. The claims name such a row, and a measurement run ends red by one after it publishes. w2c2 translates no v128: a failed row of its lane is its own.
+- **wasmtime on the WASI legs of the test workflow** (51.0.0, the bench workflow's release). The tests that run a module under wasmtime where it is installed ran on no runner. Where the download fails the leg runs without it and says so.
+- **The cases no standalone build holds are skips** (bench/bench.mjs `NO_STANDALONE`): jz, whose CLI build runs out of heap, and stdlib-dists, whose bundled library tests for `globalThis`.
+- **The landing check holds the size tier to AssemblyScript's bytes** (scripts/bench-bytes.mjs `sizeBands`): its last leg builds every case at 'size' already, and reads the bar the bench gate holds by the bytes the weekly dataset has for each port, 57 cases. A case no smaller, or past its exception's band, is the leg's failure before the change lands.
+
+### Said wrong in a commit of this landing
+
+`886817b9c` says three defects of the WASI host stood behind nine of the twelve rows. Two: run at each commit of land-c37, the table of WASI words alone rights fftplan and provenance, and the other seven need the init of a listed export.
+
+### The check
+
+The landing check on `a993594c3` is green, 9.0 of 15 minutes at 5 processes: no listing moved, the bench's bytes unmoved against the land-c37 head (size 2,710,282, speed 6,009,966, 105 cases), 57 cases against AssemblyScript's size and none no smaller or past a band. The battery on the same commit, pushed as `probe/lanes`: test262 (run 46882939996) and the self-hosted build (46882939815) green; the test workflow (46882940035) green on 33 jobs and red on `claims`, as main's is (46857315453) on the reference dataset of before these landings. `claims` fails 20 tests there where main's fails 19: the one more is the new one, which names the standalone rows that failed or differed in that dataset, and stays red with the others until the reference run. Each of its four `core (wasi)` jobs unpacked wasmtime 51.0.0. The bench push gate of the land-c37 head (46857315451) had not ended when this was written; it is expected red on the two tests above, the second of which this landing rights.
+
+### Rules I work by from here
+
+- Before a landing, the last bench push gate that has ended on main is read: it ends hours after its push, not with the battery.
+- A change that moves size-tier bytes is held to the bands by the landing check, as above.
+- A per-call time is taken with one callee a process: a loop that has called two calls neither inline.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

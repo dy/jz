@@ -30,7 +30,7 @@ import { correctBenchmarkRow, pairedUs, timedBenchmarkRow } from '../assets/head
 import { machineState } from '../bench/machine-state.mjs'
 import { PORFFOR_RELEASE, PORFFOR_REV, porfforEvidenceMatches, porfforFloor } from './_porffor-floor.js'
 import { MEMORY_CASES, memoryFloor } from './_memory-floor.js'
-import { baseOf, CLAIM_CLASSES, CLAIM_EXCEPTIONS, CLAIM_RIVALS, CLAIM_UNMET, claimOf, CONTESTED_FLOOR, contenders, exceptionsOf, FAST_RIVALS, JIT_RIVALS, LANE_CMDS, LANE_FLAGS, PARITY_EXEMPT, SOURCE_SCOPE, unmetOf, WASM_BAND_TOL } from '../bench/claims.mjs'
+import { baseOf, CLAIM_CLASSES, CLAIM_EXCEPTIONS, CLAIM_RIVALS, CLAIM_UNMET, claimOf, CONTESTED_FLOOR, contenders, exceptionsOf, FAST_RIVALS, JIT_RIVALS, LANE_CMDS, LANE_FLAGS, laneAnswers, PARITY_EXEMPT, SOURCE_SCOPE, unmetOf, WASM_BAND_TOL } from '../bench/claims.mjs'
 import { appendEntries, chainProblems, contactProblems, entryProblems, heldoutFigures, LANES, MANIFEST, RECORD, registrationProblem, registrationProblems, rowOf } from '../bench/heldout/lane.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -517,6 +517,27 @@ test('claims: every claimed case carries a timed, parity-valid row of the exact 
   ok(missing.length === 0, missing.length
     ? `claimed cases without a timed, parity-valid jz-exact row (${missing.length}): ${missing.slice(0, 12).join('; ')}${missing.length > 12 ? '; …' : ''}`
     : 'every claimed case carries a timed, parity-valid jz-exact row')
+})
+
+// Every lane that runs jz's code standalone answers its case (bench/claims.mjs laneAnswers).
+test('claims: a standalone lane that fails or differs is named', () => {
+  const right = { parity: 'ok', medianUs: 1 }, diff = { parity: 'DIFF', medianUs: 1 }, failed = { status: 'fail', reason: 'exit 134: Error: failed to run\n  2: memory fault at wasm address 0x1' }
+  is(laneAnswers({
+    right: { targets: { jz: right, 'jz-wasmtime': right, 'jz-w2c': right } },
+    trapped: { targets: { jz: right, 'jz-wasmtime': failed, 'jz-w2c': right } },
+    wrong: { targets: { jz: right, 'jz-wasmtime': right, 'jz-w2c': diff } },
+    probe: { targets: { jz: diff, 'jz-wasmtime': diff, v8: diff } },
+    untranslated: { targets: { jz: right, 'jz-w2c2': { status: 'fail', reason: 'no v128' } } },
+    mistranslated: { targets: { jz: right, 'jz-w2c2': diff } },
+    host: { targets: { jz: diff, 'jz-exact': failed, 'jz-base': failed, v8: right } },
+    absent: { targets: { jz: right } },
+  }), ['trapped/jz-wasmtime: fail (2: memory fault at wasm address 0x1)', 'wrong/jz-w2c: parity DIFF', 'mistranslated/jz-w2c2: parity DIFF'],
+  'a failed wasmtime or wasm2c row and a differing row of any standalone lane; not a probe no lane reproduces, a w2c2 row that did not translate, the lanes the claims read, a lane that did not run')
+})
+
+test('claims: every standalone lane of jz answers its case', () => {
+  const wrong = laneAnswers(cases)
+  ok(wrong.length === 0, wrong.length ? `standalone rows of jz that failed or differ (${wrong.length}): ${wrong.join('; ')}` : 'every standalone lane of jz answers its case')
 })
 
 // jz over the class's best rival a case: the rival jz's ratio is highest against, its time

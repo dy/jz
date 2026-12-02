@@ -6,7 +6,8 @@
 // where the change meant none to is the first sign of a pass that does more than it says
 // (land-g's plasma lost a lift that only CI's integration suite showed). The base's hashes
 // are kept in the temporary directory by commit, so landings on one base compute them once.
-// Exits 1 when a case the base compiles fails to compile here; a moved byte is a report.
+// Exits 1 when a case the base compiles fails to compile here, or a case's size tier is no
+// smaller than AssemblyScript's (past its band, where it has an exception); a moved byte is a report.
 //
 //   node scripts/bench-bytes.mjs [--base=<ref>] [--cases=a,b]   the report (--cases: those alone, the base not cached)
 //   node scripts/bench-bytes.mjs --hash <root> <case>...        one JSON line a case (a worker)
@@ -97,13 +98,41 @@ export function compareRows(base, here) {
   return { moved, broken, sum, lines }
 }
 
+// The size tier's bytes against AssemblyScript's, case by case: `as`, a Map of id to the bytes of
+// its port's size build; `excepted`, a Map of id to a size exception (bench/claims.mjs). A case is
+// smaller than AssemblyScript's or within its exception's band, as the bench workflow's gate has
+// it (test/bench.js): a line for each that is not.
+export function sizeBands(here, as, excepted) {
+  const lines = []
+  for (const [id, row] of here) {
+    const a = as.get(id), e = excepted.get(id)
+    if (!(a > 0) || err(row.size)) continue
+    const j = bytes(row.size)
+    if (e ? j / a > e.band : j >= a) lines.push(`${id}: ${j} B is ${(j / a).toFixed(3)} of AssemblyScript's ${a}${e ? `, past the ${e.band} of its exception` : ''}`)
+  }
+  return lines
+}
+
 if (args[0] === '--hash') await hash(args[1], args.slice(2))
 else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const ref = args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
   const t0 = performance.now()
   const { sha, rows: base } = await baseRows(ref), here = await corpus(root, 'head')
   const { moved, broken, sum, lines } = compareRows(base, here)
-  console.log(`bench bytes against ${sha.slice(0, 9)} (${ref}): ${here.size} cases, moved ${moved}, ${broken} no longer compiling; size ${sum.size[0]} -> ${sum.size[1]} (${sum.size[1] - sum.size[0]}), speed ${sum.speed[0]} -> ${sum.speed[1]} (${sum.speed[1] - sum.speed[0]}); ${Math.round((performance.now() - t0) / 1000)} s`)
+  // The bench workflow's gate holds the size tier to AssemblyScript's bytes hours after a landing;
+  // read here by the bytes the weekly dataset has for each port, a change that takes a case past
+  // them is red before it lands (the size tier's release walk took arraydowngrade past its band
+  // at land-c35, and the gate stood red through two more landings).
+  const dataset = join(root, 'bench/results-ci.json')
+  let past = [], held = ''
+  if (existsSync(dataset)) {
+    const { exceptionsOf } = await import(pathToFileURL(join(root, 'bench/claims.mjs')))
+    const as = new Map(Object.entries(JSON.parse(readFileSync(dataset, 'utf8')).cases).map(([id, c]) => [id, c.targets?.as?.status == null ? c.targets?.as?.bytes : 0]))
+    past = sizeBands(here, as, exceptionsOf('size'))
+    held = `; ${[...here.keys()].filter(id => as.get(id) > 0).length} cases against AssemblyScript's size, ${past.length} not smaller or past a band`
+  }
+  console.log(`bench bytes against ${sha.slice(0, 9)} (${ref}): ${here.size} cases, moved ${moved}, ${broken} no longer compiling; size ${sum.size[0]} -> ${sum.size[1]} (${sum.size[1] - sum.size[0]}), speed ${sum.speed[0]} -> ${sum.speed[1]} (${sum.speed[1] - sum.speed[0]}); ${Math.round((performance.now() - t0) / 1000)} s${held}`)
   for (const l of lines) console.log(`  ${l}`)
-  process.exitCode = broken ? 1 : 0
+  for (const l of past) console.log(`  ${l}`)
+  process.exitCode = broken || past.length ? 1 : 0
 }
