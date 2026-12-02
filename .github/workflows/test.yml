@@ -99,12 +99,14 @@ jobs:
       - run: npm rebuild esbuild
       # The standalone host's own runtime, for the tests that run a module under it where it is
       # installed (test/wasi.js, test/timers.js `hasCmd('wasmtime')`): with none on the runner those
-      # arms ran nowhere but a developer's machine. The bench workflow's release.
+      # arms ran nowhere but a developer's machine. The bench workflow's release. Where the
+      # download fails the leg runs without it, and says so.
       - name: install wasmtime 51.0.0
         if: matrix.variant == 'wasi'
         run: |
-          curl https://wasmtime.dev/install.sh -sSf | bash -s -- --version v51.0.0
-          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+          curl https://wasmtime.dev/install.sh -sSf | bash -s -- --version v51.0.0 || true
+          if test -x "$HOME/.wasmtime/bin/wasmtime"; then echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+          else echo "::warning::wasmtime was not installed: the tests that run a module under it are skipped on this leg"; fi
       - name: core (${{ matrix.variant }}), slice ${{ matrix.slice }} of ${{ matrix.slices }}
         run: |
           # The whole suite in one process runs weekly (one-process.yml).
