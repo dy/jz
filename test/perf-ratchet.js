@@ -48,11 +48,10 @@ const measure = (categories = Object.keys(CATEGORIES)) => {
   return totals
 }
 
-// The counts are the running host's, one baseline each: a wasi module links no
-// compaction kernel (`__compact`, `__gc_*`) and its loops carry no compaction site (slice seed 8's
-// `f$exp`: 5 sites and 2 end gates on the JS host, none on wasi), so buf, slice
-// and condref count fewer loop ops there. `--update` rewrites the running host's
-// entry alone.
+// The counts are the running host's, one baseline each. A wasi module's loops carry the
+// compaction's sites as a JS host's do (module/core/stub-log.js compactOn), and the two
+// baselines agree in every category but slice, 16 loop ops fewer under wasi. `--update`
+// rewrites the running host's entry alone.
 const HOST = onWasi() ? 'wasi' : 'js'
 const UPDATE = `node test/perf-ratchet.js --update${HOST === 'wasi' ? ' under JZ_TEST_HOST=wasi' : ''}`
 const pair = v => typeof v === 'number' ? [v] : [v.total, v.entered]
