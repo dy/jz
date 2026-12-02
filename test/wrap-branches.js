@@ -137,13 +137,15 @@ test('branchWraps: a phase and a ring wrap by a branch at levels 2 and speed', (
     export function phase(n) { let ph = 0, s = 0; for (let i = 0; i < n; i++) { s += tab[ph] * (i & 7); ph += 37; if (ph >= 1024) ph -= 1024 } return [s, ph] }
     export function delay(n) { let p = 0, s = 0; for (let i = 0; i < n; i++) { s += buf[p] * 0.5 + i; buf[p] = i; p = p + 1 === 441 ? 0 : p + 1 } return [s, p] }
     export function clamp(n) { let x = 128, s = 0; for (let i = 0; i < n; i++) { x += (i * 37 & 63) - 31; if (x > 255) x = 255; if (x < 0) x = 0; s += tab[x] } return [s, x] }
-    export function osc(n, dph) { let ph = 0, s = 0; for (let i = 0; i < n; i++) { s += ph * (i & 7); ph += dph; if (ph >= 1) ph -= 1 } return [s, ph] }`
+    export function osc(n, dph) { let ph = 0, s = 0; for (let i = 0; i < n; i++) { s += ph * (i & 7); ph += dph; if (ph >= 1) ph -= 1 } return [s, ph] }
+    export function notes(n, base) { let s = 0; for (let k = 0; k < 4; k++) { const dph = base * (k + 1); let ph = 0; for (let i = 0; i < n; i++) { s += ph * (i & 3); ph += dph; if (ph >= 1) ph -= 1 } } return s }`
   for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
     // (the delay line keeps its samples from call to call: an instance of each for a level)
     const m = run(src, { optimize }), want = oracle(src)
     m.fill(); want.fill()
     for (const name of ['phase', 'delay', 'clamp']) for (const n of [0, 1, 27, 28, 441, 442, 5000]) is(m[name](n), want[name](n), `${name}(${n}) at ${optimize}`)
     for (const dph of [0.01, 0.37, 1.5, 0, -0.25, NaN]) for (const n of [0, 1, 100, 5000]) is(m.osc(n, dph), want.osc(n, dph), `osc(${n}, ${dph}) at ${optimize}`)
+    for (const base of [0.01, 0.3, NaN]) for (const n of [0, 1, 500]) is(m.notes(n, base), want.notes(n, base), `notes(${n}, ${base}) at ${optimize}`)
   }
   if (belowOpt(2) || onWasi()) return
   const body = (optimize, name) => { const s = String(compile(src, { wat: true, optimize })), at = s.indexOf(`(func $${name}`); return s.slice(at, s.indexOf('\n  (func ', at + 5)) }
@@ -156,6 +158,9 @@ test('branchWraps: a phase and a ring wrap by a branch at levels 2 and speed', (
   // (the default level's optimizer folds no one-armed test: the oscillator's wrap is the branch it was written as)
   ok(!selected(body('speed', 'osc'), 'ph'), 'the oscillator\'s wrap at speed: no select')
   ok(selected(body({ level: 'speed', branchWraps: false }, 'osc'), 'ph'), 'branchWraps: false keeps the oscillator\'s select')
+  // (the step is the loop around's to write, a note's pitch, and this loop's to leave alone)
+  ok(!selected(body('speed', 'notes'), 'ph'), 'a phase whose step the loop around writes wraps by a branch at speed')
+  ok(selected(body({ level: 'speed', branchWraps: false }, 'notes'), 'ph'), 'and by the select with the pass off')
   ok(selected(body({ level: 'speed', branchWraps: false }, 'phase'), 'ph'), 'branchWraps: false keeps the select the optimizer made')
   // (the wraps are taken after the rounds are written: a round is of passes that are statements and no test)
   ok(/\$__round/.test(body('speed', 'phase')), 'the phase\'s loop at speed is in rounds all the same')
