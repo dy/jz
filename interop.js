@@ -951,6 +951,9 @@ export const wrap = (src, state) => {
   const release = jsonSection(mod, 'jz:release') || {}, number = set(release.number)
   const releases = set([...release.release ?? [], ...number]), flagged = set(release.flag)
   const hostReleased = set([...release.host ?? [], ...release.ask ?? [], ...number]), numberResult = number
+  // `raw`: the exports whose call is a function of its arguments and of what the module holds
+  // (link/sections.js rawExports): nothing to enter, release, decode or count.
+  const rawExports = set(release.raw)
   // jz:values: the exports of value bindings (`export const K = 'abc'`,
   // `export let n`), each a function returning the binding's current value,
   // read as an accessor: a live binding the host cannot write, as an ES module's
@@ -1149,6 +1152,11 @@ export const wrap = (src, state) => {
   // allocates nothing; `begin` answers whether it may cross so (not inside
   // another call), `end` runs after it, a throw included.
   const plainLanes = (ie, ext, hostAbi) => !ext && !(hostAbi && (hostAbi.raw.size || hostAbi.tag.size || hostAbi.rest)) && !(ie && (ie.p.size || ie.t || ie.v))
+  // An export of `raw` whose every slot is a number's own and read (no lane to marshal, no result
+  // to decode, no slot to leave unasked) is handed out as it is: the engine's ToNumber is JS's,
+  // a NaN it returns is NaN, and the call can be written into the loop that makes it.
+  const asItIs = (name, ie, ext, hostAbi) => rawExports.has(name) && !ie && !ext &&
+    !(hostAbi && (hostAbi.raw.size || hostAbi.tag.size || hostAbi.val.size || hostAbi.skip.size || hostAbi.rest))
   const crossing = (fn, general, settle, begin, end, skip) => {
     const big = (x) => typeof x === 'bigint'
     const out = (r) => (typeof r === 'number' && r === r) || r === undefined ? r : settle(r)
@@ -1480,7 +1488,8 @@ export const wrap = (src, state) => {
         if (lastErrBitsWritable) lastErrBits.value = 0n   // a fresh call starts with no stale mark
         try { return result(fn(...a)) } catch (e) { decodeThrown(e) }
       }
-      all[name] = plainLanes(ie, ext, hostAbi) && !asyncMod ? crossing(fn, general, result, always, idle, hostAbi?.skip) : general
+      all[name] = asItIs(name, ie, ext, hostAbi) && !asyncMod ? fn
+        : plainLanes(ie, ext, hostAbi) && !asyncMod ? crossing(fn, general, result, always, idle, hostAbi?.skip) : general
     }
     return programExports(all)
   }
@@ -1528,8 +1537,9 @@ export const wrap = (src, state) => {
     }
     // Numbers only, and nothing for the host to release (the frame releases or
     // keeps by itself): the call crosses as it is, counted as one that runs.
-    all[name] = !rest && plainLanes(ie, ext, hostAbi) && !asyncMod && !(release && hostReleased.has(name))
-      ? crossing(fn, general, (ret) => typeof ret === 'bigint' && !(ie && ie.r) ? ret : exportRet(ret), running, ran, hostAbi?.skip) : general
+    all[name] = !rest && !asyncMod && asItIs(name, ie, ext, hostAbi) ? fn
+      : !rest && plainLanes(ie, ext, hostAbi) && !asyncMod && !(release && hostReleased.has(name))
+        ? crossing(fn, general, (ret) => typeof ret === 'bigint' && !(ie && ie.r) ? ret : exportRet(ret), running, ran, hostAbi?.skip) : general
   }
   // An export whose typed slots take other kinds in variants (`v`, hidden
   // exports of the same body) calls the one the arguments fit.

@@ -152,6 +152,76 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
  *  starts empty (module/core/reach.js; the walk from it, `__survive`, is
  *  exported by optimize/arena-rewind.js).
  *  `exportInner` maps each export name to the function its wrapper calls. */
+/** The exports whose call is a function of its arguments and of what the module holds, by name
+ *  (`raw` of `jz:release`): the exported function and all it calls write no memory, set no global,
+ *  throw nothing, call nothing through a table or a reference and reach no import. Such a call
+ *  leaves the host nothing to enter, release, decode or count, and an export of numbers alone
+ *  among them is handed out as it is (interop.js), a call of a nanosecond and a half where the
+ *  wrapper's is four to sixty. An instruction is read by its name: the numeric ones but a store or
+ *  an atomic one, the locals', a global's read and the control ones do nothing here; a call by
+ *  name is what its function is; any other name is an effect. */
+function rawExports(root) {
+  const FUNC = intern('func'), EXPORT = intern('export')
+  const funcs = new Map(), exported = []
+  for (let c = T.a[root]; c !== NONE; c = T.next[c]) {
+    if (T.op[c] === FUNC) {
+      funcs.set(text(T.a[c]), c)
+      for (let x = T.a[c]; x !== NONE; x = T.next[x]) if (T.op[x] === EXPORT) exported.push([text(T.a[x]), text(T.a[c])])
+    } else if (T.op[c] === EXPORT) {
+      const what = T.next[T.a[c]]
+      if (what !== NONE && T.op[what] === FUNC) exported.push([text(T.a[c]), text(T.a[what])])
+    }
+  }
+  // an instruction by its name: 0 does nothing here, 2 a call by name, 1 an effect
+  const QUIET = new Set(['func', 'param', 'result', 'local', 'export', 'local.get', 'local.set', 'local.tee', 'global.get',
+    'block', 'loop', 'if', 'then', 'else', 'br', 'br_if', 'br_table', 'return', 'select', 'drop', 'nop', 'unreachable'])
+  const kinds = new Map()
+  const kindOf = (op) => {
+    let k = kinds.get(op)
+    if (k === undefined) {
+      const name = T.syms[op]
+      k = name === 'call' || name === 'return_call' ? 2
+        : QUIET.has(name) || (/^(f64|f32|i32|i64|v128|[fi]\d+x\d+)\./.test(name) && !/\.store|\.atomic\./.test(name)) ? 0 : 1
+      kinds.set(op, k)
+    }
+    return k
+  }
+  // What a function does itself, and the functions it calls by name: read once, for every function
+  // a program export reaches through calls (a name the module does not define is an import, an
+  // effect). An effect is its callers' too, to a fixpoint: a verdict read off a function while
+  // one of its cycle is still being read would be that function's guess.
+  const info = new Map()
+  const read = (name) => {
+    let r = info.get(name)
+    if (r !== undefined) return r
+    const f = funcs.get(name)
+    info.set(name, r = { effect: f === undefined, calls: [] })
+    if (f !== undefined) walk(f, id => {
+      if (r.effect) return false
+      const k = T.op[id] < 0 ? 0 : kindOf(T.op[id])
+      if (k === 1) r.effect = true
+      else if (k === 2) r.calls.push(text(T.a[id]))
+    })
+    return r
+  }
+  const programs = exported.filter(([name]) => name !== null && !name.startsWith('"__jz_'))
+  const reached = [], todo = programs.map(([, fn]) => fn)
+  while (todo.length) {
+    const name = todo.pop()
+    if (info.has(name)) continue
+    const r = read(name)
+    reached.push(r)
+    if (!r.effect) for (const callee of r.calls) todo.push(callee)
+  }
+  for (let moved = true; moved;) {
+    moved = false
+    for (const r of reached) if (!r.effect && r.calls.some(callee => info.get(callee).effect)) { r.effect = true; moved = true }
+  }
+  const raw = []
+  for (const [name, fn] of programs) if (!info.get(fn).effect) raw.push(name.slice(1, -1))
+  return raw
+}
+
 export function releaseSection(root, { releasable, flagged: conditional, rewound, allocates }, exportInner, asked, numberResult) {
   const GLOBAL = intern('global'), FUNC = intern('func'), GLOBAL_SET = intern('global.set'), declared = new Set()
   for (let c = T.a[root]; c !== NONE; c = T.next[c]) if (T.op[c] === GLOBAL || T.op[c] === FUNC) declared.add(text(T.a[c]))
@@ -204,10 +274,11 @@ export function releaseSection(root, { releasable, flagged: conditional, rewound
     if (allocates(inner) && !rewound.has(inner)) host.push(name)
     if (asked?.has(inner) && allocates(inner)) ask.push(name)
   }
-  if (!release.length) return
+  const raw = rawExports(root)
+  if (!release.length && !raw.length) return
   const c = push(root, node(intern('@custom')))
   push(c, str('"jz:release"'))
-  push(c, bytes([...utf8.encode(JSON.stringify({ release, ...(flag.length && { flag }), ...(host.length && { host }), ...(ask.length && { ask }), ...(number.length && { number }) }))]))
+  push(c, bytes([...utf8.encode(JSON.stringify({ release, ...(flag.length && { flag }), ...(host.length && { host }), ...(ask.length && { ask }), ...(number.length && { number }), ...(raw.length && { raw }) }))]))
   if (flag.length && declared.has('$__esc')) {
     const e = push(root, node(intern('export')))
     push(e, str('"__jz_esc"'))

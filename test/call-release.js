@@ -9,7 +9,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, onWasi, ownedLevels } from './_matrix.js'
-import { oracle, jz } from './util.js'
+import { oracle, jz, compile } from './util.js'
 
 const CALLS = 2000
 // Heap growth over CALLS calls of `call`, after one call to settle first-call state.
@@ -258,13 +258,15 @@ for (const optimize of levels(2, 3, 'size'))
       export let kept = () => cache.cur === null ? -1 : cache.cur[1]
       export let fail = (n) => { const t = [n]; if (n < 0) throw new RangeError('below zero: ' + n); return t.length }
       export let churn = (n) => { const a = []; for (let i = 0; i < n; i++) a.push('c' + i + 'yyyyyyyyyyyyyyyy'); return a.length }`
-    const want = oracle(src), { exports, memory } = jz(src, { optimize })
+    const want = oracle(src), { exports, memory, instance } = jz(src, { optimize })
     // whatever is handed is a number as JS makes it one
     for (const [a, b] of [[2, 3], ['2', 3], [undefined, 1], [null, 1], [true, '0x10'], [{ valueOf: () => 7 }, [4]], [2], [2, 3, 4]])
       is(exports.mix(a, b), want.mix(a, b), `mix(${String(a)}, ${String(b)})`)
     let named = null
     try { exports.mix(1n, 2) } catch (e) { named = e }
-    ok(named instanceof TypeError && /BigInt argument at param 0 of mix\(\)/.test(named.message), 'a BigInt is refused by name: ' + named?.message)
+    // (by name where the host's function is called; where `mix` is the module's own, a store nothing
+    // reads dropped, the engine refuses it as it refuses `1n * 2`)
+    ok(named instanceof TypeError && (exports.mix === instance.exports.mix ? /BigInt/ : /BigInt argument at param 0 of mix\(\)/).test(named.message), 'a BigInt is refused: ' + named?.message)
     is(growth(memory, () => exports.mix(1, 2)), 0, `a temporary of the call goes with it at ${optimize}`)
     is(exports.none(), undefined, 'no result'); is(exports.count(), 1)
     // a result that is no number takes the general decoding
@@ -290,18 +292,23 @@ for (const optimize of levels(2, 3, 'size'))
 // arguments and a list of lanes a call.
 for (const optimize of levels(2, 3, 'size'))
   test(`call release: four to eight numbers cross as three do, at ${optimize}`, () => {
-    const src = `const st = new Float64Array(4)
-      export let four = (a, b, c, d) => { st[0] = a * b + c * d; return st[0] }
-      export let five = (x, c0, c1, c2, c3) => ((c3 * x + c2) * x + c1) * x + c0
-      export let six = (a, b, c, d, e, f) => a - b + c * d - e / f
-      export let seven = (a, b, c, d, e, f, g) => a + b * c + d * e + f * g
-      export let eight = (a, b, c, d, e, f, g, h) => a + b * c + d * e + f * g * h
-      export let unread = (a, b, c, skipped, e) => a * b + c * e
+    // (each stores what `last` reads: a call that only computes is handed out as the module's own
+    // function, the test after this one, and crosses through nothing)
+    const src = `const st = new Float64Array(8)
+      export let four = (a, b, c, d) => { st[4] = a * b + c * d; return st[4] }
+      export let five = (x, c0, c1, c2, c3) => { st[5] = ((c3 * x + c2) * x + c1) * x + c0; return st[5] }
+      export let six = (a, b, c, d, e, f) => { st[6] = a - b + c * d - e / f; return st[6] }
+      export let seven = (a, b, c, d, e, f, g) => { st[7] = a + b * c + d * e + f * g; return st[7] }
+      export let eight = (a, b, c, d, e, f, g, h) => { st[0] = a + b * c + d * e + f * g * h; return st[0] }
+      export let last = (k) => st[k & 7]
+      export let unread = (a, b, c, skipped, e) => { st[1] = a * b + c * e; return st[1] }
       export let pick = (a, b, c, d) => a * b + c * d > 9 ? 'a string too long to pack into its box' : a * 1 > 0 ? [a * 1, d * 1] : NaN
       export let fail = (a, b, c, d) => { const t = [a * 1]; if (d * 1 < 0) throw new RangeError('below zero: ' + (d * 1)); return t.length + b * c }`
-    const want = oracle(src), { exports, memory } = jz(src, { optimize })
+    const want = oracle(src), { exports, memory, instance } = jz(src, { optimize })
     const names = ['four', 'five', 'six', 'seven', 'eight']
     for (const name of names) is(exports[name].length, want[name].length, `${name}.length`)
+    for (const name of names) ok(exports[name] !== instance.exports[name], `${name} is called through the host's function`)
+    is(exports.four(2, 3, 4, 5), 26); is(exports.last(4), 26, 'what a call stored is read by the next')
     // whatever is handed is the number JS makes of it (the slots are numbers by the body's arithmetic);
     // a slot left out is undefined, one too many is not read
     const lists = [[1.5, 2, 3, 4, 5, 6, 7, 8], ['2', 3, true, null, undefined, '0x10', { valueOf: () => 7 }, [4]], [1, 2], [],
@@ -323,6 +330,67 @@ for (const optimize of levels(2, 3, 'size'))
       is(exports.fail(1, 2, 3, i), want.fail(1, 2, 3, i), 'the call after it returns')
     }
     is(growth(memory, () => exports.four(1, 2, 3, 4)), 0, `a call of four keeps nothing at ${optimize}`)
+  })
+
+// An export whose call is a function of its arguments and of what the module holds leaves the
+// host nothing to enter, release, decode or count (link/sections.js rawExports, `raw` of
+// jz:release): where its slots are all numbers, each read, the host has the module's own
+// function (interop.js `asItIs`), and the engine calls it as it calls any function of its own.
+for (const optimize of levels(0, 2, 3, 'size'))
+  test(`call release: a pure export of numbers is the module's own function, at ${optimize}`, () => {
+    let poked = 0
+    const src = `import { poke } from 'host'
+      const tab = new Float64Array(8); for (let i = 0; i < 8; i++) tab[i] = i * 1.5
+      let hits = 0
+      const fns = [x => x * 2, x => x + 1]
+      export let pure = (a, b) => a * b + tab[3]
+      export let trig = (x) => Math.sin(x) * 0.5 + x ** 1.5
+      export let rec = (n) => { n = +n; return n < 2 ? n : rec(n - 1) + rec(n - 2) }
+      export let wide = (a, b, c, d, e, f, g, h, i) => a + b * c + d * e + f * g + h * i
+      export let read = () => tab[0]
+      export let stores = (a) => { tab[0] = a; return a * 2 }
+      export let counts = (a) => { hits++; return a + hits }
+      export let throws = (a) => { if (a < 0) throw new RangeError('below zero'); return a * 2 }
+      export let fills = (v) => { tab.fill(v * 1); return tab[5] }
+      export let picks = (i, x) => fns[i & 1](x)
+      export let asks = (a) => poke(a * 1) * 2
+      export let unread = (a, skipped) => a * 2
+      export let boxed = (a) => a > 0 ? 'positive' : a * 1
+      export let stamp = () => performance.now() >= 0 ? 1 : 0
+      // two functions that call each other, one of them storing after its call of the other: an
+      // export that reaches either reaches the store, whichever of them is read first
+      const odd = (n) => { const r = n <= 0 ? 0 : even(n - 1); tab[6] = n; return r }
+      const even = (n) => n <= 0 ? 1 : odd(n - 1)
+      export let odds = (n) => odd(n) + 0.5
+      export let evens = (n) => even(n) + 0.25
+      export let sixth = () => tab[6]`
+    const host = { poke: (x) => { poked++; return x + 1 } }
+    const want = new Function('poke', src.replace(/^import.*$/m, '').replace(/export let (\w+) =/g, 'const $1 =') +
+      '\nreturn { pure, trig, rec, wide, read, stores, counts, throws, fills, picks, asks, unread, boxed, stamp, odds, evens, sixth }')(host.poke)
+    const { exports, instance } = jz(src, { optimize, imports: { host } }), own = instance.exports
+    const named = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src, { optimize, imports: { host } })), 'jz:release')[0])).raw
+    // what the link names: no store, no global written, no throw, no call through the table, no import reached
+    for (const name of ['pure', 'trig', 'rec', 'wide', 'read', 'unread', 'boxed']) ok(named.includes(name), `${name} is named at ${optimize}`)
+    for (const name of ['stores', 'counts', 'throws', 'fills', 'picks', 'asks', 'stamp', 'odds', 'evens']) ok(!named.includes(name), `${name} is not named at ${optimize}`)
+    // what the host is handed: of those named, the ones with nothing to marshal, decode or leave unasked
+    for (const name of ['pure', 'trig', 'rec', 'wide', 'read']) is(exports[name], own[name], `${name}: the module's own function at ${optimize}`)
+    for (const name of ['stores', 'counts', 'throws', 'fills', 'picks', 'asks', 'unread', 'boxed']) ok(exports[name] !== own[name], `${name}: called through the host's function at ${optimize}`)
+    const near = (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-12 * Math.abs(b)
+    for (const [a, b] of [[2, 3], ['2', 3], [undefined, 1], [null, 1], [true, '0x10'], [{ valueOf: () => 7 }, [4]], [2], [NaN, 2]])
+      is(exports.pure(a, b), want.pure(Number(a), Number(b)), `pure(${String(a)}, ${String(b)})`)
+    for (const x of [0.3, -2.5, 1e9, NaN]) ok(near(exports.trig(x), want.trig(x)), `trig(${x}): ${exports.trig(x)} and ${want.trig(x)}`)
+    is(exports.rec(15), want.rec(15)); is(exports.wide(1, 2, 3, 4, 5, 6, 7, 8, 9), want.wide(1, 2, 3, 4, 5, 6, 7, 8, 9))
+    is(exports.stores(4.5), want.stores(4.5)); is(exports.read(), want.read(), 'the store is read by the export handed out as it is')
+    is(exports.counts(1), want.counts(1)); is(exports.counts(1), want.counts(1))
+    is(exports.fills(2.5), want.fills(2.5)); is(exports.picks(1, 5), want.picks(1, 5)); is(exports.asks(3), want.asks(3)); is(poked, 2, 'the import ran once a side')
+    is(exports.unread(2, { valueOf: () => { throw new Error('asked') } }), 4, 'an unread slot asks its argument nothing')
+    is(exports.boxed(1), want.boxed(1)); is(exports.boxed(-2), want.boxed(-2)); is(exports.stamp(), 1)
+    for (const n of [5, 4]) { is(exports.odds(n), want.odds(n)); is(exports.sixth(), want.sixth()); is(exports.evens(n), want.evens(n)); is(exports.sixth(), want.sixth()) }
+    let thrown = null
+    try { exports.throws(-1) } catch (e) { thrown = e }
+    ok(thrown instanceof RangeError && thrown.message === 'below zero', 'the error the module threw: ' + thrown?.message)
+    // a BigInt at a number's slot is the engine's own refusal there, as `1n * 2` is JS's
+    throws(() => exports.pure(1n, 2), TypeError, 'a BigInt is refused')
   })
 
 test('call release: a call of numbers made while another runs tells it what it kept', () => {
