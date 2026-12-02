@@ -419,6 +419,8 @@ const codec = (mem, src) => {
     // over what the host made or was handed, and the bytes the last compaction
     // kept, which the next waits to see doubled.
     pin: 0, live: 0, calls: 0, busy: false,
+    epoch: 0,     // the resets so far: a buffer the host staged in the memory before one is freed by it
+    general: 0,   // the calls that took the general path, their arguments marshalled one by one
     pinAt: 0,   // the end of the highest block a decode handed the host as a view or a closure
     fns: 0,     // closures decoded, so an object read with its methods is known to carry some
     // the views the module left on host objects (`__ext_set`); the class instances
@@ -430,7 +432,7 @@ const codec = (mem, src) => {
   // The compiled reset owns the post-init mark and durable state; a memory of
   // no module rewinds. What the host held by address (views it was handed,
   // class instances) names storage a reset frees.
-  S.reset = () => { S.hostViews = new WeakMap(); S.handles = new WeakMap(); S.instances = new Map(); S.pin = 0; S.live = 0; S.calls = 0; S.clear(); S.pinReset?.() }
+  S.reset = () => { S.epoch++; S.hostViews = new WeakMap(); S.handles = new WeakMap(); S.instances = new Map(); S.pin = 0; S.live = 0; S.calls = 0; S.clear(); S.pinReset?.() }
 
   // A block with the module's 16-byte header (`__alloc_hdr`: properties, length,
   // capacity), at its data's offset
@@ -1509,6 +1511,109 @@ export const wrap = (src, state) => {
     return programExports(all)
   }
   const memWrapVal = mem.wrapVal.bind(mem)
+  // ── Typed lanes ────────────────────────────────────────────────────────────
+  // An export of numbers and typed arrays that keeps nothing it is handed and leaves the host
+  // nothing to release (`release`, neither `flag` nor one of `host`): its arrays are all the
+  // marshalling a call needs. The lanes: for each array its slot, its kind and whether the
+  // body writes it; null for any other export.
+  const stagedLanes = (name, fn, ie, ext, hostAbi) => {
+    if (!ie || !ie.t || ie.m || ext || hostAbi || asyncMod || fn.length > 8) return null
+    if (!releases.has(name) || flagged.has(name) || hostReleased.has(name)) return null
+    const lanes = []
+    for (const i of ie.p) {
+      // (a slot that takes any array, `Array+`, names no kind)
+      const t = ie.t[i], kind = t ? KINDS[t.replace('+', '')] : null, C = kind && !(kind.code & 16) ? ctorOf(kind) : null
+      if (!C) return null
+      lanes.push({ i, C, code: kind.code, stride: kind.stride, writes: t.endsWith('+'), off: 0, cap: -1, bytes: -1, box: 0n, view: null, host: null, own: 0n })
+    }
+    return lanes.length ? lanes : null
+  }
+  // The call of such an export, where no other call runs around it: each array is copied into
+  // the buffer the host keeps in the module's memory for its slot, the export is called on
+  // those, and each one the body writes is copied back. A slot's buffer is made where no call
+  // runs, so it stands below every call's mark and under the pin; it is doubled when an
+  // argument outgrows it and made again after a reset (`epoch`). A buffer of the module's own
+  // (`memory.Float64Array(n)`, by its handle) is the storage itself: nothing is copied. A call
+  // allocates nothing, on either side. An argument list that is not numbers, host arrays of
+  // the slots' own kinds (each at one slot, none a view of this memory) and such handles takes
+  // the general path, where each such case has its own answer.
+  const staged = (fn, general, lanes, decoded) => {
+    const n = fn.length, a = new Array(n).fill(0), at = new Array(n).fill(null)
+    for (const s of lanes) at[s.i] = s
+    // A handle of the slot's kind that owns its storage (no view of another's): asked once a
+    // handle, which is the one a slot saw last on every call after.
+    const own = (s, x) => x === s.own || isBox(x) && type(x) === PTR.TYPED && aux(x) === s.code && ((s.own = x), true)
+    let epoch = mem.epoch, buf = mem.buffer
+    // (a memory that grew has another buffer, its old one detached and of no bytes; a shared
+    // one's old buffer keeps its bytes, so it is asked each time)
+    const shared = typeof SharedArrayBuffer !== 'undefined' && buf instanceof SharedArrayBuffer
+    const buffer = () => !shared && buf.byteLength !== 0 ? buf : (buf = mem.buffer)
+    const stage = (s, x) => {
+      const len = x.length, bytes = len * s.stride
+      if (bytes > s.cap) {
+        const cap = Math.max(bytes, 2 * s.cap, 64), raw = mem.alloc(16 + cap), m = new DataView(buffer())
+        m.setBigInt64(raw, 0n, true); m.setInt32(raw + 12, cap, true)
+        s.off = raw + 16; s.cap = cap; s.bytes = -1; s.box = ptr(3, s.code, s.off)
+      }
+      if (bytes !== s.bytes) { new DataView(buffer()).setInt32(s.off - 8, bytes, true); s.bytes = bytes; s.view = null }
+      if (s.view === null || s.view.byteLength !== bytes) s.view = new s.C(buffer(), s.off, len)
+      s.view.set(x)
+      s.host = x
+      return s.box
+    }
+    // A result that is no Number: an argument's own array where the body returns its buffer,
+    // a number in its bits (most of what a decoded result is: an element read), or the value
+    // the general path would decode, which the frame did not allocate (it releases its own).
+    const result = (ret) => {
+      if (typeof ret !== 'bigint') return ret
+      for (let k = 0; k < lanes.length; k++) if (lanes[k].host !== null && ret === lanes[k].box) return lanes[k].host
+      if (!decoded) return ret
+      const f = i64ToF64(ret)
+      return f === f ? f : exportRet(ret)
+    }
+    const unstage = (copy) => {
+      for (let k = 0; k < lanes.length; k++) {
+        const s = lanes[k], x = s.host
+        s.host = null
+        if (x === null || !copy || !s.writes) continue
+        if (s.view.byteLength !== s.bytes) s.view = new s.C(buffer(), s.off, s.bytes / s.stride)
+        setPrefix(x, s.view)
+      }
+    }
+    return Object.defineProperty((a0, a1, a2, a3, a4, a5, a6, a7) => {
+      if (depth !== 0) return general(a0, a1, a2, a3, a4, a5, a6, a7)
+      a[0] = a0; a[1] = a1; a[2] = a2; a[3] = a3
+      if (n > 4) { a[4] = a4; a[5] = a5; a[6] = a6; a[7] = a7 }
+      const b = buffer()
+      let plain = true
+      for (let i = 0; plain && i < n; i++) {
+        const x = a[i], s = at[i]
+        if (s === null) plain = typeof x === 'number' && x === x
+        else if (typeof x === 'bigint') plain = own(s, x)
+        else {
+          plain = x instanceof s.C && x.buffer !== b
+          for (let j = 0; plain && j < i; j++) if (a[j] === x) plain = false
+        }
+      }
+      if (!plain) { a.fill(0); return general(a0, a1, a2, a3, a4, a5, a6, a7) }
+      if (epoch !== mem.epoch) { epoch = mem.epoch; for (const s of lanes) { s.cap = -1; s.bytes = -1; s.view = null } }
+      for (let k = 0; k < lanes.length; k++) { const s = lanes[k], x = a[s.i]; if (typeof x !== 'bigint') a[s.i] = stage(s, x) }
+      running()
+      let threw = true
+      try {
+        const ret = n === 1 ? fn(a[0]) : n === 2 ? fn(a[0], a[1]) : n === 3 ? fn(a[0], a[1], a[2]) : n === 4 ? fn(a[0], a[1], a[2], a[3])
+          : n === 5 ? fn(a[0], a[1], a[2], a[3], a[4]) : n === 6 ? fn(a[0], a[1], a[2], a[3], a[4], a[5])
+          : n === 7 ? fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6]) : fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
+        threw = false
+        const out = typeof ret === 'number' ? (ret === ret ? ret : NaN) : result(ret)
+        unstage(true)
+        return out
+      } catch (error) {
+        unstage(false)
+        decodeThrown(error)
+      } finally { ran(threw) }
+    }, 'length', { value: n, configurable: true })
+  }
   // A rest element: a handle as it is, a BigInt boxed where the export's
   // `rest` evidence allows, else refused.
   const restElemArg = (hostAbi, name) => (x) => {
@@ -1533,6 +1638,7 @@ export const wrap = (src, state) => {
       return a
     }
     const general = (...args) => {
+      mem.general++
       const writeBack = [], mark = enter(flag)
       let returned = false, scalar = !numeric
       try {
@@ -1552,7 +1658,9 @@ export const wrap = (src, state) => {
     }
     // Numbers only, and nothing for the host to release (the frame releases or
     // keeps by itself): the call crosses as it is, counted as one that runs.
+    const lanes = rest ? null : stagedLanes(name, fn, ie, ext, hostAbi)
     all[name] = !rest && asItIs(name, ie, ext, hostAbi) ? fn
+      : lanes ? staged(fn, general, lanes, !!ie.r)
       : !rest && plainLanes(ie, ext, hostAbi) && !asyncMod && !(release && hostReleased.has(name))
         ? crossing(fn, general, (ret) => typeof ret === 'bigint' && !(ie && ie.r) ? ret : exportRet(ret), running, ran, hostAbi?.skip) : general
   }
@@ -1561,7 +1669,9 @@ export const wrap = (src, state) => {
   for (const [name, ie] of i64Exp) {
     if (!ie.v || !all[name]) continue
     const cands = [...ie.v, name].filter(n => all[n])
-    all[name] = kindDispatch(name, cands.map(n => [all[n], slotsOf(i64Exp.get(n)), writesOf(i64Exp.get(n))]))
+    // (the origin's own count of parameters where each candidate takes at most eight, none a rest: the call is then written out)
+    const arity = cands.every(n => !restFuncs.has(n) && realInst.exports[n].length <= 8) ? realInst.exports[name].length : -1
+    all[name] = kindDispatch(name, cands.map(n => [all[n], slotsOf(i64Exp.get(n)), writesOf(i64Exp.get(n))]), arity)
     for (const n of ie.v) delete all[n]
   }
   if (classes) hostClasses(classes, all, fnOf, mem)
@@ -1675,18 +1785,53 @@ const fitOf = (kind, ctor, inPlace) => kind === ctor ? 0
 // so it costs no less, and the same only where the open slot's argument is exactly its kind:
 // a typed array of a kind runs the body typed for it, and nothing is converted for a slot that
 // is open elsewhere (narrow/param-abi.js, the exact variants).
-const kindDispatch = (name, cands) => (...args) => {
-  let best = null, cost = Infinity
-  for (const [fn, slots, writes] of cands) {
+const kindDispatch = (name, cands, arity = -1) => {
+  // Each candidate's typed slots with their constructors: host arrays of one candidate's own
+  // kinds at every slot are that candidate's, the first such in the order given (the fit of
+  // no cost, below), asked by each argument's constructor with no name read off it.
+  // A buffer of the module's own comes as its handle, whose kind is in its bits: the handle a
+  // slot of a candidate fit last (`boxes`) fits it again.
+  const exact = cands.map(([fn, slots]) => ({ fn, at: slots.map(([i]) => i), ctors: slots.map(([, ctor]) => globalThis[ctor]), boxes: slots.map(() => null) }))
+  const fits = (e, k, x) => typeof x === 'bigint' ? x === e.boxes[k] : x != null && e.ctors[k] !== undefined && x.constructor === e.ctors[k]
+  // Where every candidate takes at most eight parameters and none a rest (`arity`, the
+  // origin's count), the call is written out: no list of the arguments is made.
+  if (arity >= 0) {
+    const sel = (i, a0, a1, a2, a3, a4, a5, a6, a7) => i === 0 ? a0 : i === 1 ? a1 : i === 2 ? a2 : i === 3 ? a3 : i === 4 ? a4 : i === 5 ? a5 : i === 6 ? a6 : a7
+    return Object.defineProperty((a0, a1, a2, a3, a4, a5, a6, a7) => {
+      for (let c = 0; c < exact.length; c++) {
+        const e = exact[c], at = e.at
+        let k = 0
+        while (k < at.length && fits(e, k, sel(at[k], a0, a1, a2, a3, a4, a5, a6, a7))) k++
+        if (k === at.length) return e.fn(a0, a1, a2, a3, a4, a5, a6, a7)
+      }
+      return fitting(a0, a1, a2, a3, a4, a5, a6, a7)
+    }, 'length', { value: arity, configurable: true })
+  }
+  return (...args) => {
+    for (let c = 0; c < exact.length; c++) {
+      const e = exact[c], at = e.at
+      let k = 0
+      while (k < at.length && fits(e, k, args[at[k]])) k++
+      if (k === at.length) return e.fn(...args)
+    }
+    return fitting(...args)
+  }
+  function fitting(...args) {
+  let best = null, cost = Infinity, pick = -1
+  for (let n = 0; n < cands.length; n++) {
+    const [fn, slots, writes] = cands[n]
     let c = 0
     for (const [i, ctor, inPlace] of slots) {
       const f = fitOf(argKind(args[i]), ctor, readBack(args, i, inPlace, writes))
       if (f < 0) { c = Infinity; break }
       c += f
     }
-    if (c < cost) { best = fn; cost = c; if (!c) break }
+    if (c < cost) { best = fn; cost = c; pick = n; if (!c) break }
   }
-  if (best) return best(...args)
+  if (best) {
+    if (cost === 0) exact[pick].at.forEach((i, k) => { if (typeof args[i] === 'bigint') exact[pick].boxes[k] = args[i] })
+    return best(...args)
+  }
   // Name the argument no variant takes, by the origin's slots.
   const origin = cands[cands.length - 1]
   for (const [i, , k] of origin[1]) {
@@ -1697,6 +1842,7 @@ const kindDispatch = (name, cands) => (...args) => {
       throw new TypeError(`jz: ${name}() stores into argument ${i} and reads it back, so it takes a Float64Array, a Float32Array or an Array (got ${kind})`)
   }
   throw new TypeError(`jz: ${name}() stores into arguments and reads them back; pass them as one kind, all Float32Array or all Float64Array or Array`)
+  }
 }
 
 // Host-call return marshalling shared by opts.imports wrappers, __ext_invoke and

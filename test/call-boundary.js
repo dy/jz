@@ -11,6 +11,7 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, belowOpt, onWasi, ownedLevels } from './_matrix.js'
 import { oracle, jz, compile } from './util.js'
+import { codecOf } from '../interop.js'
 
 const src = `
 export let readBack = (a) => { a[0] = 0.1; a[1] = 1.5; a[2] = 300; return a[0] + a[1] + a[2] }
@@ -447,7 +448,6 @@ test('call boundary: an exported parameter a call inside passes a string is that
 // array ran the body that asks each element what it is. What says text is an element used as
 // one (param-numeric.js elemText): compared with a string, joined to one, asked its code.
 test('call boundary: a kernel bounded by its array\'s length has a body for each kind', () => {
-  if (onWasi()) return
   const src = `
     export let lowpass = (x) => { for (let i = 1; i < x.length; i++) x[i] = x[i] * 0.3 + x[i - 1] * 0.7; return x[x.length - 1] }
     export let accum = (x) => { for (let i = 1; i < x.length; i++) x[i] += x[i - 1] }
@@ -477,4 +477,202 @@ test('call boundary: a kernel bounded by its array\'s length has a body for each
   }
   for (const name of ['join', 'concat', 'lengths', 'listed']) for (const arg of ['abc', ['x', 'yz']]) is(exports[name](arg), want[name](arg), `${name}(${JSON.stringify(arg)})`)
   is(exports.charAt('abc', 1), want.charAt('abc', 1)); is(exports.charAt('abc', 7), want.charAt('abc', 7))
+})
+
+// ── Typed lanes ──────────────────────────────────────────────────────────────
+// A block-processing export called with host buffers, `process(inp, out, gain)` once a block:
+// the general path made a copy of each array in the module's memory, a handle, a mark and a
+// list a call, 450 to 900 ns before the kernel ran. An export of numbers and typed arrays that
+// keeps nothing takes its arrays through one buffer a slot the host keeps in the module's
+// memory (interop.js `staged`): a call allocates nothing on either side. Whatever is no host
+// array of a slot's own kind takes the general path, with the answer it had.
+const blocks = `
+let y1 = 0
+const kept = []
+export let gain = (inp, out, g) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] * g }
+export let scale = (buf, g) => { for (let i = 0; i < buf.length; i++) buf[i] *= g }
+export let onepole = (inp, out, a) => { let y = y1; for (let i = 0; i < inp.length; i++) { y += a * (inp[i] - y); out[i] = y } y1 = y }
+export let peak = (inp) => { let m = 0; for (let i = 0; i < inp.length; i++) { const v = Math.abs(inp[i]); if (v > m) m = v } return m }
+export let mix = (a, b, out, ka, kb) => { for (let i = 0; i < out.length; i++) out[i] = a[i] * ka + b[i] * kb; return out.length }
+export let firstNeg = (inp, out) => { for (let i = 0; i < inp.length; i++) { if (inp[i] < 0) throw 7; out[i] = inp[i] + 1 } return 1 }
+export let keep = (n) => { kept.push([n, n + 1]); return kept.length }
+export let keptSum = () => { let s = 0; for (let i = 0; i < kept.length; i++) s += kept[i][0] + kept[i][1]; return s }
+export let tally = (s, c) => { let n = 0; for (let i = 0; i < s.length; i++) if (s[i] === 'a') n++; return n + c }
+export let largest = (a) => { let m = a[0]; for (let i = 1; i < a.length; i++) if (a[i] > m) m = a[i]; return m }
+export let lead = (x, n) => { let m = x[0]; for (let i = 1; i < n; i++) if (x[i] > m) m = x[i]; x[0] = m; return x }
+export let wide = (x, a, b, c, d, e, f, g, h) => { for (let i = 0; i < x.length; i++) x[i] = x[i] * a + b; return c + d + e + f + g + h }
+export let doubled = (x, n) => { const t = []; for (let i = 0; i < n; i++) t.push(x[i] * 2); let s = 0; for (let i = 0; i < t.length; i++) s += t[i]; return s }
+`
+const sine = (C, n, k = 0.37) => { const a = new C(n); for (let i = 0; i < n; i++) a[i] = Math.sin(i * k) * 0.9; return a }
+
+for (const optimize of levels(2, 3, 'size'))
+  test(`call boundary: a block export's host arrays cross through the host's buffers, at ${optimize}`, () => {
+    const want = oracle(blocks), { exports, memory } = jz(blocks, { optimize }), codec = codecOf(memory)
+    const calls0 = codec.general
+    for (const C of [Float64Array, Float32Array]) {
+      // (lengths that grow, shrink and grow past the buffer made first: 64 bytes, then doubled)
+      for (const n of [8, 0, 1, 7, 128, 9, 1024, 64, 4096, 4095]) {
+        const a = sine(C, n), b = sine(C, n, 0.11), tag = `${C.name} of ${n}`
+        const o1 = new C(n), o2 = new C(n)
+        exports.gain(a, o1, 0.5); want.gain(a, o2, 0.5); is([...o1], [...o2], `gain: ${tag}`)
+        const s1 = a.slice(), s2 = a.slice()
+        exports.scale(s1, 0.999); want.scale(s2, 0.999); is([...s1], [...s2], `scale: ${tag}`)
+        exports.onepole(a, o1, 0.1); want.onepole(a, o2, 0.1); is([...o1], [...o2], `onepole: ${tag}`)
+        is(exports.peak(a), want.peak(a), `peak: ${tag}`)
+        is(exports.mix(a, b, o1, 0.25, 0.75), want.mix(a, b, o2, 0.25, 0.75), `mix: ${tag}`); is([...o1], [...o2], `mix's output: ${tag}`)
+        is([...a], [...sine(C, n)], `an array the body only reads is as it was: ${tag}`)
+      }
+      // an output longer and shorter than its input: what the body leaves alone stays the host's
+      const a = sine(C, 16), long1 = new C(24).fill(3), long2 = new C(24).fill(3), short1 = new C(8).fill(3), short2 = new C(8).fill(3)
+      exports.gain(a, long1, 2); want.gain(a, long2, 2); is([...long1], [...long2], `a longer output: ${C.name}`)
+      exports.gain(a, short1, 2); want.gain(a, short2, 2); is([...short1], [...short2], `a shorter output: ${C.name}`)
+      // a part of a host buffer
+      const whole1 = sine(C, 32), whole2 = sine(C, 32)
+      exports.scale(whole1.subarray(8, 20), 3); want.scale(whole2.subarray(8, 20), 3); is([...whole1], [...whole2], `a subarray: ${C.name}`)
+    }
+    is(codec.general, calls0, 'none of those calls took the general path')
+    // A result that is an element, or none where there is none, and the argument itself, which
+    // is the host's own array: bodies typed for the argument's kind alone, which the size tier
+    // does not make (there the call is a general one, with the same answers).
+    for (const C of [Float64Array, Float32Array]) for (const n of [0, 1, 9, 128]) {
+      const a = sine(C, n), l1 = a.slice(), l2 = a.slice()
+      is(exports.largest(a), want.largest(a), `largest: ${C.name} of ${n}`)
+      is(exports.lead(l1, n), l1, `lead answers its argument: ${C.name} of ${n}`); want.lead(l2, n); is([...l1], [...l2], `lead: ${C.name} of ${n}`)
+    }
+    if (optimize !== 'size') is(codec.general, calls0, 'nor did those')
+    // nine parameters are past what a call is written out for: the general path, by the kind
+    for (const C of [Float64Array, Float32Array]) {
+      const w1 = sine(C, 9), w2 = sine(C, 9)
+      is(exports.wide(w1, 2, 1, 3, 4, 5, 6, 7, 8), want.wide(w2, 2, 1, 3, 4, 5, 6, 7, 8), `wide(${C.name})`); is([...w1], [...w2], `wide's array (${C.name})`)
+    }
+    is(exports.gain.length, 3, 'an export chosen by its arguments\' kinds has its own count of parameters')
+    const calls1 = codec.general
+    // nothing is allocated for a call once its buffers hold the longest argument
+    const a = sine(Float64Array, 4096), o = new Float64Array(4096), used = memory.used
+    for (let i = 0; i < 64; i++) { exports.gain(a, o, 0.5); exports.scale(o, 2); exports.peak(o) }
+    is(memory.used, used, 'sixty-four blocks keep nothing')
+    is(codec.general, calls1, 'and are staged')
+    // (a kernel that allocates as it runs keeps nothing either, whichever path the lists give it)
+    is(exports.doubled(a, 64), want.doubled(a, 64))
+    const after = memory.used
+    for (let i = 0; i < 64; i++) exports.doubled(a, 64)
+    is(memory.used, after, 'nor do sixty-four calls of a kernel that allocates')
+  })
+
+test('call boundary: what is no host array of the slot\'s kind crosses as it did', () => {
+  const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
+  const general = (call, what) => { const before = codec.general; const r = call(); ok(codec.general > before, `${what} takes the general path`); return r }
+  // one array at two slots is one array in the module, as it is one in JavaScript
+  const twice1 = sine(Float64Array, 16), twice2 = sine(Float64Array, 16)
+  general(() => exports.gain(twice1, twice1, 0.5), 'one array at two slots'); want.gain(twice2, twice2, 0.5); is([...twice1], [...twice2], 'one array at two slots')
+  // a plain array and an array of another kind are converted, and take their numbers back
+  const plain1 = [1, 2, 3, 4], plain2 = [1, 2, 3, 4]
+  general(() => exports.scale(plain1, 0.5), 'a plain array'); want.scale(plain2, 0.5); is(plain1, plain2, 'a plain array')
+  const ints = new Int16Array([100, -200, 300])
+  is(general(() => exports.peak(ints), 'an array of another kind'), want.peak(ints), 'an array of another kind')
+  // a number that is none
+  const a = sine(Float64Array, 8), o1 = new Float64Array(8), o2 = new Float64Array(8)
+  general(() => exports.gain(a, o1, '0.5'), 'a string where a number goes'); want.gain(a, o2, '0.5'); is([...o1], [...o2], 'a string where a number goes')
+  general(() => exports.gain(a, o1), 'a number left out'); want.gain(a, o2); is([...o1], [...o2], 'a number left out')
+  general(() => exports.gain(a, o1, NaN), 'NaN'); want.gain(a, o2, NaN); is([...o1], [...o2], 'NaN')
+  throws(() => exports.gain(a, o1, 1n), /BigInt argument at param 2 of gain\(\)/, 'a BigInt is refused by name')
+  // a slot that takes any array (its element is compared with a string) is no typed lane
+  const nums = new Float64Array([1, 2, 3])
+  is(general(() => exports.tally(nums, 1), 'a slot that takes any array'), want.tally(nums, 1), 'a slot that takes any array')
+  is(exports.tally(['a', 'b', 'a'], 1), want.tally(['a', 'b', 'a'], 1))
+  // a view of the module's own memory
+  const box = memory.Float64Array([1, 2, 3, 4]), view = memory.read(box)
+  is(general(() => exports.peak(view), 'a view of the module\'s memory'), 4, 'a view of the module\'s memory')
+  // the staged path again, after all of those
+  const before = codec.general
+  exports.gain(a, o1, 0.25); want.gain(a, o2, 0.25); is([...o1], [...o2], 'a staged call after them'); is(codec.general, before, 'which is staged')
+})
+
+test('call boundary: a staged call that throws writes nothing back, and the next is whole', () => {
+  const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
+  const good = sine(Float64Array, 12).map(Math.abs), bad = good.slice(); bad[5] = -1
+  const o1 = new Float64Array(12).fill(9), o2 = new Float64Array(12).fill(9)
+  is(exports.firstNeg(good, o1), want.firstNeg(good, o2)); is([...o1], [...o2], 'a call that returns')
+  o1.fill(9)
+  let thrown = null
+  try { exports.firstNeg(bad, o1) } catch (e) { thrown = e }
+  is(thrown, 7, 'the value the module threw')
+  is([...o1], new Array(12).fill(9), 'the output is as it was')
+  is(exports.firstNeg(good, o1), want.firstNeg(good, o2)); is([...o1], [...o2], 'the call after it')
+})
+
+test('call boundary: a reset frees the host\'s buffers, and the next call makes them again', () => {
+  const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
+  const a = sine(Float64Array, 256), o1 = new Float64Array(256), o2 = new Float64Array(256)
+  exports.gain(a, o1, 0.5)
+  memory.reset()
+  // what the module allocates after the reset stands where the buffers stood
+  for (let i = 0; i < 40; i++) { exports.keep(i); want.keep(i) }
+  const before = codec.general
+  exports.gain(a, o1, 0.75); want.gain(a, o2, 0.75); is([...o1], [...o2], 'the call after a reset')
+  is(codec.general, before, 'is staged')
+  is(exports.keptSum(), want.keptSum(), 'and wrote over nothing the module made since')
+  exports.onepole(a, o1, 0.2); want.onepole(a, o2, 0.2); is([...o1], [...o2], 'another slot\'s buffer')
+  is(exports.keptSum(), want.keptSum())
+})
+
+// A buffer of the module's own, passed by its handle, is the storage itself: nothing is copied
+// in or back, and the same call staged for host arrays takes it as it is.
+test('call boundary: a buffer of the module\'s own crosses as itself', () => {
+  const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
+  for (const C of [Float64Array, Float32Array]) {
+    const a = sine(C, 128), o = new C(128), o1 = new C(128), twice = a.slice()
+    const hin = memory[C.name](a), hout = memory[C.name](128), h2 = memory[C.name](twice)
+    const calls = codec.general
+    const round = (n) => {
+      exports.gain(hin, hout, 0.5); want.gain(a, o, 0.5); is([...memory.read(hout)], [...o], `gain on ${C.name} buffers, round ${n}`)
+      is(exports.peak(hout), want.peak(o), 'a result'); is([...memory.read(hin)], [...a], 'the input is as it was')
+      // one buffer at two slots is one buffer, as one array is in JavaScript
+      exports.gain(h2, h2, 3); want.gain(twice, twice, 3); is([...memory.read(h2)], [...twice], 'one buffer at two slots')
+      // a host array beside a buffer
+      exports.gain(hin, o1, 0.25); want.gain(a, o, 0.25); is([...o1], [...o], 'a buffer in, a host array out')
+      exports.gain(a, hout, 2); want.gain(a, o, 2); is([...memory.read(hout)], [...o], 'a host array in, a buffer out')
+      for (let i = 0; i < 16; i++) { exports.scale(hout, 0.5); want.scale(o, 0.5) }
+      is([...memory.read(hout)], [...o], 'sixteen calls in place')
+    }
+    round(0)
+    const used = memory.used
+    round(1); round(2)
+    is(memory.used, used, 'a round keeps nothing')
+    is(codec.general, calls, `and none of the calls is a general one (${C.name})`)
+  }
+  // a handle that is no buffer of the slot's kind takes the general path, with its answer
+  const before = codec.general
+  const ints = memory.Int16Array([3, -9, 4]), list = memory.Array([1, 5, 2])
+  is(exports.peak(ints), 9, 'a buffer of another kind'); is(exports.peak(list), 5, 'a list of the module\'s')
+  ok(codec.general >= before + 2, 'both through the general path')
+})
+
+// A call made while another runs is the general path's: what it allocates is the running call's
+// to release, so a buffer staged there would stand in memory the outer call frees.
+test('call boundary: a block export called while another call runs takes the general path', () => {
+  const src = `import { tap } from 'host'
+    const kept = []
+    export let gain = (inp, out, g) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] * g }
+    export let shift = (inp, out, d) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] + d; tap(); return out.length }
+    export let keep = (n) => { kept.push([n, n + 1]); return kept.length }
+    export let keptSum = () => { let s = 0; for (let i = 0; i < kept.length; i++) s += kept[i][0] + kept[i][1]; return s }`
+  const a = sine(Float64Array, 16)
+  // (the call from inside is gain's first: its buffers would be made there; `'0.5'` sends the outer call down the general path)
+  for (const d of [0.5, '0.5']) {
+    const mid = new Float64Array(16), o = new Float64Array(16)
+    let inside = null
+    const tap = () => { const before = codec.general; exports.gain(a, mid, 2); inside = codec.general - before }
+    const { exports, memory } = jz(src, { imports: { host: { tap } } }), codec = codecOf(memory)
+    is(exports.shift(a, o, d), 16, `the outer call, its number ${JSON.stringify(d)}`)
+    is(inside, 1, 'the call made from inside it is a general one')
+    is([...mid], [...a].map(v => v * 2), 'its output is whole')
+    is([...o], [...a].map(v => v + 0.5), 'as the outer one\'s is')
+    // what the module allocates next stands where a buffer made inside the outer call would
+    let sum = 0
+    for (let i = 0; i < 40; i++) { exports.keep(i); sum += i + i + 1 }
+    const before = codec.general
+    exports.gain(a, o, 3); is([...o], [...a].map(v => v * 3), 'a staged call after it'); is(codec.general, before, 'which is staged')
+    is(exports.keptSum(), sum, 'and wrote over nothing the module made since')
+  }
 })

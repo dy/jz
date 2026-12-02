@@ -210,7 +210,10 @@ Numbers pass directly. Strings, arrays and typed arrays are copied in (one
 array passed to two parameters is one copy) and decoded on the way out; numeric writes to an array argument are copied back
 after the call at the length the function left it, its non-numeric elements are
 not. A typed array keeps its element kind: a Float32Array block runs as one. The copies
-are released after the call unless the function keeps them. A plain object
+are released after the call unless the function keeps them. A function of numbers
+and typed arrays that keeps none of them (a block kernel: `process(input, output,
+gain)`) allocates nothing for a call: each array is copied into a buffer the host
+holds for its parameter, and back where the function writes it. A plain object
 passes by reference: the module reads, writes, lists and serializes it through
 the host, so the caller sees its changes; a typed array the module stores on it
 is a view of the module's memory, read back as the same array (the host's view
