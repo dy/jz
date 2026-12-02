@@ -1508,3 +1508,18 @@ de8310192 ci2      the four commits as made and checked, on 724f619da (the recur
 
 Owed after it: main's battery read whole with this workflow (its wall, and AGENTS.md's line of it); a population file
 of the hosted suite run in parts; then what land-c31 owes.
+
+## Branches of the land-c33 landing (2026-12-02)
+
+```
+cbd4767ea lev      the commits as made and checked, on 866c0e72d (a name declared with no value; the carry before the
+                   copies and the pairs after; the seeds; the loop probe's rows; the changelog).
+                   Pushed as origin/probe/lev (the battery and two bench-probe runs) and origin/probe/loops/lev (the
+                   loop probe). Deleted with its worktree and the three copies its mutants ran in, and origin's
+                   two probe branches with it.
+```
+
+Owed after it, in this order: the select conversion on a chain a round hands the next (both tiers are wrong for one
+kind of row: the record's first "found, not fixed"), which is also the default level's levenshtein; a cold loop
+left out of the tail's rounds, with its bytes; the M4's three rows; a sum of a name a later sum writes. The owner's
+three answers are still owed to me (watr `kept`; the default level; c29's rule).

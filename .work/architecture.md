@@ -6387,6 +6387,63 @@ The two probe runs ran with their own other workflows cancelled, the last beside
 - The workflow itself, on the pushed branch (`probe/ci2`, run 46736975322, at the third commit before its rebase): the kernel's job, the two jobs of the parts and the ten slices green, each on the kernel handed to it. The fourth commit changes a comment of the workflow.
 - The landing check on the head, green: 10.7 of 15 minutes at five processes, every leg inside its budget, no bench case's bytes moved. No compiler source is touched; the branch's own `test`, `test262` and `bench` runs were cancelled to leave the pool to the branch before it, so main's battery of this landing is the first whole one.
 
+## The land-c33 landing: a name a round hands the next tested once, a recurrence's cell a name before the copies, a wrong answer of every 1.0 release (2026-12-02)
+
+Five commits on 866c0e72d, the integrator's: `ed0acca1d` (a name declared with no value), `65af80a7e` (the carry before the copies, the pairs after), `e0b4437f0` (the seeds), `9b286604f` (the loop probe's rows), `cbd4767ea` (the changelog).
+
+### What it was
+
+The bench's levenshtein stood 1.13 behind clang's wasm on an EPYC 9V74, the one array kernel of the standing table outside the tie band. Its cell is three sums of int32s that may leave the word, and the loops' integral copy tested the wide side of each, every cell: `diag`, `up` and the cell before it. Two of the three are names the round before wrote.
+
+### What landed
+
+- **A recurrence's cell is a name before the loops are versioned** (src/compile/loop-recurrence.js). The one sweep that put `arr[j - 1]` in a scalar and wrote the body out twice ran after the integral copies, so a copy read the cell as an element of memory. It is two: `carryRecurrences` ahead of the copies (the scalar, the loop one `for`, marked), `unrollRecurrences` after them (the pairs, of the marked loops). The loop as written kept for an empty range is gone.
+- **The seeds** (src/compile/plan/integral-loops.js `sumSite`, `seeding`). A sum's wide side that is a local declared outside the loop, unwritten by its head, records a demand in place of a test: the ends the sum takes it within. The loop is read again with each such name entering every round within its seed; a seed is held where the walk leaves the name within it at the end of the body and at every `continue`, and the guard then tests the name once, where the loop is entered. A tested name lies within its test's ends for the rest of its round. Where a round leaves a name a little past its seed, the loop is read once more with the tested sides that much inside the word (at most 2^16); a name no reading holds is tested each round, as before.
+- **Four readings the seeds need, each general**: a name every write of which leaves an int32, by no test of the guard's, reads the hull of its last write; a word's truncation within literal ends is the word; a mask or a shift by a literal is a sum's narrow side; a sum its names' hulls hold within the word is a word with no test. And a sum no value of its wide side takes is no word (its copy left at the first round, every time).
+- **The loop probe's rows** (bench/_loops/rows.mjs): four recurrences of the class, a row of 4,096 cells each.
+
+### Wrong on v1.0.0, v1.0.3, v1.0.4 and main, right here
+
+`let d; for (…) { const y = d + 1; out[i] = y; d = a[i] }` over an Int32Array: 1910 where NaN at the default level and at 'speed' (run on each of the three tags; v1.0.1 and v1.0.2 not run). The copy read `d` as an int32, every write of it being one, and a declaration with no value is no write. A name declared so is an int32 only where the summary holds it to a Number alone: where every path to the loop writes it.
+
+### Measured
+
+The bench's cases whose bytes move, x64, the branch against main in one job, five paired ratios each (runs 46799293546, 46799343184):
+
+| | Xeon Platinum 8573C | EPYC 9V74 |
+|---|---|---|
+| levenshtein, of main's time | 0.962 (2,779 µs where 2,891) | 0.945 (2,441 where 2,583) |
+| levenshtein, of clang's wasm | 0.967 where 1.005 | 1.069 where 1.131 |
+| decode-alac, of main's time | 1.000 | 1.000 |
+
+The rows of the loop probe, ns a cell, main and the branch (EPYC 9V74, the least of five rounds, run 46801632829; an Apple M4, the least of three):
+
+| | EPYC, default level | EPYC, 'speed' | M4, default level | M4, 'speed' |
+|---|---|---|---|---|
+| edit distance | 1.239, 1.035 | 1.244, 1.110 | 0.668, 0.628 | 0.677, 0.617 |
+| common subsequence | 0.969, 0.969 | 1.104, 1.105 | 0.585, 0.588 | 0.687, 0.712 |
+| local alignment | 1.706, 1.535 | 2.469, 2.466 | 0.996, 0.972 | 1.391, 1.497 |
+| least of two and a byte | 0.955, 0.955 | 1.377, 1.376 | 0.699, 0.746 | 0.936, 1.024 |
+
+On x64 no row is slower and two are faster. On the M4 three rows are 4 to 9% slower at 'speed' with a test fewer a cell. Bench bytes: two cases move, at 'speed' alone (decode-alac -166, levenshtein -7).
+
+### What I said before the work, and what it came to
+
+I told the owner the sound route would recover "about two thirds of the 11.5%" the unsound experiment showed. It recovered 5.5% on the EPYC 9V74 and 3.8% on the Xeon: a half and a third. The EPYC is inside the tie band (1.069), as I said it would be, by a smaller gain than I said. The one test left a cell costs more than I counted for it.
+
+### The check
+
+- The whole core suite: 7,923 tests pass on the tree before the two test files' last assertions (`npm test`, five processes); the landing check green on `e0b4437f0` (12.3 of 15 minutes, no listing moved, bench bytes as above); the quick tier on the head (1,302 tests). The branch's battery on `e0b4437f0` (runs 46799296147, 46799295421, 46799294825): green but `claims`, which reads the reference dataset.
+- Thirty-five parts of the three commits taken out or changed one at a time in a copy of the tree: thirty fail a test. Five do not: three of the merge of a later reading's demand into a seed (no loop of the tests demands more of a name on a later reading than on the first), the bound on the readings of one loop (a backstop), and a truncation's hull taken only where its ends are literals (a restriction: nothing I wrote showed what it prevents).
+- A fault of my own, found by a loop written to fail a mutant before anything was pushed: two sums of one name in a round each wrote the name's demand over the other's, and rows near the word's top answered wrong where the wider sum came first. Every sum demands of the one seed now; two loops hold it.
+
+### Found, not fixed
+
+- **The select conversion decides these rows both ways.** `boolConvertToSelect` is on at 'speed' and off at the default level. On an M4: the row "least of two and a byte" runs 0.92 ns a cell at 'speed' and 0.66 with the switch off, 0.71 at the default level and 0.92 with it on; the nested edit distance runs 0.66 at 'speed' and 1.24 with it off, 1.80 at the default level and 0.68 with it on. A select puts its compare on the chain a round hands the next; a branch takes it off where it is predicted and costs a flush where it is not. So the default level's levenshtein (reported to the owner on 2026-12-01 as 2.6 times the speed tier's) is this one switch, and at 'speed' a row of predictable data pays 40% for it: on the EPYC the rows run 1.10, 2.47 and 1.38 at 'speed' where 0.97, 1.71 and 0.96 at the default level. No rule here chooses per loop.
+- **A sum whose operand is a name written from a tested sum later in the round is no word** (`const y = d + 1; const m = v + 1; d = m`): the name is asked whether its writes leave int32s before the later sum is taken. On main too.
+- **Three rows 4 to 9% slower at 'speed' on the M4.** With the loop as written a trap, or with `rotateLoops` off, the branch's row runs 0.917 and 0.923 where main's runs 0.928 and 0.940: the cost is in the loop as written standing in the function, its guard's test of an entry being no constant where main's guard folded away. Equal on x64.
+- **The tail writes a cold loop out in rounds** (src/optimize/unroll-rounds.js reads no mark, and the emitter's `cold` reaches no pass of the tail): the loop as written beside a copy is four bodies at 'speed'. Its bytes are not measured.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
