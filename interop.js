@@ -1183,7 +1183,28 @@ export const wrap = (src, state) => {
         let threw = false
         try { return out(fn(a, b, c)) } catch (e) { threw = true; decodeThrown(e) } finally { end(threw) }
       }
-      default: return general
+      // Four to eight numbers: one function of eight, whose `length` is the export's own. Where
+      // every slot the export has holds a number that is one (no NaN, whose bits numberArg reads),
+      // the call goes as it stands; any other takes the slots as the functions above take theirs.
+      default: {
+        const n = fn.length
+        if (n > 8) return general
+        const num = (x) => typeof x === 'number' && x === x
+        const slot = (x, i) => skip?.has(i) && x !== undefined ? 0 : numberArg(x)
+        const call = (a, b, c, d, e, f, g, h) => {
+          let threw = false
+          try {
+            return out(n === 4 ? fn(a, b, c, d) : n === 5 ? fn(a, b, c, d, e) : n === 6 ? fn(a, b, c, d, e, f) : n === 7 ? fn(a, b, c, d, e, f, g) : fn(a, b, c, d, e, f, g, h))
+          } catch (x) { threw = true; decodeThrown(x) } finally { end(threw) }
+        }
+        const checked = (a, b, c, d, e, f, g, h) => {
+          a = slot(a, 0); b = slot(b, 1); c = slot(c, 2); d = slot(d, 3); e = slot(e, 4); f = slot(f, 5); g = slot(g, 6); h = slot(h, 7)
+          return big(a) || big(b) || big(c) || big(d) || big(e) || big(f) || big(g) || big(h) || !begin() ? general(a, b, c, d, e, f, g, h) : call(a, b, c, d, e, f, g, h)
+        }
+        return Object.defineProperty((a, b, c, d, e, f, g, h) =>
+          num(a) && num(b) && num(c) && num(d) && (n < 5 || num(e)) && (n < 6 || num(f)) && (n < 7 || num(g)) && (n < 8 || num(h)) && begin()
+            ? call(a, b, c, d, e, f, g, h) : checked(a, b, c, d, e, f, g, h), 'length', { value: n, configurable: true })
+      }
     }
   }
   const always = () => true, idle = () => {}

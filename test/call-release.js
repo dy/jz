@@ -285,6 +285,46 @@ for (const optimize of levels(2, 3, 'size'))
     ok(memory.used - held < 4096, `and the one that stored keeps the pair, or the call at the size tier: ${memory.used - held}`)
   })
 
+// Four to eight numbers cross the same way, through one function whose `length` is the
+// export's own (interop.js `crossing`). Past three they took the general path: the rest
+// arguments and a list of lanes a call.
+for (const optimize of levels(2, 3, 'size'))
+  test(`call release: four to eight numbers cross as three do, at ${optimize}`, () => {
+    const src = `const st = new Float64Array(4)
+      export let four = (a, b, c, d) => { st[0] = a * b + c * d; return st[0] }
+      export let five = (x, c0, c1, c2, c3) => ((c3 * x + c2) * x + c1) * x + c0
+      export let six = (a, b, c, d, e, f) => a - b + c * d - e / f
+      export let seven = (a, b, c, d, e, f, g) => a + b * c + d * e + f * g
+      export let eight = (a, b, c, d, e, f, g, h) => a + b * c + d * e + f * g * h
+      export let unread = (a, b, c, skipped, e) => a * b + c * e
+      export let pick = (a, b, c, d) => a * b + c * d > 9 ? 'a string too long to pack into its box' : a * 1 > 0 ? [a * 1, d * 1] : NaN
+      export let fail = (a, b, c, d) => { const t = [a * 1]; if (d * 1 < 0) throw new RangeError('below zero: ' + (d * 1)); return t.length + b * c }`
+    const want = oracle(src), { exports, memory } = jz(src, { optimize })
+    const names = ['four', 'five', 'six', 'seven', 'eight']
+    for (const name of names) is(exports[name].length, want[name].length, `${name}.length`)
+    // whatever is handed is the number JS makes of it (the slots are numbers by the body's arithmetic);
+    // a slot left out is undefined, one too many is not read
+    const lists = [[1.5, 2, 3, 4, 5, 6, 7, 8], ['2', 3, true, null, undefined, '0x10', { valueOf: () => 7 }, [4]], [1, 2], [],
+      [NaN, 1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]
+    for (const name of names) for (const a of lists) is(exports[name](...a), want[name](...a.map(Number)), `${name}(${a.map(String)})`)
+    // a slot the body never reads asks its argument nothing
+    let asked = 0
+    const probe = { valueOf: () => { asked++; return 1 } }
+    is(exports.unread(1, 2, 3, probe, 5), want.unread(1, 2, 3, probe, 5), 'the unread slot is left alone')
+    is(asked, 0, 'and its value is not asked')
+    let named = null
+    try { exports.five(1, 2, 3, 4n, 5) } catch (e) { named = e }
+    ok(named instanceof TypeError && /BigInt argument at param 3 of five\(\)/.test(named.message), 'a BigInt is refused by name: ' + named?.message)
+    for (const a of [[9, 9, 9, 9], [1, 1, 1, 7], [0, 0, 0, 0]]) is(exports.pick(...a), want.pick(...a), `pick(${a})`)
+    for (let i = 0; i < 3; i++) {
+      let thrown = null
+      try { exports.fail(1, 2, 3, -1 - i) } catch (e) { thrown = e }
+      ok(thrown instanceof RangeError && thrown.message === 'below zero: ' + (-1 - i), 'the error the module threw: ' + thrown?.message)
+      is(exports.fail(1, 2, 3, i), want.fail(1, 2, 3, i), 'the call after it returns')
+    }
+    is(growth(memory, () => exports.four(1, 2, 3, 4)), 0, `a call of four keeps nothing at ${optimize}`)
+  })
+
 test('call release: a call of numbers made while another runs tells it what it kept', () => {
   // `keep` crosses as it is when the host calls it, and by the general path
   // from inside `outer`'s call, whose release has to know what it kept.
