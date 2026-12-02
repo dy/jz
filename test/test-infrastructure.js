@@ -8,7 +8,7 @@ import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_sui
 import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
-import { compareRows } from '../scripts/bench-bytes.mjs'
+import { compareRows, sizeBands } from '../scripts/bench-bytes.mjs'
 import { runTasks, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
@@ -148,6 +148,11 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
     moved: 2, broken: 1, sum: { size: [22, 21], speed: [26, 26] },
     lines: ['b: size -1, speed +0 (same size, other bytes)', 'c: size +0, speed 8:s -> ERR boom', 'd: a new case, size 1:n, speed 2:m'],
   })
+  // the size tier against AssemblyScript's bytes: smaller, or within an exception's band
+  is(sizeBands(corpus({ small: ['10:x', '0:y'], even: ['20:x', '0:y'], banded: ['50:x', '0:y'], past: ['51:x', '0:y'], alone: ['9:x', '0:y'], broken: ['ERR boom', '0:y'] }),
+    new Map([['small', 11], ['even', 20], ['banded', 10], ['past', 10], ['broken', 5], ['alone', 0]]), new Map([['banded', { band: 5 }], ['past', { band: 5 }]])),
+  ["even: 20 B is 1.000 of AssemblyScript's 20", "past: 51 B is 5.100 of AssemblyScript's 10, past the 5 of its exception"],
+  'a case no smaller, and one past its band; not one within it, one with no port, one that does not compile')
   // the record: one a count of processes, each of a sample. (A leg it lacks is the landing
   // check's own red, "has no recorded budget", and --record writes it: held here as well, a
   // new leg would fail the core leg the record has to pass.)
