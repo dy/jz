@@ -1567,3 +1567,18 @@ four commits ahead of its origin, unpushed and unreleased.
 Owed after it: loop compaction under WASI (scratch tree wsi: the change is two lines, its check the WASI leg and the
 compaction's stress tests); then the silent cliffs' advisories and the reference run. The owner's answer on the default
 level's select is owed to me; watr's main is four commits ahead of its origin, unpushed and unreleased.
+
+## Branches of the land-c37 landing (2026-12-02)
+
+```
+489dcfc2c wsi      six commits on the land-c36 head: the WASI words as one table (41c29912a), init before a
+                   listed export (fe1af9798), Date.now whole (f8b7d6546), their tests (5fea704c0), loop
+                   compaction under WASI (cecb11518), the WASI ratchet's baseline (489dcfc2c). Pushed as
+                   origin/probe/wsi (the battery; a bench.yml probe of nine cases under wasmtime 51).
+                   Deleted with its worktree, and origin's probe branch with it.
+```
+
+Owed after it: a gate that reads every lane of jz's answer (the standalone lanes' failed rows stood unread in the weekly
+dataset), and wasmtime on the test workflow's runners; then the silent cliffs' advisories and the reference run. The
+owner's answers owed to me: the default level's select; `typeof globalThis` under WASI. watr's main is four commits
+ahead of its origin, unpushed and unreleased.

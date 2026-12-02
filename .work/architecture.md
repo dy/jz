@@ -82,7 +82,7 @@ Rules for every change here:
 | 11 | Meet the claims: every sentence of AGENTS.md and README the reference run contradicts (`.work/claims-for-the-owner.md`) | a reference run passes the claims gate: each gap closed, or an exception earned by measurement as AGENTS.md says | after phase 10 (the owner, 2026-11-15); the sentences stay as written until then |
 | 12 | Objects at the cost of functions: a method is a function its call sites call; then a field that holds null until it is given an array, an index no range bounds, a frame's protocol only where the path allocates, a pointer store's tests only where the value may be a pointer; a loop inside an arrow released as a function's is | each held-out program past 1.5 times V8 has its cause named by measurement, fixed as a class rule or entered `open` with its figure; deltablue answers | open ("To 1.1" below). Begun: a recursion's range, an integer element as a word, bodies that throw spliced (land-ac); the retired dispatchers and binders, a `while` as a `for` (branch next-w) |
 | 13 | Populations for meetings: a value leaving a loop, a key of every kind under every binding, a member access of every form on a receiver of every knowledge | the three populations in `test:generated`, green; each wrong answer of 2026-11-21 a cell of one | open |
-| 14 | The data cliffs: the `calls` gaps of `test/data-forms.js`, the sequence group first, then `simd: lost`; memory beside time (a loop that keeps its last result, wherever it stands and on both hosts) | no `calls` gap in the sequence group; the remaining count stated in README; the memory cells gated | the three criteria met at land-c1: 504 gaps of 938, none of the sequence group's by a call (README's own figures, held by the gate); test/memory-cells.js, 45 of 85 cells bounded on the JS host and 30 under WASI, the rest under three named gaps. Open, its body: 79 cells that lost their lanes (16 of the sequence group), 83 short by a call (records and keyed collections) |
+| 14 | The data cliffs: the `calls` gaps of `test/data-forms.js`, the sequence group first, then `simd: lost`; memory beside time (a loop that keeps its last result, wherever it stands and on both hosts) | no `calls` gap in the sequence group; the remaining count stated in README; the memory cells gated | the three criteria met at land-c1: 504 gaps of 938, none of the sequence group's by a call (README's own figures, held by the gate); test/memory-cells.js, 45 of 85 cells bounded on the JS host and 30 under WASI, the rest under three named gaps (at land-c37: 67 of 95 on each host, the rest level 1's and the size tier's compaction shapes). Open, its body: 79 cells that lost their lanes (16 of the sequence group), 83 short by a call (records and keyed collections) |
 | 15 | The silent cliff's gate: each call of a dynamic helper inside a loop has an advisory at its source position, and each loop that allocates with no release has `heap-loop` from that decision | a listing of unexplained sites over the bench corpus, the held-out analogs and the data forms, empty or each row a named gap | the gate in its first form (land-c16, 8a618e6e5): test/silent-cliffs.js over the bench corpus, by function; 388 of the 471 functions that call a dynamic helper in a loop have no advisory, each a row of the listing. Open: the rows; an advisory by the call's line; the held-out analogs and the data forms; memory's side |
 | 16 | A second held-out set, registered before it is read | its first contact recorded after 12 to 14, whatever the figure | open |
 
@@ -6551,6 +6551,66 @@ The whole core suite: one failure, the parser's size pin, moved with its reason 
 ### What is left of the memory cells
 
 On the JS host 28 of 95 keep every pass: level 1's 19 (no public tier) and the size tier's nine that only a compaction bounds. Under WASI 55: level 1's 19 and the nine compaction shapes at four levels. Loop compaction under WASI is tried in a scratch tree (the one switch `compactOn` asked the host for both the host's own compaction and a loop's; with a loop's asked no host, 67 of 95 are bounded under WASI as on the JS host): the WASI leg on it is the next landing's check.
+
+## The land-c37 landing: a WASI module's clock wrote into its heap, a listed export ran without init, and loops compact under WASI (2026-12-02)
+
+Six commits on the land-c36 head, the integrator's: `41c29912a` (the WASI words), `fe1af9798` (init before a listed export), `f8b7d6546` (Date.now whole), `5fea704c0` (their tests), `cecb11518` (compaction under WASI), `489dcfc2c` (the WASI ratchet's baseline).
+
+### How it was found
+
+The landing was to be one switch: loop compaction under WASI. Its bench cases' standalone builds were timed under wasmtime, main beside the branch, and four cases gave no time on main. The weekly dataset (bench/results-ci.json, `c68d66d9`, 2026-11-30) already held them: eleven rows of the `jz-wasmtime` lane failed or differed, fftplan, provenance, stdlib-special, stdlib-gamma, decode-wav, decode-qoa, decode-tta, decode-dsd by a failed run, decode-alac by its answer, stdlib-dists and jz by their build. No gate reads that lane's rows, and the test workflow installs no wasmtime, so the tests' `hasCmd('wasmtime')` arms run on no runner. Three defects of the WASI host came out of them, each on every release tried.
+
+### Wrong on v1.0.0, v1.0.4 and main, right here
+
+- **The clock answers into the heap.** `__time_ms` (module/console.js), `__time_ns` (module/timer.js) and the iovec of fs.readSync and fs.writeSync (module/fs.js) pushed bytes for themselves as their text was made and wrote the address into it as a constant. A module that makes no string of a number has its unused static prefix stripped and its data moved down (src/wat/assemble/static-data.js stripStaticDataPrefix), which rewrites the addresses it knows by their shape: a boxed pointer, a `__mkptr`, a store's constant address, a registered global. A call's argument and a load's address kept theirs, the prefix past their bytes. A Float64Array of 256 filled with 1..256, a clock read, the array summed, in a module with `n ** 0.5 + Math.exp(n)`: 32861 where 32896 under `host: 'wasi'` at the levels off, default and 'speed', 32859 at 'size'; 32862 at each on v1.0.0 and on v1.0.4. In fftplan the clock's address lay 296 bytes past the heap's first byte, in the root table, and the walk of the roots read a count of nanoseconds as a cell's address.
+- **An export named in a list runs without init.** `export { run as main }` is an entry of the module's, and legalizeInit (src/optimize/watr-tail.js) put the test that runs init where nothing has into functions with an export of their own alone. A module whose start makes a table and whose listed export reads it, called first on a bare instance: memory access out of bounds at all four levels on v1.0.0, v1.0.4 and main. The interop calls `__jz_init` before anything, so no test of the suite saw it; `wasmtime --invoke main` does not.
+- **Date.now is no whole number.** The wall clock's nanoseconds were divided as a Number: 1796198656268.1301 under wasmtime 25 on main, 1796202022721.089 on v1.0.0, 1796202023174.042 on v1.0.4.
+
+### What landed
+
+- **One table for the words a WASI call answers into** (`$__wasi_io`, sixteen bytes, src/wat/assemble/stdlib-pull.js injectTable): a lazy table as the others, its address a global every strip moves. The three modules' helpers are plain text and push nothing.
+- **Init before a listed export**: the test goes into the functions a program export entry names too; the runtime's own entries (`__jz_survive`, `__jz_root_reset`) take none.
+- **Date.now as integers**: the wall clock's count divides as i64 (`__time_ms`, clock 0), the monotonic clock keeps its fraction; the JS host's clock (wasi.js) hands the module its milliseconds times 10^6 as integers, where it handed `Date.now() * 1e6` rounded, a product past 2^53 (1796198629505.9998 came back beside the host's own 1796198629506).
+- **Loop compaction under WASI** (module/core/stub-log.js `compactOn`): on wherever the module owns its memory. The kernel comes whole, the outermost return's compaction with the loops', since a reset heals what a loop's compaction moved by the same kernel. The loop-operation ratchet's WASI baseline (test/perf-ratchet.json) moves to the JS host's counts in buf, condref and slice (16 operations apart in slice): the landing check's listings step rewrote it and refused the tree until it was committed.
+
+### Measured
+
+The bench's cases, built as its `jz-wasmtime` lane builds them, main beside the branch (an Apple M4, wasmtime 25, which has no exception handling; the 23 cases that need it called the same way on a bare instance under node:wasi):
+
+| | main | the branch |
+|---|---|---|
+| answer their reference under wasmtime | 76 of 80 | 80 of 80 |
+| answer their reference on a bare instance under node:wasi | 18 of 23 | 23 of 23 |
+| cells of the memory gate bounded under WASI | 40 of 95 | 67 of 95 |
+| bytes of the 103 standalone builds at 'speed' | 4,519,412 | 4,927,376 (+9.03%, 56 move) |
+
+The four that trapped under wasmtime: fftplan, provenance, stdlib-gamma, stdlib-special. The five under node:wasi: decode-dsd, decode-wav, decode-qoa and decode-tta threw, decode-alac answered 1021211167 where 1512721827. Run at each commit: the table alone rights fftplan and provenance; the other seven, whose `main` is a listed export, need the init. stdlib-dists builds for no WASI host on either (a bundled library's `typeof globalThis === "object" ? globalThis : null`, a host global jz refuses there).
+
+Time under wasmtime of the 29 cases whose bytes move and that it runs, the branch of main, the least of three medians each: geomean 0.984. stringify 0.694, pcmconvert 0.836, mapobj 0.933, jsonroundtrip 0.933, setops 0.945; arraydowngrade 1.125 (3,672 µs where 3,263), fabrik 1.115 (29 where 26), quatmul 1.111 (20 where 18): the three link the compaction and call it now, where main's builds do not. No x64 time: bench-probe.yml has no wasmtime, and the lane is timed on x64 by the weekly run alone.
+
+On CI the nine cases whose rows failed or differed, every lane, under wasmtime 51.0.0 on an EPYC 9V74 (bench.yml's probe of them, run 46845577767 on `cecb11518`): each `jz-wasmtime` row answers its reference, eight that failed and one that differed in the weekly dataset.
+
+The JS host's builds: seven cases move, 8 to 10 bytes each (decode-alac, decode-dsd, decode-qoa, decode-tta, decode-wav, stdlib-dists, stdlib-special: the init test in a listed export of a module whose init is `_initialize`); size 2,710,223 -> 2,710,282, speed 6,009,911 -> 6,009,966. Their time on x64, the branch against the land-c36 head in one job, five paired rounds (run 46852934971, an EPYC 9V74): 1.000 to 1.002, geomean 1.0006.
+
+### What I said and took back before it was committed
+
+- That the clock's bytes were cut with the lazy tables dropped after them. A trace of each realization showed the strip of the static prefix instead; a check written on the first reading never fired on the old code and is not in the tree.
+- That at 'speed' Date.now's division was taken as a product. The code divides at every level; the fraction under the JS host came from the host's rounded product.
+
+### The check
+
+- The whole core suite on the tree before the last comments: 7,929 tests pass on the default leg, 7,798 under WASI (`npm test`, `npm run test:wasi`); test/wasi.js again on both hosts after them, 67 pass.
+- The landing check green on `489dcfc2c` (16.1 of 15 minutes, the stress file under the sweep of levels its longest leg; no listing moved). Its first run refused the tree: the listings step rewrote the WASI ratchet's baseline, which is the sixth commit.
+- The branch's battery on `489dcfc2c` (runs 46846911271, 46846911324, 46846911192): green but `claims`, which reads the reference dataset. The examples' timing ran on `cecb11518` (run 46845482080, green): the sixth commit moves test files alone.
+- Each fix taken out, test/wasi.js run: the table out (its four files as on main), the three heap tests and Date.now's fail; the init test out, the listed export's; the integer division out alone, Date.now's counts; the host's product back, its milliseconds.
+- Not run: the tests' wasmtime arms on a wasmtime that has exceptions (25 here), and the standalone lane's time on x64.
+
+### Found, not fixed
+
+- **No gate reads a standalone lane's answer.** The claims gate checks the `jz` lane's parity alone; a failed or differing row of `jz-wasmtime` or `jz-w2c` is red nowhere, and the test workflow has no wasmtime. Next: a failed or differing row of any lane of jz is red in the gate, and the two builds that fail (stdlib-dists, jz) are named.
+- **`typeof globalThis` under WASI is an error**, so a library's feature test for a global object does not build there. The owner's call whether it is 'undefined' on that host.
+- **The strip of the static prefix knows an address by its shape.** A helper that addresses static data by a bare constant in any other position is moved past again; nothing checks for one. The three that did are a table now.
+- **Three cases 11 to 13% slower under wasmtime** with the compaction's sites in their loops, as above.
 
 ## Decisions taken
 
