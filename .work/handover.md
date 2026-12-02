@@ -1542,3 +1542,16 @@ Owed after it, by the owner's word of the same day ("continue with architecture 
 that you outlined"): the memory cells first (40 of 85 keep every pass on the JS host), then the silent cliffs'
 advisories, then the reference run; the owner's answer on the default level's select; a cold loop left out of the
 tail's rounds; a sum of a name a later sum writes.
+
+## Branches of the land-c35 landing (2026-12-02)
+
+```
+ee5bc6209 mem      one commit on d72a09f69: the size tier's `arenaReach` on, the memory gate's gaps, README's line, the
+                   changelog. Pushed as origin/probe/mem (the battery). Deleted with its worktree, and origin's probe
+                   branch with it.
+```
+
+Owed after it: the two arrows that stay closures (the record's last section says where it stands: start at why the loop's
+compaction reclaims nothing once the outer loop takes a site); WASI's compaction (15 cells at levels 2, 3 and 'speed'); the
+silent cliffs' advisories; the reference run. The owner's answer on the default level's select is owed to me; watr's main is
+four commits ahead of its origin, unpushed and unreleased.

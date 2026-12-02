@@ -6479,6 +6479,41 @@ The default level folds no one-armed conditional update into a select; 'size' an
 
 By the owner's word of 2026-12-02 watr's branch `kept` is merged into its main (a fast-forward of four commits, 48cb00f to 8736140; its unit, propagate and spec tests run green on the branch first: 383, 39 and 268 pass). Not pushed and not released: jz's pin stays at 5.13.8 until a release carries it. jz's worktrees now link the pinned copy, not the watr checkout, so a local check reads what CI reads.
 
+## The land-c35 landing: the size tier releases what a call and a loop no longer hold (2026-12-02)
+
+One commit on d72a09f69, the integrator's: `ee5bc6209`. By the owner's word of the day: "continue with architecture generic optimization and memory work that you outlined".
+
+### What it was
+
+Of the 85 memory cells (test/memory-cells.js: a loop that keeps only its last result, 17 ways of writing it at five levels) 40 kept every pass on the JS host, and 34 of the 40 were one gap: level 1 and the size tier. `optimize: 'size'` set `arenaReach` off, two kilobytes of runtime, and with it went the frame's release by reach and the loop's release: a thousand decodes of 66 KB held 64 MB at 'size' however the loop was written, and a call that stored anything kept all it allocated, call after call. README said it in a parenthesis.
+
+### What landed
+
+The size preset no longer sets `arenaReach` off (src/optimize/config.js). The gate's gaps say what the compiler does now: level 1 alone releases nothing (no tier of the public options is level 1); the loops only the JS host's compaction bounds are kept under WASI and at the size tier on either host. README's parenthesis is out.
+
+### Measured
+
+| | before | after |
+|---|---|---|
+| cells bounded on the JS host, of 85 | 45 | 55 |
+| cells bounded under WASI, of 85 | 30 | 40 |
+| the size tier's bytes over the bench corpus (104 cases) | 2,339,219 | 2,393,672 (+2.33%) |
+| jz's size build over `asc -Oz`, geomean of the 50 cases of the dataset | 0.768 | 0.770 |
+
+44 cases grow, 21 by more than a kilobyte (stdlib-dists +6,396, webaudio +4,885, stdlib-special +4,039), 60 do not move; no case crosses over AssemblyScript's size build, shapes comes to 0.928 of it. The compaction at 'size' too would bound five more cells (51 pages each) for +30% of the corpus's bytes: not taken.
+
+Two things the commit's message says that I did not read: that the five cells hold "17 to 51 pages" with the compaction (they hold 51 each; 17 is what the other ten hold with it), and that the cases growing by more than the walk's two kilobytes do so because "a store that may escape logs where it wrote" (a guess at the cause; the bytes are measured, their cause is not).
+
+### The check
+
+The whole core suite on the tree: 7,924 tests pass (`npm test`, six processes). The landing check green on `ee5bc6209` (10.1 of 15 minutes, no listing moved; its bytes leg over 105 cases: 45 move, 'size' 2,710,023 where 2,652,661, +57,362, 'speed' equal: my probe's figures above are of 104 single-file cases under `{ level: 'size' }`). The branch's battery on `ee5bc6209` (runs 46812410474, 46812410502, 46812410503, 46812410507): green but `claims`. Main's battery on the land-c34 head (`d72a09f69`: runs 46810698259, 46810698758, 46810698288, 46810698481) was read before this landing: green but `claims`.
+
+### What is left of the memory cells
+
+On the JS host 30 cells keep every pass: level 1's 17 (no public tier), the size tier's five that only a compaction bounds, and the two arrows that stay closures at four levels. Under WASI 45: level 1's 17, the five compaction shapes at four levels, the two arrows at four.
+
+The arrows, read and tried (not fixed). A closure's loops are censused without the release's two censuses (compile/analyze/frame-effects.js `closureEffectsOf` gives `{ body, own }` where a function's loops have `carried` and `iteration`), so no loop inside a closure is released by the flag. And a function's loop that calls a closure is judged with the closures' facts already deleted (`transitiveFrameEffects`: `allocating` asks the loop's named callees alone), so `for (…) once()` over a closure that allocates is "not allocating" and takes neither a release nor a compaction site. With the closures' facts kept for that judgement, in a scratch tree, the outer loop takes both and the memory grows more (3,071 pages where 2,047): the release frees nothing, since the cell's value of the pass before lies below the mark once kept, and the compaction reclaims nothing, which I have not read the cause of. That is where the next work on it starts.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
