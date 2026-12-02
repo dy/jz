@@ -1582,3 +1582,17 @@ Owed after it: a gate that reads every lane of jz's answer (the standalone lanes
 dataset), and wasmtime on the test workflow's runners; then the silent cliffs' advisories and the reference run. The
 owner's answers owed to me: the default level's select; `typeof globalThis` under WASI. watr's main is four commits
 ahead of its origin, unpushed and unreleased.
+
+## Branches of the land-c38 landing (2026-12-02)
+
+```
+a993594c3 lanes    four commits on the land-c37 head: a standalone lane's answer in the gates (886817b9c), the WASI
+                   leg without wasmtime where its download fails (ae247424e), the size tier against AssemblyScript's
+                   bytes in the landing check (6aa28ea78), arraydowngrade's band at 5.6 by the owner's ruling
+                   (a993594c3). Pushed as origin/probe/lanes (the battery). Deleted with its worktree and the probe.
+```
+
+Owed after it: the export boundary (branch par: the carriers, the crossing of four to eight numbers, the bodies an
+argument's kind types, the pure exports handed out as they are), then the owner's rulings of 2026-12-02 (the one-armed
+select at the default level, `typeof globalThis` under WASI, the README's sentence on which host compacts at a call's
+return), then the silent cliffs' advisories and the reference run. watr's main is pushed (8736140) and unreleased.
