@@ -99,7 +99,7 @@ export const PASS_NAMES = [
   'recursionUnroll',          // inline a single non-tail self-call to depth N (tree-recursion call-overhead)
   'arenaRewind',              // per-call heap rewind for functions whose allocations stay in the frame
   'rewindGuard',              // a rewound frame compares the heap with its mark before it asks anything at a return: a call that allocated nothing skips the release (speed-for-size)
-  'rawExports',               // the exports the host hands out as the module's own functions are named in jz:release (link/sections.js rawExports), speed-for-size
+  'rawExports',               // the exports the host hands out as the module's own functions are named in jz:release (link/sections.js rawExports), speed-for-size: off at level 0 with every other switch
   'arenaReach',               // a call that ran an escape keeps what the escape reaches, not all it allocated (links the walk, ~2 KB)
   'iterationRelease',         // a loop whose escapes the frame flags gives back each iteration's memory by the flag and the walk (needs arenaReach)
   'compact',                  // the host compacts what the module keeps as the outermost call returns (module/core/compact.js, ~3 KB)

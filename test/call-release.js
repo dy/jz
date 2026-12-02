@@ -378,8 +378,9 @@ for (const optimize of levels(0, 2, 3, 'size'))
     const named = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(src, { optimize, imports: { host } })), 'jz:release')[0])).raw ?? []
     // what the link names: nothing allocated, no thrown value marked, no call through the table,
     // no import reached, and nothing to decode (`boxed`) or leave unasked (`unread`); the size
-    // tier names none (the list is bytes for speed: the `rawExports` switch)
-    if (optimize === 'size') is(named.length, 0, 'the size tier names no export')
+    // tier names none (the list is bytes for speed: the `rawExports` switch), nor does level 0,
+    // where every switch is off
+    if (optimize === 'size' || optimize === 0) is(named.length, 0, `no export is named at ${optimize}`)
     else for (const name of ['pure', 'trig', 'rec', 'wide', 'read', 'stores', 'counts', 'tick']) ok(named.includes(name), `${name} is named at ${optimize}`)
     for (const name of ['throws', 'bails', 'grows', 'picks', 'asks', 'stamp', 'odds', 'evens', 'unread', 'boxed']) ok(!named.includes(name), `${name} is not named at ${optimize}`)
     // what the host is handed: those named
@@ -488,8 +489,8 @@ for (const optimize of levels(0, 2, 3, 'size'))
           is(exports.kept(), want.kept(), `what ${name} left${memory ? ', with memory' : ''}`)
         }
       }
-      // (the size tier names none of a module with memory: each is the host's function there)
-      if (!memory || optimize !== 'size') ok(asIs >= 6, `${asIs} of them are the module's own functions${memory ? ', with memory' : ''}`)
+      // (the size tier and level 0 name none of a module with memory: each is the host's function there)
+      if (!memory || optimize !== 'size' && optimize !== 0) ok(asIs >= 6, `${asIs} of them are the module's own functions${memory ? ', with memory' : ''}`)
     }
   })
 
