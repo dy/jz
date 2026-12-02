@@ -12,21 +12,24 @@
 // ONE array `arr`, has a single store `arr[j] = <var>` and ≥1 read `arr[j-1]`, accesses `arr` at
 // no other index, never aliases `arr` elsewhere, and contains no call / nested loop /
 // continue / return / closure (a `break` leaves the pair loop as it leaves the loop: no cell
-// after it runs either way). The `arr[j-1]` read becomes a scalar `left` seeded from `arr[LO-1]`
-// and refreshed after each store; the body is then unrolled ×2 (with a 1-cell tail) so the carry
-// between the paired cells lives in a register and the loop overhead is halved. A `LO <= HI` guard
-// keeps the seed load in step with the original (which reads `arr[LO-1]` only when it iterates),
-// and falls back to the untouched loop on the empty range — sound for any trip count.
+// after it runs either way).
 //
-// The pairs stay one counted `for` over its own counter, stepped by 2, the second cell under
-// the loop's test one cell on (`for (let j = LO; j <= HI; j += 2) { cell(j); if (j + 1 <= HI)
-// cell(j + 1) }`): the loop's test bounds every read, and no tail reads at a counter past
-// the loop. A plan sweep (`unrollRecurrences`, ahead of the counted-loop passes) rewrites
-// every function, after the loop versioning (plan/integral-loops.js): the pairs are of the
-// versions' copies, so a copy's test of a sum's wide side goes with the cell it precedes, and
-// the summary sees the carry as it sees any source loop — a carry the summary never kinded
-// was typed by the emitter's defaults alone, a Number through a truncation where its array
-// holds int32s.
+// Two plan sweeps, the loop versioning (plan/integral-loops.js) between them:
+//
+// `carryRecurrences`, ahead of it: the `arr[j-1]` read becomes a scalar `left` seeded from
+// `arr[LO-1]` and refreshed after each store, the loop its own `for` still, under a `LO <= HI`
+// guard that keeps the seed load in step with the original (which reads `arr[LO-1]` only when
+// it iterates). The versioning then reads the carry as it reads any name a round hands the
+// next: a cell that is a word of its copy needs no test of what the cell before stored, and
+// the summary kinds the carry as it kinds a source local.
+//
+// `unrollRecurrences`, after it: each loop carrying a cell so is unrolled ×2, of the versions'
+// copies (a copy's test of a sum's wide side goes with the cell it precedes), so the carry
+// between the paired cells lives in a register and the loop overhead is halved. The pairs
+// stay one counted `for` over the loop's own counter, stepped by 2, the second cell under the
+// loop's test one cell on (`for (let j = LO; j <= HI; j += 2) { cell(j); if (j + 1 <= HI)
+// cell(j + 1) }`): the loop's test bounds every read, and no tail reads at a counter past the
+// loop.
 
 import { ctx } from '../ctx.js'
 import { loopLitVal, litN, unitIncVar, normalizeLoop, freshLoopId, loopHazards, rewriteBlocks, closureMutatedVars } from './loop-model.js'
@@ -116,8 +119,9 @@ function scalarReplace(stmts, arr, iv, left, carried) {
   return out
 }
 
-function tryUnroll(stmt, cm, view) {
-  // (an empty statement is no loop; a loop a version left as written runs cold: no pair of it)
+// The recurrence's loop with its cell in a scalar, or null.
+function tryCarry(stmt, cm, view) {
+  // (an empty statement is no loop; a loop a version left as written runs cold: no carry of it)
   if (!isArr(stmt) || stmt.cold) return null
   const L = normalizeLoop(stmt)
   if (!L || L.kind !== 'for') return null
@@ -127,7 +131,7 @@ function tryUnroll(stmt, cm, view) {
   if (!iv) return null
 
   // init `let iv = LO` alone, LO a literal ≥ 1 (so arr[LO-1] is a valid in-bounds index):
-  // both arms restate the head as that declaration, which another one could move
+  // the guard restates the head's start, which another declaration could move
   // (`let j = 1, c = (j = 2)` starts at 2) or the body could read
   if (!(isArr(L.init) && L.init[0] === 'let' && L.init.length === 2 && isArr(L.init[1]) && L.init[1][0] === '=' && L.init[1][1] === iv)) return null
   const LO = L.init[1][2], loVal = loopLitVal(LO)
@@ -186,34 +190,52 @@ function tryUnroll(stmt, cm, view) {
     named = stmts.flatMap((s, k) => k !== storeIdx ? [s] : [['const', ['=', v, storeVal]], ['=', s[1], v]])
     storeVal = v
   }
-  const bodyS = scalarReplace(named, arr, iv, left, readback(storeVal))
-  // Each copy declares its own names, the counter included (the else arm keeps
-  // the loop as written): a name declared once per function is what every
-  // later pass assumes.
-  const j = `${iv}${T}j${id}`
-  const cellJ = (tag) => renameDecls(bodyS.map(s => subIv(s, iv, j)), `${T}${tag}${id}`)
-  const cellJ1 = renameDecls(bodyS.map(s => subIv(s, iv, ['+', j, [null, 1]])), `${T}r${id}`)
-
-  const seed = ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]]   // left = arr[LO-1]
-  // The loop's own test keeps the first cell in range; the second runs under
-  // the same test one cell on (`j + 1 <= HI`), so the last odd cell needs no
-  // tail after the loop (a tail reads at a counter no loop test bounds).
-  const main = ['for', ['let', ['=', j, cloneIR(LO)]], [cmpOp, j, cloneIR(HI)], ['+=', j, [null, 2]],
-    [';', ...cellJ('p'), ['if', [cmpOp, ['+', j, [null, 1]], cloneIR(HI)], [';', ...cellJ1]]]]
-  // a statement list, as prepare leaves an `if`'s arms (a block of its own is a scope)
-  const block = [';', seed, main]
-  // Run the unrolled form only on a non-empty range (so the seed's arr[LO-1] load matches the
-  // original, which reads it only when it iterates); otherwise the untouched loop.
-  return [['if', [cmpOp, cloneIR(LO), cloneIR(HI)], block, stmt]]
+  // (the loop in place, its head as written: the marks of its node with it)
+  const loop = stmt.slice()
+  for (const k in stmt) if (!(k in loop)) loop[k] = stmt[k]
+  loop[4] = [';', ...scalarReplace(named, arr, iv, left, readback(storeVal))]
+  loop.carry = true
+  // Only on a non-empty range, so the seed's arr[LO-1] load matches the original, which reads
+  // it only when it iterates; on an empty one the loop as written runs nothing.
+  return [['if', [cmpOp, cloneIR(LO), cloneIR(HI)], [';', ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]], loop]]]
 }
 
-export function unrollRecurrence(body, cm, view) {
-  return rewriteBlocks(body, stmt => tryUnroll(stmt, cm, view))
+// A loop carrying a recurrence's cell, two cells a pass; or null.
+function tryPair(stmt, cm) {
+  // (a loop a version left as written runs cold: no pair of it)
+  if (!isArr(stmt) || stmt.cold || !stmt.carry) return null
+  const L = normalizeLoop(stmt)
+  if (!L || L.kind !== 'for') return null
+  const body = L.body
+  if (!isArr(body) || body[0] !== ';') return null
+  const iv = unitIncVar(L.step)
+  if (!iv) return null
+  // (the head as the carry found it, in the names of the copy it stands in: a pass between may have read it otherwise)
+  if (!(isArr(L.init) && L.init[0] === 'let' && L.init.length === 2 && isArr(L.init[1]) && L.init[1][0] === '=' && L.init[1][1] === iv)) return null
+  if (!(isArr(L.cond) && (L.cond[0] === '<=' || L.cond[0] === '<') && L.cond[1] === iv)) return null
+  const cmpOp = L.cond[0], HI = L.cond[2]
+  if (!(typeof HI === 'string' || loopLitVal(HI) != null)) return null
+  // (the cell as the carry found it: no pass between gives it a `continue` or a write of its counter
+  // today, and the pairs read that of the loop as it stands, not of the mark alone)
+  if (hasUnsafeCell(body) || loopHazards(cm, body).mutated(iv)) return null
+  // The loop's own test keeps the first cell in range; the second runs under the same test one
+  // cell on (`j + 1 <= HI`), so the last odd cell needs no tail after the loop (a tail reads at a
+  // counter no loop test bounds). The second cell declares its names anew: a name declared once
+  // per function is what every later pass assumes.
+  const next = ['+', iv, [null, 1]]
+  const second = renameDecls(body.slice(1).map(s => subIv(s, iv, next)), `${T}r${freshLoopId()}`)
+  const pairs = ['for', L.init, L.cond, ['+=', iv, [null, 2]], [';', ...body.slice(1), ['if', [cmpOp, cloneIR(next), cloneIR(HI)], [';', ...second]]]]
+  for (const k in stmt) if (!(k in pairs)) pairs[k] = stmt[k]
+  return [pairs]
 }
 
-/** Plan sweep: the recurrence loops of every function, its closures' included
- *  (a closure's writes are in the function's census). */
-export const unrollRecurrences = () => {
+/** The recurrence loops of `body`, each with its cell in a scalar. */
+export const carryRecurrence = (body, cm, view) => rewriteBlocks(body, stmt => tryCarry(stmt, cm, view))
+/** The loops of `body` carrying a recurrence's cell, two cells a pass. */
+export const pairRecurrence = (body, cm) => rewriteBlocks(body, stmt => tryPair(stmt, cm))
+
+// (every function, its closures' loops included: a closure's writes are in the function's census)
+const sweepFuncs = (rewrite) => {
   const o = ctx.transform.optimize
   if (!o || o.unrollRecurrence === false) return false
   let changed = false
@@ -221,13 +243,17 @@ export const unrollRecurrences = () => {
     if (func.raw || !isBlockBody(func.body)) continue
     // (a function past its growth budget keeps its loops as written, src/growth.js)
     if (nodeSize(func.body) > SOURCE_FULL) continue
-    const body = unrollRecurrence(func.body, closureMutatedVars(frameNode(func)), ctx.summary?.at(func.sig))
+    const body = rewrite(func.body, closureMutatedVars(frameNode(func)), ctx.summary?.at(func.sig))
     if (body === func.body) continue
     setFuncBody(func, body)
     changed = true
   }
   return changed
 }
+/** Plan sweep, ahead of the loop versioning: a recurrence's cell in a scalar. */
+export const carryRecurrences = () => sweepFuncs(carryRecurrence)
+/** Plan sweep, after it: the loops carrying a cell so, two cells a pass. */
+export const unrollRecurrences = () => sweepFuncs(pairRecurrence)
 
 // ── Serial-chain ×2 unroll (speed tier) ──────────────────────────────────────
 //

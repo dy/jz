@@ -8,7 +8,7 @@ import { fusedRewrite } from '../src/optimize/peephole.js'
 import { ctx } from '../src/ctx.js'
 import { T, walkAst } from '../src/ast.js'
 import parseWat from 'watr/parse'
-import { unrollRecurrence } from '../src/compile/loop-recurrence.js'
+import { carryRecurrence, pairRecurrence } from '../src/compile/loop-recurrence.js'
 import encodeWat from 'watr/compile'
 import { run, oracle, compileInProcess, compile } from './util.js'
 import { parse, loopCount, count, walk } from '../scripts/wat-probe.mjs'
@@ -445,7 +445,26 @@ test('counted loops: a counter declared outside the for is the loop\'s own', () 
 
 test('rec-unroll: an empty statement in a body is no loop', () => {
   const body = [';', null]
-  is(unrollRecurrence(body, new Set()), body, 'the body stays as it is')
+  is(carryRecurrence(body, new Set()), body, 'the carry leaves the body as it is')
+  is(pairRecurrence(body, new Set()), body, 'and the pairs')
+})
+test('rec-unroll: the pairs are made of a loop the carry marked, where its cell runs whole and leaves the counter alone', () => {
+  // The second cell stands under the loop's test one cell on: a `continue` in the first would pass it by, and
+  // a write of the counter is no cell at `j + 1`. The mark is the carry's alone: no loop without it is paired.
+  const loop = (carry, ...extra) => {
+    const l = ['for', ['let', ['=', 'j', [null, 1]]], ['<=', 'j', 'n'], ['++', 'j'], [';', ['=', ['[]', 'a', 'j'], 'j'], ['=', 'left', 'j'], ...extra]]
+    if (carry) l.carry = true
+    return [';', l]
+  }
+  // (the pass asks the compile's facts what a cell writes: a compile first, for the facts of a session)
+  compileInProcess('export let f = () => 0')
+  const paired = (body) => pairRecurrence(body, new Set()) !== body
+  ok(paired(loop(true)), 'a marked loop is paired')
+  ok(!paired(loop(false)), 'an unmarked one is not')
+  ok(!paired(loop(true, ['if', 'c', ['continue']])), 'nor one whose cell may `continue`')
+  ok(!paired(loop(true, ['=', 'j', ['+', 'j', [null, 1]]])), 'nor one whose cell writes the counter')
+  const cold = loop(true); cold[1].cold = true
+  ok(!paired(cold), 'nor one a version left as written')
 })
 const recOff = (src) => run(src, { optimize: { level: 'speed', unrollRecurrence: false } }).f
 
@@ -643,5 +662,6 @@ test('loop rewrites: a body that holds a NaN literal and nothing to rewrite keep
   // (compile/loop-model.js rewriteBlocks: the NaN child, unequal to itself, read as a change and
   // copied the body, and a pass that takes a new body for its change ran the summary again)
   const body = ['{}', [';', ['let', ['=', 'x', [null, NaN]]], ['return', ['+', 'x', [null, 1]]]]]
-  is(unrollRecurrence(body, new Set(), null) === body, true, 'the body comes back as it went in')
+  is(carryRecurrence(body, new Set(), null) === body, true, 'the body comes back as it went in')
+  is(pairRecurrence(body, new Set()) === body, true, 'from the pairs too')
 })

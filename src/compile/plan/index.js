@@ -56,7 +56,7 @@ import { indexArrayPatterns, splitMapPairs } from './index-array-patterns.js'
 import { resetBindingUsesCache, resetMutationNamesCache } from '../analyze-scans.js'
 import { declareUnseenKeys } from './declare-unseen-keys.js'
 import { peelClampedStencil } from '../peel-stencil.js'
-import { unrollRecurrences } from '../loop-recurrence.js'
+import { carryRecurrences, unrollRecurrences } from '../loop-recurrence.js'
 import { versionIntegralLoops } from './integral-loops.js'
 import { strengthReduceLoopDivMod } from '../loop-divmod.js'
 import { jamLoopItems } from '../loop-jam.js'
@@ -252,8 +252,6 @@ export default function plan(ast, profiler, summarize) {
     // A field a loop reads and writes through one receiver, in a local for the
     // loop; the loops inlining left name what it spliced, so the summary looks again.
     if (loopFieldCandidates()) { ctx.summary = summarize(); sweep('promoteLoopFields', () => promoteLoopFields(ast)) }
-    // A row recurrence through memory (`arr[j-1]` after `arr[j] =`): its cell
-    // carried in a scalar, two cells a pass; the loop passes below read the pairs.
     // After inlining, so a stride passed as a literal is one: the loops then
     // read over their trip number, the form every later pass takes.
     // A spliced body's names are fresh: the summary taken before the splice has
@@ -313,14 +311,18 @@ export default function plan(ast, profiler, summarize) {
     sweep('jamLoopItems', () => jamLoopItems(facts()))
     // A division by an invariant the counters left: a copy multiplying by its reciprocal where that is exact.
     sweep('reciprocalLoopDivisors', reciprocalLoopDivisors)
+    // A row recurrence through memory (`arr[j-1]` after `arr[j] =`): its cell carried in a scalar, a name
+    // the copies below read as any a round hands the next; the summary kinds it.
+    if (sweep('carryRecurrences', carryRecurrences)) ctx.summary = summarize()
     // A loop indexing by numbers of unknown integrality: a copy over their int32s, where they are ones.
     sweep('versionIntegralLoops', () => versionIntegralLoops(facts()))
     // A loop that counts down from a start or to a bound that is no word by its form: a copy from the start's word
     // to the bound's. After the integral copies, whose words are integers already; the copy names its counter anew,
     // so the summary is taken again.
     if (sweep('wordStarts', wordStarts)) ctx.summary = summarize()
-    // A DP recurrence's pairs, of the copy: its tests of a sum's wide side go with the cell they precede.
-    sweep('unrollRecurrences', () => { if (!unrollRecurrences()) return false; ctx.summary = summarize(); return true })
+    // The loops carrying a recurrence's cell, two cells a pass, of the copies: a copy's test of a sum's wide
+    // side goes with the cell it precedes.
+    if (sweep('unrollRecurrences', unrollRecurrences)) ctx.summary = summarize()
     // A run of accesses of one array at indexes no range holds: under one test of the indexes, in place.
     // Last of the sweeps, so no loop pass copies its arms; the loops' copies name what they copied
     // anew, so the summary is taken again where a run may be.

@@ -52,6 +52,7 @@ function carryNotes(node, out, renamed) {
 function carrySite(node, out) {
   if (node.loc != null) out.loc = node.loc
   if (node.cold === true) out.cold = true   // (a loop a version left as written: plan/integral-loops.js)
+  if (node.carry === true) out.carry = true   // (a loop carrying a recurrence's cell: compile/loop-recurrence.js)
   const sites = ctx.plans?.escapeSites
   if (sites?.has(node)) {
     sites.add(out)
