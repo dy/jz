@@ -9,7 +9,7 @@
 // comes back, read after the call (it may grow the memory).
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { levels, belowOpt, onWasi, ownedLevels } from './_matrix.js'
+import { levels, belowOpt, onWasi, onKernel, ownedLevels } from './_matrix.js'
 import { oracle, jz, compile } from './util.js'
 import { codecOf } from '../interop.js'
 
@@ -371,8 +371,12 @@ test('call boundary: the slots of a body an argument alone types take no other k
     const body = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
     ok(!/call \$__(dyn_|typed_idx_tagged|ihash)/.test(body), `${name} dispatches on no array's kind`)
   }
+  // the size tier keeps the one body
+  ok(!WebAssembly.Module.exports(new WebAssembly.Module(compile(open, { optimize: 'size' }))).some(e => e.name.startsWith('__jz_peak:')), 'no variant of an open slot at the size tier')
   // the body that runs, by the runtime's own count of an element read that asks the array its kind
-  // (helperCounters): a typed array of a variant's kind runs the variant; any other the function as written
+  // (helperCounters, which the compiler built by itself does not take: test/_matrix.js onKernel):
+  // a typed array of a variant's kind runs the variant; any other the function as written
+  if (onKernel()) return
   const counted = jz(open, { helperCounters: true }), asks = counted.instance.exports.__hc_typed_idx_tagged
   const asked = (call) => { const before = asks.value; call(); return Number(asks.value - before) }
   is(asked(() => counted.exports.peak(Float64Array.of(1, 9, 3, 4), 4)), 0, 'peak(Float64Array): its variant')
@@ -380,8 +384,6 @@ test('call boundary: the slots of a body an argument alone types take no other k
   ok(asked(() => counted.exports.peak(Int16Array.of(1, 9, 3, 4), 4)) > 0, 'peak(Int16Array): the function as written')
   is(asked(() => counted.exports.gainr(Float64Array.of(1, 9, 3, 4), new Float64Array(4), 4, 2)), 0, 'gainr(Float64Array, Float64Array): its variant')
   ok(asked(() => counted.exports.gainr(Float64Array.of(1, 9, 3, 4), new Int16Array(4), 4, 2)) > 0, 'gainr(Float64Array, Int16Array): the function as written')
-  // the size tier keeps the one body
-  ok(!WebAssembly.Module.exports(new WebAssembly.Module(compile(open, { optimize: 'size' }))).some(e => e.name.startsWith('__jz_peak:')), 'no variant of an open slot at the size tier')
   // a parameter whose stores are numbers once its input is typed is the contract's, not an open
   // slot: the open slots are asked for when the rounds have typed all they can
   is(of.pole.t['1'], 'Float64Array+', 'pole: the output is typed under the public name')
