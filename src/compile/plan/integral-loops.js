@@ -683,6 +683,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
   const intArray = (e) => typeof e === 'string' && INT_ELEMENTS.test(ctorOf(e))
   const kindOf = (n) => view?.kindOf(unrenamed(n)) ?? 0, kindOfExpr = (e) => view?.kindOfExpr(unrenamed(e)) ?? 0
   let bodyWrites = null   // the body's writes, indexed once; a copy adds its own
+  let bare = null         // the names the body declares with no value
+  const declaredBare = () => { const out = new Set(); walkAst(body, { enter: (n) => { if (n[0] === 'let') for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') out.add(n[i]) } }); return out }
   // the names a step or a compound assignment moves other than to a word (`n++`, `s += k`; not
   // `h |= b`), a closure's writes among them; read again after a copy, which adds its own
   let moved = null
@@ -2127,6 +2129,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         if (params.has(e)) return integralEntry(e)
         if (seen.has(e)) return true
         seen.add(e)
+        // (a name declared with no value holds undefined until a write of it runs: no int32 where a read may come first)
+        if ((bare ??= declaredBare()).has(e) && !isNumberKind(e)) return false
         const values = bodyWrites.get(e) ?? NO_WRITES, inLoop = loopWrites.get(e) ?? NO_WRITES
         return values.length > 0 && values.every(v => v !== null && int32Valued(v, ps, seen, !inLoop.includes(v)))
       }

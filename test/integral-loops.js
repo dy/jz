@@ -1592,6 +1592,34 @@ test('integral loops: a sum of int32s past the word takes a copy that tests it a
   throws(() => m.main(7, 1), 'a row at the word\'s top leaves the copy, and the trap names it')
 })
 
+// the sums the planned function takes as words (`(a + b) | 0`)
+const wordSums = (src, fn = 'f') => {
+  let n = 0
+  walkAst(planned(src, fn), { enter: (m) => { if (m[0] === '|' && Array.isArray(m[1]) && (m[1][0] === '+' || m[1][0] === '-') && Array.isArray(m[2]) && m[2][1] === 0) n++ } })
+  return n
+}
+
+test('integral loops: a name declared with no value is no int32 where a sum reads it first', () => {
+  // `let d` holds undefined until a write of it runs, and `undefined + 1` is NaN (ECMA-262 ToNumber:
+  // undefined is NaN). The copy read the name as an int32, every write of it being one, and summed in
+  // words: 1910 for NaN at the default level and at 'speed', on v1.0.0, v1.0.3 and v1.0.4 as on main. Expected
+  // values are Node's.
+  const row = (decl) => `const a = new Int32Array(8), out = new Float64Array(8)
+    export const f = (c) => { for (let i = 0; i < 8; i++) a[i] = i * 3
+      ${decl}
+      for (let i = 0; i < 8; i++) { const y = d + 1; out[i] = y; d = a[i] }
+      return out[0] + out[1] * 10 + out[7] * 100 }`
+  // [the declaration, whether the sum is a word of the copy: where every path to the loop gives the name a Number]
+  const DECLS = { 'no value': ['let d', 0], 'a value in an arm': ['let d\n if (c > 0) d = 5', 0], 'a value in a loop before': ['let d\n for (let k = 0; k < 2; k++) d = k', 0],
+    'a value before the loop': ['let d\n d = 4', 1], 'a value in each arm': ['let d\n if (c > 0) d = 5; else d = 6', 1], 'a value in a block': ['let d\n { d = 4 }', 1] }
+  for (const [name, [decl, word]] of Object.entries(DECLS)) {
+    const src = row(decl), js = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'speed')) for (const c of [0, 1]) is(run(src, { optimize }).f(c), js.f(c), `${name}: f(${c}) at ${optimize}`)
+    if (!belowOpt(2)) is(wordSums(src), word, `${name}: the sum ${word ? 'a word' : 'no word'}`)
+  }
+  is(oracle(row('let d')).f(0), NaN, 'Node: the first cell is NaN, and so the sum')
+})
+
 test('integral loops: a `for` whose copy leaves at a sum runs its init once', () => {
   // A copy that leaves a `while` for the loop as written, standing alone, leaves to the loop as
   // written past its guard: one cold loop. A `for` with an init is no resumption of itself: `for
