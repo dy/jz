@@ -20,7 +20,9 @@ export let sum = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i
 export let half = (a, b) => { for (let i = 0; i < a.length; i++) b[i] = a[i] * 0.5; return b.length }
 export let open = (x) => { for (let i = 1; i < x.length; i++) x[i] = x[i] * 0.3 + x[i - 1] * 0.7; return x[x.length - 1] }
 export let lag = (a, b, n) => { for (let i = 1; i < n; i++) a[i] = b[i - 1] + 1; return a[n - 1] }
-export let lead = (a, b, n) => { for (let i = 1; i < n; i++) b[i] = a[i - 1] + 1; return b[n - 1] }`
+export let lead = (a, b, n) => { for (let i = 1; i < n; i++) b[i] = a[i - 1] + 1; return b[n - 1] }
+export let biquad = (x, y, n, b0, b1, b2, a1, a2) => { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < n; i++) { const v = x[i], o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = o; y[i] = o } return n }
+export let fir = (x, y, n) => { let x1 = 0; for (let i = 0; i < n; i++) { y[i] = 0.5 * x[i] + 0.25 * x1; x1 = x[i] } return n }`
 
 const fill = (K, n, f) => { const a = K === Array ? new Array(n) : new K(n); for (let i = 0; i < n; i++) a[i] = f(i); return a }
 const wave = i => Math.sin(i * 0.7) * 3.3
@@ -39,6 +41,10 @@ const CALLS = [
   // one array at a slot that takes any kind and at a typed one: each store is read a step later
   ...[Float64Array, Float32Array, Array].flatMap(K => ['lag', 'lead'].map(name => [`${name}(x, x) of ${K.name}`, name, () => { const x = fill(K, 6, () => 0); return [x, x, 6] }])),
   ...[Float64Array, Float32Array, Int16Array].map(K => [`open(${K.name}), a slot the compiler left open`, 'open', () => [fill(K, 9, i => i * 10)]]),
+  // a filter's delayed samples: the element a local carries from one pass to the next
+  ...[[Float64Array, Float64Array], [Float32Array, Float32Array], [Float32Array, Float64Array], [Float64Array, Float32Array], [Array, Array], [Int16Array, Float64Array]].flatMap(([X, Y]) => [
+    [`biquad(${X.name}, ${Y.name})`, 'biquad', () => [fill(X, 33, i => wave(i) * 100), fill(Y, 33, () => 0), 33, 0.2, 0.3, 0.2, -0.5, 0.1]],
+    [`fir(${X.name}, ${Y.name})`, 'fir', () => [fill(X, 33, i => wave(i) * 100), fill(Y, 33, () => 0), 33]]]),
 ]
 
 for (const optimize of levels(0, 2, 3, 'size'))
@@ -201,6 +207,56 @@ test('call boundary: a slot that may be a written plain array takes any value an
     const a = K.of(1, 2, 3), b = K.of(1, 2, 3)
     is(exports.damp(b, 2), want.damp(a, 2), `damp(${K.name}, number): the variant of its kind`)
     ok(same(a, b), `damp(${K.name}, number): the argument after the call`)
+  }
+})
+
+// A local assigned an element (`x1 = v`, a filter's delayed sample) carries it: its uses are the
+// element's, judged with it (compile/param-numeric.js paramAllUsesNumeric, the carriers). Such a
+// local was a bare use of the element, and a direct-form filter's buffers crossed untyped: each
+// read and store a dispatch on what the argument holds.
+test('call boundary: an element a local carries to the next pass keeps its slot typed', () => {
+  const slotsOf = (code) => Object.fromEntries(JSON.parse(new TextDecoder().decode(
+    WebAssembly.Module.customSections(new WebAssembly.Module(compile(code)), 'jz:i64exp')[0])).map(e => [e.name, e.t ?? {}]))
+  const t = slotsOf(src)
+  for (const name of ['biquad', 'fir']) {
+    is(t[name]['0'], 'Float64Array', `${name}: the input it reads`)
+    is(t[name]['1'], 'Float64Array+', `${name}: the output it stores into`)
+    is(t[`__jz_${name}:Float32Array`]?.['0'], 'Float32Array', `${name}: its Float32Array variant`)
+  }
+  // What a carrier does with the element decides as the element's own use does. Each of these
+  // has a numeric use beside the one that refuses; Node's answer over strings tells the two apart.
+  const loose = `
+    export let added = (x, n) => { let acc = 0, s = 0; for (let i = 0; i < n; i++) { acc = x[i]; acc += x[i]; s += acc * 1 } return s }
+    export let kinds = (x, n) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { p = x[i]; s += p * 1; p = typeof x[i] === 'string' ? 1 : 0; s += p * 1000 } return s }
+    export let lastOf = (x, n) => { let last = 0, s = 0; for (let i = 0; i < n; i++) { last = x[i]; s += last * 1 } return last }
+    export let asc = (x, n) => { let m = 0, c = 0; for (let i = 0; i < n; i++) { const v = x[i]; if (v < m) c++; m = v } return c }
+    export let stepped = (x, n) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { p = x[i]; p--; s += p } return s }
+    export let doubled = (x, n) => { let p = 0, c = 0; for (let i = 0; i < n; i++) { p = x[i]; p *= 2; if (p === p) c++ } return c }
+    export let chain = (x, n) => { let a = 0, s = 0, b = 0; for (let i = 0; i < n; i++) { a = x[i]; s += a * 1; b = (a = x[i]) } return s + (typeof b === 'string' ? 100 : 0) }
+    let held = 0
+    export let keep = (x, n) => { let s = 0; for (let i = 0; i < n; i++) { held = x[i]; s += held * 2 } return s }
+    export let heldNow = () => held`
+  const u = slotsOf(loose), want = oracle(loose)
+  ok(!/^Float/.test(u.added?.['0'] ?? ''), 'added: `+=` on the carrier may join strings')
+  ok(!/^Float/.test(u.kinds?.['0'] ?? ''), 'kinds: what else the carrier is given is read as any use is')
+  ok(!/^Float/.test(u.lastOf?.['0'] ?? ''), 'lastOf: the carrier is returned')
+  ok(!/^Float/.test(u.asc?.['0'] ?? ''), 'asc: a carrier that starts at a number proves nothing of what it is compared with')
+  is(u.stepped['0'], 'Float64Array', 'stepped: a step reads the carrier as a number')
+  is(u.doubled['0'], 'Float64Array', 'doubled: a compound product reads the carrier as a number, and is the one proof')
+  ok(!/^Float/.test(u.keep?.['0'] ?? ''), 'keep: a binding of the module is no local, and another function reads it')
+  ok(!/^Float/.test(u.chain?.['0'] ?? ''), 'chain: an assignment whose value is read hands the element on')
+  for (const optimize of ownedLevels(0, 2, 3, 'size')) {
+    const { exports } = jz(loose, { optimize })
+    is(exports.added(['1', '2'], 2), want.added(['1', '2'], 2), `O${optimize} added: '11' and '22' as numbers`)
+    is(exports.kinds(['2', '3'], 2), want.kinds(['2', '3'], 2), `O${optimize} kinds: the strings are told`)
+    is(exports.lastOf(['7', '8'], 2), want.lastOf(['7', '8'], 2), `O${optimize} lastOf: the string`)
+    is(exports.asc(['b', 'a'], 2), want.asc(['b', 'a'], 2), `O${optimize} asc: strings compared as strings`)
+    is(exports.stepped(['5', '9'], 2), want.stepped(['5', '9'], 2), `O${optimize} stepped: over strings of numbers`)
+    is(exports.stepped(Float32Array.of(5.5, 9.25), 2), want.stepped(Float32Array.of(5.5, 9.25), 2), `O${optimize} stepped: over a Float32Array`)
+    is(exports.doubled(Float64Array.of(1, NaN, 3), 3), want.doubled(Float64Array.of(1, NaN, 3), 3), `O${optimize} doubled: the elements that are numbers`)
+    is(exports.chain(['1', '2'], 2), want.chain(['1', '2'], 2), `O${optimize} chain: the string the assignment handed on`)
+    is(exports.keep(['3', '4'], 2), want.keep(['3', '4'], 2), `O${optimize} keep: the sum`)
+    is(exports.heldNow(), want.heldNow(), `O${optimize} keep: the module's binding holds the string`)
   }
 })
 

@@ -145,12 +145,30 @@ export function paramAllUsesNumeric(body, name, _seen = new Set(), requireProof 
   // Local closure defs (`let f = (p,…) => …`) so a call `f(name)` can be judged by
   // f's own param numericity (see the call-arg handler in the walk).
   const closures = new Map()  // name → { params:[string], body }
-  // Fixpoint-collect copy aliases: `let/const x = <name-or-alias>`.
-  const names = new Set([name])
+  // Fixpoint-collect copy aliases: `let/const x = <name-or-alias>`, and the carriers: a local
+  // of the body assigned one in a statement of its own (`x1 = v`, a filter's delayed sample). A
+  // carrier's uses are the value's uses, so they are judged with it; what else it is given is
+  // its own affair. An assignment whose value is read (`saved = (value = n)`) hands the value
+  // on as any expression does, and is a use.
+  const names = new Set([name]), carriers = new Set(), declared = new Set(), copies = new Set()
+  ;(function locals(node) {
+    if (!Array.isArray(node)) return
+    if (node[0] === 'let' || node[0] === 'const') for (let i = 1; i < node.length; i++) {
+      const d = node[i]
+      if (typeof d === 'string') declared.add(d)
+      else if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') declared.add(d[1])
+    }
+    if (node[0] === ';') for (let i = 1; i < node.length; i++) {
+      const st = node[i]
+      if (Array.isArray(st) && st[0] === '=' && st.length === 3 && typeof st[1] === 'string' && typeof st[2] === 'string') copies.add(st)
+    }
+    for (let i = 1; i < node.length; i++) locals(node[i])
+  })(body)
   for (let grew = true; grew;) {
     grew = false
     const collect = (node) => {
       if (!Array.isArray(node)) return
+      if (copies.has(node) && names.has(node[2]) && !names.has(node[1]) && declared.has(node[1])) { names.add(node[1]); carriers.add(node[1]); grew = true }
       if (node[0] === 'let' || node[0] === 'const') for (let i = 1; i < node.length; i++) {
         const d = node[i]
         if (!Array.isArray(d) || d[0] !== '=' || typeof d[1] !== 'string') continue
@@ -182,6 +200,8 @@ export function paramAllUsesNumeric(body, name, _seen = new Set(), requireProof 
     }
     for (let i = 1; i < node.length; i++) collectNum(node[i])
   })(body)
+  // (a carrier holds the value, which may be no number: its numeric start proves nothing of its partner)
+  for (const c of carriers) numericLocals.delete(c)
   let ok = true, proven = false
   let guarded = null   // the names a numeric guard proves on the current path (numericGuard)
   const isNum = numberIn(ctx.func.current)
@@ -222,6 +242,15 @@ export function paramAllUsesNumeric(body, name, _seen = new Set(), requireProof 
         ? ps.some(p => names.has(p) || (Array.isArray(p) && names.has(p[1])))
         : names.has(ps)
       if (!shadowed) { walk(node[1]); walk(node[2]) }   // defaults + body; param names aren't in `names`
+      return
+    }
+    // A carrier written: the value or another of its names is the copy collected above; anything
+    // else is what the carrier holds beside it. A step or a compound operation but `+=` reads the
+    // carrier as a number (a proving use); `+=` may join strings.
+    if (MUTATE_OPS.has(op) && carriers.has(node[1])) {
+      if (op === '+=' || (op === '=' && names.has(node[2]) && !copies.has(node))) { ok = false; return }
+      if (op !== '=') proven = true
+      if (node.length > 2 && !names.has(node[2])) (op === '=' ? walk : numOperand)(node[2])
       return
     }
     if (MUTATE_OPS.has(op) && names.has(node[1])) { ok = false; return }
