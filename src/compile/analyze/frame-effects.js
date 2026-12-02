@@ -1390,6 +1390,8 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   const inline = new Set()
   for (const [, o] of nodes) { for (const a of o.inline ?? []) inline.add(a); for (const l of o.loops ?? []) for (const a of l.own.inline ?? []) inline.add(a) }
   const called = (id) => inline.has(ctx.summary?.closureArrow?.(id))
+  // (a loop's calls of closures are judged below by what the closures do: their facts leave the map the callers read)
+  const closureFacts = new Map([...closureOwn.keys()].map(key => [key, facts.get(key)]))
   for (const key of closureOwn.keys()) facts.delete(key)
   for (const [name, o] of own) { const f = facts.get(name); f.closures = o.closures; f.sites = o.sites; f.siteKinds = o.siteKinds; f.siteGrows = o.siteGrows; f.siteGrown = o.siteGrown; f.siteAsked = o.siteAsked; f.siteKeyed = o.siteKeyed; f.siteKept = o.siteKept; f.siteNames = o.siteNames; f.siteWhys = o.siteWhys }
   facts.closureCalls = new Map([...closureOwn].map(([id, o]) => [id, o.closures]))
@@ -1398,7 +1400,7 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   facts.closureSiteFacts = new Map([...closureOwn].filter(([id]) => !called(id)).map(([id, o]) => [id, o]))
   facts.closureUnsited = new Set([...closureOwn].filter(([id, o]) => o.unsited && !called(id)).map(([id]) => id))
   const clean = (c) => { const g = facts.get(c); return g != null && !g.arenaUnsafe && !g.keeps && !g.flagged }
-  const allocating = (l) => l.allocates || [...l.callees].some(c => facts.get(c)?.allocates)
+  const allocating = (l) => l.allocates || [...l.callees].some(c => facts.get(c)?.allocates) || [...l.closures].some(id => closureFacts.get(id)?.allocates)
   const rewindable = (l) => !l.arenaUnsafe && !l.closures?.size && [...l.callees].every(clean)
   for (const [name, o] of own) {
     const f = facts.get(name)

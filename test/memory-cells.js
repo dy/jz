@@ -51,6 +51,8 @@ const SHAPES = {
   'an arrow called in a loop': main(`const once = () => { for (let r = 0; r < 2; r++) out = decode(src) }\n    for (let i = 0; i < n; i++) once()`),
   'an arrow that throws, called in a loop': main(`const once = () => { for (let r = 0; r < 2; r++) { out = decode(src); if (!out.channelData.length) throw new Error('no frame') } }\n    for (let i = 0; i < n; i++) once()`),
   'an arrow calling a callee that breaks, called in a loop': main(`const once = () => { for (let r = 0; r < 2; r++) out = scanned(src) }\n    for (let i = 0; i < n; i++) once()`),
+  'one of two arrows, called in a loop': main(`const a = () => { out = decode(src); if (!out.channelData.length) throw new Error('no frame') }\n    const b = () => { out = checked(src); if (!out.channelData.length) throw new Error('no frame') }\n    let once = a\n    if (n & 1) once = b\n    for (let i = 0; i < n; i++) once()`),
+  'an arrow that throws beside two loops nested': main(`const sized = () => { if (src.length !== 64) throw new Error('length') }\n    for (let i = 0; i < n; i++) for (let r = 0; r < 2; r++) { sized(); out = decode(src) }`),
   'a function of the module': main(`out = work(n, src)`, `  const work = (n, src) => { let out = null; for (let i = 0; i < n; i++) out = decode(src); return out }\n`),
   'a method': main(`out = new Runner().run(n, src)`, `  class Runner { constructor() { this.ran = 0 } run(n, src) { let out = null; for (let i = 0; i < n; i++) { out = decode(src); this.ran++ } return out } }\n`),
   'a method of an object': main(`out = runner.run(n, src)`, `  const runner = { ran: 0, run(n, src) { let out = null; for (let i = 0; i < n; i++) { out = decode(src); this.ran++ } return out } }\n`),
@@ -61,18 +63,17 @@ const SHAPES = {
 
 // The named gaps: [name, the cells it covers, its cause]. A cell: { shape, level, host }.
 // The first name that covers a cell is its gap.
-const CLOSURES = new Set(['an arrow that throws, called in a loop', 'an arrow calling a callee that breaks, called in a loop'])
-const COMPACTED = new Set(['a for-of loop', 'two loops nested', 'an arrow called in a loop', 'a method of an object', 'a module binding'])
+// (an arrow whose body throws, or holds a `break` spliced in with a callee, is not spliced into the function around
+// it, plan/inline.js inlinableLambdaBody, and stays a closure: the loop that calls it compacts what the calls keep)
+const COMPACTED = new Set(['a for-of loop', 'two loops nested', 'an arrow called in a loop', 'a method of an object', 'a module binding',
+  'an arrow that throws, called in a loop', 'an arrow calling a callee that breaks, called in a loop', 'one of two arrows, called in a loop', 'an arrow that throws beside two loops nested'])
 const GAPS = [
   ['level 1 releases no iteration',
     (c) => c.level === 1,
     'Level 1 runs neither the frame\'s restore nor the walk a release keeps what escaped by (optimize/config.js arenaReach, which iterationRelease needs): the loop keeps every pass. No tier of the public options is level 1.'],
-  ['an arrow that stays a closure',
-    (c) => CLOSURES.has(c.shape),
-    'An arrow whose body throws, or holds a `break` spliced in with a callee, is not spliced into the function around it (plan/inline.js inlinableLambdaBody) and stays a closure. Its loop assigns a binding of that function through a captured cell, which no release names: every pass stays, on either host.'],
   ['a loop only the JS host\'s compaction bounds',
     (c) => (c.host === 'wasi' || c.level === 'size') && COMPACTED.has(c.shape),
-    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns), and what bounds them on the JS host is its compaction (51 pages; with optimize.compact off, as many as under WASI). WASI has none (module/core/stub-log.js compactOn), and the size tier leaves it out on either host: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
+    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns, a closure the loop calls that assigns a binding of the function through its cell), and what bounds them on the JS host is its compaction (51 pages; with optimize.compact off, as many as under WASI). WASI has none (module/core/stub-log.js compactOn), and the size tier leaves it out on either host: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
 ]
 
 const key = (c) => `${c.shape} / ${c.level} / ${c.host}`

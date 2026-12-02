@@ -2043,7 +2043,11 @@ const parserFixture = `export let f = (s) => {
 // No frame or export sets the outermost mark, so link exports no setter and
 // the escape tests against it fold away: 17124 -> 15567.
 // The runtime work since, inside the band: 15567 -> 16336.
-golden('closure-heavy parser', parserFixture, 16336)
+// A function that holds a closure in a local no longer declines its loops' compaction
+// (compile/active-function.js publishLoopRewinds: the local is a root by the table index
+// emission minted for it), so the scan loop compacts what it keeps as a loop of any other
+// function does, and the module links the kernel: 16336 -> 22207.
+golden('closure-heavy parser', parserFixture, 22207)
 test('closure-heavy parser: behavior behind the size pin', () => {
   const { f } = jz(parserFixture).exports
   for (const [input, expected] of [['', 0], ['0', 0], ['123', 123], ['x12-y3', 123], ['😀१२3', 3]])

@@ -193,15 +193,16 @@ export function publishLoopRewinds(ctx, name) {
   if (labels?.size) (ctx.plans.rewindLoopLabels ??= new Map()).set(`$${name}`, labels)
   // A compacting loop's roots beside the function's f64 locals (which the pass
   // reads off the header): the locals holding a raw address, each by its
-  // kind and layout (reps.js ptrKind/ptrAux). One whose layout is unknown
-  // (an object of no settled schema, a closure) declines the function's loops.
+  // kind and layout (reps.js ptrKind/ptrAux; a closure's by the table index emission minted for the local, which
+  // ir/vars.js boxes it by). One whose
+  // layout is unknown (an object of no settled schema, a closure of no one function) declines the function's loops.
   const compacts = ctx.func.loopCompacts
   if (!compacts?.size) return
   const raw = []
   for (const [nm, rep] of ctx.func.localReps ?? []) {
     if (rep?.ptrKind == null || ctx.func.boxed?.has(nm)) continue
     const tag = RAW_TAG[rep.ptrKind]
-    const aux = rep.ptrAux ?? (rep.ptrKind === 'object' ? rep.schemaId : rep.ptrKind === 'typed' || rep.ptrKind === 'closure' ? null : 0)
+    const aux = rep.ptrAux ?? (rep.ptrKind === 'object' ? rep.schemaId : rep.ptrKind === 'closure' ? ctx.func.closureAux?.get(nm) ?? null : rep.ptrKind === 'typed' ? null : 0)
     if (tag == null || aux == null) return
     raw.push([`$${nm}`, tag, aux])
   }
