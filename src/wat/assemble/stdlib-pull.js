@@ -400,6 +400,14 @@ export function pullStdlib(sec) {
     if (at.size) injectTable(users, 'math.kc', bytes)
     ctx.runtime.mathKc = null
   }
+  // The module's WASI words: sixteen bytes a WASI call answers into, or reads one iovec from, and
+  // its caller reads at once (a clock's nanoseconds; a descriptor's buffer, length and count). A
+  // table as the others are, so its global moves with the static data. Bytes a helper pushed for
+  // itself, their address a constant of its text, did not: the strip of an unused static prefix
+  // (static-data.js stripStaticDataPrefix) moves the data down and rewrites the addresses it knows
+  // by their shape, a boxed pointer, a `__mkptr`, a store's; a call's argument and a load's stayed,
+  // the prefix past their bytes, and the clock answered into the heap or the data after it.
+  injectTable(['__time_ms', '__time_ns', '__fs_read_sync', '__fs_write_sync'], '__wasi_io', new Uint8Array(16))
   // each closure table slot's source arity (`fn.length`, module/function.js), the table whole by
   // now: bytes, after the word tables, so none of them pads past it
   injectTable('__closure_length', '__closure_len_tbl', ctx.closure.lengths && new Uint8Array(ctx.closure.lengths), 1)

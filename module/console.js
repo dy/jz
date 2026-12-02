@@ -30,7 +30,6 @@ import { valTypeOf, censusMaybeUndefined } from '../src/kind.js'
 import { exprType } from '../src/type.js'
 import { VAL } from '../src/reps.js'
 import { inc, PTR, LAYOUT } from '../src/ctx.js'
-import { dataAlign, dataLen, dataPush } from '../src/static-data.js'
 import { symbolFork } from './symbol.js'
 
 // Arguments holding a spread (`console.warn(msg, ...params)`) are as many
@@ -244,15 +243,10 @@ const setupWasi = (ctx) => {
   const needClock = () => hostImport('wasi_snapshot_preview1', 'clock_time_get',
     ['func', '$__clock_time_get', ['param', 'i32'], ['param', 'i64'], ['param', 'i32'], ['result', 'i32']])
 
-  wat('__time_ms', () => {
-    // The static pool may start at zero. Give the clock its own eight bytes.
-    dataAlign(8)
-    const off = dataLen()
-    dataPush(new Uint8Array(8))
-    return `(func $__time_ms (param $clock i32) (result f64)
-      (drop (call $__clock_time_get (local.get $clock) (i64.const 1000) (i32.const ${off})))
-      (f64.div (f64.convert_i64_u (i64.load (i32.const ${off}))) (f64.const 1000000)))`
-  })
+  // The clock answers into the module's WASI words (`$__wasi_io`, src/wat/assemble/stdlib-pull.js).
+  wat('__time_ms', `(func $__time_ms (param $clock i32) (result f64)
+    (drop (call $__clock_time_get (local.get $clock) (i64.const 1000) (global.get $__wasi_io)))
+    (f64.div (f64.convert_i64_u (i64.load (global.get $__wasi_io))) (f64.const 1000000)))`)
   reg('Date.now', ['__time_ms'], () => {
     needClock()
     return typed(['call', '$__time_ms', ['i32.const', 0]], 'f64')

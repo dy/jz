@@ -25,7 +25,6 @@ import { inc, err, PTR, LAYOUT } from '../src/ctx.js'
 import { ACCESSOR_GET, ACCESSOR_SET, isLiteralStr, isUndefinedLiteral } from '../src/ast.js'
 import { valTypeOf } from '../src/kind.js'
 import { VAL } from '../src/reps.js'
-import { dataAlign, dataLen, dataPush } from '../src/static-data.js'
 import { i64Hex, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 
@@ -167,15 +166,14 @@ const setupWasi = (ctx) => {
       (then ${raise(ERR.FS_RANGE)}))
     (local.get $v))`
 
-  // One iovec in the static pool: a read or write per call allocates nothing,
-  // so a host loop serving messages forever holds its memory flat.
-  const iov = () => { dataAlign(4); const off = dataLen(); dataPush(new Uint8Array(12)); return off }
+  // The iovec is the module's WASI words (`$__wasi_io`, src/wat/assemble/stdlib-pull.js): a
+  // read or write per call allocates nothing, so a host loop serving messages forever
+  // holds its memory flat.
+  const io = '(global.get $__wasi_io)'
 
   // readSync: $len is the ToInt32'd length, $rest takes byteLength - offset. A zero
   // length reads nothing and answers 0 before the buffer's size is asked.
-  ctx.core.stdlib['__fs_read_sync'] = () => {
-    const io = iov()
-    return `(func $__fs_read_sync (param $fd i32) (param $buf i64) (param $off f64) (param $len i32) (param $rest i32) (result f64)
+  ctx.core.stdlib['__fs_read_sync'] = `(func $__fs_read_sync (param $fd i32) (param $buf i64) (param $off f64) (param $len i32) (param $rest i32) (result f64)
     (local $view i64) (local $bl f64) (local $e i32)
     (local.set $view (call $__fs_view (local.get $buf)))
     (local.set $off (call $__fs_offset (local.get $off) (i32.const 0)))
@@ -186,19 +184,16 @@ const setupWasi = (ctx) => {
     (if (i32.or (i32.lt_s (local.get $len) (i32.const 0))
           (f64.gt (f64.add (local.get $off) (f64.convert_i32_s (local.get $len))) (local.get $bl)))
       (then ${raise(ERR.FS_RANGE)}))
-    (i32.store (i32.const ${io}) (i32.add (i32.wrap_i64 (i64.shr_u (local.get $view) (i64.const 32))) (i32.trunc_f64_u (local.get $off))))
-    (i32.store (i32.const ${io + 4}) (local.get $len))
-    (local.set $e (call $__fd_read (local.get $fd) (i32.const ${io}) (i32.const 1) (i32.const ${io + 8})))
+    (i32.store ${io} (i32.add (i32.wrap_i64 (i64.shr_u (local.get $view) (i64.const 32))) (i32.trunc_f64_u (local.get $off))))
+    (i32.store offset=4 ${io} (local.get $len))
+    (local.set $e (call $__fd_read (local.get $fd) ${io} (i32.const 1) (i32.add ${io} (i32.const 8))))
     (if (local.get $e) (then ${raiseErrno}))
-    (f64.convert_i32_u (i32.load (i32.const ${io + 8}))))`
-  }
+    (f64.convert_i32_u (i32.load offset=8 ${io})))`
 
   // writeSync: a length that is no Number, or $rest, runs to the end. A string is
   // written whole as UTF-8; its third argument is a position, so only null,
   // undefined or the options object ($opts, which Node ignores there) pass.
-  ctx.core.stdlib['__fs_write_sync'] = () => {
-    const io = iov()
-    return `(func $__fs_write_sync (param $fd i32) (param $buf i64) (param $off f64) (param $len f64) (param $rest i32) (param $opts i32) (result f64)
+  ctx.core.stdlib['__fs_write_sync'] = `(func $__fs_write_sync (param $fd i32) (param $buf i64) (param $off f64) (param $len f64) (param $rest i32) (param $opts i32) (result f64)
     (local $s i64) (local $b i64) (local $bl f64) (local $p i32) (local $n i32) (local $total i32) (local $e i32)
     (if (i32.and ${isBox('(local.get $buf)')} (i32.eq (call $__ptr_type (local.get $buf)) (i32.const ${PTR.STRING})))
       (then
@@ -224,15 +219,14 @@ const setupWasi = (ctx) => {
     (local.set $n (i32.wrap_i64 (local.get $s)))
     (block $done (loop $write
       (br_if $done (i32.ge_u (local.get $total) (local.get $n)))
-      (i32.store (i32.const ${io}) (i32.add (local.get $p) (local.get $total)))
-      (i32.store (i32.const ${io + 4}) (i32.sub (local.get $n) (local.get $total)))
-      (local.set $e (call $__fd_write (local.get $fd) (i32.const ${io}) (i32.const 1) (i32.const ${io + 8})))
+      (i32.store ${io} (i32.add (local.get $p) (local.get $total)))
+      (i32.store offset=4 ${io} (i32.sub (local.get $n) (local.get $total)))
+      (local.set $e (call $__fd_write (local.get $fd) ${io} (i32.const 1) (i32.add ${io} (i32.const 8))))
       (if (local.get $e) (then ${raiseErrno}))
-      (br_if $done (i32.eqz (i32.load (i32.const ${io + 8}))))
-      (local.set $total (i32.add (local.get $total) (i32.load (i32.const ${io + 8}))))
+      (br_if $done (i32.eqz (i32.load offset=8 ${io})))
+      (local.set $total (i32.add (local.get $total) (i32.load offset=8 ${io})))
       (br $write)))
     (f64.convert_i32_u (local.get $total)))`
-  }
 
   // Node's forms: readSync(fd, buffer[, options]), readSync(fd, buffer, offset,
   // length[, position]); writeSync(fd, buffer[, options]), writeSync(fd, buffer,
