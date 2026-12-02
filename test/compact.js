@@ -44,7 +44,6 @@ const STATE = {
 const counted = () => !belowOpt(1)
 
 test('compact: state replaced call after call stays bounded', () => {
-  if (onWasi()) return
   for (const [name, src] of Object.entries(STATE)) {
     const { memory, compactions, peak } = drive(src, 4000, undefined, name)
     if (!counted()) continue
@@ -61,6 +60,7 @@ test('compact: state replaced call after call stays bounded', () => {
 // sixteenth return: fifteen calls each replacing a megabyte of kept state grew
 // the memory to 17 MB before the sixteenth walked; now 4.
 test('compact: the host walks at the return that passes its threshold, not at the sixteenth', () => {
+  // (the JS host's own pace: it reads a WASI module's heap at every sixteenth return alone)
   if (onWasi() || !counted() || stressed()) return
   const src = `let st = null; export const step = (i) => { st = new Float64Array(131072); st[0] = i; return st[0] }`
   const { exports, memory } = jz(src), want = oracle(src)
@@ -69,7 +69,6 @@ test('compact: the host walks at the return that passes its threshold, not at th
 })
 
 test('compact: off, the replaced state accumulates', () => {
-  if (onWasi()) return
   const { memory, compactions } = drive(STATE.particles, 2000, { optimize: { compact: false } }, 'particles off')
   is(compactions, 0, 'no compaction')
   ok(memory.used > 200 * 1024, `grows without compaction (${memory.used})`)
@@ -108,7 +107,6 @@ const KINDS = {
 const IN_PLACE = new Set(['holes'])
 
 test('compact: every kind of value survives the move', () => {
-  if (onWasi()) return
   for (const [name, src] of Object.entries(KINDS)) {
     const { compactions } = drive(src, 3000, undefined, name)
     if (!IN_PLACE.has(name) && counted() && !stressed()) ok(compactions >= 1, `${name}: compacted (${compactions})`)
@@ -116,13 +114,11 @@ test('compact: every kind of value survives the move', () => {
 })
 
 test('compact: the same programs at every level', () => {
-  if (onWasi()) return
   for (const level of levels(0, 1, 3, 'size'))
     for (const name of ['spread', 'log', 'history']) drive(STATE[name], 1200, { optimize: { level } }, `${name} O${level}`)
 })
 
 test('compact: what the host holds does not move', () => {
-  if (onWasi()) return
   const src = `let st = { items: [] }
     export const churn = (i) => { st = { items: [...st.items, { i }].slice(-20) }; return st.items.length }
     export const sum = (buf) => { let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i]; return s }
@@ -150,7 +146,6 @@ test('compact: what the host holds does not move', () => {
 // returned once and painted every frame, stays attached while the kept state
 // above it (a density field, a point) is walked every sixteenth call.
 test('compact: a returned view outlives the compactions of the calls after it', () => {
-  if (onWasi()) return
   const src = `let px, dens, st
     export const resize = (w, h) => { px = new Uint32Array(w * h); dens = new Uint32Array(w * h); st = new Float64Array(2); return px }
     export const frame = (k) => { for (let i = 0; i < px.length; i++) { dens[i] = dens[i] + k; px[i] = dens[i] } st[0] = k }`
@@ -168,7 +163,7 @@ test('compact: a returned view outlives the compactions of the calls after it', 
 // memory maximum each grow fits exactly, with no room to spare: a program that
 // returned one view still has its garbage collected, not an out-of-memory.
 test('compact: once the program grew the memory past its views, a compaction grows it again', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `let px, junk
     export const resize = (n) => { px = new Uint32Array(n); return px }
     export const step = (i) => { junk = new Float64Array(2048); junk[0] = i; return junk[0] + px.length }`
@@ -193,7 +188,7 @@ test('compact: once the program grew the memory past its views, a compaction gro
 // so the rebuild neither grows the memory a view shows nor leaves the moved
 // closures' properties at their old offsets.
 test('compact: a compaction that may not grow claims the room the props table rebuilds in', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `let kept = [], buf = new Float64Array(4)
     export const view = () => buf
     export const step = (i) => {
@@ -250,7 +245,6 @@ const LOOPS = {
 }
 
 test('compact: a loop keeps what it carries and no more', () => {
-  if (onWasi()) return
   for (const [name, src] of Object.entries(LOOPS)) {
     const want = oracle(src), { exports, memory } = jz(src)
     for (const n of [7, 250, 4000]) is(exports.f(n), want.f(n), `${name} f(${n})`)
@@ -266,7 +260,6 @@ test('compact: a loop keeps what it carries and no more', () => {
 })
 
 test('compact: loops at every level', () => {
-  if (onWasi()) return
   for (const level of levels(0, 1, 3, 'size'))
     for (const name of ['prefix', 'shifted', 'closures', 'json']) {
       const src = LOOPS[name], want = oracle(src), { exports } = jz(src, { optimize: { level } })
@@ -275,7 +268,7 @@ test('compact: loops at every level', () => {
 })
 
 test('compact: a site roots the locals live at the loop, not every pointer the function holds', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   // a, b, c are read before the loop only: dead at its top, not roots; the
   // carried s is one, with n as the parameter the loop reads.
   const src = `export const f = n => { const a = [n], b = 'x' + n, c = { v: n }; let t = a.length + b.length + c.v; let s = ''; for (let i = 0; i < n; i++) s = (i % 10) + s; return s.length + t }`
@@ -316,7 +309,7 @@ const LIVE = {
 }
 
 test('compact: every pointer a loop still leads to survives its compactions', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   for (const [name, src] of Object.entries(LIVE)) {
     const want = oracle(src), { exports } = jz(src)
     for (const n of [7, 60000]) is(exports.f(n), want.f(n), `${name} f(${n})`)
@@ -324,7 +317,7 @@ test('compact: every pointer a loop still leads to survives its compactions', ()
 })
 
 test('compact: compactions amortize what they walk, not only what they keep above the floor', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   // a module holding a large structure below the floor: every compaction
   // walks it (an old container may name a new value), so a compaction
   // comes once per twice its size of churn, not once per page
@@ -345,7 +338,7 @@ test('compact: compactions amortize what they walk, not only what they keep abov
 // `__g_runs`), which reads the flag as the compiler loads: a process of its own.
 test('compact: a loop that keeps what it makes walks less often than one that drops it', () => {
   // (not under the stress form: every round of the builder would walk all it holds, and it never ends)
-  if (onWasi() || onKernel() || !counted() || stressed()) return
+  if (onKernel() || !counted() || stressed()) return
   const script = `import jz from ${JSON.stringify(new URL('../index.js', import.meta.url).href)}
 const run = (src, n) => { const { exports, instance } = jz(src); const r = exports.f(n); return [r, instance.exports.__g_runs.value, instance.exports.__g_walked.value >>> 0] }
 console.log(JSON.stringify({
@@ -372,7 +365,7 @@ console.log(JSON.stringify({
 // that passed the slack, and backed off from it again (11 walks of 7.75 million
 // words); now 5 of 6.03 million. A process of its own (`JZ_DEBUG_GC=1`).
 test('compact: a builder entered again walks at the pace its last walk set', () => {
-  if (onWasi() || onKernel() || !counted() || stressed()) return
+  if (onKernel() || !counted() || stressed()) return
   const src = `const keep = []
     const fill = (n) => { for (let i = 0; i < n; i++) keep.push({ x: i, y: [i, i + 1] }) }
     export const f = (n, k) => { for (let j = 0; j < k; j++) fill(n); return keep.length + keep[keep.length - 1].y[1] }`
@@ -392,7 +385,6 @@ console.log(JSON.stringify([exports.f(40000, 8), instance.exports.__g_runs.value
 // array made at start walked as it left, after the push's escape, and the
 // frame's walk of its escapes freed the block; a later call's memory overwrote it.
 test('compact: a frame whose last escape came before a loop\'s last walk keeps what the walk kept', () => {
-  if (onWasi()) return
   const src = `const out = []
     export const main = (n) => { for (let r = 0; r < n; r++) { const b = new Float64Array(400000); b[7] = r + 1; out.push(b) } return out.length }
     export const churn = () => { let s = 0; for (let i = 0; i < 40; i++) { const t = new Float64Array(100000); t.fill(9); s += t[5] } return s }
@@ -409,7 +401,7 @@ test('compact: a frame whose last escape came before a loop\'s last walk keeps w
 // result kept in a binding of the outer one (bench/decode-wav's `once`), had
 // its site ahead of its own test and walked at every outer round.
 test('compact: a loop past its threshold on the round it leaves does not walk there', () => {
-  if (onWasi() || onKernel() || !counted()) return
+  if (onKernel() || !counted()) return
   const src = `export const f = (n, reps, k) => { let out = null, s = 0; for (let i = 0; i < k; i++) { for (let r = 0; r < reps; r++) out = new Float64Array(n); out[1] = i; s += out[1] + out.length } return s }`
   const script = `import jz from ${JSON.stringify(new URL('../index.js', import.meta.url).href)}
 const { exports, instance } = jz(${JSON.stringify(src)}), got = []
@@ -433,7 +425,7 @@ console.log(JSON.stringify([got, runs]))`
 // debug build's (`JZ_DEBUG_GC=1` exports `__g_cleared`, `__g_top`): a process
 // of its own.
 test('compact: a walk clears the scratch of what it walks, not of the heap below its floor', () => {
-  if (onWasi() || onKernel() || !counted() || stressed()) return
+  if (onKernel() || !counted() || stressed()) return
   const src = `export const f = (n) => { let junk = new Float64Array(4000000); junk[1] = n; const t = junk[1]; junk = null; let s = ''; for (let i = 0; i < n; i++) s = (i % 10) + s; return s.length + t }`
   const script = `import jz from ${JSON.stringify(new URL('../index.js', import.meta.url).href)}
 const { exports, instance } = jz(${JSON.stringify(src)})
@@ -453,7 +445,6 @@ console.log(JSON.stringify([r, instance.exports.__g_runs.value, instance.exports
 // first walk of the loop around freed none of it, took the loop for a builder
 // and waited eight times as long (bench/decode-wav's timed loop: 90 MB a main).
 test('compact: a first walk that sees one round beside older data keeps walking as a loop that drops', () => {
-  if (onWasi()) return
   const src = `const keep = new Float64Array(600000)
     export const f = (n) => { let out = null; const once = (k) => { for (let r = 0; r < k; r++) out = new Float64Array(400000) }; let s = 0; for (let i = 0; i < n; i++) { once(1); out[1] = i; s += out[1] } return s + keep.length }`
   for (const optimize of levels(2, 'speed')) {
@@ -466,7 +457,7 @@ test('compact: a first walk that sees one round beside older data keeps walking 
 // A later loop's floor never moves: what an earlier loop of the same function
 // made after its last walk stays below it for the rest of the call.
 test('compact: a loop that drops what it makes leaves no garbage below the loop after it', () => {
-  if (onWasi() || onKernel()) return
+  if (onKernel()) return
   const src = `import { at } from 'host'
     const make = (i, r) => 'item ' + i + ' of round ' + r + ' ' + 'x'.repeat(40 + (i & 31))
     export let f = (rounds) => {
@@ -496,7 +487,6 @@ test('compact: a loop that drops what it makes leaves no garbage below the loop 
 })
 
 test('compact: dynamic properties on a static literal, replaced call after call, at every level', () => {
-  if (onWasi()) return
   const src = `const cfg = { a: 1 }; export const step = (i) => { cfg['p' + (i % 5)] = [i]; let s = 0; for (const k in cfg) s += cfg[k].length ?? cfg[k]; return s }`
   for (const level of levels(0, 1, 2, 3)) {
     const want = oracle(src), { exports } = jz(src, { optimize: { level } })
@@ -548,7 +538,6 @@ const STATIC = {
     export const read = () => kept.map(o => Object.keys(o).join('/') + '=' + o.n[0]).join(',')`],
 }
 test('compact: what a call stores into the static data, and a stub it leaves there, survive the compactions after it', () => {
-  if (onWasi()) return
   const churn = `\n    let keep = []
     export const step = (i) => { keep = [...keep, 'item ' + i + ' ' + 'x'.repeat(200)].slice(-20); return keep.length }`
   for (const [name, [body]] of Object.entries(STATIC)) {
@@ -570,7 +559,7 @@ const CLOSURE_LOOPS = {
 }
 
 test('compact: a loop in a closure compacts what it keeps', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   for (const [name, src] of Object.entries(CLOSURE_LOOPS)) {
     ok((compile(src, { wat: true }).match(/call \$__gc_begin/g) ?? []).length > 0, `${name}: the closure's loop has a site`)
     const want = oracle(src), { exports, memory } = jz(src)
@@ -580,7 +569,7 @@ test('compact: a loop in a closure compacts what it keeps', () => {
 })
 
 test('compact: a stub log too small for the call declines compaction, never corrupts', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   // two containers older than the loop grow past a one-entry log: the loop
   // stops compacting for the call and the caller's aliases stay right
   const src = `const g = (log, m, n) => { let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; if (i % 500 == 0) { log.push({ i }); m.set('k' + i, i) } } return s.length }
@@ -598,7 +587,7 @@ test('compact: a stub log too small for the call declines compaction, never corr
 // older than the loop, found it full: the loop declined every compaction after
 // it, from the sixth window on, and peaked at 204 MB.
 test('compact: a compaction drops the stubs its move left dead from the log, and the loop keeps compacting', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `export const f = (n) => {
       const keep = []
       let t = 0
@@ -622,7 +611,7 @@ test('compact: a compaction drops the stubs its move left dead from the log, and
 // loop's walk, below every round, runs: the log full from the first round
 // declined every compaction of the call and kept 64 MB.
 test('compact: a full stub log declines a compaction above a stub it lost, not every one after', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `let state = []
     const work = (n) => { state = []; for (let i = 0; i < n; i++) state.push([i, i + 1]); return state.length }
     export const f = (rounds) => { let t = 0; for (let r = 0; r < rounds; r++) t += work(4000) + state[r % 4000][1]; return t }`
@@ -638,7 +627,7 @@ test('compact: a full stub log declines a compaction above a stub it lost, not e
 // the block through `p`, moves it, and must rewrite the stub `x` reads through.
 // Recursion keeps the three frames apart.
 test('compact: a stub whose chain ends below the floor stays logged, reached or not', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `const churn = (n, d) => { if (d > 0) return churn(n, d - 1); let s = ''; for (let i = 0; i < n; i++) s = (i % 10) + s; return s.length }
     const grow = (p, rounds, n, d) => { if (d > 0) return grow(p, rounds, n, d - 1); let t = 0; for (let r = 0; r < rounds; r++) { for (let k = 0; k < 50; k++) p.push(r * 50 + k); t += churn(n, 1) } return t }
     export const f = (n) => { const x = [1]; const t = grow(x, 6, n, 1); let s = 0; for (const v of x) s += v; return s + t + x.length }`
@@ -651,7 +640,7 @@ test('compact: a stub whose chain ends below the floor stays logged, reached or 
 
 test('compact: a loop compacts before the memory\'s cap, not only at its amortized trigger', () => {
   // (not under the stress form: 500,000 rounds keeping an array each would each walk all the rounds before, and never end)
-  if (onWasi() || !counted() || stressed()) return
+  if (!counted() || stressed()) return
   // 20 MB kept beside the loop: the amortizing trigger (twice the walk plus
   // the slack above the mark) would land at a 64 MB cap; under pressure the
   // loop compacts once an eighth of the walk and the slack have gone by
@@ -662,7 +651,7 @@ test('compact: a loop compacts before the memory\'s cap, not only at its amortiz
 })
 
 test('compact: durable arrays below and above the stub log\'s table heal at a reset', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   // the stub log's table is the first thing the start makes: a static
   // literal lies below it, an array the start builds above; the durable
   // bitmaps skip the table's addresses, so both log their first write of a
@@ -689,7 +678,7 @@ test('compact: durable arrays below and above the stub log\'s table heal at a re
 // table's span apart, written from the last down and from the first up, all
 // reset.
 test('compact: an element store asks the bit the snapshot sets, past the stub log\'s table', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `const arrs = []
     const mk = (k) => arrs.push([k, k])
     for (let k = 0; k < 3000; k++) mk(k)
@@ -713,7 +702,6 @@ test('compact: an element store asks the bit the snapshot sets, past the stub lo
 })
 
 test('compact: a reset after compactions returns the module to its start', () => {
-  if (onWasi()) return
   const src = `let st = { n: 0, tags: ['a'] }; const start = { n: 0 }
     export const step = (i) => { st = { n: st.n + i, tags: [...st.tags, 't' + i].slice(-6) }; return st.n + st.tags.length + start.n }`
   const want = oracle(src), { exports, memory } = jz(src)
@@ -730,7 +718,7 @@ test('compact: a reset after compactions returns the module to its start', () =>
 // by the object's address (module/collection.js `__dyn_props`), which no walk
 // reads as a pointer.
 test('compact: named properties kept by address follow their objects across the compactions between calls', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `let kept = []
     export const step = (i) => {
       let hits = 0
@@ -778,7 +766,7 @@ test('compact: named properties kept by address follow their objects across the 
 // addresses: the move's rekey carries each logged address to its entry's new
 // slot, so the reset drops the round's entries and keeps the init ones.
 test('compact: a props table built at init heals at a reset after compactions rekeyed it', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `const bases = []
     const mk = (k) => { const b = () => k; b.kind = 'base' + k; return b }
     for (let k = 0; k < 300; k++) bases.push(mk(k))
@@ -823,7 +811,7 @@ test('compact: a props table built at init heals at a reset after compactions re
 // whole before its first write, and the reset puts the saved words back
 // (core/durable-log.js `__durable_tbl_snap`).
 test('compact: collections built at init and keyed by objects heal at a reset after compactions rehashed them', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = (every, until) => `const byKey = new Map(), seen = new Set()
     const base = [0]
     byKey.set(base, 'base'); seen.add(base)
@@ -854,7 +842,7 @@ test('compact: collections built at init and keyed by objects heal at a reset af
 // A Map that grew at init is a chain of stubs below the reset mark, the pointer
 // the module holds its first.
 test('compact: a collection that grew at init heals at a reset after a compaction moved what the round grew', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `const list = [], byName = new Map()
     const fill = (k) => { list.push(k); byName.set('n' + k, k) }
     for (let k = 0; k < 40; k++) fill(k)
@@ -885,7 +873,7 @@ test('compact: a collection that grew at init heals at a reset after a compactio
 // the first's (module/core/compact.js `__gc_mark`), or the module reads the
 // round's table after the reset.
 test('compact: a dictionary that grew at init heals at a reset after a compaction moved what the round grew', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `const dict = {}
     for (let k = 0; k < 40; k++) dict['n' + k] = k
     let junk = []
@@ -917,7 +905,7 @@ test('compact: a dictionary that grew at init heals at a reset after a compactio
 // chased it forever, at levels 2, 3 and speed, in 1.0.3 too. In a worker the
 // test stops at a limit, so a hang fails here.
 test('compact: an array grown then shifted at init survives the compactions after it', () => {
-  if (onWasi() || !counted() || onKernel()) return
+  if (!counted() || onKernel()) return
   const src = `const oa = { k: 1, a: ['p', 12, 'r', 14, 't', 16, 'v'] }
     oa.k = 2
     oa.a[oa.a.length] = 'yz'
@@ -943,7 +931,6 @@ test('compact: an array grown then shifted at init survives the compactions afte
 // read empty or another block's words after the next compaction, at levels 2,
 // 3 and speed, in 1.0.3 too.
 test('compact: an array given named properties and grown keeps them across the compactions after it', () => {
-  if (onWasi()) return
   const src = `const O = { t: 1, a: [] }
     export const c = (k, v) => { O.a[k] = v; return O.a.length }
     export const ks = () => Object.keys(O.a).map(k => k + '=' + O.a[k]).join('|') + '/' + O.a.length
@@ -967,7 +954,7 @@ test('compact: an array given named properties and grown keeps them across the c
 // not empty (an empty log reads as nothing escaped, and a frame would release
 // what the move kept).
 test('compact: a phase that wrote into older storage keeps what it made reachable and no more', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = (compact) => `const filed = new Map(), byKey = new Map(), owners = []
     let last = null
     const phase = (run) => {
@@ -1024,7 +1011,7 @@ test('compact: a phase that wrote into older storage keeps what it made reachabl
 // the phase made keeps its properties under its new address, and the closures
 // and arrays made after it where the moved ones stood take none.
 test('compact: named properties kept by address follow the objects a phase compaction moves', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = (compact) => `const fns = [], lists = []
     let count = 0
     const phase = (run) => {
@@ -1077,7 +1064,7 @@ test('compact: named properties kept by address follow the objects a phase compa
 // whatever the reused memory holds now, as the cached array, and rewrite words
 // of live data as its elements.
 test('compact: a for-in key cache a reset left is no root of the next round\'s compaction', () => {
-  if (onWasi() || !counted()) return
+  if (!counted()) return
   const src = `const dict = {}
     for (let i = 0; i < 12; i++) dict['k' + i] = i
     let keep = []

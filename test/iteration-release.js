@@ -9,7 +9,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { instantiate } from '../index.js'
-import { levels, onKernel, onWasi, stressed } from './_matrix.js'
+import { levels, onKernel, stressed } from './_matrix.js'
 import { oracle, run, jz, compile, funcWat } from './util.js'
 import parseWat from 'watr/parse'
 
@@ -200,7 +200,7 @@ test('iteration release: a loop in a local arrow calling a function that throws 
       ${TAIL} }`
   for (const [shape, src] of [['called in two loops', looped], ['called twice', twice]]) {
     agree(src, [0, 1, 7])
-    if (stressed() || (src === looped && onWasi())) continue
+    if (stressed()) continue
     // (kept, a thousand calls are 128 MB, or 64; released, a few decodes and what the memory's doubling adds)
     const many = grownBy(src)(1000)
     ok(many <= 128 * 2 * 65536, `${shape}: a thousand calls grow ${many} bytes, not what they made`)

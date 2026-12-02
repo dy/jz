@@ -71,9 +71,9 @@ const GAPS = [
   ['level 1 releases no iteration',
     (c) => c.level === 1,
     'Level 1 runs neither the frame\'s restore nor the walk a release keeps what escaped by (optimize/config.js arenaReach, which iterationRelease needs): the loop keeps every pass. No tier of the public options is level 1.'],
-  ['a loop only the JS host\'s compaction bounds',
-    (c) => (c.host === 'wasi' || c.level === 'size') && COMPACTED.has(c.shape),
-    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns, a closure the loop calls that assigns a binding of the function through its cell), and what bounds them on the JS host is its compaction (51 pages; with optimize.compact off, as many as under WASI). WASI has none (module/core/stub-log.js compactOn), and the size tier leaves it out on either host: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
+  ['a loop only a compaction bounds, at the size tier',
+    (c) => c.level === 'size' && COMPACTED.has(c.shape),
+    'The loop\'s own release keeps a pass of these (a loop inside the loop that carries the result, an iterator\'s loop, a method of an object literal, a module binding the pass assigns, a closure the loop calls that assigns a binding of the function through its cell), and what bounds them is the loop\'s compaction of what it keeps (optimize/loop-compact.js: 51 pages on either host). The size tier leaves it out: six kilobytes of runtime in every module that may keep memory, memory for size (optimize/config.js compact).'],
 ]
 
 const key = (c) => `${c.shape} / ${c.level} / ${c.host}`

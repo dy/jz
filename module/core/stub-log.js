@@ -8,7 +8,12 @@
  */
 import { ctx, declGlobal } from '../../src/ctx.js'
 
-export const compactOn = () => ctx.transform.host === 'js' && !ctx.memory.shared && !ctx.memory.atomic && ctx.transform.optimize?.compact !== false
+/** Whether the module compacts what it keeps: an owned memory on either host, the rewind on, no fixed-memory
+ *  contract, and the option not off. A loop compacts in place wherever its module runs; the compaction as an
+ *  outermost call returns runs where a host asks for it (`__jz_compact`: interop.js does, a WASI runtime does
+ *  not), and comes with the loops' all the same: a reset heals what a loop's compaction moved by the same kernel
+ *  (a loop's alone, in a module without it, read a dictionary grown at start wrong after a reset, and hung). */
+export const compactOn = () => ctx.transform.host !== 'native' && !ctx.memory.shared && !ctx.memory.atomic && ctx.transform.optimize?.compact !== false
   && ctx.transform.optimize?.arenaRewind !== false && !ctx.memory.fixed?.length
 
 /** Whether loops compact in place (optimize/loop-compact.js): the growth

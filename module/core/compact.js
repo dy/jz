@@ -97,8 +97,6 @@ const DBG_POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISO
 // header could not be one (`__g_bad_*`, with the block listed before it).
 const DBG_GC = typeof process !== 'undefined' && process.env?.JZ_DEBUG_GC === '1'
 
-/** Whether the module compacts what it keeps: the JS host (which calls it),
- *  an owned memory, the rewind on, no fixed-memory contract, and the option not off. */
 const HEAP_TAGS = 0x7FF & ~((1 << PTR.ATOM) | (1 << PTR.EXTERNAL))
 const SET_ENTRY = 16, MAP_ENTRY = 24
 /** Where the visited bitmap starts: the static data starts at 0, and no pointer

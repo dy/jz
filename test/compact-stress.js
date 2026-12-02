@@ -30,7 +30,7 @@ import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { onWasi, onKernel } from './_matrix.js'
+import { onKernel } from './_matrix.js'
 import { suiteJobs } from '../scripts/test-tasks.mjs'
 
 const FIRST_SEED = '^(?!.*seed [2-9])'
@@ -73,8 +73,8 @@ const run = (file, grep) => new Promise(done => {
 
 // (an async test's time is held to tst's five seconds unless it states its own: every file's limit)
 test('compact stress: the files that move memory, every chance to compact taken', { timeout: FILES.length * LIMIT }, async () => {
-  // the host's compaction is the JS host's, and the kernel compiles none of the switch's code
-  if (onWasi() || onKernel()) return
+  // (under WASI the loops' compactions alone are stressed: the host's is the JS host's; the kernel compiles none of the switch's code)
+  if (onKernel()) return
   const jobs = Math.min(4, suiteJobs(process.env.JZ_TEST_JOBS || undefined, FILES.length))
   const results = new Array(FILES.length)
   let next = 0
