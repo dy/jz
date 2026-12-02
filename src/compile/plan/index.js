@@ -123,10 +123,6 @@ export default function plan(ast, profiler, summarize) {
     return false
   }
 
-  // An export the module also calls: the host's entry apart from the module's own function,
-  // before anything reads what a parameter holds (the summary is taken again without the
-  // host among the function's callers).
-  if (optimizing() && sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
   // The module globals' kinds are the summary's, whole-program from the start:
   // a NUMBER global reaches inferModuleIntGlobals's candidacy below.
   t('moduleGlobalKinds', () => moduleGlobalKinds(ctx.summary))
@@ -137,6 +133,11 @@ export default function plan(ast, profiler, summarize) {
   sweep('foldKindTests', foldKindTests)
 
   facts()
+  // An export the module also calls: the host's entry apart from the module's own function,
+  // before a sweep reads what a parameter holds (the summary is taken again without the host
+  // among the function's callers). At the facts' first collection: one made earlier for this
+  // alone moved bytes of programs it split nothing in.
+  if (optimizing() && sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
   // A call the sweeps below inline leaves no site for the boundary check after
   // narrowing; the sources' own call sites are checked here too.
   t('strictBoundaryTypeCheck', () => strictBoundaryTypeCheck(facts()))
