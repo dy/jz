@@ -76,7 +76,7 @@ export function wasi(opts = {}) {
       clock_time_get(clock_id, precision, result_ptr) {
         const dv = new DataView(mem.buffer)
         const now = clock_id === 0
-          ? BigInt(Math.round(Date.now() * 1e6))       // realtime: ms → ns
+          ? BigInt(Date.now()) * 1000000n               // realtime: whole ms → ns (the product is past 2^53 as a Number)
           : BigInt(Math.round(performance.now() * 1e6)) // monotonic: ms → ns
         dv.setBigInt64(result_ptr, now, true)
         return 0

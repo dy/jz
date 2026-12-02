@@ -244,9 +244,16 @@ const setupWasi = (ctx) => {
     ['func', '$__clock_time_get', ['param', 'i32'], ['param', 'i64'], ['param', 'i32'], ['result', 'i32']])
 
   // The clock answers into the module's WASI words (`$__wasi_io`, src/wat/assemble/stdlib-pull.js).
+  // The wall clock's (id 0, Date.now) is a time value, a whole number of milliseconds
+  // (ECMA-262 21.4.1.1), so its nanoseconds divide as integers; the monotonic clock's
+  // (id 1, performance.now) keeps its fraction.
   wat('__time_ms', `(func $__time_ms (param $clock i32) (result f64)
+    (local $ns i64)
     (drop (call $__clock_time_get (local.get $clock) (i64.const 1000) (global.get $__wasi_io)))
-    (f64.div (f64.convert_i64_u (i64.load (global.get $__wasi_io))) (f64.const 1000000)))`)
+    (local.set $ns (i64.load (global.get $__wasi_io)))
+    (if (result f64) (local.get $clock)
+      (then (f64.div (f64.convert_i64_u (local.get $ns)) (f64.const 1000000)))
+      (else (f64.convert_i64_u (i64.div_u (local.get $ns) (i64.const 1000000))))))`)
   reg('Date.now', ['__time_ms'], () => {
     needClock()
     return typed(['call', '$__time_ms', ['i32.const', 0]], 'f64')
