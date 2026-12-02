@@ -556,11 +556,12 @@ about 3 ms on CI, so V8 runs most of it as baseline code before its optimizing
 compile lands; optimized, jz runs 0.59× V8's time.
 The class `rss` holds `webaudio`'s peak RSS to 1.15× V8's: V8's compiled code
 for the speed build's 1.19 MB of wasm outweighs jz's 4.5 MB heap. The class
-`size` holds `arraydowngrade`'s size build to 5× AssemblyScript's (4.93× measured
-against `asc -Oz` here, 4.83× against CI's): the AS port is a closed tagged union
+`size` holds `arraydowngrade`'s size build to 5.6× AssemblyScript's (5.50× measured
+against CI's `asc -Oz`): the AS port is a closed tagged union
 that appends the literal `'[object Object]1'` and reads NaN where JS concatenates,
 so it carries none of the number formatting and string-to-number conversion jz keeps
-until it proves which slots hold the object and the string.
+until it proves which slots hold the object and the string, nor the walk by which
+jz's size tier releases what a call and a loop no longer hold (2.1 kB of the build).
 
 Performance evidence describes the machines recorded in its metadata: `meta.host`
 for a one-machine run, each case's `host` for a sharded CI run. The weekly CI run
