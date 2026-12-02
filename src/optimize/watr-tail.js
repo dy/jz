@@ -192,6 +192,8 @@ function findFuncByName(module, name) {
 }
 
 const isExport = (x, name) => Array.isArray(x) && x[0] === 'export' && (name === undefined || x[1] === name)
+/** An export the program names: not the runtime's own (`__jz_*`), not the memory. */
+const programExport = (x) => isExport(x) && !x[1].startsWith('"__jz_') && x[1] !== '"memory"'
 
 /**
  * The function the program exports as a WASI entry (`"_start"`,
@@ -280,7 +282,6 @@ function wasiTurns(module, sFn, entries, turnEnd) {
   if (sFn) sFn.push(turnEnd())
   const dispatch = findFuncByName(module, '$__timer_dispatch')
   if (dispatch) afterCalls(dispatch, '$__invoke_closure', turnEnd)
-  const programExport = (x) => isExport(x) && !x[1].startsWith('"__jz_') && x[1] !== '"memory"'
   const turns = new Map()
   const turnOf = (fn) => {
     let f = turns.get(fn)
@@ -365,9 +366,12 @@ function legalizeInit(module, wasi) {
   const startDirIdx = module.findIndex(n => Array.isArray(n) && n[0] === 'start')
   if (startDirIdx !== -1) module.splice(startDirIdx, 1)
 
+  // a program export is an export of its function's own, or an entry of the module's (`export { run as main }`)
+  const named = new Set()
+  for (const n of module) if (programExport(n) && Array.isArray(n[2]) && n[2][0] === 'func') named.add(n[2][1])
   for (const f of module) {
     if (!Array.isArray(f) || f[0] !== 'func' || f === sFn || entries.includes(f)) continue
-    if (!f.some(x => isExport(x))) continue
+    if (!named.has(f[1]) && !f.some(x => isExport(x))) continue
     let g = 2
     while (g < f.length && Array.isArray(f[g]) &&
       (f[g][0] === 'export' || f[g][0] === 'param' || f[g][0] === 'result' || f[g][0] === 'local')) g++
