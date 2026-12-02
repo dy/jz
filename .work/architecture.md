@@ -6514,6 +6514,44 @@ On the JS host 30 cells keep every pass: level 1's 17 (no public tier), the size
 
 The arrows, read and tried (not fixed). A closure's loops are censused without the release's two censuses (compile/analyze/frame-effects.js `closureEffectsOf` gives `{ body, own }` where a function's loops have `carried` and `iteration`), so no loop inside a closure is released by the flag. And a function's loop that calls a closure is judged with the closures' facts already deleted (`transitiveFrameEffects`: `allocating` asks the loop's named callees alone), so `for (…) once()` over a closure that allocates is "not allocating" and takes neither a release nor a compaction site. With the closures' facts kept for that judgement, in a scratch tree, the outer loop takes both and the memory grows more (3,071 pages where 2,047): the release frees nothing, since the cell's value of the pass before lies below the mark once kept, and the compaction reclaims nothing, which I have not read the cause of. That is where the next work on it starts.
 
+## The land-c36 landing: a loop that calls a closure is bounded (2026-12-02)
+
+One commit on the land-c35 head, the integrator's: `87e80de3d`.
+
+### What it was
+
+The last two memory cells kept at every optimizing level on both hosts: `const once = () => { …; throw … }; for (…) once()`, an arrow the planner does not splice (its body throws, or holds a callee's `break`), called in a loop. The gate's note gave the cause as a captured cell no release names. It was two other things.
+
+- compile/analyze/frame-effects.js judged whether a loop allocates by its own code and its named callees, after deleting the closures' facts from the map: a loop whose work is in a closure it calls was "not allocating" and took neither a release nor a compaction.
+- compile/active-function.js `publishLoopRewinds` declined compaction for every loop of a function that holds a closure in a local, the local being a raw address of no known layout.
+
+### What landed
+
+The closures' facts are kept for the loops' judgement and a loop's calls of closures are asked whether they allocate. A closure held raw in a local is a compaction root by the table index emission mints for it, which a read of the local boxes it by.
+
+### Measured
+
+| | before | after |
+|---|---|---|
+| the two arrows' cells at levels 2, 3 and 'speed', JS host, pages for a thousand passes | 2,047 | 51 |
+| cells bounded on the JS host | 55 of 85 | 67 of 95 (two shapes added) |
+| cells bounded under WASI | 40 of 85 | 40 of 95 |
+| test/perf.js's closure-heavy parser at the default level, bytes | 16,336 | 22,207 |
+
+With the first change alone the loop holds 3,071 pages: it takes a release that frees nothing (the value a pass stored through the cell lies below the mark once kept) and a compaction that is declined (the counters of `JZ_DEBUG_GC=1` read no walk asked for). Each change is held by a cell of the gate that fails with it out and passes with the other out.
+
+The bench corpus: four cases move, at 'speed' mapobj +3,328, stdlib-dists +4,895, stdlib-special +3,290, watr +546; at 'size' stdlib-dists +200. Their time on x64, the branch against the land-c35 head in one job, five paired ratios (runs 46816235824 on an EPYC 9V45, 46816232416 on a Xeon Platinum 8573C): watr 0.992 and 0.994, stdlib-dists 0.994 and 1.001, stdlib-special 1.002 and 1.003, and mapobj 1.041 and 1.022: slower. Its function holds a closure in a local, so its loop compacted nothing before and carries a compaction's site now, the test of the heap at its top and the forwarding hops a site keeps in the loop. It is 1.34 and 1.32 of clang's wasm where 1.31 and 1.30. Landed with that cost: the site is what bounds such a loop, and every allocating loop of a function with no closure in a local already carries it. Whether a loop that only adds to what it keeps needs one is not asked anywhere.
+
+The commit says the parser's function "holds three closures": it declares three arrows; how many of them stay closures in locals I did not read.
+
+### The check
+
+The whole core suite: one failure, the parser's size pin, moved with its reason (test/perf.js passes with it). The landing check green on `87e80de3d`'s tree before its rebase (`06fdf6657`: 10.9 of 15 minutes, no listing moved). The branch's battery on `06fdf6657` (runs 46816232803, 46816232835, 46816232775, 46816232786): green but `claims`. It ran the land-c35 commit under it too, whose own battery is in that landing's record.
+
+### What is left of the memory cells
+
+On the JS host 28 of 95 keep every pass: level 1's 19 (no public tier) and the size tier's nine that only a compaction bounds. Under WASI 55: level 1's 19 and the nine compaction shapes at four levels. Loop compaction under WASI is tried in a scratch tree (the one switch `compactOn` asked the host for both the host's own compaction and a loop's; with a loop's asked no host, 67 of 95 are bounded under WASI as on the JS host): the WASI leg on it is the next landing's check.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

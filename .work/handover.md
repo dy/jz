@@ -1555,3 +1555,15 @@ Owed after it: the two arrows that stay closures (the record's last section says
 compaction reclaims nothing once the outer loop takes a site); WASI's compaction (15 cells at levels 2, 3 and 'speed'); the
 silent cliffs' advisories; the reference run. The owner's answer on the default level's select is owed to me; watr's main is
 four commits ahead of its origin, unpushed and unreleased.
+
+## Branches of the land-c36 landing (2026-12-02)
+
+```
+87e80de3d clo      one commit on the land-c35 head: a loop's calls of closures count as its allocations, and a closure
+                   in a local is a compaction root. Pushed as origin/probe/clo (the battery, two bench-probe runs
+                   against ee5bc6209). Deleted with its worktree, and origin's probe branch with it.
+```
+
+Owed after it: loop compaction under WASI (scratch tree wsi: the change is two lines, its check the WASI leg and the
+compaction's stress tests); then the silent cliffs' advisories and the reference run. The owner's answer on the default
+level's select is owed to me; watr's main is four commits ahead of its origin, unpushed and unreleased.
