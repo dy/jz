@@ -232,6 +232,11 @@ const caseMemory = () => ({})
 // "exceptions proposal not enabled". async catches in its handlers, and the
 // promise runtime's `then` reactions catch what a callback throws.
 const NEEDS_EH = new Set(['jessie', 'jz', 'watr', 'webaudio', 'async'])
+// The cases no standalone (`--host wasi`) build holds, each lane's row a skip and no failure: jz's own
+// graph, which the CLI shell-out runs out of heap building (bench/results-ci.json of 2026-11-30), and
+// stdlib-dists, whose bundled library tests for a global object (`typeof globalThis === "object" ?
+// globalThis : null`), a host global jz refuses under WASI.
+const NO_STANDALONE = new Set(['jz', 'stdlib-dists'])
 const wasmtimeHasEH = (() => {
   let v
   return () => v ??= /\bexceptions\b/.test(spawnSync(WASMTIME_BIN, ['run', '-W', 'help'], { encoding: 'utf8' }).stdout || '')
@@ -1382,14 +1387,14 @@ const targets = {
   },
   'jz-wasmtime': {
     name: 'jz → wasmtime',
-    available: c => has(WASMTIME_BIN) && (!NEEDS_EH.has(c.id) || wasmtimeHasEH()),
+    available: c => !NO_STANDALONE.has(c.id) && has(WASMTIME_BIN) && (!NEEDS_EH.has(c.id) || wasmtimeHasEH()),
     bin: wasmPath,
     run: c => tryRun('jz-wasmtime', c, () => compileJz(c), [WASMTIME_BIN, '--invoke', 'main', wasmPath(c)]),
   },
   'jz-w2c': {
     name: 'jz → wasm2c → clang -O3',
-    // wasm2c translates EH (see NEEDS_EH): only jz, which the CLI cannot build, stays out.
-    available: c => c.id !== 'jz' && !w2cTools().error && has('clang'),
+    // wasm2c translates EH (see NEEDS_EH): only the cases no standalone build holds stay out.
+    available: c => !NO_STANDALONE.has(c.id) && !w2cTools().error && has('clang'),
     bin: w2cBinPath,
     // The user-facing native path (scripts/native/compile.mjs, its memory-base
     // postprocess included) with the speed flags above and the case's `main` as entry.
@@ -1410,7 +1415,7 @@ const targets = {
   'jz-w2c2': {
     name: 'jz → w2c2 → clang -O3',
     // Same EH_ABORT_VARIANT carve-out as jz-w2c above — same exceptions:false wasm input.
-    available: c => (!NEEDS_EH.has(c.id) || EH_ABORT_VARIANT.has(c.id)) && has(W2C2_BIN) && has('clang') && existsSync(join(W2C2_DIR, 'w2c2_base.h')),
+    available: c => !NO_STANDALONE.has(c.id) && (!NEEDS_EH.has(c.id) || EH_ABORT_VARIANT.has(c.id)) && has(W2C2_BIN) && has('clang') && existsSync(join(W2C2_DIR, 'w2c2_base.h')),
     bin: w2c2BinPath,
     run: c => tryRun('jz-w2c2', c, () => {
       compileJzW2c(c)

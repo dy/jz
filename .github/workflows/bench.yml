@@ -597,6 +597,21 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           node scripts/bench-publish.mjs --mode="$MODE" --dataset="$EVIDENCE/${{ steps.merge.outputs.file }}"
+      # After the publication, which is the measurement as it came: a row of a standalone lane that
+      # failed or differs is a wrong answer of jz's (bench/claims.mjs laneAnswers), and the run is red
+      # by it. Ten such rows stood in the weekly dataset, read by nothing.
+      - name: every standalone lane of jz answers
+        if: always() && steps.merge.outputs.file
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            import { laneAnswers } from "./bench/claims.mjs"
+            const wrong = laneAnswers(JSON.parse(readFileSync(process.argv[1], "utf8")).cases)
+            if (wrong.length) { console.log(wrong.map(w => "::error::" + w).join("\n")); process.exit(1) }
+            console.log("every standalone lane of jz answers its case")
+          ' "$EVIDENCE/${{ steps.merge.outputs.file }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
       - name: not published
         if: env.CASES != '' || github.ref != 'refs/heads/main'
         env:
