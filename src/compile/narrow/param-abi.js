@@ -555,12 +555,7 @@ export function splitHostEntries(programFacts) {
     if (!told) continue
     const entry = materializeVariant({ origin: func, name: `${func.name}$host`, kind: 'host-entry', paramReps, eligibleSites: [], fallback: func })
     entry.hostEntryOf = func.name
-    const twin = twinNodes(func.body, entry.body), at = n => twin.get(n) ?? n
-    for (const cs of callSites.filter(c => c.callerFunc === func)) {
-      if (!twin.has(cs.node)) continue
-      const argList = cs.argList.map(at), node = at(cs.node)
-      callSites.push(cs.synthetic ? { callee: cs.callee, argList, callerFunc: entry, node, synthetic: true } : { callee: cs.callee, argList, callerFunc: entry, node })
-    }
+    // (the entry's own calls join the census where the plan collects its facts again, this sweep having changed the program)
     // the exports name the entry: under the function's own name where it was exported inline, and under each alias
     if (func.exported || ctx.funcs.exports[func.name] === true) ctx.funcs.exports[func.name] = entry.name
     for (const key in ctx.funcs.exports) if (ctx.funcs.exports[key] === func.name) ctx.funcs.exports[key] = entry.name
