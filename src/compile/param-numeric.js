@@ -799,10 +799,21 @@ export function paramArrayLikeList(body, name, _seen = new Set(), params = null)
  *  written for. */
 const TYPED_RECEIVER_METHODS = new Set(['subarray', 'slice', 'set', 'fill', 'copyWithin', 'indexOf', 'lastIndexOf', 'includes', 'at'])
 const TYPED_WRITE_METHODS = new Set(['set', 'fill', 'copyWithin'])
-export function paramNumericArrayLike(body, name, _seen = new Set(), params = null) {
+export const paramNumericArrayLike = (body, name, _seen = new Set(), params = null) => {
+  const use = paramArrayLike(body, name, _seen, params)
+  return use?.numeric ? use : null
+}
+/** The same, of the receiver alone: `name` is used only as an array read and stored by a numeric
+ *  index (its length, a typed array's methods, a forward into a parameter used so). `numeric`
+ *  says whether its elements are numbers wherever they flow, the contract above. Without it
+ *  what an element is is the argument's to say: a typed array's is a number whatever the body
+ *  does with it, so such a parameter is typed in the variants a typed array of the kind takes
+ *  and stays as it comes in the function a plain array or a string takes
+ *  (narrow/param-abi.js). */
+export function paramArrayLike(body, name, _seen = new Set(), params = null) {
   if (body == null) return null
   const counting = countingNames(body, params)
-  let ok = true, used = false, writes = false, reads = false, numericUse = false
+  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false
   let numericStores = null
   const summary = ctx.summary?.at(body)
   const flat1 = (a) => Array.isArray(a) && a[0] === ',' ? a.slice(1).flatMap(flat1) : [a]
@@ -938,9 +949,11 @@ export function paramNumericArrayLike(body, name, _seen = new Set(), params = nu
         const targetBody = cl ? cl.body : fn?.body
         const targetParams = cl ? cl.params : fn?.sig?.params?.map(q => q.name)
         const key = callee + '#' + i + (list ? '[]' : '')
-        const inner = target && !_seen.has(key) && (list ? paramArrayLikeList : paramNumericArrayLike)(targetBody, target, new Set([..._seen, key]), targetParams)
+        const inner = target && !_seen.has(key) && (list ? paramArrayLikeList : paramArrayLike)(targetBody, target, new Set([..._seen, key]), targetParams)
         if (!inner) { ok = false; return }
-        used = true; numericUse = true
+        used = true
+        // (a callee that takes it as an array of anything leaves it one here)
+        if (inner.numeric === false) loose = true; else numericUse = true
         if (inner.writes) writes = true
         if (inner.reads) reads = true
       }
@@ -974,8 +987,8 @@ export function paramNumericArrayLike(body, name, _seen = new Set(), params = nu
   // Proof, not mere compatibility: `buf + s[i]` over a string local never
   // forces a number, so a string parameter indexed into a concat stays a string.
   // Numeric writes or a proven forwarded receiver supply the same evidence.
-  if (!paramAllUsesNumeric(subst(body), elem, new Set(), !(numericUse || numericStores === true))) return null
-  return { writes, reads }
+  const numeric = !loose && paramAllUsesNumeric(subst(body), elem, new Set(), !(numericUse || numericStores === true))
+  return { writes, reads, numeric }
 }
 
 /** The body may store into the array `name` holds, or into an array that one

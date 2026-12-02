@@ -1535,7 +1535,7 @@ export const wrap = (src, state) => {
   // exports of the same body) calls the one the arguments fit.
   for (const [name, ie] of i64Exp) {
     if (!ie.v || !all[name]) continue
-    const cands = [name, ...ie.v].filter(n => all[n])
+    const cands = [...ie.v, name].filter(n => all[n])
     all[name] = kindDispatch(name, cands.map(n => [all[n], slotsOf(i64Exp.get(n)), writesOf(i64Exp.get(n))]))
     for (const n of ie.v) delete all[n]
   }
@@ -1644,6 +1644,12 @@ const EXACT_IN_F64 = new Set(['Array', 'Int8Array', 'Uint8Array', 'Uint8ClampedA
 const fitOf = (kind, ctor, inPlace) => kind === ctor ? 0
   : ctor !== 'Float64Array' || !EXACT_IN_F64.has(kind) ? -1
   : inPlace && kind !== 'Array' ? -1 : 1
+// `cands`: the variants, then the origin (the public name's function); the first of the least
+// cost is called. A body may leave a slot open (untyped: it takes the argument as it comes,
+// at no cost) that a variant listed before it types. The variant's other slots are that body's,
+// so it costs no less, and the same only where the open slot's argument is exactly its kind:
+// a typed array of a kind runs the body typed for it, and nothing is converted for a slot that
+// is open elsewhere (narrow/param-abi.js, the exact variants).
 const kindDispatch = (name, cands) => (...args) => {
   let best = null, cost = Infinity
   for (const [fn, slots, writes] of cands) {
@@ -1657,8 +1663,9 @@ const kindDispatch = (name, cands) => (...args) => {
   }
   if (best) return best(...args)
   // Name the argument no variant takes, by the origin's slots.
-  for (const [i, , k] of cands[0][1]) {
-    const kind = argKind(args[i]), inPlace = readBack(args, i, k, cands[0][2])
+  const origin = cands[cands.length - 1]
+  for (const [i, , k] of origin[1]) {
+    const kind = argKind(args[i]), inPlace = readBack(args, i, k, origin[2])
     if (kind == null || !(EXACT_IN_F64.has(kind) || kind === 'Float64Array'))
       throw new TypeError(`jz: argument ${i} of ${name}() must be an array of numbers (got ${kind ?? (args[i] === null ? 'null' : typeof args[i])})`)
     if (inPlace && kind !== 'Float64Array' && kind !== 'Float32Array' && kind !== 'Array')

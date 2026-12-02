@@ -157,7 +157,7 @@ const LEVEL_PRESETS = Object.freeze({
     unswitchLoops: false,     // a copy of a loop for each answer of a test it reads: speed-for-size
     reciprocalDivisors: false, // a copy of a loop for a power-of-two divisor: speed-for-size
     pairIterations: false,    // a second copy of a pixel loop's body, its inner loop beside the first's: speed-for-size
-    splitLoopKinds: false,    // a copy of a loop where a name of several kinds holds a typed array: speed-for-size
+    splitLoopKinds: false,    // a copy of a loop where a name of several kinds holds a typed array, and of an export where a parameter does (narrow/param-abi.js): speed-for-size
     specializeCalledArgs: false, // a copy of a function for each named function a call passes to a parameter it calls: speed-for-size
     splitByClosureArgs: false, // a copy of a function for each set of closures its calls pass a parameter it calls or reads through: speed-for-size
     leanCheckedIdx: true,     // unproven typed reads emit the if-form (guard → direct load, else undefined) — ~6 ops/site smaller than the select-clamp form, which exists only so SPEED-tier kernel bodies stay branch-free for the SIMD lift (off here)

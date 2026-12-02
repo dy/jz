@@ -15,7 +15,7 @@ import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { PTR_ABI_KINDS } from './caller-ctx.js'
 import { isExported } from '../func-exports.js'
-import { paramNumericArrayLike, paramArrayLikeList, isListLit } from '../param-numeric.js'
+import { paramArrayLike, paramArrayLikeList, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
 import { K, NUMBER, tagOf, core } from '../../summary/kind.js'
@@ -384,6 +384,14 @@ const KIND_VARIANTS = [
   { key: 'Float32Array', inPlace: 'Float32Array', other: 'Float32Array' },
   { key: 'mixed', inPlace: 'Float32Array', other: 'Float64Array' },
 ]
+/** The variants that type an open slot too (one whose elements are numbers by the argument's
+ *  kind alone, applyExportTypedArrayAbi): every typed slot of one float kind. The origin and the
+ *  variants above leave such a slot as it comes; these come first in the list the host reads
+ *  (`v`), and it calls one only where each open slot's argument is exactly the kind. */
+const OPEN_VARIANTS = [
+  { key: 'F64', inPlace: 'Float64Array', other: 'Float64Array', open: true },
+  { key: 'F32', inPlace: 'Float32Array', other: 'Float32Array', open: true },
+]
 
 /** Each node of `from` → its copy in `to`, a structural clone (ast.js cloneNode). */
 function twinNodes(from, to) {
@@ -422,12 +430,14 @@ function typeSlot(func, k, ctor, writes, inPlace, paramReps) {
  *  lattice sees the kinds the variant passes (a callee fed two kinds splits
  *  per kind, specializeBimorphicTyped). */
 function mintKindVariants(func, slots, paramReps, callSites) {
-  const typed = func.sig.params.filter(p => p.boundaryTyped)
-  const inPlace = typed.some(p => p.boundaryInPlace) || slots.some(s => s.inPlace)
-  const other = typed.some(p => !p.boundaryInPlace) || slots.some(s => !s.inPlace)
+  // the slots the origin types: an open one is none of them, and a function of open slots alone
+  // has no kinds of its own to vary
+  const typed = func.sig.params.filter(p => p.boundaryTyped), closed = slots.filter(s => !s.open)
+  const inPlace = typed.some(p => p.boundaryInPlace) || closed.some(s => s.inPlace)
+  const other = typed.some(p => !p.boundaryInPlace) || closed.some(s => !s.inPlace)
   const own = callSites.filter(cs => cs.callerFunc === func)
   func.boundaryVariants ??= []
-  for (const kinds of KIND_VARIANTS) {
+  for (const kinds of [...(slots.some(s => s.open) ? OPEN_VARIANTS : []), ...(typed.length || closed.length ? KIND_VARIANTS : [])]) {
     if (func.boundaryVariants.some(v => v.func.boundaryKinds === kinds)) continue
     if (kinds.inPlace !== kinds.other && !(inPlace && other)) continue
     const clone = materializeVariant({ origin: func, name: `${func.name}$${kinds.key}`, kind: 'boundary-kind', paramReps, eligibleSites: [], fallback: func })
@@ -443,7 +453,8 @@ function mintKindVariants(func, slots, paramReps, callSites) {
     }
     const exportName = `__jz_${func.name}:${kinds.key}`
     ctx.funcs.exports[exportName] = clone.name
-    func.boundaryVariants.push({ exportName, func: clone })
+    // (the host reads the list in order: a variant that types an open slot before those that leave it)
+    func.boundaryVariants.splice(kinds.open ? func.boundaryVariants.filter(v => v.func.boundaryKinds.open).length : func.boundaryVariants.length, 0, { exportName, func: clone })
   }
 }
 
@@ -516,7 +527,7 @@ export function splitByListKinds(programFacts) {
  *  the origin and in each kind variant (above) by its own kinds, so every
  *  round's summary sees them all. Seeded before the signature fixpoint so
  *  callees fed from the parameter inherit the kind. */
-export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken) {
+export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, open = false) {
   const touched = []
   const calledInside = new Set()
   for (const cs of callSites) calledInside.add(cs.callee)
@@ -530,15 +541,27 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken) {
     const slots = []
     func.sig.params.forEach((p, k) => {
       if (k === restIdx || p.boundaryTyped || p.type !== 'f64' || p.ptrKind != null || p.jsstring || func.defaults?.[p.name] != null) return
-      const use = paramNumericArrayLike(frameNode(func), p.name, new Set(), func.sig.params.map(q => q.name))
-      // An element the body stores and reads back observes the element kind.
-      if (use) slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads })
+      const use = paramArrayLike(frameNode(func), p.name, new Set(), func.sig.params.map(q => q.name))
+      // An element the body stores and reads back observes the element kind. A parameter
+      // whose elements are not numbers by the body's own uses is an open slot: typed in the
+      // variants a typed array of the kind takes (OPEN_VARIANTS) and left as it comes
+      // elsewhere. Asked for (`open`) once, when the rounds have typed all they can: an
+      // output's stores are numbers once its input is typed. A variant is a body more: where a loop's
+      // copy for a kind is off (`splitLoopKinds`, the size tier and the level off), so is a
+      // function's. A parameter the program reads as text (the summary's demand: a unit of
+      // it compared with a string, asked its code) is a string to every caller that means it.
+      if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !ctx.summary?.at(func.sig)?.stringDemand(p.name)))
+        slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric })
     })
     if (!slots.length) continue
     mintKindVariants(func, slots, paramReps, callSites)
     for (const target of [func, ...func.boundaryVariants.map(v => v.func)]) {
       const kinds = target.boundaryKinds ?? ORIGIN_KINDS
-      for (const { k, writes, inPlace } of slots) typeSlot(target, k, inPlace ? kinds.inPlace : kinds.other, writes, inPlace, paramReps)
+      for (const { k, writes, inPlace, open } of slots) {
+        // the origin and the variants of its own kinds take an open slot's argument as it comes
+        if (open && !kinds.open) continue
+        typeSlot(target, k, inPlace ? kinds.inPlace : kinds.other, writes, inPlace, paramReps)
+      }
       touched.push(target.body)
     }
     // The typed readers live in the typedarray module, which only a source

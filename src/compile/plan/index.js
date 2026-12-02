@@ -415,6 +415,9 @@ export default function plan(ast, profiler, summarize) {
   // previously untyped boundary parameter; established contracts are skipped.
   while (t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken)))
     ctx.summary = summarize()
+  // What is left an array of the argument's own kind: typed in the variants a typed array takes.
+  if (t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken, true)))
+    ctx.summary = summarize()
   // A list of typed arrays reaching one function in several kinds: a copy per kind.
   while (t('splitByListKinds', () => splitByListKinds(programFacts))) ctx.summary = summarize()
   t('narrowSignatures', () => narrowSignatures(programFacts, ast))

@@ -260,6 +260,132 @@ test('call boundary: an element a local carries to the next pass keeps its slot 
   }
 })
 
+// A parameter the body reads and stores by index alone, whose elements are not numbers by what
+// the body does with them (one is returned, compared with another, copied with no arithmetic),
+// is the argument's own kind to say: an open slot. The function under the public name takes it
+// as it comes; a variant of each float kind, hidden and listed first (`v` of jz:i64exp), types
+// it, and the host calls one only where the argument is a typed array of exactly its kind
+// (interop.js kindDispatch: any conversion costs more than the body that leaves the slot open).
+// A plain array, a string, a typed array of another kind take a body that leaves it as it comes.
+const open = `
+export let gainr = (x, y, n, g) => { for (let i = 0; i < n; i++) y[i] = x[i] * g; return y[n - 1] }
+export let biquadr = (x, y, n, b0, b1, b2, a1, a2) => { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < n; i++) { const v = x[i], o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = o; y[i] = o } return y[n - 1] }
+export let peak = (x, n) => { let m = x[0]; for (let i = 1; i < n; i++) { const v = x[i]; if (v > m) m = v } return m }
+export let copy = (x, y, n) => { for (let i = 0; i < n; i++) y[i] = x[i]; return n }
+export let first = (x, n) => { let s = 0; for (let i = 0; i < n; i++) s += x[i] * 2; return x[0] }
+export let swap = (x, i, j) => { const t = x[i]; x[i] = x[j]; x[j] = t; return x[i] }
+export let third = (x) => x[2]
+export let digits = (s) => { let i = 0, n = s.length; let peek = () => i < n ? s[i] : ''; let next = () => { let c = peek(); i++; return c }; let isDigit = (c) => c >= '0' && c <= '9'; let total = 0; while (i < n) { let c = next(); if (isDigit(c)) total = total * 10 + (c.charCodeAt(0) - 48) } return total }
+export let pole = (x, y, n, a) => { let s = 0; for (let i = 0; i < n; i++) { s = s + a * (x[i] - s); y[i] = s } return n }
+export let mixr = (a, b, n) => { for (let i = 0; i < n; i++) a[i] = a[i] * 0.5 + 0.1; return b[0] }
+export let both = (x, n) => { let s = 0; for (let i = 0; i < n; i++) s += x[i] * 2; return top(x, n) + s }
+export let leads = (x, n) => { let m = x[0]; for (let i = 1; i < n; i++) if (x[i] > m) m = x[i]; x[0] = m; return x }
+const top = (a, n) => { let m = a[0]; for (let i = 1; i < n; i++) if (a[i] > m) m = a[i]; return m }
+export let peakOf = (x, n) => top(x, n)`
+
+for (const optimize of levels(0, 2, 3, 'size'))
+  test(`call boundary: an argument takes the body of its own kind, at ${optimize}`, () => {
+    const want = oracle(open), { exports } = jz(open, { optimize })
+    // (a plain array takes its numbers back, and a string the body stored stays in the module:
+    // interop.js backArray. `back` false leaves such an argument unread after the call.)
+    const check = (label, name, make, back = true) => {
+      const a = make(), b = make()
+      is(exports[name](...b), want[name](...a), `${label}: result at ${optimize}`)
+      if (back) ok(a.every((x, i) => typeof x !== 'object' || x === null || same(x, b[i])), `${label}: arguments after the call at ${optimize}`)
+    }
+    const kinds = [Float64Array, Float32Array, Array, Int16Array, Uint8Array]
+    for (const X of kinds) for (const Y of kinds) {
+      check(`gainr(${X.name}, ${Y.name})`, 'gainr', () => [fill(X, 9, i => wave(i) * 30), fill(Y, 9, () => 0), 9, 0.3])
+      check(`biquadr(${X.name}, ${Y.name})`, 'biquadr', () => [fill(X, 17, i => wave(i) * 30), fill(Y, 17, () => 0), 17, 0.2, 0.3, 0.2, -0.5, 0.1])
+      check(`copy(${X.name}, ${Y.name})`, 'copy', () => [fill(X, 7, i => wave(i) * 30), fill(Y, 7, () => 0), 7])
+    }
+    for (const X of kinds) {
+      check(`peak(${X.name})`, 'peak', () => [fill(X, 11, i => wave(i) * 30), 11])
+      check(`peakOf(${X.name})`, 'peakOf', () => [fill(X, 11, i => wave(i) * 30), 11])
+      check(`first(${X.name})`, 'first', () => [fill(X, 5, i => wave(i) * 30), 5])
+      check(`swap(${X.name})`, 'swap', () => [fill(X, 5, i => wave(i) * 30), 1, 3])
+      check(`third(${X.name})`, 'third', () => [fill(X, 5, i => wave(i) * 30)])
+    }
+    // what a typed array's elements could never be: the function as written answers
+    check('peak of strings', 'peak', () => [['pear', 'apple', 'quince', 'fig'], 4])
+    check('peak of numbers in strings', 'peak', () => [['9', '10', '8'], 3])
+    // (a helper the parameter is handed to takes it as an array of anything: so does the export,
+    // whatever arithmetic of its own it has)
+    check('peakOf strings', 'peakOf', () => [['pear', 'apple', 'quince', 'fig'], 4])
+    check('both of numbers in strings', 'both', () => [['10', '9', '8'], 3])
+    for (const X of kinds) check(`both(${X.name})`, 'both', () => [fill(X, 7, i => wave(i) * 30), 7])
+    // a slot the body stores into and reads back beside an open one: each pairing has a body
+    // (a Float32Array in place with a plain array at the open slot ran its own variant before
+    // the open slot had any, and still does)
+    for (const A of [Float64Array, Float32Array, Array]) for (const B of kinds)
+      check(`mixr(${A.name}, ${B.name})`, 'mixr', () => [fill(A, 6, i => wave(i) * 3), fill(B, 3, i => i + 7), 6])
+    check('mixr(Float32Array, strings)', 'mixr', () => [fill(Float32Array, 6, i => wave(i) * 3), ['first', 'second'], 6])
+    check('copy of strings', 'copy', () => [['a', 'b', 'c'], [1, 2, 3], 3], false)
+    check('first of strings', 'first', () => [['7', '8'], 2])
+    check('swap of strings and numbers', 'swap', () => [['one', 'two', 3, 4.5], 0, 3], false)
+    check('third of a string', 'third', () => ['jazz'])
+    check('digits of a string', 'digits', () => ['x12-y3'])
+    check('gainr of strings', 'gainr', () => [['1', '2', 'c'], ['p', 'q', 'r'], 2, 2])
+    // an argument the body returns is the host's own object: such a parameter has no variant
+    for (const K of [Float64Array, Float32Array, Array]) {
+      const a = fill(K, 5, i => wave(i) * 30), b = fill(K, 5, i => wave(i) * 30)
+      ok(exports.leads(b, 5) === b, `leads(${K.name}): the argument itself comes back at ${optimize}`)
+      ok(same(want.leads(a, 5), b), `leads(${K.name}): with what the body stored at ${optimize}`)
+    }
+    // one array at both slots is one storage in every body (a kind that would round where the
+    // body reads back what it stored is refused, as the contract has it: the test above)
+    for (const K of [Float64Array, Float32Array, Array]) check(`gainr(x, x) of ${K.name}`, 'gainr', () => { const x = fill(K, 6, i => i + 1); return [x, x, 6, 0.5] })
+    for (const K of kinds) check(`copy(x, x) of ${K.name}`, 'copy', () => { const x = fill(K, 6, i => i + 1); return [x, x, 6] })
+  })
+
+test('call boundary: the slots of a body an argument alone types take no other kind', () => {
+  const entries = JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(open)), 'jz:i64exp')[0]))
+  const of = Object.fromEntries(entries.map(e => [e.name, e]))
+  // gainr: the input is a numeric array by its product; the output, which is returned from, is open
+  is(of.gainr.t['0'], 'Float64Array', 'gainr: the input converts, as before')
+  ok(!/^Float/.test(of.gainr.t['1'] ?? ''), 'gainr: the public function leaves the output as it comes')
+  is(of.gainr.x, undefined, 'gainr: no exact slot under the public name')
+  is(JSON.stringify(of.gainr.v), JSON.stringify(['__jz_gainr:F64', '__jz_gainr:F32', '__jz_gainr:Float32Array']),
+    'gainr: the variants that type the open slot come first, then the input\'s own kind')
+  for (const [key, kind] of [['F64', 'Float64Array'], ['F32', 'Float32Array']]) {
+    is(of[`__jz_gainr:${key}`].t['0'], kind, `gainr:${key}: the input`)
+    is(of[`__jz_gainr:${key}`].t['1'], kind + '+', `gainr:${key}: the output typed`)
+  }
+  ok(!/^Float/.test(of['__jz_gainr:Float32Array'].t['1'] ?? ''), 'gainr:Float32Array, the input\'s variant, leaves the output open')
+  // (swap's indices are parameters, a dictionary's keys for all the body shows: it has no variant;
+  // digits reads its parameter as text, by the summary's demand: a typed array is no argument for it)
+  ok(!of.swap.v, 'swap: no variant')
+  ok(!of.digits?.v, 'digits: no variant for a parameter read as text')
+  for (const name of ['peak', 'copy', 'first', 'third']) {
+    ok(!/^Float/.test(of[name]?.t?.['0'] ?? ''), `${name}: open under the public name`)
+    is(JSON.stringify(of[name].v), JSON.stringify([`__jz_${name}:F64`, `__jz_${name}:F32`]), `${name}: a body for each float kind, and no other`)
+    is(of[`__jz_${name}:F64`].t['0'].replace('+', ''), 'Float64Array', `${name}:F64 types it`)
+  }
+  // a typed body reads no kind at run time: its loop dispatches on nothing
+  const wat = compile(open, { wat: true })
+  for (const name of ['gainr$F64', 'peak$F64', 'copy$F32']) {
+    const at = wat.indexOf(`(func $${name}`)
+    ok(at >= 0, `${name} is a function of the module`)
+    const body = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
+    ok(!/call \$__(dyn_|typed_idx_tagged|ihash)/.test(body), `${name} dispatches on no array's kind`)
+  }
+  // the body that runs, by the runtime's own count of an element read that asks the array its kind
+  // (helperCounters): a typed array of a variant's kind runs the variant; any other the function as written
+  const counted = jz(open, { helperCounters: true }), asks = counted.instance.exports.__hc_typed_idx_tagged
+  const asked = (call) => { const before = asks.value; call(); return Number(asks.value - before) }
+  is(asked(() => counted.exports.peak(Float64Array.of(1, 9, 3, 4), 4)), 0, 'peak(Float64Array): its variant')
+  is(asked(() => counted.exports.peak(Float32Array.of(1, 9, 3, 4), 4)), 0, 'peak(Float32Array): its variant')
+  ok(asked(() => counted.exports.peak(Int16Array.of(1, 9, 3, 4), 4)) > 0, 'peak(Int16Array): the function as written')
+  is(asked(() => counted.exports.gainr(Float64Array.of(1, 9, 3, 4), new Float64Array(4), 4, 2)), 0, 'gainr(Float64Array, Float64Array): its variant')
+  ok(asked(() => counted.exports.gainr(Float64Array.of(1, 9, 3, 4), new Int16Array(4), 4, 2)) > 0, 'gainr(Float64Array, Int16Array): the function as written')
+  // the size tier keeps the one body
+  ok(!WebAssembly.Module.exports(new WebAssembly.Module(compile(open, { optimize: 'size' }))).some(e => e.name.startsWith('__jz_peak:')), 'no variant of an open slot at the size tier')
+  // a parameter whose stores are numbers once its input is typed is the contract's, not an open
+  // slot: the open slots are asked for when the rounds have typed all they can
+  is(of.pole.t['1'], 'Float64Array+', 'pole: the output is typed under the public name')
+  is(JSON.stringify(of.pole.v), JSON.stringify(['__jz_pole:Float32Array']), 'pole: and has the one variant it had')
+})
+
 test('call boundary: a parameter a closure rebinds crosses as the number its arithmetic reads', () => {
   // The closure leaves the parameter no local rep, but the summary reads it as a
   // number and its arithmetic is emitted raw: the host's ToNumber has to reach it.
