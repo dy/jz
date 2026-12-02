@@ -1260,6 +1260,9 @@ export function assemble(ast, profiler) {
     optimize: ctx.transform.optimize,
     userFuncs: lateFacts.userFuncs, userGlobals: ctx.scope.userGlobals,
     rewindable, numberResult, asked, unsafe, heapAddr: ctx.memory.shared ? HEAP.PTR_ADDR : null, exportInner: lateFacts.exportInner, copiedArgs: lateFacts.copiedArgs,
+    // The exports a boundary section names: the host converts a lane of theirs, decodes their
+    // result or leaves a slot unasked, and hands none of them out as it is (link/sections.js rawExports).
+    marshalled: new Set([...lateFacts.rest, ...lateFacts.ext, ...lateFacts.i64, ...lateFacts.hostAbi].map(e => e.name)),
     // Module bindings that never hold a heap value, a function namespace's
     // flattened property among them (plan/scope.js): a write to one strands nothing.
     scalarGlobals: new Set([...ctx.scope.globals.keys()].filter(g => holdsNoHeap(ctx.summary?.kindOfExpr(g))).map(g => `$${g}`)),

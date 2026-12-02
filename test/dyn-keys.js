@@ -2849,10 +2849,15 @@ test('zero-evidence host BigInt REJECTS at the wrapper (phase-c C4b correct-or-r
   // reach of any static proof (see the block comment above) — the old
   // behavior silently misdecoded (returned a number where JS says 2n). The
   // ratified policy is correct-or-reject: the interop wrapper now throws a
-  // typed error naming both remedies.
+  // typed error naming both remedies. An export handed out as the module's own
+  // function (interop.js `asItIs`, as `f` is here) refuses as the engine refuses
+  // `5n - 3`, a TypeError (the owner's ruling of 2026-12-02); the wrapper's
+  // refusal is pinned on an export the host converts (the unread slot).
   const plainSub = jz('export let f = (a, b) => a - b', { jzify: true }).exports.f
-  throws(() => plainSub(5n, 3n), /BigInt argument at param 0 of f\(\) has no BigInt evidence/,
-    'zero-evidence BigInt ingress refuses loudly instead of silently misdecoding')
+  throws(() => plainSub(5n, 3n), TypeError, 'zero-evidence BigInt ingress refuses loudly instead of silently misdecoding')
+  const wrappedSub = jz('export let f = (a, b, unread) => a - b', { jzify: true }).exports.f
+  throws(() => wrappedSub(5n, 3n), /BigInt argument at param 0 of f\(\) has no BigInt evidence/,
+    'and by name where the host converts the arguments')
 })
 
 test('host BigInt arithmetic evidence selects a tagged export parameter', () => {

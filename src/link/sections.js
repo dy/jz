@@ -152,18 +152,29 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
  *  starts empty (module/core/reach.js; the walk from it, `__survive`, is
  *  exported by optimize/arena-rewind.js).
  *  `exportInner` maps each export name to the function its wrapper calls. */
-/** The exports whose call is a function of its arguments and of what the module holds, by name
- *  (`raw` of `jz:release`): the exported function and all it calls write no memory, set no global,
- *  throw nothing, call nothing through a table or a reference and reach no import. Such a call
- *  leaves the host nothing to enter, release, decode or count, and an export of numbers alone
- *  among them is handed out as it is (interop.js), a call of a nanosecond and a half where the
- *  wrapper's is four to sixty. An instruction is read by its name: the numeric ones but a store or
- *  an atomic one, the locals', a global's read and the control ones do nothing here; a call by
- *  name is what its function is; any other name is an effect. */
-function rawExports(root) {
-  const FUNC = intern('func'), EXPORT = intern('export')
+/** The exports the host hands out as the module's own functions, by name (`raw` of `jz:release`):
+ *  a call that leaves the host nothing to enter, release, decode or count, every slot a number's
+ *  own. The exported function and all it calls allocate nothing, mark no thrown value, call
+ *  nothing through a table or a reference and reach no import; and the export is none of
+ *  `marshalled`, those the boundary sections name (a lane to convert, a result to decode, a slot
+ *  to leave unasked). A call of a nanosecond and a half where the wrapper's is four to sixty.
+ *  An instruction is read by its name: the numeric ones but an atomic one, the locals', a
+ *  global's read and the control ones do nothing here; a call by name is what its function is;
+ *  any other name is an effect. What a call keeps for the next is no effect: a write of one of
+ *  the program's own variables (`userGlobals`; any other global is the runtime's: the heap's
+ *  top, the mark of a thrown value, an escape's flag), and a store, a fill or a copy into
+ *  memory the module holds already, but where the heap's top is itself a word of memory
+ *  (`heapAddr`, a shared memory), which a store may move. A module without memory names none:
+ *  its host enters, releases and counts nothing for any export, and reads which are handed out
+ *  off the module itself (interop.js `asItIs`). */
+function rawExports(root, { marshalled, userGlobals, heapAddr }) {
+  const FUNC = intern('func'), EXPORT = intern('export'), MEMORY = intern('memory'), IMPORT = intern('import'), GLOBAL_SET = intern('global.set')
+  const writes = heapAddr == null ? /^memory\.(fill|copy)$/ : null
   const funcs = new Map(), exported = []
+  let memory = false
   for (let c = T.a[root]; c !== NONE; c = T.next[c]) {
+    if (T.op[c] === MEMORY) memory = true
+    else if (T.op[c] === IMPORT) { for (let x = T.a[c]; x !== NONE; x = T.next[x]) if (T.op[x] === MEMORY) memory = true }
     if (T.op[c] === FUNC) {
       funcs.set(text(T.a[c]), c)
       for (let x = T.a[c]; x !== NONE; x = T.next[x]) if (T.op[x] === EXPORT) exported.push([text(T.a[x]), text(T.a[c])])
@@ -181,7 +192,7 @@ function rawExports(root) {
     if (k === undefined) {
       const name = T.syms[op]
       k = name === 'call' || name === 'return_call' ? 2
-        : QUIET.has(name) || (/^(f64|f32|i32|i64|v128|[fi]\d+x\d+)\./.test(name) && !/\.store|\.atomic\./.test(name)) ? 0 : 1
+        : QUIET.has(name) || (/^(f64|f32|i32|i64|v128|[fi]\d+x\d+)\./.test(name) && !/\.atomic\./.test(name) && (writes !== null || !/\.store/.test(name))) || (writes !== null && writes.test(name)) ? 0 : 1
       kinds.set(op, k)
     }
     return k
@@ -198,13 +209,14 @@ function rawExports(root) {
     info.set(name, r = { effect: f === undefined, calls: [] })
     if (f !== undefined) walk(f, id => {
       if (r.effect) return false
-      const k = T.op[id] < 0 ? 0 : kindOf(T.op[id])
+      const k = T.op[id] < 0 ? 0 : T.op[id] === GLOBAL_SET ? (userGlobals?.has(text(T.a[id]).slice(1)) ? 0 : 1) : kindOf(T.op[id])
       if (k === 1) r.effect = true
       else if (k === 2) r.calls.push(text(T.a[id]))
     })
     return r
   }
-  const programs = exported.filter(([name]) => name !== null && !name.startsWith('"__jz_'))
+  if (!memory) return []
+  const programs = exported.filter(([name]) => name !== null && !name.startsWith('"__jz_') && !marshalled.has(name.slice(1, -1)))
   const reached = [], todo = programs.map(([, fn]) => fn)
   while (todo.length) {
     const name = todo.pop()
@@ -222,7 +234,7 @@ function rawExports(root) {
   return raw
 }
 
-export function releaseSection(root, { releasable, flagged: conditional, rewound, allocates }, exportInner, asked, numberResult) {
+export function releaseSection(root, { releasable, flagged: conditional, rewound, allocates }, exportInner, asked, numberResult, boundary) {
   const GLOBAL = intern('global'), FUNC = intern('func'), GLOBAL_SET = intern('global.set'), declared = new Set()
   for (let c = T.a[root]; c !== NONE; c = T.next[c]) if (T.op[c] === GLOBAL || T.op[c] === FUNC) declared.add(text(T.a[c]))
   // The mark leaves all ones only where a frame of the module saves its own or
@@ -274,11 +286,11 @@ export function releaseSection(root, { releasable, flagged: conditional, rewound
     if (allocates(inner) && !rewound.has(inner)) host.push(name)
     if (asked?.has(inner) && allocates(inner)) ask.push(name)
   }
-  const raw = rawExports(root)
+  const raw = rawExports(root, boundary)
   if (!release.length && !raw.length) return
   const c = push(root, node(intern('@custom')))
   push(c, str('"jz:release"'))
-  push(c, bytes([...utf8.encode(JSON.stringify({ release, ...(flag.length && { flag }), ...(host.length && { host }), ...(ask.length && { ask }), ...(number.length && { number }), ...(raw.length && { raw }) }))]))
+  push(c, bytes([...utf8.encode(JSON.stringify({ ...(release.length && { release }), ...(flag.length && { flag }), ...(host.length && { host }), ...(ask.length && { ask }), ...(number.length && { number }), ...(raw.length && { raw }) }))]))
   if (flag.length && declared.has('$__esc')) {
     const e = push(root, node(intern('export')))
     push(e, str('"__jz_esc"'))

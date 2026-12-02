@@ -179,7 +179,7 @@ export const PASSES = [
   P('adviseKept', 'link', 'arenaRewind', { takes: 'adviseKept arena' }),
   P('treeshake', 'link', '', { after: [['reduceThrowHelpers', 'reads their calls']], takes: 'userFuncs userGlobals', makes: 'callCount' }),
   P('schemaSections', 'link', '', { after: [['treeshake', 'the custom sections describe what survived']], takes: 'schemas fieldContracts namedUses errorSids brandSids regexSids viewSids hostObjects' }),
-  P('releaseSection', 'link', '', { after: [['treeshake', 'the same']], takes: 'exportInner arena copiedArgs asked numberResult' }),
+  P('releaseSection', 'link', '', { after: [['treeshake', 'the same']], takes: 'exportInner arena copiedArgs asked numberResult marshalled userGlobals heapAddr' }),
   P('pruneThrowRuntime', 'link', '', { takes: 'throws userThrows noEhAbort rawAbi' }),
   P('sortLocalsByUse', 'link', 'sortLocalsByUse !watr', { why: 'watr\'s sortLocals orders them where watr runs' }),
   P('orderFuncs', 'link', '', { takes: 'callCount' }),
