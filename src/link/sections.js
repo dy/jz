@@ -170,7 +170,8 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
  *  off): the list is bytes for speed. */
 function rawExports(root, { marshalled, userGlobals, heapAddr }) {
   const FUNC = intern('func'), EXPORT = intern('export'), MEMORY = intern('memory'), IMPORT = intern('import'), GLOBAL_SET = intern('global.set')
-  const writes = heapAddr == null ? /^memory\.(fill|copy)$/ : null
+  // (a store may move the heap's top only where that is a word of memory)
+  const stores = heapAddr == null
   const funcs = new Map(), exported = []
   let memory = false
   for (let c = T.a[root]; c !== NONE; c = T.next[c]) {
@@ -193,7 +194,7 @@ function rawExports(root, { marshalled, userGlobals, heapAddr }) {
     if (k === undefined) {
       const name = T.syms[op]
       k = name === 'call' || name === 'return_call' ? 2
-        : QUIET.has(name) || (/^(f64|f32|i32|i64|v128|[fi]\d+x\d+)\./.test(name) && !/\.atomic\./.test(name) && (writes !== null || !/\.store/.test(name))) || (writes !== null && writes.test(name)) ? 0 : 1
+        : QUIET.has(name) || (/^(f64|f32|i32|i64|v128|[fi]\d+x\d+)\./.test(name) && !/\.atomic\./.test(name) && (stores || !/\.store/.test(name))) || (stores && /^memory\.(fill|copy)$/.test(name)) ? 0 : 1
       kinds.set(op, k)
     }
     return k

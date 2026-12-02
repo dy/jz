@@ -1004,7 +1004,7 @@ const elemText = (body, elem, summary) => {
   walkAst(body, { enter: (n) => {
     if (text) return false
     const op = n[0]
-    if (op === 'strcat' || op === 'template') text = n.includes(elem, 1)
+    if (op === 'strcat' || op === 'template') text = n.some((c, i) => i > 0 && c === elem)
     else if (op === '.' || op === '?.') text = n[1] === elem
     else if (op === '?:') text = n[2] === elem && str(n[3]) || n[3] === elem && str(n[2])
     else if (n.length === 3 && (op === '+' || op === '+=' || EQUALITY_OPS.has(op) || RELATIONAL_OPS.has(op)))

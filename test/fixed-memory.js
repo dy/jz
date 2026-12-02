@@ -336,6 +336,8 @@ test('fixed memory: a power of runtime operands, a negative base among them, cer
   ]
   for (const optimize of tiers) for (const src of srcs) {
     const p = jz(src, options(optimize)), ref = new Function(src.replaceAll('export ', '') + '; return { set, process }')()
+    // (the host keeps one buffer for the parameter in the module's memory, made at the first call: interop.js `staged`)
+    p.exports.process(new Float64Array(4))
     const used = p.memory.used
     for (const v of [3, 17, -25, 0.5, 1025, -1074]) {
       p.exports.set(v); ref.set(v)
