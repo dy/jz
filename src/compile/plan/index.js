@@ -46,7 +46,7 @@ import { adviseProgram } from './advise.js'
 import { scanInplaceStores } from '../inplace-store.js'
 import { solveRepresentationBoundaries } from '../representation-plan.js'
 import {
-  moduleGlobalKinds, unboxConstTypedGlobals, inferModuleIntGlobals, dropUnreadGlobals, dropUnreachedStaticLinks,
+  moduleGlobalKinds, unboxConstTypedGlobals, inferModuleIntGlobals, moduleNumbers, dropUnreadGlobals, dropUnreachedStaticLinks,
   flattenFuncNamespaces, devirtGlobalCalls, devirtClassCalls, devirtHeldCalls, settleTestedReceivers, classifyHashDictGlobals,
   resolveClosureWidth, canSkipWholeProgramNarrowing,
   holdModuleNumbers, resolveHeldMethods, holdModuleRegexes,
@@ -58,6 +58,7 @@ import { declareUnseenKeys } from './declare-unseen-keys.js'
 import { peelClampedStencil } from '../peel-stencil.js'
 import { carryRecurrences, unrollRecurrences } from '../loop-recurrence.js'
 import { versionIntegralLoops } from './integral-loops.js'
+import { promoteModuleScalars } from './module-scalars.js'
 import { strengthReduceLoopDivMod } from '../loop-divmod.js'
 import { jamLoopItems } from '../loop-jam.js'
 import { forwardConditions } from './forward-conditions.js'
@@ -127,6 +128,10 @@ export default function plan(ast, profiler, summarize) {
   // a NUMBER global reaches inferModuleIntGlobals's candidacy below.
   t('moduleGlobalKinds', () => moduleGlobalKinds(ctx.summary))
   t('unboxConstTypedGlobals', unboxConstTypedGlobals)
+  // A module's number a function alone steps is the function's local while it runs: one store a
+  // call, of what the function leaves it, which the ends below are then read off.
+  if (optimizing() && sweep('promoteModuleScalars', () => { const { candidates, missing } = moduleNumbers(); for (const n of missing) candidates.delete(n); return promoteModuleScalars(candidates, ast) }))
+    ctx.summary = summarize()
   sweep('inferModuleIntGlobals', () => inferModuleIntGlobals(ast))
   // A test the summary decided folds with the arm it never takes. What that arm
   // passed on then joins no kind, which may decide further tests.

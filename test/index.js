@@ -170,6 +170,7 @@ const TESTS = [
   'remainder',
   'elem-heads',
   'offset-bound',
+  'module-ends',
   'select-order',
   'pointer-join',
   'union-kinds',

@@ -1807,3 +1807,26 @@ test('interval proof: an element read that is a statement of its own hands the s
     }
   }
 })
+
+test('interval proof: an arm a test rules out is not joined, of a stepped test and of a conditional', () => {
+  // w is 300 to 303 where the test is asked, so the arm that stores 99999 never runs and the read
+  // after it is inside its array of 304. A test that steps its name (`--w < 0`) was asked before
+  // its step and left its arm standing; a conditional joined both arms whatever its test said.
+  const src = (step) => `const buf = new Float64Array(304)
+    export let fill = () => { for (let i = 0; i < 304; i++) buf[i] = i * 0.5 }
+    export let f = (x) => { let w = (x & 3) + 300; ${step}; return buf[w] }`
+  const steps = ['if (--w < 0) w = 99999', 'if (w-- <= 0) w = 99999', 'if ((w -= 2) < 0) w = 99999', 'w = w > 0 ? w - 1 : 99999', 'w = w < 0 ? 99999 : w - 3',
+    // (an arm that can run is joined: the read is tested, and answers what the host answers past the array)
+    'if (--w < 301) w = 99999', 'w = w > 301 ? w - 1 : 99999']
+  for (const step of steps) {
+    const js = oracle(src(step)), live = step.includes('301')
+    for (const optimize of levels(0, 2, 'speed')) {
+      const m = jz(src(step), { optimize }).exports
+      m.fill(); js.fill()
+      for (const x of [0, 1, 2, 3, 7]) is(m.f(x), js.f(x), `${step}: f(${x}) at ${optimize}`)
+    }
+    if (belowOpt(2) || onKernel()) continue
+    const f = funcWat(compile(src(step), { wat: true, optimize: 2 }), 'f')
+    is(/i(?:32|64)\.(?:lt|ge)_u/.test(f), live, `${step}: the read is ${live ? 'tested' : 'inside its array, no test'}`)
+  }
+})

@@ -325,8 +325,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (p) return p.ptrKind != null || !numeric(name) ? null : carrier(p.type === 'i32' ? WORD_VALUE : p.intLevel ? WHOLE_VALUE : null)
     if (ctx.scope?.globalValTypes?.get(name) !== VAL.NUMBER) return null
     const held = carrier(ctx.scope.globalTypes?.get?.(name) === 'i32' ? WORD_VALUE : repOfGlobal(name)?.intCertain === true ? WHOLE_VALUE : null)
-    // (a module binding's hull is a fact of it wherever it is read: every write keeps it, summary keepHull)
-    const hull = ctx.summary?.at(ctx.func.current)?.hullOf?.(name)
+    // (a module binding's hull is a fact of it wherever it is read: every write keeps it, summary keepHull;
+    // so are the ends its writes prove over every flow, plan/scope.js inferModuleIntGlobals)
+    const hull = ctx.summary?.at(ctx.func.current)?.hullOf?.(name) ?? repOfGlobal(name)?.range
     return hull ? nrInts(hull[0], hull[1]) : held
   }
   const valueOf = (name) => env.get(name) ?? assume?.(name) ?? carried(name)
@@ -477,17 +478,24 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     if (op === '?:' && e.length === 4) {   // join of both arms, each under its refinement
       visit(x)
+      // (an arm its test rules out from this state never runs, as an `if`'s: the other arm is the value)
+      const thenDead = impossible(x, false), elseDead = !thenDead && impossible(x, true)
       const saved = new Map(env)
       // (every `&&` conjunct holds in the then arm, as in an `if`: `i >= 0 && i < a.length ? a[i] : d`;
       // a test that writes keeps its first comparison alone: a later conjunct may move what an earlier one bounded)
-      const rE = refine(x, true)
+      const rE = elseDead ? null : refine(x, true)
       const writes = some(x, n => MUTATE_OPS.has(n[0]))
-      for (const rT of writes ? [refine(x, false)].filter(Boolean) : refineAll(x)) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
-      const a = ev(e[2])
+      let a = null
+      if (!thenDead) {
+        for (const rT of writes ? [refine(x, false)].filter(Boolean) : refineAll(x)) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
+        a = ev(e[2])
+      }
+      if (elseDead) return a
       const afterThen = env
       env = saved
       if (rE) env.set(rE[0], rE[1])
       const b = ev(e[3])
+      if (thenDead) return b
       hullInto(afterThen)
       return a && b ? nrJoin(a, b) : null
     }
@@ -564,7 +572,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // RANGE-valued name — `child < end` inside the extract loop, where end is
     // the enclosing downward iv: the sound bound is the range's op-side
     // endpoint, hi for </<=, lo for >/>=), or a folded access-free expression
-    let R = constNum(r) ?? (typeof r === 'string' ? env.get(r) ?? null : null)
+    // (a name the walk holds no state of answers with what it holds wherever a walk knows no more: a module
+    // binding's ends, a word parameter's word)
+    let R = constNum(r) ?? (typeof r === 'string' ? valueOf(r) ?? null : null)
     if (!R && Array.isArray(r) && pureExpr(r)) R = ev(r)
     // (a NaN side fails every comparison: where one held, neither side was NaN)
     if (!R || empty(R)) return null
@@ -1753,7 +1763,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       const namedGuard = typeof c === 'string' && boolDefs.has(c)
       // An arm its test rules out from this state never runs: it is not walked
       // and the other arm's state is the exit.
-      const thenDead = impossible(c, false), elseDead = !thenDead && impossible(c, true)
+      // (a step compared, `if (--w < 0)`: the test's own write is behind it here, and the refinement reads the
+      // name as the step left it, so an arm it empties never runs either)
+      const dead = (negate) => { if (impossible(c, negate)) return true; const r = stepCompared(c) ? refineRaw(c, negate) : null; return !!r && unreachable(r[1]) }
+      const thenDead = dead(false), elseDead = !thenDead && dead(true)
       const thenRefs = thenDead ? [] : refineAll(c, namedGuard)
       for (const rT of thenRefs) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
       if (!thenDead) underGuardProof(namedGuard && thenRefs.length, () => visit(thenB))
@@ -2097,6 +2110,96 @@ export function flowNumbers(flows, start, exempt = null) {
   return held
 }
 export { WORD_VALUE }
+
+/** The ends each binding of `names` stays within over every flow that writes it (`flows`,
+ *  bindingFlows'), where its writes prove any: name -> [lo, hi], both int32s, the binding an
+ *  integer between them and never -0. An inductive hull: a binding holds its guess wherever a
+ *  walk knows no more of it (a function's entry, past a call), and the guess stands where every
+ *  write under it stores inside it. The guess rises from what the module's own statements store
+ *  by what each round's writes store under the round before; an end still rising after two
+ *  rounds goes to the next mark past it, one of the integers the flows compare against and its
+ *  neighbours (`w++; if (w >= n) w = 0` stands at n - 1, which no count of rounds reaches), and
+ *  after two more to the word's end, from where the guess comes down once to what the writes
+ *  store under that.
+ *  A name with a write no walk gives such ends, or whose guess never stands, has none. */
+export function flowRanges(flows, names) {
+  const guess = new Map(), live = new Set(names)
+  const assume = name => { const g = guess.get(name); return g && live.has(name) ? nrInts(g[0], g[1]) : undefined }
+  // what the writes of the names still standing store under the guesses, joined by name
+  const stored = (first) => {
+    const out = new Map()
+    for (const { body, sig, own, current, writes } of flows) {
+      // (the module's statements: no function's flow, nor a closure's among them)
+      if (first && (sig != null || own != null)) continue
+      let any = false
+      for (const name of writes) if (live.has(name)) { any = true; break }
+      if (!any) continue
+      const prev = current ? null : enterActiveFunction(ctx, { sig, body })
+      let written
+      try { written = writtenNumbers(body, assume, own) } finally { if (!current) restoreActiveFunction(ctx, prev) }
+      for (const [node, v] of written) {
+        const name = node[1]
+        if (!live.has(name)) continue
+        const s = nrWord(v) ? nrSpan(v) : null
+        if (!s) { live.delete(name); continue }
+        const h = out.get(name)
+        out.set(name, h ? [Math.min(h[0], s[0]), Math.max(h[1], s[1])] : s)
+      }
+    }
+    return out
+  }
+  // the module's own statements first: what each binding holds before any function runs
+  for (const [name, s] of stored(true)) guess.set(name, s)
+  for (const name of [...live]) if (!guess.has(name)) live.delete(name)
+  if (!live.size) return new Map()
+  const initial = new Map(guess)
+  // the marks: each integer a flow that writes one of the names compares against, and its neighbours
+  const marks = new Set()
+  for (const { body, writes } of flows) {
+    let any = false
+    for (const name of writes) if (live.has(name)) { any = true; break }
+    if (any) walkAst(body, { enter: n => {
+      if (!COMPARISONS.has(n[0]) || n.length !== 3 || marks.size > 48) return
+      for (let i = 1; i < 3; i++) {
+        const e = n[i], c = Array.isArray(e) && e[0] === '.' && e[2] === 'length' && typeof e[1] === 'string' ? ctx.scope?.globalTypedLen?.get(e[1]) : intExprRange(e)
+        const k = Array.isArray(c) ? c[0] === c[1] ? c[0] : null : c
+        if (Number.isInteger(k) && k > I32_MIN && k < I32_MAX) { marks.add(k - 1); marks.add(k); marks.add(k + 1) }
+      }
+    } })
+  }
+  const above = (h) => { let best = I32_MAX; for (const m of marks) if (m >= h && m < best) best = m; return best }
+  const below = (l) => { let best = I32_MIN; for (const m of marks) if (m <= l && m > best) best = m; return best }
+  const inside = (s, g) => s[0] >= g[0] && s[1] <= g[1]
+  let stands = false
+  // (two rounds as stored, two to a mark, then the word's end, the way down and the last asking: eight at most)
+  for (let round = 0; live.size && round < 8; round++) {
+    const now = stored(false)
+    let rose = false
+    for (const name of [...live]) {
+      const s = now.get(name), g = guess.get(name)
+      if (!s || inside(s, g)) continue
+      rose = true
+      guess.set(name, round < 2 ? [Math.min(g[0], s[0]), Math.max(g[1], s[1])]
+        : round < 4 ? [s[0] < g[0] ? below(s[0]) : g[0], s[1] > g[1] ? above(s[1]) : g[1]]
+        : [s[0] < g[0] ? I32_MIN : g[0], s[1] > g[1] ? I32_MAX : g[1]])
+    }
+    if (rose) continue
+    // every write inside its guess. A guess at the word's end comes down first, to what the writes
+    // store under it and the module's statements before them, and is asked again.
+    let narrowed = false
+    for (const name of live) {
+      const g = guess.get(name), s = now.get(name)
+      if (!s || g[0] !== I32_MIN && g[1] !== I32_MAX) continue
+      const first = initial.get(name), t = [Math.min(first[0], s[0]), Math.max(first[1], s[1])]
+      if (t[0] !== g[0] || t[1] !== g[1]) { guess.set(name, t); narrowed = true }
+    }
+    if (!narrowed) { stands = true; break }
+  }
+  const out = new Map()
+  if (stands) for (const name of live) out.set(name, guess.get(name))
+  return out
+}
+const COMPARISONS = new Set(['<', '<=', '>', '>=', '==', '===', '!=', '!=='])
 
 /** Drop the memoized proofs of a body rewritten in place. */
 export function invalidateIntervalProof(body) {

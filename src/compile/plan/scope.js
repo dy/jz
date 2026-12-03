@@ -10,6 +10,7 @@
  *   - `moduleGlobalKinds`         — module-global kinds from the program summary
  *   - `unboxConstTypedGlobals`     — const typed-array → unboxed i32 offset
  *   - `inferModuleIntGlobals`      — a numeric global proven a word: f64→i32
+ *                                    and the ends its writes keep it within (`moduleNumbers`: the candidates)
  *   - `flattenFuncNamespaces`      — `f.prop` slot SROA + dead-write drop
  *   - `devirtGlobalCalls`          — `call_indirect $global` → direct `call`
  *   - `resolveClosureWidth`        — uniform closure ABI width
@@ -30,7 +31,7 @@ import { MAX_CLOSURE_ARITY, UNDEF_NAN, freshId } from '../../ir.js'
 import { analyzeFuncNamespaces } from '../analyze.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
 import { collectGlobalBareEscapes } from '../analyze-scans.js'
-import { bindingFlows, flowNumbers, WORD_VALUE } from '../../type/interval-proof.js'
+import { bindingFlows, flowNumbers, flowRanges, WORD_VALUE } from '../../type/interval-proof.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { includeForNamedCall, includeForGenericMethod, isNamedCallee } from '../../autoload.js'
 import { liveFunctions } from './scratch.js'
@@ -259,6 +260,21 @@ export const unboxConstTypedGlobals = () => {
 // pure-i32: where the program proves them.
 // (a read the global census excuses by no range: a module binding's word is the writes' proof)
 const ALL_WIDE = { has: () => true }
+/** The module's mutable numbers (`candidates`): scalar f64 globals, none a function, every value
+ *  the program stores in which the summary holds a Number; `missing`, those a read may find
+ *  unassigned or nullish, every read of which converts. */
+export const moduleNumbers = () => {
+  const view = ctx.summary?.at(null)
+  const candidates = new Set(), missing = new Set()
+  for (const name of ctx.scope.userGlobals ?? []) {
+    const decl = ctx.scope.globals.get(name), k = view?.kindOf(name)
+    if (!(decl?.mut && decl.type === 'f64') || ctx.funcs.names?.has(name)) continue
+    if (ctx.scope.globalValTypes?.get(name) !== VAL.NUMBER || k == null || tagOf(core(k)) !== K.NUMBER) continue
+    if (hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH)) { if (!view.numericDemand(name)) continue; missing.add(name) }
+    candidates.add(name)
+  }
+  return { candidates, missing }
+}
 export const inferModuleIntGlobals = (ast) => {
   if (!ctx.scope.userGlobals?.size) return
   // Candidates: mutable f64 scalar globals, not a function, every value the
@@ -267,15 +283,7 @@ export const inferModuleIntGlobals = (ast) => {
   // one unassigned or nullish and observes that (a presence test, a copy into
   // another binding) needs the f64 carrier: an i32 would read 0; one whose
   // every read converts reads 0 as the source does, and that one alone.
-  const view = ctx.summary?.at(null)
-  const candidates = new Set(), missing = new Set()
-  for (const name of ctx.scope.userGlobals) {
-    const decl = ctx.scope.globals.get(name), k = view?.kindOf(name)
-    if (!(decl?.mut && decl.type === 'f64') || ctx.funcs.names?.has(name)) continue
-    if (ctx.scope.globalValTypes?.get(name) !== VAL.NUMBER || k == null || tagOf(core(k)) !== K.NUMBER) continue
-    if (hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH)) { if (!view.numericDemand(name)) continue; missing.add(name) }
-    candidates.add(name)
-  }
+  const { candidates, missing } = moduleNumbers()
   if (!candidates.size) return
   // Every flow a write may run in: the module's statements, each function (its
   // parameter defaults as its body: function.js frameRoots), and each closure
@@ -285,9 +293,20 @@ export const inferModuleIntGlobals = (ast) => {
   const funcs = ctx.funcs.list.filter(f => f.body && !f.raw)
   const roots = [{ body: ast, sig: null }, ...(ctx.module.moduleInits || []).map(body => ({ body, sig: null })), ...funcs.flatMap(f => frameRoots(f).map(body => ({ body, sig: f.sig })))]
   const { flows, unvalued } = bindingFlows(roots, candidates)
+  // The ends a binding stays within, where its writes prove them over every flow (a ring's index
+  // kept in the module, stored back by the function that stepped it): what a read of it holds
+  // wherever a walk knows no more (type/interval-proof.js `carried`), and a word by that alone,
+  // whatever one step of it may reach. (The host writes no module binding: an exported one is
+  // read through a function, prepare/handlers.js defineValueExports.)
+  const settled = new Set()
+  for (const name of candidates) if (!missing.has(name) && !unvalued.has(name)) settled.add(name)
+  const ends = flowRanges(flows, settled)
+  // (published before the rungs are asked: a walk reads a ranged binding's ends, `carried`)
+  for (const [name, range] of ends) updateGlobalRep(name, { range })
   const start = new Map()
-  for (const name of candidates) if (!missing.has(name) && !unvalued.has(name)) start.set(name, WORD_VALUE)
+  for (const name of settled) if (!ends.has(name)) start.set(name, WORD_VALUE)
   const held = flowNumbers(flows, start)
+  for (const name of ends.keys()) held.set(name, WORD_VALUE)
   const bodies = [ast, ...(ctx.module.moduleInits || []), ...funcs.flatMap(f => frameRoots(f).map(n => isBlockBody(n) ? n : ['return', n]))]
   const escaped = collectGlobalBareEscapes(bodies, name => ctx.scope.globals.has(name), ALL_WIDE)
   let retyped = false
