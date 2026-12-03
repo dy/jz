@@ -2240,7 +2240,10 @@ test('typedLen: exported callee never takes the call-site length', () => {
     export let go = () => read(new Float64Array(4242))
   `
   const wat = compile(src, { wat: true })
-  is(count(wat, /4242(?![\d])/g) <= 1, true, 'length not baked into read (alloc const only)')
+  // (asked of the functions the host calls. The copy the module's own call goes to, where the call is not
+  // spliced, has that one caller and may take its length: narrow/param-abi.js splitHostEntries.)
+  const hosts = wat.split(/\n  (?=\(func \$)/).filter(f => /^\(func \$read(?!\$own)/.test(f))
+  ok(hosts.length > 0 && !hosts.some(f => /4242(?![\d])/.test(f)), 'length not baked into the read the host calls')
   const { exports } = jz(src, { memory: 64 })
   is(exports.read(new Float64Array(3)), 3, 'host call with a different length stays correct')
   is(exports.go(), 4242, 'internal call unchanged')
