@@ -1556,8 +1556,12 @@ export const wrap = (src, state) => {
         s.off = raw + 16; s.cap = cap; s.bytes = -1; s.box = ptr(3, s.code, s.off)
       }
       if (bytes !== s.bytes) { new DataView(buffer()).setInt32(s.off - 8, bytes, true); s.bytes = bytes; s.view = null }
-      if (s.view === null || s.view.byteLength !== bytes) s.view = new s.C(buffer(), s.off, len)
-      s.view.set(x)
+      // (a view of no elements made before the memory grew has no bytes either, as one of the
+      // buffer in use: an empty array is copied through none)
+      if (bytes !== 0) {
+        if (s.view === null || s.view.byteLength !== bytes) s.view = new s.C(buffer(), s.off, len)
+        s.view.set(x)
+      }
       s.host = x
       return s.box
     }
@@ -1575,7 +1579,7 @@ export const wrap = (src, state) => {
       for (let k = 0; k < lanes.length; k++) {
         const s = lanes[k], x = s.host
         s.host = null
-        if (x === null || !copy || !s.writes) continue
+        if (x === null || !copy || !s.writes || s.bytes === 0) continue
         if (s.view.byteLength !== s.bytes) s.view = new s.C(buffer(), s.off, s.bytes / s.stride)
         setPrefix(x, s.view)
       }

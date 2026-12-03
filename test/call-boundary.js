@@ -535,6 +535,13 @@ for (const optimize of levels(2, 3, 'size'))
       exports.scale(whole1.subarray(8, 20), 3); want.scale(whole2.subarray(8, 20), 3); is([...whole1], [...whole2], `a subarray: ${C.name}`)
     }
     is(codec.general, calls0, 'none of those calls took the general path')
+    // an empty array at a slot, the memory grown, an empty array again: a view of no elements
+    // made before the memory grew is one of the old buffer, and nothing is copied through it
+    const none = new Float64Array(0)
+    is(exports.peak(none), want.peak(none)); exports.scale(none, 2)
+    memory.Float64Array(1 << 21)
+    is(exports.peak(none), want.peak(none), 'an empty array after the memory grew'); exports.scale(none, 2)
+    is(codec.general, calls0, 'staged as the rest')
     // A result that is an element, or none where there is none, and the argument itself, which
     // is the host's own array: bodies typed for the argument's kind alone, which the size tier
     // does not make (there the call is a general one, with the same answers).
