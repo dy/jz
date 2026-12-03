@@ -1596,3 +1596,28 @@ Owed after it: the export boundary (branch par: the carriers, the crossing of fo
 argument's kind types, the pure exports handed out as they are), then the owner's rulings of 2026-12-02 (the one-armed
 select at the default level, `typeof globalThis` under WASI, the README's sentence on which host compacts at a call's
 return), then the silent cliffs' advisories and the reference run. watr's main is pushed (8736140) and unreleased.
+
+## Branches of the land-c39 landing (2026-12-02)
+
+```
+40832f3c0 blk      nine commits on par's head and a merge of main: the size tier names no export handed out as it
+                   is (938bfa959), text by what an element is used for (b30ee54d8), a block export's arrays through
+                   buffers the host keeps (27adaede4), the new lines inside what the compiler compiles of itself
+                   (60a786d05), tests asked of the levels that make a copy (29148570b), the loop ratchet's baseline
+                   (5350f0a71), level 0 names no export (16bca66c2), main merged in (f967bf2cd), a count asked under
+                   Node's compiler alone (4a2aa38f0), an empty array through no view (40832f3c0). Pushed as
+                   origin/probe/blk (the battery). Deleted with its worktree and the probe.
+ed614ebc3 par      six commits on the land-c38 head: the carriers (f1bb4420e), four to eight numbers (4209c5aeb,
+                   82c9ea2fb), a body typed for the argument's kind (3a8378b56), a pure export handed out as it is
+                   (34265392c), the rule widened and the codec as fields (ed614ebc3). Inside blk; its own suite read
+                   two tests red, righted by 938bfa959. Deleted with its worktree.
+```
+
+Owed after it: the level off's local slots (branch flat, cc045a407 on 40832f3c0: `optimize: false` shares slots as levels 1 and up
+do, the limits gate's `||` chain 10,414 MB to 364, each row's process held to 2,048 MB), an export the module also calls (branch xin, 733a2fef7 on 4a2aa38f0: the module's calls to a copy of its own, the
+textbook fib(30) in 3.05 ms where Node's takes 4.89; four tests of the suite still red on it), the owner's rulings of 2026-12-02
+(branch rul, uncommitted on 34265392c: the one-armed select at the default level, `typeof globalThis` under WASI,
+the README's sentence on which host compacts at a call's return), then what this landing found open: a module
+variable has no range (the ring's index), a result that may be no number crosses as a BigInt, a plain host array
+is marshalled an element at a time, an index buffer has no body of its kind. Then the silent cliffs' advisories and
+the reference run. `node scripts/call-probe.mjs --base=<dir>` times the boundary.

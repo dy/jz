@@ -6643,6 +6643,108 @@ The landing check on `a993594c3` is green, 9.0 of 15 minutes at 5 processes: no 
 - A change that moves size-tier bytes is held to the bands by the landing check, as above.
 - A per-call time is taken with one callee a process: a loop that has called two calls neither inline.
 
+## The land-c39 landing: the export boundary, what a call of a module costs its host (2026-12-02)
+
+Fifteen commits, the integrator's, cut from the land-c37 head and joined to the land-c38 head by a merge of main into the branch (`f967bf2cd`: the commits name one another by sha, which a rebase would have changed): `f1bb4420e` (an element a local carries keeps its slot typed), `4209c5aeb` (four to eight numbers cross as three do), `82c9ea2fb` (its figures corrected), `3a8378b56` (a body typed for the argument's kind), `34265392c` (a pure export of numbers handed out as it is), `ed614ebc3` (the rule widened to what allocates nothing; the interop's state as fields), `938bfa959` (the size tier names no export), `b30ee54d8` (text by what an element is used for), `27adaede4` (a block export's arrays through buffers the host keeps), `60a786d05` (the new lines inside what the compiler compiles of itself; a memory test measured after its first call), `29148570b` (the tests of a body for a kind asked of the levels that make one), `5350f0a71` (the loop ratchet's baseline), `16bca66c2` (level 0 names no export), `4a2aa38f0` (a body's element reads counted under Node's compiler alone), `40832f3c0` (an empty array copied through no view).
+
+### What was not measured
+
+Every case of the bench builds its data inside the module and is called once. What a call costs the host that makes it, and what a kernel does with arrays it is handed, moved no figure of it. Measured on an Apple M4, each callee in a process of its own (scripts/call-probe.mjs, added here), ns a call, Node's own function / the land-c38 head / this landing:
+
+| the call | Node | before | now |
+|---|---|---|---|
+| two numbers | 0.61 | 4.10 | 1.35 |
+| nine numbers | 4.31 | 57 | 1.52 |
+| `Math.sin(x) * 0.5` | 5.31 | 25 | 3.36 |
+| a read of a table the module holds | 0.70 | 21 | 1.62 |
+| an oscillator's tick, its phase a module variable | 2.13 | 3.38 | 1.71 |
+| a biquad's sample, its state in a Float64Array | 2.32 | 22 | 2.16 |
+| a ring buffer's write | 1.90 | 29 | 11 |
+| a gain over 128 frames of host arrays | 46 | 987 | 113 |
+| a gain over 1024 | 400 | 1544 | 468 |
+| a scale in place over 128 | 48 | 694 | 80 |
+| a one-pole over 128 | 219 | 1207 | 328 |
+| a one-pole over 1024 | 1759 | 3559 | 2043 |
+| a peak over 128 | 47 | 479 | 83 |
+| a peak over 1024 | 355 | 954 | 393 |
+| a gain over 128 frames of the module's own buffers | 53 | 377 | 51 |
+
+A block of 128 frames, what an audio callback is handed, cost five to twenty-one times Node's call. It is 1.5 to 2.5 times now with host arrays, the copies in and back, and Node's with the module's own buffers; the instance's own export on those runs the gain in 18 ns.
+
+### What landed
+
+- **An export of numbers that allocates nothing is the module's own function** (link/sections.js `rawExports`, `raw` of jz:release; interop.js `asItIs`). The wrapper is for a call that allocates, marks a thrown value or leaves the module by an import or the table; a store, a fill and a write of the program's own variables are none of those. The list holds what the host hands out and nothing else (the link fact `marshalled`); a module without memory writes none and its host infers; the size tier writes none (`rawExports` off: 24 bytes of a 220-byte kernel).
+- **The interop's state is fields.** The codec object was a V8 dictionary: built with a spread, and with an accessor of its own, which makes every codec after the first of a process one. Each write around a wrapped call was a hashed lookup: 21.9 ns a wrapped call of two numbers where 5.8.
+- **A body typed for the argument's kind** (narrow/param-abi.js `OPEN_VARIANTS`, param-numeric.js `paramArrayLike`), whatever the body does with its elements, and **text read off the element's uses** (`elemText`). The first cut asked the summary's string demand, which a read of `.length` raises: only a kernel taking its count as a parameter was typed, and every test of that commit took its count so.
+- **Typed lanes** (interop.js `staged`): an export of numbers and typed arrays that keeps none of them has one buffer a parameter in the module's memory; a call copies in and back and allocates nothing; a buffer of the module's own crosses as itself; anything else takes the general path, counted on the codec (`general`).
+- **The dispatch by kind is written out** (`kindDispatch`): by each array's constructor, for up to eight parameters, no list of the arguments made.
+- **Four to eight numbers cross as three do**, and **an element a local carries to the next pass keeps its slot typed** (a direct-form filter's delayed sample).
+- **scripts/call-probe.mjs**: the calls above, a process each, against Node and another tree.
+
+### Said wrong in a commit of this landing
+
+- `f1bb4420e` says five programs refuse: six.
+- `4209c5aeb`'s per-call figures drove two callees from one loop; `82c9ea2fb` corrects them and gives an unmeasured reason for the difference.
+- `3a8378b56` names the commit its suites ran on as "two before this one's parent": they ran on `4209c5aeb` plus the change. Its test for text was wrong, as above.
+- `ed614ebc3` says 15 shapes at six levels with and without memory: the probe held 23 shapes at six levels in one module, the committed test 9 without memory and 10 with. And it left two tests of the core suite red, which I read after committing it: the list of the compiler's JSON.stringify lines, and the typed-simd row of the minimal outputs (244 bytes where 220). `938bfa959` rights both.
+
+- `60a786d05` gives `includes` from an index as outside what the compiler compiles of itself: a precaution I did not test; the build's one stated failure was the regex chosen by a condition.
+- `29148570b` counts three tests red on legs I had not run. The level 0 leg alone had five: I had cut each job's list of failures at six lines. Two of them it does not fix (`16bca66c2` does), and it leaves out the perf ratchet's rows, red in the same run, whose baseline `5350f0a71` moves.
+
+### What the battery read before the landing
+
+The probe's battery on `27adaede4` (test 46915790437, self-compile 46915790514) and my suite on it read what I had not: the self-hosted build failed (`rawExports` chose a regex by a condition; the compiler resolves a regex where it is written); a memory test measured before the first call, where the host's buffer is made; two tests asked a body for a kind of level 0, which makes none, and two asked the names of the exports handed out of level 0, where every switch is off; a sum compared to the last bit at level 3; the hosted suite, on the merge, read a test that asks a profiling count the self-built compiler does not export; and the loop ratchet, which counts a copy of a loop as cost, read the new bodies: 5 of the 40 programs of `buf` and all 40 of `slice` (30,781 to 31,906 and 215,080 to 238,642 instructions inside loops). What those bodies buy, a call with a Float64Array of 1024 from Node: `buf`'s seed 8 7,221 ns to 231 (Node 367), `slice`'s seed 1 5,813 to 487 (Node 360).
+
+### A job the runner lost, and what the limits gate asks of a runner
+
+`generated (opt0), the files that divide their levels` ended with "The hosted runner lost communication with the server" after 46 minutes on `4a2aa38f0`, had run 48 on `f967bf2cd` when a push cancelled it, and 47 on a second attempt of `4a2aa38f0`; a third attempt passed in under five, and the same tree under another sha (a probe, since deleted) passed with its whole test workflow. The job takes three to six minutes on main, each of its last thirteen runs and one made again on 2026-12-03; it passed twice more on each of two earlier heads of this branch.
+
+It is not the seed (the leg's plan is the same under every commit's), not a compile's time (the gate's rows at the level off are equal on main and here) and not Node's version. It is memory: the limits gate compiles a chain of 10,000 links and calls the module, and V8 takes gigabytes to compile it. Measured on the M4, the child's peak: `||` 12,251 MB on main and 12,481 here, a switch of breaks 10,043 and 9,981, `&&` 7,581 and 7,624, `??` 7,657 and 7,712, `?:` in an expression 7,915 and 8,014, a member chain 3,048 and 3,047. It grows as the square: `||` 1,260 MB at 2,500 links, 4,264 at 5,000, 12,352 at 10,000, the same under Liftoff alone, TurboFan alone and at the module's creation. A runner of 16 GB is at its edge on main as here. That three of five attempts on this tree were lost and none of fourteen on main I cannot explain by it: the peaks are within two parts in a hundred.
+
+The defect is the compiler's, and it is not the nesting, which I first took it for: at the level off every link takes locals of its own (three a link of that `||`), and V8 keeps a state for each local at each branch. Hand-written functions of ifs in a row, the peak at 2,500, 5,000 and 10,000 links: 355, 1,138 and 4,114 MB with a local a link; 82, 98 and 159 with one local; 158 at 10,000 with one local and each link inside the last one's else. Levels 1 and up share local slots (watr's `coalesceLocals`); the level off runs no pass. Open below.
+
+### A defect read in the code
+
+`40832f3c0`: a slot's view of its buffer is made again when the memory grew, told by its bytes; a view of no elements has none either way, so an empty array, the memory grown and an empty array again threw "Cannot perform %TypedArray%.prototype.set on a detached ArrayBuffer". Found reading `staged` for the lost job's cause.
+
+### Mine, in the making of it
+
+- I ran `git checkout -- <file>` to undo a mutant and reverted uncommitted work with it; the mutant runner's kept copy restored it whole. A mutant is undone by the runner's copy alone, and the work is committed before it is mutated.
+- I read one process's totals as a suite's and edited the tree while the suite ran; that run was killed and made again on the commit. A suite is over when its exit line is written.
+- I measured a kernel's cost per element over long arrays and called the boundary measured.
+- I started a job again on a ref where another attempt ran, which cancels it: twice the attempt whose log I wanted. And pushed an empty commit as a probe: a push that changes no file starts no workflow (`paths-ignore`).
+- I cut the branches from the land-c37 head while land-c38 was landing; the merge of main is that.
+
+### The mutants
+
+Raw exports (own/mutate-raw.py): sixteen fail the tests; three do not (a write of a runtime global read as no effect, a call through the table read as none, a module with memory handing out every export where it marks no thrown value: in each body I could write another effect stands beside the first two, and every module with memory I built marks thrown values). Text (own/mutate-text.py): seven, all failing. Typed lanes (own/mutate-blk.py): thirty, twenty-five failing; the five that do not are a read-only slot copied back (the same bytes), a staged call not counted as running (no host code runs inside one: an export that reaches an import is not releasable), an export outside the three lists staged (none I could write behaves otherwise), a raw BigInt result (none returns one) and a handle the dispatch remembers wrongly (the candidate refuses it).
+
+### The check
+
+The landing check on `40832f3c0` against main `739199659`, green in 12.0 of its 15 minutes: no listing moved; lint, the audit, the quick tier at the default level and at level 3 armed; the five test files the change touches under the sweep of levels (fixed-memory, dyn-keys, call-boundary, call-release, node-keys); the bench's bytes over 105 cases unmoved (size 2,710,282, speed 6,009,966), 57 cases against AssemblyScript's size and none past its band. `npm run test:self` on `60a786d05`: 89 pass.
+
+The battery on `40832f3c0`, pushed as a probe: test262 47039746158 green; examples-perf 47039746008 green; test 47039745968 33 jobs green and `claims` red, its totals (47 tests, 26 pass, 20 fail) and its failing lines those of main's own battery (46891457395), by the reference dataset; self-compile 47039746121 12 jobs green and `hosted suite 4/10` red at `npm ci` (ECONNRESET), green when that job alone was run again. The probe's `bench` push gate was cancelled: main's runs on the push.
+
+### Open, found here
+
+- **At the level off a function has a local for every temporary its expressions took**, and V8's memory to compile it grows as its locals by its branches: 8 to 12 GB for the limits gate's chains of 10,000 links, on main as here. With the slots shared at the level off the `||` chain's call peaks at 364 MB where 10,414 (branch flat, `cc045a407`). The next landing.
+- **An export another function also calls has no typed contract** (`calledInside` in applyExportTypedArrayAbi): a kernel exported and used by a second export takes the dynamic path from the host.
+- **A module variable has no range**: a ring's `buf[w]` with `w = (w + 1) & 255` is not proven in range, so the read may be undefined, the result is decoded, and the call is 11 ns where 1.5. Of nine spellings of the ring's index I tried, only `buf[w & 255]` proves.
+- **A result that may be no number crosses as a BigInt**, about 15 ns a call.
+- **A host view of the module's memory** takes the general path; a handle is the uncopied way.
+- **A plain host array is marshalled an element at a time**: 1024 numbers cost 19 µs a call where Node's is 1.1 (`buf`'s seed 8 with an Array). **An index buffer** (an Int32Array at a slot the body only reads) has no body of its kind and converts through the general path.
+- The bench push gate on main's head before this landing (46891457448: 319 pass, 1 fail by the Porffor evidence) printed, outside its count of tests, a failure of the perf-fuzz gate (mixed max 4.37× where 2.25×) and "regressed: ulam 0.78×, lenia 0.74×". Not examined.
+- A general wrapper's `length` is 0. A running maximum is not vectorized (`peak` is at Node's speed). A one-pole is at V8's speed: the recurrence is the chain as written.
+
+### Rules I work by from here
+
+- A call's cost is measured as a call: scripts/call-probe.mjs before and after a change to the boundary.
+- A suite is over when its exit line is there; the tree is not edited before.
+- A mutant is undone by the runner's copy; the work is committed first.
+- A count in a message is counted in the step that writes it, and a list of failures is read whole: no `head` on what a battery failed.
+- A branch is cut from main as it stands, after the last landing.
+- One attempt of a job on a ref at a time; a probe's commit changes a file.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
