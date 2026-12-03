@@ -97,6 +97,8 @@ for (const optimize of levels(0, 1, 2, 3, 'size'))
 // no test for null or undefined (ir/coerce.js objectNullable); one that may be
 // null keeps the test.
 test('bool or null: an object literal prints without a nullish test', () => {
-  ok(!/\Wots\d/.test(wat('export let s = (n) => String({ v: n })', { optimize: false })), 'a literal: no test')
-  ok(/\Wots\d/.test(wat('const o = (n) => { if (n > 2) return null; return { v: n } }\nexport let s = (n) => String(o(n))', { optimize: false })), 'an object or null: the test')
+  // (the test is told by its temporary's name, which a shared slot loses: the slots unshared)
+  const off = { level: 0, coalesceLocals: false }
+  ok(!/\Wots\d/.test(wat('export let s = (n) => String({ v: n })', { optimize: off })), 'a literal: no test')
+  ok(/\Wots\d/.test(wat('const o = (n) => { if (n > 2) return null; return { v: n } }\nexport let s = (n) => String(o(n))', { optimize: off })), 'an object or null: the test')
 })

@@ -4,7 +4,8 @@
  * object form (`{ level: 1, hoistAddrBase: true }`).
  *
  * Levels:
- *   0 — no pass but the sharing of local slots. Fastest compile, largest output. Useful for live coding.
+ *   0 — no pass but the sharing of slots among temporaries. Fastest compile, largest output.
+ *       Useful for live coding: a variable of the source is the local it names.
  *       (A function has a local for every temporary its expressions took; an engine keeps a state
  *       for each local at each branch, so its memory to compile a function grows as the two
  *       multiplied: 12 GB in V8 for an `||` chain of 10,000 links, 0.35 with the slots shared.)
@@ -69,8 +70,9 @@ const ALL_OFF = Object.freeze(Object.fromEntries(PASS_NAMES.map(n => [n, false])
 const L3_PRESET = Object.freeze({ ...ALL_ON, hoistConstantPool: false, poolFloats: true, selectBits: true, maskOperands: true, searchLoops: true, carryStores: true, sinkStores: true, skipLatches: true, guardExtremes: true, relaxExtremes: true, joinExitTests: true, stillLoads: true, pairTests: true, testedChoices: true, unrollTrips: true, unrollRounds: true, packPairs: true, hoistVectorConsts: true, leadGathers: true, pointerExits: true, jumpPointers: true, ringLaps: true, earlyStores: true, leadChains: true, issueOrder: true, jamItems: true, arrayMinCap: 4, tableLoad: 2, reduceUnroll: true, relaxedFloat: true, relaxedSimd: true, inlineFns: true, inlineTiny: true, rotateLoops: true, watrLicm: true, watrLsr: true, watrProfile: 'speed', watrGuard: false, unrollScalarChain: true, carryKeys: true, selectArmUpdates: true, wordTruncation: 'add' })
 const L2_PRESET = Object.freeze({ ...ALL_ON, nestedSmallConstForUnroll: 'auto', splitScratch: false, boolConvertToSelect: false, speculateSchemaBranches: false, recursionUnroll: false, unswitchStringRepLoop: false, unrollScalarChain: false, selectArmUpdates: false, guardedUpdate: false, typedDecode: false, inlinePush: false, watrProfile: 'speed', inlinePtrOffsetFast: false, guardedToInt32: false, splitFuncs: false, loopPasses: false, pairIterations: false, copySmallStates: false })
 
-// The level off: no pass but the sharing of local slots, which rewrites no instruction (watr's
-// coalesceLocals and localReuse rename a local to a slot another no longer holds).
+// The level off: no pass but the sharing of slots among the compiler's own temporaries, which
+// rewrites no instruction (watr's coalesceLocals and localReuse rename a local to a slot another
+// no longer holds; watr-tail.js shareTemps keeps the source's variables out of it).
 const OFF = Object.freeze({ ...ALL_OFF, coalesceLocals: true })
 /** Whether a config asks a pass beside the level off's own: what the plan's sweeps ask
  *  (compile/plan/common.js `optimizing`). */

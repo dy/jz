@@ -1098,12 +1098,14 @@ test('interval proof: a named const carries conjunctive i32 bounds to a typed st
 
 test('interval proof: named-guard WAT is raw at O0/O2/O3; sibling controls fail closed', () => {
   if (onKernel()) return // the self-compile kernel returns bytes, not host-inspectable WAT
-  for (const optimize of levels(0, 2, 3)) {
+  for (const level of levels(0, 2, 3)) {
+    // (at the level off a checked access is told by its temporaries' names, which a shared slot loses)
+    const optimize = level === 0 ? { level: 0, coalesceLocals: false } : level
     const named = compile(KERNEL, { optimize, wat: true })
     const inline = compile(INLINE, { optimize, wat: true })
-    ok(!hasTypedBoundsTemp(named), `O${optimize}: named guard removes the typed bounds branch`)
-    ok(!hasTypedBoundsTemp(inline), `O${optimize}: inline conjuncts establish the same finite hull`)
-    ok(/i32\.load8_u/.test(named) && /i32\.store8/.test(named), `O${optimize}: guarded load/store remain live`)
+    ok(!hasTypedBoundsTemp(named), `O${level}: named guard removes the typed bounds branch`)
+    ok(!hasTypedBoundsTemp(inline), `O${level}: inline conjuncts establish the same finite hull`)
+    ok(/i32\.load8_u/.test(named) && /i32\.store8/.test(named), `O${level}: guarded load/store remain live`)
 
     for (const [name, src] of [
       ['let flag', LET_FLAG],
@@ -1117,7 +1119,7 @@ test('interval proof: named-guard WAT is raw at O0/O2/O3; sibling controls fail 
       ['wrapping affine guard', AFFINE_WRAP_GUARD],
     ]) {
       ok(hasCheckedTypedAccess(compile(src, { optimize, wat: true })),
-        `O${optimize}: ${name} retains a checked typed access`)
+        `O${level}: ${name} retains a checked typed access`)
     }
   }
 })

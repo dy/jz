@@ -6,7 +6,7 @@
 // where linear is 4 and quadratic 16, and in a memory that holds: the row's
 // process, which compiles the module and calls it, peaks at MEM megabytes at
 // most, three times what the level off's rows take here and twice the default
-// level's (274 to 677 MB and 397 to 1,825 on 2026-12-03). An engine's memory to
+// level's (291 to 690 MB and 397 to 1,825 on 2026-12-03). An engine's memory to
 // compile a function grows as its locals by its branches: with a local for every
 // temporary, as the level off left it, the `||` chain's call took V8 12 GB, five
 // more of the kinds 3 to 10, and a runner of 16 lost the job. A nesting no list flattens is a

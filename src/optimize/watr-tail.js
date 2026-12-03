@@ -54,6 +54,8 @@ import { inlineTiny } from './inline-tiny.js'
 import { forwardCheckedElements } from './forward-checked.js'
 import { joinReads } from './byte-reads.js'
 import { stage, on } from './pass-table.js'
+import { optimizes } from './config.js'
+import { T } from '../ast.js'
 import { ERR, errorCodeLiteral } from '../../err-codes.js'
 
 // A runtime helper's cold half, split off so the engine inlines the hot head
@@ -702,6 +704,31 @@ function stripDeadLateData(module, lazySpans, staticSpan, records) {
   return module
 }
 
+// The level off's sharing of slots: among the compiler's own temporaries, the names under T that
+// no source writes. A variable of the source keeps the local it names, as it wrote it. watr's pass
+// shares what a function declares, so the other declarations stand aside over its run (it renames
+// reads and writes and leaves the declarations where they are; they go back ahead of the body).
+const HEAD = new Set(['export', 'import', 'type', 'param', 'result', 'local'])
+const shareTemps = (m) => {
+  const aside = []
+  for (const fn of m) {
+    if (!Array.isArray(fn) || fn[0] !== 'func') continue
+    const own = []
+    for (let i = fn.length - 1; i > 0; i--) {
+      const n = fn[i]
+      if (Array.isArray(n) && n[0] === 'local' && typeof n[1] === 'string' && !n[1].startsWith('$' + T)) { own.push(n); fn.splice(i, 1) }
+    }
+    if (own.length) aside.push([fn, own])
+  }
+  const out = coalesceLocals(m)
+  for (const [fn, own] of aside) {
+    let at = 1
+    while (at < fn.length && (typeof fn[at] === 'string' || Array.isArray(fn[at]) && HEAD.has(fn[at][0]))) at++
+    for (const n of own) fn.splice(at, 0, n)
+  }
+  return out
+}
+
 // Each step of the tail, `(t, cfg, x)`: `t.m` the module as it stands (watr's fixpoint
 // hands back a module of its own), `t.watrOpts` watr's options, `t.user` whether a name is
 // the program's, `t.time` the host's timer; `x` the tail's facts (compile/index.js tailFacts).
@@ -739,7 +766,8 @@ export const TAIL = [
   ['conditions', (t) => { t.time('watCleanup', () => conditions(t.m)) }],
   ['propagate', (t) => { t.m = t.time('watCleanup', () => mergeLocals(propagate(t.m))) }],
   ['bool', (t) => { t.m = t.time('watCleanup', () => mergeBlocks(vacuum(bool(t.m)))) }],
-  ['coalesceLocals', (t) => { t.m = t.time('watCleanup', () => coalesceLocals(t.m)) }],
+  // (a config that optimizes shares every local's slot; the level off, its temporaries' alone)
+  ['coalesceLocals', (t, cfg) => { t.m = t.time('watCleanup', () => optimizes(cfg) ? coalesceLocals(t.m) : shareTemps(t.m)) }],
   ['localReuse', (t) => { t.time('watCleanup', () => localReuse(t.m)) }],
   ['poolConstants', (t) => { t.m = t.time('watCleanup', () => poolConstants(t.m)) }],
   ['guardToInt32', (t, cfg) => { t.time('guardToInt32', () => guardToInt32(t.m, cfg.wordTruncation === 'add')) }],

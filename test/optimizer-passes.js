@@ -154,9 +154,10 @@ test('resolveOptimize: levels, booleans, object overrides', () => {
   is(resolveOptimize('speed').hoistInvariantLoop, true, 'hoistInvariantLoop on at speed')
 })
 
-test('the level off: local slots shared, and no instruction rewritten for it', () => {
-  // The sharing of slots is the level off's one pass, and no sign of an optimizer: the plan's
-  // sweeps ask `optimizes`, which does not count it. An object the function makes and only reads
+test('the level off: its temporaries share slots, and no instruction is rewritten for it', () => {
+  // The sharing of slots among the compiler's temporaries is the level off's one pass, and no
+  // sign of an optimizer: the plan's sweeps ask `optimizes`, which does not count it. A variable
+  // of the source keeps the local it names. An object the function makes and only reads
   // is scalar-replaced where a sweep runs: at the level off it is allocated, with the slots
   // shared and without.
   is(optimizes(resolveOptimize(false)), false, 'the level off does not optimize')
@@ -178,7 +179,12 @@ test('the level off: local slots shared, and no instruction rewritten for it', (
   }
   const UNSHARED = { level: 0, coalesceLocals: false }
   for (const src of [field, temps]) is(ops(src, false).n, ops(src, UNSHARED).n, 'the same instructions with the slots shared and without')
-  ok(ops(temps, false).locals < ops(temps, UNSHARED).locals / 2, `fewer locals shared (${ops(temps, false).locals}, ${ops(temps, UNSHARED).locals})`)
+  ok(ops(temps, false).locals < ops(temps, UNSHARED).locals, `fewer locals shared (${ops(temps, false).locals}, ${ops(temps, UNSHARED).locals})`)
+  // (three variables whose lives do not meet: a slot each all the same, where level 1 shares them)
+  const named = `export let f = (x) => { let a = x + 1; let b = a * 2; let c = b - 3; return c }`
+  const decls = (optimize) => (compile(named, { optimize, wat: true }).match(/\(local \$[abc] /g) || []).length
+  is(decls(false), 3, 'the source\'s variables keep their locals')
+  ok(decls({ level: 1, watr: false }) < 3, 'which level 1 shares')
   ok(ops(field, { level: 0, treeshake: true }).n < ops(field, false).n, 'a pass beside it, and the plan sweeps')
   for (const optimize of [false, UNSHARED]) for (const x of [0, 3, NaN]) {
     is(jz(temps, { optimize }).exports.f(x), oracle(temps).f(x), `temps f(${x})`)
