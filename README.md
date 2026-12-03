@@ -122,6 +122,10 @@ comes back.
    4 GB address space): then it comes once per eighth of the walk, so a
    program whose live data is a large share of the cap keeps running where
    it would otherwise fail to grow.
+   A `host: 'wasi'` module compacts in its loops the same way. The compaction
+   at a call's return is the JS host's to ask for: a WASI runtime that calls
+   a module's exports with no JS around it asks for none, and state replaced
+   call after call stays.
 3. **Nothing the host holds moves.** The host's own allocations
    (`memory.Array` and the other constructors) and every value a call handed
    it (a closure, a typed array's view, an argument of a host import) pin the
