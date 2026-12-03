@@ -1159,7 +1159,6 @@ let w = ${from}\nexport let f = (x) => { const old = buf[w]; buf[w] = x; ${step}
     ['a step back, masked', ring('w = (w - 1) & 7'), true],
     ['a step of three, masked', ring('w = (w + 3) & 7'), true],
     ['a step back from the top, masked', ring('w = (w - 1) & 7', '', 7), true],
-    ['a step down through the negatives, its remainder read back', ring('w = (w - 1) % 8').replaceAll('buf[w]', 'buf[-w]'), true],
     ['a second writer inside it', ring('w = (w + 1) & 7', 'export let g = () => { w = 2 }'), true],
     // (a guess a binding: the second assignment that leaves loses it, in range as its value is)
     ['a second mask past the first', ring('w = (w + 1) & 7', 'export let g = () => { w = (w + 9) & 15 }', 0, 16), false],

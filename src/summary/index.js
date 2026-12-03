@@ -1492,16 +1492,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const r = e === null ? null : rangeOf(e)
     if (r && r[0] >= hull[0] && r[1] <= hull[1] && wholeValued(e)) return
     // An assignment past the hull whose value is bounded whatever the binding held (`w = (w + 1) & 255`,
-    // `w = (w + 1) % 256`) widens it: the value is read again with the binding open on the side it
-    // left by, and a result that closes that side is the hull's new end. It is a guess the next round
-    // checks, reading every assignment under it: a binding that leaves a second time is lost. (A
-    // result that closes no side would be lost by that round; it is not guessed.)
+    // `w = (w + 1) % 256`) widens it: the value is read again with the binding open above where it
+    // left above, and a result that closes that side is the hull's new end (one that left below is
+    // taken as it stands). It is a guess the next round checks, reading every assignment under it: a
+    // binding that leaves a second time is lost. (A result of fractions, or one that closes no side,
+    // would be lost by that round; it is not guessed, a hull being of integers inside a word.)
     if (r && !hullWidened.has(name)) {
-      const open = [r[0] < hull[0] ? -HULL_TOP - 1 : hull[0], r[1] > hull[1] ? HULL_TOP : hull[1]]
-      hulls.set(name, open)
+      hulls.set(name, [hull[0], r[1] > hull[1] ? HULL_TOP : hull[1]])
       const wide = rangeOf(e), whole = wide !== null && wholeValued(e)
       hulls.set(name, hull)
-      if (whole && Math.min(hull[0], wide[0]) > -HULL_TOP - 1 && Math.max(hull[1], wide[1]) < HULL_TOP) {
+      if (whole && wide[0] > -HULL_TOP - 1 && Math.max(hull[1], wide[1]) < HULL_TOP) {
         hullWidened.add(name)
         widenHull(name, wide[0], wide[1])
         return
