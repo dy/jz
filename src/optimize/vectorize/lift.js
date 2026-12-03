@@ -887,7 +887,9 @@ export function liftExprV(expr, ctx) {
   if ((op === 'f64.convert_i32_s' || op === 'f64.convert_i32_u') && expr.length === 2) {
     const inner = expr[1]
     const inv = isArr(inner) && (inner[0] === 'global.get' || (inner[0] === 'local.get' && ctx.localKind.get(inner[1]) === 'invariant'))
-    if (inv) return [info.splat, expr]
+    // (in an f32 lane the store's own rounding was peeled above: the scalar is that f64 demoted, a word made a
+    // float once, which is what the store writes)
+    if (inv) return ctx.laneType === 'f32' ? ['f32x4.splat', ['f32.demote_f64', expr]] : [info.splat, expr]
     // Sign / small-int ternary `cond ? A : B` (A,B integer literals) lowered to
     // `(f64.convert_i32_s (select (i32.const A) (i32.const B) COND))` — e.g. `a<0 ? -1 : 1`.
     // Convert the literals to f64 and bitselect by COND's lane mask (the f64-lane ternary).

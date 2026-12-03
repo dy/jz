@@ -1153,6 +1153,35 @@ test('SIMD f32x4 - pure copy vectorizes bit-exactly without relaxedFloat', () =>
   ok(hasV128(wat(src, SIMD_OPT)), 'f32 copy lifts to v128 (promote/demote round-trip is lossless)')
 })
 
+test('SIMD f32x4 - a fill with a word splats the float the store writes', () => {
+  // `a[i] = v`, v an int32 the loop leaves alone: the scalar store writes the word made a float,
+  // demoted. The lane peeled the demotion as it does a copy's and splat the f64 as it stood, a
+  // module no engine takes (`f32x4.splat[0] expected type f32`): at the default level, in 1.0.4.
+  const H = `const a = new Float32Array(32)
+    let k = 3
+    export let set = (y) => { k = y | 0 }
+    export let sum = () => { let t = 0; for (let i = 0; i < 32; i++) t += a[i] * (i + 1); return t }
+    `
+  const fills = {
+    'a word': 'const v = (n | 0) & 255; for (let i = 0; i < n; i++) a[i] = v',
+    'a negated word': 'const v = n | 0; for (let i = 0; i < n; i++) a[i] = -v',
+    'an unsigned word': 'const v = n >>> 1; for (let i = 0; i < n; i++) a[i] = v',
+    'a module word': 'for (let i = 0; i < n; i++) a[i] = k',
+    'the array\'s length': 'for (let i = 0; i < n; i++) a[i] = a.length',
+    // (past 2^24 a word is no f32: the one rounding is the store's)
+    'a word past f32\'s integers': 'const v = ((n | 0) + 16777217) | 0; for (let i = 0; i < n; i++) a[i] = v',
+  }
+  for (const [label, body] of Object.entries(fills)) {
+    const src = H + `export let put = (n) => { ${body} }`
+    for (const optimize of levels(0, 2, 'speed', 'size')) {
+      const m = jz(src, { optimize }).exports, js = oracle(src)
+      for (const [n, y] of [[7, 3], [32, -2], [0, 7], [19, 16777217], [31, 0]]) { m.set(y); js.set(y); m.put(n); js.put(n); is(m.sum(), js.sum(), `${label}: put(${n}) with ${y} at ${optimize}`) }
+    }
+    if (belowOpt(2) || onKernel()) continue
+    ok(/f32x4\.splat/.test(funcWat(wat(src, { optimize: 2 }), 'put')), `${label}: the fill is lanes at the default level`)
+  }
+})
+
 test('SIMD f32x4 - conditional (ternary/select) vectorizes + correct', () => {
   // `v < 0 ? a : b` lowers to a `select` (cheap arms) or `if`; both lift to
   // v128.bitselect. The f64 comparison maps to f32x4 (operands are exact promotions).
