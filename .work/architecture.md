@@ -6851,6 +6851,44 @@ The battery on `89af87ada`, pushed as a probe: test262 47077367077, examples-per
 
 - fabrik and hashjoin at the default level, 4 to 5 parts in a hundred slower with the select on the M4: inside what the owner calls a tie, not read further. No x64 figure of the default level was taken: the bench's lanes are the speed tier's.
 
+## The land-c43 landing: an export the module also calls, views that overlap, a Float32Array's fill (2026-12-03)
+
+Twenty-four commits, the integrator's, on the land-c42 head. The split: `132164f0f`, `e51a53bb6`, `6c9a0bdc0`, `929845318`, `2a0de393f`, three test files asked the bodies it leaves (`73d8a2b7e`, `9ca7b2472`, `a64c685e6`), its tests and its place at every level (`21dd24acb`, `26a3d072d`, `a98664dfb`), the changelog and the timing (`c93252aa3`). Beside it: an element read that is a statement (`97fe7b0f2`), a count handed an integer of no word (`73a7086b3`), the strip's write ahead of its read (`a49c191b8`). The boundary's refusal: `50d382d43`, `ec2236d9b`, `499f4a8d5`, `f6b8e6921`. A Float32Array's fill: `7edb280e3`. Two commits take out a changelog line a rebase kept (`fa748df3e`, `1c7d64ea9`), and two bring a pin each to the split at every level (`a9c7d6248`, `034b4557c`). The owner's ruling of 2026-12-03, verbatim: "yes land xin, then fix the two-views and continue".
+
+### What landed
+
+- **An export the module also calls is the host's function; the module calls a copy** (narrow/param-abi.js `splitHostEntries`, run by the plan after the inliners, at every level). One body served both, so the host's arguments were every caller's. The copy (`<name>$own`) is typed by the module's calls alone, the summary taken again; the export takes the boundary's contracts as an export nothing inside calls does. On an Apple M4, ns a call (scripts/call-probe.mjs; main, this, Node's own function): `fib(10)` of an export that calls itself 516, 296, 283; a block of 128 frames through a kernel a second export calls twice 2,589, 130, 81. At the speed tier the copy is, names apart, the function the same program has where it exports none.
+- **The change for callers**, which the owner accepted: such an export answered the host whatever it was handed (`s('124')` "0124", `s(['1', '2'])` "012" for a sum over `a[i]`); it now takes the contract an export nothing inside calls already had (the string refused by name, `['1', '2']` summed to 3), at every level.
+- **Two views that overlap in one buffer are refused where the export stores into one** (interop.js `overlap`, `refuseOverlap`; the README's boundary rule). Each argument crosses as a copy, so `f(a.subarray(1), a, 7)` over eight 1s, `d[i] = s[i] + 1`, answered 1,2,2,2,2,2,2,2 where Node answers 1,2,3,4,5,6,7,8: in 1.0.4. No body takes a view by its offset (a typed parameter is where an allocation starts, and the lifts read two such pointers as one array or two), so JavaScript's answer would take a second body an export; the call throws a `TypeError` naming the arguments and what to pass. As before: one array at two parameters, views apart in one buffer, views only read. **A second change for callers**: a call that read ahead of its stores (`f(a, a.subarray(1), n)`) answered as Node and is refused, the boundary not telling it from the other.
+- **A Float32Array filled with a word builds** (optimize/vectorize/lift.js): `for (…) a[i] = v`, v an int32 the loop leaves alone, made a module no engine takes at the default level (`f32x4.splat[0] expected type f32, found f64.convert_i32_s`). In 1.0.4. The lane splats the float the store writes.
+- **A count handed an integer of no word** (plan/integral-loops.js `handedHull`, `wordEntry`): `(n | 0) - 1` is an integer and no int32, so the parameter is a float; the planner took it for the emitter's word and the loop had neither a copy nor a lift.
+- **An element read that is a statement of its own** (type/interval-proof.js): `a[1]; let h = 2` threw from the compiler at the level off, a spliced call's unused `d[0]` at every level. In 1.0.0.
+
+### Mine, in the making of it
+
+- **The split decided the boundary's contract by the level, and I pushed it so.** It ran at the default level and at speed alone, so the kernel refused a string there and took it at the level off, at level 1 and at the size tier. The probe's battery said it: the core suite's leg at the level off failed the split's own test. I had run the default leg, stopped the matrix I had chained after it, and called the branch ready. `a98664dfb` splits at every level and asks the contract at five.
+- **Three probes, where the matrix run once would have done.** The split at every level moved two pins that compile at the level off: one read a receiver of unknown kind off an export's own parameter (test/perf.js, found by the default leg of the branch above this one, after the second probe was pushed), one counted a caller's length over the whole module (test/inference.js, found by the matrix's level-off leg while the third probe ran). The landing check's touched files are no stand-in for the four legs when a change reaches every level.
+- My first fix of the statement list was wrong: I made the element read answer nothing, and `ev` asks its proof (`!visit(e)`, which my search for callers did not match). The quick tier read it red in three files. Righted before it was committed.
+- The default leg read a second test red (the order-independence pin compared the first function named for the export, which the split makes the host's body with the function spliced in). The pin compares every function now.
+- Two of the split's mutants passed every test at their first run: the summary not taken again (a test now holds the copy to the function the program has with no export), and a guard nothing reaches where the split runs (removed).
+- `50d382d43`'s message (as `7c7594d01` before a rebase) says its test has 37 assertions: 33.
+- The staged path's first test of a pair read `.buffer` of both arrays, a call of the engine's each: a call of two arrays 110 ns to 126. A lane keeps the buffer it already read (109 and 111).
+- Twice a rebase's conflict in the changelog was resolved by keeping both sides where one side replaced a line: the older line was taken out by a commit each time.
+
+### The check
+
+On `034b4557c`: the landing check against main `5640c3175`, green in 9.5 minutes, no listing moved, the bench's bytes over 105 cases unmoved (size 2,710,282, speed 6,009,966), ten test files touched. The core suite's matrix on `a9c7d6248`: the default, level 3 and WASI legs whole, the level off 7,703 of 7,704, the one `034b4557c` rights (its file then whole on the four legs).
+
+Mutants: fifteen of the split and what came with it, ten of the refusal, each failing a test; the fill's test fails on the engine's refusal with the fix out.
+
+The battery, on `a9c7d6248` pushed as a probe: test262 47134903530 and self-compile 47134903393 green; test 47134903378, 32 jobs green, `claims` red as on main, and the core suite's leg at the level off red on the one pin `034b4557c` rights (7,698 of 7,699). examples-perf 47131341568 green on `1c7d64ea9`, the same sources. No battery ran on `034b4557c` itself, which changes one test file after `a9c7d6248`: main's own reads it.
+
+### Open
+
+- A module's number within the ends its writes prove, stepped as a local where a function runs nothing else: branch `inv` (a phase accumulator 0.98 ns an element where 1.51, a delay line whose index is the module's 0.60 where 1.46, at the default level on the M4).
+- On the M4 as on the bench's x64 runner, jz trails C's and Rust's wasm on `polytri` (1.68 and 1.72 of them) and `fabrik` (1.26): arrays built at run time, read through a second array's elements. No exception holds them; a reference run would read them red.
+- A Float32Array filled with a float the loop leaves alone (`a[i] = k`, k a parameter) stays a scalar loop at both tiers: the lane asks `relaxedFloat` for a demotion that is the store's own. Its maps with arithmetic lift, two elements a step in f64 lanes.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

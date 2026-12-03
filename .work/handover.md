@@ -1669,3 +1669,22 @@ what land-c41 and land-c39 found open, in the order of their worth to a kernel w
 the points other code observes it; an index that is a Math call; a loop version for parameters that hold integers; a
 plain host array marshalled an element at a time; an index buffer's kind; a result that may be no number. Then the silent
 cliffs' advisories and the reference run.
+
+## Branches of the land-c43 landing (2026-12-03)
+
+```
+034b4557c tv       twenty-four commits on the land-c42 head, two branches in one: xin (a98664dfb, fifteen: an export
+                   the module also calls is the host's function and the module calls a copy, at every level; a count
+                   handed an integer of no word; an element read that is a statement; tests) and tv on it (seven: the
+                   boundary refuses two views that overlap in one buffer where the export stores into one; a
+                   Float32Array's fill with a word, from branch f32) and two pins brought to the split at every
+                   level. Pushed three times as a probe (c93252aa3 as probe/xin, 1c7d64ea9 and a9c7d6248 as
+                   probe/tv). Deleted with their worktrees and the probes.
+```
+
+Owed after it: `inv` (a module's number within the ends its writes prove, a local where its function runs nothing
+else; rebase first, it wants the fill's fix under it). Then, in the order of their worth: the arrays a program builds
+at run time (`polytri` and `fabrik` trail C's and Rust's wasm on the M4 too); a Float32Array's fill with a float; an
+index that is a Math call; a loop version for parameters that hold integers; a plain host array marshalled an element
+at a time; an index buffer's kind; a result that may be no number. Then the silent cliffs' advisories and the
+reference run.
