@@ -90,8 +90,9 @@ test('module ends: ends no write proves are none, and every access is tested', (
     // whatever ends the binding enters with
     'a call between the step and the wrap': [RING + `let w = 0, seen = 0\nconst note = () => { if (w > seen) seen = w }\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; note(); if (w >= N) w = 0; return old }\nexport let at = () => w + seen * 1000`, null],
     // an export the program also calls takes what its callers hand it: with no array the store throws
-    // after the step, and the binding is one on, as the host's is (`put` is left as written)
-    'a store that throws after the step': [RING + `let w = 0\nexport let put = (a) => { w++; a[w - 1] = 0.5; if (w >= N) w = 0 }\nexport let f = (x) => { try { put(x < 0 ? null : buf) } catch (e) {} return w }\nexport let at = () => w`, null, 'put'],
+    // after the step, and the binding is one on, as the host's is (`put` is left as written; its array
+    // is one the boundary would type, stored at a counter)
+    'a store that throws after the step': [RING + `let w = 0\nexport let put = (a, n) => { w++; for (let i = 0; i < n; i++) a[i] = w; if (w >= N) w = 0 }\nexport let f = (x) => { try { put(x < 0 ? null : buf, 2) } catch (e) {} return w }\nexport let at = () => w`, null, ''],
     // a property read of what may be nothing throws after the step, a number stored into a BigInt array too
     'a property read that throws after the step': [RING + `let w = 0, cfg = null\nexport let arm = (k) => { cfg = k ? { gain: 2 } : null }\nexport let step = () => { const old = buf[w]; w++; buf[w - 1] = cfg.gain; if (w >= N) w = 0; return old }\nexport let f = (x) => { arm(x >= 0); try { return step() } catch (e) { return -1 } }\nexport let at = () => w`, null, 'step'],
     'a BigInt array\'s store that throws after the step': [RING + `const big = new BigInt64Array(4)\nlet w = 0\nexport let f = (x) => { const old = buf[w]; w++; big[w & 3] = 1; if (w >= N) w = 0; return old }\nexport let at = () => w`, null],
