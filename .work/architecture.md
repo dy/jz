@@ -6824,6 +6824,33 @@ The battery on `1fa3d14e3`, pushed as a probe: test262 47070297103, examples-per
 - **A parameter that holds an integer is a Number each round** (the perf-fuzz's seeds 18 and 25, above): a loop version behind a test at entry that the parameter is a word would make `(i - p) | 0` a word's subtraction. The class V8 wins by what it has seen; no design yet.
 - A wavetable or an interpolated read whose increment is a parameter is checked, rightly: the increment may be negative or past 1.
 
+## The land-c42 landing: the owner's rulings of 2026-12-02 (2026-12-03)
+
+Eight commits, the integrator's, on the land-c41 head: `1a4932fa0` (a one-armed update as a select at the default level), `115855725` (`typeof globalThis` and `typeof WebAssembly` 'undefined' under WASI), `17ad2e49c` (the README's sentence on which host compacts at a call's return), `05206e8cc` (why stdlib-dists has no standalone lane), `7d2a1d317` and `291579011` (the changelog), `2658dc629` (a test that held the old answer), `89af87ada` (the listings the select moves).
+
+### What landed
+
+- **The select at the default level** (optimize/config.js `L2_PRESET`, `watrIfset`): `if (v < m) m = v` over a cheap, pure value is a `select` at the default level as at the speed tier. Every single-file bench case built at the default level with it and without, three alternating rounds on the M4 (the integrator's probe/abflags.mjs; 104 cases, each answering as before, each one's bytes moved): 0.988 of the time by geomean; levenshtein 0.463, glyfparse 0.873, worley 0.916, tokenizer 0.917, trace 0.951, polytri 0.964; the two slower past 3 parts in a hundred, fabrik 1.045 and hashjoin 1.043. The bench's own builds are the speed and the size tiers', which it leaves as they were: its bytes are unmoved. The loop ratchet's totals fall (the JS host's: 31,906 to 31,881, 238,642 to 238,418, 190,536 to 190,336; the WASI rows by the same counts); five cells of the data forms' key-obj group move by one instruction a pass of their 256, three down and two up.
+- **`typeof` of a JS host's global under WASI** (prepare/handlers.js `staticTypeofNamed`): 'undefined' where the host gives no imports of its own, so a library's test for a global object takes its other arm and builds. A reference outside such a test is refused as before. The bench's stdlib-dists builds for WASI with it and throws at start, by its bundled library, "unexpected error. Unable to resolve global object.": it stays out of the standalone lanes with that cause in the comment (bench/bench.mjs `NO_STANDALONE`).
+- **The README's sentence**: a WASI module compacts in its loops as a JS host's does; the compaction at a call's return is the JS host's to ask for.
+
+### Mine, in the making of it
+
+- A test held the old answer (test/imports.js: a guard on `typeof globalThis` under WASI was a refused reference) and I had committed the ruling without the default leg: the leg read it red, one failure of its 7,952. `2658dc629` asks it the ruled answer: the guard is settled and the hook's read dropped, as `process`'s is.
+- The landing check refused the tree once: the select moves two listings, which are committed with it.
+- I stopped a landing check with a loop over a pattern of process names, which the harness refuses; it was stopped by the three pids. The stopped run had half-written the two listings, which were written again from the commit.
+- `89af87ada`'s message gives the JS host's figures as both hosts': the WASI rows are 238,626 to 238,402.
+
+### The check
+
+On `89af87ada`: the core suite's default leg, 7,953 pass; the landing check against main `5a7799b3b`, green, no listing moved once the two were committed, the bench's bytes over 105 cases unmoved (size 2,710,282, speed 6,009,966); the three test files the change touches under the sweep of levels (imports, wasi, optimizer-branches). The level-off, level 3 and WASI legs of the core suite were not run here: the battery's are below.
+
+The battery on `89af87ada`, pushed as a probe: test262 47077367077, examples-perf 47077367026 and self-compile 47077367138 green; test 47077367096 33 jobs green and `claims` red, as on main. The land-c41 head's own battery, read whole before this landing: test262 47076694077, examples-perf 47076693678 and self-compile 47076694219 green, test 47076694263 33 jobs green and `claims` red. Its `bench` push gate waits behind land-c40's, which is still running; this push's takes its place in the queue.
+
+### Open
+
+- fabrik and hashjoin at the default level, 4 to 5 parts in a hundred slower with the select on the M4: inside what the owner calls a tie, not read further. No x64 figure of the default level was taken: the bench's lanes are the speed tier's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

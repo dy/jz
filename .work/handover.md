@@ -1653,3 +1653,19 @@ found open: a module binding's invariant at the points other code observes it (t
 into a local and stored back), an index that is a Math call (msg/clamp-index-wip.patch in the integrator's tools), a loop
 version for parameters that hold integers, a plain host array marshalled an element at a time, an index buffer's kind, a
 result that may be no number. Then the silent cliffs' advisories and the reference run.
+
+## Branches of the land-c42 landing (2026-12-03)
+
+```
+89af87ada rul      eight commits on the land-c41 head: the select at the default level (1a4932fa0), typeof of a JS
+                   host's global under WASI (115855725), the README's sentence (17ad2e49c), the bench's comment on
+                   stdlib-dists (05206e8cc), the changelog (7d2a1d317, 291579011), a test brought to the ruled answer
+                   (2658dc629), the listings the select moves (89af87ada). Pushed as origin/probe/rul (the battery).
+                   Deleted with its worktree and the probe.
+```
+
+Owed after it: an export the module also calls (branch xin, 733a2fef7 on 4a2aa38f0: four tests red; rebase first), then
+what land-c41 and land-c39 found open, in the order of their worth to a kernel with state: a module binding's invariant at
+the points other code observes it; an index that is a Math call; a loop version for parameters that hold integers; a
+plain host array marshalled an element at a time; an index buffer's kind; a result that may be no number. Then the silent
+cliffs' advisories and the reference run.
