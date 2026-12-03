@@ -1309,10 +1309,10 @@ test('invariant: paramReps/callSites consumer order independence — a function\
   // narrowing/specialization must be identical whichever order the two
   // functions were declared/registered in — a real, whole-compile pin, not a
   // synthetic one, exercising the actual freeze this slice installs.
-  const extractFunc = (w, name) => {
-    const m = w.match(new RegExp(`\\(func \\$${name}\\b[\\s\\S]*?\\n  \\)`))
-    return m && m[0]
-  }
+  // every function of `name`: the export's own bodies (a body a kind of argument, each with the function
+  // spliced into it) and the copy the module's calls go to, where it has one
+  const funcsOf = (w, name) => new Map(w.split(/\n  (?=\(func \$)/).filter(p => p.startsWith(`(func $${name}\n`) || p.startsWith(`(func $${name}$`))
+    .map(p => [/^\(func (\$[^\s)]+)/.exec(p)[1], p]))
   // Local/label names carry a whole-module monotonic disambiguation counter
   // (freshId(), src/ir.js) wholly unrelated to paramReps/callSites — e.g. a
   // `let len` temp becomes `$len0` or `$len1` purely depending on how many
@@ -1323,12 +1323,16 @@ test('invariant: paramReps/callSites consumer order independence — a function\
   // `[A-Za-z_]` so the strip isn't fooled by it). Strip each name's trailing
   // counter before comparing so the pin asserts structural/logical identity,
   // not name-supply-order identity.
-  const stripIdCounters = w => w.replace(/\$(\S+?)\d+\b/g, '$$$1')
+  // (a spliced body's names carry the splice's count ahead of them, `$__inl37_i`: the same supply)
+  const stripIdCounters = w => w.replace(/\$(\S+?)\d+\b/g, '$$$1').replace(/__inl\d+L?_/g, '__inl_')
   // useF/useG give f/g a concrete internal typed-array call site, so
   // narrowSignatures/specializeBimorphicTyped settle both to a monomorphic
   // typed body (paramReps' whole reason to exist) instead of the generic
   // dyn-dispatch shape a purely-exported, never-internally-called f/g would
   // keep — the shape that actually exercises the frozen fact.
+  // (An export the module also calls is the host's function, a body for each kind of array, and the
+  // module's calls go to a copy or, one site each as here, are spliced where they stand
+  // (narrow/param-abi.js splitHostEntries): every function either leaves is compared.)
   const declaredFirst = `
     export let f = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s = s + a[i]; return s }
     export let g = (b) => { let s = 0.0; for (let i = 0; i < b.length; i++) s = s + b[i] * 2; return s }
@@ -1343,12 +1347,13 @@ test('invariant: paramReps/callSites consumer order independence — a function\
   `
   const watFirst = wat(declaredFirst)
   const watSecond = wat(declaredSecond)
-  const f1 = extractFunc(watFirst, 'f'), f2 = extractFunc(watSecond, 'f')
-  const g1 = extractFunc(watFirst, 'g'), g2 = extractFunc(watSecond, 'g')
-  ok(f1 && f2, `both compiles must emit $f: ${JSON.stringify([!!f1, !!f2])}`)
-  ok(g1 && g2, `both compiles must emit $g: ${JSON.stringify([!!g1, !!g2])}`)
-  is(stripIdCounters(f1), stripIdCounters(f2), 'f\'s own compiled body is structurally identical regardless of declaration order relative to g')
-  is(stripIdCounters(g1), stripIdCounters(g2), 'g\'s own compiled body is structurally identical regardless of declaration order relative to f')
+  for (const name of ['f', 'g']) {
+    const first = funcsOf(watFirst, name), second = funcsOf(watSecond, name)
+    ok(first.size > 0, `the compile emits a function of ${name}`)
+    is([...first.keys()].sort(), [...second.keys()].sort(), `${name} has the same functions in either order`)
+    for (const [fn, text] of first)
+      ok(stripIdCounters(text) === stripIdCounters(second.get(fn) ?? ''), `${fn} is structurally identical regardless of declaration order`)
+  }
 })
 
 test('invariant: a guarded clone of a rest-lowered function reaches through its source family', () => {
