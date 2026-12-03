@@ -11,7 +11,7 @@ import { parse, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc } from './_optimizer.js'
 import { guardTables } from '../src/optimize/guard-tables.js'
 
-test('if-conversion: `if (cond) x = cheapPure` → branchless select (speed tier)', () => {
+test('if-conversion: `if (cond) x = cheapPure` → branchless select (the default level and speed)', () => {
   // A data-dependent guarded scalar update (min/max/clamp reduction) becomes a `select` instead
   // of a branch — kills misprediction in hot loops (levenshtein's DP min, ~27% faster). Bit-exact
   // vs the branchy form.
@@ -35,10 +35,11 @@ test('if-conversion: `if (cond) x = cheapPure` → branchless select (speed tier
   const fn = fastArm(grab(compile(SRC, { wat: true, optimize: { level: 'speed' } })))
   ok(/\bselect\b/.test(fn), 'guarded update lowered to select at speed tier')
   is(/\(if\b\s*$|\(if\s+\(/m.test(fn.slice(fn.indexOf('(loop'))), false, 'no branch left for the guarded update')
-  // Default tier keeps the branch (select is speed-only). Pin level 2 so
-  // JZ_TEST_OPTIMIZE=3 can't flip this half to speed (cf. test/perf.js threshold pin).
-  const fnD = grab(compile(SRC, { wat: true, optimize: 2 }))
-  ok(/\(if\b/.test(fnD), 'default tier keeps the branch (select is a speed-tier trade)')
+  // The default level takes the one-armed update as a select too (watr's ifset, `watrIfset` of
+  // its preset; the owner's ruling of 2026-12-02). Level 2 is pinned so JZ_TEST_OPTIMIZE=3
+  // cannot make this half the speed tier's (cf. test/perf.js threshold pin).
+  const fnD = fastArm(grab(compile(SRC, { wat: true, optimize: 2 })))
+  ok(/\bselect\b/.test(fnD), 'guarded update lowered to select at the default level')
   // Bit-exact regardless of tier.
   const ref = (() => { const xs = []; let s = 12345 | 0; for (let i = 0; i < 64; i++) { s = (s * 1103515245 + 12345) | 0; xs[i] = (s >>> 8) & 0x3ff }
     const r = (n) => { let m = xs[0]; for (let i = 1; i < n; i++) { const v = xs[i]; if (v < m) m = v; if (v > 1000) m = m + 1 } return m }; return (r(64) + r(63)) | 0 })()
@@ -67,7 +68,7 @@ test('if→select: load-bearing condition + postfix x++ → branchless select (h
   const fn = grab(compile(SRC, { wat: true, optimize: { level: 'speed' } }))
   ok(/\bselect\b/.test(fn), 'load-bearing child-pick lowered to select at speed tier')
   const fnD = grab(compile(SRC, { wat: true, optimize: 2 }))
-  ok(/\(if\b/.test(fnD), 'default tier keeps the branch (select is a speed-tier trade)')
+  ok(/\bselect\b/.test(fnD), 'and at the default level')
   const ref = (() => { const a = []; let s = 1 | 0; for (let i = 0; i < 64; i++) { s = (s * 1103515245 + 12345) | 0; a[i] = (s >>> 8) & 0xff }
     const pick = (n) => { let hits = 0; for (let i = 0; i < n - 1; i++) { let c = i; if (a[c] < a[c + 1]) c++; hits = hits + c } return hits }; return (pick(64) + pick(63)) | 0 })()
   is(jz(SRC, { optimize: { level: 'speed' } }).exports.main(), ref, 'speed-tier bit-exact')
