@@ -49,14 +49,18 @@ test('features.external ON: erased indexable .length may be an external array-li
     return t
   }`)
   is(hasImport(typed, '__ext_get'), false)
-  // Forwarded an unknown value from another export, the receiver stays
-  // erased and may be an external array-like: the host read is present.
+  // Handed a value the module kept from the host, the receiver stays erased and
+  // may be an external array-like: the host read is present. (A value another
+  // export forwards is that export's own argument, which its wrapper normalizes;
+  // the module's call goes to a copy of the function, typed by what it is handed.)
   const w = wat(`export let s = (a) => {
     let t = 0
     for (let i = 0; i < a.length; i++) t += a[i]
     return t
   }
-  export let g = (x) => s(x)`)
+  let held = null
+  export let keep = (x) => { held = x }
+  export let g = () => s(held)`)
   is(hasImport(w, '__ext_get'), true)
   is(hasImport(w, '__ext_has'), false)
 })

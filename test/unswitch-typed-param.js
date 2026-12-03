@@ -13,7 +13,7 @@ import { onWasi, levels, ownedLevels } from './_matrix.js'
 import { oracle, funcWat, jz, compile } from './util.js'
 
 const speed = { level: 'speed' }
-const fProcess = (src, opt = speed) => funcWat(compile(src, { wat: true, optimize: opt }), 'process')
+const fProcess = (src, opt = speed, name = 'process') => funcWat(compile(src, { wat: true, optimize: opt }), name)
 
 // Self-map Float64Array param: the flagship shape. The standalone (exported) $process is
 // polymorphic; with the pass it grows a base-hoisted fast loop that vectorizes to f64x2.
@@ -22,15 +22,22 @@ const SELF_MAP = 'export function process(buf, n) { for (let i = 0; i < n; i++) 
 // An export whose parameter is used only as a numeric array-like takes the
 // typed boundary contract (`Float64Array` at entry): its loop is typed storage
 // outright and vectorizes with no unswitch. The unswitch is for the
-// polymorphic shape: a function also called inside the module with other kinds.
+// polymorphic shape: a function the module calls with a value of no known kind
+// (one it kept from the host), from two places, so no call takes its body in.
+// The module's calls of an export go to a copy of it, `process$own`
+// (narrow/param-abi.js splitHostEntries): that copy is the polymorphic body.
 const POLY_MAP = `${SELF_MAP}
-  export let runX = (x) => process(x, 4)`
+  let held = null
+  export let keep = (x) => { held = x }
+  export let runX = () => process(held, 4)
+  export let runY = () => process(held, 2)`
+const POLY = 'process$own'
 
 test('unswitch: Float64Array param self-map gets a vectorized fast path', () => {
   ok(!/\$__utb/.test(fProcess(SELF_MAP)), 'boundary-typed export: no unswitch needed')
   ok(/v128|f64x2/.test(fProcess(SELF_MAP)), 'typed loop lifts to SIMD lanes')
-  ok(/\$__utb/.test(fProcess(POLY_MAP)), 'polymorphic shape: base hoisted to a $__utb local (unswitch fired)')
-  ok(/v128|f64x2/.test(fProcess(POLY_MAP)), 'fast loop lifts to SIMD lanes')
+  ok(/\$__utb/.test(fProcess(POLY_MAP, speed, POLY)), 'polymorphic shape: base hoisted to a $__utb local (unswitch fired)')
+  ok(/v128|f64x2/.test(fProcess(POLY_MAP, speed, POLY)), 'fast loop lifts to SIMD lanes')
 })
 
 test('unswitch: tagged numeric reads retain repeated receiver and BigInt fallbacks', () => {
@@ -51,7 +58,7 @@ test('unswitch: tagged numeric reads retain repeated receiver and BigInt fallbac
 })
 
 test('ablation: pass off → the polymorphic param loop does NOT vectorize', () => {
-  const off = fProcess(POLY_MAP, { level: 'speed', unswitchTypedParamLoop: false })
+  const off = fProcess(POLY_MAP, { level: 'speed', unswitchTypedParamLoop: false }, POLY)
   ok(!/\$__utb/.test(off), 'control: no base-hoist with pass OFF')
   ok(!/v128|f64x2/.test(off), 'control: scalar polymorphic loop with pass OFF (the deopt this pass removes)')
 })
