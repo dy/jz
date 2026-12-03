@@ -695,13 +695,17 @@ test('typeof guards distinguish live host globals from absent ones', () => {
   // (`process`); prep's dead-arm fold must then drop the g.member read even though the literal
   // sits nested one level deep (left-associativity) — so typeof-guarded debug hooks compile
   // with a clean import section and self-compile builds (whose runner provides no env.process)
-  // still instantiate. WASI rejects that unbound reference.
+  // still instantiate. A host that gives no imports of its own has no `globalThis`: its typeof
+  // is 'undefined' there, the guard is settled, and the hook's read is dropped as `process`'s is.
   const src = 'let f = (c) => { if (!c || typeof globalThis === "undefined" || !globalThis.__DBG) return 0; return 1 }; export let g = () => f(1)'
   const wasm = compile(src, { host: 'js' })
   const names = WebAssembly.Module.imports(new WebAssembly.Module(wasm)).map(i => `${i.module}.${i.name}`)
   ok(names.includes('env.globalThis'), 'the read of globalThis is live: env.globalThis imported')
   is(jz(src, { host: 'js' }).exports.g(), 0, 'and the hook reads the host: no __DBG there')
-  throws(() => compile(src, { host: 'wasi' }), /reference to host global `globalThis`/, 'WASI has no implicit JavaScript host global')
+  const standalone = compile(src, { host: 'wasi' })
+  ok(!WebAssembly.Module.imports(new WebAssembly.Module(standalone)).some(i => i.module === 'env'), 'WASI: the guard is settled, no host global imported')
+  is(jz(src, { host: 'wasi' }).exports.g(), 0, 'and the hook answers as with no __DBG')
+  throws(() => compile('export let g = () => globalThis.__DBG', { host: 'wasi' }), /reference to host global `globalThis`/, 'a reference outside such a guard is refused there')
   const pw = compile(
     'const D = typeof process !== "undefined" && !!process.env; let h = (c) => { if (c && typeof process !== "undefined" && process.env.X) return 1; return 0 }; export let g = () => h(1) + (D ? 10 : 0)')
   const names2 = WebAssembly.Module.imports(new WebAssembly.Module(pw)).map(i => `${i.module}.${i.name}`)
