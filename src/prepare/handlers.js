@@ -1895,9 +1895,12 @@ const staticTypeofString = (x) => staticTypeofNamed(x) ?? preparedTypeof(x, prep
 function staticTypeofNamed(x) {
   const builtin = builtinGlobalNamed(x)
   if (builtin) return GLOBAL_TYPEOF[builtin]
-  // The globals every host has (`globalThis`, `WebAssembly`): objects, imported where a program
+  // The globals every JS host has (`globalThis`, `WebAssembly`): objects, imported where a program
   // names them. `window`, `self`, `global`, `process` are one host's or another's: the run answers.
-  if ((x === 'globalThis' || x === 'WebAssembly') && !shadowsBuiltin(x)) return 'object'
+  // A host that gives no imports of its own (`host: 'wasi'`) has neither, and a reference to one
+  // is refused there: its typeof is 'undefined', so a library's test for a global object
+  // (`typeof globalThis === "object" ? globalThis : null`) takes its other arm and builds.
+  if ((x === 'globalThis' || x === 'WebAssembly') && !shadowsBuiltin(x)) return ctx.transform.targetProfile?.envImports === false ? 'undefined' : 'object'
   // A function of the target the program never declares (`Symbol`, `parseInt`: a feature a library tests
   // for), whether or not its module is in yet.
   if (typeof x === 'string' && isNamedCallee(x) && !shadowsBuiltin(x)) { includeForNamedCall(x); return 'function' }

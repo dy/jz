@@ -454,6 +454,28 @@ test('WASI: _interp does not throw under host:js', () => {
   is(error, undefined)
 })
 
+// Where the host gives no global object, `typeof` says so: 'undefined' for `globalThis` and
+// `WebAssembly` under `host: 'wasi'`, as for the globals one JS host or another has (the owner's
+// ruling of 2026-12-02). It read 'object' on every host, so a library's test for a global object
+// (`typeof globalThis === "object" ? globalThis : null`) took the arm that names it, and the
+// reference is refused there: the program did not build. A reference outside such a test is
+// refused as before; a JS host's answer is unchanged.
+test('WASI: typeof a JS host\'s global is undefined, and a test for one takes its other arm', () => {
+  const src = `
+    var root = typeof self === 'object' ? self : typeof window === 'object' ? window : typeof global === 'object' ? global : typeof globalThis === 'object' ? globalThis : null
+    export let kinds = () => [typeof globalThis, typeof WebAssembly].join(' ')
+    export let found = () => root === null ? 0 : 1
+    export let guarded = () => typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function' ? 1 : 0`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const w = jz(src, { host: 'wasi', optimize }).exports
+    is(w.kinds(), 'undefined undefined', `O${optimize}: wasi`)
+    is(w.found(), 0, `O${optimize}: wasi, the chain of tests finds none`)
+    is(w.guarded(), 0, `O${optimize}: wasi, a member behind the test is not read`)
+  }
+  const j = jz(src, { host: 'js' }).exports, node = oracle(src)
+  is(j.kinds(), node.kinds(), 'a JS host: as Node'); is(j.found(), node.found()); is(j.guarded(), node.guarded())
+})
+
 test('WASI: bare host-global reference throws', () => {
   throwsCompile(
     `export let f = () => globalThis`,
