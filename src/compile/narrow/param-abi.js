@@ -534,7 +534,8 @@ export function splitByListKinds(programFacts) {
  *  keeps one body (`splitLoopKinds` off: a copy is bytes). */
 export function splitHostEntries(programFacts) {
   if (ctx.transform.optimize?.splitLoopKinds === false) return false
-  // (the plan asks this of the facts as first collected: the names taken as values, no index of the program yet)
+  // (the plan asks this of the facts as first collected: the names taken as values, no index of the program
+  // yet, so no call the census makes up for a table of functions, which names no site to send elsewhere)
   const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
   const sitesOf = new Map()
   for (const cs of callSites) {
@@ -545,8 +546,7 @@ export function splitHostEntries(programFacts) {
   for (const func of ctx.funcs.list.slice()) {
     if (!isExported(func) || func.raw || !func.body || func.rest || func.ownCopyOf || addressTaken?.has(func.name) || !func.sig.params.length) continue
     const sites = sitesOf.get(func.name)
-    // (a call the census made up for a table of functions names no site to send elsewhere)
-    if (!sites || sites.some(cs => cs.synthetic)) continue
+    if (!sites) continue
     const names = func.sig.params.map(q => q.name), body = frameNode(func), own = ctx.summary.at(func.sig)
     // (a parameter the body's own uses make a number is one at the boundary already: the host's
     // value is converted there, and the module's calls tell nothing more)

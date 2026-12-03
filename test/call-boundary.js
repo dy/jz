@@ -10,7 +10,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, belowOpt, onWasi, onKernel, ownedLevels } from './_matrix.js'
-import { oracle, jz, compile } from './util.js'
+import { oracle, jz, compile, funcWat } from './util.js'
 import { codecOf } from '../interop.js'
 
 const src = `
@@ -535,6 +535,31 @@ test('call boundary: an export the module also calls is the host\'s, the module 
   }
   // the size tier keeps one body
   ok(!compile(src, { wat: true, optimize: 'size' }).includes('$own'), 'no copy at the size tier')
+})
+
+test('call boundary: the copy the module calls is the function it would have with no export', () => {
+  // The copy is typed by the module's calls, the summary taken again once the host is no caller
+  // of it. At the speed tier it is then, names apart, the function the same program has where it
+  // exports none; with the summary as it stood before the split it keeps the forms the host's
+  // arguments ask for (the strip 9,772 characters where 8,787, the sum 11,242 where 10,664).
+  if (belowOpt(2)) return
+  const progs = {
+    'a strip of two arrays': (exp) => `${exp}let scale = (d, s, n, g) => { for (let i = 0; i < n; i++) d[i] = s[i] * g; return d[0] }
+      export let main = (nIn) => {
+        const a = new Float64Array(64), b = new Float64Array(64)
+        for (let i = 0; i < 64; i++) a[i] = i * 0.5 + 1
+        return scale(b, a, nIn | 0, 3) + scale(a, b, nIn | 0, 0.5)
+      }`,
+    'a sum': (exp) => `${exp}let scale = (a, n) => { let s = 0; for (let i = 0; i < n; i++) s += a[i]; return s }
+      export let main = (n) => { const a = new Float64Array(32); for (let i = 0; i < 32; i++) a[i] = i; return scale(a, n | 0) + scale(a, 8) }`,
+  }
+  const shape = (src, name) => funcWat(compile(src, { wat: true, optimize: 'speed' }), name).replace(/\$[^\s()]+/g, '$')
+  for (const [label, mk] of Object.entries(progs)) {
+    const exported = mk('export '), own = shape(exported, 'scale$own'), alone = shape(mk(''), 'scale')
+    ok(own === alone, `${label}: the copy is the module's function, names apart (${own.length} characters, ${alone.length})`)
+    const want = oracle(exported), got = jz(exported, { optimize: 'speed' }).exports
+    for (const n of [0, 1, 7, 33, 64]) is(got.main(n), want.main(n), `${label}: main(${n})`)
+  }
 })
 
 // ── Typed lanes ──────────────────────────────────────────────────────────────
