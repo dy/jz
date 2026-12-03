@@ -22,7 +22,7 @@
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
 import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList } from '../../ast.js'
-import { VAL, updateGlobalRep } from '../../reps.js'
+import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { typedStaticLen } from '../../type.js'
 import { K, tagOf, paramOf, isNullable, hasTag, valOf, core, UNKNOWN } from '../../summary/index.js'
@@ -262,20 +262,24 @@ export const unboxConstTypedGlobals = () => {
 const ALL_WIDE = { has: () => true }
 /** The module's mutable numbers (`candidates`): scalar f64 globals, none a function, every value
  *  the program stores in which the summary holds a Number; `missing`, those a read may find
- *  unassigned or nullish, every read of which converts. */
-export const moduleNumbers = () => {
+ *  unassigned or nullish, every read of which converts. `words`: those an earlier asking made
+ *  words (i32) among them. */
+export const moduleNumbers = (words = false) => {
   const view = ctx.summary?.at(null)
   const candidates = new Set(), missing = new Set()
   for (const name of ctx.scope.userGlobals ?? []) {
     const decl = ctx.scope.globals.get(name), k = view?.kindOf(name)
-    if (!(decl?.mut && decl.type === 'f64') || ctx.funcs.names?.has(name)) continue
+    if (!(decl?.mut && (decl.type === 'f64' || words && decl.type === 'i32')) || ctx.funcs.names?.has(name)) continue
     if (ctx.scope.globalValTypes?.get(name) !== VAL.NUMBER || k == null || tagOf(core(k)) !== K.NUMBER) continue
     if (hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH)) { if (!view.numericDemand(name)) continue; missing.add(name) }
     candidates.add(name)
   }
   return { candidates, missing }
 }
-export const inferModuleIntGlobals = (ast) => {
+// Asked again over the bodies the inliners left (`again`): a step through a helper is arithmetic
+// there (`w = wrap(w + 1)`), so a binding gains ends, and a Number left a float the first time may
+// be a word. A word of the first asking stays one; its ends are the narrower of the two.
+export const inferModuleIntGlobals = (ast, again = false) => {
   if (!ctx.scope.userGlobals?.size) return
   // Candidates: mutable f64 scalar globals, not a function, every value the
   // program stores in which the summary holds a Number (const-folded and typed
@@ -283,8 +287,9 @@ export const inferModuleIntGlobals = (ast) => {
   // one unassigned or nullish and observes that (a presence test, a copy into
   // another binding) needs the f64 carrier: an i32 would read 0; one whose
   // every read converts reads 0 as the source does, and that one alone.
-  const { candidates, missing } = moduleNumbers()
+  const { candidates, missing } = moduleNumbers(again)
   if (!candidates.size) return
+  const float = (name) => ctx.scope.globals.get(name).type === 'f64'
   // Every flow a write may run in: the module's statements, each function (its
   // parameter defaults as its body: function.js frameRoots), and each closure
   // among them (a flow of its own: it runs whenever it is called), with the
@@ -302,15 +307,19 @@ export const inferModuleIntGlobals = (ast) => {
   for (const name of candidates) if (!missing.has(name) && !unvalued.has(name)) settled.add(name)
   const ends = flowRanges(flows, settled)
   // (published before the rungs are asked: a walk reads a ranged binding's ends, `carried`)
-  for (const [name, range] of ends) updateGlobalRep(name, { range })
+  for (const [name, range] of ends) {
+    const was = repOfGlobal(name)?.range
+    updateGlobalRep(name, { range: was ? [Math.max(was[0], range[0]), Math.min(was[1], range[1])] : range })
+  }
   const start = new Map()
-  for (const name of settled) if (!ends.has(name)) start.set(name, WORD_VALUE)
+  for (const name of settled) if (!ends.has(name) && float(name)) start.set(name, WORD_VALUE)
   const held = flowNumbers(flows, start)
   for (const name of ends.keys()) held.set(name, WORD_VALUE)
   const bodies = [ast, ...(ctx.module.moduleInits || []), ...funcs.flatMap(f => frameRoots(f).map(n => isBlockBody(n) ? n : ['return', n]))]
   const escaped = collectGlobalBareEscapes(bodies, name => ctx.scope.globals.has(name), ALL_WIDE)
   let retyped = false
   for (const name of candidates) {
+    if (!float(name)) continue
     if (held.has(name)) updateGlobalRep(name, { intCertain: true })
     if (held.get(name) === WORD_VALUE || !escaped.has(name)) { declGlobal(name, 'i32'); retyped = true }
   }

@@ -86,9 +86,12 @@ test('module ends: ends no write proves are none, and every access is tested', (
     // second one further: the function is left as written, each of its writes the binding's, and no
     // ends stand
     'a throw between the step and the wrap': [RING + `let w = 255\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; if (x < 0) throw 'neg'; if (w >= N) w = 0; return old }\nexport let at = () => w`, null],
-    // a call between them may read it: the function is left as written, and its step stores one past
-    // whatever ends the binding enters with
-    'a call between the step and the wrap': [RING + `let w = 0, seen = 0\nconst note = () => { if (w > seen) seen = w }\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; note(); if (w >= N) w = 0; return old }\nexport let at = () => w + seen * 1000`, null],
+    // a call between them may read it (one that stays a call: it calls itself): the function is left as
+    // written, and its step stores one past whatever ends the binding enters with
+    'a call between the step and the wrap': [RING + `let w = 0, seen = 0\nconst note = (k) => { if (w > seen) seen = w; if (k > 0) note(k - 1) }\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; note(1); if (w >= N) w = 0; return old }\nexport let at = () => w + seen * 1000`, null],
+    // a helper the inliners splice is the function's own arithmetic by the second asking
+    'a helper between the step and the wrap, spliced': [RING + `let w = 0, seen = 0\nconst note = () => { if (w > seen) seen = w }\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; note(); if (w >= N) w = 0; return old }\nexport let at = () => w + seen * 1000`, [0, 255], ''],
+    'a wrap through a helper': [RING + `let w = 0\nconst wrap = (i, n) => i >= n ? i - n : i\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w = wrap(w + 1, N); return old }\nexport let at = () => w`, [0, 255], ''],
     // an export the program also calls takes what its callers hand it: with no array the store throws
     // after the step, and the binding is one on, as the host's is (`put` is left as written; its array
     // is one the boundary would type, stored at a counter)

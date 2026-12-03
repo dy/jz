@@ -270,6 +270,13 @@ export default function plan(ast, profiler, summarize) {
     // no kind for them, and a cursor the canonical form needs proved a Number is
     // one it cannot read.
     if (spliced || lambdas) ctx.summary = summarize()
+    // The module's numbers again, over the bodies the inliners left: a function that called a
+    // helper runs nothing else now (a generator's step spliced into the loop that draws from it),
+    // and a step through one is arithmetic. A local made here is new to the summary.
+    if (spliced || lambdas) {
+      if (sweep('promoteModuleScalars', () => promoteModuleScalars(moduleNumbers(true).candidates, ast))) ctx.summary = summarize()
+      sweep('inferModuleIntGlobals', () => inferModuleIntGlobals(ast, true))
+    }
     // A declaration in a loop of a Number the loop never changes: before the loop
     // (a spliced body's work on the arguments the loop holds fixed).
     sweep('hoistLoopInvariants', hoistLoopInvariants)
