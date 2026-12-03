@@ -91,7 +91,13 @@ test('module ends: ends no write proves are none, and every access is tested', (
     'a call between the step and the wrap': [RING + `let w = 0, seen = 0\nconst note = () => { if (w > seen) seen = w }\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; note(); if (w >= N) w = 0; return old }\nexport let at = () => w + seen * 1000`, null],
     // an export the program also calls takes what its callers hand it: with no array the store throws
     // after the step, and the binding is one on, as the host's is (`put` is left as written)
-    'a store that throws after the step': [RING + `let w = 0\nexport let put = (a, x) => { w++; a[w - 1] = x; if (w >= N) w = 0 }\nexport let f = (x) => { try { put(x < 0 ? null : buf, x) } catch (e) {} return w }\nexport let at = () => w`, null, 'put'],
+    'a store that throws after the step': [RING + `let w = 0\nexport let put = (a) => { w++; a[w - 1] = 0.5; if (w >= N) w = 0 }\nexport let f = (x) => { try { put(x < 0 ? null : buf) } catch (e) {} return w }\nexport let at = () => w`, null, 'put'],
+    // a property read of what may be nothing throws after the step, a number stored into a BigInt array too
+    'a property read that throws after the step': [RING + `let w = 0, cfg = null\nexport let arm = (k) => { cfg = k ? { gain: 2 } : null }\nexport let step = () => { const old = buf[w]; w++; buf[w - 1] = cfg.gain; if (w >= N) w = 0; return old }\nexport let f = (x) => { arm(x >= 0); try { return step() } catch (e) { return -1 } }\nexport let at = () => w`, null, 'step'],
+    'a BigInt array\'s store that throws after the step': [RING + `const big = new BigInt64Array(4)\nlet w = 0\nexport let f = (x) => { const old = buf[w]; w++; big[w & 3] = 1; if (w >= N) w = 0; return old }\nexport let at = () => w`, null],
+    // minus zero is no word: the binding keeps it, and its reciprocal's sign (its read of the buffer is at
+    // zero either way, and needs no test)
+    'a write of minus zero': [RING + `let w = 0\nexport let f = (x) => { const old = buf[w]; w = x > 3 ? 0 : -0; return old + 1 / w }\nexport let at = () => 1 / w`, null, ''],
     'a closure that steps it': [RING + `let w = 0\nconst bump = (k) => () => { w += k }\nconst far = bump(300)\nexport let f = (x) => { const old = buf[w]; buf[w] = x; w++; if (w >= N) w = 0; if (x < 0) far(); return old }\nexport let at = () => w`, null],
   }
   for (const [label, [src, ends, reader = 'f']] of Object.entries(cases)) {
@@ -111,8 +117,25 @@ test('module ends: ends no write proves are none, and every access is tested', (
     if (belowOpt(2) || onKernel()) continue
     // (a word with no narrower ends has the word's own)
     is(endsOf(src, 'w'), ends, `${label}: the ends are ${ends ? ends.join(' to ') : 'none'}`)
-    ok(tests(bodies(wat(src, { optimize: 2 }), reader)) > 0, `${label}: the buffer is tested`)
+    if (reader) ok(tests(bodies(wat(src, { optimize: 2 }), reader)) > 0, `${label}: the buffer is tested`)
   }
+})
+
+test('module ends: a guess that is still rising when the rounds end is no ends', () => {
+  // Six bindings each handed the one before it a call later: the lower end of the first leaves zero
+  // at the word's wrap, and reaches the last six rounds on, past the last the inference asks. Every
+  // one is any word; none has ends, the last least of all (zero up, as the rounds left its guess).
+  const src = `let a = 0, n1 = 0, n2 = 0, n3 = 0, n4 = 0, n5 = 0, n6 = 0
+    export let f = () => { n6 = n5; n5 = n4; n4 = n3; n3 = n2; n2 = n1; n1 = a; a = (a + 1073741827) | 0; return (n6 < 0 ? 1 : 0) + n6 * 0.5 }`
+  for (const optimize of levels(0, 2, 'speed')) {
+    const m = jz(src, { optimize }).exports, js = oracle(src)
+    let same = true
+    for (let k = 0; k < 40 && same; k++) same = Object.is(m.f(), js.f())
+    ok(same, `forty calls as the host's at ${optimize}`)
+  }
+  if (belowOpt(2) || onKernel()) return
+  compileInProcess(src, { optimize: 2 })
+  for (const g of ['a', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6']) is(ctx.scope.globalReps?.get(g)?.range ?? null, null, `${g} has no ends`)
 })
 
 test('module scalars: a function that runs nothing else steps a local and stores it where it returns', () => {

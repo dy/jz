@@ -129,9 +129,9 @@ export default function plan(ast, profiler, summarize) {
   t('moduleGlobalKinds', () => moduleGlobalKinds(ctx.summary))
   t('unboxConstTypedGlobals', unboxConstTypedGlobals)
   // A module's number a function alone steps is the function's local while it runs: one store a
-  // call, of what the function leaves it, which the ends below are then read off.
-  if (optimizing() && sweep('promoteModuleScalars', () => { const { candidates, missing } = moduleNumbers(); for (const n of missing) candidates.delete(n); return promoteModuleScalars(candidates, ast) }))
-    ctx.summary = summarize()
+  // call, of what the function leaves it, which the ends below are then read off. (The summary is
+  // taken again further down, before a pass reads the local's kind.)
+  if (optimizing()) sweep('promoteModuleScalars', () => promoteModuleScalars(moduleNumbers().candidates, ast))
   sweep('inferModuleIntGlobals', () => inferModuleIntGlobals(ast))
   // A test the summary decided folds with the arm it never takes. What that arm
   // passed on then joins no kind, which may decide further tests.

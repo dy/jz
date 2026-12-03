@@ -2152,7 +2152,6 @@ export function flowRanges(flows, names) {
   for (const [name, s] of stored(true)) guess.set(name, s)
   for (const name of [...live]) if (!guess.has(name)) live.delete(name)
   if (!live.size) return new Map()
-  const initial = new Map(guess)
   // the marks: each integer a flow that writes one of the names compares against, and its neighbours
   const marks = new Set()
   for (const { body, writes } of flows) {
@@ -2185,13 +2184,12 @@ export function flowRanges(flows, names) {
     }
     if (rose) continue
     // every write inside its guess. A guess at the word's end comes down first, to what the writes
-    // store under it and the module's statements before them, and is asked again.
+    // store under it (the module's statements' among them), and is asked again.
     let narrowed = false
     for (const name of live) {
       const g = guess.get(name), s = now.get(name)
       if (!s || g[0] !== I32_MIN && g[1] !== I32_MAX) continue
-      const first = initial.get(name), t = [Math.min(first[0], s[0]), Math.max(first[1], s[1])]
-      if (t[0] !== g[0] || t[1] !== g[1]) { guess.set(name, t); narrowed = true }
+      if (s[0] !== g[0] || s[1] !== g[1]) { guess.set(name, s); narrowed = true }
     }
     if (!narrowed) { stands = true; break }
   }
