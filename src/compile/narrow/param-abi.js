@@ -521,19 +521,20 @@ export function splitByListKinds(programFacts) {
   return split
 }
 
-/** An export the module also calls is two functions: the host's entry and the module's own.
+/** An export the module also calls is two functions: the host's, and the module's own copy.
  *  One body served both, so the host's arguments, which may be anything, were every caller's:
  *  `fib(n - 1)` passed a number to a parameter that had to take a string, a kernel a second
  *  export calls had no typed slot, and each inside call ran the path the host's needs. The
- *  entry is a copy the exports name in the function's place; nothing inside the module calls
- *  it, so the boundary's contracts are its own, and the function the module calls is typed by
- *  the module's calls alone. Split where that tells something: a parameter some inside call
- *  hands a number or a typed array of one kind, or one the body uses as an array. A function
- *  taken as a value stays what the host calls too (its callers are not all known), as does one
- *  with a rest parameter; the size tier keeps one body (`splitLoopKinds` off: a copy is bytes). */
+ *  module's calls go to a copy (`<name>$own`, its calls of itself too); nothing inside the
+ *  module calls the export after, so the boundary's contracts are its own, and the copy is
+ *  typed by the module's calls alone. Split where that tells something: a parameter the body
+ *  uses as an array, or one every inside call hands a typed array, or a number where the
+ *  body's own uses do not already make it one. A function taken as a value keeps its one
+ *  body (its callers are not all known), as does one with a rest parameter; the size tier
+ *  keeps one body (`splitLoopKinds` off: a copy is bytes). */
 export function splitHostEntries(programFacts) {
   if (ctx.transform.optimize?.splitLoopKinds === false) return false
-  // (the plan asks this first, of the facts as collected: the names taken as values, no index of the program yet)
+  // (the plan asks this of the facts as first collected: the names taken as values, no index of the program yet)
   const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
   const sitesOf = new Map()
   for (const cs of callSites) {
@@ -542,9 +543,10 @@ export function splitHostEntries(programFacts) {
   }
   let split = false
   for (const func of ctx.funcs.list.slice()) {
-    if (!isExported(func) || func.raw || !func.body || func.rest || func.hostEntryOf || addressTaken?.has(func.name) || !func.sig.params.length) continue
+    if (!isExported(func) || func.raw || !func.body || func.rest || func.ownCopyOf || addressTaken?.has(func.name) || !func.sig.params.length) continue
     const sites = sitesOf.get(func.name)
-    if (!sites) continue
+    // (a call the census made up for a table of functions names no site to send elsewhere)
+    if (!sites || sites.some(cs => cs.synthetic)) continue
     const names = func.sig.params.map(q => q.name), body = frameNode(func), own = ctx.summary.at(func.sig)
     // (a parameter the body's own uses make a number is one at the boundary already: the host's
     // value is converted there, and the module's calls tell nothing more)
@@ -553,13 +555,11 @@ export function splitHostEntries(programFacts) {
       paramArrayLike(body, p.name, new Set(), names) != null || given(k, K.TYPED) ||
       given(k, K.NUMBER) && !own.numericDemand(p.name) && !paramAllUsesNumeric(body, p.name)))
     if (!told) continue
-    const entry = materializeVariant({ origin: func, name: `${func.name}$host`, kind: 'host-entry', paramReps, eligibleSites: [], fallback: func })
-    entry.hostEntryOf = func.name
-    // (the entry's own calls join the census where the plan collects its facts again, this sweep having changed the program)
-    // the exports name the entry: under the function's own name where it was exported inline, and under each alias
-    if (func.exported || ctx.funcs.exports[func.name] === true) ctx.funcs.exports[func.name] = entry.name
-    for (const key in ctx.funcs.exports) if (ctx.funcs.exports[key] === func.name) ctx.funcs.exports[key] = entry.name
-    func.exported = false
+    // the module's calls go to the copy, the copy's calls of the function among them
+    const copy = materializeVariant({ origin: func, name: `${func.name}$own`, kind: 'own-copy', paramReps, eligibleSites: sites, fallback: func })
+    copy.ownCopyOf = func.name
+    const twin = twinNodes(func.body, copy.body)
+    for (const cs of sites) if (cs.callerFunc === func && twin.has(cs.node)) twin.get(cs.node)[1] = copy.name
     split = true
   }
   return split

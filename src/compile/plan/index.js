@@ -133,11 +133,6 @@ export default function plan(ast, profiler, summarize) {
   sweep('foldKindTests', foldKindTests)
 
   facts()
-  // An export the module also calls: the host's entry apart from the module's own function,
-  // before a sweep reads what a parameter holds (the summary is taken again without the host
-  // among the function's callers). At the facts' first collection: one made earlier for this
-  // alone moved bytes of programs it split nothing in.
-  if (optimizing() && sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
   // A call the sweeps below inline leaves no site for the boundary check after
   // narrowing; the sources' own call sites are checked here too.
   t('strictBoundaryTypeCheck', () => strictBoundaryTypeCheck(facts()))
@@ -242,6 +237,12 @@ export default function plan(ast, profiler, summarize) {
   // A spliced method's body reads its tested receiver as the marker of the test: a member of
   // it is the receiver's own, read by the receiver's class as the caller's code reads one.
   if (spliced || lambdas) sweep('settleTestedReceivers', settleTestedReceivers)
+  // An export the module still calls, the calls inlining left: the module's calls go to a copy
+  // of its own, and the summary is taken again without the host among the copy's callers.
+  // After the inliners (a helper is spliced into one body, which the copy then copies; before
+  // them the copy's calls of it were sites more, and it stayed a call) and before the sweeps
+  // that read what a parameter holds.
+  if (optimizing() && sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
   sweep('specializeFixedRestCalls', () => specializeFixedRestCalls(facts()))
   // Private entry pairs lower to column snapshots, like array patterns lower
   // to indexed reads. No observable pair identity is removed.

@@ -486,9 +486,9 @@ test('call boundary: a kernel bounded by its array\'s length has a body for each
 // An export the module also calls. One body served the host and the module, so the host's
 // argument, which may be anything, was every caller's: `fib(n - 1)` handed a number to a
 // parameter that had to take a string, and a kernel a second export calls had no typed slot.
-// The host's entry is a copy of its own (narrow/param-abi.js splitHostEntries); the function
-// the module calls is typed by the module's calls.
-test('call boundary: an export the module also calls has an entry of the host\'s own', () => {
+// The module's calls go to a copy of its own (narrow/param-abi.js splitHostEntries), typed by
+// those calls; the export is the host's alone, and the boundary's contracts are its own.
+test('call boundary: an export the module also calls is the host\'s, the module calling a copy of its own', () => {
   const src = `
     let calls = 0
     export let fib = (n) => n < 2 ? n : fib(n - 1) + fib(n - 2)
@@ -503,16 +503,16 @@ test('call boundary: an export the module also calls has an entry of the host\'s
     export let nth = (v, n) => n < 1 ? (n === 0 ? v : n) : nth(v, n - 1)
     export let tag = (v, n) => n < 1 ? (typeof v === 'string' ? 'text' : v == null ? 'none' : n) : tag(v, n - 1)`
   // the fib the module calls is arithmetic alone: no value asked what it is, no helper called
-  const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
-  ok(at >= 0 && wat.includes('(func $fib$host'), 'fib has an entry of the host\'s own')
+  const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib$own\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
+  ok(at >= 0, 'the module calls a fib of its own')
   ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
   // (a function taken as a value is called by callers nothing lists: one body, the host's too;
   // and one whose body makes its parameter a number is told nothing by the module's calls)
-  ok(!wat.includes('(func $tri$host'), 'a function taken as a value keeps one body')
-  ok(!wat.includes('(func $fibn$host'), 'so does one whose body converts its parameter')
-  ok(wat.includes('(func $nth$host'), 'nth has an entry')
-  // (an export under another name: the name is the entry's, and the function the module calls is arithmetic alone)
-  const sat = wat.indexOf('(func $scaled\n'), scaled = wat.slice(sat, wat.indexOf('\n  (func ', sat + 1))
+  ok(!wat.includes('(func $tri$own'), 'a function taken as a value keeps one body')
+  ok(!wat.includes('(func $fibn$own'), 'so does one whose body converts its parameter')
+  ok(wat.includes('(func $nth$own'), 'the module calls an nth of its own')
+  // (an export under another name: the name is the host's function's still, and the copy the module calls is arithmetic alone)
+  const sat = wat.indexOf('(func $scaled$own\n'), scaled = wat.slice(sat, wat.indexOf('\n  (func ', sat + 1))
   ok(sat >= 0 && !/reinterpret|call \$__/.test(scaled), `the scaled the module calls is arithmetic alone: ${scaled.match(/reinterpret|call \$__\w+/)?.[0]}`)
   const want = oracle(src), { exports } = jz(src)
   // the host's argument is the host's: a string comes back the string it was, as JavaScript's does
@@ -520,9 +520,9 @@ test('call boundary: an export the module also calls has an entry of the host\'s
   is(exports.countdown(5), want.countdown(5)); is(exports.countdown(3), want.countdown(3), 'what the function keeps is one state, whoever calls')
   for (const n of [4, 0.5, '0.5', '3']) is(exports.doubling(n), want.doubling(n), `an export under another name: doubling(${JSON.stringify(n)})`)
   is(exports.fibn('10'), want.fibn('10'))
-  // what the host hands the entry reaches the module's function through the entry's own calls
+  // what the host hands the export reaches the module's copy through the export's own calls
   for (const [v, n] of [['x', 3], ['x', 0], [7, 2], ['x', -1], [null, 1]]) is(exports.nth(v, n), want.nth(v, n), `nth(${JSON.stringify(v)}, ${n})`)
-  // (a test of what the host handed is the entry's to make, and the module's function's in turn)
+  // (a test of what the host handed is the export's to make, and the copy's in turn)
   for (const [v, n] of [['x', 2], ['x', 0], [7, 1], [undefined, 3], [null, 0], [7, -2]]) is(exports.tag(v, n), want.tag(v, n), `tag(${JSON.stringify(v)}, ${n})`)
   is(exports.applied(6), want.applied(6)); for (const n of [3, '1', '0']) is(exports.tri(n), want.tri(n), `tri(${JSON.stringify(n)})`)
   // the kernel is typed for the host though another export calls it
@@ -534,7 +534,7 @@ test('call boundary: an export the module also calls has an entry of the host\'s
     exports.twice(a, o1, 0.5); want.twice(a, o2, 0.5); is([...o1], [...o2], `twice(${C.name})`)
   }
   // the size tier keeps one body
-  ok(!compile(src, { wat: true, optimize: 'size' }).includes('$host'), 'no entry of its own at the size tier')
+  ok(!compile(src, { wat: true, optimize: 'size' }).includes('$own'), 'no copy at the size tier')
 })
 
 // ── Typed lanes ──────────────────────────────────────────────────────────────
