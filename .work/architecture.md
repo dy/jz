@@ -6782,6 +6782,48 @@ The battery on `578cd8c96`, pushed as a probe: test262 47050918281, examples-per
 - **A truthiness test of a value kept in a temporary is a block where a tee does** (compile/emit/dispatch.js `emitIdentitySafeArms`: `(block (result i32) (local.set $t X) (call $__is_truthy (local.get $t)))` where no kind-specific test is found). With the tee the unshared chain is 683,917 bytes where 745,661, and peaked at 9,937 MB where the block form's two runs read 10,414 and 10,581. Not landed: the bench's bytes move with it and each case would be timed.
 - **json and jsonroundtrip share few slots at the level off** (245 to 226, 628 to 578, where every local shared gives 173 and 479): their locals are the source's own, or watr's pass declines the function. Not read further.
 
+## The land-c41 landing: a ring's index (2026-12-03)
+
+Eight commits, the integrator's, on the land-c40 head: `0646c2c6d` (the widening), `3fea5efe4` and `9d2bd50d2` and `b262c7ab1` (its tests, and the opening above alone), `71e29fa1d` (the changelog), `cd2b10df6` (the engine reads a module binding's hull), `17a17deae` (the body facts take a widened hull as it stands), `1fa3d14e3` (the changelog again).
+
+### What was not proven
+
+A ring buffer's index, a module variable declared 0 and assigned `(w + 1) & 255`, had no range: a binding's hull (summary/index.js `keepHull`) kept only an assignment whose value stayed inside the declaration's own. Every read of the buffer at it was one that may miss, so the export's result was decoded and its call wrapped: 11 ns a call from the host where Node's own function takes 2 (land-c39's record, open). Of nine spellings of the index only `buf[w & 255]`, the mask at the read, was proven.
+
+### What landed
+
+- **An assignment bounded whatever the binding held widens the hull** (`keepHull`). An assignment past the hull is read again with the binding open above; a result of integers that closes that side is the hull's new end. It is a guess the next round checks, every assignment read under it, and a binding guessed once: without that bound two tests of the suite end in "summary: no fixpoint" (the mutant that takes it out).
+- **The interval engine reads a module binding's hull where it knows no more of it** (type/interval-proof.js `carried`): at a function's entry and after a call. The store at the index is the engine's to prove, the read the summary's; the store was tested against the length where the read was not.
+- **The body facts take a widened hull as the binding's range** (compile/analyze/body-facts.js). They met the hull with the initializer's own range, which was the hull while a hull held nothing an initializer did not.
+
+Five of the nine spellings are proven: the mask and the remainder at the assignment, the remainder by the buffer's length, a second index derived from the first, and the mask at the read. The ring write's call (scripts/call-probe.mjs, the M4 with a suite running beside it): 11 ns to 2.0, Node's 2.1.
+
+### Mine, in the making of it
+
+- **The first three commits were unsound and I had called them validated.** I ran the one test file the change added to, and its mutants, and wrote the changelog. The default leg, run after, had fourteen tests red, five of them "memory access out of bounds": `let i = 0` assigned 6 and 2 was typed as the 0 it starts at, by the body facts' meet. A change to what a fact means is not validated by its own test: every reader of the fact is read first (here two: the body facts and the engine), and the legs are run before it is called sound.
+- I committed a test that failed as committed (`9d2bd50d2`): the test and the commit were chained by `;`. `b262c7ab1` takes the case out: a remainder of a dividend that may be negative reads as either sign, so the index read back by it has no hull to prove.
+- I edited the tree while the matrix read it (the fix of the body facts): the run was killed and made again on the commit.
+- A scout of twenty table and delay-line kernels read "proven" for twelve spellings of a clamped index, ten of them checked: the detector matched a temporary's name without the prefix every temporary carries. Read in the WAT, corrected before anything was built on it.
+- The land-c40 record says its push cancels main's bench gate. It does not: bench.yml cancels in progress for pull requests alone, and a push to main waits behind the run in progress.
+
+### The mutants
+
+Nine (own/mutate-ring.py), seven failing the tests: no widening; a binding widened any number of times (six tests; the two I read end in "summary: no fixpoint"); the value read under the hull as it was; the hull taking the first step and not the closed value; the open reading left in place; the engine reading no hull; the body facts' meet. Two change nothing a test can see, and are kept for what they keep out of one round: a result that closes no side, and a result of fractions, are each lost by the round after, the check being the next round's; guessed, they would stand for a round as a hull that is no hull of integers inside a word.
+
+### The check
+
+On `05c4e5aa0`, the head before the rebase onto land-c40: the core suite's default leg, 7,951 pass; `npm run test:matrix`, its default, level-off, level 3 and WASI legs passing; `npm run test:self`, 89 pass. On `1fa3d14e3`: the landing check against main `ab8597b19`, green in 9.0 of its 15 minutes, no listing moved, the bench's bytes over 105 cases unmoved (size 2,710,282, speed 6,009,966): no case of the bench holds such an index.
+
+The battery on `1fa3d14e3`, pushed as a probe: test262 47070297103, examples-perf 47070296994 and self-compile 47070297121 (13 jobs) green; test 47070296801 33 jobs green and `claims` red, as on main. The land-c39 head's `bench` push gate 47045293844 ended: 320 tests, 319 pass, the one failure the Porffor evidence's age. It printed as information what the gate before it did: the perf-fuzz's mixed class at 4.37 times V8 at its worst seed and 2.12 at the next, the examples ulam at 0.86 and lenia at 0.75, floatbeat's Celesta Dreams at 1.21 times V8. The worst seed is `acc = acc + ((i - p2) | 0)`: 0.88 of V8's time on the M4 at the default level, so the 4.37 is x64's, a ToInt32 of a sum with an f64 parameter each round where V8 has seen the parameter hold an integer. Open below.
+
+### Open, found here (probe/dsp.mjs, probe/dsp3.mjs: twenty kernels, the function's own body at speed)
+
+- **A module index wrapped by a test** (`w++; if (w >= n) w = 0`), and **module state loaded into a local and stored back** (`let w = W`, the loop, `W = w`): checked. A hull holds at every read, and the binding is `n` between the two statements; the interval engine is flow-sensitive inside a function and has no fact of a module binding at its entry. What it needs: an invariant at the points other code can observe (a flow's exits, its calls), guessed from each writer's exit and checked, with nothing between the write that leaves it and the write that restores it but tests and arithmetic of Numbers. The block pattern every DSP kernel with state is written in.
+- **An index that is a Math call in the brackets** (`E[Math.min(127, Math.max(0, k))]`, `Math.floor` or `Math.round` of a clamped value, `Math.abs(k) % 128`): checked, where the same value through a `const` is proven. The summary's presence reads spans, which name no call, and the emitter asks the index's type of `exprType`, f64 for `Math.min`. A patch that carries the summary's own integrality by node is kept unlanded (the loop is still emitted with its test: a second reader asks without the node).
+- **`ph -= Math.floor(ph)` then `T[(ph * 256) | 0]`**: the fraction has no rule.
+- **A parameter that holds an integer is a Number each round** (the perf-fuzz's seeds 18 and 25, above): a loop version behind a test at entry that the parameter is a word would make `(i - p) | 0` a word's subtraction. The class V8 wins by what it has seen; no design yet.
+- A wavetable or an interpolated read whose increment is a parameter is checked, rightly: the increment may be negative or past 1.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

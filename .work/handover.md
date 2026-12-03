@@ -1635,3 +1635,21 @@ widens the binding's hull, `w = (w + 1) & 255` and `w = (w + 1) % n`; the ring w
 as a test, `w++; if (w >= n) w = 0`, are not proven by it), the owner's rulings of 2026-12-02 (branch rul, bb56ffa25: four
 commits; the select at the default level waits on the x64 timing of the cases whose bytes it moves), an export the module
 also calls (branch xin, 733a2fef7 on 4a2aa38f0: four tests red), then what land-c39 found open.
+
+## Branches of the land-c41 landing (2026-12-03)
+
+```
+1fa3d14e3 ring     eight commits on the land-c40 head: a binding's hull widened by an assignment bounded whatever the
+                   binding held (0646c2c6d and its tests 3fea5efe4, 9d2bd50d2, b262c7ab1), the engine's read of a module
+                   binding's hull (cd2b10df6), the body facts' reading of a widened hull (17a17deae), the changelog
+                   (71e29fa1d, 1fa3d14e3). Pushed as origin/probe/ring (the battery). Deleted with its worktree and the
+                   probe.
+```
+
+Owed after it: the owner's rulings of 2026-12-02 (branch rul: the select at the default level with its corpus A/B, 0.988 by
+geomean over 104 cases on the M4; `typeof globalThis` under WASI; the README's sentence; the listings it moves committed),
+an export the module also calls (branch xin, 733a2fef7 on 4a2aa38f0: four tests red), then what this landing and land-c39
+found open: a module binding's invariant at the points other code observes it (the wraps written as a test, state loaded
+into a local and stored back), an index that is a Math call (msg/clamp-index-wip.patch in the integrator's tools), a loop
+version for parameters that hold integers, a plain host array marshalled an element at a time, an index buffer's kind, a
+result that may be no number. Then the silent cliffs' advisories and the reference run.
