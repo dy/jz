@@ -1688,3 +1688,25 @@ at run time (`polytri` and `fabrik` trail C's and Rust's wasm on the M4 too); a 
 index that is a Math call; a loop version for parameters that hold integers; a plain host array marshalled an element
 at a time; an index buffer's kind; a result that may be no number. Then the silent cliffs' advisories and the
 reference run.
+
+## Branches of the land-c44 landing (2026-12-03)
+
+```
+61f983523 inv     ten commits on the land-c43 head: a module's number within the ends its writes prove
+                   (type/interval-proof.js flowRanges, plan/scope.js), a local where its function runs nothing else
+                   (plan/module-scalars.js) made after the inliners, the ends asked before them and after; the tests and the pins
+                   they moved.
+                   Pushed as origin/probe/inv (the battery). Deleted with its worktree and the probe.
+```
+
+Owed after it, in the order of their worth: a library's exported functions over plain arrays (pmath's polygon
+functions as one module, exported as written, run 3 to 5 times slower than with the `export` taken off, 12.9 us where
+3.6 and 99 where 20 on the M4, before the split as after it: the split copies none of them, and where it does the
+helpers they call still take the host's "anything"; the way out is the typed contract for an array indexed by more
+than a counter); the arrays a program builds at run time (`polytri`'s hot functions call
+the generic store and forward a pointer at every access: 1.68 of C's wasm on the M4, 2.3 on the bench's x64 runner;
+`fabrik`, `mapobj`, `mapint`, `threescene` trail there too, with no exception to hold them); a module binding's hull at
+the points other code observes it (a step with a call between it and its wrap); a Float32Array's fill with a float; an
+index that is a Math call; a loop version for parameters that hold integers; a plain host array marshalled an element
+at a time; an index buffer's kind; a result that may be no number. Then the silent cliffs' advisories and the
+reference run.
