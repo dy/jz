@@ -324,7 +324,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const p = params?.find(q => q.name === name)
     if (p) return p.ptrKind != null || !numeric(name) ? null : carrier(p.type === 'i32' ? WORD_VALUE : p.intLevel ? WHOLE_VALUE : null)
     if (ctx.scope?.globalValTypes?.get(name) !== VAL.NUMBER) return null
-    return carrier(ctx.scope.globalTypes?.get?.(name) === 'i32' ? WORD_VALUE : repOfGlobal(name)?.intCertain === true ? WHOLE_VALUE : null)
+    const held = carrier(ctx.scope.globalTypes?.get?.(name) === 'i32' ? WORD_VALUE : repOfGlobal(name)?.intCertain === true ? WHOLE_VALUE : null)
+    // (a module binding's hull is a fact of it wherever it is read: every write keeps it, summary keepHull)
+    const hull = ctx.summary?.at(ctx.func.current)?.hullOf?.(name)
+    return hull ? nrInts(hull[0], hull[1]) : held
   }
   const valueOf = (name) => env.get(name) ?? assume?.(name) ?? carried(name)
   // A parameter's entry: the range its callers prove, else what it carries.

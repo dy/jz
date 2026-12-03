@@ -1185,6 +1185,15 @@ let w = ${from}\nexport let f = (x) => { const old = buf[w]; buf[w] = x; ${step}
     }
     if (!onKernel()) for (const optimize of levels(2, 'speed')) is(raw(src, optimize).includes('f'), proven, `${name}, O${optimize}: ${proven ? 'the read is in range' : 'the read may miss'}`)
   }
+  // The store at the index is the engine's to prove (type/interval-proof.js `carried` reads the hull):
+  // told by the bounds test's temporaries, their slots unshared.
+  if (!onKernel()) {
+    const checked = (src) => /\$[^\s)]*(?:tb[in]|ixv)\d/.test(funcWat(compile(src, { optimize: { level: 'speed', watr: false }, wat: true }), 'f'))
+    is(checked(ring('w = (w + 1) & 7')), false, 'mask: the read and the store are unchecked')
+    is(checked(ring('w = (w + 1) % 8')), false, 'remainder: the read and the store are unchecked')
+    is(checked(ring('w = w + 1')), true, 'a count: checked')
+    is(checked(ring('w = (w + 1) & 15')), true, 'a wider mask: checked')
+  }
   // a function's own index, in its loop
   const local = `export let f = (n) => { const b = new Float64Array(8); let w = 0, s = 0; for (let i = 0; i < n; i++) { b[w] = i; w = (w + 5) & 7; s += b[w] } return s }`
   for (const optimize of ownedLevels(0, 2, 'speed', 'size')) for (const n of [0, 1, 7, 100]) is(jz(local, { optimize }).exports.f(n), oracle(local).f(n), `local, O${optimize}, n=${n}`)
