@@ -400,14 +400,16 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     // starts life as f64 storage — permanently, since widenLocalTypes only
     // ever DEMOTES i32→f64, never promotes the other way. Confirmed via a
     // minimal repro isolating the exact mechanism (not guessed).
-    // A versioned declaration's hull (summary/index.js noteHull): the guard's
-    // lower bound, kept by every assignment the binding takes after it; it
-    // meets the initializer's own hull where there is one.
+    // A binding's hull (summary/index.js noteHull, keepHull): the guard's lower
+    // bound of a versioned declaration, and every value an assignment gives the
+    // binding after it. It meets the initializer's own hull where the binding
+    // takes no other value; one an assignment widened holds more than the
+    // initializer does, and is the binding's range as it stands.
     let declRange = intExprRange(rhs)
     const hull = summary?.hullOf?.(name)
     // (an end at -0 is a value that may be -0, which no integer hull holds)
     if (hull && Number.isInteger(hull[0]) && Number.isInteger(hull[1]) && !Object.is(hull[0], -0) && !Object.is(hull[1], -0))
-      declRange = declRange ? [Math.max(declRange[0], hull[0]), Math.min(declRange[1], hull[1])] : hull
+      declRange = declRange && !reassigned(name) ? [Math.max(declRange[0], hull[0]), Math.min(declRange[1], hull[1])] : hull
     if (declRange && Number.isFinite(declRange[0]) && Number.isFinite(declRange[1]) && declRange[0] <= declRange[1] && (hull || singleInitializer(name) || sameInitializers(name)))
       updateRep(name, { range: declRange })
 
