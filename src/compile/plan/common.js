@@ -11,10 +11,10 @@ import { ctx } from '../../ctx.js'
 import { ASSIGN_OPS, some, callArgs, walkAst, withLoc } from '../../ast.js'
 import { constIntExpr } from '../../static.js'
 import { typedElemCtor } from '../../type.js'
-import { PASS_NAMES } from '../../optimize/index.js'
+import { optimizes } from '../../optimize/index.js'
 
-/** True iff the optimizer is active (any non-falsy pass under `ctx.transform.optimize`). */
-export const optimizing = () => { const c = ctx.transform.optimize; return !!c && PASS_NAMES.some(n => c[n]) }
+/** True iff the optimizer is active: a pass on beside the level off's own (optimize/config.js). */
+export const optimizing = () => optimizes(ctx.transform.optimize)
 
 /** A write a copy of a loop makes of a name the loop as written writes: the value
  *  the loop as written leaves it, or the one it holds where a resumption takes

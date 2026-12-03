@@ -36,7 +36,7 @@ export { inlinePureFnsInFn } from './vectorize/inline-pure.js'
 export { hasIROp } from './ir-scan.js'
 
 // Level/string presets + resolveOptimize(): level semantics, the jz-vs-watr contract.
-export { PASS_NAMES, TUNING_KEYS, resolveOptimize } from './config.js'
+export { PASS_NAMES, TUNING_KEYS, resolveOptimize, optimizes } from './config.js'
 
 // What a call does, and the global/memory hoists that ask it.
 export { solveEffects, lazyEffects } from './effects.js'

@@ -3,7 +3,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, levels, belowOpt, ownedLevels } from './_matrix.js'
-import { solveEffects, resolveOptimize, PASS_NAMES } from '../src/optimize/index.js'
+import { solveEffects, resolveOptimize, optimizes, PASS_NAMES } from '../src/optimize/index.js'
 import { EQ_ZERO_KERNEL } from './_optimizer-kernels.js'
 import { optimize as watOptimize } from 'watr/optimize'
 import parseWat from 'watr/parse'
@@ -78,7 +78,8 @@ test('resolveOptimize: levels, booleans, object overrides', () => {
   const allOff = resolveOptimize(false)
   for (const n of PASS_NAMES) {
     is(level2[n], resolveOptimize(2)[n], `level true: ${n} matches level 2`)
-    is(allOff[n], false, `level false: ${n} off`)
+    // (the level off shares local slots and runs no other pass)
+    is(allOff[n], n === 'coalesceLocals', `level false: ${n} ${n === 'coalesceLocals' ? 'on' : 'off'}`)
   }
   is(resolveOptimize(0).watr, false)
   is(resolveOptimize(0).treeshake, false)
@@ -151,6 +152,38 @@ test('resolveOptimize: levels, booleans, object overrides', () => {
   is(resolveOptimize('speed').promoteGlobals, true, 'promoteGlobals on at speed')
   is(resolveOptimize('size').hoistInvariantLoop, false, 'hoistInvariantLoop off at size (LICM entry temps cost bytes)')
   is(resolveOptimize('speed').hoistInvariantLoop, true, 'hoistInvariantLoop on at speed')
+})
+
+test('the level off: local slots shared, and no instruction rewritten for it', () => {
+  // The sharing of slots is the level off's one pass, and no sign of an optimizer: the plan's
+  // sweeps ask `optimizes`, which does not count it. An object the function makes and only reads
+  // is scalar-replaced where a sweep runs: at the level off it is allocated, with the slots
+  // shared and without.
+  is(optimizes(resolveOptimize(false)), false, 'the level off does not optimize')
+  is(optimizes(resolveOptimize(0)), false)
+  is(optimizes(resolveOptimize({ level: 0 })), false)
+  is(optimizes({ ...resolveOptimize(false), treeshake: true }), true, 'one pass beside it does')
+  is(optimizes(resolveOptimize(1)), true)
+  for (const opt of [false, 0, { level: 0 }]) is(resolveOptimize(opt).coalesceLocals, true, `${JSON.stringify(opt)}: slots shared`)
+  if (onKernel()) return
+  // (`field`: a field a loop updates through one receiver, a local for the loop once a sweep runs;
+  //  `temps`: a temporary each `||`)
+  const field = `export let f = (n) => { const o = { s: 0 }; for (let i = 0; i < n; i++) o.s += i; return o.s }`
+  const temps = `export let f = (x) => { const o = { a: x, b: x + 1 }; return (o.a || 7) + (o.b || 8) + (x || 9) }`
+  const ops = (src, optimize) => {
+    let n = 0, locals = 0
+    const walk = (node) => { if (!Array.isArray(node)) return; if (node[0] === 'local') { locals++; return } n++; node.forEach(walk) }
+    walk(findFunc(parseWat(compile(src, { optimize, wat: true })), '$f'))
+    return { n, locals }
+  }
+  const UNSHARED = { level: 0, coalesceLocals: false }
+  for (const src of [field, temps]) is(ops(src, false).n, ops(src, UNSHARED).n, 'the same instructions with the slots shared and without')
+  ok(ops(temps, false).locals < ops(temps, UNSHARED).locals / 2, `fewer locals shared (${ops(temps, false).locals}, ${ops(temps, UNSHARED).locals})`)
+  ok(ops(field, { level: 0, treeshake: true }).n < ops(field, false).n, 'a pass beside it, and the plan sweeps')
+  for (const optimize of [false, UNSHARED]) for (const x of [0, 3, NaN]) {
+    is(jz(temps, { optimize }).exports.f(x), oracle(temps).f(x), `temps f(${x})`)
+    is(jz(field, { optimize }).exports.f(x), oracle(field).f(x), `field f(${x})`)
+  }
 })
 
 test('opts.optimize: false produces correct output (semantics preserved)', () => {
@@ -360,8 +393,9 @@ test('local slots: lightweight cleanup bounds recursive frames', () => {
     export function main(n) { const a = new Float64Array(1); return visit(a, n) + a[0] }`
   const locals = optimize => findFunc(parseWat(compile(src, { optimize, wat: true })), '$visit')
     .filter(n => n[0] === 'local').length
-  const baseline = locals({ level: 1, coalesceLocals: false })
-  for (const optimize of levels(1, 'fast')) {
+  // (the level off too: it runs no pass but this one, and its frames are no larger for it)
+  for (const optimize of levels(false, 1, 'fast')) {
+    const baseline = locals({ level: optimize === false ? 0 : 1, coalesceLocals: false })
     ok(locals(optimize) < baseline / 4, `${optimize}: disjoint lifetimes share slots`)
     const { main } = jz(src, { optimize }).exports
     for (const n of [0, 1, 1024, 1024, 3, 0])

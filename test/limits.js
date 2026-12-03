@@ -3,7 +3,13 @@
 // kind of KINDS at 10,000 links compiles and answers what its generator computes
 // (V8 itself cannot parse some of them nested so deep, so the answer is the
 // generator's), in a time a link that holds: t(10,000) / t(2,500) at most 6,
-// where linear is 4 and quadratic 16. A nesting no list flattens is a
+// where linear is 4 and quadratic 16, and in a memory that holds: the row's
+// process, which compiles the module and calls it, peaks at MEM megabytes at
+// most, three times what the level off's rows take here and twice the default
+// level's (274 to 677 MB and 397 to 1,825 on 2026-12-03). An engine's memory to
+// compile a function grows as its locals by its branches: with a local for every
+// temporary, as the level off left it, the `||` chain's call took V8 12 GB, five
+// more of the kinds 3 to 10, and a runner of 16 lost the job. A nesting no list flattens is a
 // SyntaxError that names its construct and its line and column, at 5,000 levels
 // of each form (src/parse.js readTree, src/compiler.js nestingError); a nesting
 // where a walk once read each level twice compiles at 200 levels and answers as
@@ -41,7 +47,7 @@ import { oracle } from './util.js'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const R = (n, f) => Array.from({ length: n }, (_, i) => f(i))
 const sum = n => n * (n - 1) / 2
-const N = 10000, SMALL = 2500, RATIO = 6
+const N = 10000, SMALL = 2500, RATIO = 6, MEM = { off: 2048, default: 4096 }
 
 // kind → n → [source, f(3)]
 const KINDS = {
@@ -195,7 +201,8 @@ const FAILS = new Map([
 
 // The row's child: SMALL compiled first to warm the compiler, its answer printed,
 // then SRC and SMALL in turn, three times where SRC takes under 20 s and twice
-// under a minute; the least of each, wall and CPU time (ms, cpu), and SRC's answer.
+// under a minute; the least of each, wall and CPU time (ms, cpu), SRC's answer and
+// the process's peak resident memory after it (mb).
 // The CPU time is the compiling thread's (the process's on a Node with no thread
 // clock): the process's counts the collector's and the JIT's threads beside it.
 // The sources ride the child's standard input. In its environment a row never
@@ -232,7 +239,8 @@ else {
     const rounds = ms < 20000 ? 3 : ms < 60000 ? 2 : 1
     for (let i = 1; i < rounds; i++) { const b2 = timed(big); ms = Math.min(ms, b2.ms); cpu = Math.min(cpu, b2.cpu); smallCpu = Math.min(smallCpu, timed(small).cpu) }
   }
-  console.log(JSON.stringify({ ok: true, ms, cpu, smallCpu, answer: answer(b.w) }))
+  const said = answer(b.w)
+  console.log(JSON.stringify({ ok: true, ms, cpu, smallCpu, answer: said, mb: Math.round(process.resourceUsage().maxRSS / 1024) }))
 }`
 const compiled = (src, optimize, small, limit = 900000) => {
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', RUNNER], {
@@ -293,7 +301,8 @@ for (const optimize of levels(false, true)) {
     // 5.9, 6.6 and 4.7), each process's own rounds alike
     let ratio = big.cpu / big.smallCpu
     for (let i = 0; i < 2 && !(ratio <= RATIO) && known !== 'time'; i++) { const again = compiled(src, optimize, small); if (again.ok) ratio = Math.min(ratio, again.cpu / again.smallCpu) }
-    console.log(`  ${row}: ${(big.ms / N).toFixed(2)} ms a link (CPU ${(big.cpu / N).toFixed(2)}), CPU t(${N}) / t(${SMALL}) ${ratio.toFixed(1)}${known ? ' (a target)' : ''}`)
+    console.log(`  ${row}: ${(big.ms / N).toFixed(2)} ms a link (CPU ${(big.cpu / N).toFixed(2)}), CPU t(${N}) / t(${SMALL}) ${ratio.toFixed(1)}${known ? ' (a target)' : ''}, peak ${big.mb} MB`)
+    ok(big.mb <= MEM[lv], `${row}: the process that compiles and calls it peaks at ${big.mb} MB, at most ${MEM[lv]}`)
     if (known !== 'time') ok(ratio <= RATIO, `${row}: CPU t(${N}) / t(${SMALL}) = ${ratio.toFixed(1)}, at most ${RATIO}`)
   })
 
