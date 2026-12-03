@@ -1245,7 +1245,8 @@ export const wrap = (src, state) => {
   // as a copy of its own, and a store into one would not show in the other: refused where the
   // body stores into either, as a kind a store would round is (kindDispatch).
   // (some byte in both: an empty view shares none, wherever it sits)
-  const overlap = (x, y) => x.buffer === y.buffer && Math.min(x.byteOffset + x.byteLength, y.byteOffset + y.byteLength) > Math.max(x.byteOffset, y.byteOffset)
+  const meet = (x, y) => Math.min(x.byteOffset + x.byteLength, y.byteOffset + y.byteLength) > Math.max(x.byteOffset, y.byteOffset)
+  const overlap = (x, y) => x.buffer === y.buffer && meet(x, y)
   const refuseOverlap = (t, args, x, i, name) => {
     for (let j = 0; j < i; j++) {
       const y = args[j]
@@ -1540,7 +1541,7 @@ export const wrap = (src, state) => {
       // (a slot that takes any array, `Array+`, names no kind)
       const t = ie.t[i], kind = t ? KINDS[t.replace('+', '')] : null, C = kind && !(kind.code & 16) ? ctorOf(kind) : null
       if (!C) return null
-      lanes.push({ i, C, code: kind.code, stride: kind.stride, writes: t.endsWith('+'), off: 0, cap: -1, bytes: -1, box: 0n, view: null, host: null, own: 0n })
+      lanes.push({ i, C, code: kind.code, stride: kind.stride, writes: t.endsWith('+'), off: 0, cap: -1, bytes: -1, box: 0n, view: null, host: null, buf: null, own: 0n })
     }
     return lanes.length ? lanes : null
   }
@@ -1594,7 +1595,7 @@ export const wrap = (src, state) => {
     const unstage = (copy) => {
       for (let k = 0; k < lanes.length; k++) {
         const s = lanes[k], x = s.host
-        s.host = null
+        s.host = null; s.buf = null
         if (x === null || !copy || !s.writes || s.bytes === 0) continue
         if (s.view.byteLength !== s.bytes) s.view = new s.C(buffer(), s.off, s.bytes / s.stride)
         setPrefix(x, s.view)
@@ -1611,12 +1612,15 @@ export const wrap = (src, state) => {
         if (s === null) plain = typeof x === 'number' && x === x
         else if (typeof x === 'bigint') plain = own(s, x)
         else {
-          plain = x instanceof s.C && x.buffer !== b
+          // (its buffer is read once a call and kept by its lane while the call runs: the read is a call of the engine's)
+          const xb = x instanceof s.C ? x.buffer : null
+          plain = xb !== null && xb !== b
+          s.buf = xb
           // (one array at two slots, two views that overlap in one buffer: the general path's)
-          for (let j = 0; plain && j < i; j++) { const y = a[j]; if (y === x || at[j] !== null && typeof y !== 'bigint' && overlap(x, y)) plain = false }
+          for (let j = 0; plain && j < i; j++) { const y = a[j], t = at[j]; if (y === x || t !== null && t.buf === xb && meet(x, y)) plain = false }
         }
       }
-      if (!plain) { a.fill(0); return general(a0, a1, a2, a3, a4, a5, a6, a7) }
+      if (!plain) { a.fill(0); for (let k = 0; k < lanes.length; k++) lanes[k].buf = null; return general(a0, a1, a2, a3, a4, a5, a6, a7) }
       if (epoch !== mem.epoch) { epoch = mem.epoch; for (const s of lanes) { s.cap = -1; s.bytes = -1; s.view = null } }
       for (let k = 0; k < lanes.length; k++) { const s = lanes[k], x = a[s.i]; if (typeof x !== 'bigint') a[s.i] = stage(s, x) }
       running()
