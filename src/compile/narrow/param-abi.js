@@ -530,10 +530,10 @@ export function splitByListKinds(programFacts) {
  *  typed by the module's calls alone. Split where that tells something: a parameter the body
  *  uses as an array, or one every inside call hands a typed array, or a number where the
  *  body's own uses do not already make it one. A function taken as a value keeps its one
- *  body (its callers are not all known), as does one with a rest parameter; the size tier
- *  keeps one body (`splitLoopKinds` off: a copy is bytes). */
+ *  body (its callers are not all known), as does one with a rest parameter. Every level
+ *  splits, the level off and the size tier among them: the export's contracts are what the
+ *  host may hand it, which must not turn on the level. */
 export function splitHostEntries(programFacts) {
-  if (ctx.transform.optimize?.splitLoopKinds === false) return false
   // (the plan asks this of the facts as first collected: the names taken as values, no index of the program
   // yet, so no call the census makes up for a table of functions, which names no site to send elsewhere)
   const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames

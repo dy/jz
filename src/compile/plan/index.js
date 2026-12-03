@@ -241,8 +241,9 @@ export default function plan(ast, profiler, summarize) {
   // of its own, and the summary is taken again without the host among the copy's callers.
   // After the inliners (a helper is spliced into one body, which the copy then copies; before
   // them the copy's calls of it were sites more, and it stayed a call) and before the sweeps
-  // that read what a parameter holds.
-  if (optimizing() && sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
+  // that read what a parameter holds. At every level: the split decides what the host may hand
+  // the export, which is the same program's at each.
+  if (sweep('splitHostEntries', () => splitHostEntries(facts()))) ctx.summary = summarize()
   sweep('specializeFixedRestCalls', () => specializeFixedRestCalls(facts()))
   // Private entry pairs lower to column snapshots, like array patterns lower
   // to indexed reads. No observable pair identity is removed.

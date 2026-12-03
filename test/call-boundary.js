@@ -502,18 +502,21 @@ test('call boundary: an export the module also calls is the host\'s, the module 
     export let fibn = (n) => { n = +n; return n < 2 ? n : fibn(n - 1) + fibn(n - 2) }
     export let nth = (v, n) => n < 1 ? (n === 0 ? v : n) : nth(v, n - 1)
     export let tag = (v, n) => n < 1 ? (typeof v === 'string' ? 'text' : v == null ? 'none' : n) : tag(v, n - 1)`
-  // the fib the module calls is arithmetic alone: no value asked what it is, no helper called
-  const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib$own\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
-  ok(at >= 0, 'the module calls a fib of its own')
-  ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
-  // (a function taken as a value is called by callers nothing lists: one body, the host's too;
-  // and one whose body makes its parameter a number is told nothing by the module's calls)
-  ok(!wat.includes('(func $tri$own'), 'a function taken as a value keeps one body')
-  ok(!wat.includes('(func $fibn$own'), 'so does one whose body converts its parameter')
-  ok(wat.includes('(func $nth$own'), 'the module calls an nth of its own')
-  // (an export under another name: the name is the host's function's still, and the copy the module calls is arithmetic alone)
-  const sat = wat.indexOf('(func $scaled$own\n'), scaled = wat.slice(sat, wat.indexOf('\n  (func ', sat + 1))
-  ok(sat >= 0 && !/reinterpret|call \$__/.test(scaled), `the scaled the module calls is arithmetic alone: ${scaled.match(/reinterpret|call \$__\w+/)?.[0]}`)
+  // (the copies' forms, at the default level and up: a lower one leaves each as it was written)
+  if (!belowOpt(2)) {
+    // the fib the module calls is arithmetic alone: no value asked what it is, no helper called
+    const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib$own\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
+    ok(at >= 0, 'the module calls a fib of its own')
+    ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
+    // (a function taken as a value is called by callers nothing lists: one body, the host's too;
+    // and one whose body makes its parameter a number is told nothing by the module's calls)
+    ok(!wat.includes('(func $tri$own'), 'a function taken as a value keeps one body')
+    ok(!wat.includes('(func $fibn$own'), 'so does one whose body converts its parameter')
+    ok(wat.includes('(func $nth$own'), 'the module calls an nth of its own')
+    // (an export under another name: the name is the host's function's still, and the copy the module calls is arithmetic alone)
+    const sat = wat.indexOf('(func $scaled$own\n'), scaled = wat.slice(sat, wat.indexOf('\n  (func ', sat + 1))
+    ok(sat >= 0 && !/reinterpret|call \$__/.test(scaled), `the scaled the module calls is arithmetic alone: ${scaled.match(/reinterpret|call \$__\w+/)?.[0]}`)
+  }
   const want = oracle(src), { exports } = jz(src)
   // the host's argument is the host's: a string comes back the string it was, as JavaScript's does
   for (const n of [0, 1, 2, 10, 20, '1', '0', '7', 2.5, -1]) is(exports.fib(n), want.fib(n), `fib(${JSON.stringify(n)})`)
@@ -533,8 +536,15 @@ test('call boundary: an export the module also calls is the host\'s, the module 
     exports.gain(a, o1, 0.5); want.gain(a, o2, 0.5); is([...o1], [...o2], `gain(${C.name})`)
     exports.twice(a, o1, 0.5); want.twice(a, o2, 0.5); is([...o1], [...o2], `twice(${C.name})`)
   }
-  // the size tier keeps one body
-  ok(!compile(src, { wat: true, optimize: 'size' }).includes('$own'), 'no copy at the size tier')
+  // What the host may hand an export is one thing at every level: the kernel takes arrays of numbers
+  // and refuses a string by name whether its calls inside were split, spliced or left as written.
+  for (const optimize of [0, 1, 2, 'speed', 'size']) {
+    const e = jz(src, { optimize }).exports, js = oracle(src)
+    throws(() => e.gain('124', new Float64Array(3), 1), err => err instanceof TypeError && /argument 0 of gain\(\) must be an array of numbers/.test(err.message), `gain refuses a string at ${optimize}`)
+    const a = Float64Array.of(1, 2, 3), o1 = new Float64Array(3), o2 = new Float64Array(3)
+    e.twice(a, o1, 0.5); js.twice(a, o2, 0.5); is([...o1], [...o2], `twice at ${optimize}`)
+    for (const n of [10, '7', 2.5]) is(e.fib(n), js.fib(n), `fib(${JSON.stringify(n)}) at ${optimize}`)
+  }
 })
 
 test('call boundary: the copy the module calls is the function it would have with no export', () => {
