@@ -689,6 +689,53 @@ test('call boundary: what is no host array of the slot\'s kind crosses as it did
   exports.gain(a, o1, 0.25); want.gain(a, o2, 0.25); is([...o1], [...o2], 'a staged call after them'); is(codec.general, before, 'which is staged')
 })
 
+test('call boundary: two views that overlap in one buffer are refused where the body stores into one', () => {
+  // In JavaScript the two are one storage: a store through one shows in the other. Here each
+  // crosses as a copy of its own, so `gain(a, a.subarray(1), g)` reads what it has not stored
+  // yet (eight 1s through `d[i] = s[i] + 1` came back 1,2,2,2,2,2,2,2, Node's 1,2,3,4,5,6,7,8).
+  // No body takes a view by its offset (a typed slot is where an allocation starts), so the
+  // call is refused by name, as a kind a store would round is. Views apart in one buffer cross
+  // staged as before, and views the body only reads cross as copies, whatever they share.
+  const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
+  const refused = (call, f, what) => throws(call, e => e instanceof TypeError && e.message.includes(`of ${f}() are views that overlap in one buffer`) && /\.slice\(\)/.test(e.message), what)
+  for (const C of [Float64Array, Float32Array, Int16Array]) {
+    const a = sine(C, 16), b = sine(C, 16)
+    refused(() => exports.gain(a, a.subarray(1), 0.5), 'gain', `${C.name}: the store behind the read`)
+    refused(() => exports.gain(a.subarray(1), a, 0.5), 'gain', `${C.name}: the store ahead of the read`)
+    refused(() => exports.gain(a.subarray(0), a, 0.5), 'gain', `${C.name}: two views of the same elements`)
+    refused(() => exports.gain(a.subarray(4, 9), a.subarray(8), 0.5), 'gain', `${C.name}: one element shared`)
+    refused(() => exports.mix(a, b, a.subarray(2, 6), 1, 1), 'mix', `${C.name}: the stored slot against the first read`)
+    refused(() => exports.mix(b, a.subarray(3), a.subarray(2, 6), 1, 1), 'mix', `${C.name}: the stored slot against the second read`)
+    is([...a], [...sine(C, 16)], `${C.name}: a refused call stores nothing`)
+  }
+  // the stored slot ahead of the read one in the list (`lag(a, b, n)` stores a)
+  const lag = jz(src).exports.lag, v = sine(Float64Array, 8)
+  refused(() => lag(v.subarray(1), v, 4), 'lag', 'the stored slot first, inside the read view')
+  refused(() => lag(v, v.subarray(1), 4), 'lag', 'the stored slot first, the read view inside it')
+  // two kinds over one buffer share its bytes as two views of one kind do
+  const bytes = sine(Float64Array, 8)
+  refused(() => exports.gain(bytes, new Float32Array(bytes.buffer, 8, 4), 0.5), 'gain', 'two kinds over the same bytes')
+  // apart in one buffer, end to start: no byte is shared, and the call is staged
+  const one1 = sine(Float64Array, 16), one2 = sine(Float64Array, 16)
+  const before = codec.general
+  exports.gain(one1.subarray(0, 8), one1.subarray(8), 0.5); want.gain(one2.subarray(0, 8), one2.subarray(8), 0.5)
+  is([...one1], [...one2], 'two halves of one buffer'); is(codec.general, before, 'which is staged')
+  // an empty view shares no byte
+  exports.gain(one1.subarray(4, 4), one1, 0.5); want.gain(one2.subarray(4, 4), one2, 0.5); is([...one1], [...one2], 'an empty view inside the other')
+  // views the body only reads may overlap: each a copy, the stored slot apart from both
+  const r1 = sine(Float64Array, 16), r2 = sine(Float64Array, 16), o1 = new Float64Array(6), o2 = new Float64Array(6)
+  is(exports.mix(r1.subarray(0, 8), r1.subarray(4, 12), o1, 0.5, 0.25), want.mix(r2.subarray(0, 8), r2.subarray(4, 12), o2, 0.5, 0.25), 'two read views that overlap')
+  is([...o1], [...o2], 'two read views that overlap: the stored array')
+  // views of the module's own memory are copies at a typed slot too
+  const view = memory.read(memory.Float64Array(sine(Float64Array, 16)))
+  refused(() => exports.gain(view, view.subarray(1), 0.5), 'gain', 'views of the module\'s memory')
+  // one array at two slots is one array still, and the staged path is whole after the refusals
+  const t1 = sine(Float64Array, 16), t2 = sine(Float64Array, 16)
+  exports.gain(t1, t1, 0.5); want.gain(t2, t2, 0.5); is([...t1], [...t2], 'one array at two slots')
+  const general = codec.general, s1 = new Float64Array(16), s2 = new Float64Array(16)
+  exports.gain(t1, s1, 0.25); want.gain(t2, s2, 0.25); is([...s1], [...s2], 'a staged call after them'); is(codec.general, general, 'which is staged')
+})
+
 test('call boundary: a staged call that throws writes nothing back, and the next is whole', () => {
   const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
   const good = sine(Float64Array, 12).map(Math.abs), bad = good.slice(); bad[5] = -1

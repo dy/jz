@@ -213,7 +213,10 @@ slower dynamic path, and `why` shows where.
 Numbers pass directly. Strings, arrays and typed arrays are copied in (one
 array passed to two parameters is one copy) and decoded on the way out; numeric writes to an array argument are copied back
 after the call at the length the function left it, its non-numeric elements are
-not. A typed array keeps its element kind: a Float32Array block runs as one. The copies
+not. Two views that overlap in one buffer (`f(a.subarray(1), a)`) would be two
+copies, which a write through one does not reach in the other: where the
+function writes either, the call throws a `TypeError` that names the arguments;
+pass a copy (`.slice()`) of the one it reads, or one array and an offset. A typed array keeps its element kind: a Float32Array block runs as one. The copies
 are released after the call unless the function keeps them. A function of numbers
 and typed arrays that keeps none of them (a block kernel: `process(input, output,
 gain)`) allocates nothing for a call: each array is copied into a buffer the host

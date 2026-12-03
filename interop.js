@@ -1241,6 +1241,21 @@ export const wrap = (src, state) => {
   const aliasKind = (t, args, x, i) => {
     for (const j in t) if (+j !== i && t[j] !== 'Array+' && args?.[j] === x) return t[j].replace('+', '')
   }
+  // Two views whose bytes overlap in one buffer are one storage in JavaScript. Here each crosses
+  // as a copy of its own, and a store into one would not show in the other: refused where the
+  // body stores into either, as a kind a store would round is (kindDispatch).
+  // (some byte in both: an empty view shares none, wherever it sits)
+  const overlap = (x, y) => x.buffer === y.buffer && Math.min(x.byteOffset + x.byteLength, y.byteOffset + y.byteLength) > Math.max(x.byteOffset, y.byteOffset)
+  const refuseOverlap = (t, args, x, i, name) => {
+    for (let j = 0; j < i; j++) {
+      const y = args[j]
+      if (y !== x && ArrayBuffer.isView(y) && overlap(x, y) && (t[i]?.endsWith('+') || t[j]?.endsWith('+'))) {
+        // (a variant of a kind is a hidden export, `__jz_<name>:<kinds>`: the name the host called)
+        const f = name.replace(/^__jz_(.+):[^:]+$/, '$1')
+        throw new TypeError(`jz: arguments ${j} and ${i} of ${f}() are views that overlap in one buffer, and ${f}() stores into one of them. Each array crosses as a copy, which would not keep the overlap: pass a copy (.slice()) of the one it reads, or one array and an offset`)
+      }
+    }
+  }
   const noEvidence = (i, name) => { throw new TypeError(`jz: BigInt argument at param ${i} of ${name}() has no BigInt evidence in the compiled program — give the parameter a provable BigInt path (it then takes the tagged ingress), or pass a decimal string to a typeof-guarded normalizing parameter`) }
   const i64Arg = (ie, ext, box, hostAbi, name, writeBack, shared = writeBack && new Map()) => (x, i, args) => {
     // An unused slot still distinguishes missing/undefined for its default.
@@ -1261,6 +1276,7 @@ export const wrap = (src, state) => {
     // marks one the body writes, copied back after the call; `Array+` a plain
     // array the body may store into, which crosses as itself.
     let typedSlot = ie?.t?.[i]
+    if (ie.t && i > 0 && args && ArrayBuffer.isView(x)) refuseOverlap(ie.t, args, x, i, name)
     // Where the call's copy of an array argument goes back after the call
     // (copyBack below), or null: nothing comes back.
     let back = null
@@ -1596,7 +1612,8 @@ export const wrap = (src, state) => {
         else if (typeof x === 'bigint') plain = own(s, x)
         else {
           plain = x instanceof s.C && x.buffer !== b
-          for (let j = 0; plain && j < i; j++) if (a[j] === x) plain = false
+          // (one array at two slots, two views that overlap in one buffer: the general path's)
+          for (let j = 0; plain && j < i; j++) { const y = a[j]; if (y === x || at[j] !== null && typeof y !== 'bigint' && overlap(x, y)) plain = false }
         }
       }
       if (!plain) { a.fill(0); return general(a0, a1, a2, a3, a4, a5, a6, a7) }
