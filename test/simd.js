@@ -2879,7 +2879,9 @@ const bump = (v) => { calls++; return v }
     ['one that reads the other\'s accumulator', `let s = 0, q = 0; ${LOOP} { s += pa[i]; q += s * pa[i] } return q`, false],
     ['one that reads what a later statement writes', `let q = 0, prev = 1; ${LOOP} { q += prev * pa[i]; prev = pa[i] } return q`, false],
     ['a temp that reads an accumulator', `let s = 0, q = 0; ${LOOP} { const x = pa[i] + s * 0.5; s += x; q += x } return s * 3 + q`, false],
-    ['a temp made by a call that counts', `let s = 0, q = 0; ${LOOP} { const x = bump(pa[i]); s += x; q += x * x } return s * 3 + q + calls`, false],
+    // (the count is the module's, stepped by this function alone: its local while the loop runs,
+    // plan/module-scalars.js, so the call spliced is a step of a local and the sums lift beside it)
+    ['a temp made by a call that counts', `let s = 0, q = 0; ${LOOP} { const x = bump(pa[i]); s += x; q += x * x } return s * 3 + q + calls`, true],
     ['a call that counts beside a sum, its value kept', `let s = 0, last = 0; ${LOOP} { last = bump(pa[i]); s += pa[i] } return s * 3 + calls + last`, false],
     ['a float sum and a wrapping integer xor, eight elements a round and four', `let s = 0, x = 0; ${LOOP} { s += ta[i]; x ^= ia[i] } return s * 3 + x`, false],
     // (a maximum over short elements starts its lanes at the shorts' least: its prefix is skipped whole where no
