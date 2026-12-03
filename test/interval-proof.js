@@ -1775,3 +1775,35 @@ test('interval proof: an element of a float array is no integer', () => {
       is(m[name](n, k), host[name](n, k), `${name}(${n}, ${k}) at ${optimize}`)
   }
 })
+
+test('interval proof: an element read that is a statement of its own hands the statement after it nothing', () => {
+  // A list of statements hands a loop's wraps to the loop after it, past declarations that write
+  // none of their names. A read proven inside its array (`a[1];`, the unused result of a spliced
+  // `first(a)`) answered that walk with its proof, a boolean the declaration after it read as wraps:
+  // the compiler threw. At the level off the read stands as written; above it a spliced call's does.
+  const progs = {
+    'a typed read, then let': `export let f = (n) => { const a = new Float64Array(4); a[1] = n; a[1]; let h = 2; return h + a[1] }`,
+    'a typed read, then const': `export let f = (n) => { const a = new Float64Array(4); a[1] = n; a[0]; const h = 3; return h + a[1] }`,
+    'an array\'s read, then let': `export let f = (n) => { const a = [1, 2, 3]; a[1]; let h = n; return h + a[2] }`,
+    'a read past the end, then let': `export let f = (n) => { const a = new Float64Array(4); a[9]; let h = n; return h }`,
+    'a read, a declaration, a loop': `export let f = (n) => { const a = new Float64Array(4); a[1]; let h = 0; for (let i = 0; i < 4; i++) h += a[i] + n; return h }`,
+    'a call\'s unused result': `const first = (d) => d[0]
+      export let f = (n) => { const a = new Float64Array(4); a[0] = n; first(a); let h = 1; first(a); const k = 2; return h + k + a[0] }`,
+    'a strip\'s unused result': `export let scale = (d, s, n, g) => { for (let i = 0; i < n; i++) d[i] = s[i] * g; return d[0] }
+      export let f = (n) => {
+        const a = new Float64Array(8)
+        for (let i = 0; i < 8; i++) a[i] = i + n
+        scale(a.subarray(1), a, 7, 0.5)
+        let h = 0
+        for (let i = 0; i < 8; i++) h = h * 3 + a[i]
+        return h
+      }`,
+  }
+  for (const [label, src] of Object.entries(progs)) {
+    const js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed', 'size')) {
+      const m = jz(src, { optimize }).exports
+      for (const n of [0, 1, 2.5, -3]) is(m.f(n), js.f(n), `${label}: f(${n}) at ${optimize}`)
+    }
+  }
+})

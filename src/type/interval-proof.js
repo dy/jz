@@ -1587,8 +1587,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (op === ';' || op === '{}') {
       let prior = null
       for (let i = 1; i < n.length; i++) {
+        // (a loop answers with its wraps; an element read with its proof, which `ev` asks for and no statement hands on)
         const st = n[i], next = visit(st, prior)
-        if (next) prior = next
+        if (Array.isArray(next)) prior = next
         // A wrap invariant survives independent, effect-free declarations
         // between consecutive loop phases. Branches and calls drop it.
         else if (prior && Array.isArray(st) && (st[0] === 'let' || st[0] === 'const') &&
