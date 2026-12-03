@@ -1521,9 +1521,12 @@ test('codegen: unknown-receiver index with NUMBER key guards receiver kind once,
   // __typed_idx's unrelated __len bounds check (re-audit #5 finding #1,
   // 2026-07-30 — `o={}; o['1']=9; o[n]` for a proven-NUMBER local `n` used to
   // read undefined).
+  // (The receiver is read off a host object, a value of any kind. An export's own array parameter is
+  // no such receiver: the boundary types it, also where the module calls the export, narrow/param-abi.js
+  // splitHostEntries.)
   const unopt = compile(`
-    export let f = (a) => { let s = 0; for (let i = 0; i < 100; i++) s = s + (a[i] | 0); return s }
-    export let g = (x) => f(x)
+    const f = (a) => { let s = 0; for (let i = 0; i < 100; i++) s = s + (a[i] | 0); return s }
+    export let g = (o) => f(o.list) + f(o.other)
   `, { wat: true, optimize: false })
   const fUnopt = unopt.match(/\(func \$f[\s\S]*?\n  \)/)?.[0] || ''
   const nu = (re) => (fUnopt.match(re) || []).length
@@ -1538,8 +1541,8 @@ test('codegen: unknown-receiver index with NUMBER key guards receiver kind once,
   // round-trip of $i: either the helper call with the raw index, or a fully
   // inlined load with no boxing of $i.
   const wat = compile(`
-    export let f = (a) => { let s = 0; for (let i = 0; i < 100; i++) s = s + (a[i] | 0); return s }
-    export let g = (x) => f(x)
+    const f = (a) => { let s = 0; for (let i = 0; i < 100; i++) s = s + (a[i] | 0); return s }
+    export let g = (o) => f(o.list) + f(o.other)
   `, { wat: true })
   const fMatch = wat.match(/\(func \$f[\s\S]*?\n  \)/)?.[0] || ''
   ok(/\$__typed_idx[\s\S]*?\(local\.get \$i\)/.test(fMatch)
