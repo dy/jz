@@ -128,10 +128,6 @@ export default function plan(ast, profiler, summarize) {
   // a NUMBER global reaches inferModuleIntGlobals's candidacy below.
   t('moduleGlobalKinds', () => moduleGlobalKinds(ctx.summary))
   t('unboxConstTypedGlobals', unboxConstTypedGlobals)
-  // A module's number a function alone steps is the function's local while it runs: one store a
-  // call, of what the function leaves it, which the ends below are then read off. (The summary is
-  // taken again further down, before a pass reads the local's kind.)
-  if (optimizing()) sweep('promoteModuleScalars', () => promoteModuleScalars(moduleNumbers().candidates, ast))
   sweep('inferModuleIntGlobals', () => inferModuleIntGlobals(ast))
   // A test the summary decided folds with the arm it never takes. What that arm
   // passed on then joins no kind, which may decide further tests.
@@ -270,13 +266,14 @@ export default function plan(ast, profiler, summarize) {
     // no kind for them, and a cursor the canonical form needs proved a Number is
     // one it cannot read.
     if (spliced || lambdas) ctx.summary = summarize()
-    // The module's numbers again, over the bodies the inliners left: a function that called a
-    // helper runs nothing else now (a generator's step spliced into the loop that draws from it),
-    // and a step through one is arithmetic. A local made here is new to the summary.
-    if (spliced || lambdas) {
-      if (sweep('promoteModuleScalars', () => promoteModuleScalars(moduleNumbers(true).candidates, ast))) ctx.summary = summarize()
-      sweep('inferModuleIntGlobals', () => inferModuleIntGlobals(ast, true))
-    }
+    // A module's number a function alone steps is the function's local while it runs: one store a
+    // call, of what the function leaves it, which its ends are then read off. After the inliners:
+    // a helper that steps the binding is spliced as written (its local and its store would make
+    // it a body the inliners leave a call: a generator's `next`), a function that called one runs
+    // nothing else now, and a step through one is arithmetic. A local made here is new to the
+    // summary. The ends are asked again over these bodies.
+    if (sweep('promoteModuleScalars', () => promoteModuleScalars(moduleNumbers(true).candidates, ast))) ctx.summary = summarize()
+    sweep('inferModuleIntGlobals', () => inferModuleIntGlobals(ast, true))
     // A declaration in a loop of a Number the loop never changes: before the loop
     // (a spliced body's work on the arguments the loop holds fixed).
     sweep('hoistLoopInvariants', hoistLoopInvariants)
