@@ -1145,6 +1145,48 @@ test('codegen: mutable integer hulls include every writer and preserve missing v
   }
 })
 
+test('codegen: an assignment bounded whatever its binding held widens the hull; no other does', () => {
+  // A ring's index, `w = (w + 1) & 7`: a hull kept only what stayed inside the declaration's, so the
+  // index had none and every read of `buf[w]` was one that may miss. Proven, the export returns a
+  // Number and is handed to the host as it is (`raw` of jz:release); unproven, the read answers
+  // undefined where Node's does.
+  const pre = 'const buf = new Float64Array(8); for (let i = 0; i < 8; i++) buf[i] = i + 0.5\nlet w = 0\n'
+  const ring = (step, more = '') => `${pre}export let f = (x) => { const old = buf[w]; buf[w] = x; ${step}; return old }\n${more}`
+  const cases = [
+    ['mask', ring('w = (w + 1) & 7'), true],
+    ['remainder', ring('w = (w + 1) % 8'), true],
+    ['remainder by the length', ring('w = (w + 1) % buf.length'), true],
+    ['a step back, masked', ring('w = (w - 1) & 7'), true],
+    ['a step of three, masked', ring('w = (w + 3) & 7'), true],
+    ['a second writer inside it', ring('w = (w + 1) & 7', 'export let g = () => { w = 2 }'), true],
+    ['a step back, remainder', ring('w = (w - 1) % 8'), false],
+    ['a wider mask', ring('w = (w + 1) & 15'), false],
+    ['a count', ring('w = w + 1'), false],
+    ['a fraction', ring('w = (w + 0.5) % 8'), false],
+    ['a second writer of anything', ring('w = (w + 1) & 7', 'export let g = (i) => { w = i }'), false],
+    ['a second writer past it', ring('w = (w + 1) & 7', 'export let g = () => { w = 8 }'), false],
+    ['a compound mask', ring('w++; w &= 7'), false],
+  ]
+  const raw = (src, optimize) => {
+    const sec = WebAssembly.Module.customSections(new WebAssembly.Module(compile(src, { optimize })), 'jz:release')[0]
+    return sec ? JSON.parse(new TextDecoder().decode(sec)).raw ?? [] : []
+  }
+  for (const [name, src, proven] of cases) {
+    for (const optimize of ownedLevels(0, 2, 'speed', 'size')) {
+      // (the index is the module's own state: an instance of each a level)
+      const m = jz(src, { optimize }).exports, native = oracle(src)
+      for (let i = 0; i < 20; i++) {
+        if (i === 11 && m.g) { m.g(100); native.g(100) }
+        is(m.f(i), native.f(i), `${name}, O${optimize}, call ${i}`)
+      }
+    }
+    if (!onKernel()) for (const optimize of levels(2, 'speed')) is(raw(src, optimize).includes('f'), proven, `${name}, O${optimize}: ${proven ? 'the read is in range' : 'the read may miss'}`)
+  }
+  // a function's own index, in its loop
+  const local = `export let f = (n) => { const b = new Float64Array(8); let w = 0, s = 0; for (let i = 0; i < n; i++) { b[w] = i; w = (w + 5) & 7; s += b[w] } return s }`
+  for (const optimize of ownedLevels(0, 2, 'speed', 'size')) for (const n of [0, 1, 7, 100]) is(jz(local, { optimize }).exports.f(n), oracle(local).f(n), `local, O${optimize}, n=${n}`)
+})
+
 test('codegen: fractional index hulls preserve rounding and require every write', () => {
   const read = 'const j=p|0;s+=a[j]+a[j+1];'
   const loop = (start, step) => `let p=${start},s=0;for(let i=0;i<(n&31);i++){${read}${step}}return [p,s]`
