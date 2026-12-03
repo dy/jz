@@ -1493,9 +1493,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (r && r[0] >= hull[0] && r[1] <= hull[1] && wholeValued(e)) return
     // An assignment past the hull whose value is bounded whatever the binding held (`w = (w + 1) & 255`,
     // `w = (w + 1) % 256`) widens it: the value is read again with the binding open on the side it
-    // left by, and a result that closes that side is the hull's new end. The next round reads the
-    // assignment inside it, the rules being monotone; a binding that leaves a second time is lost.
-    if (r && wholeValued(e) && !hullWidened.has(name)) {
+    // left by, and a result that closes that side is the hull's new end. It is a guess the next round
+    // checks, reading every assignment under it: a binding that leaves a second time is lost. (A
+    // result that closes no side would be lost by that round; it is not guessed.)
+    if (r && !hullWidened.has(name)) {
       const open = [r[0] < hull[0] ? -HULL_TOP - 1 : hull[0], r[1] > hull[1] ? HULL_TOP : hull[1]]
       hulls.set(name, open)
       const wide = rangeOf(e), whole = wide !== null && wholeValued(e)

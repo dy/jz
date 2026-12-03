@@ -1150,15 +1150,18 @@ test('codegen: an assignment bounded whatever its binding held widens the hull; 
   // index had none and every read of `buf[w]` was one that may miss. Proven, the export returns a
   // Number and is handed to the host as it is (`raw` of jz:release); unproven, the read answers
   // undefined where Node's does.
-  const pre = 'const buf = new Float64Array(8); for (let i = 0; i < 8; i++) buf[i] = i + 0.5\nlet w = 0\n'
-  const ring = (step, more = '') => `${pre}export let f = (x) => { const old = buf[w]; buf[w] = x; ${step}; return old }\n${more}`
+  const ring = (step, more = '', from = 0, n = 8) => `const buf = new Float64Array(${n}); for (let i = 0; i < ${n}; i++) buf[i] = i + 0.5
+let w = ${from}\nexport let f = (x) => { const old = buf[w]; buf[w] = x; ${step}; return old }\n${more}`
   const cases = [
     ['mask', ring('w = (w + 1) & 7'), true],
     ['remainder', ring('w = (w + 1) % 8'), true],
     ['remainder by the length', ring('w = (w + 1) % buf.length'), true],
     ['a step back, masked', ring('w = (w - 1) & 7'), true],
     ['a step of three, masked', ring('w = (w + 3) & 7'), true],
+    ['a step back from the top, masked', ring('w = (w - 1) & 7', '', 7), true],
     ['a second writer inside it', ring('w = (w + 1) & 7', 'export let g = () => { w = 2 }'), true],
+    // (a guess a binding: the second assignment that leaves loses it, in range as its value is)
+    ['a second mask past the first', ring('w = (w + 1) & 7', 'export let g = () => { w = (w + 9) & 15 }', 0, 16), false],
     ['a step back, remainder', ring('w = (w - 1) % 8'), false],
     ['a wider mask', ring('w = (w + 1) & 15'), false],
     ['a count', ring('w = w + 1'), false],
