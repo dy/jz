@@ -234,8 +234,9 @@ const caseMemory = () => ({})
 const NEEDS_EH = new Set(['jessie', 'jz', 'watr', 'webaudio', 'async'])
 // The cases no standalone (`--host wasi`) build holds, each lane's row a skip and no failure: jz's own
 // graph, which the CLI shell-out runs out of heap building (bench/results-ci.json of 2026-11-30), and
-// stdlib-dists, whose bundled library tests for a global object (`typeof globalThis === "object" ?
-// globalThis : null`), a host global jz refuses under WASI.
+// stdlib-dists, whose bundled library needs a global object: where the host has none it builds, since
+// `typeof globalThis` answers 'undefined' there, and throws the library's own "unexpected error.
+// Unable to resolve global object." at start.
 const NO_STANDALONE = new Set(['jz', 'stdlib-dists'])
 const wasmtimeHasEH = (() => {
   let v
