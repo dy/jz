@@ -1621,3 +1621,17 @@ the README's sentence on which host compacts at a call's return), then what this
 variable has no range (the ring's index), a result that may be no number crosses as a BigInt, a plain host array
 is marshalled an element at a time, an index buffer has no body of its kind. Then the silent cliffs' advisories and
 the reference run. `node scripts/call-probe.mjs --base=<dir>` times the boundary.
+
+## Branches of the land-c40 landing (2026-12-03)
+
+```
+578cd8c96 flat     two commits on the land-c39 head: the level off shares local slots (873c0bb43), among the compiler's
+                   temporaries alone (578cd8c96). Pushed as origin/probe/flat (the battery). Deleted with its worktree
+                   and the probe.
+```
+
+Owed after it: a ring's index (branch ring, 29a3fa528 on the land-c39 head: an assignment bounded whatever its binding held
+widens the binding's hull, `w = (w + 1) & 255` and `w = (w + 1) % n`; the ring write's call 11 ns to 2; the wraps written
+as a test, `w++; if (w >= n) w = 0`, are not proven by it), the owner's rulings of 2026-12-02 (branch rul, bb56ffa25: four
+commits; the select at the default level waits on the x64 timing of the cases whose bytes it moves), an export the module
+also calls (branch xin, 733a2fef7 on 4a2aa38f0: four tests red), then what land-c39 found open.

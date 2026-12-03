@@ -6745,6 +6745,43 @@ The battery on `40832f3c0`, pushed as a probe: test262 47039746158 green; exampl
 - A branch is cut from main as it stands, after the last landing.
 - One attempt of a job on a ref at a time; a probe's commit changes a file.
 
+## The land-c40 landing: the level off shares its temporaries' slots (2026-12-03)
+
+Two commits, the integrator's, on the land-c39 head: `873c0bb43` (the level off shares local slots) and `578cd8c96` (among the compiler's temporaries alone).
+
+### The cause, measured
+
+The land-c39 landing lost a CI job to memory: the limits gate compiles a chain of 10,000 links at the level off and calls the module, and V8 took 8 to 12 GB to compile it. I took the cause for the nesting, and wrote so in my notes and in the first draft of that landing's record. It is not. Hand-written functions of ifs in a row, V8's peak at 2,500, 5,000 and 10,000 ifs: 355, 1,138 and 4,114 MB with a local each; 82, 98 and 159 with one local; 158 at 10,000 with one local and each if inside the last one's else. An engine keeps a state for each local at each branch, so its memory to compile a function grows as the two multiplied. Levels 1 and up share slots (watr's `coalesceLocals`); the level off ran no pass, and every temporary an expression took was a local of its own: three a link of that `||`.
+
+### What landed
+
+- **The level off shares the slots of the compiler's temporaries** (optimize/config.js `OFF`; optimize/watr-tail.js `shareTemps`): watr's `coalesceLocals` and `localReuse`, which rename a local to a slot another no longer holds and rewrite no instruction, over the names under `T`, which no source writes. A variable of the source keeps the local it names. watr's pass shares what a function declares, so the other declarations stand aside over its run.
+- **`optimizes(cfg)`** (optimize/config.js) is what the plan's sweeps ask (compile/plan/common.js `optimizing`): a pass on beside the level off's own. The level off stays the level no sweep runs at.
+- **The limits gate holds each row's process to a peak of resident memory** (test/limits.js `MEM`: 2,048 MB at the level off, 4,096 at the default), three times and twice what the rows take on the M4.
+
+Measured on the M4. The `||` chain of 10,000 links: 10,581 MB and 2.3 s of V8's compile at its first call, then 354 MB and 9 ms. The gate's rows at the level off: 291 to 690 MB, where six of them took 3 to 12 GB; at the default level 397 to 1,825. A level-off compile of eight bench cases (biquad, fft, json, jsonroundtrip, glyfparse, hashjoin, colorconv, entity), the least of nine interleaved rounds against the slots unshared: from 6 parts in a hundred sooner to 7 later; their locals 87 to 55, 140 to 73, 245 to 226, 628 to 578, 232 to 77, 81 to 46, 76 to 58, 96 to 63.
+
+### Mine, in the making of it
+
+- The cause, as above: stated before it was measured. The land-c39 record was corrected before it landed.
+- The first commit shared every local. Four tests of the level-off leg read a local's name and went red: two a variable's (`$picked`, test/unsigned.js), two a temporary's (test/bool-null.js, test/interval-proof.js). I had run the touched files and the limits gate, not the leg. The second commit shares the temporaries alone; the two tests that tell a path by a temporary's name read the slots unshared, as the tests of levels 1 and up that do so already did.
+- I undid a probe edit with `git checkout -- <file>` in a tree that held nothing else uncommitted: against the letter of the rule I wrote a day before.
+
+### The mutants
+
+Nine (own/mutate-flat.py), all failing the tests: the level off sharing no slot (the pass tests, and the gate's member chain at 3,151 MB where 359); the sharing counted as optimizing; a config of one other pass not optimizing; `optimize: 0` and `{ level: 0 }` apart from `false`; the source's variables shared too; the declarations set aside not put back, or put back after the body; the temporaries set aside in the variables' place.
+
+### The check
+
+On `578cd8c96`: the core suite's level-off leg, 7,696 pass, and its default leg, 7,951 pass; `npm run test:self`, 89 pass. The landing check against main `5154c30b8`, green in 22.9 minutes where its target is 15: the four test files the change touches under the sweep of levels took 14.8 of them, the limits gate being one (optimizer-passes, interval-proof, bool-null, limits); no listing moved; lint, the audit, the quick tier at the default level and at level 3 armed; the bench's bytes over 105 cases unmoved (size 2,710,282, speed 6,009,966), 57 cases against AssemblyScript's size and none past its band.
+
+The battery on `578cd8c96`, pushed as a probe: test262 47050918281, examples-perf 47050918490 and self-compile 47050918131 (13 jobs) green; test 47050918184 33 jobs green and `claims` red, as on main. The probe's `bench` push gate was cancelled: main's runs on the push. The land-c39 head's own battery, read whole before this landing: test262 47045293776, examples-perf 47045293894 and self-compile 47045293963 green, test 47045293847 33 jobs green and `claims` red; its `bench` push gate 47045293844 had run 82 minutes of the three hours the one before it took, and this push cancels it: the gate on this landing's head reads the same tree but for the level off, which no case of the bench is built at.
+
+### Open, found here
+
+- **A truthiness test of a value kept in a temporary is a block where a tee does** (compile/emit/dispatch.js `emitIdentitySafeArms`: `(block (result i32) (local.set $t X) (call $__is_truthy (local.get $t)))` where no kind-specific test is found). With the tee the unshared chain is 683,917 bytes where 745,661, and peaked at 9,937 MB where the block form's two runs read 10,414 and 10,581. Not landed: the bench's bytes move with it and each case would be timed.
+- **json and jsonroundtrip share few slots at the level off** (245 to 226, 628 to 578, where every local shared gives 173 and 479): their locals are the source's own, or watr's pass declines the function. Not read further.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
