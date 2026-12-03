@@ -260,6 +260,32 @@ const integral = (e, out, intArray = NO_ARRAY) => {
   return all
 }
 const NO_ARRAY = () => false
+/** The ends an integer a call hands lies between, read off the argument as written (`integral`
+ *  of immutable integer module bindings), or null where it names none: a literal, a module
+ *  constant, a bit operation (a word; a mask or an unsigned shift by a literal its own), a
+ *  length, a selection, and sums, differences and products of such (a product of none below
+ *  zero: no -0). A parameter is a word where every call's ends are inside one; `(n | 0) - 1`
+ *  leaves it by one, and the parameter stays a float. */
+const handedHull = (e) => {
+  const c = constIntExpr(e)
+  if (c != null) return Object.is(c, -0) ? null : [c, c]
+  if (typeof e === 'string') { const v = ctx.scope.globals.get(e)?.init; return Number.isInteger(v) && !Object.is(v, -0) ? [v, v] : null }
+  if (!Array.isArray(e)) return null
+  const op = e[0]
+  if (op === '()' && e.length === 2) return handedHull(e[1])
+  if (op === '.' && e[2] === 'length') return [0, I32_MAX]
+  if (op === '>>>') return isLitShift(e) ? [0, 2 ** (32 - (int32(e[2][1]) & 31)) - 1] : null
+  if (op === '&' && e.length === 3) { const m = constIntExpr(e[1]) ?? constIntExpr(e[2]); if (m != null && m >= 0) return [0, m] }
+  if (BITWISE.has(op)) return [I32_MIN, I32_MAX]
+  if (e.length !== (op === '?:' ? 4 : 3)) return null
+  const a = handedHull(e[e.length - 2]), b = a && handedHull(e[e.length - 1])
+  if (!b) return null
+  return op === '?:' ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])]
+    : op === '+' ? [a[0] + b[0], a[1] + b[1]]
+    : op === '-' ? [a[0] - b[1], a[1] - b[0]]
+    : op === '*' && a[0] >= 0 && b[0] >= 0 ? [a[0] * b[0], a[1] * b[1]]
+    : null
+}
 /** The names a bound made of names and literals by sums, differences and
  *  products reads (`h - 1`, `2 * n`), or null for any other expression: with
  *  each name a Number, it runs no user code. */
@@ -672,6 +698,13 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (at < 0 || !sites.length || isExported(func) || programFacts.addressTakenNames.has(func.name) || func.defaults?.[n] != null) return false
     return sites.every(cs => { const found = new Set(); return at < cs.argList.length && integral(cs.argList[at], found) && [...found].every(x => moduleInt(x, cs)) })
   }
+  // (and each of them inside a word as written: the parameter is one the emitter keeps an int32.
+  // A sum that may leave the word, `(n | 0) - 1`, is an integer in a float.)
+  const wordEntry = (n) => {
+    if (!integralEntry(n)) return false
+    const at = func.sig.params.findIndex(p => p.name === n)
+    return sites.every(cs => { const h = handedHull(cs.argList[at]); return h != null && h[0] >= I32_MIN && h[1] <= I32_MAX })
+  }
   // (an argument of an immutable integer module binding the caller leaves unbound, `hblur(img, tmp, W, H, R)` under `const W = 512`: an integer by its value)
   const callerBindings = new Map()
   const moduleInt = (n, cs) => {
@@ -934,7 +967,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const int32Held = (n, loose = false, seen = new Set()) => {
       if (seen.has(n)) return true
       seen.add(n)
-      if (params.has(n)) return integralEntry(n)
+      if (params.has(n)) return wordEntry(n)
       if (!loose && !locals.has(n)) return ctx.scope.globals.get(n)?.type === 'i32'
       const values = bodyWrites.get(n) ?? NO_WRITES
       return values.length > 0 && (loose || !(moved ??= movedNames()).has(n)) && values.every(v => selects(v, loose, seen))

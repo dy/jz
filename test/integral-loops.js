@@ -1474,6 +1474,40 @@ test('integral loops: a loop over integer parameters and a peel\'s integer segme
   ok(/__bmpx\d/.test(wat(src, { optimize: 'speed' })), 'the channel lift takes the interior segment')
 })
 
+test('integral loops: a count some call hands an integer of no word takes the copy\'s word, one handed a word runs as written', () => {
+  // `(n | 0) - 1` is an integer one below the least int32 where n is it, so the call stores a float
+  // and the parameter is one (narrow/index.js argWasmType: being integer-valued is not an i32
+  // identity). A loop under it counts in the copy's word, behind the test of its ends; a count
+  // every call hands inside a word as written is the emitter's int32, and its loop takes no copy.
+  const prog = (count) => `const W = 60
+    const strip = (d, s, n, g) => { for (let i = 0; i < n; i++) d[i] = s[i] * g; return d[0] }
+    export let main = (nIn) => {
+      const a = new Float64Array(64), b = new Float64Array(64)
+      for (let i = 0; i < 64; i++) a[i] = i * 0.5 + 1
+      return strip(b, a, nIn | 0, 3) + strip(a, b, ${count}, 0.5)
+    }`
+  // [what the second call hands, whether it is a word as written]
+  const rows = [['nIn | 0', true], ['a.length - 1', true], ['(nIn & 63) + 1', true], ['W - 1', true], ['W * 2', true],
+    ['(nIn & 7) * (nIn & 3)', true], ['nIn < 3 ? 3 : nIn & 63', true],
+    ['(nIn | 0) - 1', false], ['(nIn | 0) + 1', false], ['(nIn >>> 1) + 1', false], ['nIn >>> 0', false],
+    ['(nIn | 0) * 2', false], ['-(nIn & 7)', false], ['(nIn | 0) % 7', false]]
+  for (const [count, word] of rows) {
+    const src = prog(count), js = oracle(src)
+    // (an unsigned count of a negative number is billions of trips: those rows take none)
+    const ins = [0, 1, 2, 7, 33, 64, 2.5, ...(count.includes('>>>') ? [] : [-1, -2147483648])]
+    for (const optimize of levels(0, 2, 'speed')) {
+      const got = jz(src, { optimize }).exports
+      for (const n of ins) is(got.main(n), js.main(n), `${count} at ${optimize}: main(${n})`)
+    }
+    if (belowOpt(2)) continue
+    const body = planned(src, 'strip')
+    is(countNodes(body, n => Array.isArray(n) && n[0] === 'for' && n.cold === true), word ? 0 : 1, `${count}: ${word ? 'no copy, the loop runs as written' : 'the loop as written is the cold arm of a copy'}`)
+    const f = funcWat(wat(src, { optimize: 'speed' }), 'strip')
+    is(/\(param \$n (\w+)\)/.exec(f)?.[1], word ? 'i32' : 'f64', `${count}: the parameter is ${word ? 'a word' : 'a float'}`)
+    ok(/v128\.store/.test(f) && /\(local \$i[^\s)]*int\d+ i32\)|\(local \$i i32\)/.test(f), `${count}: the strip lifts over a counter in a word`)
+  }
+})
+
 test('integral loops: a scan whose counter steps inside an index and in a nested run over a byte takes a copy of integer words', () => {
   // A glyph parser's flag scan: `flags[p++] = f`, and a repeat count read from the
   // stream drives an inner loop stepping `p` again.
