@@ -478,24 +478,24 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     if (op === '?:' && e.length === 4) {   // join of both arms, each under its refinement
       visit(x)
-      // (an arm its test rules out from this state never runs, as an `if`'s: the other arm is the value)
-      const thenDead = impossible(x, false), elseDead = !thenDead && impossible(x, true)
+      // An arm its test rules out from this state never runs, as an `if`'s: the other arm is the
+      // value and the state. Asked on a settled pass alone, and both arms walked whatever the answer:
+      // a loop's passes toward its hull take each arm's value and log its step and its reset
+      // (`p = p > 0 ? p - 1 : M - 1` entered at 5 reaches the ring by the arm its first pass rules out).
+      const thenDead = recording && impossible(x, false), elseDead = recording && !thenDead && impossible(x, true)
       const saved = new Map(env)
       // (every `&&` conjunct holds in the then arm, as in an `if`: `i >= 0 && i < a.length ? a[i] : d`;
       // a test that writes keeps its first comparison alone: a later conjunct may move what an earlier one bounded)
-      const rE = elseDead ? null : refine(x, true)
+      const rE = refine(x, true)
       const writes = some(x, n => MUTATE_OPS.has(n[0]))
-      let a = null
-      if (!thenDead) {
-        for (const rT of writes ? [refine(x, false)].filter(Boolean) : refineAll(x)) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
-        a = ev(e[2])
-      }
-      if (elseDead) return a
+      for (const rT of writes ? [refine(x, false)].filter(Boolean) : refineAll(x)) if (!closureWrites.has(rT[0])) env.set(rT[0], rT[1])
+      const a = ev(e[2])
       const afterThen = env
       env = saved
       if (rE) env.set(rE[0], rE[1])
       const b = ev(e[3])
       if (thenDead) return b
+      if (elseDead) { env = afterThen; return a }
       hullInto(afterThen)
       return a && b ? nrJoin(a, b) : null
     }

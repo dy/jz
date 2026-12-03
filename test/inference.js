@@ -1463,9 +1463,12 @@ test('module-global i32-narrowing no longer wraps a bare-escaped compound-assign
 // A module-global Number retains its width across calls; an explicit word
 // accumulator may still keep i32 because every write applies that conversion.
 test('module-global counter widths distinguish Number growth from explicit words', () => {
+  // (a second export reads the binding: one function alone steps it as a local and stores it where it
+  // returns, plan/module-scalars.js, and a binding nothing reads is no global at all)
   const watIdx = compile(`
     let idx = 0
     export let advance = (n) => { for (idx = 0; idx < n; idx++) {} ; return idx }
+    export let at = () => idx
   `, { wat: true })
   const gIdx = watIdx.slice(watIdx.indexOf('(global $idx'), watIdx.indexOf('(global $idx') + 60)
   ok(/\(mut f64\)/.test(gIdx), 'a compared module-global counter preserves its Number magnitude')
