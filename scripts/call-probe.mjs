@@ -37,6 +37,9 @@ const CASES = {
   'sum and last 128': [SUM, 'f(I)', 128],
   'gain 128, the module\'s buffers': [GAIN, 'f(I, O, 0.5)', 128, Float64Array, true],
   'scale in place 128, the module\'s buffer': [SCALE, 'f(I, 0.999)', 128, Float64Array, true],
+  // an export the module also calls: itself, and a kernel a second export runs twice
+  'fib(10), an export that calls itself': ['export let f = (n) => n < 2 ? n : f(n - 1) + f(n - 2)', 'f(10)', 0],
+  'twice 128, a kernel another export calls': ['export let g = (inp, out, k) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] * k }\nexport let f = (inp, out) => { g(inp, out, 0.5); g(out, out, 2) }', 'f(I, O)', 128],
 }
 
 // One case by one tree's compiler (or `node`, the same source as Node's function): ns a call, as JSON on the last line.
