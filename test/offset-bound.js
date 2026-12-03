@@ -105,7 +105,10 @@ test('offset bound: a bound of any kind keeps the loop\'s answers and its conver
   // (`|B| <= 2^31` on B as it is); the forms that take none test no bound
   const text = wat(offsets, { optimize: 'speed' })
   const tests = (name, b) => new RegExp(`f64\\.abs \\(local\\.get \\$${b}\\)`).test(funcWat(text, name))
-  for (const name of ['next', 'incl', 'pair', 'stride', 'word']) ok(tests(name, 'n'), `${name}: versioned on n less its offset`)
+  for (const name of ['next', 'pair', 'stride', 'word']) ok(tests(name, 'n'), `${name}: versioned on n less its offset`)
+  // (`incl` tests an element against undefined, so its export takes any array and has a body a
+  // kind beside the general one: the version is the typed body's, a Float64Array's here)
+  ok(tests('incl$F64$exp', 'n'), 'incl: versioned on n less its offset, in the body of its kind')
   ok(tests('down', 'm'), 'down: versioned on m less its offset')
   for (const name of ['shrink', 'unequal', 'swap']) ok(!tests(name, 'n'), `${name}: no version on n`)
 })
