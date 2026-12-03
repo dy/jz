@@ -654,6 +654,21 @@ test('SIMD gate - a test of two arrays closes the strip by its limit, no branch 
   ok(/v128\.store/.test(w), 'the map lifts')
   const apart = w.search(/\(i32\.or\s+\(i32\.eqz\s+\(i32\.sub/)
   ok(apart > 0 && !/\(if\s*$/.test(w.slice(0, apart)), 'the test is the limit\'s condition, not a branch around the loop')
+  // The write one element ahead of the read: every element read is the one the pass before wrote, a
+  // geometric run down from a[0], which a strip of two lanes would read before its store. The values
+  // tell here (the read ahead of the write, above, is the same in a strip and out of one).
+  const ahead = `export let scale = (d, s, n, g) => { for (let i = 0; i < n; i++) d[i] = s[i] * g; return d[0] }
+  export let main = (nIn) => {
+    const a = new Float64Array(64)
+    for (let i = 0; i < 64; i++) a[i] = i * 0.5 + 1
+    scale(a.subarray(1), a, (nIn | 0) - 1, 0.5)
+    let h = 0
+    for (let i = 0; i < 64; i++) h = h * 1.000001 + a[i]
+    return h
+  }`
+  const js = oracle(ahead), lifted = jzWat(ahead, SIMD_OPT)
+  ok(/v128\.store/.test(lifted.wat), 'the map lifts where the write is ahead too')
+  for (const n of [0, 1, 2, 3, 7, 8, 33, 64]) is(lifted.fresh().exports.main(n), js.main(n), `the write ahead, n=${n}: as Node`)
 })
 
 test('SIMD gate - one array\'s distance branches around the strip, two arrays\' tests are its limit\'s', () => {
