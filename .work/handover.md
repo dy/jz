@@ -1710,3 +1710,23 @@ the points other code observes it (a step with a call between it and its wrap); 
 index that is a Math call; a loop version for parameters that hold integers; a plain host array marshalled an element
 at a time; an index buffer's kind; a result that may be no number. Then the silent cliffs' advisories and the
 reference run.
+
+## Branches of the land-c45 landing (2026-12-04)
+
+```
+9a7fefcc1 kinds   seven commits on the land-c44 head: the host's world apart from the module's
+                   (narrow/param-abi.js splitHostWorld, ahead of the inliners; func-exports.js isProgramExport),
+                   a copy's one-parameter closure with a node of its own (variant.js ownClosures), the tests
+                   and the pins they moved.
+                   Pushed as origin/probe/kinds (the battery). Deleted with its worktree and the probe.
+```
+
+Owed after it, in the order of their worth: the host's world being numbers (the typed contract for an array whose
+elements the program reads as numbers wherever they flow, proved by the summary's demand: pmath's decompose is still
+twice the program with no export, by a scratch array of the module's that the host's world writes; it widens which
+exports refuse a non-array, so the rule goes to the owner first); the arrays a program builds at run time
+(`polytri` 2.36 of C's wasm on the bench's x64 runner, `mapobj` 1.44, `fabrik` 1.24, `threescene` 1.14, with no
+exception to hold them); a module binding's hull at the points other code observes it; a Float32Array's fill with a
+float; an index that is a Math call; a loop version for parameters that hold integers (the perf-fuzz's mixed
+class, 4.37 at its worst seed on x64); a plain host array marshalled an element at a time; an index buffer's kind;
+a result that may be no number. Then the silent cliffs' advisories and the reference run.
