@@ -856,9 +856,17 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
   } })
   // (`read`: a read's index is one too where the summary holds it a Number, a helper's parameter every
   // caller hands a count, a module constant, `i++`. A store's is judged by its spelling alone: a store
-  // past the length grows a plain array, and a typed slot's storage does not grow.)
+  // past the length grows a plain array, and a typed slot's storage does not grow. And a parameter read
+  // by such an index (`wide`) is typed only as one that takes numbers and refuses anything else by name:
+  // an object keyed by numbers, `table[hash(s)]`, is no array for a conversion to read as an empty one.)
+  let wide = false
   function numericIndex(e, read = true) {
-    if (typeof e === 'number' || read && isNumber(e)) return true
+    if (spelled(e, read)) return true
+    if (!read || !isNumber(e)) return false
+    return wide = true
+  }
+  function spelled(e, read) {
+    if (typeof e === 'number') return true
     if (typeof e === 'string') return numericLocals.has(e) || counting.has(e)
     if (!Array.isArray(e)) return false
     const op = e[0]
@@ -932,7 +940,9 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
       used = true
       if (TYPED_WRITE_METHODS.has(node[1][2])) writes = true
       if (node[1][2] !== 'set' && node[1][2] !== 'fill') reads = true
-      if (node[1][2] === 'fill' && numericIndex(node[2])) numericUse = true
+      // (the value by its spelling: a call's arguments are no index for the summary to name the kind of,
+      // and `host.fill(b, 7)` on a host's object read as a fill with 7)
+      if (node[1][2] === 'fill' && numericIndex(node[2], false)) numericUse = true
       for (let i = 2; i < node.length; i++) walk(node[i])
       return
     }
@@ -994,7 +1004,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
   // forces a number, so a string parameter indexed into a concat stays a string.
   // Numeric writes or a proven forwarded receiver supply the same evidence.
   const read = subst(body)
-  const exact = !loose && paramAllUsesNumeric(read, elem, new Set(), !(numericUse || numericStores === true))
+  const exact = !loose && !wide && paramAllUsesNumeric(read, elem, new Set(), !(numericUse || numericStores === true))
   const text = !exact && elemText(read, elem, summary)
   // An array the function computes with takes numbers (the owner's ruling of 2026-12-04): where an
   // element is also handed on as it is (returned, compared with another, stored elsewhere) a number

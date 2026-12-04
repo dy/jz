@@ -921,6 +921,8 @@ const lenAt = (a, i) => a[i].length ?? 0
 export function sizes(v, n) { let s = 0; for (let i = 0; i < n; i++) s += lenAt(v, i) + v[i] * 2; return v[0] }
 export function marks(v, n) { let s = 0; for (let i = 0; i < n; i++) { const c = v[i]; s += c === 'x' ? 1 : c * 2 } return v[0] }
 export function label(v, n) { let s = '', t = 0; for (let i = 0; i < n; i++) { const c = v[i]; s = s + c + ','; t += c * 2 } return s + t }
+const slot = (k) => (k * 7) % 5
+export function lookup(table, k) { return table[slot(k)] * 2 + table[slot(k + 1)] }
 export function below(v, n) { let c = 0, t = 0; for (let i = 0; i < n; i++) { const x = v[i]; if (x < 'm') c++; t += x * 2 } return c + t + v[0] }
 export function tally(v, n) { let m = v[0]; for (let i = 1; i < n; i++) m = m * 2 + v[i]; v[v.length] = m; return v[0] }`
 
@@ -942,6 +944,9 @@ test('call boundary: an array a function computes with holds numbers, and an ele
   // each way the evidence flows: out of a helper's result into a local; through a copy the function keeps to itself and a local
   is(held.tip, '{"t":{"0":"Float64Array"},"s":[0]}', 'tip: computed with through a helper\'s result alone')
   is(held.mean, '{"t":{"0":"Float64Array"},"s":[0]}', 'mean: computed with through a copy and a local')
+  // an index that is a number by what the program computes, not by its spelling: typed as one that takes numbers alone,
+  // never as one converted (an object keyed by numbers is no array for a conversion to read as an empty one)
+  is(held.lookup, '{"t":{"0":"Float64Array"},"s":[0]}', 'lookup: read by a helper\'s result, held to numbers though every use converts')
   // a member asked of an element asks what it is; and an array the function stores into may grow, which typed storage does not
   is(held.sized, '{"t":null,"s":null}', 'sized: a member of an element is asked')
   // (asked through a local, in a helper, by a test against a string, by joining to one, by ordering against one)
@@ -983,6 +988,9 @@ test('call boundary: an array a function computes with holds numbers, and an ele
     refuses(() => exports.tip(['1', '2'], 1), [0, 'tip', 0], '"1"', `tip of strings at ${optimize}`)
     refuses(() => exports.mean([1, '2'], 2), [0, 'mean', 1], '"2"', `mean of a string at ${optimize}`)
     is(exports.sized(['ab', 3], 2), want.sized(['ab', 3], 2), `sized of a string and a number at ${optimize}`)
+    for (const C of [Array, Float64Array, Float32Array]) is(exports.lookup(C.from([3, 1, 4, 1, 5]), 2), want.lookup(C.from([3, 1, 4, 1, 5]), 2), `lookup(${C.name}) at ${optimize}`)
+    throws(() => exports.lookup({ 0: 3, 1: 1, 2: 4, 4: 5 }, 2), /argument 0 of lookup\(\) takes an array of numbers \(got an object\)/, `lookup of an object keyed by numbers is refused by name at ${optimize}`)
+    throws(() => exports.lookup(['3', 1, 4, 1, 5], 2), /argument 0 of lookup\(\) takes an array of numbers, and its element 0 is "3"/, `lookup of a string among the numbers at ${optimize}`)
     for (const name of ['sized2', 'sizes', 'marks', 'label', 'below']) for (const v of [['ab', 3], ['x', 'z'], [4, 5]])
       is(exports[name](v, 2), want[name](v, 2), `${name}(${JSON.stringify(v)}) at ${optimize}`)
     const t1 = [1, 2, 3], t2 = [1, 2, 3]

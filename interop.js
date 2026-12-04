@@ -1808,7 +1808,8 @@ const argKind = (x) => {
 // place and the element's, where a conversion would answer otherwise than JavaScript does for
 // an element the function hands on as it is.
 const numbers = (x, i, name) => {
-  const a = Array.isArray(x) ? x : Array.from(x)
+  if (!Array.isArray(x)) throw new TypeError(`jz: argument ${i} of ${name}() takes an array of numbers (got ${x === null ? 'null' : typeof x === 'object' ? 'an object' : 'a ' + typeof x})`)
+  const a = x
   for (let j = 0; j < a.length; j++) {
     const e = a[j]
     if (typeof e !== 'number') throw new TypeError(`jz: argument ${i} of ${name}() takes an array of numbers, and its element ${j} is ${e === undefined ? (j in a ? 'undefined' : 'a hole') : e === null ? 'null' : typeof e === 'string' ? JSON.stringify(e) : typeof e === 'object' ? 'an object' : 'a ' + typeof e}: ${name}() computes with the elements and hands them on, so none is converted`)
