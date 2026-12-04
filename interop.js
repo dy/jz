@@ -1577,7 +1577,9 @@ export const wrap = (src, state) => {
       // buffer in use: an empty array is copied through none)
       if (bytes !== 0) {
         if (s.view === null || s.view.byteLength !== bytes) s.view = new s.C(buffer(), s.off, len)
-        s.view.set(x)
+        // (a plain array's numbers one by one: the engine's own copy of one into a typed array is the slower)
+        if (s.buf === null) { const v = s.view; for (let i = 0; i < len; i++) v[i] = x[i] }
+        else s.view.set(x)
       }
       s.host = x
       return s.box
@@ -1594,11 +1596,12 @@ export const wrap = (src, state) => {
     }
     const unstage = (copy) => {
       for (let k = 0; k < lanes.length; k++) {
-        const s = lanes[k], x = s.host
+        const s = lanes[k], x = s.host, xb = s.buf
         s.host = null; s.buf = null
         if (x === null || !copy || !s.writes || s.bytes === 0) continue
         if (s.view.byteLength !== s.bytes) s.view = new s.C(buffer(), s.off, s.bytes / s.stride)
-        setPrefix(x, s.view)
+        if (xb === null) { const v = s.view; for (let i = 0; i < x.length && i < v.length; i++) x[i] = v[i] }
+        else setPrefix(x, s.view)
       }
     }
     return Object.defineProperty((a0, a1, a2, a3, a4, a5, a6, a7) => {
@@ -1614,7 +1617,7 @@ export const wrap = (src, state) => {
         else {
           // (its buffer is read once a call and kept by its lane while the call runs: the read is a call of the engine's)
           const xb = x instanceof s.C ? x.buffer : null
-          plain = xb !== null && xb !== b
+          plain = xb !== null ? xb !== b : Array.isArray(x)
           s.buf = xb
           // (one array at two slots, two views that overlap in one buffer: the general path's)
           for (let j = 0; plain && j < i; j++) { const y = a[j], t = at[j]; if (y === x || t !== null && t.buf === xb && meet(x, y)) plain = false }
@@ -1622,7 +1625,9 @@ export const wrap = (src, state) => {
       }
       if (!plain) { a.fill(0); for (let k = 0; k < lanes.length; k++) lanes[k].buf = null; return general(a0, a1, a2, a3, a4, a5, a6, a7) }
       if (epoch !== mem.epoch) { epoch = mem.epoch; for (const s of lanes) { s.cap = -1; s.bytes = -1; s.view = null } }
-      for (let k = 0; k < lanes.length; k++) { const s = lanes[k], x = a[s.i]; if (typeof x !== 'bigint') a[s.i] = stage(s, x) }
+      // (a plain array's element may be no number the slot's kind takes, a BigInt: the lanes are left as no call's)
+      try { for (let k = 0; k < lanes.length; k++) { const s = lanes[k], x = a[s.i]; if (typeof x !== 'bigint') a[s.i] = stage(s, x) } }
+      catch (error) { unstage(false); throw error }
       running()
       let threw = true
       try {

@@ -764,6 +764,8 @@ export let tally = (s, c) => { let n = 0; for (let i = 0; i < s.length; i++) if 
 export let largest = (a) => { let m = a[0]; for (let i = 1; i < a.length; i++) if (a[i] > m) m = a[i]; return m }
 export let lead = (x, n) => { let m = x[0]; for (let i = 1; i < n; i++) if (x[i] > m) m = x[i]; x[0] = m; return x }
 export let wide = (x, a, b, c, d, e, f, g, h) => { for (let i = 0; i < x.length; i++) x[i] = x[i] * a + b; return c + d + e + f + g + h }
+export let bias = (x, k) => { for (let i = 0; i < x.length; i++) x[i] = x[i] * 2 + k; return x }
+export let into = (out, inp, g) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] * g }
 export let doubled = (x, n) => { const t = []; for (let i = 0; i < n; i++) t.push(x[i] * 2); let s = 0; for (let i = 0; i < t.length; i++) s += t[i]; return s }
 `
 const sine = (C, n, k = 0.37) => { const a = new C(n); for (let i = 0; i < n; i++) a[i] = Math.sin(i * k) * 0.9; return a }
@@ -836,9 +838,7 @@ test('call boundary: what is no host array of the slot\'s kind crosses as it did
   // one array at two slots is one array in the module, as it is one in JavaScript
   const twice1 = sine(Float64Array, 16), twice2 = sine(Float64Array, 16)
   general(() => exports.gain(twice1, twice1, 0.5), 'one array at two slots'); want.gain(twice2, twice2, 0.5); is([...twice1], [...twice2], 'one array at two slots')
-  // a plain array and an array of another kind are converted, and take their numbers back
-  const plain1 = [1, 2, 3, 4], plain2 = [1, 2, 3, 4]
-  general(() => exports.scale(plain1, 0.5), 'a plain array'); want.scale(plain2, 0.5); is(plain1, plain2, 'a plain array')
+  // an array of another kind is converted
   const ints = new Int16Array([100, -200, 300])
   is(general(() => exports.peak(ints), 'an array of another kind'), want.peak(ints), 'an array of another kind')
   // a number that is none
@@ -857,6 +857,62 @@ test('call boundary: what is no host array of the slot\'s kind crosses as it did
   // the staged path again, after all of those
   const before = codec.general
   exports.gain(a, o1, 0.25); want.gain(a, o2, 0.25); is([...o1], [...o2], 'a staged call after them'); is(codec.general, before, 'which is staged')
+})
+
+test('call boundary: a plain array crosses through the lanes, its numbers in and back where the body stores', () => {
+  // The call a program makes with the arrays it has: `gain([…], out, 0.5)`. A plain array at a
+  // typed slot took the general path, where the engine makes a typed array of it and the
+  // module a copy of that, with a handle, a mark and two lists a call: 1,224 ns a call of
+  // `gain` over 16 numbers where a Float64Array's takes 75 (an Apple M4, the default level).
+  // Its numbers are copied into the slot's buffer as a typed array's bytes are, one by one, and
+  // back where the body stores: 147.
+  const want = oracle(blocks), { exports, memory } = jz(blocks), codec = codecOf(memory)
+  const lanes = (call, what) => { const before = codec.general; const r = call(); is(codec.general, before, `${what} is staged`); return r }
+  const general = (call, what) => { const before = codec.general; const r = call(); ok(codec.general > before, `${what} takes the general path`); return r }
+  const plain = (n) => Array.from({ length: n }, (_, i) => Math.round(Math.sin(i * 0.37) * 900) / 8)
+  // read alone, stored in place, read and stored apart, beside a typed array either way
+  for (const n of [0, 1, 7, 64, 300]) {
+    is(lanes(() => exports.peak(plain(n)), `peak of ${n}`), want.peak(plain(n)), `peak of ${n}`)
+    const a1 = plain(n), a2 = plain(n)
+    lanes(() => exports.scale(a1, 0.5), `scale of ${n}`); want.scale(a2, 0.5); ok(same(a1, a2), `scale of ${n} stores into the host's array`)
+    const o1 = new Array(n).fill(0), o2 = new Array(n).fill(0)
+    lanes(() => exports.gain(plain(n), o1, 3), `gain of ${n}`); want.gain(plain(n), o2, 3); ok(same(o1, o2), `gain of ${n}`)
+    const t1 = new Float64Array(n), t2 = new Float64Array(n)
+    lanes(() => exports.gain(plain(n), t1, 3), `gain of ${n} into a typed array`); want.gain(plain(n), t2, 3); ok(same(t1, t2), `gain of ${n} into a typed array`)
+    const p1 = new Array(n).fill(0), p2 = new Array(n).fill(0), src = Float64Array.from(plain(n))
+    lanes(() => exports.gain(src, p1, 3), `gain of ${n} from a typed array`); want.gain(src, p2, 3); ok(same(p1, p2), `gain of ${n} from a typed array`)
+  }
+  // an array the call does not store into is left as it is, a hole a hole
+  const holed = [1, 2, 3, 4]; delete holed[1]
+  ok(Number.isNaN(lanes(() => exports.peak(holed), 'an array with a hole')) === Number.isNaN(want.peak(holed)) && !(1 in holed), 'a hole reads as JavaScript reads it, and stays one')
+  // what the body returns of its argument is the host's own array, as JavaScript's is
+  const biased = [3, 9, 4], back = lanes(() => exports.bias(biased, 1), 'an array the body returns')
+  ok(back === biased, 'the array handed is the array returned'); is(biased, want.bias([3, 9, 4], 1), 'with the body\'s stores in it')
+  // a number an element is not: a numeric string as its number, a BigInt refused by the engine, and the next call whole
+  is(lanes(() => exports.peak(['-7', 2, '3.5']), 'numeric strings'), 7, 'a numeric string is its number')
+  throws(() => exports.peak([1, 2n, 3]), TypeError, 'a BigInt among the numbers is refused')
+  throws(() => exports.gain([1, 2, 3], [0, 0n, 0], 2), TypeError, 'and in an array the body stores into')
+  const after = [0, 0, 0]
+  lanes(() => exports.gain([1, 2, 3], after, 2), 'the call after a refusal'); is(after, [2, 4, 6], 'the call after a refusal is whole')
+  const typed = new Float64Array(3)
+  lanes(() => exports.gain(Float64Array.of(1, 2, 3), typed, 2), 'a typed call after it'); is([...typed], [2, 4, 6], 'and so is a typed array\'s')
+  // (the refused call had copied its first array in: a later call that hands that slot a buffer of the
+  // module's own, which is copied nowhere, must not take the refused call's array for its own to store into)
+  const held = [9, 9, 9]
+  throws(() => exports.into(held, [1, 2n, 3], 2), TypeError, 'a BigInt in the second array, the first copied in')
+  held[0] = 1
+  const own = memory.Float64Array(3)
+  lanes(() => exports.into(own, Float64Array.of(5, 6, 7), 2), 'a call into the module\'s own buffer'); is([...memory.read(own)], [10, 12, 14], 'which it stores into')
+  is(held, [1, 9, 9], 'the refused call\'s array is the host\'s alone')
+  // one array at two slots is one array in the module, as it is one in JavaScript: the general path's
+  const twice1 = [1, 2, 3, 4], twice2 = [1, 2, 3, 4]
+  general(() => exports.gain(twice1, twice1, 0.5), 'one plain array at two slots'); want.gain(twice2, twice2, 0.5); is(twice1, twice2, 'one plain array at two slots')
+  // nothing is allocated by such a call
+  const a = plain(64), o = new Array(64).fill(0)
+  exports.gain(a, o, 0.5)
+  const used = memory.used
+  for (let i = 0; i < 64; i++) exports.gain(a, o, 0.5)
+  is(memory.used, used, 'sixty-four calls with plain arrays allocate nothing')
 })
 
 test('call boundary: two views that overlap in one buffer are refused where the body stores into one', () => {
