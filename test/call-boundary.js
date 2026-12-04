@@ -677,9 +677,10 @@ test('call boundary: the helpers an export shares with the module are the module
     export let half = (x) => x * 0.5
     export let third = (x) => x / 3
     export function count(...xs) { return xs.length }
-    export function head(v) { return v[0] + v.length }
+    function edge(v) { return v[v.length - 1] }
+    export function head(v) { return v[0] + edge(v) }
     export function inner(v, n) { return norm(v, n) + sq(v[1]) + deep(v) }
-    export function outer(v, n) { return inner(v, n) + mid(v, n) + tally(...v) + third(n) + count(...v) + cube(v[0]) }
+    export function outer(v, n) { return inner(v, n) + mid(v, n) + tally(...v) + third(n) + count(...v) + cube(v[0]) + edge(v) }
     const seed = [3, 1, 4, 1, 5, 9, 2, 6]
     const first = head(seed)
     export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(sq)[1] + [1, 2, 3].map(cube)[2] + first`
@@ -700,8 +701,10 @@ test('call boundary: the helpers an export shares with the module are the module
     // (the root's call of another root is the host's world's: no call of the module's copy. A copy
     // of its own takes it after the splices, where the root it calls has a typed slot to keep.)
     is(callsOf('inner'), 'deep$own$ norm$host sq$host', 'the export calls the host\'s copies')
-    is(callsOf('outer'), 'count cube$host inner$own$ mid tally third$host', 'and so does the export that calls it')
-    ok(has('head$own'), 'a root the module\'s own code calls as it loads has the module\'s copy')
+    is(callsOf('outer'), 'count cube$host edge$host inner$own$ mid tally third$host', 'and so does the export that calls it')
+    // the module's own code is the module's world: what a root it calls as it loads reaches is the module's too
+    is(callsOf('head$own'), 'edge', 'the copy of a root the module calls as it loads calls the module\'s helper')
+    is(callsOf('head'), 'edge$host', 'and the root the host\'s copy')
     // the host's world alone reaches `last` and `mid`: one body each, calling the host's copies
     ok(!has('last$host') && !has('mid$host'), 'a helper the host\'s world alone reaches is one')
     is(callsOf('mid'), 'last total$host', 'and calls the host\'s copy of what both reach')
