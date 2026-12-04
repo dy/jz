@@ -627,15 +627,20 @@ export function splitHostWorld(programFacts) {
     return [name, copy]
   }))
   const own = copies([...roots].filter(name => ours.has(name)), '$own', 'own-copy')
-  // (a root the host's world calls is one of its copies too, where such a call hands a value of a known kind to
-  // a parameter the host may hand anything: an array the host's world made, a polygon copied out of the host's
-  // and passed to an exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s
-  // number a value of any kind. The root proper is then the host's call alone, whose contract the boundary
-  // settles. A root handed only what its caller was handed is one function for both.)
-  const told = (name) => (sitesOf.get(name) ?? []).some(cs => hostBody(cs.callerFunc) && open.get(name).some(k => {
-    const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
-    return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
-  }))
+  // (a root the host's world calls is one of its copies too, where the copy tells something. A parameter the
+  // host may hand anything, that the body uses as an array: the root proper is then the host's call alone,
+  // whose contract the boundary settles ahead of the inliners. Or such a parameter handed a value of a known
+  // kind by that call: an array the host's world made, a polygon copied out of the host's and passed to an
+  // exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s number a value
+  // of any kind. A root told nothing, a constructor handed the count its caller was handed, is one function.)
+  const told = (name) => {
+    const f = ctx.funcs.map.get(name), frame = frameNode(f), names = f.sig.params.map(q => q.name)
+    if (open.get(name).some(k => paramArrayLike(frame, names[k], new Set(), names, f.sig) != null)) return true
+    return (sitesOf.get(name) ?? []).some(cs => hostBody(cs.callerFunc) && open.get(name).some(k => {
+      const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
+      return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
+    }))
+  }
   const host = copies([...hosts].filter(name => (roots.has(name) ? told(name) : ours.has(name)) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
   if (!own.size && !host.size) return false
   for (const world of [own, host]) {

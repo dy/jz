@@ -716,26 +716,26 @@ test('call boundary: the helpers an export shares with the module are the module
     // what both worlds call: the module keeps the function, the host's world calls its copy
     ok(has('total') && has('total$host') && has('norm') && has('norm$host'), 'a helper both worlds call is two, and one it calls')
     is(callsOf('norm'), 'deep$own total', 'the module\'s calls the module\'s, and its copy of a root')
-    ok(callsOf('norm$host').split(' ').includes('total$host') && !callsOf('norm$host').split(' ').includes('deep$own'), `the copy calls the copy, and no copy of the module's: ${callsOf('norm$host')}`)
+    is(callsOf('norm$host'), 'deep$host total$host', 'the copy calls the copies, the host\'s world\'s copy of a root among them, and none of the module\'s')
     ok(has('sq') && has('sq$host'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
     ok(has('cube') && has('cube$host'), 'and so where the module only takes it as a value, calling it nowhere by name')
     // a root the module calls: the module's calls go to a copy, an export's under another name too
     is(callsOf('run'), 'count half inner$own norm tally', 'the driver calls the module\'s functions, the export\'s copy among them')
     is(callsOf('inner$own'), 'deep$own norm sq', 'the module\'s copy of the export calls the module\'s helpers, and its copy of a root')
-    // (the root's call of another root is the host's world's: no call of the module's copy. Here each
-    // hands the other only what the host handed it, a value of no known kind, so the root called is one
-    // function for both until the splices: a copy of its own takes the call after them, where the root
-    // it calls has a typed slot to keep. A call that hands a root something the host's world made, an
-    // array, a number, goes to that world's copy ahead of the inliners: the library's test above.)
-    is(callsOf('inner'), 'deep$own$ norm$host sq$host', 'the export calls the host\'s copies')
-    is(callsOf('outer'), 'count cube$host edge$host inner$own$ mid tally third$host', 'and so does the export that calls it')
+    // (a root's call of another root is the host's world's, and goes to that world's copy of it where
+    // the root called has a parameter it uses as an array, or is handed a value of a known kind: the
+    // root proper is then the host's call alone, whose contract the boundary settles ahead of the
+    // inliners, and an array the host's world made and handed it is no cell of the host's)
+    is(callsOf('inner'), 'deep$host norm$host sq$host', 'the export calls the host\'s copies, of a root too')
+    is(callsOf('inner$host'), 'deep$host norm$host sq$host', 'as its own copy for that world does')
+    is(callsOf('outer'), 'count cube$host edge$host inner$host mid tally third$host', 'and so does the export that calls it')
     // the module's own code is the module's world: what a root it calls as it loads reaches is the module's too
     is(callsOf('head$own'), 'edge', 'the copy of a root the module calls as it loads calls the module\'s helper')
     is(callsOf('head'), 'edge$host', 'and the root the host\'s copy')
     // the host's world alone reaches `last` and `mid`: one body each, calling the host's copies
     ok(!has('last$host') && !has('mid$host'), 'a helper the host\'s world alone reaches is one')
     is(callsOf('mid'), 'last total$host', 'and calls the host\'s copy of what both reach')
-    ok(!has('outer$own') && !has('outer$host') && !has('inner$host'), 'a root has no copy for the host\'s world where its callers hand it what they were handed, nor one for a module that does not call it')
+    ok(has('inner$host') && !has('outer$own') && !has('outer$host'), 'a root the host\'s world calls has a copy for that world, and one no function calls has none')
     // an export of a number is the module's: a root's call of it is a copy's, the module's the export's
     ok(!has('half$own') && !has('half$host'), 'an export the host hands a number, called by the module, is one')
     ok(has('third') && has('third$host') && !has('third$own'), 'one a root calls has a copy for that call')
@@ -914,6 +914,7 @@ export function words(v, n) { let s = 0; for (let i = 0; i < n; i++) s += typeof
 export function head(v) { return v[0] }
 const one = (v, i) => v[i * 2]
 export function tip(v, n) { const a = one(v, n - 1); return a * 2 > 0 ? a : v[0] }
+export function tipOf(v, n) { return tip(v, n) }
 export function mean(v, n) { const c = []; for (let k = 0; k < n; k++) c[k] = v[k]; let s = 0; for (let i = 0; i < n; i++) { const x = c[i]; s += x * 2 } return s > 0 ? v[0] : s }
 export function sized(v, n) { let s = 0; for (let i = 0; i < n; i++) s += (v[i].length ?? 0) + v[i] * 2; return v[0] }
 export function sized2(v, n) { let s = 0; for (let i = 0; i < n; i++) { const c = v[i]; s += (c.length ?? 0) + c * 2 } return v[0] }
@@ -985,6 +986,8 @@ test('call boundary: an array a function computes with holds numbers, and an ele
     is(exports.words(['ab', 3, 'c'], 3), want.words(['ab', 3, 'c'], 3), `words of strings and numbers at ${optimize}`)
     is(exports.head(['x']), want.head(['x']), `head of a string at ${optimize}`)
     is(exports.tip(sq, 4), want.tip(sq, 4), `tip at ${optimize}`); is(exports.mean(bow, 10), want.mean(bow, 10), `mean at ${optimize}`)
+    is(exports.tipOf(sq, 4), want.tipOf(sq, 4), `tipOf at ${optimize}`)
+    refuses(() => exports.tipOf(['1', '2'], 1), [0, 'tipOf', 0], '"1"', `tipOf of strings at ${optimize}`)
     refuses(() => exports.tip(['1', '2'], 1), [0, 'tip', 0], '"1"', `tip of strings at ${optimize}`)
     refuses(() => exports.mean([1, '2'], 2), [0, 'mean', 1], '"2"', `mean of a string at ${optimize}`)
     is(exports.sized(['ab', 3], 2), want.sized(['ab', 3], 2), `sized of a string and a number at ${optimize}`)
@@ -1009,6 +1012,9 @@ test('call boundary: the contract is settled ahead of the inliners, and a root a
   const text = compile(library, { wat: true })
   const has = (name) => text.includes(`(func $${name}\n`) || text.includes(`(func $${name} `)
   ok(!has('at') && !/call \$at\b/.test(text), 'the helper that reads the host\'s array is spliced')
+  // (and so in an export another export calls with the array it was handed: that call goes to a copy, so the
+  // export proper is the host's call alone and its slot is typed as soon)
+  ok(!has('one') && !/call \$one\b/.test(text), 'an export another export calls is typed ahead too, its helper spliced')
   ok(!/call \$__typed_idx/.test(funcWat(text, 'span', 'span$exp')), 'and reads a Float64Array, asking nothing')
   // What the early pass says of a slot is said again of the facts the plan collects after its sweeps: the
   // parameter is a pointer in its body, narrowed once. (Dropped, it was carried as a number and its pointer
