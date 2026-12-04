@@ -229,7 +229,13 @@ export default function plan(ast, profiler, summarize) {
   if (sweep('typeHostEntries', () => { const f = facts(); return applyExportTypedArrayAbi(f.paramReps, f.callSites, f.addressTakenNames ?? new Set(), false, false) })) ctx.summary = summarize()
   // A function its callers hand arrays of different kinds, a typed array here and a plain one there: a copy
   // for each, so each reads one kind of storage and the plain array keeps its elements' kind.
-  if (ctx.transform.optimize.splitArrayKinds === true && sweep('splitArrayKinds', () => splitArrayKinds(facts()))) ctx.summary = summarize()
+  if (ctx.transform.optimize.splitArrayKinds === true && sweep('splitArrayKinds', () => splitArrayKinds(facts()))) {
+    ctx.summary = summarize()
+    // A copy for one kind decides the tests of that kind its function left open (`if (Array.isArray(o)) o.push(v)`
+    // in the copy a Float64Array takes): folded as the tests the summary decided at first were, with the arm never
+    // taken. (Left standing in a try statement's body, such an arm was emitted for a receiver carried as a pointer.)
+    if (sweep('foldKindTests', foldKindTests)) ctx.summary = summarize()
+  }
   let spliced = false
   sweep('inlineHotInternalCalls', () => (spliced = inlineHotInternalCalls(facts(), ast)))
   // A spliced call's statements are statements of its caller's lists, and its seams
