@@ -572,6 +572,153 @@ test('call boundary: the copy the module calls is the function it would have wit
   }
 })
 
+test('call boundary: the helpers an export shares with the module are the module\'s, the host\'s world calling copies', () => {
+  // A library's exported functions, a second export that drives them. A helper the export calls
+  // with the host's value was the module's helper too: one body, its parameter anything, each
+  // element read behind a test of what it holds (the three below 14 to 24 times slower exported
+  // than not, on an Apple M4 at the speed tier). The host's world calls copies of what both
+  // reach (narrow/param-abi.js splitHostWorld): what the driver runs is then, names apart, what
+  // it runs in the same program with the `export` taken off.
+  if (belowOpt(2)) return
+  const data = `
+    const A = [], B = [], O = []
+    for (let i = 0; i < 64; i++) { A.push(i * 7 % 13 - 6); B.push(i * 5 % 11 - 5); O.push(0) }`
+  const libs = {
+    // (two sites: the loop stays a function, the module's and the host's)
+    'a helper with a loop': [`
+      function dot(v, w, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i] * w[i]; return s }
+      export function proj(v, w, n) { return dot(v, w, n) / (dot(w, w, n) + 1) }`, 'proj(A, B, 64)', ['dot']],
+    'an element through a helper, its index read off a second array': [`
+      const M = 0x0fffffff
+      const vx = (v, ix, s) => v[(ix[s] & M) * 2]
+      const vy = (v, ix, s) => v[(ix[s] & M) * 2 + 1]
+      function cross(i, j, n, v, ix) { let c = 0; for (let k = 0; k < n; k++) { if (k === i || k === j) continue; c += (vx(v, ix, i) - vx(v, ix, k)) * (vy(v, ix, j) - vy(v, ix, k)) } return c }
+      export function twist(v, n) {
+        const ix = new Array(n)
+        for (let i = 0; i < n; i++) ix[i] = n - 1 - i
+        let t = 0
+        for (let i = 0; i + 1 < n; i++) t += cross(i, i + 1, n, v, ix) + cross(i + 1, i, n, v, ix)
+        return t
+      }`, 'twist(A, 32)', []],
+    'an output array': [`
+      function scale(out, v, n, k) { for (let i = 0; i < n; i++) out[i] = v[i] * k; return n }
+      export function both(out, v, n) { return scale(out, v, n, 2) + scale(out, v, n, 0.5) }`, 'both(O, A, 64)', ['scale']],
+    // (a helper that calls itself, and one only the export reaches, which is the host's as it stands)
+    'a helper that calls itself': [`
+      function fold(v, lo, hi) { if (hi - lo < 2) return v[lo]; const mid = (lo + hi) >> 1; return fold(v, lo, mid) - fold(v, mid, hi) }
+      function first(v) { return v[0] }
+      export function ends(v, n) { return fold(v, 0, n) + first(v) }`, 'fold(A, 0, 64) + fold(B, 0, 16)', ['fold']],
+    // (the module's own code calls the export as it loads; an export of numbers alone calls it too)
+    'an export the module calls as it loads': [`
+      function total(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i]; return s }
+      export function mean(v, n) { return total(v, n) / n }
+      const seed = [3, 1, 4, 1, 5, 9, 2, 6]
+      const kept = mean(seed, 8) + mean(seed, 4)
+      export let held = (k) => kept * k + mean(seed, 2) + mean(seed, 6)`, 'mean(A, 64) + mean(B, 32) + kept', ['total', 'mean']],
+  }
+  const drive = (call) => `\n      export let run = (n) => { let t = 0; for (let i = 0; i < n; i++) t += ${call}; return t }`
+  // names apart, a number many functions use (a global of the module's) read where it stands
+  const pooled = (wat) => new Map([...wat.matchAll(/\(global \$(__fc\d+) \w+\s*(\(\w+\.const [^)]*\))\s*\)/g)].map(m => [m[1], m[2]]))
+  const shape = (wat, ...names) => { const k = pooled(wat); return funcWat(wat, ...names).replace(/\(global\.get \$(__fc\d+)\)/g, (all, n) => k.get(n) ?? all).replace(/\$[^\s()]+/g, '$') }
+  // (the driver is an export in both: where the host's functions may throw the module starts itself at an
+  // export's first call, not as it loads, and the code after that call differs: an array the start may have
+  // moved is found again. It calls the same functions beside.)
+  const calls = (text) => [...new Set(text.match(/call \$[^\s()]+/g) ?? [])].map(c => c.replace(/\$own$/, '')).filter(c => c !== 'call $__start' && c !== 'call $__ptr_offset_fwd').sort().join(' ')
+  const defined = (wat) => [...wat.matchAll(/\(func \$([^\s)]+)/g)].map(m => m[1]).filter(n => !n.startsWith('_') && !n.endsWith('$exp'))
+  for (const [label, [lib, call, kept]] of Object.entries(libs)) {
+    const exported = lib + data + drive(call), alone = lib.replace(/export function /g, 'function ') + data + drive(call)
+    for (const optimize of [true, 'speed']) {
+      const mine = compile(exported, { wat: true, optimize }), bare = compile(alone, { wat: true, optimize })
+      // every function of the program with no export is the module's here: an export's under its copy's name
+      const names = defined(bare)
+      for (const name of kept) ok(names.includes(name), `${label}, ${optimize}: ${name} stays a function`)
+      for (const name of names) {
+        if (name === 'run') { is(calls(funcWat(mine, 'run')), calls(funcWat(bare, 'run')), `${label}, ${optimize}: the driver calls what it calls in the program with no export`); continue }
+        const a = shape(mine, name + '$own', name), b = shape(bare, name)
+        ok(a === b, `${label}, ${optimize}: ${name} is the function of the program with no export (${a.length} characters, ${b.length})`)
+      }
+      const want = oracle(exported), got = jz(exported, { optimize }).exports
+      for (const n of [0, 1, 3]) is(got.run(n), want.run(n), `${label}, ${optimize}: run(${n})`)
+    }
+  }
+  // The host's world runs the same program: each export answers as JavaScript does for the
+  // arrays the host hands it, a plain array, a typed one of either width, and the driver after.
+  const of = (C, f) => C.from({ length: 64 }, (_, i) => f(i))
+  for (const optimize of [true, 'speed']) {
+    for (const C of [Array, Float64Array, Float32Array]) {
+      const a = of(C, i => i * 7 % 13 - 6), b = of(C, i => i * 5 % 11 - 5)
+      const run = (label, name, args) => {
+        const src = libs[label][0] + data + drive(libs[label][1]), want = oracle(src), got = jz(src, { optimize }).exports
+        const o1 = args(), o2 = args()
+        is(got[name](...o1), want[name](...o2), `${label}, ${optimize}: ${name}(${C.name})`)
+        ok(o1.every((x, i) => typeof x !== 'object' || same(x, o2[i])), `${label}, ${optimize}: ${name}(${C.name}) leaves the arrays as JavaScript does`)
+        is(got.run(2), want.run(2), `${label}, ${optimize}: run after ${name}(${C.name})`)
+      }
+      run('a helper with a loop', 'proj', () => [a, b, 64])
+      run('an element through a helper, its index read off a second array', 'twist', () => [a, 32])
+      run('an output array', 'both', () => [new C(64), a, 64])
+      run('a helper that calls itself', 'ends', () => [a, 64])
+      run('an export the module calls as it loads', 'mean', () => [a, 64])
+    }
+  }
+  // Which functions are two. A root is an export of the program's the host may hand anything; the
+  // module's world is its own code, the exports that are no roots, a function taken as a value,
+  // and what those call.
+  const two = `
+    function total(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i]; return s }
+    function norm(v, n) { return total(v, n) / n }
+    function last(v, n) { return v[n - 1] }
+    function mid(v, n) { return total(v, n) - last(v, n) }
+    function tally(...xs) { return xs.length }
+    const sq = (x) => x * x
+    function deep(v) { return v[0] }
+    export { deep as bottom }
+    export let half = (x) => x * 0.5
+    export let third = (x) => x / 3
+    export function count(...xs) { return xs.length }
+    export function inner(v, n) { return norm(v, n) + sq(v[1]) + deep(v) }
+    export function outer(v, n) { return inner(v, n) + mid(v, n) + tally(...v) + third(n) + count(...v) }
+    const seed = [3, 1, 4, 1, 5, 9, 2, 6]
+    export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(sq)[1]`
+  {
+    // (each function as written: nothing spliced, nothing the tail merges)
+    const text = compile(two, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } })
+    const has = (name) => text.includes(`(func $${name}\n`) || text.includes(`(func $${name} `)
+    const callsOf = (name) => [...new Set(funcWat(text, name).match(/call \$[^_\s()][^\s()]*/g) ?? [])].map(c => c.slice(6)).sort().join(' ')
+    // what both worlds call: the module keeps the function, the host's world calls its copy
+    ok(has('total') && has('total$host') && has('norm') && has('norm$host'), 'a helper both worlds call is two, and one it calls')
+    is(callsOf('norm'), 'total', 'the module\'s calls the module\'s')
+    is(callsOf('norm$host'), 'total$host', 'the copy calls the copy')
+    ok(has('sq') && has('sq$host'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
+    // a root the module calls: the module's calls go to a copy, an export's under another name too
+    is(callsOf('run'), 'count half inner$own norm tally', 'the driver calls the module\'s functions, the export\'s copy among them')
+    is(callsOf('inner$own'), 'deep$own norm sq', 'the module\'s copy of the export calls the module\'s helpers, and its copy of a root')
+    // (the root's call of another root is the host's world's: no call of the module's copy. A copy
+    // of its own takes it after the splices, where the root it calls has a typed slot to keep.)
+    is(callsOf('inner'), 'deep$own$ norm$host sq$host', 'the export calls the host\'s copies')
+    is(callsOf('outer'), 'count inner$own$ mid tally third$host', 'and so does the export that calls it')
+    // the host's world alone reaches `last` and `mid`: one body each, calling the host's copies
+    ok(!has('last$host') && !has('mid$host'), 'a helper the host\'s world alone reaches is one')
+    is(callsOf('mid'), 'last total$host', 'and calls the host\'s copy of what both reach')
+    ok(!has('outer$own') && !has('outer$host') && !has('inner$host'), 'a root has no copy for the host\'s world, nor one for a module that does not call it')
+    // an export of a number is the module's: a root's call of it is a copy's, the module's the export's
+    ok(!has('half$own') && !has('half$host'), 'an export the host hands a number, called by the module, is one')
+    ok(has('third') && has('third$host') && !has('third$own'), 'one a root calls has a copy for that call')
+    // a function with a rest parameter keeps its one body, an export or not
+    ok(!has('tally$host') && !has('count$own') && !has('count$host'), 'a function with a rest parameter is one')
+  }
+  for (const optimize of [true, 'speed', 0, 'size']) {
+    const want = oracle(two), got = jz(two, { optimize }).exports
+    for (const [name, ...args] of [['run', 3], ['outer', [1, 2, 3, 4], 4], ['inner', new Float32Array([1.5, 2, 3]), 3], ['half', 5], ['third', 9], ['bottom', [4, 5]], ['count', 1, 2, 3], ['outer', new Float64Array([1, 2, 3, 4]), 3], ['inner', [7, 8], 2], ['run', 2]])
+      is(got[name](...args), want[name](...args), `${optimize}: ${name}(${args.map(a => typeof a === 'object' ? a.constructor.name : a).join(', ')})`)
+  }
+  // The copies are the level's to make: the size tier and the level off keep one body of each.
+  const src = libs['a helper with a loop'][0] + data + drive(libs['a helper with a loop'][1])
+  ok(/\(func \$dot\$host/.test(compile(src, { wat: true, optimize: 'speed' })), 'the host\'s world calls a dot of its own at the speed tier')
+  for (const optimize of ['size', 0]) ok(!/\$host/.test(compile(src, { wat: true, optimize })), `no copy at ${optimize}`)
+  ok(!/\$host/.test(compile(src, { wat: true, optimize: { level: 2, splitHostWorld: false } })), 'no copy with the pass off')
+})
+
 // ── Typed lanes ──────────────────────────────────────────────────────────────
 // A block-processing export called with host buffers, `process(inp, out, gain)` once a block:
 // the general path made a copy of each array in the module's memory, a handle, a mark and a

@@ -72,7 +72,9 @@ test('lanes: a callee that writes a field, passes the record on, or is exported 
       export function f() { return len({ x: 2 }) }`,
   }
   for (const [name, src] of Object.entries(cases)) {
-    ok(!/\$lanes/.test(wat(src)), `${name}: no lane sibling`)
+    // (the export is the host's: the function the module calls beside it, where the level makes one
+    // (narrow/param-abi.js splitHostWorld), is the module's alone and takes the lanes)
+    ok(!(name === 'exported' ? /\(func \$len\$lanes/ : /\$lanes/).test(wat(src)), `${name}: no lane sibling`)
     for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), 2, `${name} O${optimize}`)
   }
 })
@@ -100,14 +102,18 @@ test('lanes: a record that may be missing is read where the callee reads it', ()
 })
 
 test('lanes: a site passing an unknown value keeps the record form everywhere', () => {
+  // (the opaque site is the module's own, a value an earlier call kept: a call an export makes with what
+  // the host handed it goes to a copy of the callee where the level makes one, narrow/param-abi.js splitHostWorld)
   const src = `function len(v) { return v.x + v.y }
-    export function g(o) { return len(o) }
+    let held = null
+    export function keep(o) { held = o }
+    export function g() { return len(held) }
     export function f() { return len({ x: 1, y: 1 }) }`
   ok(!/\$lanes/.test(wat(src)), 'one opaque site declines the callee')
   for (const optimize of levels(0, 2, 3)) {
     const m = jz(src, { optimize })
     is(m.exports.f(), 2, `O${optimize}: literal site`)
-    if (!onWasi()) is(m.exports.g({ x: 2, y: 3 }), 5, `O${optimize}: boundary site`)   // wasi: no host objects cross
+    if (!onWasi()) { m.exports.keep({ x: 2, y: 3 }); is(m.exports.g(), 5, `O${optimize}: boundary site`) }   // wasi: no host objects cross
   }
 })
 

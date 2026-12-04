@@ -79,7 +79,8 @@ test('typed length: a field a store, a size or a holder may change keeps its tes
     'a size the walk cannot fix': table('', '(seed & 1) + 300'),
     'a store under a computed name': table('export let g = (k) => { t[k] = new Uint8Array(3); return 1 }'),
     'Object.assign': table('export let g = (n) => { Object.assign(t, { perm: new Uint8Array(n) }); return t.perm.length }'),
-    'a shape without the field': table('export let g = (k) => k > 0 ? sample(k > 9 ? { seed: 1 } : t, k) : 0'),
+    // (its parameter a number by the function's own first read: the call is the module's, beside `f`'s)
+    'a shape without the field': table('export let g = (n) => { const k = n | 0; return k > 0 ? sample(k > 9 ? { seed: 1 } : t, k) : 0 }'),
     'the host': table('export const tt = t'),
   }
   for (const [label, src] of Object.entries(cases)) {

@@ -44,6 +44,16 @@ export const isExportedIn = (funcs, f) => {
 }
 export const isExported = f => isExportedIn(ctx.funcs, f)
 
+/** Whether the program exports `f` under a name of its own, not only as part of the runtime's
+ *  contract with the host (`__jz_…`, a std module's: prepare/handlers.js STD_HOST_EXPORTS). */
+export const isProgramExport = f => {
+  for (const key in ctx.funcs.exports) {
+    const v = ctx.funcs.exports[key]
+    if ((v === f.name || v === true && key === f.name) && !key.startsWith('__jz_')) return true
+  }
+  return false
+}
+
 /** Whether the host may call `f` with values of its own: an export with a
  *  boxed parameter, other than a std contract export the host calls with
  *  primitives only (std/index.js STD_PRIMITIVE_EXPORTS). */

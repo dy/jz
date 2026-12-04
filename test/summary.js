@@ -30,7 +30,7 @@ const layoutFrom = (props) => ctx.schema.list.findLastIndex(s => props.every((p,
 // pin the source's own functions, so the inliner is off (the speed tier splices callees)
 // and so is the record-parameter lane pass (it replaces a field-reading callee).
 // The kinds read here are the summary's own: no source inlining, no clone per argument kind or closure set (a parameter is the join of every call site's argument)
-const summarize = (src) => { compileInProcess(src, { optimize: { level: OPT_LEVEL, sourceInline: false, inlineFns: false, laneRecords: false, valKindClones: false, splitByClosureArgs: false, aliases: false } }); return ctx.summary }
+const summarize = (src) => { compileInProcess(src, { optimize: { level: OPT_LEVEL, sourceInline: false, inlineFns: false, laneRecords: false, valKindClones: false, splitByClosureArgs: false, splitHostWorld: false, aliases: false } }); return ctx.summary }
 
 test('summary: closure queries retain settled object unions through result and own-property projections', () => {
   for (const own of [false, true]) {
@@ -832,7 +832,7 @@ test('summary: array constructions own cells; concat, splice, split, JSON.parse 
   // length, never by the hole: f(0) answers undefined at every level.
   ok(!hasTag(elemOf('f', 'a'), K.ABSENT), `Array(n) a covering loop fills holds no hole at level ${OPT_LEVEL}`)
   for (const level of [0, 1, 2, 3]) {
-    compileInProcess(filled, { optimize: { level, sourceInline: false, inlineFns: false, laneRecords: false, valKindClones: false, splitByClosureArgs: false, aliases: false } })
+    compileInProcess(filled, { optimize: { level, sourceInline: false, inlineFns: false, laneRecords: false, valKindClones: false, splitByClosureArgs: false, splitHostWorld: false, aliases: false } })
     ok(!hasTag(elemOf('f', 'a'), K.ABSENT), `Array(n) a covering loop fills holds no hole at level ${level}, split or not`)
   }
   for (const optimize of levels(0, 1, 2, 3)) {

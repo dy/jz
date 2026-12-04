@@ -14,11 +14,14 @@ import { bindingFlows, flowNumbers, WORD_VALUE } from '../../type/interval-proof
 import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { PTR_ABI_KINDS } from './caller-ctx.js'
-import { isExported } from '../func-exports.js'
+import { isExported, isProgramExport } from '../func-exports.js'
 import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
 import { K, NUMBER, tagOf, core, isNullable } from '../../summary/kind.js'
+import { hasModeledResult, answeredAtCall } from '../../summary/index.js'
+import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
+import { invalidateProgramFactsCache } from '../program-facts.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'
 import { materializeVariant } from '../variant.js'
@@ -544,7 +547,7 @@ export function splitHostEntries(programFacts) {
   }
   let split = false
   for (const func of ctx.funcs.list.slice()) {
-    if (!isExported(func) || func.raw || !func.body || func.rest || func.ownCopyOf || addressTaken?.has(func.name) || !func.sig.params.length) continue
+    if (!isExported(func) || func.raw || !func.body || func.rest || addressTaken?.has(func.name) || !func.sig.params.length) continue
     const sites = sitesOf.get(func.name)
     if (!sites) continue
     const names = func.sig.params.map(q => q.name), body = frameNode(func), own = ctx.summary.at(func.sig)
@@ -557,12 +560,82 @@ export function splitHostEntries(programFacts) {
     if (!told) continue
     // the module's calls go to the copy, the copy's calls of the function among them
     const copy = materializeVariant({ origin: func, name: `${func.name}$own`, kind: 'own-copy', paramReps, eligibleSites: sites, fallback: func })
-    copy.ownCopyOf = func.name
     const twin = twinNodes(func.body, copy.body)
     for (const cs of sites) if (cs.callerFunc === func && twin.has(cs.node)) twin.get(cs.node)[1] = copy.name
     split = true
   }
   return split
+}
+
+/** The host's world and the module's. An exported function the host may hand a value of
+ *  unknown kind (a root) runs on it, and so does every function it calls with it. Where the
+ *  module's own code calls those functions too, one body held the join of both: a helper the
+ *  export hands the host's array and a second export hands an array of numbers read each
+ *  element behind a test of what it holds, in the module's calls as in the host's, and the two
+ *  arrays were one cell to the summary from then on. A function both worlds reach is two. Of a
+ *  root, the module's calls go to a copy (`<name>$own`) and the host keeps the name; of any
+ *  other function, the calls of the host's world go to a copy (`<name>$host`) and the module
+ *  keeps the original. The host's world is the roots, the functions they alone reach and the
+ *  `$host` copies; a call there of a root stays a call of the root, which takes anything
+ *  (splitHostEntries, after the inliners, sends it to a copy where the root's contract asks).
+ *  The module's functions are then called by the module alone, each the function the program
+ *  would have with no host: ahead of the inliners, which count a function's sites, and a copy
+ *  stands where its function does, so the passes that walk the functions in order meet a
+ *  world's as the source wrote them.
+ *  What the two worlds still share is the module's state: a scratch array both write holds
+ *  what the host's world stores there.
+ *  A copy more is bytes, made where the level trades them for speed (`splitHostWorld`). */
+export function splitHostWorld(programFacts) {
+  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
+  const copyable = (f) => !!f.body && !f.raw && !f.rest && !hasModeledResult(f.name) && !answeredAtCall(f.name)
+  // A root: an export of the program's own (the runtime's contract with the host is the runtime's,
+  // whatever it takes) with a parameter its body reads that the summary holds no Number. One taken
+  // as a value is called by callers nothing lists, of either world: it keeps its one body.
+  const roots = new Set()
+  for (const f of ctx.funcs.list) {
+    if (!isProgramExport(f) || !copyable(f) || addressTaken?.has(f.name)) continue
+    const view = ctx.summary.at(f.sig), frame = frameNode(f)
+    if (f.sig.params.some(p => tagOf(view.kindOfExpr(p.name)) !== K.NUMBER && refsName(frame, p.name, REFS_IN_EXPR))) roots.add(f.name)
+  }
+  if (!roots.size) return false
+  // who calls whom ('' the module's own code), and the calls of each function
+  const callees = new Map(), sitesOf = new Map()
+  const listed = (map, key) => { let l = map.get(key); if (!l) map.set(key, l = []); return l }
+  for (const cs of callSites) if (ctx.funcs.map.has(cs.callee)) { listed(callees, cs.callerFunc?.name ?? '').push(cs.callee); listed(sitesOf, cs.callee).push(cs) }
+  const reach = (from) => {
+    const seen = new Set(), todo = from.flatMap(name => callees.get(name) ?? [])
+    while (todo.length) { const name = todo.pop(); if (!seen.has(name)) { seen.add(name); todo.push(...callees.get(name) ?? []) } }
+    return seen
+  }
+  // The module's world starts at its own code, at the exports that are no roots and at a function
+  // taken as a value. (One a table alone reaches is neither world's by this count: it keeps its one
+  // body, and the calls it makes.)
+  const starts = ['']
+  for (const f of ctx.funcs.list) if (!roots.has(f.name) && (isExported(f) || addressTaken?.has(f.name))) starts.push(f.name)
+  const hosts = reach([...roots]), ours = reach(starts)
+  for (const name of starts) ours.add(name)
+  const hostBody = (f) => f != null && (roots.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
+  const touched = new Set()
+  // the copy of `name` for the calls of one world, beside its function
+  const copyFor = (name, suffix, kind, host) => {
+    const f = ctx.funcs.map.get(name), list = ctx.funcs.list
+    const sites = (sitesOf.get(name) ?? []).filter(cs => hostBody(cs.callerFunc) === host)
+    const copy = materializeVariant({ origin: f, name: name + suffix, kind, paramReps, eligibleSites: sites, fallback: f })
+    list.splice(list.indexOf(copy), 1)
+    list.splice(list.indexOf(f) + 1, 0, copy)
+    for (const cs of sites) if (cs.callerFunc?.body) touched.add(cs.callerFunc.body)
+    return copy
+  }
+  const own = new Map(), host = new Map()
+  for (const name of roots) if (ours.has(name)) own.set(name, copyFor(name, '$own', 'own-copy', false))
+  for (const name of hosts) if (!roots.has(name) && ours.has(name) && copyable(ctx.funcs.map.get(name))) host.set(name, copyFor(name, '$host', 'host-world', true))
+  if (!own.size && !host.size) return false
+  // a copy's calls are its world's
+  for (const copies of [own, host])
+    for (const c of copies.values()) walkAst(c.body, { enter: n => { if (n[0] === '()' && typeof n[1] === 'string' && copies.has(n[1])) n[1] = copies.get(n[1]).name } })
+  for (const body of touched) invalidateProgramFactsCache(body)
+  invalidateBodies([...touched])
+  return true
 }
 
 /** Exported parameters used only as numeric array-likes (paramNumericArrayLike)

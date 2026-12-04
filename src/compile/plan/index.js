@@ -38,7 +38,7 @@ import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-in
 import narrowSignatures, {
   specializeBimorphicTyped, specializeValKindDichotomy, speculateTypedParams, refineDynKeys,
   applyJsstringBoundaryCarrierStandalone, seedResultKinds,
-  strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries,
+  strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld,
 } from '../narrow.js'
 
 import { optimizing } from './common.js'
@@ -218,6 +218,10 @@ export default function plan(ast, profiler, summarize) {
   // A parameter called or read through, given different closures by different calls: a copy per set of
   // them, summarized at once: the passes below read each copy's parameter, result and loops by its kinds.
   if (sweep('splitByClosureArgs', () => splitByClosureArgs(facts()))) ctx.summary = summarize()
+  // The host's world apart from the module's: a function an export calls with what the host handed it,
+  // and the module calls too, is a copy for each. Ahead of the inliners, which count a function's sites:
+  // the module's functions are then the ones the program would have with no host among their callers.
+  if (optimizing() && ctx.transform.optimize.splitHostWorld !== false && sweep('splitHostWorld', () => splitHostWorld(facts()))) ctx.summary = summarize()
   let spliced = false
   sweep('inlineHotInternalCalls', () => (spliced = inlineHotInternalCalls(facts(), ast)))
   // A spliced call's statements are statements of its caller's lists, and its seams

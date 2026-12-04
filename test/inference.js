@@ -2714,10 +2714,13 @@ test('dictionary summary: numeric addition retains missing-key semantics without
   is(f('missing'), NaN, 'absence still converts to NaN')
   is(f('add'), 1, 'present after missing')
 
+  // (the dictionary may be one the host handed: an export the module itself calls with it runs,
+  // for the module, on a copy of its own, and tells nothing of what the host's holds)
   const escapingSrc = `
     export let OPCODE = {}, code = 0
     export let register = (nm) => { OPCODE[nm] = code++ }
     export let leak = (o) => o
+    export let adopt = (o) => { OPCODE = leak(o) }
     export let bigOp = (nm) => OPCODE[nm] + 1
     register('add')
     leak(OPCODE)
@@ -2964,10 +2967,12 @@ test('Map summary: numeric addition retains missing-key semantics and escaping f
   is(f('missing'), NaN)
   is(f('add'), 1)
 
+  // (the Map may be one the host handed, as the dictionary above)
   const escaping = `
     export let OPCODE = new Map(), code = 0
     export let register = (nm) => { OPCODE.set(nm, code++) }
     export let leak = (m) => m.size
+    export let adopt = (m) => { OPCODE = m }
     export let bigOp = (nm) => OPCODE.get(nm) + 1
     register('add')
     leak(OPCODE)

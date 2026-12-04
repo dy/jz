@@ -103,8 +103,9 @@ test('growth: past the source budget a kernel loop is unswitched, a loop that ca
     is(m[name](stereo, g), host[name](stereo, g), `${name}(${stereo}, ${g})`)
   is(m.count(), host.count(), 'the calls ahead of the large loops all ran')
   if (belowOpt(2)) return
-  // unswitching's copies alone (test/unswitch-loops.js)
-  const alone = { level: 2, splitLoopKinds: false, versionIntegralLoops: false, specializeLoops: false }
+  // unswitching's copies alone (test/unswitch-loops.js), the exported `tick` a call still: the copy the
+  // exports' loops would call of it (narrow/param-abi.js splitHostWorld) is a function they splice
+  const alone = { level: 2, splitLoopKinds: false, versionIntegralLoops: false, specializeLoops: false, splitHostWorld: false }
   const text = wat(src, { optimize: alone })
   const loops = (name) => (funcWat(text, name).match(/\(loop /g) || []).length
   is(loops('small'), 2, 'a copy for each answer in a function within the budget')

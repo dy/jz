@@ -30,7 +30,7 @@
  * @module compile/variant
  */
 import { ctx } from '../ctx.js'
-import { cloneNode } from '../ast.js'
+import { cloneNode, walkAst } from '../ast.js'
 import { cloneRep } from '../param-reps.js'
 import { createFunction } from '../function.js'
 
@@ -77,6 +77,16 @@ import { createFunction } from '../function.js'
  *   this makes that invariant a checked precondition instead of an assumption.
  * @returns {object} the materialized (or reused) clone func.
  */
+// A closure is known by its parameter node (the summary's `at`, the frame the emitter enters), and
+// one written with a single bare parameter by that parameter's name, which no other closure of the
+// program has: until a function is copied. The copy's closure takes a node of its own, the form
+// `(x) => …` has, so each is read by its own facts (a loop's copies by the kinds its own callers
+// pass, plan/kind-split.js callerView).
+const ownClosures = (body) => {
+  walkAst(body, { enter: (n) => { if (n[0] === '=>' && typeof n[1] === 'string') n[1] = ['()', n[1]] } })
+  return body
+}
+
 export function materializeVariant({
   origin, key, name, kind, sig, body, rest = origin.rest, paramReps, factOverrides, eligibleSites, fallback,
 }) {
@@ -94,7 +104,7 @@ export function materializeVariant({
     // in place (analyze-for-emit's load CSE binds a temp before the first of
     // two reads), and a temp bound for one function must not appear in the
     // body of another whose locals were settled without it.
-    clone = createFunction(cloneName, body !== undefined ? body : cloneNode(origin.body),
+    clone = createFunction(cloneName, body !== undefined ? body : ownClosures(cloneNode(origin.body)),
       // the origin's signature whole: its pointer result (`ptrKind`/`ptrAux`
       // beside an i32 result, narrow/results.js) and every other fact on it,
       // under whatever the caller's `sig` states (its params, an ABI change)

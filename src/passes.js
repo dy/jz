@@ -130,6 +130,7 @@ export const PASS_NAMES = [
   'callChosenFunctions',      // a local holding one of several functions and only called: the choice of direct calls (plan/chosen-calls.js)
   'specializeCalledArgs',     // a parameter only called, given a named function: a copy calling it by name (plan/called-args.js)
   'splitByClosureArgs',       // a parameter called or read through, given different closures by different calls: a copy per set (plan/called-args.js)
+  'splitHostWorld',           // a function an export calls with the host's values, and the module calls too: a copy for each world (narrow/param-abi.js), speed-for-size
   'hoistObjectReads',         // a key a loop reads of an object the function made and only reads: one read where it is made (plan/object-reads.js)
   'hoistSiteReceivers',       // a store's unreadable receiver at a statement's head is read into a local the site then names (plan/site-receivers.js)
   'elementRuns',              // a run of accesses of one array at indexes no range holds: under one test of them, in place (plan/element-runs.js), speed-for-size
