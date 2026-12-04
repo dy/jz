@@ -898,8 +898,9 @@ test('call boundary: a plain array crosses through the lanes, its numbers in and
   lanes(() => exports.gain(Float64Array.of(1, 2, 3), typed, 2), 'a typed call after it'); is([...typed], [2, 4, 6], 'and so is a typed array\'s')
   // (the refused call had copied its first array in: a later call that hands that slot a buffer of the
   // module's own, which is copied nowhere, must not take the refused call's array for its own to store into)
-  const held = [9, 9, 9]
+  const held = ['9', 9, 9]
   throws(() => exports.into(held, [1, 2n, 3], 2), TypeError, 'a BigInt in the second array, the first copied in')
+  ok(held[0] === '9', 'a refused call stores nothing back: the array is as the host made it')
   held[0] = 1
   const own = memory.Float64Array(3)
   lanes(() => exports.into(own, Float64Array.of(5, 6, 7), 2), 'a call into the module\'s own buffer'); is([...memory.read(own)], [10, 12, 14], 'which it stores into')

@@ -1600,7 +1600,7 @@ export const wrap = (src, state) => {
         s.host = null; s.buf = null
         if (x === null || !copy || !s.writes || s.bytes === 0) continue
         if (s.view.byteLength !== s.bytes) s.view = new s.C(buffer(), s.off, s.bytes / s.stride)
-        if (xb === null) { const v = s.view; for (let i = 0; i < x.length && i < v.length; i++) x[i] = v[i] }
+        if (xb === null) { const v = s.view; for (let i = 0; i < v.length; i++) x[i] = v[i] }
         else setPrefix(x, s.view)
       }
     }
