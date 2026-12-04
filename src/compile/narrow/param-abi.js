@@ -762,7 +762,13 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
     const restIdx = func.rest ? func.sig.params.length - 1 : -1
     const slots = []
     func.sig.params.forEach((p, k) => {
-      if (k === restIdx || p.boundaryTyped || p.type !== 'f64' || p.ptrKind != null || p.jsstring || func.defaults?.[p.name] != null) return
+      if (k === restIdx || p.type !== 'f64' || p.ptrKind != null || p.jsstring || func.defaults?.[p.name] != null) return
+      if (p.boundaryTyped) {
+        // (a slot typed ahead of the inliners: the facts are collected anew after the sweeps, and the
+        // parameter's kind is written into those too, with the variants minted then)
+        if (ensureParamRep(paramReps, func.name, k).val !== VAL.TYPED) slots.push({ k, writes: p.boundaryTyped.endsWith('+'), inPlace: !!p.boundaryInPlace, open: false, strict: !!p.boundaryStrict })
+        return
+      }
       const use = paramArrayLike(frameNode(func), p.name, new Set(), func.sig.params.map(q => q.name), func.sig)
       // An element the body stores and reads back observes the element kind. A parameter
       // whose elements are not numbers by the body's own uses is an open slot: typed in the
@@ -775,8 +781,7 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
       if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !use.text))
         slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric, strict: use.strict })
     })
-    // (slots typed ahead of the inliners, `variants` off, take their variants at the first round after)
-    if (!slots.length && !(variants && !func.boundaryVariants && func.sig.params.some(p => p.boundaryTyped))) continue
+    if (!slots.length) continue
     if (variants) mintKindVariants(func, slots, paramReps, callSites)
     for (const target of [func, ...(func.boundaryVariants ?? []).map(v => v.func)]) {
       const kinds = target.boundaryKinds ?? ORIGIN_KINDS
