@@ -20,9 +20,10 @@ const ring = (K) => `let rings = [5, 7, 11].map(n => ({ b: new ${K}(n), p: 0 }))
     return h + rings[2].b.length * 1000 + view.b.length * 100000 }`
 
 for (const K of KINDS) test(`typed length: a field's ${K} answers its count`, () => {
-  const src = ring(K), want = oracle(src).step
+  const src = ring(K)
   for (const optimize of levels(0, 2, 3)) {
-    const { step } = jz(src, { optimize }).exports
+    // (the rings keep their place from call to call: each level's module against a host run of its own)
+    const { step } = jz(src, { optimize }).exports, want = oracle(src).step
     for (const n of [0, 1, 13, 100]) ok(Object.is(step(n), want(n)), `${K} steps=${n} at ${optimize}: ${step(n)} for ${want(n)}`)
   }
 })
