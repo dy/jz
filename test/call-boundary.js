@@ -666,7 +666,7 @@ test('call boundary: the helpers an export shares with the module are the module
   // and what those call.
   const two = `
     function total(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i]; return s }
-    function norm(v, n) { return total(v, n) / n }
+    function norm(v, n) { return total(v, n) / n + deep(v) }
     function last(v, n) { return v[n - 1] }
     function mid(v, n) { return total(v, n) - last(v, n) }
     function tally(...xs) { return xs.length }
@@ -691,8 +691,8 @@ test('call boundary: the helpers an export shares with the module are the module
     const callsOf = (name) => [...new Set(funcWat(text, name).match(/call \$[^_\s()][^\s()]*/g) ?? [])].map(c => c.slice(6)).sort().join(' ')
     // what both worlds call: the module keeps the function, the host's world calls its copy
     ok(has('total') && has('total$host') && has('norm') && has('norm$host'), 'a helper both worlds call is two, and one it calls')
-    is(callsOf('norm'), 'total', 'the module\'s calls the module\'s')
-    is(callsOf('norm$host'), 'total$host', 'the copy calls the copy')
+    is(callsOf('norm'), 'deep$own total', 'the module\'s calls the module\'s, and its copy of a root')
+    ok(callsOf('norm$host').split(' ').includes('total$host') && !callsOf('norm$host').split(' ').includes('deep$own'), `the copy calls the copy, and no copy of the module's: ${callsOf('norm$host')}`)
     ok(has('sq') && has('sq$host'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
     ok(has('cube') && has('cube$host'), 'and so where the module only takes it as a value, calling it nowhere by name')
     // a root the module calls: the module's calls go to a copy, an export's under another name too

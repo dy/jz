@@ -614,22 +614,27 @@ export function splitHostWorld(programFacts) {
   const hosts = reach([...roots]), ours = reach(starts)
   for (const name of starts) ours.add(name)
   const hostBody = (f) => f != null && (roots.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
-  // the copy of `name` for the calls of one world, beside its function
-  const copyFor = (name, suffix, kind, host) => {
+  // Each copy is made of its function as written, beside it; the calls are turned once all are made
+  // (a copy made after would take the turned calls of the body it copies: the host's copy of a
+  // helper that calls a root would call the module's copy of the root).
+  const copies = (names, suffix, kind) => new Map(names.map(name => {
     const f = ctx.funcs.map.get(name), list = ctx.funcs.list
-    const sites = (sitesOf.get(name) ?? []).filter(cs => hostBody(cs.callerFunc) === host)
-    const copy = materializeVariant({ origin: f, name: name + suffix, kind, paramReps, eligibleSites: sites, fallback: f })
+    const copy = materializeVariant({ origin: f, name: name + suffix, kind, paramReps, fallback: f })
     list.splice(list.indexOf(copy), 1)
     list.splice(list.indexOf(f) + 1, 0, copy)
-    return copy
-  }
-  const own = new Map(), host = new Map()
-  for (const name of roots) if (ours.has(name)) own.set(name, copyFor(name, '$own', 'own-copy', false))
-  for (const name of hosts) if (!roots.has(name) && ours.has(name) && copyable(ctx.funcs.map.get(name))) host.set(name, copyFor(name, '$host', 'host-world', true))
+    return [name, copy]
+  }))
+  const own = copies([...roots].filter(name => ours.has(name)), '$own', 'own-copy')
+  const host = copies([...hosts].filter(name => !roots.has(name) && ours.has(name) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
   if (!own.size && !host.size) return false
-  // a copy's calls are its world's
-  for (const copies of [own, host])
-    for (const c of copies.values()) walkAst(c.body, { enter: n => { if (n[0] === '()' && typeof n[1] === 'string' && copies.has(n[1])) n[1] = copies.get(n[1]).name } })
+  for (const world of [own, host]) {
+    for (const [name, copy] of world) {
+      const f = ctx.funcs.map.get(name), sites = (sitesOf.get(name) ?? []).filter(cs => hostBody(cs.callerFunc) === (world === host))
+      materializeVariant({ origin: f, key: copy.name, name: copy.name, kind: world === host ? 'host-world' : 'own-copy', eligibleSites: sites, fallback: f })
+    }
+    // a copy's own calls are its world's
+    for (const copy of world.values()) walkAst(copy.body, { enter: n => { if (n[0] === '()' && typeof n[1] === 'string' && world.has(n[1])) n[1] = world.get(n[1]).name } })
+  }
   return true
 }
 
