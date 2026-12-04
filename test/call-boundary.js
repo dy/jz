@@ -886,7 +886,13 @@ test('call boundary: a plain array crosses through the lanes, its numbers in and
   const holed = [1, 2, 3, 4]; delete holed[1]
   ok(Number.isNaN(lanes(() => exports.peak(holed), 'an array with a hole')) === Number.isNaN(want.peak(holed)) && !(1 in holed), 'a hole reads as JavaScript reads it, and stays one')
   // what the body returns of its argument is the host's own array, as JavaScript's is
-  const biased = [3, 9, 4], back = lanes(() => exports.bias(biased, 1), 'an array the body returns')
+  // (whether an export that hands its array back is a lane's is the level's and the module's to say:
+  // a plain array takes the path a typed array of the slot's kind takes)
+  const staged = (call) => { const before = codec.general; call(); return codec.general === before }
+  const viaTyped = staged(() => exports.bias(Float64Array.of(3, 9, 4), 1))
+  let back
+  const biased = [3, 9, 4], viaPlain = staged(() => { back = exports.bias(biased, 1) })
+  is(viaPlain, viaTyped, 'an array the body returns takes the path a typed array takes')
   ok(back === biased, 'the array handed is the array returned'); is(biased, want.bias([3, 9, 4], 1), 'with the body\'s stores in it')
   // a number an element is not: a numeric string as its number, a BigInt refused by the engine, and the next call whole
   is(lanes(() => exports.peak(['-7', 2, '3.5']), 'numeric strings'), 7, 'a numeric string is its number')
