@@ -6608,6 +6608,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     // `+` and `+=` convert a number, a boolean or a nullish operand and concatenate a string; against a string operand the other is a string.
     if (op === '+=' && typeof n[1] === 'string' && keyOf(n[1]) !== null && strung.has(keyOf(n[1]))) { useOf(n[1], STR); useOf(n[2], STR); return }
+    // (a value joined to a string, or ordered against one, is asked what it is: it may be a string itself)
+    if ((op === '+' || op === '+=' || op === '<' || op === '<=' || op === '>' || op === '>=') && n.length === 3) { if (isStringExpr(n[2])) noteValue(asked, n[1]); if (isStringExpr(n[1])) noteValue(asked, n[2]) }
     if (op === '+=') { const str = isStringExpr(n[1]) || isStringExpr(n[2]), num = tagOf(core(kindOfExpr(n[1]))) === K.NUMBER && tagOf(core(kindOfExpr(n[2]))) === K.NUMBER; useOf(n[1], str ? OTHER : num ? NUM : COMPAT); useOf(n[2], str ? OTHER : num ? NUM : COMPAT); return }
     // Beside a BigInt operand ToNumeric completes only for a BigInt (kind.js
     // arith): a Number there throws, so the read converts nothing.

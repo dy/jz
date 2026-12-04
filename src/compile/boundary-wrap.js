@@ -131,7 +131,7 @@ export function synthesizeBoundaryWrappers() {
       if (paramIsI64(p)) i64Params.push(i)
       if (p.boundaryTyped) (typedSlots ??= {})[String(i)] = p.boundaryTyped
       // A plain array the body may store into: its elements are copied back.
-      else if (p.boundaryI64 && func.body && paramArrayWritten(frameNode(func), p.name)) (typedSlots ??= {})[String(i)] = 'Array+'
+      else if (p.boundaryI64 && func.body && (p.written ?? paramArrayWritten(frameNode(func), p.name))) (typedSlots ??= {})[String(i)] = 'Array+'
       if (p.boundaryInPlace) (inPlaceSlots ??= []).push(i)
       if (p.boundaryStrict) (strictSlots ??= []).push(i)
       if (representationHostBoxesParam(ctx, func, i)) {

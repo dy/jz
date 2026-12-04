@@ -1047,8 +1047,9 @@ test('summary: flow facts unwind across branches and reset across functions', ()
 })
 
 test('summary: a binding is keyed by its function; a specialized variant has its own kinds', () => {
+  // (the split of typed constructors alone, where a function has no copy for each kind of array, test/array-kinds.js)
   compileInProcess(`const sum = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s }
-    export const f = () => sum(new Float32Array(4)) + sum(new Float64Array(4))`)
+    export const f = () => sum(new Float32Array(4)) + sum(new Float64Array(4))`, { optimize: { level: OPT_LEVEL, splitArrayKinds: false } })
   const variants = ctx.funcs.list.filter(fn => fn.name.startsWith('sum$'))
   is(variants.length, 2, 'the bimorphic typed split made two variants')
   const ctors = variants.map(fn => ctx.summary.at(fn.sig).typedCtorOf(fn.sig.params[0].name)).sort()
@@ -1570,8 +1571,9 @@ test('summary: carrier narrowing reuses semantics; typed ingress invalidates the
     ['export function f(x) { return (x + 1) | 0 }', 1, 'f', 'i32', [0, 2147483647, -1]],
     ['function make(n) { return new Float64Array(n) } export function f(n) { return make(n).length }',
       1, 'make', 'ptr', [0, 3, 0]],
+    // (a typed export contract is settled ahead of the inliners and the summary taken with it, then again of the program the sweeps left)
     ['export function f(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s }',
-      2, 'f', null, [[], [1.5, -2, 8], []]],
+      3, 'f', null, [[], [1.5, -2, 8], []]],
   ]
   // Reuse a compile session in A → A → B order, then come back to A. A carrier
   // changes no kind; a typed export contract changes the incoming JS values.

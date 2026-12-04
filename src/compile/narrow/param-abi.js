@@ -15,7 +15,7 @@ import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { PTR_ABI_KINDS } from './caller-ctx.js'
 import { isExported, isProgramExport } from '../func-exports.js'
-import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, isListLit } from '../param-numeric.js'
+import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, paramArrayWritten, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
 import { K, NUMBER, UNKNOWN, tagOf, paramOf, core, isNullable } from '../../summary/kind.js'
@@ -591,11 +591,12 @@ export function splitHostWorld(programFacts) {
   // A root: an export of the program's own (the runtime's contract with the host is the runtime's,
   // whatever it takes) with a parameter its body reads that the summary holds no Number. One taken
   // as a value is called by callers nothing lists, of either world: it keeps its one body.
-  const roots = new Set()
+  const roots = new Set(), open = new Map()   // (`open`: a root's parameters of no known kind, the host's to say, by position)
   for (const f of ctx.funcs.list) {
     if (!isProgramExport(f) || !copyable(f) || addressTaken?.has(f.name)) continue
-    const view = ctx.summary.at(f.sig), frame = frameNode(f)
-    if (f.sig.params.some(p => tagOf(view.kindOfExpr(p.name)) !== K.NUMBER && refsName(frame, p.name, REFS_IN_EXPR))) roots.add(f.name)
+    const view = ctx.summary.at(f.sig), frame = frameNode(f), kindOf = (p) => refsName(frame, p.name, REFS_IN_EXPR) ? tagOf(view.kindOfExpr(p.name)) : K.NUMBER
+    if (f.sig.params.some(p => kindOf(p) !== K.NUMBER)) roots.add(f.name)
+    open.set(f.name, f.sig.params.map((p, k) => kindOf(p) === K.ANY ? k : -1).filter(k => k >= 0))
   }
   if (!roots.size) return false
   // who calls whom ('' the module's own code), and the calls of each function
@@ -626,10 +627,16 @@ export function splitHostWorld(programFacts) {
     return [name, copy]
   }))
   const own = copies([...roots].filter(name => ours.has(name)), '$own', 'own-copy')
-  // (a root the host's world calls is one of its copies too: the root proper is then the host's call alone,
-  // whose contract the boundary settles, and an array the host's world made and handed the root, a polygon
-  // copied out of the host's and passed to an exported `reverse`, is not one cell with whatever the host may hand it)
-  const host = copies([...hosts].filter(name => (roots.has(name) || ours.has(name)) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
+  // (a root the host's world calls is one of its copies too, where such a call hands a value of a known kind to
+  // a parameter the host may hand anything: an array the host's world made, a polygon copied out of the host's
+  // and passed to an exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s
+  // number a value of any kind. The root proper is then the host's call alone, whose contract the boundary
+  // settles. A root handed only what its caller was handed is one function for both.)
+  const told = (name) => (sitesOf.get(name) ?? []).some(cs => hostBody(cs.callerFunc) && open.get(name).some(k => {
+    const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
+    return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
+  }))
+  const host = copies([...hosts].filter(name => (roots.has(name) ? told(name) : ours.has(name)) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
   if (!own.size && !host.size) return false
   for (const world of [own, host]) {
     for (const [name, copy] of world) {
@@ -669,10 +676,14 @@ export function splitArrayKinds(programFacts) {
     if (known !== undefined) return known
     const view = ctx.summary.at(cs.callerFunc?.sig), kd = a == null ? null : view.kindOfExpr(a)
     if (kd == null || isNullable(kd)) return null
-    if (tagOf(kd) === K.TYPED) return view.typedCtorOfExpr(a)?.replace(/^new\./, '') ?? null
+    // (a view and an array that owns its storage are one kind: the summary joins them, the bit read at run time)
+    if (tagOf(kd) === K.TYPED) return view.typedCtorOfExpr(a)?.replace(/^new\.|\.view$/g, '') ?? null
     return tagOf(kd) === K.ARRAY && paramOf(kd) !== UNKNOWN ? 'Array' : null
   }
-  const copyable = (f) => !!f.body && !f.raw && !f.rest && !isExported(f) && !addressTaken?.has(f.name) && !hasModeledResult(f.name) && !answeredAtCall(f.name)
+  // (a function that makes closures keeps its one body: a copy's closures are other closures, and a field
+  // that held one, called directly, would hold one of two and call through the table)
+  const makes = (f) => { let any = false; walkAst(f.body, { enter: (n) => { if (n[0] === '=>') any = true; if (any) return false } }); return any }
+  const copyable = (f) => !!f.body && !f.raw && !f.rest && !isExported(f) && !addressTaken?.has(f.name) && !hasModeledResult(f.name) && !answeredAtCall(f.name) && !makes(f)
   let split = false
   for (const todo = ctx.funcs.list.slice(); todo.length;) {
     const func = todo.shift(), sites = sitesOf.get(func.name)
@@ -734,11 +745,13 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
   for (const cs of callSites) calledInside.add(cs.callee)
   // What the program computes with (paramArrayLike's `strict`) is asked once, of the program as the first
   // call here meets it, ahead of the inliners: the plan's own loop copies ask a value's kind too, and what
-  // the host may hand an export must not turn on which of them a level makes.
+  // the host may hand an export must not turn on which of them a level makes. So is whether the body may
+  // store into an array it is handed (`written`, what the host copies back: boundary-wrap.js), which a loop's
+  // copies made the judgement say of an array nothing writes, at the levels that copy loops.
   for (const func of ctx.funcs.list) {
     if (!isExported(func) || !func.body || func.raw) continue
-    const view = ctx.summary.at(func.sig)
-    for (const p of func.sig.params) p.computes ??= view.computesElements(p.name)
+    const view = ctx.summary.at(func.sig), frame = frameNode(func)
+    for (const p of func.sig.params) { p.computes ??= view.computesElements(p.name); p.written ??= paramArrayWritten(frame, p.name) }
   }
   // A copy: minting appends the variants, typed here with their origin.
   for (const func of ctx.funcs.list.slice()) {

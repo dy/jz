@@ -1003,7 +1003,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
   // flow, and nowhere asks what one is (summary/index.js `computed`, `asked`): read off the
   // parameter, where the boundary's pass wrote it once (narrow/param-abi.js). Held to an array
   // the body only reads: one it stores into may grow.
-  const strict = !exact && !text && !writes && scope?.params?.find(p => p.name === name)?.computes === true
+  const strict = !exact && !writes && scope?.params?.find(p => p.name === name)?.computes === true
   return { writes, reads, numeric: exact || strict, strict, text }
 }
 

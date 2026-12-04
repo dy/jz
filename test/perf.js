@@ -1575,7 +1575,8 @@ test('codegen: receiver proven ARRAY-or-TYPED across disagreeing call sites drop
       }
       return acc
     }
-  `, { wat: true, optimize: 2 })
+  // (the one body for both kinds: where each kind's callers have a copy of the helper, test/array-kinds.js, neither asks)
+  `, { wat: true, optimize: { level: 2, splitArrayKinds: false } })
   ok((wat.match(/\$__typed_idx/g) || []).length >= 1,
     'still takes the lean typed-index read')
   RECV_ARR_TYPED = wat

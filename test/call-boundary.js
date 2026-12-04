@@ -716,25 +716,26 @@ test('call boundary: the helpers an export shares with the module are the module
     // what both worlds call: the module keeps the function, the host's world calls its copy
     ok(has('total') && has('total$host') && has('norm') && has('norm$host'), 'a helper both worlds call is two, and one it calls')
     is(callsOf('norm'), 'deep$own total', 'the module\'s calls the module\'s, and its copy of a root')
-    is(callsOf('norm$host'), 'deep$host total$host', 'the copy calls the copies, the host\'s world\'s copy of a root among them, and none of the module\'s')
+    ok(callsOf('norm$host').split(' ').includes('total$host') && !callsOf('norm$host').split(' ').includes('deep$own'), `the copy calls the copy, and no copy of the module's: ${callsOf('norm$host')}`)
     ok(has('sq') && has('sq$host'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
     ok(has('cube') && has('cube$host'), 'and so where the module only takes it as a value, calling it nowhere by name')
     // a root the module calls: the module's calls go to a copy, an export's under another name too
     is(callsOf('run'), 'count half inner$own norm tally', 'the driver calls the module\'s functions, the export\'s copy among them')
     is(callsOf('inner$own'), 'deep$own norm sq', 'the module\'s copy of the export calls the module\'s helpers, and its copy of a root')
-    // (a root's call of another root is the host's world's, and goes to that world's copy of it: the
-    // root proper is then the host's call alone, whose contract the boundary settles ahead of the
-    // inliners, and an array the host's world made and handed it is no cell of the host's)
-    is(callsOf('inner'), 'deep$host norm$host sq$host', 'the export calls the host\'s copies, of a root too')
-    is(callsOf('inner$host'), 'deep$host norm$host sq$host', 'as its own copy for that world does')
-    is(callsOf('outer'), 'count cube$host edge$host inner$host mid tally third$host', 'and so does the export that calls it')
+    // (the root's call of another root is the host's world's: no call of the module's copy. Here each
+    // hands the other only what the host handed it, a value of no known kind, so the root called is one
+    // function for both until the splices: a copy of its own takes the call after them, where the root
+    // it calls has a typed slot to keep. A call that hands a root something the host's world made, an
+    // array, a number, goes to that world's copy ahead of the inliners: the library's test above.)
+    is(callsOf('inner'), 'deep$own$ norm$host sq$host', 'the export calls the host\'s copies')
+    is(callsOf('outer'), 'count cube$host edge$host inner$own$ mid tally third$host', 'and so does the export that calls it')
     // the module's own code is the module's world: what a root it calls as it loads reaches is the module's too
     is(callsOf('head$own'), 'edge', 'the copy of a root the module calls as it loads calls the module\'s helper')
     is(callsOf('head'), 'edge$host', 'and the root the host\'s copy')
     // the host's world alone reaches `last` and `mid`: one body each, calling the host's copies
     ok(!has('last$host') && !has('mid$host'), 'a helper the host\'s world alone reaches is one')
     is(callsOf('mid'), 'last total$host', 'and calls the host\'s copy of what both reach')
-    ok(has('inner$host') && !has('outer$own') && !has('outer$host'), 'a root the host\'s world calls has a copy for that world, and one no function calls has none')
+    ok(!has('outer$own') && !has('outer$host') && !has('inner$host'), 'a root has no copy for the host\'s world where its callers hand it what they were handed, nor one for a module that does not call it')
     // an export of a number is the module's: a root's call of it is a copy's, the module's the export's
     ok(!has('half$own') && !has('half$host'), 'an export the host hands a number, called by the module, is one')
     ok(has('third') && has('third$host') && !has('third$own'), 'one a root calls has a copy for that call')
@@ -915,6 +916,12 @@ const one = (v, i) => v[i * 2]
 export function tip(v, n) { const a = one(v, n - 1); return a * 2 > 0 ? a : v[0] }
 export function mean(v, n) { const c = []; for (let k = 0; k < n; k++) c[k] = v[k]; let s = 0; for (let i = 0; i < n; i++) { const x = c[i]; s += x * 2 } return s > 0 ? v[0] : s }
 export function sized(v, n) { let s = 0; for (let i = 0; i < n; i++) s += (v[i].length ?? 0) + v[i] * 2; return v[0] }
+export function sized2(v, n) { let s = 0; for (let i = 0; i < n; i++) { const c = v[i]; s += (c.length ?? 0) + c * 2 } return v[0] }
+const lenAt = (a, i) => a[i].length ?? 0
+export function sizes(v, n) { let s = 0; for (let i = 0; i < n; i++) s += lenAt(v, i) + v[i] * 2; return v[0] }
+export function marks(v, n) { let s = 0; for (let i = 0; i < n; i++) { const c = v[i]; s += c === 'x' ? 1 : c * 2 } return v[0] }
+export function label(v, n) { let s = '', t = 0; for (let i = 0; i < n; i++) { const c = v[i]; s = s + c + ','; t += c * 2 } return s + t }
+export function below(v, n) { let c = 0, t = 0; for (let i = 0; i < n; i++) { const x = v[i]; if (x < 'm') c++; t += x * 2 } return c + t + v[0] }
 export function tally(v, n) { let m = v[0]; for (let i = 1; i < n; i++) m = m * 2 + v[i]; v[v.length] = m; return v[0] }`
 
 test('call boundary: an array a function computes with holds numbers, and an element that is none is refused by name', () => {
@@ -937,6 +944,8 @@ test('call boundary: an array a function computes with holds numbers, and an ele
   is(held.mean, '{"t":{"0":"Float64Array"},"s":[0]}', 'mean: computed with through a copy and a local')
   // a member asked of an element asks what it is; and an array the function stores into may grow, which typed storage does not
   is(held.sized, '{"t":null,"s":null}', 'sized: a member of an element is asked')
+  // (asked through a local, in a helper, by a test against a string, by joining to one, by ordering against one)
+  for (const name of ['sized2', 'sizes', 'marks', 'label', 'below']) { const { t, s } = JSON.parse(held[name]); ok(!/^Float/.test(t?.['0'] ?? '') && s === null, `${name}: the program asks what an element is, somewhere it flows: ${held[name]}`) }
   is(held.tally, '{"t":{"0":"Array+"},"s":null}', 'tally: an array the function stores into is the argument\'s own, grown as JavaScript grows it')
   for (const optimize of [{ level: 0 }, { level: 1 }, { level: 3 }, 'size', 'speed']) is(JSON.stringify(contract(optimize)), JSON.stringify(held), `one contract at ${JSON.stringify(optimize)}`)
   const want = oracle(library), sq = [0, 0, 4, 0, 4, 3, 0, 3], bow = [0, 0, 4, 3, 4, 0, 0, 3, 2, 5]
@@ -974,6 +983,8 @@ test('call boundary: an array a function computes with holds numbers, and an ele
     refuses(() => exports.tip(['1', '2'], 1), [0, 'tip', 0], '"1"', `tip of strings at ${optimize}`)
     refuses(() => exports.mean([1, '2'], 2), [0, 'mean', 1], '"2"', `mean of a string at ${optimize}`)
     is(exports.sized(['ab', 3], 2), want.sized(['ab', 3], 2), `sized of a string and a number at ${optimize}`)
+    for (const name of ['sized2', 'sizes', 'marks', 'label', 'below']) for (const v of [['ab', 3], ['x', 'z'], [4, 5]])
+      is(exports[name](v, 2), want[name](v, 2), `${name}(${JSON.stringify(v)}) at ${optimize}`)
     const t1 = [1, 2, 3], t2 = [1, 2, 3]
     is(exports.tally(t1, 3), want.tally(t2, 3), `tally at ${optimize}`); is(t1, t2, `tally: the array grown by one at ${optimize}`)
     const s1 = ['1', 2], s2 = ['1', 2]

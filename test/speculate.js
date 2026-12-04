@@ -86,7 +86,8 @@ const P = mk(16)
 const sum = (tw, n) => { let s = 0; for (let i = 0; i < n; i++) s += tw[i]; return s }
 export let fast = (n) => sum(P.tw, n)
 export let slow = (n) => { const a = [1, 2, 3, 4]; return sum(a, n) }`
-  const w = compile(src, opts)
+  // (the guard's own case: where a function has a copy for each kind its callers hand, test/array-kinds.js, none is guarded)
+  const w = compile(src, { ...opts, optimize: { ...opts.optimize, splitArrayKinds: false } })
   ok(w.includes('$sum$spec'), 'clone exists despite the mixed site (guard handles it)')
   const { exports } = jz(src)
   is(exports.fast(16), 120)   // Σ 0..15 — typed fast path
