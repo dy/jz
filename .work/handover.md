@@ -1743,3 +1743,25 @@ Owed after it: as after land-c45, less the plain host array's crossing at a type
 the host's arrays being numbers (asked in the report of 2026-12-04): the host's direct calls of pmath's polygon
 functions are 4 to 8 times Node's (scratchpad poly6.mjs: triangulating a comb 11.8 us where 2.6, decomposing a gear
 10.3 where 1.3), and neither landing changes them.
+
+## Branches of the land-c47 landing (2026-12-04)
+
+```
+b1a920b55 rule    eight commits on the land-c46 head (the first, 57169c0f6, cut as `reset` and landed with the rest):
+                   the seeded solve's reset; the owner's ruling of 2026-12-04 (an array a function computes with holds
+                   numbers, a non-number element refused by name: param-numeric.js `strict`, the summary's `computed`
+                   and `asked`, interop `numbers`); the contract ahead of the inliners (`typeHostEntries`); a root the
+                   host's world calls copied for it where the copy tells something; `splitArrayKinds`, a copy of a
+                   function for each kind of array its callers hand it. Pushed as origin/probe/rule (the battery).
+                   Deleted with its worktrees (rule, rule-m, reset) and the probe.
+c747a67a5 grow    two commits on rule's second commit, NOT LANDED, kept: a plain array a typed slot's body stores past
+                   the length of runs a body that takes it as it comes (`:Array`, `g` of jz:i64exp, interop
+                   kindDispatch's `grown`). To be put on main after this landing; its conflicts are in param-abi.js's
+                   marking loop and param-numeric.js's store handler.
+```
+
+Owed after it, in order: the growth fix (`grow`: `fill([], 4)` leaves the host's array empty on v1.0.4 and main); then
+what the host's direct calls of a library still cost (an `Array+` output through the general path, a result of arrays
+decoded array by array); then polytri's own loop, which is phase 12's "an index no range bounds": the elements of an
+index array held to their range under a flag bit, and one test against the length where a loop uses them. The phases
+12 to 16 and 11 stand as the plan has them: none was closed by this landing.
