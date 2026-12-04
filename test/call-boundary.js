@@ -720,6 +720,21 @@ test('call boundary: the helpers an export shares with the module are the module
     for (const [name, ...args] of [['run', 3], ['outer', [1, 2, 3, 4], 4], ['inner', new Float32Array([1.5, 2, 3]), 3], ['half', 5], ['third', 9], ['bottom', [4, 5]], ['head', [6, 7, 8]], ['count', 1, 2, 3], ['outer', new Float64Array([1, 2, 3, 4]), 3], ['inner', [7, 8], 2], ['run', 2]])
       is(got[name](...args), want[name](...args), `${optimize}: ${name}(${args.map(a => typeof a === 'object' ? a.constructor.name : a).join(', ')})`)
   }
+  // What the host may hand an export is one thing at every level, the copies made or not: the same
+  // answer, or the same refusal, for a string, an array of strings, nothing, an object of indexes.
+  const said = (f) => { try { const r = f(); return typeof r === 'number' ? String(r) : JSON.stringify(r) } catch (e) { return `${e.constructor.name}: ${e.message}` } }
+  const handed = [
+    [two, [['inner', 'abc', 3], ['inner', ['1', '2', '3'], 3], ['outer', 'abcd', 2], ['head', 'ab'], ['head', [1, 'x']], ['bottom', 'q'], ['inner', null, 1], ['half', '4'], ['inner', { 0: 1, 1: 2, length: 2 }, 2]]],
+    [libs['a helper with a loop'][0] + data + drive(libs['a helper with a loop'][1]), [['proj', 'abc', [1, 2, 3], 3], ['proj', ['1', '2'], ['3', '4'], 2], ['proj', [1, 2], 'ab', 2], ['proj', null, [1], 1]]],
+    [libs['an output array'][0] + data + drive(libs['an output array'][1]), [['both', [0, 0], 'ab', 2], ['both', 'xy', [1, 2], 2], ['both', [0, 0], ['3', '4'], 2]]],
+  ]
+  for (const [src, calls] of handed) {
+    const at = [0, 1, 2, 'speed', 'size'].map(optimize => jz(src, { optimize }).exports)
+    for (const [name, ...args] of calls) {
+      const answers = at.map(e => said(() => e[name](...args.map(a => Array.isArray(a) ? a.slice() : a))))
+      ok(answers.every(a => a === answers[0]), `${name}(${JSON.stringify(args).slice(1, -1)}) is one answer at every level: ${[...new Set(answers)].join(' | ')}`)
+    }
+  }
   // The copies are the level's to make: the size tier and the level off keep one body of each.
   const src = libs['a helper with a loop'][0] + data + drive(libs['a helper with a loop'][1])
   ok(/\(func \$dot\$host/.test(compile(src, { wat: true, optimize: 'speed' })), 'the host\'s world calls a dot of its own at the speed tier')
