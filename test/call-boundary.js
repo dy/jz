@@ -885,6 +885,119 @@ test('call boundary: what is no host array of the slot\'s kind crosses as it did
   exports.gain(a, o1, 0.25); want.gain(a, o2, 0.25); is([...o1], [...o2], 'a staged call after them'); is(codec.general, before, 'which is staged')
 })
 
+// The owner's ruling of 2026-12-04: an array parameter the function does arithmetic on takes
+// numbers, and a non-number element is refused by name. A parameter was typed only where every
+// use of an element converts it, so that the conversion at entry is JavaScript's own; one use
+// that hands an element on as it is (returned, compared with another, copied into an array the
+// function returns) left the parameter anything, and the whole function the dynamic path's: a
+// geometry library's `triangulate(out, vertices, n)` called by the host ran 5 times Node's time.
+// Such a parameter is typed too, where the program computes with its elements somewhere they
+// flow and nowhere asks what one is (the summary's evidence, src/summary/index.js `computed`
+// and `asked`), and the host refuses an element that is no number instead of converting it.
+const library = `
+const M = 0x0fffffff
+const at = (v, idx, s) => v[(idx[s] & M) * 2]
+function cross(ax, ay, bx, by) { return ax * by - ay * bx }
+export function area(v, n) { let a = 0; for (let i = 0, j = n - 1; i < n; j = i, i++) a += v[j * 2] * v[i * 2 + 1] - v[i * 2] * v[j * 2 + 1]; return a * 0.5 }
+export function rev(out, v, n) { for (let i = 0; i < n; i++) { const j = n - 1 - i, x = v[i * 2], y = v[i * 2 + 1]; out[i * 2] = v[j * 2]; out[i * 2 + 1] = v[j * 2 + 1]; if (i >= j) break; out[j * 2] = x; out[j * 2 + 1] = y } return out }
+function ccw(out, v, n) { for (let k = 0; k < n * 2; k++) out[k] = v[k]; if (area(out, n) < 0) rev(out, out, n); return out }
+export function span(out, v, n) {
+  const idx = new Array(n)
+  for (let i = 0; i < n; i++) idx[i] = i
+  let d = 0
+  for (let i = 0; i < n; i++) { const a = at(v, idx, i), b = at(v, idx, (i + 1) % n); if (a === b) continue; out[d++] = cross(a, v[i * 2 + 1], b, v[((i + 1) % n) * 2 + 1]) }
+  return d
+}
+export function hull(v, n) { const poly = ccw([], v, n), parts = []; let s = 0; for (let i = 0; i < n; i++) { s += poly[i * 2] * poly[i * 2 + 1]; if (s > 0) parts.push([poly[i * 2], poly[i * 2 + 1]]) } parts.push(poly); return parts }
+export function words(v, n) { let s = 0; for (let i = 0; i < n; i++) s += typeof v[i] === 'string' ? v[i].length : v[i] * 2; return s }
+export function head(v) { return v[0] }
+const one = (v, i) => v[i * 2]
+export function tip(v, n) { const a = one(v, n - 1); return a * 2 > 0 ? a : v[0] }
+export function mean(v, n) { const c = []; for (let k = 0; k < n; k++) c[k] = v[k]; let s = 0; for (let i = 0; i < n; i++) { const x = c[i]; s += x * 2 } return s > 0 ? v[0] : s }
+export function sized(v, n) { let s = 0; for (let i = 0; i < n; i++) s += (v[i].length ?? 0) + v[i] * 2; return v[0] }
+export function tally(v, n) { let m = v[0]; for (let i = 1; i < n; i++) m = m * 2 + v[i]; v[v.length] = m; return v[0] }`
+
+test('call boundary: an array a function computes with holds numbers, and an element that is none is refused by name', () => {
+  // What the host may hand each export, the same at every level: the typed slots and those held to numbers.
+  const contract = (optimize) => Object.fromEntries(JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(library, { optimize })), 'jz:i64exp')[0]))
+    .filter(e => !e.name.startsWith('__jz_')).map(e => [e.name, JSON.stringify({ t: e.t ?? null, s: e.s ?? null })]))
+  const held = contract({ level: 2 })
+  // every use converts: typed, converted at entry as each use would
+  is(held.area, '{"t":{"0":"Float64Array"},"s":null}', 'area: every use of an element converts it')
+  // an element out of a helper's result, compared with another, an operand: numbers, none converted
+  is(held.span, '{"t":{"0":"Array+","1":"Float64Array"},"s":[1]}', 'span: computed with and handed on, through a helper\'s result')
+  // copied by a helper into an array the function computes with and returns
+  is(held.hull, '{"t":{"0":"Float64Array"},"s":[0]}', 'hull: computed with through a copy the function returns')
+  // moved, never computed with: the argument's own; asked what it is: the argument's own
+  is(held.rev, '{"t":{"0":"Array+"},"s":null}', 'rev: elements moved are no numbers by anything the program does')
+  is(held.words, '{"t":null,"s":null}', 'words: a program that asks what an element is takes what it is handed')
+  is(held.head, '{"t":null,"s":null}', 'head: an element returned alone')
+  // each way the evidence flows: out of a helper's result into a local; through a copy the function keeps to itself and a local
+  is(held.tip, '{"t":{"0":"Float64Array"},"s":[0]}', 'tip: computed with through a helper\'s result alone')
+  is(held.mean, '{"t":{"0":"Float64Array"},"s":[0]}', 'mean: computed with through a copy and a local')
+  // a member asked of an element asks what it is; and an array the function stores into may grow, which typed storage does not
+  is(held.sized, '{"t":null,"s":null}', 'sized: a member of an element is asked')
+  is(held.tally, '{"t":{"0":"Array+"},"s":null}', 'tally: an array the function stores into is the argument\'s own, grown as JavaScript grows it')
+  for (const optimize of [{ level: 0 }, { level: 1 }, { level: 3 }, 'size', 'speed']) is(JSON.stringify(contract(optimize)), JSON.stringify(held), `one contract at ${JSON.stringify(optimize)}`)
+  const want = oracle(library), sq = [0, 0, 4, 0, 4, 3, 0, 3], bow = [0, 0, 4, 3, 4, 0, 0, 3, 2, 5]
+  const refuses = (f, at, what, label) => throws(f, new RegExp(`argument ${at[0]} of ${at[1]}\\(\\) takes an array of numbers, and its element ${at[2]} is ${what}`), label)
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+    const { exports } = jz(library, { optimize })
+    // arrays of numbers answer as JavaScript does, whatever holds them, the output grown as JavaScript grows it
+    for (const [C, pts] of [[Array, sq], [Array, bow], [Float64Array, sq], [Float32Array, bow], [Int16Array, bow]]) {
+      const v = C.from(pts), n = pts.length / 2, o1 = [], o2 = []
+      is(exports.area(v, n), want.area(v, n), `area(${C.name}) at ${optimize}`)
+      is(exports.span(o1, v, n), want.span(o2, v, n), `span(${C.name}) at ${optimize}`); is(o1, o2, `span(${C.name}): the output it grew, at ${optimize}`)
+      is(exports.hull(v, n), want.hull(v, n), `hull(${C.name}) at ${optimize}`)
+    }
+    // a number in a string is converted where every use would convert it, and refused where one would not
+    is(exports.area(sq.map(String), 4), want.area(sq.map(String), 4), `area of numbers in strings at ${optimize}`)
+    refuses(() => exports.hull(sq.map(String), 4), [0, 'hull', 0], '"0"', `hull of numbers in strings at ${optimize}`)
+    refuses(() => exports.span([], sq.map(String), 4), [1, 'span', 0], '"0"', `span of numbers in strings at ${optimize}`)
+    // each thing an element may be that is no number, by its place: through the buffers the host keeps (hull) and through the general path (span)
+    for (const [what, hole, said] of [['a hole', () => { const a = [...sq]; delete a[3]; return a }, 'a hole'], ['undefined', () => sq.map((x, i) => i === 3 ? undefined : x), 'undefined'],
+      ['null', () => sq.map((x, i) => i === 3 ? null : x), 'null'], ['a boolean', () => sq.map((x, i) => i === 3 ? true : x), 'a boolean'], ['an object', () => sq.map((x, i) => i === 3 ? [1] : x), 'an object'],
+      ['a BigInt', () => sq.map((x, i) => i === 3 ? 4n : x), 'a bigint']]) {
+      refuses(() => exports.hull(hole(), 4), [0, 'hull', 3], said, `hull: ${what} among the numbers at ${optimize}`)
+      refuses(() => exports.span([], hole(), 4), [1, 'span', 3], said, `span: ${what} among the numbers at ${optimize}`)
+    }
+    // what is no array at all is refused as before, and a call after a refusal is whole
+    for (const x of ['0123', 7, null, undefined, { length: 2 }]) throws(() => exports.hull(x, 2), TypeError, `hull(${JSON.stringify(x)}) at ${optimize}`)
+    is(exports.hull(sq, 4), want.hull(sq, 4), `hull after the refusals at ${optimize}`)
+    const o1 = [], o2 = []
+    is(exports.span(o1, sq, 4), want.span(o2, sq, 4), `span after the refusals at ${optimize}`); is(o1, o2, `and its output at ${optimize}`)
+    // the functions that take what they are handed still do
+    is(exports.rev([], ['a', 'b', 'c', 'd'], 2), want.rev([], ['a', 'b', 'c', 'd'], 2), `rev of strings at ${optimize}`)
+    is(exports.words(['ab', 3, 'c'], 3), want.words(['ab', 3, 'c'], 3), `words of strings and numbers at ${optimize}`)
+    is(exports.head(['x']), want.head(['x']), `head of a string at ${optimize}`)
+    is(exports.tip(sq, 4), want.tip(sq, 4), `tip at ${optimize}`); is(exports.mean(bow, 10), want.mean(bow, 10), `mean at ${optimize}`)
+    refuses(() => exports.tip(['1', '2'], 1), [0, 'tip', 0], '"1"', `tip of strings at ${optimize}`)
+    refuses(() => exports.mean([1, '2'], 2), [0, 'mean', 1], '"2"', `mean of a string at ${optimize}`)
+    is(exports.sized(['ab', 3], 2), want.sized(['ab', 3], 2), `sized of a string and a number at ${optimize}`)
+    const t1 = [1, 2, 3], t2 = [1, 2, 3]
+    is(exports.tally(t1, 3), want.tally(t2, 3), `tally at ${optimize}`); is(t1, t2, `tally: the array grown by one at ${optimize}`)
+    const s1 = ['1', 2], s2 = ['1', 2]
+    is(exports.tally(s1, 2), want.tally(s2, 2), `tally of a string at ${optimize}`); is(s1, s2, `and its array at ${optimize}`)
+  }
+})
+
+test('call boundary: the contract is settled ahead of the inliners, and a root another root calls is that world\'s copy', () => {
+  if (belowOpt(2)) return
+  // A helper that reads an element of a parameter of several kinds is not spliced where the call hands it
+  // several kinds too (plan/inline.js dispatchParams), and the host's array has one kind only once the
+  // boundary says so: the slot is typed before the inliners run, so `at` is spliced into `span` as it is
+  // into the same function of a program with no export.
+  const text = compile(library, { wat: true })
+  const has = (name) => text.includes(`(func $${name}\n`) || text.includes(`(func $${name} `)
+  ok(!has('at') && !/call \$at\b/.test(text), 'the helper that reads the host\'s array is spliced')
+  ok(!/call \$__typed_idx/.test(funcWat(text, 'span', 'span$exp')), 'and reads a Float64Array, asking nothing')
+  // `ccw` hands the exported `area` and `rev` the array it made: the host's world's calls of a root go to a
+  // copy, so that array is no cell of whatever the host may hand `rev`, and keeps its numbers.
+  ok(has('area$host'), 'the root the host\'s world calls has a copy for those calls')
+  const hull = funcWat(text, 'hull', 'hull$exp')
+  ok(!/call \$__(add_slow|str_concat\w*|to_num|dyn_get\w*|typed_idx\w*)/.test(hull), `hull's own array holds numbers: ${hull.match(/call \$__(add_slow|str_concat\w*|to_num|dyn_get\w*|typed_idx\w*)/)?.[0]}`)
+})
+
 test('call boundary: a plain array crosses through the lanes, its numbers in and back where the body stores', () => {
   // The call a program makes with the arrays it has: `gain([…], out, 0.5)`. A plain array at a
   // typed slot took the general path, where the engine makes a typed array of it and the

@@ -173,6 +173,7 @@ BigInt, typed arrays, Map/Set, RegExp, Date, JSON, timers and the Web codecs.
 Where behaviour differs from JS:
 
 - **Memory is freed by scope.** A call releases on return what it allocated and did not store into something older than itself; what it keeps stays, replaced state is reclaimed each time kept memory doubles, and what the host holds pins the heap below it ([Memory](#memory)). `WeakMap`, `WeakSet` and `WeakRef` hold strongly.
+- **Arrays a function computes with hold numbers.** An exported function that does arithmetic on the elements of an array argument, and also hands one on as it is (returns it, compares it with another, copies it into an array it returns), takes numbers there: a plain array with an element that is none (a numeric string, a hole, `null`) throws a TypeError naming the argument and the element, where JavaScript would carry it through. Where every use of an element converts it, a numeric string is converted as JavaScript converts it; where the function asks what an element is (`typeof`, a test against a string), or only moves elements, it takes what it is handed.
 - **In-place array arguments.** An exported function that stores into an array argument and reads it back, at its own parameter or through another the same array is passed to, takes a Float64Array, a Float32Array or an Array there, which round as JS rounds them; another kind throws a TypeError.
 - **Float results at `'speed'`.** At `'speed'`, where `relaxedFloat` is on, a loop's float sum or product may add in lanes and accumulators, in another order: a sum of n terms can differ from JavaScript's by up to n·2⁻⁵² of the terms' total magnitude and a product of n factors by n·2⁻⁵² of its own, a zero's sign included, and by more where one order overflows or underflows and the other does not. Arithmetic over Float32Array elements may round to single precision at each step, a multiply-add may round once, and the minimum or maximum of +0 and −0 may take either sign. The other levels, and `{ level: 'speed', relaxedFloat: false }`, keep JavaScript's results.
 - **Constant arithmetic.** At `'speed'`, compile-time `+ - * /` chains use exact rationals and round once: `0.1 + 0.2 - 0.3` becomes `2.7755575615628914e-17`. Set `optimize: { rationalConst: false }` for JavaScript's per-operation rounding there, or `true` for the rationals at any level.
@@ -216,7 +217,9 @@ after the call at the length the function left it, its non-numeric elements are
 not. Two views that overlap in one buffer (`f(a.subarray(1), a)`) would be two
 copies, which a write through one does not reach in the other: where the
 function writes either, the call throws a `TypeError` that names the arguments;
-pass a copy (`.slice()`) of the one it reads, or one array and an offset. A typed array keeps its element kind: a Float32Array block runs as one. The copies
+pass a copy (`.slice()`) of the one it reads, or one array and an offset. A typed array keeps its element kind: a Float32Array block runs as one. An array a function
+computes with crosses as numbers (a typed array, or a plain array of numbers, each element
+checked where a conversion would not be JavaScript's own). The copies
 are released after the call unless the function keeps them. A function of numbers
 and arrays of numbers that keeps none of them (a block kernel: `process(input, output,
 gain)`) allocates nothing for a call: each array, a Float64Array, a Float32Array or a

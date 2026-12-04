@@ -187,6 +187,7 @@ const TESTS = [
   'advanced-index',
   'variant-result',
   'call-boundary',
+  'array-kinds',
   'call-release',
   'compact',
   'typed-payload',

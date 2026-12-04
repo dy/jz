@@ -1811,7 +1811,7 @@ const numbers = (x, i, name) => {
   const a = Array.isArray(x) ? x : Array.from(x)
   for (let j = 0; j < a.length; j++) {
     const e = a[j]
-    if (typeof e !== 'number') throw new TypeError(`jz: argument ${i} of ${name}() takes an array of numbers, and its element ${j} is ${e === undefined ? (j in a ? 'undefined' : 'a hole') : e === null ? 'null' : typeof e === 'string' ? JSON.stringify(e) : 'a ' + typeof e}: ${name}() computes with the elements and hands them on, so none is converted`)
+    if (typeof e !== 'number') throw new TypeError(`jz: argument ${i} of ${name}() takes an array of numbers, and its element ${j} is ${e === undefined ? (j in a ? 'undefined' : 'a hole') : e === null ? 'null' : typeof e === 'string' ? JSON.stringify(e) : typeof e === 'object' ? 'an object' : 'a ' + typeof e}: ${name}() computes with the elements and hands them on, so none is converted`)
   }
   return a
 }

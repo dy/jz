@@ -6647,10 +6647,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // `x !== x` holds for NaN alone: of a number it reads the number, of any other kind nothing.
       if (typeof n[1] === 'string' && n[1] === n[2]) { useOf(n[1], COMPAT); return }
       // (a test against what is no number asks the kind: a string, a boolean, nothing; a side of no kind yet says
-      // nothing. So does the program's own `typeof`, which prepare folds to a code: beside a string it is a guard
-      // the compiler wrote, ast.js numberGuard)
+      // nothing. So does `typeof`, which prepare leaves beside the code of the type it is tested for. The plan's own
+      // loop copies test kinds this way too: the boundary reads the evidence ahead of them, narrow/param-abi.js.)
       const other = (e) => { const k = kindOfExpr(e); return tagOf(k) !== K.NONE && !hasTag(k, K.NUMBER) }
-      const asks = (a, b) => { if (Array.isArray(a) && a[0] === 'typeof') { if (!(Array.isArray(b) && b[0] === 'str')) noteValue(asked, a[1]) } else if (other(b)) noteValue(asked, a) }
+      const asks = (a, b) => { if (Array.isArray(a) && a[0] === 'typeof') noteValue(asked, a[1]); else if (other(b)) noteValue(asked, a) }
       asks(n[1], n[2]); asks(n[2], n[1])
       useOf(n[1], eqCx(n[1], n[2])); useOf(n[2], eqCx(n[2], n[1])); return
     }

@@ -813,9 +813,12 @@ export const paramNumericArrayLike = (body, name, _seen = new Set(), params = nu
 export function paramArrayLike(body, name, _seen = new Set(), params = null, scope = body) {
   if (body == null) return null
   const counting = countingNames(body, params)
-  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false, text = false
+  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false
   let numericStores = null
-  const summary = ctx.summary?.at(scope), isNumber = numberIn(scope)
+  // (`scope` names the function to the summary where `body` is a node made of it: a function with a
+  // default's frame. It answers a read's index and the parameter's mark alone; what a store proves
+  // is read as before, by the body: a store's slot is the wider for it only where it cannot grow.)
+  const summary = ctx.summary?.at(body), isNumber = numberIn(scope)
   const flat1 = (a) => Array.isArray(a) && a[0] === ',' ? a.slice(1).flatMap(flat1) : [a]
   const closures = new Map()
   // Views and copies of the receiver (`let h = data.subarray(a, b)`, `.slice`)
@@ -955,10 +958,8 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
         const inner = target && !_seen.has(key) && (list ? paramArrayLikeList : paramArrayLike)(targetBody, target, new Set([..._seen, key]), targetParams)
         if (!inner) { ok = false; return }
         used = true
-        // (a callee that takes it as an array of anything leaves it one here, as does one that
-        // takes numbers and converts none: only where every use converts is the conversion at entry exact)
-        if (inner.numeric && !inner.strict) numericUse = true; else loose = true
-        if (inner.text) text = true
+        // (a callee that takes it as an array of anything leaves it one here)
+        if (inner.numeric === false) loose = true; else numericUse = true
         if (inner.writes) writes = true
         if (inner.reads) reads = true
       }
@@ -994,7 +995,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
   // Numeric writes or a proven forwarded receiver supply the same evidence.
   const read = subst(body)
   const exact = !loose && paramAllUsesNumeric(read, elem, new Set(), !(numericUse || numericStores === true))
-  text = !exact && (text || elemText(read, elem, summary))
+  const text = !exact && elemText(read, elem, summary)
   // An array the function computes with takes numbers (the owner's ruling of 2026-12-04): where an
   // element is also handed on as it is (returned, compared with another, stored elsewhere) a number
   // is all it may be, so the boundary refuses any other element by name instead of converting it
