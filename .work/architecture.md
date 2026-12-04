@@ -6959,6 +6959,33 @@ The battery on `9a7fefcc1`, pushed as a probe: examples-perf 47267074567, test26
 - The size tier and the levels below the default make no copy. The three kernels there, as on main: at the size tier 1,110 ns where 69 with no export, 54,683 where 6,620, 822 where 96; at the level off 738 where 235, 34,359 where 15,884, 782 where 109.
 - A call in a parameter's default is shared by a function and its copies, and turned for whichever world's site names it.
 
+## The land-c46 landing: a plain array through the buffers the host keeps (2026-12-04)
+
+Four commits, the integrator's, on the land-c45 head: `7f49ae5ea` (the staging), `962ee67ac` (a refused call stores nothing back), `c55069b11` (the probe's cases, the README, the changelog), `abbebadb4` (the test of an array handed back, by the path a typed array takes).
+
+### What landed
+
+- **A plain array at a typed lane is staged** (interop.js `staged`). A block export took a typed array of its parameter's kind through the buffer the host keeps for the slot, and a plain array through the general path: the engine's `Float64Array.from` of it, then the module's copy of that, a handle, a mark and two lists a call. Its numbers are copied into the slot's buffer by a loop and, where the body stores, back by a loop. The call allocates nothing.
+- **An array the body returns is the host's own**, as JavaScript's is: the general path answered a read-only argument handed back with a Float64Array of its numbers.
+- **A refused element leaves the lanes as no call's.** A BigInt among the numbers throws the engine's `TypeError` while the arrays are copied in; the lanes already copied are cleared, and nothing is stored back.
+- **Times**, on an Apple M4 at the default level, scripts/call-probe.mjs against main `37bed3769`, each case in a process of its own, ns a call (Node's own function, main, this): `gain` over 16 numbers into an array of holes 5.5, 1,257, 149; over 128 35, 1,447, 454; over 1,024 303, 3,663, 2,677; a scale in place over 128 32, 931, 196; a sum over 128 46, 777, 180. The typed cases as before (`gain` over 128: 112, 118). In Node, 48 numbers into a typed view: the loop 14 ns, `.set` 36, `Float64Array.from` 185.
+
+### Mine, in the making of it
+
+- The first test held that an export handing its array back is staged for a plain array. Whether it is a lane's at all is the level's and the module's to say (the release analysis): at the level off it is none, for a typed array either. The matrix's level-off leg read it; the test compares the plain array's path with a typed array's.
+- Without the clearing after a refusal, a later call that hands the slot a buffer of the module's own stored the refused call's array back from the slot's buffer. I saw it by reading `unstage`, before any test asked; one does now.
+
+### The check
+
+On `abbebadb4`: the landing check against main `37bed3769`, green; the bench's bytes over 105 cases, none moved (the change is the host's side alone). The core suite's matrix on `c55069b11`: the default, level 3 and WASI legs whole, the level off red by the one assertion above, which `abbebadb4` rights (the file run at the level off, level 3, under WASI and under the sweep of levels). Six mutants (tools `own/mutate-plain.py`): five fail a test, the sixth is of efficiency alone (the engine's `.set` in the loop's place).
+
+The battery on `abbebadb4`, pushed as a probe: examples-perf 47283812893, test262 47283812788 and self-compile 47283812749 green; test 47283812920, 33 jobs green and `claims` red, as on main. Main's own battery on the land-c45 head, read whole before this landing: test262 47272735836, examples-perf 47272735720, pages 47272735731 and self-compile 47272735516 green, test 47272735740 33 jobs green and `claims` red.
+
+### Open
+
+- A written lane is copied in whole though the body may store every element: `gain`'s output of 1,024 holes costs the copy in and the copy back, 2,677 ns where a typed array's call takes 474.
+- An array of another kind (an Int16Array at a Float64Array slot) and a slot that takes any array still take the general path.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

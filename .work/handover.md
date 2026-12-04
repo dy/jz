@@ -1730,3 +1730,16 @@ exception to hold them); a module binding's hull at the points other code observ
 float; an index that is a Math call; a loop version for parameters that hold integers (the perf-fuzz's mixed
 class, 4.37 at its worst seed on x64); a plain host array marshalled an element at a time; an index buffer's kind;
 a result that may be no number. Then the silent cliffs' advisories and the reference run.
+
+## Branches of the land-c46 landing (2026-12-04)
+
+```
+abbebadb4 plain   four commits on the land-c45 head: a plain array at a typed lane staged through the buffer the
+                   host keeps (interop.js staged), the call probe's plain cases, the README's boundary rule.
+                   Pushed as origin/probe/plain (the battery). Deleted with its worktree and the probe.
+```
+
+Owed after it: as after land-c45, less the plain host array's crossing at a typed lane. First the owner's ruling on
+the host's arrays being numbers (asked in the report of 2026-12-04): the host's direct calls of pmath's polygon
+functions are 4 to 8 times Node's (scratchpad poly6.mjs: triangulating a comb 11.8 us where 2.6, decomposing a gear
+10.3 where 1.3), and neither landing changes them.
