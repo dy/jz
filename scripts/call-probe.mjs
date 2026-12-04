@@ -35,6 +35,10 @@ const CASES = {
   'one-pole 128': [POLE, 'f(I, O, 0.1)', 128], 'one-pole 1024': [POLE, 'f(I, O, 0.1)', 1024],
   'peak 128': [PEAK, 'f(I)', 128], 'peak 1024': [PEAK, 'f(I)', 1024],
   'sum and last 128': [SUM, 'f(I)', 128],
+  // the arrays a program has before it has typed ones: plain, of numbers
+  'gain 16, plain arrays': [GAIN, 'f(I, O, 0.5)', 16, Array], 'gain 128, plain arrays': [GAIN, 'f(I, O, 0.5)', 128, Array], 'gain 1024, plain arrays': [GAIN, 'f(I, O, 0.5)', 1024, Array],
+  'scale in place 128, a plain array': [SCALE, 'f(I, 0.999)', 128, Array],
+  'sum and last 128, a plain array': [SUM, 'f(I)', 128, Array],
   'gain 128, the module\'s buffers': [GAIN, 'f(I, O, 0.5)', 128, Float64Array, true],
   'scale in place 128, the module\'s buffer': [SCALE, 'f(I, 0.999)', 128, Float64Array, true],
   // an export the module also calls: itself, and a kernel a second export runs twice

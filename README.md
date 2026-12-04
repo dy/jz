@@ -218,9 +218,10 @@ copies, which a write through one does not reach in the other: where the
 function writes either, the call throws a `TypeError` that names the arguments;
 pass a copy (`.slice()`) of the one it reads, or one array and an offset. A typed array keeps its element kind: a Float32Array block runs as one. The copies
 are released after the call unless the function keeps them. A function of numbers
-and typed arrays that keeps none of them (a block kernel: `process(input, output,
-gain)`) allocates nothing for a call: each array is copied into a buffer the host
-holds for its parameter, and back where the function writes it. A plain object
+and arrays of numbers that keeps none of them (a block kernel: `process(input, output,
+gain)`) allocates nothing for a call: each array, a Float64Array, a Float32Array or a
+plain array, is copied into a buffer the host holds for its parameter, and back where
+the function writes it. A plain object
 passes by reference: the module reads, writes, lists and serializes it through
 the host, so the caller sees its changes; a typed array the module stores on it
 is a view of the module's memory, read back as the same array (the host's view
