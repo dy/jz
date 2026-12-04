@@ -671,15 +671,18 @@ test('call boundary: the helpers an export shares with the module are the module
     function mid(v, n) { return total(v, n) - last(v, n) }
     function tally(...xs) { return xs.length }
     const sq = (x) => x * x
+    const cube = (x) => x * x * x
     function deep(v) { return v[0] }
     export { deep as bottom }
     export let half = (x) => x * 0.5
     export let third = (x) => x / 3
     export function count(...xs) { return xs.length }
+    export function head(v) { return v[0] + v.length }
     export function inner(v, n) { return norm(v, n) + sq(v[1]) + deep(v) }
-    export function outer(v, n) { return inner(v, n) + mid(v, n) + tally(...v) + third(n) + count(...v) }
+    export function outer(v, n) { return inner(v, n) + mid(v, n) + tally(...v) + third(n) + count(...v) + cube(v[0]) }
     const seed = [3, 1, 4, 1, 5, 9, 2, 6]
-    export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(sq)[1]`
+    const first = head(seed)
+    export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(sq)[1] + [1, 2, 3].map(cube)[2] + first`
   {
     // (each function as written: nothing spliced, nothing the tail merges)
     const text = compile(two, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } })
@@ -690,13 +693,15 @@ test('call boundary: the helpers an export shares with the module are the module
     is(callsOf('norm'), 'total', 'the module\'s calls the module\'s')
     is(callsOf('norm$host'), 'total$host', 'the copy calls the copy')
     ok(has('sq') && has('sq$host'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
+    ok(has('cube') && has('cube$host'), 'and so where the module only takes it as a value, calling it nowhere by name')
     // a root the module calls: the module's calls go to a copy, an export's under another name too
     is(callsOf('run'), 'count half inner$own norm tally', 'the driver calls the module\'s functions, the export\'s copy among them')
     is(callsOf('inner$own'), 'deep$own norm sq', 'the module\'s copy of the export calls the module\'s helpers, and its copy of a root')
     // (the root's call of another root is the host's world's: no call of the module's copy. A copy
     // of its own takes it after the splices, where the root it calls has a typed slot to keep.)
     is(callsOf('inner'), 'deep$own$ norm$host sq$host', 'the export calls the host\'s copies')
-    is(callsOf('outer'), 'count inner$own$ mid tally third$host', 'and so does the export that calls it')
+    is(callsOf('outer'), 'count cube$host inner$own$ mid tally third$host', 'and so does the export that calls it')
+    ok(has('head$own'), 'a root the module\'s own code calls as it loads has the module\'s copy')
     // the host's world alone reaches `last` and `mid`: one body each, calling the host's copies
     ok(!has('last$host') && !has('mid$host'), 'a helper the host\'s world alone reaches is one')
     is(callsOf('mid'), 'last total$host', 'and calls the host\'s copy of what both reach')
@@ -709,7 +714,7 @@ test('call boundary: the helpers an export shares with the module are the module
   }
   for (const optimize of [true, 'speed', 0, 'size']) {
     const want = oracle(two), got = jz(two, { optimize }).exports
-    for (const [name, ...args] of [['run', 3], ['outer', [1, 2, 3, 4], 4], ['inner', new Float32Array([1.5, 2, 3]), 3], ['half', 5], ['third', 9], ['bottom', [4, 5]], ['count', 1, 2, 3], ['outer', new Float64Array([1, 2, 3, 4]), 3], ['inner', [7, 8], 2], ['run', 2]])
+    for (const [name, ...args] of [['run', 3], ['outer', [1, 2, 3, 4], 4], ['inner', new Float32Array([1.5, 2, 3]), 3], ['half', 5], ['third', 9], ['bottom', [4, 5]], ['head', [6, 7, 8]], ['count', 1, 2, 3], ['outer', new Float64Array([1, 2, 3, 4]), 3], ['inner', [7, 8], 2], ['run', 2]])
       is(got[name](...args), want[name](...args), `${optimize}: ${name}(${args.map(a => typeof a === 'object' ? a.constructor.name : a).join(', ')})`)
   }
   // The copies are the level's to make: the size tier and the level off keep one body of each.

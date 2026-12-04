@@ -21,7 +21,6 @@ import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../ana
 import { K, NUMBER, tagOf, core, isNullable } from '../../summary/kind.js'
 import { hasModeledResult, answeredAtCall } from '../../summary/index.js'
 import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
-import { invalidateProgramFactsCache } from '../program-facts.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'
 import { materializeVariant } from '../variant.js'
@@ -615,7 +614,6 @@ export function splitHostWorld(programFacts) {
   const hosts = reach([...roots]), ours = reach(starts)
   for (const name of starts) ours.add(name)
   const hostBody = (f) => f != null && (roots.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
-  const touched = new Set()
   // the copy of `name` for the calls of one world, beside its function
   const copyFor = (name, suffix, kind, host) => {
     const f = ctx.funcs.map.get(name), list = ctx.funcs.list
@@ -623,7 +621,6 @@ export function splitHostWorld(programFacts) {
     const copy = materializeVariant({ origin: f, name: name + suffix, kind, paramReps, eligibleSites: sites, fallback: f })
     list.splice(list.indexOf(copy), 1)
     list.splice(list.indexOf(f) + 1, 0, copy)
-    for (const cs of sites) if (cs.callerFunc?.body) touched.add(cs.callerFunc.body)
     return copy
   }
   const own = new Map(), host = new Map()
@@ -633,8 +630,6 @@ export function splitHostWorld(programFacts) {
   // a copy's calls are its world's
   for (const copies of [own, host])
     for (const c of copies.values()) walkAst(c.body, { enter: n => { if (n[0] === '()' && typeof n[1] === 'string' && copies.has(n[1])) n[1] = copies.get(n[1]).name } })
-  for (const body of touched) invalidateProgramFactsCache(body)
-  invalidateBodies([...touched])
   return true
 }
 

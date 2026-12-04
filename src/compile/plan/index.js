@@ -221,7 +221,7 @@ export default function plan(ast, profiler, summarize) {
   // The host's world apart from the module's: a function an export calls with what the host handed it,
   // and the module calls too, is a copy for each. Ahead of the inliners, which count a function's sites:
   // the module's functions are then the ones the program would have with no host among their callers.
-  if (optimizing() && ctx.transform.optimize.splitHostWorld !== false && sweep('splitHostWorld', () => splitHostWorld(facts()))) ctx.summary = summarize()
+  if (ctx.transform.optimize.splitHostWorld === true && sweep('splitHostWorld', () => splitHostWorld(facts()))) ctx.summary = summarize()
   let spliced = false
   sweep('inlineHotInternalCalls', () => (spliced = inlineHotInternalCalls(facts(), ast)))
   // A spliced call's statements are statements of its caller's lists, and its seams
