@@ -925,6 +925,10 @@ export function label(v, n) { let s = '', t = 0; for (let i = 0; i < n; i++) { c
 const slot = (k) => (k * 7) % 5
 export function lookup(table, k) { return table[slot(k)] * 2 + table[slot(k + 1)] }
 export function below(v, n) { let c = 0, t = 0; for (let i = 0; i < n; i++) { const x = v[i]; if (x < 'm') c++; t += x * 2 } return c + t + v[0] }
+function dup(out, v, n) { for (let k = 0; k < n; k++) out[k] = v[k]; return out }
+export function via(v, n) { const c = dup([], v, n); let s = 0; for (let i = 0; i < n; i++) s += c[i] * c[(i + 1) % n]; return s > 0 ? v[0] : s }
+export function piled(v, n) { const stack = [dup([], v, n)], out = []; let s = 0; while (stack.length > 0) { const c = stack.pop(); for (let i = 0; i < n; i++) s += c[i] * 2; out.push(c) } return out }
+export function kept(v, n) { const c = []; for (let k = 0; k < n; k++) c[k] = v[k]; let s = 0, last = 0; for (let i = 0; i < n; i++) { const x = c[i]; s += x * 2; last = x } return s > 0 ? last : v[0] }
 export function tally(v, n) { let m = v[0]; for (let i = 1; i < n; i++) m = m * 2 + v[i]; v[v.length] = m; return v[0] }`
 
 test('call boundary: an array a function computes with holds numbers, and an element that is none is refused by name', () => {
@@ -945,6 +949,11 @@ test('call boundary: an array a function computes with holds numbers, and an ele
   // each way the evidence flows: out of a helper's result into a local; through a copy the function keeps to itself and a local
   is(held.tip, '{"t":{"0":"Float64Array"},"s":[0]}', 'tip: computed with through a helper\'s result alone')
   is(held.mean, '{"t":{"0":"Float64Array"},"s":[0]}', 'mean: computed with through a copy and a local')
+  // (a helper that only copies, the copy another name's in its caller; copies taken off a stack; an element of a
+  // copy computed with and handed on, which the demand denies and the evidence still carries)
+  is(held.via, '{"t":{"0":"Float64Array"},"s":[0]}', 'via: computed with through a copy a helper made')
+  is(held.piled, '{"t":{"0":"Float64Array"},"s":[0]}', 'piled: through copies kept on a stack and returned')
+  is(held.kept, '{"t":{"0":"Float64Array"},"s":[0]}', 'kept: through a copy\'s element computed with and handed on')
   // an index that is a number by what the program computes, not by its spelling: typed as one that takes numbers alone,
   // never as one converted (an object keyed by numbers is no array for a conversion to read as an empty one)
   is(held.lookup, '{"t":{"0":"Float64Array"},"s":[0]}', 'lookup: read by a helper\'s result, held to numbers though every use converts')
@@ -987,6 +996,10 @@ test('call boundary: an array a function computes with holds numbers, and an ele
     is(exports.head(['x']), want.head(['x']), `head of a string at ${optimize}`)
     is(exports.tip(sq, 4), want.tip(sq, 4), `tip at ${optimize}`); is(exports.mean(bow, 10), want.mean(bow, 10), `mean at ${optimize}`)
     is(exports.tipOf(sq, 4), want.tipOf(sq, 4), `tipOf at ${optimize}`)
+    for (const name of ['via', 'piled', 'kept']) {
+      is(exports[name](bow, 10), want[name](bow, 10), `${name} at ${optimize}`)
+      refuses(() => exports[name]([1, '2', 3], 3), [0, name, 1], '"2"', `${name} of a string among the numbers at ${optimize}`)
+    }
     refuses(() => exports.tipOf(['1', '2'], 1), [0, 'tipOf', 0], '"1"', `tipOf of strings at ${optimize}`)
     refuses(() => exports.tip(['1', '2'], 1), [0, 'tip', 0], '"1"', `tip of strings at ${optimize}`)
     refuses(() => exports.mean([1, '2'], 2), [0, 'mean', 1], '"2"', `mean of a string at ${optimize}`)
@@ -1026,6 +1039,159 @@ test('call boundary: the contract is settled ahead of the inliners, and a root a
   ok(has('area$host'), 'the root the host\'s world calls has a copy for those calls')
   const hull = funcWat(text, 'hull', 'hull$exp')
   ok(!/call \$__(add_slow|str_concat\w*|to_num|dyn_get\w*|typed_idx\w*)/.test(hull), `hull's own array holds numbers: ${hull.match(/call \$__(add_slow|str_concat\w*|to_num|dyn_get\w*|typed_idx\w*)/)?.[0]}`)
+})
+
+// A plain array an export writes past the end of grows, as JavaScript grows it. A typed slot's
+// storage has the argument's length for good, as a typed array has, so `fill([], 4)` left the
+// host's array empty (on v1.0.4 too): the stores past the length were dropped with no word. Where
+// the body only writes the array and something the call gives holds its stores (a count, another
+// array's length, a count the program fixes: `g` of jz:i64exp), the host hands the typed body
+// storage of that length and puts back the cells it stored (interop.js kindDispatch). No body
+// more, and nothing for a typed array or a plain one long enough. A store nothing holds, or into
+// an array the body reads too, stays a typed array's: dropped past the end (the README's differences).
+const growing = `
+export let fill = (out, n) => { for (let i = 0; i < n; i++) out[i] = i * 2; return n }
+export let gain = (inp, out, g) => { for (let i = 0; i < inp.length; i++) out[i] = inp[i] * g }
+export let sparse = (out, inp, n) => { for (let i = 0; i < n; i++) if (inp[i] > 0) out[i] = inp[i] * 2 }
+export let both = (a, b, n) => { for (let i = 0; i < n; i++) { a[i] = i; b[i] = i * 2 } }
+export let two = (out, a, b) => { for (let i = 0; i < a.length; i++) out[i] = a[i] * 2; for (let i = 0; i < b.length; i++) out[i] = b[i] * 3 }
+const BLOCK = 4
+export let block = (out, g) => { for (let i = 0; i < BLOCK; i++) out[i] = i * g }
+export let ring = (out, x, n) => { let h = 0; for (let i = 0; i < n; i++) { out[h & 7] = x[i] * 2; h = (h + 3) | 0 } }
+export let wrap = (out, n) => { for (let i = 0; i < n; i++) out[(i * 5) % 6] = i }
+function put(o, n) { for (let i = 0; i < n; i++) o[i] = i }
+function mul(inp, o, k) { for (let i = 0; i < inp.length; i++) o[i] = inp[i] * k }
+function give(o, n) { for (let i = 0; i < n; i++) o[i] = i * 4; return o }
+export let lay = (out, n) => { put(out, n) }
+export let five = (out) => { put(out, 5) }
+export let half = (inp, out) => { mul(inp, out, 0.5) }
+export let back = (out, n) => { for (let i = 0; i < n; i++) out[i] = i; return out }
+export let pass = (out, n) => give(out, n)
+export let handBack = (out, n) => { return give(out, n) }
+export let drop = (out, n) => { give(out, n) }
+function four(o) { for (let i = 0; i < 4; i++) o[i] = i + 1 }
+export let viaFour = (out) => { four(out) }
+export let echo = (buf, out) => { for (let i = 0; i < buf.length; i++) { buf[i] *= 2; out[i] = buf[i] + 1 } }
+export let echoN = (buf, out) => { const n = buf.length; for (let i = 0; i < n; i++) { buf[i] *= 2; out[i] = buf[i] + 1 } }
+export let echo2 = (buf, out) => { mul(buf, buf, 2); for (let i = 0; i < buf.length; i++) out[i] = buf[i] + 1 }
+export let damp = (x, n) => { for (let i = 0; i < n; i++) x[i] = (x[i] - x[i + 1]) / 2 }
+export let scaleTo = (buf, n, g) => { for (let i = 0; i < n; i++) buf[i] *= g }
+export let twice = (out, n) => { for (let i = 0; i < n; i++) out[i * 2] = i }
+export let pack = (out, inp, n) => { let d = 0; for (let i = 0; i < n; i++) if (inp[i] > 0) { out[d] = inp[i] * 2; d++ } return d }
+export let fillTo = (out, n) => { if (n < 4) n = 4; for (let i = 0; i < n; i++) out[i] = i; return n }
+export let spread = (out, src) => { src.push(7); for (let i = 0; i < src.length; i++) out[i] = src[i] * 2 }
+export let hop = (out) => { for (let i = 0; i < out.length; i++) { i++; out[i] = 1 } }
+export let skip = (out, n) => { for (let i = 0; i < n; i++) { i++; out[i] = 1 } }
+export let outer = (out, n) => { put(out, n); return out.length }
+export let capped = (out, n) => { for (let i = 0; i < n; i++) if (i % 2) out[i] = i; out.fill(7) }
+export let wider = (out, n) => { put(out, n + 1) }
+export let chain = (inp, out) => { mul(inp, out, 0.5); mul(out, out, 2) }
+export let named = (out, n) => { const r = give(out, n); return r.length }
+export let scale = (buf, g) => { for (let i = 0; i < buf.length; i++) buf[i] *= g }
+export let scaleN = (buf, g) => { const n = buf.length; for (let i = 0; i < n; i++) buf[i] *= g }
+export let self = (buf) => { mul(buf, buf, 3) }
+export let peak = (x) => { let m = 0; for (let i = 0; i < x.length; i++) { const v = Math.abs(x[i]); if (v > m) m = v } return m }`
+
+test('call boundary: a plain array an export writes past the end of grows, as JavaScript grows it', () => {
+  const entries = (optimize) => Object.fromEntries(JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(growing, { optimize })), 'jz:i64exp')[0])).map(e => [e.name, e]))
+  const of = entries({ level: 2 })
+  // What holds each slot's stores: a count (the parameter's position), another array's length (the
+  // position's complement), a count the program fixes ([n]: a literal, a module's constant, a mask or a
+  // modulus). A callee's stores are its caller's, held by what the call hands the parameter that holds them
+  // there. An array the function hands back is still one it only writes.
+  const held = { fill: '{"0":[1]}', gain: '{"1":[-1]}', sparse: '{"0":[2]}', both: '{"0":[2],"1":[2]}', two: '{"0":[-2,-3]}', block: '{"0":[[4]]}', ring: '{"0":[[8]]}', wrap: '{"0":[[6]]}',
+    lay: '{"0":[1]}', five: '{"0":[[5]]}', half: '{"1":[-1]}', back: '{"0":[1]}', pass: '{"0":[1]}', handBack: '{"0":[1]}', drop: '{"0":[1]}', viaFour: '{"0":[[4]]}',
+    // (under the length of an array the body stores into within its own length, by a loop's bound, a `const` of
+    // it, a callee's loop: that array's length is what it was)
+    echo: '{"1":[-1]}', echoN: '{"1":[-1]}', echo2: '{"1":[-1]}' }
+  for (const [name, g] of Object.entries(held)) is(JSON.stringify(of[name].g), g, `${name}: what holds its stores`)
+  // None where the body sees the array's elements or asks its length (a read, a method, a callee's result
+  // bound to a name), where nothing holds a store (an index that is no counter, a cursor, a count the body
+  // assigns or the call computes, the length of an array the body grows, a counter the body moves), or where
+  // the stores stay within the array's own length.
+  for (const name of ['damp', 'scaleTo', 'twice', 'pack', 'fillTo', 'spread', 'hop', 'skip', 'outer', 'capped', 'wider', 'chain', 'named', 'scale', 'scaleN', 'self', 'peak'])
+    ok(!of[name].g, `${name}: the host grows nothing`)
+  // (no body is made for any of it, and the answer is the contract's: the same at every level)
+  ok(Object.keys(of).every(name => !name.endsWith(':Array')), 'no body more')
+  for (const optimize of [{ level: 0 }, { level: 1 }, { level: 3 }, 'size', 'speed']) {
+    const at = entries(optimize)
+    is(Object.keys(at).filter(name => !name.startsWith('__jz_')).map(name => name + JSON.stringify(at[name].g ?? null)).join(), Object.keys(of).filter(name => !name.startsWith('__jz_')).map(name => name + JSON.stringify(of[name].g ?? null)).join(), `one answer at ${JSON.stringify(optimize)}`)
+  }
+  const want = oracle(growing)
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+    const { exports, memory } = jz(growing, { optimize }), codec = codecOf(memory)
+    const both = (label, f) => { const a = f(exports), b = f(want); ok(same(a, b) || JSON.stringify(a) === JSON.stringify(b), `${label} at ${optimize}: ${JSON.stringify(a)} for ${JSON.stringify(b)}`) }
+    // the array grows from nothing, from too short, and is left where it is long enough; a count is read as
+    // the body reads it; a cell the body left alone stays missing
+    both('fill([], 4)', (e) => { const o = []; return [e.fill(o, 4), o] })
+    both('fill([9], 4)', (e) => { const o = [9]; return [e.fill(o, 4), o] })
+    both('fill of five, 4', (e) => { const o = [9, 9, 9, 9, 9]; return [e.fill(o, 4), o] })
+    both('fill([9], 3.5)', (e) => { const o = [9]; return [e.fill(o, 3.5), o] })
+    both('fill([9], "3")', (e) => { const o = [9]; return [e.fill(o, '3'), o] })
+    both('fill([0], [5])', (e) => { const o = [0]; return [e.fill(o, [5]), o] })
+    both('fill([], 0)', (e) => { const o = []; return [e.fill(o, 0), o] })
+    both('fill([], NaN)', (e) => { const o = []; return [Number.isNaN(e.fill(o, NaN)), o] })
+    both('gain into nothing', (e) => { const o = []; e.gain([1, 2, 3], o, 2); return o })
+    both('gain into one', (e) => { const o = [7]; e.gain(Float32Array.of(1.5, 2, 3), o, 2); return o })
+    both('gain of one array', (e) => { const o = [1, 2, 3]; e.gain(o, o, 2); return o })
+    both('sparse into nothing', (e) => { const o = []; e.sparse(o, [1, -2, 3, -4], 4); return [o.length, 0 in o, 1 in o, 2 in o, 3 in o, o[0], o[2]] })
+    both('sparse into one', (e) => { const o = [9]; e.sparse(o, [-1, -2, -3], 3); return [o.length, o] })
+    both('both, one typed and short', (e) => { const a = [], b = new Float64Array(2); e.both(a, b, 3); return [a, [...b]] })
+    both('both, one plain and short', (e) => { const a = [0, 0, 0], b = []; e.both(a, b, 3); return [a, b] })
+    both('two, the first the longer', (e) => { const o = []; e.two(o, [1, 2, 3], [1]); return o })
+    both('two, the second the longer', (e) => { const o = [9]; e.two(o, [1], [1, 2, 3]); return o })
+    both('block into nothing', (e) => { const o = []; e.block(o, 2); return o })
+    both('block into six', (e) => { const o = [9, 9, 9, 9, 9, 9]; e.block(o, 2); return o })
+    both('ring into nothing', (e) => { const o = []; e.ring(o, [1, 2, 3], 3); return [o.length, 0 in o, 1 in o, 2 in o, 3 in o, o[0], o[3], o[6]] })
+    both('wrap into two', (e) => { const o = [9, 9]; e.wrap(o, 4); return [o.length, 1 in o, 2 in o, o] })
+    both('lay([], 3)', (e) => { const o = []; e.lay(o, 3); return o })
+    both('five into two', (e) => { const o = [9, 9]; e.five(o); return o })
+    both('half into nothing', (e) => { const o = []; e.half([2, 4, 6], o); return o })
+    // (the array handed back is the host's own)
+    both('back([], 3)', (e) => { const o = []; const r = e.back(o, 3); return [r === o, o] })
+    both('pass([9], 3)', (e) => { const o = [9]; const r = e.pass(o, 3); return [r === o, o] })
+    both('handBack([], 2)', (e) => { const o = []; const r = e.handBack(o, 2); return [r === o, o] })
+    both('drop([], 3)', (e) => { const o = []; e.drop(o, 3); return o })
+    both('viaFour([9])', (e) => { const o = [9]; e.viaFour(o); return o })
+    for (const name of ['echo', 'echoN', 'echo2']) both(`${name} into nothing`, (e) => { const b = [1, 2, 3], o = []; e[name](b, o); return [b, o] })
+    // a typed array never grows, in JavaScript or here
+    both('fill(Float64Array(2), 4)', (e) => { const o = new Float64Array(2); return [e.fill(o, 4), [...o]] })
+    both('gain into a Float32Array(2)', (e) => { const o = new Float32Array(2); e.gain([1, 2, 3], o, 2); return [...o] })
+    // Every other export answers as JavaScript wherever no store passes the end of its array...
+    both('damp of three', (e) => { const o = [1, 2, 3]; e.damp(o, 3); return [o.length, o[0], o[1], Number.isNaN(o[2])] })
+    both('scaleTo of three, "3"', (e) => { const o = [1, 2, 3]; e.scaleTo(o, '3', 2); return o })
+    both('twice of five', (e) => { const o = [9, 9, 9, 9, 9]; e.twice(o, 3); return o })
+    both('pack of three', (e) => { const o = [0, 0, 0]; return [e.pack(o, [1, -2, 3], 3), o] })
+    both('fillTo of four, 2', (e) => { const o = [9, 9, 9, 9]; return [e.fillTo(o, 2), o] })
+    both('hop of four', (e) => { const o = [0, 0, 0, 0]; e.hop(o); return o })
+    both('outer of three', (e) => { const o = [9, 9, 9]; return [e.outer(o, 3), o] })
+    both('capped of five', (e) => { const o = [0, 0, 0, 0, 0]; e.capped(o, 5); return o })
+    both('wider of four', (e) => { const o = [9, 9, 9, 9]; e.wider(o, 3); return o })
+    both('chain of three', (e) => { const o = [9, 9, 9]; e.chain([1, 2, 3], o); return o })
+    both('named of three', (e) => { const o = [9, 9, 9]; return [e.named(o, 3), o] })
+    both('self', (e) => { const o = [1, 2, 3]; e.self(o); return o })
+    both('both of one array long enough', (e) => { const o = [0, 0, 0]; e.both(o, o, 3); return o })
+    // ...and past it holds the array to its length, as a typed array is held (the README's differences): the
+    // store is dropped, where JavaScript grows the array. One array at two slots is among them, read at one
+    // where it would be grown at the other.
+    const kept = (label, call, o, text) => { call(o); is(JSON.stringify(o), text, `${label} holds the array to its length at ${optimize}`) }
+    kept('twice([], 3)', (o) => exports.twice(o, 3), [], '[]')
+    kept('skip([], 3)', (o) => exports.skip(o, 3), [], '[]')
+    kept('scaleTo of two, 3', (o) => exports.scaleTo(o, 3, 2), [1, 2], '[2,4]')
+    kept('pack into one', (o) => exports.pack(o, [1, 2, 3], 3), [0], '[2]')
+    kept('wider of three, 3', (o) => exports.wider(o, 3), [9, 9, 9], '[0,1,2]')
+    kept('both of one short array', (o) => exports.both(o, o, 3), [7, 7], '[0,2]')
+    // The paths. A plain array long enough keeps the one a typed array takes (the buffers the host keeps,
+    // where the level stages), and one the host grows crosses as a typed array too.
+    const general = (call) => { const before = codec.general; call(); return codec.general - before }
+    const typed = general(() => exports.gain(Float64Array.of(1, 2, 3), new Float64Array(3), 2))
+    is(general(() => exports.gain([1, 2, 3], [0, 0, 0], 2)), typed, `a plain output long enough crosses as a typed one does at ${optimize}`)
+    is(general(() => exports.gain([1, 2, 3], [0, 0, 0, 0], 2)), typed, `and a longer one at ${optimize}`)
+    is(general(() => exports.gain([1, 2, 3], [0, 0], 2)), typed, `and one too short, grown by the host, at ${optimize}`)
+    is(general(() => exports.gain([1, 2, 3], new Float64Array(2), 2)), typed, `a typed output shorter than the input is no array to grow at ${optimize}`)
+    is(general(() => exports.scale([1, 2, 3], 2)), general(() => exports.scale(Float64Array.of(1, 2, 3), 2)), `scale in place crosses as a typed array does at ${optimize}`)
+    is(general(() => exports.twice([9, 9, 9, 9, 9], 3)), general(() => exports.twice(new Float64Array(5), 3)), `a plain array nothing grows crosses as a typed one at ${optimize}`)
+  }
 })
 
 test('call boundary: a plain array crosses through the lanes, its numbers in and back where the body stores', () => {

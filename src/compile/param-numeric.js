@@ -810,11 +810,77 @@ export const paramNumericArrayLike = (body, name, _seen = new Set(), params = nu
  *  does with it, so such a parameter is typed in the variants a typed array of the kind takes
  *  and stays as it comes in the function a plain array or a string takes
  *  (narrow/param-abi.js), but where the body reads an element as text (`text`, elemText). */
-export function paramArrayLike(body, name, _seen = new Set(), params = null, scope = body) {
+export function paramArrayLike(body, name, _seen = new Set(), params = null, scope = body, alone = false) {
   if (body == null) return null
   const counting = countingNames(body, params)
-  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false
+  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false, grows = false, seen = false, returns = false
   let numericStores = null
+  // A store within the array's own length grows nothing: its index the counter of a loop under
+  // `i < x.length` (or a `const` of that length), which the body leaves alone. Any other store may
+  // pass the length, where a plain array grows and typed storage drops the store: `within` holds, by
+  // counter, the receiver whose length bounds it in the loops being walked. Where the loop is under
+  // another parameter instead, a count or the length of an array the body does not grow, the stores
+  // stay below what the caller handed there: `bounds` lists those parameters, a count by its
+  // position k and a length by ~k; and a count the program fixes (a literal, a module's constant, a
+  // mask: `counts`) is listed as [n]. A store nothing holds leaves none (`bounds` null). A callee's
+  // stores are held by what the call hands the parameters that hold them there.
+  // The bounds are for the host to grow a plain array by (narrow/param-abi.js `growth`): it hands
+  // the typed body storage of the bound's length, the cells past the array's own marked as never
+  // stored. So they stand only where the body sees nothing of the array but its stores (`seen`:
+  // an element read, which would read the mark; the length, a method, a view, which would be the
+  // bound's). An array handed back (`returns`) is the host's own again where the function returns
+  // it or drops it; a callee's result bound to a name is the array under a name nothing here
+  // follows. (`alone`: asked of a bounding parameter, which looks no further.)
+  const dropped = new Set(), handed = new Set()
+  const isCall = (n) => Array.isArray(n) && n[0] === '()'
+  if (isCall(body)) handed.add(body)
+  walkAst(body, { enter: (n) => {
+    if (n[0] === 'return' && isCall(n[1])) handed.add(n[1])
+    else if (n[0] === ';' || n[0] === '{}') { for (let i = 1; i < n.length; i++) if (isCall(n[i])) dropped.add(n[i]) }
+    else if (n[0] === 'if') { for (let i = 2; i < n.length; i++) if (isCall(n[i])) dropped.add(n[i]) }
+    else if ((n[0] === 'for' || n[0] === 'while') && isCall(n[n.length - 1])) dropped.add(n[n.length - 1])
+  } })
+  const within = new Map(), lengthOf = new Map(), under = new Map(), counts = new Set()
+  let bounds = new Set()
+  const steady = (p) => !assignsAny(body, new Set([p]))
+  const lengthIn = (b) => lengthRecv(b) ?? (typeof b === 'string' ? lengthOf.get(b) : undefined)
+  const hold = (at) => { if (at == null) bounds = null; else if (Array.isArray(at)) counts.add(at[0]); else bounds?.add(at) }
+  const fixedOf = (b) => Array.isArray(b) && b[0] == null && typeof b[1] === 'number' ? b[1] : typeof b === 'string' && !params?.includes(b) ? ctx.scope.constInts?.get(b) : undefined
+  // what an index stays below: its loop's bound for a counter; one masked by a count the program fixes, or
+  // taken modulo one, that count
+  const top = (e) => {
+    if (typeof e === 'string') return under.get(e)
+    if (!Array.isArray(e) || e.length !== 3) return undefined
+    if (e[0] === '&') { const c = fixedOf(e[2]) ?? fixedOf(e[1]); return c >= 0 ? [c + 1] : undefined }
+    if (e[0] === '%') { const c = fixedOf(e[2]); return c > 0 ? [c] : undefined }
+  }
+  const bounding = (b) => {
+    if (alone || !params) return null
+    const fixed = fixedOf(b)
+    if (fixed !== undefined) return [fixed]
+    const recv = lengthIn(b), at = params.indexOf(recv ?? b)
+    if (at < 0 || !steady(params[at])) return null
+    // (a count as it is; an array's length where the body leaves the array's length alone)
+    if (recv === undefined) return at
+    return paramArrayLike(body, recv, _seen, params, scope, true)?.grows === false ? ~at : null
+  }
+  // (`x.length`, or `x.length | 0` as the plan narrows it: the receiver)
+  const lengthRecv = (b) => {
+    if (Array.isArray(b) && b[0] === '|' && Array.isArray(b[2]) && b[2][0] == null && b[2][1] === 0) b = b[1]
+    return Array.isArray(b) && b[0] === '.' && b[2] === 'length' && typeof b[1] === 'string' ? b[1] : undefined
+  }
+  walkAst(body, { enter: (n) => {
+    if (n[0] === 'const') for (let i = 1; i < n.length; i++) { const d = n[i], recv = Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? lengthRecv(d[2]) : undefined; if (recv !== undefined) lengthOf.set(d[1], recv) }
+  } })
+  // a loop's counter with what bounds it: the receiver whose own length does, or a parameter's position
+  const boundedBy = (loop) => {
+    const test = loop[2]
+    if (!Array.isArray(test) || test[0] !== '<' || typeof test[1] !== 'string' || assignsAny(loop[4], new Set([test[1]]))) return null
+    const recv = lengthIn(test[2])
+    if (recv !== undefined && names.has(recv)) return [test[1], recv, null]
+    const at = bounding(test[2])
+    return at === null ? null : [test[1], null, at]
+  }
   // (`scope` names the function to the summary where `body` is a node made of it: a function with a
   // default's frame. It answers a read's index and the parameter's mark alone; what a store proves
   // is read as before, by the body: a store's slot is the wider for it only where it cannot grow.)
@@ -895,7 +961,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
         const d = node[i]
         if (!aliasOf(d) || d[1] === name) { walk(d); continue }
         if (names.has(d[2])) continue
-        used = true; reads = true
+        used = true; reads = seen = true
         for (let j = 2; j < d[2].length; j++) walk(d[2][j])
       }
       return
@@ -913,7 +979,11 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
         const v = node[2]
         if (!numericIndex(t[2], false) || (Array.isArray(v) && (v[0] === 'str' || v[0] === 'template' || (v[0] === '+' && v.length === 3 && (isStr(v[1]) || isStr(v[2])))))) { ok = false; return }
         writes = true; used = true
-        if (op !== '=') reads = true   // `y[i] += v`, `y[i]++` read the element they store
+        if (!(typeof t[2] === 'string' && within.get(t[2]) === t[1])) {
+          grows = true
+          hold(top(t[2]))
+        }
+        if (op !== '=') reads = seen = true   // `y[i] += v`, `y[i]++` read the element they store
         // A numeric output buffer may have no element reads to supply the
         // proof below. Its stores give the same evidence as numeric fill.
         numericStores = numericStores !== false && op === '=' && summary?.valOfExpr(v) === VAL.NUMBER
@@ -924,9 +994,19 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
       }
     }
     if (op === 'delete' && names.has(node.length === 3 ? node[1] : node[1]?.[1])) { ok = false; return }
+    if (op === 'for' && node.length === 5) {
+      const bound = boundedBy(node)
+      if (bound) {
+        const [counter, recv, at] = bound, map = recv !== null ? within : under, outer = map.get(counter)
+        map.set(counter, recv ?? at)
+        for (let i = 1; i < 5; i++) walk(node[i])
+        if (outer === undefined) map.delete(counter); else map.set(counter, outer)
+        return
+      }
+    }
     if (op === '[]' && node.length === 3 && names.has(node[1])) {
       if (!numericIndex(node[2])) { ok = false; return }
-      used = true; reads = true; walk(node[2]); return
+      used = true; reads = seen = true; walk(node[2]); return
     }
     // `y[i] + n`, n a proven number: the same evidence as the `+=` store above.
     if (op === '+' && node.length === 3) {
@@ -937,7 +1017,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
     // `out.set(src)`); the writing ones mark the storage for copy-back, and a
     // `fill` with a numeric value proves the elements numeric.
     if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.' && names.has(node[1][1]) && TYPED_RECEIVER_METHODS.has(node[1][2])) {
-      used = true
+      used = seen = true
       if (TYPED_WRITE_METHODS.has(node[1][2])) writes = true
       if (node[1][2] !== 'set' && node[1][2] !== 'fill') reads = true
       // (the value by its spelling: a call's arguments are no index for the summary to name the kind of,
@@ -948,8 +1028,8 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
     }
     // `return data` on an in-place kernel returns the storage itself (the host
     // sees a typed array with the same contents; identity is not preserved).
-    if (op === 'return' && names.has(node[1])) { used = true; reads = true; return }
-    if ((op === '.' || op === '?.') && names.has(node[1])) { if (node[2] !== 'length') ok = false; else used = true; return }
+    if (op === 'return' && names.has(node[1])) { used = true; reads = true; returns = true; return }
+    if ((op === '.' || op === '?.') && names.has(node[1])) { if (node[2] !== 'length') ok = false; else used = seen = true; return }
     const callee = op === '()' && typeof node[1] === 'string' ? node[1] : null
     if (callee != null) {
       const args = node.slice(2).flatMap(flat1)
@@ -971,7 +1051,18 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
         // (a callee that takes it as an array of anything leaves it one here)
         if (inner.numeric === false) loose = true; else numericUse = true
         if (inner.writes) writes = true
+        // (what holds the callee's stores, by what this call hands it: the array itself, whose own length
+        // they then stay within; a parameter of this function; nothing)
+        if (inner.grows) for (const b of inner.bounds ?? [null]) {
+          if (Array.isArray(b)) { grows = true; hold(b); continue }
+          const a = b === null ? undefined : args[b < 0 ? ~b : b], held = a === undefined ? undefined : b < 0 ? ['.', a, 'length'] : a
+          if (held !== undefined && lengthIn(held) === args[i]) continue
+          grows = true
+          hold(held === undefined ? null : bounding(held))
+        }
         if (inner.reads) reads = true
+        if (inner.seen || inner.returns && !handed.has(node) && !dropped.has(node)) seen = true
+        if (inner.returns && handed.has(node)) returns = true
       }
       return
     }
@@ -1014,7 +1105,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
   // parameter, where the boundary's pass wrote it once (narrow/param-abi.js). Held to an array
   // the body only reads: one it stores into may grow.
   const strict = !exact && !writes && scope?.params?.find(p => p.name === name)?.computes === true
-  return { writes, reads, numeric: exact || strict, strict, text }
+  return { writes, reads, grows, seen, returns, bounds: grows && bounds !== null && !seen ? [...bounds, ...[...counts].map(n => [n])] : null, numeric: exact || strict, strict, text }
 }
 
 /** An element read as text where it is read: compared with a string, joined to one, set in a

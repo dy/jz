@@ -948,7 +948,7 @@ export const wrap = (src, state) => {
   // jz:i64exp: the slots that ride the i64 lane (`p`), a result decoded as a
   // tagged value (`r`), typed slots (`t`) and those the body stores into and
   // reads back (`k`), the variants of other kinds (`v`)
-  const i64Exp = byName('jz:i64exp', e => ({ p: set(e.p), r: !!e.r, t: e.t || null, k: set(e.k), s: set(e.s), v: e.v || null }))
+  const i64Exp = byName('jz:i64exp', e => ({ p: set(e.p), r: !!e.r, t: e.t || null, k: set(e.k), s: set(e.s), g: e.g || null, v: e.v || null }))
   // jz:hostabi, the BigInt policy of each slot (src/compile/index.js): `raw` an
   // always-BigInt slot passed unboxed, `tag` a maybe-BigInt slot a BigInt is
   // boxed at (`val`: whatever its bits, the parameter read only as a value),
@@ -1699,12 +1699,14 @@ export const wrap = (src, state) => {
   // An export whose typed slots take other kinds in variants (`v`, hidden
   // exports of the same body) calls the one the arguments fit.
   for (const [name, ie] of i64Exp) {
-    if (!ie.v || !all[name]) continue
-    const cands = [...ie.v, name].filter(n => all[n])
+    if (!(ie.v || ie.g) || !all[name]) continue
+    const variants = ie.v ?? [], cands = [...variants, name].filter(n => all[n])
     // (the origin's own count of parameters where each candidate takes at most eight, none a rest: the call is then written out)
     const arity = cands.every(n => !restFuncs.has(n) && realInst.exports[n].length <= 8) ? realInst.exports[name].length : -1
-    all[name] = kindDispatch(name, cands.map(n => [all[n], slotsOf(i64Exp.get(n)), writesOf(i64Exp.get(n))]), arity)
-    for (const n of ie.v) delete all[n]
+    // (`g`: the slots the host may grow a plain array at, each with what holds the body's stores into it)
+    all[name] = kindDispatch(name, cands.map(n => [all[n], slotsOf(i64Exp.get(n)), writesOf(i64Exp.get(n))]), arity,
+      ie.g ? Object.entries(ie.g).map(([i, bounds]) => [+i, bounds]) : null)
+    for (const n of variants) delete all[n]
   }
   if (classes) hostClasses(classes, all, fnOf, mem)
   return programExports(all)
@@ -1830,7 +1832,60 @@ const fitOf = (kind, ctor, inPlace) => kind === ctor ? 0
 // so it costs no less, and the same only where the open slot's argument is exactly its kind:
 // a typed array of a kind runs the body typed for it, and nothing is converted for a slot that
 // is open elsewhere (narrow/param-abi.js, the exact variants).
-const kindDispatch = (name, cands, arity = -1) => {
+// The bits of a cell the body stored nothing into: a signaling NaN, which no arithmetic makes (its result is
+// a quiet one) and no array of the host's holds unless it was written there by its bits.
+const UNSTORED = 0xfff46a7a00000001n
+const kindDispatch = (name, cands, arity = -1, grown = null) => {
+  // A plain array the body may store past the end of grows, where a typed array, and a typed slot's storage,
+  // drops the store. `grown`: the slots whose array the body only writes, each with what holds its stores:
+  // another argument's count (its position k) or length (~k), a count the program fixes ([n]). Is a plain
+  // array at one of them shorter than a bound? Asked once no body fits the arguments exactly: such a slot
+  // is typed in each, and a typed array never grows. An argument that is neither a number nor an array says
+  // nothing here, and is read by `reach`. (`arg`: the argument at a position, of the eight written out or of
+  // a list.)
+  const growing = (arg) => grown === null ? null : (a0, a1, a2, a3, a4, a5, a6, a7) => {
+    for (let s = 0; s < grown.length; s++) {
+      const bounds = grown[s][1], x = arg(grown[s][0], a0, a1, a2, a3, a4, a5, a6, a7)
+      if (!Array.isArray(x)) continue
+      for (let b = 0; b < bounds.length; b++) {
+        const j = bounds[b]
+        if (typeof j !== 'number') { if (x.length < j[0]) return true; continue }
+        const y = arg(j < 0 ? ~j : j, a0, a1, a2, a3, a4, a5, a6, a7)
+        if (!(x.length >= (j >= 0 ? typeof y === 'number' ? y : NaN : Array.isArray(y) || ArrayBuffer.isView(y) ? y.length : NaN))) return true
+      }
+    }
+    return false
+  }
+  // What a bound holds the stores below, as the body reads it: a count by its number, a length, a fixed count.
+  const reach = (j, args) => {
+    const y = typeof j !== 'number' ? j[0] : args[j < 0 ? ~j : j], n = j < 0 ? (y == null ? 0 : y.length) : Math.ceil(Number(y))
+    return n > 0 ? n : 0
+  }
+  // The call with an array to grow: it crosses as a Float64Array of the bound's length, its cells past the
+  // array's own length UNSTORED, and a cell that holds anything else after the call is put back. So the array
+  // grows by what the body stored and no further (a cell it skipped stays missing), and the array the body
+  // hands back is the host's own. One array at two slots is read at the other where it is grown at this one:
+  // it is left as it is, a typed array's storage.
+  const regrow = (args) => {
+    const made = []
+    for (const [i, bounds] of grown) {
+      const x = args[i]
+      if (!Array.isArray(x) || args.indexOf(x) !== args.lastIndexOf(x)) continue
+      let n = x.length
+      for (const j of bounds) n = Math.max(n, reach(j, args))
+      if (n === x.length) continue
+      const t = new Float64Array(n), cells = new BigUint64Array(t.buffer)
+      t.set(x); cells.fill(UNSTORED, x.length)
+      args[i] = t; made.push(x, t, cells)
+    }
+    let ret = byList(args)
+    for (let m = 0; m < made.length; m += 3) {
+      const x = made[m], t = made[m + 1], cells = made[m + 2], own = x.length
+      for (let j = 0; j < t.length; j++) if (j < own || cells[j] !== UNSTORED) x[j] = t[j]
+      if (ret === t) ret = x
+    }
+    return ret
+  }
   // Each candidate's typed slots with their constructors: host arrays of one candidate's own
   // kinds at every slot are that candidate's, the first such in the order given (the fit of
   // no cost, below), asked by each argument's constructor with no name read off it.
@@ -1842,6 +1897,7 @@ const kindDispatch = (name, cands, arity = -1) => {
   // origin's count), the call is written out: no list of the arguments is made.
   if (arity >= 0) {
     const sel = (i, a0, a1, a2, a3, a4, a5, a6, a7) => i === 0 ? a0 : i === 1 ? a1 : i === 2 ? a2 : i === 3 ? a3 : i === 4 ? a4 : i === 5 ? a5 : i === 6 ? a6 : a7
+    const grows = growing(sel)
     return Object.defineProperty((a0, a1, a2, a3, a4, a5, a6, a7) => {
       for (let c = 0; c < exact.length; c++) {
         const e = exact[c], at = e.at
@@ -1849,10 +1905,13 @@ const kindDispatch = (name, cands, arity = -1) => {
         while (k < at.length && fits(e, k, sel(at[k], a0, a1, a2, a3, a4, a5, a6, a7))) k++
         if (k === at.length) return e.fn(a0, a1, a2, a3, a4, a5, a6, a7)
       }
+      if (grows !== null && grows(a0, a1, a2, a3, a4, a5, a6, a7)) return regrow([a0, a1, a2, a3, a4, a5, a6, a7].slice(0, arity))
       return fitting(a0, a1, a2, a3, a4, a5, a6, a7)
     }, 'length', { value: arity, configurable: true })
   }
-  return (...args) => {
+  const grows = growing((i, list) => list[i])
+  return (...args) => grows !== null && grows(args) ? regrow(args) : byList(args)
+  function byList(args) {
     for (let c = 0; c < exact.length; c++) {
       const e = exact[c], at = e.at
       let k = 0
