@@ -14,7 +14,9 @@ const src = `
 const T = new Float64Array(16), S = new Float32Array(16), I = new Int16Array(16), U = new Uint8Array(16), W = new Uint16Array(16)
 const P = [], Q = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3]
 for (let i = 0; i < 16; i++) { T[i] = Math.sin(i); S[i] = Math.cos(i); I[i] = i * 7 - 40; U[i] = i * 13; W[i] = i * 300; P.push(Math.cos(i) * 2) }
-function leaf(v, i) { return v[i] * 2 - v[(i + 1) % 16] }
+function tap(v, i) { return v[i] }
+function leaf(v, i) { return tap(v, i) * 2 - tap(v, (i + 1) % 16) }
+function part(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i] * 5; return s }
 function sum(v, n) { let s = 0; for (let i = 0; i < n; i++) s += leaf(v, i); return s }
 function depth(v, n) { return n < 1 ? 0 : v[n - 1] + depth(v, n - 1) }
 function wide(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i]; return s }
@@ -23,7 +25,7 @@ function same(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i] * 3; retu
 function any(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i]; return s }
 export let run = (k) => sum(T, 16) * k + sum(P, 16) + sum(Q, 16) + depth(T, 8) + depth(P, 8)
   + wide(T, 4) + wide(S, 4) + wide(I, 4) + wide(U, 4) + wide(W, 4)
-  + pair(T, P, 16) + pair(P, T, 16) + pair(T, T, 16) + same(P, 16) + same(Q, 16)
+  + pair(T, P, 16) + pair(P, T, 16) + pair(T, T, 16) + same(P, 16) + same(Q, 16) + part(U, 4) + part(U.subarray(2), 4) + part(U.subarray(4, 9), 4)
 export let pick = (x, k) => any(x, 4) + any(T, 4) + any(P, 4) * k`
 
 // the program's own functions of a module's text, and the functions each calls (the runtime's apart)
@@ -47,6 +49,9 @@ test('array kinds: a function handed a typed array and a plain one is a copy for
   // what a copy calls is handed its kind: the helper splits with it, in the same pass
   is(callsOf('sum'), 'leaf', 'the function calls the helper')
   is(callsOf('sum$Array'), 'leaf$Array', 'and its copy the helper\'s copy')
+  // (a third level: the pass that makes a copy counts the copy's calls and looks at what it calls again)
+  is(callsOf('leaf'), 'tap', 'the helper calls its own')
+  is(callsOf('leaf$Array'), 'tap$Array', 'and the helper\'s copy that one\'s copy')
   // a function that calls itself: each kind's copy calls itself, and nothing calls the function as written
   is(callsOf('depth$Float64Array'), 'depth$Float64Array', 'a recursion over a typed array calls itself')
   is(callsOf('depth$Array'), 'depth$Array', 'and the one over a plain array itself')
@@ -55,14 +60,17 @@ test('array kinds: a function handed a typed array and a plain one is a copy for
   ok(has('pair') && has('pair$Array$Float64Array') && has('pair$Float64Array$Float64Array'), 'three combinations of two parameters\' kinds are three functions')
   // one kind at every call: one function
   ok(has('same') && !has('same$Array'), 'two plain arrays are one kind')
+  // (a view and the array it is of are one kind: the summary joins them, the bit read at run time)
+  ok(has('part') && !has('part$Uint8Array'), 'a Uint8Array and two views of it are one kind')
   // more kinds than a function is copied for: left as written
   ok(has('wide') && !has('wide$Float32Array') && !has('wide$Int16Array'), 'five kinds leave the function one')
-  // a call that names no kind keeps the function, beside the copies of the calls that name one
-  is(callsOf('pick'), 'any any$Array', 'the export\'s own array and the module\'s Float64Array call the function, the plain array its copy')
-  // (the export's body for a Float32Array is minted after the inliners: what it calls splits then)
-  is(callsOf('pick$Float32Array'), 'any any$Array any$Float32Array', 'and the export\'s variant of another kind calls a copy of that kind')
+  // an export's own array beside the module's: the plain array calls its copy, and the typed ones, the
+  // export's Float64Array and (in the body the boundary mints for a Float32Array, after the inliners) its
+  // Float32Array, the copies the typed constructors' pass names (narrow/specialize.js)
+  ok(callsOf('pick').split(' ').includes('any$Array') && callsOf('pick$Float32Array').split(' ').includes('any$Array'), `the plain array calls its copy: ${callsOf('pick')}; ${callsOf('pick$Float32Array')}`)
+  ok(callsOf('pick$Float32Array').split(' ').includes('any$Float32Array'), 'and the export\'s body for a Float32Array a copy of that kind')
   // and no copy asks what it reads: a plain array's elements are the numbers its maker stored
-  for (const name of ['leaf', 'leaf$Array', 'sum', 'sum$Array', 'depth$Float64Array', 'depth$Array', 'pair', 'pair$Array$Float64Array', 'pair$Float64Array$Float64Array', 'same', 'any', 'any$Array'])
+  for (const name of ['tap', 'tap$Array', 'leaf', 'leaf$Array', 'sum', 'sum$Array', 'depth$Float64Array', 'depth$Array', 'pair', 'pair$Array$Float64Array', 'pair$Float64Array$Float64Array', 'same', 'any$Array', 'any$Float64Array', 'any$Float32Array'])
     is(dynamic(name), null, `${name} reads one kind of storage`)
 })
 

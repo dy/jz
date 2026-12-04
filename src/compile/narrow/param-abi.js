@@ -413,7 +413,7 @@ function twinNodes(from, to) {
  *  after the fixpoint: an i32 signature this early reads as a numeric i32 at
  *  every forward (applyI32ParamSpecialization) instead of a pointer. A
  *  trailing `+` asks the wrapper to copy the storage back after the call. */
-function typeSlot(func, k, ctor, writes, inPlace, paramReps, strict = false) {
+function typeSlot(func, k, ctor, writes, inPlace, paramReps, strict = false, grows = null) {
   const p = func.sig.params[k], rep = ensureParamRep(paramReps, func.name, k)
   rep.val = VAL.TYPED
   ;(rep.possibleKinds ||= new Set()).add(VAL.TYPED)   // the boundary supplies this kind
@@ -422,6 +422,7 @@ function typeSlot(func, k, ctor, writes, inPlace, paramReps, strict = false) {
   p.boundaryTyped = writes ? ctor + '+' : ctor
   if (inPlace) p.boundaryInPlace = true
   if (strict) p.boundaryStrict = true
+  if (grows) p.boundaryGrows = grows
 }
 
 /** The kind variants an export's slots call for, each exported under its
@@ -664,13 +665,15 @@ export function splitHostWorld(programFacts) {
  *  as written, which also keeps its first callers' kinds where every call names one. A copy's
  *  own calls hand its parameters on by the kind it was made for (`held`), so a chain of helpers
  *  splits in one pass, a recursion's calls of itself among them; the summary is taken once after.
- *  Ahead of the inliners (a copy stands beside its function and has its kind's calls alone, which
- *  the inliners count), and again once the boundary's variants of other kinds are minted, whose
- *  bodies call what their origins call. A copy is bytes, made where the level trades them for
- *  speed (`splitArrayKinds`). */
+ *  Ahead of the inliners, and the kind tests a copy decides are folded after it (plan/index.js): a
+ *  copy made later would keep `if (Array.isArray(o)) o.push(v)` for a parameter carried as a
+ *  pointer, an arm never taken that the emitter writes for a value. So the boundary's variants of
+ *  other kinds, minted after the inliners, call what their origins call: a helper they hand their
+ *  own kind is split one level by the typed constructors' pass, as before. A copy is bytes, made
+ *  where the level trades them for speed (`splitArrayKinds`). */
 const MAX_ARRAY_KINDS = 4
 export function splitArrayKinds(programFacts) {
-  const { callSites, paramReps } = programFacts, addressTaken = programFacts.programIndex?.addressTaken ?? programFacts.addressTakenNames
+  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
   const sitesOf = new Map(), callsOf = new Map()
   const listed = (map, key, v) => { const l = map.get(key); if (l) l.push(v); else map.set(key, [v]) }
   const census = (cs) => { listed(sitesOf, cs.callee, cs); if (cs.callerFunc) listed(callsOf, cs.callerFunc, cs) }
@@ -680,7 +683,7 @@ export function splitArrayKinds(programFacts) {
     const a = cs.argList[k], known = typeof a === 'string' ? held.get(cs.callerFunc)?.get(a) : undefined
     if (known !== undefined) return known
     const view = ctx.summary.at(cs.callerFunc?.sig), kd = a == null ? null : view.kindOfExpr(a)
-    if (kd == null || isNullable(kd)) return null
+    if (kd == null) return null
     // (a view and an array that owns its storage are one kind: the summary joins them, the bit read at run time)
     if (tagOf(kd) === K.TYPED) return view.typedCtorOfExpr(a)?.replace(/^new\.|\.view$/g, '') ?? null
     return tagOf(kd) === K.ARRAY && paramOf(kd) !== UNKNOWN ? 'Array' : null
@@ -713,9 +716,6 @@ export function splitArrayKinds(programFacts) {
         const name = `${func.name}$${key}`, made = !ctx.funcs.map.has(name)
         target = materializeVariant({ origin: func, key: name, name, kind: 'array-kind', paramReps, eligibleSites: group, fallback: func })
         if (made) {
-          const list = ctx.funcs.list
-          list.splice(list.indexOf(target), 1)
-          list.splice(list.indexOf(func) + 1, 0, target)
           // the copy calls what its function calls, from its own body
           const twin = twinNodes(func.body, target.body), at = n => twin.get(n) ?? n
           for (const cs of callsOf.get(func) ?? []) {
@@ -752,11 +752,21 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
   // call here meets it, ahead of the inliners: the plan's own loop copies ask a value's kind too, and what
   // the host may hand an export must not turn on which of them a level makes. So is whether the body may
   // store into an array it is handed (`written`, what the host copies back: boundary-wrap.js), which a loop's
-  // copies made the judgement say of an array nothing writes, at the levels that copy loops.
+  // copies made the judgement say of an array nothing writes, at the levels that copy loops. And what
+  // holds the stores into an array the body only writes (`growth`, paramArrayLike's `bounds`; null where
+  // nothing does): the plan's loop copies count under names of their own.
+  // A typed slot's storage has the argument's length for good, as a typed array has: a store past it is
+  // dropped, where a plain array grows. So the bounds are written for the host (`g` of jz:i64exp), which
+  // hands the typed body storage of the bound's length for a plain array shorter than it and puts back
+  // the cells the body stored (interop.js kindDispatch): the array grows by those, with no body more.
+  // A store nothing holds, or into an array the body reads too, stays a typed array's: dropped past the end.
   for (const func of ctx.funcs.list) {
     if (!isExported(func) || !func.body || func.raw) continue
-    const view = ctx.summary.at(func.sig), frame = frameNode(func)
-    for (const p of func.sig.params) { p.computes ??= view.computesElements(p.name); p.written ??= paramArrayWritten(frame, p.name) }
+    const view = ctx.summary.at(func.sig), frame = frameNode(func), names = func.sig.params.map(q => q.name)
+    for (const p of func.sig.params) {
+      p.computes ??= view.computesElements(p.name); p.written ??= paramArrayWritten(frame, p.name)
+      if (p.growth === undefined) p.growth = paramArrayLike(frame, p.name, new Set(), names, func.sig)?.bounds ?? null
+    }
   }
   // A copy: minting appends the variants, typed here with their origin.
   for (const func of ctx.funcs.list.slice()) {
@@ -784,16 +794,16 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
       // function's. A parameter whose element the body reads as text (`use.text`: one compared
       // with a string, asked its code) is a string to every caller that means it.
       if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !use.text))
-        slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric, strict: use.strict })
+        slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric, strict: use.strict, grows: use.numeric && p.growth || null })
     })
     if (!slots.length) continue
     if (variants) mintKindVariants(func, slots, paramReps, callSites)
     for (const target of [func, ...(func.boundaryVariants ?? []).map(v => v.func)]) {
       const kinds = target.boundaryKinds ?? ORIGIN_KINDS
-      for (const { k, writes, inPlace, open, strict } of slots) {
+      for (const { k, writes, inPlace, open, strict, grows } of slots) {
         // the origin and the variants of its own kinds take an open slot's argument as it comes
         if (open && !kinds.open) continue
-        typeSlot(target, k, inPlace ? kinds.inPlace : kinds.other, writes, inPlace, paramReps, strict)
+        typeSlot(target, k, inPlace ? kinds.inPlace : kinds.other, writes, inPlace, paramReps, strict, grows)
       }
       touched.push(target.body)
     }

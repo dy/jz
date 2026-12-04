@@ -454,8 +454,6 @@ export default function plan(ast, profiler, summarize) {
     ctx.summary = summarize()
   // A list of typed arrays reaching one function in several kinds: a copy per kind.
   while (t('splitByListKinds', () => splitByListKinds(programFacts))) ctx.summary = summarize()
-  // And the functions the variants call with their own kinds, as far as they hand them on.
-  if (ctx.transform.optimize.splitArrayKinds === true && t('splitArrayKinds', () => splitArrayKinds(programFacts))) ctx.summary = summarize()
   t('narrowSignatures', () => narrowSignatures(programFacts, ast))
 
     // After narrowSignatures (params now carry ptrKind): mark typed-array params that every call

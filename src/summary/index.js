@@ -6424,7 +6424,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   /** The context `cx` (FLOW resolved through `into`), no stronger than `level`. */
   const atMost = (level, cx, into) => { const l = cx === FLOW ? (strungInto(into) ? STR : demandOf(into)) : cx; return l === undefined || l === false || l === STR ? l : Math.min(l, level) }
-  const useKey = (key, level) => { if (level === NUM) note(computed, key); if (level === STR) { note(asked, key); string(key) } else if (level === OTHER || level === false) deny(key); else if (level !== undefined) mark(key, level) }
+  const useKey = (key, level) => { if (level === NUM) note(computed, key); if (level === STR) string(key); else if (level === OTHER || level === false) deny(key); else if (level !== undefined) mark(key, level) }
   // What the program computes with and what it asks the kind of, wherever the value flows: an array the host
   // hands a function that does arithmetic on its elements holds numbers by the boundary's contract (the owner's
   // ruling of 2026-12-04, narrow/param-abi.js), however many reads hand an element on as it is; one whose
