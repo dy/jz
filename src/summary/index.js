@@ -7110,7 +7110,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   if (opens) opens.length = 0
   kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; cellUp[i] = i }
   tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); initStored.clear(); multiSite.clear(); presentReads.clear(); presentStores.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); cellLenAlias.clear(); for (const [id, count] of ownCount) cellLenAlias.set(id, count); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moved.clear(); jumped.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
-  wildStore.all = false; pendingIndexed = false; wildStore.values = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear(); foreignObjects = false; foreignProps.clear(); lostFieldsRead = 0; deletable.clear(); deleteReach.unknown = false; keysSeen.clear(); deepRead.clear(); copiedSchemas.clear()
+  wildStore.all = false; pendingIndexed = false; wildStore.values = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
+  // (what a cell holds beside its elements, under a Number that may name none, a name, a key of no known
+  // kind, and a Map's keys: joins of this solve's kinds, as the elements above are. Kept, what was stored
+  // while a parameter was not yet seeded a Number stayed in the seeded solve: an element read past a proven
+  // bound answered anything, and a store of one back made the elements so; `a.tag = n * n` read a BigInt too.)
+  cellNumeric.clear(); cellWild.clear(); cellProps.clear(); mapKeys.clear(); heldKeys.clear(); foreignObjects = false; foreignProps.clear(); lostFieldsRead = 0; deletable.clear(); deleteReach.unknown = false; keysSeen.clear(); deepRead.clear(); copiedSchemas.clear()
     readSpans.clear(); wanted.clear()
   }
   // The lengths this solve found its arrays built to: a function's build, and the module's for

@@ -2005,6 +2005,36 @@ test('summary: a read in a function no call has bound yet waits for its paramete
   }
 })
 
+test('summary: the seeded solve starts with nothing the solve before it stored beside a cell\'s elements', () => {
+  // The kinds are solved once with an export's parameters anything, and again with those the demand
+  // makes Numbers seeded so (index.js `solve`): `n` of `for (let i = 0; i < n; i++)`. The second solve
+  // starts from the first's state cleared (`resetSolve`), elements among it, but what a cell holds beside
+  // them was kept: a store under a Number no span bounds (`idx[k] = …` under `k < n - 1`), under a name,
+  // under a key of no known kind, and a Map's keys. So what the first solve stored there, of a parameter
+  // still anything, stayed: an array built to the parameter's count and shifted down by one read as
+  // elements of any kind (a read past no proven bound answers what is beside the elements too, and the
+  // store of one back made the elements so), and `n * n` stored under a name read as a Number or a BigInt.
+  const beside = [K.STRING, K.BOOL, K.BIGINT, K.TYPED, K.ARRAY, K.OBJECT, K.MAP, K.SET]
+  const forms = {
+    'a counter no span bounds': [`(v, n) => { const idx = new Array(n); for (let i = 0; i < n; i++) idx[i] = i; for (let k = 0; k < n - 1; k++) idx[k] = idx[k + 1]; let s = 0; for (let i = 0; i < n - 1; i++) s += v[idx[i] & 7]; return s }`,
+      (b) => ['[]', b('idx'), b('i')], [[[5, 3, 9, 1, 7, 2, 8, 4], 6]]],
+    'a name': [`(n) => { const a = [1, 2]; a.tag = n * n; let s = 0; for (let i = 0; i < n; i++) s += a.tag * 2; return s }`,
+      (b) => ['.', b('a'), 'tag'], [[3]]],
+    'a key of no known kind': [`(n, key) => { const a = [1, 2]; a[key] = n * n; let s = 0; for (let i = 0; i < n; i++) s += a[key] * 2; return s }`,
+      (b) => ['[]', b('a'), b('key')], [[3, 'tag'], [3, 1]]],
+    'a Map\'s key': [`(n) => { const m = new Map(); m.set(n * n, 1); let s = 0; for (const k of m.keys()) s += k * 2; for (let i = 0; i < n; i++) s += i; return s }`,
+      (b) => b('k'), [[3]]],
+  }
+  for (const [form, [body, expr, calls]] of Object.entries(forms)) {
+    const src = `export let f = ${body}`
+    summarize(src)
+    is(tagOf(kindOf('f', 'n')), K.NUMBER, `${form}: the count is seeded a Number`)
+    const k = ctx.summary.at('f').kindOfExpr(expr((bare) => binding('f', bare)))
+    ok(hasTag(k, K.NUMBER) && !beside.some(tag => hasTag(k, tag)), `${form}: what the seeded solve stored is a Number`)
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) for (const args of calls) is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${form}, f(${JSON.stringify(args).slice(1, -1)}) at ${optimize}`)
+  }
+})
+
 test('summary: a parameter used inside a try statement is no parameter only tested', () => {
   const stored = `{ let a = { x: 1 }; f(a, 1); f(7, 1); return typeof a.x === 'string' ? 1 : 0 }`
   const programs = {
