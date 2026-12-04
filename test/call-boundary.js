@@ -1010,6 +1010,11 @@ test('call boundary: the contract is settled ahead of the inliners, and a root a
   const has = (name) => text.includes(`(func $${name}\n`) || text.includes(`(func $${name} `)
   ok(!has('at') && !/call \$at\b/.test(text), 'the helper that reads the host\'s array is spliced')
   ok(!/call \$__typed_idx/.test(funcWat(text, 'span', 'span$exp')), 'and reads a Float64Array, asking nothing')
+  // What the early pass says of a slot is said again of the facts the plan collects after its sweeps: the
+  // parameter is a pointer in its body, narrowed once. (Dropped, it was carried as a number and its pointer
+  // taken from it in the loop: two operations more a pass of the perf ratchet's nested kernel, and no test.)
+  const kernel = 'export let f = (a, n) => { let acc = 0 | 0; for (let i = 0; i < n; i = i + 1) { for (let j = 0; j < n; j = j + 1) { acc = (acc + (a[j])) | 0 } } return acc | 0 }'
+  for (const optimize of [2, 'speed', 'size']) ok(!/f64\.reinterpret_i64/.test(funcWat(compile(kernel, { wat: true, optimize }), 'f', 'f$exp')), `a typed parameter is carried as its pointer at ${optimize}`)
   // `ccw` hands the exported `area` and `rev` the array it made: the host's world's calls of a root go to a
   // copy, so that array is no cell of whatever the host may hand `rev`, and keeps its numbers.
   ok(has('area$host'), 'the root the host\'s world calls has a copy for those calls')
