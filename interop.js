@@ -948,7 +948,7 @@ export const wrap = (src, state) => {
   // jz:i64exp: the slots that ride the i64 lane (`p`), a result decoded as a
   // tagged value (`r`), typed slots (`t`) and those the body stores into and
   // reads back (`k`), the variants of other kinds (`v`)
-  const i64Exp = byName('jz:i64exp', e => ({ p: set(e.p), r: !!e.r, t: e.t || null, k: set(e.k), v: e.v || null }))
+  const i64Exp = byName('jz:i64exp', e => ({ p: set(e.p), r: !!e.r, t: e.t || null, k: set(e.k), s: set(e.s), v: e.v || null }))
   // jz:hostabi, the BigInt policy of each slot (src/compile/index.js): `raw` an
   // always-BigInt slot passed unboxed, `tag` a maybe-BigInt slot a BigInt is
   // boxed at (`val`: whatever its bits, the parameter read only as a value),
@@ -1313,7 +1313,7 @@ export const wrap = (src, state) => {
         if (argKind(x) !== key || (aux(x) & TYPED_ELEM_VIEW_FLAG)) { if (writes) back = { box: x }; x = Ctor.from(mem.read(x)) }
       } else {
         if (writes && x != null && typeof x === 'object') back = hostBack(x)
-        x = x instanceof Ctor ? x : Ctor.from(x)
+        x = x instanceof Ctor ? x : Ctor.from(ie.s.has(i) && !ArrayBuffer.isView(x) ? numbers(x, i, name) : x)
       }
     }
     // A BigInt: unboxed at a `raw` slot, boxed at a `tag` one, else refused
@@ -1541,7 +1541,7 @@ export const wrap = (src, state) => {
       // (a slot that takes any array, `Array+`, names no kind)
       const t = ie.t[i], kind = t ? KINDS[t.replace('+', '')] : null, C = kind && !(kind.code & 16) ? ctorOf(kind) : null
       if (!C) return null
-      lanes.push({ i, C, code: kind.code, stride: kind.stride, writes: t.endsWith('+'), off: 0, cap: -1, bytes: -1, box: 0n, view: null, host: null, buf: null, own: 0n })
+      lanes.push({ i, C, code: kind.code, stride: kind.stride, writes: t.endsWith('+'), strict: ie.s.has(i) ? name : null, off: 0, cap: -1, bytes: -1, box: 0n, view: null, host: null, buf: null, own: 0n })
     }
     return lanes.length ? lanes : null
   }
@@ -1577,9 +1577,11 @@ export const wrap = (src, state) => {
       // buffer in use: an empty array is copied through none)
       if (bytes !== 0) {
         if (s.view === null || s.view.byteLength !== bytes) s.view = new s.C(buffer(), s.off, len)
-        // (a plain array's numbers one by one: the engine's own copy of one into a typed array is the slower)
-        if (s.buf === null) { const v = s.view; for (let i = 0; i < len; i++) v[i] = x[i] }
-        else s.view.set(x)
+        // (a plain array's numbers one by one: the engine's own copy of one into a typed array is the slower;
+        // a slot that takes numbers refuses an element that is none where it would be converted)
+        if (s.buf !== null) s.view.set(x)
+        else if (s.strict === null) { const v = s.view; for (let i = 0; i < len; i++) v[i] = x[i] }
+        else { const v = s.view; for (let i = 0; i < len; i++) { const e = x[i]; if (typeof e !== 'number') numbers(x, s.i, s.strict); v[i] = e } }
       }
       s.host = x
       return s.box
@@ -1800,6 +1802,18 @@ const argKind = (x) => {
   if (x == null || typeof x !== 'object') return null
   if (ArrayBuffer.isView(x)) return x instanceof DataView ? null : x.constructor.name
   return 'Array'
+}
+// A slot the function computes with takes numbers (the compiler's `s`, narrow/param-abi.js): an
+// element of a plain array that is none (a string, a hole, null) is refused by the argument's
+// place and the element's, where a conversion would answer otherwise than JavaScript does for
+// an element the function hands on as it is.
+const numbers = (x, i, name) => {
+  const a = Array.isArray(x) ? x : Array.from(x)
+  for (let j = 0; j < a.length; j++) {
+    const e = a[j]
+    if (typeof e !== 'number') throw new TypeError(`jz: argument ${i} of ${name}() takes an array of numbers, and its element ${j} is ${e === undefined ? (j in a ? 'undefined' : 'a hole') : e === null ? 'null' : typeof e === 'string' ? JSON.stringify(e) : 'a ' + typeof e}: ${name}() computes with the elements and hands them on, so none is converted`)
+  }
+  return a
 }
 // How an argument of `kind` fits a slot of `ctor`: 0 as itself, 1 through a
 // conversion to Float64Array that is exact (numbers, and every numeric

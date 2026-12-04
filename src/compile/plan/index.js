@@ -38,7 +38,7 @@ import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-in
 import narrowSignatures, {
   specializeBimorphicTyped, specializeValKindDichotomy, speculateTypedParams, refineDynKeys,
   applyJsstringBoundaryCarrierStandalone, seedResultKinds,
-  strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld,
+  strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld, splitArrayKinds,
 } from '../narrow.js'
 
 import { optimizing } from './common.js'
@@ -222,6 +222,14 @@ export default function plan(ast, profiler, summarize) {
   // and the module calls too, is a copy for each. Ahead of the inliners, which count a function's sites:
   // the module's functions are then the ones the program would have with no host among their callers.
   if (ctx.transform.optimize.splitHostWorld === true && sweep('splitHostWorld', () => splitHostWorld(facts()))) ctx.summary = summarize()
+  // What the boundary holds an export's array to, ahead of the inliners as well: a helper the export hands
+  // its array is spliced where the site gives it one kind (plan/inline.js dispatchParams), and the host's
+  // array has one only once the contract says so. The variants of other kinds are copies of the bodies the
+  // inliners leave (below, with the slots only the spliced program shows).
+  if (sweep('typeHostEntries', () => { const f = facts(); return applyExportTypedArrayAbi(f.paramReps, f.callSites, f.addressTakenNames ?? new Set(), false, false) })) ctx.summary = summarize()
+  // A function its callers hand arrays of different kinds, a typed array here and a plain one there: a copy
+  // for each, so each reads one kind of storage and the plain array keeps its elements' kind.
+  if (ctx.transform.optimize.splitArrayKinds === true && sweep('splitArrayKinds', () => splitArrayKinds(facts()))) ctx.summary = summarize()
   let spliced = false
   sweep('inlineHotInternalCalls', () => (spliced = inlineHotInternalCalls(facts(), ast)))
   // A spliced call's statements are statements of its caller's lists, and its seams
@@ -440,6 +448,8 @@ export default function plan(ast, profiler, summarize) {
     ctx.summary = summarize()
   // A list of typed arrays reaching one function in several kinds: a copy per kind.
   while (t('splitByListKinds', () => splitByListKinds(programFacts))) ctx.summary = summarize()
+  // And the functions the variants call with their own kinds, as far as they hand them on.
+  if (ctx.transform.optimize.splitArrayKinds === true && t('splitArrayKinds', () => splitArrayKinds(programFacts))) ctx.summary = summarize()
   t('narrowSignatures', () => narrowSignatures(programFacts, ast))
 
     // After narrowSignatures (params now carry ptrKind): mark typed-array params that every call

@@ -216,8 +216,8 @@ test('call boundary: a slot that may be a written plain array takes any value an
 // local was a bare use of the element, and a direct-form filter's buffers crossed untyped: each
 // read and store a dispatch on what the argument holds.
 test('call boundary: an element a local carries to the next pass keeps its slot typed', () => {
-  const slotsOf = (code) => Object.fromEntries(JSON.parse(new TextDecoder().decode(
-    WebAssembly.Module.customSections(new WebAssembly.Module(compile(code)), 'jz:i64exp')[0])).map(e => [e.name, e.t ?? {}]))
+  const entriesOf = (code) => JSON.parse(new TextDecoder().decode(WebAssembly.Module.customSections(new WebAssembly.Module(compile(code)), 'jz:i64exp')[0]))
+  const slotsOf = (code) => Object.fromEntries(entriesOf(code).map(e => [e.name, e.t ?? {}]))
   const t = slotsOf(src)
   for (const name of ['biquad', 'fir']) {
     is(t[name]['0'], 'Float64Array', `${name}: the input it reads`)
@@ -225,7 +225,12 @@ test('call boundary: an element a local carries to the next pass keeps its slot 
     is(t[`__jz_${name}:Float32Array`]?.['0'], 'Float32Array', `${name}: its Float32Array variant`)
   }
   // What a carrier does with the element decides as the element's own use does. Each of these
-  // has a numeric use beside the one that refuses; Node's answer over strings tells the two apart.
+  // has a numeric use beside one that hands the element on or reads it as it is. Where the
+  // program computes with the elements and nowhere asks what one is, the array holds numbers by
+  // the boundary's contract (the owner's ruling of 2026-12-04): typed, and an element that is
+  // none refused by name (`s` of jz:i64exp), where a conversion would answer otherwise than
+  // JavaScript does. Where it asks (`typeof`, a test against a string), or only compares, the
+  // array is the argument's own to say, and Node's answer over strings is the function's.
   const loose = `
     export let added = (x, n) => { let acc = 0, s = 0; for (let i = 0; i < n; i++) { acc = x[i]; acc += x[i]; s += acc * 1 } return s }
     export let kinds = (x, n) => { let p = 0, s = 0; for (let i = 0; i < n; i++) { p = x[i]; s += p * 1; p = typeof x[i] === 'string' ? 1 : 0; s += p * 1000 } return s }
@@ -237,27 +242,38 @@ test('call boundary: an element a local carries to the next pass keeps its slot 
     let held = 0
     export let keep = (x, n) => { let s = 0; for (let i = 0; i < n; i++) { held = x[i]; s += held * 2 } return s }
     export let heldNow = () => held`
-  const u = slotsOf(loose), want = oracle(loose)
-  ok(!/^Float/.test(u.added?.['0'] ?? ''), 'added: `+=` on the carrier may join strings')
-  ok(!/^Float/.test(u.kinds?.['0'] ?? ''), 'kinds: what else the carrier is given is read as any use is')
-  ok(!/^Float/.test(u.lastOf?.['0'] ?? ''), 'lastOf: the carrier is returned')
+  const u = slotsOf(loose), want = oracle(loose), strict = Object.fromEntries(entriesOf(loose).map(e => [e.name, e.s ?? []]))
+  // computed with, and handed on: numbers, none converted
+  for (const [name, why] of [['added', '`+=` on the carrier may join strings'], ['lastOf', 'the carrier is returned'], ['keep', 'a binding of the module another function reads']]) {
+    is(u[name]['0'], 'Float64Array', `${name}: typed, though ${why}`)
+    is(strict[name].join(), '0', `${name}: and takes numbers alone`)
+  }
+  // asked what it is, or only compared: the argument's own kind
+  ok(!/^Float/.test(u.kinds?.['0'] ?? ''), 'kinds: the program asks what an element is')
+  ok(!/^Float/.test(u.chain?.['0'] ?? ''), 'chain: the element an assignment hands on is asked what it is')
   ok(!/^Float/.test(u.asc?.['0'] ?? ''), 'asc: a carrier that starts at a number proves nothing of what it is compared with')
+  // every use converts: the conversion at entry is JavaScript's own, and nothing is refused
   is(u.stepped['0'], 'Float64Array', 'stepped: a step reads the carrier as a number')
   is(u.doubled['0'], 'Float64Array', 'doubled: a compound product reads the carrier as a number, and is the one proof')
-  ok(!/^Float/.test(u.keep?.['0'] ?? ''), 'keep: a binding of the module is no local, and another function reads it')
-  ok(!/^Float/.test(u.chain?.['0'] ?? ''), 'chain: an assignment whose value is read hands the element on')
+  is(strict.stepped.join() + strict.doubled.join(), '', 'stepped, doubled: converted, as each use would')
   for (const optimize of ownedLevels(0, 2, 3, 'size')) {
     const { exports } = jz(loose, { optimize })
-    is(exports.added(['1', '2'], 2), want.added(['1', '2'], 2), `O${optimize} added: '11' and '22' as numbers`)
+    for (const name of ['added', 'lastOf', 'keep']) {
+      is(exports[name]([1.5, 2], 2), want[name]([1.5, 2], 2), `O${optimize} ${name}: over numbers`)
+      is(exports[name](Float32Array.of(1.5, 2), 2), want[name](Float32Array.of(1.5, 2), 2), `O${optimize} ${name}: over a Float32Array`)
+      is(exports[name](Int16Array.of(3, -2), 2), want[name](Int16Array.of(3, -2), 2), `O${optimize} ${name}: over an Int16Array`)
+      throws(() => exports[name]([1, '2'], 2), new RegExp(`argument 0 of ${name}\\(\\) takes an array of numbers, and its element 1 is "2"`), `O${optimize} ${name}: a string among the numbers is refused by its place`)
+    }
+    is(exports.heldNow(), want.heldNow(), `O${optimize} keep: the module's binding holds the number`)
+    throws(() => exports.added([1, , 3], 3), /element 1 is a hole/, `O${optimize} added: a hole is no number`)
+    throws(() => exports.added([1, null], 2), /element 1 is null/, `O${optimize} added: nor is null`)
+    throws(() => exports.added('12', 2), TypeError, `O${optimize} added: nor a string for the array`)
     is(exports.kinds(['2', '3'], 2), want.kinds(['2', '3'], 2), `O${optimize} kinds: the strings are told`)
-    is(exports.lastOf(['7', '8'], 2), want.lastOf(['7', '8'], 2), `O${optimize} lastOf: the string`)
     is(exports.asc(['b', 'a'], 2), want.asc(['b', 'a'], 2), `O${optimize} asc: strings compared as strings`)
     is(exports.stepped(['5', '9'], 2), want.stepped(['5', '9'], 2), `O${optimize} stepped: over strings of numbers`)
     is(exports.stepped(Float32Array.of(5.5, 9.25), 2), want.stepped(Float32Array.of(5.5, 9.25), 2), `O${optimize} stepped: over a Float32Array`)
     is(exports.doubled(Float64Array.of(1, NaN, 3), 3), want.doubled(Float64Array.of(1, NaN, 3), 3), `O${optimize} doubled: the elements that are numbers`)
     is(exports.chain(['1', '2'], 2), want.chain(['1', '2'], 2), `O${optimize} chain: the string the assignment handed on`)
-    is(exports.keep(['3', '4'], 2), want.keep(['3', '4'], 2), `O${optimize} keep: the sum`)
-    is(exports.heldNow(), want.heldNow(), `O${optimize} keep: the module's binding holds the string`)
   }
 })
 
@@ -310,10 +326,11 @@ for (const optimize of levels(0, 2, 3, 'size'))
     // what a typed array's elements could never be: the function as written answers
     check('peak of strings', 'peak', () => [['pear', 'apple', 'quince', 'fig'], 4])
     check('peak of numbers in strings', 'peak', () => [['9', '10', '8'], 3])
-    // (a helper the parameter is handed to takes it as an array of anything: so does the export,
-    // whatever arithmetic of its own it has)
+    // (a helper the parameter is handed to takes it as an array of anything: so does the export)
     check('peakOf strings', 'peakOf', () => [['pear', 'apple', 'quince', 'fig'], 4])
-    check('both of numbers in strings', 'both', () => [['10', '9', '8'], 3])
+    // (and one that computes with the elements beside it takes numbers, which no call converts)
+    throws(() => exports.both(['10', '9', '8'], 3), /argument 0 of both\(\) takes an array of numbers, and its element 0 is "10"/, `both of numbers in strings is refused at ${optimize}`)
+    throws(() => exports.first(['7', '8'], 2), /argument 0 of first\(\) takes an array of numbers, and its element 0 is "7"/, `first of strings is refused at ${optimize}`)
     for (const X of kinds) check(`both(${X.name})`, 'both', () => [fill(X, 7, i => wave(i) * 30), 7])
     // a slot the body stores into and reads back beside an open one: each pairing has a body
     // (a Float32Array in place with a plain array at the open slot ran its own variant before
@@ -322,7 +339,6 @@ for (const optimize of levels(0, 2, 3, 'size'))
       check(`mixr(${A.name}, ${B.name})`, 'mixr', () => [fill(A, 6, i => wave(i) * 3), fill(B, 3, i => i + 7), 6])
     check('mixr(Float32Array, strings)', 'mixr', () => [fill(Float32Array, 6, i => wave(i) * 3), ['first', 'second'], 6])
     check('copy of strings', 'copy', () => [['a', 'b', 'c'], [1, 2, 3], 3], false)
-    check('first of strings', 'first', () => [['7', '8'], 2])
     check('swap of strings and numbers', 'swap', () => [['one', 'two', 3, 4.5], 0, 3], false)
     check('third of a string', 'third', () => ['jazz'])
     check('digits of a string', 'digits', () => ['x12-y3'])
@@ -358,7 +374,11 @@ test('call boundary: the slots of a body an argument alone types take no other k
   // digits reads its parameter as text, by the summary's demand: a typed array is no argument for it)
   ok(!of.swap.v, 'swap: no variant')
   ok(!of.digits?.v, 'digits: no variant for a parameter read as text')
-  for (const name of ['peak', 'copy', 'first', 'third']) {
+  // (first computes with its elements and returns one: numbers, typed under the public name)
+  is(of.first.t['0'], 'Float64Array', 'first: typed under the public name')
+  is(JSON.stringify(of.first.s), '[0]', 'first: and held to numbers')
+  is(JSON.stringify(of.first.v), JSON.stringify(['__jz_first:Float32Array']), 'first: its other kind a variant')
+  for (const name of ['peak', 'copy', 'third']) {
     ok(!/^Float/.test(of[name]?.t?.['0'] ?? ''), `${name}: open under the public name`)
     is(JSON.stringify(of[name].v), JSON.stringify([`__jz_${name}:F64`, `__jz_${name}:F32`]), `${name}: a body for each float kind, and no other`)
     is(of[`__jz_${name}:F64`].t['0'].replace('+', ''), 'Float64Array', `${name}:F64 types it`)
@@ -487,7 +507,10 @@ test('call boundary: a kernel bounded by its array\'s length has a body for each
 // argument, which may be anything, was every caller's: `fib(n - 1)` handed a number to a
 // parameter that had to take a string, and a kernel a second export calls had no typed slot.
 // The module's calls go to a copy of its own (narrow/param-abi.js splitHostEntries), typed by
-// those calls; the export is the host's alone, and the boundary's contracts are its own.
+// those calls; the export is the host's alone, and the boundary's contracts are its own. Where the
+// level splits the host's world from the module's, ahead of the inliners (splitHostWorld), the
+// calls the export's own body makes of it are the host's world's and go to that world's copy
+// (`$host`): the same function, by the pass that makes it sooner.
 test('call boundary: an export the module also calls is the host\'s, the module calling a copy of its own', () => {
   const src = `
     let calls = 0
@@ -505,16 +528,16 @@ test('call boundary: an export the module also calls is the host\'s, the module 
   // (the copies' forms, at the default level and up: a lower one leaves each as it was written)
   if (!belowOpt(2)) {
     // the fib the module calls is arithmetic alone: no value asked what it is, no helper called
-    const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib$own\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
+    const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib$host\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
     ok(at >= 0, 'the module calls a fib of its own')
     ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
     // (a function taken as a value is called by callers nothing lists: one body, the host's too;
     // and one whose body makes its parameter a number is told nothing by the module's calls)
-    ok(!wat.includes('(func $tri$own'), 'a function taken as a value keeps one body')
-    ok(!wat.includes('(func $fibn$own'), 'so does one whose body converts its parameter')
-    ok(wat.includes('(func $nth$own'), 'the module calls an nth of its own')
+    ok(!/\(func \$tri\$(own|host)/.test(wat), 'a function taken as a value keeps one body')
+    ok(!/\(func \$fibn\$(own|host)/.test(wat), 'so does one whose body converts its parameter')
+    ok(wat.includes('(func $nth$host'), 'the module calls an nth of its own')
     // (an export under another name: the name is the host's function's still, and the copy the module calls is arithmetic alone)
-    const sat = wat.indexOf('(func $scaled$own\n'), scaled = wat.slice(sat, wat.indexOf('\n  (func ', sat + 1))
+    const sat = wat.indexOf('(func $scaled$host\n'), scaled = wat.slice(sat, wat.indexOf('\n  (func ', sat + 1))
     ok(sat >= 0 && !/reinterpret|call \$__/.test(scaled), `the scaled the module calls is arithmetic alone: ${scaled.match(/reinterpret|call \$__\w+/)?.[0]}`)
   }
   const want = oracle(src), { exports } = jz(src)
@@ -685,30 +708,33 @@ test('call boundary: the helpers an export shares with the module are the module
     const first = head(seed)
     export let run = (k) => norm(seed, 8) * k + inner(seed, 4) + half(k) + tally(...seed) + count(...seed) + [1, 2, 3].map(sq)[1] + [1, 2, 3].map(cube)[2] + first`
   {
-    // (each function as written: nothing spliced, nothing the tail merges)
-    const text = compile(two, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } })
+    // (each function as written: nothing spliced, nothing the tail merges, and no copy for the kind of
+    // array a call hands, which is another pass's: test/array-kinds.js)
+    const text = compile(two, { wat: true, optimize: { level: 2, sourceInline: false, watr: false, splitArrayKinds: false } })
     const has = (name) => text.includes(`(func $${name}\n`) || text.includes(`(func $${name} `)
     const callsOf = (name) => [...new Set(funcWat(text, name).match(/call \$[^_\s()][^\s()]*/g) ?? [])].map(c => c.slice(6)).sort().join(' ')
     // what both worlds call: the module keeps the function, the host's world calls its copy
     ok(has('total') && has('total$host') && has('norm') && has('norm$host'), 'a helper both worlds call is two, and one it calls')
     is(callsOf('norm'), 'deep$own total', 'the module\'s calls the module\'s, and its copy of a root')
-    ok(callsOf('norm$host').split(' ').includes('total$host') && !callsOf('norm$host').split(' ').includes('deep$own'), `the copy calls the copy, and no copy of the module's: ${callsOf('norm$host')}`)
+    is(callsOf('norm$host'), 'deep$host total$host', 'the copy calls the copies, the host\'s world\'s copy of a root among them, and none of the module\'s')
     ok(has('sq') && has('sq$host'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
     ok(has('cube') && has('cube$host'), 'and so where the module only takes it as a value, calling it nowhere by name')
     // a root the module calls: the module's calls go to a copy, an export's under another name too
     is(callsOf('run'), 'count half inner$own norm tally', 'the driver calls the module\'s functions, the export\'s copy among them')
     is(callsOf('inner$own'), 'deep$own norm sq', 'the module\'s copy of the export calls the module\'s helpers, and its copy of a root')
-    // (the root's call of another root is the host's world's: no call of the module's copy. A copy
-    // of its own takes it after the splices, where the root it calls has a typed slot to keep.)
-    is(callsOf('inner'), 'deep$own$ norm$host sq$host', 'the export calls the host\'s copies')
-    is(callsOf('outer'), 'count cube$host edge$host inner$own$ mid tally third$host', 'and so does the export that calls it')
+    // (a root's call of another root is the host's world's, and goes to that world's copy of it: the
+    // root proper is then the host's call alone, whose contract the boundary settles ahead of the
+    // inliners, and an array the host's world made and handed it is no cell of the host's)
+    is(callsOf('inner'), 'deep$host norm$host sq$host', 'the export calls the host\'s copies, of a root too')
+    is(callsOf('inner$host'), 'deep$host norm$host sq$host', 'as its own copy for that world does')
+    is(callsOf('outer'), 'count cube$host edge$host inner$host mid tally third$host', 'and so does the export that calls it')
     // the module's own code is the module's world: what a root it calls as it loads reaches is the module's too
     is(callsOf('head$own'), 'edge', 'the copy of a root the module calls as it loads calls the module\'s helper')
     is(callsOf('head'), 'edge$host', 'and the root the host\'s copy')
     // the host's world alone reaches `last` and `mid`: one body each, calling the host's copies
     ok(!has('last$host') && !has('mid$host'), 'a helper the host\'s world alone reaches is one')
     is(callsOf('mid'), 'last total$host', 'and calls the host\'s copy of what both reach')
-    ok(!has('outer$own') && !has('outer$host') && !has('inner$host'), 'a root has no copy for the host\'s world, nor one for a module that does not call it')
+    ok(has('inner$host') && !has('outer$own') && !has('outer$host'), 'a root the host\'s world calls has a copy for that world, and one no function calls has none')
     // an export of a number is the module's: a root's call of it is a copy's, the module's the export's
     ok(!has('half$own') && !has('half$host'), 'an export the host hands a number, called by the module, is one')
     ok(has('third') && has('third$host') && !has('third$own'), 'one a root calls has a copy for that call')

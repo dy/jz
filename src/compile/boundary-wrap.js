@@ -123,8 +123,9 @@ export function synthesizeBoundaryWrappers() {
     const i64Params = [], bigintBoxParams = []
     // Slots the wrapper normalizes to a typed array before boxing (`t`), and
     // those the body stores into and reads back (`k`), where only an argument
-    // of the slot's own kind is exact (narrow/param-abi.js boundaryInPlace).
-    let typedSlots = null, inPlaceSlots = null
+    // of the slot's own kind is exact (narrow/param-abi.js boundaryInPlace), and those that take
+    // numbers and convert nothing (`s`, boundaryStrict).
+    let typedSlots = null, inPlaceSlots = null, strictSlots = null
     sig.params.forEach((p, i) => {
       wrapNode.push(['param', `$${p.name}`, p.jsstring ? 'externref' : paramIsI64(p) ? 'i64' : 'f64'])
       if (paramIsI64(p)) i64Params.push(i)
@@ -132,6 +133,7 @@ export function synthesizeBoundaryWrappers() {
       // A plain array the body may store into: its elements are copied back.
       else if (p.boundaryI64 && func.body && paramArrayWritten(frameNode(func), p.name)) (typedSlots ??= {})[String(i)] = 'Array+'
       if (p.boundaryInPlace) (inPlaceSlots ??= []).push(i)
+      if (p.boundaryStrict) (strictSlots ??= []).push(i)
       if (representationHostBoxesParam(ctx, func, i)) {
         if (!paramIsI64(p)) throw new Error(`RepresentationPlan host-box param lacks i64 boundary: ${name}[${i}]`)
         bigintBoxParams.push(i)
@@ -174,7 +176,7 @@ export function synthesizeBoundaryWrappers() {
       // `m` (lane count) marks a multi-value result so interop / the test adapter decode each
       // lane (vs `r`'s single reinterpret). Always recorded — even with no i64 params — so the
       // numeric-only `(a,b)=>[a+1,b+2]` tuple still gets its lanes turned back into numbers.
-      func._exportI64 = { p: i64Params, m: sig.results.length, t: typedSlots, k: inPlaceSlots }
+      func._exportI64 = { p: i64Params, m: sig.results.length, t: typedSlots, k: inPlaceSlots, s: strictSlots }
       wrappers.push(wrapNode)
       continue
     }
@@ -182,7 +184,7 @@ export function synthesizeBoundaryWrappers() {
     // engine can canonicalize away.
     if (voidResult) {
       wrapNode.push(['drop', callIR])
-      if (i64Params.length) func._exportI64 = { p: i64Params, r: 0, t: typedSlots, k: inPlaceSlots }
+      if (i64Params.length) func._exportI64 = { p: i64Params, r: 0, t: typedSlots, k: inPlaceSlots, s: strictSlots }
       wrappers.push(wrapNode)
       continue
     }
@@ -219,7 +221,7 @@ export function synthesizeBoundaryWrappers() {
     // Record the i64 carrier map for interop.js (jz:i64exp). A pure-numeric
     // export records nothing.
     if (i64Params.length || resultReinterpret)
-      func._exportI64 = { p: i64Params, r: resultReinterpret ? 1 : 0, t: typedSlots, k: inPlaceSlots }
+      func._exportI64 = { p: i64Params, r: resultReinterpret ? 1 : 0, t: typedSlots, k: inPlaceSlots, s: strictSlots }
     wrappers.push(wrapNode)
   }
   return wrappers

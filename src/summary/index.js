@@ -6305,6 +6305,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // of unknown shape may be any slot of that name.
   const numeric = new Map()   // binding, object slot or array cell → NUM: every read converts; COMPAT: or is a `+` operand; false: one read is neither
   const strung = new Set()    // the keys read as a string (STR below)
+  // Evidence beside the demand, never a denial: the keys some read computes with (NUM), and those some read
+  // asks the kind of (a string's read, `typeof`, a test against what is no number), each itself or what it
+  // flows into. `elemsOf`: a binding's key → the key of the elements of what it holds, where no cell names them.
+  const computed = new Set(), asked = new Set(), elemsOf = new Map()
   const OTHER = 0, COMPAT = 1, NUM = 2, FLOW = 3, NEUTRAL = 4, RECEIVER = 6   // NEUTRAL: a read that is no evidence
   // A read as a string: of a member a number has not (`x.slice( 1 )`). It denies like OTHER, and
   // flows back through what made the value: a copy, a call's argument, the operands of a `+`
@@ -6330,7 +6334,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, elemNums, tuples, lens, stores, built, grown, short, unknown, presentReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
     funcNames: new Set(funcByName.keys()), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
-    numeric, strung, dynamicProps, strayProps, propArrays, builtinOwnProps, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
+    numeric, strung, computed, asked, elemsOf, dynamicProps, strayProps, propArrays, builtinOwnProps, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     mapKeys, heldKeys, absentStored,
     held,
@@ -6420,7 +6424,32 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   /** The context `cx` (FLOW resolved through `into`), no stronger than `level`. */
   const atMost = (level, cx, into) => { const l = cx === FLOW ? (strungInto(into) ? STR : demandOf(into)) : cx; return l === undefined || l === false || l === STR ? l : Math.min(l, level) }
-  const useKey = (key, level) => { if (level === STR) string(key); else if (level === OTHER || level === false) deny(key); else if (level !== undefined) mark(key, level) }
+  const useKey = (key, level) => { if (level === NUM) note(computed, key); if (level === STR) { note(asked, key); string(key) } else if (level === OTHER || level === false) deny(key); else if (level !== undefined) mark(key, level) }
+  // What the program computes with and what it asks the kind of, wherever the value flows: an array the host
+  // hands a function that does arithmetic on its elements holds numbers by the boundary's contract (the owner's
+  // ruling of 2026-12-04, narrow/param-abi.js), however many reads hand an element on as it is; one whose
+  // elements some read asks the kind of is an array of what the host means it to be.
+  const EVIDENCE = [computed, asked]
+  const note = (set, key) => { if (!set.has(key)) { set.add(key); demandChanged = true } }
+  const notedInto = (set, into) => Array.isArray(into) ? into.some(k => set.has(k)) : set.has(into)
+  const elemsKey = (key) => { let k = elemsOf.get(key); if (k === undefined) elemsOf.set(key, k = 'elems\0' + key); return k }
+  // The elements of what `recv` holds: the array cell's where the summary names one (the host's or not), else the binding's.
+  const elementsOf = (recv) => {
+    const r = kindOfExpr(recv)
+    if (tagOf(r) === K.ARRAY && paramOf(r) !== UNKNOWN) { const c = cell(paramOf(r)); let key = elementKeys.get(c); if (key === undefined) elementKeys.set(c, key = 'elem\0' + c); return key }
+    const key = typeof recv === 'string' ? keyOf(recv) : null
+    return key === null ? null : elemsKey(key)
+  }
+  // the key of what `v` names: a binding's, or an element's by what holds it
+  const evidenceKey = (v) => typeof v === 'string' ? keyOf(v) : Array.isArray(v) && v[0] === '[]' ? elementsOf(v[1]) : null
+  const noteValue = (set, v) => { const key = evidenceKey(v); if (key !== null) note(set, key) }
+  // a binding that flows into bindings holds what they hold: what is noted of their elements is noted of its own
+  const elemsInto = (set, into) => {
+    if (Array.isArray(into)) { for (const k of into) if (elemsInto(set, k)) return true; return false }
+    const key = typeof into === 'number' ? elemsOf.get(into) : undefined
+    return key !== undefined && set.has(key)
+  }
+  const flows = (key, into, elems = false) => { for (const set of EVIDENCE) { if (notedInto(set, into)) note(set, key); if (elems && elemsInto(set, into)) note(set, elemsKey(key)) } }
   const useOf = (n, cx, into) => {
     // `n` is read in context `cx`; `into` names the key(s) it flows into under FLOW.
     if (typeof n === 'string') {
@@ -6429,6 +6458,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       arrayUse(kinds[key] ?? K.NONE, cx, into)
       if (cx === RECEIVER) cx = OTHER
       const level = cx === FLOW ? (strungInto(into) ? STR : demandOf(into)) : cx
+      if (cx === FLOW && into !== null) flows(key, into, true)
       if (level !== NEUTRAL) useKey(key, level)
       return
     }
@@ -6444,7 +6474,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const resultKeys = new Map()
   const resultKey = (scope) => { let key = resultKeys.get(scope); if (key === undefined) resultKeys.set(scope, key = 'ret\0' + scope); return key }
   /** The result of `callee` read in context `cx`. */
-  const readResult = (callee, cx, into) => { const level = cx === FLOW ? (strungInto(into) ? STR : demandOf(into)) : cx; if (level !== NEUTRAL) useKey(resultKey(callee), level) }
+  const readResult = (callee, cx, into) => { const level = cx === FLOW ? (strungInto(into) ? STR : demandOf(into)) : cx; if (cx === FLOW && into !== null) flows(resultKey(callee), into); if (level !== NEUTRAL) useKey(resultKey(callee), level) }
   /** The key of an element access. A typed array has elements and nothing
    *  else to name, so its key is no property key; nor is the read a conversion
    *  (`a[NaN]` is no element): no evidence either way. Any other receiver
@@ -6550,7 +6580,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // store read each level twice (2^n walks for n links).
       // `plain` holds a bit for each context the value is read in besides.
       const keys = []
-      let plain = 0
+      let plain = 0, stored = null
       if (cx === FLOW) { if (into === null) plain |= 1 << OTHER; else if (Array.isArray(into)) for (const k of into) keys.push(k); else keys.push(into) }
       else if (cx !== NEUTRAL) plain |= 1 << cx
       let v = n
@@ -6562,10 +6592,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           const r = kindOfExpr(t[1]), key = indexedKey(r, t[2])
           demand(t[1], key === null ? OTHER : RECEIVER); index(t[2], r)
           if (key !== null) keys.push(key)
-          else plain |= 1 << (tagOf(r) === K.TYPED && typedElemKind(r) === NUMBER && typedElementKey(t[2], kindOfExpr(t[2]) === NUMBER) ? NUM : OTHER)
+          else {
+            plain |= 1 << (tagOf(r) === K.TYPED && typedElemKind(r) === NUMBER && typedElementKey(t[2], kindOfExpr(t[2]) === NUMBER) ? NUM : OTHER)
+            // (into elements the demand names no key for: what is noted of them is noted of the value)
+            const elems = elementsOf(t[1])
+            if (elems !== null) (stored ??= []).push(elems)
+          }
         }
         else { demand(t); plain |= 1 << OTHER }
       }
+      if (stored) for (const set of EVIDENCE) if (notedInto(set, stored)) noteValue(set, v)
       if (keys.length) useOf(v, FLOW, keys.length === 1 ? keys[0] : keys)
       for (let c = OTHER; c <= RECEIVER; c++) if (plain & 1 << c) useOf(v, c)
       return
@@ -6588,6 +6624,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const r = kindOfExpr(n[1]), key = indexedKey(r, n[2])
       useOf(n[1], key === null ? OTHER : RECEIVER); index(n[2], r)
       const level = cx === FLOW ? (strungInto(into) ? STR : demandOf(into)) : cx, name = literalKeyOf(n[2])
+      // (the same of an element no key of the demand's names: the host's array, a parameter's of no known kind)
+      if (key === null) { const elems = elementsOf(n[1]); if (elems !== null) { if (level === NUM) note(computed, elems); else if (level === STR) note(asked, elems); if (cx === FLOW && into !== null) flows(elems, into) } }
+      else if (cx === FLOW && into !== null) flows(key, into)
       if (key !== null) { if (level !== NEUTRAL) useKey(key, level) }
       // A field: the one a literal key names, as the dot form reads it; any of the receiver's shapes under a computed key.
       else if (name !== null) { if (level !== NEUTRAL) for (const k of slotKeysOf(n[1], name)) useKey(k, level) }
@@ -6607,6 +6646,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === '==' || op === '!=' || op === '===' || op === '!==') {
       // `x !== x` holds for NaN alone: of a number it reads the number, of any other kind nothing.
       if (typeof n[1] === 'string' && n[1] === n[2]) { useOf(n[1], COMPAT); return }
+      // (a test against what is no number asks the kind: a string, a boolean, nothing; a side of no kind yet says
+      // nothing. So does the program's own `typeof`, which prepare folds to a code: beside a string it is a guard
+      // the compiler wrote, ast.js numberGuard)
+      const other = (e) => { const k = kindOfExpr(e); return tagOf(k) !== K.NONE && !hasTag(k, K.NUMBER) }
+      const asks = (a, b) => { if (Array.isArray(a) && a[0] === 'typeof') { if (!(Array.isArray(b) && b[0] === 'str')) noteValue(asked, a[1]) } else if (other(b)) noteValue(asked, a) }
+      asks(n[1], n[2]); asks(n[2], n[1])
       useOf(n[1], eqCx(n[1], n[2])); useOf(n[2], eqCx(n[2], n[1])); return
     }
     if (op === ',') { for (let i = 1; i < n.length - 1; i++) demand(n[i]); useOf(n[n.length - 1], cx, into); return }

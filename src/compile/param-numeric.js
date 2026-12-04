@@ -753,7 +753,7 @@ export const isListLit = (a) => Array.isArray(a) && a[0] === '[' && a.length > 1
  *  (paramNumericArrayLike below): indexed, bound to a local that is, or
  *  forwarded to a parameter that is. No element is replaced, no other use.
  *  Returns null when not, else the elements' `{ writes, reads }`. */
-export function paramArrayLikeList(body, name, _seen = new Set(), params = null) {
+export function paramArrayLikeList(body, name, _seen = new Set(), params = null, scope = body) {
   if (body == null) return null
   const el = `${T}el`
   let ok = true, any = false
@@ -779,7 +779,7 @@ export function paramArrayLikeList(body, name, _seen = new Set(), params = null)
   }
   const body2 = sub(body)
   if (!ok || !any) return null
-  return paramNumericArrayLike(body2, el, _seen, params)
+  return paramNumericArrayLike(body2, el, _seen, params, scope)
 }
 
 /** Exported-param `name` used only as a numeric array-like: every use is an
@@ -799,8 +799,8 @@ export function paramArrayLikeList(body, name, _seen = new Set(), params = null)
  *  written for. */
 const TYPED_RECEIVER_METHODS = new Set(['subarray', 'slice', 'set', 'fill', 'copyWithin', 'indexOf', 'lastIndexOf', 'includes', 'at'])
 const TYPED_WRITE_METHODS = new Set(['set', 'fill', 'copyWithin'])
-export const paramNumericArrayLike = (body, name, _seen = new Set(), params = null) => {
-  const use = paramArrayLike(body, name, _seen, params)
+export const paramNumericArrayLike = (body, name, _seen = new Set(), params = null, scope = body) => {
+  const use = paramArrayLike(body, name, _seen, params, scope)
   return use?.numeric ? use : null
 }
 /** The same, of the receiver alone: `name` is used only as an array read and stored by a numeric
@@ -810,12 +810,12 @@ export const paramNumericArrayLike = (body, name, _seen = new Set(), params = nu
  *  does with it, so such a parameter is typed in the variants a typed array of the kind takes
  *  and stays as it comes in the function a plain array or a string takes
  *  (narrow/param-abi.js), but where the body reads an element as text (`text`, elemText). */
-export function paramArrayLike(body, name, _seen = new Set(), params = null) {
+export function paramArrayLike(body, name, _seen = new Set(), params = null, scope = body) {
   if (body == null) return null
   const counting = countingNames(body, params)
-  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false
+  let ok = true, used = false, writes = false, reads = false, numericUse = false, loose = false, text = false
   let numericStores = null
-  const summary = ctx.summary?.at(body)
+  const summary = ctx.summary?.at(scope), isNumber = numberIn(scope)
   const flat1 = (a) => Array.isArray(a) && a[0] === ',' ? a.slice(1).flatMap(flat1) : [a]
   const closures = new Map()
   // Views and copies of the receiver (`let h = data.subarray(a, b)`, `.slice`)
@@ -848,21 +848,24 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null) {
     if (n[0] === 'let' || n[0] === 'const')
       for (let i = 1; i < n.length; i++) {
         const d = n[i]
-        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && numericIndex(d[2])) numericLocals.add(d[1])
+        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && numericIndex(d[2], false)) numericLocals.add(d[1])
       }
   } })
-  function numericIndex(e) {
-    if (typeof e === 'number') return true
+  // (`read`: a read's index is one too where the summary holds it a Number, a helper's parameter every
+  // caller hands a count, a module constant, `i++`. A store's is judged by its spelling alone: a store
+  // past the length grows a plain array, and a typed slot's storage does not grow.)
+  function numericIndex(e, read = true) {
+    if (typeof e === 'number' || read && isNumber(e)) return true
     if (typeof e === 'string') return numericLocals.has(e) || counting.has(e)
     if (!Array.isArray(e)) return false
     const op = e[0]
     if (op == null) return typeof e[1] === 'number'
-    if (op === 'u-' || op === 'u+' || op === '~') return numericIndex(e[1])
-    if ((NUM_BIN_OPS.has(op) || op === '+' || op === '-') && e.length === 3) return numericIndex(e[1]) && numericIndex(e[2])
+    if (op === 'u-' || op === 'u+' || op === '~') return numericIndex(e[1], read)
+    if ((NUM_BIN_OPS.has(op) || op === '+' || op === '-') && e.length === 3) return numericIndex(e[1], read) && numericIndex(e[2], read)
     if (op === '.' && e[2] === 'length') return true
     if (op === '()' && ((typeof e[1] === 'string' && e[1].startsWith('math.')) || (Array.isArray(e[1]) && e[1][0] === '.' && e[1][1] === 'Math'))) return true
-    if (op === '?:') return numericIndex(e[2]) && numericIndex(e[3])
-    if (op === '[]' && e.length === 3) return numericIndex(e[2])   // an element of a numeric array
+    if (op === '?:') return numericIndex(e[2], read) && numericIndex(e[3], read)
+    if (op === '[]' && e.length === 3) return numericIndex(e[2], read)   // an element of a numeric array
     return false
   }
   const walk = (node) => {
@@ -897,7 +900,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null) {
       if (names.has(t) || (Array.isArray(t) && t[0] === '.' && names.has(t[1]))) { ok = false; return }
       if (Array.isArray(t) && t[0] === '[]' && names.has(t[1])) {
         const v = node[2]
-        if (!numericIndex(t[2]) || (Array.isArray(v) && (v[0] === 'str' || v[0] === 'template' || (v[0] === '+' && v.length === 3 && (isStr(v[1]) || isStr(v[2])))))) { ok = false; return }
+        if (!numericIndex(t[2], false) || (Array.isArray(v) && (v[0] === 'str' || v[0] === 'template' || (v[0] === '+' && v.length === 3 && (isStr(v[1]) || isStr(v[2])))))) { ok = false; return }
         writes = true; used = true
         if (op !== '=') reads = true   // `y[i] += v`, `y[i]++` read the element they store
         // A numeric output buffer may have no element reads to supply the
@@ -952,8 +955,10 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null) {
         const inner = target && !_seen.has(key) && (list ? paramArrayLikeList : paramArrayLike)(targetBody, target, new Set([..._seen, key]), targetParams)
         if (!inner) { ok = false; return }
         used = true
-        // (a callee that takes it as an array of anything leaves it one here)
-        if (inner.numeric === false) loose = true; else numericUse = true
+        // (a callee that takes it as an array of anything leaves it one here, as does one that
+        // takes numbers and converts none: only where every use converts is the conversion at entry exact)
+        if (inner.numeric && !inner.strict) numericUse = true; else loose = true
+        if (inner.text) text = true
         if (inner.writes) writes = true
         if (inner.reads) reads = true
       }
@@ -988,8 +993,17 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null) {
   // forces a number, so a string parameter indexed into a concat stays a string.
   // Numeric writes or a proven forwarded receiver supply the same evidence.
   const read = subst(body)
-  const numeric = !loose && paramAllUsesNumeric(read, elem, new Set(), !(numericUse || numericStores === true))
-  return { writes, reads, numeric, text: !numeric && elemText(read, elem, summary) }
+  const exact = !loose && paramAllUsesNumeric(read, elem, new Set(), !(numericUse || numericStores === true))
+  text = !exact && (text || elemText(read, elem, summary))
+  // An array the function computes with takes numbers (the owner's ruling of 2026-12-04): where an
+  // element is also handed on as it is (returned, compared with another, stored elsewhere) a number
+  // is all it may be, so the boundary refuses any other element by name instead of converting it
+  // (`strict`). The summary says whether the program computes with the elements, wherever they
+  // flow, and nowhere asks what one is (summary/index.js `computed`, `asked`): read off the
+  // parameter, where the boundary's pass wrote it once (narrow/param-abi.js). Held to an array
+  // the body only reads: one it stores into may grow.
+  const strict = !exact && !text && !writes && scope?.params?.find(p => p.name === name)?.computes === true
+  return { writes, reads, numeric: exact || strict, strict, text }
 }
 
 /** An element read as text where it is read: compared with a string, joined to one, set in a

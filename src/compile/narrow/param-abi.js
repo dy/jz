@@ -18,7 +18,7 @@ import { isExported, isProgramExport } from '../func-exports.js'
 import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
-import { K, NUMBER, tagOf, core, isNullable } from '../../summary/kind.js'
+import { K, NUMBER, UNKNOWN, tagOf, paramOf, core, isNullable } from '../../summary/kind.js'
 import { hasModeledResult, answeredAtCall } from '../../summary/index.js'
 import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { holdsBoolBeside } from '../../kind.js'
@@ -413,7 +413,7 @@ function twinNodes(from, to) {
  *  after the fixpoint: an i32 signature this early reads as a numeric i32 at
  *  every forward (applyI32ParamSpecialization) instead of a pointer. A
  *  trailing `+` asks the wrapper to copy the storage back after the call. */
-function typeSlot(func, k, ctor, writes, inPlace, paramReps) {
+function typeSlot(func, k, ctor, writes, inPlace, paramReps, strict = false) {
   const p = func.sig.params[k], rep = ensureParamRep(paramReps, func.name, k)
   rep.val = VAL.TYPED
   ;(rep.possibleKinds ||= new Set()).add(VAL.TYPED)   // the boundary supplies this kind
@@ -421,6 +421,7 @@ function typeSlot(func, k, ctor, writes, inPlace, paramReps) {
   rep.recvArrTyped = true   // the receiver IS typed: no runtime kind probe at reads
   p.boundaryTyped = writes ? ctor + '+' : ctor
   if (inPlace) p.boundaryInPlace = true
+  if (strict) p.boundaryStrict = true
 }
 
 /** The kind variants an export's slots call for, each exported under its
@@ -497,7 +498,7 @@ export function splitByListKinds(programFacts) {
     if (!sites) continue
     const ks = []
     func.sig.params.forEach((p, k) => {
-      if (p.type === 'f64' && func.defaults?.[p.name] == null && paramArrayLikeList(func.body, p.name, new Set(), func.sig.params.map(q => q.name))) ks.push(k)
+      if (p.type === 'f64' && func.defaults?.[p.name] == null && paramArrayLikeList(func.body, p.name, new Set(), func.sig.params.map(q => q.name), func.sig)) ks.push(k)
     })
     if (!ks.length) continue
     const combos = sites.map(cs => { const c = ks.map(k => listCtor(cs, k)); return c.every(Boolean) ? c.join('|') : null })
@@ -554,7 +555,7 @@ export function splitHostEntries(programFacts) {
     // value is converted there, and the module's calls tell nothing more)
     const given = (k, tag) => sites.every(cs => { const kind = ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k]); return kind != null && tagOf(kind) === tag && !isNullable(kind) })
     const told = func.sig.params.some((p, k) => p.type === 'f64' && func.defaults?.[p.name] == null && (
-      paramArrayLike(body, p.name, new Set(), names) != null || given(k, K.TYPED) ||
+      paramArrayLike(body, p.name, new Set(), names, func.sig) != null || given(k, K.TYPED) ||
       given(k, K.NUMBER) && !own.numericDemand(p.name) && !paramAllUsesNumeric(body, p.name)))
     if (!told) continue
     // the module's calls go to the copy, the copy's calls of the function among them
@@ -625,7 +626,10 @@ export function splitHostWorld(programFacts) {
     return [name, copy]
   }))
   const own = copies([...roots].filter(name => ours.has(name)), '$own', 'own-copy')
-  const host = copies([...hosts].filter(name => !roots.has(name) && ours.has(name) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
+  // (a root the host's world calls is one of its copies too: the root proper is then the host's call alone,
+  // whose contract the boundary settles, and an array the host's world made and handed the root, a polygon
+  // copied out of the host's and passed to an exported `reverse`, is not one cell with whatever the host may hand it)
+  const host = copies([...hosts].filter(name => (roots.has(name) || ours.has(name)) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
   if (!own.size && !host.size) return false
   for (const world of [own, host]) {
     for (const [name, copy] of world) {
@@ -638,16 +642,104 @@ export function splitHostWorld(programFacts) {
   return true
 }
 
+/** A function its callers hand arrays of different kinds is a copy for each kind. One body's
+ *  parameter held the join: a typed array of one constructor here, of another there, a plain
+ *  array at a third call. The summary names an array by the one cell its kind carries, and a
+ *  kind of several tags carries none: the plain array was lost to it wherever it flowed (its
+ *  elements anything, in its maker's loops too), and every read in the body asked the kind at run
+ *  time. A copy is made for each combination of kinds the calls hand the parameters that
+ *  disagree; a call that names no kind (a value of several, or of none known) keeps the function
+ *  as written, which also keeps its first callers' kinds where every call names one. A copy's
+ *  own calls hand its parameters on by the kind it was made for (`held`), so a chain of helpers
+ *  splits in one pass, a recursion's calls of itself among them; the summary is taken once after.
+ *  Ahead of the inliners (a copy stands beside its function and has its kind's calls alone, which
+ *  the inliners count), and again once the boundary's variants of other kinds are minted, whose
+ *  bodies call what their origins call. A copy is bytes, made where the level trades them for
+ *  speed (`splitArrayKinds`). */
+const MAX_ARRAY_KINDS = 4
+export function splitArrayKinds(programFacts) {
+  const { callSites, paramReps } = programFacts, addressTaken = programFacts.programIndex?.addressTaken ?? programFacts.addressTakenNames
+  const sitesOf = new Map(), callsOf = new Map()
+  const listed = (map, key, v) => { const l = map.get(key); if (l) l.push(v); else map.set(key, [v]) }
+  const census = (cs) => { listed(sitesOf, cs.callee, cs); if (cs.callerFunc) listed(callsOf, cs.callerFunc, cs) }
+  for (const cs of callSites) census(cs)
+  const held = new Map()   // a function all of whose calls now hand one kind → Map(parameter → that kind)
+  const kindAt = (cs, k) => {
+    const a = cs.argList[k], known = typeof a === 'string' ? held.get(cs.callerFunc)?.get(a) : undefined
+    if (known !== undefined) return known
+    const view = ctx.summary.at(cs.callerFunc?.sig), kd = a == null ? null : view.kindOfExpr(a)
+    if (kd == null || isNullable(kd)) return null
+    if (tagOf(kd) === K.TYPED) return view.typedCtorOfExpr(a)?.replace(/^new\./, '') ?? null
+    return tagOf(kd) === K.ARRAY && paramOf(kd) !== UNKNOWN ? 'Array' : null
+  }
+  const copyable = (f) => !!f.body && !f.raw && !f.rest && !isExported(f) && !addressTaken?.has(f.name) && !hasModeledResult(f.name) && !answeredAtCall(f.name)
+  let split = false
+  for (const todo = ctx.funcs.list.slice(); todo.length;) {
+    const func = todo.shift(), sites = sitesOf.get(func.name)
+    if (!copyable(func) || !sites || sites.length < 2 || sites.some(cs => cs.synthetic)) continue
+    // the parameters whose calls name two kinds or more, each with its kind by call
+    const ks = [], byParam = []
+    func.sig.params.forEach((p, k) => {
+      if (func.defaults?.[p.name] != null) return
+      const at = sites.map(cs => kindAt(cs, k))
+      if (new Set(at.filter(Boolean)).size > 1) { ks.push(k); byParam.push(at) }
+    })
+    if (!ks.length) continue
+    const groups = new Map()
+    sites.forEach((cs, s) => { const kinds = byParam.map(at => at[s]); if (kinds.every(Boolean)) listed(groups, kinds.join('$'), cs) })
+    if (groups.size > MAX_ARRAY_KINDS) continue
+    const whole = sites.every((cs, s) => byParam.every(at => at[s]))
+    let first = whole
+    for (const [key, group] of groups) {
+      let target = func
+      if (first) first = false   // (every call names a kind: the function keeps its first callers')
+      else {
+        const name = `${func.name}$${key}`, made = !ctx.funcs.map.has(name)
+        target = materializeVariant({ origin: func, key: name, name, kind: 'array-kind', paramReps, eligibleSites: group, fallback: func })
+        if (made) {
+          const list = ctx.funcs.list
+          list.splice(list.indexOf(target), 1)
+          list.splice(list.indexOf(func) + 1, 0, target)
+          // the copy calls what its function calls, from its own body
+          const twin = twinNodes(func.body, target.body), at = n => twin.get(n) ?? n
+          for (const cs of callsOf.get(func) ?? []) {
+            if (!twin.has(cs.node)) continue
+            const site = { callee: cs.callee, argList: cs.argList.map(at), callerFunc: target, node: at(cs.node) }
+            if (cs.synthetic) site.synthetic = true
+            callSites.push(site); census(site)
+          }
+        }
+        // (the calls moved are the copy's now)
+        sitesOf.set(func.name, sitesOf.get(func.name).filter(cs => !group.includes(cs)))
+        for (const cs of group) listed(sitesOf, name, cs)
+      }
+      if (whole || target !== func) held.set(target, new Map(ks.map((k, i) => [func.sig.params[k].name, key.split('$')[i]])))
+      // what it calls is handed its kinds: looked at again
+      for (const cs of callsOf.get(target) ?? []) { const callee = ctx.funcs.map.get(cs.callee); if (callee) todo.push(callee) }
+    }
+    split = true
+  }
+  return split
+}
+
 /** Exported parameters used only as numeric array-likes (paramNumericArrayLike)
  *  take the typed pointer ABI (typeSlot, `jz:i64exp` `t`, the in-place slots in
  *  `k`), and the body reads typed storage. A round types an export's slots in
  *  the origin and in each kind variant (above) by its own kinds, so every
  *  round's summary sees them all. Seeded before the signature fixpoint so
  *  callees fed from the parameter inherit the kind. */
-export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, open = false) {
+export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, open = false, variants = true) {
   const touched = []
   const calledInside = new Set()
   for (const cs of callSites) calledInside.add(cs.callee)
+  // What the program computes with (paramArrayLike's `strict`) is asked once, of the program as the first
+  // call here meets it, ahead of the inliners: the plan's own loop copies ask a value's kind too, and what
+  // the host may hand an export must not turn on which of them a level makes.
+  for (const func of ctx.funcs.list) {
+    if (!isExported(func) || !func.body || func.raw) continue
+    const view = ctx.summary.at(func.sig)
+    for (const p of func.sig.params) p.computes ??= view.computesElements(p.name)
+  }
   // A copy: minting appends the variants, typed here with their origin.
   for (const func of ctx.funcs.list.slice()) {
     if (!isExported(func) || func.raw || !func.body || func.boundaryOrigin) continue
@@ -658,7 +750,7 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
     const slots = []
     func.sig.params.forEach((p, k) => {
       if (k === restIdx || p.boundaryTyped || p.type !== 'f64' || p.ptrKind != null || p.jsstring || func.defaults?.[p.name] != null) return
-      const use = paramArrayLike(frameNode(func), p.name, new Set(), func.sig.params.map(q => q.name))
+      const use = paramArrayLike(frameNode(func), p.name, new Set(), func.sig.params.map(q => q.name), func.sig)
       // An element the body stores and reads back observes the element kind. A parameter
       // whose elements are not numbers by the body's own uses is an open slot: typed in the
       // variants a typed array of the kind takes (OPEN_VARIANTS) and left as it comes
@@ -668,16 +760,17 @@ export function applyExportTypedArrayAbi(paramReps, callSites, addressTaken, ope
       // function's. A parameter whose element the body reads as text (`use.text`: one compared
       // with a string, asked its code) is a string to every caller that means it.
       if (use && (use.numeric || open && ctx.transform.optimize?.splitLoopKinds !== false && !use.text))
-        slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric })
+        slots.push({ k, writes: use.writes, inPlace: use.writes && use.reads, open: !use.numeric, strict: use.strict })
     })
-    if (!slots.length) continue
-    mintKindVariants(func, slots, paramReps, callSites)
-    for (const target of [func, ...func.boundaryVariants.map(v => v.func)]) {
+    // (slots typed ahead of the inliners, `variants` off, take their variants at the first round after)
+    if (!slots.length && !(variants && !func.boundaryVariants && func.sig.params.some(p => p.boundaryTyped))) continue
+    if (variants) mintKindVariants(func, slots, paramReps, callSites)
+    for (const target of [func, ...(func.boundaryVariants ?? []).map(v => v.func)]) {
       const kinds = target.boundaryKinds ?? ORIGIN_KINDS
-      for (const { k, writes, inPlace, open } of slots) {
+      for (const { k, writes, inPlace, open, strict } of slots) {
         // the origin and the variants of its own kinds take an open slot's argument as it comes
         if (open && !kinds.open) continue
-        typeSlot(target, k, inPlace ? kinds.inPlace : kinds.other, writes, inPlace, paramReps)
+        typeSlot(target, k, inPlace ? kinds.inPlace : kinds.other, writes, inPlace, paramReps, strict)
       }
       touched.push(target.body)
     }

@@ -844,12 +844,12 @@ export function assemble(ast, profiler) {
       }
     }
     if (isExported(f) && isBoundaryWrapped(f) && f._exportI64) {
-      const { p, r, m, t, k } = f._exportI64
+      const { p, r, m, t, k, s } = f._exportI64
       // `v`: the hidden exports of the same body with other slot kinds
       // (narrow/param-abi.js mintKindVariants), for the host to choose from.
       const v = f.boundaryVariants?.length ? f.boundaryVariants.map(x => x.exportName) : null
       for (const exportName of exportNamesOf(f.name))
-        lateI64.push({ name: exportName, p, ...(m ? { m } : r ? { r } : {}), ...(t ? { t } : {}), ...(k ? { k } : {}), ...(v ? { v } : {}) })
+        lateI64.push({ name: exportName, p, ...(m ? { m } : r ? { r } : {}), ...(t ? { t } : {}), ...(k ? { k } : {}), ...(s ? { s } : {}), ...(v ? { v } : {}) })
     }
     if (isExported(f)) {
       const tag = []
