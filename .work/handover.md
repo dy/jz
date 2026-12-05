@@ -1765,3 +1765,21 @@ what the host's direct calls of a library still cost (an `Array+` output through
 decoded array by array); then polytri's own loop, which is phase 12's "an index no range bounds": the elements of an
 index array held to their range under a flag bit, and one test against the length where a loop uses them. The phases
 12 to 16 and 11 stand as the plan has them: none was closed by this landing.
+
+## Branches of the land-c48 landing (2026-12-05)
+
+```
+5102de815 grow    fourteen commits on the land-c47 head, landed as two (936b3fb3b, b37fea2cd: branch c48, the same tree): a plain array an export only writes grows, by the host (param-numeric.js
+                   `grows`/`bounds`/`seen`, `g` of jz:i64exp, interop.js kindDispatch `regrow`); the kinds' split in one
+                   call ahead of the inliners; forms for the landing before's untested parts. The branch's history holds
+                   three designs taken back (a body that takes the array as it comes, `:Array`; that body made ahead of
+                   the inliners with the kinds' split for a variant's calls; a refusal by name of an array read too):
+                   the record says why each went. Pushed as origin/probe/grow (the battery). Its worktrees (grow,
+                   grow-m, c48) and the probe are deleted; the branch is KEPT, local, for the three designs' code.
+```
+
+Owed after it, in order: polytri's time by parts (tools `probe/wat-parts.mjs`, variants in the scratchpad's polyparts/, to be
+timed on a quiet machine with `probe/pair-wasm.mjs`), then the rule each part asks for: the repeated read of an index
+array's element across two spliced helpers, the presence of an array's elements where it is built by a literal and
+pushes alone, the bounds test of a counter-indexed read hoisted to the loop's entry. Then the phases 12 to 16 and 11
+as the plan has them: none was closed by this landing.

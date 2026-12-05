@@ -7036,6 +7036,53 @@ The battery on `81a481233`, pushed as a probe: examples-perf 47399792229 and tes
 - The tail inlines a runtime helper by its calls over the whole module: a host's body that calls it leaves the module's function a call where the program with no export has it inlined.
 - specializeBimorphicTyped and splitArrayKinds are two splitters of one fact: one, always on for typed against typed and switched for typed against plain, is the debloat.
 
+## The land-c48 landing: a plain array an export only writes grows, by the host; the kinds' split in one call (2026-12-05)
+
+Three commits, the integrator's, on the land-c47 head `788b000ab`: `936b3fb3b` (the kinds' split in one call, a string's read), `b37fea2cd` (the growth) and this record. They are the tree of a branch of fourteen (`grow`, head `5102de815`), whose history held three designs taken back, laid again as two: each commit of main answers its own tests. The owner's word of 2026-12-04, as the landing before: "yes to the rule, continue with polytri. Follow the phases plan, we need all phases up until 16 done properly, use the most minimal optimal structures, we need compiler debloated, no repetitions etc".
+
+### What landed
+
+- **A plain array an export writes past the end of grows** (compile/param-numeric.js `paramArrayLike`'s `grows`, `bounds`, `seen`, `returns`; narrow/param-abi.js `growth`; boundary-wrap.js `g`; interop.js `kindDispatch`'s `growing`, `reach`, `regrow`). A typed slot's storage has the argument's length for good, as a typed array has: `fill([], 4)`, `fill = (out, n) => { for (let i = 0; i < n; i++) out[i] = i * 2 }`, left the host's array empty, at every level and on v1.0.4, where the README said an array is copied back at the length the function left it. Where the body only writes the array and something the call gives holds its stores, the export lists it and the host grows the array: a plain array shorter than the bound crosses as a Float64Array of the bound's length, its cells past the array's own length holding one signaling NaN (`UNSTORED`, which no arithmetic makes), and a cell that holds anything else after the call is put back. The array grows by what the body stored, a cell it skipped stays missing, the array the function returns is the host's own. No body is added to the module and no call is refused.
+- **What holds a store** (`bounds`): the counter of a `for` loop under a parameter's count (its position k), under another array's length (~k) where the body leaves that array's length alone, or under a count the program fixes ([n]: a literal, a module's constant); an index masked by such a count or taken modulo one. A callee's stores are its caller's, held by what the call hands the parameters that hold them there. Read once, of the program as written (`p.growth`), as the contract's other marks are.
+- **Where the bounds do not stand** (`seen`): the body reads an element of the array (it would read the mark), asks its length, calls a method on it or takes a view (each would be the bound's), or binds a callee's returned array to a name nothing follows. There, and where nothing holds a store, the slot is what it was: a typed array's storage, a store past the end dropped. The README's differences say so now ("A plain array at a numeric parameter grows only where the call holds the stores").
+- **The kinds' split is one call** (narrow/param-abi.js `splitArrayKinds`, plan/index.js): ahead of the inliners, with the fold of the kind tests a copy decides after it. The call after the variants is out (its copies kept kind tests nothing folded, the invalid module of the landing before), with the copy's place beside its function and the guard on a nullable kind, which no test and no time held. Measured on a quiet M4 before deciding, `'speed'`, a call from JS: the early call out and a copy's place move no time; the late call out costs pmath's triangulate 5.29 to 5.61 us (plain arrays) and 4.14 to 4.33 (typed); a late call for typed kinds alone gave 5.56 and 4.47, under 5%, and was not kept.
+- **A string's read is the strung key's** (summary/index.js `useKey`): it no longer notes `asked` on the key it strings, which the landing before's mutants showed no program needs.
+- Forms for what the landing before's mutants left untested: a chain three deep and a view beside its array (test/array-kinds.js), a helper that only copies, copies on a stack, a copy's element computed with and handed on (test/call-boundary.js).
+
+### Mine, in the making of it
+
+Four designs were built and three taken back, each by a check I had not run before building on it. In order:
+
+- **A body that takes the array as it comes** (`:Array`, a variant the host called for a plain array the stores may pass), the slot typed after the inliners so the copy was of the function as written. scripts/call-probe.mjs read it first: a kernel another export calls, 137 ns a call on main, 787. A slot that may grow was typed too late for the inliners.
+- **That body made ahead of the inliners**, and the kinds' split run at every level for what it calls (so its origin's callees kept the typed array they were handed alone). The core leg read the cost I had not measured: the body links the runtime for a value of any kind. `fill` at the size tier, 471 bytes on main, was 18,435; `gain` 497 to 8,666.
+- **Three classes**: written only under a bound, the host grows it (what stands now); read too, a shorter array refused by name; held by nothing, the `:Array` body. The core leg read two more: a block kernel's literal bound was "nothing", and memory.fixed could not certify the module; a kernel that returns its array (the libraries' form) was "asked its length". The landing check's listings read the rest: `buf[h & 8191] = y` and `a[o + i] = v` are stores nothing holds, so a ring buffer's module carried the body (test/perf-ratchet.json `ring` 30,720 loop ops to 233,440; 40 new gaps in test/spellings.json), a plain array there always took the general path, and a loop spelled `while` was another class than `for`.
+- **The refusal went with the body.** A bound says how far the stores may reach, not that they do: a loop that leaves early, or stores under a test, never reaches it, and a refusal by the bound would have thrown on a call JavaScript answers and main answers. I saw it only when I wrote down what a bound over-estimates. Growing by the mark has no such case: an over-estimate leaves cells unstored.
+
+What it cost: the session's afternoon, three core legs and a landing check spent on designs that did not land.
+
+### Bytes and times
+
+An Apple M4 at a load of 3, 2026-12-04. A kernel's bytes, main and this (the list `g` is the difference): `fill` 471 and 499 at the size tier, 598 and 626 at level 0, 1,093 and 1,121 at `'speed'`; `gain` 497 and 527; a one-pole filter 573 and 603; `scale` in place and `peak`, which have no such slot, 415 and 411 on both. scripts/call-probe.mjs, ns a call, main and this over nine rounds: `gain` over 128 frames in typed arrays 119 and 117; a kernel another export calls 138 and 137; `gain` over plain arrays, where the host now asks whether the output is long enough, 146 and 154 at 16 frames, 313 and 318 at 128, 2,697 and 2,733 at 1,024. Every other case within its noise. The bench's bytes: none of 105 cases moves.
+
+### The mutants
+
+Forty-three (tools `own/mutate-grow.py`), on the branch's head. Forty fail a test. Three pass and are no parts to take out, each a filter ahead of a path that answers the same: the fast check's `>=` against `>` (an array exactly as long as the bound then goes through `regrow`, which finds nothing to grow), its test that the argument is a plain array (`regrow` asks again), and `regrow`'s skip of an array long enough (it would cross as a copy and come back the same).
+
+### The check
+
+On the tree of `b37fea2cd` (as the branch's head `5102de815`, the same tree): the core suite's default leg whole, 7,974 tests; the generated suite's default leg, 354; the self-compile gate, 89; the landing check against main `788b000ab`, green (the listings unmoved, the bench's bytes over 105 cases unmoved). `936b3fb3b` alone: the quick tier and its four test files. The other three legs of the core suite are the probe battery's.
+
+The battery on `5102de815`, pushed as a probe: examples-perf 47445807063, test262 47445807137 and self-compile 47445807007 green; test 47445807052, 33 jobs green and `claims` red, as on main. main's own bench gate on the landing before (47407351534): 319 of 320, the Porffor evidence's age, as it was; its timings that are informational on CI moved on the runner (a fuzz program 4.37 times V8, ulam 0.87) with the same bytes on both landings' compilers.
+
+### Open
+
+- **A store nothing holds, past the end of a plain array, is dropped** (documented, as a typed array's is). Each of these is a bound to add, a class of programs each: a cursor stepped at its store (`out[d] = v; d++`, held by the loop's trips; spelled `out[d++]` the slot is not typed and the array grows as the function's own); an offset (`out[off + i]`, the sum of two parameters); the counter of a `while` loop, of a loop that counts down, of a test spelled `<=`. A store's index bounded by the summary's ranges, in place of by its spelling, would answer them together.
+- **An array the body reads too is not grown.** Its cells past the length would be read: a value read there and stored back as it is (`const v = x[i]; x[i] = v < 0 ? 0 : v`) leaves the mark in the cell, which reads as never stored.
+- **To report a dropped store instead of dropping it** the typed store's out-of-range arm would set a flag the host reads. Stores pass through sink-stores, carry-stores, forward-checked, the memcpy idiom and the vectorizers: the flag is an invariant across the optimizer, and was not built.
+- The host's check costs a plain array's call a few nanoseconds where the export has such a slot (the figures above); a typed array's call nothing (it is asked after the exact fits).
+- polytri is where it was. Its time by parts is the next measurement: tools `probe/wat-parts.mjs` builds the module with an element's hole test, its bounds tests and the index's conversion taken out, each alone.
+- The landing before's open items stand: the host's direct calls of pmath (an `Array+` output through the general path, a result of arrays decoded array by array), one summary more for a program with a typed export slot, the tail's inlining of a runtime helper by whole-module call count, specializeBimorphicTyped and splitArrayKinds as two splitters of one fact, the push's fast path reading a receiver refined to an array as an f64 local whatever its carrier.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -7137,6 +7184,13 @@ The battery on `81a481233`, pushed as a probe: examples-perf 47399792229 and tes
 
 ## Open questions
 
+- A plain array at an export's numeric parameter, stored into past its end by an index nothing the
+  call gives holds (`out[i * 2]`, a cursor, a `while` loop's counter), or read too: land-c48 leaves
+  the store dropped, as a typed array drops it, and says so in the README's differences. The
+  integrator's decision, not yet the owner's. The other answers were built and taken back: a body
+  that takes the array as it comes (exact; 8 to 30 KB of runtime in a kernel's module, no
+  memory.fixed proof for it, a plain array's call on the general path), and a refusal by name
+  (which would refuse a call whose stores never reach the bound). To be confirmed with the 1.1.0 list.
 - Whether `do…while` becomes a first-class bottom-tested loop through emit, or a counted
   `for` with bound `N > i0 + s ? N : i0 + s` under a guard fact. Decide in phase 1 from
   what the emitter and the vectorizer scaffold accept.
