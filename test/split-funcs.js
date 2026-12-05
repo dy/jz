@@ -262,6 +262,55 @@ test('split funcs: a run stops at a statement that takes its operand from the st
   for (const k of [0, 3, -9]) is(exports.f(k), ref.f(k), `f(${k})`)
 })
 
+// an operand of 4n - 1 nodes: a statement it fills is a run by itself under a bound of 40
+const WIDE = (n) => Array.from({ length: n }, (_, i) => `(i32.mul (local.get $k) (i32.const ${i + 1}))`).reduce((a, b) => `(i32.add ${a} ${b})`)
+
+test('split funcs: a run hands the run above it a local nothing else reads', () => {
+  // two statements past one run's size together: the lower writes $t, the upper alone reads it.
+  // What is live after the lower run is what the call that took the upper one's place takes.
+  const wat = `(module ${G} (func $f (export "f") (param $k i32) (result i32)
+    (local $acc i32) (local $t i32)
+    (local.set $t (call $g ${WIDE(6)}))
+    (local.set $acc (call $g (i32.add (local.get $t) ${WIDE(5)})))
+    (i32.add (local.get $acc) ${WIDE(8)})))`
+  const ref = plain(wat), { made, exports } = split(wat, { fnMin: 40, armMin: 1 })
+  is(made, 2, 'each statement is a run')
+  for (const k of [0, 3, -7]) is(exports.f(k), ref.f(k), `f(${k})`)
+})
+
+test('split funcs: a run moves by a call anywhere in it', () => {
+  // the call is the upper statement's; the lower, arithmetic alone, moves with it
+  const wat = `(module ${G} (func $f (export "f") (param $k i32) (result i32)
+    (local $acc i32) (local $u i32)
+    (local.set $u (i32.mul (local.get $k) (i32.const 3)))
+    (local.set $acc (call $g (local.get $u)))
+    (i32.add (local.get $acc) ${WIDE(10)})))`
+  const ref = plain(wat), { made, exports, mod } = split(wat, { fnMin: 40, armMin: 1 })
+  is(made, 1, 'one run')
+  const pieces = mod.filter(n => Array.isArray(n) && n[0] === 'func' && /\$s\d+$/.test(n[1]))
+  ok(JSON.stringify(pieces).includes('"i32.mul"'), 'the piece holds the arithmetic')
+  for (const k of [0, 3, -7]) is(exports.f(k), ref.f(k), `f(${k})`)
+})
+
+test('split funcs: an arm that returns mid-way stays, and the run ahead of its return reads the arm\'s own list', () => {
+  // the arm cannot be a function (its `return` is this function's), and no run holds the
+  // statement that returns: the one ahead of it moves alone. $w, which it writes, is read after
+  // the `if` and by nothing in the arm: live after the run by the arm's liveness, not by that of
+  // the function's own list, whose run moved first
+  const wat = `(module ${G} (func $f (export "f") (param $k i32) (result i32)
+    (local $acc i32) (local $w i32) (local $z i32)
+    (if (i32.gt_s (local.get $k) (i32.const -5)) (then
+      (local.set $w (call $g (i32.add (local.get $k) (i32.const 7))))
+      (if (i32.eq (local.get $k) (i32.const 99)) (then (return (i32.const -1))))))
+    (local.get $w)
+    (local.set $z)
+    ${RUN(1)}
+    (i32.add (i32.mul (local.get $z) (i32.const 1000)) (local.get $acc))))`
+  const ref = plain(wat), { made, exports } = split(wat, { fnMin: 20, armMin: 1 })
+  is(made, 2, "the function's run and the arm's")
+  for (const k of [0, 4, 99, -9]) is(exports.f(k), ref.f(k), `f(${k})`)
+})
+
 test('split funcs: a statement holding a loop ends a run and stays', () => {
   // a driver's unrolled rounds: each round's loop would be a piece entered once, compiled again
   // for nothing once its loop spends its budget

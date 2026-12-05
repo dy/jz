@@ -115,6 +115,13 @@ const size = (n) => {
   for (let i = 1; i < n.length; i++) s += size(n[i])
   return s
 }
+/** `size`, given up once past `max`: a statement too large for a run is not walked to its end. */
+const sizeTo = (n, max) => {
+  if (!isArr(n)) return 0
+  let s = 1
+  for (let i = 1; i < n.length && s <= max; i++) s += sizeTo(n[i], max - s)
+  return s
+}
 const union = (a, b) => { for (const x of b) a.add(x); return a }
 /** The math runtime depends only on its operands (effects.js mathKernel): a call to it is arithmetic. */
 const pureCall = (name) => typeof name === 'string' && name.startsWith('$math.') && !name.startsWith('$math.random')
@@ -204,10 +211,10 @@ const liveIn = (n, out, env, h, seen) => {
   }
   return liveSeq(n, out, env, h, seen)
 }
-/** The children of `n` from `from` on, in order, each seeing what the next needs. */
-const liveSeq = (n, out, env, h, seen, from = 1) => {
+/** The children of `n` from `from` up to `to`, in order, each seeing what the next needs. */
+const liveSeq = (n, out, env, h, seen, from = 1, to = n.length) => {
   let live = out
-  for (let i = n.length - 1; i >= from; i--) if (isArr(n[i]) && !BLOCK_HEAD.has(n[i][0])) live = liveIn(n[i], live, env, h, seen)
+  for (let i = to - 1; i >= from; i--) if (isArr(n[i]) && !BLOCK_HEAD.has(n[i][0])) live = liveIn(n[i], live, env, h, seen)
   return live
 }
 /** The result types a block, loop or `if` declares (null for none). */
@@ -244,6 +251,10 @@ const scan = (list) => {
   for (const n of list) visit(n)
   return acc
 }
+/** Whether what `scan` read stays in its function: it returns, uses what this pass does not read,
+ *  or branches to a label it does not hold. A statement that does ties every run that holds it:
+ *  the label is around the statement or inside it, never a neighbour's. */
+const tied = (acc) => acc.returns || acc.opaque || [...acc.refs].some(r => !acc.defs.has(r))
 
 /** Whether `list` makes a call, other than to the math runtime, on every path through it:
  *  one in an `if`'s arm, or in a dispatch's case body (what follows the block a `br_table`
@@ -621,7 +632,7 @@ export function loopPasses(module, { user = () => true } = {}) {
       // the longest window of whole statements, each branching only inside itself, that holds a loop
       let best = null
       for (let i = start; i < loop.length;) {
-        const fits = (s) => { if (!whole(s, ctx.sigs) || compacts(s)) return false; const a = scan([s]); return !a.returns && !a.opaque && [...a.refs].every(r => a.defs.has(r)) }
+        const fits = (s) => whole(s, ctx.sigs) && !compacts(s) && !tied(scan([s]))
         if (!fits(loop[i])) { i++; continue }
         let j = i, s = 0, inner = false
         while (j < loop.length && fits(loop[j])) { s += size(loop[j]); inner ||= runsLoop(loop[j]); j++ }
@@ -669,6 +680,13 @@ function mover(fn, { armMin, names, made, shared, tags }) {
   }
   // locals the calls of handler-crossing arms need, declared once the arms have moved
   const added = []
+  // What is live after a run inside its list, `list[end]` on: kept from one run to the next below
+  // it, so the runs of a list, tried from its end, read each of its statements once.
+  let rest = null
+  const liveAfter = (list, end, at) => {
+    const r = rest && rest.list === list && rest.end >= end ? rest : { end: list.length, live: at.live }
+    return (rest = { list, end, live: liveSeq(list, r.live, at.env, at.h, null, end, r.end) }).live
+  }
 
   /** Move `list[from..end)` (an arm, a case body, or a run of whole statements) into a function,
    *  if it qualifies. `free`: a loop's pass (`loopPasses`), which moves for the engine's tiers
@@ -681,9 +699,9 @@ function mover(fn, { armMin, names, made, shared, tags }) {
     // a branch out at the end stays where it is: the function computes its values (a run has
     // none, and what is live after it is what the rest of its list reads)
     let to = end
-    const last = list[to - 1]
+    const last = list[to - 1], inside = end < list.length
     let exit = null, exitTypes = null, after = at.live
-    if (end < list.length) { after = liveSeq(list, at.live, at.env, at.h, null, end); armTypes = [] }
+    if (inside) armTypes = []
     else if (isArr(last) && (last[0] === 'return' || (last[0] === 'br' && isName(last[1])))) {
       if (last[0] === 'return') { if (!results) return; exitTypes = results; after = NONE }
       else {
@@ -698,8 +716,7 @@ function mover(fn, { armMin, names, made, shared, tags }) {
     const run = list.slice(from, to)
     if (exit) for (let i = exit[0] === 'br' ? 2 : 1; i < exit.length; i++) run.push(exit[i])
     const acc = scan(run)
-    if (acc.returns || acc.opaque) return
-    for (const r of acc.refs) if (!acc.defs.has(r)) return
+    if (tied(acc)) return
     // an arm moves when it makes calls of its own on every path, to which one more is
     // proportionate (arithmetic would pay a call it never paid), and inside a loop only when it
     // is one case among several (the loop's main path would pay a call each pass)
@@ -712,6 +729,8 @@ function mover(fn, { armMin, names, made, shared, tags }) {
     for (const l of acc.writes) if (at.h.keep.has(l)) { crossing = true; break }
     const payload = crossing ? tags.get(at.h.tag) : null
     if (crossing && (!payload || exit || valueTypes.length)) return
+    // (the rest of the list is read once the run is known to move)
+    if (inside) after = liveAfter(list, end, at)
     const entry = liveSeq(['', ...run], after, at.env, at.h, null)
     const ins = [], outs = [], own = []
     for (const l of types.keys()) {
@@ -755,6 +774,7 @@ function mover(fn, { armMin, names, made, shared, tags }) {
     made.push(piece)
     if (DBG === 'log') console.error(`split ${name}: ${s} nodes, loop ${loop}, ${ins.length} in, ${outs.length} out${exit ? `, exit ${exit[0]}` : ''}${crossing ? ', crossing' : ''}`)
     list.splice(from, end - from, ...tail)
+    if (inside) rest = { list, end: from + tail.length, live: after }
     return piece
   }
 
@@ -783,17 +803,19 @@ function splitFunc(fn, ctx) {
   // written), 0 outside any
   const arms = []
   const collect = (n, loop, armTypes) => {
-    if (!isArr(n)) return
+    if (!isArr(n)) return 0
     const op = n[0]
     const inner = op === 'loop' ? size(n) : loop
-    for (let i = 1; i < n.length; i++) if (isArr(n[i])) collect(n[i], inner, op === 'if' ? resultOf(n) : null)
-    if (op === 'then' || (op === 'else' && !(n.length === 2 && isArr(n[1]) && n[1][0] === 'if'))) arms.push([n, 1, loop, armTypes, size(n)])
+    let s = 1
+    for (let i = 1; i < n.length; i++) s += collect(n[i], inner, op === 'if' ? resultOf(n) : null)
+    if (op === 'then' || (op === 'else' && !(n.length === 2 && isArr(n[1]) && n[1][0] === 'if'))) arms.push([n, 1, loop, armTypes, s])
     else if (op === 'block') {
       // a case body: what follows the block the dispatch leaves
       let i = 1
       while (i < n.length && (isName(n[i]) || (isArr(n[i]) && BLOCK_HEAD.has(n[i][0])))) i++
-      if (i < n.length - 1 && isArr(n[i]) && n[i][0] === 'block' && !resultOf(n) && !resultOf(n[i])) arms.push([n, i + 1, loop, null, size(n)])
+      if (i < n.length - 1 && isArr(n[i]) && n[i][0] === 'block' && !resultOf(n) && !resultOf(n[i])) arms.push([n, i + 1, loop, null, s])
     }
+    return s
   }
   for (let i = body; i < fn.length; i++) collect(fn[i], 0, null)
   arms.sort((a, b) => b[4] - a[4])
@@ -837,15 +859,40 @@ function splitFunc(fn, ctx) {
     }
     for (let i = body; i < fn.length; i++) gather(fn[i], false)
     lists.sort((a, b) => b[2] - a[2])
+    // What a statement says of the runs that hold it, read once (a list is done before a list
+    // inside it, so nothing moves out of a statement between its reading and its last use): its
+    // size, whether it ties them to this function and whether it calls on every path. Null where
+    // no run holds it: it is not whole, holds a loop, or is past a run's size.
+    const facts = new WeakMap()
+    const fact = (st) => {
+      if (!isArr(st)) return null
+      let f = facts.get(st)
+      if (f !== undefined) return f
+      f = null
+      if (whole(st, sigs)) {
+        const s = sizeTo(st, runMax)
+        if (s <= runMax && !holdsLoop(st)) f = { size: s, tied: tied(scan([st])), calls: callsAlways([st]) }
+      }
+      facts.set(st, f)
+      return f
+    }
     for (const [list, start] of lists) {
       // (a list inside a run moved before it left with it: a run moved from it lands in that
       // piece, where the locals a handler-crossing call adds to this function are none)
       if (gone.has(list)) continue
       let end = list.length
       while (left > fnTo && end > start) {
-        let from = end, s = 0
-        while (from > start && whole(list[from - 1], sigs) && !holdsLoop(list[from - 1]) && s + size(list[from - 1]) <= runMax) s += size(list[--from])
-        if (from === end || (from === start && end === list.length)) { end--; continue }
+        let from = end, s = 0, calls = false, knot = -1
+        while (from > start && knot < 0) {
+          const f = fact(list[from - 1])
+          if (!f || s + f.size > runMax) break
+          if (f.tied) knot = from - 1
+          else { from--; s += f.size; calls ||= f.calls }
+        }
+        // a run that holds a tied statement does not move, and every run from here down to it
+        // holds it; neither does one that makes no call of its own (`tryMove`)
+        if (knot >= 0) { end = knot; continue }
+        if (from === end || (from === start && end === list.length) || !calls) { end--; continue }
         const moved = list.slice(from, end), rest = list.length - end
         const piece = tryMove(list, from, seen.get(list), 0, null, end)
         if (!piece) { end--; continue }
