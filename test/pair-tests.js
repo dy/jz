@@ -1,12 +1,15 @@
 // Tests of one shape joined by `|` or `&` run two to a vector
-// (src/optimize/pair-tests.js), and a test of a choice between literals is the
-// choice between its answers (src/optimize/tested-choices.js).
+// (src/optimize/pair-tests.js), a test of a choice between literals is the
+// choice between its answers (src/optimize/tested-choices.js), and an `and` whose
+// second test grew float tests runs it where the first holds (src/optimize/short-ands.js).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
-import { oracle, jz } from './util.js'
+import { oracle, jz, compile, funcWat } from './util.js'
+import parseWat from 'watr/parse'
 import { pairTests } from '../src/optimize/pair-tests.js'
 import { foldTestedChoices } from '../src/optimize/tested-choices.js'
+import { shortAnds } from '../src/optimize/short-ands.js'
 
 const g = (n) => ['local.get', n], f = (v) => ['f64.const', v]
 const plane = (a, c) => ['f64.lt', ['f64.add', ['f64.mul', g(a), g('$x')], g(c)], g('$r')]
@@ -70,4 +73,44 @@ test('pairTests: paired joins agree with the host with and without the vectors',
     const wasm = jz(JOINS, { optimize }).exports.run
     for (const mode of [0, 1, 2]) for (const s of [0, 0.7, 2.3]) is(wasm(s, mode), native(s, mode), `${JSON.stringify(optimize)}: mode ${mode}, s ${s}`)
   }
+})
+
+test('shortAnds: an and whose second test holds float tests of its own runs it where the first holds', () => {
+  const lt = (a) => ['f64.lt', g(a), f(0)], ne = (a, b) => ['i32.ne', lt(a), lt(b)]
+  const run = (e) => shortAnds(['module', ['func', '$f', ['param', '$x', 'f64'], ['param', '$r', 'f64'], ['drop', e]]])[1][4][1]
+  is(run(['i32.and', ne('$x', '$r'), ne('$r', '$x')]), ['if', ['result', 'i32'], ne('$x', '$r'), ['then', ne('$r', '$x')], ['else', ['i32.const', 0]]], 'two inequalities of four float tests')
+  is(run(['i32.and', ['i32.eq', g('$i'), g('$j')], ne('$r', '$x')]), ['if', ['result', 'i32'], ['i32.eq', g('$i'), g('$j')], ['then', ne('$r', '$x')], ['else', ['i32.const', 0]]], 'a word test first')
+  const kept = (e, why) => is(run(e), JSON.parse(JSON.stringify(e)), why)
+  kept(['i32.and', lt('$x'), lt('$r')], 'a second test that is one float test: a range stays one word')
+  kept(['i32.or', ne('$x', '$r'), ne('$r', '$x')], 'an or')
+  kept(['i32.and', ne('$x', '$r'), ['i32.ne', ['local.tee', '$t', lt('$r')], lt('$x')]], 'a second test that writes a local')
+  kept(['i32.and', g('$n'), ne('$r', '$x')], 'a first operand that is no test: its word may be neither 0 nor 1')
+  kept(['i32.and', ne('$x', '$r'), ['i32.wrap_i64', ['i64.const', 3]]], 'a second operand that is no test')
+  kept(['i32.and', ['i32.eq', g('$i'), g('$j')], ['i32.ne', ['i32.lt_s', g('$i'), g('$j')], ['i32.eqz', g('$j')]]], 'word tests alone')
+})
+
+// A crossing test as a geometry library writes it: four signs named, two inequalities of them joined. The
+// emitter joins the two bitwise (four locals compared), and the forwarding writes the four float tests inside.
+const CROSS = `
+const area2 = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+function crosses(ax, ay, bx, by, cx, cy, dx, dy) {
+  const l1 = area2(ax, ay, bx, by, cx, cy) < 0, l2 = area2(ax, ay, bx, by, dx, dy) < 0
+  const l3 = area2(cx, cy, dx, dy, ax, ay) < 0, l4 = area2(cx, cy, dx, dy, bx, by) < 0
+  return l1 !== l2 && l3 !== l4
+}
+const P = new Float64Array(96)
+for (let i = 0; i < 96; i++) P[i] = (i * 37) % 23 - 11 + ((i * 5) % 4) / 4
+export let count = (n, step) => { let c = 0; for (let i = 0; i + 7 < n; i += step) if (crosses(P[i], P[i + 1], P[i + 2], P[i + 3], P[i + 4], P[i + 5], P[i + 6], P[i + 7])) c++; return c }`
+
+test('shortAnds: a crossing test of four signs branches on its first inequality', () => {
+  const native = oracle(CROSS).count
+  for (const optimize of [...levels(0, 2, 3, 'size'), 'speed', { level: 'speed', shortAnds: false }]) {
+    const wasm = jz(CROSS, { optimize }).exports.count
+    for (const [n, step] of [[96, 2], [96, 1], [40, 3], [8, 2], [7, 2], [0, 1]]) is(wasm(n, step), native(n, step), `${JSON.stringify(optimize)}: count(${n}, ${step})`)
+  }
+  // the shape: no `and` whose second operand holds two float tests, where the switch off leaves one
+  const floats = (n) => !Array.isArray(n) ? 0 : (typeof n[0] === 'string' && n[0].startsWith('f64.') && ['eq', 'ne', 'lt', 'gt', 'le', 'ge'].includes(n[0].slice(4)) ? 1 : 0) + n.reduce((a, c) => a + floats(c), 0)
+  const heavy = (optimize) => { let k = 0; const w = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'i32.and' && n.length === 3 && floats(n[2]) >= 2) k++; n.forEach(w) }; w(parseWat(funcWat(compile(CROSS, { wat: true, optimize }), 'count', 'count$exp'))); return k }
+  ok(heavy({ level: 'speed', shortAnds: false }) > 0, 'with the pass off, an and holds the float tests of its second half')
+  is(heavy('speed'), 0, 'with it, none does')
 })

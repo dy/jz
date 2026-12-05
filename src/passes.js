@@ -210,6 +210,7 @@ export const TUNING_KEYS = [
   'joinExitTests',            // a loop of a few passes leaving at its first hit is written out, its tests joined (compile/plan/exit-tests.js, speed tier)
   'stillLoads',               // a loop that writes no memory and calls nothing reads its invariant loads once before it (optimize/still-loads.js, speed tier)
   'pairTests',                // tests of one shape joined by | or & run two to a vector (optimize/pair-tests.js, speed tier)
+  'shortAnds',                // an `and` of two tests whose second grew float tests in the forwarding runs it where the first holds (optimize/short-ands.js, speed tier)
   'testedChoices',            // a test of a choice between literals against a literal is the choice between its answers (optimize/tested-choices.js, speed tier)
   'unrollTrips',              // an innermost loop of 4 to 16 iterations known at compile time is its body written out (optimize/unroll-trips.js, speed tier)
   'unrollRounds',             // an innermost loop that counts to a bound its entry knows runs in rounds of four under one test (optimize/unroll-rounds.js, speed tier)
