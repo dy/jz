@@ -10,9 +10,10 @@
  * && l3 !== l4`; the optimizer's forwarding then writes each float test where its one
  * reader stands, inside the `and`. V8 makes a word of every float test it does not branch
  * on (a compare and a `cset`, then the words' own compare): four made and joined before one
- * branch, where a compiler of C branches on the first inequality. pmath's ear clipping took
- * 1.06 times as long for the copies of that one `and` (bench/polytri, an Apple M4, fifteen
- * paired rounds).
+ * branch, where a compiler of C branches on the first inequality. A loop of crossing tests
+ * (test/pair-tests.js CROSS) took 6,960 ns a pass where it takes 5,522 (an Apple M4, the
+ * median of nine processes each way), and pmath's ear clipping, which makes that test of its
+ * every edge, 1.03 to 1.06 times as long (bench/polytri, fifteen paired rounds, twice).
  *
  * Judged where the second operand holds two float tests or more; an `and` of two single
  * tests (a range, `lo <= x && x <= hi`) stays one word, which measured no slower. The
