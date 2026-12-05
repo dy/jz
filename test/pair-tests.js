@@ -84,6 +84,8 @@ test('shortAnds: an and whose second test holds float tests of its own runs it w
   kept(['i32.and', lt('$x'), lt('$r')], 'a second test that is one float test: a range stays one word')
   kept(['i32.or', ne('$x', '$r'), ne('$r', '$x')], 'an or')
   kept(['i32.and', ne('$x', '$r'), ['i32.ne', ['local.tee', '$t', lt('$r')], lt('$x')]], 'a second test that writes a local')
+  kept(['i32.and', ne('$x', '$r'), ['i32.ne', ['f64.lt', ['call', '$g'], f(0)], lt('$x')]], 'a second test that calls')
+  kept(['i32.and', ne('$x', '$r'), ['i32.ne', ['f64.lt', ['f64.convert_i32_s', ['memory.grow', ['i32.const', 1]]], f(0)], lt('$x')]], 'a second test that grows the memory')
   kept(['i32.and', g('$n'), ne('$r', '$x')], 'a first operand that is no test: its word may be neither 0 nor 1')
   kept(['i32.and', ne('$x', '$r'), ['i32.wrap_i64', ['i64.const', 3]]], 'a second operand that is no test')
   kept(['i32.and', ['i32.eq', g('$i'), g('$j')], ['i32.ne', ['i32.lt_s', g('$i'), g('$j')], ['i32.eqz', g('$j')]]], 'word tests alone')
@@ -116,4 +118,10 @@ test('shortAnds: a crossing test of four signs branches on its first inequality'
   const heavy = (optimize) => { let k = 0; const w = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'i32.and' && n.length === 3 && floats(n[2]) >= 2) k++; n.forEach(w) }; w(parseWat(funcWat(compile(CROSS, { wat: true, optimize }), 'count', 'count$exp'))); return k }
   ok(heavy({ level: 'speed', shortAnds: false }) > 0, 'with the pass off, an and holds the float tests of its second half')
   is(heavy('speed'), 0, 'with it, none does')
+  // a helper of the runtime's keeps its own: its author wrote the `and` as it stands (a keyed read's helper has one)
+  const KEYED = 'export let put = (o, k, v) => { o[k] = v; return o[k] }\nexport let get = (o, k) => o[k]'
+  const helper = (optimize) => funcWat(compile(KEYED, { wat: true, optimize }), '__dyn_get_any_t')
+  const ands = (n) => !Array.isArray(n) ? 0 : (n[0] === 'i32.and' && n.length === 3 && floats(n[2]) >= 2 ? 1 : 0) + n.reduce((a, c) => a + ands(c), 0)
+  ok(ands(parseWat(helper('speed'))) > 0, 'the keyed read\'s helper holds such an and at the speed tier')
+  is(helper('speed'), helper({ level: 'speed', shortAnds: false }), 'and is the same text with the pass off')
 })
