@@ -188,7 +188,7 @@ JZ leads both wasm ports on eight of the nine color-space kernels, stdlib-ddot,
 fftplan, provenance and gainclass, ties stdlib-exp, and trails on munsell, the three.js
 and pmndrs/math cases and @stdlib's erf, pow and gamma. These are gaps to close, not
 claims: the wasm class's gates (`test/bench.js`, `test/bench-claims.js`) report each one
-red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->stdlib-exp, polytri, fabrik, stringify, jsontransform, mapstr, mapint, mapobj, setops, async, jsonroundtrip, arraynumeric and arraydowngrade<!-- /fig --> as
+red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->stdlib-exp, fabrik, stringify, jsontransform, mapstr, mapint, mapobj, setops, async, jsonroundtrip, arraynumeric and arraydowngrade<!-- /fig --> as
 `PENDING_CASES`). The table predates the pass rule (above): it timed each lane's
 first pass, where two port rows ran V8's baseline code for their timed loop, since V8
 replaces a wasm function's code only between calls: in direct runs, Rust → wasm on hsl
@@ -549,7 +549,8 @@ accepts it for a release as an `open` entry, a target with its cause named. The
 open entries today are the dynamic programs, where the JIT speculates on the
 shapes and kinds each site has seen and jz's wasm carries only what it proves:
 `watr` at 1.45×, `jessie` at 1.2× and the `jz` self-compile case at 1.35×,
-each against bun/JSC. The V8 family excepts nothing: `watr` and the `jz`
+each against bun/JSC; and `polytri` against the wasm class at 2.6×, where no one
+rule closes the distance to C's wasm (the causes measured come to under 15% of it). The V8 family excepts nothing: `watr` and the `jz`
 self-compile case trail it, named in `CLAIM_UNMET` with what is measured of
 the gap and listed by the gate as todo until jz leads. `watr`'s timed run lasts
 about 3 ms on CI, so V8 runs most of it as baseline code before its optimizing

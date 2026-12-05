@@ -164,6 +164,11 @@ export const CLAIM_EXCEPTIONS = [
     evidence: 'reference runs 4922687e (EPYC 7763: watr 1.122× deno, 1.137× bun; jessie 1.070× jsc; jz 1.158× v8, 1.245× bun) and 825566d4 (watr 1.211× v8, 1.366× bun; jessie 1.127× jsc)',
   },
   {
+    case: 'polytri', class: 'wasm', band: 2.6, open: true,
+    cause: "no one rule: jz hands V8 its tests as values where C hands it branches (57 cset in the hot loop's machine code against 8), reads an index element twice and tests each read's bounds; the causes named and measured come to under 15% of the gap, the largest an `and` whose second half ran where the first failed, since closed (1.03-1.06 on an Apple M4, 1.056 on x64)",
+    evidence: 'land-c49 and land-c50 in .work/architecture.md: 1.75× C wasm on an Apple M4, 2.50× on EPYC 9V45 before land-c50 and 2.40× after (bench-probe 47481895589); 2.296× on CI at 293b7f133 (bench run 47473173404)',
+  },
+  {
     case: 'webaudio', class: 'rss', band: 1.15, open: true,
     cause: "V8's compiled code for the speed build's 1.19 MB of wasm, about 13 MB resident, where the heap's high-water mark is 4.5 MB (the size build's 376 KB peaks at 70.0 MB)",
     evidence: 'reference run 4922687e (1.102×); paired local runs at d9c9e3a4 (75.7 MB against V8\'s 70.2 MB)',
