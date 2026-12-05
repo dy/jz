@@ -67,7 +67,10 @@ export function devirtClosureCalls(sec, families = false) {
     const names = []
     for (const id of n.closureIds) { const name = bodyOf.get(id); if (!name) return; names.push(name) }
     if (names.length === 1) parent[i] = ['call', `$${names[0]}`, ...n.slice(2, -1)]
-    else if (families && names.length <= FAMILY_MAX) parent[i] = familyCall(fn, n, names) ?? n
+    // (a call of a constant table's element is the table dispatch's, tagged at its emit
+    // (emit/call.js tagFnArrayDispatch): that pass switches on the element's index and
+    // types each arm's arguments, where these arms call through the closure's own form)
+    else if (families && n.dvArr == null && names.length <= FAMILY_MAX) parent[i] = familyCall(fn, n, names) ?? n
   } })
 }
 
