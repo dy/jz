@@ -1783,3 +1783,17 @@ timed on a quiet machine with `probe/pair-wasm.mjs`), then the rule each part as
 array's element across two spliced helpers, the presence of an array's elements where it is built by a literal and
 pushes alone, the bounds test of a counter-indexed read hoisted to the loop's entry. Then the phases 12 to 16 and 11
 as the plan has them: none was closed by this landing.
+
+## Branches of the land-c49 landing (2026-12-05)
+
+```
+4b33e9bef c49     two commits on the land-c48 head: the guard of a loop's copy takes the floor of a hull that ends at a
+                   fraction (control-flow.js `hullFits`), found by typing the index array of the bench's triangulation.
+                   Pushed as origin/probe/c49 (the battery). Deleted with its worktree and the probe.
+```
+
+Tools made for polytri, kept: `probe/wat-parts.mjs` (a module's text with one kind of test taken out, or its tests
+turned into branches, each variant a wasm), `probe/wat-dyn.mjs` and `probe/dyn-run.mjs` (the instructions each
+function runs), `probe/pair-wasm.mjs` (two modules timed in paired rounds), `probe/k-crash-int32-fraction*.js` (the
+crash's programs). `node --print-wasm-code --print-wasm-code-function-index=<n>` prints V8's machine code for a
+function; a function's index is its place among `(func` in the text, imports first.

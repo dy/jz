@@ -7083,6 +7083,48 @@ The battery on `5102de815`, pushed as a probe: examples-perf 47445807063, test26
 - polytri is where it was. Its time by parts is the next measurement: tools `probe/wat-parts.mjs` builds the module with an element's hole test, its bounds tests and the index's conversion taken out, each alone.
 - The landing before's open items stand: the host's direct calls of pmath (an `Array+` output through the general path, a result of arrays decoded array by array), one summary more for a program with a typed export slot, the tail's inlining of a runtime helper by whole-module call count, specializeBimorphicTyped and splitArrayKinds as two splitters of one fact, the push's fast path reading a receiver refined to an array as an f64 local whatever its carrier.
 
+## The land-c49 landing: a hull that ends at a fraction, and polytri measured by parts (2026-12-05)
+
+Three commits, the integrator's, on the land-c48 head `555de65a0`: `810d2dc0d` (the guard), `4b33e9bef` (a claim taken out of the changelog's entry) and this record. Found while measuring polytri (the owner's "continue with polytri"), not sought.
+
+### What landed
+
+- **A loop's copy guarded by the floor of a hull that ends at a fraction** (compile/emit/control-flow.js `hullFits`). An index under a count that is a number halved (`const combN = comb.length / 2`) has a hull that ends at a half. The guard of the loop's copy wrote that end as a word's constant, and the assembler threw: `internal: The number 268435454.5 cannot be converted to a BigInt`, at levels 2, 3 and `'speed'`. Reached by typing the index array of the bench's triangulation (`new Int32Array(n)` where pmath has `new Array(n)`), driven as the bench drives it; no small form reaches it (a typed index array, a masked element at twice its place, two calls with fixed counts, one of them the halved one). Against a length, a word, `hi < len` is `floor(hi) < len`, and `C >= k` is `C >= ceil(k)`: exact, not a weakening. The guard's two copies of the hull's conjuncts are one function (13 lines for 20).
+- The test (test/optimizer-versioning.js "versioning: a hull that ends at a fraction guards by its floor") is pmath's triangulation read from the bench's library with its index array typed, compared with Node on the comb's triangles. It throws with the fix out.
+
+### Mine
+
+- The changelog's entry first said the crash was on v1.0.4 too. I had not tried it there. Taken out by the second commit.
+- A differential on the bench's regular polygon failed at every level, plain arrays too, and I read it for a minute as a wrong answer of the fix. Its corners are sines: jz's differ from V8's in the last place (the README's "Math within 50 ulp"), the polygon's diagonals are equal, and the one of two equal ones is chosen in another order. The bench's own checksum agrees with C's and Rust's. A differential on that polygon compares nothing; the test compares the comb, whose corners are whole numbers.
+
+### polytri, measured (an Apple M4, V8, a load of 2 to 9; every ratio the median of five paired rounds)
+
+The landing before's record said what answers polytri is "an index no range bounds", one test hoisted. **The measurement says no.** What it says:
+
+- jz 640 to 650 us, C's wasm 365 to 370, Rust's 365 (1.75; 2.3 on the reference run's x64). Under `--liftoff-only` 1,890 and 777.
+- By function: jz `diagonalie` 52%, `triangulatePolygon2` 18%, `run` 6%, `diagonal` 5 to 6%, the array helpers 2.5 to 4%. C: `diagonal` (with `in_cone` and `diagonalie` inlined) 61%, `triangulate_polygon2` 13%, `run` 4%, realloc 3%. In microseconds a run: the diagonal test 374 against 226, the triangulation's own loops 117 against 48, the rest 67 against 32.
+- Instructions run (tools `probe/wat-dyn.mjs`, `probe/dyn-run.mjs`: every run of code adds its count of folded nodes to its function's counter; one pass): jz 1,130 M, C 980 M; the diagonal test 764 M against 785 M. **The count is at parity. The time is not.**
+- V8's machine code for the hot loop (`node --print-wasm-code`): 324 instructions for jz's, 232 for C's. `cset` 57 against 8, `and` and `orr` 26 against none, conditional branches 40 against 65. jz hands V8 its tests as values (`i32.and` and `i32.or` of comparisons, `if` with a result), C hands it `br_if`.
+- Parts taken out of the text of the three triangulation functions (tools `probe/wat-parts.mjs`), time before over time after: the hole tests 1.002; the float reads' bounds branches 1.026; the index reads' bounds branches 1.036; `i32.trunc_sat` in place of `i64.trunc_sat` and a wrap 0.937 (slower); the slow copy of the loop cut out 0.989 (it never runs: a trap at its head changes nothing).
+- The tests as branches: every `i32.and` of two pure tests written as an `if` with a result, 1.062 in `diagonalie` alone and 1.083 over the three functions; the same for `i32.or`, 1.003; a condition's whole tree of tests lowered to a chain of `br_if`, 1.000; a skipped test's arm a constant in place of a kept value, 0.997. By site, of the 21 `and`s of the hot loop: **two carry it all, 1.093** (rounds 0.994 to 1.133), the two copies of the crossing test's result, `l1 !== l2 && l3 !== l4`; the sixteen range tests of `between` 1.020; the rest nothing. The source computes four booleans (`const l1 = area2(…) < 0`) and joins two inequalities of them. At the emitter the operands are four locals, as cheap as a test gets, and the `and` is made bitwise; the forwarding after it puts the four float tests inside. V8 then makes four flags into words before it branches once, where C branches on the first inequality.
+- In the compiler: the emitter's eager rule off for float tests (emit/shared.js `eagerSelectOK` at its six sites, and the `__eager&&` the inliner writes, plan/inline.js `eagerCallFreeBooleans`) 0.988 to 1.005; with watr's merge of two `br_if` into one `i32.or` off as well, 0.953; the second operand of an eager `and` held to an arithmetic weight of 0, 2 or 6, 0.973 to 0.992. None reaches the site above, whose float tests are not there yet when the emitter decides. The rule to try is after the forwarding: an `and` whose operands have grown float tests judged again.
+- On the source (a scratch copy, never the bench's): the index element read once for both coordinates 1.023; numbers in place of the diagonal test's booleans 1.002; the polygons as Float64Array and the index array as Int32Array, **slower** (778 against 677 on a loaded machine).
+
+So polytri's distance from C is no one rule. Named and measured so far, in `diagonalie` alone: the tests of the reads about 6%, an `and`'s second test run where the first fails 5 to 6%, the index element read twice 2%. Together under 15% of a 75% gap. The rest is in how the same count of instructions is shaped (values where C has branches, a result carried through an `if`), in the triangulation's own loops, and in the calls.
+
+### The check
+
+On `4b33e9bef`: the core suite's default leg whole, 7,975 tests; the landing check against main `555de65a0`, green (the listings unmoved, the bench's bytes over 105 cases unmoved); the self-compile gate, 89. The test fails with the fix out (the compiler throws) and passes on the default leg and under `JZ_TEST_OPTIMIZE` 0 and 3.
+
+The battery on `4b33e9bef`, pushed as a probe: test262 47456489423, examples-perf 47456489453 and self-compile 47456489456 green; test 47456489450, 33 jobs green and `claims` red, as on main. main's own battery on the landing before (`555de65a0`): test 47452356414 the same, self-compile 47452356430, test262, examples-perf and pages green; the bench gate 47452356345, 319 of 320 by the Porffor evidence's age. Its timings that are informational on CI read as on the run before (a fuzz program 4.37 times V8, ulam 0.87), twice now, on code whose bytes are those of the landing where they read 1.00: the runner's, not looked into further.
+
+### Open
+
+- **polytri stays red against C's wasm**: 1.75 on the M4, 2.3 on x64. No class rule found that closes it; three that each take 2 to 6%. To the owner: an `open` entry with these causes, or the work rule by rule.
+- An `and` of two tests whose second is not run where the first fails: the eager rule (`eagerSelectOK`: pure, no division, no square root) lets two multiplications and five subtractions through as cheap. A cost bound on the second operand is the rule to try, over the corpus on x64.
+- The triangulation with typed arrays is slower than with plain ones. Not looked into.
+- The landing before's open items stand.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
