@@ -1848,3 +1848,15 @@ forms as kernels). `probe/wat-dyn.mjs` says in its head that it overcounts a fun
 bd67ac5b0 release-1.0   the 1.0.x line, its tip the tag v1.0.4. NOT deleted: the harness refused a remote branch's
                    deletion; `git push origin --delete release-1.0` and `git branch -D release-1.0` are the owner's.
 ```
+
+## Branches of the land-c53 landing (2026-12-05)
+
+```
+862d7d224 fam      a method call through a set of shapes joins its callee into a family (summary/index.js); a call of
+                   up to 32 known closure bodies is tests of the callee's index and direct calls (the pass
+                   callClosureFamilies, wat/assemble/closure-table.js), a constant table's call left to the table
+                   dispatch; bench/_loops/family.mjs; test/closure-families.js. Pushed as origin/probe/loops/fam (the
+                   battery, three heads; the x64 timing, loop-probe 47561246057 and bench-probe 47563352457). Deleted
+                   with its worktree and the probe.
+bd67ac5b0 release-1.0   as the landing before left it: the owner's to delete.
+```

@@ -7307,6 +7307,60 @@ Ten commits, the integrator's, on the land-c51 head `eb6ad088f`. The owner's ans
 - `test/native-costs.json`'s default rows.
 - The landing before's open items stand, the scheduler analog's next rule first (a call through a field that holds one of a closed set of functions).
 
+## The land-c53 landing: a call of one of a few known closures is tests and direct calls (2026-12-05)
+
+Eight commits, the integrator's, on the land-c52 head `6bbddfdca`. Phase 12's next rule, from the scheduler analog of the held-out set: a call through a field that holds one of a closed set of closures.
+
+### What was wrong
+
+The analog's call through a task's field had no family: the summary answered no set of closures for its callee. My working guess, written in no record, was a cycle: the task a closure returns is the scheduler's next current, so the callee's kind would wait on its own call's result. **That was wrong.** Cut down (tools/probe/fncycle), the family is lost with no such cycle, and kept with one:
+
+- One record keeps its set: `new Task(null, n > 2 ? A : B)`, then `t.fn(t)`, names {A, B}.
+- Two records made by two `new` and walked by their link lose it: `a.fn` holds {A}, `b.fn` holds {B}, and `t.fn` through the loop's `t` read as a closure of no known set.
+- The same list filled through `add(fn)` at the module's level keeps it: there the closures meet in `add`'s parameter first.
+
+The solve ran a method call through a receiver of several construction sites a site at a time, and never joined what the sites hold under the name. The published `calleeOf` joins the sites' slots by the pairs the solve joined and mints none ("a pair the solver never joined is unknown", summary/query.js): so the call had no family, and the emitter no targets. One line: the solve reads the callee through the set as a member read reads it (summary/index.js `method`).
+
+### What landed
+
+- **The family named** (src/summary/index.js `method`, the receiver of several shapes). The analog's four task closures are the callee's set.
+- **The call made** (src/wat/assemble/closure-table.js `devirtClosureCalls`, `familyCall`, `halve`; the pass `callClosureFamilies`, src/passes.js, off at the size tier in src/optimize/config.js). A call the emitter tagged with one known body was a direct call; one with several stayed a `call_indirect`. Now the operands run once, in their order, into locals, then the callee's table index: it is one of the bodies' slots, so tests of it against the middle slot of those left reach each body's direct call in as many steps as halve the family. Up to 32 bodies: a call site holds a call a body, and the bound is one of bytes.
+- **A constant table's call is left to the table dispatch** (optimize/devirt.js), which runs after this phase, switches on the element's index and types each arm's arguments. See Mine.
+- **The timing set** (bench/_loops/family.mjs): a list of records, each holding one of k closures in a field, each list of a class and closures of its own; walked in one order every run, or drawn afresh each run; bodies of a line, or of a short loop.
+- **The tests** (test/closure-families.js, six; test/runtime-inspect.js, which held a call of two closures to the table to show what a host's table entry reaches, turns the pass off for that and says what the pass on reaches).
+
+### Measured
+
+- **Why it pays: an engine's own feedback stops at four targets.** V8 takes a `call_indirect` of up to four targets apart by what the site has seen, and past that calls through the table. On an Apple M4 that is four times the time at the fifth closure (2.9 ns a call for one of 4, 12.6 for one of 5). On x64 the engine's own form is dear from the second target on.
+- **An Apple M4**, `'speed'`, ns a call, main and this tree, the least of three rounds: walked, one of 1, 2.5 and 2.5; of 2, 2.8 and 2.5; of 4, 2.9 and 2.7; of 5, 12.6 and 2.8; of 8, 9.3 and 3.0; of 16, 10.9 and 3.1; with a loop each, one of 4, 14.3 and 9.4, and of 8, 15.2 and 9.5; drawn, one of 2, 15.0 and 14.6; of 5, 16.7 and 12.9; of 16, 14.5 and 9.3. The default reads the same within 3%.
+- **x64, a Xeon 6975P-C** (loop-probe 47561246057, the least of five rounds, `'speed'`): walked, one of 1, 2.9 and 2.9; of 2, 10.0 and 3.0; of 4, 12.1 and 3.0; of 5, 13.8 and 3.8; of 8, 13.9 and 3.3; of 16, 15.0 and 4.5; with a loop each, 35.5 and 30.4, 36.1 and 31.0; drawn, one of 2, 20.9 and 14.2; of 5, 23.0 and 15.0; of 16, 23.0 and 12.7. **No kernel of the set is slower on either processor.**
+- **The scheduler analog** (an Apple M4, `'speed'`, three alternating runs): 1.41 to 1.43 ms on main; 1.31 to 1.35 with the family named and no call changed; 1.26 to 1.29 with the calls made. Node: 0.48 to 0.50. So 2.9 times Node became 2.6. The land-c51 record put the call through the field at a third of jz's own time, from a variant that has none: making it direct took a tenth. The variant also dropped the closure's own form of call (its operands boxed, a count, an environment), which a direct call of a closure's body keeps; the two are not measured apart.
+- **The bench corpus**: one case's bytes move, webaudio (the speed tier +3,845 of 1.2 MB, the size tier +89). Its time: 5,648 µs here and 5,681 on main on an EPYC 7763 (bench-probe 47563352457, seven paired rounds, 0.991 to 1.010); 2,395 and 2,410 on an Apple M4 (seven rounds, 0.98 to 1.07). No reading of it moves. The listing of silent cliffs is rewritten: webaudio's closures are numbered one lower from the old 78th on, their counts the same in their order.
+
+### Mine
+
+- **The first cut of the call ran `dispatch` three and a half times as long** (1,724 µs to 5,998, an Apple M4, seven paired rounds). The summary names a constant table's callee as a family too, and the phase rewrote the call before the table dispatch saw it: tests of the closure's slot and calls in the closure's own form, where that pass types each arm. I had timed the set and the analog, and read the corpus's bytes for which cases move, before timing them: the timing is what found it, on the first case of four. A call tagged for the table dispatch is left to it; `dispatch`, jessie and watr are main's bytes again.
+- **The commit that made the call says seven cases of the corpus move.** That was the count before the pass had its switch; with the switch and the tagged calls left, one moves. The commit after it says so.
+- **The set's first form timed nothing of the kind**: its lists shared one class, so the class's field held every list's closures (48 of them, past the bound), and every row read as main's. A class's constructor that is not inlined at each `new` is one construction site: the lists are of a class each now. That limit of the summary is real for programs too; see Open.
+- The listing's commit says the closures are renumbered "from the 131st on": I read that off the head of a diff. Compared whole, the first that moves is the old 78th. The counts are the same in their order, which the commit also says and I had not checked when I wrote it.
+- Of nineteen mutants twelve fail a test. Five change no call or no answer; one is of the one-body call, there before; **one is not killed**: the bodies taken in their ids' order and not their slots'. In every program I wrote the two orders are one, and I found none where they part.
+
+### The check
+
+- **The chain** on `862d7d224`, the head before this record: the core leg at the default, 7,991 tests; the self gate, 89; the landing check green in 9.4 minutes of the target's 15 (the listings none moved, quick 822 CPU s, level 3 armed 912 of a budget of 1,088, three touched files on the levels and under WASI, the bench's bytes moved 1 of 105 cases, webaudio's).
+- Before it: the core leg on the tests' commit failed one test, test/closures.js's pin of a field of two closures to the table, changed in the commit after; the landing check refused once at the listings, rewritten in the commit after that.
+- **The probe's battery**, three heads. On `862d7d224`: test 47566793716, 33 jobs green and `claims` red as on main (the dataset's age); self-compile 47566793712, 13 of 13; test262 47566793723. On `3db1a7afc`, read whole before the two fixes: `core (default) 5/5`, `core (opt0)` and `core (wasi) 4/4` red by that test of test/closures.js, `generated (default) 2/4` by the listing.
+- **Main's battery on the land-c52 head `6bbddfdca`**, read: test 47557650673, 33 green and `claims` red; self-compile 47557650453, test262, examples-perf and pages green; bench still running when this was written.
+- Not run: the reference bench; the generated suite whole here (CI's nine slices ran it); the hosted suite's slices here (CI's ten ran them).
+
+### Open
+
+- **A tagged call the table dispatch declines stays indirect.** The family's arms at those sites took jessie from 986 µs to 936 in the measurement that showed `dispatch`'s loss (1.04 to 1.10 over seven rounds, an Apple M4). Taking them needs this phase to know what that pass will decline, or to run after it, when the bodies have been renamed and the table closed.
+- **A function declared by name is no member of a family the phase takes** (`ctx.closure.targetsOf` wants the summary's closure ids, and a named function is listed by its name): `s.add(A)` with `const A = (t) => …` at the module's level names its family and keeps the indirect call.
+- **One class is one field.** Where a class's constructor is not inlined at a `new`, the records of every such `new` are one construction site, and a field's closures are those of them all: a program with one `Task` class for unrelated lists has one family for their calls, past the bound sooner.
+- **The analog is 2.6 times Node** with its calls direct. A body all of whose calls are these direct ones is still called in the closure's general form: its operands boxed, a count passed, its environment read. A form of its own for such a body (as a closure bound to a constant has, emit/call.js `tryDirectClosureCall`) is the next rule to measure.
+- The landing before's open items stand.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
