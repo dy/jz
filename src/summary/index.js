@@ -3548,6 +3548,26 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     jsonKinds.set(node, k)
     return k
   }
+  // The arguments of the member call `node` that read its receiver: slot j null for the receiver's
+  // own name, a field's name for a read of it (`t.record`), undefined for any other. Null where
+  // none reads it, where the receiver is no plain name, or where the name may be assigned while the
+  // arguments run (by one of them, or by a call): the object an argument reads is then no longer
+  // the one the callee was read from. (A plain call's: an optional call is emitted through the
+  // general form, which reads no closure's own parameters.)
+  const receiverArgs = (node, n) => {
+    if (!node || node[0] !== '()' || typeof node[1][1] !== 'string') return null
+    const name = node[1][1], key = keyOf(name)
+    if (key === null || callAssigned(key)) return null
+    const a = node[2], args = a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
+    let at = null
+    for (let j = 0; j < n; j++) {
+      const e = args[j]
+      if (assignedIn(e).includes(name)) return null
+      if (e === name) (at ??= new Array(n))[j] = null
+      else if (Array.isArray(e) && e[0] === '.' && e[1] === name && typeof e[2] === 'string') (at ??= new Array(n))[j] = e[2]
+    }
+    return at
+  }
   const method = (recv, name, base, n, node = null) => {
     const t = tagOf(recv)
     if (name === 'hasOwnProperty' || name === 'propertyIsEnumerable') seeKeys(recv)
@@ -3576,8 +3596,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // family a query names the call by (query.js calleeOf joins the pairs the solve joined).
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN && paramOf(recv) >= SET_BASE) {
       member('.', recv, name)
+      // What the call hands of the receiver itself is each shape's own: its closure takes that
+      // shape and that shape's field (`t.fn(t, t.record)`), not those of every shape together.
+      const own = receiverArgs(node, n)
       let r = K.NONE
-      for (const sid of shapesOf(paramOf(recv))) r = merge(r, method(kind(K.OBJECT, sid), name, base, n, node))
+      for (const sid of shapesOf(paramOf(recv))) {
+        const one = kind(K.OBJECT, sid)
+        if (own) for (let j = 0; j < n; j++) if (own[j] !== undefined) ks[base + j] = own[j] === null ? one : member('.', one, own[j])
+        r = merge(r, method(one, name, base, n, node))
+      }
       return r
     }
     // Explicit receivers reach method closures; lexical arrows ignore them.

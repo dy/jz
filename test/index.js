@@ -161,6 +161,7 @@ const TESTS = [
   'nullable-arrays',
   'chosen-calls',
   'closure-families',
+  'receiver-args',
   'loop-fields',
   'absent-member',
   'mixed-read',
