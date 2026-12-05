@@ -156,8 +156,9 @@ export const extendedTasks = ({ armed = false } = {}) => [
 // listings are rewritten first, and a tree they move is not checked (`refuses`). Then lint, the
 // file audit, the quick tier at the default level and at level 3 armed (the level the default
 // leg never compiles at, where land-c18's two faults were), the test files the change touches
-// under the sweep of levels (`free`: their work is the change's, no budget holds it), and the
-// bench corpus's bytes against the base's (scripts/bench-bytes.mjs).
+// under the sweep of levels and under WASI (`free`: their work is the change's, no budget holds
+// it; land-c50's new test was red on CI's WASI leg alone, where a helper of the runtime's has
+// another body), and the bench corpus's bytes against the base's (scripts/bench-bytes.mjs).
 // The battery is CI's, on every push to any branch: the core on its four legs, the generated
 // suite, integration, the fuzz (test.yml), test262 (test262.yml), the self-hosted build and
 // suite (self-compile.yml), the examples' timing (examples-perf.yml). Main moves on this check
@@ -171,6 +172,7 @@ export const landingTasks = ({ base = 'main' } = {}) => [
   { name: 'quick', args: ['test/index.js', '--suite=quick'], env: legEnv() },
   { name: 'quick-invariants', args: ['test/index.js', '--suite=quick'], env: legEnv({ JZ_TEST_OPTIMIZE: '3', JZ_DEBUG_INVARIANTS: '1' }) },
   { name: 'touched', args: ['test/index.js', `--touched=${base}`], env: legEnv({ JZ_TEST_SWEEP: '1' }), free: true, report: /^touched: / },
+  { name: 'touched-wasi', args: ['test/index.js', `--touched=${base}`], env: legEnv({ JZ_TEST_HOST: 'wasi' }), free: true, report: /^touched: / },
   { name: 'bench-bytes', args: ['scripts/bench-bytes.mjs', `--base=${base}`], env: legEnv(), report: /^bench bytes against/ },
 ]
 // A task run under the POSIX `time -p`, which writes the CPU seconds of the task and every

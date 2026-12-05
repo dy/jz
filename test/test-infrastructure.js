@@ -81,8 +81,8 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
     ok(names.includes('core-invariants') && !names.includes('core-opt3'), `battery ${args.join(' ')}: ${names.join(', ')}`)
   }
   ok(battery([]).includes('integration-invariants') && !battery([]).includes('integration-opt3'), 'the full battery runs integration at level 3 armed only')
-  is(battery(['landing']), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'bench-bytes'],
-    'the landing check: the listings, lint, the file audit, the quick tier at the default level and at level 3 armed, the change\'s own files, the bench bytes')
+  is(battery(['landing']), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-bytes'],
+    'the landing check: the listings, lint, the file audit, the quick tier at the default level and at level 3 armed, the change\'s own files under the levels and under WASI, the bench bytes')
   // the legs' names, the keys of test/native-costs.json
   is([...matrixTasks(), invariantTask()].map(t => legOf(t.env)), ['default', 'opt0', 'opt3', 'wasi', 'opt3-invariants'])
   is(legOf({ JZ_TEST_OPTIMIZE: '0', JZ_TEST_HOST: 'wasi', JZ_TEST_SWEEP: '1' }), 'opt0-wasi-sweep')
@@ -136,12 +136,13 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   // and at level 3 armed; the change's own files under the sweep of levels, with no budget; the
   // bench bytes read against the base. The battery's legs are CI's.
   const tasks = landingTasks({ base: 'b' }), by = Object.fromEntries(tasks.map(t => [t.name, t]))
-  is(tasks.map(t => t.name), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'bench-bytes'])
+  is(tasks.map(t => t.name), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-bytes'])
   is(tasks.filter(t => t.refuses).map(t => t.name), ['listings'])
   is([by.quick.args, by['quick-invariants'].args], [['test/index.js', '--suite=quick'], ['test/index.js', '--suite=quick']])
   is([by.quick.env.JZ_TEST_OPTIMIZE, by['quick-invariants'].env.JZ_TEST_OPTIMIZE, by['quick-invariants'].env.JZ_DEBUG_INVARIANTS], [undefined, '3', '1'])
   is([by.touched.args, by.touched.env.JZ_TEST_SWEEP, by['bench-bytes'].args], [['test/index.js', '--touched=b'], '1', ['scripts/bench-bytes.mjs', '--base=b']])
-  is(tasks.filter(t => t.free).map(t => t.name), ['touched'])
+  is([by['touched-wasi'].args, by['touched-wasi'].env.JZ_TEST_HOST, by['touched-wasi'].env.JZ_TEST_SWEEP], [['test/index.js', '--touched=b'], 'wasi', undefined])
+  is(tasks.filter(t => t.free).map(t => t.name), ['touched', 'touched-wasi'])
   // the bench bytes read against the base: a moved case, a case that no longer compiles, a new one
   const corpus = o => new Map(Object.entries(o).map(([id, [size, speed]]) => [id, { id, size, speed }]))
   is(compareRows(corpus({ a: ['10:x', '20:y'], b: ['5:p', '6:q'], c: ['7:r', '8:s'] }), corpus({ a: ['10:x', '20:y'], b: ['4:p2', '6:q2'], c: ['7:r', 'ERR boom'], d: ['1:n', '2:m'] })), {
