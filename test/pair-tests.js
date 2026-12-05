@@ -120,10 +120,12 @@ test('shortAnds: a crossing test of four signs branches on its first inequality'
   const heavy = (optimize) => { let k = 0; const w = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'i32.and' && n.length === 3 && floats(n[2]) >= 2) k++; n.forEach(w) }; w(parseWat(funcWat(compile(CROSS, { wat: true, optimize }), 'count', 'count$exp'))); return k }
   ok(heavy({ level: 'speed', shortAnds: false }) > 0, 'with the pass off, an and holds the float tests of its second half')
   is(heavy('speed'), 0, 'with it, none does')
-  // a helper of the runtime's keeps its own: its author wrote the `and` as it stands (a keyed read's helper has one)
+  // a helper of the runtime's keeps its own: its author wrote the `and` as it stands (the keyed
+  // reads' helpers have one, which of them by the host)
   const KEYED = 'export let put = (o, k, v) => { o[k] = v; return o[k] }\nexport let get = (o, k) => o[k]'
-  const helper = (optimize) => funcWat(compile(KEYED, { wat: true, optimize }), '__dyn_get_any_t')
+  const helpers = (optimize) => new Map(parseWat(compile(KEYED, { wat: true, optimize })).filter(f => Array.isArray(f) && f[0] === 'func' && typeof f[1] === 'string' && f[1].startsWith('$__')).map(f => [f[1], f]))
   const ands = (n) => !Array.isArray(n) ? 0 : (n[0] === 'i32.and' && n.length === 3 && floats(n[2]) >= 2 ? 1 : 0) + n.reduce((a, c) => a + ands(c), 0)
-  ok(ands(parseWat(helper('speed'))) > 0, 'the keyed read\'s helper holds such an and at the speed tier')
-  is(helper('speed'), helper({ level: 'speed', shortAnds: false }), 'and is the same text with the pass off')
+  const on = helpers('speed'), off = helpers({ level: 'speed', shortAnds: false })
+  ok([...on.values()].some(f => ands(f) > 0), 'a helper of a keyed read holds such an and at the speed tier')
+  for (const [name, f] of on) if (ands(f) > 0) is(f, off.get(name), `${name} is the same text with the pass off`)
 })
