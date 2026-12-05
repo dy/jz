@@ -1,6 +1,7 @@
 // Small loops timed under two builds of the compiler, a kernel a line: this tree against another, ns an element.
 //
 //   node scripts/loop-probe.mjs --base=<dir> [--sets=ring,delay] [--levels=2,speed] [--rounds=3]
+//   (`2` is the default, what `jz(src)` with no option gives, as the CLI's -O2 is)
 //
 // The bench corpus times whole programs against rivals; a change to how one spelling of a loop compiles
 // (a ring's wrap as a ternary, a counter counting down) moves no case of it, and was timed by hand on one
@@ -54,7 +55,7 @@ for (const set of sets) for (const level of levels) {
   const least = { base: {}, head: {} }
   for (let r = 0; r < rounds; r++) for (const [which, tree] of [['base', resolve(base)], ['head', HERE]])
     for (const [name, ns] of Object.entries(one(tree, set, level))) least[which][name] = Math.min(least[which][name] ?? Infinity, ns)
-  console.log(`\n${set} at ${level === '2' ? 'level 2' : `'${level}'`}`.padEnd(46) + 'base     this    this/base')
+  console.log(`\n${set} at ${level === '2' ? 'the default' : `'${level}'`}`.padEnd(46) + 'base     this    this/base')
   for (const name of Object.keys(least.head)) {
     const b = least.base[name], h = least.head[name]
     console.log(`  ${name.padEnd(42)} ${b == null ? '    -' : b.toFixed(3).padStart(6)}  ${h.toFixed(3).padStart(6)}    ${b == null ? '-' : (h / b).toFixed(3)}`)
