@@ -803,7 +803,7 @@ export function assemble(ast, profiler) {
 
   syncImports(sec)
 
-  if (ctx.transform.optimize?.devirtClosureCalls) devirtClosureCalls(sec)
+  if (ctx.transform.optimize?.devirtClosureCalls) devirtClosureCalls(sec, !!ctx.transform.optimize.callClosureFamilies)
   if (ctx.memory.fixed) closureCallSlots(sec)
   dedupClosureBodies(closureFuncs, sec)
 

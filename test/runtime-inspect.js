@@ -118,16 +118,20 @@ test('runtime inspection: a closed closure table resolves indirect calls to its 
 
 test('runtime inspection: the native host keeps its closure table closed', () => {
   if (onKernel()) return
-  // (two closures `f` may hold: a call of one the summary names is a direct call, through no table)
+  // (two closures `f` may hold, called through the table: a call of one the summary names is a direct
+  // call, and of a few it names, tests and direct calls, a pass these compiles turn off)
   const src = 'export const make = (k) => (x) => x * k\nexport const shift = (k) => (x) => x + k\nlet f = make(2)\nexport function apply(x){ return f(x) }\nexport function swap(k){ f = k > 0 ? make(k) : shift(k) }'
-  const native = inspect(src, { host: 'native' }), js = inspect(src)
+  const optimize = { callClosureFamilies: false }
+  const native = inspect(src, { host: 'native', optimize }), js = inspect(src, { optimize })
   is(native.apply.noHostCalls, true, 'native: the closure call resolves through the closed table')
   is(native.apply.noAllocation, null, 'the polymorphic closure still reaches numeric coercion and arena writes')
   is(js.apply.noHostCalls, null, 'js: the exported table can contain a host function')
   is(js.apply.noAllocation, null, 'js: the exported table stays reachable from outside')
-  const wat = compile(src, { host: 'native', wat: true })
+  const wat = compile(src, { host: 'native', wat: true, optimize })
   ok(!/__jz_table/.test(wat), 'native exports no table')
-  ok(/__jz_table/.test(compile(src, { wat: true })), 'js still exports it')
+  ok(/__jz_table/.test(compile(src, { wat: true, optimize })), 'js still exports it')
+  // with the pass on, the call is of the two bodies by name: no host's table entry is reached
+  is(inspect(src, { optimize: true }).apply.noHostCalls, true, 'js: a family called by tests reaches no table')
 })
 
 test('runtime inspection: imported and expression table entries cannot hide effects', () => {

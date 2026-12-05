@@ -9,7 +9,7 @@
  */
 
 import { ctx, resolveIncludes } from '../../ctx.js'
-import { walkAst, some } from '../../ast.js'
+import { walkAst, some, cloneNode } from '../../ast.js'
 import { MAX_CLOSURE_ARITY } from '../../ir.js'
 
 /**
@@ -39,20 +39,22 @@ const mixNumber = (h, n) => {
 }
 
 /**
- * Phase: calls of one known closure body.
+ * Phase: calls of known closure bodies.
  *
  * A call the emitter tagged with the summary closure ids its callee can be
  * (`closureIds`, module/function.js ctx.closure.call: a record's field or a
  * binding the summary types as closures, `br.read(k)` on a reader a factory
- * returned) calls, where that is one closure, the body emitted for it: every
- * value of the callee carries that body's table index, so the direct call is
- * the call the table makes. Left indirect where the id names several bodies
- * (its literal emitted in two copies of its function), and everywhere when a
- * closure the summary never saw was emitted (a body cloned after it ran,
- * which such a field may hold). Runs before the dedup, which renames these
- * calls with the rest.
+ * returned) calls the bodies emitted for them: every value of the callee
+ * carries one of those bodies' table indices. One body is a direct call, the
+ * call the table makes. Several, where `families` (the pass
+ * `callClosureFamilies`), are tests of the callee's index that halve the bodies
+ * left, down to a direct call of each (`familyCall`). Left indirect where an
+ * id names several bodies (its literal emitted in two copies of its
+ * function), and everywhere when a closure the summary never saw was emitted
+ * (a body cloned after it ran, which such a field may hold). Runs before the
+ * dedup, which renames these calls with the rest.
  */
-export function devirtClosureCalls(sec) {
+export function devirtClosureCalls(sec, families = false) {
   const ids = ctx.closure.summaryId
   if (!ids?.size) return
   const bodyOf = new Map()
@@ -60,13 +62,65 @@ export function devirtClosureCalls(sec) {
     if (id === undefined) return
     bodyOf.set(id, bodyOf.has(id) ? null : name)
   }
-  const rewrite = { exit: (n, parent, i) => {
-    if (n[0] !== 'call_indirect' || n.closureIds?.length !== 1 || !parent) return
-    const name = bodyOf.get(n.closureIds[0])
-    if (name) parent[i] = ['call', `$${name}`, ...n.slice(2, -1)]
-  } }
-  for (const fn of sec.funcs) walkAst(fn, rewrite)
-  for (const fn of sec.start) walkAst(fn, rewrite)
+  for (const fn of [...sec.funcs, ...sec.start]) walkAst(fn, { exit: (n, parent, i) => {
+    if (n[0] !== 'call_indirect' || !n.closureIds || !parent) return
+    const names = []
+    for (const id of n.closureIds) { const name = bodyOf.get(id); if (!name) return; names.push(name) }
+    if (names.length === 1) parent[i] = ['call', `$${names[0]}`, ...n.slice(2, -1)]
+    else if (families && names.length <= FAMILY_MAX) parent[i] = familyCall(fn, n, names) ?? n
+  } })
+}
+
+/**
+ * A call of one of at most this many known bodies is tests and direct calls.
+ * An engine takes a call of up to four targets apart by its own feedback and
+ * calls past that through the table: a field holding one of five closures,
+ * each a line, took 12.6 ns a call on an Apple M4 and takes 2.8, and one of
+ * sixteen 10.9 and 3.1 (bench/_loops/family.mjs, at 'speed'). A call site
+ * holds a call a body, so the bound is one of bytes: a family past it stays
+ * one indirect call.
+ */
+const FAMILY_MAX = 32
+const isPlain = (a) => a[0] === 'local.get' || a[0] === 'f64.const' || a[0] === 'i32.const' || a[0] === 'i64.const'
+/** Where a function's own statements begin: past its name and its declarations. */
+const headEnd = (fn) => {
+  let i = 1
+  while (i < fn.length && (typeof fn[i] === 'string' || ['export', 'type', 'param', 'result', 'local'].includes(fn[i][0]))) i++
+  return i
+}
+/** A local of `type` declared in `fn`, named by its place among the declarations. */
+const declare = (fn, type) => {
+  const at = headEnd(fn), name = `$__fam${at}`
+  fn.splice(at, 0, ['local', name, type])
+  return name
+}
+/** The bodies `order[lo..hi)` under tests of the index in `ix`: one is a call, more are halved by the middle slot. */
+const halve = (names, slots, order, args, ix, lo, hi) => {
+  if (hi - lo === 1) return ['call', `$${names[order[lo]]}`, ...args.map(cloneNode)]
+  const mid = (lo + hi) >> 1
+  return ['if', ['result', 'f64'], ['i32.lt_u', ['local.get', ix], ['i32.const', slots[order[mid]]]],
+    ['then', halve(names, slots, order, args, ix, lo, mid)], ['else', halve(names, slots, order, args, ix, mid, hi)]]
+}
+/**
+ * The indirect call `n` of `fn` as a choice among the bodies `names`, or null
+ * where one has no slot. The operands run once, in their order, into locals,
+ * then the index: the callee's index is one of the bodies' slots, so tests of
+ * it against the middle slot of those left reach each body's direct call in
+ * as many steps as halve the family.
+ */
+const familyCall = (fn, n, names) => {
+  const slots = names.map(name => ctx.closure.table.indexOf(name))
+  if (slots.includes(-1)) return null
+  const head = [], args = n.slice(2, -1)
+  for (let k = 0; k < args.length; k++) if (!isPlain(args[k])) {
+    const l = declare(fn, args[k].type ?? 'f64')
+    head.push(['local.set', l, args[k]])
+    args[k] = ['local.get', l]
+  }
+  const ix = declare(fn, 'i32')
+  head.push(['local.set', ix, n[n.length - 1]])
+  const order = names.map((_, k) => k).sort((x, y) => slots[x] - slots[y])
+  return ['block', ['result', 'f64'], ...head, halve(names, slots, order, args, ix, 0, names.length)]
 }
 
 /**
