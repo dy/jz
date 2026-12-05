@@ -1834,3 +1834,17 @@ Tools kept under the tools directory: `own/mutate-put.py` (the helper form's 15 
 (the inline form's, for the record), `own/pair-moved.sh` (every case of a switch scan timed in paired rounds),
 `own/switch-bytes-each.sh` (now skips the self-compile case), `probe/k-keycount.js` (two keyed count cells of the data
 forms as kernels). `probe/wat-dyn.mjs` says in its head that it overcounts a function that returns early.
+
+## Branches of the land-c52 landing (2026-12-05)
+
+```
+30c06d908 speed    the default as the speed tier's code with JavaScript's floats; the tests' pins of level 2 by name;
+                   the hosted compiler's plain leg at level 2; polytri an open exception; the owner's rulings in the
+                   plan's decisions; the split pass linear in a list's length; a touched file on the legs that own
+                   it. Pushed as origin/probe/loops/speed (the battery, five heads; the x64 loop timing, loop-probe
+                   47528306711). Deleted with its worktree and the probe.
+5102de815 grow     the three designs of a plain array's growth that land-c48 took back; kept until the owner ruled
+                   (2026-12-05: the documented drop stands). Deleted, local only.
+bd67ac5b0 release-1.0   the 1.0.x line, its tip the tag v1.0.4. NOT deleted: the harness refused a remote branch's
+                   deletion; `git push origin --delete release-1.0` and `git branch -D release-1.0` are the owner's.
+```
