@@ -1010,7 +1010,8 @@ test('frame effects: what a store\'s operand allocates is no growth of its recei
 
 test('frame effects: a value read off the receiver it is stored into is no escape', () => {
   // The receiver held the value already: the store hands it nothing, and asks nothing.
-  const asks = (src) => (funcWat(compile(src, { wat: true, ...TAPE }), 'f').match(/__esc_new/g) ?? []).length
+  // (a store asks its value by `__esc_new`, or by the one call that asks it and lowers, `__esc_put`)
+  const asks = (src) => (funcWat(compile(src, { wat: true, ...TAPE }), 'f').match(/__esc_(new|put)/g) ?? []).length
   const copy = 'export function f(a, n) { for (let i = 0; i < n; i++) a[i] = a[i + 1] }'
   const swap = 'export function f(a, n) { for (let i = 0, j = n - 1; i < j; i++, j--) { const t = a[i]; a[i] = a[j]; a[j] = t } }'
   const path = 'export function f(o, n) { for (let i = 0; i < n; i++) o.list[i] = o.list[n - i] }'
