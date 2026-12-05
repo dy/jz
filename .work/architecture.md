@@ -7361,6 +7361,50 @@ The solve ran a method call through a receiver of several construction sites a s
 - **The analog is 2.6 times Node** with its calls direct. A body all of whose calls are these direct ones is still called in the closure's general form: its operands boxed, a count passed, its environment read. A form of its own for such a body (as a closure bound to a constant has, emit/call.js `tryDirectClosureCall`) is the next rule to measure.
 - The landing before's open items stand.
 
+## The land-c54 landing: each site's closure is handed that site's own receiver and fields (2026-12-05)
+
+Two commits, the integrator's, on the land-c53 head `bec93eb85`. Phase 12, the scheduler analog again: with its calls direct, where its time is.
+
+### What was wrong
+
+After land-c53 the analog's profile read: the scheduler's loop 38% of the module's time, its four task closures 36%, `queue` 12%, the store's helper 9%, `append` 5%. The closures are five lines each, and compiled to 1,632, 2,392 and more lines of text. Each takes its task's record (`t.fn(packet, t.record)`), and each read of the record asked which of the four records' layouts it had: the solve ran each site's closure with the argument's kind on the receiver as a whole, the records of every task.
+
+### What landed
+
+- **An argument that reads the call's receiver is read a site at a time** (src/summary/index.js `receiverArgs`, the set branch of `method`). Where a member call's receiver is one of several construction sites, an argument that is the receiver's own name, or a field read of it, is read for each site alone before that site's closure is called. It stands on one fact: the object the argument reads is the one the callee was read from. That fails where the receiver's name is assigned while the arguments run, by one of them or by a call that may assign it, and there the walk's kinds stand. A plain call's only: an optional call is emitted through the general form, which this does not reach.
+- **The tests** (test/receiver-args.js, eight, each against Node). The records hold `count` and `step` at another place in each class, so a closure typed for its own site's record that met another's answers otherwise. The rule's effect is read off the module's bytes against the same call with the argument read another way (`(0, t.record)`): 2,272 and 3,269.
+
+### Measured
+
+- **The scheduler analog**, an Apple M4, `'speed'`, three alternating runs: 1.14 to 1.16 ms where main runs 1.30 to 1.31; Node 0.49 to 0.50. From 2.6 times Node to 2.3. The first closure's text went from 1,632 lines to 971 (what is left is the scheduler's `release` spliced in), the second's from 2,392 to 502.
+- **No case of the bench corpus moves a byte** (105 cases), so no case is timed.
+- **There is no x64 figure of this rule.** No bench case holds the shape, and the kernel I wrote for the loop probe does not show it: see Mine.
+
+### Mine
+
+- **I wrote a kernel for the loop probe that the rule does not reach, and read two timings of it as the rule's.** Its module is the same bytes under main and under this tree (one hash), and the probe read it 1.10 and 0.91 at three rounds, then 1.14 and 1.13 at five: the spread of one module against itself, where the set's other kernels read within 3%. Its module calls the dynamic helpers; I did not find why its time moves so. The kernel is not in the landing. A probe's ratio means nothing until the two modules are known to differ.
+- Why the rule does not reach it is the finding below: its three tasks, each made by a `new` of its own and bound to a name, are one construction site in a function as large as that set's `init`.
+- Eight mutants of the rule, each failing a test. Three of them, the guards and the reading of another object's field, passed my first tests: those handed the closures numbers where the hazard hands them a record of another class, and showed nothing. A restore of the walk's kinds after the call, which I had written, was read by nothing and is out.
+
+### Found, not fixed: a construction site is the inliner's to give
+
+- **A `new` is its own construction site only where its call is inlined.** The class's factory allocates at one place, and that place is the site: a `new` the inliner splices has a copy of it, and one it leaves shares the factory's. Three tasks written `[new Task(…), new Task(…), new Task(…)]` are one site, and the same three bound to names first are three: the first program of test/receiver-args.js is 32,725 bytes in the first spelling and 2,215 in the second, every read of a record asking its layout. In a function past the inliner's budget the named ones are one site too. So this landing's rule and land-c53's families see one site, and one field holding every closure, exactly where a program is large.
+- The solve already walks a class's initializer once for each site of its `self` (`initContextFor`), and the site is the factory's literal (`objectSite`, by node and layout). **The next rule: a `new` is a site by its own call**, the factory read at the call in the solve as the inliner reads it in the text. It is the base of phase 12's "objects at the cost of functions" for a program of any size, and it is not small: the emitter reads a literal's sites too.
+- **An optional call of a known family goes through the general form**: `t.fn?.(t.v, t.record)` makes 16,970 bytes where the plain call makes 2,272.
+
+### The check
+
+- **The chain** on `d0be681d7`, the head before this record: the quick tier, 1,305; the core leg at the default, 7,999 tests; the landing check green in 8.7 minutes of the target's 15 (the listings none moved, quick 886 CPU s, level 3 armed 1,035 of a budget of 1,088, one touched file on the levels and under WASI, the bench's bytes moved 0 of 105 cases); the self gate, 89.
+- **The probe's battery** on that head: test 47574752314, 33 jobs green and `claims` red as on main (the dataset's age); self-compile 47574752311, 13 of 13; test262 47574752307.
+- **Main's battery on the land-c53 head `bec93eb85`**, read: test 47570391367, 33 green and `claims` red; self-compile 47570391481, test262 47570391409, examples-perf and pages green; bench running when this was written.
+- Not run: the reference bench; the generated suite and the hosted suite's slices here (CI's ran them); any timing on x64, there being no case or kernel of the rule.
+
+### Open
+
+- The site of a `new`, above: first.
+- The analog at 2.3 times Node. Its profile now: the scheduler's loop 38%, the four closures 31%, `queue` 16%, the store's helper 9%, `append` 6%.
+- land-c53's open items stand: a tagged call the table dispatch declines, a function declared by name as a family's member, a form of its own for a closure's body all of whose calls are direct.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

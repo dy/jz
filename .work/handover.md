@@ -1860,3 +1860,12 @@ bd67ac5b0 release-1.0   the 1.0.x line, its tip the tag v1.0.4. NOT deleted: the
                    with its worktree and the probe.
 bd67ac5b0 release-1.0   as the landing before left it: the owner's to delete.
 ```
+
+## Branches of the land-c54 landing (2026-12-05)
+
+```
+d0be681d7 site     a member call through several construction sites hands each site's closure that site's own
+                   receiver and fields (summary/index.js receiverArgs); test/receiver-args.js. Pushed as
+                   origin/probe/loops/site (the battery, one head). Deleted with its worktree and the probe.
+bd67ac5b0 release-1.0   as before: the owner's to delete.
+```
