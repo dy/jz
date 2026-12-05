@@ -7352,16 +7352,29 @@ To the owner: what `jz(src)` with no option gives is the level every reader of t
   entry stays JavaScript's own; where the function asks what an element is, or only moves elements, it takes what it
   is handed. On main with land-c47.
 
+- The default is the speed tier's code (the owner, 2026-12-05: "yes make default speed"), asked on the measurement
+  that level 2, the default until then, ran five loops that make a number a word each pass 4.8, 4.6, 1.5, 1.5 and 2.2
+  times as long as `'speed'` on x64. As built: `jz(src)` with no `optimize`, `optimize: true` and the CLI with no `-O`
+  run every pass of `'speed'` whose answer is JavaScript's on any engine with SIMD (src/optimize/config.js
+  `DEFAULT_PRESET`). The two that are not stay `'speed'`'s alone, `relaxedFloat` and relaxed SIMD: the README promises
+  JavaScript's float results where `'speed'` is not asked for, and Safari runs relaxed SIMD only behind a flag. That
+  reading is the integrator's; the literal preset is those two words taken out of `DEFAULT_PRESET`. Level 2 is named by
+  no public option any more (the CLI's `-O2` is `true`): it stays an internal level the tests sweep. On main with
+  land-c52.
+- A plain array at a numeric parameter grows only where the call holds its stores; a store nothing holds is dropped
+  as a typed array's is, and the README says so (the owner, 2026-12-05: "ok", to land-c48's question). The body that
+  takes the array as it comes and the refusal by name stay taken back.
+- polytri against C's wasm is an `open` entry of the claims' exceptions, not work rule by rule (the owner, 2026-12-05:
+  "open entry"). Its figures: 1.7 times C's wasm on an Apple M4 and 2.3 to 2.5 on x64 before land-c50, 2.40 after; the
+  causes named and measured in land-c49's record come to under 15% of the gap. Entered in `CLAIM_EXCEPTIONS` at a
+  band of 2.6 (bench/claims.mjs) and out of the gate's pending set, which answers to no claim (test/bench-claims.js);
+  the table's cap on a timing band, 2, is 3 for an entry the owner marked `open`. The committed dataset holds no row
+  of the case, so the gate reads it unmeasured until the next reference run (phase 11). On main with land-c52.
+- Short-lived probe branches may be pushed to origin, so a change is timed on x64 before it lands (the owner,
+  2026-11-30: "you can push probes to the ci"). Done since: a probe's battery is read whole before main moves.
 
 ## Open questions
 
-- A plain array at an export's numeric parameter, stored into past its end by an index nothing the
-  call gives holds (`out[i * 2]`, a cursor, a `while` loop's counter), or read too: land-c48 leaves
-  the store dropped, as a typed array drops it, and says so in the README's differences. The
-  integrator's decision, not yet the owner's. The other answers were built and taken back: a body
-  that takes the array as it comes (exact; 8 to 30 KB of runtime in a kernel's module, no
-  memory.fixed proof for it, a plain array's call on the general path), and a refusal by name
-  (which would refuse a call whose stores never reach the bound). To be confirmed with the 1.1.0 list.
 - Whether `do…while` becomes a first-class bottom-tested loop through emit, or a counted
   `for` with bound `N > i0 + s ? N : i0 + s` under a guard fact. Decide in phase 1 from
   what the emitter and the vectorizer scaffold accept.
@@ -7373,13 +7386,6 @@ To the owner: what `jz(src)` with no option gives is the level every reader of t
   asked for by the audio session on 2026-11-17 as the owner's decision of that day; to
   be confirmed by the owner with the 1.1.0 list. Today `@audio/compile-vst` reaches for
   internal flags and writes a typed array's header itself.
-- Whether short-lived probe branches may be pushed to origin, so that a change is timed
-  on x64 (bench-probe.yml, which times a commit of the repository beside a base on one
-  runner) before it lands: asked of the owner on 2026-11-17, not answered. Until then a
-  change is timed on x64 after it is on main; land-e's callback (2.24 slower on a Xeon,
-  nothing on the M4) is what that order costs.
-  (Asked again on 2026-11-18: the word's rule keeps a form at speed in polytri that the
-  repo's x64 table predicts slower, and it lands untimed there.)
 - The six bench cases whose `main` carries state between calls (fabrik, jsontransform,
   setops, stringify, threegeom, threescene): their JS lanes cannot be timed after the
   tiers settle without a `main` that starts from the same state, a change of the source
