@@ -46,8 +46,9 @@ const freshSelf = () => {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SELF = join(ROOT, 'dist/jz.wasm')
 
-// Native's optimize default for an unspecified `optimize` — level 2 (resolveOptimize(undefined)),
-// overridable by JZ_TEST_OPTIMIZE the same way test/_env.js applies it. The
+// The hosted leg's level for an unspecified `optimize`: 2, the default until land-c52 (test/_env.js: at
+// the default's passes, the speed tier's, the hosted compiler outgrows its heap on programs of the
+// suite), overridable by JZ_TEST_OPTIMIZE the same way test/_env.js applies it. The
 // kernel doesn't pass through setupCtx, so the wat branch reconstructs the same default to keep
 // optimize-dependent shape tests comparing like-for-like.
 const DEFAULT_OPT = (() => {
@@ -133,7 +134,9 @@ const optJSONFor = (self, opts) => {
   if (opts.optimize === false || opts.optimize === 0) return 0
   const base = opts.optimize == null ? DEFAULT_OPT : opts.optimize
   if (base === false || base === 0) return 0
-  const o = (base && typeof base === 'object') ? base : { level: base === true ? 2 : base }
+  // (an object that names no level starts from level 2, as it did: unnamed, the kernel would start from the default)
+  const unnamed = base && typeof base === 'object' && (base.level == null || base.level === true)
+  const o = unnamed ? { ...base, level: 2 } : (base && typeof base === 'object') ? base : { level: base === true ? 2 : base }
   return self.memory.String(JSON.stringify(o))
 }
 
