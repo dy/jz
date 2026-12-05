@@ -421,18 +421,6 @@ const totalsOf = (results) => {
   }
   return totals
 }
-// The touched files of the suites whose files share nothing (test/_suites.js `splits`) run a process
-// each, JZ_TEST_JOBS at a time: under the sweep of levels a file is its dearest run, and thirteen in
-// one process took 7.4 minutes of the landing check's fifteen. The others run in this one, after.
-if (touched != null) {
-  const apart = argFilters.filter(name => splits(suiteOf(name))), jobs = suiteJobs(process.env.JZ_TEST_JOBS || undefined, apart.length)
-  if (apart.length > 1 && jobs > 1) {
-    const results = await runTasks(apart.map(name => ({ name: `touched-${name}`, args: [fileURLToPath(import.meta.url), name], env: { JZ_TEST_JOBS: '1' } })), { jobs })
-    console.log(Object.entries(totalsOf(results)).map(([key, n]) => `# ${key} ${n}`).join('\n'))
-    argFilters = argFilters.filter(name => !apart.includes(name))
-    if (results.some(r => r.code) || !argFilters.length) process.exit(results.some(r => r.code) ? 1 : 0)
-  }
-}
 // A whole core or generated run may be split over processes and machines; named files
 // and a suite whose files share artifacts run in this one (test/_suites.js).
 const splittable = !argFilters.length && splits(suite)
@@ -509,7 +497,29 @@ const LEG_INVARIANT = new Set([
 // leg's host: the opt0/opt3 legs skip them, the wasi leg keeps them.
 const OPT_INVARIANT = new Set(['fuzz', 'wat-invariants', 'kernel-gate', 'perf-ratchet', 'spellings', 'data-forms', 'vector-coverage', 'reduce-coverage', 'silent-cliffs', 'memory-cells', 'refactor-oracle', 'self-compile-includes', 'snapshot', 'vector-dependence'])
 const onOptLeg = process.env.JZ_TEST_OPTIMIZE != null, onHostLeg = !!process.env.JZ_TEST_HOST
-const legSkips = (name) => (onOptLeg && (LEG_INVARIANT.has(name) || OPT_INVARIANT.has(name))) || (onHostLeg && LEG_INVARIANT.has(name))
+// (the bootstrap suite holds a native compile against the hosted compiler's on the default leg:
+// test/bootstrap.mjs names its files there, and no other leg owns one)
+const legSkips = (name) => (onOptLeg && (LEG_INVARIANT.has(name) || OPT_INVARIANT.has(name))) || (onHostLeg && LEG_INVARIANT.has(name)) ||
+  ((onOptLeg || onHostLeg) && suiteOf(name) === 'bootstrap')
+
+// A touched file runs on the legs that own it (one named on the command line runs on any): the
+// landing check's WASI leg ran the bootstrap suite's test/self-compile.js, which no WASI leg owns.
+if (touched != null) {
+  argFilters = argFilters.filter(name => !legSkips(name))
+  if (!argFilters.length) process.exit(0)
+}
+// The touched files of the suites whose files share nothing (test/_suites.js `splits`) run a process
+// each, JZ_TEST_JOBS at a time: under the sweep of levels a file is its dearest run, and thirteen in
+// one process took 7.4 minutes of the landing check's fifteen. The others run in this one, after.
+if (touched != null && !list) {
+  const apart = argFilters.filter(name => splits(suiteOf(name))), jobs = suiteJobs(process.env.JZ_TEST_JOBS || undefined, apart.length)
+  if (apart.length > 1 && jobs > 1) {
+    const results = await runTasks(apart.map(name => ({ name: `touched-${name}`, args: [fileURLToPath(import.meta.url), name], env: { JZ_TEST_JOBS: '1' } })), { jobs })
+    console.log(Object.entries(totalsOf(results)).map(([key, n]) => `# ${key} ${n}`).join('\n'))
+    argFilters = argFilters.filter(name => !apart.includes(name))
+    if (results.some(r => r.code) || !argFilters.length) process.exit(results.some(r => r.code) ? 1 : 0)
+  }
+}
 
 const target = process.env.JZ_TEST_TARGET
 if (target && target !== 'jz.wasm') throw new Error(`Unknown JZ_TEST_TARGET '${target}'; use jz.wasm and set JZ_KERNEL to the compiler file`)

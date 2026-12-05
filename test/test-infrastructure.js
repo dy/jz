@@ -161,6 +161,23 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   ok(Object.keys(landing).length > 0 && Object.entries(landing).every(([k, r]) => /^\d+$/.test(k) && r.sample > 0 && Object.keys(r.legs).length > 0), 'a record a count of processes')
 })
 
+test('landing: a touched file runs on the legs that own it', () => {
+  // every registered file differs from the first commit, so a leg's touched files are then the
+  // leg's own (a shallow checkout has no first commit to tell them by)
+  const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim()
+  if (git('rev-parse', '--is-shallow-repository') !== 'false') return console.log('  a shallow checkout: not asked')
+  const first = git('rev-list', '--max-parents=0', 'HEAD').split('\n').pop()
+  const touched = env => {
+    const r = spawnSync(process.execPath, ['test/index.js', '--list', `--touched=${first}`], { cwd: root, env: clean(env), encoding: 'utf8', timeout: 30000 })
+    if (r.error || r.status !== 0) throw Error(r.error?.message || r.stderr)
+    return new Set(r.stdout.trim().split('\n').slice(1))
+  }
+  const plain = touched(), wasi = touched({ JZ_TEST_HOST: 'wasi' }), opt = touched({ JZ_TEST_OPTIMIZE: '0' })
+  ok(plain.has('self-compile') && plain.has('cli') && plain.has('fuzz') && plain.has('math'), 'the default leg runs every touched file')
+  ok(!wasi.has('self-compile') && !wasi.has('cli') && wasi.has('fuzz') && wasi.has('math'), 'a host leg leaves the bootstrap suite and what no leg changes')
+  ok(!opt.has('self-compile') && !opt.has('cli') && !opt.has('fuzz') && opt.has('math'), 'an opt leg leaves those and what names its own levels')
+})
+
 test('populations: JZ_TEST_SAMPLE keeps one program in n, the same ones every run, and the name says so', () => {
   const ten = JSON.stringify([...Array(10).keys()])
   const pick = (env) => {
