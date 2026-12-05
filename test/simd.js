@@ -27,6 +27,9 @@ const SIMD_OPT = { optimize: { vectorizeLaneLocal: true, watr: true } }
 // A float sum or product reduced in lanes adds in another order than the loop: relaxedFloat's
 // alone ('speed' turns it on), so the tests of that lift ask for it.
 const SIMD_RELAXED = { optimize: { vectorizeLaneLocal: true, watr: true, relaxedFloat: true } }
+// The same settings at level 2, for a test that counts that level's form (the default, the speed
+// tier's code, unrolls, pools and leads where level 2 does not).
+const AT2 = (o) => ({ optimize: { level: 2, ...o.optimize } })
 // The disjointness guard of a versioned loop: `i32.or` of its two halves, or the
 // half that is left where the offset's interval decides the other.
 const GUARD = /i32\.or|i32\.(ge|le)_s/
@@ -626,7 +629,7 @@ test('SIMD butterfly - radix-2 FFT inner loop strips 2-wide, bit-exact', () => {
   }`
   const von = runVec(src, SIMD_OPT).main, voff = runVec(src, NOVEC).main
   for (const n of [2, 4, 8, 64]) is(von(n), voff(n), `butterfly N=${n} bit-exact`)  // n=2: half=1, the check fails
-  const w = wat(src, SIMD_OPT)
+  const w = wat(src, AT2(SIMD_OPT))   // (the counts and the guard's place are level 2's)
   const count = (re) => (w.match(re) || []).length
   is(count(/f64x2\.replace_lane/g), 2, 'the two twiddle reads gather through k (k, k + step)')
   is(count(/v128\.store/g), 4, 're/im at a and b store as pairs')
@@ -804,7 +807,7 @@ test('SIMD gather - a secondary counter strides a read, bit-exact across strides
   }`
   const von = runVec(src, SIMD_OPT).main, voff = runVec(src, NOVEC).main
   for (const s of [0, 1, 2, 3, 7, 12]) is(von(s), voff(s), `stride ${(s & 7) + 1} bit-exact`)
-  const w = wat(src, SIMD_OPT)
+  const w = wat(src, AT2(SIMD_OPT))
   is((w.match(/f64x2\.replace_lane/g) || []).length, 1, 'src[k] gathers two lanes')
   is((w.match(/i32\.lt_u/g) || []).length, 0, 'no checked read: the counter range bounds k')
   is((w.match(/\(loop/g) || []).length, 5, 'two fills, the strip and its scalar tail, the hash: no versioned twin')
@@ -3033,7 +3036,7 @@ test('vectorize: f64 reduction unrolls to N accumulators under reduceUnroll', ()
   is(runVec(src, UNROLL).main(), runVec(src, NOVEC).main())   // correct despite reassociation
   is(runVec(src, SIMD_RELAXED).main(), runVec(src, NOVEC).main()) // single-acc oracle also matches
   ok(/\$__simd_acc\d+_\d+/.test(wat(src, UNROLL)), 'reduceUnroll → independent accumulators')
-  ok(!/\$__simd_acc\d+_\d+/.test(wat(src, SIMD_RELAXED)), 'default reduce stays single-accumulator')
+  ok(!/\$__simd_acc\d+_\d+/.test(wat(src, AT2(SIMD_RELAXED))), "level 2's reduce stays single-accumulator")
 })
 
 test('vectorize: unrolled accumulators shift a load whose element offset rides its memarg', () => {
@@ -5368,7 +5371,7 @@ ${pad}    }
   const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC)
   for (let k = 0; k <= 15; k++)
     is(laned.fresh().exports.main(k), unlaned.fresh().exports.main(k), `k=${k} bit-exact vs scalar`)
-  const w = laned.wat
+  const w = jzWat(src, AT2(SIMD_OPT)).wat
   ok(hasV128(w), 'the large body vectorizes behind its guard')
   is((w.match(/\(loop/g) || []).length, 4, 'the fill, the strip and its scalar tail, the hash: the loop is not copied')
 })
@@ -5460,7 +5463,7 @@ test('SIMD two names for one array - two pointers are tested as pointers, views 
   const native = oracle(src).go, compiled = runVec(src, SIMD_OPT).go
   for (const n of [40, 9, 3]) for (const flag of [0, 1]) is(compiled(n, flag), native(n, flag), `n=${n}, flag=${flag}`)
   if (onKernel()) return
-  const f = funcWat(wat(src, SIMD_OPT), 'up')
+  const f = funcWat(wat(src, AT2(SIMD_OPT)), 'up')   // (level 2 keeps `up` a function of its own)
   ok(f && hasV128(f), 'lifts')
   ok(/i32\.ne \(local\.get \$[^\s)]+\) \(local\.get \$[^\s)]+\)\)/.test(f), 'the strip opens where the two pointers differ')
   ok(!/i32\.le_u/.test(f), 'no window of bytes is tested')
@@ -5835,7 +5838,7 @@ test('SIMD general-stencil i32 - 2-D 5-point row-base (out[c]=a[c-W]^a[c+W]^a[c-
     return h
   }`
   const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC)
-  const w = laned.wat
+  const w = jzWat(src, AT2(SIMD_OPT)).wat
   is((w.match(/v128\.xor/g) || []).length, 4, '2-D row-base 5-term xor chain vectorizes (4 v128.xor)')
   for (const W of [16, 17, 8, 5, 3])
     is(laned.fresh().exports.main(W), unlaned.fresh().exports.main(W), `W=${W} bit-exact vs scalar`)
@@ -5884,7 +5887,7 @@ test('SIMD general-stencil i32 - 2-D row-base under for loops with the index in 
       return h
     }`
     const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC), host = oracle(src)
-    is((laned.wat.match(/v128\.xor/g) || []).length, 4, `${label}: the 5-term xor chain vectorizes (4 v128.xor)`)
+    is((jzWat(src, AT2(SIMD_OPT)).wat.match(/v128\.xor/g) || []).length, 4, `${label}: the 5-term xor chain vectorizes (4 v128.xor)`)
     for (const W of [16, 17, 8, 5, 3, 2, 1, 0]) {
       is(laned.fresh().exports.main(W), unlaned.fresh().exports.main(W), `${label}: W=${W} bit-exact vs scalar`)
       is(laned.fresh().exports.main(W), host.main(W), `${label}: W=${W} as the host`)
@@ -5936,7 +5939,7 @@ test('SIMD general-stencil i32 - multiple input arrays (2-D row-base combine + a
     return h
   }`
   const laned = jzWat(src, SIMD_OPT), unlaned = jzWat(src, NOVEC)
-  const w = laned.wat
+  const w = jzWat(src, AT2(SIMD_OPT)).wat
   is((w.match(/v128\.xor/g) || []).length, 4, 'multi-array (a,b→out) 2-D stencil vectorizes (4 v128.xor)')
   for (const W of [16, 9, 5, 3])
     is(laned.fresh().exports.main(W), unlaned.fresh().exports.main(W), `W=${W} bit-exact vs scalar`)

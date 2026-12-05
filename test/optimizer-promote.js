@@ -160,7 +160,7 @@ test('known array numeric index skips generic array tag dispatch', () => {
       if (Array.isArray(a)) return a[0]
       return 0
     }
-  `, { wat: true, optimize: { watr: false } })
+  `, { wat: true, optimize: { level: 2, watr: false } })   // (level 2's text, before watr)
   const mainBody = wat.match(/\(func \$main[\s\S]*?\n  \)/)?.[0] || ''
   // A known plain ARRAY + numeric key lowers to a monomorphic access: the
   // inline bounds-checked f64.load fast path (`idx < len ? load : undefined`,

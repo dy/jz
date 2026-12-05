@@ -395,7 +395,7 @@ test('fixed Float64Array callsites scalar-replace across exported caller and SIM
   // Inspect jz's sourceInline + cross-function scalar replacement. Run watr's
   // inlining out — otherwise `inlineOnce` reshapes `$main` and confuses the
   // function-boundary regex below.
-  const wat = compile(src, { wat: true, optimize: { watr: false } })
+  const wat = compile(src, { wat: true, optimize: { level: 2, watr: false } })   // (level 2's pairs; the speed tier's hoist is asked below)
   const mainWat = wat.match(/\(func \$main[\s\S]*?^  \)/m)?.[0] || ''
   ok(!/\(call \$multiplyMany\b/.test(mainWat), 'fixed typed-array callee should inline into exported caller')
   ok(!/\$__alloc\b/.test(mainWat), 'cross-function scalar replacement should remove fixed typed-array allocations')

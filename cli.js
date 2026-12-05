@@ -29,7 +29,7 @@ Examples:
 
 Options:
   -o, --output <file>       Output path: .wasm, .wat, a directory, or - for stdout
-  -O0 | -O2 | -O3 | -Os     Optimization: none, balanced (the default), speed, size
+  -O0 | -O2 | -O3 | -Os     Optimization: none, the default (speed with JavaScript's floats), speed, size
   -O <json>                 Optimize object, e.g. -O '{"level":"speed","simd":false}'
   -D, --define <K=V>        Compile-time constant (JSON value or string); repeatable
   --host <js|wasi>          Runtime services (default js)
@@ -54,7 +54,7 @@ const formatWarning = (w, entry) => {
   return `${[file, w.line, w.column].filter(p => p != null).join(':')}: warning[${w.code}]: ${w.message}`
 }
 
-// -O0 none · -O2 balanced (the default) · -O3 speed · -Os size; -O '{…}' the optimize object
+// -O0 none · -O2 the default (the speed tier's code with JavaScript's floats) · -O3 speed · -Os size; -O '{…}' the optimize object
 const OPT_LEVELS = { 0: false, 2: true, 3: 'speed', s: 'size' }
 function parseLevel(v) {
   if (!Object.hasOwn(OPT_LEVELS, v)) throw new Error(`unknown optimization level '-O${v}' — use -O0, -O2, -O3, -Os or -O '{…}'`)

@@ -243,17 +243,25 @@ export const nearest = (word, names) => {
 /**
  * Normalize the user's `opts.optimize` value into a flat config object.
  *
- *   resolveOptimize(undefined | true)         → level 2 stable defaults
+ *   resolveOptimize(undefined | true)         → the default: the speed tier's code with JavaScript's float results and no relaxed SIMD
  *   resolveOptimize(false | 0)                → all off
  *   resolveOptimize(1 | 2 | 3)                → preset for that level
  *   resolveOptimize('size' | 'speed')         → named preset ('speed' = level 3)
  *   resolveOptimize({ level: 1, watr: true }) → level 1 base, with watr forced on
  *   resolveOptimize({ level: 'size', vectorizeLaneLocal: true }) → 'size' base, override
- *   resolveOptimize({ hoistAddrBase: false }) → level 2 base, hoistAddrBase off
+ *   resolveOptimize({ hoistAddrBase: false }) → the default's base, hoistAddrBase off
  */
+/** What `jz(src)` gives with no `optimize` (the owner's ruling of 2026-12-05: the default is the
+ *  speed tier's code): every pass of 'speed' whose answer is JavaScript's on every engine with
+ *  SIMD. 'speed' adds the two that are not: `relaxedFloat` (a float answer may differ in its last
+ *  bits) and `relaxedSimd` (opcodes Safari runs only behind a flag). Level 2, the default until
+ *  then, ran a loop that makes a number a word each pass 4.8 times as long as 'speed' on x64
+ *  (bench/_loops/toint.mjs), and no lane of the bench timed it. */
+const DEFAULT_PRESET = Object.freeze({ ...LEVEL_PRESETS.speed, relaxedFloat: false, relaxedSimd: false })
+
 export function resolveOptimize(opt) {
   if (opt === false || opt === 0) return { ...OFF }
-  if (opt === true || opt == null) return { ...LEVEL_PRESETS[2] }
+  if (opt === true || opt == null) return { ...DEFAULT_PRESET }
   // String() the level key: LEVEL_PRESETS has integer-literal keys (0..3), and the
   // self-compile kernel's computed member access `obj[numVar]` misreads a numeric VARIABLE
   // index against an object (returns undefined — literal `obj[2]` is fine), so a bare
@@ -268,8 +276,8 @@ export function resolveOptimize(opt) {
     return { ...p }
   }
   if (typeof opt === 'object') {
-    const baseLevel = typeof opt.level === 'number' || typeof opt.level === 'string' ? opt.level : 2
-    const base = LEVEL_PRESETS[String(baseLevel)]
+    const named = typeof opt.level === 'number' || typeof opt.level === 'string'
+    const base = named ? LEVEL_PRESETS[String(opt.level)] : DEFAULT_PRESET
     if (!base) throw new Error(`optimize.level takes true, false, 'size' or 'speed'; got '${opt.level}'`)
     const out = { ...base }
     for (const n of PASS_NAMES) {

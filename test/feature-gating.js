@@ -319,7 +319,8 @@ test('__arr_grow_known: proven-ARRAY grow skips the generic __ptr_offset call', 
 test('__arr_grow: defensive (unproven receiver) grow still calls generic __ptr_offset', () => {
   if (onKernel()) return
   // .unshift() routes through the defensive __arr_grow (not _known) — see arrayGrowDeps.
-  const w = wat(`export let f = (a, x) => { a.unshift(x); return a.length }`)
+  // (level 2's form: the default inlines the offset's fast path into the helper)
+  const w = wat(`export let f = (a, x) => { a.unshift(x); return a.length }`, { optimize: { level: 2 } })
   const body = w.match(/\(func \$__arr_grow\b[\s\S]*?\n  \)/)?.[0] || ''
   ok(body, 'expected __arr_grow to be emitted')
   is(/\(call \$__ptr_offset\b(?!_fwd)/.test(body), true, 'defensive grow (unproven receiver) must keep the generic tag-dispatch call')

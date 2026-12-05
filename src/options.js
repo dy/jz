@@ -155,8 +155,8 @@ export const foldOptions = (opts) => {
   if (o.sourceMap) o.sourceMap = sourceMapOptions(o.sourceMap, plain(opt) && (opt.level === false || opt.level === 0) ? false : opt)
   if (plain(opt)) {
     const { simd, relaxedSimd, tailCall, exceptions, alloc, ...passes } = opt
-    // `level` takes the values `optimize` takes: false is off, true the default
-    if (typeof passes.level === 'boolean') passes.level = passes.level ? 2 : 0
+    // `level` takes the values `optimize` takes: false is off, true the default (no level named)
+    if (typeof passes.level === 'boolean') passes.level = passes.level ? undefined : 0
     if (simd === false) o.noSimd = true
     // the speed tier's relaxed opcodes take their standard forms; its precision trade (relaxedFloat) stays
     if (relaxedSimd === false) passes.relaxedSimd = false

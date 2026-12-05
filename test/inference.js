@@ -383,7 +383,7 @@ test('intConst: unanimous int-literal arg folds local.get to i32 const', () => {
     const scale = (x, k) => x * k
     export const a = (x) => scale(x, 7)
     export const b = (x) => scale(x, 7)
-  `, { wat: true, optimize: { sourceInline: false } })
+  `, { wat: true, optimize: { level: 2, sourceInline: false } })   // (level 2: the default's other inliners dissolve $scale too)
   const body = wat.match(/\(func \$scale[\s\S]*?^  \)/m)
   ok(body, 'expected $scale func')
   ok(/f64\.const 7/.test(body[0]), 'expected k folded to f64.const 7')
@@ -786,7 +786,7 @@ test('recordGlobalRep: module-level Float64Array enables SIMD in consumers', () 
       for (let i = 0; i < buf.length; i++) s = s + buf[i]
       return s | 0
     }
-  `, { wat: true, optimize: { relaxedFloat: true } })   // (the float sum's lane lift, relaxedFloat's, is the probe)
+  `, { wat: true, optimize: { level: 2, relaxedFloat: true } })   // (the float sum's lane lift, relaxedFloat's, is the probe; at level 2: the default unrolls four trips)
   ok(/v128\.load\b/.test(wat), 'expected SIMD over module-level typed buf')
   is(count(wat, /\$__length\b/g), 0, 'no poly length over typed global')
 })

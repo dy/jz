@@ -21,7 +21,7 @@ test('bounded loop copy: Number export-param bound compares in i32, trunc hoiste
       for (let i = 0; i < n; i++) s += 1.5
       return s
     }
-  `)
+  `, { level: 2 })   // (level 2's text: the default writes the truncation otherwise)
   ok(/trunc_sat_f64_s/.test(body) && /f64\.ceil/.test(body), 'bound rounds and converts before the fast loop')
   const loops = []
   const walk = n => { if (!Array.isArray(n)) return; if (n[0] === 'loop') loops.push(JSON.stringify(n)); else n.forEach(walk) }

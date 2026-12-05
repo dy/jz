@@ -14,7 +14,8 @@ const wat = (code) => compile(code, { wat: true, optimize: { watr: false } })
 // A boolean-returning export boxes its 0/1 carrier into a FALSE/TRUE NaN atom —
 // `(i32.or (i32.const 4) <bit>)` fed to `$__mkptr` — inside its `$f$exp` boundary
 // wrapper, the boolean carrier's only footprint.
-const boxesResult = (code) => /\(func \$f\$exp[\s\S]*?\(select\s+\(f64\.const nan:0x7FF8000500000000\)\s+\(f64\.const nan:0x7FF8000400000000\)/.test(wat(code))
+// (read at level 2, before watr: the default pools the two atoms' constants)
+const boxesResult = (code) => /\(func \$f\$exp[\s\S]*?\(select\s+\(f64\.const nan:0x7FF8000500000000\)\s+\(f64\.const nan:0x7FF8000400000000\)/.test(compile(code, { wat: true, optimize: { level: 2, watr: false } }))
 
 test('bool identity: named recursive callbacks preserve raw and boxed false results', () => {
   const src = `

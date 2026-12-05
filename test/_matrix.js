@@ -102,9 +102,9 @@ export function adaptI64(mod, raw) {
 const env = process.env.JZ_TEST_OPTIMIZE
 
 /** Resolved optimize level for this run. Mirrors test/_env.js:
- *  no env → compiler default (2); `false` → 0; `size` → 2; `speed` → 3; numeric → itself. */
+ *  no env → compiler default (3, the speed tier); `false` → 0; `size` → 2; `speed` → 3; numeric → itself. */
 export const OPT_LEVEL =
-  env == null ? 2
+  env == null ? 3
   : env === 'false' ? 0
   : /^-?\d+$/.test(env) ? Number(env)
   : env === 'size' ? 2
@@ -158,11 +158,14 @@ export const stressed = () => process.env.JZ_DEBUG_COMPACT === '1'
 const SWEEP = process.env.JZ_TEST_SWEEP === '1'
 
 /** The level an `optimize` value resolves to (src/optimize/config.js LEVEL_PRESETS). */
-const levelOf = (o) => o === false || o === 0 ? 0 : o === true || o == null ? 2 : typeof o === 'object' ? levelOf(o.level) : o === 'speed' ? 3 : o === 'size' || o === 'fast' ? 2 : o
+const levelOf = (o) => o === false || o === 0 ? 0 : o === true || o == null ? 'default' : typeof o === 'object' ? levelOf(o.level) : o === 'speed' ? 3 : o === 'size' || o === 'fast' ? 2 : o
 
-/** The levels this leg owns: its own under JZ_TEST_OPTIMIZE; the plain default leg
- *  also owns O1, which no CI leg runs (.github/workflows/test.yml). */
-const LEG_LEVELS = new Set(env == null ? (HOST === 'js' ? [2, 1] : [2]) : [OPT_LEVEL])
+/** The levels of an in-test sweep this leg owns: its own under JZ_TEST_OPTIMIZE. The plain
+ *  default leg compiles what names no level at the default (the speed tier's code with
+ *  JavaScript's floats, src/optimize/config.js DEFAULT_PRESET: `OPT_LEVEL` 3), and of a sweep it
+ *  owns the default where the sweep names it, level 2 with the size tier (`levelOf`), which no
+ *  other leg runs, and on the JS host O1, which no CI leg runs (.github/workflows/test.yml). */
+const LEG_LEVELS = new Set(env == null ? (HOST === 'js' ? [2, 1, 'default'] : [2, 'default']) : [OPT_LEVEL])
 
 /** The subset of `wanted` optimize values this leg runs. An in-test sweep
  *  `for (const optimize of levels(false, 2, 3))` compiles once per leg — the matrix

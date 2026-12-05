@@ -74,16 +74,20 @@ test('shared optimizer: eq-zero keeps dense-switch lowering and non-switch value
 })
 
 test('resolveOptimize: levels, booleans, object overrides', () => {
-  const level2 = resolveOptimize(true)
+  // the default is the speed tier's code with JavaScript's float results and no relaxed SIMD
+  const dflt = resolveOptimize(true), tier = resolveOptimize('speed'), EXACT = new Set(['relaxedFloat', 'relaxedSimd'])
   const allOff = resolveOptimize(false)
+  is([tier.relaxedFloat, tier.relaxedSimd, dflt.relaxedFloat, dflt.relaxedSimd], [true, true, false, false], "'speed' relaxes floats and SIMD, the default neither")
+  is(resolveOptimize({}), dflt, 'an object that names no level starts from the default')
+  is(resolveOptimize({ relaxedFloat: true }).relaxedFloat, true, 'and takes a relaxation by name')
   for (const n of PASS_NAMES) {
-    is(level2[n], resolveOptimize(2)[n], `level true: ${n} matches level 2`)
+    if (!EXACT.has(n)) is(dflt[n], tier[n], `the default: ${n} matches 'speed'`)
     // (the level off shares local slots and runs no other pass)
     is(allOff[n], n === 'coalesceLocals', `level false: ${n} ${n === 'coalesceLocals' ? 'on' : 'off'}`)
   }
   is(resolveOptimize(0).watr, false)
   is(resolveOptimize(0).treeshake, false)
-  // Default (level 2) runs the full watr pipeline (inlineOnce + coalesce on;
+  // Level 2 runs the full watr pipeline (inlineOnce + coalesce on;
   // `inline` stays off per watr's own default).
   is(resolveOptimize(2).watr, true)
   is(resolveOptimize(2).sourceInline, true)
@@ -106,10 +110,9 @@ test('resolveOptimize: levels, booleans, object overrides', () => {
   is(o.watr, true)
   is(o.treeshake, false)
   is(resolveOptimize({ level: 3, nestedSmallConstForUnroll: 'auto' }).nestedSmallConstForUnroll, 'auto')
-  // undefined: default = level 2
-  is(resolveOptimize(undefined).watr, true)
-  is(resolveOptimize(undefined).sourceInline, true)
-  is(resolveOptimize(undefined).nestedSmallConstForUnroll, 'auto')
+  // undefined: the default
+  is(resolveOptimize(undefined), resolveOptimize(true))
+  is(resolveOptimize(undefined).wordTruncation, 'add', "the default lowers ToInt32 as 'speed' does")
   // string presets. 'balanced' was removed (it was a pure synonym for the default
   // level 2); a stray 'balanced' now FAILS like any unknown preset — the silent
   // level-2 fallback shipped the wrong pipeline on typos ('sped') with no signal.

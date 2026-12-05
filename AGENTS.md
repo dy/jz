@@ -80,7 +80,7 @@ What this implies for HOW we optimize:
   every later file. Focus with `npm test -- dyn-keys strings` (named files run in one
   process); inspect ownership with `node test/index.js --suite=all --list`.
   `--slice=<i>/<n>` runs arc i of n of the leg's files by their recorded seconds, as each of CI's core and generated jobs does.
-- `npm run test:matrix` — core opt0/opt2/opt3/wasi matrix, a leg at a time, each
+- `npm run test:matrix` — the core's matrix (the default, level 0, level 3, WASI), a leg at a time, each
   split the same way, level 3 plain as CI runs it; the battery runs level 3 armed
   (`JZ_DEBUG_INVARIANTS=1`) in its place. Do not launch overlapping batteries.
 - `npm run test:extended` — integration matrix plus generated correctness/WAT/
