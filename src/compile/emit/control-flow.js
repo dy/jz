@@ -1056,6 +1056,17 @@ export const controlFlowOps = {
             for (let i = 1; i < e.length; i++) boundFreeNames(e[i], out)
           return out
         }
+        // An interval-hulled idx against a dynamic length (the affine fallback). Numeric hull: one
+        // `hi < len` conjunct. Symbolic hull (wrap cursor vs a MUTABLE bound C): cursor ∈ [0, C-1]
+        // relative to C's runtime value — `C ≥ entryHi+1` (the entry fits) ∧ `C+bias < len` close it.
+        // A hull may end at a fraction (an index under a count that is a number halved): against a
+        // length, a word, `hi < len` is `floor(hi) < len` and `C ≥ k` is `C ≥ ceil(k)`.
+        const hullFits = (c) => {
+          if (c.range.hiName == null) { conjs.push(['i64.lt_s', i64c(Math.floor(c.range[1])), len64Of(c.recv)]); return }
+          const cS = slotI64(c.range.hiName, exprType(c.range.hiName, ctx.func.locals) === 'i32' ? 'i32' : 'f64')
+          conjs.push(['i64.ge_s', cS, i64c(Math.ceil(c.range.entryHi + 1))])
+          conjs.push(['i64.lt_s', ['i64.add', cS, i64c(c.range.hiBias)], len64Of(c.recv)])
+        }
         for (const vs of levels) {
           for (const c of vs.cands) {
             if (!isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(c.recv)) || freeRefs.get(c.recv)?.val) continue
@@ -1071,14 +1082,7 @@ export const controlFlowOps = {
           // overflow (|terms| ≤ 2^31, a is an i32 literal → |hi| < 2^63).
           // a RANGE-ONLY level guards hull conjuncts alone — no iv, no max-iv
           if (vs.rangeOnly) {
-            for (const c of vs.cands) {
-              if (c.presence) continue
-              if (c.range.hiName != null) {
-                const cS = slotI64(c.range.hiName, exprType(c.range.hiName, ctx.func.locals) === 'i32' ? 'i32' : 'f64')
-                conjs.push(['i64.ge_s', cS, i64c(c.range.entryHi + 1)])
-                conjs.push(['i64.lt_s', ['i64.add', cS, i64c(c.range.hiBias)], len64Of(c.recv)])
-              } else conjs.push(['i64.lt_s', i64c(c.range[1]), len64Of(c.recv)])
-            }
+            for (const c of vs.cands) if (!c.presence) hullFits(c)
             continue
           }
           // maxIv = the TRUE max iv value at PRE-increment access sites:
@@ -1156,18 +1160,7 @@ export const controlFlowOps = {
           const groups = new Map(), indGroups = new Map(), cursorGroups = new Map()
           for (const c of vs.cands) {
             if (c.presence) continue
-            if (c.range != null) {
-              // interval-hulled idx against a dynamic length (the affine fallback).
-              // Numeric hull: one `hi < len` conjunct. Symbolic hull (wrap cursor vs
-              // a MUTABLE bound C): cursor ∈ [0, C-1] relative to C's runtime value —
-              // `C ≥ entryHi+1` (the entry fits) ∧ `C+bias < len` close it.
-              if (c.range.hiName != null) {
-                const cS = slotI64(c.range.hiName, exprType(c.range.hiName, ctx.func.locals) === 'i32' ? 'i32' : 'f64')
-                conjs.push(['i64.ge_s', cS, i64c(c.range.entryHi + 1)])
-                conjs.push(['i64.lt_s', ['i64.add', cS, i64c(c.range.hiBias)], len64Of(c.recv)])
-              } else conjs.push(['i64.lt_s', i64c(c.range[1]), len64Of(c.recv)])
-              continue
-            }
+            if (c.range != null) { hullFits(c); continue }
             if (c.ind != null) {
               const gk = c.recv + '\x00' + c.ind
               if (!indGroups.has(gk)) indGroups.set(gk, c)

@@ -9,6 +9,7 @@ import { narrowLoopBound } from '../src/optimize/licm.js'
 import { funcWat, run, oracle, jz, compile } from './util.js'
 import { parse, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc, preWatr, compileMain } from './_optimizer.js'
+import { readFileSync } from 'fs'
 
 // Unknown Number bounds retain the original loop beside a range-guarded i32
 // copy. Explicit word counters use exact wide thresholds in narrowLoopBound.
@@ -1073,4 +1074,26 @@ test('narrowLoopBound: a ring wrapped by a test compares words', () => {
   const text = compile(src, { optimize: 'speed', wat: true })
   ok(/i64\.ge_s/.test(text) && /i64\.gt_s/.test(text), 'the wraps compare 64-bit words')
   ok(!/f64\.(?:ge|gt|le|lt)\s*\(f64\.convert_i32_s/.test(text), 'no counter is converted to be compared')
+})
+
+// A hull may end at a fraction: an index under a count that is a number halved (`comb.length / 2`), beside a
+// read through a masked element at twice its place. The guard of the loop's copy wrote the hull's end as a
+// word's constant, and a fraction is none: `internal: The number 268435454.5 cannot be converted to a BigInt`,
+// at levels 2, 3 and 'speed'. Found by typing the index array of the bench's triangulation (pmath's, which is
+// the program here, as the bench drives it). Against a length, `hi < len` is `floor(hi) < len`.
+test('versioning: a hull that ends at a fraction guards by its floor', () => {
+  const read = (file) => readFileSync(new URL('../bench/_lib/pmath/' + file, import.meta.url), 'utf8')
+  const area = read('shapes/polygon2.js').match(/export function signedArea\([\s\S]*?\n}\n/)[0].replace('export ', '')
+  const src = read('geometry/polygon2-triangulate.js').replace(/^import .*\n/, area).replace('export function', 'function').replace('new Array(n)', 'new Int32Array(n)') + `
+    const comb = [0, 0, 6, 0, 6, 3, 5, 3, 5, 1, 4, 1, 4, 3, 3, 3, 3, 1, 2, 1, 2, 3, 1, 3, 1, 1, 0, 1]
+    const combN = comb.length / 2
+    const convex = []
+    for (let i = 0; i < 32; i++) { const a = (i / 32) * Math.PI * 2; convex.push(Math.cos(a) * 5, Math.sin(a) * 5) }
+    const out = []
+    export let main = () => { let t = 0; for (let i = 0; i < 4; i++) { t += triangulatePolygon2(out, convex, 32); t += triangulatePolygon2(out, comb, combN) } let s = 0; for (let k = 0; k < 36; k++) s = (s * 31 + out[k]) % 1000003; return t * 1000003 + s }`
+  // (the comb's triangles are what is compared: its corners are whole numbers. The circle's are sines, which
+  // differ from V8's in their last place, and equal diagonals are then chosen in another order.)
+  ok(src.includes('new Int32Array(n)') && src.includes('function signedArea'), 'the program is the triangulation with its index array typed')
+  const want = oracle(src).main()
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(jz(src, { optimize }).exports.main(), want, `as node at ${optimize}`)
 })
