@@ -67,7 +67,8 @@ test('ablation: hoistGlobalPtrOffset lifts the global NaN-box base decode out of
   // hoist every element access re-runs `i64.reinterpret_f64(global.get)` per step.
   const src = `let re = new Float64Array(64); let im = new Float64Array(64); export let g = () => { for (let i = 0; i < 64; i++) re[i] = re[i] + im[i] }`
   // (promoteGlobals off too: a loop keeps a copy of the global itself where its function cannot)
-  const off = { hoistGlobalPtrOffset: false, hoistLoopGlobalPtrOffset: false, hoistInvariantPtrOffset: false, hoistInvariantLoop: false, vectorizeLaneLocal: false, promoteGlobals: false }
+  // (level 2 with its hoists off: the default has others that lift the decode too)
+  const off = { level: 2, hoistGlobalPtrOffset: false, hoistLoopGlobalPtrOffset: false, hoistInvariantPtrOffset: false, hoistInvariantLoop: false, vectorizeLaneLocal: false, promoteGlobals: false }
   ok(loopHas(parse(src, off), GLOBAL_DECODE), 'control: global base re-decoded inside loop with hoists OFF')
   ok(!loopHas(parse(src, 2), GLOBAL_DECODE), 'INVARIANT: global base decoded once at entry, never in loop, with pass ON')
 })
