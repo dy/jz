@@ -2954,7 +2954,9 @@ export let f = (n) => {
   if (onKernel()) return
   ok(!/call_indirect/.test(compile(one, { optimize: 2, wat: true })), 'one closure per field: direct calls')
   ok(/call_indirect/.test(compile(one, { optimize: 0, wat: true })), 'the reference tier keeps the table')
-  ok(/call_indirect/.test(compile(two, { optimize: 2, wat: true })), 'two closures in a field: the table dispatches')
+  // (two a field: tests of the callee's index and a direct call of each, the pass callClosureFamilies)
+  ok(!/call_indirect/.test(compile(two, { optimize: 2, wat: true })), 'two closures in a field: each called by name')
+  ok(/call_indirect/.test(compile(two, { optimize: { level: 2, callClosureFamilies: false }, wat: true })), 'with that pass off the table dispatches')
 })
 
 // A direct call of a closure body in the module's initialization, the body one of
