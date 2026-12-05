@@ -104,7 +104,7 @@ const env = process.env.JZ_TEST_OPTIMIZE
 /** Resolved optimize level for this run. Mirrors test/_env.js:
  *  no env → compiler default (3, the speed tier); `false` → 0; `size` → 2; `speed` → 3; numeric → itself. */
 export const OPT_LEVEL =
-  env == null ? 3
+  env == null ? (process.env.JZ_TEST_TARGET === 'jz.wasm' ? 2 : 3)   // (the hosted leg: test/_env.js)
   : env === 'false' ? 0
   : /^-?\d+$/.test(env) ? Number(env)
   : env === 'size' ? 2

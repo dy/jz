@@ -10,6 +10,10 @@ if (env.JZ_TEST_OPTIMIZE != null) {
   const v = env.JZ_TEST_OPTIMIZE
   defaults.optimize = /^-?\d+$/.test(v) ? Number(v) : v === 'false' ? false : v
 }
+// The hosted compiler's plain leg compiles at level 2, the default it ran at until land-c52: it
+// frees nothing within a compile, and at the default's passes (the speed tier's) two of the
+// suite's programs outgrow its heap (a splice test, a correctly rounded power).
+else if (env.JZ_TEST_TARGET === 'jz.wasm') defaults.optimize = 2
 if (env.JZ_TEST_HOST) defaults.host = env.JZ_TEST_HOST
 if (env.JZ_TEST_STRICT) defaults.strict = env.JZ_TEST_STRICT === '1'
 setCompileDefaults(defaults)

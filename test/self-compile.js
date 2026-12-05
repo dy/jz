@@ -722,7 +722,8 @@ test('kernel marks: the reader reports the phases past the record capacity, not 
 test('self-compile: WAT output shares checkpoints and bounds wide-node printer allocation', () => {
   const s = instantiate(selfBytes())
   const source = 'export let f = x => x ** 2.4'
-  const options = {crPow: true}
+  // (level 2: at the default's passes the hosted compiler outgrows its heap on this module)
+  const options = {level: 2, crPow: true}
   const expected = compile(source, {wat: true, optimize: options})
   for (const code of [source, source, 'export let f = () => 7', '']) {
     s.memory.reset()
