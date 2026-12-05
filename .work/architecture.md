@@ -7125,6 +7125,64 @@ The battery on `4b33e9bef`, pushed as a probe: test262 47456489423, examples-per
 - The triangulation with typed arrays is slower than with plain ones. Not looked into.
 - The landing before's open items stand.
 
+## The land-c50 landing: an `and` whose second half grew float tests runs it where the first holds; the passes' op sets written once; the scheduler analog measured (2026-12-05)
+
+Nine commits, the integrator's, on the land-c49 head `293b7f133`: `484191dcf` (the pass), `70a5493cb` (held to the program's functions), `4ed45106c` (the changelog's entry and the figures in the pass's head), `63cf4bb34` (the op sets), `9b089c276`, `9810b373a` and `602bfc77f` (tests), `db4e1c41d` (the landing check's WASI leg) and this record. The pass is the rule the landing before named as the one to try ("after the forwarding: an `and` whose operands have grown float tests judged again").
+
+### What landed
+
+- **`shortAnds`, a tail pass after `pairTests` at level 3 and `'speed'`** (src/optimize/short-ands.js, 35 lines of code). `(i32.and A B)` where both are tests, B is quiet (it writes, calls and leaves nothing) and holds two float tests or more, in a function of the program's, becomes `(if (result i32) A (then B) (else (i32.const 0)))`. The source of a crossing test names four signs (`const l1 = area2(…) < 0`) and joins two inequalities of them, `l1 !== l2 && l3 !== l4`; the emitter joins the two bitwise, four locals compared being as cheap as a test gets; the forwarding then writes the four float tests inside the `and`, and V8 makes a word of each before it branches once. An `and` of two single tests, a range, stays one word: the sixteen of polytri's `between` measured 1.020 as branches, within the rounds' swing.
+- **The op sets the passes over a module's text ask about, written once** (src/optimize/op-sets.js, 34 lines): the comparisons (three copies: peephole.js, select-bits.js, the new pass), the calls through a table or a reference (five: effects.js, forward-checked.js, inline-tiny.js, quiet-loops.js, static-scratch.js), the calls that come back (two), the nodes that hold statements and a function's head (three each), what a moved expression stops at (three, of which tested-choices' lacked the three tail calls), and `quiet`. A list of statements tested-choices.js declared and never read is gone. Fifteen copies fewer; the source is 15 lines longer by the new file's comments. Not joined, each a different question: int-narrow's `BOOLEAN` (no f32 tests), pair-tests' six f64 tests (its lanes), wrap-branches' orders without `eq` and `ne`, pointer-exits' ten word tests, the exits, leaves and opaque sets of sink-stores, ring-laps and still-loads.
+
+- **The landing check runs the test files a change touches under WASI too** (scripts/test-tasks.mjs `touched-wasi`, beside the sweep of levels; no budget, as the other). See Mine.
+
+### Measured
+
+- The pass's own kernel (test/pair-tests.js `CROSS` at 4,096 numbers, an Apple M4, the median of nine processes each way): 6,960 ns a pass with the pass off, 5,522 with it (off 6,718 to 7,009, on 5,142 to 5,584): 1.26.
+- bench/polytri on the M4, fifteen paired rounds, twice: 1.058, then 1.029 with the pass held to the program's functions. On x64 (bench-probe 47481895589, an EPYC 9V45, nine paired rounds against main's build on the same machine): 1,107 us where 1,162, every round but one between 0.939 and 0.954 of main's time. Against C's wasm there: 2.40, where main's build reads 2.50 (the quotient of the medians).
+- The corpus at `'speed'`: three cases move, polytri +20 bytes, jsontransform +5, movavg +5 (the last two by one such test each: an index tested for a whole number, then for its range). jsontransform 1.000 and movavg 0.996 on the M4 (fifteen rounds), 1.002 and 0.994 on x64 (nine). `'size'` moves nothing.
+
+### Mine
+
+- The pass first ran over every function. It moved 24 cases and slowed threegeom 7%, threeanim 9.7% and threecull 3% through two sites in the runtime's keyed helpers (`__dyn_set`, `__dyn_get_t`), whose `and` their author had written as it stands. Held to the program's functions (`t.user`), three cases move. A test now holds a keyed read's helper to the same text with the pass on and off.
+- The pass's head carried "1.06 times as long" from a build that had since changed. It now says what the build as landed measured, twice.
+- Two mutants of the rule passed until I wrote the forms that fail them: a second operand that is no test (`i32.add` of two float tests: 2 is no answer of an `and`), and a join of a word that is no test.
+- **A test of this landing was red on CI's WASI leg** (the probe's battery on `9810b373a`, core (wasi) 1/4): it named the keyed read's helper that holds such an `and`, and under WASI the `and` is in another helper. I had run the file on the default leg and under the mutants, not under WASI, and the landing check's touched leg swept the levels on one host. The test now asks every helper by what it holds (`602bfc77f`), and the check has the leg that would have caught it (`db4e1c41d`).
+- **The record before this one filed a slow fuzz program as the runner's.** It is not: see Open.
+- I began the pass with its own copies of three sets the optimizer already had. The op sets' commit is the correction, and the reason it is in this landing.
+
+### The mutants
+
+`own/mutate-shortands.py` under the tools directory, 21: each condition of the rule out or changed, the arms swapped or constant, the walk, the filter of the program's functions in the pass and in the tail, the tee, the call and the memory write in `quiet`, the level's switch. 20 fail in test/pair-tests.js. One is equivalent: a block, a loop or an `if` of quiet things is quiet (what it holds is asked anyway; the three stay in `BARRIERS` for pair-tests, which hoists).
+
+### The check
+
+On `9810b373a`: the core suite's default leg whole, 7,977 tests; the self-compile gate, 89. The two commits after it change one test file, the check's script with its test, and two documents: on `db4e1c41d` the landing check against main `293b7f133`, green in 8.0 minutes with the new leg (the listings unmoved; the two touched files under the levels and under WASI; the bench's bytes over 105 cases: 3 moved, `'size'` 0, `'speed'` +30, the three cases above and nothing by the op sets), and test/pair-tests.js by hand on the four legs.
+
+The battery, pushed as a probe twice. On `9810b373a`: test 47481896022 red at core (wasi) 1/4 by the test above (and `claims`, as on main); examples-perf 47481895970 and test262 47481895960 green. On `db4e1c41d`: test 47485643280, 33 jobs green and `claims` red, as on main; self-compile 47485643199 and test262 47485643191 green (examples-perf did not run for a head that changes no source). main's own battery on the landing before (`293b7f133`): test 47473173364, `claims` alone red; self-compile 47473173366, test262 47473173347, examples-perf 47473173357 and pages 47473173363 green; the bench gate 47473173404, 319 of 320 by the Porffor evidence's age.
+
+### Phase 12: the scheduler analog, measured
+
+A scheduler of six tasks passing packets, written from the public description of Richards' benchmark and from no source (tools `probe/k2-richards.js`): tasks linked by priority, each with a function in a field and a record of its own, packets in linked queues. It answers the classical figures (23,246 packets queued, 9,297 holds) under Node and under jz at levels 0, 2 and `'speed'`. One pass is 106,604 turns of the scheduler's loop and 65,790 calls of a task's function. Timed on the M4 **under the check's load** (a load of 12 to 20: the ratios are of two runs side by side, not quiet figures): jz 2.20 ms, Node 0.63: 3.5 times (the lane's richards reads 4.52). 20.6 ns a turn against 5.7.
+
+- **Not causes, each measured as a variant of the analog** (`probe/k2-richards-bool.js`, `-own.js`): a task's three flags as the numbers 0 and 1 where the analog has booleans, 2.20 ms where 2.19; each function closing over its own record where the analog hands it the task's (the record's class unknown inside the function), 2.15. I expected both to matter. Neither does.
+- **The time with each of the level's 177 switches flipped alone** (`probe/pass-time.mjs`): three move it, all the memory method's: `arenaReach` off 0.84, `arenaRewind` off 0.85, `iterationRelease` off 0.90. The two arena switches off together: 1.77 ms, 0.81.
+- **Instructions** (`probe/dyn-kernel.mjs`): 70.9 M wasm instructions a pass, 665 a turn. The scheduler's function 32.7%, the four functions of the tasks 21.8%, `queue` 8.6%; and four helpers of the pointer store's barriers 34.9%: `__esc_val` 9.2, `__durable_obj_snap` 9.2, `__esc_new` 8.9, `__root` 7.6. By V8's profile (`probe/prof-kernel.mjs`, by function name) those four are 19.5% of the time.
+- **The functions as methods a switch on the task's id calls** (`-switch.js`): jz 1.30 ms where 1.92 in the same minute, Node 0.41 where 0.54. A call through the field costs jz a third of the pass and V8 a quarter: the ratio goes from 3.6 to 3.2. In that form the scheduler's own code runs 328 instructions a turn (`dyn-kernel.mjs --ops`): 13.9 loads and 5.4 stores, which is what the source asks for, under 43 comparisons, 23 `if`s and 5.5 calls: a test of the receiver's age at every store, a call of `__esc_new` at every store of a value that is no number (2.5 a turn), of `__esc_val` (1.4) and of `__durable_obj_snap` (1.0, every store of a pointer into the module's own instance), about seven truth tests of a boxed flag, the loop's two compaction tests (the last two read in the text, not counted apart).
+
+So the scheduler's distance from V8 is no one rule either. The largest part named and measured is the pointer store's barriers: a fifth of the time in the analog as written, a third of the instructions. Every stored pointer is new there (the tasks and packets are made by the pass that runs them), so the barrier's filter passes each time and the calls that follow change nothing after the first: the flag already stands at the instance's address, the root log already holds it (read in the helpers' text, module/core.js and module/core/reach.js; not measured apart). The rule to try, as the phase's own line has it ("a pointer store's tests only where the value may be a pointer"): the barrier asks first, inline, whether it has anything to learn (the receiver not below the flag, and the one logged last), and calls only then; the reset's log the same, by the slot it logged last.
+
+A second analog, of Havlak's loop recognition (`probe/k2-havlak.js`: blocks and edges as objects, the lists and sets a small library of the program's own, callbacks over them), answers as Node does and reads 1.8 times Node under the same load, where the lane's havlak reads 6.00: **it does not carry the lane's shape**, and nothing is concluded from it.
+
+### Open
+
+- **A float accumulator of a word made from a float, 4.4 times V8 on CI's x64.** main's bench run prints, for the third run in a row, a fuzz program at 4.38 times V8 (scripts/perf-corpus.mjs, `mixed` seed 18: `acc = acc + ((i - p2) | 0)`), ulam at 0.86 and now lenia at 0.75, informational there. The loop converts its counter to a float, subtracts the parameter, truncates with saturation, wraps, selects on a test for infinity, and adds into a wide accumulator under a range test a pass (read in its text). The saturating truncation is one instruction on arm64 and a compare with a slow path on x64, and V8 speculates the parameter a small integer. Not measured apart on x64: no lane times a fuzz program against V8 there. The rule to try: a number a loop does not change and turns into a word each pass is tested once for being a word, and the loop runs on words, as a bound's versioning does.
+- **polytri against C's wasm**: 2.40 on x64 with this landing, 1.7 on the M4. The owner's call stands open: an `open` entry, or the work rule by rule.
+- **The pointer store's barriers**, above: the next landing's work.
+- A call through a field that holds one of a closed set of functions is a table call for jz (a third of the analog's pass). V8 pays a quarter for the same, so it is no part of the ratio; it is a third of jz's own time.
+- The havlak analog is to be rewritten until it reads as the lane does, or the lane's figure stays unexplained.
+- The landing before's open items stand.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

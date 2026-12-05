@@ -1797,3 +1797,22 @@ turned into branches, each variant a wasm), `probe/wat-dyn.mjs` and `probe/dyn-r
 function runs), `probe/pair-wasm.mjs` (two modules timed in paired rounds), `probe/k-crash-int32-fraction*.js` (the
 crash's programs). `node --print-wasm-code --print-wasm-code-function-index=<n>` prints V8's machine code for a
 function; a function's index is its place among `(func` in the text, imports first.
+
+## Branches of the land-c50 landing (2026-12-05)
+
+```
+db4e1c41d lazy    eight commits on the land-c49 head: the tail pass `shortAnds` (an `and` whose second half grew float
+                   tests runs it where the first holds), held to the program's functions; src/optimize/op-sets.js, the
+                   op sets fifteen passes' copies of which are gone; the landing check's `touched-wasi` leg. Pushed as
+                   origin/probe/lazy twice (the battery, red at the first head on WASI; the x64 timing,
+                   bench-probe 47481895589). Deleted with its worktree and the probe.
+```
+
+Tools made for phase 12's analogs, kept under the tools directory: `probe/k2-richards.js` (the scheduler, with the
+diagnostic variants `-bool`, `-own`, `-ownbool`, `-switch`) and `probe/k2-havlak.js` (not yet the lane's shape);
+`probe/helper-calls.mjs` (a program's calls of the runtime by function), `probe/kernel-values.mjs` (its answers beside
+Node's), `probe/kernel-wat.mjs` (named functions' text, indented), `probe/prof-kernel.mjs` with `probe/prof-sum.mjs`
+(V8's profile by the module's function names), `probe/dyn-kernel.mjs` (the wasm instructions a call runs by function;
+`--ops=$fn --per=n` the opcodes one function runs a turn, through `probe/wat-ops.mjs`), `probe/pass-time.mjs` (an
+export's time with each switch of a level flipped alone), `own/mutate-shortands.py` (the pass's 21 mutants).
+`probe/time-kernel.mjs`, `prof-kernel.mjs` and `dyn-kernel.mjs` take a level or the optimize settings as JSON.
