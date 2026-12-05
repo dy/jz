@@ -3571,8 +3571,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // One of its tests on a value of several kinds answers a truth value whatever the kind
     // (`own( o, k )` called with an object, an array and a string), as the emitter types it.
     if (t === K.ANY && OBJECT_PROTO_TESTS.has(name) && !memberMayBeOwn(name)) return BOOL
-    // A shape set: each member shape's method, joined.
+    // A shape set: each member shape's method, joined. The callee is read through the set as a
+    // member read reads it: the closures the shapes hold under the name join into one set, the
+    // family a query names the call by (query.js calleeOf joins the pairs the solve joined).
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN && paramOf(recv) >= SET_BASE) {
+      member('.', recv, name)
       let r = K.NONE
       for (const sid of shapesOf(paramOf(recv))) r = merge(r, method(kind(K.OBJECT, sid), name, base, n, node))
       return r
