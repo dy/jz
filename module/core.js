@@ -753,8 +753,9 @@ export default (ctx) => {
   ctx.core.stdlib['__esc_val'] = escOf('__esc_val', HOLDS_NONE)
   ctx.core.stdlib['__esc_elem'] = escOf('__esc_elem', HOLDS_NONE | (1 << PTR.TYPED) | (1 << PTR.BUFFER))
   // A store of the value `v` into the receiver `r`, in one call (emit/dispatch.js whereNew): the
-  // flag goes down to the receiver where a running call made the value (`__esc_new`). Three
-  // answers come first, each a test or two. A number names no memory. A value made no later than
+  // flag goes down to the receiver where a running call made the value (`__esc_new`). Two
+  // answers come first, each a test or two, after the one the store asks itself (a number names
+  // no memory: it makes no call). A value made no later than
   // its receiver opens no way in: every reader asks of a mark whether memory below it took a
   // value made at or above it (a frame's release, a loop's release of its iterations, the walk
   // from the log), and no mark lies above the receiver and at or below the value, each read by
@@ -766,7 +767,6 @@ export default (ctx) => {
   const hostTag = (b) => `(i64.eq (i64.and ${b} (i64.const ${i64Hex(BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT))})) (i64.const ${i64Hex(BigInt(PTR.EXTERNAL) << BigInt(LAYOUT.TAG_SHIFT))}))`
   const putOf = (name, lowers) => () => `(func $${name} (param $v f64) (param $r f64)
     (local $h i64) (local $a i32)
-    (if (f64.eq (local.get $v) (local.get $v)) (then (return)))
     (local.set $a (i32.wrap_i64 (local.tee $h (i64.reinterpret_f64 (local.get $r)))))
     (if (i32.eqz ${hostTag('(local.get $h)')})
       (then

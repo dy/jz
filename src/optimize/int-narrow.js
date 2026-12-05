@@ -23,7 +23,7 @@
 // by loop depth. A value that may be -0 narrows only when nothing can see the
 // sign of its zero: every read is an integer consumer's.
 
-import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, PUT, LIMIT } from './int-range.js'
+import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, LIMIT } from './int-range.js'
 import { int32 } from '../static.js'
 import { rewriteBy, WORDS } from './rules.js'
 
@@ -796,11 +796,6 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
     if (op === 'call' && n.length === 3 && typeof n[1] === 'string' && (KIND.test(n[1]) || n[1] === MADE) && at(n)?.hi === 0) {
       did = true
       return pure(n[2]) ? ['i32.const', 0] : ['block', ['result', 'i32'], ['drop', F(n[2])], ['i32.const', 0]]
-    }
-    // And a store's helper handed a number has nothing to ask of it (module/core.js `__esc_put`).
-    if (op === 'call' && n.length === 4 && PUT.has(n[1]) && pure(n[2]) && pure(n[3])) {
-      const v = at(n[2])
-      if (v !== null && !v.nan) { did = true; return ['nop'] }
     }
     // The bits of an integer within 2^51 are the bits of its truncation converted back: the
     // test a copy makes of a number it assumes an integer is decided where the intervals know.

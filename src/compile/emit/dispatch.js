@@ -2054,15 +2054,18 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
   const kept = escLocal('f64', ESC_VALUE)
   const moved = mark === null ? null : ['i32.ne', heapTop(), ['local.get', mark]]
   // A lowering to a receiver asks the value in one call with it (module/core.js `__esc_put`):
-  // the receiver, read once into a local, is the call's and the lowering's.
+  // the receiver, read once into a local, is the call's and the lowering's. A number is asked
+  // nothing, by one test here: a setter of unknown kind handed numbers makes no call (the engine
+  // inlined `__esc_new`'s first test with the helper it is in; the larger helper it leaves a call).
   const put = number ? null : PUTS.get(Array.isArray(flag) && flag[0] === 'call' ? flag[1] : null)
   let lower
   if (put != null) {
     inc(put)
-    const r = escLocal('f64', ESC_MARK), asked = ['call', '$' + put, ['local.get', kept], ['local.get', r]]
+    const r = escLocal('f64', ESC_MARK), read = ['local.set', r, flag[2]], noNumber = ['f64.ne', ['local.get', kept], ['local.get', kept]]
+    const asked = ['call', '$' + put, ['local.get', kept], ['local.get', r]]
     const other = [moved, keyed ? keyNoted() : null].filter(c => c !== null)
-    lower = [['local.set', r, flag[2]], other.length === 0 ? asked
-      : ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', asked]]]
+    lower = other.length === 0 ? [['if', noNumber, ['then', read, asked]]]
+      : [read, ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', ['if', noNumber, ['then', asked]]]]]
   } else {
     if (!number) inc('__esc_new')
     const ask = [moved, number ? null : ['call', '$__esc_new', ['local.get', kept]], keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])

@@ -150,8 +150,9 @@ test('int-narrow: a Number names no memory a call made, where the store asks', (
   for (const x of [0, -0, 1, -1.5, 2 ** 60, Infinity, -Infinity, NaN]) is(after(x), before(x), `x=${x}`)
 })
 
-test('int-narrow: a store\'s helper handed a Number is not called', () => {
-  // (the one call that asks a stored value and lowers the flag, module/core.js `__esc_put`: a Number has nothing to be asked)
+test('int-narrow: a store\'s helper is not called for a Number', () => {
+  // (a store asks first whether its value is a number, then the one call that asks the rest and lowers the flag,
+  // module/core.js `__esc_put`: where the ranges prove the number, the test and the call go)
   const src = `(module
     (global $n (mut i32) (i32.const 0))
     (func $__esc_put (param $v f64) (param $r f64) (global.set $n (i32.add (global.get $n) (i32.const 1))))
@@ -159,12 +160,12 @@ test('int-narrow: a store\'s helper handed a Number is not called', () => {
       (local $v f64)
       (global.set $n (i32.const 0))
       (if (f64.eq (local.get $x) (local.get $x))
-        (then (local.set $v (f64.add (local.get $x) (f64.const 1))) (call $__esc_put (local.get $v) (local.get $r)))
-        (else (call $__esc_put (local.get $x) (local.get $r))))
+        (then (local.set $v (f64.add (local.get $x) (f64.const 1))) (if (f64.ne (local.get $v) (local.get $v)) (then (call $__esc_put (local.get $v) (local.get $r)))))
+        (else (if (f64.ne (local.get $x) (local.get $x)) (then (call $__esc_put (local.get $x) (local.get $r))))))
       (global.get $n)))`
   const ir = parseWat(src), fn = ir.find(n => n[0] === 'func' && n[1] === '$f')
   narrowInts(fn)
-  is((JSON.stringify(fn).match(/\$__esc_put/g) ?? []).length, 1, 'the call handed a Number is gone, the one handed what may be none stays')
+  is((JSON.stringify(fn).match(/\$__esc_put/g) ?? []).length, 1, 'the call for a value proven a Number is gone, the one for what may be none stays')
   const after = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ir))).exports.f
   is([after(1.5, 0), after(-0, 0), after(Infinity, 0), after(NaN, 0)], [0, 0, 0, 1], 'a Number asks nothing; NaN, which a pointer\'s bits read as, is asked')
 })
