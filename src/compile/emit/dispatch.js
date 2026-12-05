@@ -2051,11 +2051,24 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
   const number = ir.valKind === VAL.NUMBER || (ir.type === 'i32' && ir.ptrKind == null)
   keyed = keyed && ctx.scope.globals.has('__ink')
   if (number && mark === null && !keyed) return ir
-  if (!number) inc('__esc_new')
   const kept = escLocal('f64', ESC_VALUE)
-  const made = ['call', '$__esc_new', ['local.get', kept]], moved = mark === null ? null : ['i32.ne', heapTop(), ['local.get', mark]]
-  const ask = [moved, number ? null : made, keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])
-  const out = typed(['block', ['result', 'f64'], ...pre, ['local.set', kept, asF64(ir)], ['if', ask, ['then', flag]], ...(keyed ? [clearNote()] : []), ['local.get', kept]], 'f64')
+  const moved = mark === null ? null : ['i32.ne', heapTop(), ['local.get', mark]]
+  // A lowering to a receiver asks the value in one call with it (module/core.js `__esc_put`):
+  // the receiver, read once into a local, is the call's and the lowering's.
+  const put = number ? null : PUTS.get(Array.isArray(flag) && flag[0] === 'call' ? flag[1] : null)
+  let lower
+  if (put != null) {
+    inc(put)
+    const r = escLocal('f64', ESC_MARK), asked = ['call', '$' + put, ['local.get', kept], ['local.get', r]]
+    const other = [moved, keyed ? keyNoted() : null].filter(c => c !== null)
+    lower = [['local.set', r, flag[2]], other.length === 0 ? asked
+      : ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', asked]]]
+  } else {
+    if (!number) inc('__esc_new')
+    const ask = [moved, number ? null : ['call', '$__esc_new', ['local.get', kept]], keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])
+    lower = [['if', ask, ['then', flag]]]
+  }
+  const out = typed(['block', ['result', 'f64'], ...pre, ['local.set', kept, asF64(ir)], ...lower, ...(keyed ? [clearNote()] : []), ['local.get', kept]], 'f64')
   if (ir.type === 'f64') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
   return out
 }
@@ -2138,6 +2151,8 @@ function rooted(ir, name = null, node = null) {
 // apart from the frame's other names: a site changes no label and no temp
 // of the code around it.
 const ESC_MARK = 'esch', ESC_VALUE = 'escv', ESC_NOTE = 'escd'
+// The helper that asks a stored value and lowers the flag to its receiver in one call, by the lowering it stands for.
+const PUTS = new Map([['$__esc_val', '__esc_put'], ['$__esc_elem', '__esc_put_elem']])
 // The note of the keys the tables took as new entries since a site last asked (module/core.js
 // `__ink_note`: the highest address among them): at or above `$__base` a running call made one,
 // and the receiver that took it holds memory younger than itself though the store allocated

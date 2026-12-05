@@ -180,6 +180,8 @@ export default (ctx) => {
     __ptr_offset: ['__ptr_offset_fwd'],
     __esc_val: () => ['__esc_at', ...(reachOn() ? ['__root'] : [])],
     __esc_elem: () => ['__esc_at', ...(reachOn() ? ['__root'] : [])],
+    __esc_put: ['__esc_new', '__esc_val'],
+    __esc_put_elem: ['__esc_new', '__esc_elem'],
     ...REACH_DEPS,
     ...COMPACT_DEPS,
     __ptr_offset_fwd: [],
@@ -750,6 +752,30 @@ export default (ctx) => {
   const HOLDS_NONE = (1 << PTR.ATOM) | (1 << PTR.STRING) | (1 << PTR.BIGINT)
   ctx.core.stdlib['__esc_val'] = escOf('__esc_val', HOLDS_NONE)
   ctx.core.stdlib['__esc_elem'] = escOf('__esc_elem', HOLDS_NONE | (1 << PTR.TYPED) | (1 << PTR.BUFFER))
+  // A store of the value `v` into the receiver `r`, in one call (emit/dispatch.js whereNew): the
+  // flag goes down to the receiver where a running call made the value (`__esc_new`). Three
+  // answers come first, each a test or two. A number names no memory. A value made no later than
+  // its receiver opens no way in: every reader asks of a mark whether memory below it took a
+  // value made at or above it (a frame's release, a loop's release of its iterations, the walk
+  // from the log), and no mark lies above the receiver and at or below the value, each read by
+  // the address its pointer first named, as `__esc_new` and `escOf` read them. And a receiver
+  // the flag already stands at or below, which is no way in or is the one the log took last, has
+  // nothing to be told: `escOf` would change nothing. A scheduler passing packets between tasks,
+  // a tower moving disks between piles, made three calls a store for those answers. The host's
+  // receiver is no address: it keeps what it is handed, and is always asked.
+  const hostTag = (b) => `(i64.eq (i64.and ${b} (i64.const ${i64Hex(BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT))})) (i64.const ${i64Hex(BigInt(PTR.EXTERNAL) << BigInt(LAYOUT.TAG_SHIFT))}))`
+  const putOf = (name, lowers) => () => `(func $${name} (param $v f64) (param $r f64)
+    (local $h i64) (local $a i32)
+    (if (f64.eq (local.get $v) (local.get $v)) (then (return)))
+    (local.set $a (i32.wrap_i64 (local.tee $h (i64.reinterpret_f64 (local.get $r)))))
+    (if (i32.eqz ${hostTag('(local.get $h)')})
+      (then
+        (if (i32.le_u (i32.wrap_i64 (i64.reinterpret_f64 (local.get $v))) (local.get $a)) (then (return)))
+        (if (i32.ge_u (local.get $a) (global.get $__esc))
+          (then ${reachOn() ? `(if (i32.or (i64.eq (local.get $h) (global.get $__rootl)) (i32.eqz ${belowLog('(local.get $a)')})) (then (return)))` : '(return)'}))))
+    (if (call $__esc_new (local.get $v)) (then (call $${lowers} (local.get $r)))))`
+  ctx.core.stdlib['__esc_put'] = putOf('__esc_put', '__esc_val')
+  ctx.core.stdlib['__esc_put_elem'] = putOf('__esc_put_elem', '__esc_elem')
   // Whether a stored value may have been allocated by a call still running: a
   // pointer into the heap at or above `__base`, the mark of the outermost
   // frame that reads the flag. A value made before that frame outlives every

@@ -1774,3 +1774,132 @@ test('frame effects: an arrow called where it stands is walked in the frame', ()
     is(frame.callsUnknown, false, `${name}: no unknown call: ${frame.siteWhy}`)
   }
 })
+
+// A store of a value that may be a pointer asks it and lowers the escape flag to its receiver in
+// one call (module/core.js `__esc_put`), which answers first what two tests can: a number names
+// no memory, and a value made no later than its receiver opens no way in. Into an object of the
+// module's own it asks the reset's log, which answers at once for the field it was asked last
+// (module/core/durable-log.js). A scheduler passing its tasks between fields made three calls a
+// store for those answers. What the tests ask is that everything stored still reads back once
+// the memory around it is reused.
+const SETTLED_CHURN = `export function churn(n) { const a = []; for (let i = 0; i < n; i++) a.push('c' + i + 'yyyyyyyyyyyyyyyy'); return a.length }`
+const SETTLED = {
+  'one old receiver, a field stored again and again': [`const keep = { cur: null, n: 0 }
+    export function f(n) { for (let i = 0; i < 6; i++) keep.cur = { v: n + i, s: 'k' + i + 'zzzzzzzzzzzzzzzz' }; return 1 }`, 'keep.cur.v + keep.cur.s'],
+  'two old receivers by turns': [`const a = { cur: null }, b = { cur: null }
+    export function f(n) { for (let i = 0; i < 6; i++) { a.cur = { v: n + i }; b.cur = [n, i, 'q' + i + 'zzzzzzzzzzzzzzzz'] } return 1 }`, 'a.cur.v + ":" + b.cur.join()'],
+  'a value made before the receiver it is filed in': [`const keep = { cur: null }
+    function box() { return { x: null, y: 0 } }
+    export function f(n) { const v = { v: n, s: 'v' + n + 'zzzzzzzzzzzzzzzz' }; const h = box(); h.x = v; h.y = n; keep.cur = h; return 1 }`, 'keep.cur.x.v + keep.cur.x.s + keep.cur.y'],
+  'a value made after its receiver, the receiver filed first': [`const keep = { cur: null }
+    function box() { return { x: null, y: 0 } }
+    export function f(n) { const h = box(); keep.cur = h; const v = { v: n, s: 'w' + n + 'zzzzzzzzzzzzzzzz' }; h.x = v; return 1 }`, 'keep.cur.x.v + keep.cur.x.s'],
+  'a row an outer loop makes, filled by an inner one': [`const keep = { rows: [null, null, null] }
+    export function f(n) { for (let r = 0; r < 3; r++) { const row = { cells: [null, null, null, null], id: r }; for (let c = 0; c < 4; c++) row.cells[c] = { v: n + r * 4 + c, s: 'r' + r + 'c' + c + 'zzzzzzzzzzzzzz' }; keep.rows[r] = row } return 1 }`,
+    'keep.rows.map(r => r.id + ":" + r.cells.map(c => c.v + c.s).join()).join("|")'],
+  'a receiver of two layouts': [`class A { constructor() { this.x = null; this.k = 1 } }
+    class B { constructor() { this.k = 2; this.x = null } }
+    const a = new A(), b = new B()
+    function put(o, v) { o.x = v }
+    export function f(n) { put(a, { v: n }); put(b, ['b' + n + 'zzzzzzzzzzzzzzzz', n]); return 1 }`, 'a.x.v + ":" + b.x.join()'],
+  'a list linked through old and new nodes': [`const head = { next: null, v: -1 }
+    export function f(n) { let p = head; while (p.next !== null) p = p.next; if (n % 5 === 4) head.next = null; else p.next = { next: null, v: n }; return 1 }`,
+    '(() => { let s = "", p = head; while (p !== null) { s += p.v + ","; p = p.next } return s })()'],
+  'a receiver the caller made, filled by a callee that makes the value': [`const keep = { cur: null }
+    function box() { return { x: null, y: 0 } }
+    function fill(h, n) { let s = 0; for (let i = 0; i < 3; i++) { const t = [n, i, 't' + i + 'zzzzzzzzzzzzzzzz']; s += t.length } const v = { v: n, s: 'f' + n + 'zzzzzzzzzzzzzzzz' }; h.x = v; return s }
+    function noise(n) { const t = [n, n + 1, 'n' + n + 'zzzzzzzzzzzzzzzz', 'm' + n + 'zzzzzzzzzzzzzzzz']; return t.length }
+    export function f(n) { const h = box(); let s = fill(h, n); s += noise(n) + noise(n + 1) + noise(n + 2); if (n % 3 === 0) s += fill(box(), n + 7); keep.cur = h; return s }`, 'keep.cur.x.v + keep.cur.x.s'],
+  'records made before a loop that releases its iterations, handed to functions held in fields': [`class Slow { constructor() { this.pending = null; this.n = 0 } }
+    class Fast { constructor() { this.n = 0; this.pending = null } }
+    class Task { constructor(fn, rec) { this.fn = fn; this.rec = rec } }
+    const tasks = [null, null]
+    export function f(n) {
+      if (tasks[0] === null || n % 9 === 0) { tasks[0] = new Task((r, v) => { r.pending = v; r.n++; return r.n }, new Slow()); tasks[1] = new Task((r, v) => { if (v !== null) r.pending = v; r.n += 2; return r.n }, new Fast()) }
+      let s = 0
+      for (let i = 0; i < 240; i++) { const t = tasks[i & 1], junk = new Array(128).fill(i); s += junk.length; if (i % 29 < 2) s += t.fn(t.rec, { v: n + i, s: 'p' + i + 'zzzzzzzzzzzzzzzz' }) }
+      return s
+    }`, 'tasks[0].rec.pending.v + tasks[0].rec.pending.s + ":" + tasks[1].rec.pending.v + tasks[1].rec.pending.s + ":" + tasks[0].rec.n + ":" + tasks[1].rec.n'],
+  // (the store into the older receiver comes first: the flag then stands below the local's, and the log alone names it)
+  'a receiver a local alone holds through a loop that releases its iterations': [`const keep = { cur: null, note: null }
+    function box() { return { x: null, y: 0 } }
+    class Task { constructor(fn) { this.fn = fn } }
+    export function f(n) {
+      const row = box()
+      const mine = [new Task((r, i) => { const t = new Array(96).fill(i + n); if (i % 37 === 5) { keep.note = [i, n]; r.x = { v: n + i, s: 'x' + i + 'zzzzzzzzzzzzzzzz' } } return t.length }), new Task((r, i) => { const t = new Array(64).fill(i + 1); return t[3] - i })]
+      let s = 0
+      for (let i = 0; i < 300; i++) { const t = mine[i & 1]; s += t.fn(row, i) }
+      keep.cur = row
+      return s
+    }`, 'keep.cur.x.v + keep.cur.x.s + keep.note.join()'],
+  'a queue whose packets pass between tasks older and younger than they': [`class Task { constructor(id) { this.id = id; this.input = null; this.held = null } }
+    class Packet { constructor(v) { this.v = v; this.link = null } }
+    const sched = { first: null, second: null, current: null, moved: 0 }
+    export function f(n) {
+      if (sched.first === null || n % 7 === 0) { const p = new Packet(n); sched.first = new Task(1); const q = new Packet(n + 100); sched.second = new Task(2); sched.first.input = p; sched.second.input = q; p.link = q }
+      for (let i = 0; i < 9; i++) {
+        const from = (i & 1) === 0 ? sched.first : sched.second, to = (i & 1) === 0 ? sched.second : sched.first
+        sched.current = from
+        const p = from.input
+        if (p !== null) { from.input = p.link; p.link = to.held; to.held = p; sched.moved++ }
+        const h = from.held
+        if (h !== null) { from.held = h.link; h.link = from.input; from.input = h }
+      }
+      return 1
+    }`, '(() => { const walk = (p) => { let s = ""; for (let k = 0; p !== null && k < 9; k++, p = p.link) s += p.v + ","; return s }; return sched.current.id + ":" + sched.moved + ":" + walk(sched.first.input) + "/" + walk(sched.first.held) + "/" + walk(sched.second.input) + "/" + walk(sched.second.held) })()'],
+}
+test('frame effects: a store that asks its value and its receiver in one call keeps all it files', () => {
+  for (const [what, [body, read]] of Object.entries(SETTLED)) {
+    const src = `${body}\n export let read = () => ${read}\n ${SETTLED_CHURN}`
+    const js = oracle(src), want = []
+    for (let i = 0; i < 40; i++) { js.f(i); js.churn(3); if (i % 13 === 12 || i === 39) want.push(js.read()) }
+    for (const optimize of [...levels(0, 2, 3, 'size'), 'speed', { level: 2, arenaReach: false }]) {
+      const m = jz(src, { optimize }).exports, got = []
+      for (let i = 0; i < 40; i++) { m.f(i); m.churn(3); if (i % 13 === 12 || i === 39) got.push(m.read()) }
+      is(got, want, `${what}: at ${JSON.stringify(optimize)}`)
+    }
+  }
+})
+
+test('frame effects: a host\'s object keeps what a store hands it', () => {
+  if (onKernel() || onWasi()) return  // wasi: host objects
+  const src = `let cur
+    export function g(o) { cur = o; return 1 }
+    export function f(n) { cur.x = [n, n + 1, 'h' + n + 'zzzzzzzzzzzzzzzz']; cur.n = n; return 1 }
+    ${SETTLED_CHURN}`
+  for (const optimize of [...levels(0, 2, 3, 'size'), 'speed']) {
+    const m = jz(src, { optimize }).exports, o = {}
+    m.g(o)
+    for (let i = 0; i < 20; i++) { m.f(i); m.churn(4) }
+    is([o.n, String(o.x)], [19, '19,20,h19zzzzzzzzzzzzzzzz'], `the host reads what the last call stored, at ${JSON.stringify(optimize)}`)
+  }
+})
+
+test('frame effects: the reset takes back a field stored again in a later round', () => {
+  if (onKernel()) return
+  // The log is asked for a field once a round: the field asked last asks nothing, and the reset
+  // forgets which that was. A reset that kept it would leave the second round's last field
+  // unlogged, holding memory the round's end released.
+  const src = `const state = { cur: null, other: null, n: 0 }
+    export function f(n) { for (let i = 0; i < 4; i++) state.cur = { v: n + i, s: 's' + i + 'zzzzzzzzzzzzzzzz' }; state.other = [n, 'o' + n + 'zzzzzzzzzzzzzzzz']; state.n = n; return state.cur.v }
+    export function g(n) { state.other = [n, 'g' + n + 'zzzzzzzzzzzzzzzz']; return n }
+    export let read = () => (state.cur === null ? 'null' : state.cur.v + state.cur.s) + ':' + (state.other === null ? 'null' : state.other.join())
+    ${SETTLED_CHURN}`
+  for (const optimize of [...levels(0, 2, 3, 'size'), 'speed']) {
+    const { exports: m, memory } = jz(src, { optimize })
+    for (const n of [1, 5, 9]) {
+      is(m.f(n), n + 3, `round of ${n} at ${JSON.stringify(optimize)}`)
+      m.churn(3)
+      is(m.read(), `${n + 3}s3zzzzzzzzzzzzzzzz:${n},o${n}zzzzzzzzzzzzzzzz`, 'both fields read back within the round')
+      memory.reset(); m.churn(5)
+      is(m.read(), 'null:null', 'and are what they were once it ends')
+    }
+    // a round whose one store is into the field the round before asked last
+    for (const n of [2, 6]) {
+      m.g(n); m.churn(3)
+      is(m.read(), `null:${n},g${n}zzzzzzzzzzzzzzzz`, `a round of one store, ${n}`)
+      memory.reset(); m.churn(5)
+      is(m.read(), 'null:null', 'is taken back too')
+    }
+  }
+})

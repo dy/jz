@@ -308,6 +308,8 @@ export const KIND = /^\$__is_(str_key|nullish|null|object)$/
 // The runtime's question whether a value names memory a call may have made
 // (module/core.js `__esc_new`): a Number names none.
 export const MADE = '$__esc_new'
+// The store's helpers that ask it of the value they are handed first (module/core.js `__esc_put`).
+export const PUT = new Set(['$__esc_put', '$__esc_put_elem'])
 
 /** The remainder the emitter lowers `x % K` to for a constant K:
  *  `copysign(x - trunc(x / K) * K, x)` with `x` written out three times, or

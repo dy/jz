@@ -154,8 +154,10 @@ export const registerDurableLog = () => {
   // and sets its own.
   declGlobal('__durable_arr_seen', 'i32')
   declGlobal('__durable_arr_log', 'i32')
-  // the table saved last this round (module/collection/durable.js durableTblSnapIR)
+  // the table saved last this round (module/collection/durable.js durableTblSnapIR), and the
+  // field the log was asked last (`__durable_obj_snap`)
   declGlobal('__durable_tbl_last', 'i32')
+  declGlobal('__durable_obj_last', 'i32')
   // the stub log's table (module/core/stub-log.js), made first as the module
   // starts: no durable array lies in it, so the bitmaps skip its addresses
   // (`__durable_skip` bytes from `__durable_lo` down; both 0 without one):
@@ -237,8 +239,12 @@ export const registerDurableLog = () => {
   // rather than scanning the whole object, never interprets a neighboring
   // raw BigInt's bits as a pointer. The marked address names one saved cell.
   // Its allocation belongs to the round even when a nested frame made it.
+  // The field asked last answers at once: a loop that stores a pointer into one field of the
+  // module's own object pays a test a store. Set here, cleared by the reset with the bitmap.
   ctx.core.stdlib['__durable_obj_snap'] = () => `(func $__durable_obj_snap (param $off i32)
     (local $cell i32) (local $bit i32) (local $size i32) (local $rec i32)
+    (if (i32.eq (local.get $off) (global.get $__durable_obj_last)) (then (return)))
+    (global.set $__durable_obj_last (local.get $off))
     (if (i32.eqz (global.get $__durable_arr_seen))
       (then
         (local.set $size (i32.add (i32.shr_u (i32.sub (global.get $__heap_reset) (global.get $__durable_skip)) (i32.const 6)) (i32.const 1)))
@@ -292,7 +298,8 @@ export const registerDurableLog = () => {
       (br $l)))
     (global.set $__durable_arr_log (i32.const 0))
     (global.set $__durable_arr_seen (i32.const 0))
-    (global.set $__durable_tbl_last (i32.const 0)))`
+    (global.set $__durable_tbl_last (i32.const 0))
+    (global.set $__durable_obj_last (i32.const 0)))`
 
   // Whether the bits `b` name the round's memory: a boxed heap pointer (no
   // inline string) at or past the reset mark. The field heal asks it of a

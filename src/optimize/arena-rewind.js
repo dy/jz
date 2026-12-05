@@ -141,8 +141,8 @@ const HEAP_GLOBALS = new Set(['$__heap', '$__heap_end', '$__heap_end64', '$__hea
   '$__jbuf', '$__jstack', '$__jscap', '$__jpos', '$__jcap', '$__jgap', '$__jgaplen', '$__jdepth', '$__jsp', '$__jpstr', '$__jplen', '$__jppos', '$__jp_err',
   '$__closure_spill', '$math.rng_state', '$math.rng_seeded',
   '$__roots', '$__rootn', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__ibase', '$__gc_epoch', '$__esc_held',
-  // the reset's log (module/core/durable-log.js; who lowers the flag for each writer, CENSUS_SITED) and the table it saved last
-  '$__durable_arr_seen', '$__durable_arr_log', '$__durable_tbl_last',
+  // the reset's log (module/core/durable-log.js; who lowers the flag for each writer, CENSUS_SITED), the table it saved last and the field it was asked last
+  '$__durable_arr_seen', '$__durable_arr_log', '$__durable_tbl_last', '$__durable_obj_last',
   // the park lane's cursors (module/core.js): scratch above the heap a phase checkpoint writes and reads back at once
   '$__park_base', '$__park_cursor', '$__park_read'])
 const IC_SITE = /^\$__ic_(hi|slot)\d+$/, REGEX_STATE = /^\$__re_(lastIndex_\d+|g\d+_(start|end))$/
@@ -209,7 +209,7 @@ const ROUND_ALLOCS = new Set(['$__durable_cell_snap'])
 // ends itself: the JSON writer's stack of open containers (module/json.js),
 // pushed by `__json_enter` and popped by `__json_leave` within one call.
 const LENDS = new Set(['$__json_enter'])
-const LOWERS = new Set(['$__esc_at', '$__esc_val', '$__esc_elem', '$__esc_cell', '$__esc_root'])
+const LOWERS = new Set(['$__esc_at', '$__esc_val', '$__esc_elem', '$__esc_cell', '$__esc_root', '$__esc_put', '$__esc_put_elem'])
 // The log of what the escapes wrote into and the walk from it as a frame
 // returns (module/core/reach.js): kernels of the protocol itself, whose
 // stores go into the log and into scratch above the heap.
