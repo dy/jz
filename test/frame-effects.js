@@ -1822,16 +1822,15 @@ const SETTLED = {
       return s
     }`, 'tasks[0].rec.pending.v + tasks[0].rec.pending.s + ":" + tasks[1].rec.pending.v + tasks[1].rec.pending.s + ":" + tasks[0].rec.n + ":" + tasks[1].rec.n'],
   // (the store into the older receiver comes first: the flag then stands below the local's, and the log alone
-  // names it; the value comes of a call, so the store asks it; and the loop goes on to release what it made after)
+  // names it; the value is handed in, so the store asks it; and the loop goes on to release what it made after)
   'a receiver a local alone holds through a loop that releases its iterations': [`const keep = { cur: null, note: null }
     function box() { return { x: null, y: 0 } }
     class Task { constructor(fn) { this.fn = fn } }
-    function made(v, i) { return { v, s: 'x' + i + 'zzzzzzzzzzzzzzzz' } }
     export function f(n) {
       const row = box()
-      const mine = [new Task((r, i) => { const t = new Array(96).fill(i + n); if (i === 6) { keep.note = [i, n]; r.x = made(n + i, i) } return t.length }), new Task((r, i) => { const t = new Array(64).fill(i + 1); return t[3] - i })]
+      const mine = [new Task((r, i, v) => { const t = new Array(96).fill(i + n); if (i === 6) { keep.note = [i, n]; r.x = v } return t.length }), new Task((r, i, v) => { const t = new Array(64).fill(i + 1); return t[3] - i + v.v * 0 })]
       let s = 0
-      for (let i = 0; i < 300; i++) { const t = mine[i & 1]; s += t.fn(row, i) }
+      for (let i = 0; i < 300; i++) { const t = mine[i & 1], v = { v: n + i, s: 'x' + i + 'zzzzzzzzzzzzzzzz' }; s += t.fn(row, i, v) }
       keep.cur = row
       return s
     }`, 'keep.cur.x.v + keep.cur.x.s + keep.note.join()'],
