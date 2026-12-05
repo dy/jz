@@ -228,7 +228,7 @@ export const PASSES = [
   P('skipLatches', 'tail', '+skipLatches', { after: [['carryStores', 'the latch it reads is the loop\'s one'], ['searchLoops', 'on the scans the passes above leave']] }),
   P('guardExtremes', 'tail', '+guardExtremes'),
   P('pairTests', 'tail', '+pairTests', { takes: 'noSimd' }),
-  P('shortAnds', 'tail', '+shortAnds', { after: [['pairTests', 'the tests it runs two to a vector are joined ones']] }),
+  P('shortAnds', 'tail', '+shortAnds', { after: [['pairTests', 'the tests it runs two to a vector are joined ones']], takes: 'userFuncs' }),
   P('inlineTiny', 'tail', '+inlineTiny', { after: [['searchLoops', 'after the passes that read the runtime\'s calls by name']], takes: 'watrOpts userFuncs' }),
   P('unsignedDivision', 'tail', 'unsignedDivision', { after: [['inlineTiny', 'every division, the inlined helpers\' among them']] }),
   P('constBases', 'tail', 'constBases', { after: [['inlineTiny', 'the inliner\'s constant arguments'], ['unsignedDivision', 'the passes that read an address as written']] }),

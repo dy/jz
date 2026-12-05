@@ -813,7 +813,7 @@ export const TAIL = [
   ['guardExtremes', (t) => { t.time('guardExtremes', () => guardExtremes(t.m)) }],
   ['pairTests', (t, cfg, x) => { t.time('pairTests', () => pairTests(t.m, { simd: !x.noSimd })) }],
   // (an `and` the forwarding filled with float tests: its second half where the first holds)
-  ['shortAnds', (t) => { t.time('shortAnds', () => shortAnds(t.m)) }],
+  ['shortAnds', (t) => { t.time('shortAnds', () => shortAnds(t.m, { user: t.user })) }],
   // (a loop-free helper joins the kernel loops that call it, a math kernel its loop; one of a few
   // instructions is the engine's to inline everywhere else, by how often its call runs: `tinyNodes` 0)
   ['inlineTiny', (t, cfg) => {

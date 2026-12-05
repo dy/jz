@@ -11,13 +11,14 @@
  * reader stands, inside the `and`. V8 makes a word of every float test it does not branch
  * on (a compare and a `cset`, then the words' own compare): four made and joined before one
  * branch, where a compiler of C branches on the first inequality. pmath's ear clipping took
- * 1.07 times as long for the copies of that one `and` (bench/polytri, an Apple M4, seven
+ * 1.06 times as long for the copies of that one `and` (bench/polytri, an Apple M4, fifteen
  * paired rounds).
  *
  * Judged where the second operand holds two float tests or more; an `and` of two single
  * tests (a range, `lo <= x && x <= hi`) stays one word, which measured no slower. The
  * second operand writes nothing, so running it only where the first holds changes no value;
- * both are tests (0 or 1), so the `else` arm's 0 is the `and`'s own.
+ * both are tests (0 or 1), so the `else` arm's 0 is the `and`'s own. In the program's
+ * functions alone (`user`): an `and` of the runtime's is one its author wrote as it stands.
  *
  * @module optimize/short-ands
  */
@@ -36,8 +37,8 @@ const test = (n) => isArr(n) && (FLOAT_TESTS.has(n[0]) || WORD_TESTS.has(n[0]) |
 const quiet = (n) => !isArr(n) || !(WRITES.has(n[0]) || typeof n[0] === 'string' && n[0].includes('.store')) && n.every(quiet)
 const floatTests = (n) => { if (!isArr(n)) return 0; let k = FLOAT_TESTS.has(n[0]) ? 1 : 0; for (let i = 1; i < n.length; i++) k += floatTests(n[i]); return k }
 
-/** Run the second half of each such `and` where the first holds, in every function of `ast` (a module). */
-export function shortAnds(ast) {
+/** Run the second half of each such `and` where the first holds, in the program's functions of `ast` (a module). */
+export function shortAnds(ast, { user = () => true } = {}) {
   if (!isArr(ast)) return ast
   const walk = (n) => {
     for (let i = 1; i < n.length; i++) {
@@ -48,6 +49,6 @@ export function shortAnds(ast) {
         n[i] = ['if', ['result', 'i32'], c[1], ['then', c[2]], ['else', ['i32.const', 0]]]
     }
   }
-  for (const fn of ast) if (isArr(fn) && fn[0] === 'func') walk(fn)
+  for (const fn of ast) if (isArr(fn) && fn[0] === 'func' && typeof fn[1] === 'string' && user(fn[1])) walk(fn)
   return ast
 }

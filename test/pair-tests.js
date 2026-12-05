@@ -87,6 +87,9 @@ test('shortAnds: an and whose second test holds float tests of its own runs it w
   kept(['i32.and', g('$n'), ne('$r', '$x')], 'a first operand that is no test: its word may be neither 0 nor 1')
   kept(['i32.and', ne('$x', '$r'), ['i32.wrap_i64', ['i64.const', 3]]], 'a second operand that is no test')
   kept(['i32.and', ['i32.eq', g('$i'), g('$j')], ['i32.ne', ['i32.lt_s', g('$i'), g('$j')], ['i32.eqz', g('$j')]]], 'word tests alone')
+  // (a function of the runtime's is left as its author wrote it)
+  const helper = () => ['module', ['func', '$__helper', ['param', '$x', 'f64'], ['param', '$r', 'f64'], ['drop', ['i32.and', ne('$x', '$r'), ne('$r', '$x')]]]]
+  is(shortAnds(helper(), { user: (name) => !name.startsWith('$__') }), helper(), 'a function that is not the program\'s')
 })
 
 // A crossing test as a geometry library writes it: four signs named, two inequalities of them joined. The
