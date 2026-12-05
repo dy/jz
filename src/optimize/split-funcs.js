@@ -75,6 +75,8 @@
  * @module optimize/split-funcs
  */
 
+import { CALLS } from './op-sets.js'
+
 const isArr = Array.isArray
 const isName = (x) => typeof x === 'string' && x.length > 1 && x.charCodeAt(0) === 36
 /** A function past this many instruction nodes gives up its largest arms until it is within
@@ -97,7 +99,6 @@ const DBG = typeof process === 'undefined' ? '' : process.env?.JZ_DEBUG_SPLIT ||
 const BR = new Set(['br', 'br_if', 'br_table'])
 const RETURNS = new Set(['return', 'return_call', 'return_call_indirect', 'return_call_ref'])
 const ENDS = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'return_call', 'return_call_indirect', 'return_call_ref'])
-const CALLS = new Set(['call', 'call_indirect', 'call_ref'])
 const STRUCT = new Set(['block', 'loop', 'if', 'try_table'])
 const HEADER = new Set(['export', 'type', 'param', 'result', 'local', 'import'])
 const BLOCK_HEAD = new Set(['result', 'param', 'type'])

@@ -18,19 +18,11 @@ import { clearFlowRanges, tagFlowRanges } from './flow-range.js'
 import { rewriteBy, immediate, WALK, HELPERS, LOADS } from './rules.js'
 import { IR_FULL, irSize } from '../growth.js'
 import { joinByteLoads } from './byte-reads.js'
+import { TESTS } from './op-sets.js'
 const TWO_63 = 2 ** 63
 
 const MEMOP = /^[fi](32|64)\.(load|store)(\d+(_[su])?)?$/
 const UNDEF_BITS = atomNanHex(2)
-
-// wasm comparison ops — each yields an i32 that is exactly 0 or 1.
-const BOOL_RESULT_OPS = new Set([
-  'i32.eqz', 'i64.eqz',
-  'i32.eq', 'i32.ne', 'i32.lt_s', 'i32.lt_u', 'i32.gt_s', 'i32.gt_u', 'i32.le_s', 'i32.le_u', 'i32.ge_s', 'i32.ge_u',
-  'i64.eq', 'i64.ne', 'i64.lt_s', 'i64.lt_u', 'i64.gt_s', 'i64.gt_u', 'i64.le_s', 'i64.le_u', 'i64.ge_s', 'i64.ge_u',
-  'f32.eq', 'f32.ne', 'f32.lt', 'f32.gt', 'f32.le', 'f32.ge',
-  'f64.eq', 'f64.ne', 'f64.lt', 'f64.gt', 'f64.le', 'f64.ge',
-])
 
 /**
  * `f64 ± (cond ? 1 : 0)` → branchless f64 `select`, killing the i32↔f64 domain cross.
@@ -65,7 +57,7 @@ export function boolConvertToSelect(fn) {
     if (!Array.isArray(n)) return
     if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') {
       defCount.set(n[1], (defCount.get(n[1]) || 0) + 1)
-      const cmp = Array.isArray(n[2]) && BOOL_RESULT_OPS.has(n[2][0])
+      const cmp = Array.isArray(n[2]) && TESTS.has(n[2][0])
       defIsCmp.set(n[1], (defIsCmp.has(n[1]) ? defIsCmp.get(n[1]) : true) && cmp)
     }
   } })
@@ -73,7 +65,7 @@ export function boolConvertToSelect(fn) {
   for (const name of defCount.keys()) if (defIsCmp.get(name) && !params.has(name)) boolLocals.add(name)
 
   const isBool01 = (n) => Array.isArray(n) &&
-    (BOOL_RESULT_OPS.has(n[0]) || (n[0] === 'local.get' && boolLocals.has(n[1])))
+    (TESTS.has(n[0]) || (n[0] === 'local.get' && boolLocals.has(n[1])))
 
   // Pass 2 — bottom-up rewrite.
   const rewrite = (n) => {

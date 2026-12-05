@@ -18,18 +18,15 @@
  * @module optimize/tested-choices
  */
 import { liveSeq } from './liveness.js'
+import { BARRIERS, HEADER } from './op-sets.js'
 
 const isArr = Array.isArray
 // (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
-const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
-const HEADER = new Set(['export', 'param', 'result', 'local', 'type'])
 const CMPS = {
   eq: (a, b) => a === b, ne: (a, b) => a !== b, lt: (a, b) => a < b, gt: (a, b) => a > b, le: (a, b) => a <= b, ge: (a, b) => a >= b,
 }
 // the effects that keep a test whose answer is known: a write, a call, a trap
-const EFFECTS = new Set(['local.set', 'local.tee', 'global.set', 'call', 'call_indirect', 'call_ref', 'br', 'br_if', 'br_table', 'unreachable',
-  'block', 'loop', 'if', 'try', 'try_table', 'throw', 'return'])
-const effectful = (n) => isArr(n) && (EFFECTS.has(n[0]) || typeof n[0] === 'string' && (n[0].includes('.load') || n[0].includes('.store') || n[0].includes('div') || n[0].includes('rem') || n[0].includes('trunc_f'))) ||
+const effectful = (n) => isArr(n) && (BARRIERS.has(n[0]) || n[0] === 'local.tee' || typeof n[0] === 'string' && (n[0].includes('.load') || n[0].includes('.store') || n[0].includes('div') || n[0].includes('rem') || n[0].includes('trunc_f'))) ||
   isArr(n) && n.some((c, i) => i > 0 && effectful(c))
 
 /** The value of a float or integer literal, or null (a NaN's spelling is no number here). */

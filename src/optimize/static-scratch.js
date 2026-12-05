@@ -24,6 +24,7 @@ import { findBodyStart } from '../ir.js'
 import { accessOf, clone } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
 import { solveEffects } from './effects.js'
+import { INDIRECT } from './op-sets.js'
 
 // op → [bytes, the type of the value stored or loaded, sign-extending]
 const STORES = new Map([
@@ -39,7 +40,6 @@ const LOADS = new Map([
 ])
 const isAccess = op => typeof op === 'string' && (op.includes('.load') || op.includes('.store'))
 const BULK = new Set(['memory.copy', 'memory.fill', 'memory.init'])
-const OPEN_CALLS = new Set(['call_indirect', 'call_ref', 'return_call_indirect', 'return_call_ref'])
 const BRANCHES = new Set(['br', 'br_if', 'br_table', 'br_on_null', 'br_on_non_null', 'try_table'])
 const MASK64 = ['', '0xFF', '0xFFFF', '0xFFFFFF', '0xFFFFFFFF', '0xFFFFFFFFFF', '0xFFFFFFFFFFFF', '0xFFFFFFFFFFFFFF']
 const MASK32 = [0, 0xFF, 0xFFFF, 0xFFFFFF]
@@ -301,7 +301,7 @@ const forwardIn = (fn, bindings, mayStore) => {
     }
     for (let i = 1; i < n.length; i++) run(n[i], n, i, frozen)
     if (op === 'call' || op === 'return_call') { if (typeof n[1] !== 'string' || mayStore(n[1])) known = new Map(); return }
-    if (OPEN_CALLS.has(op) || BULK.has(op)) { known = new Map(); return }
+    if (INDIRECT.has(op) || BULK.has(op)) { known = new Map(); return }
     const a = privateAccess(n, bindings)
     if (!a || a.header) return
     if (a.store) {

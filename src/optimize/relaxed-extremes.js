@@ -54,12 +54,12 @@
  * @module optimize/relaxed-extremes
  */
 
+import { LISTS, HEADER } from './op-sets.js'
+
 const isArr = Array.isArray
 const EXACT = new Set(['f64x2.min', 'f64x2.max'])
 const RELAX = { 'f64x2.min': 'f64x2.relaxed_min', 'f64x2.max': 'f64x2.relaxed_max' }
 const LABELLED = new Set(['block', 'loop', 'if', 'try', 'try_table'])
-const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
-const HEADER = new Set(['export', 'param', 'result', 'local', 'type'])
 const NAN = '$__rnan', NEG_ZERO = '$__rnz'
 
 const isTree = (n) => isArr(n) && EXACT.has(n[0]) && n.length === 3

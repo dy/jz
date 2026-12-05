@@ -29,9 +29,9 @@ import { accessOf, deadTees, hasOp, inertFor, localGetCounts, resolveAddr, CONTR
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 import { isArr } from './vectorize/node-utils.js'
 import { addressOf, mayAlias } from './address.js'
+import { CALLS } from './op-sets.js'
 
 const NONE = new Set()
-const CALLS = new Set(['call', 'call_indirect', 'call_ref'])
 const STORE = /^(i32|i64|f32|f64|v128)\.store(8|16|32)?$/
 // (a slot: the sum's terms and the bytes' start)
 const slotOf = (a) => a.key == null ? null : `${a.key}|${a.at}`

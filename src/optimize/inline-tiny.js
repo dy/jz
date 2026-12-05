@@ -76,6 +76,7 @@
 import { inline, inlineOnce, propagate, mergeBlocks, vacuum, coalesceLocals } from 'watr/optimize'
 import { mathKernel } from './effects.js'
 import { IR_FULL, irSize } from '../growth.js'
+import { INDIRECT } from './op-sets.js'
 
 const isArr = Array.isArray
 const HEAD = new Set(['export', 'import', 'type', 'param', 'result', 'local'])
@@ -115,7 +116,6 @@ const retarget = (fns, names) => {
   for (const n of fns) for (let i = bodyStart(n); i < n.length; i++) walk(n[i])
 }
 
-const INDIRECT = new Set(['call_indirect', 'return_call_indirect', 'call_ref', 'return_call_ref'])
 
 /** Whether code calls only the `runtime`: no function of the program, no import, no indirect call. */
 const runtimeOnly = (x, runtime) => {

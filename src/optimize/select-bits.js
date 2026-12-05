@@ -45,11 +45,9 @@
  * @module optimize/select-bits
  */
 
+import { FLOAT_TESTS, TESTS } from './op-sets.js'
+
 const isArr = Array.isArray
-// (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
-const ORDERS = ['eq', 'ne', 'lt', 'gt', 'le', 'ge']
-const FLOAT_CMP = new Set(['f32', 'f64'].flatMap(t => ORDERS.map(o => `${t}.${o}`)))
-const ANY_CMP = new Set([...FLOAT_CMP, ...['i32', 'i64'].flatMap(t => ['eq', 'ne', 'eqz', 'lt_s', 'lt_u', 'gt_s', 'gt_u', 'le_s', 'le_u', 'ge_s', 'ge_u'].map(o => `${t}.${o}`))])
 const BITS = { f64: ['i64', 'i64.reinterpret_f64', 'f64.reinterpret_i64'], f32: ['i32', 'i32.reinterpret_f32', 'f32.reinterpret_i32'] }
 
 /** The float type `n` produces ('f64' | 'f32'), or null where it is no float or unknown. */
@@ -60,7 +58,7 @@ const floatType = (n, locals, globals) => {
   if (op === 'global.get') return BITS[globals.get(n[1])] ? globals.get(n[1]) : null
   if (op === 'select') return isArr(n[1]) && n[1][0] === 'result' ? (BITS[n[1][1]] ? n[1][1] : null) : floatType(n[1], locals, globals) ?? floatType(n[2], locals, globals)
   const t = op.slice(0, 4)
-  return (t === 'f64.' || t === 'f32.') && !FLOAT_CMP.has(op) ? op.slice(0, 3) : null
+  return (t === 'f64.' || t === 'f32.') && !FLOAT_TESTS.has(op) ? op.slice(0, 3) : null
 }
 
 const isConst = (n) => isArr(n) && typeof n[0] === 'string' && n[0].endsWith('.const')
@@ -76,9 +74,9 @@ const decidedByData = (c, fixed = isConst) => {
   if (c[0] === 'i32.and' && c.length === 3) {
     if (isConst(c[1]) === isConst(c[2])) return false
     const word = isConst(c[1]) ? c[2] : c[1]
-    return isArr(word) && !ANY_CMP.has(word[0])
+    return isArr(word) && !TESTS.has(word[0])
   }
-  return FLOAT_CMP.has(c[0]) && c.length === 3 && !fixed(c[1]) && !fixed(c[2]) && !sameRead(c[1], c[2]) && !sameRead(c[2], c[1])
+  return FLOAT_TESTS.has(c[0]) && c.length === 3 && !fixed(c[1]) && !fixed(c[2]) && !sameRead(c[1], c[2]) && !sameRead(c[2], c[1])
 }
 
 // the locals `n` writes

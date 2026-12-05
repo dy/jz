@@ -30,17 +30,14 @@
  */
 import { liveSeq } from './liveness.js'
 import { nodeKey, nodeEqual } from '../ast.js'
+import { BARRIERS, LISTS, HEADER } from './op-sets.js'
 
 const isArr = Array.isArray
 // (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
-const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
 const TESTS = new Set(['f64.lt', 'f64.gt', 'f64.le', 'f64.ge', 'f64.eq', 'f64.ne'])
 const LANEWISE = new Set(['f64.add', 'f64.sub', 'f64.mul', 'f64.div', 'f64.min', 'f64.max',
   'f64.neg', 'f64.abs', 'f64.sqrt', 'f64.ceil', 'f64.floor', 'f64.trunc', 'f64.nearest', ...TESTS])
 const JOINS = { 'i32.or': ['v128.or', 'v128.any_true'], 'i32.and': ['v128.and', 'i64x2.all_true'] }
-const BARRIERS = new Set(['call', 'call_indirect', 'call_ref', 'return_call', 'return_call_indirect', 'return_call_ref', 'global.set', 'local.set',
-  'br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'block', 'loop', 'if', 'try', 'try_table'])
-const HEADER = new Set(['export', 'param', 'result', 'local', 'type'])
 /** The tests a tree holds at the least for its pairs to take vectors. */
 export const MIN_TESTS = 4
 

@@ -27,9 +27,9 @@ import { DBG_INVARIANTS } from '../debug.js'
 import { leftLabels } from '../ir.js'
 import { globalBaseAliases, memGlobal } from './globals.js'
 import { HEADER_STORE_FREE, headerStore } from './address.js'
+import { INDIRECT } from './op-sets.js'
 
 const isArr = Array.isArray
-const INDIRECT = new Set(['call_indirect', 'call_ref', 'return_call_indirect', 'return_call_ref'])
 const THROWS = new Set(['throw', 'rethrow', 'throw_ref'])
 const LEAVES = new Set(['return', 'return_call', 'return_call_indirect', 'return_call_ref'])
 

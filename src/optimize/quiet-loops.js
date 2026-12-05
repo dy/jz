@@ -47,6 +47,8 @@
  * @module optimize/quiet-loops
  */
 
+import { INDIRECT } from './op-sets.js'
+
 const isArr = Array.isArray
 const ALLOCATORS = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 // The reset log's saves (core/durable-log.js): a container's first store of a
@@ -56,7 +58,6 @@ const ALLOCATORS = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
 // saves its arrays once ahead of itself, emit/control-flow.js).
 const LOGS = new Set(['$__durable_arr_snap', '$__durable_obj_snap', '$__durable_tbl_snap', '$__durable_words_snap'])
 const HANDLERS = new Set(['try', 'try_table', 'catch', 'catch_all', 'catch_ref', 'catch_all_ref', 'delegate'])
-const INDIRECT = new Set(['call_indirect', 'call_ref', 'return_call_indirect', 'return_call_ref'])
 const DIRECT = new Set(['call', 'return_call'])
 const TEXT_HANDLER = /\((?:try|try_table|catch|catch_all|delegate)\b/
 const TEXT_RAISES = /global\.set\s+\$__heap(?![\w.])|\b(?:call_indirect|call_ref|return_call_indirect|return_call_ref)\b|\(import\b/

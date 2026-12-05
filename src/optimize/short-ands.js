@@ -17,25 +17,20 @@
  *
  * Judged where the second operand holds two float tests or more; an `and` of two single
  * tests (a range, `lo <= x && x <= hi`) stays one word, which measured no slower. The
- * second operand writes nothing, so running it only where the first holds changes no value;
+ * second operand is quiet (op-sets.js: it writes, calls and leaves nothing), so running it
+ * only where the first holds changes no value;
  * both are tests (0 or 1), so the `else` arm's 0 is the `and`'s own. In the program's
  * functions alone (`user`): an `and` of the runtime's is one its author wrote as it stands.
  *
  * @module optimize/short-ands
  */
+import { FLOAT_TESTS, TESTS, quiet } from './op-sets.js'
+
 const isArr = Array.isArray
-// (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
-const FLOAT_TESTS = new Set(['f64.eq', 'f64.ne', 'f64.lt', 'f64.gt', 'f64.le', 'f64.ge', 'f32.eq', 'f32.ne', 'f32.lt', 'f32.gt', 'f32.le', 'f32.ge'])
-const WORD_TESTS = new Set(['i32.eqz', 'i64.eqz', 'i32.eq', 'i32.ne', 'i32.lt_s', 'i32.lt_u', 'i32.gt_s', 'i32.gt_u', 'i32.le_s', 'i32.le_u', 'i32.ge_s', 'i32.ge_u',
-  'i64.eq', 'i64.ne', 'i64.lt_s', 'i64.lt_u', 'i64.gt_s', 'i64.gt_u', 'i64.le_s', 'i64.le_u', 'i64.ge_s', 'i64.ge_u'])
 const JOINS = new Set(['i32.and', 'i32.or'])
-// what the second operand may not do, since it no longer runs every time: write, call, leave
-const WRITES = new Set(['local.set', 'local.tee', 'global.set', 'call', 'call_indirect', 'call_ref', 'return_call', 'br', 'br_if', 'br_table', 'return',
-  'unreachable', 'throw', 'memory.grow', 'memory.copy', 'memory.fill', 'block', 'loop', 'if', 'try', 'try_table'])
 
 /** A value that is 0 or 1: a comparison, or tests joined. */
-const test = (n) => isArr(n) && (FLOAT_TESTS.has(n[0]) || WORD_TESTS.has(n[0]) || JOINS.has(n[0]) && n.length === 3 && test(n[1]) && test(n[2]))
-const quiet = (n) => !isArr(n) || !(WRITES.has(n[0]) || typeof n[0] === 'string' && n[0].includes('.store')) && n.every(quiet)
+const test = (n) => isArr(n) && (TESTS.has(n[0]) || JOINS.has(n[0]) && n.length === 3 && test(n[1]) && test(n[2]))
 const floatTests = (n) => { if (!isArr(n)) return 0; let k = FLOAT_TESTS.has(n[0]) ? 1 : 0; for (let i = 1; i < n.length; i++) k += floatTests(n[i]); return k }
 
 /** Run the second half of each such `and` where the first holds, in the program's functions of `ast` (a module). */

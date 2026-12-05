@@ -34,11 +34,11 @@
  */
 import { constText } from '../ast.js'
 import { leavesTo } from '../ir.js'
+import { INDIRECT } from './op-sets.js'
 
 const isArr = Array.isArray
 // what changes a value a load named
 const memWrite = (op) => typeof op === 'string' && (/^(i32|i64|f32|f64|v128)\.(store|atomic)/.test(op) || op.startsWith('memory.') || op.startsWith('table.'))
-const INDIRECT = new Set(['call_indirect', 'call_ref', 'return_call_indirect', 'return_call_ref'])
 const STORE_LOAD = { 'i32.store': 'i32.load', 'i64.store': 'i64.load', 'f32.store': 'f32.load', 'f64.store': 'f64.load' }
 const LOAD = /^(i32|i64|f32|f64|v128)\.load/
 const UNKEYED = new Set(['call', 'call_indirect', 'call_ref', 'block', 'loop', 'if', 'br', 'br_if', 'br_table', 'return', 'unreachable',
