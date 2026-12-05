@@ -160,6 +160,7 @@ const TESTS = [
   'record-lanes',
   'nullable-arrays',
   'chosen-calls',
+  'closure-families',
   'loop-fields',
   'absent-member',
   'mixed-read',
