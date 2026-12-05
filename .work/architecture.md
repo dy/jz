@@ -7183,6 +7183,77 @@ A second analog, of Havlak's loop recognition (`probe/k2-havlak.js`: blocks and 
 - The havlak analog is to be rewritten until it reads as the lane does, or the lane's figure stays unexplained.
 - The landing before's open items stand.
 
+## The land-c51 landing: a store's barriers answer in one call; the inline form withdrawn on x64; the default level's words on x64 (2026-12-05)
+
+Ten commits, the integrator's, on the land-c50 head `04772d669`: `6b436d6c7` (the loop set), `166e7fa16` (the helper and the reset log's last field), `c79365a44` (a test's count of a store's questions), `8a20ade1c` (the number asked at the store), `3b70447cd` (the changelog's figures), `8c1d70c7a`, `3ffebdd2d`, `e32cfc89e` and `36849dbbe` (one test case, made to fail a mutant) and this record. The rule the record before named as the one to try, from phase 12's own line ("a pointer store's tests only where the value may be a pointer").
+
+### What it was
+
+A store of a value that is no number into a receiver called `__esc_new` (was the value made by a running call), then `__esc_val` (lower the escape flag to the receiver, and where the log is kept and the receiver is a way in, log it, `__root`); a store of a pointer into an object the module made at its start called `__durable_obj_snap` for the reset's log, which tested its bitmap. The scheduler analog of the record before made 2.5, 1.4 and 1.0 of them a turn, and after the first of each nothing changed.
+
+### What landed
+
+- **`__esc_put(v, r)` and `__esc_put_elem`, one call in place of the pair** (module/core.js `putOf`; src/compile/emit/dispatch.js `whereNew`, where the lowering is a call of `__esc_val` or `__esc_elem`). The store asks one thing itself, by one test: a number names no memory, and makes no call. The helper then answers first what a test or two can. A value made no later than its receiver opens no way in: every reader of the flag and of the log asks of a mark whether memory below it took a value made at or above it (a frame's release, `esc >= save`; a loop's release of its iterations, `esc >= mark`; the walk from the log's receivers through what lies above the line), and no mark lies above the receiver and at or below the value. And a receiver the flag already stands at or below, which is no way in or is the one the log took last, has nothing to be told: `__esc_val` would change nothing, by its own tests on the same globals. Neither is asked of the host's receiver, which takes the flag to zero. Then the exact pair. A store that may also allocate (a receiver of unknown kind, a key that may be new) lowers as before where it did, and asks by the one call where it did not. The site is shorter than it was.
+- **The reset's log answers at once for the field it was asked last** (`__durable_obj_last`, in `__durable_obj_snap`: set there, cleared by the reset with the bitmap): the form its tables have (`__durable_tbl_last`).
+- Where the ranges prove the value a number the store's own test folds, and the call with it: nothing new in the optimizer (test/int-narrow.js holds it).
+- Tests: test/frame-effects.js, three (ten programs that file what they make, each read back against Node after the memory around it is reused, at every level and with the log off: one old receiver stored again and again; two by turns; a value made before its receiver, and one made after; a receiver the caller made, filled by a callee in a frame of its own; records made before a loop that releases its iterations; a receiver a local alone holds through such a loop, an older one stored first; receivers of two layouts; a list through old and new nodes; a queue passing packets between tasks older and younger than they. A host's object that keeps what it is handed. A reset that takes back a field stored again in a later round, and a round of one store); test/int-narrow.js, one (the store's test folded for a proven number).
+- The set `bench/_loops/toint.mjs` for the loop probe (below).
+
+### The inline form, built first and withdrawn
+
+I first wrote the same three questions inline at the store, behind a pass (`settledStores`), with the helpers called only where they held. On the M4 it read well: the scheduler analog 1.73 ms to 1.475, the towers analog 157.7 us to 126.8, threeanim 1.084 and arraydowngrade 1.064 times faster, watr 1.018, sixteen cases 50 KB larger at `'speed'`. **On x64 it bought nothing and cost the two parsers** (bench-probe 47496113023, an EPYC 7763, seven paired rounds against main's build on the same machine, jz's time over main's): arraydowngrade 1.000, threeanim 1.000, mapobj 1.003, webaudio 1.007, **watr 1.034** (every round 1.004 to 1.049), **jessie 1.041** (1.014 to 1.066). The landing check also refused it at the listings: eight keyed count cells of the data forms read 7,196 ops more each (a call read as one op had become a test read whole; their time, measured, was unmoved). About 25 ops at every pointer store is what optimize/inline-tiny.js's head records of the same shape: the callers grow and the engine's inliner has less room. Withdrawn, never pushed to main. The helper form has no switch and no inline test, and reads on that machine (bench-probe 47499758972, the same six cases): watr 1.005, jessie 0.997, arraydowngrade 1.001, threeanim 1.001, mapobj 0.999, webaudio 1.009, each within its rounds.
+
+### Not done, and why
+
+A refinement by the value's age against a loop's floor (`__ibase`) would skip the log for a value made before the loop. It is unsound as the floor stands: an inner loop leaves `__ibase` above an outer loop's mark, and a value made between the two, stored into a receiver below the outer mark, is a way in the outer loop's release needs. Not written.
+
+### Measured (an Apple M4, quiet; `'speed'`; this tree and main twice each in turn)
+
+- The scheduler analog (tools `probe/k2-richards.js`): 1.739 ms a pass to 1.446 (1,741 and 1,738 us against 1,445 and 1,447): 3.48 times Node to 2.92.
+- The towers analog (`probe/k2-towers.js`): 156.9 us to 141.6 (4.2 times Node to 3.8). The first cut of the helper, with the value's age and no question of the receiver, made it 1.15 times SLOWER (179.6 us): a disk pushed onto an older pile is a younger value, and it then paid a call more than before. The receiver's question is in the helper for that.
+- The listings against main (committed with the change): the data forms' rec/spread reads 2,570 ops to 2,313 and 19,532 to 19,275, rec/box at `'speed'` one call more and its ops gap gone, no cell more ops; the ratchet's condref 190,336 ops to 190,391, entered 2,272 to 2,294 (the number's test an element); rows of the silent cliffs' listing by function.
+- The corpus (the landing check's bytes against main; each moved case built by both trees at `'speed'` and timed in seven paired rounds, tools `own/pair-moved.sh`; x64 by bench-probe 47505898250 on an EPYC 9V74 and 47505900253 on an EPYC 9V45, seven paired rounds against main's build on the same machine): thirteen cases move, 6,181 bytes in all at `'size'` and 4,028 at `'speed'` (the number's test at each store; webaudio 1,899 and -493, threecull 927 and 1,094, threegeom 859 and 1,012, threeanim 597 and 656, threescene 597 and 655, watr 329 and 439, jessie 219 and 242, stdlib-dists 194 and 258, async 178 and 204, stringify 111 and 45, arraydowngrade 104 and -246, decode-qoa 88 and 81, movavg 79 and 81). Main's time over this tree's on the M4: threeanim 1.090, threecull 1.030, jessie 1.014, watr 1.009, async 1.008, decode-qoa 1.005, movavg 1.004, threescene 1.002, stdlib-dists 1.000, webaudio 1.000, threegeom 0.998, arraydowngrade 0.995, stringify 0.995. This tree's time over main's on x64: stdlib-dists 0.990, decode-qoa 0.991, watr 0.992, async 0.994, movavg 0.997, threegeom 0.999, threecull 1.000, threescene 1.000, arraydowngrade 1.000, threeanim 1.003, jessie 1.005, webaudio 1.009, stringify 1.014 (its rounds 0.996 to 1.031). **So the corpus is unmoved on x64 and two cases gain on the M4; what gains everywhere measured is the object programs the corpus does not hold.**
+
+### A tool's count taken back
+
+The record before said the scheduler analog ran 70.9 M wasm instructions a pass, 34.9% of them in four barrier helpers. `probe/wat-dyn.mjs` adds a function body's whole count as the body is entered, so a helper that returns at its first test is counted as if it ran through. Those helpers return early most of the time: their share was an upper bound, and I read it as a count. What stands from that record is what was timed: the profile's 19.5% in the four helpers, and the passes' switches. The tool's head says so now.
+
+### Mine, in the making of it
+
+- The inline form: I measured it on one processor and built its tests, its mutants and its record before I had read it on the other. The x64 probe is twenty minutes and I ran it last.
+- I edited the emitter while the self-compile gate of the same background chain was building from that tree. That run's result is of no head; the gate was run again on the head that lands.
+- I staged with `git add -A` and paths once; the harness refused it. The rule is files by name.
+- The helper form's first chain went red on a test of frame-effects that counts `__esc_new` in a function's text: I had run the three new tests and the quick tier after the redesign, not the file. It counts the one call too now.
+- I wrote the refinement by a loop's floor in my head as the next step before I checked it against two nested loops. It is the unsound one above.
+- The helper form's second cut asked the number inside the helper. threegeom then ran 7% longer on the M4 (2,295 us to 2,453, three runs of seven and nine rounds), with its three kernels' text unchanged and eighteen setters changed: a setter of unknown kind handed numbers called a helper larger than `__esc_new`, which the engine had inlined and no longer did (my reading of it; the count of calls is the same). With the number asked at the store the case reads 1.001. Found by timing every case whose bytes moved; I had first timed six.
+- I wrote a fold for a put of a proven number into the narrowing pass, then found the ranges already fold the store's own test: the fold is out.
+
+### The mutants
+
+`own/mutate-put.py` under the tools directory, 15, against test/frame-effects.js whole. Nine fail: the reset keeping its last field, the log asked for every field but the last, the value's age inverted, the receiver's test against the flag inverted, a receiver at or above the flag returning whether or not it is a way in, the log's last entry inverted, a loop's floor left out of the way in, only a number asked, the arms of a store that may allocate swapped. Five pass and are sound, each only more work: the helper never noting its field, a value stored into itself asked, the value's age not asked, a number not answered at the store, a value lowered without being asked whether a call made it (no test holds that a frame restores after such a store: a test of precision is owed). One passes and is not killed: the host's receiver asked as the module's own (Open).
+
+The mutant of a loop's floor passed three versions of its case before the fourth failed it, and each taught what the case had not held: the last store was followed by no release; the stored value was a call's result, inlined to a literal, which lowers without asking; the walk from the log keeps every block below the highest it reaches, and the value was below the older receiver's. In the case as landed the older receiver's value is the one made first.
+
+### The check
+
+On `8a20ade1c`: the core suite's default leg whole, 7,981 tests; the landing check against main `04772d669`, green in 12.7 minutes (the listings unmoved, the two touched files under the levels and under WASI, the bench's bytes as above, 57 cases against AssemblyScript's size with none past a band); the self-compile gate, 89. `3b70447cd` after it changes the changelog alone, and the four commits after that one case of test/frame-effects.js: the file on the four legs at `36849dbbe`, 80 each.
+
+The battery on `8a20ade1c`, pushed as a probe: test 47505896939, 33 jobs green and `claims` red, as on main; self-compile 47505897084, test262 47505897046 and examples-perf 47505896971 green. The probe's head before it (`c79365a44`, the helper asking the number itself) read the same: test 47501266911. main's own battery on the landing before (`04772d669`): test 47488611023, `claims` alone red; self-compile 47488610994, test262 47488610974, examples-perf 47488610961 and pages 47488610970 green; the bench gate 47488610989, 319 of 320 by the Porffor evidence's age, with the fuzz program of seed 18 at 4.50 times V8 this time (the default level's words, below), ulam 0.90 and lenia 0.87, informational there.
+
+### The default level's words on x64 (measured, not changed)
+
+The record before filed a fuzz program at 4.38 times V8 on CI's x64 as open. Measured (the set `bench/_loops/toint.mjs`; loop-probe 47488910277 on a Xeon Platinum 8573C, ns an element, the least of five rounds, level 2 and `'speed'` of main): `acc + ((i - p) | 0)` 4.763 and 0.993; `acc + (((p + i) | 0) >>> (q & 7))` 4.860 and 1.065; `out[i] = (x[i] * g) | 0` 0.857 and 0.578; `out[i] = (x[i] + 0.5) | 0` 0.883 and 0.582; `h = (h * 31 + (x[i] | 0)) | 0` 2.494 and 1.131. **The default level runs these five loops 4.8, 4.6, 1.5, 1.5 and 2.2 times as long as the speed tier on x64.** With the speed tier's guard of ToInt32 turned on at level 2 alone (a probe commit, not landed): 1.538, 4.846, 0.854, 0.882, 1.328, so the guard is part of it and not all. On the M4 that guard makes the first loop 1.44 times slower at level 2 (0.376 to 0.542) and leaves the rest. 58 switches differ between level 2 and `'speed'`.
+
+To the owner: what `jz(src)` with no option gives is the level every reader of the README's figures runs, and no lane of the bench times it. Either the default becomes the speed tier's code, or the default level takes, one by one and timed on both processors, the speed tier's switches that cost time on x64. I recommend the first.
+
+### Open
+
+- The owner's decision above.
+- The scheduler analog stands at 2.9 times Node after this. What is left is spread: a call through a field a turn (a third of jz's own time in the variant that has none, a quarter of V8's), the truth tests of a boxed flag, the tests of a receiver's presence, the frames of `queue` and `append`.
+- Two mutants of the host's test are not killed: taking the host's receiver for the module's own answers wrongly only where a host handle's number is at or above a heap address, tens of thousands of live handles, and the host copies what a store hands it. The test stays: it keeps the flag going to zero where it did.
+- The havlak analog still does not read as the lane does.
+- The landing before's open items stand.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

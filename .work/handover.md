@@ -1816,3 +1816,21 @@ Node's), `probe/kernel-wat.mjs` (named functions' text, indented), `probe/prof-k
 `--ops=$fn --per=n` the opcodes one function runs a turn, through `probe/wat-ops.mjs`), `probe/pass-time.mjs` (an
 export's time with each switch of a level flipped alone), `own/mutate-shortands.py` (the pass's 21 mutants).
 `probe/time-kernel.mjs`, `prof-kernel.mjs` and `dyn-kernel.mjs` take a level or the optimize settings as JSON.
+
+## Branches of the land-c51 landing (2026-12-05)
+
+```
+36849dbbe put      the store's barriers as one call (`__esc_put`), the reset log's last field, the fold of a put of a
+                   Number, the loop set `bench/_loops/toint.mjs`. Pushed as origin/probe/put (the battery, and the x64
+                   timing bench-probe 47499758972). Deleted with its worktree and the probe.
+5f54fd535 settled  the inline form of the same questions (pass `settledStores`), withdrawn on its x64 reading
+                   (bench-probe 47496113023: watr 1.034 and jessie 1.041 times main's time). Never on main. Deleted.
+0aaf0fab7 int32    the loop set and a probe commit turning the speed tier's ToInt32 guard on at level 2
+                   (loop-probe 47488910277). The set landed through `put`; the probe commit did not. Deleted.
+976f13799 barrier  the first work on the inline form, carried into `settled` as one patch. Deleted.
+```
+
+Tools kept under the tools directory: `own/mutate-put.py` (the helper form's 15 mutants), `own/mutate-barrier.py`
+(the inline form's, for the record), `own/pair-moved.sh` (every case of a switch scan timed in paired rounds),
+`own/switch-bytes-each.sh` (now skips the self-compile case), `probe/k-keycount.js` (two keyed count cells of the data
+forms as kernels). `probe/wat-dyn.mjs` says in its head that it overcounts a function that returns early.
