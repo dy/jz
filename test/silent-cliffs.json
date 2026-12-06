@@ -41,8 +41,7 @@
   "typed_idx_tagged?": 1
  },
  "decode-tta/~closure4": {
-  "arr_prop?": 4,
-  "typed_idx?": 4
+  "arr_prop?": 4
  },
  "decode-wav/__Float16Array": {
   "typed_get_idx": 2
@@ -138,8 +137,7 @@
   "typed_get_idx": 2
  },
  "polytri/appendRange": {
-  "arr_prop?": 10,
-  "typed_idx?": 4
+  "arr_prop?": 10
  },
  "polytri/signedArea": {
   "arr_prop?": 2
@@ -148,8 +146,7 @@
   "arr_prop?": 2
  },
  "polytri/decomposePolygon2Quick": {
-  "arr_prop?": 8,
-  "typed_idx?": 8
+  "arr_prop?": 8
  },
  "stdlib-dists/ibetaInvImp": {
   "cmp?": 4,
@@ -906,8 +903,7 @@
  },
  "webaudio/~closure16": {
   "arr_prop?": 2,
-  "to_num?": 3,
-  "typed_idx?": 2
+  "to_num?": 3
  },
  "webaudio/ChannelMixing.identityProcess": {
   "to_num?": 1,
@@ -1021,7 +1017,6 @@
  "webaudio/AudioScheduledSourceNode._tick.s0": {
   "arr_prop?": 1,
   "to_str?": 2,
-  "typed_idx?": 1,
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 2
  },
