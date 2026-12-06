@@ -163,6 +163,7 @@ const TESTS = [
   'chosen-calls',
   'closure-families',
   'construction-sites',
+  'present-elements',
   'receiver-args',
   'loop-fields',
   'absent-member',

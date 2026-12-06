@@ -839,6 +839,12 @@ export function summaryQueries(facts, internal = false) {
         const k = kindOfExpr(node)
         return tagOf(k) === K.ARRAY && tagOf(core(elemOf(k))) === K.NUMBER
       },
+      // The array's every element is a box of a present value (a string, an object, an array, a function, a
+      // Boolean): no hole, no stored undefined or null, and no Number or BigInt, whose bits are their own.
+      arrayPresentElemsOfExpr: node => {
+        const k = kindOfExpr(node), e = elemOf(k)
+        return tagOf(k) === K.ARRAY && (e & TAGS) !== 0 && (e & (NULL_BITS | bitOf(K.NUMBER) | bitOf(K.BIGINT))) === 0
+      },
       arrayElemSidOf: name => { const k = readKind(name); if (tagOf(k) !== K.ARRAY || paramOf(k) === UNKNOWN) return null; const e = elemOf(k); return tagOf(e) === K.OBJECT && !isNullable(e) && publicSid(e) !== UNKNOWN ? publicSid(e) : null },
       /** The name's value is read as a string somewhere it flows: through a copy, a call, a sum. */
       // The count a typed array binding of one definition holds for its life (index.js typedShapeOf).

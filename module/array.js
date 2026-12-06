@@ -1619,6 +1619,9 @@ export default (ctx) => {
           ['then', hit],
           ['else', throwing ? throwTypeErrorIR() : undefExpr()]], 'f64')
         if (throwing && dense) rd.presentRead = true
+        // A hit of an array whose every element is present is no missing value: a specialized
+        // loop's copy, which leaves at the miss, drops the tests of it (optimize/specialize.js).
+        else if (!throwing && ctx.summary?.at(ctx.func.current)?.arrayPresentElemsOfExpr(arr) === true) rd.presentHit = true
         rd.elemKey = `$${idxI32}`
         // Same number|undefined contract as the typed checked read — but ONLY
         // when the elements are PROVEN numeric (arrayElemValType): a plain

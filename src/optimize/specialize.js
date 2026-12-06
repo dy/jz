@@ -61,7 +61,7 @@ import { integerPlan } from './int-narrow.js'
 import { plainNaN, conditional, boundOf, boxBits, constBits, LIMIT } from './int-range.js'
 import { mathKernel } from './effects.js'
 import { IR_FULL, kernelLoopIR } from '../growth.js'
-import { TOMB_NAN } from '../../layout.js'
+import { TOMB_NAN, atomNanHex, ATOM } from '../../layout.js'
 
 const isArr = Array.isArray
 const isLabel = s => typeof s === 'string' && s[0] === '$'
@@ -179,6 +179,26 @@ const forNumber = n => {
   if (op === 'call') return n.length === 3 && /^\$__is_(str_key|nullish|null|object)$/.test(n[1]) && bitsOf(n[2], null) != null ? 0 : null
   return null
 }
+// A test of a local for a missing value (the null box, the undefined box, or
+// either): the read of the local it tests, a `local.get` or the `local.tee`
+// that sets it, or null.
+const NULL_BOX = BigInt(atomNanHex(ATOM.NULL)), UNDEF_BOX = BigInt(atomNanHex(ATOM.UNDEF))
+const missingOf = n => {
+  if (!isArr(n) || n.length !== 3) return null
+  if (n[0] === 'i32.or') { const a = missingOf(n[1]), b = missingOf(n[2]); return a && b && b[0] === 'local.get' && a[1] === b[1] ? a : null }
+  const box = n[0] === 'i64.eq' ? constBits(n[2]) : null
+  if (box !== NULL_BOX && box !== UNDEF_BOX) return null
+  const of = isArr(n[1]) && n[1][0] === 'i64.reinterpret_f64' && n[1].length === 2 ? n[1][1] : n[1]
+  return readOf(of) != null ? of : null
+}
+// A value that is no missing one: an element read marked so (`presentHit`,
+// module/array.js) that left at its miss, a local of `held` (the ones that hold
+// one), the bits of either, a block whose value it is.
+const presentValue = (v, held) => isArr(v) && (v.present === true || v[0] === 'local.get' && held.has(v[1]) ||
+  v[0] === 'i64.reinterpret_f64' && v.length === 2 && presentValue(v[1], held) ||
+  v[0] === 'block' && v.length > 2 && !isLabel(v[1]) && presentValue(v[v.length - 1], held))
+// (a local written where the walk does not follow the order of the writes holds a present value no longer)
+const forget = (n, st) => { if (st.present.size && isArr(n)) { if (n[0] === 'local.set' || n[0] === 'local.tee') st.present.delete(n[1]); for (let i = 1; i < n.length; i++) forget(n[i], st) } }
 // Whether the arm calls the runtime where it runs: a call under a conditional
 // of its own is that conditional's.
 const runtime = n => (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && n[1].startsWith('$__') && !quiet(n[1])
@@ -479,7 +499,7 @@ export function specializeLoops(fn, left = null) {
     // which every way to the read passes. The targets are the stretches a
     // read left.
     const targets = new Map()
-    const stretchAt = (stmt, path, list) => ({ stmt, path, list, saves: new Map(), st: { dirty: false, must: new Set(), may: new Set(), exposed: new Set() } })
+    const stretchAt = (stmt, path, list) => ({ stmt, path, list, saves: new Map(), st: { dirty: false, must: new Set(), may: new Set(), exposed: new Set(), present: new Set() } })
     const placed = rg => {
       const chain = [...rg.path, rg.stmt].map(c => twin.get(c)), stmt = chain[chain.length - 1]
       let t = targets.get(stmt)
@@ -497,10 +517,12 @@ export function specializeLoops(fn, left = null) {
     }
     // What a stretch has done so far: whether it wrote memory or called out,
     // the locals every way through it wrote (`must`), the ones some way wrote
-    // (`may`), the ones it read that some way had not written (`exposed`).
-    const fork = st => ({ dirty: st.dirty, must: new Set(st.must), may: new Set(st.may), exposed: new Set(st.exposed) })
+    // (`may`), the ones it read that some way had not written (`exposed`), and
+    // the ones a statement of it set to a value that is no missing one (`present`).
+    const fork = st => ({ dirty: st.dirty, must: new Set(st.must), may: new Set(st.may), exposed: new Set(st.exposed), present: new Set(st.present) })
     const join = (st, a, b) => {
       st.dirty = a.dirty || b.dirty
+      st.present = new Set([...a.present].filter(x => b.present.has(x)))
       st.must = new Set([...a.must].filter(x => b.must.has(x)))
       st.may = new Set([...a.may, ...b.may])
       st.exposed = new Set([...a.exposed, ...b.exposed])
@@ -537,7 +559,7 @@ export function specializeLoops(fn, left = null) {
       const op = n[0], st = rg.st
       if (n.checkedNumRead === true) num = true
       if (n.holeNumRead === true) cell = true
-      if (op === 'loop') { st.dirty = true; return }   // (a loop inside a statement runs its writes more than once)
+      if (op === 'loop') { st.dirty = true; forget(n, st); return }   // (a loop inside a statement runs its writes more than once)
       if (op === 'local.get') { if (!st.must.has(n[1])) st.exposed.add(n[1]); return }
       if (op === 'if') {
         const read = checkedRead(n, cell)
@@ -550,6 +572,7 @@ export function specializeLoops(fn, left = null) {
           const load = canonOf(hit) ?? hit
           if (num && load[0] === 'f64.load') load.numberRead = true   // a typed element, where it is read at all
           holder[at] = ['block', ['result', read.type], by, hit]
+          if (n.presentHit === true) holder[at].present = true   // past the leave it is an element, and every element is present
           expr(hit, holder[at], 3, rg)
           return
         }
@@ -573,8 +596,9 @@ export function specializeLoops(fn, left = null) {
       if (found) { holder[at] = present(n, found, null, rg); return }
       const value = op === 'block' && (num || cell) ? n.length - 1 : 0
       for (let i = 1; i < n.length; i++) expr(n[i], n, i, rg, i === value && num, i === value && cell)
-      if (op === 'local.set' || op === 'local.tee') { st.must.add(n[1]); st.may.add(n[1]) }
+      if (op === 'local.set' || op === 'local.tee') { st.must.add(n[1]); st.may.add(n[1]); if (presentValue(n[2], st.present)) st.present.add(n[1]); else st.present.delete(n[1]) }
       else if (STORE.test(op) || calls(n)) st.dirty = true
+      else if (op === 'block' && isLabel(n[1])) forget(n, st)   // (a branch to its end arrives from where a write had not yet run)
     }
     // A cell of an array of Numbers read in the copy (`cellRead`): its address
     // (whose own reads leave first), the load, and a leave where the cell holds
@@ -596,6 +620,10 @@ export function specializeLoops(fn, left = null) {
     const branch = (n, rg, seq) => {
       const { test, then, otherwise } = conditional(n)
       expr(test, n, n.indexOf(test), rg)
+      // A test of a present value for a missing one never holds: with no other
+      // arm, the conditional is what its test sets.
+      const of = !otherwise && n.length === 3 ? missingOf(test) : null
+      if (of && rg.st.present.has(of[1])) { n.length = 0; if (of[0] === 'local.tee') n.push('local.set', of[1], of[2]); else n.push('nop'); return rg }
       // (the checked twin of a loop the emitter versioned is the third case:
       // where the extents fail, the loop as written runs it. The arm it leaves
       // in the copy is as fast in the loop as written: no copy is worth it alone)
