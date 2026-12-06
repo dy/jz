@@ -1869,3 +1869,15 @@ d0be681d7 site     a member call through several construction sites hands each s
                    origin/probe/loops/site (the battery, one head). Deleted with its worktree and the probe.
 bd67ac5b0 release-1.0   as before: the owner's to delete.
 ```
+
+## Branches of the land-c55 landing (2026-12-06)
+
+```
+951b712aa news     wrong answers on main: a store through a receiver the summary cannot name reaches every object
+                   it may (a member's receiver is the sites the summary lost; Object.assign and Object.defineProperty
+                   onto such a target; a descriptor's nullish value; a member read as a value): summary/index.js
+                   familyOf, storeThrough; test/unnamed-receivers.js. Pushed as origin/probe/loops/news (the battery,
+                   two heads; bench-probe 47592625297). Deleted with its worktree and the probe.
+          (kept)   tools/keep/news-first-cut.patch: a `new` a construction site by its own call, the rule after this.
+bd67ac5b0 release-1.0   as before: the owner's to delete.
+```

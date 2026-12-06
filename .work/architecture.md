@@ -7405,6 +7405,69 @@ After land-c53 the analog's profile read: the scheduler's loop 38% of the module
 - The analog at 2.3 times Node. Its profile now: the scheduler's loop 38%, the four closures 31%, `queue` 16%, the store's helper 9%, `append` 6%.
 - land-c53's open items stand: a tagged call the table dispatch declines, a function declared by name as a family's member, a form of its own for a closure's body all of whose calls are direct.
 
+## The land-c55 landing: wrong answers on main, a store through a receiver the summary cannot name (2026-12-06)
+
+Three commits, the integrator's, on the land-c54 head `f1455b635`. The owner's answers to the three questions of the report before: "1 ok, 2 keep as tests level, 3 ok." So the default stands as built (the speed tier's code with JavaScript's float results and no relaxed SIMD), and level 2 stays the tests' second level; both are in "Decisions taken".
+
+### What was wrong: main answered wrong
+
+Found while cutting the next rule (a `new` a construction site by its own call, set aside: tools/keep/news-first-cut.patch), which makes two sites of one class the common case. Two objects of one class made by two `new` in one function are two construction sites of one layout already. A store that reached them through `boxes[c]`, `c` the host's, was not seen by a read of the other object by its name:
+
+```js
+class Box { constructor(v) { this.v = v }
+  put(a, i) { this.v = a[i] } }
+const buf = new Float64Array(2)
+export let run = (c, i) => {
+  const b0 = new Box(1), b1 = new Box(2), boxes = [b0, b1]
+  boxes[c].put(buf, i)
+  return (b1.v === undefined ? 1 : 0) + (typeof b1.v === 'number' ? 10 : 0)
+}
+```
+
+`run(1, 5)` answered 10 where Node answers 1: `typeof b1.v === 'number'` was folded at compile time. Five causes, each a wrong answer on main:
+
+- **A class member reached through such a receiver** (a call, an optional call, a setter, an inherited member, a helper's parameter, a closure the member makes) took for its receiver each layout's own id, which names the layout's first site alone (`familyOf` over `sidsOfBrand`).
+- **`Object.assign` onto a target of no nameable shape** escaped the target and the sources and stored nothing.
+- **`Object.defineProperty` onto such a target**, by a literal key or a computed one: the same.
+- **`Object.defineProperty(o, k, { value })`** read the descriptor's value without its null and undefined: a field given either stayed the number its literal held, on an object of known shape too.
+- **A member read as a value through such a receiver and then called** (`const m = boxes[c].put; m.call(…)`) kept its bound form in the summary's sight, and no call of the value reached it.
+
+### What landed
+
+- **A member's receiver through an unnameable receiver is the objects the summary lost sight of** (src/summary/index.js `familyOf`): the construction sites of its classes that are lost. Every flow into a value of no nameable shape loses its object's site (`loseShape`), which is what a store through such a receiver already assumes (`poisonProp`). Where none of its classes' sites is lost, the member is not called through the receiver.
+- **The member store is one function over kinds** (`storeThrough`: `recv.prop = v` by the receiver's kind), which the assignment and the two builtins use; the computed store through an object beside another kind is `storeWildThrough`. `Object.assign` onto any other target stores each slot of a source of known shape under its name through the target and answers the target; a source of unknown shape may store anything under any name and leaves with the target. `Object.defineProperty` stores its value through the target by a literal key, or as a computed store.
+- **A descriptor's value is read whole**, a null or an undefined among it.
+- **A member read as a value through such a receiver escapes its bound form** with the read.
+- **The tests** (test/unnamed-receivers.js, nine, each program against Node at the leg's level, at `'speed'` and at `'size'`): each form of the store, then both objects' fields read by name. The ninth holds the ground the member's rule stands on: eight ways an object reaches a value of unknown kind (a throw, a Map, a function table, a generator, destructuring, a rest array, a Set and a dictionary, a mixed array), a member called through each.
+
+### Measured
+
+- **Two wider forms of the member's receiver, measured and not taken** (webaudio's speed build, an Apple M4, paired rounds against main's 2,39x µs): every site of the member's classes, 3,986 µs, 1.67 times; the lost sites with the receiver itself where none is lost, 13,371 µs, 5.6 times. The form taken: 2,432 µs against 2,386 (seven rounds, 0.93 to 0.99).
+- **webaudio, the one case of the corpus whose bytes move**: 5,733 µs here and 5,722 on main on an EPYC 7763 (bench-probe 47592625297, seven paired rounds, 0.969 to 1.010), the checksums of jz, of main's jz and of V8 one; 2,432 and 2,386 on an Apple M4.
+- The corpus's bytes: webaudio's speed build is 15,765 smaller, of 1.2 MB, and its size build 35,974 larger: there the fields a member may now reach are read as anything. No other case moves. The listing of silent cliffs holds 1,972 calls of a dynamic helper in a loop for webaudio where it held 2,033.
+
+### Mine
+
+- **These were wrong answers of mine to find sooner**: land-c53 and land-c54 are rules about receivers of several construction sites, and neither landing asked what a store through a receiver of no site does to them. The cut of the rule after them asked it by accident, with a field read as a number that a member had stored undefined into.
+- **The first form of the fix was the wide one** (every site of the class), and I built its tests and mutants before timing the one case whose bytes moved: 1.67 times. The form taken is the third I wrote.
+- **The fix's commit says webaudio "is the one case of the corpus whose bytes move"** on a reading of the wide form's bytes. The final form moves that one case too, so the sentence is true, and I had not read it when I wrote it.
+- Thirteen mutants of the fix: eleven fail a test; two are sound and less exact (a computed key onto an object beside a string taken for a store through a receiver of unknown shape; a member run on the receiver itself where no object of its class is lost).
+
+### The check
+
+- **The chain** on the fix's commit `070c30cf7`: the quick tier, 1,305; the core leg at the default, 8,008 tests; the self gate, 89.
+- **The landing check** on `951b712aa`, the head before this record: green on its fifth run, 9.2 minutes of the target's 15 (the listings none moved, quick 859 CPU s, level 3 armed 972 of a budget of 1,088, one touched file on the levels and under WASI, the bench's bytes moved 1 of 105 cases, webaudio's). The first run refused at the listings, rewritten in the second commit. Three runs after it were red by their CPU budgets alone, every test passing (listings 1,053 to 1,189 CPU s of 941, quick 1,334 to 1,561 of 982): the machine was running the owner's own work beside them (a browser's video, another session's browser tests; a load of 20 to 30). Read side by side in those minutes the quick tier took 1,598 and 1,788 CPU s on main's tree and 1,643 on this one; on the quiet machine, 832 on main's and 825 and 848 on this one. The compile of jessie, watr and threegeom reads the same on both trees (15.7 to 15.9 s, 34.9 to 36.6, 14.8 to 15.1).
+- **The probe's battery**, two heads. On `951b712aa`: test 47596264515, 33 jobs green and `claims` red as on main (the dataset's age); self-compile 47596264580, 13 of 13; test262 47596264511. On `070c30cf7`: `generated (default) 2/4` red by the listing of silent cliffs, rewritten after.
+- **Main's battery on the land-c54 head `f1455b635`**, read: test 47578202750, 33 green and `claims` red; self-compile 47578202727, 13 of 13; test262, examples-perf and pages green; bench 47578202911, 319 of 320 by the Porffor evidence's age, as before, its examples' table reading ulam 0.84 and lenia 0.73 of V8.
+- Not run: the reference bench; the generated suite and the hosted suite's slices here (CI's ran them).
+
+### Open
+
+- **The rule rests on one invariant of the solve**: an object that flows into a value of no nameable shape has its site lost. The ninth test holds eight flows to it; a flow that does not lose its site is a wrong answer for a member called through it (as it was, and is, for a store through it). No list of the flows is written down in the solver.
+- An extracted member is bound to the object it was read from, and `m.call(other, …)` runs it on that object (test/test262.js names the divergence): not this landing's.
+- **The next rule, as before**: a `new` is a construction site by its own call. Its first cut makes `[new Task(…), …]` 2,323 bytes where main makes 32,725. Two tests of the quick tier fail under it by precision, not by an answer: a field no store reaches at one site reads as undefined alone, and the emitter's sum of "a number or a missing value" wants a number among the kinds (emit/arithmetic.js `numberOrMissing`); and a test of the NaN pass whose control needs fields that are no longer in doubt.
+- test/self-compile.js's four tests under WASI, land-c52's record.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -7509,9 +7572,9 @@ After land-c53 the analog's profile read: the scheduler's loop 38% of the module
   run every pass of `'speed'` whose answer is JavaScript's on any engine with SIMD (src/optimize/config.js
   `DEFAULT_PRESET`). The two that are not stay `'speed'`'s alone, `relaxedFloat` and relaxed SIMD: the README promises
   JavaScript's float results where `'speed'` is not asked for, and Safari runs relaxed SIMD only behind a flag. That
-  reading is the integrator's; the literal preset is those two words taken out of `DEFAULT_PRESET`. Level 2 is named by
-  no public option any more (the CLI's `-O2` is `true`): it stays an internal level the tests sweep. On main with
-  land-c52.
+  reading was the integrator's, and the owner confirmed it the same day ("1 ok"). Level 2 is named by no public
+  option any more (the CLI's `-O2` is `true`): it stays the tests' second level, the owner's ruling ("2 keep as tests
+  level"). On main with land-c52.
 - A plain array at a numeric parameter grows only where the call holds its stores; a store nothing holds is dropped
   as a typed array's is, and the README says so (the owner, 2026-12-05: "ok", to land-c48's question). The body that
   takes the array as it comes and the refusal by name stay taken back.
