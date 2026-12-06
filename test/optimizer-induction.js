@@ -21,7 +21,10 @@ test('rotateLoops: speed tier rotates a scan loop to a fused conditional back-ed
   const src = `export const firstGt = (a, n, t) => { let i = 0; while (i < n && a[i] <= t) i++; return i }`
   const backEdges = (opt) => {
     const f = findFunc(parse(src, { ...opt, watr: false }), '$firstGt')
-    const labels = new Set(); walk(f, n => { if (n[0] === 'loop' && typeof n[1] === 'string') labels.add(n[1]) })
+    // (the loop a round runs in: where the specializer made a copy, the copy. The loop as written
+    // stands behind it, entered where the copy leaves, and its re-entry keeps its test at the top.)
+    const every = new Set(); walk(f, n => { if (n[0] === 'loop' && typeof n[1] === 'string') every.add(n[1]) })
+    const labels = new Set([...every].filter(l => ![...every].some(o => o.startsWith(l + '.f'))))
     let fused = 0, plain = 0
     walk(f, n => { if (n[0] === 'br_if' && labels.has(n[1])) fused++; if (n[0] === 'br' && labels.has(n[1])) plain++ })
     return { fused, plain }

@@ -1,6 +1,6 @@
 {
  "arraydowngrade/mutateDowngradedArray": {
-  "is_str_key": 5,
+  "is_str_key": 3,
   "is_str_key?": 1
  },
  "arraydowngrade/main": {
@@ -13,7 +13,7 @@
   "ext_invoke?": 4
  },
  "decode-alac/~closure5": {
-  "arr_prop?": 2
+  "arr_prop?": 1
  },
  "decode-alac/~closure1": {
   "to_num?": 2
@@ -41,7 +41,7 @@
   "typed_idx_tagged?": 1
  },
  "decode-tta/~closure4": {
-  "arr_prop?": 4
+  "arr_prop?": 2
  },
  "decode-wav/__Float16Array": {
   "typed_get_idx": 2
@@ -137,7 +137,7 @@
   "typed_get_idx": 2
  },
  "polytri/appendRange": {
-  "arr_prop?": 10
+  "arr_prop?": 8
  },
  "polytri/signedArea": {
   "arr_prop?": 2
@@ -159,7 +159,7 @@
   "cmp?": 1
  },
  "stdlib-dists/kernelRempio2": {
-  "arr_prop?": 5
+  "arr_prop?": 4
  },
  "stdlib-dists/newtonRaphsonIterate": {
   "cmp?": 4,
@@ -171,11 +171,11 @@
  },
  "stdlib-dists/~closure5": {
   "cmp?": 1,
-  "dyn_get_any?": 4,
+  "dyn_get_any?": 3,
   "typed_idx_tagged?": 4
  },
  "stdlib-gamma/kernelRempio2": {
-  "arr_prop?": 5
+  "arr_prop?": 4
  },
  "stdlib-special/hyp2f1": {
   "to_num?": 2
@@ -185,14 +185,14 @@
   "to_num?": 2
  },
  "stdlib-special/assign": {
-  "arr_prop?": 3
+  "arr_prop?": 2
  },
  "stdlib-special/ibetaInvImp": {
   "cmp?": 4,
   "to_num?": 35
  },
  "stdlib-special/kernelRempio2": {
-  "arr_prop?": 5
+  "arr_prop?": 4
  },
  "stdlib-special/newtonRaphsonIterate": {
   "cmp?": 4,
@@ -445,7 +445,7 @@
   "typed_idx_tagged?": 2
  },
  "watr/pushRev": {
-  "dyn_get_any?": 16,
+  "dyn_get_any?": 14,
   "dyn_get_expr_t_h?": 4,
   "typed_idx_tagged?": 16
  },

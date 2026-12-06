@@ -83,6 +83,10 @@ const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow'
 // its test of the one word: without it no such read left a copy).
 const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || name === '$__ptr_offset_fwd' || /^\$__(alloc|mkptr|is_)/.test(name)
 const calls = n => n[0] === 'call' || n[0] === 'return_call' ? !(typeof n[1] === 'string' && quiet(n[1])) : n[0] === 'call_indirect' || n[0] === 'call_ref'
+// Whether a read's test holds the chase: the read of a plain array, whose element is of any kind. Past
+// its guard such an element is what it was unless the emitter marked it a Number's, so the read is
+// worth a copy only there: a loop that drains a queue of closures gains nothing by one.
+const chases = n => isArr(n) && (n[0] === 'call' && n[1] === '$__ptr_offset_fwd' || n.some(chases))
 const typed = n => n.some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param'))
 const writesMemory = n => isArr(n) && (STORE.test(n[0]) || calls(n) || n.some(writesMemory))
 
@@ -567,7 +571,7 @@ export function specializeLoops(fn, left = null) {
         const read = checkedRead(n, cell)
         if (!read) { branch(n, rg, null); return }
         expr(n[2], n, 2, rg)
-        const by = leaveBy(rg, 'br_if', ['i32.eqz', n[2]])
+        const by = leaveBy(rg, 'br_if', ['i32.eqz', n[2]], num || cell || !chases(n[2]) ? 4 : 0)
         if (by && read.cell) { holder[at] = present(n[3][1], read.cell, by, rg); return }
         if (by) {
           const hit = n[3][1]
@@ -634,7 +638,7 @@ export function specializeLoops(fn, left = null) {
       // grows it, a Number key that names no element. The arm kept stores or reads in place.)
       const taken = twin || n.slowElse === true ? 1 : then?.[0] === 'then' && otherwise?.[0] === 'else' ? forNumber(test) : null
       const cold = taken == null ? null : taken ? otherwise : then, kept = cold && (taken ? then : otherwise)
-      const by = cold && (twin || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin ? 0 : 4) : null
+      const by = cold && (twin || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin || n.slowElse === true ? 0 : 4) : null
       const walk = (arm, sub) => {
         if (!arm) return sub
         if (arm[0] !== 'then' && arm[0] !== 'else') { expr(arm, n, n.indexOf(arm), sub); return sub }

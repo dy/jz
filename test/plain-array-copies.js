@@ -118,3 +118,17 @@ export let f = (n, at) => {
   return sum(a) + sum(b) * 7 + s
 }`, [[0, 0], [6, 9], [6, 2], [12, 0], [12, 11]])
 })
+
+test('plain array copies: the arm that grows is no gain by itself', () => {
+  // three stores a round and nothing a copy would narrow: a copy that leaves where a store grows
+  // the array would be the same loop twice
+  const src = `let q = [0, 0, 0, 0, 0, 0]
+export let f = () => { for (let i = 0; i < 4; i++) { q[i] = 1; q[i + 1] = 2; q[i + 2] = 3 } return q.length * 100 + q[0] + q[3] + q[5] }
+export let g = (far) => { q[far] = 1; return q.length }
+export let cut = () => { q = [7]; return q.length }`
+  const want = oracle(src), got = jz(src, { optimize: 'speed' }).exports
+  // (the array as made, grown by another export, and one a round of the loop grows)
+  for (const call of [['f'], ['g', 9], ['f'], ['cut'], ['f'], ['g', 40], ['f']]) is(got[call[0]](call[1]), want[call[0]](call[1]), `${call[0]}(${call[1] ?? ''})`)
+  if (onKernel()) return
+  is(copies(src).length, 0, 'the loop has no copy')
+})
