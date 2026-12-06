@@ -46,6 +46,7 @@ const TESTS = [
   'member-targets',
   'number',
   'unknown-sum',
+  'unnamed-receivers',
   'builtin-globals',
   'json',
   'date',

@@ -2925,6 +2925,24 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         }
         return target
       }
+      // `Object.assign` onto any other target (an element read by a key the summary cannot place, a
+      // value of several kinds): each slot of a source of known shape is a store under its name
+      // through the target, as `target.name = v` is; a source of unknown shape may store anything
+      // under any name, and leaves the summary's sight with the target.
+      if (callee === 'Object.assign' && n > 0) {
+        const target = ks[base]
+        for (let i = 1; i < n; i++) {
+          const s = ks[base + i]
+          if (knownShapes(s) && !kspread[base + i]) for (const sid of shapesOf(paramOf(s))) {
+            const entries = ownEntries(sid)
+            for (let j = 0; j < entries.length; j += 2) { assignedProps.add(entries[j]); storeThrough(target, entries[j], entries[j + 1]) }
+            for (const [p, k] of sideProps.get(sid) ?? []) { assignedProps.add(p); storeThrough(target, p, k) }
+            const w = sideWild.get(sid) ?? K.NONE; if (w !== K.NONE) poisonAll(target, ANY, w)
+          }
+          else if (tagOf(s) !== K.NONE && tagOf(s) !== K.NULLISH) { poisonAll(target); escapeObject(target); escape(s) }
+        }
+        return target
+      }
       // `Object.defineProperty(o, k, d)` stores `d.value` under `k` (module/object.js:
       // jz keeps no descriptors): a member store on the target's shapes for a
       // literal key, a computed-key store otherwise; a descriptor the summary
@@ -2932,12 +2950,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (callee === 'Object.defineProperty' && n === 3 && node) {
         const target = ks[base], key = ks[base + 1], d = ks[base + 2]
         if (tagOf(d) === K.NONE) return target
-        const v = tagOf(d) === K.OBJECT && paramOf(d) !== UNKNOWN ? core(member('.', d, 'value')) : ANY
+        // (what the descriptor holds under `value`, a null or an undefined among it: the store puts it there)
+        const v = tagOf(d) === K.OBJECT && paramOf(d) !== UNKNOWN ? member('.', d, 'value') : ANY
         const kn = args(node[2])[1], k = Array.isArray(kn) && (kn[0] === 'str' || kn[0] == null) && typeof kn[1] === 'string' ? kn[1] : null
-        if (k != null) assignedProps.add(k)
-        if (k != null && knownShapes(target)) for (const sid of shapesOf(paramOf(target))) storeMember(sid, k, v)
-        else if (tagOf(target) === K.OBJECT) poisonAll(target, k != null ? STRING : key, v)
-        else escapeObject(target)
+        // (a literal key: a store under its name through the target, as `target.k = v` is; any
+        // other key: a store under it, as `target[key] = v` is)
+        if (k != null) { assignedProps.add(k); storeThrough(target, k, v) }
+        else if (dictOrObject(target)) storeWildThrough(target, key, v)
+        else { poisonAll(target, key, v); escape(v); if (tagOf(target) !== K.OBJECT) escapeObject(target) }
         return target
       }
       // A builtin that stores into its first argument: its fields may be anything.
@@ -2956,6 +2976,35 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     escapeArgs(base, n)
     return ANY
+  }
+  /** A store of `v` under a computed key of kind `ik` through an object beside other kinds
+   *  (`dictOrObject`): any slot of each shape its cell holds may take it. */
+  const storeWildThrough = (recv, ik, v) => {
+    const c = cell(paramOf(recv))
+    raiseWild(recv, v)
+    for (const sid of shapesInCell(c)) { raiseAllSlots(sid, v); raiseSideWild(sid, v) }
+    if (cellLostObject.has(c)) poisonAll(recv, ik, v)
+  }
+  /** A store of `v` under the name `prop` through a receiver of kind `recv`: `recv.prop = v`, and each
+   *  slot a builtin copies into a target (`Object.assign`). `lit`: the literal key a stored string is. */
+  const storeThrough = (recv, prop, v, lit) => {
+    const t = tagOf(recv)
+    markBuiltinOwn(t, prop)
+    if (hasTag(recv, K.TYPED)) raise(elems, typedPropsCellOf(recv), v)
+    if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) for (const sid of shapesOf(paramOf(recv))) storeMember(sid, prop, v, lit)
+    else if (dictOrObject(recv)) {
+      const c = cell(paramOf(recv))
+      raiseProp(recv, prop, v)
+      for (const sid of shapesInCell(c)) storeMember(sid, prop, v, lit)
+      if (cellLostObject.has(c)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b; poisonProp(prop, v) }
+      dynamicProps.add(prop)
+    }
+    // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
+    else if (t === K.ARRAY) { if (prop === 'length') { openLen(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
+    else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
+    else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) raiseClosureProp(recv, prop, v)
+    else if (builtinReceiverTag(t)) escape(v)
+    else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); dynamicProps.add(prop); escape(v) }
   }
   const callableParams = id => typeof id === 'string' ? paramNamesOf(funcByName.get(id)) : closureParams[id]
   const callableDefaults = id => typeof id === 'string' ? funcByName.get(id).defaults : closureDefaults[id]
@@ -3299,21 +3348,34 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // The receiver a class function sees through a receiver the summary cannot
   // name: the dispatcher tests `instanceof` per class before calling it
   // (class-dispatch.js), so it is an instance of a class whose member of
-  // that name is this function. Past SET_MAX classes the receiver stays as it is.
+  // that name is this function, and one of the objects the summary lost
+  // sight of: every flow into a value of no nameable shape loses its object's
+  // construction site (`loseShape`), as a store through such a receiver
+  // assumes (`poisonProp`). A layout's own id names its first site alone: the
+  // sites are read, not the layouts. Null where none of the member's classes
+  // has a lost object: the member is not called through such a receiver. (An
+  // object beside other kinds names its own objects in its cell, and `method`
+  // and `member` call each one's member besides.) Past SET_MAX sites, or for
+  // a class of no layout, the receiver stays as it is.
   const sidsOfBrand = new Map()
   for (let sid = 0; sid < layoutCount; sid++) { const b = brandOf(sid); if (b) { let l = sidsOfBrand.get(b); if (!l) sidsOfBrand.set(b, l = []); l.push(sid) } }
   const familyOf = (fn, name, recv) => {
+    const own = new Set()   // the layouts of the classes that hold `fn` under the name
+    for (const e of classes?.values() ?? NO_MEMBERS) if (e.methods.get(name) === fn) for (const layout of sidsOfBrand.get(e.brand) ?? NO_MEMBERS) own.add(layout)
+    if (!own.size) return recv
     const ids = new Set()
-    for (const e of classes?.values() ?? NO_MEMBERS) if (e.methods.get(name) === fn) for (const sid of sidsOfBrand.get(e.brand) ?? NO_MEMBERS) ids.add(canonSid(sid))
+    for (const sid of opaqueSchemas) if (own.has(layouts[sid])) ids.add(canonSid(sid))
+    for (const sid of hostSchemas) if (own.has(layouts[sid])) ids.add(canonSid(sid))
+    if (!ids.size) return null
+    if (ids.size > SET_MAX) return recv
     const sids = [...ids].sort((x, y) => x - y)
-    if (!sids.length || sids.length > SET_MAX) return recv
     return kind(K.OBJECT, sids.length === 1 ? sids[0] : closureSet(sids))
   }
   /** The class members a receiver the summary cannot name may reach, each called with its family: the join of their results. */
   const callCandidates = (recv, name, base, n) => {
     let r = K.NONE
     if (!unknownReceiver(recv)) return r
-    for (const fn of membersByName.get(name) ?? NO_MEMBERS) r = merge(r, callWith(fn, familyOf(fn, name, recv), base, n))
+    for (const fn of membersByName.get(name) ?? NO_MEMBERS) { const self = familyOf(fn, name, recv); if (self !== null) r = merge(r, callWith(fn, self, base, n)) }
     return r
   }
   // methodValType's name-only traits are useful once the receiver is a known
@@ -4244,7 +4306,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (unknownReceiver(recv)) {
       callCandidates(recv, getterOf(prop), 0, 0)
-      if (!prop.endsWith(ACCESSOR_GET) && !prop.endsWith(ACCESSOR_SET)) for (const fn of membersByName.get(prop) ?? NO_MEMBERS) callWith(binderOf(fn), familyOf(fn, prop, recv))
+      // (the read answers no closure the summary follows: the member's bound form escapes with it)
+      if (!prop.endsWith(ACCESSOR_GET) && !prop.endsWith(ACCESSOR_SET)) for (const fn of membersByName.get(prop) ?? NO_MEMBERS) { const self = familyOf(fn, prop, recv); if (self !== null) escape(callWith(binderOf(fn), self)) }
     }
     if (dictOrObject(recv)) {
       let k = mixedMember(recv, prop)
@@ -4679,23 +4742,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // A store through a nullish receiver throws before storing.
       if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return v
       if (typeof prop !== 'string') { poisonAll(recv, expr(prop), v); escape(v); return v }
-      markBuiltinOwn(t, prop)
-      if (hasTag(recv, K.TYPED)) raise(elems, typedPropsCellOf(recv), v)
-      const lit = op === '=' ? literalKeyOf(value) ?? undefined : undefined
-      if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) for (const sid of shapesOf(paramOf(recv))) storeMember(sid, prop, v, lit)
-      else if (dictOrObject(recv)) {
-        const c = cell(paramOf(recv))
-        raiseProp(recv, prop, v)
-        for (const sid of shapesInCell(c)) storeMember(sid, prop, v, lit)
-        if (cellLostObject.has(c)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b; poisonProp(prop, v) }
-        dynamicProps.add(prop)
-      }
-      // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
-      else if (t === K.ARRAY) { if (prop === 'length') { openLen(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
-      else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
-      else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) raiseClosureProp(recv, prop, v)
-      else if (builtinReceiverTag(t)) escape(v)
-      else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); dynamicProps.add(prop); escape(v) }
+      storeThrough(recv, prop, v, op === '=' ? literalKeyOf(value) ?? undefined : undefined)
       return v
     }
     if (Array.isArray(target) && target[0] === '[]') {
@@ -4715,7 +4762,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (ik !== K.NONE && hasTag(recv, K.TYPED) && !typedElementKey(idx, ik === NUMBER)) raise(elems, typedPropsCellOf(recv), v)
       if (t === K.ARRAY) { if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE) } else escape(v) }
       else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseWild(recv, v); else escape(v) }
-      else if (dictOrObject(recv)) { const c = cell(paramOf(recv)); raiseWild(recv, v); for (const sid of shapesInCell(c)) { raiseAllSlots(sid, v); raiseSideWild(sid, v) } if (cellLostObject.has(c)) poisonAll(recv, ik, v) }
+      else if (dictOrObject(recv)) storeWildThrough(recv, ik, v)
       // a function's property under a computed name: any of its names may hold it
       else if (t === K.CLOSURE && closureOwn(recv)) raiseClosureWild(recv, v)
       else if (t === K.TYPED) {
