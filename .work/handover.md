@@ -1920,3 +1920,26 @@ bd67ac5b0 release-1.0   as before: the owner's to delete.
           (kept)   tools/probe/call-count.mjs (each function's runs in a call, by counters at the entries),
                    func-list.mjs, member-kinds.mjs (the summary's kind of a field where it is read).
 ```
+
+## Branches of the land-c59 landing (2026-12-06)
+
+```
+4ff3d790a frames   a read through a receiver that is an array wherever it is present is the known array's
+                   (module/array.js provenArray, presentTemps); a field of numbers, strings, Booleans and the
+                   missing values steps as a number (compile/emit/incdec.js noBigintStep);
+                   test/store-where-present.js.
+029696e4b frames   the holes of `new Array(n)` are one runtime function's (module/array.js `__arr_holes`), a
+                   literal count's up to eight written out; test/array-holes.js.
+0e372bc4d frames   the two listings they move (test/data-forms.json, test/silent-cliffs.json).
+a1657468b frames   the function stays a function at its one site (optimize/watr-tail.js OUT_OF_LINE); the
+                   boundary test reads a runtime function's lost parameter out of the other program's sites
+                   and runs level 2 beside the default (test/call-boundary.js).
+                   Pushed as origin/probe/loops/frames (two batteries; bench-probes 47658161565, 47660774340,
+                   47674876256). Deleted with its worktree and the probe.
+ad4fe2c3f holes    the hole fill's first cut, taken into `frames` by a cherry-pick. Deleted with its worktree.
+          (kept)   tools/own/bisect-time.py (the first commit of a range past a time, a worktree a commit),
+                   analogs.sh (the held-out set's analogs against Node); tools/probe/num (fannkuch and spectral
+                   norm analogs), boundary-shape.mjs and boundary-heads.mjs (the boundary test's two programs:
+                   which functions differ, which runtime functions' parameters do), call-count.mjs,
+                   loop-count.mjs, mod-loops.mjs, loops-hash.mjs.
+```

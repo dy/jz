@@ -7623,6 +7623,124 @@ Five and a half calls of the runtime a move, where Node makes none.
 - The store rule is the emitter's for a receiver that is no name; a name the summary holds an array or missing with no fact of the plan's still takes the asking call.
 - land-c57's list: the bound test left in a specialized copy, threegeom on the M4.
 
+## The land-c59 landing: a contact run read, a regression of mine found in it and put right, a field given late read and stepped as what it holds (2026-12-06)
+
+Four commits, the integrator's, on `af81831b1` (the land-c58 head `dd6cc313f` and the lane's two records of its run): the rules for a field given late (`4ff3d790a`), the hole fill (`029696e4b`), the two listings they move (`0e372bc4d`), the fill kept a function at its one site and the boundary test's reading of it (`a1657468b`).
+
+### The contact run
+
+Run 47653730026 of the held-out lane at `dd6cc313f`, both shards on a Xeon 6975P-C as the run of 2026-11-28 at `25c947791` was, so the two compare (jz's time over V8's, the lane's paired medians; jz's own time where it moved):
+
+| program | 11-28 | now | |
+|---|---|---|---|
+| awfy-towers | 3.87 | 2.97 | 135.0 to 103.5 ms |
+| awfy-richards | 4.52 | 3.72 | 374.5 to 303.2 ms |
+| awfy-cd | 2.92 | 2.55 | 202.1 to 168.8 ms |
+| awfy-permute | 2.28 | 1.89 | 69.1 to 57.0 ms |
+| awfy-queens | 2.09 | 1.90 | 54.4 to 49.3 ms |
+| **awfy-storage** | 1.72 | **2.62** | **81.2 to 123.5 ms** |
+| awfy-json | 1.32 | 1.46 | 57.6 to 64.4 ms |
+| awfy-havlak | 6.00 | 6.05 | |
+| awfy-bounce | 1.83 | 1.85 | |
+| awfy-sieve | 1.66 | 1.71 | |
+| awfy-deltablue | 1.54 | 1.64 | 41.9 and 41.8 ms: V8's moved |
+| clbg-fannkuchredux | 2.38 | 2.43 | |
+| clbg-fannkuchredux-node-4 | 2.96 | 2.93 | |
+| clbg-spectralnorm-node-3, -node-5 | 1.87, 1.94 | 1.87, 1.87 | |
+
+The geomean over 23 is 1.39 where it was 1.40. Fourteen programs are past 1.5 times V8: every row above but json.
+
+### What was wrong: storage, mine
+
+The storage program takes half as long again as it did. Its analog (tools/probe/k2-storage.js, a tree of arrays built by a recursion, the leaves `new Array(n)` of one to ten slots) reads the same: 67 µs at `25c947791`, 107 at `dd6cc313f`. Tried a commit at a time between the two (tools/own/bisect-time.py, each in a worktree of its own), the first slow one is `86235c87c`, land-c22's rounds over a strip of lanes.
+
+- **The holes of `new Array(n)` were a loop in line at the site**: the vectorizer made it a strip of two lanes with its remainder, and the rounds pass wrote the strip out four to the round and the remainder too. The builder went from 1,454 wire bytes to 1,890.
+- **V8 inlines into a function by a budget of its bytes** (`--trace-wasm-inlining`): here the larger of 2,026 and a tenth more than the function's own. At 1,454 it inlined the builder's nine hot calls (the allocator and its header, the pointer's box, the frame's test of its result); at 1,890 four, and refused the box and the test at 2,800 calls each, "not enough inlining budget".
+- **And the rounds' test went either way** on leaves of one to ten slots: 5 ns a leaf on an Apple M4, measured apart by filling in rounds from eight slots inside the function below.
+
+optimize/inline-tiny.js's header tells this mechanism of this same builder, from the day the splice of tiny helpers was taken back. The rounds spent the budget again, and no run of the lane stood between land-c22 and this one.
+
+### What landed
+
+- **The holes are one runtime function's** (module/array.js `__arr_holes`): two holes a store where the tier has lanes, then the odd one, and rounds of eight for an array of 64 slots and more, which a short array never asks for. **A literal count's holes, up to eight, are stores written out.** Every `new Array(n)` site is a call where it was 220 wire bytes of loops.
+- **The function stays a function where a program has one `new Array(n)`** (src/optimize/watr-tail.js `OUT_OF_LINE`): the tail splices a function of one caller into it, which put the loop back in the builder.
+- **A read through a receiver that is an array wherever it is present, past its test, is a known array's** (module/array.js `provenArray`): a name that may be missing, by the refinement its test leaves, and an expression's capture (`this.piles[i]`). It asked the receiver's tag again and kept a call for another kind. land-c58 did the store.
+- **A field the summary holds to numbers, strings, Booleans and the missing values steps as a number** (src/compile/emit/incdec.js `noBigintStep`). `this.moves++` on a field a method gives its number carried an arm for a BigInt, with its allocation, in any program that holds a BigInt, a `typeof` or a `catch`.
+- **The tests.** test/array-holes.js, two more: every count from 0 to 200 against Node at five levels, a literal's and any other, and the function alone on memory it must leave as it was but for the slots, in the form with lanes and the one without. test/store-where-present.js, four more (712 assertions in all): the read at every kind of key, of an array grown and so moved between reads, through a name and through the expression, a field of another kind; the step from a number, null, a string, a Boolean, and a field that may hold a BigInt, which keeps its arm.
+
+### Measured
+
+- **The storage analog** (an Apple M4 under the owner's own load, three runs each in turn): 104 to 114 µs on main, 66.1 to 68.7 here; main with the rounds pass off, 66 to 68. Node 33.
+- **A long array's holes** (`new Array(4096)`, 50 a call): 12.1 µs on main, 11.9 here. Without the rounds for long arrays, 25.7.
+- **The towers analog**: 116 to 118 µs on main, 112.6 here (556 instructions a move to 524; Node 36).
+- **The corpus**: 12 of 105 cases move, 81 bytes more at `'size'` and 3,282 fewer at `'speed'`.
+- **On x64**, the six cases of the read and the step (bench-probe 47658161565, an EPYC 9V74, seven paired rounds, this build's time over main's): watr 0.987, webaudio 1.006, decode-tta 0.994, jsontransform 0.997, polytri 0.994, stdlib-special 1.001.
+- **The ten cases of the hole fill** (bench-probe 47660774340, a Xeon 8370C, seven paired rounds against the commit before it): decode-alac 0.999, sosfilter 1.002, decode-qoa 1.003, webaudio 0.993, decode-tta 0.997, stdlib-dists 0.999, async 1.005, polytri 1.002, stdlib-special 1.002, movavg 1.000.
+- **The nine cases the fill kept a function moves** (a case with one `new Array(n)`; bench-probe 47674876256, an EPYC 7763, seven paired rounds against `0e372bc4d`): async 0.996, decode-alac 1.000, decode-qoa 0.999, movavg 1.000, polytri 0.996, sosfilter 0.999, stdlib-dists 1.001, stdlib-special 1.002, webaudio 1.005.
+- **The twelve on an Apple M4** under the owner's own load (this head over main, six paired rounds, below 1 faster): watr 1.007, webaudio 1.018, decode-tta 1.016, jsontransform 0.991, polytri 1.023, stdlib-special 0.996, decode-alac 0.999, sosfilter 1.005, decode-qoa 1.002, stdlib-dists 1.004, async 1.026, movavg 0.996. Main against itself reads 1.005 there, its ten rounds 0.943 to 1.024. Again, eight rounds: decode-tta 1.015, webaudio 0.989, async 1.046 (0.967 to 1.049).
+- **polytri is slower on the M4, by 2 to 4 in a hundred, and the cause is not found.** Twelve paired rounds: 695 µs where main runs 665, every round at or above 1.000 (median 1.039); at the rules' commit alone 1.043. On x64 it is level on three machines (0.994, 1.002, 0.996). Its two hot functions lost the arms that called the runtime for a receiver of another kind (`appendRange` 3,222 wire bytes to 3,110) and nothing else in them moved. One thing V8 decides otherwise was tried and ruled out: with a tenth less budget it no longer inlines the frame's release (29 bytes) into `appendRange`; the same module padded with 80 `nop` so that it does (tools/probe/wat-pad.mjs, V8's trace read) runs as the unpadded one, 712 µs and 708 over fifteen runs each in turn.
+- **The listings.** Silent cliffs: 2,943 calls of a dynamic helper in a loop where 2,962. Data forms: four cells more are listed `simd: lost` (81 where 77), the init kernel of `new Array(N)` and of `new Array(N).fill(0)` held late, at both levels. Their only lanes were the hole fill's; their own stores were never in lanes, and the gate could not tell. The kernel runs 20,338 instructions where 19,195. The cells listed stay 496 and those short by a call 69, README's two figures.
+
+### Found: the lane's numeric programs, never looked at
+
+Two fannkuch programs (2.4 and 2.9) and two of the spectral norms (1.9) are past the bar, and no record names a cause for them. Analogs written from the tasks' public descriptions (tools/probe/num):
+
+| analog | what it is | jz over Node |
+|---|---|---|
+| fannkuch-a, -b | plain arrays, by `new Array(n)` and by push | 3.3, 3.4 |
+| fannkuch-d | plain arrays, `var`, the flips a function that copies | 2.7 |
+| fannkuch-c | Int32Array | 1.08 |
+| spectral-a, -d, -e | Float64Array | 0.75, 0.81, 0.92 |
+| spectral-b, -c | plain arrays | 1.27, 1.15 |
+
+(An Apple M4 under the owner's own load, this landing's tree, n = 8 and n = 100.)
+
+- **Fannkuch over plain arrays is 3.5 times Node; over Int32Array it is level** (1.03). One call runs 146 million instructions where the typed spelling runs 42 million. Read in the text: the swap loop's copy holds `k` in an integer register, and every access of `perm[i]` and `perm[k - i]` still tests the forwarding word, loads the length and tests it, tests the hole, and a store tests the durable mark; the read at `k - i` keeps an arm for a property and the stores a call that grows the array. A store into a plain array may grow it, so its base and its length are each round's.
+- **Two rules are written and not landed** (branch `grow`): an arm that grows an array or reads a property leaves the copy (`slowElse`), and the forwarding chase is no call that writes (optimize/specialize.js `quiet`), without which no read of a plain array left a copy at all. With both the reads leave on a miss and on a hole; the lengths are still loaded and tested at each access, which is the next step (the copy's headers are its constants; optimize/guards.js combines only lengths held in locals).
+- **The spectral norms' 1.9 is not reproduced**: the five spellings read 0.73 to 1.21 at n = 100.
+
+### Phase 12's ledger as it stands
+
+Each held-out program past 1.5 times V8, with what measurement names:
+
+| program | the lane | its analog here | what measurement names | state |
+|---|---|---|---|---|
+| havlak | 6.05 | 1.86: it does not read as the lane | nothing | open |
+| richards | 3.72 | 2.17 | the calls through a field were indirect (land-c53) and their arguments every site's (land-c54); of what is left, land-c54's profile: the scheduling loop 38%, the tasks' bodies 31%, the queue 16%, the escape's calls 9% | open at 2.2 |
+| towers | 2.97 | 3.00 | 524 instructions a move: its keys of no known integrality (12% of its time), its throws' arms (23%), the escape's calls (a seventh of its instructions), a frame it can never use | open at 3.0 |
+| fannkuchredux-node-4, fannkuchredux | 2.93, 2.43 | 3.3, 2.7 | plain arrays of integers: every access tests the forwarding word, the length, the hole, the durable mark | two rules in hand, the lengths after |
+| storage | 2.62 | 1.98 (3.3 before this landing) | the hole fill in line, the engine's inlining budget | fixed here; the next run reads it |
+| cd | 2.55 | none | nothing | open |
+| queens | 1.90 | 1.04: it does not read as the lane | nothing | open |
+| permute | 1.89 | 2.26 | not profiled | open |
+| spectralnorm-node-3, -node-5 | 1.87 | 0.75 to 1.27: not reproduced | nothing | open |
+| bounce | 1.85 | none | nothing | open |
+| sieve | 1.71 | 1.59 | not profiled since land-aw | open |
+| deltablue | 1.64 | not timed (its export wants an argument my script did not give) | nothing | open |
+
+Of fourteen programs past the bar, five have a cause named by measurement (richards and towers in part, the two fannkuch, storage). The phase's criterion asks it of each: it is not met, and what it wants next is analogs that read as their programs (havlak, queens, cd, bounce, the two spectral norms, json) before any more rules.
+
+### Mine
+
+- **The storage regression is mine, and it stood for six days.** land-c22 timed its rounds on the corpus and on the loop probe; no case of either allocates small arrays in a recursion, and I did not run the lane after it. The mechanism was written down in the compiler's own source.
+- **I looked at the lane's numeric programs for the first time in this record.** The owner's first class is numeric kernels; fannkuch at 2.4 to 3.0 stood in every run's table since the first contact.
+- **A guess of mine about the towers' frame was wrong.** I wrote that it keeps a frame for its throws; it keeps one for the growth call of a store and a BigInt arm too, and its calls of the flag are a seventh of its instructions, not the bulk: 87% of the analog's time is in the method's own 524 instructions a move.
+- **The first probe battery was red, on a test of the compiler compiled by itself, and my first reading of it was wrong.** test/call-boundary.js holds that an export's copy for the module is, names apart, the function of the same program with the `export` taken off. The hosted compiler's `true` is level 2, where the export stays a function its driver calls; natively at `true` and at `'speed'` it is spliced into the driver and nothing was compared, so no native leg showed it. With one `new Array(n)` in the program with no export and three sites in the exporting one, the tail spliced the fill into the one (now pinned) and took the constant count into it (watr's `spec`, which has no pin and is right to act): the site was an operand shorter. I blamed a frame field I had not declared, declared it, built a kernel and read the same failure. The test now reads a parameter one program's runtime function has lost out of the other's sites, and runs level 2 natively beside the two; with the pin out, and with that rule out, it fails natively.
+- **I had timed this landing's cases on x64 alone** when I wrote its first record and pushed its first probe; my own rule is both processors. The M4's reading of polytri came after every gate was green.
+- Mutants: of the hole fill, nine of ten fail a test (the tenth stops the rounds a round early, which the pairs make good); of the read and the step, six of eight (a name tested before any read reaches the rule; a kind of no tag).
+
+### The check
+
+On `a1657468b`, on an Apple M4 under the owner's own load: the quick tier (1,305), the core leg (8,028, 3 skipped), the landing check (its eight legs, 10 processes: the listings none moved, the corpus as above), the self gate (89), the three.js gate (7), and the three changed test files on the compiler compiled by itself from this head (69 tests, 3,943 assertions). The changed test files on the four legs. On the probe branch at the same commit: `test` 33 jobs green and `claims` red as on main (the reference dataset's age), `self-compile` 13 of 13, `test262` and `examples-perf` green; its `bench` and `loop-probe` cancelled. The battery before it, on `0e372bc4d`, was red at the hosted suite's slice 5 of 10 (under Mine).
+
+### Open
+
+- **polytri on the M4, 2 to 4 in a hundred slower with less code**, x64 level: cause not found (above). decode-tta read 1.016 and 1.015 on a module whose bytes this landing's last commit does not move and whose two earlier commits read 1.000 each: the M4's readings under this load carry about that much.
+- **The rounds pass spends a caller's inlining budget wherever it writes a loop out**, and its entry test goes either way on short trips of varying length. The hole fill is out of its reach now; a program's own short loops in a function of hot calls are not. No rule decides it from the text: a round pays by the trips, which the text does not hold.
+- **json, 12% slower than on 11-28 (57.6 to 64.4 ms), is not explained.** No analog of it exists.
+- The fannkuch rules in hand, and the lengths after them.
+- The towers analog at 3.1 times Node: with its indices words 99.6 µs, without its throws 88, with both 85.7 (2.6 times); the rest is the memory protocol's tests at every store.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
