@@ -1008,7 +1008,8 @@ export default (ctx) => {
         holds(h, arr)
         // Fresh captures carry only this expression's payload facts.
         if (vtArr) ctx.func.localValTypesOverlay.set(h, vtArr)
-        if (vtArr === VAL.TYPED && !nullable) (ctx.func.presentTemps ??= new Set()).add(h)
+        // (an array's capture too, past the check below: the read through it is a proven array's, `provenArray`)
+        if (vtArr === VAL.TYPED && !nullable || vtArr === VAL.ARRAY) (ctx.func.presentTemps ??= new Set()).add(h)
         const typedCtor = vtArr === VAL.TYPED ? plannedTypedStorageCtor(ctx, arr) ?? view?.typedPayloadCtorOfExpr(arr) ?? null : null
         if (typedCtor) (ctx.func.localTypedElemsOverlay ||= new Map()).set(h, typedCtor)
       }
@@ -1296,10 +1297,12 @@ export default (ctx) => {
     // dead, the read is the forwarding hop, the bounds test and the load.
     // A module binding has no rep of the function's: the summary's kind of it,
     // the array tag and no absence, is the proof.
+    // So is a name that may be missing, past its test (the refinement the test leaves), and a
+    // receiver of an expression captured past its own (`this.piles[i]`: `presentTemps`).
     const rep = typeof arr === 'string' ? ctx.func.localReps?.get(arr) : null
     const presentGlobal = (name) => isGlobal(name) && (k => k != null && !isNullable(k) && tagOf(k) === K.ARRAY)(ctx.summary?.at(ctx.func.current)?.kindOfExpr(name))
     const provenArray = vt === VAL.ARRAY && typeof arr === 'string' && !ctx.func.boxed?.has(arr) &&
-      (rep != null ? !rep.nullable && !rep.mayBeUndefined : presentGlobal(arr))
+      (rep != null ? !rep.nullable && !rep.mayBeUndefined || ctx.func.refinements?.get(arr)?.notNullish === true : presentGlobal(arr) || ctx.func.presentTemps?.has(arr) === true)
     // A receiver that is an array where it is present (`params.state`, held
     // or not yet): a nullish one throws as the read would, a present one
     // reads as a proven array.

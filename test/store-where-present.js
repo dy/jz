@@ -3,12 +3,15 @@
 // array's store behind its missing test (src/compile/emit-assign.js `arrayWherePresent`), where it
 // was the call that asks what the receiver is. And a store of a pointer asks the first question of
 // its escape, whether the value is younger than its receiver, in line at the speed tiers where
-// the summary names its receiver's kind (src/compile/emit/dispatch.js `whereNew`). Every program answers as Node does, a throw among the
-// answers; the module's text says which stores call.
+// the summary names its receiver's kind (src/compile/emit/dispatch.js `whereNew`). A read through
+// such a receiver is the array's read past its test, and a field that holds a number or nothing
+// steps as a number (below, each with its rule). Every program answers as Node does, a throw among
+// the answers; the module's text says which stores and reads call.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel } from './_matrix.js'
-import { oracle, jz, compile } from './util.js'
+import { oracle, funcWat, hasFunc, jz, compile } from './util.js'
+import { CLASS_T } from '../src/ast.js'
 
 const answer = (x, a) => { try { return x.run(...a) } catch (e) { return 'throws' } }
 const same = (src, calls = [[0], [1], [3], [8]], what = '') => {
@@ -122,4 +125,110 @@ test('store where present: a pointer stored into an older receiver and a younger
   const AHEAD = /\(if \(i32\.gt_u \(i32\.wrap_i64 \(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\)\) \(i32\.wrap_i64 \(i64\.reinterpret_f64 \(local\.get \$[^)]+\)\)\)\) \(then \(call \$__esc_put/
   ok(AHEAD.test(wat('speed')), 'at the speed tier the compare stands ahead of the call')
   ok(!AHEAD.test(wat('size')) && wat('size').includes('(call $__esc_put'), 'at the size tier the store calls')
+})
+
+// A read `recv[i]` through such a receiver, past the test of it for a missing value, is a known
+// array's read (module/array.js `provenArray`: a name past its test, by the refinement the test
+// leaves, and an expression's capture, by `presentTemps`): it asks nothing of what the receiver is
+// and calls for no other kind. `get`: the read; `keys`: the key each round reads at; `put`: the
+// store beside it, which takes any Number, so that a Number may name a property of the array;
+// `early`: the stores run in the export ahead of the walk, which then reads the field once a round
+// (the read's receiver is the expression's own capture, where two uses of it share a name).
+const READ = (fill, get = 'return this.held[i]', keys = 'k % 7 - 2', put = 'this.held[i] = v', early = false) => `class Pile {
+  open(n) { this.held = ${fill} }
+  shut() { this.held = undefined }
+  get(i) { ${get} }
+  put(i, v) { ${put}; return v }
+  walk(n, k) { if (n === 0) return 0; const g = this.get(${keys}); ${early ? '' : 'this.put(k % 5, n * 3 + 1); '}return (g === undefined ? -1 : g === null ? -2 : g > 0 || g <= 0 ? g : 7) + this.walk(n - 1, k + 1) * 3 }
+}
+const pile = new Pile()
+export let run = (n) => { if (n === 1) pile.shut(); else pile.open(n); ${early ? 'for (let i = 0; i < n; i++) pile.put(i % 5, i * 3 + 1); ' : ''}return pile.walk(n, 0) }`
+const EARLY = (fill, keys = 'k % 7 - 2', put = 'this.held[i] = v') => READ(fill, 'return this.held[i]', keys, put, true)
+const fnText = (src, ...names) => { const wat = compile(src, { optimize: 'speed', wat: true }); return names.filter(n => hasFunc(wat, n)).map(n => funcWat(wat, n)).join('\n') }
+
+test('store where present: a read through a field that holds an array or nothing is the array\'s read, past its test', () => {
+  same(READ('[n, n + 1, n + 2]'))
+  same(READ('[]'))
+  // at a fraction the store beside it has named a property by; far past the end; at no number
+  same(READ('[1, 2, 3]', 'return this.held[i]', 'k % 3 - 0.5', 'this.held[i - 0.5] = v'))
+  same(READ('[1, 2, 3]', 'return this.held[i]', 'k * 1e9'))
+  same(READ('[1, 2, 3]', 'return this.held[i]', 'k / 0 - k / 0'))
+  // the array grown, and so moved, between the reads; the field given another array
+  same(READ('[n]', 'return this.held[i]', 'k % 4', 'this.held[this.held.length] = v'))
+  same(READ('[0, 0, 0]', 'return this.held[i]', 'k % 4', 'if (i === 2) this.held = [5, 5, 5, 5, 5, 5]; this.held[i] = v'))
+  // through a name the method tests itself, through one it does not, and read twice
+  same(READ('[n, n + 1, n + 2]', 'const a = this.held; if (a == null) return -9; return a[i]'))
+  same(READ('[n, n + 1, n + 2]', 'const a = this.held; return a[i]'))
+  same(READ('[n, n + 1, n + 2]', 'const a = this.held; const x = a[i]; return x === undefined ? a[0] : x'))
+  // the field read once a round: at a fraction a store named, past the end, of an array the stores grew
+  same(EARLY('[n, n + 1, n + 2]'))
+  same(EARLY('[1, 2, 3]', 'k % 3 - 0.5', 'this.held[i - 0.5] = v'))
+  same(EARLY('[n]', 'k % 6', 'this.held[this.held.length] = v'))
+  if (onKernel()) return
+  for (const [how, src] of [['two uses of the field share a name', READ('[n, n + 1, n + 2]')], ['the field is read once a round', EARLY('[n, n + 1, n + 2]')]]) {
+    const read = fnText(src, `Pile${CLASS_T}walk`, `Pile${CLASS_T}get`)
+    ok(read.length > 0 && !read.includes('(call $__typed_idx'), `where ${how}, the read calls no helper that asks what its receiver is`)
+  }
+})
+
+test('store where present: a field that holds another kind reads as that kind', () => {
+  same(READ('{ a: 1 }'))
+  same(READ('new Int16Array(4)'))
+  same(READ(`'abc'`))
+  same(READ('n & 2 ? [1, 2, 3] : { 0: 7, length: 5 }'), [[0], [1], [2], [3], [8]])
+  same(READ('n & 2 ? [1, 2, 3] : new Float32Array(3)'), [[0], [1], [2], [3], [8]])
+  same(READ(`n & 2 ? [1, 2, 3] : 'xyz'`), [[0], [1], [2], [3], [8]])
+  same(EARLY('{ a: 1 }'))
+  same(EARLY('new Int16Array(4)'))
+  same(EARLY('n & 2 ? [1, 2, 3] : { 0: 7, length: 5 }'), [[0], [1], [2], [3], [8]])
+  same(EARLY('n & 2 ? [1, 2, 3] : new Float32Array(3)'), [[0], [1], [2], [3], [8]])
+})
+
+// A counter in a field a method gives its value, stepped by another that a recursion calls. The
+// program holds a BigInt elsewhere, so a step of a value of unknown kind asks whether it is one
+// (src/compile/emit/incdec.js `noBigintStep`): a field the summary holds to numbers, strings,
+// Booleans and the missing values is none and steps as a number. `init`: what `open` gives the
+// field; `bump`: the stepping method's body; a count of 1 leaves the field undefined.
+const STEP = (init, bump = 'this.count++; return k') => `const wide = 5n
+class Counter {
+  open(n) { this.count = ${init} }
+  shut() { this.count = undefined }
+  bump(k) { ${bump} }
+  walk(n) { if (n === 0) return 0; return this.bump(n) + this.walk(n - 1) }
+}
+const counter = new Counter()
+export let twice = () => Number(wide * 2n)
+export let run = (n) => {
+  if (n === 1) counter.shut(); else counter.open(n)
+  const acc = counter.walk(n), c = counter.count
+  return acc * 1000 + (typeof c === 'bigint' ? Number(c) + 0.25 : typeof c === 'string' ? 0.5 : c !== c ? -5 : c)
+}`
+
+test('store where present: a field that holds a number or nothing steps as a number', () => {
+  // (an export's argument is of any kind: the field is given a number made of it)
+  same(STEP('n * 2'))
+  same(STEP('n * 2', 'this.count--; return k'))
+  same(STEP('n + 0.5', '++this.count; return k'))
+  same(STEP('n * 2', 'const was = this.count++; return was + k'))
+  same(STEP('n * 2', 'const now = --this.count; return now * 2 + k'))
+  // from null, from a string, from a Boolean: a number after the step
+  same(STEP('null'))
+  same(STEP(`'4'`))
+  same(STEP(`'x'`))
+  same(STEP('n > 3'))
+  same(STEP(`n & 2 ? 'a' : n * 2`), [[0], [1], [2], [3], [8]])
+  if (onKernel()) return
+  const step = fnText(STEP('n * 2'), `Counter${CLASS_T}walk`, `Counter${CLASS_T}bump`)
+  ok(step.length > 0 && !step.includes('(i64.add'), 'the step has no arm for a BigInt')
+})
+
+test('store where present: a field that may hold a BigInt steps as one', () => {
+  same(STEP('7n'))
+  same(STEP('7n', 'const was = this.count--; return k + Number(was)'))
+  same(STEP('n & 2 ? 7n : n * 2'), [[0], [1], [2], [3], [8]])
+  same(STEP('n & 2 ? 4611686018427387904n : n + 0.5', '++this.count; return k'), [[0], [1], [2], [3], [8]])
+  // a value of any kind, the export's own argument
+  same(STEP('n'))
+  if (onKernel()) return
+  ok(fnText(STEP('n & 2 ? 7n : n * 2'), `Counter${CLASS_T}walk`, `Counter${CLASS_T}bump`).includes('(i64.add'), 'the step keeps its arm for a BigInt')
 })

@@ -16,7 +16,7 @@ import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { emit, markInstrumented, siteFlag, whereNew } from './dispatch.js'
 import { numericStep, hasBigintDomain, bigintResult } from './bigint.js'
 import { throughReference, putReference } from './assignment.js'
-import { K, hasTag } from '../../summary/kind.js'
+import { K, hasTag, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
 import { unbounded } from '../../summary/contract.js'
 
 
@@ -132,7 +132,7 @@ export const incdecOps = {
   ...Object.fromEntries([['+1', 'add'], ['-1', 'sub']].map(([op, fn]) => [op, (n, old) => {
     if (valTypeOf(n) === VAL.BIGINT)
       return rawBigInt(fromI64([`i64.${fn}`, saveBigint(readI64(n, emit(n)), old), ['i64.const', 1]]))
-    if (representationProgramHasBigint(ctx) && (valTypeOf(n) == null || valTypeOf(n) === VAL.OBJECT)) return numericStep(n, fn, old)
+    if (representationProgramHasBigint(ctx) && (valTypeOf(n) == null || valTypeOf(n) === VAL.OBJECT) && !noBigintStep(n)) return numericStep(n, fn, old)
     // Self-referential typed-int-element increment (`count[d]++` — the
     // histogram/bucket-fill idiom): `n` is ALWAYS the exact same '[]' member
     // node this op's result is written straight back into (prepare's own
@@ -158,5 +158,12 @@ export const incdecOps = {
 
 }
 
+// A value the summary holds to numbers, strings, Booleans and the missing values is no BigInt and converts to
+// none: its step is a number's (`this.moves++` on a field a method gives its number, undefined until then).
+const PLAIN_TAGS = bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | NULL_BITS
+const noBigintStep = (n) => {
+  const k = ctx.summary?.at(ctx.func.current).kindOfExpr(n)
+  return k != null && (k & TAGS) !== 0 && (k & TAGS & ~PLAIN_TAGS) === 0
+}
 const saveNumber = (value, old) => old ? ['local.tee', `$${old}`, asF64(value)] : value
 const saveBigint = (value, old) => old ? ['i64.reinterpret_f64', saveNumber(fromI64(value), old)] : value
