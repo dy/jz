@@ -22,7 +22,10 @@ export let both = (n) => new Box().twice()
 export let twice = (n) => new Box(n * 2).twice()
 export let literal = (n) => { const o = slot(n * 1); return o.p + o.q }
 export let nul = (n) => { const o = { p: null, q: 2 }; if (n > 3) o.p = n * 1; return o.p + o.q }
-export let element = (n) => { const a = [1, 2, 3]; return a[n | 0] + 1 }`
+export let element = (n) => { const a = [1, 2, 3]; return a[n | 0] + 1 }
+export let onlyNull = (n) => { const o = { p: null, q: n * 1 }; return o.p + o.q }
+export let onlyUndefined = (n) => { const o = { p: undefined, q: n * 1 }; return o.p + o.q }
+export let compared = (n) => { const o = { p: null, u: undefined, q: n * 1 }; return (o.p < o.q ? 1 : 0) + (o.p >= 0 ? 10 : 0) + (o.u >= 0 ? 100 : 0) + (o.p === o.q ? 1000 : 0) + (o.u === undefined ? 10000 : 0) + (o.p === null ? 100000 : 0) }`
 
 test('number or missing: the sum agrees with the host', () => {
   const host = oracle(src)

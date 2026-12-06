@@ -162,6 +162,7 @@ const TESTS = [
   'nullable-arrays',
   'chosen-calls',
   'closure-families',
+  'construction-sites',
   'receiver-args',
   'loop-fields',
   'absent-member',

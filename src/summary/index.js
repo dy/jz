@@ -280,6 +280,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   schemas.forEach((props, sid) => props.forEach((p, i) => { let b = byProp.get(p); if (!b) byProp.set(p, b = []); b.push([sid, i]) }))
   const objectSite = (node, layout) => {
     if (layout < 0 || foldedLayouts.has(layout)) return layout
+    // a literal a factory makes, walked for one `new`: that call's own site
+    if (activeCtx !== null && activeCtx.made) { let own = activeCtx.made.get(node); if (!own) activeCtx.made.set(node, own = {}); node = own }
     let byLayout = sites.get(node)
     if (!byLayout) sites.set(node, byLayout = new Map())
     let sid = byLayout.get(layout)
@@ -568,6 +570,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // whose kind is unknown would lose the record layout every mint shares.
     if (typeof key === 'string' && hasModeledResult(key)) return
     if (escaped.has(key)) escape(k)
+    if (activeCtx !== null && activeCtx.made && activeCtx.fn === key) { const was = activeCtx.result, now = merge(was, k); if (now !== was) { activeCtx.result = now; changed = true } }
     const old = results.get(key) ?? K.NONE, nk = merge(old, k)
     if (nk !== old) { results.set(key, nk); changed = true }
   }
@@ -2858,9 +2861,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (callee === '__object_toString') return STRING // the class of a value, `[object X]` (module/object.js)
       const f = funcByName.get(callee)
       if (f) {
-        bind(callee, paramNamesOf(f), base, n, f.defaults, f.rest || !n || escaped.has(callee) ? null : initContextFor(callee, ks[base]), node ? node[2] : null)
+        // a callee whose callers are all in sight runs in a context: a factory in its call's, an initializer in its receiver's
+        const seen = !f.rest && !escaped.has(callee), made = seen ? factoryContextFor(callee, node) : null
+        bind(callee, paramNamesOf(f), base, n, f.defaults, made ?? (seen && n ? initContextFor(callee, ks[base]) : null), node ? node[2] : null)
         const spec = guardedClone(callee)
         if (spec) bindGuarded(spec, base, n)
+        if (made) return made.result
         return resultAt(callee, base, n, node)
       }
       const key = keyOf(callee), k = key === null ? undefined : kinds[key]
@@ -5250,6 +5256,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!m) initContexts.set(fn, m = new Map())
     let c = m.get(sid)
     if (!c) { m.set(sid, c = { fn, layout: sid, keys: new Map() }); changed = true }
+    return c
+  }
+
+  /** The context a class's factory runs in for one call of it: the object it makes there is that
+   *  call's own construction site, as it is where the inliner splices the factory into the call. */
+  const factoryContextFor = (fn, node) => {
+    if (!funcByName.has(fn + INIT_SUFFIX)) return null
+    let m = initContexts.get(fn)
+    if (!m) initContexts.set(fn, m = new Map())
+    let c = m.get(node)
+    if (!c) { m.set(node, c = { fn, keys: new Map(), made: new Map(), result: K.NONE }); changed = true }
     return c
   }
 

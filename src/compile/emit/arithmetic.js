@@ -399,11 +399,13 @@ const readOf = (node) => {
   const out = node.map((c, i) => { if (i === 0) return c; const r = readOf(c); if (r !== c) changed = true; return r })
   return changed ? out : node
 }
+// (a value held to the missing ones alone is of the same two shapes: a field no store reaches
+// at one construction site reads undefined there, where the class's other objects hold numbers)
 export const numberOrMissing = (node) => {
   node = readOf(node)
   if (opaqueCall(node)) return false
   const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(node)
-  return k != null && tagOf(core(k)) === K.NUMBER
+  return k != null && (tagOf(core(k)) === K.NUMBER || (k & TAGS) !== 0 && (k & TAGS & ~NULL_BITS) === 0)
 }
 
 // Whether the summary holds `node` to numbers, booleans and missing values:
