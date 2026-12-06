@@ -642,7 +642,18 @@ test('call boundary: the helpers an export shares with the module are the module
   const drive = (call) => `\n      export let run = (n) => { let t = 0; for (let i = 0; i < n; i++) t += ${call}; return t }`
   // names apart, a number many functions use (a global of the module's) read where it stands
   const pooled = (wat) => new Map([...wat.matchAll(/\(global \$(__fc\d+) \w+\s*(\(\w+\.const [^)]*\))\s*\)/g)].map(m => [m[1], m[2]]))
-  const shape = (wat, ...names) => { const k = pooled(wat); return funcWat(wat, ...names).replace(/\(global\.get \$(__fc\d+)\)/g, (all, n) => k.get(n) ?? all).replace(/\$[^\s()]+/g, '$') }
+  // and a function of the runtime's, which is one function for both worlds: where every site of a program
+  // hands it one constant it takes the constant in (watr's `spec`) and its sites are an operand shorter, and
+  // the host's copy, with a count of its own, is a site only the exporting program has (`new Array(n)`,
+  // module/array.js `__arr_holes`). A parameter the other program's function has lost is read out of the sites.
+  const params = (wat) => new Map([...wat.matchAll(/\(func (\$__[^\s()]+)((?:\s*\(param \$[^\s()]+ \w+\))*)/g)].map(m => [m[1], [...m[2].matchAll(/\(param (\$[^\s()]+)/g)].map(p => p[1])]))
+  const tree = (text) => { const open = [[]]; for (const t of text.match(/[()]|[^\s()]+/g)) t === '(' ? open.push([]) : t === ')' ? open.at(-2).push(open.pop()) : open.at(-1).push(t); return open[0][0] }
+  const shape = (wat, other, ...names) => {
+    const k = pooled(wat), here = params(wat), there = params(other)
+    const kept = (n) => n[0] === 'call' && here.has(n[1]) && there.has(n[1]) ? n.filter((_, i) => i < 2 || there.get(n[1]).includes(here.get(n[1])[i - 2])) : n
+    const read = (n) => Array.isArray(n) ? kept(n).map(read) : n[0] === '$' ? '$' : n
+    return JSON.stringify(read(tree(funcWat(wat, ...names).replace(/\(global\.get \$(__fc\d+)\)/g, (all, n) => k.get(n) ?? all))))
+  }
   // (the driver is an export in both: where the host's functions may throw the module starts itself at an
   // export's first call, not as it loads, and the code after that call differs: an array the start may have
   // moved is found again. It calls the same functions beside.)
@@ -650,14 +661,16 @@ test('call boundary: the helpers an export shares with the module are the module
   const defined = (wat) => [...wat.matchAll(/\(func \$([^\s)]+)/g)].map(m => m[1]).filter(n => !n.startsWith('_') && !n.endsWith('$exp'))
   for (const [label, [lib, call, kept]] of Object.entries(libs)) {
     const exported = lib + data + drive(call), alone = lib.replace(/export function /g, 'function ') + data + drive(call)
-    for (const optimize of [true, 'speed']) {
+    // (level 2 beside the default: there the export stays a function its driver calls, and it is what the
+    // compiler compiled by itself takes `true` for)
+    for (const optimize of [true, 'speed', 2]) {
       const mine = compile(exported, { wat: true, optimize }), bare = compile(alone, { wat: true, optimize })
       // every function of the program with no export is the module's here: an export's under its copy's name
       const names = defined(bare)
       for (const name of kept) ok(names.includes(name), `${label}, ${optimize}: ${name} stays a function`)
       for (const name of names) {
         if (name === 'run') { is(calls(funcWat(mine, 'run')), calls(funcWat(bare, 'run')), `${label}, ${optimize}: the driver calls what it calls in the program with no export`); continue }
-        const a = shape(mine, name + '$own', name), b = shape(bare, name)
+        const a = shape(mine, bare, name + '$own', name), b = shape(bare, mine, name)
         ok(a === b, `${label}, ${optimize}: ${name} is the function of the program with no export (${a.length} characters, ${b.length})`)
       }
       const want = oracle(exported), got = jz(exported, { optimize }).exports
