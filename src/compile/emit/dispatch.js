@@ -2062,7 +2062,13 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
   if (put != null) {
     inc(put)
     const r = escLocal('f64', ESC_MARK), read = ['local.set', r, flag[2]], noNumber = ['f64.ne', ['local.get', kept], ['local.get', kept]]
-    const asked = ['call', '$' + put, ['local.get', kept], ['local.get', r]]
+    const call = ['call', '$' + put, ['local.get', kept], ['local.get', r]]
+    // The helper's first answer is asked here at the speed tiers, a compare of two addresses: a value made
+    // no later than its receiver tells it nothing, and the call is for the younger one alone. For a receiver
+    // the summary names the kind of (`own`, holderFlag): the host's is no address and is always asked, and
+    // its test here made a setter too large for the engine to splice (threeanim 1.09 times its time).
+    const low = (x) => ['i32.wrap_i64', ['i64.reinterpret_f64', ['local.get', x]]]
+    const asked = flag.own !== true || ctx.transform.optimize?.leanRuntime ? call : ['if', ['i32.gt_u', low(kept), low(r)], ['then', call]]
     const other = [moved, keyed ? keyNoted() : null].filter(c => c !== null)
     lower = other.length === 0 ? [['if', noNumber, ['then', read, asked]]]
       : [read, ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', ['if', noNumber, ['then', asked]]]]]
@@ -2186,10 +2192,17 @@ function holderFlag(target, kind, held = null) {
   const fn = kind === SITE.ELEM ? '__esc_elem' : '__esc_val'
   inc(fn)
   const value = asF64(emit(target))
-  if (held === null) return ['call', '$' + fn, value]
-  const was = escLocal('f64', ESC_MARK)
-  held.pre.push(['local.set', was, value])
-  return ['call', '$' + fn, ['local.get', was]]
+  // (a receiver of one kind the summary names is the program's own, at an address: whereNew)
+  const tag = summaryTagOf(ctx.summary?.at(ctx.func.current)?.kindOfExpr(target) ?? 0), own = tag !== K.NONE && tag !== K.ANY && tag !== K.NULLISH && tag !== K.ABSENT
+  let lower
+  if (held === null) lower = ['call', '$' + fn, value]
+  else {
+    const was = escLocal('f64', ESC_MARK)
+    held.pre.push(['local.set', was, value])
+    lower = ['call', '$' + fn, ['local.get', was]]
+  }
+  if (own) lower.own = true
+  return lower
 }
 /** The flag lowered for the site `node`: what it writes into is read off the
  *  node as it is emitted (a clone of the site the census saw carries its own

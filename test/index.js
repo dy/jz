@@ -164,6 +164,7 @@ const TESTS = [
   'closure-families',
   'construction-sites',
   'present-elements',
+  'store-where-present',
   'receiver-args',
   'loop-fields',
   'absent-member',

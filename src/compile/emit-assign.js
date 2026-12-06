@@ -77,6 +77,8 @@ function storeObjectField(base, slot, value, source, sid = null, receiver = null
  *  it is an unboxed pointer (`recv`, its emitted value, or the name's rep). A
  *  receiver of no kind the summary bounds (a temp a compound assignment stages
  *  its receiver in) is its stage's to test, as for a read. */
+/** The summary holds the value an array or a missing value, and no other. */
+const arrayWherePresent = (obj) => summaryTagOf(ctx.summary?.at(ctx.func.current).kindOfExpr(obj) ?? 0) === K.ARRAY
 function missingTest(obj, recv = null) {
   if (recv?.ptrKind != null) return null
   if (typeof obj === 'string') {
@@ -911,7 +913,10 @@ function emitElementStore(arr, idx, val, node) {
   //    other Number names. A receiver of an expression keeps no binding to
   //    move: a grow leaves the forward its readers follow. A key of no known
   //    kind converts first (dispatchByKeyKind).
-  if (valTypeOf(arr) === VAL.ARRAY && numericKey) {
+  //    A receiver that is no name and an array wherever it is present
+  //    (`this.piles[i] = v`, a field that holds nothing until a method gives it
+  //    one) is the same store behind its missing test.
+  if ((valTypeOf(arr) === VAL.ARRAY || typeof arr !== 'string' && arrayWherePresent(arr)) && numericKey) {
     const named = typeof arr === 'string', va = emit(arr)
     const key = indexOnly ? 'index' : arrayIndex ? 'wide' : 'num'
     if (key === 'num') { ensureDynSetAllowed(arr, false); ctx.module.include('collection'); ctx.module.include('string') }
