@@ -208,6 +208,9 @@ const headerPropsToGlobalIR = () => needsArrayDynMove() ? `
             (global.set $__enumc_epoch (i32.add (global.get $__enumc_epoch) (i32.const 1)))
             (i64.store (i32.sub (local.get $newOff) (i32.const 16)) ${DYN_PROPS_GLOBAL_SENTINEL}))))) ` : ''
 
+// The most holes `new Array(k)` writes in line for a literal `k`, and the slots
+// from which `__arr_holes` fills in rounds.
+const HOLES_IN_LINE = 8, HOLES_LONG = 64
 // Whether evaluating `ir` may change an array: a call (the program's code, a
 // helper that grows, shifts or shortens one) or a write to memory or a global.
 const runsAnything = (ir) => {
@@ -344,6 +347,36 @@ export default (ctx) => {
     return boxedPtrTypeEq(asF64(emit(x)), PTR.ARRAY)
   }
 
+  // The holes of a fresh array's `n` slots at `p`: where the tier has lanes, two a
+  // store and then the odd one, and for a long array (`HOLES_LONG` slots) eight a
+  // round first; a slot a store elsewhere. A short array never asks for a round
+  // by its length: asked of every array (eight left or not), the test went either
+  // way on a builder's leaves of one to ten slots and cost each 5 ns (an Apple M4).
+  ctx.core.stdlib['__arr_holes'] = () => {
+    const wide = ctx.transform.optimize?.vectorizeLaneLocal && !ctx.transform.optimize?.leanRuntime
+    return `(func $__arr_holes (param $p i32) (param $n i32)
+    (local $end i32)${wide ? ' (local $hole v128)' : ''}
+    (local.set $end (i32.add (local.get $p) (i32.shl (local.get $n) (i32.const 3))))${wide ? `
+    (local.set $hole (i64x2.splat (i64.const ${TOMB_NAN})))
+    (if (i32.ge_u (i32.sub (local.get $end) (local.get $p)) (i32.const ${HOLES_LONG << 3}))
+      (then (loop $round
+        (v128.store (local.get $p) (local.get $hole))
+        (v128.store offset=16 (local.get $p) (local.get $hole))
+        (v128.store offset=32 (local.get $p) (local.get $hole))
+        (v128.store offset=48 (local.get $p) (local.get $hole))
+        (br_if $round (i32.ge_u (i32.sub (local.get $end) (local.tee $p (i32.add (local.get $p) (i32.const 64)))) (i32.const 64))))))
+    (block $odd (loop $pair
+      (br_if $odd (i32.lt_u (i32.sub (local.get $end) (local.get $p)) (i32.const 16)))
+      (v128.store (local.get $p) (local.get $hole))
+      (local.set $p (i32.add (local.get $p) (i32.const 16)))
+      (br $pair)))
+    (if (i32.lt_u (local.get $p) (local.get $end)) (then (i64.store (local.get $p) (i64.const ${TOMB_NAN}))))` : `
+    (block $done (loop $next
+      (br_if $done (i32.ge_u (local.get $p) (local.get $end)))
+      (i64.store (local.get $p) (i64.const ${TOMB_NAN}))
+      (local.set $p (i32.add (local.get $p) (i32.const 8)))
+      (br $next)))`})`
+  }
   ctx.core.emit['new.Array'] = (len) => {
     const n = tempI32('alen')
     const nIR = ['local.get', `$${n}`]
@@ -355,10 +388,15 @@ export default (ctx) => {
       : nIR
     const out = allocPtr({ type: PTR.ARRAY, len: nIR, cap: capIR, tag: 'newarr' })
     // The slots are holes: each reads undefined until written (the arena's
-    // bytes read as 0; `a[0] ??= 7` on `new Array(1)` kept the 0).
-    const k = tempI32('hole')
-    const holes = len == null ? [] : walk(k, nIR,
-      [['i64.store', ['i32.add', ['local.get', `$${out.local}`], ['i32.shl', ['local.get', `$${k}`], ['i32.const', 3]]], ['i64.const', TOMB_NAN]]])
+    // bytes read as 0; `a[0] ??= 7` on `new Array(1)` kept the 0). A literal
+    // count's are written out; any other count's are one call's (`__arr_holes`):
+    // a loop in line here was a strip of lanes, its rounds and its remainder at
+    // every `new Array(n)`, 220 wire bytes of a caller the engine then inlined
+    // nothing more into (a builder of small arrays ran 1.5 times its time).
+    const lit = Array.isArray(len) && len[0] == null && Number.isInteger(len[1]) && len[1] >= 0 && len[1] <= HOLES_IN_LINE ? len[1] : null
+    const hole = (i) => ['i64.store', ['i32.add', ['local.get', `$${out.local}`], ['i32.const', i << 3]], ['i64.const', TOMB_NAN]]
+    const holes = len == null ? [] : lit != null ? Array.from({ length: lit }, (_, i) => hole(i))
+      : (inc('__arr_holes'), [['call', '$__arr_holes', ['local.get', `$${out.local}`], nIR]])
     // `new Array(len)` (23.1.1.1): a Number argument is the length, and one
     // that is not an integer in [0, 2^32) throws a RangeError; a single
     // argument of any other kind is the array's one element. A length past

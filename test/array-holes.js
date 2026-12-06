@@ -1,7 +1,9 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { levels, onWasi } from './_matrix.js'
+import { levels, onWasi, onKernel } from './_matrix.js'
 import { oracle, funcWat, jz, compile } from './util.js'
+import parseWat from 'watr/parse'
+import encodeWat from 'watr/compile'
 
 const tiers = () => levels(0, 1, 2, 3, 'size')
 const signature = `function sig(a) { return [a.length, Object.keys(a), Object.values(a), Object.entries(a)] }`
@@ -436,4 +438,53 @@ test('array holes: a typed array made of a count leaves a counted store inside t
     is(jz(made, { optimize }).exports.converts(), oracle(made).converts(), `made of objects that convert @${optimize}`)
   }
   for (const optimize of levels(2)) ok(!/__arr_value/.test(funcWat(compile(src, { optimize, wat: true }), 'm')), `no hole test in the read @${optimize}`)
+})
+
+// `new Array(n)` is n holes (module/array.js `new.Array`): a literal count's are stores written out,
+// up to eight; any other count's are one call's (`__arr_holes`), where a loop in line at every site
+// cost its caller the engine's inlining of everything else. Every count answers as Node does, the
+// edges of the function's rounds, pairs and odd slot among them.
+test('array holes: `new Array(n)` is n holes at every count, a literal\'s written out and any other one call\'s', () => {
+  const body = (make) => `const a = ${make}; let out = a.length * 1000
+      for (let i = 0; i < a.length; i++) out += (a[i] === undefined ? 1 : 500) + (i in a ? 100 : 0)
+      a[0] ??= 7; if (a.length) out += a[0] * 3
+      return out + Object.keys(a).length`
+  const LITS = 12
+  const src = `${Array.from({ length: LITS }, (_, k) => `export function lit${k}() { ${body(`new Array(${k})`)} }`).join('\n')}
+    export function any(n) { ${body('new Array(n)')} }
+    export function two(n) { const a = new Array(n), b = new Array(n + 1); let out = 0
+      for (let i = 0; i < a.length; i++) a[i] = i
+      for (let i = 0; i < b.length; i++) out += b[i] === undefined ? 1 : 500
+      for (let i = 0; i < a.length; i++) out += a[i]
+      return out }`
+  const COUNTS = [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 63, 64, 65, 71, 72, 73, 127, 128, 129, 200]
+  runCases(src, [...Array.from({ length: LITS }, (_, k) => [`lit${k}`, []]), ...COUNTS.map(n => ['any', [n]]), ...COUNTS.map(n => ['two', [n]])])
+  if (onKernel()) return
+  const wat = compile(src, { wat: true, optimize: 'speed' }), fills = (name) => funcWat(wat, name).split('(call $__arr_holes').length - 1
+  is([0, 1, 4, 8].map(k => fills(`lit${k}`)), [0, 0, 0, 0], 'a literal count up to eight calls nothing for its holes')
+  is([9, 11].map(k => fills(`lit${k}`)), [1, 1], 'a longer literal count calls')
+  is([fills('any'), fills('two')], [1, 2], 'any other count calls, once an array')
+})
+
+// The function alone, on memory it must leave as it was but for the slots: every count across its
+// rounds' start (64 slots), its pairs and its odd slot, at two alignments, in the speed tier's form
+// (lanes) and the size tier's (a slot a store).
+test('array holes: the fill writes its slots and no byte beside them', () => {
+  if (onKernel()) return
+  const src = 'export function f(n) { const a = new Array(n), b = new Array(n + 2); return a.length + b.length }'
+  for (const optimize of ['speed', 'size']) {
+    const fn = funcWat(compile(src, { wat: true, optimize }), '__arr_holes')
+    is(/v128\.store/.test(fn), optimize === 'speed', `${optimize}: ${optimize === 'speed' ? 'two holes a store' : 'a slot a store'}`)
+    const mod = new WebAssembly.Module(encodeWat(parseWat(`(module (memory (export "mem") 1) ${fn} (export "holes" (func $__arr_holes)))`)))
+    const { mem, holes } = new WebAssembly.Instance(mod).exports
+    const bytes = new Uint8Array(mem.buffer), cells = new BigUint64Array(mem.buffer), HOLE = 0x7FF87FFFFFFFFFFFn
+    let bad = 0
+    for (const at of [1024, 1032]) for (let n = 0; n <= 200; n++) {
+      bytes.fill(0x11, 0, 4096)
+      holes(at, n)
+      for (let i = 0; i < n; i++) if (cells[at / 8 + i] !== HOLE) bad++
+      for (let i = 0; i < 4096; i++) if ((i < at || i >= at + 8 * n) && bytes[i] !== 0x11) { bad++; break }
+    }
+    is(bad, 0, `${optimize}: every count from 0 to 200 at two alignments`)
+  }
 })
