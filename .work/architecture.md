@@ -7564,6 +7564,65 @@ One commit, the integrator's, on the land-c56 head `da76f3d84`: the item land-c5
 - The compares against undefined left in the gate's other kernels (raycast 264 in its text and its pieces', normals 273): not read.
 - threegeom on the M4 and the rest of land-c56's list.
 
+## The land-c58 landing: two of the towers analog's helper calls a move, a store through a field that holds an array or nothing and a pointer store's first question (2026-12-06)
+
+One commit, the integrator's, on the land-c57 head `0248ee340`. Phase 12, the towers analog of the held-out set (tools/probe/k2-towers.js: disks moved between three piles the object holds in a field, by methods a recursion calls): 141 µs a run on main where Node takes 37, 3.8 times.
+
+### Measured first: where a move's time goes
+
+A counter at each function's entry (tools/probe/call-count.mjs: the module's text assembled again with a global bumped where every function begins) reads one run of 8,191 moves on main:
+
+| calls | function | what calls it |
+|---|---|---|
+| 16,395 | `__esc_put_elem` | the two element stores of a move, `this.piles[pile] = …` in `pop` and in `push` |
+| 8,204 | `__arr_typed_obj_set_idx` | one of those stores: the store that asks what its receiver is |
+| 8,192 | `__esc_put` | `disk.next = top` |
+| 8,191 | `moveDisks` | itself |
+| 4,099, 4,098, 4,097 | `__esc_at`, `__esc_new`, `__esc_elem` | the flag lowered again, half the calls |
+
+Five and a half calls of the runtime a move, where Node makes none.
+
+### What landed
+
+- **A store through a receiver that is no name and an array wherever it is present is the known array's store behind its missing test** (src/compile/emit-assign.js, step 7, `arrayWherePresent`). `this.piles` holds nothing until `work` gives it an array, so the summary's kind of it is an array or a missing value, which is no value kind to the emitter: the store took the call that asks whether its receiver is an array, a typed array or an object. It now tests for the missing value, throws there as the store would, and stores as into an array. A name of that kind had the rule already (step 6b, by the plan's own fact).
+- **A store of a pointer asks its first question in line at the speed tiers where the summary names its receiver's kind** (src/compile/emit/dispatch.js `whereNew`, `holderFlag`): whether the value's address is above its receiver's. A value made no later than its receiver tells it nothing, the helper's own first answer (`__esc_put`, module/core.js); the call is now for the younger value alone. A receiver of no known kind may be the host's, which is no address, and keeps the call.
+- **The tests** (test/store-where-present.js, four, each program against Node at the leg's level, at `'speed'` and at `'size'`, a throw an answer): an object the module holds, its field given by one method and stored through by another that a recursion calls, so nothing is spliced into the export: in bounds, past the end, at a fraction, below zero, at no number, the field given another array between the stores, the field left undefined; the receiver a field of a field and of a module binding; a field that holds an object, a typed array, a string, or an array beside another kind; and pointers stored into older and younger receivers that outlive the calls that made them, with the compare's place in the text at each tier.
+
+### Measured
+
+- **The towers analog** (an Apple M4, `'speed'`, ns a run, two runs each; Node 37,000): 140,905 and 141,299 on main, 118,171 and 119,425 here: 3.8 times Node to 3.2. With the store's rule alone, 125,638 and 126,632.
+- **Its calls a run now**: `__esc_put_elem` 16,205; `__arr_typed_obj_set_idx` and `__esc_put` none; the three of the flag as they were (4,099, 4,098, 4,097). Three and a half calls a move.
+- **The scheduler analog**: 1,121,485 and 1,143,091 ns on main, 1,055,078 and 1,063,154 here, Node 494,000: 2.3 times Node to 2.1.
+- **The corpus**: 13 of 105 cases move, 33 bytes more at `'size'` (watr, one store) and 1,253 at `'speed'`.
+- **The thirteen on an Apple M4** (seven paired rounds, this build's time over main's): arraydowngrade 0.994, async 0.988, decode-qoa 1.001, jessie 1.011, movavg 1.004, stdlib-dists 1.000, stringify 1.004, threeanim 0.998, threecull 0.997, threegeom 0.994, threescene 1.001, watr 0.995, webaudio 0.997.
+- **On an EPYC 7763** (bench-probe 47636487113, seven paired rounds): stringify 1.005, watr 1.012, decode-qoa 0.999, threeanim 1.000, webaudio 0.993, arraydowngrade 1.000, stdlib-dists 1.003, threecull 1.000, jessie 0.996, threegeom 1.001, async 0.988, threescene 1.005, movavg 1.000.
+- **The pointer rule's first form, measured and not taken**: the question asked of every receiver, with the test for the host's receiver in line beside it. 17,100 bytes more at `'speed'`, and threeanim 1.088 times its time on the M4 (7,038 µs to 7,625): its setters, handed numbers and asked nothing, grew past what V8 splices into their callers. The compare alone read 0.985. So the rule stands where the summary names the receiver's kind, and no test for the host is needed there.
+- The loop probe's 56 kernels build to the same modules on both trees.
+
+### Found, not built: the frame a function keeps for its throws
+
+`moveDisks` saves the escape flag and the heap's top where it begins and sets the flag to its highest (src/optimize/arena-rewind.js), as a function that allocates does, and so the first store of a younger value in every call must lower the flag again: the 12,294 calls of `__esc_new`, `__esc_elem` and `__esc_at` above. It allocates in three places: the two `new Error` its `push` and `pop` throw, and the growth of an array a store past its end makes. None is memory the frame could give back: a thrown value leaves with the throw, and a receiver's new block is the receiver's. The plan's row 12 names the rule ("a frame's protocol only on the path that allocates or lets a value escape"); it is not built. The second answer of the helper (a receiver the flag already stands at or below) would then return for every store of a run but the first, and is the 16,205 calls that stay.
+
+### Mine
+
+- **The first tests of the store's rule did not reach it**: their object was a local of the export, spliced and taken apart, its field a local. All four of the store's mutants passed. The tests now hold the object in the module and store from a method a recursion calls, as the analog does.
+- **I timed the corpus after building the tests**, against my own rule, and met the first form's cost on threeanim there.
+- Nine mutants: seven fail a test. Two pass: a name the summary holds an array or missing taking the rule too (the name's own step stands ahead), and a receiver of no known kind asked by its address (the host's handle is below every heap address in every program I could write; the rule does not rest on that).
+
+### The check
+
+- **The chain** on `6f2a20199`: the quick tier, 1,305; the core leg at the default, 8,022 tests; the self gate, 89; the three.js gate, 7 (geomean 2.17); the new file on the four legs.
+- **The landing check**: green on its first run, 7.9 minutes of the target's 15 (the listings none moved, quick 817 CPU s of a budget of 982, level 3 armed 938 of 1,088, one touched file on the levels and under WASI, the bench's bytes moved 13 of 105 cases).
+- **The probe's battery** on `6f2a20199`: test 47636461970, 33 jobs green and `claims` red as on main (the dataset's age); self-compile 47636461993, 13 of 13; test262 47636461992; examples-perf 47636462031.
+- **Main's battery**, read. On the land-c56 head `da76f3d84`: bench 47620575611, 319 of 320 by the Porffor evidence's age, as before, its examples' table reading ulam 0.89 and lenia 0.86 of V8. On the land-c57 head `0248ee340`: test 47630637608, 33 green and `claims` red; self-compile 47630637572, 13 of 13; test262, examples-perf and pages green; bench 47630637541 still running when this was written.
+- Not run: the reference bench; the generated suite and the hosted suite's slices here (CI's ran them).
+
+### Open
+
+- The frame above, and the helper's second answer in line once it is what the calls return at.
+- The store rule is the emitter's for a receiver that is no name; a name the summary holds an array or missing with no fact of the plan's still takes the asking call.
+- land-c57's list: the bound test left in a specialized copy, threegeom on the M4.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -1907,3 +1907,16 @@ bd67ac5b0 release-1.0   as before: the owner's to delete.
           (kept)   tools/probe/loops-hash.mjs (which loop-probe kernels a change moves), mod-loops.mjs and
                    loop-count.mjs (each loop's rounds in a call), undef-tests.mjs, func-wat.mjs, graph-wat.mjs.
 ```
+
+## Branches of the land-c58 landing (2026-12-06)
+
+```
+6f2a20199 piles    a store through a field that holds an array or nothing is the known array's store behind its
+                   missing test (compile/emit-assign.js arrayWherePresent); a pointer store asks whether its
+                   value is younger than its receiver in line at the speed tiers, where the summary names the
+                   receiver's kind (compile/emit/dispatch.js whereNew, holderFlag); test/store-where-present.js.
+                   Pushed as origin/probe/loops/piles (the battery; bench-probe 47636487113). Deleted with its
+                   worktree and the probe.
+          (kept)   tools/probe/call-count.mjs (each function's runs in a call, by counters at the entries),
+                   func-list.mjs, member-kinds.mjs (the summary's kind of a field where it is read).
+```
