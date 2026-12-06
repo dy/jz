@@ -1895,3 +1895,15 @@ bd67ac5b0 release-1.0   as before: the owner's to delete.
                    three-code.mjs and three-time.mjs (a gate kernel's machine code and its time by a tree),
                    wat-loops.mjs (two builds' loops side by side).
 ```
+
+## Branches of the land-c57 landing (2026-12-06)
+
+```
+3b5b8baca present  an element read in bounds is asked nothing where its array holds no missing value: the read
+                   marked (module/array.js presentHit, summary/query.js arrayPresentElemsOfExpr), the tests of a
+                   local that holds it dropped in a specialized loop's copy (optimize/specialize.js missingOf);
+                   test/present-elements.js. Pushed as origin/probe/loops/present (the battery; bench-probe
+                   47626942509). Deleted with its worktree and the probe.
+          (kept)   tools/probe/loops-hash.mjs (which loop-probe kernels a change moves), mod-loops.mjs and
+                   loop-count.mjs (each loop's rounds in a call), undef-tests.mjs, func-wat.mjs, graph-wat.mjs.
+```

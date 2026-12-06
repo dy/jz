@@ -7517,6 +7517,53 @@ A class's factory holds one object literal, so every `new` of the class the inli
 - A factory that escapes, and a helper that holds the one `new` (`mk(fn, record, v)`), are one site as before; the helper's spelling is exact only where the inliner splices it.
 - test/self-compile.js's four tests under WASI, land-c52's record.
 
+## The land-c57 landing: an element read in bounds is asked nothing where its array holds no missing value (2026-12-06)
+
+One commit, the integrator's, on the land-c56 head `da76f3d84`: the item land-c56 left open under its `cull` figure.
+
+### What was missing
+
+`spheres[i]` handed to a method reads as the element or undefined, and the method's first field read asks the value for undefined before it reads. Where the loop is specialized (optimize/specialize.js), the copy leaves at the read's miss, so past the leave the value is an element; the test of it stayed, a compare and a branch a round, against a value that cannot be undefined when the array holds none.
+
+### What landed
+
+- **The read is marked where every element is a present box** (module/array.js `presentHit`; src/summary/query.js `arrayPresentElemsOfExpr`: the element kind names a tag and neither a hole, a stored undefined or null, a Number nor a BigInt, whose bits are their own).
+- **The copy keeps the locals that hold such a value** (src/optimize/specialize.js, a set beside the stretch's `must` and `may`): a local set to a marked read that left at its miss, to a copy of one, to its bits, to an unlabeled block whose value it is. A write of anything else takes the local out; so does a loop inside the statement and a labeled block, whose end a branch reaches from before a write; the arms of a conditional agree or the local is out.
+- **A conditional with no other arm that tests such a local for the undefined box, the null box or either goes** (`missingOf`), a test that sets its local kept as the set.
+- **The tests** (test/present-elements.js, six). Four end to end, each program against Node at the leg's level, at `'speed'` and at `'size'`, a throw an answer and a module counter saying how far the walk came: the element bound to a name, through an expression, a string, an array, a function; a walk past the end, an array shortened inside the walk; thirteen ways a missing value comes into an array. Two on the pass alone, a loop written by hand with one array's reads marked and another holding undefined: seven forms where the copy asks nothing, twelve where it must still ask, the copy compared with the loop as written on walks that stay in the arrays and walks that leave them.
+
+### Measured
+
+- **The three.js gate's `cull`** (jz ms, an Apple M4): 1.473 and 1.488 on main, 1.358 and 1.355 here; over 4,000 frames 186.3 and 186.0 ms against 178.1 and 177.5. The gate reads it 1.38 ms, 2.06 times V8, where land-c56 left it at 1.54 (geomean 2.26, seven tests). The time land-c55 had (1.356) is back: the test itself cost nothing while V8 held its constant in a register.
+- **The corpus**: 2 of 105 cases move, both at `'speed'` alone (decode-dsd 36 bytes smaller, decode-wav 71). An Apple M4, seven paired rounds, this build's time over main's: decode-dsd 1.000, decode-wav 1.008. An EPYC 7763 (bench-probe 47626942509): decode-dsd 1.001, decode-wav 1.009 (0.983 to 1.036 over its rounds, a case of 0.7 ms), threecull, whose bytes do not move, 0.999.
+- **The loop probe's 56 kernels build to the same modules on both trees** at both levels (tools/probe/loops-hash.mjs), so its run on x64 (47626912751) read its own noise: two kernels outside 3%, 0.947 and 1.042.
+
+### Found on the way
+
+- **A small kernel does not take this path.** A walk over an array of objects is clamped to the array's length where the walk begins, its reads bare and its elements raw pointers (the emitter's own versioning), unless the loop's body calls a function called from that one place (src/compile/emit/control-flow.js, `sole`: a second copy of the loop would be a second caller, and the single-caller inliner would leave the kernel a call). three's `intersectsSphere` is such a call, so the gate's `cull` reads its elements checked and this rule is its remedy; the bench's `threecull` does not, and does not move.
+- **The specialization keeps a copy only where it narrows** (a gain of 12): a loop written by hand with an integer counter gets none, and the tests' loop counts in a Number as a program's does. A dropped test adds nothing to that gain today.
+- **A loop with a branch to a conditional's own label gets no copy at all**; the test holds that, since a local set past such a branch would need the rule a labeled block has.
+
+### Mine
+
+- **My first tests tested nothing.** A count of compares against a control program passed with the mark taken out, and eleven hazards walked arrays the emitter had clamped, so no copy ran in them: sixteen of eighteen mutants passed. The hazards are now the pass's own, on a loop whose copy runs.
+- **A guard I wrote for a labeled conditional was unreachable** (above) and is taken out; one for a local of the hole test's own was a line that could change nothing, taken out too.
+- Nineteen mutants: seventeen fail a test. Two pass: a hole not counted as a missing value (a holey array's hit is no bare load, so its read leaves nowhere), and Numbers and BigInts counted as present boxes (no test of a Number for a missing value takes this form in a program I could write).
+
+### The check
+
+- **The chain** on `3b5b8baca`: the quick tier, 1,305; the core leg at the default, 8,018 tests; the self gate, 89; the three.js gate, 7; the new file on the four legs.
+- **The landing check**: green on its first run, 7.5 minutes of the target's 15 (the listings none moved, quick 803 CPU s of a budget of 982, level 3 armed 930 of 1,088, one touched file on the levels and under WASI, the bench's bytes moved 2 of 105 cases). I ran a probe of my own beside its first leg (the loops' hashes), against my rule; no leg came near its budget.
+- **The probe's battery** on `3b5b8baca`: test 47626912693, 33 jobs green and `claims` red as on main (the dataset's age); self-compile 47626912821, 13 of 13; test262 47626912953; examples-perf 47626912752.
+- **Main's battery on the land-c56 head `da76f3d84`**, read: test 47620575623, 33 green and `claims` red; self-compile 47620575626, 13 of 13; test262, examples-perf and pages green; bench 47620575611 still running when this was written.
+- Not run: the reference bench; the generated suite and the hosted suite's slices here (CI's ran them).
+
+### Open
+
+- **The bound test stays in the copy**, a load of the length, a compare and a branch a round (`br_if $__sp`): the guards of a copy are combined ahead of the loop where the index is the counter (optimize/guards.js), and in `cull`'s copy they are not. Not looked into.
+- The compares against undefined left in the gate's other kernels (raycast 264 in its text and its pieces', normals 273): not read.
+- threegeom on the M4 and the rest of land-c56's list.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
