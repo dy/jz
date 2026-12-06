@@ -1881,3 +1881,17 @@ bd67ac5b0 release-1.0   as before: the owner's to delete.
           (kept)   tools/keep/news-first-cut.patch: a `new` a construction site by its own call, the rule after this.
 bd67ac5b0 release-1.0   as before: the owner's to delete.
 ```
+
+## Branches of the land-c56 landing (2026-12-06)
+
+```
+7cebc517c sites    a `new` is a construction site by its own call (summary/index.js factoryContextFor: a class's
+                   factory walked at each call of it, in that call's context); a value held to the missing ones
+                   alone sums as a number or a missing value does (emit/arithmetic.js numberOrMissing);
+                   test/construction-sites.js; the listing of silent cliffs. Pushed as origin/probe/loops/sites
+                   (the battery, two heads; bench-probe 47613543119; loop-probe 47613518567). Deleted with its
+                   worktree and the probe.
+          (kept)   tools/probe/loop-count.mjs (each loop's rounds in one call, by counters in the module's text),
+                   three-code.mjs and three-time.mjs (a gate kernel's machine code and its time by a tree),
+                   wat-loops.mjs (two builds' loops side by side).
+```

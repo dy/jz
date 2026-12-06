@@ -7468,6 +7468,55 @@ export let run = (c, i) => {
 - **The next rule, as before**: a `new` is a construction site by its own call. Its first cut makes `[new Task(…), …]` 2,323 bytes where main makes 32,725. Two tests of the quick tier fail under it by precision, not by an answer: a field no store reaches at one site reads as undefined alone, and the emitter's sum of "a number or a missing value" wants a number among the kinds (emit/arithmetic.js `numberOrMissing`); and a test of the NaN pass whose control needs fields that are no longer in doubt.
 - test/self-compile.js's four tests under WASI, land-c52's record.
 
+## The land-c56 landing: a `new` is a construction site by its own call (2026-12-06)
+
+Two commits, the integrator's, on the land-c55 head `570919592`: the rule (`5aac6319f`) and the listing of silent cliffs it moves (`7cebc517c`).
+
+### What was missing
+
+A class's factory holds one object literal, so every `new` of the class the inliner does not splice into its caller made one construction site: the three tasks of `[new Task(f0, new A(), 1), new Task(f1, new B(), 2), new Task(f2, new C(), 3)]` were one object to the summary, each closure met every record, and the rules of land-c53 and land-c54 (a call through a receiver of several sites, the receiver's arguments a site at a time) had one site to read. Two `new` bound to names in one function were two sites already, by the inliner's text and not by the solve (land-c54's record, "Found, not fixed").
+
+### What landed
+
+- **A class's factory is walked at each call of it, in a context of that call** (src/summary/index.js `factoryContextFor`; a context was an initializer's, by its receiver's layout). The object literal the factory makes there is that call's own site (`objectSite`), its parameters that call's arguments (`bind`), and the call answers that site (`raiseResult` keeps the context's result, `call` reads it). The initializer then runs in that site's context as it ran in a layout's. A factory with a rest parameter, or one that escapes, runs under the join as before: an escaped function's result escapes with each raise, so a context would give it nothing.
+- **A value held to the missing ones alone sums as a number or a missing value does** (src/compile/emit/arithmetic.js `numberOrMissing`): a field no store reaches at one site is undefined alone there, where it was a number or undefined across the sites.
+- **The tests** (test/construction-sites.js, four, each program against Node at the leg's level, at `'speed'` and at `'size'`): three tasks written four ways, bytes against the same program with the record read another way; each object holding what its own `new` gave it, and each task's closure the one callee of its site (`calleeOf`); a constructor that calls a member, a base's, one that hands itself on; a `new` in a loop, one inside its own constructor, a class handed about and called both ways. test/number-or-missing.js gains three exports for the sum.
+
+### Measured
+
+- **The spellings** (test/construction-sites.js's programs, the default level): elements of an array 3,377 bytes on main and 2,380 here; arguments of a call 3,317 and 2,320; results of a helper 3,377 and 2,380; bound to names 2,272 on both.
+- **The corpus**: 5 of 105 cases move, 2,213 bytes smaller at `'size'` and 8,198 at `'speed'` (threeanim +135 and +157, threecull -518 and -1,356, threegeom -939 and -5,374, threescene -791 and -933, webaudio -100 and -692). The listing of silent cliffs holds 2,962 calls of a dynamic helper in a loop over 377 functions where it held 2,973 over 381.
+- **The five cases on an EPYC 7763** (bench-probe 47613543119, seven paired rounds, this build's time over main's): threeanim 1.000, threecull 1.000, threegeom 0.998, threescene 0.996, webaudio 1.001; every checksum the reference's.
+- **On an Apple M4** (seven paired rounds, the same ratio): threeanim 0.991, threecull 0.996, threescene 0.996, webaudio 1.002, and **threegeom 1.042** (2,382 µs on main, 2,489 here). The time is in `normals`, whose two hot loops are the same instructions in both builds' text and the same mix of machine instructions in V8's code (62 and 94 a round); main's function carries a second copy of each loop behind a guard and is 3,968 bytes of optimized code where this one is 1,664. With `--no-liftoff` the ratio is 0.984. I have no cause beyond the engine's layout of equal work, and the EPYC reads it level.
+- **The three.js gate's kernels on the M4** (jz ms, main and here, two runs each): sceneUpdate 6.02 and 6.06 against 5.15 and 5.16; transformPositions 1.58 and 1.53 against 1.51 and 1.51; normals 1.35 and 1.27 against 1.29 and 1.27; raycast, slerp and bounds within their noise; and **cull 1.39 and 1.38 against 1.52 and 1.53**. The gate passes, geomean 2.21 times V8 (cull 1.80; sceneUpdate 5.17 ms, V8's own time, where it trailed).
+- **Why cull is slower**: not the rule's code. One call runs 400,000 spheres and 1,341,521 planes down the same specialized path in both builds (a counter at each loop's head, tools/probe/loop-count.mjs), and that path is instruction for instruction the same text. V8's code for it differs by one constant: each sphere read off the array is tested against the bits of undefined, which main's function compares against 67 times and V8 keeps in a register, and this build's compares against 7 times and V8 builds in the loop, two instructions a sphere. The frame's own code is faster here (one sphere over 40,000 frames: 4.32 and 4.50 ms on main, 3.96 and 4.17 here); the sphere loop is 4.5% slower over 4,000 frames (178.5 ms against 186.6) and 9% over the gate's 40.
+- **The loop probe on x64** (47613518567): the three `drawn` kernels of the closure families run in 0.93 to 0.96 of main's time at both levels; no kernel of the set is slower by 3%.
+- **The analogs of the held-out set** (the scheduler, towers, the constraint solver) build to the same modules on both trees: their objects were sites of their own already, by the inliner. Phase 12's figure for the scheduler stands at 2.3 times Node.
+- **The compile** (CPU seconds, the M4, two runs each): webaudio 70.4 and 70.3 on main, 72.9 and 73.1 here; threegeom 10.4 and 10.1 against 9.4 and 9.3; threecull, threescene and jessie within their noise.
+
+### Mine
+
+- **The first cut failed two tests of the quick tier**, set aside in land-c55's record: the sum above, and a control of the NaN pass's test that needed fields in doubt.
+- **A guard I wrote for a call with no node was dead**: the quick tier passes with a throw in its place (1,305), since the calls the solver walks without a node are an iterator's steps, a setter, a member and a binder, none a factory. Taken out; a call without a node would share one context, which is the join.
+- **An assertion I wrote first tested nothing** (a string test's absence, on arrays the emitter inlines): replaced by the callee the summary gives each task's call.
+- Eight mutants: five fail a test. Two give the same answer by construction (an escaped factory in a context; any result raised under a factory's context taken for the factory's). One is sound and wider (every function in a context of its call): the rule stops at the factory by its cost, and no test holds that line.
+
+### The check
+
+- **The chain**: on the rule's commit `5aac6319f`, the quick tier, 1,305, and the core leg at the default, 8,012 tests; on the head `7cebc517c`, the self gate, 89, and the three.js gate, 7.
+- **The landing check** on `7cebc517c`: green on its second run, 7.0 minutes of the target's 15 (the listings none moved, quick 829 CPU s of a budget of 982, level 3 armed 921 of 1,088, two touched files on the levels and under WASI, the bench's bytes moved 5 of 105 cases). The first run refused at the listings, rewritten in the second commit.
+- **The probe's battery**, two heads. On `7cebc517c`: test 47617227739, 33 jobs green and `claims` red as on main (the dataset's age); self-compile 47617227721, 13 of 13; test262 47617227824. On `5aac6319f`: `generated (default) 4/4` red by the listing of silent cliffs, rewritten after; examples-perf 47613518571 green.
+- **Main's battery on the land-c55 head `570919592`**, read: test 47604393757, 33 green and `claims` red; self-compile 47604393758, 13 of 13; test262, examples-perf, pages and the weekly one-process run green; bench 47604393735, 319 of 320 by the Porffor evidence's age, as before, its examples' table reading ulam 0.87 and lenia 0.76 of V8.
+- Not run: the reference bench; the generated suite and the hosted suite's slices here (CI's ran them).
+
+### Open
+
+- **An element read in bounds is tested for undefined**: `spheres[i].center` over an array that holds only objects tests each element against undefined after the bounds test, in the specialized copy too, where the read that hits is an object. Both builds pay the test; this build pays two instructions more for it on arm64 (cull, above). The next rule: a read whose hit is never a missing value, marked as `holeNumRead` marks a read of numbers (module/array.js), its test dropped in the copy (src/optimize/specialize.js).
+- **threegeom on the M4, 4%**: equal work laid out differently, by what I could read. Not chased further.
+- **threegeom now keeps an array's elements raw** (`numericArraysOn`, where main's build of it did not): the generic element read goes through `__arr_cell` there. Seen in the text, not timed apart.
+- A factory that escapes, and a helper that holds the one `new` (`mk(fn, record, v)`), are one site as before; the helper's spelling is exact only where the inliner splices it.
+- test/self-compile.js's four tests under WASI, land-c52's record.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
