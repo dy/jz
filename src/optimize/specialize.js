@@ -78,8 +78,10 @@ const STORE = /\.store|^memory\.|^table\.|^atomic|^global\.set$/
 const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
 // A call that writes nothing the loop as written could read differently: the
 // math kernels, the integer conversion, the tests of a value's kind, an
-// allocation (the block it bumped is unreachable).
-const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || /^\$__(alloc|mkptr|is_)/.test(name)
+// allocation (the block it bumped is unreachable), a moved array's forwarding
+// chase (it reads the headers on its way, and every read of a plain array holds
+// its test of the one word: without it no such read left a copy).
+const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || name === '$__ptr_offset_fwd' || /^\$__(alloc|mkptr|is_)/.test(name)
 const calls = n => n[0] === 'call' || n[0] === 'return_call' ? !(typeof n[1] === 'string' && quiet(n[1])) : n[0] === 'call_indirect' || n[0] === 'call_ref'
 const typed = n => n.some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param'))
 const writesMemory = n => isArr(n) && (STORE.test(n[0]) || calls(n) || n.some(writesMemory))
@@ -628,7 +630,9 @@ export function specializeLoops(fn, left = null) {
       // where the extents fail, the loop as written runs it. The arm it leaves
       // in the copy is as fast in the loop as written: no copy is worth it alone)
       const twin = then?.[0] === 'then' && otherwise?.checkedTwin === true
-      const taken = twin ? 1 : then?.[0] === 'then' && otherwise?.[0] === 'else' ? forNumber(test) : null
+      // (and a conditional the emitter marked `slowElse`: an element store past its array's end, which
+      // grows it, a Number key that names no element. The arm kept stores or reads in place.)
+      const taken = twin || n.slowElse === true ? 1 : then?.[0] === 'then' && otherwise?.[0] === 'else' ? forNumber(test) : null
       const cold = taken == null ? null : taken ? otherwise : then, kept = cold && (taken ? then : otherwise)
       const by = cold && (twin || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin ? 0 : 4) : null
       const walk = (arm, sub) => {

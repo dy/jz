@@ -196,9 +196,11 @@ function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = fals
     if (inBounds && !saved.length) body.push(ctx.abi.array.ops.store(at, idxG, valG))
     else body.push(['local.set', `$${base}`, at])
     if (inBounds && saved.length) body.push(...saved, ctx.abi.array.ops.store(baseG, idxG, valG))
-    else if (!inBounds) body.push(['if', ['i32.lt_u', idxG, ['i32.load', ['i32.sub', baseG, ['i32.const', 8]]]],
+    // (the arm that grows the array or names a property is the runtime's: a specialized loop's
+    // copy leaves there, `slowElse`, optimize/specialize.js, and stores in place alone)
+    else if (!inBounds) body.push(Object.assign(['if', ['i32.lt_u', idxG, ['i32.load', ['i32.sub', baseG, ['i32.const', 8]]]],
         ['then', ...saved, ctx.abi.array.ops.store(baseG, idxG, valG)],
-        ['else', ...slow()]])
+        ['else', ...slow()]], { slowElse: true }))
   }
   body.push(['local.get', `$${valTmp}`])
   return block64(...body)

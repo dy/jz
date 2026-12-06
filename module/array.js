@@ -1393,10 +1393,12 @@ export default (ctx) => {
       const r = typed(['local.get', `$${recv}`], 'f64'), k = typed(['local.get', `$${kt}`], 'f64')
       return ['block', ['result', 'f64'],
         ['local.set', `$${recv}`, ptrExpr], ['local.set', `$${kt}`, key],
-        ['if', ['result', 'f64'], ['i32.ge_s', ['local.tee', `$${ki}`, keyIndex(k)], ['i32.const', 0]],
+        // (a Number that names no element names a property, the runtime's to read: a specialized
+        // loop's copy leaves there, `slowElse`, optimize/specialize.js)
+        Object.assign(['if', ['result', 'f64'], ['i32.ge_s', ['local.tee', `$${ki}`, keyIndex(k)], ['i32.const', 0]],
           ['then', arrayFast(ix => ['call', `$${runtimeElemRead}`, ['i64.reinterpret_f64', r], ix], ['local.get', `$${ki}`], r)],
           ['else', ensureHostOpaqueGet() ? opaqueDynExprLoad(r, k)
-            : (inc('__arr_prop'), ['f64.reinterpret_i64', ['call', '$__arr_prop', ['i64.reinterpret_f64', r], ['i64.reinterpret_f64', k]]])]]]
+            : (inc('__arr_prop'), ['f64.reinterpret_i64', ['call', '$__arr_prop', ['i64.reinterpret_f64', r], ['i64.reinterpret_f64', k]]])]], { slowElse: true })]
     }
     if (vt === VAL.ARRAY && keyType !== VAL.STRING && numericProps)
       return typed(arrayPropertyLoad(storedValue(idx)), 'f64')
