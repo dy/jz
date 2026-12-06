@@ -325,9 +325,6 @@
   "is_truthy?": 1,
   "to_num?": 1
  },
- "threegeom/bounds": {
-  "cmp?": 2
- },
  "threegeom/~closure20": {
   "dyn_get_any_t_h?": 4
  },
@@ -1020,19 +1017,6 @@
  },
  "webaudio/AudioNode.disconnect.s4": {
   "typed_get_idx": 1
- },
- "webaudio/AudioInput._tick.s0": {
-  "dyn_get_expr?": 1,
-  "dyn_get_expr_t_h": 1,
-  "is_str_key?": 2
- },
- "webaudio/AudioInput._tick.s1": {
-  "dyn_get_any_t_h?": 2,
-  "dyn_get_expr?": 1,
-  "is_truthy": 1
- },
- "webaudio/AudioInput._tick.s3": {
-  "to_num?": 1
  },
  "webaudio/AudioScheduledSourceNode._tick.s0": {
   "arr_prop?": 1,
