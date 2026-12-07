@@ -2515,7 +2515,7 @@ export default (ctx) => {
     return typed(['f64.convert_i32_s', ['call', '$__str_indexof', asI64(emit(str)), searchArg(search), ['i32.const', 0]]], 'f64')
   })
 
-  // .match(str) → [match] array if found, or 0 (null) if not
+  // .match(str) → [match] array if found, null if not
   // For string args, returns single-element array with the matched substring
   bind('.match', (str, search) => {
     inc('__str_indexof', '__str_slice', '__wrap1')
@@ -2526,7 +2526,7 @@ export default (ctx) => {
       ['local.set', `$${q}`, ['f64.reinterpret_i64', searchArg(search)]],
       ['local.set', `$${idx}`, ['call', '$__str_indexof', ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['i64.reinterpret_f64', ['local.get', `$${q}`]], ['i32.const', 0]]],
       ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${idx}`], ['i32.const', 0]],
-        ['then', ['f64.const', 0]],  // null
+        ['then', ['f64.const', `nan:${NULL_NAN}`]],
         ['else',
           // Build 1-element array containing the search string
           ['call', '$__wrap1',

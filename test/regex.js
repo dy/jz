@@ -580,6 +580,19 @@ test('regex: str.match(regex)', async () => {
   is(await evaluate('"abc".match(/\\d/g)'), null, 'with /g and no match: null')
 })
 
+test('regex: str.match(string) with no match is null', () => {
+  // (the pattern a string: the search's own emitter, module/string.js, which answered the Number 0)
+  const src = `const VS = ['ab', 'hello']
+    const show = (r) => r === null ? 'null' : typeof r + ':' + r
+    export let a = () => show('ab'.match('o'))
+    export let b = (i) => show(VS[i].match('o'))
+    export let c = (s) => show(s.match('lo'))
+    export let d = (s) => { const r = s.match('o'); return r === null ? -1 : r.length }`
+  const jsOf = oracle(src), wasm = jz(src).exports
+  for (const [name, arg] of [['a'], ['b', 0], ['b', 1], ['c', 'ab'], ['c', 'hello'], ['d', 'ab'], ['d', 'hello']])
+    is(wasm[name](arg), jsOf[name](arg), `${name}(${arg ?? ''})`)
+})
+
 test('regex: str.match(regex) named capture groups', () => {
   is(evalStr('"item:abc-123".match(/^item:(?<slug>[\\w-]+)$/).groups.slug'), 'abc-123')
 })
