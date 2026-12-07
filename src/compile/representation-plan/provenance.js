@@ -73,16 +73,17 @@ function collectDispatchTableClosures(roots) {
 /** True when `name` reaches a shape that proves it's well-equipped for tagged
  *  host BigInt ingress: `typeof name`, `u+name`, `Number(name)`/`BigInt(name)`
  *  (order-insensitive, textual `.includes` — both are total single-arg
- *  normalizers), or positional forwarding into a same-body local closure
- *  (`localClosures`) whose own corresponding param needs the tag (cycle-
- *  guarded via `seen`). Fully self-contained — every dependency is an
+ *  normalizers), or positional forwarding into a function it calls by name
+ *  (`callees`: a same-body local closure, or a module function) whose own
+ *  corresponding param needs the tag (cycle-guarded via `seen`). Fully
+ *  self-contained — every dependency is an
  *  explicit parameter or a module-level import — so, unlike most of this
  *  file's other helpers, it does not need solveBigintProvenance's own
  *  fixpoint state and lives at module scope. `root` (default true) mirrors
  *  the original inline closure's own root-exempt `=>`-boundary rule: the
  *  top-level call scans the given `body` even when body ITSELF is an arrow,
  *  but a NESTED arrow stops descent (recursive calls pass `root: false`). */
-const paramNeedsHostTag = (node, name, localClosures, seen, root = true) => {
+const paramNeedsHostTag = (node, name, callees, seen, root = true) => {
   if (!Array.isArray(node)) return false
   if (!root && node[0] === '=>') return false
   // a loop copy's guard (plan/integral-loops.js) is the compiler asking, not the program
@@ -109,16 +110,19 @@ const paramNeedsHostTag = (node, name, localClosures, seen, root = true) => {
   // structure. Position-exact only (arg K proves param K, no textual
   // `.includes` — unlike Number()/BigInt() above, which are order-
   // insensitive single-arg builtins): `parse(other, name)` must not credit
-  // `name` with whatever param 0 needs.
-  if (node[0] === '()' && typeof node[1] === 'string' && localClosures?.has(node[1]) && !seen.has(node[1])) {
-    const callee = localClosures.get(node[1])
+  // `name` with whatever param 0 needs. A module function called by name
+  // forwards the same way (what a function declared inside one becomes where
+  // it is only called, prepare/lift-called.js): its body is read with the
+  // module's functions alone.
+  const callee = node[0] === '()' && typeof node[1] === 'string' && !seen.has(node[1]) ? callees?.(node[1]) : null
+  if (callee) {
     const args = commaList(node[2])
     const nextSeen = new Set(seen).add(node[1])
     for (let k = 0; k < args.length && k < callee.params.length; k++)
-      if (args[k] === name && paramNeedsHostTag(callee.body, callee.params[k], localClosures, nextSeen, true))
+      if (args[k] === name && paramNeedsHostTag(callee.body, callee.params[k], callee.callees ?? callees, nextSeen, true))
         return true
   }
-  for (let i = 1; i < node.length; i++) if (paramNeedsHostTag(node[i], name, localClosures, seen, false)) return true
+  for (let i = 1; i < node.length; i++) if (paramNeedsHostTag(node[i], name, callees, seen, false)) return true
   return false
 }
 
@@ -248,11 +252,20 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
     return true
   }
 
+  // The module function a name calls, as a callee of `paramNeedsHostTag`.
+  const moduleCallee = name => {
+    const f = ctx.funcs.map?.get(name)
+    return f && !f.raw && f.sig && f.body && f.sig.params.every(p => typeof p.name === 'string')
+      ? { params: f.sig.params.map(p => p.name), body: f.body, callees: moduleCallee } : null
+  }
   for (const func of ctx.funcs.list) {
     if (func.raw || !func.sig) continue
     const row = programFacts.paramReps.get(func.name)
     const pset = paramsFor(func)
-    const localClosures = isExported(ctx, func) ? collectLocalClosures(func.body) : null
+    const local = isExported(ctx, func) ? collectLocalClosures(func.body) : null
+    // (a name the body binds is its own: no module function's)
+    const bound = local && collectDefs(func.body, func.sig.params)
+    const localClosures = local && (name => local.get(name) ?? (bound.has(name) ? null : moduleCallee(name)))
     for (let k = 0; k < func.sig.params.length; k++) {
       const rep = row?.get(k)
       const observed = rep?.possibleKinds

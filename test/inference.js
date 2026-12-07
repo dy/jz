@@ -2628,6 +2628,35 @@ test('negative host BigInt tagged ingress: DIRECT (non-closure) normalizer — s
   is(f2(-9007199254740993n), -9007199254740992n, 'large-negative host BigInt stays lossless through the boxed round trip')
 })
 
+test('host BigInt tagged ingress: a parameter handed to a module function that normalizes it', () => {
+  // The normalizer a module function instead of a closure of the export (what a function declared
+  // inside one becomes where it is only called, src/prepare/lift-called.js): the parameter takes the
+  // tag by the callee's own parameter, position for position, as it does through a local closure
+  // (src/compile/representation-plan/provenance.js paramNeedsHostTag).
+  const one = run(`
+    let parse = (x) => {
+      if (typeof x === 'bigint') return x
+      return BigInt(x)
+    }
+    export let f = (v) => { let a = parse(v); return a + 1n }
+  `)
+  is(one.f(5), 6n, 'a Number')
+  is(one.f(5n), 6n, 'a host BigInt')
+  is(one.f(-5n), -4n, 'a negative one')
+  // two exports of one normalizer, which no level splices into either; the second argument, not the first
+  const two = run(`
+    let parse = (skip, x) => {
+      if (typeof x === 'bigint') return x
+      return BigInt(x)
+    }
+    let via = (x) => { let r = parse(0, x); return r }
+    export let f = (v) => parse(0, v) + 1n
+    export let g = (v) => via(v) + 2n
+  `)
+  is(two.f(5n), 6n, 'the second argument of a normalizer two exports call')
+  is(two.g(-5n), -3n, 'through a module function that forwards it')
+})
+
 test('closure return-kind: fails open when the return depends on an unsettled capture', () => {
   // `outer` is a plain exported param with no proven VAL kind (captured-kind
   // seeding only ever sees what lookupValType already settled — a bare param
