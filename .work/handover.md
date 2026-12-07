@@ -1981,3 +1981,15 @@ f6038cbe9 alone    NOT landed here: a mark's leave only where the copy leaves al
                    byMark), the fix of land-c60's sieve regression; lands next, rebased onto this.
           (kept)   tools/probe/k-firstgt.js, k-stores3.js.
 ```
+
+## Branches of the land-c62 landing (2026-12-07)
+
+```
+ac3cf37ca alone    a mark's leave only where the copy leaves already (optimize/specialize.js byMark, alone): the
+                   fix of land-c60's sieve regression; test/plain-array-copies.js.
+76b12a517 alone    every leave counted, so a copy is alone only where its leaves are all at marked arms (`ways`);
+                   the listing of dynamic calls in loops it moves.
+                   Pushed as origin/probe/loops/alone (two batteries; bench-probe 47777285821). Deleted with its
+                   worktree and the probe.
+          (kept)   tools/probe/k2-sieve.js was the analog; nothing new kept.
+```

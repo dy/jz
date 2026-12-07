@@ -7860,6 +7860,43 @@ This tree holds land-c60: the two legs that landing read over their budgets thre
 - The fannkuch analog at 2.2 times Node. By the rounds counted: the flip loop has no copy, and each of its 220,580 rounds enters the swap's copy and reads `perm[0]` with every test; the length is loaded off the header each round of each copy (optimize/forward-hops.js sets the base after the last hoist has run); the guard is asked each round, where optimize/guards.js would ask a counter's first and last.
 - Two store paths still pass the emitter no receiver name (under Mine).
 
+## The land-c62 landing: a regression of land-c60's put right, a mark's leave only where the copy leaves already (2026-12-07)
+
+Two commits, the integrator's, on `7365f32ec` (the land-c61 head): the rule (`ac3cf37ca`), and which leaves it counts (`76b12a517`).
+
+### What was wrong: the held-out sieve, mine
+
+The contact run on land-c60 (47762860224 at `0bfae531e`, the same processor as the runs before it) read the sieve at 81.3 ms where the run before read 68.5: 1.48 times V8 to 1.71. Its analog (tools/probe/k2-sieve.js) reads the same, 311 to 330 µs at land-c59's head and 392 to 422 on land-c60's.
+
+- **Found by taking each of land-c60's two rules out of main in turn**: without the leave at an arm the emitter marked, 305 to 323 µs; without the quiet chase, 387 to 407. It is the leave.
+- **The store loop's copy had no way out.** `while (k <= size) { flags[k - 1] = false; k += i }` reads nothing, so nothing in its copy leaves, and with its counts constants no test stands ahead of it either: the loop as written was unreachable and gone from the function. land-c60 made the store's growing arm, which never runs there, a leave. That is a way out, so the loop as written came back behind the copy with the dispatch that re-enters it, in both of the sieve's loops (the outer loop 240 lines of text to 405).
+- land-c60 measured its two rules on the corpus and on the fannkuch analog, and ran no analog of a held-out program that stores without reading.
+
+### What landed
+
+- **A mark's leave is taken only where the copy leaves already** (src/optimize/specialize.js `byMark`, `alone`, `ways`): a copy whose every leave is at a marked arm is built again with those arms kept. Where anything else leaves, a read that misses among them whatever its worth to the copy, the loop as written stands behind the copy in any case, and the marked arm joins it: a swap's copy, a run's.
+- **test/plain-array-copies.js**, a sixth test: a sieve's store loop answers as Node does at five sizes, past its array's end among them, and no loop as written stands behind its copy. It fails with the rule out.
+
+### Measured
+
+On an Apple M4 with the load at 3 to 5:
+
+- **The sieve analog**, three runs each in turn: 344 to 388 µs on main, 294 to 298 here. Node 218 to 221: 1.35 times Node, where land-c59's head read 311 to 330.
+- **The other analogs**, one run each but the storage's four: towers 116 µs and 118, richards 1.07 ms and 1.09, permute 605 µs and 611, queens 19.9 and 20.0, storage 47.2 to 50.7 and 48.1 to 50.1, the fannkuch 2.62 ms and 2.56.
+- **The corpus**: 5 of 105 cases move at `'speed'`, 1,620 bytes fewer (watr 1,394 of them, what land-c60 had added there); none at `'size'`. On the M4, six paired rounds, this build over main: webaudio 0.995, stdlib-dists 1.000, stdlib-special and stdlib-gamma 1.001, watr 1.005. On x64 (bench-probe 47777285821, a Xeon Platinum 8573C, seven paired rounds): watr and webaudio 0.998, stdlib-dists 1.000, stdlib-special and stdlib-gamma 1.001. (Both timed on the first commit's build, which moves these five by the same bytes and three cases more.)
+- **The listing of dynamic calls in loops**: one case's `dyn_get_any` 16 where 14. A copy there leaves at nothing but a marked read's arm, and keeps the arm's call as it did before land-c60.
+
+### Mine
+
+- **The rule's first form counted the wrong leaves**: a copy was called alone where no leave of worth to it stood beside the marks, and a read that misses with no worth is a way out all the same. Three more cases moved and two listed counts of `arr_prop` doubled; the landing check's rewrite of the listings showed it, where the core leg's own test of that listing had passed.
+- **The regression stood from land-c60 to this landing, a day**, and the lane found it, not I: my rule since land-c59 is the lane after any landing that changes how loops compile, and I ran it, but land-c60's own check held no program of this shape.
+
+### The check
+
+On `76b12a517`, on an Apple M4, quiet: the core leg (8,036, 3 skipped); the changed test files on the other three legs (on the first commit); the landing check, every leg inside its budget (the quick tier 837 CPU seconds, at level 3 armed 942; the listings none moved once the one above was committed; the corpus as above); the self gate (89); the three.js gate (7); four test files on the compiler compiled by itself from this head (52 tests, 2,684 assertions). On the probe branch at the same commit: `test` 33 jobs green and `claims` red as on main, `self-compile` 13 of 13, `test262` and `examples-perf` green; its `bench` and `loop-probe` cancelled.
+
+The core leg run by hand (`npm test`) does not hold the tests of the listings (silent cliffs, data forms, the ratchet, spellings): the landing check's first leg and CI's core jobs do. The first commit's wrong count passed the one and was stopped by the other.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
