@@ -1943,3 +1943,22 @@ ad4fe2c3f holes    the hole fill's first cut, taken into `frames` by a cherry-pi
                    which functions differ, which runtime functions' parameters do), call-count.mjs,
                    loop-count.mjs, mod-loops.mjs, loops-hash.mjs.
 ```
+
+## Branches of the land-c60 landing (2026-12-06)
+
+```
+d33349292 grow     a loop's copy leaves where a store would grow a plain array or a Number key names a property
+                   (the emitter's `slowElse`, compile/emit-assign.js storeArrayPayload, module/array.js
+                   arrayPropertyLoad; optimize/specialize.js `taken`), and the forwarding chase is no call that
+                   writes (`quiet`); test/plain-array-copies.js.
+239419b70 grow     a plain array's read counts toward a copy only where its element is a Number's, the arm
+                   that grows or reads a property for nothing by itself (optimize/specialize.js `chases`);
+                   the listings and the ratchet's slice row; the rotate pin read on the loop a round runs in.
+                   Pushed as origin/probe/loops/grow (two batteries, the first red; bench-probes 47687000966,
+                   47703259789; loop-probe 47687001018). Deleted with its worktree and the probe.
+          (kept)   tools/own/mutate-grow.py and mutants-grow.sh (the six mutants); tools/probe/case-funcs.mjs
+                   (a bench case's module at a tree, the functions that differ between two), wat-pad.mjs
+                   (a module assembled with nops ahead of a function: V8's inlining budget apart from the
+                   code), wasm-turns.sh (two builds of a case in turn), ratchet-seeds.mjs and ratchet-loops.mjs (the ratchet's count a seed, the loops
+                   each of its calls enters).
+```

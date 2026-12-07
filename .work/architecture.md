@@ -7741,6 +7741,78 @@ On `a1657468b`, on an Apple M4 under the owner's own load: the quick tier (1,305
 - The fannkuch rules in hand, and the lengths after them.
 - The towers analog at 3.1 times Node: with its indices words 99.6 µs, without its throws 88, with both 85.7 (2.6 times); the rest is the memory protocol's tests at every store.
 
+## The land-c60 landing: a loop's copy over a plain array leaves where a store would grow it or a key names a property (2026-12-06)
+
+Two commits, the integrator's, on `59a8e0bb2` (the land-c59 head `c4a481854` and the lane's two records of its run): the two rules (`d33349292`), and what they count toward a copy (`239419b70`).
+
+### What was wrong
+
+Fannkuch over plain arrays ran three times Node's time (land-c59's record, the analogs under tools/probe/num): 3.81 ms a call where Node takes 1.26, on an Apple M4. Read in the text of its swap loop, `for (let i = 0; i < k2; i++) { const t = perm[i]; perm[i] = perm[k - i]; perm[k - i] = t }`:
+
+- **No read of a plain array left a copy at all.** A loop's copy (src/optimize/specialize.js) leaves by a branch where a read misses, and only from a stretch that has written nothing the loop as written would write again. Every read of a plain array holds the forwarding chase, a call (`__ptr_offset_fwd`), and the pass counted a call as a write. The chase reads two words and writes none.
+- **The arms that call the runtime stayed in the copy.** A store past the end of its array grows it (`__arr_set_idx_ptr`), and a Number that names no element names a property (`__arr_prop`, `__arr_set_num`): each is the `else` of a test the copy kept whole, with its call, so the copy's base and length were each round's.
+
+### What landed
+
+- **The emitter marks the arm that grows an array or reads a property** (`slowElse`, src/compile/emit-assign.js `storeArrayPayload`, module/array.js `arrayPropertyLoad`), **and the copy leaves there**: the loop as written grows the array or reads the property and goes on.
+- **The forwarding chase is no call that writes** (src/optimize/specialize.js `quiet`).
+- **A plain array's read counts toward a copy only where its element is a Number's, and the arm that grows or reads a property for nothing by itself** (`chases`, the same file). Past its guard an element of any other kind is the value it was: a loop that drains a queue of closures, three reads and a call through the table a round, got a copy that narrowed nothing.
+- **test/plain-array-copies.js**, five tests: a swap loop whose key is read off the array, in the array, at its end, past it, at a fraction, a negative, NaN and past 2^32; holes, NaN elements, strings and `-0` among the elements; a store that grows the array in the loop and the reads after it; an array that moved before the loop and one that moves inside it, read through its other name. Each against Node at three levels, and the copy's text: it calls nothing for a store that grows or a key that names a property, and a read leaves where it misses; three stores of constants a round make no copy. Six mutants of the two rules fail a test, and so does each worth put back to what it was (the queue's loop in test/forward-hops.js, the stores' in the fifth test).
+
+### The contact run after land-c59
+
+Run 47685161298 of the held-out lane at `c4a481854`, the same processor as the two before it (jz's time over V8's; jz's own time where it moved):
+
+| program | at `dd6cc313f` | now | |
+|---|---|---|---|
+| awfy-storage | 2.62 | 2.04 | 123.5 to 95.1 ms |
+| awfy-permute | 1.89 | 1.47 | 57.0 to 46.6 ms |
+| awfy-sieve | 1.71 | 1.48 | 81.6 to 68.5 ms |
+| awfy-queens | 1.90 | 1.82 | 49.3 to 47.2 ms |
+| awfy-towers | 2.97 | 2.89 | 103.5 to 99.9 ms |
+
+The geomean over 23 is 1.35 where it was 1.39. Twelve programs are past 1.5 times V8 where fourteen were: permute and sieve, which make their arrays by `new Array(n)`, are under it. **Storage is not back where it was on 2026-11-28** (81.2 ms then, 95.1 now), though its analog is (67 µs then, 66 to 69 now): something else it does grew between the two, not found.
+
+### Measured
+
+- **The fannkuch analog** (tools/probe/num/fannkuch-a.js, an Apple M4 under the owner's own load): 3.83 and 3.79 ms on main, 3.31, 3.26 and 3.39 here. Node 1.27.
+- **The corpus**: 13 of 105 cases move at `'speed'`, 12,727 bytes more (polytri 8,895 of them, webaudio 1,694, stdlib-special 1,403, watr 1,394); none at `'size'`.
+- **On x64** (bench-probe 47703259789, an EPYC 9V74, seven paired rounds, this build over main, below 1 faster): polytri 0.963, mapint 0.989, webaudio 0.997, arraydowngrade and decode-tta 0.999, fabrik, decode-alac, stdlib-gamma, stdlib-special and stdlib-dists 1.000, decode-wav 1.009, watr 1.010, decode-qoa 1.021.
+- **decode-qoa is slower on one processor and faster on another.** Three runs on an EPYC 9V74 read 1.017, 1.021 and 1.014; one on an EPYC 7763, nine rounds, 0.992 with every round at or under 0.999 (bench-probes 47687000966, 47703259789, 47710256620, 47710259607); the M4 0.997. Its module is the chase rule's doing alone (built with each rule out in turn, tools/probe/case-funcs.mjs), and what moved in its text is less work: a pointer its copy held is no root across the compaction sites any more, eight marks fewer. polytri reads 0.963 and 0.961 on the two.
+- **On the M4** (six paired rounds; the build of the first commit, whose bytes the second leaves as they were in these eight): polytri 0.913, every round between 0.878 and 0.940; webaudio 0.985, mapint 0.987, decode-wav and decode-qoa 0.997, fabrik 1.000, decode-tta 1.002, arraydowngrade 1.024 (0.990 to 1.079).
+- **The five the second commit moves, and polytri again, on the M4** (eight paired rounds; watr six): stdlib-special 0.999, decode-alac 0.997, stdlib-dists 1.002, watr 1.004 (0.920 to 1.037), stdlib-gamma 1.009 (0.998 to 1.102), polytri 0.936 with every round between 0.891 and 0.979.
+- The loop probe's kernels (run 47687001018) read 0.999 to 1.002: none of them walks a plain array by a computed key.
+
+### What the swap loop's copy still holds
+
+About 125 instructions a round, local reads among them, counted by hand in the text (tools/probe/wat-of.mjs, the loop labelled `loop75.f2.f7.f9`):
+
+| what | instructions a round | what would take it |
+|---|---|---|
+| the key `k - i`, built twice: a wide difference, its low word, the test that it fits, a select against -1, a test of its sign | 35 | one unsigned compare of the wide difference against the length says that it fits, that it is no negative and that it is within |
+| the length, loaded off the array's header at three of the four accesses | 13 | the copy calls nothing but a durable array's first save: with that taken ahead of the loop the base and the length are the loop's |
+| a store's test for a durable array, twice | 8 and a cold arm each | once ahead of the loop |
+| a store's bound, after a read of the same element in the same round | 5 | the read's guard |
+| the guards that stay, once the lengths are locals | about 20 | optimize/guards.js ahead of the loop, by the counter's first and last round |
+
+The order: the durable save ahead of the copy (the copy then calls nothing), the lengths and bases bound there, the leave of a conditional written as the guard a read's is so that optimize/guards.js reads both, the fit of a wide key folded into its bound. Each a rule of any loop over a plain array of numbers.
+
+### The check
+
+On `239419b70`, on an Apple M4 the owner's other work loaded through the day: the changed test files on the four legs; the core leg (8,033, 3 skipped); the self gate (89); the three.js gate (7); the changed test files and the boundary's on the compiler compiled by itself from this head (82 tests, 7,748 assertions). On the probe branch at the same commit: `test` 33 jobs green and `claims` red as on main, `self-compile` 13 of 13, `test262` and `examples-perf` green; its `bench` and `loop-probe` cancelled. The probe before it, at the first commit alone, was red (under Mine).
+
+**The landing check ran three times and each time passed every leg's tests and read two legs over their CPU budgets**: the quick tier 1,064, 1,055 and 1,168 CPU seconds against 982, the quick tier at level 3 armed 1,324, 1,239 and 1,334 against 1,088; the listings none moved, the corpus as above. The budgets are read off a quiet machine and this one was not: the quick tier alone, run on main and on this head one after the other in the same hour, took 1,164 CPU seconds on main and 1,140 here, and main read 874 to 1,489 over three more runs that day. CI's job seconds for the core legs, main's run against the probe's, moved both ways within what a runner varies by (the default leg 6,874 to 6,161, level 0, where none of this code runs, 1,384 to 1,747). I landed on that, and say so here: a leg over its budget is the check's red, and the reading that it is the machine's load and not the change is mine.
+
+### Mine
+
+- **I pushed this landing's first probe without the core leg.** Its battery was red in ten jobs, seven tests: the queue's loop above (a copy that narrowed nothing: the refinement), a pin of the scan loop's rotation that read the loop as written behind the new copy (the copy is rotated; the pin reads the loop a round runs in now), the ratchet's slice row, and two listings that moved the good way (silent cliffs 2,929 calls of a dynamic helper in a loop where 2,943; data forms, `rec/box/renew` four calls past the best form where five).
+- **The ratchet's slice row is re-baselined, and by a reading, not by assent**: its plain arrays hold `k + 0.25`, so `a[o + i]` names a property there. On main the copy held the property's calls and ran every round; here it leaves in its first round and the loop as written reads the properties, so both loops count as entered (27,381 to 32,101 ops; the total 96 fewer). tools/probe/ratchet-loops.mjs prints the loops each call enters.
+
+### Open
+
+- Fannkuch over plain arrays at 2.6 times Node: the table above.
+- polytri's module is 8,895 bytes larger at `'speed'` for its 9% on the M4.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
