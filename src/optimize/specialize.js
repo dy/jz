@@ -534,7 +534,7 @@ export function specializeLoops(fn, left = null) {
       st.may = new Set([...a.may, ...b.may])
       st.exposed = new Set([...a.exposed, ...b.exposed])
     }
-    let guards = 0, weight = 0, saved = 0, marked = 0
+    let guards = 0, weight = 0, saved = 0, ways = 0, marked = 0   // (`ways`: the leaves placed; `marked`: those at an arm the emitter marked)
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -551,6 +551,7 @@ export function specializeLoops(fn, left = null) {
       }
       if (worth) guards++
       weight += worth
+      ways++
       const by = test ? [op, null, test] : [op, null]
       t.uses.push(by)
       return by
@@ -748,7 +749,7 @@ export function specializeLoops(fn, left = null) {
     const grown = size(whole) - n0
     budget.left -= grown
     budget.room -= grown
-    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && guards === 0 }
+    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
   }
 
   // One level of loops at a time: the loops no loop contains, then the loops
