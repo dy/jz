@@ -482,7 +482,9 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // their value whether a running call made it; `siteKeyed`: the sites whose check
   // asks the key a store inserted too; `siteKept`: the sites whose
   // receiver the emitter keeps as it is evaluated, where it cannot read it again.
-  const out = { writesOuter: false, arenaUnsafe: false, keeps: false, flagged: false, unsited: false, allocates: false, callsUnknown: false, runsAccessor: false, why: null, keepsWhy: null,
+  // (`early`: the callees reached ahead of the body's first return, where the frame itself had made
+  // nothing by then; `lateKeeps`: why the frame keeps on every call that passes that return)
+  const out = { writesOuter: false, arenaUnsafe: false, keeps: false, flagged: false, unsited: false, allocates: false, callsUnknown: false, runsAccessor: false, why: null, keepsWhy: null, early: null, lateKeeps: null,
     callees: new Set(), unguarded: new Set(), closures: new Set(), closureCalls: [], carriedStores: false, sites: new Set(), siteWhy: null, siteKinds: new Map(), siteGrows: new Set(), siteGrown: new Set(), siteAsked: new Set(), siteKeyed: new Set(), siteKept: new Set(), siteNames: new Map(), siteWhys: new Map(), inline: new Set(), freshObjects: null }
   // The node the walk stands on: an escape found there is a site of it.
   let at = null
@@ -647,9 +649,14 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     out.siteKinds.set(at, kind)
     if (kept) out.siteKept.add(at)
     out.siteWhys.set(at, why)
-    if (guarded > 0 || suspends || asked) return
-    if (kind === SITE.ZERO) verdict(why)
-    else if (older && !out.keeps) { out.keeps = true; out.keepsWhy = why }
+    // Past the first return of a body that had made nothing by it, and under nothing else, the
+    // escape runs on every call that makes anything: into older storage it decides the frame as
+    // one on every call does, once the calls ahead of that return are known to make nothing
+    // (`lateKeeps`, transitiveFrameEffects). One with no address stays a site there.
+    const late = guarded === 1 && out.early !== null
+    if (guarded > 0 && !late || suspends || asked) return
+    if (kind === SITE.ZERO) { if (!late) verdict(why) }
+    else if (older) { if (late) out.lateKeeps ??= why; else if (!out.keeps) { out.keeps = true; out.keepsWhy = why } }
   }
   // A call the census cannot name: no escape of a frame (the code it runs
   // lowers the flag itself), a verdict of a loop.
@@ -913,7 +920,8 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       }
       if (WRITE_METHODS.has(method)) { argList(args).forEach(convert); return store(recv, method === 'fill' && anyHeap(argList(args).slice(0, 1)), true, true) }
       if (READ_METHODS.has(method)) {
-        if (!SCALAR_METHODS.has(method)) allocates()
+        // (a Map's `get` hands back what it holds: nothing is made)
+        if (!SCALAR_METHODS.has(method) && !(method === 'get' && receiverTag === K.MAP)) allocates()
         argList(args).forEach(convert)
         if (CONVERTING_RECEIVER_METHODS.has(method)) convert(recv)
         return
@@ -1061,7 +1069,13 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       const inArm = armTests(op, n, i)
       if (inArm === null) walkExpr(n[i])
       else { const around = tests; tests = inArm; walkExpr(n[i]); tests = around }
-      if (op === ';' && !rest && mayReturn(n[i])) { rest = true; guarded++ }
+      if (op === ';' && !rest && mayReturn(n[i])) {
+        // A return ahead of anything the frame makes (a memo's `if (hit) return hit`) leaves a call
+        // that made nothing; the functions it called to get there are asked over the call graph.
+        // (`flagged`: an escape or a call of code the census cannot name stands ahead of it)
+        if (conditional && guarded === 0 && out.early === null && !out.allocates && !out.flagged && out.closures.size === 0) out.early = new Set(out.callees)
+        rest = true; guarded++
+      }
     }
     if (arm < n.length) guarded--
     if (rest) guarded--
@@ -1397,6 +1411,17 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
     for (const name of growers) for (const c of own.get(name).callees) if (!growers.has(c)) { growers.delete(name); changed = true; break }
   }
   for (const name of growers) { const f = facts.get(name); if (f.flagged && !f.keeps) { f.keeps = true; f.keepsWhy = 'grows only storage older than the frame' } }
+  // A frame whose every call that makes anything files it in storage older than itself gives
+  // nothing back either: a memo returns what it holds having made nothing (and called nothing
+  // that makes or keeps), or builds the value and keeps it. Its frame restores on no call.
+  for (const [name, o] of own) {
+    const f = facts.get(name)
+    if (o.lateKeeps === null || f.keeps) continue
+    let quiet = true
+    // (a callee with no census, the host's among them, is no quiet one)
+    for (const c of o.early) { const g = facts.get(c); if (g == null || g.allocates || g.callsUnknown) { quiet = false; break } }
+    if (quiet) { f.keeps = true; f.keepsWhy = o.lateKeeps }
+  }
   // A function literal a builtin calls in place: its sites are those of the scope around it.
   const inline = new Set()
   for (const [, o] of nodes) { for (const a of o.inline ?? []) inline.add(a); for (const l of o.loops ?? []) for (const a of l.own.inline ?? []) inline.add(a) }

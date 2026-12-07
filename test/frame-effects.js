@@ -531,6 +531,59 @@ test('frame effects: an escape that may not run on a call keeps the call that ru
   ok(want.f(1) === 1)
 })
 
+// A memo: `if (hit) return hit`, then the value built and filed. Its first return stands ahead of
+// anything the frame makes (a Map's `get` makes nothing), and every call past it files what it
+// built in storage older than the frame: no call of it has anything to give back, so it takes no
+// mark and reads no flag, as a frame that files on every call does. Not so where something is
+// made ahead of that return, by the function or by one it calls, or where the filing stands
+// under a test of its own: there a call may end holding what nothing reaches.
+test('frame effects: a frame that returns what it holds, or files what it builds, restores on no call', () => {
+  const drive = `export let g = (n) => { let s = 0; for (let i = 0; i < n; i++) s += f(i & 7); return s }`
+  const own = { optimize: { watr: false, sourceInline: false } }
+  const keeps = [
+    ['a memo over a module Map', `const made = new Map()
+      function f(k) { let c = made.get(k); if (c !== undefined) return c.v; c = { v: k * 2, w: [k] }; made.set(k, c); return c.v }`],
+    ['a function that makes nothing called ahead of the return', `const made = new Map(); const norm = (k) => (k | 0) & 7
+      function f(k) { const s = norm(k); let c = made.get(s); if (c !== undefined) return c.v; c = { v: s * 2 }; made.set(s, c); return c.v }`],
+  ]
+  const waits = [
+    ['an array made ahead of the return', `const made = new Map()
+      function f(k) { const t = [k, k]; let c = made.get(k); if (c !== undefined) return c.v + t.length; c = { v: k * 2, w: t }; made.set(k, c); return c.v }`],
+    ['a function that makes a string called ahead of it', `const made = new Map(); const key = (k) => [k, 'k'].join('')
+      function f(k) { const s = key(k); let c = made.get(s); if (c !== undefined) return c.v; c = { v: k * 2 }; made.set(s, c); return c.v }`],
+    ['a closure a binding holds called ahead of it', `const made = new Map(); let pick = (k) => [k, k].length
+      export let swap = () => { pick = (k) => [k].length }
+      function f(k) { const s = pick(k); let c = made.get(k); if (c !== undefined) return c.v + s; c = { v: k * 2 }; made.set(k, c); return c.v + s }`],
+    ['a function that calls a closure it is handed ahead of it', `const made = new Map(); let pick = (k) => [k, k].length
+      export let swap = () => { pick = (k) => [k].length }
+      const fire = (h, k) => k > 100 ? fire(h, k - 100) : h(k)
+      function f(k) { const s = fire(pick, k); let c = made.get(k); if (c !== undefined) return c.v + s; c = { v: k * 2 }; made.set(k, c); return c.v + s }`],
+    ['a store past the return into what may be the frame\'s own', `const made = new Map()
+      function f(k) { let c = made.get(k); if (c !== undefined) return c.v; const t = { w: [] }; t.w.push([k]); return t.w.length + k }`],
+    ['an escape with no address past the return', `const made = new Map(), fns = new Map()
+      function f(k) { let c = made.get(k); if (c !== undefined) return c.v; c = { v: k * 2 }; fns.set(k, () => c); return c.v }`],
+    ['the filing under a test of its own', `const made = new Map()
+      function f(k) { let c = made.get(k); if (c !== undefined) return c.v; c = { v: k * 2, w: [k] }; if (k > 2) made.set(k, c); return c.v }`],
+  ]
+  for (const [what, body] of keeps) {
+    const src = body + drive
+    if (!onKernel()) {
+      ok(!rewinds(src, own) && !flagged(src, own), `${what}: no mark and no flag read`)
+      is(whyNot(src, own), 'escape: heap value into made', what)
+    }
+    for (const optimize of levels(0, 2, 3, 'size')) {
+      const { exports: m, memory } = jz(src, { optimize }), js = oracle(src)
+      for (const n of [0, 3, 40, 40]) is(m.g(n), js.g(n), `${what}: g(${n}) at ${optimize}`)
+      if (!stressed()) is(growth(memory, () => m.g(40)), 0, `${what}: a call that only finds what is filed keeps nothing at ${optimize}`)
+    }
+  }
+  for (const [what, body] of waits) {
+    const src = body + drive
+    if (!onKernel()) ok(flagged(src, own), `${what}: the frame waits for the flag`)
+    for (const optimize of levels(0, 2, 3, 'size')) is(jz(src, { optimize }).exports.g(40), oracle(src).g(40), `${what}: g(40) at ${optimize}`)
+  }
+})
+
 test('frame effects: a store that holds no heap value escapes only where it allocates', () => {
   // A scratch array in a module binding: it grows to its capacity once.
   const scratch = `const scratch = []
