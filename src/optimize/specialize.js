@@ -638,7 +638,8 @@ export function specializeLoops(fn, left = null) {
       // grows it, a Number key that names no element. The arm kept stores or reads in place.)
       const taken = twin || n.slowElse === true ? 1 : then?.[0] === 'then' && otherwise?.[0] === 'else' ? forNumber(test) : null
       const cold = taken == null ? null : taken ? otherwise : then, kept = cold && (taken ? then : otherwise)
-      const by = cold && (twin || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin || n.slowElse === true ? 0 : 4) : null
+      // (the emitter's mark is its word that the arm is the runtime's: a run's statements as written call under tests of their own)
+      const by = cold && (twin || n.slowElse === true || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin || n.slowElse === true ? 0 : 4) : null
       const walk = (arm, sub) => {
         if (!arm) return sub
         if (arm[0] !== 'then' && arm[0] !== 'else') { expr(arm, n, n.indexOf(arm), sub); return sub }

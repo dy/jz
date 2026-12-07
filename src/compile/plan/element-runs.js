@@ -85,6 +85,14 @@ const copyPath = (e) => typeof e === 'string' ? e : noted(e, ['.', copyPath(e[1]
 const and = (terms) => terms.reduce((a, b) => ['&&', a, b])
 const mentions = (n, names) => typeof n === 'string' ? names.has(n) : isArr(n) && n[0] !== 'str' && n[0] != null && n.some((c, i) => i > 0 && mentions(c, names))
 const declaredBy = (s, out) => { if (isArr(s) && (s[0] === 'let' || s[0] === 'const')) for (let i = 1; i < s.length; i++) { const d = s[i]; out.add(typeof d === 'string' ? d : d[1]) } }
+// An index that computes: arithmetic over names and numbers (`a[k - i]`, `a[2 * i + 1]`), which reads the
+// same wherever the run reads it while the run writes none of its names. The run names it once ahead of
+// its guard, and from there it is an index held in a binding.
+const ARITH = new Set(['+', '-', '*', '%', 'u-', '&', '|', '^', '<<', '>>', '>>>'])
+const computed = (e) => isArr(e) && ARITH.has(e[0]) && e.length > 1 && e.slice(1).every(c => typeof c === 'string' || isArr(c) && (c[0] == null ? typeof c[1] === 'number' : computed(c)))
+const namesOf = (e, out) => { if (typeof e === 'string') out.add(e); else if (isArr(e) && e[0] != null) for (let i = 1; i < e.length; i++) namesOf(e[i], out); return out }
+// An index's key: its name, or the text of what it computes.
+const indexKey = (e) => typeof e === 'string' ? e : nodeKey(e)
 /** The element accesses of a statement: each `x[k]` node with whether the statement stores through it. */
 const accesses = (s, out) => {
   const walk = (n, stored) => {
@@ -103,7 +111,7 @@ const runIn = (list, from, to, view, held) => {
   const per = []   // per statement: its accesses
   const spans = new Map()   // receiver key → { recv, first, last, count }
   // an access at a name that no loop and no cursor's guard holds inside the length
-  const open = (node) => typeof node[2] === 'string' && path(node[1]) && !held.has(node) && view.indexBoundOf(node[2]) !== node[1]
+  const open = (node) => (typeof node[2] === 'string' ? view.indexBoundOf(node[2]) !== node[1] : computed(node[2])) && path(node[1]) && !held.has(node)
   for (let i = from; i <= to; i++) {
     const acc = accesses(list[i], [])
     per.push(acc)
@@ -116,13 +124,13 @@ const runIn = (list, from, to, view, held) => {
   for (const [key, sp] of spans) {
     if (sp.count < 2) continue
     const { recv, first, last } = sp
-    const nodes = new Set(), keys = new Set()
+    const nodes = new Set(), keys = new Map()   // an index's key → the name, or the node it computes
     let stores = 0, size = 0
     for (let i = first; i <= last; i++) {
       size += nodeSize(list[i])
       for (const { node, stored } of per[i - from]) {
         if (!open(node) || nodeKey(node[1]) !== key) continue
-        nodes.add(node); keys.add(node[2])
+        nodes.add(node); keys.set(indexKey(node[2]), node[2])
         if (stored) stores++
       }
     }
@@ -136,15 +144,18 @@ const runIn = (list, from, to, view, held) => {
     // each arm is a block: what the run declares is read inside it alone
     if (declared.size && list.slice(last + 1).some(s => mentions(s, declared))) continue
     const number = (k) => { const kind = view.kindOfExpr(k); return !!kind && tagOf(core(kind)) === K.NUMBER && !isNullable(kind) }
-    if (![...keys].every(number)) continue
+    if (![...keys.values()].every(number)) continue
+    // (the names the indexes read: a computed index is read once ahead of the run, which binds none of them again)
+    const read = new Set()
+    for (const k of keys.values()) namesOf(k, read)
     const kind = view.kindOfExpr(recv)
     // (an array of a length that never changes pays a length test alone at each access)
     if (!kind || tagOf(core(kind)) !== K.ARRAY || view.fixedLenOfExpr(recv) != null) continue
     // a path is read ahead of the run: every object on it is one the summary holds present
     let present = true
     for (let e = recv; isArr(e); e = e[1]) if (view.mayBeNullishExpr(e[1]) !== false) present = false
-    if (!present || !preservesLoopBounds([';', ...span], view, [root, ...keys])) continue
-    return { first, last, recv, keys: [...keys], nodes, array: !isNullable(kind) }
+    if (!present || !preservesLoopBounds([';', ...span], view, [root, ...read])) continue
+    return { first, last, recv, keys: [...keys.values()], nodes, array: !isNullable(kind) }
   }
   return null
 }
@@ -153,27 +164,32 @@ const runIn = (list, from, to, view, held) => {
 const guarded = (list, run) => {
   const { first, last, recv, keys, nodes } = run
   const at = list[first], fresh = (name, tag) => `${name}${T}${tag}${freshId(ctx)}`
-  const array = fresh(rootOf(recv), 'ra'), twins = new Map(keys.map(k => [k, fresh(k, 'rk')]))
+  // (a computed index under a name of its own, declared ahead of the guard: `named` is every index as a name)
+  const base = rootOf(recv), ahead = []
+  const named = new Map(keys.map(k => { if (typeof k === 'string') return [k, k]; const x = fresh(base, 'rx'); ahead.push(noted(at, ['=', x, copyNode(k)])); return [nodeKey(k), x] }))
+  const array = fresh(base, 'ra'), twins = new Map([...named].map(([key, k]) => [key, fresh(k, 'rk')]))
   // An array the summary holds present is read once ahead of the test, and its length; one that may be
   // missing or another kind is asked first, and read in the arm.
   const length = run.array ? fresh(rootOf(recv), 'rn') : null
   const terms = run.array ? [] : [['()', 'Array.isArray', copyPath(recv)]]
-  for (const k of keys) terms.push(['===', k, ['|', k, [null, 0]]], ['>=', k, [null, 0]], ['<', k, length ?? ['.', copyPath(recv), 'length']])
+  for (const k of named.values()) terms.push(['===', k, ['|', k, [null, 0]]], ['>=', k, [null, 0]], ['<', k, length ?? ['.', copyPath(recv), 'length']])
   const held = noted(at, ['=', array, copyPath(recv)])
   const decls = run.array ? [] : [held]
-  for (const k of keys) { const d = noted(at, ['=', twins.get(k), ['|', k, [null, 0]]]); d.lo = 0; d.hi = ARRAY_TOP; d.bound = array; decls.push(d) }
+  for (const [key, k] of named) { const d = noted(at, ['=', twins.get(key), ['|', k, [null, 0]]]); d.lo = 0; d.hi = ARRAY_TOP; d.bound = array; decls.push(d) }
   const copy = (n) => {
     if (!isArr(n) || n[0] == null || n[0] === 'str') return n
-    if (nodes.has(n)) return noted(n, ['[]', array, twins.get(n[2])])
+    if (nodes.has(n)) return noted(n, ['[]', array, twins.get(indexKey(n[2]))])
     const c = copyNode(n)
     for (let i = 1; i < (n[0] === '.' ? 2 : n.length); i++) c[i] = copy(n[i])
     return c
   }
   const fast = noted(at, ['{}', noted(at, [';', noted(at, ['let', ...decls]), ...list.slice(first, last + 1).map(copy)])])
   const slow = noted(at, ['{}', noted(at, [';', ...list.slice(first, last + 1)])])
+  slow.asWritten = true   // (the emitter's mark for the specializer: a loop's copy leaves where the guard fails)
   const out = noted(at, ['if', and(terms), fast, slow])
   out.elementRun = true
-  return run.array ? [noted(at, ['const', held, noted(at, ['=', length, ['.', array, 'length']])]), out] : [out]
+  const names = ahead.length ? [noted(at, ['const', ...ahead])] : []
+  return run.array ? [...names, noted(at, ['const', held, noted(at, ['=', length, ['.', array, 'length']])]), out] : [...names, out]
 }
 
 /** Whether some statement list of the program holds two accesses of one array at names in one stretch of plain statements: the summary is taken again only then. */
@@ -187,7 +203,7 @@ export function elementRunCandidates() {
       for (let i = 1; i < node.length && !found; i++) {
         if (!plain(node[i])) { seen = null; continue }
         for (const { node: n } of accesses(node[i], [])) {
-          if (typeof n[2] !== 'string' || !path(n[1])) continue
+          if (!(typeof n[2] === 'string' || computed(n[2])) || !path(n[1])) continue
           const key = nodeKey(n[1])
           if ((seen ??= new Set()).has(key)) found = true; else seen.add(key)
         }

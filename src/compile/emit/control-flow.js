@@ -763,7 +763,10 @@ export const controlFlowOps = {
     const thenBody = emitBranch(then, thenRefs)
     if (els != null) {
       const elseBody = emitBranch(els, elseRefs)
-      return ['if', c, ['then', ...thenBody], ['else', ...elseBody]]
+      // (a run of element accesses under its guard, plan/element-runs.js: the arm as written grows the
+      // array or reads a property, and a specialized loop's copy leaves there, optimize/specialize.js)
+      return els.asWritten === true ? Object.assign(['if', c, ['then', ...thenBody], ['else', ...elseBody]], { slowElse: true })
+        : ['if', c, ['then', ...thenBody], ['else', ...elseBody]]
     }
     return ['if', c, ['then', ...thenBody]]
   },

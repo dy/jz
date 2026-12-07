@@ -44,6 +44,10 @@ const kept = {
     const hold = { s: 0 }`, `via(a, hold, X[p] * 1, Y[p] * 1); via(b, hold, Y[p] * 1, X[p] * 1)`],
   'a store through another name of the same array': [`const move = (a, c, i, j) => { c[j] = a[i]; a[i] = c[i]; a[j] = 77 }`, `move(a, a, X[p] * 1, Y[p] * 1); move(b, a, Y[p] * 1, X[p] * 1); move(a, b, 2, 9)`],
   'an index declared ahead of the run': [`const next = (a, i, j) => { const k = i + 1; const t = a[k]; a[k] = a[j]; a[j] = t }`, `next(a, X[p] * 1, Y[p] * 1); next(b, Y[p] * 1, X[p] * 1)`],
+  // An index that computes (arithmetic over names and numbers) is named once ahead of the guard: a flip's far end.
+  'an index that computes': [`const flip = (a, k, i) => { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`, `flip(a, X[p] * 1, Y[p] * 1); flip(b, Y[p] * 1, X[p] * 1)`],
+  'two indexes that compute, one read twice': [`const mix = (a, i, j) => { a[2 * i + 1] = a[i + j] + a[2 * i + 1]; a[i + j] = 5 }`, `mix(a, X[p] * 1, Y[p] * 1); mix(b, Y[p] * 1, X[p] * 1)`],
+  'indexes of words': [`const pick = (a, i, j) => { const t = a[i & 3]; a[i & 3] = a[j >> 1]; a[j >> 1] = t }`, `pick(a, X[p] * 1, Y[p] * 1); pick(b, Y[p] * 1, X[p] * 1)`],
 }
 // Each stays as written: its statements shrink the array, bind a name again, run code, or the run's name is read after it.
 const left = {
@@ -52,6 +56,11 @@ const left = {
   'an index assigned in the run': [`const f = (a, i, j, k) => { for (let r = 0; r < 2; r++) { const t = a[i]; i = k; a[i] = a[j]; a[j] = t } }`, `f(a, X[p] * 1, Y[p] * 1, 2); f(b, Y[p] * 1, X[p] * 1, 8)`],
   'an index declared in the run': [`const f = (a, i, j) => { const t = a[i]; const k = j + 4; a[k] = t; a[i] = k }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
   // (in a loop's body, where the binding is one across the rounds: a list of the function's own declares the new value a binding)
+  // (a computed index is read once ahead of the run: a run that writes a name it reads would read it stale)
+  'a computed index whose name the run assigns': [`const f = (a, i, j, k) => { for (let r = 0; r < 2; r++) { const t = a[k - i]; i = j; a[k - i] = t + 1; a[i] = 3 } }`, `f(a, X[p] * 1, Y[p] * 1, 4); f(b, Y[p] * 1, X[p] * 1, 6)`],
+  'a computed index whose name the run declares': [`const f = (a, i, j) => { const t = a[i]; const k = j + 1; a[k - i] = t; a[i] = k }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
+  // (an index that is itself an element computes nothing a name holds: it is no index of a run)
+  'an index read off the array': [`const f = (a, i, j) => { const t = a[a[i]]; a[a[i]] = a[j]; a[j] = t }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
   'the array bound again': [`const f = (a, c, i, j) => { for (let r = 0; r < 2; r++) { const t = a[i]; a = c; a[j] = t; a[i] = 3 + r } }`, `f(a, b, X[p] * 1, Y[p] * 1); f(b, a, Y[p] * 1, X[p] * 1)`],
   'a length stored': [`const f = (a, i, j) => { const t = a[i]; a.length = 2; a[j] = t; a[i] = 4 }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
   'a length stored through another name': [`const f = (a, c, i, j) => { const t = a[i]; c.length = 2; a[j] = t; a[i] = 4 }`, `f(a, a, X[p] * 1, Y[p] * 1); f(b, a, Y[p] * 1, X[p] * 1)`],
@@ -130,7 +139,7 @@ test('element runs: a run that may shrink, bind again or run code stays as writt
   }
   // (a run no guard pays for or holds: counted, where an earlier pass leaves the statements as they are)
   if (!belowOpt(2)) for (const name of ['a typed array', 'a key that may be a string', 'a length stored', 'a name of the run read after it', 'reads alone', 'a run past the size a guard copies',
-    'a run a canonical loop holds inside the length', 'an array of a length that never changes'])
+    'a run a canonical loop holds inside the length', 'an array of a length that never changes', 'a computed index whose name the run assigns', 'a computed index whose name the run declares'])
     is(guards(HEAD + left[name][0] + '\n' + OVER(left[name][1])), 0, `${name}: no guard`)
   const want = oracle(HEAD + conditional).go()
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(run(HEAD + conditional, { optimize }).go(), want, `an access under a condition, its object missing, at ${optimize}`)
