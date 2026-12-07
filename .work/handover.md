@@ -1962,3 +1962,22 @@ d33349292 grow     a loop's copy leaves where a store would grow a plain array o
                    code), wasm-turns.sh (two builds of a case in turn), ratchet-seeds.mjs and ratchet-loops.mjs (the ratchet's count a seed, the loops
                    each of its calls enters).
 ```
+
+## Branches of the land-c61 landing (2026-12-07)
+
+```
+c6b328838 ahead    the array the built-in constructor makes, and a binding declared from a name that holds one,
+                   are storage of the running call (compile/analyze/frame-effects.js isLiteral, freshOf); a
+                   store whose key is of any kind names its receiver (compile/emit-assign.js);
+                   test/frame-effects.js, test/reset-population.js.
+67effc748 ahead    a run of element accesses takes an index that computes, named once ahead of its guard
+                   (compile/plan/element-runs.js computed); a loop's copy leaves where the guard fails
+                   (compile/emit/control-flow.js, optimize/specialize.js); test/element-runs.js.
+44813963a ahead    an index made of the counters of the loops around alone stays out of a run (element-runs.js
+                   stepped, counted).
+                   Pushed as origin/probe/loops/ahead at 02c70ec1c, the same trees before the lane's two
+                   records (the battery; bench-probe 47767143089). Deleted with its worktree and the probe.
+f6038cbe9 alone    NOT landed here: a mark's leave only where the copy leaves already (optimize/specialize.js
+                   byMark), the fix of land-c60's sieve regression; lands next, rebased onto this.
+          (kept)   tools/probe/k-firstgt.js, k-stores3.js.
+```

@@ -7813,6 +7813,53 @@ On `239419b70`, on an Apple M4 the owner's other work loaded through the day: th
 - Fannkuch over plain arrays at 2.6 times Node: the table above.
 - polytri's module is 8,895 bytes larger at `'speed'` for its 9% on the M4.
 
+## The land-c61 landing: the call's own arrays keep no record for the reset, and a run of element accesses takes an index that computes (2026-12-07)
+
+Three commits, the integrator's, on `e28597c65` (the land-c60 head `0bfae531e` and the lane's two records of its run): the census (`c6b328838`), the run (`67effc748`), the counters' indexes kept out of it (`44813963a`). They were checked as `d47bea72c`, `2a2e6b1b5` and `02c70ec1c` on `0bfae531e`, the same trees but for the lane's file.
+
+### What was wrong
+
+land-c60's record counted what the fannkuch swap loop still paid, and named four passes to write. Read again from the emitters back, two things the compiler already had did not reach it:
+
+- **A store's record for the reset is skipped for storage the running call made** (the frame census's `freshObjects`, module/collection/durable.js `madeByCall`), and the census took an array literal for such storage and not `new Array(n)`. Every store into the three arrays of the analog tested the reset mark, 52 sites in its function.
+- **A run of straight-line accesses of one array is already written under one guard** (src/compile/plan/element-runs.js: `t = a[i]; a[i] = a[j]; a[j] = t`, each index an integer inside the length, the statements in place in the arm), where the indexes are held in bindings. The flip's far end is `perm[k - i]`: an expression, so no run.
+
+### What landed
+
+- **The array the built-in constructor makes is the call's storage** (`new Array(n)`, `Array(n)`; src/compile/analyze/frame-effects.js `isLiteral`), **and so is what a binding declared from such a name holds, while that name keeps it** (`freshOf`, decided where the walk ends: a name the loop gives a module's array takes the names declared from it along). The receiver a run reads once, `const a1 = a`, is such a binding. A store whose key is of any kind names its receiver to the emitter (src/compile/emit-assign.js), which read none there.
+- **A run takes an index that computes**: arithmetic over names and numbers (`a[k - i]`, `a[2 * i + 1]`, `a[i & 3]`), named once ahead of the run's guard and an index held in a binding from there. The names it reads are held through the run as the indexes' own are.
+- **An index made of the counters of the loops around alone stays as written** (`stepped`, `counted`): `out[lo * 2]` under `for (let lo = 0, hi = n - 1; lo < hi; lo++, hi--)` is the affine index the counters' own proof holds whole (compile/analyze-scans.js), and a loop rewritten around a guard is no loop that proof reads.
+- **A loop's copy leaves where a run's guard fails** (the arm as written marked for the specializer, src/compile/emit/control-flow.js; src/optimize/specialize.js takes the mark alone: the arm's calls stand under tests of their own). The copy holds the run's arm and nothing of the statements as written.
+- **The tests.** test/frame-effects.js: the census's names for a function of each kind (the two spellings of the constructor and a run's receiver; a name a loop gives a module's array; a module's array, a call's result, a typed array), and the records in the text (none for the call's own array at a literal key, a Number, a key of any kind and through a run; four and more for a module's). test/reset-population.js, four programs read after a reset as a fresh instance reads them. test/element-runs.js: three runs with computed indexes against the host over every index, four that stay as written (a computed index whose name the run assigns, or declares; indexes made of a loop's counters alone; an index read off the array). Mutants, each failing a test: the census without its end-of-walk rule, with any call's result, without the constructor, without the declared name; the store path unnamed; a computed index's names not held through the run; the counters' indexes let in; the arm unmarked, and the mark not taken.
+
+### Measured
+
+On an Apple M4 with the load at 3 to 4, three runs each in turn:
+
+- **The fannkuch analogs** (tools/probe/num): -a 3.15 to 3.18 ms on main, 2.62 to 2.68 here (Node 1.17 to 1.19: 2.7 times Node to 2.2); -b, its arrays made by push, 2.83 to 2.62 (Node 1.02); -d, whose flips are a function that copies, 3.83 and 3.85.
+- **The storage analog**: 67.6 µs on main, 48.2 here (Node 31.7: 2.1 times Node to 1.5). Its leaves are `new Array(n)`: every store into one tested the reset mark.
+- **The swap loop's copy** is some 40 instructions a round where land-c60's record counted 125: the difference of the two ends, one guard (the near end under the length, the far end a word, no negative, under the length), two loads that leave on NaN, two stores. Rounds a call (tools/probe/loop-count.mjs): the swap's copy 391,525, the copy of `perm[i] = perm1[i]` 322,560, the flip loop as written 220,580, the rotation 109,592.
+- **The corpus**: 2 of 105 cases move at `'speed'`, polytri 351 bytes fewer and fabrik 293; none at `'size'`. On the M4, eight paired rounds: polytri 1.008 (0.992 to 1.055), fabrik 1.000.
+- **On x64** (bench-probe 47767143089, an EPYC 9V74, nine paired rounds): polytri 1.012, every round between 1.008 and 1.014; fabrik 1.000.
+
+### Mine
+
+- **The run's first form broke a proof the compiler had.** With every computed index let in, pmndrs/math's reverse (two counters closing from both ends, the indexes `lo * 2` and `hi * 2 + 1`) was rewritten around a guard, the counters' proof no longer read the loop, and its stores became a Number key's with the property path: the module 15,763 lines of text where 6,334. The core leg showed it (test/index-store.js) before anything was pushed, which is the order I had not kept for land-c60.
+- **Two store paths that pass the emitter no receiver name are left as they were** (src/compile/emit-assign.js: a literal key on a known array, a receiver that is an array where it is present): I wrote the name into both, found no program that reaches them with a constructed array, and took the two edits back.
+
+### The check
+
+On `02c70ec1c`, on an Apple M4, quiet for the landing check and the timings: the core leg (8,035, 3 skipped); the changed test files on the other three legs; **the landing check, every leg inside its budget** (the quick tier 853 CPU seconds under 982, at level 3 armed 950 under 1,088; the listings none moved; the corpus as above); the self gate (89); the three.js gate (7); six test files on the compiler compiled by itself from this head (170 tests, 8,882 assertions). On the probe branch at the same commit: `test` 33 jobs green and `claims` red as on main, `self-compile` 13 of 13, `test262` and `examples-perf` green; its `bench` and `loop-probe` cancelled.
+
+This tree holds land-c60: the two legs that landing read over their budgets three times read inside them here, on the same machine with nothing else running.
+
+### Open
+
+- **land-c60 made the held-out sieve a fifth slower, and this landing does not put it right** (the contact run on `0bfae531e`: 68.5 ms to 81.3, 1.48 times V8 to 1.71; its analog 311 to 330 µs before, 392 to 422 after, 381 to 385 here). Found by taking each of land-c60's rules out: it is the leave at a store's growing arm. The store loop's copy had no way out, and with its counts constants the loop as written was gone from the function; the leave brought it back behind the copy. The fix is written on a branch of its own (a mark's leave only where the copy leaves already; the analog 331 to 339 µs) and lands next. The same run reads the two fannkuch programs at 1.90 and 2.29 times V8 where 2.37 and 2.97.
+- polytri reads 1 in a hundred slower on both processors, every round on x64; its module is 351 bytes smaller. Not looked into.
+- The fannkuch analog at 2.2 times Node. By the rounds counted: the flip loop has no copy, and each of its 220,580 rounds enters the swap's copy and reads `perm[0]` with every test; the length is loaded off the header each round of each copy (optimize/forward-hops.js sets the base after the last hoist has run); the guard is asked each round, where optimize/guards.js would ask a counter's first and last.
+- Two store paths still pass the emitter no receiver name (under Mine).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
