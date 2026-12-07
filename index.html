@@ -359,6 +359,7 @@
       }
 
       .faq .ans p + p,
+      .faq .ans pre + pre,
       .faq .ans pre + p,
       .faq .ans ul + p,
       .faq .ans .pipeline + p,
@@ -934,6 +935,10 @@
             <pre><code class="language-javascript">import jz from 'jz'
 const { exports } = jz`export const square = x => x * x`
 exports.square(7) // 49</code></pre>
+            <pre><code class="language-javascript">// npx jz square.js → square.wasm
+import { instantiate } from 'jz/interop'
+const wasm = await fetch('square.wasm').then(r => r.arrayBuffer())
+instantiate(wasm).exports.square(7) // 49</code></pre>
             <p><a href="guide/">Guide →</a></p>
           </div>
         </details>
@@ -941,7 +946,7 @@ exports.square(7) // 49</code></pre>
           <summary><h2 class="fq">Is it fast?</h2><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" aria-hidden="true"><path d="M5 9l7 7 7-7" /></svg></summary>
           <div class="ans prose">
             <a href="bench/" class="bench-svg" id="bench-chart" aria-label="Speed benchmarks: JZ compared with other compilers and JavaScript engines"><img src="bench/bench.svg" alt="Benchmark speed chart; lower is faster, JZ = 1.00×" loading="lazy"></a>
-            <p><a href="https://github.com/dy/jz/issues/new?title=Slow%20case%3A%20&amp;body=Paste%20the%20slow%20JS%20(or%20a%20%2Frepl%2F%20link)%2C%20which%20engine%20it%20loses%20to%2C%20and%20the%20slowdown%3A%0A%0A" target="_blank" rel="noopener">Report a slow case →</a></p>
+            <p><a href="bench/">Benchmarks →</a></p>
           </div>
         </details>
         <details>
