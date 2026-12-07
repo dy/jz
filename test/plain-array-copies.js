@@ -132,3 +132,25 @@ export let cut = () => { q = [7]; return q.length }`
   if (onKernel()) return
   is(copies(src).length, 0, 'the loop has no copy')
 })
+
+test('plain array copies: a copy that leaves nowhere else keeps the arm that grows', () => {
+  // A sieve's store loop: nothing in it is read, so its copy has no way out, and with its counts
+  // constants no test ahead of it either: the loop as written is gone from the function. A leave at
+  // the store's growing arm, which never runs here, would bring that loop back behind the copy.
+  const src = `const sieve = (flags, size) => {
+  let primes = 0
+  for (let i = 2; i <= size; i++) if (flags[i - 1]) { primes++; let k = i + i; while (k <= size) { flags[k - 1] = false; k += i } }
+  return primes
+}
+export let f = () => { const flags = new Array(5000); flags.fill(true); return sieve(flags, 5000) }
+export let g = (size) => { const flags = new Array(40); flags.fill(true); return sieve(flags, size) + flags.length * 1000 }`
+  same(src, [[]])
+  // (past the array's end the store grows it, in the copy or behind it)
+  same(src, [[0], [10], [40], [41], [97]], 'g')
+  if (onKernel()) return
+  const text = funcWat(compile(src, { optimize: 'speed', wat: true }), 'sieve')
+  const labels = [...text.matchAll(/\(loop (\$\S+)\n/g)].map(m => m[1])
+  const stores = labels.filter(l => /\.f\d+$/.test(l)).filter(l => { const at = text.indexOf(`(loop ${l}\n`); return text.slice(at, text.indexOf('(loop ', at + 6) < 0 ? text.length : text.indexOf('(loop ', at + 6)).includes('f64.store') })
+  ok(stores.length > 0, 'the store loop has a copy')
+  for (const l of stores) ok(!labels.includes(l.replace(/\.f\d+$/, '')), `no loop as written stands behind ${l.replace(/[^\x20-\x7e]/g, '')}`)
+})

@@ -415,7 +415,8 @@ export function specializeLoops(fn, left = null) {
 
   /** Build the specialized copy of one loop in place; null when it has
    *  nothing to specialize on or a shape that cannot leave cleanly. */
-  const build = (r, plan0, alive) => {
+  // (`byMark`: whether an arm the emitter marked `slowElse` leaves)
+  const build = (r, plan0, alive, byMark = true) => {
     const { region, loop } = r
     if (!alive.has(region)) return null
     const n0 = size(region)
@@ -533,7 +534,7 @@ export function specializeLoops(fn, left = null) {
       st.may = new Set([...a.may, ...b.may])
       st.exposed = new Set([...a.exposed, ...b.exposed])
     }
-    let guards = 0, weight = 0, saved = 0
+    let guards = 0, weight = 0, saved = 0, marked = 0
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -636,10 +637,12 @@ export function specializeLoops(fn, left = null) {
       const twin = then?.[0] === 'then' && otherwise?.checkedTwin === true
       // (and a conditional the emitter marked `slowElse`: an element store past its array's end, which
       // grows it, a Number key that names no element. The arm kept stores or reads in place.)
-      const taken = twin || n.slowElse === true ? 1 : then?.[0] === 'then' && otherwise?.[0] === 'else' ? forNumber(test) : null
+      const slow = byMark && n.slowElse === true
+      const taken = twin || slow ? 1 : then?.[0] === 'then' && otherwise?.[0] === 'else' ? forNumber(test) : null
       const cold = taken == null ? null : taken ? otherwise : then, kept = cold && (taken ? then : otherwise)
       // (the emitter's mark is its word that the arm is the runtime's: a run's statements as written call under tests of their own)
-      const by = cold && (twin || n.slowElse === true || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin || n.slowElse === true ? 0 : 4) : null
+      const by = cold && (twin || slow || (callsOut(cold) && !callsOut(kept))) ? leaveBy(rg, 'br', null, twin || slow ? 0 : 4) : null
+      if (by && slow) marked++
       const walk = (arm, sub) => {
         if (!arm) return sub
         if (arm[0] !== 'then' && arm[0] !== 'else') { expr(arm, n, n.indexOf(arm), sub); return sub }
@@ -745,7 +748,7 @@ export function specializeLoops(fn, left = null) {
     const grown = size(whole) - n0
     budget.left -= grown
     budget.room -= grown
-    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, own: new Set(own.values()), reads: weight, decls, size: grown }
+    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && guards === 0 }
   }
 
   // One level of loops at a time: the loops no loop contains, then the loops
@@ -772,7 +775,11 @@ export function specializeLoops(fn, left = null) {
     const alive = liveness(fn, bodyStart, wanted)
     const built = []
     for (const r of level) {
-      const b = build(r, plan0, alive)
+      let b = build(r, plan0, alive)
+      // A mark's leave is worth the loop as written behind it only where the copy leaves already: alone
+      // it gives a copy that had no way out one, and the function both loops (a sieve's store loop, whose
+      // store never grows its array, ran a quarter longer for it).
+      if (b?.alone) { undo(b); b = build(r, plan0, alive, false) }
       // (the copy and its way back measured as built: past the budget, a loop that calls stays as written)
       if (b && budget.room < 0 && !kernelLoopIR(r.region)) undo(b)
       else if (b) built.push(b)
