@@ -6,12 +6,14 @@
 // The member is `m`, of two classes that differ in it. Its kinds: a method, one inherited, one
 // overridden; a getter, a setter, the pair; a field the class declares and one its constructor
 // assigns; an own property over a method, a closure the constructor gives the instance; an accessor
-// the constructor stores through, the class's own and a derived class's.
+// the constructor stores through, the class's own and a derived class's; a setter that grows an
+// array the instance holds.
 //
 // The receiver, by what the compiler can know of it: an instance of one class; of one of two, by
 // the argument; an element of an array of instances of both and of plain objects with the member
 // and without; an instance or null; a parameter of a function two classes' instances are handed
-// to; a field another object holds, given another class's instance on the way.
+// to, and one an instance or null is handed to; a field another object holds, given another
+// class's instance on the way.
 //
 // The access: a call, a read, a store and the read after it, a compound store, the optional forms
 // of each, a literal key, a key a name holds, `in`, `typeof`, a pattern.
@@ -23,7 +25,8 @@ import { population, sampled } from './_population.js'
 
 const CONFIGS = [0, 1, 2, 3, 'size', 'speed']
 
-// [name, class Ka's members, class Kb's, what stands before the classes]
+// [name, class Ka's members, class Kb's, what stands before the classes, what Ka's constructor does, Kb's,
+//  what the export reads of the receiver after the access (of `r` and the argument `n`)]
 const KINDS = [
   ['a method', 'm(d) { return this.v * 2 + (d === undefined ? 0 : d) }', 'm(d) { return this.v + 100 + (d === undefined ? 0 : d) }'],
   ['an inherited method', '', 'm(d) { return this.v + 100 }', 'class Kbase { constructor(v) { this.v = v } m(d) { return this.v * 5 + (d === undefined ? 0 : d) } }'],
@@ -34,6 +37,14 @@ const KINDS = [
   ['a field the constructor assigns', '', '', null, 'this.m = v + 10', "this.m = 's' + v"],
   ['an own property over a method', 'm(d) { return 1 }', 'm(d) { return 2 }', null, 'this.m = (d) => v * 7 + (d === undefined ? 0 : d)', ''],
   ['an accessor the constructor stores through', 'get m() { return this.w + 1 } set m(x) { this.w = x * 3 }', 'get m() { return this.w + 200 } set m(x) { this.w = x + 7 }', null, 'this.w = 0; this.m = v', 'this.w = 0; this.m = v'],
+  // (a setter that grows an array the instance holds: a store through it is a call, whatever slot the name has)
+  ['a setter that grows an array', "get m() { return (this.xs[9] === undefined ? 'u' : 'd') + this.xs.length } set m(x) { this.xs[x] = 7 }", "get m() { return 'b' + this.xs.length } set m(x) { this.xs.push(x) }",
+    null, 'this.xs = [1]; this.m = v', 'this.xs = [1]; this.m = v'],
+  // (a setter under a name a method of its class assigns through its receiver: the layout has a slot of the
+  // name, and the setter takes every store; what it grows is read where the access stands. Each constructor,
+  // after the `!`, is written whole: one class holds the array alone, the other no `v`.)
+  ['a setter under a name a method assigns', 'set m(i) { this.v[i] = 7 } go() { this.m = 1; return this.v.length }', 'set m(i) { this.n = i } get m() { return this.n }',
+    null, '!this.v = [0, 0, 0, 0]', '!this.n = 0', "((n & 3) ? '' : '/' + r.v.length + (r.v[9] === 7 ? 'y' : 'n'))"],
   ["a derived class's accessor the base's constructor stores through", 'get m() { return this.w + 1 } set m(x) { this.w = x * 3 }', 'get m() { return this.w + 200 } set m(x) { this.w = x + 7 }',
     'class Kbase { constructor(v) { this.v = v; this.w = 0; this.m = v } }'],
 ]
@@ -46,8 +57,9 @@ const RECEIVERS = [
   ['an instance or null', 'const r = n & 1 ? null : new Ka(3)'],
   ['a field given another class on the way', 'if (n & 1) hold.r = new Kb(5); const r = hold.r', 'const hold = { r: new Ka(3) }'],
 ]
-// (a parameter of a function instances of both classes are handed to: the access stands in it)
-const HANDED = 'a parameter two classes reach'
+// (a parameter of a function instances of both classes are handed to: the access stands in it;
+// and one an instance or null is handed to, at two sites, so the function stays a call)
+const HANDED = 'a parameter two classes reach', MISSING = 'a parameter an instance or null reaches'
 
 // [name, the access (of `r`): an expression, or statements that set `x`]
 const FORMS = [
@@ -69,15 +81,17 @@ const FORMS = [
 const P = []
 // (a function under `+` is its source's text, which no compiled module holds: `r.m += 2` on a method reads as 'text')
 const SHOW = "const show = (x) => typeof x === 'function' ? 'fn' : x === undefined ? 'undef' : x === null ? 'null' : typeof x === 'string' && x.length > 12 ? 'text' : '' + x"
-for (const [kn, ka, kb, base, ca = '', cb = ''] of KINDS) for (const [fname, access, fpre = ''] of FORMS) {
+for (const [kn, ka, kb, base, ca = '', cb = '', probe = "''"] of KINDS) for (const [fname, access, fpre = ''] of FORMS) {
   const ext = base ? ' extends Kbase' : ''
-  const ctor = (own) => base ? (own ? `constructor(v) { super(v); ${own} }` : '') : `constructor(v) { this.v = v; ${own} }`
+  const ctor = (own) => own[0] === '!' ? `constructor(v) { ${own.slice(1)} }` : base ? (own ? `constructor(v) { super(v); ${own} }` : '') : `constructor(v) { this.v = v; ${own} }`
   const classes = `${base ?? ''}\nclass Ka${ext} { ${ctor(ca)} ${ka} }\nclass Kb${ext} { ${ctor(cb)} ${kb} }`
   for (const [rn, make, rpre = ''] of RECEIVERS)
     P.push({ name: `${kn}, ${fname}, ${rn}`, args: [[0], [1], [2], [3]],
-      src: `${SHOW}\n${classes}\n${rpre}\n${fpre}\nexport let f = (n) => { ${make}; let x; ${access}; return show(x) }` })
+      src: `${SHOW}\n${classes}\n${rpre}\n${fpre}\nexport let f = (n) => { ${make}; let x; ${access}; return show(x) + ${probe} }` })
   P.push({ name: `${kn}, ${fname}, ${HANDED}`, args: [[0], [1], [2], [3]],
     src: `${SHOW}\n${classes}\n${fpre}\nconst use = (r) => { let x; ${access}; return show(x) }\nexport let f = (n) => n & 1 ? use(new Kb(n)) : use(new Ka(n))` })
+  P.push({ name: `${kn}, ${fname}, ${MISSING}`, args: [[0], [1], [2], [3]],
+    src: `${SHOW}\n${classes}\n${fpre}\nconst use = (r) => { let x; ${access}; return show(x) }\nexport let f = (n) => { const o = n & 1 ? null : new Ka(n); return n & 2 ? use(o) : use(o) }` })
 }
 
 test(sampled(`member population: ${P.length} member accesses, ${CONFIGS.length} configurations`), () =>
