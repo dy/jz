@@ -86,3 +86,18 @@ test('array load cse: nested receivers survive distinct scratch stores and scala
   ok(cached <= 6, `${cached} loads: the containing slot and its element stay shared`)
   ok(cached < loads(false), 'the two names for one element reuse its loaded value')
 })
+
+// An update's target is its operand too, one node: `a[k]++` is `a[k] = a[k] + 1` over one `a[k]`.
+// A key that is itself a cached read (an element of an array of Numbers) was counted at that one
+// place twice, and the cache written into it twice left the temp alone there: the load was gone,
+// the temp its initial 0, and the update went to element 0 (a NaN among a module array's elements,
+// so no constant stood in the key's place: 11 where 10, at every level that caches).
+test('array load cse: a key read in an update is one read, at the place the update reads it', () => {
+  const rows = [
+    `const KS = [0, NaN]; export const f = () => { const a = [10, 11, 12, 13]; a[KS[1]]++; return a[0] + '|' + a[KS[1]] }`,
+    `const KS = [0, NaN]; export const f = () => { const a = [10, 11, 12, 13]; a[KS[1]]--; --a[KS[1]]; return a[0] + '|' + a[KS[1]] }`,
+    `const KS = [0, NaN]; export const f = () => { const a = new Float64Array([10, 11, 12, 13]); a[KS[1]]++; return a[0] + '|' + a[KS[1]] }`,
+    `const KS = [0, NaN, 2]; export const f = () => { const a = [10, 11, 12, 13]; a[KS[1]]++; const k = KS[1]; return a[0] + '|' + (k !== k) + '|' + a[KS[2]] }`,
+  ]
+  for (const src of rows) for (const optimize of levels(0, 2, 3, 'size')) agree(src, 'f', [], { optimize })
+})

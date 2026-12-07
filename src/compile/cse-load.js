@@ -416,6 +416,10 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
         const word = numeric && WORD_OPS.has(parent[0])
         const e = avail.get(key)
         if (e) {
+          // The same place read again is one read: an update's target is its operand too, one
+          // node (`a[k]++` is `a[k] = a[k] + 1` over one `a[k]`), and the cache written into
+          // that place twice left the temp alone there, the load nowhere.
+          if (e.occ.some(o => o.parent === parent && o.idx === pi)) return
           if (e.occ.length === 1) shared.push(e)
           e.occ.push({ parent, idx: pi, numeric, word })
           eliminated++
