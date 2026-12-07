@@ -1,9 +1,14 @@
 // The functions a function declares and only ever calls are module functions (src/prepare/lift-called.js):
-// what each read of the functions around it arrives as leading arguments, by value, so a function stays a
-// closure where that would not be what the closure reads (a capture assigned somewhere, a nearer declaration
-// of its spelling at a call, a declaration of it again inside the body), where its name is a value anywhere,
-// and where its body reads `this` or `arguments`. Every program answers as Node does; the text says which
-// functions are closures still.
+// what each read of the functions around it arrives as leading arguments, by value. A function stays a
+// closure where that would not be what the closure reads (a capture assigned somewhere, a nearer
+// declaration of its spelling at a call, a declaration of it again inside the body), where a capture is
+// what the compiler resolves by its binding (a regex, a builtin's namespace under a name, a function),
+// where its name is a value anywhere, and where its body reads its receiver. One called only where it is
+// declared, of a body that goes in place of its call, is the local splice's (src/compile/plan/inline.js).
+// Every program answers as Node does; the text says which functions are closures still.
+//
+// (The functions under test here return from two places, or are called from another function: the
+// splice takes neither.)
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { oracle, jz, compile } from './util.js'
@@ -11,14 +16,20 @@ import { liftCalled } from '../src/prepare/lift-called.js'
 
 const same = (src, calls, name = 'f') => {
   const want = oracle(src)[name]
-  for (const optimize of [undefined, 'speed', 'size']) {
+  for (const optimize of [undefined, false, 'speed', 'size']) {
     const got = jz(src, optimize === undefined ? {} : { optimize }).exports[name]
     for (const a of calls) ok(Object.is(got(...a), want(...a)), `${JSON.stringify(optimize) ?? 'the leg'}: ${name}(${a.join(', ')}) is ${want(...a)}, got ${got(...a)}`)
   }
 }
+const text = (src, optimize = false) => compile(src, { optimize, wat: true })
+// The parameters of the module function the lift made of `name`, null where it made none.
+const paramsOf = (src, name) => {
+  const m = new RegExp('\\(func \\$' + name + '[^\\s()\\w][^\\s()]*lf\\d+((?:\\s*\\(param [^()]*\\))*)').exec(text(src))
+  return m ? (m[1].match(/\(param /g) ?? []).length : null
+}
 // The closure bodies a program holds, and the module functions the lift named.
-const closures = (src) => [...compile(src, { optimize: false, wat: true }).matchAll(/\(func \$[^\s()]*closure\d+\s/g)].length
-const lifted = (src) => new Set([...compile(src, { optimize: false, wat: true }).matchAll(/\(func \$([A-Za-z_]\w*)[^\s()\w][^\s()]*lf\d+/g)].map(m => m[1]))
+const closures = (src, optimize) => [...text(src, optimize).matchAll(/\(func \$[^\s()]*closure\d+\s/g)].length
+const lifted = (src) => [...new Set([...text(src).matchAll(/\(func \$([A-Za-z_]\w*)[^\s()\w][^\s()]*lf\d+/g)].map(m => m[1]))].sort().join()
 
 test('a function only called is a module function: its captures arrive as arguments', () => {
   // a program written as the body of a function: the size a name of its top level
@@ -35,29 +46,53 @@ test('a function only called is a module function: its captures arrive as argume
     return Math.sqrt(vBv / vv)
   }`
   same(spectral, [[1], [7], [40]])
-  is(closures(spectral), 0, 'no closure is left')
-  is([...lifted(spectral)].sort().join(), 'A,AtAu,Atu,Au', 'each is a module function')
+  is(lifted(spectral), 'A,Atu,Au', 'each function another function calls is a module function')
+  // (`AtAu`, called where it is declared: the splice's, a closure where no level splices)
+  is(closures(spectral), 1, 'the one called where it is declared is left')
+  is(closures(spectral, true), 0, 'and spliced at the default level: no closure')
+})
+
+test('a function called only where it is declared, of a body that goes in place of its call, is the splice\'s', () => {
+  // a harness's arrow over a kernel, called at two sites
+  const sweep = `const kernel = (v) => v * v + 1
+    export let f = (n) => {
+      const out = new Float64Array(4), x = new Float64Array([1, 2, 3, n])
+      const sweep = () => { for (let i = 0; i < 4; i++) out[i] = kernel(x[i]) }
+      sweep(); sweep()
+      return out[3]
+    }`
+  same(sweep, [[1], [5]])
+  is(lifted(sweep), '', 'no module function is made of it')
+  is(closures(sweep, true), 0, 'no closure is left of it at the default level')
+  // the same body returning from two places is no splice's: a module function
+  const two = sweep.replace('const sweep = () => {', 'const sweep = () => { if (n < 0) return;')
+  same(two, [[1], [5]])
+  is(lifted(two), 'sweep')
+  // and so is one declared beside another name, one with a default, one that another function calls
+  is(lifted(`export let f = (n) => { const k = n, g = (x) => x + k; return g(1) }`), 'g')
+  is(lifted(`export let f = (n) => { const k = n; const g = (a, b = 2) => a + b + k; return g(1) }`), 'g')
+  is(lifted(`export let f = (n) => { const k = n; const g = (x) => x + k; const h = (x) => g(x) * 2; return h(1) }`), 'g')
 })
 
 test('captures: a parameter, a constant, through a lifted function it calls, in a loop', () => {
   const rows = [
     // a parameter of the function around, and a constant made of it
-    [`export let f = (a, b) => { const k = a * 2; const g = (x) => x + k + b; return g(1) + g(2) }`, [[3, 4], [0, -1]]],
+    [`export let f = (a, b) => { const k = a * 2; const g = (x) => { if (x < 0) return 0; return x + k + b }; return g(1) + g(2) }`, [[3, 4], [0, -1]]],
     // h reads nothing itself: what g reads arrives through it
-    [`export let f = (a) => { const k = a + 1; const g = (x) => x * k; const h = (x) => g(x) + g(x + 1); return h(2) }`, [[1], [5]]],
+    [`export let f = (a) => { const k = a + 1; const g = (x) => x * k; const h = (x) => { if (x < 0) return 0; return g(x) + g(x + 1) }; return h(2) }`, [[1], [5]]],
     // a constant of each round
-    [`export let f = (n) => { let s = 0; for (let i = 0; i < n; i++) { const sq = i * i; const add = (x) => x + sq; s += add(i) } return s }`, [[0], [5]]],
+    [`export let f = (n) => { let s = 0; for (let i = 0; i < n; i++) { const sq = i * i; const add = (x) => { if (x < 0) return 0; return x + sq }; s += add(i) } return s }`, [[0], [5]]],
     // recursion, and two that call each other
     [`export let f = (n) => { const fact = (x) => x <= 1 ? 1 : x * fact(x - 1); return fact(n) }`, [[1], [6]]],
     [`export let f = (n) => { const even = (x) => x === 0 ? 1 : odd(x - 1); const odd = (x) => x === 0 ? 0 : even(x - 1); return even(n) * 10 + odd(n) }`, [[0], [7], [10]]],
     // fewer arguments than parameters, a default, a rest: the captures stand first
-    [`export let f = (a) => { const k = a; const g = (x, y) => y === undefined ? x + k : x + y + k; return g(1) + g(1, 2) }`, [[10]]],
+    [`export let f = (a) => { const k = a; const g = (x, y) => { if (y === undefined) return x + k; return x + y + k }; return g(1) + g(1, 2) }`, [[10]]],
     [`export let f = (a) => { const k = a; const g = (x, y = 5) => x + y + k; return g(1) + g(1, 2) }`, [[10]]],
     [`export let f = (a) => { const k = a; const g = (...xs) => xs.length + k; return g() + g(1, 2, 3) }`, [[10]]],
     // a function declared inside a lifted one, reading both
-    [`export let f = (a) => { const k = a; const g = (x) => { const m = x * 2; const h = (y) => y + m + k; return h(1) + h(2) }; return g(3) }`, [[1], [4]]],
+    [`export let f = (a) => { const k = a; const g = (x) => { const m = x * 2; const h = (y) => { if (y < 0) return 0; return y + m + k }; return h(1) + h(2) }; return g(3) }`, [[1], [4]]],
     // a function declaration, hoisted: called above where it stands
-    [`export let f = (a) => { const r = twice(a); function twice(x) { return x * 2 } return r + twice(1) }`, [[4]]],
+    [`export let f = (a) => { const r = twice(a); function twice(x) { if (x < 0) return 0; return x * 2 } return r + twice(1) }`, [[4]]],
   ]
   for (const [src, calls] of rows) {
     same(src, calls)
@@ -68,19 +103,19 @@ test('captures: a parameter, a constant, through a lifted function it calls, in 
 test('a function stays a closure where an argument would not be what it reads', () => {
   const rows = [
     // a capture assigned: a callee writes it while the function runs
-    [`export let f = (n) => { let c = 0; const bump = () => { c++ }; const get = () => c; const both = () => { const a = get(); bump(); return a * 10 + get() }; bump(); return both() + n }`, [[0], [3]]],
+    [`export let f = (n) => { let c = 0; const bump = () => { c++ }; const get = () => c; const both = (q) => { if (q) return -1; const a = get(); bump(); return a * 10 + get() }; bump(); return both(0) + n }`, [[0], [3]]],
     // a capture written by a loop over it, or by a pattern, inside a function called on the way
-    [`export let f = (n) => { let x = 0; const set = () => { for (x of [n]) {} }; const g = () => { const a = x; set(); return a * 10 + x }; return g() }`, [[7]]],
-    [`export let f = (n) => { let a = 1, b = n; const swap = () => { [a, b] = [b, a] }; const g = () => { const p = a; swap(); return p * 100 + a * 10 + b }; return g() }`, [[5]]],
+    [`export let f = (n) => { let x = 0; const set = () => { for (x of [n]) {} }; const g = (q) => { if (q) return -1; const a = x; set(); return a * 10 + x }; return g(0) }`, [[7]]],
+    [`export let f = (n) => { let a = 1, b = n; const swap = () => { [a, b] = [b, a] }; const g = (q) => { if (q) return -1; const p = a; swap(); return p * 100 + a * 10 + b }; return g(0) }`, [[5]]],
     // a capture given its value after the declaration
-    [`export let f = (n) => { let k; const g = (x) => x + k; k = n * 2; return g(1) }`, [[4]]],
+    [`export let f = (n) => { let k; const g = (x) => { if (x < 0) return 0; return x + k }; k = n * 2; return g(1) }`, [[4]]],
     // the name is a value: stored, passed, returned
-    [`export let f = (n) => { const k = n; const g = (x) => x + k; const fs = [g]; return fs[0](1) + g(2) }`, [[5]]],
-    [`export let f = (n) => { const k = n; const g = (x) => x + k; return [1, 2, 3].map(g).reduce((a, b) => a + b, 0) }`, [[5]]],
+    [`export let f = (n) => { const k = n; const g = (x) => { if (x < 0) return 0; return x + k }; const fs = [g]; return fs[0](1) + g(2) }`, [[5]]],
+    [`export let f = (n) => { const k = n; const g = (x) => { if (x < 0) return 0; return x + k }; return [1, 2, 3].map(g).reduce((a, b) => a + b, 0) }`, [[5]]],
     // a nearer declaration of the capture's spelling at a call
-    [`export let f = (a) => { const k = a + 1; const g = (x) => x + k; { const k = 100; return g(1) + k } }`, [[1], [7]]],
+    [`export let f = (a) => { const k = a + 1; const g = (x) => { if (x < 0) return 0; return x + k }; { const k = 100; return g(1) + k } }`, [[1], [7]]],
     // the body declares the capture's spelling again further in
-    [`export let f = (a) => { const t = a * 2; const g = (x) => { let s = t; for (let i = 0; i < x; i++) { const t = i; s += t } return s }; return g(3) }`, [[5]]],
+    [`export let f = (a) => { const t = a * 2; const g = (x) => { if (x < 0) return 0; let s = t; for (let i = 0; i < x; i++) { const t = i; s += t } return s }; return g(3) }`, [[5]]],
   ]
   for (const [src, calls] of rows) {
     same(src, calls)
@@ -88,10 +123,48 @@ test('a function stays a closure where an argument would not be what it reads', 
   }
 })
 
+test('a capture the compiler resolves by its binding keeps its function a closure', () => {
+  // (an argument is no binding of a regex, of a builtin's namespace, of a function: each was
+  // refused or called through a value where the closure resolved it)
+  const rows = [
+    ['a regex', `export let f = (n) => { const RE = /^a+b/; const hit = (s) => { if (s === '') return 0; return RE.test(s) ? 1 : 0 }; return hit('aab') * 10 + hit('b') + n }`, 1],
+    ['a builtin\'s namespace under a name', `export let f = (n) => { const m = Math; const g = (x) => { if (x < 0) return 0; return m.floor(x) + 1 }; return g(n + 0.5) }`, 1],
+    ['a function of the module under a name', `const twice = (x) => x * 2; export let f = (n) => { const t = twice; const g = (x) => { if (x < 0) return 0; return t(x) + 1 }; return g(n) }`, 1],
+    ['a function held as a value', `export let f = (n) => { const h = (x) => x * 2; const keep = [h]; const g = (x) => { if (x < 0) return 0; return h(x) + 1 }; return g(n) + keep.length }`, 2],
+    ['a name of such a name', `export let f = (n) => { const h = (x) => x * 2; const keep = [h]; const again = h; const g = (x) => { if (x < 0) return 0; return again(x) + 1 }; return g(n) + keep.length }`, 2],
+  ]
+  for (const [what, src, kept] of rows) {
+    same(src, [[1], [4]])
+    is(closures(src), kept, `${what}: the closures left`)
+  }
+  // a name of a value is a value
+  const alias = `export let f = (n) => { const k = n * 2; const j = k; const g = (x) => { if (x < 0) return 0; return x + j }; return g(1) }`
+  same(alias, [[1], [4]])
+  is(closures(alias), 0, 'a name of a parameter\'s product crosses as an argument')
+})
+
+test('a constant written out is written again where the function reads it', () => {
+  const mask = `export let f = (n) => { const MASK = 255; const g = (y) => { if (y < 0) return 0; return y & MASK }; return g(n + 256) }`
+  same(mask, [[1], [300]])
+  is(paramsOf(mask, 'g'), 1, 'the function takes its own parameter alone')
+  const str = `export let f = (n) => { const sep = '-', on = true; const g = (a, b) => { if (a === '') return b; return on ? a + sep + b : a }; return g('x', '' + n) }`
+  same(str, [[1], [7]])
+  is(paramsOf(str, 'g'), 2, 'a string and a Boolean the same')
+  // a name that is a key as well stays a name: it crosses as an argument
+  const key = `export let f = (n) => { const tag = 7; const g = (y) => { if (y < 0) return null; return { tag, y } }; const o = g(n); return o.tag * 10 + o.y }`
+  same(key, [[1], [4]])
+  is(paramsOf(key, 'g'), 2, 'the constant and the parameter')
+  // one assigned later is no constant
+  const later = `export let f = (n) => { let k = 5; const g = (y) => { if (y < 0) return 0; return y + k }; const a = g(1); k = n; return a }`
+  same(later, [[1], [4]])
+  ok(closures(later) > 0, 'a closure is left')
+})
+
 test('a function that reads its receiver stays where it is', () => {
   // (jzify leaves a method's receiver as a node of its own, read where the method starts: no arrow
-  // inside holds one today, and the lift must not move one that does)
-  const body = (value) => [';', ['const', ['=', 'f', ['=>', null, ['{}', [';', ['const', ['=', 'g', ['=>', null, value]]], ['return', ['()', 'g', null]]]]]]]]
+  // inside holds one today, and the lift must not move one that does. `g` is called from `h`.)
+  const body = (value) => [';', ['const', ['=', 'f', ['=>', null, ['{}', [';', ['const', ['=', 'g', ['=>', null, value]]],
+    ['const', ['=', 'h', ['=>', null, ['()', 'g', null]]]], ['return', ['()', 'h', null]]]]]]]]
   const held = body(['this']), moved = body([null, 1])
   is(liftCalled(held), held, 'a body that holds the receiver is left')
   ok(liftCalled(moved) !== moved, 'one that holds a number is lifted')
@@ -102,16 +175,17 @@ test('two functions around with one spelling: the callee that would name the nea
   const src = `export let f = (a) => {
     const x = a
     const g = (y) => y + x
-    const other = (b) => { const x = b * 2; const k = (p) => g(p) * 1000 + x; return k(1) }
+    const other = (b) => { const x = b * 2; const k = (p) => { if (p < 0) return 0; return g(p) * 1000 + x }; return k(1) }
     return other(3)
   }`
   same(src, [[1], [5]])
+  ok(closures(src) > 0, 'a closure is left')
 })
 
 test('a name spelled as a local of its own is no capture', () => {
   // both functions count with `i` and `t`; the inner reads neither of the outer
   const src = `export let f = (n) => {
-    const sum = (u) => { let t = 0; for (let i = 0; i < u.length; i++) t += u[i]; return t }
+    const sum = (u) => { if (u.length === 0) return 0; let t = 0; for (let i = 0; i < u.length; i++) t += u[i]; return t }
     const u = []
     let t = 1
     for (let i = 0; i < n; i++) { u.push(i * t); t += 1 }
@@ -119,4 +193,5 @@ test('a name spelled as a local of its own is no capture', () => {
   }`
   same(src, [[0], [6]])
   is(closures(src), 0, 'no closure is left')
+  is(paramsOf(src, 'sum'), 1, 'it takes its own parameter alone')
 })

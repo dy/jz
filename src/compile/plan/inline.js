@@ -1740,7 +1740,7 @@ const removeStmts = (body, set) => {
 // Lambda body must be a guaranteed-return shape inlinedBody can splice: ≤1
 // `return` (trailing, if a block), no throw/break/continue, no param mutation,
 // no nested lambda.
-const inlinableLambdaBody = (abody, params) => {
+export const inlinableLambdaBody = (abody, params) => {
   if (some(abody, n => n[0] === '=>')) return false
   if (some(abody, n => n[0] === 'throw' || n[0] === 'break' || n[0] === 'continue')) return false
   let returns = 0

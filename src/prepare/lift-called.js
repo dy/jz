@@ -39,6 +39,7 @@
  * @module prepare/lift-called
  */
 import { T, extractParams, collectParamName, collectParamNames, collectAllBoundNames, MUTATE_OPS } from '../ast.js'
+import { inlinableLambdaBody } from '../compile/plan/inline.js'
 
 const isArr = Array.isArray
 const commaList = (items) => items.length === 0 ? null : items.length === 1 ? items[0] : [',', ...items]
@@ -65,6 +66,8 @@ export function liftCalled(ast) {
   const cands = []      // { name, scope, arrow, frame, decl, at, list }
   const written = []    // every name assigned inside a function: { name, scope }
   const frames = new Map()
+  const inits = new Map()        // scope → name → what a `let` or a `const` of a function declares the name with
+  const shorthand = new Set()    // the lists of an object literal's members: a name in one is a key too
   const find = (name, scope) => { for (let s = scope; s; s = s.up) if (s.names.has(name)) return s; return null }
   const within = (fn, frame) => { for (let f = fn; f; f = f.up) if (f === frame) return true; return false }
   const scoped = (up, fn) => ({ names: new Set(), up, fn })
@@ -127,12 +130,15 @@ export function liftCalled(ast) {
         const d = n[i]
         if (!isArr(d) || d[0] !== '=') { if (typeof d !== 'string') walk(d, scope, n, i); continue }
         if (typeof d[1] !== 'string') walk(d[1], scope, d, 1)
-        else if (scope.fn && isArr(d[2]) && d[2][0] === '=>' && parent && parent[0] === ';')
-          cands.push({ name: d[1], scope, arrow: d[2], frame: null, decl: n, at: i, list: parent })
+        else if (scope.fn) {
+          (inits.get(scope) ?? inits.set(scope, new Map()).get(scope)).set(d[1], d[2])
+          if (isArr(d[2]) && d[2][0] === '=>' && parent && parent[0] === ';') cands.push({ name: d[1], scope, arrow: d[2], frame: null, decl: n, at: i, list: parent })
+        }
         walk(d[2], scope, d, 2)
       }
       return
     }
+    if (op === ',' && parent && parent[0] === '{}') shorthand.add(n)
     if (MUTATE_OPS.has(op)) assign(n[1], scope)
     for (let i = 1; i < n.length; i++) walk(n[i], scope, n, i)
   }
@@ -151,8 +157,15 @@ export function liftCalled(ast) {
   for (const r of refs) { const s = find(r.name, r.scope); r.to = s && s.fn ? bound(s, r.name) : null; if (r.to) r.to.uses.push(r) }
   for (const w of written) { const s = find(w.name, w.scope); if (s && s.fn) bound(s, w.name).assigned = true }
   const called = (r) => r.parent[0] === '()' && r.at === 1 && r.parent.length === 3
+  // A function called only where it is declared, of a body that goes in place of its call, is
+  // the local splice's (compile/plan/inline.js inlineLocalLambdas, the same tests): spliced, its
+  // loop is the declaring function's own and its captures are that function's names. A harness's
+  // `sweep` over a kernel, lifted and called at two sites, kept the kernel's helpers as calls
+  // and ran 9% longer on one processor.
+  const spliced = (c, b) => c.decl.length === 2 && extractParams(c.arrow[1]).every(p => typeof p === 'string') &&
+    b.uses.every(u => u.scope.fn === c.scope.fn) && inlinableLambdaBody(c.arrow[2], extractParams(c.arrow[1]))
   // (a name declared twice in one list, or read as a value or assigned, which is no call of it, keeps its closure)
-  for (const c of cands) { const b = bound(c.scope, c.name); b.cand = b.cand == null && b.uses.every(called) ? c : false }
+  for (const c of cands) { const b = bound(c.scope, c.name); b.cand = b.cand == null && b.uses.every(called) && !spliced(c, b) ? c : false }
   let live = cands.filter(c => bound(c.scope, c.name).cand === c)
   for (const c of live) {
     c.frame = frames.get(c.arrow)
@@ -171,10 +184,33 @@ export function liftCalled(ast) {
     }
   }
 
+  // What a capture is declared with decides how it crosses. A Number, a string or a Boolean
+  // written out is written again where the function reads it: it stays a constant of the
+  // function, as it was of the closure. A function, a regex, and a name of the module's or of a
+  // builtin's (`const m = Math`) are what the compiler resolves by the binding, and an argument
+  // is no binding of them: the function that reads one stays a closure. Anything else is a value.
+  const initOf = (b) => inits.get(b.scope)?.get(b.name)
+  const written0 = (init) => isArr(init) && (init[0] === 'bool' || init[0] == null && init.length === 2 && (typeof init[1] === 'number' || typeof init[1] === 'string'))
+  const value = (b, deep = 0) => {
+    const init = initOf(b)
+    if (isArr(init)) return init[0] !== '=>' && init[0] !== '//'
+    if (typeof init !== 'string') return true   // a parameter, a pattern's name, a loop's, a handler's, a `let` given nothing
+    // (an alias: of a function's binding, a value where that one is)
+    const s = find(init, b.scope)
+    return !!(s && s.fn) && deep < 8 && value(bound(s, init), deep + 1)
+  }
+  const keyed = (r) => r.parent[0] === '{}' || shorthand.has(r.parent)
+
   // The captures of each, through the lifted functions it calls, until no function drops out.
   for (let again = true; again;) {
     again = false
-    for (const c of live) c.caps = new Map()
+    for (const c of live) {
+      c.caps = new Map()
+      // (the constants written out that it reads: each read becomes the constant, but one that is a key as well)
+      c.consts = new Set()
+      for (const r of c.reads) if (!r.to.assigned && written0(initOf(r.to))) c.consts.add(r.to)
+      for (const r of c.reads) if (keyed(r)) c.consts.delete(r.to)
+    }
     for (let grew = true; grew;) {
       grew = false
       for (const c of live) for (const r of c.reads) {
@@ -182,13 +218,13 @@ export function liftCalled(ast) {
         // (two bindings of one spelling: a callee's call names another than its declaration saw, so it drops below and the captures are solved again)
         const add = (b) => { if (!c.caps.has(b.name)) { c.caps.set(b.name, b); grew = true } }
         // (a callee declared outside this function captured nothing declared inside it)
-        if (lifted) for (const b of lifted.caps.values()) add(b); else add(r.to)
+        if (lifted) for (const b of lifted.caps.values()) add(b); else if (!c.consts.has(r.to)) add(r.to)
       }
     }
     const ok = (c) => {
       if (c.self) return false
       for (const b of c.caps.values()) {
-        if (b.assigned || c.own.has(b.name)) return false
+        if (b.assigned || c.own.has(b.name) || !value(b)) return false
         // (each call names the binding the declaration saw)
         for (const u of bound(c.scope, c.name).uses) if (find(b.name, u.scope) !== b.scope) return false
       }
@@ -203,6 +239,7 @@ export function liftCalled(ast) {
   // each call names it and hands the captures over; the declaration goes.
   let uid = 0
   for (const c of live) c.lifted = `${c.name}${T}lf${uid++}`
+  for (const c of live) for (const r of c.reads) if (c.consts.has(r.to)) r.parent[r.at] = [...initOf(r.to)]
   const out = []
   for (const c of live) {
     const caps = [...c.caps.keys()]
