@@ -107,6 +107,7 @@ test('identity', () => {
     ['BUFFER pointer-bits — two same-size buffers are !==', '() => new ArrayBuffer(4) === new ArrayBuffer(4)', false],
     ['CLOSURE pointer-bits — two CAPTURING closures from the same factory are !== (real per-creation heap block)', '() => { let mk = (x) => (() => x), held = mk; return held(1) === held(1) }', false],
     ['CLOSURE zero-capture degenerate case — a captureless closure has no heap block, so re-evaluating the same literal is === (documented in layout-kinds.js CLOSURE.identity, not a cross-consumer finding)', '() => { let mk = () => (() => 1); return mk() === mk() }', true],
+    ['CLOSURE constant capture: one whose captures fold to constants is one value too (README, "Where behaviour differs")', '() => { let mk = (x) => (() => x); return mk(1) === mk(1) }', true],
   ])
 })
 
