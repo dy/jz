@@ -132,11 +132,14 @@ function addressFacts(node, loop, fnLocals) {
   return { defs, copies, steps, written: new Set(count.keys()) }
 }
 
-/** Whether a local holds the pointer of an array: a parameter known for one, or a local every
- *  write of which decodes one. Never an offset from one (`base + off`), nor an index. */
+/** Whether a local holds the pointer of an array: a parameter known for one, or a local, every
+ *  write of which decodes one (a parameter every call hands one array made at a fixed address
+ *  is written with that pointer). Never an offset from one (`base + off`), nor an index, nor a
+ *  parameter that arrives as anything else. */
 export function arrayPointers(fn) {
-  const writes = new Map(), params = fn.arrayParams
+  const writes = new Map(), params = fn.arrayParams, arrives = new Set()
   walkAst(fn, { enter: n => {
+    if (n[0] === 'param' && typeof n[1] === 'string') arrives.add(n[1])
     if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') (writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])).push(n[2])
   } })
   const known = new Map()
@@ -156,7 +159,7 @@ export function arrayPointers(fn) {
     if (known.has(name)) return known.get(name)
     known.set(name, false)   // (a cycle of copies proves nothing)
     const w = writes.get(name)
-    const is = (params?.has(name) && !w) || (!!w && !params?.has(name) && w.every(value))
+    const is = params?.has(name) ? !w || w.every(value) : !arrives.has(name) && !!w && w.every(value)
     known.set(name, is)
     return is
   }

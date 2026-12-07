@@ -9,7 +9,7 @@ import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
 import { simdBound, stripBlock, matchBlockLoop } from '../src/optimize/vectorize/scaffold.js'
-import { gateStrips, globalCopies } from '../src/optimize/vectorize/alias.js'
+import { gateStrips, globalCopies, arrayPointers } from '../src/optimize/vectorize/alias.js'
 import { solveEffects } from '../src/optimize/effects.js'
 import { settledGlobal } from '../src/optimize/globals.js'
 import { matchOuterPixelLoop } from '../src/optimize/vectorize/outer-scaffold.js'
@@ -5467,6 +5467,22 @@ test('SIMD two names for one array - two pointers are tested as pointers, views 
   ok(f && hasV128(f), 'lifts')
   ok(/i32\.ne \(local\.get \$[^\s)]+\) \(local\.get \$[^\s)]+\)\)/.test(f), 'the strip opens where the two pointers differ')
   ok(!/i32\.le_u/.test(f), 'no window of bytes is tested')
+})
+
+test('SIMD two names for one array - a parameter every call hands one array is a pointer still', () => {
+  // (an array of a fixed length made once is at a fixed address, and its parameter is written with
+  // that pointer: provenance's `re` and `im`, whose strip then opened on windows of bytes read at
+  // every entry of a short loop, where two pointers are tested once ahead of the loops)
+  const ptr = () => ['i32.wrap_i64', ['i64.reinterpret_f64', ['f64.const', 'nan:0x7FF9800700000EC0']]]
+  const fn = Object.assign(['func', '$f', ['param', '$a', 'i32'], ['param', '$b', 'i32'], ['param', '$c', 'i32'], ['param', '$n', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'],
+    ['local.set', '$a', ptr()], ['local.set', '$p', ['local.get', '$a']], ['local.set', '$q', ptr()],
+    ['local.set', '$c', ['i32.add', ['local.get', '$c'], ['i32.const', 8]]], ['local.set', '$n', ptr()]], { arrayParams: new Set(['$a', '$b', '$c']) })
+  const pointer = arrayPointers(fn)
+  ok(pointer('$a'), 'an array\'s parameter written with a pointer')
+  ok(pointer('$b'), 'one never written')
+  ok(pointer('$p') && pointer('$q'), 'a local every write of which decodes one, a copy of such a parameter among them')
+  ok(!pointer('$c'), 'not one moved past its start')
+  ok(!pointer('$n'), 'nor a parameter that arrives as a number, whatever it is written with')
 })
 
 test('SIMD two names for one array - two copies of one hop are one array, at the distance between them', () => {
