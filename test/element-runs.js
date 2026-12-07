@@ -59,6 +59,9 @@ const left = {
   // (a computed index is read once ahead of the run: a run that writes a name it reads would read it stale)
   'a computed index whose name the run assigns': [`const f = (a, i, j, k) => { for (let r = 0; r < 2; r++) { const t = a[k - i]; i = j; a[k - i] = t + 1; a[i] = 3 } }`, `f(a, X[p] * 1, Y[p] * 1, 4); f(b, Y[p] * 1, X[p] * 1, 6)`],
   'a computed index whose name the run declares': [`const f = (a, i, j) => { const t = a[i]; const k = j + 1; a[k - i] = t; a[i] = k }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
+  // (an index made of a loop's counters alone is the affine index the counters' proof holds whole: the loop
+  // stays as that proof reads it, test/index-store.js)
+  'indexes made of a loop\'s counters alone': [`const rev = (out, v, n) => { for (let lo = 0, hi = n - 1; lo < hi; lo++, hi--) { const x = v[lo * 2]; out[lo * 2] = v[hi * 2]; out[hi * 2] = x } }`, `rev(a, a, 3); rev(b, a, Y[p] * 1)`],
   // (an index that is itself an element computes nothing a name holds: it is no index of a run)
   'an index read off the array': [`const f = (a, i, j) => { const t = a[a[i]]; a[a[i]] = a[j]; a[j] = t }`, `f(a, X[p] * 1, Y[p] * 1); f(b, Y[p] * 1, X[p] * 1)`],
   'the array bound again': [`const f = (a, c, i, j) => { for (let r = 0; r < 2; r++) { const t = a[i]; a = c; a[j] = t; a[i] = 3 + r } }`, `f(a, b, X[p] * 1, Y[p] * 1); f(b, a, Y[p] * 1, X[p] * 1)`],
@@ -139,7 +142,7 @@ test('element runs: a run that may shrink, bind again or run code stays as writt
   }
   // (a run no guard pays for or holds: counted, where an earlier pass leaves the statements as they are)
   if (!belowOpt(2)) for (const name of ['a typed array', 'a key that may be a string', 'a length stored', 'a name of the run read after it', 'reads alone', 'a run past the size a guard copies',
-    'a run a canonical loop holds inside the length', 'an array of a length that never changes', 'a computed index whose name the run assigns', 'a computed index whose name the run declares'])
+    'a run a canonical loop holds inside the length', 'an array of a length that never changes', 'a computed index whose name the run assigns', 'a computed index whose name the run declares', 'indexes made of a loop\'s counters alone'])
     is(guards(HEAD + left[name][0] + '\n' + OVER(left[name][1])), 0, `${name}: no guard`)
   const want = oracle(HEAD + conditional).go()
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(run(HEAD + conditional, { optimize }).go(), want, `an access under a condition, its object missing, at ${optimize}`)

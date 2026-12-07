@@ -91,6 +91,8 @@ const declaredBy = (s, out) => { if (isArr(s) && (s[0] === 'let' || s[0] === 'co
 const ARITH = new Set(['+', '-', '*', '%', 'u-', '&', '|', '^', '<<', '>>', '>>>'])
 const computed = (e) => isArr(e) && ARITH.has(e[0]) && e.length > 1 && e.slice(1).every(c => typeof c === 'string' || isArr(c) && (c[0] == null ? typeof c[1] === 'number' : computed(c)))
 const namesOf = (e, out) => { if (typeof e === 'string') out.add(e); else if (isArr(e) && e[0] != null) for (let i = 1; i < e.length; i++) namesOf(e[i], out); return out }
+// The names a `for` loop's step writes: its counters.
+const stepped = (n, out) => { if (isArr(n) && n[0] != null && n[0] !== 'str' && n[0] !== '=>') { if ((n[0] === '++' || n[0] === '--' || ASSIGN_OPS.has(n[0])) && typeof n[1] === 'string') out.add(n[1]); for (let i = 1; i < n.length; i++) stepped(n[i], out) } return out }
 // An index's key: its name, or the text of what it computes.
 const indexKey = (e) => typeof e === 'string' ? e : nodeKey(e)
 /** The element accesses of a statement: each `x[k]` node with whether the statement stores through it. */
@@ -107,11 +109,13 @@ const accesses = (s, out) => {
 
 /** The run of `list` starting at or after `from` inside the plain statements `[from, to]`, or null: its bounds, receiver, indexes and access nodes.
  *  `held`: the accesses a proof already holds inside the length, which pay for no guard. */
-const runIn = (list, from, to, view, held) => {
+const runIn = (list, from, to, view, held, counted) => {
   const per = []   // per statement: its accesses
   const spans = new Map()   // receiver key → { recv, first, last, count }
   // an access at a name that no loop and no cursor's guard holds inside the length
-  const open = (node) => (typeof node[2] === 'string' ? view.indexBoundOf(node[2]) !== node[1] : computed(node[2])) && path(node[1]) && !held.has(node)
+  // (a computed index made of the counters of the loops around alone is the affine index the counters' own
+  // proof holds whole, compile/analyze-scans.js: it stays as written, and the loop stays the one that proof reads)
+  const open = (node) => (typeof node[2] === 'string' ? view.indexBoundOf(node[2]) !== node[1] : computed(node[2]) && [...namesOf(node[2], new Set())].some(n => !counted(n))) && path(node[1]) && !held.has(node)
   for (let i = from; i <= to; i++) {
     const acc = accesses(list[i], [])
     per.push(acc)
@@ -224,8 +228,12 @@ export function guardElementRuns() {
     const view = ctx.summary?.at(func.sig)
     if (!view) continue
     let made = 0, held = null
+    const steps = []   // the counters of each `for` loop around the list being read
+    const counted = (name) => steps.some(s => s.has(name))
     const lists = (node) => {
       if (!isArr(node) || node[0] == null || node[0] === 'str' || node[0] === '=>' || node.elementRun || node.cold) return
+      const loop = node[0] === 'for' && node.length === 5
+      if (loop) steps.push(stepped(node[3], new Set()))
       if (node[0] === ';') {
         for (let i = 1; i < node.length; i++) {
           if (!plain(node[i])) continue
@@ -233,7 +241,7 @@ export function guardElementRuns() {
           while (to + 1 < node.length && plain(node[to + 1])) to++
           // (the accesses a canonical loop holds inside the length: found once, where a function has a stretch to ask of)
           if (held === null) { held = new Set(); scanBoundedArrIdx(func.body, null, null, held, view) }
-          const run = to > i || accesses(node[i], []).length > 1 ? runIn(node, i, to, view, held) : null
+          const run = to > i || accesses(node[i], []).length > 1 ? runIn(node, i, to, view, held, counted) : null
           if (!run) { i = to; continue }
           const put = guarded(node, run)
           node.splice(run.first, run.last - run.first + 1, ...put)
@@ -242,6 +250,7 @@ export function guardElementRuns() {
         }
       }
       for (let i = 1; i < node.length; i++) lists(node[i])
+      if (loop) steps.pop()
     }
     lists(func.body)
     if (!made) continue
