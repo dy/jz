@@ -345,6 +345,8 @@ const TESTS = [
   'store-population',
   'durable-join-population',
   'elem-population',
+  'exit-population',
+  'member-population',
   'plain-lift-population',
   'float-order-population',
   'licm-population',
