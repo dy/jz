@@ -912,7 +912,7 @@ test('String: search / match / concat', () => {
     ['search found', `() => "hello world".search("world")`, 6],
     ['search not found', `() => "hello".search("xyz")`, -1],
     ['match found', `() => "hello world".match("world").length`, 1],
-    ['match not found', `() => "hello".match("xyz")`, 0],
+    ['match not found', `() => "hello".match("xyz")`, null],
     ['match result content', `() => "hello world".match("world")[0].length`, 5],
     // Regression: untyped `s.concat(...)` fell through to dynamic dispatch and hit an
     // internal "__ext_call never registered" error.
