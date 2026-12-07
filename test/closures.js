@@ -257,10 +257,11 @@ test('function reflection rejects .name of a function value the summary knows', 
   is(run('const o = { name: "o", m() { return this.name } }; export let f = () => o.m()').f(), 'o')
 })
 
+// (the nested arrow is held as a value: one only ever called is a module function, src/prepare/lift-called.js)
 test('dynamic method arms share a block callback body and its nested closures', () => {
   const src = `const apply = a => {
     let n = 0
-    a.forEach(x => { const add = () => x + 1; n += add() })
+    a.forEach(x => { const add = () => x + 1, held = add; n += held() })
     return n
   }
   export let f = flag => apply(flag ? new Float64Array([1, 2, 3]) : [4, 5])`
@@ -453,12 +454,13 @@ test('closure: integer const capture folds into closure body', () => {
   const src = `
     export let f = (x) => {
       const MASK = 255
-      let g = y => y & MASK
-      return g(x)
+      let g = y => y & MASK, held = g
+      return held(x)
     }
   `
   is(runHost(src).f(511), 255)
-  // `let g = …` inlines like a const now; the closure form is what this reads.
+  // `let g = …` inlines like a const now; the closure form is what this reads: held as a
+  // value, where one only ever called is a module function (src/prepare/lift-called.js).
   const body = wat(src, { optimize: { sourceInline: false } }).match(/\(func \$[^\s)]*closure[\s\S]*?^  \)/m)?.[0]
   ok(body, 'closure body present')
   ok(!/\$__env|f64\.load|local\.get \$MASK/.test(body), 'const capture should not allocate/load an env slot')
@@ -668,8 +670,8 @@ test('arity: a closure past the inline slots widens the closure signature', () =
 test('arity err: closure call with 9 args', () => {
   throws(
     `export let f = () => {
-      let g = (...r) => r.length
-      return g(1,2,3,4,5,6,7,8,9)
+      let g = (...r) => r.length, held = g
+      return held(1,2,3,4,5,6,7,8,9)
     }`,
     'MAX_CLOSURE_ARITY',
     'closure call with 9 args should error'
@@ -1085,9 +1087,12 @@ test('closure-unbox: codegen — local declared as i32', () => {
   // Inspect jz's pre-watr structure: `(local $g i32)` is the closure-unbox
   // decision recorded by jz; watr's coalesceLocals/inlineOnce would dissolve
   // the standalone `$g` slot into the surrounding frame.
+  // (the closure counts its calls in a local of `f`: one that reads only what never changes is a
+  // module function, src/prepare/lift-called.js, and holds no slot)
   const src = `
     export let f = (n) => {
-      let g = (x) => x + n
+      let c = n
+      let g = (x) => { c += 1; return x + c }
       return g(1) + g(2)
     }
   `

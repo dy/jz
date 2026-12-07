@@ -100,7 +100,7 @@ test('twin locals: a live accumulator, a variable start, float reads and a closu
         return h }
       export let run = (n) => { const a = new Float64Array(16); for (let i = 0; i < 16; i++) a[i] = i * 1.5; return f(a, n | 0) }`,
     closure: `const f = (a, n) => { let h = 0
-        for (let i = 0; i < n; i++) { const v = a[i]; const g = () => { if (v > 60) return v; return v * 2 }; h = h * 31 + g() | 0 }
+        for (let i = 0; i < n; i++) { const v = a[i]; const g = () => { if (v > 60) return v; return v * 2 }, held = g; h = h * 31 + held() | 0 }
         return h }
       export let run = (n) => { const a = new Uint8Array(16); for (let i = 0; i < 16; i++) a[i] = i * 9; return f(a, n | 0) }`,
   }

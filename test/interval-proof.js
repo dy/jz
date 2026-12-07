@@ -1507,7 +1507,7 @@ test('interval proof: fill and fresh returns require their own intrinsic and cal
     ['Float32Array', 'a.fill()', null],
     ['Float64Array', 'a.fill()', null],
     ['Int32Array', 'a.fill = () => { a[0] = 9 }; a.fill(1)', null],
-    ['Int32Array', 'const start = () => { a[0] = 9; return 1 }; a.fill(1, start())', null],
+    ['Int32Array', 'const start = () => { a[0] = 9; return 1 }, held = start; a.fill(1, held())', null],
     ['Int32Array', 'a.fill({ valueOf() { a[0] = 9; return 1 } }, 1)', null],
   ]
   for (const [ctor, action, range] of fixtures) {

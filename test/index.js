@@ -165,6 +165,7 @@ const TESTS = [
   'construction-sites',
   'present-elements',
   'plain-array-copies',
+  'lift-called',
   'store-where-present',
   'receiver-args',
   'loop-fields',

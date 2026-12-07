@@ -345,7 +345,7 @@ test('FunctionPlan transfers analysis collections through one opaque, linear han
 // typedElem/typedLen are owned by ActiveFunction itself.
 test('closure bodies publish opaque FunctionPlans before their IR emission', () => {
   if (onKernel()) return
-  compile(`export let outer = n => { let x = n; let a = y => { let b = z => x + y + z; return b(2) }; return a(1) }`)
+  compile(`export let outer = n => { let x = n; let a = y => { let b = z => x + y + z, hb = b; return hb(2) }, ha = a; return ha(1) }`)
   const bodies = ctx.closure.bodies || []
   ok(bodies.length >= 2, 'probe produced parent and nested closure bodies')
   ok(bodies.every(cb => {

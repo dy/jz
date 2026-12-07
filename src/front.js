@@ -1,7 +1,7 @@
 /**
  * Canonical compile FRONT HALF — the one semantic pipeline every entry runs:
  *
- *   parse → liftIIFEs → jzify → prepare → preEval → normalize (one loop form, src/normalize.js)
+ *   parse → liftIIFEs → jzify → liftCalled → prepare → preEval → normalize (one loop form, src/normalize.js)
  *
  * Host (index.js jzCompileInner) and self-compile kernel (scripts/self.js — ALL
  * entries: compileSelf, compileWat, compileWarnings, compileDiag) MUST consume
@@ -23,6 +23,7 @@ import { parse } from './parse.js'
 import { ctx } from './ctx.js'
 import { markSource } from './ast.js'
 import { liftIIFEs } from './prepare/lift-iife.js'
+import { liftCalled } from './prepare/lift-called.js'
 import { prepareImports, programModuleAsts, importedBinding } from './prepare/handlers.js'
 import prepare from './prepare/index.js'
 import { preEval } from './prepare/pre-eval.js'
@@ -43,6 +44,9 @@ export function frontHalf(code, { strict, sourceType = 'jz', jzify, time = (n, f
   // path. A no-op when there are none.
   parsed = time('liftIIFE', () => liftIIFEs(parsed))
   if (!strict && jzify) { time('prepare', () => { jzify.witness?.(programModuleAsts(parsed)); prepareImports(parsed) }); parsed = time('jzify', () => jzify(parsed, { importedBinding })) }
+  // The functions a function declares and only calls, module functions with their captures
+  // as arguments: after jzify, on its one form of a function and of a declaration.
+  parsed = time('liftCalled', () => liftCalled(parsed))
   const ast = time('prepare', () => prepare(parsed))
   if (afterPrepare) afterPrepare()
   // preEval: fold every statically-evaluable construct (numeric/string/bool chains,

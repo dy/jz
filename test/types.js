@@ -1352,7 +1352,7 @@ test('mayBeUndefined param: a directly census-shaped call-site arg (no intermedi
 // its parameter node (the closure's identity through emission): the value
 // kind and the presence are one record, where the return-kind pre-pass kept two.
 function closureContract(body) {
-  compile(`export let g = () => { let f = () => {${body}}; return f() }`, { optimize: 0 })
+  compile(`export let g = () => { let f = () => {${body}}, held = f; return held() }`, { optimize: 0 })
   const arrow = n => Array.isArray(n) ? n[0] === '=>' ? n : n.map(arrow).find(Boolean) : null
   return ctx.summary.resultContract(arrow(ctx.funcs.list.find(fn => fn.name === 'g').body)[1])
 }
@@ -1384,8 +1384,8 @@ test('mayBeUndefined closure capture: a flagged outer binding seeds the closure 
     export let f = (v) => {
       const m = new Map(); m.set('a', 1)
       let x = m.get('missing')
-      let g = () => x
-      return g()
+      let g = () => x, held = g
+      return held()
     }
   `, { wat: true, optimize: { sourceInline: false } })
   const cb = ctx.closure.bodies.find(b => b.captures?.some(c => c.startsWith('x')))
@@ -1401,8 +1401,8 @@ test('mayBeUndefined closure capture: an ordinary captured binding is not flagge
   compile(`
     export let f = (v) => {
       let x = v + 5
-      let g = () => x
-      return g()
+      let g = () => x, held = g
+      return held()
     }
   `, { wat: true, optimize: { sourceInline: false } })
   const cb = ctx.closure.bodies.find(b => b.captures?.some(c => c.startsWith('x')))
