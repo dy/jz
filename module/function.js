@@ -22,6 +22,7 @@ import { PTR, LAYOUT, inc, err, declGlobal, setLinkDemand, registerGetter, here 
 import { K, tagOf, paramOf, UNKNOWN } from '../src/summary/kind.js'
 import { reachOn } from './core/reach.js'
 import { compactOn } from './core/compact.js'
+import { ptrTagWat } from '../layout.js'
 import { functionLength } from '../src/function.js'
 
 const topLevelIntConsts = (body, captures) => {
@@ -167,7 +168,7 @@ export default (ctx) => {
       (local.set $t ${argAt(W, 0)})
       ${body(W, lanes)})`
   }
-  const ptrTypeOf = v => `(i32.wrap_i64 (i64.and (i64.shr_u (i64.reinterpret_f64 ${v}) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK})))`
+  const ptrTypeOf = v => ptrTagWat(`(i64.reinterpret_f64 ${v})`)
   const targetCall = (W, argc, slots, self) => `(call_indirect (type $ftN) (local.get $this) ${argc} ${slots.join(' ')} ${self}
     ${slotOf('(i64.reinterpret_f64 (local.get $this))')})`
   // f.call(t, ...args): the arguments one place down, the spill with them

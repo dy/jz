@@ -220,6 +220,13 @@ export function ctorFromElemAux(aux) {
 export const encodePtrHi = (type, aux) =>
   ((LAYOUT.NAN_PREFIX << 16) | ((type & LAYOUT.TAG_MASK) << (LAYOUT.TAG_SHIFT - 32)) | (aux & LAYOUT.AUX_MASK)) >>> 0
 
+/** The top 17 bits of a box of tag 0: the prefix, and the tag's four bits clear. */
+export const BOX_TAG0 = (LAYOUT.NAN_PREFIX << 16) >>> LAYOUT.TAG_SHIFT - 32
+/** The tag of the box `ptr` (i64) holds, and for bits that are no box (a Number, whose mantissa
+ *  has bits where a tag stands; a NaN of the other sign) a number past every tag: no test of a
+ *  tag holds of it, and a table by tag takes its default. The top 17 bits less the prefix. */
+export const ptrTagWat = (ptr = '(local.get $ptr)') =>
+  `(i32.xor (i32.wrap_i64 (i64.shr_u ${ptr} (i64.const ${LAYOUT.TAG_SHIFT}))) (i32.const ${BOX_TAG0}))`
 /** `ptr` (i64) is a box of tag `type`: the prefix and the tag, its top 17 bits. */
 export const ptrIsWat = (type, ptr = '(local.get $ptr)') =>
   `(i32.eq (i32.wrap_i64 (i64.shr_u ${ptr} (i64.const ${LAYOUT.TAG_SHIFT}))) (i32.const ${encodePtrHi(type, 0) >>> LAYOUT.TAG_SHIFT - 32}))`

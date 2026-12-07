@@ -577,3 +577,26 @@ test('class members: a call of a name a class answers through a getter calls wha
   ]
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) for (const [label, src] of rows) agree(src, 'f', [], { optimize }, `${label} at ${optimize}`)
 })
+
+// `r?.m` of a class's method read the receiver's slots alone, where the plain read asks the classes
+// (module/core.js dotRead, class-dispatch.js classMethodValue): undefined for every method, at every
+// level. The optional read past its test is the plain read.
+test('class members: a method read through `?.` is the method the plain read gives', () => agrees([
+  ['a receiver that may be null', `class K { constructor(v) { this.v = v } m(d) { return this.v * 2 + d } }
+    const pick = (n) => n & 1 ? null : new K(3)
+    export const f = () => [0, 1, 2].map(n => { const r = pick(n), x = r?.m; return typeof x + (x === undefined ? '' : x.call(r, 1)) })`],
+  ['a receiver that may be undefined', `class K { constructor(v) { this.v = v } m(d) { return this.v * 2 + d } }
+    const pick = (n) => n & 1 ? undefined : new K(n)
+    export const f = () => [0, 1, 2].map(n => { const r = pick(n), x = r?.m; return x === undefined ? 'none' : x.call(r, 1) })`],
+  ['an inherited method, and one overridden', `class B { constructor(v) { this.v = v } m(d) { return this.v * 5 + d } }
+    class K extends B {}
+    class L extends B { m(d) { return this.v + 100 + d } }
+    const pick = (n) => n === 0 ? null : n === 1 ? new K(2) : new L(2)
+    export const f = () => [0, 1, 2].map(n => { const r = pick(n), x = r?.m; return x === undefined ? 'none' : x.call(r, 1) })`],
+  ['a field that holds an instance or null', `class K { constructor(v) { this.v = v } m(d) { return this.v * 2 + d } }
+    const hold = { r: null }
+    export const f = () => { const a = typeof hold.r?.m; hold.r = new K(4); const x = hold.r?.m; return a + typeof x + x.call(hold.r, 1) }`],
+  ['beside a slot of another name read the same way', `class K { constructor(v) { this.v = v } m(d) { return this.v * 2 + d } }
+    const pick = (n) => n & 1 ? null : new K(3)
+    export const f = () => [0, 1].map(n => { const r = pick(n); return typeof r?.m + typeof r?.v + typeof r?.none })`],
+]))

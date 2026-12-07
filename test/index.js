@@ -166,6 +166,7 @@ const TESTS = [
   'present-elements',
   'plain-array-copies',
   'lift-called',
+  'box-tags',
   'store-where-present',
   'receiver-args',
   'loop-fields',

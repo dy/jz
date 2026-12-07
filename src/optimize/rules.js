@@ -49,7 +49,7 @@
  *
  * @module optimize/rules
  */
-import { LAYOUT, atomNanHex } from '../../layout.js'
+import { LAYOUT, atomNanHex, BOX_TAG0 } from '../../layout.js'
 
 export const EXACT = 'exact', NAN = 'nan', FEWER_TRAPS = 'fewer traps'
 // (the two relations of rules that stay code)
@@ -249,7 +249,7 @@ const ROWS = [
   rule('extended-halfword', EXACT, ['i32.extend16_s', ['i32.load16_u', '?*m']], ['i32.load16_s', '?*m']),
   rule('extended-byte', EXACT, ['i32.extend8_s', ['i32.load8_u', '?*m']], ['i32.load8_s', '?*m']),
   // the runtime's fixed tag tests, as their bodies (module/core.js) compute them
-  rule('ptr-type', EXACT, ['call', '$__ptr_type', '?x'], ['i32.and', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.TAG_SHIFT]]], ['i32.const', LAYOUT.TAG_MASK]]),
+  rule('ptr-type', EXACT, ['call', '$__ptr_type', '?x'], ['i32.xor', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.TAG_SHIFT]]], ['i32.const', BOX_TAG0]]),
   rule('ptr-aux', EXACT, ['call', '$__ptr_aux', '?x'], ['i32.and', ['i32.wrap_i64', ['i64.shr_u', '?x', ['i64.const', LAYOUT.AUX_SHIFT]]], ['i32.const', LAYOUT.AUX_MASK]]),
   rule('is-null', EXACT, ['call', '$__is_null', '?x'], ['i64.eq', '?x', ['i64.const', NULL_BITS]]),
   // (the operand read twice: a local's bits)

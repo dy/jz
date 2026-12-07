@@ -34,7 +34,7 @@ import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, warnDeopt, holds, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
-import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, HIDDEN_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat } from '../layout.js'
+import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, HIDDEN_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
 import { nanPrefixHex, nanPrefixMaskHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, i64Hex, ARRAY_RAW } from '../layout.js'
 import { schemaValueIR, initSchema } from './schema.js'
 import { strHashLiteral, heapResetWat, durableLenLogIR, durableArrSnapIR, LENGTH_SSO_I64, MAP_ENTRY, collectionLaneBytes, stringIndexWat } from './collection.js'
@@ -718,8 +718,8 @@ export default (ctx) => {
     (i64.store (local.get $off) (i64.reinterpret_f64 (local.get $v)))
     (call $__mkptr (i32.const ${PTR.BIGINT}) (i32.const 0) (local.get $off)))`
 
-  ctx.core.stdlib['__ptr_type'] = `(func $__ptr_type (param $ptr i64) (result i32)
-    (i32.wrap_i64 (i64.and (i64.shr_u (local.get $ptr) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))`
+  // (of any value: a Number's bits are no box, and answer no tag, layout.js ptrTagWat)
+  ctx.core.stdlib['__ptr_type'] = `(func $__ptr_type (param $ptr i64) (result i32) ${ptrTagWat()})`
 
   // The escape flag lowered to an address (optimize/arena-rewind.js): memory
   // at it was handed a value that may have been allocated after it. `__esc_at`
@@ -3449,6 +3449,13 @@ export default (ctx) => {
     const methodReader = ctx.funcs.builtinMethodReaders?.get(prop)
     if (methodReader?.active && (vt == null || vt === VAL.MAP || vt === VAL.SET))
       return emit(['()', methodReader.name, t])
+    // A class's method read as a value is the plain read's (dotRead, class-dispatch.js
+    // classMethodValue): the hoisted temp under the receiver's facts, as `?.[]` reads.
+    if (!raw && obj !== t && classHasMember(prop)) {
+      const view = ctx.summary?.at(ctx.func.current)
+      view?.alias(t, obj, true)
+      try { return asF64(emit(['.', t, prop])) } finally { view?.unalias(t) }
+    }
     let receiver = typed(['local.get', `$${t}`], 'f64')
     // The enclosing null check establishes presence. Retain the summary's
     // exact layout on this captured receiver, including raw BigInt fields.
