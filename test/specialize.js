@@ -483,6 +483,49 @@ export function f(n, gap) {
   }
 })
 
+// A cell handed to a local the copy reads as an integer (an index, a bound) leaves where it is
+// no word: the local is an integer from the read on, and the loop inside it, entered once a
+// round, tests nothing where it starts (a permutation's flips: `k = a[0]`, then `a[lo]` and
+// `a[hi]` from `hi = k`).
+test('specialize: a cell handed to a local read as an integer leaves where it is no word', () => {
+  const src = `const fill = (a, n) => { for (let k = 0; k < n; k++) a[k] = (k * 7 + 3) % n }
+const flips = (a) => {
+  let c = 0, k
+  while ((k = a[0]) !== 0) {
+    let lo = 0, hi = k
+    while (lo < hi) { const t = a[lo]; a[lo] = a[hi]; a[hi] = t; lo++; hi-- }
+    c++
+    if (c > 40) break
+  }
+  return c
+}
+export function f(n, odd) {
+  const a = []
+  fill(a, n)
+  if (odd === 1) a[0] = -0
+  if (odd === 2) a[0] = NaN
+  if (odd === 3) a[0] = -1
+  if (odd === 4) a[0] = 2.5
+  const c = flips(a)
+  let h = 0
+  for (let i = 0; i < n; i++) h = (h * 31 + (a[i] === a[i] ? a[i] : 7)) % 1000003
+  return c * 1000000 + h + (1 / a[0] === -Infinity ? 0.5 : 0)
+}`
+  const fast = jzWat(src, { optimize: 'speed' })
+  const host = oracle(src), speed = fast.exports, plain = run(src)
+  for (const n of [1, 2, 5, 9, 16]) for (const odd of [0, 1, 2, 3, 4]) {
+    is(speed.f(n, odd), host.f(n, odd), `speed f(${n}, ${odd})`)
+    is(plain.f(n, odd), host.f(n, odd), `f(${n}, ${odd})`)
+  }
+  const loops = []
+  const walk = (x) => { if (!Array.isArray(x)) return; if (x[0] === 'loop' && /\.f\d+$/.test(x[1])) loops.push(x); x.forEach(walk) }
+  walk(parseWat(fast.wat))
+  const text = loops.map(l => JSON.stringify(l))
+  ok(text.some(t => t.includes('["f64.convert_i32_s",["i32.trunc_sat_f64_s"')), 'a copy reads the cell back through a word')
+  // (a copy's test of an integer it assumes leaves by its `s` label)
+  ok(!text.some(t => /\["br_if","\$__sp\.f\d+s"/.test(t)), 'and no loop inside it tests an integer where it starts')
+})
+
 // A loop the emitter versioned on its extents keeps its checked twin in the
 // loop as written alone: the copy leaves where the extents fail.
 test('specialize: extents that fail inside a copy', () => {

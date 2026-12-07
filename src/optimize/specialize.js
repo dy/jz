@@ -535,6 +535,7 @@ export function specializeLoops(fn, left = null) {
       st.exposed = new Set([...a.exposed, ...b.exposed])
     }
     let guards = 0, weight = 0, saved = 0, ways = 0, marked = 0   // (`ways`: the leaves placed; `marked`: those at an arm the emitter marked)
+    const words = []   // the cell reads that leave at anything but a word: { by, number, to }
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -574,7 +575,7 @@ export function specializeLoops(fn, left = null) {
         if (!read) { branch(n, rg, null); return }
         expr(n[2], n, 2, rg)
         const by = leaveBy(rg, 'br_if', ['i32.eqz', n[2]], num || cell || !chases(n[2]) ? 4 : 0)
-        if (by && read.cell) { holder[at] = present(n[3][1], read.cell, by, rg); return }
+        if (by && read.cell) { holder[at] = present(n[3][1], read.cell, by, rg, handed(holder, at)); return }
         if (by) {
           const hit = n[3][1]
           const load = canonOf(hit) ?? hit
@@ -601,7 +602,7 @@ export function specializeLoops(fn, left = null) {
         }
       }
       const found = op === 'select' && cell ? cellRead(n) : null
-      if (found) { holder[at] = present(n, found, null, rg); return }
+      if (found) { holder[at] = present(n, found, null, rg, handed(holder, at)); return }
       const value = op === 'block' && (num || cell) ? n.length - 1 : 0
       for (let i = 1; i < n.length; i++) expr(n[i], n, i, rg, i === value && num, i === value && cell)
       if (op === 'local.set' || op === 'local.tee') { st.must.add(n[1]); st.may.add(n[1]); if (presentValue(n[2], st.present)) st.present.add(n[1]); else st.present.delete(n[1]) }
@@ -613,14 +614,23 @@ export function specializeLoops(fn, left = null) {
     // a NaN, which every value but a Number is; past it the cell is a Number
     // (int-range.js reads `$v` against itself). `by`: the leave of a miss
     // before it. Where the stretch cannot leave there, the hole test stays.
-    const present = (hit, c, by, rg) => {
+    // `to`, the local the read is handed to: the leave is where the cell is no
+    // word (the Number read back through one: int-range.js `readBack`), so the
+    // local is an integer from the read on, an index or a bound with no test
+    // where it is used; the caller puts the NaN's test back where the plan
+    // reads no integer of it (`words`).
+    const present = (hit, c, by, rg, to) => {
       const set = ['local.set', c.v, c.load]
       expr(c.load, set, 2, rg)
       rg.st.must.add(c.v); rg.st.may.add(c.v)
-      const nan = leaveBy(rg, 'br_if', ['f64.ne', ['local.get', c.v], ['local.get', c.v]])
+      const get = () => ['local.get', c.v]
+      const number = ['f64.ne', get(), get()], word = ['i64.ne', ['i64.reinterpret_f64', ['f64.convert_i32_s', ['i32.trunc_sat_f64_s', get()]]], ['i64.reinterpret_f64', get()]]
+      const nan = leaveBy(rg, 'br_if', to ? word : number)
       if (!nan) { hit[2][2] = set[2]; return by ? ['block', ['result', 'f64'], by, hit] : hit }
+      if (to) words.push({ by: nan, number, to })
       return ['block', ['result', 'f64'], ...(by ? [by] : []), set, nan, ['local.get', c.v]]
     }
+    const handed = (holder, at) => (holder[0] === 'local.set' || holder[0] === 'local.tee') && at === 2 && types.get(holder[1]) === 'f64' ? holder[1] : null
     // A conditional: its test, then its arms from what the test left. The arm
     // a number does not take, where it calls the runtime, leaves instead.
     // `seq` walks an arm that holds statements and answers the stretch it ends
@@ -749,7 +759,7 @@ export function specializeLoops(fn, left = null) {
     const grown = size(whole) - n0
     budget.left -= grown
     budget.room -= grown
-    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
+    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
   }
 
   // One level of loops at a time: the loops no loop contains, then the loops
@@ -786,7 +796,7 @@ export function specializeLoops(fn, left = null) {
       else if (b) built.push(b)
     }
     // Which copies narrow anything, and which assumed integers are read as integers.
-    let kept = built
+    let kept = built, loose = false   // (`loose`: a read's test was put back, and the plan read the integer it gave)
     if (built.length) {
       const plan = last = integerPlan(fn, assume, everyLoop())
       kept = []
@@ -798,9 +808,10 @@ export function specializeLoops(fn, left = null) {
         // there; a copy that tests no read is worth its size for more)
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }
         for (const g of b.guards) if (!plan.N.has(g.own)) dropGuard(b, g)
+        for (const w of b.words) if (!plan.N.has(w.to)) { w.by[2] = w.number; last = null; loose = true }
         kept.push(b)
       }
-      if (kept.length === built.length) held = plan
+      if (kept.length === built.length && !loose) held = plan
     } else held = plan0
     const next = []
     for (const r of level) {

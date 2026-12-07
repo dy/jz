@@ -629,20 +629,27 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       if (op === 'local.tee') refine(c[2], truth, env, stale, root, proof)
       return
     }
-    const [p, q] = c.filter(isArr)
+    let [p, q] = c.filter(isArr)
+    // The bits of a number against the bits of its way back through an integer:
+    // equal where it is that integer, which is never -0 (a box's, a NaN's and
+    // -0's bits are no integer's).
+    const bits = (op === 'i64.eq' || op === 'i64.ne') && p?.[0] === 'i64.reinterpret_f64' && q?.[0] === 'i64.reinterpret_f64' && !stale.has(p) && !stale.has(q)
+    if (bits) { p = p[1]; q = q[1] }
+    const same = bits ? 'i64.eq' : 'f64.eq', differ = bits ? 'i64.ne' : 'f64.ne'
     const a = seenAt.get(p) ?? null, b = seenAt.get(q) ?? null
     let x = stale.has(p) ? null : readName(p)
     const y = stale.has(q) ? null : readName(q)
     const floats = op in F64_CMP
-    let back = (op === 'f64.eq' || op === 'f64.ne') && x != null ? readBack(q, x) : null
+    let back = (op === same || op === differ) && x != null ? readBack(q, x) : null
     let converted = q
-    if (!back && (op === 'f64.eq' || op === 'f64.ne') && y != null) {
+    if (!back && (op === same || op === differ) && y != null) {
       back = readBack(p, y)
       if (back) { x = y; converted = p }
     }
+    if (bits && (back === 'self' || back === 'whole')) back = null
     if (back) {
       // (where it fails the value is a box, a NaN, or a number the way back does not hold)
-      if (truth !== (op === 'f64.eq')) return
+      if (truth !== (op === same)) return
       const v = boundOf(env, x)
       if (v && none(v)) return
       if (back === 'self') { bind(env, x, v ? { lo: v.lo, hi: v.hi, int: v.int, nz: v.nz, nan: false } : { lo: -Infinity, hi: Infinity, int: false, nz: true, nan: false }); return }
@@ -652,10 +659,11 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
           const word = converted?.[1], alias = readName(word)
           if (alias && types.get(alias) === 'i32') proof.links.push([x, alias])
         }
-        publish(env, x, { lo, hi, int: true, nz: (v ? v.nz : true) && lo <= 0 && hi >= 0, nan: false }, proof)
+        publish(env, x, { lo, hi, int: true, nz: !bits && (v ? v.nz : true) && lo <= 0 && hi >= 0, nan: false }, proof)
       }
       return
     }
+    if (bits) return
     // `|x| < c` or `|x| <= c` where it holds: x is a number within c of zero
     const ax = absRead(p, stale), ay = absRead(q, stale)
     if ((ax && b && real(b) && truth && (op === 'f64.lt' || op === 'f64.le')) || (ay && a && real(a) && truth && (op === 'f64.gt' || op === 'f64.ge'))) {
