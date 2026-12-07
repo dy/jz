@@ -176,6 +176,23 @@ ${READS('KEEP')}`, [['m0'], ['m1'], ['m0', 'm1']]],
 export let m0 = () => { const b = [1, 2]; G2 = b; b[0] = 9; b.push(3); return 0 }
 export let m1 = () => { G2[0] = 4; return 0 }
 ${READS('G2')}`, [['m0'], ['m1'], ['m0', 'm1']]],
+  // The array the built-in constructor makes is the call's storage as a literal is, and so is what a
+  // binding declared from such a name holds, while that name keeps it (frame-effects.js `freshOf`).
+  ['a constructed array reassigned from a module binding', `const G = [1, 2, 3]
+export let m0 = (k) => { let b = new Array(2); if (k !== 0) b = G; b[1] = 9; b.push(4); return 0 }
+${READS('G')}`],
+  // (the second round's `b` is the module's array: the name it was declared from took it after)
+  ['a binding declared from a constructed array that a module binding replaces in a loop', `const G = [1, 2, 3]
+export let m0 = () => { let a = new Array(3); for (let r = 0; r < 2; r++) { const b = a; b[0] = 9 + r; b[2] = 5; a = G } return 0 }
+${READS('G')}`],
+  ['a binding declared from a name that holds a module binding', `const G = [1, 2, 3]
+export let m0 = (k) => { const a = G, b = a; b[1] = 9; b[k | 0] = 7; return 0 }
+${READS('G')}`],
+  ['a module binding stored at a literal key, at a key of any kind, and through the name a run declares from it', `const G = [1, 2, 3, 4]
+const K = [1, 'x', 2, 3]
+export let m0 = () => { G[0] = 9; G[K[0]] = 8; return 0 }
+export let m1 = () => { const r = K[2]; let i = 0; while (i < r) { const j = i + 1; G[i] = G[j]; i = j } return 0 }
+${READS('G')}`, [['m0'], ['m1'], ['m0', 'm1']]],
 ]
 for (const [name, text, rounds = [['m0'], ['m0', 'm0']]] of FIXED)
   test(`reset population: ${name}`, () => population(name, [{ j: 0, text, rounds }]))

@@ -449,8 +449,9 @@ const holdsNone = (e) => isArr(e) && (e[0] == null || e[0] === 'str' || e[0] ===
 // `{}` spells both a block statement (its child a statement list) and an object
 // literal (properties `[':', k, v]`, shorthand names, spreads); only the literal allocates.
 const isObjectLiteral = (n) => isArr(n) && n[0] === '{}' && (n.length === 1 || isName(n[1]) || (isArr(n[1]) && (n[1][0] === ':' || n[1][0] === '...')))
-// An object or an array literal (`[` builds an array in the prepared spelling).
-const isLiteral = (n) => isObjectLiteral(n) || (isArr(n) && n[0] === '[')
+// An object or an array literal (`[` builds an array in the prepared spelling), or the array the
+// built-in constructor makes (`new Array(n)`, `Array(n)`): storage of this call, as a literal's is.
+const isLiteral = (n) => isObjectLiteral(n) || (isArr(n) && (n[0] === '[' || n[0] === '()' && (n[1] === 'new.Array' || n[1] === 'Array')))
 const argList = (args) => args == null ? [] : isArr(args) && args[0] === ',' ? args.slice(1) : [args]
 
 /**
@@ -531,6 +532,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // `declared`: a let/const/var of this scope. A write to a name the scope does
   // not declare is a write to an enclosing binding and must not enter `decl`,
   // or the effect walk would take it for a local.
+  let freshOf = null   // a binding declared as a name of fresh storage → that name
   const note = (name, init, nested, declared) => {
     if (!isName(name)) return
     if (nested) { writtenNested.add(name); if (declared) nestedDecl.add(name); return }
@@ -541,9 +543,13 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     // (only the start writes the mark, 0 as it begins). Keep this narrower than
     // freshInit: a user constructor or Object(existing) can return older storage.
     // Every write must keep the literal origin.
-    if (declared && cur == null && (init === undefined || isLiteral(init)))
+    // A binding declared as another name holds what that name holds (`const a1 = a`, the receiver
+    // a run of element accesses reads once, plan/element-runs.js): such storage while the name keeps
+    // it, which the walk's end decides.
+    if (declared && cur == null && (init === undefined || isLiteral(init) || isName(init))) {
       (out.freshObjects ??= new Set()).add(name)
-    else if (init !== undefined && !isLiteral(init)) out.freshObjects?.delete(name)
+      if (isName(init)) (freshOf ??= new Map()).set(name, init)
+    } else if (init !== undefined && !isLiteral(init)) out.freshObjects?.delete(name)
     if (declared && cur == null && isArr(init) && (init[0] === '.' || init[0] === '[]') && init.length === 3) reads.set(name, init); else reads.delete(name)
     if (init === undefined) { if (cur == null) decl.set(name, 'fresh'); return }   // bare `let x`
     const fresh = freshInit(init) || holdsNone(init)
@@ -578,6 +584,11 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   for (const r of declRoots) scanDecls(r, false)
   if (out.freshObjects) for (const name of out.freshObjects)
     if (params.has(name) || writtenNested.has(name)) out.freshObjects.delete(name)
+  // (a name declared from one that holds no such storage, or lost it at a write anywhere, holds none)
+  if (freshOf) for (let again = true; again;) {
+    again = false
+    for (const [name, of] of freshOf) if (out.freshObjects.has(name) && !out.freshObjects.has(of)) { out.freshObjects.delete(name); again = true }
+  }
   // A write from a nested function to a name the scope does not declare is a
   // write to a shared cell of an enclosing scope: outer, like the name itself.
   const freshLocal = (name) => isName(name) && decl.get(name) === 'fresh' && !params.has(name) && !writtenNested.has(name)

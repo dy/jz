@@ -928,7 +928,7 @@ function emitElementStore(arr, idx, val, node) {
     const persist = persistBinding(arr)
     return dispatchByKeyKind(arr, keyExpr, valueExpr, (keyNode, receiver) =>
       storeArrayPayload(receiver, keyNode, valueExpr, ptr =>
-        ['if', ['i64.eq', asI64(asF64(emit(arr))), asI64(receiver)], ['then', persist(ptr)]], false, null, missingTest(arr)))
+        ['if', ['i64.eq', asI64(asF64(emit(arr))), asI64(receiver)], ['then', persist(ptr)]], false, arr, missingTest(arr)))
   }
 
   // A local the dictionary census classified (lean or i32-lean) is a HASH whatever

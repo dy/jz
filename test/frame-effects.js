@@ -198,6 +198,44 @@ test('frame effects: own builtin-named methods retain their call effects', () =>
   }
 })
 
+// The storage of the running call (the census's freshObjects, which a store reads to keep no record
+// for the reset: module/collection/durable.js madeByCall): a literal, the array the built-in
+// constructor makes, and what a binding declared from such a name holds while that name keeps it.
+test("frame effects: the constructor's array and a binding declared from it are the call's storage", () => {
+  if (onKernel()) return
+  // (a name declared from a name is the receiver a run of element accesses reads once: the compiler
+  // writes `const a1 = a` there, plan/element-runs.js; one the program writes is read as the name it copies)
+  const SHIFT = (a) => `let i = 0; while (i < r) { const j = i + 1; ${a}[i] = ${a}[j]; i = j }`
+  const src = `const G = [1, 2, 3]
+    const pick = () => G
+    export function made(n, r) { const a = new Array(n), b = Array(n); ${SHIFT('a')}; b[0] = 2; return a.length + b.length }
+    export function lost(n, r) { let a = new Array(n); for (let k = 0; k < 2; k++) { ${SHIFT('a')}; a = G } return 0 }
+    export function other(n, r) { const a = G, d = pick(), e = new Float64Array(n); ${SHIFT('a')}; d[0] = 2; e[0] = 3; return 0 }`
+  compileInProcess(src, { optimize: { level: 'speed', sourceInline: false } })
+  // (names as the source wrote them: a scope's suffix off, the run's receiver as `<name>.ra`)
+  const plainName = (name) => name.replace(/f\d+_\d+/, '').replace(/[^\x20-\x7e]+ra\d+$/, '.ra').replace(/[^\x20-\x7e]/g, '')
+  const fresh = new Map([...transitiveFrameEffects(ctx.funcs.list)].map(([name, f]) => [name, [...new Set([...f.freshObjects ?? []].map(plainName))].sort().join(' ')]))
+  is(fresh.get('made'), 'a a.ra b', 'the two spellings of the constructor, and the name a run declares from one')
+  is(fresh.get('lost'), '', 'a name the loop gives a module binding takes the name declared from it along')
+  is(fresh.get('other'), '', "a module binding, the name a run declares from it, a call's result and a typed array are none")
+})
+
+// What the census holds the stores read: one into the call's storage keeps no record for the reset, at a
+// literal key, a Number, a key of any kind, and through the name a run of accesses declares. The same
+// stores into a module's array keep theirs (test/reset-population.js reads them after a reset).
+test("frame effects: a store into the call's own array keeps no record for the reset", () => {
+  if (onKernel() || belowOpt(2)) return
+  const body = (a) => `${a}[0] = 1; ${a}[r] = 2; ${a}[K[1]] = 3; let i = 0; while (i < r) { const j = i + 1; ${a}[i] = ${a}[j]; i = j }`
+  const src = `const G = [1, 2, 3, 4], K = [1, 'x']
+    export function own(n, r) { const a = new Array(n); ${body('a')}; return a.length }
+    export function kept(n, r) { ${body('G')}; return G.length }`
+  // (as the emitter wrote them: watr's tail splices the runtime's own stores, records and all, into their callers)
+  const text = compile(src, { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false } })
+  const records = (name) => funcWat(text, name).split('(call $__durable_arr_snap').length - 1
+  is(records('own'), 0, 'none for the constructed array')
+  ok(records('kept') >= 4, `one a store for the module's (${records('kept')})`)
+})
+
 test('frame effects: a fresh object stored into a module field survives the call', () => {
   const src = `const st = { last: null }
     export function f() { st.last = { x: 1 }; return 1 }
