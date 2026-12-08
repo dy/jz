@@ -1278,7 +1278,9 @@ export function emitDecl(...inits) {
       // A string never written again decodes here, once, where a read of its units asks
       // (abi/string.js charCodeAt): the place is left, and filled when the body is emitted
       // (emit-func.js). A copy of the statement (an unrolled or a versioned loop) leaves its own.
-      if (localType === 'f64' && ptrKind == null && ctx.transform.optimize?.stringLocals === true &&
+      // Only in a function whose emission fills the places (`charDecompGlobals`: a named
+      // function's): a closure's body has no such step, and its string would decode to no length.
+      if (localType === 'f64' && ptrKind == null && ctx.transform.optimize?.stringLocals === true && ctx.func.charDecompGlobals &&
           valTypeOf(init) === VAL.STRING && !isReassigned(ctx.func.body, name)) {
         const place = ['nop']
         result.push(place)
