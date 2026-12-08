@@ -511,19 +511,57 @@ export function f(n, odd) {
   for (let i = 0; i < n; i++) h = (h * 31 + (a[i] === a[i] ? a[i] : 7)) % 1000003
   return c * 1000000 + h + (1 / a[0] === -Infinity ? 0.5 : 0)
 }`
-  const fast = jzWat(src, { optimize: 'speed' })
-  const host = oracle(src), speed = fast.exports, plain = run(src)
-  for (const n of [1, 2, 5, 9, 16]) for (const odd of [0, 1, 2, 3, 4]) {
-    is(speed.f(n, odd), host.f(n, odd), `speed f(${n}, ${odd})`)
-    is(plain.f(n, odd), host.f(n, odd), `f(${n}, ${odd})`)
+  // The same over slots of any kind (`new Array(n)` of a length no range bounds: an element may be
+  // missing, and a store of one read carries that on), the read a statement of its own and its
+  // Number taken by the next: `k = perm[0]`, then `(k + 1) >> 1` and `perm[k - i]`.
+  const slots = `export function f(m, odd) {
+  const n = +m
+  const perm = new Array(n), perm1 = new Array(n), count = new Array(n)
+  let maxFlips = 0, permCount = 0, checksum = 0
+  for (let i = 0; i < n; i++) perm1[i] = i
+  if (odd === 4) perm1[n - 1] = 2.5
+  let r = n
+  while (true) {
+    while (r !== 1) { count[r - 1] = r; r-- }
+    for (let i = 0; i < n; i++) perm[i] = perm1[i]
+    let flips = 0, k = perm[0]
+    while (k !== 0) {
+      const k2 = (k + 1) >> 1
+      for (let i = 0; i < k2; i++) { const t = perm[i]; perm[i] = perm[k - i]; perm[k - i] = t }
+      flips++
+      if (flips > 60) break
+      k = perm[0]
+    }
+    if (flips > maxFlips) maxFlips = flips
+    checksum += permCount % 2 === 0 ? flips : -flips
+    while (true) {
+      if (r === n) return checksum * 1000 + maxFlips
+      const perm0 = perm1[0]
+      let i = 0
+      while (i < r) { const j = i + 1; perm1[i] = perm1[j]; i = j }
+      perm1[r] = perm0
+      count[r] = count[r] - 1
+      if (count[r] > 0) break
+      r++
+    }
+    permCount++
   }
-  const loops = []
-  const walk = (x) => { if (!Array.isArray(x)) return; if (x[0] === 'loop' && /\.f\d+$/.test(x[1])) loops.push(x); x.forEach(walk) }
-  walk(parseWat(fast.wat))
-  const text = loops.map(l => JSON.stringify(l))
-  ok(text.some(t => t.includes('["f64.convert_i32_s",["i32.trunc_sat_f64_s"')), 'a copy reads the cell back through a word')
-  // (a copy's test of an integer it assumes leaves by its `s` label)
-  ok(!text.some(t => /\["br_if","\$__sp\.f\d+s"/.test(t)), 'and no loop inside it tests an integer where it starts')
+}`
+  for (const [what, program] of [['cells', src], ['slots', slots]]) {
+    const fast = jzWat(program, { optimize: 'speed' })
+    const host = oracle(program), speed = fast.exports, plain = run(program)
+    for (const n of what === 'slots' ? [1, 2, 5, 7] : [1, 2, 5, 9, 16]) for (const odd of what === 'slots' ? [0, 4] : [0, 1, 2, 3, 4]) {
+      is(speed.f(n, odd), host.f(n, odd), `${what}: speed f(${n}, ${odd})`)
+      is(plain.f(n, odd), host.f(n, odd), `${what}: f(${n}, ${odd})`)
+    }
+    const loops = []
+    const walk = (x) => { if (!Array.isArray(x)) return; if (x[0] === 'loop' && /\.f\d+$/.test(x[1])) loops.push(x); x.forEach(walk) }
+    walk(parseWat(fast.wat))
+    const text = loops.map(l => JSON.stringify(l))
+    ok(text.some(t => t.includes('["f64.convert_i32_s",["i32.trunc_sat_f64_s"')), `${what}: a copy reads the element back through a word`)
+    // (a copy's test of an integer it assumes leaves by its `s` label)
+    ok(!text.some(t => /\["br_if","\$__sp\.f\d+s"/.test(t)), `${what}: and no loop inside it tests an integer where it starts`)
+  }
 })
 
 // A loop the emitter versioned on its extents keeps its checked twin in the

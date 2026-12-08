@@ -124,6 +124,9 @@ const cellRead = n => {
       !isArr(test[1]) || test[1][0] !== 'i64.reinterpret_f64' || readOf(test[1][1]) !== v[1] || test[1][1][0] !== 'local.get') return null
   return { v: v[1], load: v[2] }
 }
+// A value read back through a word, by its bits: false where it is that word (never -0, a NaN
+// or a box: int-range.js reads the test).
+const wordTest = v => ['i64.ne', ['i64.reinterpret_f64', ['f64.convert_i32_s', ['i32.trunc_sat_f64_s', ['local.get', v]]]], ['i64.reinterpret_f64', ['local.get', v]]]
 /** A read that may miss: the element or what a miss reads as (a NaN, a
  *  number's or the undefined box; zero where its reader truncates), selected
  *  by its bounds test. Returns { type, valid } (the test's local), { type,
@@ -535,7 +538,7 @@ export function specializeLoops(fn, left = null) {
       st.exposed = new Set([...a.exposed, ...b.exposed])
     }
     let guards = 0, weight = 0, saved = 0, ways = 0, marked = 0   // (`ways`: the leaves placed; `marked`: those at an arm the emitter marked)
-    const words = []   // the cell reads that leave at anything but a word: { by, number, to }
+    const words = []   // the reads that leave at anything but a word: { to, revert }
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -583,6 +586,7 @@ export function specializeLoops(fn, left = null) {
           holder[at] = ['block', ['result', read.type], by, hit]
           if (n.presentHit === true) holder[at].present = true   // past the leave it is an element, and every element is present
           expr(hit, holder[at], 3, rg)
+          asWord(holder, at, rg, read.type)
           return
         }
         expr(n[3][1], n[3], 1, rg)
@@ -598,6 +602,7 @@ export function specializeLoops(fn, left = null) {
           if (num && load[0] === 'f64.load') load.numberRead = true
           holder[at] = ['block', ['result', read.type], by, hit]
           expr(hit, holder[at], 3, rg)
+          asWord(holder, at, rg, read.type)
           return
         }
       }
@@ -618,17 +623,30 @@ export function specializeLoops(fn, left = null) {
     // word (the Number read back through one: int-range.js `readBack`), so the
     // local is an integer from the read on, an index or a bound with no test
     // where it is used; the caller puts the NaN's test back where the plan
-    // reads no integer of it (`words`).
+    // reads no integer of it, nor of a local written from it (`words`).
     const present = (hit, c, by, rg, to) => {
       const set = ['local.set', c.v, c.load]
       expr(c.load, set, 2, rg)
       rg.st.must.add(c.v); rg.st.may.add(c.v)
-      const get = () => ['local.get', c.v]
-      const number = ['f64.ne', get(), get()], word = ['i64.ne', ['i64.reinterpret_f64', ['f64.convert_i32_s', ['i32.trunc_sat_f64_s', get()]]], ['i64.reinterpret_f64', get()]]
-      const nan = leaveBy(rg, 'br_if', to ? word : number)
+      const number = ['f64.ne', ['local.get', c.v], ['local.get', c.v]]
+      const nan = leaveBy(rg, 'br_if', to ? wordTest(c.v) : number)
       if (!nan) { hit[2][2] = set[2]; return by ? ['block', ['result', 'f64'], by, hit] : hit }
-      if (to) words.push({ by: nan, number, to })
+      if (to) words.push({ to, revert: () => { nan[2] = number } })
       return ['block', ['result', 'f64'], ...(by ? [by] : []), set, nan, ['local.get', c.v]]
+    }
+    // A read that leaves at a miss, handed to a local as a number (a slot of any kind, a float
+    // element): the same leave, past the read, with the local set on the way.
+    const asWord = (holder, at, rg, type) => {
+      const to = type === 'f64' ? handed(holder, at) : null
+      if (!to) return
+      rg.st.must.add(to); rg.st.may.add(to)
+      // (worth what the plan narrows by it, and nothing of its own)
+      const word = leaveBy(rg, 'br_if', wordTest(to), 0)
+      if (!word) return
+      guards++
+      const plain = holder[at]
+      holder[at] = ['block', ['result', 'f64'], ['local.set', to, plain], word, ['local.get', to]]
+      words.push({ to, revert: () => { holder[at] = plain } })
     }
     const handed = (holder, at) => (holder[0] === 'local.set' || holder[0] === 'local.tee') && at === 2 && types.get(holder[1]) === 'f64' ? holder[1] : null
     // A conditional: its test, then its arms from what the test left. The arm
@@ -808,7 +826,15 @@ export function specializeLoops(fn, left = null) {
         // there; a copy that tests no read is worth its size for more)
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }
         for (const g of b.guards) if (!plan.N.has(g.own)) dropGuard(b, g)
-        for (const w of b.words) if (!plan.N.has(w.to)) { w.by[2] = w.number; last = null; loose = true }
+        if (b.words.length) {
+          // (the locals written from each: `hi = k`, a slot's Number `k = miss == miss ? miss : NaN`)
+          const from = new Map()
+          const reads = (n, out) => { if (!isArr(n)) return out; if (n[0] === 'local.get') out.add(n[1]); else n.forEach(c => reads(c, out)); return out }
+          const writes = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) for (const r of reads(n[2], new Set())) (from.get(r) ?? from.set(r, new Set()).get(r)).add(n[1]); n.forEach(writes) }
+          writes(b.fastLoop)
+          const narrows = (name, seen = new Set()) => plan.N.has(name) || !seen.has(name) && (seen.add(name), [...from.get(name) ?? []].some(x => narrows(x, seen)))
+          for (const w of b.words) if (!narrows(w.to)) { w.revert(); last = null; loose = true }
+        }
         kept.push(b)
       }
       if (kept.length === built.length && !loose) held = plan
