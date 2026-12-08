@@ -126,6 +126,8 @@ const cellRead = n => {
 }
 // The operators a number goes through as a number, to the local a value is written to.
 const NUMBERED = new Set(['f64.add', 'f64.sub', 'f64.mul', 'f64.neg', 'f64.abs', 'f64.min', 'f64.max', 'f64.trunc', 'f64.floor', 'f64.ceil', 'f64.nearest', 'select', 'local.tee', 'block', 'if', 'then', 'else'])
+// The truncations: where a number is asked for an integer.
+const TRUNCATES = new Set(['i64.trunc_sat_f64_s', 'i32.trunc_sat_f64_s', 'i32.trunc_sat_f64_u'])
 /** The locals `n` reads as numbers: through those operators alone. */
 const numbersOf = (n, out = new Set()) => { if (!isArr(n)) return out; if (n[0] === 'local.get') out.add(n[1]); else if (NUMBERED.has(n[0])) for (const c of n) numbersOf(c, out); return out }
 // A value read back through a word, by its bits: false where it is that word (never -0, a NaN
@@ -833,9 +835,32 @@ export function specializeLoops(fn, left = null) {
       else if (b) built.push(b)
     }
     // Which copies narrow anything, and which assumed integers are read as integers.
-    let kept = built, loose = false   // (`loose`: a read's test was put back, and the plan read the integer it gave)
+    let kept = built
     if (built.length) {
-      const plan = last = integerPlan(fn, assume, everyLoop())
+      let plan = last = integerPlan(fn, assume, everyLoop())
+      // First the reads tested for a word: one the plan reads no integer of is put back to the test it
+      // had, and the plan is taken again, so a copy is weighed by what it keeps.
+      if (plan && built.some(b => b.words.length)) {
+        let back = false
+        for (const b of built) {
+          if (!b.words.length) continue
+          // (the locals written from each as a number: `hi = k`, `k = miss == miss ? miss : NaN`, a sum of it;
+          // not what is read through its bits, the field of a record it names)
+          const from = new Map()
+          const writes = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) for (const r of numbersOf(n[2])) (from.get(r) ?? from.set(r, new Set()).get(r)).add(n[1]); n.forEach(writes) }
+          writes(b.fastLoop)
+          // An integer is asked of the number where the copy truncates it (an index, a shift's operand): two
+          // coordinates compared with each other narrow by the test alone, and leave at every fraction.
+          const cut = new Set()
+          const cuts = n => { if (!isArr(n)) return; if (TRUNCATES.has(n[0])) numbersOf(n[1], cut); n.forEach(cuts) }
+          cuts(b.fastLoop)
+          const reach = (name, out = new Set()) => { if (!out.has(name)) { out.add(name); for (const x of from.get(name) ?? []) reach(x, out) } return out }
+          // (a local every read of which is truncated holds any number: no integer of the read's)
+          const narrows = name => { const all = [...reach(name)]; return all.some(x => cut.has(x)) && all.some(x => plan.N.has(x) && !plan.early.has(x)) }
+          for (const w of b.words) if (!narrows(w.to)) { w.revert(); back = true }
+        }
+        if (back) plan = last = integerPlan(fn, assume, everyLoop())
+      }
       kept = []
       for (const b of built) {
         if (!plan) { undo(b); continue }
@@ -845,18 +870,9 @@ export function specializeLoops(fn, left = null) {
         // there; a copy that tests no read is worth its size for more)
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }
         for (const g of b.guards) if (!plan.N.has(g.own)) dropGuard(b, g)
-        if (b.words.length) {
-          // (the locals written from each as a number: `hi = k`, `k = miss == miss ? miss : NaN`, a sum of it;
-          // not what is read through its bits, the field of a record it names)
-          const from = new Map()
-          const writes = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) for (const r of numbersOf(n[2])) (from.get(r) ?? from.set(r, new Set()).get(r)).add(n[1]); n.forEach(writes) }
-          writes(b.fastLoop)
-          const narrows = (name, seen = new Set()) => plan.N.has(name) || !seen.has(name) && (seen.add(name), [...from.get(name) ?? []].some(x => narrows(x, seen)))
-          for (const w of b.words) if (!narrows(w.to)) { w.revert(); last = null; loose = true }
-        }
         kept.push(b)
       }
-      if (kept.length === built.length && !loose) held = plan
+      if (kept.length === built.length) held = plan
     } else held = plan0
     const next = []
     for (const r of level) {
