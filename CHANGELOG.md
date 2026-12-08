@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read a store to an element as no write of its receiver's name (src/compile/analyze/frame-effects.js; test/frame-effects.js): a function that fills the array it made by index and returns it keeps no frame, where it asked at each return whether the result was its own.
+- Name the function an unresolved reference stands in (src/compiler.js `askerOf`; test/errors.js): "'X' is not a known function or built-in, asked for in 'f'".
 - Reach a class's functions through the functions that use their members (src/compile/program-index.js, compile/emit/class-dispatch.js, member-uses.js; test/frame-effects.js): a method every call of which was spliced into its caller was still emitted, its store into a receiver no call hands it brought the dynamic property runtime into the module, and no loop around a method that fills an array released its iteration; the dispatcher's arguments of no kind were the method's too.
 - Bound each side of a test of two signed words by the other's end (src/compile/flow-types.js; test/int-narrow.js): a remainder by a loop's own bound, the counter from 0 or above, is the integers' remainder, with no NaN arm and no sign fix.
 - Keep a node's position through the names read for one another (src/compile/plan/alias.js; test/warnings.js): the advisory of a read a destructuring pattern lowers to stands on the pattern's line.

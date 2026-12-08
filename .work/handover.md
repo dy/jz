@@ -2112,3 +2112,19 @@ d88d0169e c67      a test of two signed words bounds each by the other's end (co
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
           (kept)   tools/lane; tools/pop; tools/set2.
 ```
+
+## Branches of the land-c68 landing (2026-12-08)
+
+```
+60a9b35f2 c68      a store to an element writes no name (compile/analyze/frame-effects.js patternNames);
+                   test/frame-effects.js.
+          c68      src/compiler.js askerOf: an unresolved reference names the function it stands in;
+                   test/errors.js. Pushed as origin/probe/loops/c68d (the battery). Deleted with its
+                   worktree.
+          back     local, on b2bf4cc63: the builder, then land-c67's reach taken back
+                   (compile/program-index.js roots by classRootNames again) and its listing. Lands
+                   if the next contact does not show why the json program asks for what is not reached.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+          (kept)   tools/lane (now with awfy/json.js); tools/pop; tools/set2.
+```
