@@ -13,16 +13,17 @@ import { ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS } from './ast.js'
 
 const isAccessorSlot = (name) => name.endsWith(ACCESSOR_GET) || name.endsWith(ACCESSOR_SET)
 
-/** The census of the program as it stands: { called, read, written, defined },
- *  and `passed`: the most arguments a call of each member writes out (no spread). */
-export function collectMemberUses() {
+const define = (defined, name) => {
+  defined.add(name)
+  if (typeof name === 'string' && isAccessorSlot(name))
+    defined.add(name.slice(0, -ACCESSOR_GET.length))
+}
+
+/** The member names the nodes `roots` use: { called, read, written, defined }, and `passed`:
+ *  the most arguments a call of each member writes out (no spread). */
+export function usesIn(roots) {
   const called = new Set(), read = new Set(), written = new Set(), defined = new Set(), passed = new Map()
   const count = (args) => args == null ? 0 : Array.isArray(args) && args[0] === ',' ? args.length - 1 : 1
-  const define = name => {
-    defined.add(name)
-    if (typeof name === 'string' && isAccessorSlot(name))
-      defined.add(name.slice(0, -ACCESSOR_GET.length))
-  }
   // `o.m` and `o["m"]` name the member alike
   const memberOf = (n) => !Array.isArray(n) ? null
     : (n[0] === '.' || n[0] === '?.') && typeof n[2] === 'string' ? n[2]
@@ -30,7 +31,7 @@ export function collectMemberUses() {
   const walk = (n) => {
     if (!Array.isArray(n)) return
     const op = n[0], m = n.length > 1 ? memberOf(n[1]) : null
-    if (op === ':' && typeof n[1] === 'string') define(n[1])
+    if (op === ':' && typeof n[1] === 'string') define(defined, n[1])
     // a call through a computed key, or an optional call, reads the member as a value first
     if ((op === '()' || op === '?.()') && m != null) {
       ;(n[1][0] === '[]' || op === '?.()' ? read : called).add(m)
@@ -43,12 +44,16 @@ export function collectMemberUses() {
     if (own != null) { read.add(own); walk(n[1]); return }
     for (let i = 1; i < n.length; i++) walk(n[i])
   }
-  for (const f of ctx.funcs.list) for (const r of frameRoots(f)) walk(r)
-  walk(ctx.module.entryInit)
-  for (const init of ctx.module.moduleInits ?? []) walk(init)
-  for (const props of ctx.schema.list) for (const prop of props) define(prop)
-  for (const entry of ctx.transform.classes?.values() ?? []) for (const name of entry.methods.keys()) define(name)
+  for (const r of roots) walk(r)
   return { called, read, written, defined, passed }
+}
+
+/** The census of the program as it stands. */
+export function collectMemberUses() {
+  const uses = usesIn([...ctx.funcs.list.flatMap(frameRoots), ctx.module.entryInit, ...(ctx.module.moduleInits ?? [])])
+  for (const props of ctx.schema.list) for (const prop of props) define(uses.defined, prop)
+  for (const entry of ctx.transform.classes?.values() ?? []) for (const name of entry.methods.keys()) define(uses.defined, name)
+  return uses
 }
 
 /** One census per compile, also used to activate coercion helpers. */

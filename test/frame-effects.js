@@ -1847,6 +1847,41 @@ test('frame effects: a call through a record field names the closures it runs', 
 
 // An arrow called in place (`o ?? (() => { throw TypeError(…) })()`) runs here
 // and nowhere else: its sites are the frame's, no computed callee.
+test('frame effects: a class function no call reaches asks nothing of the runtime', () => {
+  // `bench` is spliced into the loop that calls it, and no member access of a function that runs
+  // names it: emitted all the same, its store into a receiver no call hands it brought the dynamic
+  // property runtime into the module, an array's growth then moved properties, and no iteration
+  // around a method that fills an array gave anything back.
+  const tree = `class S { constructor() { this.count = 0 }
+      bench() { this.count = 0; this.build(6); return this.count }
+      build(d) { this.count++; if (d === 1) return new Array(3); const a = new Array(4); for (let i = 0; i < 4; i++) a[i] = this.build(d - 1); return a } }
+    const s = new S()
+    export let f = (n) => { let c = 0; for (let i = 0; i < n; i++) c += s.bench(); return c }`
+  // the same under a base class's loop, the receiver of the method a field of no one function
+  const harness = `class R { constructor() { this.seed = 74755 } next() { this.seed = this.seed * 1309 + 13849 & 65535; return this.seed } }
+    class B { inner(n) { for (let i = 0; i < n; i += 1) { if (!this.verify(this.bench(), n)) return false } return true }
+      bench() { throw new Error('subclass responsibility') } verify() { throw new Error('subclass responsibility') } }
+    class S extends B { constructor() { super(); this.count = 0 }
+      bench() { this.count = 0; this.build(6, new R()); return this.count }
+      build(d, random) { this.count++; if (d === 1) return new Array(random.next() % 10 + 1); const a = new Array(4); for (let i = 0; i < 4; i++) a[i] = this.build(d - 1, random); return a }
+      verify(r) { return r === 1365 } }
+    const s = new S()
+    export let f = (n) => s.inner(n) ? n * 1365 : 0`
+  for (const [what, src] of [['a method', tree], ["a base class's loop", harness]]) {
+    const want = oracle(src)
+    for (const optimize of levels(true, 2, 3, 'size')) {
+      const { exports: m, memory } = jz(src, { optimize })
+      is(m.f(10), want.f(10), `${what}: the count at ${optimize}`)
+      const pages = memory.buffer.byteLength
+      is(m.f(2000), want.f(2000), `${what}: the count of 2000 rounds at ${optimize}`)
+      is(memory.buffer.byteLength, pages, `${what}: 2000 rounds take the memory of 10 at ${optimize}`)
+      const dropped = []
+      compile(src, { optimize, whyNotRewind: (name, why) => dropped.push(why) })
+      is(dropped.filter(why => why.includes('__dyn_')).length, 0, `${what}: no release is given up for a dynamic property at ${optimize}`)
+    }
+  }
+})
+
 test('frame effects: an arrow called where it stands is walked in the frame', () => {
   const src = `export function f(k, o) { const t = new Float64Array(k + 2); const v = o ?? (() => { throw TypeError('missing') })(); t[0] = v.a + v.b; return t[0] }
     export function g(k, o) { const t = new Float64Array(k + 2); let { a, b } = o; t[0] = a + b; return t[0] }`

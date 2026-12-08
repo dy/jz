@@ -1,7 +1,9 @@
 import { MUTATE_OPS, isFuncRef, isLiteralStr, collectAllBoundNames, walkAst } from '../ast.js'
 import { staticObjectProps } from '../static.js'
 import { isExported } from './func-exports.js'
-import { classRootNames } from './emit/class-dispatch.js'
+import { classMemberTargets, classFunctionsOf } from './emit/class-dispatch.js'
+import { usesIn } from '../member-uses.js'
+import { frameRoots } from '../function.js'
 import { propFunctionOf } from './analyze/func-namespaces.js'
 
 // ProgramIndex member-target family (.work/archive/v1-architecture-campaign.md finish-order item 1).
@@ -948,6 +950,29 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   }
   const retiredMemberSitesKey = 'memberCallSites'
   delete programFacts[retiredMemberSitesKey]
+  // A class's functions (jzify/classes.js) are reached through member accesses
+  // on receivers the call census cannot name: a member's functions and its
+  // dispatcher are callees of each function that uses the member in the
+  // matching position, and roots where a statement of the module does or a
+  // conversion calls them. A class function every call of which was spliced
+  // into its caller, its member named by no function that runs, is no part
+  // of the module: no call hands it a receiver, and what its body would ask
+  // of the runtime for a receiver of no layout is asked by nothing.
+  const classRootIds = []
+  const classTargets = classMemberTargets()
+  if (classTargets) {
+    const reach = (callerId, uses) => {
+      for (const name of classFunctionsOf(uses, classTargets)) {
+        const id = graphNameIds.get(name) ?? -1
+        if (id < 0) continue
+        if (callerId < 0) classRootIds.push(id)
+        else { memberEdgeCallers.push(callerId); memberEdgeTargets.push(id) }
+      }
+    }
+    for (const name of classTargets.coerced) { const id = graphNameIds.get(name) ?? -1; if (id >= 0) classRootIds.push(id) }
+    reach(-1, usesIn([ctx.module.entryInit, ...(ctx.module.moduleInits ?? [])]))
+    for (let id = 0; id < count; id++) { const func = graphFunctions[id]; if (!func.raw && func.body != null) reach(id, usesIn(frameRoots(func))) }
+  }
   // Count and fill flat CSR in two passes. Do not stage per-caller nested arrays:
   // that shape produced correct first-round bytes but trapped after a self-hosted
   // `_clear()`, while this flat ownership survives repeated arena rewinds.
@@ -1052,13 +1077,9 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     const id = memberRootIds[i]
     if (!rootSeen[id]) { rootSeen[id] = true; rootIds.push(id) }
   }
-  // A class's functions (jzify/classes.js) are reached through member
-  // accesses on receivers the call census cannot name, so each one whose
-  // member the program uses in the matching position is a root; the link
-  // treeshake keeps only those the emitted code calls.
-  for (const name of classRootNames()) {
-    const id = graphNameIds.get(name) ?? -1
-    if (id >= 0 && !rootSeen[id]) { rootSeen[id] = true; rootIds.push(id) }
+  for (let i = 0; i < classRootIds.length; i++) {
+    const id = classRootIds[i]
+    if (!rootSeen[id]) { rootSeen[id] = true; rootIds.push(id) }
   }
   for (let i = 0; i < memberReadRootIds.length; i++) {
     const id = memberReadRootIds[i]

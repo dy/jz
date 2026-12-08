@@ -58,10 +58,10 @@ export function _start(k) { init(); return P.of(k) + z('SHA1') }`
       ok(!/[-]|<expr>|\$/.test(w.message + (w.fn ?? '')), `${host}: no minted name: ${JSON.stringify(w)}`)
       ok(w.line != null, `${host}: placed: ${JSON.stringify(w)}`)
     }
-    // (a copy inlining splices into a caller stands at its call)
+    // (`m` runs where `of` splices it and nowhere else: its reads stand where the pattern is written, in the function that runs them)
     const reads = ws.filter(w => w.code === 'deopt-prop-read'), names = new Set(reads.map(w => w.message.match(/`([^`]+)`/)[1]))
     is([...names], ['this.zz', 'this.yy'], `${host}: the pattern's reads, of \`this\``)
-    ok(reads.some(w => w.fn === 'P.m' && lines[w.line - 1].includes('const { zz: a, yy: b } = this')), `${host}: in P.m, on the pattern's line: ${JSON.stringify(reads)}`)
+    ok(reads.every(w => /^P\.(m|of)$/.test(w.fn) && lines[w.line - 1].includes('const { zz: a, yy: b } = this')), `${host}: each on the pattern's line: ${JSON.stringify(reads)}`)
     const dyn = ws.filter(w => w.code === 'deopt-dyn-read')
     ok(dyn.length > 0 && dyn.every(w => /`w\[…\]`/.test(w.message) && lines[w.line - 1].includes('w[t')), `${host}: the captured receiver by its name, where it reads: ${JSON.stringify(dyn)}`)
     is(new Set(ws.map(w => `${w.code}:${w.line}:${w.column}:${w.message}`)).size, ws.length, `${host}: one advisory per site`)

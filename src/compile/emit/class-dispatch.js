@@ -593,27 +593,42 @@ export function hostClassTable() {
 }
 
 /**
- * The class functions the program can reach: the dispatchers of the members
- * it calls, reads or stores, and each dispatcher's targets through them; a
- * class function a resolved site calls is reached as any direct callee.
+ * The class functions a member access reaches, by the member's name and the
+ * access's position (`called`, `read`, `written`): the member's dispatcher,
+ * and each dispatcher's targets through it; `coerced`, what a conversion calls
+ * with no access written out. A class function a resolved site calls is
+ * reached as any direct callee. Null where the program has no class.
  */
-export function classRootNames() {
-  if (!classes()?.size) return []
-  const { called, read, written } = memberUses()
-  const roots = []
+export function classMemberTargets() {
+  if (!classes()?.size) return null
+  const called = new Map(), read = new Map(), written = new Map(), coerced = []
+  const to = (map, prop, fns) => { const l = map.get(prop); if (l) l.push(...fns); else map.set(prop, fns) }
   for (const entry of classes().values()) for (const [m, fn] of entry.methods) {
     // ToPrimitive reaches toString/valueOf through coercion, never a call site
-    if (m === 'toString' || m === 'valueOf') roots.push(fn)
+    if (m === 'toString' || m === 'valueOf') coerced.push(fn)
     if (m.endsWith(ACCESSOR_GET)) {
       const prop = m.slice(0, -ACCESSOR_GET.length)
-      if (read.has(prop)) roots.push(fn, dispatcherName(m, 'call'))
+      to(read, prop, [fn, dispatcherName(m, 'call')])
       // (a call of the member reads it too: the call's dispatcher runs the getter, which it reaches, and calls what it answers)
-      if (called.has(prop)) roots.push(dispatcherName(prop, 'call'))
-      continue
+      to(called, prop, [dispatcherName(prop, 'call')])
     }
-    if (m.endsWith(ACCESSOR_SET)) { if (written.has(m.slice(0, -ACCESSOR_SET.length))) roots.push(fn, dispatcherName(m, 'call')); continue }
-    if (called.has(m)) roots.push(fn, dispatcherName(m, 'call'))
-    if (read.has(m)) roots.push(fn, fn + BIND, dispatcherName(m, 'read'))
+    else if (m.endsWith(ACCESSOR_SET)) to(written, m.slice(0, -ACCESSOR_SET.length), [fn, dispatcherName(m, 'call')])
+    else { to(called, m, [fn, dispatcherName(m, 'call')]); to(read, m, [fn, fn + BIND, dispatcherName(m, 'read')]) }
   }
-  return roots
+  return { called, read, written, coerced }
+}
+
+/** The class functions the member uses `uses` (src/member-uses.js) reach through `targets`. */
+export function classFunctionsOf(uses, targets) {
+  const out = []
+  for (const m of uses.called) { const l = targets.called.get(m); if (l) out.push(...l) }
+  for (const m of uses.read) { const l = targets.read.get(m); if (l) out.push(...l) }
+  for (const m of uses.written) { const l = targets.written.get(m); if (l) out.push(...l) }
+  return out
+}
+
+/** Every class function a member access of the program, wherever it stands, or a conversion reaches. */
+export function classRootNames() {
+  const targets = classMemberTargets()
+  return targets ? [...targets.coerced, ...classFunctionsOf(memberUses(), targets)] : []
 }
