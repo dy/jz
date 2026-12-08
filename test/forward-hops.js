@@ -164,9 +164,15 @@ const STORES = [
     }
     const s = new S()
     export let f = () => s.work() + s.work()`],
+  ['a method handed a step it cannot know whole', `class S {
+      work(step) { const flags = new Array(100); flags.fill(true); return this.sieve(flags, 100, step) }
+      sieve(flags, size, step) { let n = 0; for (let i = 2; i <= size; i++) { if (flags[i - 1]) { n++; let k = i + i; while (k <= size) { flags[k - 1] = false; k += i * step } } } return n }
+    }
+    const s = new S()
+    export let f = (step) => s.work(step) + s.work(step * 2)`, [0.5]],
 ]
 test('forward hops: a store past the length hands its receiver back, and the loop follows the block', () => {
-  for (const [label, src] of STORES) agrees(src, label)
+  for (const [label, src, args] of STORES) agrees(src, label, args)
 })
 
 test('forward hops: a loop that stores by an index it cannot bound asks before the loop', () => {
@@ -183,8 +189,10 @@ test('forward hops: a loop that stores by an index it cannot bound asks before t
   // a binding the loop gives another array is written: its loop asks at each pass
   ok(loopsOf(STORES[3][1]).some(l => find(l, isHop).length > 0), 'a binding given another array keeps its hop inside')
   // the store under a Number hands its receiver back as the index store does: the method's clearing
-  // loops, each version of them (the scan around one asks once for the copy the clearing loop reads)
-  const numbered = find(parseWat(wat(STORES[7][1], { optimize: 2 })), n => n[0] === 'loop' && find(n.slice(1), m => m[0] === 'loop').length === 0 &&
+  // loops, each version of them (the scan around one asks once for the copy the clearing loop reads).
+  // The step is the export's argument: a method whose step is whole by what its one caller hands it
+  // stores by an index, and has no such store.
+  const numbered = find(parseWat(wat(STORES[8][1], { optimize: 2 })), n => n[0] === 'loop' && find(n.slice(1), m => m[0] === 'loop').length === 0 &&
     find(n, m => m[0] === 'call' && m[1] === '$__arr_set_num').length > 0)
   ok(numbered.length > 0, 'the store under a Number is there')
   for (const l of numbered) is(find(l, isHop).length, 0, `no hop inside ${l[1]}`)

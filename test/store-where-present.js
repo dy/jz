@@ -167,7 +167,8 @@ test('store where present: a read through a field that holds an array or nothing
   if (onKernel()) return
   for (const [how, src] of [['two uses of the field share a name', READ('[n, n + 1, n + 2]')], ['the field is read once a round', EARLY('[n, n + 1, n + 2]')]]) {
     const read = fnText(src, `Pile${CLASS_T}walk`, `Pile${CLASS_T}get`)
-    ok(read.length > 0 && !read.includes('(call $__typed_idx'), `where ${how}, the read calls no helper that asks what its receiver is`)
+    // (the helper by its own name: the lookup of a key that is no index, where it is spliced into its one caller, has a tagged read of its own)
+    ok(read.length > 0 && !/\(call \$__typed_idx[\s)]/.test(read), `where ${how}, the read calls no helper that asks what its receiver is`)
   }
 })
 
