@@ -59,6 +59,26 @@
         {"id":"clbg-fannkuchredux-node-4","path":"bench/fannkuchredux/fannkuchredux.node-4.node","blob":"4982ac1f45696f63eedb4052844bdae8b2836dad","size":1731,"arg":10,"check":{"arg":7,"path":"bench/fannkuchredux/7_out"},"registered":"2026-11-19"},
         {"id":"clbg-mandelbrot","path":"bench/mandelbrot/mandelbrot.node","blob":"5164d3fa0e0df73f77ff7b1c375562473c650d5f","size":2356,"arg":2000,"check":{"arg":200,"path":"bench/mandelbrot/200_out"},"registered":"2026-11-19","notMeasured":"it spreads its work over processes: require('cluster') forks os.cpus().length * 2 workers of the running script, which send their rows back by process.send for the master to write, where a lane runs one program in one process"}
       ]
+    },
+    {
+      "id": "clbg-2",
+      "name": "The Computer Language Benchmarks Game, Node.js programs of binarytrees, fasta and fastaredux",
+      "repo": "Byron/benchmarksgame-cvs-mirror",
+      "commit": "0077cab4253be9762f35b46bde22b331b3e9c2b4",
+      "interface": "clbg",
+      "licence": {"path":"LICENSE","blob":"d3f43ba66c10bb141378bf46fa638ac6aafa3992","githubDetects":"NOASSERTION","perProblem":"bench/<problem>/LICENSE, blob 7659c6a105582d6e1b4e8d8d51b2249f21cec187","states":"Revised BSD licence, Copyright 2008-2017 Isaac Gouy (LICENSE,v 1.6 2017/01/25).","read":"by the GitHub license API"},
+      "about": "The second held-out set (.work/architecture.md, phase 16): the first has been tuned on through analogs, so its figure no longer measures programs jz has not met. Every .node program of the three other problems of the same repository that read no input: trees of objects made and dropped (binarytrees), text built and printed a line at a time (fasta, fastaredux). Registered from GitHub metadata alone, as the first set was, after the last change of the compiler the first set's analogs asked for; no analog of any of them is written before its first contact. The driver, the host and the hash are the first set's. arg is chosen for 20 to 200 ms a round in V8 from the problems' published sizes, not measured here. The set's own check is the problem's <n>_out file, the output at n; fastaredux prints what fasta prints at one n, and is checked against fasta's file.",
+      "checks": [{"path":"bench/binarytrees/10_out","blob":"8a49a774b00cfe18a97f63839290cdb2c11509da","size":223},{"path":"bench/fasta/1000_out","blob":"f1caba0d628000ab62a51a1b731e61bb0db8d559","size":10245}],
+      "notPrograms": [{"path":"bench/binarytrees/binarytrees.javascript","blob":"bddc3a508533d434f6c8aaeaf0cea506ca4a61a4","why":"written for the d8 shell (its print and arguments), not for Node.js"},{"path":"bench/fasta/fasta.javascript","blob":"b2f047e709ce995e89e092b90479c67e11e0e7ab","why":"written for the d8 shell (its print and arguments), not for Node.js"},{"path":"bench/fasta/fasta.javascript-2.javascript","blob":"4db13570212768f231c622845b92d925466d1f01","why":"written for the d8 shell (its print and arguments), not for Node.js"}],
+      "programs": [
+        {"id":"clbg-2-binarytrees","path":"bench/binarytrees/binarytrees.node","blob":"1ab256eeed18dc31a882ac8f12e4ff81e8e8f11d","size":1264,"arg":14,"check":{"arg":10,"path":"bench/binarytrees/10_out"},"registered":"2026-12-08"},
+        {"id":"clbg-2-fasta","path":"bench/fasta/fasta.node","blob":"288e0d80ef6a213e1e5b9c41eec3cd4d14d679c7","size":1971,"arg":1000000,"check":{"arg":1000,"path":"bench/fasta/1000_out"},"registered":"2026-12-08"},
+        {"id":"clbg-2-fasta-node-2","path":"bench/fasta/fasta.node-2.node","blob":"1f911abd879bc21d761fa56b70bded65d600f99a","size":2180,"arg":1000000,"check":{"arg":1000,"path":"bench/fasta/1000_out"},"registered":"2026-12-08"},
+        {"id":"clbg-2-fasta-node-3","path":"bench/fasta/fasta.node-3.node","blob":"87ab5e425720d29f87fc3b26f992a0573a058df9","size":3381,"arg":1000000,"check":{"arg":1000,"path":"bench/fasta/1000_out"},"registered":"2026-12-08"},
+        {"id":"clbg-2-fasta-node-4","path":"bench/fasta/fasta.node-4.node","blob":"83fe8d073329545a5bb6a2325a3a451b9abbfe63","size":6168,"arg":1000000,"check":{"arg":1000,"path":"bench/fasta/1000_out"},"registered":"2026-12-08"},
+        {"id":"clbg-2-fastaredux","path":"bench/fastaredux/fastaredux.node","blob":"b8d08aa28d897975b3925e90ec26e26e9054a9f0","size":2669,"arg":1000000,"check":{"arg":1000,"path":"bench/fasta/1000_out"},"registered":"2026-12-08"},
+        {"id":"clbg-2-fastaredux-node-2","path":"bench/fastaredux/fastaredux.node-2.node","blob":"e299c5e6ffde38f958e04871e285bd73d55e1e7d","size":3348,"arg":1000000,"check":{"arg":1000,"path":"bench/fasta/1000_out"},"registered":"2026-12-08"}
+      ]
     }
   ]
 }
