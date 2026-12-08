@@ -2060,3 +2060,22 @@ c5680f7ac c64      the integer read refined: no word test of a read handed to a 
                    tools/set2/set2.json (the second held-out set's manifest entry, not registered yet);
                    branch `analogs` (main and the analog cases as bench cases).
 ```
+
+## Branches of the land-c65 landing (2026-12-08)
+
+```
+94bce4b14 c65      a function the local splice certainly leaves is lifted (prepare/lift-called.js direct;
+                   compile/plan/inline.js hoistableLambdaBody); test/lift-called.js.
+3e9328235 c65      a string local's decoding is left to no closure's body (compile/emit/dispatch.js emitDecl);
+                   test/unit-codes.js.
+f3669e384 c65      the heap's top stays exported where a module built `alloc: false` imports a host operation
+                   (compile/index.js); test/feature-gating.js.
+a91acf1d5 c65      a closure's body fills its string locals' decoding too (abi/string.js fillStringDecls,
+                   compile/closure-emit.js, compile/emit-func.js); the gate of the commit before it removed.
+                   Pushed as origin/probe/loops/c65 (the battery and the timing). Deleted with its worktree.
+195d9577e main     the second held-out set registered (bench/heldout/manifest.json clbg-2), 92a7adbe3 its
+                   sizes and the one program marked not measured; 888acf7df the lane's record of its contact.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+          (kept)   tools/lane (now with fa1..fa4 and fb1..fb4, the fasta analogs); tools/pop; tools/set2
+                   (set2.json, apply.py: the registration as it was applied); branch `analogs`.
+```

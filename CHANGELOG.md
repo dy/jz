@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep the heap's top the host's to read where a module compiled with `alloc: false` asks the host for values (src/compile/index.js; test/feature-gating.js): a string a host method handed back was written where the module allocates, and the program answered wrong.
+- Fill a string local's decoding in a closure's body (src/abi/string.js `fillStringDecls`, compile/closure-emit.js; test/unit-codes.js): it was left to a step only a named function has, so `const s = args[0]` in a function an object's field holds read as an empty string in a loop over `s.charCodeAt(i)`, at the default level and the speed and size tiers.
+- Lift a function the local splice does not reach (src/prepare/lift-called.js `direct`; test/lift-called.js): a loop's body called under a compound assignment, in a test, in a declaration of two or inside a `do` stayed a closure.
+- Register a second held-out set (bench/heldout/manifest.json `clbg-2`: binarytrees, fasta, fastaredux); its first contact is recorded in bench/heldout.json.
 - Ask a tag of a box alone (layout.js `ptrTagWat`; module/core.js `__ptr_type`; test/box-tags.js): a Number whose bits spell a tag (42 a closure's) was taken for a box by the runtime's kind test, called through the function table or indexed as an array. A memory fault in a program correct in JavaScript.
 - Read a class's method through `?.` as the plain read does (module/core.js; test/class-members.js): `r?.m` of a method was undefined.
 - Count a load read twice at one place as one read (src/compile/cse-load.js; test/array-load-cse.js): `a[ks[1]]++` stepped element 0 where a NaN stood among the array's elements, at the default level and the speed tiers.

@@ -84,7 +84,7 @@ Rules for every change here:
 | 13 | Populations for meetings: a value leaving a loop, a key of every kind under every binding, a member access of every form on a receiver of every knowledge | the three populations in `test:generated`, green; each wrong answer of 2026-11-21 a cell of one | met at land-c64: test/exit-population.js, test/member-population.js, test/key-population.js, 3,455 programs at every level against Node; each of the seven a cell, shown by taking its fix out. They found four wrong answers of main's, fixed there, and one class left open (a builtin's method on a receiver of another family, where JavaScript throws) |
 | 14 | The data cliffs: the `calls` gaps of `test/data-forms.js`, the sequence group first, then `simd: lost`; memory beside time (a loop that keeps its last result, wherever it stands and on both hosts) | no `calls` gap in the sequence group; the remaining count stated in README; the memory cells gated | the three criteria met at land-c1: 504 gaps of 938, none of the sequence group's by a call (README's own figures, held by the gate); test/memory-cells.js, 45 of 85 cells bounded on the JS host and 30 under WASI, the rest under three named gaps (at land-c37: 67 of 95 on each host, the rest level 1's and the size tier's compaction shapes). Open, its body: 79 cells that lost their lanes (16 of the sequence group), 83 short by a call (records and keyed collections) |
 | 15 | The silent cliff's gate: each call of a dynamic helper inside a loop has an advisory at its source position, and each loop that allocates with no release has `heap-loop` from that decision | a listing of unexplained sites over the bench corpus, the held-out analogs and the data forms, empty or each row a named gap | the gate in its first form (land-c16, 8a618e6e5): test/silent-cliffs.js over the bench corpus, by function; 388 of the 471 functions that call a dynamic helper in a loop have no advisory, each a row of the listing. At land-c64 a loop that calls a dynamic helper each round has `deopt-loop` on its function, and the gate fails where one has none, over the bench corpus and the data forms; the listing holds calls under a test's arm alone (193 functions), its one named gap. Open: an advisory by the call's line; the held-out analogs, which are no files of the repository; memory's side |
-| 16 | A second held-out set, registered before it is read | its first contact recorded after 12 to 14, whatever the figure | open |
+| 16 | A second held-out set, registered before it is read | its first contact recorded after 12 to 14, whatever the figure | met at land-c65: `clbg-2` (binarytrees, fasta, fastaredux; seven programs, one not measured), registered from metadata after land-c64, its first contact run 48003487129: three of six fail (one refused for `this` in a plain function, two wrong answers), the three that answer at a geomean of 0.945 of V8's time. Two faults of main's found on fasta analogs and fixed in the same landing; whether they are the set's two is for its next contact to say |
 
 ## Found on the way (2026-11-09)
 
@@ -8021,6 +8021,54 @@ Phase 12's criterion asks each of these a cause named by measurement and fixed a
 ### The check
 
 On `28e537514`: the core leg 8,055 pass (3 skipped); the self gate 89 pass (3,173 assertions); the listings unmoved past the commit that rewrites them; the landing check green in 12.1 of its 15 minutes, every leg inside its budget on a machine at a load of 5 to 9 (listings none moved, lint, audit, quick, quick at level 3 armed, the 12 touched test files under the levels and under WASI, the three populations among them, the corpus's bytes). The branch's battery on the same commit, read whole before main moved: `test` 33 jobs green, the generated suite's with the populations, and `claims` red as on main; `self-compile`, `test262`, `examples-perf` green. Two rounds came before it, each put right by a commit of the branch: a core leg with three failures, shape pins the integer read as first written broke (test/guards.js, test/present-elements.js twice), and an x64 timing that read polytri 15% longer (below, Mine).
+
+## The land-c65 landing: the second held-out set's first contact, two faults it led to, and the functions the local splice left (2026-12-08)
+
+Four commits, the integrator's, on `888acf7df` (land-c64, the second set's two registrations and the lane's record of its contact). Phases 16 and 12.
+
+### Phase 16: a second held-out set, registered before it is read, and its first contact
+
+- **The set** (`clbg-2`, bench/heldout/manifest.json): the seven Node.js programs of binarytrees, fasta and fastaredux in the Benchmarks Game's mirror, the problems of that repository the first set left that read no input. Registered from GitHub's metadata alone (`195d9577e`), after land-c64, the last change of the compiler the first set's analogs asked for; run and checked as the first set's are, no driver written for it.
+- **Two dry runs**, V8 alone: the first (47999545612) read the fasta programs at 146 to 406 ms a round at the size first registered and one program, fasta-node-4, printing a fifth of its check's output through the lane's driver. The second registration (`92a7adbe3`) sets fasta and fastaredux at 250000, the smallest published size, and marks fasta-node-4 not measured with what V8 showed; its dry run (48002452876) is green, every program between 44 and 107 ms a round.
+- **First contact** (run 48003487129 at `92a7adbe3`, a Xeon 6975P-C, recorded by the lane as `first`):
+
+| program | jz | jz's time over V8's |
+|---|---|---|
+| binarytrees | answers | 0.33 (42.1 ms, V8 129.3) |
+| fasta | answers | 1.38 (136.3 ms, V8 99.0) |
+| fastaredux | answers | 1.88 (80.8 ms, V8 43.0) |
+| fasta-node-2 | does not compile: "`this` not supported: use explicit parameter" | |
+| fasta-node-3 | a wrong answer, in 1,249 ms where V8 takes 80 | |
+| fastaredux-node-2 | a wrong answer, in 1,214 ms where V8 takes 56 | |
+
+  Three of six fail on first contact: one refused with its reason, two wrong. The geomean of the three that answer is 0.945. Phase 16's criterion, the contact recorded whatever the figure, is met; the figure is the finding. The first set's programs had been met through analogs for a month; this is what a program jz has not met does.
+- **The programs stay unread.** What follows was found on fasta analogs written from the task's public description (tools/lane/clbg/fa1 to fa4, the integrator's, outside the repository), driven by the lane's harness. Whether the two wrong answers of the set are the fault found there is not known: the next contact, stored beside the first as `tuned`, says.
+
+### Two faults of main's the analogs led to
+
+- **A module built without the allocator was handed a host string where it allocates** (src/compile/index.js): `alloc: false`, which the bench builds every case with, hides the heap's top from the host, and the host then writes at its own notion of it. A program that asks the host for values (a property, a method's result: here the text of a Node Buffer, `buf.toString('ascii', 0, m)`) is handed strings by it. The fourth analog answered a checksum of its own in the bench's build, another at each level, and Node's with the allocator. The top stays the host's to read wherever the module imports a host operation. test/feature-gating.js. 23 corpus cases gain the export's bytes.
+- **A string local in a closure's body decoded to no length** (src/compile/emit/dispatch.js `emitDecl`): a string never written again leaves a place where its form, data and length are read once (`stringLocals`), and only a named function's emission fills the place. In a function an object's field holds (`log: (...args) => { const s = args[0]; for (…) put(s.charCodeAt(i)) }`) the place stayed empty: the loop over the string's units ran no round, at the default level and the speed and size tiers. A wrong answer in a correct program, found writing the test of the fault above. Both emitters fill the places now (src/abi/string.js `fillStringDecls`, called by compile/emit-func.js and compile/closure-emit.js), so a closure decodes its string once where it declares it, as a named function does. test/unit-codes.js (five programs at six levels, and the decoding read in the closure's text). The first form of the fix left no place in a closure's body and read its string the general way: watr ran 1.025 of main's time by it (bench-probe 48012966601, an EPYC 7763).
+
+### Phase 12: a function the local splice certainly leaves is lifted
+
+- land-c63 left to the local splice (compile/plan/inline.js) every function called only where it is declared whose body the splice's test admits. The splice takes a block body only where its call is a statement it reaches (through lists, the bodies of `for` and `while`, the arms of `if`, the value of a lone declaration or of an assignment), or anywhere where the body is small and has no loop. A loop's body called under `+=`, in a test, in a declaration of two or inside a `do` was neither spliced nor lifted: a closure, as before land-c63. src/prepare/lift-called.js marks each call that stands where the splice reaches (`direct`) and leaves to the splice the expression bodies, the bodies it hoists (`hoistableLambdaBody`, exported from the splice and used by both) and the functions every call of which is direct. test/lift-called.js: four positions lifted, three spliced, a small body spliced; three mutants each caught.
+- The fourth fannkuch analog (the work split over functions of the program's top level, its flip count called as a declaration's value inside a `do`) runs in 0.889 of main's time (bench-probe 48003655528, a Xeon Platinum 8573C: 817.5 ms to 726.9; 2.45 of V8 where 2.76); the other sixteen analogs within 0.991 to 1.004. No corpus case moves by it.
+
+### Measured
+
+- **x64, the final head** (bench-probe 48018822684, an EPYC 7763; base = main, seven paired rounds; this build's time over the base's): watr, the one case whose code moves, 0.996; of the cases that gain the export alone, jessie 0.995, async 0.997, jsonroundtrip 1.011, stdlib-dists 1.003, decode-wav 0.996.
+- **The lift's refinement alone** (bench-probe 48003655528, a Xeon Platinum 8573C; base = main and the analog cases): the fourth fannkuch analog 0.889, the other sixteen analogs 0.991 to 1.004.
+
+- **The corpus's bytes**: 23 of 105 cases move against main, each by the 12 or 13 bytes of the heap top's export at one level or both, and watr by 168 more at `'speed'` (its closures decode their string locals). Size 265 bytes more over the corpus, speed 408.
+
+### Mine
+
+- **The bench's build hid a fault of its own option**: every case of the corpus and of the lane is built `alloc: false`, and no test built a program that asks the host for a string that way.
+- **Not done**: `String.fromCharCode.apply(null, codes)` is refused ("'String' as a value is not supported"), the second analog; a host Buffer's elements are a host call each (the first analog answers at 64 times V8's time); `this` in a plain function is refused (the set's fasta-node-2).
+
+### The check
+
+On `a91acf1d5`: the core leg 8,058 pass (3 skipped); the self gate 89 pass (3,173 assertions); the listings unmoved; the landing check green in 8.9 of its 15 minutes, every leg inside its budget. The branch's battery on the same commit, read whole before main moved: `test` 33 jobs green and `claims` red as on main; `self-compile`, `test262`, `examples-perf` green. The changed test files (unit-codes, closures, strings, feature-gating) pass at the default level, at levels 0 and 3 and under WASI.
 
 ## Decisions taken
 
