@@ -995,7 +995,7 @@ test('frame effects: a builtin called by name is listed by what it keeps', () =>
     'break', 'continue', 'this', 'typeof', 'str', 'strcat', 'delete', 'in', 'navigator.hardwareConcurrency'])
   // the host keeps the callback it schedules and what a request or a file is handed; the rest the emitter alone calls
   const KEEPS = new Set(['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'fetch', 'fs.read', 'fs.write',
-    '__ptr_is', '__throw_method_receiver', '__raw_prop', '__data_prop', '__data_key', '__raw_local', '__iter_arr_ctor', '__typed_len',
+    '__ptr_is', '__throw_method_receiver', '__raw_prop', '__stored_prop', '__data_prop', '__data_key', '__raw_local', '__iter_arr_ctor', '__typed_len',
     // a host global and the host's construct, instanceof and typeof of one (module/web.js): calls of the host
     '__host_global', '__host_typeof', '__host_new', '__host_instanceof'])
   // the park lane's writers and readers keep nothing: a checkpoint taken inside a phase leaves it safe
