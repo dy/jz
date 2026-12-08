@@ -199,18 +199,20 @@ export function adviseSimdLoops(verdicts) {
 // of a typed array of no known width; a conversion, a comparison or a truth test of a value of
 // no known kind; an operation on what may be the host's object.
 export const DYNAMIC_HELPER = /^\$__(?:dyn_|ext_|typed_idx|typed_get_idx|typed_set_idx|to_num|to_str|cmp$|eq$|is_truthy|is_str_key|key_eq|arr_prop)/
-// What a loop asks by one, in the program's terms.
+// What a loop asks by one, in the program's terms: the helper's name past `$__` starts with the first.
 const ASKED = [
-  [/^dyn_set/, 'a property stored by a key or on a shape that did not resolve'],
-  [/^dyn_/, 'a property read by a key or off a shape that did not resolve'],
-  [/^ext_/, 'an operation on what may be the host\'s object'],
-  [/^typed_/, 'an element of a value of no known kind or width'],
-  [/^to_num/, 'a value of no known kind read as a number'],
-  [/^to_str/, 'a value of no known kind read as a string'],
-  [/^(?:cmp|eq)$/, 'a comparison of two values of no known kind'],
-  [/^is_truthy/, 'a truth test of a value of no known kind'],
-  [/^(?:is_str_key|key_eq)/, 'a key of no known kind'],
-  [/^arr_prop/, 'a named property of an array'],
+  ['dyn_set', 'a property stored by a key or on a shape that did not resolve'],
+  ['dyn_', 'a property read by a key or off a shape that did not resolve'],
+  ['ext_', 'an operation on what may be the host\'s object'],
+  ['typed_', 'an element of a value of no known kind or width'],
+  ['to_num', 'a value of no known kind read as a number'],
+  ['to_str', 'a value of no known kind read as a string'],
+  ['cmp', 'a comparison of two values of no known kind'],
+  ['eq', 'a comparison of two values of no known kind'],
+  ['is_truthy', 'a truth test of a value of no known kind'],
+  ['is_str_key', 'a key of no known kind'],
+  ['key_eq', 'a key of no known kind'],
+  ['arr_prop', 'a named property of an array'],
 ]
 
 /** A function's calls of the dynamic helpers inside its loops, `{ helper: calls }`, the
@@ -245,7 +247,7 @@ export function adviseDynamicLoops(module) {
     const calls = dynamicLoopCalls(fn)
     for (const helper in calls) {
       if (helper.endsWith('?')) continue
-      const what = ASKED.find(([re]) => re.test(helper))?.[1] ?? `\`__${helper}\``
+      const what = ASKED.find(row => helper.startsWith(row[0]))?.[1] ?? `\`__${helper}\``
       asked.set(what, (asked.get(what) || 0) + calls[helper])
     }
     if (!asked.size) continue
