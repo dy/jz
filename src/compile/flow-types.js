@@ -22,9 +22,9 @@
  */
 
 import { ctx, getFactStore } from '../ctx.js'
-import { VAL } from '../reps.js'
+import { VAL, lookupValType, repOf } from '../reps.js'
 import { isReassigned, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
-import { constIntExpr } from '../static.js'
+import { constIntExpr, intExprRange } from '../static.js'
 import { isNullishLit } from '../ir/classify.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
@@ -377,27 +377,39 @@ function instanceofRefinement(rhs) {
   return null
 }
 
-/** Merge a refinement fact into the per-name slot. Later facts override; non-overlapping
- *  fields union. Keeps the call-side simple (always assign through this). */
-/** `name OP const` (either side) under `sense` → tightest closed int bound.
- *  Bounds come from constIntExpr (literals + module const-ints), so a named
- *  W/H/MASK proves like a literal. Repeated conjuncts intersect. */
+/** `a OP b` under `sense` → the tightest closed int bound of each side that is a name.
+ *  Against a constant (constIntExpr: literals + module const-ints, so a named W/H/MASK
+ *  proves like a literal); or, where both sides are signed words, against the other
+ *  name's end as the test finds it: under `i < n` with `i` no less than 0, `n` is 1 or
+ *  more, so the remainder by a loop's own bound has a divisor that is no zero.
+ *  Repeated conjuncts intersect. */
 function refineIntCompareRange(op, a, b, out, sense) {
-  const ka = constIntExpr(a), kb = constIntExpr(b)
-  let name = null, k = null, dir = op
-  if (typeof a === 'string' && kb != null && Number.isInteger(kb)) { name = a; k = kb }
-  else if (typeof b === 'string' && ka != null && Number.isInteger(ka)) {
-    name = b; k = ka
-    dir = op === '<' ? '>' : op === '<=' ? '>=' : op === '>' ? '<' : '<='
-  } else return
-  if (!sense) dir = dir === '<' ? '>=' : dir === '<=' ? '>' : dir === '>' ? '<=' : '<'
-  if (dir === '<') { dir = '<='; k = k - 1 }
-  if (dir === '>') { dir = '>='; k = k + 1 }
+  if (!sense) op = op === '<' ? '>=' : op === '<=' ? '>' : op === '>' ? '<=' : '<'
+  // a ≤ b + d on the arm, or a ≥ b + d: one off for a strict test
+  const below = op === '<' || op === '<=', d = op === '<' ? -1 : op === '>' ? 1 : 0
+  const names = signedWord(a) && signedWord(b)
+  boundBy(a, b, below, d, names, out)
+  boundBy(b, a, !below, -d, names, out)
+}
+const signedWord = (e) => typeof e === 'string' && ctx.func.locals?.get(e) === 'i32' && lookupValType(e) === VAL.NUMBER && !repOf(e)?.unsigned
+// `name` is no more (`upper`) or no less than `other + d`: by the constant `other` is, or by the end of its hull
+function boundBy(name, other, upper, d, names, out) {
+  if (typeof name !== 'string') return
+  let k = constIntExpr(other)
+  if (k == null && names) {
+    const hull = intExprRange(other), held = out.get(other), end = upper ? held?.rhi : held?.rlo
+    k = hull ? hull[upper ? 1 : 0] : null
+    if (end != null && (k == null || (upper ? end < k : end > k))) k = end
+  }
+  if (k == null || !Number.isInteger(k)) return
+  k += d
   const cur = out.get(name)
-  if (dir === '<=') mergeRefinement(out, name, { rhi: cur?.rhi != null ? Math.min(cur.rhi, k) : k })
+  if (upper) mergeRefinement(out, name, { rhi: cur?.rhi != null ? Math.min(cur.rhi, k) : k })
   else mergeRefinement(out, name, { rlo: cur?.rlo != null ? Math.max(cur.rlo, k) : k })
 }
 
+/** Merge a refinement fact into the per-name slot. Later facts override; non-overlapping
+ *  fields union. Keeps the call-side simple (always assign through this). */
 export function mergeRefinement(out, name, fact) {
   const cur = out.get(name)
   out.set(name, cur ? { ...cur, ...fact } : fact)

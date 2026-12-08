@@ -534,6 +534,44 @@ test('int-narrow: the zero of a negative remainder keeps its sign where a divisi
   for (const n of [0, 1, 3, 4, 9, 12, 21, 100, -6]) agree(srcBuilt, 'f', [n])
 })
 
+test('int-narrow: a remainder by a loop\'s own bound is the integers\' where the counter starts at 0 or above', () => {
+  // `i < n` with `i` no less than 0 leaves `n` 1 or more in the body: a divisor that is no zero
+  // under a dividend that is no negative, so the remainder is no NaN and keeps no sign of its own
+  // (src/compile/flow-types.js refineIntCompareRange: a word bounded by the end of another word)
+  const src = `export function f(n) {
+  n = n | 0
+  const a = new Int32Array(16)
+  let t = 0
+  for (let rep = 0; rep < 9; rep++) for (let i = 0; i < n; i++) { t = (t + (i * 7 + rep) % n) | 0; a[i & 15] = (i * 5 + rep) % n }
+  return t * 31 + a[3]
+}`
+  shapes(src, w => {
+    is(count(w, 'f64.copysign'), 0, 'no sign is kept for a dividend that is no negative')
+    ok(count(w, 'i64.rem_s') + count(w, 'i32.rem_s') + count(w, 'i64.rem_u') + count(w, 'i32.rem_u') >= 2, 'the remainders are the integers\'')
+  })
+  const sizes = [0, 1, 2, 3, 5, 7, 16, 100, -1, -3, 0.5, NaN]
+  const srcBuilt = jzWat(src)
+  for (const n of sizes) agree(srcBuilt, 'f', [n])
+  // where the test proves less, the remainder answers what JavaScript does: NaN by a bound that is 0, the sign of a zero
+  const loose = {
+    'a counter that starts below 0': `export function f(n) { n = n | 0; let s = 0; for (let i = -3; i < n; i++) s += (i + 5) % n; return s }`,
+    'a bound the counter may equal': `export function f(n) { n = n | 0; let s = 0; for (let i = 0; i <= n; i++) s += 7 % n; return s }`,
+    'a bound the body writes': `export function f(n) { n = n | 0; let s = 0; for (let i = 0; i < n; i++) { n = n - 1; s += 9 % n } return s }`,
+    'a dividend below 0': `export function f(n) { n = n | 0; let s = 0; for (let i = 0; i < n; i++) s += 1 / ((i - 3) % n) > 0 ? 1 : 100; return s }`,
+    'an unsigned bound': `export function f(n) { n = n >>> 0; let s = 0; for (let i = 0; i < n && i < 40; i++) s += (i * 3) % n; return s }`,
+    'a while': `export function f(n) { n = n | 0; let s = 0, i = 0; while (i < n) { s += (i * 7 + 2) % n; i++ } return s }`,
+    'two tests of an if': `export function f(n) { n = n | 0; let s = 0; for (let j = -2; j < 6; j++) { if (j >= 0 && j < n) s += (j + 9) % n; else s += 100 % n } return s }`,
+    'a counter going down to a bound': `export function f(n) { n = n | 0; let s = 0; for (let i = 12; i > n; i--) s += (i * 3) % (n + 1) + 13 % n; return s }`,
+    'a bound a call writes': `let m = 0
+const cut = () => { m = 0 }
+export function f(n) { m = n | 0; let s = 0; for (let i = 0; i < m; i++) { if (i === 2) cut(); s += 11 % m } return s }`,
+  }
+  for (const [what, loop] of Object.entries(loose)) {
+    const built = jzWat(loop)
+    for (const n of sizes) agree(built, 'f', [n], undefined, `${what} at ${n}`)
+  }
+})
+
 test('int-narrow: minimum, maximum, magnitude and negation of integers', () => {
   const src = `export function f(n) {
   const a = new Int32Array(6)
