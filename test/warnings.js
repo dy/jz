@@ -68,6 +68,26 @@ export function _start(k) { init(); return P.of(k) + z('SHA1') }`
   }
 })
 
+test('warnings: a read a pattern lowers to keeps its line through the name it is read off', () => {
+  // the pattern's temporary is the receiver under a second name: the pass that reads the first name
+  // for it (plan/alias.js) made the read over, and the node it made stood nowhere
+  const src = `class P {
+  constructor(k) { this.k = k }
+  m() {
+    let s = 0
+    const { zz: a, yy: b } = this
+    return a + b + s
+  }
+}
+const p = new P(1)
+export function f(k) { p.k = k; return p.m() }`
+  const ws = []
+  publicCompile(src, { warnings: w => ws.push(w) })
+  const reads = ws.filter(w => w.code === 'deopt-prop-read')
+  ok(reads.length >= 2, JSON.stringify(reads))
+  for (const w of reads) is(w.line, 5, `on the pattern's line: ${JSON.stringify(w)}`)
+})
+
 test('warnings: why reports stand at their function', () => {
   if (belowOpt(2)) return
   const ws = []

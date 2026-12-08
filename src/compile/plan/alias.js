@@ -36,7 +36,7 @@
  * @module compile/plan/alias
  */
 import { ctx } from '../../ctx.js'
-import { MUTATE_OPS, TYPEOF } from '../../ast.js'
+import { MUTATE_OPS, TYPEOF, copyLoc } from '../../ast.js'
 import { VAL } from '../../reps.js'
 import { definitelyAssigned } from '../../summary/definite.js'
 import { setFuncBody } from '../analyze/body-facts.js'
@@ -102,7 +102,7 @@ const decided = (n, test = false) => {
     if (c === GONE && (n[0] === ';' || (n[0] === ',' && i < n.length - 1))) continue
     out.push(c)
   }
-  return decide(out, test)
+  return decide(copyLoc(n, out), test)
 }
 
 // What a function has of its own or by inheritance: a read of one of these names finds it.
@@ -155,19 +155,20 @@ const lambdaMembers = (body) => {
     if ((n[0] === '.' || n[0] === '?.') && typeof n[1] === 'string' && typeof n[2] === 'string' && made.has(n[1]) && reads.has(n[1]) && !FUNCTION_MEMBERS.has(n[2])) return [, undefined]
     let out = n
     for (let i = 1; i < n.length; i++) { const c = fold(n[i]); if (c !== n[i]) { if (out === n) out = n.slice(); out[i] = c } }
-    return out
+    return copyLoc(n, out)
   }
   return fold(body)
 }
 
 // `n` with every read of a key of `to` its value; a store of one to itself and a declarator of one are gone.
+// A node made over stands where the node it replaces stood.
 const substitute = (n, to) => {
   if (typeof n === 'string') { const v = to.get(n); return v === undefined ? n : isArr(v) ? v.slice() : v }
   if (!isArr(n) || n[0] === 'str' || n[0] == null) return n
   const op = n[0]
   if (op === '=' && typeof n[1] === 'string' && to.has(n[1])) return substitute(n[2], to)
-  if (op === '.' || op === '?.') { const o = substitute(n[1], to); return o === n[1] ? n : [op, o, ...n.slice(2)] }
-  if (op === ':') { const v = substitute(n[2], to); return v === n[2] ? n : [op, n[1], v] }
+  if (op === '.' || op === '?.') { const o = substitute(n[1], to); return o === n[1] ? n : copyLoc(n, [op, o, ...n.slice(2)]) }
+  if (op === ':') { const v = substitute(n[2], to); return v === n[2] ? n : copyLoc(n, [op, n[1], v]) }
   if (op === 'let' || op === 'const') {
     const out = [op]
     let same = true
@@ -178,14 +179,14 @@ const substitute = (n, to) => {
         if (to.has(d[1])) { same = false; continue }
         const v = substitute(d[2], to)
         if (v !== d[2]) same = false
-        out.push(v === d[2] ? d : ['=', d[1], v])
+        out.push(v === d[2] ? d : copyLoc(d, ['=', d[1], v]))
         continue
       }
       const c = substitute(d, to)
       if (c !== d) same = false
       out.push(c)
     }
-    return same ? n : out.length > 1 ? out : GONE
+    return same ? n : out.length > 1 ? copyLoc(n, out) : GONE
   }
   let out = n
   for (let i = 1; i < n.length; i++) {
@@ -198,7 +199,7 @@ const substitute = (n, to) => {
     if (op === ';' ? c === GONE || typeof c === 'string' || decider(c) : op === ',' && c === GONE && i < n.length - 1) continue
     out.push(c === GONE ? [';'] : c)
   }
-  return out
+  return copyLoc(n, out)
 }
 
 const aliasesIn = (f) => {
