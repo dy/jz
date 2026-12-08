@@ -1275,6 +1275,8 @@ function patternNames(p, out = []) {
   if (isName(p)) { out.push(p); return out }
   if (!isArr(p)) return out
   const op = p[0]
+  // (`recv[key]`, of three parts, is an element: a store to it binds no name; a list pattern has one child)
+  if (op === '[]' && p.length === 3) return out
   if (op === '[]' || op === '{}' || op === ',') { for (let i = 1; i < p.length; i++) patternNames(p[i], out); return out }
   if (op === ':') { patternNames(p[2], out); return out }
   if (op === '=') { patternNames(p[1], out); return out }

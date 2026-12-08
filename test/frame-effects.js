@@ -1848,6 +1848,22 @@ test('frame effects: a call through a record field names the closures it runs', 
 
 // An arrow called in place (`o ?? (() => { throw TypeError(…) })()`) runs here
 // and nowhere else: its sites are the frame's, no computed callee.
+test('frame effects: a function that fills the array it made and returns it takes no frame', () => {
+  // a store to an element writes no name: the array a name was declared with is the one it returns.
+  // Read as a write of the name, it gave the builder a frame that asked at each return whether its result was its own
+  const src = `const build = (d) => { if (d === 1) return new Array(3); const a = new Array(4); for (let i = 0; i < 4; i++) a[i] = build(d - 1); return a }
+    export function f(n) { let c = 0; for (let k = 0; k < n; k++) c += build(4).length + build(2)[k & 3].length; return c }`
+  const want = oracle(src)
+  for (const optimize of levels(true, 2, 3, 'size')) {
+    const { exports: m, memory } = jz(src, { optimize })
+    is(m.f(9), want.f(9), `the count at ${optimize}`)
+    if (!stressed()) is(growth(memory, () => m.f(9)), 0, `a call keeps nothing at ${optimize}`)
+    const why = []
+    compile(src, { optimize, whyNotRewind: (name, reason) => why.push([name, reason]) })
+    is(why.find(([name]) => name === '$build')?.[1], 'result: made in the frame on every return', `the builder at ${optimize}`)
+  }
+})
+
 test('frame effects: a class function no call reaches asks nothing of the runtime', () => {
   // `bench` is spliced into the loop that calls it, and no member access of a function that runs
   // names it: emitted all the same, its store into a receiver no call hands it brought the dynamic
