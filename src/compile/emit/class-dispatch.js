@@ -14,6 +14,7 @@ import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_VIEW_FLAG, enco
 // The bits of the Number 1: a generator mark's value (jzify/generators.js genMark).
 const ONE_BITS = '0x3FF0000000000000'
 import { ctx, inc, PTR, LAYOUT, setLinkDemand } from '../../ctx.js'
+import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction } from '../../function.js'
 import { memberUses } from '../../member-uses.js'
@@ -113,6 +114,15 @@ const tagEq = (recv, sid) => ['i64.eq', ['i64.and', ['i64.reinterpret_f64', ['lo
  * Returns undefined when the receiver is no class instance.
  */
 const VIA = '\0dispatcher'   // `fnOf`'s answer for a class whose access is its dispatcher's arm, no function to call
+// A dispatcher the emitter may ask for: one the function table holds. Armed (JZ_DEBUG_INVARIANTS), one the
+// index does not reach is a fault: an access the program writes names its member where the reach reads it
+// (compile/program-index.js), and a read the emitter writes itself asks no class (module/core.js `__stored_prop`).
+const there = (dispatcher) => {
+  if (!ctx.funcs.names.has(dispatcher)) return false
+  if (DBG_INVARIANTS && ctx.plans?.programIndex?.reachableForLowering(ctx.funcs.map.get(dispatcher)) === false)
+    throw new Error(`class dispatch: '${dispatcher}' is asked for where the index does not reach it`)
+  return true
+}
 function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   if (inDispatcher()) return undefined
   // a scalar-replaced literal (SRoA, no heap presence) is never an instance
@@ -121,10 +131,10 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   // A receiver of one named layout that is no class's is no instance either
   // (an element read `const e = evs[i]` of a literal's shape): a class
   // elsewhere with a member of this name is no reason to dispatch its reads.
-  if (!known) return notAnObject(obj) || knownNonInstance(obj) || !ctx.funcs.names.has(dispatcher) ? undefined : dispatcher
+  if (!known) return notAnObject(obj) || knownNonInstance(obj) || !there(dispatcher) ? undefined : dispatcher
   const fns = known.entries.map(fnOf), fn = fns[0]
   // (a class that answers the access as only the dispatcher writes it out: a call of what its getter answers)
-  if (fns.includes(VIA)) return ctx.funcs.names.has(dispatcher) ? dispatcher : undefined
+  if (fns.includes(VIA)) return there(dispatcher) ? dispatcher : undefined
   if (fns.every(f => f == null)) return rest(held ?? obj)
   // The classes resolve the member to different functions (an override among them). They are all the
   // receiver's classes: a compare of its schema id per function but the last, each arm the class's
@@ -133,7 +143,7 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   // dispatcher, which tests every class of the program and then takes the access as it is.
   if (fns.some(f => f !== fn)) {
     const closed = fns.every(f => f != null) && !ctx.summary.memberMayBeOwn(name) ? closedArms(known, fns, build, held, obj) : null
-    return closed ?? (ctx.funcs.names.has(dispatcher) ? dispatcher : undefined)
+    return closed ?? (there(dispatcher) ? dispatcher : undefined)
   }
   // An own property stored under the member's name shadows it: probe it
   // first and take the ordinary path on a hit (the class contract).

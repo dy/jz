@@ -3004,6 +3004,10 @@ export default (ctx) => {
     const bound = classMethodValue(obj, prop, (recv) => dotRead(recv, prop, true))
     return bound !== undefined ? bound : dotRead(obj, prop, true)
   }
+  // A property as its receiver stores it, for a read the emitter writes out itself of a record it
+  // was handed (a property descriptor's fields): no accessor is probed and no class's method asked,
+  // whose dispatchers are reached through the accesses the program writes (compile/program-index.js).
+  ctx.core.emit['__stored_prop'] = (obj, prop) => dotRead(obj, prop, true)
   // a generator frame's field before its binding's step (src/ast.js TDZ_VALUE)
   ctx.core.emit.__tdz = () => undefExpr()
   // A receiver past the test its member read makes of it (src/compile/plan/scope.js

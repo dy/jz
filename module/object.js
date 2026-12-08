@@ -820,11 +820,12 @@ export default (ctx) => {
       ['local.set', `$${t}`, asF64(emit(obj))],
       ['local.set', `$${kt}`, asF64(emit(key))],
       ['local.set', `$${d}`, asF64(emit(desc))],
-      ['if', emit(['||', ['!==', ['.', d, 'get'], [, undefined]], ['!==', ['.', d, 'set'], [, undefined]]]),
+      // (the descriptor's fields as it stores them: a read of `get` written here is no access of the program's)
+      ['if', emit(['||', ['!==', ['__stored_prop', d, 'get'], [, undefined]], ['!==', ['__stored_prop', d, 'set'], [, undefined]]]),
         ['then', ['global.set', '$__jz_last_err_bits', ['i64.reinterpret_f64', ['f64.const', errorCodeLiteral(ERR.ACCESSOR_DESCRIPTOR)]]], ['throw', '$__jz_err', ['f64.const', errorCodeLiteral(ERR.ACCESSOR_DESCRIPTOR)]]]],
       // a descriptor with `value` stores it; one without defines an absent key as undefined
       ['if', asI32(emit(['in', ['str', 'value'], d])),
-        ['then', ['drop', asF64(emit(['=', ['[]', t, kt], ['.', d, 'value']]))]],
+        ['then', ['drop', asF64(emit(['=', ['[]', t, kt], ['__stored_prop', d, 'value']]))]],
         ['else', ['if', asI32(emit(['!', ['in', kt, t]])),
           ['then', ['drop', asF64(emit(['=', ['[]', t, kt], [, undefined]]))]]]]],
       ['local.get', `$${t}`]], 'f64')

@@ -600,3 +600,28 @@ test('class members: a method read through `?.` is the method the plain read giv
     const pick = (n) => n & 1 ? null : new K(3)
     export const f = () => [0, 1].map(n => { const r = pick(n); return typeof r?.m + typeof r?.v + typeof r?.none })`],
 ]))
+
+// `Object.defineProperty(o, k, d)` with a descriptor it is handed reads `d.get`, `d.set` and `d.value`
+// itself: reads no function of the program writes. Sent through the class's dispatch, they asked for the
+// read dispatcher of a method `get`, which the index reaches through the accesses the program writes:
+// a bundler's helper for a class field (`__publicField`) beside a class with a method `get` was refused,
+// "'dispatch…get…read' is not a known function or built-in".
+const FIELD_HELPER = `var __defProp = Object.defineProperty;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);`
+test('class members: a descriptor handed to defineProperty is read as it stores its fields', () => agrees([
+  ['a field defined in a constructor, the class with a method get', `${FIELD_HELPER}
+    class V { constructor() { __publicField(this, "xs", [1, 2, 3]); } get(i) { return this.xs[i] } set(i, v) { this.xs[i] = v; return this } }
+    export let f = () => { const v = new V(); return v.set(1, 9).get(1) + v.get(2) }`],
+  ['a static field', `${FIELD_HELPER}
+    class V { constructor() { this.xs = [1, 2, 3] } get(i) { return this.xs[i] } }
+    __publicField(V, "COUNT", 3);
+    export let f = () => new V().get(1) + V.COUNT`],
+  ['a plain object, a key it has and one it has not', `${FIELD_HELPER}
+    class V { constructor() { this.xs = [1, 2, 3] } get(i) { return this.xs[i] } value() { return 4 } }
+    export let f = () => { const o = { a: 1 }; __publicField(o, "a", 7); __publicField(o, "b", 5); return o.a + o.b + new V().get(2) + new V().value() }`],
+  ['a descriptor with no value', `class V { constructor() { this.xs = [1, 2, 3] } get(i) { return this.xs[i] } }
+    const def = (o, k, d) => Object.defineProperty(o, k, d)
+    export let f = () => { const o = { a: 1 }; def(o, 'a', { enumerable: true }); def(o, 'c', { enumerable: true }); return o.a + (o.c === undefined ? 10 : 0) + new V().get(0) }`],
+]))
+
