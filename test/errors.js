@@ -1,5 +1,6 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
+import { askerOf } from '../src/compiler.js'
 import { onWasi, onKernel, levels, ownedLevels } from './_matrix.js'
 import { run, cases, oracle, jz, compile } from './util.js'
 import { instantiate } from '../interop.js'
@@ -1607,3 +1608,14 @@ test('errors: a label names a statement, and await and yield name one only where
   ]
   for (const src of valid) for (const optimize of levels(false, true, 'size', 'speed')) is(jz(src, { optimize }).exports.t(3), oracle(src).t(3), `${src} at ${optimize}`)
 })
+
+test('errors: a reference nothing resolves names the function it stands in', () => {
+  // (src/compiler.js askerOf: the message of a function the compiler asked for and did not emit says where)
+  const module = [['func', '$f', ['param', '$x', 'f64'], ['if', ['local.get', '$x'], ['then', ['drop', ['call', '$g', ['local.get', '$x']]]]]],
+    ['func', '$h', ['call', '$f', ['f64.const', 1]]], ['func', '$t', ['ref.func', '$k']], ['global', '$g', 'f64']]
+  is(askerOf(module, 'g')?.[1], '$f', 'a call under a test')
+  is(askerOf(module, 'f')?.[1], '$h', 'the caller, not the function itself')
+  is(askerOf(module, 'k')?.[1], '$t', 'a reference by value')
+  is(askerOf(module, 'nope'), null, 'no function asks')
+})
+

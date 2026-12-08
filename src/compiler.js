@@ -51,7 +51,7 @@ import watrCompile, { sourceMapURL } from "watr/compile";
 import { annotateSource, completeSourceMap } from './source-map.js'
 import { snapshotInit } from "./snapshot.js";
 import watrPrint from "watr/print";
-import { ctx, err, errorNode, warn, setLinkDemand, flushWarnings, where } from './ctx.js'
+import { ctx, err, errorNode, warn, setLinkDemand, flushWarnings, where, userName } from './ctx.js'
 import { GLOBALS } from './prepare/index.js'
 import { frontHalf } from './front.js'
 import { configureDiagnostics, configureMemory, beginSession } from './session.js'
@@ -283,6 +283,14 @@ const jzCompileInner = (code, opts = {}, jzify) => {
   try { return compilePipeline(code, opts, jzify) }
   finally { compiling = false; flushWarnings() }
 }
+
+/** The function of `module` that calls or names the function `name`: where a reference nothing resolves stands. */
+export const askerOf = (module, name) => {
+  const callee = '$' + name
+  const asks = (n) => Array.isArray(n) && ((n[0] === 'call' || n[0] === 'return_call' || n[0] === 'ref.func') && n[1] === callee || n.some(asks))
+  return module.find(f => Array.isArray(f) && f[0] === 'func' && asks(f)) ?? null
+}
+
 const compilePipeline = (code, opts = {}, jzify) => {
   const mapOptions = opts.sourceMap || null, originalSource = code
   const prefix = opts.define ? defineBindings(opts.define) : ''
@@ -394,7 +402,9 @@ const compilePipeline = (code, opts = {}, jzify) => {
     const m = /Unknown (local|func|global|table|memory|type) \$?(\S+)/.exec(e?.message || '')
     if (m) {
       const [, kind, name] = m
-      const friendly = kind === 'func' ? `'${name}' is not a known function or built-in`
+      // (the function that asks for it: a reference the compiler wrote is found by where it stands)
+      const asker = kind === 'func' ? askerOf(optimized, name) : null
+      const friendly = kind === 'func' ? `'${name}' is not a known function or built-in${asker ? `, asked for in '${userName(String(asker[1])) ?? asker[1]}'` : ''}`
         : kind === 'global' ? `'${name}' is not a known global or imported binding`
         : `'${name}' is not in scope`
       err(`${friendly} — jz emitted a reference it cannot resolve (likely an unsupported built-in or missing import).`)
