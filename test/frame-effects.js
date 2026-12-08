@@ -1016,8 +1016,9 @@ test('frame effects: a builtin called by name is listed by what it keeps', () =>
     'a text decoder': `export function f(n) { const s = new TextDecoder().decode(new Uint8Array([104, 105, 48 + n])); return s.length | 0 }`,
     'a derived class marking its members': `class A { constructor(x) { this.x = x } a() { return this.x } }
       class B extends A { constructor(x) { super(x); this.y = x + 1 } b() { return this.y + this.a() } }
-      export function f(n) { const v = new B(n); return v.b() | 0 }`,
+      export function f(n) { const vs = [new B(n), new B(n + 1)]; return vs[n & 1].b() | 0 }`,
   }
+  // (two of the class's objects, one picked by the argument: one object built and read where it stands is never built, and its module has no memory)
   for (const [what, src] of Object.entries(kept)) for (const optimize of levels(2, 3)) {
     const { exports: m, memory } = jz(src, { optimize })
     is(growth(memory, () => m.f(3), 20), 0, `${what} keeps nothing at ${optimize}`)
