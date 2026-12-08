@@ -300,6 +300,38 @@ test('alloc:false omits allocator helper exports', () => {
     ok(/\(memory/.test(w))
 })
 
+// A module that asks the host for values is handed strings by it, which the host writes at the
+// heap's top: with the top hidden the host wrote them at its own notion of it, where the module
+// allocates. A fasta's lines built in a host Buffer and read back as strings answered a wrong
+// checksum in the bench's build (`alloc: false`), another at each level.
+test('alloc:false keeps the heap top where the module asks the host for values', async () => {
+  if (onKernel() || onWasi()) return
+  const src = `let h = 0
+const put = (c) => { h = Math.imul(h ^ c, 16777619) }
+const con = { log: (...args) => { const s = args.join(' ') + '\\n'; for (let i = 0; i < s.length; i++) put(s.charCodeAt(i)) } }
+function repeat(n, seq) {
+  var len = seq.length, k = 0, buf = Buffer.allocUnsafe(61)
+  while (n > 0) {
+    var m = n < 60 ? n : 60
+    for (var i = 0; i < m; i++) { buf[i] = seq.charCodeAt(k); k++; if (k === len) k = 0 }
+    con.log(buf.toString('ascii', 0, m))
+    n -= m
+  }
+}
+export let f = (n) => { h = 7; con.log('>ONE'); repeat(n, 'GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCC'); return h }`
+  const { instantiate } = await import('../interop.js')
+  const want = (await import('./util.js')).oracle(src)
+  for (const optimize of [false, 'speed']) {
+    const built = compile(src, { host: 'js', optimize, alloc: false })
+    ok(WebAssembly.Module.exports(new WebAssembly.Module(built)).some(e => e.name === '__jz_heap'), `${optimize}: the heap top is the host's to read`)
+    const { exports } = instantiate(new WebAssembly.Module(built), {})
+    for (const n of [60, 4000, 40000]) is(exports.f(n), want.f(n), `${optimize}: f(${n})`)
+  }
+  // a module that asks the host nothing keeps its top to itself
+  const own = compile(`export let f = (n) => { let a = []; for (let i = 0; i < n; i++) a.push(i); return a.length }`, { alloc: false })
+  ok(!WebAssembly.Module.exports(new WebAssembly.Module(own)).some(e => e.name === '__jz_heap'), 'no host values: no top exported')
+})
+
 // __arr_grow_known's callers (__arr_push1, __arr_set_length, inline-len array store) have
 // already proven the receiver ARRAY — same contract as __arr_idx_known vs __arr_idx.
 test('__arr_grow_known: proven-ARRAY grow skips the generic __ptr_offset call', () => {

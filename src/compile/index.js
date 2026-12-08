@@ -921,8 +921,11 @@ export function assemble(ast, profiler) {
   hoistConstGlobalInits(sec)
 
   // Standalone alloc:false has no JS allocator to synchronize, so its internal
-  // bump pointer is not part of the host ABI.
-  if (ctx.transform.alloc === false) {
+  // bump pointer is not part of the host ABI. A module that asks the host for
+  // values (a property, a method's result) is handed strings and arrays by it,
+  // which the host writes at the heap's top: there the top stays the host's to
+  // read, or it would write them where the module allocates.
+  if (ctx.transform.alloc === false && !ctx.core.extImports?.size) {
     const heap = ctx.scope.globals.get('__heap')
     if (heap) heap.export = null
   }
