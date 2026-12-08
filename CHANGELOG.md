@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reach a class's functions through the functions that use their members (src/compile/program-index.js, compile/emit/class-dispatch.js, member-uses.js; test/frame-effects.js): a method every call of which was spliced into its caller was still emitted, its store into a receiver no call hands it brought the dynamic property runtime into the module, and no loop around a method that fills an array released its iteration; the dispatcher's arguments of no kind were the method's too.
+- Bound each side of a test of two signed words by the other's end (src/compile/flow-types.js; test/int-narrow.js): a remainder by a loop's own bound, the counter from 0 or above, is the integers' remainder, with no NaN arm and no sign fix.
+- Keep a node's position through the names read for one another (src/compile/plan/alias.js; test/warnings.js): the advisory of a read a destructuring pattern lowers to stands on the pattern's line.
 - Fold a builtin's static function called through `call` or `apply` into its own call (src/prepare/handlers.js `foldFnCallApply`; test/closures.js): `String.fromCharCode.apply(null, codes)` was refused and `Math.max.apply(null, xs)` failed inside the compiler.
 - Keep the heap's top the host's to read where a module compiled with `alloc: false` asks the host for values (src/compile/index.js; test/feature-gating.js): a string a host method handed back was written where the module allocates, and the program answered wrong.
 - Fill a string local's decoding in a closure's body (src/abi/string.js `fillStringDecls`, compile/closure-emit.js; test/unit-codes.js): it was left to a step only a named function has, so `const s = args[0]` in a function an object's field holds read as an empty string in a loop over `s.charCodeAt(i)`, at the default level and the speed and size tiers.

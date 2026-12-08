@@ -2092,3 +2092,23 @@ a91acf1d5 c65      a closure's body fills its string locals' decoding too (abi/s
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
           (kept)   tools/lane; tools/pop; tools/set2; branch `analogs`.
 ```
+
+## Branches of the land-c67 landing (2026-12-08)
+
+```
+5bb6c671a c67      plan/alias.js keeps a node's position; test/warnings.js.
+84e26488c c67      a class's functions reached through the functions that use their members
+                   (compile/program-index.js, compile/emit/class-dispatch.js, member-uses.js);
+                   test/frame-effects.js, test/warnings.js.
+d88d0169e c67      a test of two signed words bounds each by the other's end (compile/flow-types.js);
+                   test/int-narrow.js.
+61bc355f4 c67      test/forward-hops.js, test/store-where-present.js: two pins restated.
+7c5d980de c67      test/frame-effects.js: the derived class's objects built.
+2efa575e7 c67      test/silent-cliffs.json rewritten.
+                   Pushed as origin/probe/loops/c67 (the battery) and, on the analog cases, as
+                   origin/probe/loops/c67t (the timing). Both deleted with their worktrees.
+          analogs  local and origin/probe/loops/analogs: b36d3cec6 on f1903bb20 (the analog cases as
+                   bench cases, the base of an A/B). Rebase before the next one.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+          (kept)   tools/lane; tools/pop; tools/set2.
+```
