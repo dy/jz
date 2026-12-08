@@ -74,6 +74,49 @@ test('a function called only where it is declared, of a body that goes in place 
   is(lifted(`export let f = (n) => { const k = n; const g = (x) => x + k; const h = (x) => g(x) * 2; return h(1) }`), 'g')
 })
 
+test('a loop\'s body called where the splice does not reach is a module function', () => {
+  // (the splice takes a block body where its call is a statement it reaches, or a body small and
+  // loop-free anywhere: a permutation's flip count called under `+=`, in a test, as a declaration's
+  // value inside a `do`, stayed a closure)
+  const flips = (call, around = (s) => s) => `export let f = (m) => {
+    const n = +m, perm = [], from = []
+    for (let i = 0; i < n; i++) from[i] = (i * 3 + 1) % n
+    const count = () => {
+      for (let i = 0; i < n; i++) perm[i] = from[i]
+      let c = 0, k = perm[0]
+      while (k !== 0 && c < 20) { for (let i = 0, j = k; i < j; i++, j--) { const t = perm[i]; perm[i] = perm[j]; perm[j] = t } c++; k = perm[0] }
+      return c
+    }
+    let s = 0
+    ${around(call)}
+    return s
+  }`
+  const left = {
+    'under a compound assignment': flips('s += count(); s += count()'),
+    'in a test': flips('if (count() > 1) s = 5'),
+    'the value of a declaration inside a do': flips('const c = count(); s += c; from[0] = 0', (b) => `do { ${b} } while (s < 0)`),
+    'one declaration of two': flips('const a = count(), b = count(); s = a + b'),
+  }
+  for (const [what, src] of Object.entries(left)) {
+    same(src, [[1], [5], [8]])
+    is(lifted(src), 'count', `${what}: lifted`)
+  }
+  const taken = {
+    'a statement': flips('count(); s = perm[0]'),
+    'the value of a lone declaration': flips('const c = count(); s = c'),
+    'the value of an assignment, in a loop\'s arm': flips('for (let r = 0; r < 2; r++) { if (r < 9) s = count() }'),
+  }
+  for (const [what, src] of Object.entries(taken)) {
+    same(src, [[1], [5], [8]])
+    is(lifted(src), '', `${what}: the splice's`)
+    is(closures(src, true), 0, `${what}: spliced at the default level`)
+  }
+  // a small body with no loop goes in place of its call wherever the call stands
+  const small = `export let f = (n) => { const k = n * 2; const sq = (x) => { const y = x + k; return y * y }; let s = 0; s += sq(1) + sq(n); return s }`
+  same(small, [[1], [5]])
+  is(lifted(small), '', 'a small body under a compound assignment: the splice\'s')
+})
+
 test('captures: a parameter, a constant, through a lifted function it calls, in a loop', () => {
   const rows = [
     // a parameter of the function around, and a constant made of it

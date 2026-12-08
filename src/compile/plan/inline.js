@@ -1755,6 +1755,10 @@ export const inlinableLambdaBody = (abody, params) => {
   return !mutatesAny(abody, new Set(params))
 }
 
+// A block body small and loop-free enough to be reached in expression position: its call is
+// hoisted to a temp declaration first, which then splices (inlineLocalLambdasInBody).
+export const hoistableLambdaBody = (abody) => isBlockBody(abody) && !some(abody, n => LOOP_OPS.has(n[0])) && nodeSize(abody) <= 48
+
 const inlineLocalLambdasInBody = (getBody, setBody) => {
   const body = getBody()
   const stmts = bodyStmtList(body)
@@ -1799,8 +1803,7 @@ const inlineLocalLambdasInBody = (getBody, setBody) => {
   // f64 return) costs more than the spliced body at every site. Kept only
   // when EVERY site folds: a surviving site would leave the closure alive
   // beside the copies, so the pass reruns without that candidate.
-  const hoistable = (info) => isBlockBody(info.arrow[2])
-    && !some(info.arrow[2], n => LOOP_OPS.has(n[0])) && nodeSize(info.arrow[2]) <= 48
+  const hoistable = (info) => hoistableLambdaBody(info.arrow[2])
   for (;;) {
     const stmtCands = new Map(), exprCands = new Map(), bodies = new Map()
     for (const [name, info] of decls) {

@@ -38,8 +38,8 @@
  *
  * @module prepare/lift-called
  */
-import { T, extractParams, collectParamName, collectParamNames, collectAllBoundNames, MUTATE_OPS } from '../ast.js'
-import { inlinableLambdaBody } from '../compile/plan/inline.js'
+import { T, extractParams, collectParamName, collectParamNames, collectAllBoundNames, isBlockBody, MUTATE_OPS } from '../ast.js'
+import { inlinableLambdaBody, hoistableLambdaBody } from '../compile/plan/inline.js'
 
 const isArr = Array.isArray
 const commaList = (items) => items.length === 0 ? null : items.length === 1 ? items[0] : [',', ...items]
@@ -80,8 +80,10 @@ export function liftCalled(ast) {
     for (const name of names) written.push({ name, scope })
   }
 
-  const walk = (n, scope, parent, at) => {
-    if (typeof n === 'string') { if (scope.fn) refs.push({ name: n, scope, parent, at }); return }
+  // (`direct`: `n` stands where the local splice reaches a call, a statement of a function's body through
+  // its lists, loops and arms, the value of a lone declaration or of an assignment: plan/inline.js inlineInStmt)
+  const walk = (n, scope, parent, at, direct = false) => {
+    if (typeof n === 'string') { if (scope.fn) refs.push({ name: n, scope, parent, at, direct }); return }
     if (!isArr(n)) return
     const op = n[0]
     // (a literal, a label and a property's name read no binding: analyze-scans.js findFreeVars)
@@ -96,13 +98,13 @@ export function liftCalled(ast) {
       frames.set(n, frame)
       collectParamNames(extractParams(n[1]), inner.names)
       walk(n[1], inner, n, 1)
-      walk(n[2], inner, n, 2)
+      walk(n[2], inner, n, 2, isBlockBody(n[2]))
       return
     }
     if (op === ';' || op === '{}') {
       const inner = scoped(scope, scope.fn)
       declare(op === ';' ? n.slice(1) : isArr(n[1]) && n[1][0] === ';' ? n[1].slice(1) : n.slice(1), inner)
-      for (let i = 1; i < n.length; i++) walk(n[i], inner, n, i)
+      for (let i = 1; i < n.length; i++) walk(n[i], inner, n, i, direct)
       return
     }
     if (op === 'for') {
@@ -113,7 +115,7 @@ export function liftCalled(ast) {
         if (head[0] !== ';' && !(isArr(head[1]) && (head[1][0] === 'let' || head[1][0] === 'const'))) assign(head[1], inner)
         for (let i = 1; i < head.length; i++) walk(head[i], inner, head, i)
       } else walk(head, inner, n, 1)
-      for (let i = 2; i < n.length; i++) walk(n[i], inner, n, i)
+      for (let i = 2; i < n.length; i++) walk(n[i], inner, n, i, direct)
       return
     }
     if (op === 'catch') {
@@ -134,13 +136,14 @@ export function liftCalled(ast) {
           (inits.get(scope) ?? inits.set(scope, new Map()).get(scope)).set(d[1], d[2])
           if (isArr(d[2]) && d[2][0] === '=>' && parent && parent[0] === ';') cands.push({ name: d[1], scope, arrow: d[2], frame: null, decl: n, at: i, list: parent })
         }
-        walk(d[2], scope, d, 2)
+        walk(d[2], scope, d, 2, direct && n.length === 2)
       }
       return
     }
     if (op === ',' && parent && parent[0] === '{}') shorthand.add(n)
     if (MUTATE_OPS.has(op)) assign(n[1], scope)
-    for (let i = 1; i < n.length; i++) walk(n[i], scope, n, i)
+    // (a call's own name, an assignment's value, a `while`'s body, an `if`'s arms)
+    for (let i = 1; i < n.length; i++) walk(n[i], scope, n, i, direct && (op === '()' ? i === 1 : op === '=' || op === 'while' ? i === 2 : op === 'if' && i > 1))
   }
   walk(root, scoped(null, null), null, -1)
   if (!cands.length) return ast
@@ -161,9 +164,13 @@ export function liftCalled(ast) {
   // the local splice's (compile/plan/inline.js inlineLocalLambdas, the same tests): spliced, its
   // loop is the declaring function's own and its captures are that function's names. A harness's
   // `sweep` over a kernel, lifted and called at two sites, kept the kernel's helpers as calls
-  // and ran 9% longer on one processor.
+  // and ran 9% longer on one processor. The splice takes a block body where its call stands as
+  // a statement it reaches (`direct`), or anywhere where the body is small and loop-free
+  // (`hoistableLambdaBody`): a loop's body called under `+=`, in a test or inside a `do` it
+  // leaves, and that function is lifted.
   const spliced = (c, b) => c.decl.length === 2 && extractParams(c.arrow[1]).every(p => typeof p === 'string') &&
-    b.uses.every(u => u.scope.fn === c.scope.fn) && inlinableLambdaBody(c.arrow[2], extractParams(c.arrow[1]))
+    b.uses.every(u => u.scope.fn === c.scope.fn) && inlinableLambdaBody(c.arrow[2], extractParams(c.arrow[1])) &&
+    (!isBlockBody(c.arrow[2]) || hoistableLambdaBody(c.arrow[2]) || b.uses.every(u => u.direct))
   // (a name declared twice in one list, or read as a value or assigned, which is no call of it, keeps its closure)
   for (const c of cands) { const b = bound(c.scope, c.name); b.cand = b.cand == null && b.uses.every(called) && !spliced(c, b) ? c : false }
   let live = cands.filter(c => bound(c.scope, c.name).cand === c)
