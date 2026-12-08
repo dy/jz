@@ -20,6 +20,7 @@ import {
 } from './representation-plan.js'
 import { mintTypedStoragePlan } from './typed-storage-plan.js'
 import { emit, emitBlockBody, emitIdentitySafe, bindingStore } from './emit.js'
+import { fillStringDecls } from '../abi/string.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
 import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryLocals } from './func-entry.js'
 import { paramAllUsesNumeric } from './param-numeric.js'
@@ -303,6 +304,8 @@ export function emitClosureBody(cb, functionPlan) {
       : carrierF64(cb.body,
         applyBigintRepresentationAction(emit(cb.body), cb.body, representationReturnAction(ctx, cb.body)))]
   if (block) dropUnreadFieldCaches(bodyIR)
+  // (a string local's decoding, where the body declares it: abi/string.js)
+  fillStringDecls(ctx)
 
   // Pre-allocate cache locals for env unpacking
   const envBase = cb.captures.length > 0 ? `${T}envBase${freshId(ctx)}` : null

@@ -17,7 +17,7 @@ import { installFunctionPlan } from './function-plan.js'
 import { makeMapOverlay } from './map-overlay.js'
 import { emit, emitBlockBody, emitIdentitySafe, emitVoid, toBool, bindingStore } from './emit.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
-import { emitCharDecompPrologue } from '../abi/string.js'
+import { emitCharDecompPrologue, fillStringDecls } from '../abi/string.js'
 import { representationReturnAction } from './representation-plan.js'
 import { recordParamClosureDefault, recordDirectReturnClosure } from './dyn-closure-tables.js'
 import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits } from './func-entry.js'
@@ -293,8 +293,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   const collectParamInits = () => {
     const inits = []
     // A string local's decomposition goes where the local is declared (emit/dispatch.js emitDecl).
-    if (ctx.func.charDecomp) for (const dec of ctx.func.charDecomp.values()) if (dec.local)
-      for (const place of ctx.func.stringDecls.get(dec.param)) { place[0] = 'block'; place.push(...emitCharDecompPrologue(dec)) }
+    fillStringDecls(ctx)
     // Global-receiver decompositions (shape 1b) come first: a param default
     // like `(c = cur.charCodeAt(0))` must see the global's prologue locals
     // populated. Globals are readable at entry, so nothing precedes them.

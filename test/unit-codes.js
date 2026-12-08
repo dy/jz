@@ -326,8 +326,9 @@ test('unit codes: a string local decodes where it is declared', () => {
   for (const optimize of levels(0, 2, 3, 'speed')) for (const v of ['', 'abc', LONG, 12.5]) is(run(src, { optimize }).f(v), host.f(v), `f(${JSON.stringify(String(v).slice(0, 12))}) at ${optimize}`)
 })
 
-// A closure's body has no step that fills a string local's decoding: the local read there, in a
+// A closure's body had no step that fills a string local's decoding: the local read there, in a
 // function an object's field holds, decoded to no length, and a loop over its units ran no round.
+// Its body fills the places as a named function's does (abi/string.js fillStringDecls).
 test('unit codes: a string local in a function an object holds reads its units', () => {
   const body = `const s = args[0]; let c = 0; for (let i = 0; i < s.length; i++) c += s.charCodeAt(i)`
   const srcs = {
@@ -341,4 +342,8 @@ test('unit codes: a string local in a function an object holds reads its units',
     const host = oracle(src)
     for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) for (const t of ['ab', LONG]) is(run(src, { optimize }).f(t), host.f(t), `${what}, at ${optimize}, f(${JSON.stringify(t.slice(0, 8))})`)
   }
+  if (belowOpt(2)) return
+  // (watr off: the local's own name stays readable) the closure decodes its string once, where it declares it
+  const text = wat(srcs.returned, { optimize: { level: 2, watr: false } }), at = text.search(/\(func \$[^\s()]*closure\d+/)
+  ok(at >= 0 && /\(local\.set \$s\$cclen\s+\((?!local\.get \$s\$cclen)/.test(text.slice(at)), 'its length is read once, where the body declares the string')
 })

@@ -130,6 +130,15 @@ function emitDecompCharRead(dec, iI32, ctx, oobNan, inBounds = false) {
     : use
 }
 
+/** A string local's decoding goes where the local is declared (compile/emit/dispatch.js emitDecl):
+ *  the places a frame's declarations left are filled once its body is emitted, a named function's
+ *  (compile/emit-func.js) and a closure's (compile/closure-emit.js) alike. A frame that left places
+ *  and filled none read its string as one of no length. */
+export function fillStringDecls(ctx) {
+  if (ctx.func.charDecomp) for (const dec of ctx.func.charDecomp.values()) if (dec.local)
+    for (const place of ctx.func.stringDecls.get(dec.param)) { place[0] = 'block'; place.push(...emitCharDecompPrologue(dec)) }
+}
+
 /** Emit the function-entry decomposition prologue for the param-fast-path
  *  shape of `charCodeAt`. Decodes the f64 NaN-box once per call into three i32
  *  scratch locals (`base`, `len`, `sso`) recorded in `dec`. Per-iter
