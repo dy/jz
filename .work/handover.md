@@ -2128,3 +2128,17 @@ d88d0169e c67      a test of two signed words bounds each by the other's end (co
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
           (kept)   tools/lane (now with awfy/json.js); tools/pop; tools/set2.
 ```
+
+## Branches of the land-c69 landing (2026-12-08)
+
+```
+dcf29d6d1 c69      a descriptor's fields read as stored (module/object.js, module/core.js __stored_prop);
+                   the armed fault of a dispatcher asked for and not reached (compile/emit/class-dispatch.js);
+                   test/class-members.js.
+          c69      test/frame-effects.js: the operation named among those the emitter alone writes.
+                   Pushed as origin/probe/loops/c69 (the battery). Deleted with its worktree.
+          back     deleted: the take-back of land-c67's reach, not needed.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+          (kept)   tools/lane (with awfy/json.js); tools/pop; tools/set2.
+```

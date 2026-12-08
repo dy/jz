@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read the fields of a descriptor handed to `Object.defineProperty` as it stores them (module/object.js; test/class-members.js): a bundler's helper for a class field (`__publicField`) beside a class with a method `get` was refused, "'dispatch…get…read' is not a known function or built-in".
 - Read a store to an element as no write of its receiver's name (src/compile/analyze/frame-effects.js; test/frame-effects.js): a function that fills the array it made by index and returns it keeps no frame, where it asked at each return whether the result was its own.
 - Name the function an unresolved reference stands in (src/compiler.js `askerOf`; test/errors.js): "'X' is not a known function or built-in, asked for in 'f'".
 - Reach a class's functions through the functions that use their members (src/compile/program-index.js, compile/emit/class-dispatch.js, member-uses.js; test/frame-effects.js): a method every call of which was spliced into its caller was still emitted, its store into a receiver no call hands it brought the dynamic property runtime into the module, and no loop around a method that fills an array released its iteration; the dispatcher's arguments of no kind were the method's too.
