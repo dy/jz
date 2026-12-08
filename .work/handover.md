@@ -2026,3 +2026,37 @@ cbab84898 lift     a function a function declares and only calls is a module fun
                    tools/pop/dev.mjs, method-grid.mjs, bare-owners.mjs; branch `analogs` (main and the analog
                    cases as bench cases: a base for an A/B on one machine, pushed when one is wanted).
 ```
+
+## Branches of the land-c64 landing (2026-12-08)
+
+```
+9e106afde c64      a tag asked of a box alone (layout.js ptrTagWat, module/core.js __ptr_type, module/function.js,
+                   optimize/rules.js ptr-type); `?.` of a class's method (module/core.js readHoistedProp);
+                   test/box-tags.js, test/class-members.js.
+e7b9e0879 c64      test/exit-population.js, test/member-population.js.
+aedf9c0b0 c64      a load read twice at one place is one read (compile/cse-load.js); test/array-load-cse.js.
+1bf9410e3 c64      test/key-population.js.
+a1eb4cef2 c64      the seven wrong answers of 2026-11-21 as cells (the two populations extended).
+5e3d25bd3 c64      `.match(string)` with no match is null (module/string.js); test/regex.js.
+a620d2548 c64      test/strings.js: the row that held the Number 0.
+d7294f51d c64      `deopt-loop` (compile/plan/advise.js adviseDynamicLoops, compiler.js); test/_silent.js,
+                   test/silent-cliffs.js and its listing, test/data-forms.js, test/warnings.js; README, CONTRIBUTING.
+e109f5232 c64      what a loop asks, by the helper's first letters.
+d4c637973 c64      a cell handed to a local leaves the copy where it is no word (optimize/specialize.js present,
+                   words; optimize/int-range.js the bit compare); test/specialize.js.
+5f0fe74f2 c64      any read handed to a local as a number (asWord), weighed by what it narrows.
+35740464a c64      the listings: the size ratchet's totals, one data form.
+c5680f7ac c64      the integer read refined: no word test of a read handed to a local whose bits the region
+                   takes (a record, a copy of one), none of a read the intervals hold for an integer, and a
+                   local counts as narrowed by it only where the number itself reaches that local
+                   (optimize/specialize.js boxed, integral, numbersOf).
+28e537514 c64      the word tests the plan asks nothing of put back before the copies are weighed, and one asked
+                   only of a number the copy truncates (polytri's 15%).
+                   Pushed as origin/probe/loops/c64 (the battery) and, with the analog cases, as
+                   origin/probe/loops/c64p (bench-probe). Deleted with their worktrees.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63). The integer-read rule is what it waited
+                   for: to rebase and time again.
+          (kept)   tools/lane; tools/pop (dev.mjs, method-grid.mjs and its level-0 output, bare-owners.mjs);
+                   tools/set2/set2.json (the second held-out set's manifest entry, not registered yet);
+                   branch `analogs` (main and the analog cases as bench cases).
+```
