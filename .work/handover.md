@@ -2079,3 +2079,16 @@ a91acf1d5 c65      a closure's body fills its string locals' decoding too (abi/s
           (kept)   tools/lane (now with fa1..fa4 and fb1..fb4, the fasta analogs); tools/pop; tools/set2
                    (set2.json, apply.py: the registration as it was applied); branch `analogs`.
 ```
+
+## Branches of the land-c66 landing (2026-12-08)
+
+```
+522dbc913 c66      a builtin's static function called through call or apply is its own call
+                   (prepare/handlers.js foldFnCallApply, receiverless); test/closures.js.
+                   Pushed as origin/probe/loops/applies (the battery). Deleted with its worktree.
+9a78f3008 main     the lane's record of the tuned contact of both sets (run 48025299268).
+          mem      local, on 9a78f3008: class functions reached through the functions that use their
+                   members (compile/program-index.js, compile/emit/class-dispatch.js, member-uses.js).
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+          (kept)   tools/lane; tools/pop; tools/set2; branch `analogs`.
+```

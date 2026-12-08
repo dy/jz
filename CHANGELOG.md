@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fold a builtin's static function called through `call` or `apply` into its own call (src/prepare/handlers.js `foldFnCallApply`; test/closures.js): `String.fromCharCode.apply(null, codes)` was refused and `Math.max.apply(null, xs)` failed inside the compiler.
 - Keep the heap's top the host's to read where a module compiled with `alloc: false` asks the host for values (src/compile/index.js; test/feature-gating.js): a string a host method handed back was written where the module allocates, and the program answered wrong.
 - Fill a string local's decoding in a closure's body (src/abi/string.js `fillStringDecls`, compile/closure-emit.js; test/unit-codes.js): it was left to a step only a named function has, so `const s = args[0]` in a function an object's field holds read as an empty string in a loop over `s.charCodeAt(i)`, at the default level and the speed and size tiers.
 - Lift a function the local splice does not reach (src/prepare/lift-called.js `direct`; test/lift-called.js): a loop's body called under a compound assignment, in a test, in a declaration of two or inside a `do` stayed a closure.
