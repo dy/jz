@@ -194,6 +194,68 @@ export function adviseSimdLoops(verdicts) {
   }
 }
 
+// The helpers that ask at run time what a value is: reads, writes and tests of a property by
+// a key or off a shape the compiler does not know; an element of a value of no known kind, or
+// of a typed array of no known width; a conversion, a comparison or a truth test of a value of
+// no known kind; an operation on what may be the host's object.
+export const DYNAMIC_HELPER = /^\$__(?:dyn_|ext_|typed_idx|typed_get_idx|typed_set_idx|to_num|to_str|cmp$|eq$|is_truthy|is_str_key|key_eq|arr_prop)/
+// What a loop asks by one, in the program's terms.
+const ASKED = [
+  [/^dyn_set/, 'a property stored by a key or on a shape that did not resolve'],
+  [/^dyn_/, 'a property read by a key or off a shape that did not resolve'],
+  [/^ext_/, 'an operation on what may be the host\'s object'],
+  [/^typed_/, 'an element of a value of no known kind or width'],
+  [/^to_num/, 'a value of no known kind read as a number'],
+  [/^to_str/, 'a value of no known kind read as a string'],
+  [/^(?:cmp|eq)$/, 'a comparison of two values of no known kind'],
+  [/^is_truthy/, 'a truth test of a value of no known kind'],
+  [/^(?:is_str_key|key_eq)/, 'a key of no known kind'],
+  [/^arr_prop/, 'a named property of an array'],
+]
+
+/** A function's calls of the dynamic helpers inside its loops, `{ helper: calls }`, the
+ *  helper's name past `$__`: a call an arm of a test stands before, inside its loop, written
+ *  with a `?` (the other side of a path written inline ahead of it), one no test stands
+ *  before as it is (it runs each round). */
+export function dynamicLoopCalls(fn) {
+  const calls = {}
+  // (`arm`: an arm of a test stands between the innermost loop and the node)
+  const walk = (n, inLoop, arm) => {
+    if (!Array.isArray(n)) return
+    if (inLoop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC_HELPER.test(n[1])) {
+      const helper = n[1].slice(3) + (arm ? '?' : '')
+      calls[helper] = (calls[helper] || 0) + 1
+    }
+    const loop = n[0] === 'loop'
+    for (let i = 1; i < n.length; i++) walk(n[i], inLoop || loop, !loop && (arm || inLoop && (n[0] === 'then' || n[0] === 'else')))
+  }
+  walk(fn, false, false)
+  return calls
+}
+
+/** The silent cliff's advisory, over the module as it ships: a function a loop of which calls
+ *  a dynamic helper each round (under no test's arm) says so, with what the loop asks
+ *  (`deopt-loop`, at the function: the module keeps no position of a call). A call under an
+ *  arm is the slow side of a path the loop takes inline, and is no cliff of its own. */
+export function adviseDynamicLoops(module) {
+  if (!ctx.warnings) return
+  for (const fn of module) {
+    if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string' || fn[1].startsWith('$__')) continue
+    const asked = new Map()
+    const calls = dynamicLoopCalls(fn)
+    for (const helper in calls) {
+      if (helper.endsWith('?')) continue
+      const what = ASKED.find(([re]) => re.test(helper))?.[1] ?? `\`__${helper}\``
+      asked.set(what, (asked.get(what) || 0) + calls[helper])
+    }
+    if (!asked.size) continue
+    // (an export's wrapper is its function's)
+    const name = fn[1].replace(/\$exp$/, '').slice(1)
+    warn('deopt-loop', `a loop asks the runtime each round what a value is: ${[...asked].map(([what, n]) => n > 1 ? `${what} (${n} places)` : what).join('; ')}. ` +
+      'Each such call costs about ten loads: where the loop is hot, give the value one provable kind (a literal or a constructor it is always made by, a `typeof` or an `instanceof` test ahead of the loop).', { fn: name })
+  }
+}
+
 /** Compile-time advisories at end of plan — extensible home for soft warnings. */
 // Generic-dispatch deopt advisory. A module global indexed inside a loop whose type
 // never resolved to a container (its VAL stays null — "any") lowers EVERY `g[i]` to

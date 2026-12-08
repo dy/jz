@@ -200,6 +200,25 @@ test('warnings: deopt-dyn-read on a dynamic bracket read', () => {
   is(ws.filter(e => e.code === 'deopt-dyn-read').length, 1)
 })
 
+// A loop that calls the runtime each round to ask what a value is says so, by its function,
+// whether or not another advisory stands in it (src/compile/plan/advise.js adviseDynamicLoops,
+// over the module as it ships; test/silent-cliffs.js holds the rule over the bench corpus).
+test('warnings: deopt-loop where a loop asks the runtime each round what a value is', () => {
+  const loop = (src, optimize) => warningsFor(src, { optimize }).filter(w => w.code === 'deopt-loop')
+  const keyed = loop('export let f = (o, ks, n) => { let s = 0; for (let i = 0; i < n; i++) s += o[ks[i]]; return s }', 0)
+  is(keyed.length, 1, 'a key of no known kind, read each round')
+  is(keyed[0]?.fn, 'f', 'by the function the loop is in')
+  ok(/a key of no known kind/.test(keyed[0]?.message ?? ''), keyed[0]?.message)
+  const store = 'export let f = (o, ks, n) => { for (let i = 0; i < n; i++) o[ks[i]] = i; return n }'
+  for (const optimize of [0, 'speed']) ok(/a property stored by a key/.test(loop(store, optimize)[0]?.message ?? ''), `a store by a key, at ${optimize}`)
+  const quiet = {
+    'a typed array the function makes': 'export let f = (n) => { const a = new Float64Array(8); let s = 0; for (let i = 0; i < n; i++) { a[i & 7] = i; s += a[(i + 3) & 7] } return s }',
+    'a dynamic read ahead of the loop': 'export let f = (o, k, n) => { const v = o[k]; let s = 0; for (let i = 0; i < n; i++) s += i; return s + v }',
+    'a sum of counters': 'export let f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += i * i; return s }',
+  }
+  for (const [what, src] of Object.entries(quiet)) for (const optimize of [0, 'speed']) is(loop(src, optimize).length, 0, `${what}, at ${optimize}: none`)
+})
+
 test('warnings: deopt-dyn-write on a dynamic bracket write', () => {
   const ws = warningsFor('let o = {a:0,b:0}; let ks = ["a","b"]; export let f = (n) => { for (let i = 0; i < n; i++) o[ks[i & 1]] = i; return o.a }')
   is(ws.filter(e => e.code === 'deopt-dyn-write').length, 1)

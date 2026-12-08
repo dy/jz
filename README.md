@@ -482,7 +482,8 @@ records and keyed collections.
   dynamic fallbacks.
 - `--why` names the first operation that kept each loop scalar, each arena
   unreclaimed and each fixed-count array's checks in place (`array-open`);
-  `warnings` collects the same advisories from the API, with each
+  `warnings` collects the same advisories from the API, with each function
+  whose loop asks the runtime each round what a value is (`deopt-loop`), each
   property read left dynamic (`deopt-prop-read`), each class kept as closures
   (`class-generic`), each CommonJS module of an esbuild bundle kept as a function
   (`module-kept`) and the first cause an object shape is lost by (`shape-lost`).

@@ -17,7 +17,8 @@
 // `at(i)`). The program of a form holds its group's kernels, each an
 // export; a cell is one kernel of one form at level 2 or at 'speed'.
 //  (a) Every call answers what Node answers. A difference is a miscompile,
-//      never listed.
+//      never listed. And no loop of a form calls a dynamic helper each round
+//      with no advisory on its function (test/silent-cliffs.js, `deopt-loop`).
 //  (b) Per kernel the best form sets the bar. Three counts over the loops the
 //      kernel's call enters (test/_loop-ops.js), read off the code and the
 //      rounds a run takes, so the same on every machine: whether the program's
@@ -62,6 +63,7 @@ import parseWat from 'watr/parse'
 import { onWasi } from './_matrix.js'
 import { compile, oracle } from './util.js'
 import { loopBodyOps, runEntered, isSite } from './_loop-ops.js'
+import { silentRows, eachRound } from './_silent.js'
 
 const LEVELS = [2, 'speed']
 const KNOWN = join(import.meta.dirname, 'data-forms.json')
@@ -332,7 +334,10 @@ const show = v => Object.is(v, -0) ? '-0' : String(v)
 // test before it counts as ops, the call not at all.
 const DECL = new Set(['param', 'result', 'local', 'export', 'type'])
 const measure = (p, level) => {
-  const tree = parseWat(compile(p.src, { optimize: level, wat: true }))
+  const sink = { entries: [] }
+  const tree = parseWat(compile(p.src, { optimize: level, wat: true, warnings: sink }))
+  // (a loop that calls a dynamic helper each round with no advisory on its function: test/silent-cliffs.js)
+  const silent = eachRound(silentRows(tree, sink.entries).rows)
   const { runs, kept } = runEntered(tree, p.calls.map(c => [c, []]), true, p.kernels)
   const funcs = new Map(tree.filter(n => Array.isArray(n) && n[0] === 'func' && !String(n[1]).startsWith('$__')).map(f => [f[1], f]))
   const own = ['module', ...funcs.values()]
@@ -359,7 +364,7 @@ const measure = (p, level) => {
     return out
   }
   return {
-    out: runs.map(r => r.ret),
+    out: runs.map(r => r.ret), silent,
     cost: Object.fromEntries(p.kernels.map(k => {
       const m = runs[p.calls.indexOf(k)].loops, calls = []
       loopBodyOps(tree, m, n => { calls.push(...weight(n).calls); return 0 })
@@ -382,13 +387,14 @@ const sweep = (group, level) => {
   return swept.get(id)
 }
 const sweepOnce = (group, level) => {
-  const bad = [], rows = {}
+  const bad = [], silent = [], rows = {}
   for (const p of GROUPS[group]()) {
     const key = k => `${group}/${p.form}/${k}/${level}`
     let m
     try { m = measure(p, level) } catch (e) { bad.push(`${key('*')}: ${e.message.split('\n')[0]}\n${p.src}`); continue }
     const want = node(p)
     p.calls.forEach((c, i) => Object.is(m.out[i], want[i]) || bad.push(`${key(c)}: jz ${show(m.out[i])}, node ${show(want[i])}\n${p.src}`))
+    for (const row of m.silent) silent.push(`${key('*')}: ${row}`)
     for (const k of p.kernels) (rows[k] ??= []).push({ key: key(k), ...m.cost[k] })
   }
   const gaps = {}
@@ -423,7 +429,7 @@ const sweepOnce = (group, level) => {
       if (Object.keys(tier).length) (gaps[r.key] ??= {}).tier = tier
     }
   }
-  return { bad, gaps, rows: all }
+  return { bad, silent, gaps, rows: all }
 }
 
 // Every cell the gate measures, by key; no compile.
@@ -494,8 +500,9 @@ if (update || shown) {
   for (const group of Object.keys(GROUPS)) for (const level of LEVELS) {
     test(`data-forms: ${pass(group, level)} answers what Node does and compiles as well as the best form`, () => {
       if (onWasi()) return
-      const { bad, gaps } = sweep(group, level)
+      const { bad, silent, gaps } = sweep(group, level)
       ok(!bad.length, bad.length ? `answers differ from Node, a miscompile:\n${bad.join('\n')}` : 'every form answers what Node answers')
+      ok(!silent.length, silent.length ? `a loop calls a dynamic helper each round with no advisory on its function:\n${silent.slice(0, 12).join('\n')}` : 'no loop calls a dynamic helper each round in silence')
       const keys = cells().filter(k => k.startsWith(`${group}/`) && k.endsWith(`/${level}`))
       const off = keys.flatMap(k => verdict(k, gaps[k], known[k]))
       ok(!off.length, off.length ? `${off.join('\n')}\nIf a gap closed or moved, rewrite the table: node test/data-forms.js --update` : 'gaps as listed')

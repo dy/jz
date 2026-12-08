@@ -1,0 +1,32 @@
+// The functions of a module whose loops call a dynamic helper while no advisory names them
+// (test/silent-cliffs.js holds the bench corpus by it, test/data-forms.js the data forms).
+// Read right after the compile: a function's name is the session's.
+import { userName } from '../src/ctx.js'
+import { dynamicLoopCalls } from '../src/compile/plan/advise.js'
+
+// The advisories that name such a place.
+const EXPLAINS = /^(?:deopt-|shape-lost$|array-open$|class-generic$)/
+// A function of the module by the name an advisory gives it: the program's own (`f`, `P.get`),
+// or, for one the compiler named (a closure, a dispatcher), its name in the module, the
+// compiler's private mark written `~`.
+const listed = (name) => name.replace(/^\$/, '').replace(/[-]/g, '~')
+
+/** `{ rows: { fn: { helper: calls } }, answered }` of the module `tree` (parsed WAT) compiled with the
+ *  session's sink `entries`: the functions no advisory names, and how many more one answers for. */
+export const silentRows = (tree, entries) => {
+  const explained = new Set(entries.filter(w => EXPLAINS.test(w.code) && w.fn != null).map(w => listed(String(w.fn))))
+  const rows = {}
+  let answered = 0
+  for (const fn of tree) {
+    if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string' || fn[1].startsWith('$__')) continue
+    // (an export's wrapper is its function's)
+    const inner = fn[1].replace(/\$exp$/, ''), name = userName(inner) ?? listed(inner)
+    const calls = dynamicLoopCalls(fn)
+    if (!Object.keys(calls).length) continue
+    if (explained.has(name) || explained.has(listed(inner))) answered++
+    else rows[name] = Object.fromEntries(Object.entries(calls).sort())
+  }
+  return { rows, answered }
+}
+/** The rows a loop of which calls a helper each round, under no test's arm: `fn: helpers`. */
+export const eachRound = (rows) => Object.entries(rows).flatMap(([fn, calls]) => { const h = Object.keys(calls).filter(k => !k.endsWith('?')); return h.length ? [`${fn}: ${h.join(', ')}`] : [] })

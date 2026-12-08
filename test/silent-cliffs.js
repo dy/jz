@@ -17,16 +17,19 @@
 // of the module is a function of the program. A row is a function of a case whose loops call a
 // dynamic helper while no advisory names the function: test/silent-cliffs.json lists each row's
 // helpers and how many calls, a helper called under an arm of a test inside its loop written
-// with a `?` (`to_num?`), one no test stands before as it is. A row or a helper the listing does
-// not hold fails, and so does a count above its listing: a silent cliff added. A count below it,
-// or a row gone, fails too,
-// until the listing is rewritten (`node test/silent-cliffs.js --update`): the listing only
-// shrinks, and each row left is a named gap.
+// with a `?` (`to_num?`), one no test stands before as it is. A function a loop of which calls a
+// helper each round has an advisory, `deopt-loop` where no other names it (compile/plan/advise.js
+// adviseDynamicLoops, over the module as it ships): none is a row, and the gate fails where one
+// is. A row left holds calls under an arm alone: the one named gap of the listing, the other
+// side of a path its loop takes inline. A row or a helper the listing does not hold fails, and
+// so does a count above its listing; a count below it, or a row gone, fails too, until the
+// listing is rewritten (`node test/silent-cliffs.js --update`): it only shrinks.
 //
 // What it does not hold yet, said straight: an advisory answers for its whole function, not for
 // the call's own line (the module keeps no position of a call); a loop is any `loop` of the
 // module, a harness's among them; memory's helpers (an allocation in a loop, `heap-loop`) are no
-// part of it; and the corpus is the bench's alone, not the held-out analogs or the data forms.
+// part of it; and the listing is the bench's alone: the data forms hold the first rule and no
+// listing (test/data-forms.js), the held-out analogs are no files of the repository.
 // The table is the JS host's: under wasi the tests return.
 import test from 'tst'
 import { ok, is } from 'tst/assert.js'
@@ -36,53 +39,18 @@ import parseWat from 'watr/parse'
 import { onWasi } from './_matrix.js'
 import { compileJzAt } from '../bench/_lib/compile.js'
 import { compileInternal } from '../src/compiler.js'
-import { userName } from '../src/ctx.js'
 import jzify from '../jzify/index.js'
+import { silentRows, eachRound } from './_silent.js'
 
 const KNOWN = join(import.meta.dirname, 'silent-cliffs.json')
 const BENCH = join(import.meta.dirname, '..', 'bench')
-// The helpers that ask at run time what a value is: reads, writes and tests of a property by a
-// key or off a shape the compiler does not know; an element of a value of no known kind, or of
-// a typed array of no known width; a conversion, a comparison or a truth test of a value of no
-// known kind; an operation on what may be the host's object.
-const DYNAMIC = /^\$__(?:dyn_|ext_|typed_idx|typed_get_idx|typed_set_idx|to_num|to_str|cmp$|eq$|is_truthy|is_str_key|key_eq|arr_prop)/
-// The advisories that name such a place.
-const EXPLAINS = /^(?:deopt-|shape-lost$|array-open$|class-generic$)/
-// A function of the module by the name an advisory gives it: the program's own (`f`, `P.get`),
-// or, for one the compiler named (a closure, a dispatcher), its name in the module, the
-// compiler's private mark written `~`.
-const listed = (name) => name.replace(/^\$/, '').replace(/[\uE000-\uF8FF]/g, '~')
-
 /** A case's functions whose loops call a dynamic helper with no advisory on the function, { fn: { helper: calls } }, and how many more an advisory answers for. */
 const silentOf = (id) => {
   // (the session's own sink: an advisory in a closure keeps the closure's name there, which the public callback drops)
   const sink = { entries: [] }
   const text = compileJzAt({ id, js: join(BENCH, id, `${id}.js`) }, { level: 'speed', watr: false },
     (code, opts) => compileInternal(code, { ...opts, wat: true, warnings: sink }, jzify))
-  const explained = new Set(sink.entries.filter(w => EXPLAINS.test(w.code) && w.fn != null).map(w => listed(String(w.fn))))
-  const rows = {}
-  let answered = 0
-  for (const fn of parseWat(String(text))) {
-    if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string' || fn[1].startsWith('$__')) continue
-    // (an export's wrapper is its function's)
-    const inner = fn[1].replace(/\$exp$/, ''), name = userName(inner) ?? listed(inner)
-    const calls = {}
-    // (`arm`: an arm of a test stands between the innermost loop and the node)
-    const walk = (n, inLoop, arm) => {
-      if (!Array.isArray(n)) return
-      if (inLoop && (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && DYNAMIC.test(n[1])) {
-        const helper = n[1].slice(3) + (arm ? '?' : '')
-        calls[helper] = (calls[helper] || 0) + 1
-      }
-      const loop = n[0] === 'loop'
-      for (let i = 1; i < n.length; i++) walk(n[i], inLoop || loop, !loop && (arm || inLoop && (n[0] === 'then' || n[0] === 'else')))
-    }
-    walk(fn, false, false)
-    if (!Object.keys(calls).length) continue
-    if (explained.has(name) || explained.has(listed(inner))) answered++
-    else rows[name] = Object.fromEntries(Object.entries(calls).sort())
-  }
-  return { rows, answered }
+  return silentRows(parseWat(String(text)), sink.entries)
 }
 const cases = () => readdirSync(BENCH).sort().filter(id => id !== 'jz' && existsSync(join(BENCH, id, `${id}.js`)))
 const measure = () => {
@@ -111,6 +79,9 @@ if (process.argv.includes('--update')) {
     }
   }
   ok(!added.length, `no silent cliff added${added.length ? ` (${added.length}): ${added.slice(0, 8).join('; ')}` : ''}`)
+  // (a loop that calls each round has the advisory of its function, `deopt-loop` where no other names it: no listing takes one)
+  const each = eachRound(now)
+  ok(!each.length, `no loop calls a dynamic helper each round in silence${each.length ? ` (${each.length}): ${each.slice(0, 8).join('; ')}` : ''}`)
   // (a row that shrank or went: the listing is rewritten, so that it only shrinks)
   is(now, known, 'the listing is the corpus as it stands (node test/silent-cliffs.js --update)')
 })
