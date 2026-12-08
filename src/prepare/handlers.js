@@ -2868,15 +2868,24 @@ function foldPrototypeBorrow(callee, args) {
   const base = ctor === 'Array' ? ['()', ['.', 'Array', 'from'], recv] : recv
   return prep(['()', ['.', base, method[2]], rest.length === 0 ? null : rest.length === 1 ? rest[0] : [',', ...rest]])
 }
+// The builtins whose static functions read no receiver: `String.fromCharCode.apply(null, codes)` and
+// `Math.max.call(null, a, b)` are the functions' own calls. (`Array.from` and `Array.of` make what
+// their receiver constructs, and a promise's statics resolve through theirs: not these.)
+const RECEIVERLESS = new Set(['Math', 'JSON', 'Number', 'String', 'Object', 'Date'])
+const receiverless = (f) => Array.isArray(f) && f[0] === '.' && typeof f[1] === 'string' && typeof f[2] === 'string' &&
+  (RECEIVERLESS.has(f[1]) || f[1] === 'Array' && f[2] === 'isArray') && !(scopes.length && isDeclared(f[1]))
 function foldFnCallApply(callee, args) {
   if (!Array.isArray(callee) || callee[0] !== '.') return undefined
   let [, name, meth] = callee
-  if (typeof name !== 'string' || (meth !== 'call' && meth !== 'apply')) return undefined
-  // funcValueNames holds POST-RENAME keys — resolve the receiver spelling first;
-  // an imported function's binding reaches its function through the chain.
-  const key = scopes.length && isDeclared(name) ? resolveScope(name) : name
-  const fnName = hasFunc(key) ? key : hasFunc(ctx.scope.chain[key]) ? ctx.scope.chain[key] : null
-  if (fnName == null && !isFuncValueLocal(key)) return undefined
+  if (meth !== 'call' && meth !== 'apply') return undefined
+  if (typeof name !== 'string') { if (!receiverless(name)) return undefined }
+  else {
+    // funcValueNames holds POST-RENAME keys — resolve the receiver spelling first;
+    // an imported function's binding reaches its function through the chain.
+    const key = scopes.length && isDeclared(name) ? resolveScope(name) : name
+    const fnName = hasFunc(key) ? key : hasFunc(ctx.scope.chain[key]) ? ctx.scope.chain[key] : null
+    if (fnName == null && !isFuncValueLocal(key)) return undefined
+  }
   const [thisArg, ...rest] = handlerArgs(args)
   const trivialThis = thisArg == null || typeof thisArg === 'string' ||
     (Array.isArray(thisArg) && thisArg[0] == null)

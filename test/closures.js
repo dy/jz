@@ -1839,6 +1839,27 @@ test('closures: call/apply/bind static lowering', () => {
   is(run(`let o = { call: (x) => x * 2 }; export let f = () => o.call(21)`).f(), 42)
 })
 
+// A builtin's static function called through `call` or `apply` reads no receiver: the call is the
+// function's own, the list spread (prepare/handlers.js foldFnCallApply). `String.fromCharCode.apply(null,
+// codes)`, the idiom older than the spread, was refused ("'String' as a value"), and `Math.max.apply`
+// failed inside the compiler.
+test('closures: call and apply of a builtin\'s static function are its own call', () => {
+  const srcs = [
+    `export let f = (n) => Math.max.apply(null, [1, n, 3])`,
+    `export let f = (n) => Math.max.apply(Math, [1, n, 3]) + Math.min.call(null, 4, n)`,
+    `export let f = (n) => String.fromCharCode.apply(null, [72, 105, 48 + n])`,
+    `export let f = (n) => String.fromCharCode.apply(String, [72, 105, 48 + n]) + String.fromCharCode.call(null, 33, 48 + n)`,
+    `export let f = (n) => { const codes = []; for (let i = 0; i < n; i++) codes.push(65 + i); return String.fromCharCode.apply(null, codes) }`,
+    `export let f = (n) => { const b = new Uint8Array(4); b[0] = 72; b[1] = 105; b[2] = 48 + n; return String.fromCharCode.apply(null, b.subarray(0, 3)) }`,
+    `export let f = (n) => Object.keys.call(null, { a: 1, b: n }).join() + JSON.stringify.apply(null, [[n, 2]]) + Number.isInteger.call(null, n) + Array.isArray.apply(null, [[n]])`,
+    // the receiver's own effects run first
+    `let k = 0; const bump = () => ++k; export let f = (n) => Math.max.call(bump(), n, 2) * 10 + k`,
+    // a name the program declares is its own, whatever it spells
+    `export let f = (n) => { const Math = { max: { apply: (t, xs) => xs.length + n } }; return Math.max.apply(null, [1, 2, 3]) }`,
+  ]
+  for (const src of srcs) for (const n of [1, 5]) is(run(src).f(n), oracle(src).f(n), `${src.slice(0, 70)}: f(${n})`)
+})
+
 // A binding of a function literal holds a function in the literal's own body
 // as it does after it (prepare/handlers.js prepDecl): `g.bind(…)` there folds
 // to a closure over g.
