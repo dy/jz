@@ -1993,3 +1993,36 @@ ac3cf37ca alone    a mark's leave only where the copy leaves already (optimize/s
                    worktree and the probe.
           (kept)   tools/probe/k2-sieve.js was the analog; nothing new kept.
 ```
+
+## Branches of the land-c63 landing (2026-12-08)
+
+```
+cbab84898 lift     a function a function declares and only calls is a module function, its captures leading
+                   arguments (prepare/lift-called.js; front.js, prepare/handlers.js); test/lift-called.js; eleven
+                   tests that pinned a closure's mechanics hold their closure as a value.
+546d7913f lift     a frame that returns what it holds or files what it builds restores on no call
+                   (compile/analyze/frame-effects.js early, lateKeeps; a Map's get makes nothing);
+                   test/frame-effects.js.
+95545612f lift     README: a function that captures nothing that varies is one value; test/layout-kinds.js.
+130fecdd8 lift     the listings of data forms and of dynamic calls in loops.
+2204b7f1c lift     what stays a closure: a capture the compiler resolves by its binding, a constant written where
+                   it is read, a function the local splice takes (lift-called.js value, consts, spliced).
+2aac227bb lift     a host BigInt's tag through a module function called by name
+                   (compile/representation-plan/provenance.js paramNeedsHostTag); test/inference.js.
+243f40aae lift     an array's parameter written with a pointer is a pointer still
+                   (optimize/vectorize/alias.js arrayPointers); test/simd.js.
+                   Pushed as origin/probe/loops/lift (the battery) and, with the analog cases, as
+                   origin/probe/loops/liftp (bench-probe). Deleted with their worktrees.
+          lens     HELD, local: 2663449a7 on 403f948dd. An array's length beside its hop where a loop writes no
+                   header (optimize/forward-hops.js still, lengthOf), the guard pass run again after the hops
+                   and reading a wide integer's index as its wide sum (optimize/guards.js), a marked arm's test
+                   a guard (optimize/specialize.js), rotation past the guards ahead (optimize/rotate-loops.js).
+                   6% on one fannkuch spelling on the lane's processor and level elsewhere. Lands once the
+                   outer loop's copy keeps its integers (branch c64's integer-read rule is that).
+          c64      NEXT, local, on this landing's head: the populations of phase 13 and the wrong answers they
+                   found (pop), the advisory of a loop that calls the runtime each round (cliffs, phase 15), a
+                   cell handed to a local read as an integer (ints, phase 12).
+          (kept)   tools/lane (the analog lane: mk.mjs, read.mjs, wat.mjs, ir-at.mjs, sizes.json, awfy/, clbg/);
+                   tools/pop/dev.mjs, method-grid.mjs, bare-owners.mjs; branch `analogs` (main and the analog
+                   cases as bench cases: a base for an A/B on one machine, pushed when one is wanted).
+```
