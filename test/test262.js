@@ -288,6 +288,8 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   ['test/language/statements/while/S12.6.2_A1.js', 'use-before-init: undefined (NaN) self-inequality'],
   ['test/language/statements/for/S12.6.3_A2.js', 'for-head throwing expression / var-before-init'],
   ['test/language/statements/variable/S14_A1.js', 'var hoisting from if/else branches / use-before-init'],
+  // (a script's `this` is its global object, whose properties its `var`s are; jz compiles modules, whose own `this` is undefined)
+  ['test/language/statements/variable/S12.2_A9.js', 'the script global object read as `this`'],
   // Scope-chain / execution-context semantics jz does not model.
   ['test/language/function-code/S10.4_A1.1_T1.js', 'fresh execution context per call'],
   ['test/language/identifier-resolution/S10.2.2_A1_T1.js', 'scope-chain identifier resolution'],
