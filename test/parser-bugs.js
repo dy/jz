@@ -3,7 +3,7 @@ import { is, ok } from 'tst/assert.js'
 import { isDestructurePat } from '../jzify/hoist-vars.js'
 import { parse } from '../src/parse.js'
 import { levels } from './_matrix.js'
-import { jz, compile } from './util.js'
+import { jz, compile, oracle } from './util.js'
 
 test('line comments stop at every line terminator without rewriting literal text', () => {
     for (const newline of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
@@ -640,8 +640,9 @@ test('anonymous function expression cannot lead a statement or export default (o
     // lookahead exclusion.
     rejects('function(){}();', 'statement')
     rejects('function(){}.call();', 'statement')
-    rejects('export default function() {}();', 'statement')
-    rejects('export default function* () {}();', 'statement')
+    // (`export default function () {}` is a declaration: the `()` after it is the next statement, an empty one)
+    rejects('export default function() {}();', 'parentheses')
+    rejects('export default function* () {}();', 'parentheses')
     // valid neighbours: parenthesizing escapes the lookahead entirely, and a
     // NAMED function has a legal FunctionDeclaration parse even though
     // jessie's own AST merges it with the following chain regardless
@@ -853,6 +854,71 @@ test('an update after a line break or a block is a prefix one (asi-and-line-term
     is(jz('export let f = () => {\n  let x = 1, y = 1\n  x\n  --y\n  return x * 10 + y\n}').exports.f(), 10)
     is(jz('export let f = (c) => {\n  let n = 0\n  if (c) {} ++n\n  switch (c) {} ++n\n  return n\n}').exports.f(1), 2)
     is(jz('export let f = () => { let x = 1; x++; return x }').exports.f(), 2)
+})
+
+// A declaration is a statement of its own and ends at its body: what follows it, on its line or a
+// later one, is the next statement. `function f() {}`, a blank line, `(function (x) { … })('outer')`
+// read as one expression, a call of `f` with the second function, which never ran: a script's
+// declaration followed by the function it calls where it is written. So after a class, an async
+// function, an export, a case's declaration; and a statement that ended (`if (c) { … }`) took the sign
+// on the next line as its own (`(if …) - y`).
+test('a declaration ends at its body, and a statement that ended takes no sign (asi-and-line-terminator-context)', () => {
+    const tree = (src) => JSON.stringify(parse(src), (k, v) => v === undefined ? null : v)
+    for (const [src, want] of [
+        ['function f() {}\n(g)(1)', '[";",["function","f",null,null],["()",["()","g"],[null,1]]]'],
+        ['function f() {} (1)', '[";",["function","f",null,null],["()",[null,1]]]'],
+        ['function f() {}\n[1].map(g)', '[";",["function","f",null,null],["()",[".",["[]",[null,1]],"map"],"g"]]'],
+        ['function* f() {}\n(1)', '[";",["function*","f",null,null],["()",[null,1]]]'],
+        ['async function f() {}\n(1)', '[";",["async",["function","f",null,null]],["()",[null,1]]]'],
+        ['class A {}\n(1)', '[";",["class","A",null,null],["()",[null,1]]]'],
+        ['export function f() {}\n(1)', '[";",["export",["function","f",null,null]],["()",[null,1]]]'],
+        ['export default function () {}\n(1)', '[";",["export",["default",["function","",null,null]]],["()",[null,1]]]'],
+        ['export default async function f() {}\n(1)', '[";",["export",["default",["async",["function","f",null,null]]]],["()",[null,1]]]'],
+        ['export default class {}\n(1)', '[";",["export",["default",["class",null,null,null]]],["()",[null,1]]]'],
+        ['switch (x) { case 0: function f() {}\n(1) }', '["switch","x",["case",[null,0],[";",["function","f",null,null],["()",[null,1]]]]]'],
+        ['function f() {}\n-1', '[";",["function","f",null,null],["-",[null,1]]]'],
+        ['function f() {}\n/a/.test(x)', '[";",["function","f",null,null],["()",[".",["//","a"],"test"],"x"]]'],
+        ['if (x) {}\n-y', '[";",["if","x",null],["-","y"]]'],
+        ['while (x) {}\n+1', '[";",["while","x",null],["+",[null,1]]]'],
+        ['if (x) {}\n/a/.test(y)', '[";",["if","x",null],["()",[".",["//","a"],"test"],"y"]]'],
+        ['label: for (;;) {}\n(1)', '[";",[":","label",["for",[";",null,null,null],null]],["()",[null,1]]]'],
+        // an expression goes on as it did: after `=`, a unary, `return`, in an argument, an element, a property, a template
+        ['(function f() {}(1))', '["()",["()",["function","f",null,null],[null,1]]]'],
+        ['x = function f() {}\n(1)', '["=","x",["()",["function","f",null,null],[null,1]]]'],
+        ['!function f() {}(1)', '["!",["()",["function","f",null,null],[null,1]]]'],
+        ['function k() { return function () {}\n(1) }', '["function","k",null,["return",["()",["function","",null,null],[null,1]]]]'],
+        ['g(function f() {}(1))', '["()","g",["()",["function","f",null,null],[null,1]]]'],
+        ['[function f() {}(1)]', '["[]",["()",["function","f",null,null],[null,1]]]'],
+        ['let o = { a: function () {}(1) }', '["let",["=","o",["{}",[":","a",["()",["function","",null,null],[null,1]]]]]]'],
+        ['let o = { async: function () {}() }', '["let",["=","o",["{}",[":","async",["()",["function","",null,null],null]]]]]'],
+        ['let t = `${function f() { return 1 }()}`', '["let",["=","t",["`",[null,""],["()",["function","f",null,["return",[null,1]]],null],[null,""]]]]'],
+        ['export const e = function () {}\n(1)', '["export",["const",["=","e",["()",["function","",null,null],[null,1]]]]]'],
+        ['let c = class {}\n(1)', '["let",["=","c",["()",["class",null,null,null],[null,1]]]]'],
+        ['let v = async function () {}\n(1)', '["let",["=","v",["async",["()",["function","",null,null],[null,1]]]]]'],
+        ['for (let k in o) {}', '["for",["in",["let","k"],"o"],null]'],
+    ]) is(tree(src), want, JSON.stringify(src))
+    // what runs: the function written after a declaration is called, and the answer is the host's
+    for (const src of [
+        'let out = 0\nfunction f(a) { return a + 1 }\n\n(function (x) { out = x * 2 })(21)\nexport let run = () => out + f(1)',
+        'let out = 0\nfunction f(a) { return a + 1 }\n[1, 2, 3].forEach((v) => { out += v })\nexport let run = () => out + f(1)',
+        'let out = 0\nfunction f(a) { return a + 1 } (out = 5)\nexport let run = () => out + f(1)',
+        'let out = 0\nclass A { m() { return 3 } }\n(function () { out = new A().m() + 1 })()\nexport let run = () => out',
+        'let out = 0\nexport function f(a) { return a + 1 }\n(function (x) { out = x })(7)\nexport let run = () => out + f(1)',
+        'export let run = () => { let out = 0\n function f(a) { return a + 1 }\n (function (x) { out = x })(7)\n return out + f(1) }',
+        'export let run = () => { let k = 3\n if (k > 1) { k = 4 }\n -k\n return k }',
+        'export let run = () => { let k = 3, n = 0\n while (n < 2) { n++ }\n +k\n return k + n }',
+    ]) is(jz(src, { jzify: true }).exports.run(), oracle(src).run(), JSON.stringify(src))
+    // nothing goes on from a declaration, and parentheses hold an expression
+    rejects('function f() {}.call()')
+    rejects('function f() {} * 2')
+    rejects('class A {} instanceof Object')
+    rejects('function f() {}();', 'parentheses')
+    rejects('let x = 1; x = ()', 'parentheses')
+    rejects('let f = (a) => a; f(())', 'parentheses')
+    rejects('function* g() { let x = yield() }', 'parentheses')
+    // (outside a generator `yield()` calls a function so named, which strict code may not name: refused as it was)
+    rejects('let x = yield()', 'yield outside a generator')
+    ok(Array.isArray(parse('let f = () => 1, g = async () => 2')), 'an arrow\'s empty parameter list')
 })
 
 // The ASI layer's flags outlived the tokens they were raised for: an empty

@@ -275,30 +275,53 @@ const baseStep = jessieParse._baseStep
 const isNode = a => Array.isArray(a) || typeof a === 'string'
 const isMethod = n => Array.isArray(n) && (n[0] === ':' && isFn(n[2]) || n[0] === 'get' || n[0] === 'set' ||
   (n[0] === 'static' || n[0] === 'async') && isMethod(n[1]))
-const isStmt = n => Array.isArray(n) && (prec[n[0]] <= STMT || (n[0] === '{}' && isStmt(n[1])) ||
-  groupDepth === classDepth && isMethod(n))
+// A declaration is a statement of its own and ends at its body (§14.1 Statement, §15 the declarations): after
+// `function f() {}` a `(`, a `[`, a template or a sign starts the next statement, on its line or a later one,
+// where after an expression it goes on as a call, an index or a sum. `function` and `class` declare where a
+// statement starts, with a name, and after `export` and `export default`, there without one too (§16.2.3);
+// `async` hands its place on to the `function` after it. Nothing goes on from a declaration: a `.` or a `*`
+// after one starts no statement and is refused. Read as one expression, `function f() {}`, a blank line,
+// `(function (x) { … })('outer')` called `f` with the second function, which never ran.
+// `heads` is up from a word that hands its place on to the next token read, which `headAt` then names.
+const declared = new WeakSet()
+let heads = false, headAt = -1
+// (in a template, `${` opens an expression; a body's own statement, an if's or a case's, starts one)
+const startsStatement = (p) => (p < LVL || p === LVL + .5) && groups.at(-1) !== 41 && groups.at(-1) !== 93 &&
+  !(groups.at(-1) === 125 && cur.charCodeAt(opens.at(-1) - 1) === 36)
+const atWord = (name, wrap) => {
+  const c = name.charCodeAt(0), read = lookup[c]
+  lookup[c] = (a, p, op) => a || !word(name) ? read(a, p, op) : wrap(() => read(a, p, op), p)
+}
+const handsOn = (read, here) => { heads = here; try { return read() } finally { heads = false } }
+for (const name of ['function', 'class']) atWord(name, (read, p) => {
+  const handed = headAt === idx, starts = startsStatement(p), n = read()
+  if (Array.isArray(n) && (handed || starts && n[1])) declared.add(n)
+  return n
+})
+atWord('async', (read, p) => {
+  const n = handsOn(read, headAt === idx || startsStatement(p))
+  if (Array.isArray(n) && declared.has(n[1])) declared.add(n)
+  return n
+})
+atWord('export', (read) => handsOn(read, true))
+const isStmt = n => Array.isArray(n) && (prec[n[0]] <= STMT || declared.has(n) || (n[0] === '{}' && isStmt(n[1])) ||
+  n[0] === ':' && isStmt(n[2]) || groupDepth === classDepth && isMethod(n))
 // A class method ends at its body, even before a computed member on the same
 // line. The identical property form in an object literal still needs a comma.
-const readClass = lookup[99]
-lookup[99] = (a, p, op) => {
-  if (a || !word('class')) return readClass(a, p, op)
+atWord('class', (read) => {
   const outer = classDepth
   classDepth = groupDepth + 1
-  try { return readClass(a, p, op) } finally { classDepth = outer }
-}
+  try { return read() } finally { classDepth = outer }
+})
 // A declaration with no initializer ends before a new-line expression:
 // `let a\n(x)` is two statements. Initializers and ordinary expressions keep
 // call/index continuations across any line terminator. Group depth prevents
 // a comma inside an initializer's argument list from looking like a binding.
-for (const name of ['let', 'const', 'var']) {
-  const c = name.charCodeAt(0), read = lookup[c]
-  lookup[c] = (a, p, op) => {
-    if (a || !word(name)) return read(a, p, op)
-    const outer = declDepth
-    declDepth = groupDepth
-    try { return read(a, p, op) } finally { declDepth = outer }
-  }
-}
+for (const name of ['let', 'const', 'var']) atWord(name, (read) => {
+  const outer = declDepth
+  declDepth = groupDepth
+  try { return read() } finally { declDepth = outer }
+})
 const arrowRule = lookup[61].ops.find(d => d.op === '=>'), readArrow = arrowRule.map
 arrowRule.map = a => {
   const outer = arrowDepth
@@ -366,7 +389,9 @@ jessieParse.step = (a, p, cc, expr) => {
   if (isNode(a)) {
     const continuation = cc === 91 || cc === 40 || cc === 96
     if (continuation && endBefore(idx) === -1 && (bareDeclarator(a, p) || endsInArrow(a))) return asi(a, p, expr) ?? null
-    if (jessieParse.semi || (cc === 91 || cc === 40) && isStmt(a))
+    // (a statement that ended is no operand: a `(`, a `[` or a sign after it starts the next, a `/` a regex;
+    // a declaration's own `in` or `of` is a for head's, so the rest of the tokens are left to a declaration alone)
+    if (jessieParse.semi || (declared.has(a) ? cc !== 59 : (cc === 91 || cc === 40 || cc === 43 || cc === 45 || cc === 47) && isStmt(a)))
       return asi(a, p, expr) ?? null
   }
   const nl = jessieParse.newline
@@ -376,7 +401,12 @@ jessieParse.step = (a, p, cc, expr) => {
 const lvl = prec.asi ?? prec[';'], body = lvl + .5
 const asiStep = jessieParse.step
 jessieParse.step = (a, p, cc, expr) => {
-  if (!Array.isArray(a) && typeof a !== 'string') { if (p < lvl) jessieParse.semi = false; return asiStep(a, p, cc, expr) }
+  if (!Array.isArray(a) && typeof a !== 'string') {
+    if (p < lvl) jessieParse.semi = false
+    headAt = heads ? idx : -1
+    heads = false
+    return asiStep(a, p, cc, expr)
+  }
   const list = a[0] === ';' && Array.isArray(a), n = list ? a.length : 0, last = list ? a[n - 1] : a, at = idx
   if ((cc === 43 || cc === 45) && prefixOnly(last, at, cc)) return jessieParse.asi(a, p, expr) ?? null
   // the gap before this token, read before a split parses on past it

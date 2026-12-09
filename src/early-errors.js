@@ -1546,14 +1546,11 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     // default's value share the 'default' tag/handler below, both walking
     // with statementPosition true) excludes a leading `function` token by
     // grammar lookahead — but ONLY anonymous `function(){}...` has no valid
-    // fallback: a NAMED `function fn(){}...chain` still has a legal parse
-    // (the FunctionDeclaration `function fn(){}` alone, with `...chain` as
-    // a separate following statement) even though jessie itself does not
-    // split it that way (confirmed live: `function fn(){}[];`, and even
-    // `function f(){}\n\n(function(x){…})('outer')` across a blank line,
-    // both merge into one expression in jessie's own AST) — rejecting the
-    // named case would be unsound, a currently-PASSING construct that jz's
-    // downstream pipeline already handles despite the odd parse. Only a
+    // fallback: a NAMED `function fn(){}...chain` is the FunctionDeclaration
+    // `function fn(){}` alone, with `...chain` a separate following
+    // statement, and the parser reads it so (parse.js `declared`: a
+    // declaration ends at its body), as it reads `export default
+    // function(){}`, a declaration without a name. Only a
     // genuine access/call/tag CHAIN is suspect at all (length > 2 — a bare
     // `'()'` grouping is length 2 and always safe, `(function(){})()`'s
     // outer call unwraps to it and stops there, correctly staying accepted).
@@ -1591,6 +1588,8 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     // the same `';'` node for both and otherwise accepts `(a; b)`/`({};)`.
     if (op === '()' && node.length === 2 && isSeq(node[1]))
       fail('semicolon is not allowed in a parenthesized expression')
+    // And hold one (§13.2.9 ParenthesizedExpression): `()` is an arrow's parameter list alone, read with its arrow.
+    if (op === '()' && node.length === 2 && node[1] == null) fail('empty parentheses hold no expression')
 
     // Arguments may have a trailing comma, but never an elision. Array
     // literals deliberately share the comma-list shape and remain exempt.
@@ -2090,6 +2089,13 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       walk(node[1], cx)
       walk(node[2], cx, true, true)
       if (node[3]) walk(node[3], cx, true, true)
+      return
+    }
+
+    // Outside a generator `yield(…)` is a call of a function so named (sloppy code may name one; strict code is
+    // refused where the word is read): its parentheses are the call's arguments, empty or not.
+    if (op === 'yield' && !cx.generator && isNode(node[1]) && node[1][0] === '()' && node[1].length === 2) {
+      if (node[1][1] != null) walk(node[1][1], cx, false)
       return
     }
 
