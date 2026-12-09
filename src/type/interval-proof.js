@@ -22,7 +22,7 @@ import {
   walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
-import { intLiteralValue, typedCtorRawOf, intExprRange, staticObjectProps } from '../static.js'
+import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, staticObjectProps } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
@@ -105,15 +105,17 @@ const NEGATED = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '===': '!==', '!==
 // (a comparison read with its sides changed over)
 const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '===': '===', '!==': '!==' }
 // The most a `length` counts where the summary holds the name to only arrays,
-// typed arrays and strings: a count below 2^32, and an array's below 2^29 (its
-// 8-byte cells in a 32-bit memory, as static.js intExprRange reads it); null for
-// any other name.
+// typed arrays and strings: a count below 2^32, an array's below 2^29 (its
+// 8-byte cells in a 32-bit memory) and a typed array's what that memory holds of
+// its width (static.js typedLengthCap), as static.js intExprRange reads them; null
+// for any other name.
 const MAX_COUNT = 2 ** 32 - 1, ARRAY_COUNT = 2 ** 29 - 1
 const COUNTED = bitOf(K.ARRAY) | bitOf(K.TYPED) | bitOf(K.STRING)
 const countOf = (x) => {
   const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(x)
   const t = k == null ? 0 : k & TAGS & ~NULL_BITS
-  return t === 0 || (t & ~COUNTED) !== 0 ? null : t === bitOf(K.ARRAY) ? ARRAY_COUNT : MAX_COUNT
+  return t === 0 || (t & ~COUNTED) !== 0 ? null : t === bitOf(K.ARRAY) ? ARRAY_COUNT
+    : t === bitOf(K.TYPED) ? typedLengthCap(x, typedCtorRawOf(x) ?? ctx.summary.at(ctx.func.current).typedCtorOf?.(x)) ?? MAX_COUNT : MAX_COUNT
 }
 // Initializer roots whose true result can carry range facts through a named const.
 const RANGE_GUARD_OPS = new Set(['&&', '<', '<=', '>', '>=', '===', '!=='])
@@ -717,8 +719,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const seedUnknown = namedSeed && typeof c2 === 'string' && boolDefs.has(c2)
     if (!seedUnknown) {
       const out = []
-      // (each conjunct refines from the same state: a name two of them bound takes both,
-      // where the test writes nothing that could move it between them)
+      // (each conjunct refines from the same state: a name two of them bound takes both, no
+      // write of it following either: `x === (x$ = x | 0) && x$ >= 0 && x$ < n`, a guard that
+      // captures the word it then holds between ends)
       const still = !some(c2, n => MUTATE_OPS.has(n[0]))
       const take = (h) => {
         const i = out.findIndex(o => o[0] === h[0])
@@ -743,7 +746,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         const r = refineRaw(parts[i], false, false)
         // (a truth test's own step, and a compared one's, is the write its refinement already takes)
         const own = !!r && !(truthOf(parts[i]) || stepCompared(parts[i]) ? after?.[i + 1] : after?.[i])?.has(r[0])
-        if (own && !unreachable(r[1])) { if (still) take(r); else out.push(r) }
+        if (own && !unreachable(r[1])) take(r)
         // A read's hit refines its index name, intersected with that name's other conjuncts.
         const h = readHit(parts[i])
         if (h && !after?.[i].has(h[0])) take(h)

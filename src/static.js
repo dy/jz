@@ -33,8 +33,7 @@ const TYPED_ELEM_BYTE_WIDTH = [1, 1, 2, 2, 4, 4, 4, 8]
 /** The most elements a typed array of this name holds in a 2^32-byte memory, by
  *  its element width (its length word and the word at 0 no allocation takes
  *  aside), where that fits a signed word: two bytes or more. Null otherwise. */
-const typedLengthCap = (name) => {
-  const raw = typedCtorRawOf(name)
+export const typedLengthCap = (name, raw = typedCtorRawOf(name)) => {
   if (raw == null) return null
   const code = TYPED_ELEM_CODE[typedCtorName(raw)]
   const width = code != null ? TYPED_ELEM_BYTE_WIDTH[code] : null
