@@ -8382,6 +8382,43 @@ On `af28c8fa0`. By hand: the core leg at the default level 8,075 pass (on the fi
 
 The first run of the language suite on the branch failed two files the `this` rule could not explain (block-scope/leave/verify-context-in-for-loop-block.js, …-in-labelled-block.js: "is not a function"): they are what showed the parser's reading, and they pass now with the second function run. A later run failed generators/yield-as-generator-declaration-binding-identifier.js on the new empty-parentheses error (`iter = yield()`, a call of a generator named `yield`): the early error now reads such parentheses as the call's.
 
+## The land-c74 landing: two faults of a loop's compaction, the cell no site rooted and the stub chain cut short (2026-12-09)
+
+Three commits, the integrator's, on `26e171739` (the lane's record on the land-c73 head): `20a246cad`, `879a659d7`, `2da459f13`. Phases 14 (the memory method) and 11 (the bench's `jz` case).
+
+### What it was
+
+Phase 11's first item, the bench's `jz` case trapping on its first run, built with function names: `memory access out of bounds` in optimize/forward-checked.js's `expr`, the compiler compiled by itself, a Map's table read where a compaction had freed it. Under the compaction's stress form (`JZ_DEBUG_COMPACT=1`) the pass alone, compiled by jz, trapped on an input of two statements. Two faults were under it, each a wrong answer of a plain program at the default level with no switch set, and a third, which is the next landing.
+
+- **A site did not root the cell of a binding closures share.** A loop's compaction walked from the f64 and i64 locals live at its top and the raw addresses of a known kind. A closure named before it is defined lives in a cell (`stmt`, which `expr` calls), and the loop that calls it reads it through the cell's i32 local alone. The Map those closures number keys in grew in the loop: its handle below the floor became a stub to a table above it, nothing the walk reached led there, the table went with the garbage and the weak stub log dropped the stub. Two closures that name each other and a Map, 60,000 rounds: a trap.
+- **A logged stub's forward was chased past the next stub below the floor.** An array grown in one loop of a callee, then again in a second, leaves a chain: the caller's local names the first block, a stub to the second, a stub to the third. `__gc_update` rewrote the first stub's forward to where the chain ends, while the log kept its box as `__gc_fwd` leaves it, the second block. The next walk took the stub for an address a rewind had reused and dropped it; the move after that took the array somewhere the first stub no longer named. A function that pushes onto its caller's array in two loops answered 100001 for 2050677040 at a hundred thousand elements. test/iteration-release.js's nested released loops showed it under the stress form only, and the stress gate's cut left that test out for time.
+
+### What landed
+
+- **The cell of a binding closures share is a root of a site** (compile/active-function.js `publishLoopRewinds` publishes the cells' locals and whether each holds a value or an i32; optimize/loop-compact.js marks a cell live at the loop's top, or the source of a live local, by `__gc_cell`, and forwards it by `__gc_fwd_raw`).
+- **A logged stub keeps its forward where its target lies below the floor** (module/core/compact.js `__gc_update`): a stub there is the next of the chain, and the last below the floor is the one rewritten, the rule `__gc_mark` already stated.
+- test/compact.js: `cell` in "every pointer a loop still leads to survives its compactions"; "a logged stub forwarding to another below the floor keeps its chain" (levels 2 and 'speed'; ten and a hundred thousand elements plain, ten and three thousand under the stress form). Each fails with its fix taken out.
+- test/compact-stress.js takes the nested released loop back into its cut (19 seconds under the switch) and names the two finds.
+- The listings: the ratchet's modules 30 and 240 bytes larger, one data form's count of operations 0.2% up.
+
+### The bench's `jz` case
+
+Built from `23a2585e0` with the cell root alone, on the M4: it runs, `median_us=669110`, checksum 3328792486, V8's at the same source; 4.74 GB peak resident. On x64: the timing run that holds it (bench-probe 48346249189, two builds of fifty minutes) had not ended at the landing. Its reading goes into the next record.
+
+### Not done
+
+- **A third fault, the next landing** (branch `c75`): a site walks from its function's locals and the globals alone, so a block older than the floor that an iteration stored a fresh value into, and that no local names any more (taken from a table whose entry is then deleted; a caller alone holds it), is no way in, and the value is freed: 60000 for 60236 at sixty thousand rounds, at the default level. Written as the escape log read by the site; it costs bytes the numeric cases must not pay, and its battery is red: in work.
+- A neighbouring gap, untested: an i32 local derived from a raw-kind local that is dead at the loop's top does not root its source.
+- Why the stub chain's test cleared with `specializeLoops` or `intNarrow` off was not traced.
+
+### The check
+
+On `2da459f13`, the three commits rebased onto the lane's record (a results file). By hand, before the rebase: the core leg at the default level 8,076 pass; the landing check green against `e13b453ff` on its second run (the first was red for one leg's CPU budget, 1,140 of 1,088 CPU seconds, with two other suites on the machine; the same leg took 981 the second time): two listings moved and are the third commit; 94 of the corpus's 105 cases move at 'speed', 1,870 bytes together, none at 'size'. 84 of them move ten bytes, the kernel's stub arm; ten move 3 to 237 bytes, a cell's mark and forward at their sites. CI on the pushed branch (origin/probe/loops/c74): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262, examples-perf and the small loops green.
+
+Timed on x64 against `e13b453ff`, seven paired rounds (bench-probe 48355009619, 48346254979): the ten cases whose sites changed 0.985 to 1.010 of the base, `async` 1.035 (811 µs against 801); the 84 a geomean of 1.001, `trace` 1.037, `fabrik` 1.031 and `wordcount` 0.918 the widest, in cases whose loops did not change: the runner's noise.
+
+Both tests were run on a tree without their fix and fail there: the cell's with a trap, the chain's with 100001 for 2050677040. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

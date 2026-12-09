@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep a logged stub's forward where its target lies below a compaction's floor (module/core/compact.js; test/compact.js): a function that pushed onto its caller's array in one loop and again in a second answered 100001 for 2050677040 at a hundred thousand elements.
+- Root the cell of a binding closures share at a loop's compaction (src/optimize/loop-compact.js, src/compile/active-function.js; test/compact.js): a loop calling a closure named before it is defined lost the Map that closure's calls grew, and the bench's `jz` case trapped for it.
 - Read the `this` of a function no call hands a receiver as undefined (jzify/rename.js, jzify/transform.js; test/objects.js): a declaration every mention of which calls it, and a function called where it is written, by ECMA-262 10.2.1.2. `(function f(a) { … }(9))` returned the function uncalled.
 - End a declaration at its body (src/parse.js, src/early-errors.js; test/parser-bugs.js): `function f() {}` followed on a later line by `(function () { … })()` was read as a call of `f` with the second function, which never ran; the same after a class, an async function, an export and a case's declaration, and `if (c) { … }` took a `-y` or a regex on the next line as its own. Empty parentheses are refused (`x = ()` compiled).
 - Give a loop its iterations back where an array's growth may move the array's dynamic properties (src/optimize/arena-rewind.js; test/frame-effects.js): one dynamic property written anywhere in a module (`o[k] = v`) put that move into every growth of an array, and every loop that grew an array of its own then kept each iteration's memory until its function returned.

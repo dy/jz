@@ -2203,3 +2203,17 @@ af28c8fa0          test/test262-builtins.js and the README (`arguments` is an ar
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c74 landing (2026-12-09)
+
+```
+20a246cad c74      compile/active-function.js, optimize/loop-compact.js, wat/assemble/stdlib-pull.js (a site roots a cell);
+879a659d7          module/core/compact.js `__gc_update` (a logged stub's chain), test/compact.js, test/compact-stress.js;
+2da459f13          the listings. Pushed as origin/probe/loops/c74. Deleted with its worktree.
+          c75      local and origin/probe/loops/c75, two commits on the land-c74 branch before its rebase: a site reads the
+                   escape log (emit/control-flow.js `logScope`, module/core/reach.js `__log_open`, compact.js `__gc_begin`,
+                   analyze/frame-effects.js `logLoops`/`callsUnnamed`). Its battery is red (nine jobs) and forty cases of
+                   the corpus grow 0.5 to 3.3 KB: in work, not to land as it stands. Rebase on main before anything.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
