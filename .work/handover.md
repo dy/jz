@@ -2175,3 +2175,15 @@ f21d7caa9 c71      an index in a name of the round; bench/_loops/flip.mjs.
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c72 landing (2026-12-09)
+
+```
+4a5466764 c72      optimize/arena-rewind.js `loopFlag`; test/frame-effects.js.
+                   Pushed as origin/probe/loops/c72. Deleted with its worktree `dyn`.
+          fthis    local, one commit on the land-c71 head: jzify/rename.js `receiverless` (the `this` of a function no call hands
+                   a receiver), jzify/transform.js (a named function called inside its parentheses), test/objects.js.
+                   The next landing.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

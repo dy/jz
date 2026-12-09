@@ -8321,6 +8321,33 @@ bench/_loops/flip.mjs: a prefix of a 64-element array reversed in place, 64 reve
 
 On `8ffdd0694`. By hand: the core leg at the default level 8,071 pass on the first commit; the landing check green on the head (no listing moved); fourteen programs of such loops against Node at seven levels over ends in and out of the length (63,210 runs, no difference). Level 0, the armed level 3, the self gate, and the core on the last two commits were not run by hand: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main; `self-compile`, `test262` and `examples-perf` green.
 
+## The land-c72 landing: a loop keeps its iterations' release beside a dynamic property written elsewhere (2026-12-09)
+
+One commit, the integrator's, on `241af6e23` (the land-c71 head): `4a5466764`. Phases 12 and 14 (the memory method).
+
+### What it was
+
+land-c67 named storage's 697 MB: a dynamic property write in the module (there, in a function no call reached) puts a move of dynamic properties into every growth of an array (module/array.js `needsArrayDynMove`, `__dyn_move` in `__arr_grow`), the move writes the module's table of them, and a loop that restores the heap at every iteration may run nothing that writes a global that is no scratch (optimize/arena-rewind.js `tapeUnsafeIn`): the link dropped the rewind of every loop that grew an array. land-c67 removed that program's write; the rule stood, for every program that writes one dynamic property anywhere. A loop of forty pushes into an array of its own, 20,000 rounds, beside `export let tag = (o, k, v) => { o[k] = v; return o[k] }`: 272 pages, where 17 with no such write.
+
+### What landed
+
+- **A growth's call of the move is no reason against a loop's iterations** (optimize/arena-rewind.js `loopFlag`: the flag as a loop asks it, a callee's `tapeFlag` with that one edge left out). The move writes the table only for an array the table names. An array older than the loop that grows in it is an escape of the iteration the census sees, and the loop is asked no rewind: the guarantee today's rewinds already stand on in a module with no dynamic write, where the growth passes the tape. An array an iteration made is named there only by a kernel that writes the table in the same iteration (`o[k] = v` on it by the table's path, a shift of one with properties, `Object.create` of an array), each a reason of its own in the loop. So in a loop with no other reason the call writes nothing. The frames and the releases that read the flag read the move's lowering as before; a call of the move from anywhere but a growth is judged as it was.
+- test/frame-effects.js "a loop that grows arrays of its own gives its iterations back beside a dynamic write elsewhere": 20,000 rounds in the memory of 10, no iteration kept for the move; five programs where the table does name an array (older arrays with properties a shift filed there, grown in the loop, through a call and after it; an iteration's own array given properties and shifted; sixty such arrays read back after the loops) against Node. It passes with freed memory overwritten (`JZ_DEBUG_POISON=1`) and fails on the land-c71 head at the memory.
+
+### The owner's two rulings (2026-12-09)
+
+- **Node's `Buffer` is the host's.** The second set's fasta-node-3 (15.665 of V8) and fastaredux-node-2 (21.625) are entered open with their cause, named by measurement in land-c70's record: their output is stored a byte at a time into `Buffer.allocUnsafe(…)`, a host object, every byte a call out of the module (the same bytes into a host Buffer 68.7 times Node, into a `Uint8Array` 1.26). jz implements no `Buffer`.
+- **The `this` of a function every mention of which calls it is to be read as undefined** (it is, by ECMA-262 10.2.1.2, in a module's strict code): what the lane's fasta-node-2 needs, a script stood as a function's body. Written on a branch of its own, the next landing; test262's files that read such a `this` as a sloppy script's global object go to the runner's ledger with that reason.
+
+### Not done
+
+- A loop that does have another reason of the flag's kind (a callee that may lower it on a path it rarely takes) still loses its rewind whole: it could read the flag as a frame does and keep the iterations no escape reached.
+- Found on the way, on land-c71 too: `Object.create(a)` of an array a shift has moved, then a push on the copy, answers 2 for 3, 21 for 31 with a property, and traps in a loop of forty pushes. module/object.js copies the word sixteen bytes below the source's elements, which after a shift is no property word.
+
+### The check
+
+On `4a5466764`. By hand: the core leg at the default level 8,070 pass (on the commit before its rebase onto land-c71, the same change); the new test with freed memory overwritten; the landing check green against the land-c71 head: no listing moved, and no case of the corpus moves a byte, so there is no time of the corpus to read. Level 0, the armed level 3 and the self gate were not run by hand: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main; `self-compile`, `test262` and `examples-perf` green; the loop probe (48294522867, an EPYC 9V45) between 0.95 and 1.086 over 128 rows, its ends all in one set's sub-nanosecond loops and both ways, a set that compiles to the same bytes in both trees.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
