@@ -8348,6 +8348,40 @@ land-c67 named storage's 697 MB: a dynamic property write in the module (there, 
 
 On `4a5466764`. By hand: the core leg at the default level 8,070 pass (on the commit before its rebase onto land-c71, the same change); the new test with freed memory overwritten; the landing check green against the land-c71 head: no listing moved, and no case of the corpus moves a byte, so there is no time of the corpus to read. Level 0, the armed level 3 and the self gate were not run by hand: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main; `self-compile`, `test262` and `examples-perf` green; the loop probe (48294522867, an EPYC 9V45) between 0.95 and 1.086 over 128 rows, its ends all in one set's sub-nanosecond loops and both ways, a set that compiles to the same bytes in both trees.
 
+## The land-c73 landing: a declaration ends at its body, and the `this` of a function no call hands a receiver (2026-12-09)
+
+Three commits, the integrator's, on `23a2585e0` (the lane's record on the land-c72 head): `e71ce3166`, `f0bf3a2ea`, `af28c8fa0`. Phases 13 (what compiles) and 12 (the held-out lane's refused program).
+
+### What it was
+
+The owner's ruling of land-c72: the `this` of a function every mention of which calls it reads as undefined. Writing it showed two faults older than it.
+
+- **The parser read a declaration and the statement after it as one expression.** `function f() {}`, a blank line, `(function (x) { … })('outer')` came out as `f(function (x) { … })('outer')`: a call of `f` with the second function as its argument. The `()` lowering in jzify then bound `f` and called it, and the second function's body never ran. A script's commonest shape, a declaration followed by the function it calls where it is written, compiled and silently did nothing; two test262 files of that shape (block-scope/leave/verify-context-in-for-loop-block.js, …-in-labelled-block.js) passed for it. The same reading after a class, a generator, an async function, an `export`ed declaration and a case's declaration, before a `[` (`function f() {}`, a line, `[1, 2].forEach(g)` indexed `f`), and for any statement that ended before a sign: `if (c) { … }`, a line, `-y` was `(if …) - y`, and a regex there threw "Unterminated regex". src/early-errors.js held a comment that the merge was "handled downstream".
+- **`(function f(a) { … }(9))` returned the function uncalled**: the parentheses alone were read as a call of what they hold, and the call inside them as the function.
+
+### What landed
+
+- **A declaration ends at its body** (src/parse.js `declared`, `startsStatement`, `atWord`, `heads`/`headAt`). `function` and `class` declare where a statement starts, with a name, and after `export` and `export default`, there without one too (§16.2.3); `async` hands its place on to the `function` after it. Nothing goes on from a declaration: what follows is the next statement, or refused (`function f() {}.call()`, `function f() {} * 2`). A statement that ended takes no `(`, `[`, sign or `/` either. An expression goes on as it did: after `=`, a unary, `return`, in an argument, an element, a property, a template's `${}`. The `let`/`const`/`var` and class wrappers read through the same helper.
+- **Empty parentheses are an early error** (src/early-errors.js, §13.2.9): the split leaves them behind `function f() {}()`, and `x = ()`, `f(())` and `if (()) {}` compiled on the land-c72 head. Outside a generator `yield(…)` is a call of a function so named, its parentheses the call's.
+- **The `this` of a function no call hands a receiver is undefined** (jzify/rename.js `receiverless`, applied in jzify/index.js after the module's own): a declaration every mention of which calls it (never `new f`, `f.call`, a value handed on, an export), and a function called where it is written, by ECMA-262 10.2.1.2 in a module's strict code, through its arrows; a function or a method nested in it keeps its own. A member of that `this` (`this.x`) is refused as it was: it throws wherever it runs. The lane's driver stands a script as `function __program() { … }`, and a script's `(function main(n) { … }).call(this, n)` was refused there.
+- **A named function called inside its parentheses is called** (jzify/transform.js).
+- Two test262 files that read a sloppy function's `this` as the global object (function-code/10.4.3-1-81-s.js, 10.4.3-1-81gs.js, `flags: [noStrict]`) go to the runner's ledger with that reason, by the owner's ruling.
+- **`arguments` is an array**, stated in the README where behaviour differs, and test262's built-ins/Array/isArray/15.4.3.2-1-13.js entered in the built-ins ledger for it: the file calls `(function fun() { arg = arguments }(1, 2, 3))`, which came back uncalled, so it passed with `arguments` never read.
+- test/parser-bugs.js "a declaration ends at its body, and a statement that ended takes no sign": thirty parses, eight programs against Node, nine refusals. test/objects.js "jzify: the this of a function no call hands a receiver is undefined", "jzify: a named function called inside its parentheses is called". Each fails with its fix taken out.
+
+### Not done
+
+- A bare block then a sign (`{}`, a line, `+1`) still reads as a sum: a block and an object literal are told apart only in prepare.
+- `l: function f() {}`, a line, `(1)` is still one expression (sloppy code only).
+- `let h = () => function () {}`, a line, `(1)` is refused ("function expression cannot start a statement"); it is valid, the arrow returning the call.
+- A sloppy script's `this` (the global object) stays out of scope: jz compiles modules.
+
+### The check
+
+On `af28c8fa0`. By hand: the core leg at the default level 8,075 pass (on the first two commits; the third touches a ledger and the README); test262's language run 4,184 pass (4,145 on the land-c72 head), no in-scope failure, no accepted negative; its built-ins run 908 pass, no failure, on the three; the landing check green against `23a2585e0` on the three: no listing moved, and no case of the corpus moves a byte, so there is no time of the corpus to read. CI on the first two commits (origin/probe/loops/c73): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile and examples-perf green; test262's language slices green and its built-ins job red for the one file the third commit enters. The third commit's battery is main's, on this push. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
+The first run of the language suite on the branch failed two files the `this` rule could not explain (block-scope/leave/verify-context-in-for-loop-block.js, …-in-labelled-block.js: "is not a function"): they are what showed the parser's reading, and they pass now with the second function run. A later run failed generators/yield-as-generator-declaration-binding-identifier.js on the new empty-parentheses error (`iter = yield()`, a call of a generator named `yield`): the early error now reads such parentheses as the call's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

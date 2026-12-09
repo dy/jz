@@ -2187,3 +2187,19 @@ f21d7caa9 c71      an index in a name of the round; bench/_loops/flip.mjs.
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c73 landing (2026-12-09)
+
+```
+e71ce3166 c73b     src/parse.js `declared` (a declaration ends at its body), src/early-errors.js (empty parentheses),
+f0bf3a2ea          test/parser-bugs.js; jzify/rename.js `receiverless`, jzify/transform.js, test/objects.js, test/test262.js;
+af28c8fa0          test/test262-builtins.js and the README (`arguments` is an array).
+                   The first two pushed as origin/probe/loops/c73. Deleted with its worktree.
+          c74      local, two commits on f0bf3a2ea, the next landing: a compaction site roots the cell of a binding closures
+                   share (compile/active-function.js, optimize/loop-compact.js; the bench's `jz` case trapped for it and runs
+                   with it), and a logged stub keeps its forward to another below the floor (module/core/compact.js
+                   `__gc_update`; a callee pushing onto its caller's array in two loops answered wrong at 100,000 elements).
+                   A third fault of optimize/forward-checked.js compiled by jz under the stress form is open.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
