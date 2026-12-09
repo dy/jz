@@ -18,7 +18,7 @@ import { createSwitchLowering, normalizeCaseBody } from './switch.js'
 import { createClassLowering, foldPseudoClassical, foldPrototypeStores } from './classes.js'
 import { hoistVars, prependDecls } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
-import { renameThis } from './rename.js'
+import { renameThis, receiverless } from './rename.js'
 import { createArgumentsLowering } from './arguments.js'
 import { createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn } from './generators.js'
@@ -734,7 +734,9 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // A module's own `this` is undefined (ECMA-262 16.2.1.6.4: a module's environment binds it so), in its
   // statements and through its arrows: `(function main(n) { … }).call(this, n)`, a script's last line.
   // A member of it (`this.x`) throws wherever it runs: it stays the name prepare refuses, with what to write.
-  ast = renameThis(forUsing(ast), (member) => member ? 'this' : [null, undefined])
+  // So is the `this` of a function no call hands a receiver (jzify/rename.js receiverless).
+  const noReceiver = (member) => member ? 'this' : [null, undefined]
+  ast = receiverless(renameThis(forUsing(ast), noReceiver), noReceiver)
   activeBuiltinScope = null
   builtinScopes = buildBuiltinScopes(ast)
   // Module-scope `const K = 'str'` bindings — lets class lowering fold computed

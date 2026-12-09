@@ -542,8 +542,12 @@ export function createTransform(opts) {
           if (w) return ['()', transform(callee), w]
         }
       }
-      if (Array.isArray(callee) && callee[0] === '()' && Array.isArray(callee[1]) && callee[1][0] === 'function' && callee[1][1]) {
-        const [, name, params, body] = callee[1]
+      // (a call of a named function written there, its parentheses around the function or around the call:
+      // `(function f() {…})(x)`, `(function f() {…}(x))`. A node of one operand is the parentheses alone, no call:
+      // read as one, the second form's call was taken for the function and the function came back uncalled.)
+      const written = Array.isArray(callee) && callee[0] === '()' && callee.length === 2 ? callee[1] : callee
+      if (rest.length && Array.isArray(written) && written[0] === 'function' && written[1]) {
+        const [, name, params, body] = written
         const [p2, b2] = lowerArguments(params, functionBodyBlock(body))
         // `(function name(){…})(args)` — the named binding must be lowered as a
         // self-contained EXPRESSION (it can sit in concise-arrow-body / argument

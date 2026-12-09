@@ -1959,8 +1959,48 @@ test('jzify: a module\'s own this is undefined', () => {
   // a target that is `this` is an early error (test262 expressions/postfix-increment/this.js and its three kin): no value to read
   for (const src of ['this++', 'this--', '++this', '--this', 'this = 1', 'this += 1', 'for (this in {}) ;', 'for (this of []) ;'])
     throws(() => compile(src + '\nexport let _run = () => 1', { jzify: true }), undefined, src)
-  // a function called as one keeps its own, refused as it was
-  throws(() => compile(`function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f()`, { jzify: true }), /`this` not supported/, 'a function\'s own')
+})
+
+// A function no call hands a receiver runs with none: a declaration every mention of which calls it,
+// and a function called where it is written. In a module's strict code its own `this` is undefined
+// (ECMA-262 10.2.1.2), through its arrows; a function or an object's method nested in it keeps its
+// own. The held-out lane stands a script as the body of such a function (`function __program() { … }`,
+// scripts/heldout.mjs), and a script's `(function main(n) { … }).call(this, n)` was refused there.
+test('jzify: the this of a function no call hands a receiver is undefined', () => {
+  for (const [name, src] of [
+    ['a function only called', `function main(n) { return this === undefined ? n : -1 }\nexport let _run = () => main(5)`],
+    ['one that calls itself', `function down(n) { return n === 0 ? (this === undefined ? 1 : 0) : down(n - 1) }\nexport let _run = () => down(3)`],
+    ['a script stood as a function\'s body', `function __program() { let out = 0; (function main(n) { out = n * 2 }).call(this, 21); return out }\nexport let _run = () => __program() + __program()`],
+    ['a function written and called', `export let _run = () => (function () { return this === undefined ? 7 : 0 })()`],
+    ['a named one, called outside its parentheses', `export let _run = () => (function f(a) { return this === undefined ? a : 0 })(9)`],
+    ['a named one, called inside them', `export let _run = () => (function f(a) { return this === undefined ? a : 0 }(9))`],
+    ['a declaration in a function', `export let _run = () => { function inner() { return typeof this } return inner() }`],
+    ['an arrow in it reads it', `function outer() { const a = () => this; return a() === undefined ? 1 : 0 }\nexport let _run = () => outer()`],
+    ['a method nested in it keeps its own', `function outer() { const o = { v: 4, m() { return this.v } }; return o.m() + (this === undefined ? 10 : 0) }\nexport let _run = () => outer()`],
+  ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
+  // a function some mention hands on, binds a receiver to or constructs may run with one: refused as it was;
+  // so is a member of a `this` that is undefined, which throws wherever it runs
+  for (const [name, src] of [
+    ['handed on as a value', `function f() { return this === undefined ? 1 : 2 }\nconst g = f\nexport let _run = () => g()`],
+    ['called by call', `function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f.call(undefined)`],
+    ['constructed too', `function F() { return this === undefined ? 1 : 2 }\nexport let _run = () => { F(); return typeof new F() }`],
+    ['exported', `export function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f()`],
+    ['its name another scope\'s too', `function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => { const o = { f: 3 }; return f() + o.f }`],
+    ['a member of its this', `function f() { return this.x }\nexport let _run = () => f()`],
+  ]) throws(() => compile(src, { jzify: true }), /`this` not supported/, name)
+})
+
+// A named function called where it is written, the parentheses around the call: `(function f(a) { … }(9))`.
+// The parentheses alone were read as a call of what they hold, the call inside them as the function, and the
+// function came back uncalled.
+test('jzify: a named function called inside its parentheses is called', () => {
+  for (const src of [
+    `export let _run = () => (function f(a) { return a + 1 }(9))`,
+    `export let _run = () => (function f(a) { return a + 1 })(9)`,
+    `export let _run = () => (function (a) { return a + 1 }(9))`,
+    `export let _run = () => (function fact(n) { return n < 2 ? 1 : n * fact(n - 1) }(5))`,
+    `export let _run = () => { const v = (function f() { return 3 }()); return v * 2 }`,
+  ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), src.slice(21))
 })
 
 // What spells the word and reads no receiver stays as written: a string's text, a key in brackets, a

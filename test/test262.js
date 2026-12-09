@@ -290,6 +290,10 @@ const LEGACY_LANG_LIMITATIONS = new Map([
   ['test/language/statements/variable/S14_A1.js', 'var hoisting from if/else branches / use-before-init'],
   // (a script's `this` is its global object, whose properties its `var`s are; jz compiles modules, whose own `this` is undefined)
   ['test/language/statements/variable/S12.2_A9.js', 'the script global object read as `this`'],
+  // (a sloppy function called with no receiver runs with the global object; jz compiles modules, whose functions
+  // are strict, and reads the `this` of one no call hands a receiver as undefined: jzify/rename.js receiverless)
+  ['test/language/function-code/10.4.3-1-81-s.js', 'a sloppy function\'s `this` read as the global object'],
+  ['test/language/function-code/10.4.3-1-81gs.js', 'a sloppy function\'s `this` read as the global object'],
   // Scope-chain / execution-context semantics jz does not model.
   ['test/language/function-code/S10.4_A1.1_T1.js', 'fresh execution context per call'],
   ['test/language/identifier-resolution/S10.2.2_A1_T1.js', 'scope-chain identifier resolution'],

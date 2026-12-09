@@ -115,6 +115,46 @@ function renameThisNode(node, to) {
   return node.map((n, i) => i || Array.isArray(n) ? renameThis(n, to) : n)
 }
 
+// A function no call hands a receiver: a declaration every mention of which calls it (`f(…)`: never
+// `new f`, `f.call`, a value handed on, an export), and a function called where it is written
+// (`(function () { … })()`). In a module's strict code such a call binds no receiver (ECMA-262 10.2.1.2
+// OrdinaryCallBindThis): the function's own `this` is undefined, read as `to` reads the module's.
+// A mention is the name spelled anywhere but as a property or in a literal: one too many counted
+// (a key, a label, another scope's binding of the name) only leaves a function as it was.
+const spelled = (node, name) => node === name ? 1 : !Array.isArray(node) || node[0] == null || node[0] === 'str' || node[0] === '//' ? 0
+  : node.reduce((n, c, i) => n + (i === 0 || i === 2 && (node[0] === '.' || node[0] === '?.') ? 0 : spelled(c, name)), 0)
+const declares = (n) => Array.isArray(n) && n[0] === 'function' && typeof n[1] === 'string' && n[1] !== ''
+// (a declaration stands as a statement: in a list or a block, or as the one statement of a function's body)
+const statementOf = (parent, i) => parent == null || parent[0] === ';' || parent[0] === '{}' || (parent[0] === 'function' || parent[0] === 'function*') && i === 3
+export function receiverless(ast, to) {
+  const decls = new Map(), calls = new Map()
+  const count = (m, k) => m.set(k, (m.get(k) ?? 0) + 1)
+  const census = (n, parent, i) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '//') return
+    if (declares(n) && statementOf(parent, i)) count(decls, n[1])
+    if (n[0] === '()' && n.length === 3 && typeof n[1] === 'string' && parent?.[0] !== 'new') count(calls, n[1])
+    for (let j = 1; j < n.length; j++) census(n[j], n, j)
+  }
+  census(ast, null, 0)
+  const only = new Set()
+  for (const [name, d] of decls) if (spelled(ast, name) === d + (calls.get(name) ?? 0)) only.add(name)
+  const own = (f) => usesThis(f[2]) || usesThis(f[3]) ? withLoc([f[0], f[1], renameThis(f[2], to), renameThis(f[3], to)], f) : f
+  // (a function called where it is written, its name no value of its own body's)
+  const written = (c) => Array.isArray(c) && c[0] === '()' && c.length === 2 ? written(c[1]) : Array.isArray(c) && c[0] === 'function' && (!c[1] || !spelled([';', c[2], c[3]], c[1])) ? c : null
+  const walk = (n, parent, i) => {
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '//') return n
+    let out = n
+    for (let j = 1; j < n.length; j++) { const c = walk(n[j], n, j); if (c !== n[j]) { if (out === n) out = withLoc(n.slice(), n); out[j] = c } }
+    if (declares(out) && statementOf(parent, i) && only.has(out[1])) return own(out)
+    if (out[0] === '()' && out.length === 3 && parent?.[0] !== 'new') {
+      const f = written(out[1])
+      if (f) { const g = own(f); if (g !== f) { const put = (c) => c === f ? g : withLoc(['()', put(c[1])], c); out = withLoc(['()', put(out[1]), out[2]], out) } }
+    }
+    return out
+  }
+  return walk(ast, null, 0)
+}
+
 /** How many times `name` stands as an identifier in the tree (a shorthand property counts once). */
 export const occurs = (node, name, stmt = true) => {
   let n = 0
