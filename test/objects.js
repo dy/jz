@@ -1931,28 +1931,31 @@ test('jzify: object method can call sibling method through this', () => {
   is(exports._run(), 6)
 })
 
-// An arrow binds no `this`: a property that is one reads the `this` of where the object is made,
-// here the module's, which is undefined (ECMA-262 16.2.1.6.4), so the read throws as JS does.
-// (It was refused: "`this` not supported".)
-test('jzify: an arrow property reads the `this` of where its object is made, never the object', () => {
-  const src = `export let _run = () => {
+test('jzify: object arrow property keeps lexical this unsupported', () => {
+  let msg = ''
+  try {
+    compile(`export let _run = () => {
       const box = { value: 1, read: () => this.value }
-      try { return box.read() } catch (e) { return e instanceof TypeError ? -1 : -2 }
-    }`
-  is(run(src, { jzify: true })._run(), oracle(src)._run(), 'the module\'s undefined, as JS reads it')
+      return box.read()
+    }`, { jzify: true })
+  } catch (e) { msg = e.message }
+  ok(msg.includes('`this` not supported'), 'lexical arrow this is not receiver-bound')
 })
 
 // A module's own `this` is undefined, in its statements and through its arrows; a function and a
 // class bind their own. A script's last line, `(function main(n) { … }).call(this, n)`, is the
-// shape (a program of the held-out lane's second set was refused for it).
+// shape (a program of the held-out lane's second set was refused for it). A member of it would
+// throw wherever it ran, and stays refused with what to write instead.
 test('jzify: a module\'s own this is undefined', () => {
   for (const [name, src] of [
     ['handed to call', `let out = 0;\n(function main(n) { out = n * 2 }).call(this, 21)\nexport let _run = () => out`],
     ['compared', `export let _run = () => (this === undefined ? 1 : 0) + (typeof this === 'undefined' ? 10 : 0) + (this == null ? 100 : 0)`],
     ['a default', `const f = (a = this) => a === undefined ? 1 : 0\nexport let _run = () => f()`],
     ['through two arrows', `const f = () => () => this\nexport let _run = () => f()() === undefined ? 1 : 0`],
-    ['a member of it', `let r; try { r = this.x } catch (e) { r = e instanceof TypeError ? -1 : -2 }\nexport let _run = () => r`],
+    ['an optional member of it', `export let _run = () => this?.x === undefined ? 1 : 0`],
   ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
+  for (const src of [`export let _run = () => this.x`, `const k = 'x'\nexport let _run = () => this[k]`, `export let _run = () => this.m()`])
+    throws(() => compile(src, { jzify: true }), /`this` not supported/, src.split('\n').pop())
   // a function called as one keeps its own, refused as it was
   throws(() => compile(`function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f()`, { jzify: true }), /`this` not supported/, 'a function\'s own')
 })

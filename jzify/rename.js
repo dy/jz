@@ -96,13 +96,15 @@ export function usesThis(node) {
   for (let i = Array.isArray(op) ? 0 : 1; i < node.length; i++) if (usesThis(node[i])) return true
   return false
 }
-/** `node` with that `this` read as `to`: a name, or what makes the node of each read. What a node
- *  rewrites to stands at its source position (ast.js withLoc). */
+/** `node` with that `this` read as `to`: a name, or what makes the node of each read, told whether
+ *  the read is of a member of it (`this.x`, `this[k]`: what throws where `this` is undefined). What a
+ *  node rewrites to stands at its source position (ast.js withLoc). */
 export function renameThis(node, to) { return withLoc(renameThisNode(node, to), node) }
 function renameThisNode(node, to) {
-  if (node === 'this') return typeof to === 'function' ? to() : to
+  if (node === 'this') return typeof to === 'function' ? to(false) : to
   if (!Array.isArray(node) || noThis(node[0])) return node
   const op = node[0]
+  if ((op === '.' || op === '[]' && node.length === 3) && node[1] === 'this' && typeof to === 'function') return [op, to(true), op === '.' ? node[2] : renameThis(node[2], to)]
   if (op === '.' || op === '?.') return [op, renameThis(node[1], to), node[2]]
   if (op === ':') return [op, Array.isArray(node[1]) ? renameThis(node[1], to) : node[1], renameThis(node[2], to)]
   if (op === 'get' || op === 'set') return Array.isArray(node[1]) ? [op, renameThis(node[1], to), ...node.slice(2)] : node

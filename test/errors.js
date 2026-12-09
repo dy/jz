@@ -484,7 +484,7 @@ test('error: type error in large expression includes location', () => {
     compile([
       'export let f = () => {',
       '  let x = [1, 2, 3]',
-      '  return x + (this)',  // 'this' is prohibited
+      '  return x + (this.y)',  // a member of a module's `this` is prohibited
       '}',
     ].join('\n'))
   } catch (e) { error = e }

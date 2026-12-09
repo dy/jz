@@ -733,7 +733,8 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   names.reset()
   // A module's own `this` is undefined (ECMA-262 16.2.1.6.4: a module's environment binds it so), in its
   // statements and through its arrows: `(function main(n) { … }).call(this, n)`, a script's last line.
-  ast = renameThis(forUsing(ast), () => [null, undefined])
+  // A member of it (`this.x`) throws wherever it runs: it stays the name prepare refuses, with what to write.
+  ast = renameThis(forUsing(ast), (member) => member ? 'this' : [null, undefined])
   activeBuiltinScope = null
   builtinScopes = buildBuiltinScopes(ast)
   // Module-scope `const K = 'str'` bindings — lets class lowering fold computed
