@@ -212,10 +212,16 @@ const guarded = (list, run) => {
 //     for (let i = 0; i < h1; i++) { let i2 = i | 0, j2 = (k1 - i) | 0; const t = a1[i2]; a1[i2] = a1[j2]; a1[j2] = t }
 //   } else for (…) { … }
 const literal = (e) => isArr(e) && e[0] == null && Number.isInteger(e[1]) && Math.abs(e[1]) <= 0x7fffffff
-// (linear in each name: sums and differences of names and integers, a product by a literal)
+// (linear in each name: sums and differences of names and integers, a product by a literal small
+// enough that every partial sum of words is an exact Number)
+const factor = (e) => literal(e) && Math.abs(e[1]) <= 0x100000
 const linear = (e) => typeof e === 'string' || literal(e) || isArr(e) && (
   (e[0] === '+' || e[0] === '-') && e.length === 3 && linear(e[1]) && linear(e[2]) ||
-  e[0] === '*' && e.length === 3 && (literal(e[1]) && linear(e[2]) || linear(e[1]) && literal(e[2])))
+  e[0] === '*' && e.length === 3 && (factor(e[1]) && linear(e[2]) || linear(e[1]) && factor(e[2])))
+// The counter's multiple in a linear index: which way the index moves as the counter steps.
+const slope = (e, i) => e === i ? 1 : typeof e === 'string' || literal(e) ? 0
+  : e[0] === '+' ? slope(e[1], i) + slope(e[2], i) : e[0] === '-' ? slope(e[1], i) - slope(e[2], i)
+  : literal(e[1]) ? e[1][1] * slope(e[2], i) : slope(e[1], i) * e[2][1]
 const subst = (e, map) => typeof e === 'string' ? map.get(e) ?? e : isArr(e) && e[0] != null ? e.map((c, i) => i ? subst(c, map) : c) : e
 const lifted = (loop, view, held, counted) => {
   const [, init, test, step, body] = loop
@@ -262,7 +268,11 @@ const lifted = (loop, view, held, counted) => {
   const words = new Map([...stable].map(n => [n, fresh(n, 'rw')]))
   const last = test[0] === '<' ? ['-', bound, [null, 1]] : bound
   const terms = [...stable].map(n => ['===', n, ['|', n, [null, 0]]])
-  for (const k of keys) for (const at of [from, last]) { const e = subst(k, new Map([[i, at]])); terms.push(['>=', copyNode(e), [null, 0]], ['<', copyNode(e), length]) }
+  // (an index that rises with the counter is least where the counter starts and most at its last value; one that falls, the reverse)
+  for (const k of keys) {
+    const up = slope(k, i) >= 0, at = (v) => copyNode(subst(k, new Map([[i, v]])))
+    terms.push(['>=', at(up ? from : last), [null, 0]], ['<', at(up ? last : from), length])
+  }
   const twins = new Map(keys.map(k => [indexKey(k), fresh(typeof k === 'string' ? k : base, 'rk')]))
   const cells = keys.map(k => { const d = noted(loop, ['=', twins.get(indexKey(k)), ['|', subst(k, words), [null, 0]]]); d.lo = 0; d.hi = ARRAY_TOP; d.bound = array; return d })
   const copy = (n) => {
@@ -279,7 +289,12 @@ const lifted = (loop, view, held, counted) => {
   const slow = noted(loop, ['{}', noted(loop, [';', loop])])
   slow.asWritten = true
   const guard = noted(loop, ['if', and(terms), fast, slow])
-  return noted(loop, ['{}', noted(loop, [';', noted(loop, ['const', noted(loop, ['=', array, copyPath(recv)]), noted(loop, ['=', length, ['.', array, 'length']])]), guard])])
+  const out = noted(loop, ['{}', noted(loop, [';', noted(loop, ['const', noted(loop, ['=', array, copyPath(recv)]), noted(loop, ['=', length, ['.', array, 'length']])]), guard])])
+  // (the loop as written is the other arm whole: its run takes no guard of its own a round, which would fail
+  // where this one did, and a third copy of the body is what a large function has no room for. Marked last:
+  // a node made from it takes its marks.)
+  loop.elementRun = true
+  return out
 }
 
 /** Whether some statement list of the program holds two accesses of one array at names in one stretch of plain statements: the summary is taken again only then. */
