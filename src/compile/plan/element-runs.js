@@ -223,8 +223,22 @@ const lifted = (loop, view, held, counted) => {
   // (an end: a name, an integer, or what computes of such, `h >> 1`, read in the guard and where the loop starts)
   const i = init[1][1], from = init[1][2], end = (e) => typeof e === 'string' ? e !== i : literal(e) || computed(e) && !namesOf(e, new Set()).has(i)
   if (!end(from) || !isArr(test) || (test[0] !== '<' && test[0] !== '<=') || test[1] !== i || !end(test[2]) || !isUnitIncrement(step, i)) return null
-  const block = isArr(body) && body[0] === '{}' ? body[1] : body, stmts = isArr(block) && block[0] === ';' ? block.slice(1) : [block]
-  if (!stmts.length || !stmts.every(plain)) return null
+  const block = isArr(body) && body[0] === '{}' ? body[1] : body, written_ = isArr(block) && block[0] === ';' ? block.slice(1) : [block]
+  if (!written_.length || !written_.every(plain)) return null
+  // An index held in a name the round declares once (`const j = k - i`) is what the name computes: the
+  // accesses are read at the sum itself, over the counter and the names the body leaves alone.
+  const consts = new Map()
+  for (const st of written_) if (st[0] === 'const') for (let d = 1; d < st.length; d++) if (isArr(st[d])) consts.set(st[d][1], st[d][2])
+  const computes = (e, depth = 0) => typeof e === 'string' ? consts.has(e) && depth < 4 ? computes(consts.get(e), depth + 1) : e
+    : isArr(e) && e[0] != null ? e.map((c, j) => j ? computes(c, depth) : c) : e
+  const atSums = (n) => {
+    if (!isArr(n) || n[0] == null || n[0] === 'str') return n
+    const c = copyNode(n)
+    for (let j = 1; j < (n[0] === '.' ? 2 : n.length); j++) c[j] = atSums(n[j])
+    if (n[0] === '[]' && n.length === 3 && typeof n[2] === 'string' && consts.has(n[2]) && linear(computes(n[2]))) c[2] = computes(n[2])
+    return c
+  }
+  const stmts = consts.size ? written_.map(atSums) : written_
   const list = [';', ...stmts]
   const run = runIn(list, 1, stmts.length, view, held, (n) => n === i || counted(n))
   if (!run || !run.array) return null
@@ -233,14 +247,15 @@ const lifted = (loop, view, held, counted) => {
   for (const st of stmts) { declaredBy(st, written); if (ASSIGN_OPS.has(st[0]) && typeof st[1] === 'string') written.add(st[1]) }
   const bound = test[2], stable = new Set()
   for (const e of [from, bound]) for (const n of namesOf(e, new Set())) { if (written.has(n)) return null; stable.add(n) }
-  for (const k of run.keys) {
+  const keys = run.keys
+  for (const k of keys) {
     if (!linear(k)) return null
     for (const n of namesOf(k, new Set())) if (n !== i) { if (written.has(n)) return null; stable.add(n) }
   }
   // (a number or nothing, `k = a[0]` of an array that may be empty: the guard's `k === (k | 0)` runs no code on either, and fails on nothing)
   const number = (n) => { const kind = view.kindOfExpr(n); return !!kind && tagOf(core(kind)) === K.NUMBER }
   if (![...stable].every(number) || !preservesLoopBounds(list, view, [rootOf(run.recv), ...stable, i])) return null
-  const { recv, keys, nodes } = run
+  const { recv, nodes } = run
   const fresh = (name, tag) => `${name}${T}${tag}${freshId(ctx)}`, base = rootOf(recv)
   const array = fresh(base, 'ra'), length = fresh(base, 'rn')
   // the names the guard holds to int32s, under words of the arm

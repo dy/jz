@@ -164,6 +164,7 @@ const LIFTED = {
   'a flip to an inclusive bound': counted(`for (let i = 0; i <= h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`),
   'a flip from a name': counted(`const lo = h >> 1\n  for (let i = lo; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`),
   'a flip whose rounds grow the array': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k + i]; a[k + i] = t }`),
+  'an index in a name of the round': counted(`for (let i = 0; i < h; i++) { const j = k - i, t = a[i]; a[i] = a[j]; a[j] = t }`),
   'a second name of the array': counted(`for (let i = 0; i < h; i++) { const t = b[i]; a[i] = a[k - i]; a[k - i] = t }`, `const b = a`),
   'holes in it': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`, `a[n + 2] = 7`),
   'under a loop that moves the offset': counted(`for (let r = 0; r < 3; r++) { for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t } k = a[0] }`),
@@ -196,9 +197,11 @@ const lifts = (src) => {
 test('element runs: a run in a counted loop is guarded once ahead of it; one whose index the body computes stays guarded a round', () => {
   if (belowOpt(2)) return
   for (const name of ['a flip', 'a flip to an inclusive bound', 'a second name of the array']) is(lifts(LIFTED[name]), 1, `${name}: one guard ahead of the loop`)
-  // an index held in a name the body declares or writes moves as the body says, not as the counter does
-  const kept = counted(`for (let i = 0; i < h; i++) { const j = k - i; const t = a[i]; a[i] = a[j]; a[j] = t }`)
-  is(lifts(kept), 0, 'an index the body declares: no lift')
+  // an index held in a name the round declares once is what the name computes
+  is(lifts(LIFTED['an index in a name of the round']), 1, 'an index in a name of the round: one guard ahead of the loop')
+  // one the body writes moves as the body says, not as the counter does
+  const kept = counted(`for (let i = 0; i < h; i++) { let j = k - i; if (j > 3) j = 3; const t = a[i]; a[i] = a[j]; a[j] = t }`)
+  is(lifts(kept), 0, 'an index the body writes: no lift')
   is(run(kept, { optimize: 'speed' }).go(8, 7, 4), oracle(kept).go(8, 7, 4), 'and it answers')
   // an index that is no sum (a remainder of the counter) keeps its own proof
   is(lifts(counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[(k + i) % 5]; a[(k + i) % 5] = t }`)), 0, 'an index that is no sum: no lift')
