@@ -8270,6 +8270,14 @@ The owner allowed it (2026-12-09): the first contact of each is stored, so each 
 - interval-proof.js `refineAll`: a conjunct whose right side reads a name a later conjunct writes (`i < n && (n = …)`) refines by the name's value after the test. It did before this landing too; not put right here.
 - The plain-array flip loop of fannkuch and the `__dyn_move` rule: next.
 
+### The contact after it, and a correction
+
+Run 48225749225 at `19d802ec6` (the lane's pinned Xeon 6975P-C), every program of the three sets a later measurement of one that has left its set.
+
+- **fasta-node-2 is still refused**, and what this record says of it above is wrong for the lane. The lane's driver stands a Benchmarks Game program as the body of a function (`export function __program() { … }`, scripts/heldout.mjs), so the `this` its last line hands to `call` is that function's own, not the module's. Run as a module, as the test of this landing runs the shape, the program compiles. A function's own `this` where every mention of the function calls it is undefined too, and is not written: the owner's ruling on a plain function's `this` stands (a refusal).
+- Are We Fast Yet: geomean 1.752 over 14 (1.827 on land-c69), 6 past 1.5 (8). storage 1.379 (1.871), permute 1.456 (1.527), sieve 1.458 (1.490), cd 2.301 (2.496), havlak 4.861 (5.415), deltablue 1.526 (1.542), bounce 1.463 (1.463), queens 1.827, towers 2.866, richards 3.581. Which change of this landing moved storage was not looked into.
+- The first Benchmarks Game set as on land-c67 (0.614 over 9; the two fannkuch programs 1.917 and 2.337). The second: fasta-node-3 15.665 and fastaredux-node-2 21.625, as before.
+
 ### The check
 
 On `3b910b2da`. By hand: the core leg at the default level 8,067 of 8,069 on the fourth commit, its two failures test/errors.js's pins of the refusal of `this`, kept by the next commit and rerun with the files beside them (459 pass); the landing check green on `a3ccd8ff6` (no listing moved); test262's language run over the head (4,145 pass, 4,045 negatives refused, none accepted, none failed). Level 0, the armed level 3 and the self gate were not run by hand on the last commits: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main, `self-compile` and `test262` green; `examples-perf` green on `3dde18e82`, the last push it ran on. Three red jobs on the way, each read: test262 on `3dde18e82` (S12.2_A9) and on `be7fea83f` (the four early errors), both put right above; and on `be7fea83f` one job of `test`, test/limits.js's "const declarations at 10000 links, the level off" at a CPU ratio of 6.3 against its 6, which measured on both trees here is the same (2.4 to 3.1) and is green on the head.
