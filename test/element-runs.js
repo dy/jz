@@ -147,3 +147,59 @@ test('element runs: a run that may shrink, bind again or run code stays as writt
   const want = oracle(HEAD + conditional).go()
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(run(HEAD + conditional, { optimize }).go(), want, `an access under a condition, its object missing, at ${optimize}`)
 })
+
+// A run in a counted loop whose indexes are sums of the counter and of names the body leaves alone
+// (`a[i]`, `a[k - i]`: a reversal's two ends, fannkuch's flip) is inside the length on every round where
+// it is at the counter's two ends: the guard stands once ahead of the loop, and the arm's loop holds
+// the cells in place with no growth arm in it. Where an end is outside, the loop runs as written.
+const TAIL = `\n  let s = ''\n  for (let i = 0; i < a.length; i++) s += (i in a ? a[i] : '_') + ','\n  return s + a.length`
+const counted = (body, pre = '') => `export let go = (n, k, h) => {
+  const a = []
+  for (let i = 0; i < n; i++) a.push(i * 3 + 1)
+  ${pre}
+  ${body}${TAIL}
+}`
+const LIFTED = {
+  'a flip': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`),
+  'a flip to an inclusive bound': counted(`for (let i = 0; i <= h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`),
+  'a flip from a name': counted(`const lo = h >> 1\n  for (let i = lo; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`),
+  'a flip whose rounds grow the array': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k + i]; a[k + i] = t }`),
+  'a second name of the array': counted(`for (let i = 0; i < h; i++) { const t = b[i]; a[i] = a[k - i]; a[k - i] = t }`, `const b = a`),
+  'holes in it': counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`, `a[n + 2] = 7`),
+  'under a loop that moves the offset': counted(`for (let r = 0; r < 3; r++) { for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t } k = a[0] }`),
+}
+
+test('element runs: a run in a counted loop answers as the host wherever its ends fall', () => {
+  for (const [name, src] of Object.entries(LIFTED)) {
+    const js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed')) {
+      const m = run(src, { optimize })
+      for (const n of [0, 1, 5, 8]) for (const k of [0, 1, n - 1, n, n + 3, -1, -0, 0.5, NaN, undefined, 40]) for (const h of [0, 1, 2, (k + 1) >> 1, n, n + 2, -1, 1.5, NaN]) {
+        const want = js.go(n, k, h), got = m.go(n, k, h)
+        if (got !== want) ok(false, `${name} at ${optimize}: n = ${n}, k = ${Object.is(k, -0) ? '-0' : k}, h = ${h}: ${got} for ${want}`)
+      }
+    }
+    ok(true, name)
+  }
+})
+
+// (the arms the lift made: a block holding the loop, marked as held, where a run's own guard is an `if`)
+const lifts = (src) => {
+  compileInProcess(src, { optimize: 'speed' })
+  let n = 0
+  const holdsLoop = (node) => Array.isArray(node) && (node[0] === 'for' || node.some(holdsLoop))
+  const walk = (node) => { if (!Array.isArray(node)) return; if (node.elementRun && node[0] === '{}' && holdsLoop(node)) n++; for (const c of node) walk(c) }
+  for (const f of ctx.funcs.list) if (!f.raw && f.body != null) walk(f.body)
+  return n
+}
+
+test('element runs: a run in a counted loop is guarded once ahead of it; one whose index the body computes stays guarded a round', () => {
+  if (belowOpt(2)) return
+  for (const name of ['a flip', 'a flip to an inclusive bound', 'a second name of the array']) is(lifts(LIFTED[name]), 1, `${name}: one guard ahead of the loop`)
+  // an index held in a name the body declares or writes moves as the body says, not as the counter does
+  const kept = counted(`for (let i = 0; i < h; i++) { const j = k - i; const t = a[i]; a[i] = a[j]; a[j] = t }`)
+  is(lifts(kept), 0, 'an index the body declares: no lift')
+  is(run(kept, { optimize: 'speed' }).go(8, 7, 4), oracle(kept).go(8, 7, 4), 'and it answers')
+  // an index that is no sum (a remainder of the counter) keeps its own proof
+  is(lifts(counted(`for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[(k + i) % 5]; a[(k + i) % 5] = t }`)), 0, 'an index that is no sum: no lift')
+})
