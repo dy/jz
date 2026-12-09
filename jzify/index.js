@@ -18,6 +18,7 @@ import { createSwitchLowering, normalizeCaseBody } from './switch.js'
 import { createClassLowering, foldPseudoClassical, foldPrototypeStores } from './classes.js'
 import { hoistVars, prependDecls } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
+import { renameThis } from './rename.js'
 import { createArgumentsLowering } from './arguments.js'
 import { createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn } from './generators.js'
@@ -730,7 +731,9 @@ const forUsing = (n) => {
 export default function jzify(ast, { structs = true, importedBinding = null, std = false } = {}) {
   const entry = ast
   names.reset()
-  ast = forUsing(ast)
+  // A module's own `this` is undefined (ECMA-262 16.2.1.6.4: a module's environment binds it so), in its
+  // statements and through its arrows: `(function main(n) { … }).call(this, n)`, a script's last line.
+  ast = renameThis(forUsing(ast), () => [null, undefined])
   activeBuiltinScope = null
   builtinScopes = buildBuiltinScopes(ast)
   // Module-scope `const K = 'str'` bindings — lets class lowering fold computed

@@ -78,6 +78,37 @@ const classMember = (m, map) => {
   return rename(m, map, false)
 }
 
+// `this` is the receiver of the function it stands in, through that function's arrows: a function, a
+// class and an accessor of an object bind their own. What spells the word and is no reference stays, as
+// a name's does above: a property, a key, a label, an accessor's name, a literal's text, a regex's.
+const OWN_THIS = new Set(['function', 'function*', 'class'])
+const noThis = (op) => op == null || op === 'str' || op === '//' || OWN_THIS.has(op)
+/** Whether `node` reads the `this` of where it stands. */
+export function usesThis(node) {
+  if (node === 'this') return true
+  if (!Array.isArray(node) || noThis(node[0])) return false
+  const op = node[0]
+  if (op === '.' || op === '?.') return usesThis(node[1])
+  // (a computed key or name is read where the object is made; an accessor's parameters and body are its own)
+  if (op === ':') return Array.isArray(node[1]) && usesThis(node[1]) || usesThis(node[2])
+  if (op === 'get' || op === 'set') return Array.isArray(node[1]) && usesThis(node[1])
+  // (a list of nodes, a lowering's statements, has a node where an operator stands)
+  for (let i = Array.isArray(op) ? 0 : 1; i < node.length; i++) if (usesThis(node[i])) return true
+  return false
+}
+/** `node` with that `this` read as `to`: a name, or what makes the node of each read. What a node
+ *  rewrites to stands at its source position (ast.js withLoc). */
+export function renameThis(node, to) { return withLoc(renameThisNode(node, to), node) }
+function renameThisNode(node, to) {
+  if (node === 'this') return typeof to === 'function' ? to() : to
+  if (!Array.isArray(node) || noThis(node[0])) return node
+  const op = node[0]
+  if (op === '.' || op === '?.') return [op, renameThis(node[1], to), node[2]]
+  if (op === ':') return [op, Array.isArray(node[1]) ? renameThis(node[1], to) : node[1], renameThis(node[2], to)]
+  if (op === 'get' || op === 'set') return Array.isArray(node[1]) ? [op, renameThis(node[1], to), ...node.slice(2)] : node
+  return node.map((n, i) => i || Array.isArray(n) ? renameThis(n, to) : n)
+}
+
 /** How many times `name` stands as an identifier in the tree (a shorthand property counts once). */
 export const occurs = (node, name, stmt = true) => {
   let n = 0

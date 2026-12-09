@@ -10,19 +10,9 @@
 import { extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
-import { occurs } from './rename.js'
+import { occurs, usesThis, renameThis } from './rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
-
-// Whether a body reads its own `this`: a nested function or class has its own.
-function usesThis(node) {
-  if (node === 'this') return true
-  if (!Array.isArray(node)) return false
-  if (node[0] === 'function' || node[0] === 'function*' || node[0] === 'class') return false
-  if (node[0] === '.' || node[0] === '?.') return usesThis(node[1])
-  if (node[0] === ':') return usesThis(node[2])
-  return node.some(usesThis)
-}
 
 export function createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope }) {
 // === class lowering ===
@@ -103,20 +93,6 @@ const bodyDefaults = (params, body) => {
 
 const classBodyItems = (body) =>
   body == null ? [] : Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
-
-// Rename `this` → `to`, not crossing into a nested `function`/`class` (those
-// rebind `this`); arrows inherit `this`, so they are crossed. Property *names*
-// (`obj.this`, `{this: …}` value-side only) are left alone.
-// What a node rewrites to stands at its source position (ast.js withLoc).
-function renameThis(node, to) { return withLoc(renameThisNode(node, to), node) }
-function renameThisNode(node, to) {
-  if (node === 'this') return to
-  if (!Array.isArray(node)) return node
-  if (node[0] === 'function' || node[0] === 'function*' || node[0] === 'class') return node
-  if (node[0] === '.' || node[0] === '?.') return [node[0], renameThis(node[1], to), node[2]]
-  if (node[0] === ':') return [node[0], node[1], renameThis(node[2], to)]
-  return node.map(n => renameThis(n, to))
-}
 
 // A constructor's `return` ends it with the instance, unless the value it names is an
 // Object, which is then what `new` gives (ECMA-262 10.2.2 [[Construct]], steps 9 to 11).

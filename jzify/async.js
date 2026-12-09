@@ -28,6 +28,7 @@
 
 import { FN_BOUNDARY_OPS, isAccessor, suspendsIn, probe, closingLoop, labeled, bindTo, genMark, K_PARAM } from './generators.js'
 import { usesArguments } from './arguments.js'
+import { usesThis } from './rename.js'
 import { ASSIGN_OPS, extractParams, withLoc, collectParamName } from '../src/ast.js'
 
 const DECLS = new Set(['let', 'const', 'var', 'using', 'await using'])
@@ -63,8 +64,6 @@ export const assignCensus = (node, deep, names = new Map(), props = new Set(), r
 
 const NULL_ARG = [null, null]
 const commas = (l) => l.length === 0 ? null : l.length === 1 ? l[0] : [',', ...l]
-const usesThis = (n) => n === 'this' || Array.isArray(n) && n[0] != null && n[0] !== 'function' && n[0] !== 'function*' && n[0] !== 'class' &&
-  (n[0] === '.' || n[0] === '?.' ? usesThis(n[1]) : n[0] === ':' ? usesThis(n[2]) : n.some((c, i) => i > 0 && usesThis(c)))
 /**
  * The module's async functions an await calls with its continuation
  * (generators.js emitYield, std/async.js `__k_ret`): an await of a call of

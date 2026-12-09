@@ -1931,15 +1931,44 @@ test('jzify: object method can call sibling method through this', () => {
   is(exports._run(), 6)
 })
 
-test('jzify: object arrow property keeps lexical this unsupported', () => {
-  let msg = ''
-  try {
-    compile(`export let _run = () => {
+// An arrow binds no `this`: a property that is one reads the `this` of where the object is made,
+// here the module's, which is undefined (ECMA-262 16.2.1.6.4), so the read throws as JS does.
+// (It was refused: "`this` not supported".)
+test('jzify: an arrow property reads the `this` of where its object is made, never the object', () => {
+  const src = `export let _run = () => {
       const box = { value: 1, read: () => this.value }
-      return box.read()
-    }`, { jzify: true })
-  } catch (e) { msg = e.message }
-  ok(msg.includes('`this` not supported'), 'lexical arrow this is not receiver-bound')
+      try { return box.read() } catch (e) { return e instanceof TypeError ? -1 : -2 }
+    }`
+  is(run(src, { jzify: true })._run(), oracle(src)._run(), 'the module\'s undefined, as JS reads it')
+})
+
+// A module's own `this` is undefined, in its statements and through its arrows; a function and a
+// class bind their own. A script's last line, `(function main(n) { … }).call(this, n)`, is the
+// shape (a program of the held-out lane's second set was refused for it).
+test('jzify: a module\'s own this is undefined', () => {
+  for (const [name, src] of [
+    ['handed to call', `let out = 0;\n(function main(n) { out = n * 2 }).call(this, 21)\nexport let _run = () => out`],
+    ['compared', `export let _run = () => (this === undefined ? 1 : 0) + (typeof this === 'undefined' ? 10 : 0) + (this == null ? 100 : 0)`],
+    ['a default', `const f = (a = this) => a === undefined ? 1 : 0\nexport let _run = () => f()`],
+    ['through two arrows', `const f = () => () => this\nexport let _run = () => f()() === undefined ? 1 : 0`],
+    ['a member of it', `let r; try { r = this.x } catch (e) { r = e instanceof TypeError ? -1 : -2 }\nexport let _run = () => r`],
+  ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
+  // a function called as one keeps its own, refused as it was
+  throws(() => compile(`function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f()`, { jzify: true }), /`this` not supported/, 'a function\'s own')
+})
+
+// What spells the word and reads no receiver stays as written: a string's text, a key in brackets, a
+// regex's, a template's. A method's `'this'` answered the receiver's name ("self0"), and
+// `o['this']` read no key.
+test('jzify: the word this in a literal, a key or a regex is no receiver', () => {
+  for (const [name, src] of [
+    ['a string in a method', `class A { m() { return 'this' } }\nexport let _run = () => new A().m()`],
+    ['a key', `class A { constructor() { this.o = { this: 5 } } m() { return this.o.this + this.o['this'] } }\nexport let _run = () => new A().m()`],
+    ['a template and a regex', `class A { m() { return \`this\${1}this\` + /this/.test('this') } }\nexport let _run = () => new A().m()`],
+    // an object's accessor binds its own, and a computed key is read where the object is made
+    ['an accessor of an object made in a method', `class A { constructor() { this.k = 5 } m() { const o = { k: 9, get v() { return this.k } }; return o.v + this.k } }\nexport let _run = () => new A().m()`],
+    ['a computed key in a method', `class A { constructor() { this.k = 'q' } m() { const o = { [this.k]: 7 }; return o.q } }\nexport let _run = () => new A().m()`],
+  ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
 })
 
 // A method shorthand is `key: function () {}` (ECMA-262 15.4 MethodDefinition):
