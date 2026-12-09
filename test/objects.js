@@ -1956,6 +1956,9 @@ test('jzify: a module\'s own this is undefined', () => {
   ]) is(run(src, { jzify: true })._run(), oracle(src)._run(), name)
   for (const src of [`export let _run = () => this.x`, `const k = 'x'\nexport let _run = () => this[k]`, `export let _run = () => this.m()`])
     throws(() => compile(src, { jzify: true }), /`this` not supported/, src.split('\n').pop())
+  // a target that is `this` is an early error (test262 expressions/postfix-increment/this.js and its three kin): no value to read
+  for (const src of ['this++', 'this--', '++this', '--this', 'this = 1', 'this += 1', 'for (this in {}) ;', 'for (this of []) ;'])
+    throws(() => compile(src + '\nexport let _run = () => 1', { jzify: true }), undefined, src)
   // a function called as one keeps its own, refused as it was
   throws(() => compile(`function f() { return this === undefined ? 1 : 2 }\nexport let _run = () => f()`, { jzify: true }), /`this` not supported/, 'a function\'s own')
 })

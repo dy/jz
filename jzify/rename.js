@@ -3,7 +3,7 @@
  * @module jzify/rename
  */
 
-import { withLoc, collectParamNames, extractParams } from '../src/ast.js'
+import { withLoc, collectParamNames, extractParams, MUTATE_OPS } from '../src/ast.js'
 
 // Every occurrence of a name as an identifier takes its new name: what binds it
 // (a declaration, a parameter, a function's or a class's own name) and what
@@ -104,6 +104,10 @@ function renameThisNode(node, to) {
   if (node === 'this') return typeof to === 'function' ? to(false) : to
   if (!Array.isArray(node) || noThis(node[0])) return node
   const op = node[0]
+  // (the target of an assignment, an update or a `for…in`'s head is no read of it: `this++`, an early error, stays the word it is)
+  if (MUTATE_OPS.has(op) && node[1] === 'this') return [op, 'this', ...node.slice(2).map(n => renameThis(n, to))]
+  if (op === 'for' && Array.isArray(node[1]) && (node[1][0] === 'in' || node[1][0] === 'of') && node[1][1] === 'this')
+    return [op, [node[1][0], 'this', renameThis(node[1][2], to)], ...node.slice(2).map(n => renameThis(n, to))]
   if ((op === '.' || op === '[]' && node.length === 3) && node[1] === 'this' && typeof to === 'function') return [op, to(true), op === '.' ? node[2] : renameThis(node[2], to)]
   if (op === '.' || op === '?.') return [op, renameThis(node[1], to), node[2]]
   if (op === ':') return [op, Array.isArray(node[1]) ? renameThis(node[1], to) : node[1], renameThis(node[2], to)]
