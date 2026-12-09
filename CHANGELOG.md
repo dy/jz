@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run a ring buffer's cursor as a word where its length is not known above zero (src/compile/plan/integral-loops.js, src/type/interval-proof.js, src/compile/emit/dispatch.js; test/integral-loops.js): `w = (w + 1) % len` called the float remainder and kept the cursor a float; a copy of the loop under `len > 0` and the cursor inside its ring steps it by a compare, and a tap behind it, `buf[(w + len - d) % len]`, takes the hardware remainder of words.
+- A module's own `this`, read as a value, is undefined, and the word `this` in a string, a key in brackets or a regex is no receiver (jzify/rename.js, jzify/index.js; test/objects.js): a script ending `(function main(n) { … }).call(this, n)` was refused; a method returning the string `'this'` answered the receiver's internal name; an object's accessor made in a method read the method's receiver. A member of a module's `this` stays refused.
 - Read the fields of a descriptor handed to `Object.defineProperty` as it stores them (module/object.js; test/class-members.js): a bundler's helper for a class field (`__publicField`) beside a class with a method `get` was refused, "'dispatch…get…read' is not a known function or built-in".
 - Read a store to an element as no write of its receiver's name (src/compile/analyze/frame-effects.js; test/frame-effects.js): a function that fills the array it made by index and returns it keeps no frame, where it asked at each return whether the result was its own.
 - Name the function an unresolved reference stands in (src/compiler.js `askerOf`; test/errors.js): "'X' is not a known function or built-in, asked for in 'f'".

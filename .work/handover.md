@@ -2142,3 +2142,23 @@ dcf29d6d1 c69      a descriptor's fields read as stored (module/object.js, modul
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
           (kept)   tools/lane (with awfy/json.js); tools/pop; tools/set2.
 ```
+
+## Branches of the land-c70 landing (2026-12-09)
+
+```
+f6c19fc6f c70      the interval proof: a typed length's cap, a name's conjuncts met where the test writes.
+6718d04fa c70      emit: a key's remainder of words; belowDivisorRem (emit/shared.js, either width), sumOfNames.
+47d731c57 c70      plan/integral-loops.js: a ring's cursor a word of the copy (remainsNaN, ringOf, the arm's bindings);
+                   test/integral-loops.js RINGS.
+2ef312a59 c70      jzify/rename.js usesThis, renameThis; a module's own `this`.
+a3ccd8ff6 c70      a member of a module's `this` stays refused.
+3dde18e82 c70      bench/_loops/ringlen.mjs.
+be7fea83f c70      test/test262.js: S12.2_A9 in the ledger.
+3b910b2da c70      `this` as a target stays refused (test262's four early errors).
+                   Pushed as origin/probe/loops/c70 (the battery, the loop probe, the bench probe). Deleted with its worktree.
+          flip     local, one commit on the c70 head: plan/element-runs.js `lifted` (a run's guard ahead of its counted
+                   loop) and its tests. Core, level 0, self, landing and x64 NOT run. The next landing.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+          (kept)   tools/lane; tools/pop; tools/set2.
+```

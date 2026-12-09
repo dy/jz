@@ -8217,6 +8217,63 @@ The contact on land-c68 (run 48107671444, a Xeon 6975P-C) has the refusal say wh
 
 On `684c8c676`: the core leg 8,065 pass (3 skipped) at the default level and 7,809 at level 0, the self gate 89 pass (3,173 assertions), the landing check green on its second run (the first refused it for the listing, then rewritten: webaudio's `makeEnumerable` has three guarded reads of a stored property where one). The corpus's bytes: webaudio alone moves (83 bytes less at `'size'`, 239 more at `'speed'`), and runs in 1.001 of main's time (bench-probe 48130570622, an EPYC 9V74, seven paired rounds). The branch's battery on the same commit, read whole before main moved: `test` green and `claims` red as on main, `self-compile`, `test262`, `examples-perf` green.
 
+## The land-c70 landing: a ring buffer's cursor a word, a module's own `this`, and the second set's three failures read (2026-12-09)
+
+Nine commits, the integrator's, on `db0943807` (the lane's record commit on the land-c69 head): the interval proof (`f6c19fc6f`), the emitter (`6718d04fa`), the ring (`47d731c57`), `this` (`2ef312a59`, `a3ccd8ff6`, `3b910b2da`), the loop set (`3dde18e82`), test262's ledger (`be7fea83f`). Phases 12, 14 and 16.
+
+### What it was
+
+A delay line as it is written, `const y = buf[(w + len - d) % len]; buf[w] = x; w = (w + 1) % len`, over a buffer whose length the program does not hold above zero, called the float remainder each round and kept its cursor a float: a remainder by zero is NaN, so no pass could call `w` an integer, and the integral-loop plan read every write of `w` as an integer already and took it into no copy. The plan's own example, the FIR ring of test/integral-loops.js, ran the same way.
+
+Read where each fact was lost:
+
+- **The plan** (plan/integral-loops.js `already`) counted `(w + 1) % len` an integer of integers. It is NaN where `len` is zero, so the emitter kept `w` a float through both arms of whatever copy the divisor's test made.
+- **The interval proof** (type/interval-proof.js) read a typed array's length as below 2^32, the array's own count, where static.js reads what memory holds of the width: a cursor below such a length was no word. And a guard that writes (it captures the word it tests: `x === (x$ = x | 0) && x$ >= 0 && x$ < n`) kept the last conjunct of a name alone, so `x$` lost its floor.
+- **A copy's own words** start life before the guard (`let x$ = 0`, then the capture inside the test), so the numbers they hold over their lifetime are the whole word, whatever the guard holds them to after.
+- **The emitter** took `buf[(w + len - d) % len]`, a dividend that may be below zero, through a float's sign (`-0`) and back to an index.
+
+### What landed
+
+- **A ring's cursor is a word of the copy** (plan/integral-loops.js): a name written through a remainder by a divisor the program does not hold away from zero is no integer already (`remainsNaN`; the divisor read by the emitter's range, the summary's hull, or the `lo` a versioned declaration notes, which is what the plan can read: the summary's hull is not solved where the plan stands). The guard holds the cursor below its divisor where the loop is entered (`ringOf`), and a moving word and a divisor are bindings of the arm, declared from what the guard read (`arm`): a lifetime that starts under the guard holds the guard's ends and what each write leaves. A divisor its own declaration's guard already holds above zero (movavg's `m`, prepare/split-bindings.js) keeps its binding: it is the summary's length alias, by which the cursor stays below the array.
+- **The interval proof** bounds a typed array's length by its width and meets a name's conjuncts where the test writes, no write of the name following either.
+- **A key's remainder of words by a word above zero is the hardware's** (emit/dispatch.js `tryI32Index`): `-0` is the key 0, and a remainder below zero names no element, as the unsigned length test reads it. A sum of words past the word (`w - d + len`, the distance of any size) is taken in 64 bits. `belowDivisorRem` (now emit/shared.js, either width) compares before it divides only for a dividend of names by sums and differences (`sumOfNames`): one with a product in it ranges over its quotients, and the compares cost it a third more time (3.2 to 4.4 ms on the M4, measured and taken back).
+- **A module's own `this`, read as a value, is undefined** (jzify/index.js, ECMA-262 16.2.1.6.4), by one reading of where `this` names a receiver (jzify/rename.js `usesThis`, `renameThis`, in place of the class lowering's own walk and the async lowering's). The old walk renamed a string's text (`class A { m() { return 'this' } }` answered `"self0"`), a key in brackets (`o['this']`), and the `this` of an object's accessor made in a method (10 for 14), and left a computed key's `this` unread (refused): four programs that now answer as Node does. A member of a module's `this` (`this.x`) would throw wherever it ran and stays refused with what to write, as test/errors.js and test/objects.js pin. One file of test262, statements/variable/S12.2_A9, enumerates a script's global object through its `this`: refused before, it now compiles and reads a module's undefined, so it is entered in the runner's ledger of files that read a script's execution context (test/test262.js), the first run of the branch having failed on it. The second failed on four early errors, `this++`, `this--`, `++this` and `--this`, accepted as updates of the undefined literal: `this` as the target of an assignment, an update or a `for…in`'s head stays the word prepare refuses (`3b910b2da`).
+
+### Measured
+
+A new set of small loops, bench/_loops/ringlen.mjs: a delay line over a buffer of a length read where it runs (a module binding `init` assigns), 4,096 elements a call, ns an element, this tree against main, the default level and `'speed'` alike.
+
+| the loop | M4 Max, main | this | x64, main | this |
+|---|---|---|---|---|
+| `w = (w + 1) % len` | 1.03 | 0.61 | 2.84 | 0.95 |
+| `b[(w + len - 3) % len]`, the tap a literal behind | 1.92 | 0.87 | 6.13 | 1.73 |
+| `b[(w - D + len) % len]`, the tap a distance the module holds | 1.83 | 0.87 | 6.01 | 1.68 |
+| `w = (w + 1) % C`, a ring of a count the module holds | 3.43 | 0.61 | 5.91 | 1.11 |
+| `w++; if (w >= len) w = 0`, the wrap by a test | 0.64 | 0.63 | 1.56 | 1.56 |
+
+(The M4 by hand, the least of 3 rounds; x64 by loop-probe 48212346649, an EPYC 7763, the least of 5.) The remainder's spelling now steps the cursor in less time than the test's on that x64. Against Node on the M4, a delay line of 17 slots (no power of two: V8 masks at one) ran in 0.63 to 1.10 of its time on main and runs in 0.30 to 0.46; the FIR ring of test/integral-loops.js in 1.94 (5 taps) and 1.42 (9), now 0.48 and 0.49.
+
+Every other set of the small loops is level on that run (0.985 to 1.015; one row of the default level read 1.043, `p = (p + 7) % 441`, whose code is the same bytes in both trees at both levels: the base's one low reading). The corpus: 5 of 105 cases move in bytes (webaudio 8 less at `'size'` and 166 less at `'speed'`; stdlib-dists, stdlib-gamma and stdlib-special 35, 34 and 57 more at `'speed'`; pcmconvert the same size in other bytes), and over main they run, bench-probe 48212414253, an EPYC 9V45, seven paired rounds: webaudio 1.008, stdlib-dists 0.999, stdlib-gamma 1.004, stdlib-special 0.998, **pcmconvert 1.033** (six rounds of seven at 1.015 or more). pcmconvert's one change: an index's doubling is done in the word before it is widened (`extend(x << 1)` where `extend(x) << 1` stood), which the proof now allows, a typed length being bounded; the same values, one more step in the address. Not put right here.
+
+### The second set's three failures, read
+
+The owner allowed it (2026-12-09): the first contact of each is stored, so each has left the set and a later measurement of it is marked tuned.
+
+- **fasta-node-2**, refused: its last line is `(function main(n) { … }).call(this, +process.argv[2])`. That is the module's `this`, above. Every other shape of it (a `for…in` with a compound store in its head, a labeled `continue` out of an endless loop, `Array(n).join`, `substr`) compiled and agreed already.
+- **fasta-node-3** (15.6 times V8) and **fastaredux-node-2** (21.5): both write their output a byte at a time into `Buffer.allocUnsafe(…)` (`out.buf[out.ct++] = byte`). The lane's host gives no `Buffer`, so it is Node's, and every byte is a call out of the module. An analog written from the reading stores the same bytes into a host Buffer in 68.7 times Node's time and into a `Uint8Array` in 1.26 (the M4, under load). The cause is named; whether Node's `Buffer` is jz's to implement is the owner's decision, asked.
+
+### Not done
+
+- The ring's guard is tested each time the loop is entered: an inner ring loop under an outer loop tests per outer round (a compare each).
+- A `Uint8Array`'s length has no bound inside the word (its cap is past 2^31), so a byte ring's cursor stays a float.
+- A ring stepped by a function called per sample over module state (`pos = (pos + 1) % buf.length`, no loop in the function) is no loop's copy: agreed with Node, not measured.
+- interval-proof.js `refineAll`: a conjunct whose right side reads a name a later conjunct writes (`i < n && (n = …)`) refines by the name's value after the test. It did before this landing too; not put right here.
+- The plain-array flip loop of fannkuch and the `__dyn_move` rule: next.
+
+### The check
+
+On `3b910b2da`. By hand: the core leg at the default level 8,067 of 8,069 on the fourth commit, its two failures test/errors.js's pins of the refusal of `this`, kept by the next commit and rerun with the files beside them (459 pass); the landing check green on `a3ccd8ff6` (no listing moved); test262's language run over the head (4,145 pass, 4,045 negatives refused, none accepted, none failed). Level 0, the armed level 3 and the self gate were not run by hand on the last commits: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main, `self-compile` and `test262` green; `examples-perf` green on `3dde18e82`, the last push it ran on. Three red jobs on the way, each read: test262 on `3dde18e82` (S12.2_A9) and on `be7fea83f` (the four early errors), both put right above; and on `be7fea83f` one job of `test`, test/limits.js's "const declarations at 10000 links, the level off" at a CPU ratio of 6.3 against its 6, which measured on both trees here is the same (2.4 to 3.1) and is green on the head.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
