@@ -10,11 +10,12 @@
 // own), a population its first seed. It leaves out the map, store, element and plain-lift
 // populations, the reentry population's 400 generated programs, the handler and finalizer
 // populations but for a handler's compaction and a finalizer in a loop, compact.js's full stub log,
-// loop in a closure and garbage below the loop after it, and iteration-release's five slowest (a
-// released loop inside another, a store outside the loop, a release after the loop's own
-// compaction, the binding the next iteration replaces, a receiver made before the loop): together
-// 16 of the 20 minutes the files took one after another, at a load of 12, each population its first
-// seed. JZ_STRESS_FULL=1 runs the whole form: every file whole, every seed, at the
+// loop in a closure and garbage below the loop after it, and four of iteration-release's five
+// slowest (a store outside the loop, a release after the loop's own compaction, the binding the
+// next iteration replaces, a receiver made before the loop): with the fifth, a released loop inside
+// another, 16 of the 20 minutes the files took one after another, at a load of 12, each population
+// its first seed. The fifth is run (19 seconds under the switch): left out, it hid a stub's chain
+// cut short for as long as it was. JZ_STRESS_FULL=1 runs the whole form: every file whole, every seed, at the
 // leg's levels (JZ_TEST_SWEEP=1 adds every level a file sweeps). The files run one at a time in a
 // suite's process (its JZ_TEST_JOBS), over the idle cores, at most four, when this file runs
 // alone: `JZ_STRESS_FULL=1 node test/index.js compact-stress`.
@@ -25,7 +26,11 @@
 // access never returned (`__gc_update`, in 1.0.3 too); a value stored into a module array of the
 // static data was freed, and its stub there trapped the walk (the static data walked, in 1.0.3
 // too); a grown array whose properties went to the global table, its header's word taken for a
-// shift's mark, read empty after the walk moved it (`__gc_canon`, in 1.0.3 too).
+// shift's mark, read empty after the walk moved it (`__gc_canon`, in 1.0.3 too); a logged stub
+// forwarding to another below the floor, rewritten past it and dropped from the log by the next
+// walk, its array read where a later move had freed it (`__gc_update`; without the switch too,
+// at a hundred thousand elements); the cell of a binding closures share, no root of a site, and
+// the Map reached through it alone freed (optimize/loop-compact.js; without the switch too).
 import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { spawn } from 'node:child_process'
@@ -38,7 +43,7 @@ const FULL = process.env.JZ_STRESS_FULL === '1'
 // [file, what the cut runs of it: a TST_GREP of its tests, all of it (true) or nothing (false)]
 const FILES = [
   ['compact', '^(?!.*(a full stub log declines|a loop in a closure compacts|a loop that drops what it makes leaves no garbage))'],
-  ['iteration-release', '^(?!.*(a released loop inside another|a store into a binding outside the loop|a release after a compaction|a binding the next iteration replaces|a receiver made before the loop))'],
+  ['iteration-release', '^(?!.*(a store into a binding outside the loop|a release after a compaction|a binding the next iteration replaces|a receiver made before the loop))'],
   ['frame-effects', true], ['call-release', true], ['growth', true],
   ['reset-population', FIRST_SEED], ['start-population', FIRST_SEED], ['durable-join-population', true],
   ['reentry-population', '^(?!.*generated programs)'],

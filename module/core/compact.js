@@ -708,8 +708,15 @@ export const registerCompact = () => {
         ;; its forward names the handle its target leads to (a header, or a shifted array's base
         ;; record), forwarded. The handle of the stub's target, not of the stub: a shifted array's
         ;; base record is a stub and its own handle, and taken as the stub's it forwarded to itself
-        ;; (an array grown, then shifted, as the module started: the next chase never ended)
-        (call $__gc_defer (i32.sub (local.get $p) (i32.const 8)) (call $__gc_fwd_raw (call $__gc_canon (i32.load (i32.sub (local.get $p) (i32.const 8))) (i32.const ${PTR.ARRAY}))))
+        ;; (an array grown, then shifted, as the module started: the next chase never ended).
+        ;; A target below the floor stays, as \`__gc_fwd\` keeps a pointer to it: a stub there is
+        ;; the next of the chain, and the last below the floor is the one rewritten (\`__gc_mark\`).
+        ;; Chased past it, the forward left the box the log keeps for this stub, forwarded by
+        ;; \`__gc_fwd\`; the next walk took the stub for one a rewind reused and dropped it, and
+        ;; the caller's local naming it read the block where this move put it, which a later one freed
+        (local.set $k (i32.load (i32.sub (local.get $p) (i32.const 8))))
+        (if (i32.ge_u (local.get $k) (global.get $__g_floor))
+          (then (call $__gc_defer (i32.sub (local.get $p) (i32.const 8)) (call $__gc_fwd_raw (call $__gc_canon (local.get $k) (i32.const ${PTR.ARRAY}))))))
         (return)))
     (if (i32.eq (local.get $hi) (i32.const ${KIND_REC << 16}))
       (then

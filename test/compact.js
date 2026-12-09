@@ -641,6 +641,29 @@ test('compact: a stub whose chain ends below the floor stays logged, reached or 
   }
 })
 
+// A logged stub below the floor whose forward is another stub there keeps
+// forwarding to it: f's `a` (`b` after it, so its first growth leaves a stub)
+// grows in fill's first loop into a block below the second loop's floor, which
+// grows it again, and the last stub of the chain below the floor is the one
+// whose forward moves (`__gc_mark`). Rewritten past it, the first stub's
+// forward left the box the log keeps for it; the next walk took it for a stub
+// a rewind reused and dropped it, and f read its array where a later move had
+// freed it (iteration-release.js's nested released loops showed it under the stress form).
+test('compact: a logged stub forwarding to another below the floor keeps its chain', () => {
+  if (!counted()) return
+  const src = `const fill = (a, n) => {
+      for (let i = 0; i < n; i++) a.push(i)
+      for (let i = 0; i < 3 * n; i++) a.push([i])
+    }
+    export const f = (n) => { const a = [], b = [n]; fill(a, n); let s = 0; for (let i = n; i < a.length; i++) s = (s + a[i][0]) | 0; return s + a.length + b[0] }`
+  const want = oracle(src)
+  for (const optimize of levels(2, 'speed')) {
+    const { exports } = jz(src, { optimize })
+    // (a hundred thousand: where the default slack's walks fall for the fault to show without the stress form)
+    for (const n of stressed() ? [10, 3000] : [10, 100000]) is(exports.f(n), want.f(n), `${optimize}: f(${n})`)
+  }
+})
+
 test('compact: a loop compacts before the memory\'s cap, not only at its amortized trigger', () => {
   // (not under the stress form: 500,000 rounds keeping an array each would each walk all the rounds before, and never end)
   if (!counted() || stressed()) return
