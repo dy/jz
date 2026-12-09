@@ -719,6 +719,9 @@ const EXPECTED_FAIL_PREFIXES = [
   ['built-ins/Iterator/prototype/join/', '[REJECT] Iterator.prototype.join — not implemented (unregistered-stdlib guard rejects)'],
 ]
 const EXPECTED_FAIL_FILES = new Map([
+  // `arguments` is the array of the call's arguments (jzify/arguments.js lowers it to a rest parameter; README, where
+  // behaviour differs). The file passed while `(function fun() { arg = arguments }(1, 2, 3))` came back uncalled.
+  ['built-ins/Array/isArray/15.4.3.2-1-13.js', '[DIALECT] `arguments` is an array of the call\'s arguments: Array.isArray(arguments) is true'],
   // Array.of.call(CustomCtor, …) — this-constructor protocol on builtins
   ['built-ins/Array/of/return-a-custom-instance.js', '[REJECT] builtin .call with custom this-constructor — out of scope (confirmed: rejects "`this` not supported")'],
   // fix/wrong-values-2: JSON.parse/parseInt/parseFloat/encodeURIComponent/
