@@ -91,6 +91,7 @@ export const PASS_NAMES = [
   'hoistConstantPool',
   'sourceInline',
   'valKindClones',            // a function whose parameter's call sites disagree on its kind is cloned per kind (narrow/specialize.js)
+  'presenceClones',           // a copy of a function for the sites a loop reaches that pass a present Number where the join may be undefined (narrow/specialize.js)
   'laneRecords',              // record parameters read field by field become scalar lanes (plan/lanes.js)
   'sourceInlineDup',          // allow source-body duplication across calls or beside an export (speed-for-size)
   'smallConstForUnroll',

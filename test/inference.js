@@ -2042,7 +2042,9 @@ test('param VAL.NUMBER: a helper fed typed-array-PARAM elements skips __to_num',
   `
   // Unknown fractional values exercise numeric-kind propagation, rather than
   // letting the all-zero allocation prove the helper's arguments are integers.
-  const optimize = { level: 'speed', sourceInline: false }
+  // No presence copy: `lin(src[i] + 1)` passes a present Number where `lin(src[i])`
+  // may pass undefined, and the copy would leave each body one site, which watr splices.
+  const optimize = { level: 'speed', sourceInline: false, presenceClones: false }
   const wat = compile(src, { wat: true, optimize })
   const lin = wat.match(/\(func \$lin\b[\s\S]*?\n  \)/)[0]
   ok(/\(param \$c f64\)/.test(lin), 'lin param stays f64')
@@ -2379,6 +2381,41 @@ test('val-kind dichotomy: a number-or-object parameter is cloned per kind, and a
   ok(/\(func \$f\$number\b/.test(clones) && /\(func \$f\$object\b/.test(clones), 'one clone per argument kind')
   for (const text of [compile(src, { optimize: { level: 2, sourceInline: false }, wat: true }), compile(src, { optimize: 2, wat: true })])
     is((text.match(/__to_num|__add_slow|__is_str_key/g) || []).length, 0, 'the array element stays a number: no conversion or string dispatch')
+})
+
+// A Number parameter the join holds maybe undefined, because a cold caller passes
+// an element of a plain array, while a loop's caller passes Numbers: the loop's
+// sites call a copy whose parameter is a Number alone (narrow/specialize.js
+// presenceSplit). Its `f !== f` is the NaN test, its product converts no
+// undefined, and its result, a Number, takes no canonical step at its return.
+// The original keeps the tests for its cold caller, whose holes answer undefined.
+test('presence split: the sites a loop reaches with Numbers call a copy that tests no undefined', () => {
+  const src = `const T = []
+    const scale = (f, e) => {
+      if (e === 0 || f === 0 || f !== f) return f
+      return f * 2 ** e + (f < 0 ? -1 : 1)
+    }
+    export let init = () => { for (let i = 0; i < 16; i++) T.push(i / 4) }
+    export let hot = (n) => { let s = 0; for (let i = 0; i < n; i++) s += scale(i * 0.5 - 3, i & 7); return s }
+    export let cold = (i) => scale(T[i & 31], 3)`
+  const want = oracle(src)
+  want.init()
+  for (const optimize of [2, 'speed']) {
+    const { exports } = jz(src, { optimize })
+    exports.init()
+    for (const n of [0, 1, 7, 40]) is(exports.hot(n), want.hot(n), `hot(${n}) at ${optimize}`)
+    for (const i of [0, 5, 15, 16, 31]) is(exports.cold(i), want.cold(i), `cold(${i}) at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const wat = compile(src, { optimize: { level: 2, sourceInline: false, watr: false }, wat: true })
+  const copy = funcWat(wat, 'scale$present'), hot = funcWat(wat, 'hot')
+  const calls = (text, name) => new RegExp(`call \\$${name.replace(/\$/g, '\\$')}(?=[\\s)])`).test(text)
+  ok(calls(hot, 'scale$present') && !calls(hot, 'scale'), "the loop's site calls the copy")
+  ok(calls(funcWat(wat, 'cold'), 'scale'), 'the cold site keeps the original')
+  // (an undefined test reads the atom's bits; a box-aware NaN test masks the tag; a canonical step selects a NaN)
+  const tests = (text) => (text.match(/i64\.reinterpret_f64|\(select\s+\((?:global\.get \$__f|f64\.const nan)/g) || []).length
+  is(tests(copy), 0, 'the copy holds no undefined test, no box-aware NaN test and no canonical step')
+  ok(tests(funcWat(wat, 'scale')) > 0, 'the original keeps them')
 })
 
 test('a parameter the body writes: every write must preserve signed width', () => {

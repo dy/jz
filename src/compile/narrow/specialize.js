@@ -1,7 +1,7 @@
 /**
  * Call-site specialization / cloning via materializeVariant: per-typed-ctor
- * clones at sticky-bimorphic positions (specializeBimorphicTyped), one clone
- * pinned at landslide-majority (>=90%) VAL-kind positions (specializeValKindDichotomy),
+ * clones at sticky-bimorphic positions (specializeBimorphicTyped), a copy for
+ * the kind or the presence a group of sites proves beyond the join (specializeValKindDichotomy),
  * raw i32 packed-cell union-cursor clones (collectUnionSites/specializeUnionCursorParams),
  * and tag-guarded speculative clones behind a runtime dispatch (speculateTypedParams).
  *
@@ -9,7 +9,7 @@
  */
 
 import { DBG_INVARIANTS } from '../../debug.js'
-import { ctx } from '../../ctx.js'
+import { ctx, getFactStore } from '../../ctx.js'
 import {
   ASSIGN_OPS, extractParams, classifyParam, PARAM_KIND, PARAM_NAME,
 } from '../../ast.js'
@@ -17,7 +17,9 @@ import { typedElemCtor } from '../../type.js'
 import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { joinKinds } from '../../param-reps.js'
-import { materializeVariant } from '../variant.js'
+import { materializeVariant, twinNodes } from '../variant.js'
+import { nodeSize } from '../../growth.js'
+import { smallConstForTripCount } from '../../type/loop-unroll.js'
 import { assertValKindConsistent } from './caller-ctx.js'
 import { isExported } from '../func-exports.js'
 import { frameNode } from '../../function.js'
@@ -26,7 +28,107 @@ import { scanBindingUses, USE, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_C
 // A call-site argument's kind is the summary's, read in the caller's scope
 // (src/summary): the typed constructor it holds under every assignment, its value kind.
 const siteTypedCtor = (site, k) => ctx.summary.at(site.callerFunc?.sig).typedCtorOfExpr(site.argList[k])
-const siteVal = (site, k) => ctx.summary.at(site.callerFunc?.sig).valOfExpr(site.argList[k])
+// The scope a site's arguments are values of: the closure it runs in, which the
+// summary knows by its parameter node or, with none, its body (summary/query.js
+// `at`), else the function around it.
+const siteView = (site) => ctx.summary.at(site.arrow ? (site.arrow[1] ?? site.arrow[2]) : site.callerFunc?.sig)
+const siteVal = (site, k) => siteView(site).valOfExpr(site.argList[k])
+// Whether the summary proves a site's argument present: no undefined and no null
+// among the values it may hold (`mayBeNullishExpr`, the fact the emitter's own
+// tests of a value read: emit/comparisons.js nullableOperand).
+const sitePresent = (site, k) => siteView(site).mayBeNullishExpr(site.argList[k]) === false
+
+const LOOPS = new Set(['for', 'while', 'do', 'for-in', 'for-of'])
+// A loop of at most this many rounds, a count the plan proves (`smallConstForTripCount`,
+// a literal or a module constant), runs a copied body too few times to repay it: a copy
+// costs about 2 ms of the engine's compile a kilobyte (growth.js), and saves well under a
+// nanosecond a call (stdlib-gamma's ldexp: 45 operators of an evaluation that takes 27 ns
+// on the M4). A benchmark's runs, a setup repeated, are such a loop.
+const FEW_ROUNDS = 1024
+const runsOften = (n) => LOOPS.has(n[0]) && !(n[0] === 'for' && smallConstForTripCount(n[1], n[2], n[3], FEW_ROUNDS) != null)
+/** The call nodes a loop of the body they stand in runs often (`runsOften`). A
+ *  closure's body is read from its own entry: where it is called from says how
+ *  often it runs, not where it is written. An explicit stack: the compiler
+ *  compiles itself. */
+const loopCalls = (bodies) => {
+  const out = new Set(), stack = []
+  for (const body of bodies) stack.push(body, false)
+  while (stack.length) {
+    const inLoop = stack.pop(), n = stack.pop()
+    if (!Array.isArray(n)) continue
+    if (inLoop && n[0] === '()') out.add(n)
+    const loop = n[0] === '=>' ? false : inLoop || runsOften(n)
+    for (let i = 1; i < n.length; i++) stack.push(n[i], loop)
+  }
+  return out
+}
+/** Whether a loop runs a site, as the site itself shows it: it lies in a loop
+ *  body of its own function (the inliner's hot site, plan/inline.js), or its
+ *  function is called from a site that does (a kernel calling a helper). Nothing
+ *  further up counts: a call graph closed from the loops reaches the setup a loop
+ *  runs once (web-audio-api's AudioParam, built for each node the graph makes),
+ *  and a copy is paid in bytes. No site record holds how often it runs (a loop's
+ *  depth, its proved trips), so this reads the bodies of the calling functions. */
+const loopReach = (callSites) => {
+  const bodies = new Set()
+  for (const cs of callSites) if (cs.callerFunc?.body) bodies.add(cs.callerFunc.body)
+  const inLoop = loopCalls([...bodies]), calledInLoop = new Set()
+  for (const cs of callSites) if (inLoop.has(cs.node)) calledInLoop.add(cs.callee)
+  return (cs) => inLoop.has(cs.node) || calledInLoop.has(cs.callerFunc?.name)
+}
+
+/** Each site's value kind at position `k` where the resolved sites carry exactly
+ *  two kinds, neither a typed array (specializeBimorphicTyped's, an ABI change);
+ *  null otherwise. A site the summary does not resolve has none. */
+const kindSplit = (sites, k) => {
+  const counts = new Map()
+  const facts = sites.map(site => {
+    if (k >= site.argList.length) return null
+    const kind = siteVal(site, k)
+    if (kind == null) return null
+    counts.set(kind, (counts.get(kind) || 0) + 1)
+    return kind
+  })
+  return counts.size === 2 && !counts.has(VAL.TYPED) ? facts : null
+}
+
+/** Each site's fact at position `k` where the join holds a Number that may be
+ *  undefined or null and sites a loop runs (`loopReach`) pass a present Number: the kind at
+ *  a site that proves it, none at any other (the original's). Only a Number: a
+ *  record's or an array's facts beside presence (its schema, its constructor) are
+ *  seeded where the join is present (narrow/index.js seedParamKinds), and a pin
+ *  here would leave them unseeded. */
+const presenceSplit = (r, sites, k, reached) => {
+  if (ctx.transform.optimize?.presenceClones === false) return null
+  if ((r.val ?? r.presentVal) !== VAL.NUMBER || !(r.mayBeUndefined || r.nullable)) return null
+  // (the summary is asked of every site only where a site a loop runs proves it: each ask reads a scope's kinds)
+  const proves = (site) => k < site.argList.length && sitePresent(site, k) && siteVal(site, k) === VAL.NUMBER
+  if (!sites.some(site => reached(site) && proves(site))) return null
+  return sites.map(site => proves(site) ? VAL.NUMBER : null)
+}
+
+// A presence copy is a callee's body made again for its hot sites: bounded as the
+// inliner bounds what a site in a loop duplicates (plan/inline.js, two bodies of 200 nodes).
+const PRESENCE_BODY = 400
+
+const pinKind = (kind) => (r) => { r.val = kind; joinKinds(r, 'possibleKinds', [kind]) }
+// The kind beside no undefined and no null: what every site the copy takes passes.
+const pinPresent = (kind) => (r) => {
+  r.val = kind; r.nullable = false; r.mayBeUndefined = false; r.presence = 'present'; r.presentVal = undefined
+  joinKinds(r, 'possibleKinds', [kind])
+}
+
+/** A variant calls what its origin calls, from its own body: those calls join the
+ *  census, so the rule applied again reads what the variant passes its callees
+ *  (param-abi.js mintKindVariants does the same for a boundary's variants). */
+const recordOwnSites = (origin, clone, callSites) => {
+  const twin = twinNodes(origin.body, clone.body), at = (n) => twin.get(n) ?? n
+  for (const cs of callSites.filter(c => c.callerFunc === origin && twin.has(c.node))) {
+    const site = { callee: cs.callee, argList: cs.argList.map(at), callerFunc: clone, node: at(cs.node), arrow: cs.arrow ? at(cs.arrow) : cs.arrow }
+    if (cs.synthetic) site.synthetic = true
+    callSites.push(site)
+  }
+}
 
 /**
  * Phase: bimorphic typed-array param specialization.
@@ -163,40 +265,61 @@ export function specializeBimorphicTyped(programFacts) {
 }
 
 /**
- * Phase: VAL-kind landslide specialization — the general-kind sibling of
- * specializeBimorphicTyped (`.work/archive/context-sensitivity-survey.md` §3-4,
- * COORDINATOR RULING). specializeBimorphicTyped only fires on
- * the `typedCtor` sub-lattice (`r.val === VAL.TYPED && r.typedCtor ===
- * null`); this fires on the general `val` field itself, for the params the
- * survey's ground-truth census found genuinely, cross-call-site polymorphic
- * — 13/1711 multi-site `val` rows program-wide, and EVERY one of them a
- * landslide majority/minority split (932/934, never a balanced polymorphic
- * spread, §1a).
+ * Phase: a copy of a function for the facts a group of its call sites proves
+ * beyond the join of all of them. One rule over a parameter's fact (its value
+ * kind beside its presence): a site whose argument's fact is stronger than the
+ * join at every pinned position calls the copy for its combination of facts,
+ * and every other site keeps the original, which never changes. It is the
+ * general-kind sibling of specializeBimorphicTyped, which splits the
+ * `typedCtor` sub-lattice and changes the ABI; this changes no ABI, only the
+ * facts paramReps holds (`val` is a dispatch hint everywhere in emit, gated
+ * apart from the ptrKind/type fields an ABI reads).
  *
- * `r.val === null` on a settled paramReps entry is exactly "≥2 call sites
- * disagreed on the kind" (the summary's join of the arguments names no one
- * kind). So the trigger is a single field read; the work is reading each
- * site's own kind from the summary (`siteVal`, mirroring
- * specializeBimorphicTyped's per-site constructor, step 3).
+ * The facts it splits on:
+ *   - a kind split: `r.val === null`, the sites resolving to exactly two value
+ *     kinds (neither TYPED). Every resolved site is stronger than the join, so
+ *     each combination of kinds gets a copy: a method given a number here and
+ *     an object there (three.js `setPosition(x, y, z)`) is two functions, each
+ *     of one kind, and the union does not spread into what it writes.
+ *   - a presence split: a Number that may be undefined or null, where sites a
+ *     loop runs pass a present Number (`presenceSplit`, `loopReach`). Those sites call one
+ *     copy whose parameter is a Number and nothing else: its `x !== x` is a NaN
+ *     test, its arithmetic converts no undefined, and its result, a Number
+ *     where it returns its parameter, reaches its callers so (the plan reads it
+ *     from the next summary, narrow/results.js seedVariantResultKinds). A
+ *     library's leaf (stdlib's `ldexp`) called from a hot path with Numbers and
+ *     from a cold one with elements of a plain array is the shape. One copy a
+ *     function: a later round's proving sites join it (`key`), and a copy is
+ *     not split again on presence.
+ * A kind split and a presence split on one function: the kind split alone, as
+ * before (a site weak at the presence position would lose its kind's copy).
  *
- * Unlike the typed case, a VAL-kind pin is NOT an ABI change — `val` is
- * read as a dispatch HINT everywhere in emit.js (method-call static
- * dispatch, REF_EQ_KINDS bitwise-eq fold, spread-copy strategy, jsstring/
- * pointer-ABI decisions all separately gate on their OWN ptrKind/type
- * fields, never on `val` alone) — so pinning it on a clone used ONLY by
- * the call sites PROVEN to carry that kind is sound without touching
- * `func.sig.params[k].type`/`ptrKind` at all. That decouples this pass
- * from specializeBimorphicTyped's "abort unless EVERY site resolves"
- * discipline: every combination of kinds the resolved sites carry gets a
- * clone of its own, and any still-unresolved site simply keeps calling the
- * untouched, fully generic original — no partial-coverage risk, because the
- * original never changes. Cloning both sides of a split (not the landslide
- * majority alone) is what lets the summary's second pass see each clone's
- * parameter as one kind: a method given a number here and an object there
- * (three.js `setPosition(x, y, z)`) otherwise stores the union into whatever
- * it writes, and the imprecision spreads from there.
+ * What it buys is read from the body, never from a name: a position whose only
+ * reads hand the parameter to user functions unchanged is no split (a copy
+ * buys nothing there; the callee is split in turn, the rule applied again on
+ * the summary that sees the copy, plan/index.js). A copy records the calls its
+ * body makes (`recordOwnSites`) for that next round.
+ *
+ * Soundness. A site calls a copy only where the summary proves the copy's facts
+ * of its argument, read in the scope the site runs in (`siteView`: its closure's,
+ * else its caller's): `valOfExpr` for the kind, `mayBeNullishExpr` false for
+ * presence, the query the emitter's own tests read. Moving sites to a copy only
+ * narrows the join each body's parameters take, so no result and no argument
+ * any site passes widens: a site that proved the facts still does under the
+ * summary that sees the copy. Exported and address-taken functions are not
+ * split: a call from the host or through a closure value has no site here and
+ * reaches the original, as does any site the summary does not resolve.
+ *
+ * Applied again (`again`), it takes presence alone: a kind split weighs nothing
+ * of what it copies (stdlib-special's ibetaImp, 3576 nodes, a copy per kind),
+ * and applied to the callees of its own copies it would copy those too (their
+ * igammaFinal, 2370 nodes), where a presence copy is bounded (`PRESENCE_BODY`).
+ *
+ * Returns the presence copies it made, whose results and calls the next summary
+ * reads: a solve of the whole program, so only where such a copy exists (a kind
+ * copy keeps its origin's result, as it did before, and asks none).
  */
-export function specializeValKindDichotomy(programFacts) {
+export function specializeValKindDichotomy(programFacts, again = false) {
   const { callSites, paramReps } = programFacts
   const addressTaken = programFacts.programIndex.addressTaken
 
@@ -205,6 +328,8 @@ export function specializeValKindDichotomy(programFacts) {
     const list = sitesByCallee.get(cs.callee)
     if (list) list.push(cs); else sitesByCallee.set(cs.callee, [cs])
   }
+  const reached = loopReach(callSites)
+  const made = []
 
   const originals = ctx.funcs.list.slice()
   for (const func of originals) {
@@ -216,85 +341,67 @@ export function specializeValKindDichotomy(programFacts) {
     const sites = sitesByCallee.get(func.name)
     if (!sites || sites.length < 2) continue
 
-    // Find every landslide-dichotomy position on this function FIRST, then build
-    // ONE combined clone pinning all of them together — never one clone per
-    // position (which would fight over the same `sites` array's `node[1]`,
-    // each position's rewrite silently discarding an earlier position's).
-    // Mirrors specializeBimorphicTyped's own step 4 (one clone per distinct
-    // COMBO across all bimorphic positions, not per position).
-    const pins = []            // { k, domKind }
-    const perPosKinds = []     // parallel to pins: siteKinds vector for that position
-    let uses
+    // Every split position of the function first, then one copy per
+    // combination across all of them: one copy per position would fight over
+    // the same sites' `node[1]`, each rewrite discarding an earlier one's.
+    const pins = []            // { k, present, facts }: facts parallel to `sites`
+    let uses, size
     for (let k = 0; k < func.sig.params.length; k++) {
       const r = reps.get(k)
-      if (!r || r.val !== null) continue           // only genuinely poisoned (kind-vs-kind disagreement)
+      if (!r) continue
       const p = func.sig.params[k]
-      if (p.type !== 'f64' || p.ptrKind != null) continue  // already narrowed away from generic boxed — nothing to add
+      if (p.type !== 'f64' || p.ptrKind != null) continue  // already narrowed away from the generic box: nothing to add
       if (func.defaults?.[p.name] != null) continue
-
-      // Each site's kind, read per site instead of joined.
-      const counts = new Map()
-      const siteKinds = new Array(sites.length).fill(null)
-      let resolved = 0
-      for (let si = 0; si < sites.length; si++) {
-        const site = sites[si]
-        if (k >= site.argList.length) continue
-        const kind = siteVal(site, k)
-        if (kind == null) continue
-        siteKinds[si] = kind
-        resolved++
-        counts.set(kind, (counts.get(kind) || 0) + 1)
-      }
-      if (resolved === 0 || counts.size !== 2) continue   // need exactly 2 distinct resolved kinds
-      // specializeBimorphicTyped's own domain — pinning TYPED needs the matching
-      // ptrKind/type ABI switch (applyPointerParamAbi/bimorphic's job), which this
-      // pass deliberately never touches; leave TYPED dichotomies to that pass.
-      if (counts.has(VAL.TYPED)) continue
+      const present = r.val !== null
+      const facts = !present ? (again ? null : kindSplit(sites, k))
+        : func.factsOf || (size ??= nodeSize(func.body)) > PRESENCE_BODY ? null : presenceSplit(r, sites, k, reached)
+      if (!facts) continue
       // Forwarding to unchanged user callees consumes the same ABI in either
-      // body. A clone buys nothing there. Builtins, receiver operations, returns
-      // and other uses can consume the pinned kind; keep those candidates.
+      // body. A copy buys nothing there. Builtins, receiver operations, returns
+      // and other uses can consume the pinned fact; keep those candidates.
       uses ||= scanBindingUses(frameNode(func), new Set(func.sig.params.map(p => p.name)))
       const reads = uses.get(p.name)?.[BINDING_USE_USES]
       if (!reads?.some(u => u[BINDING_USE_KIND] !== USE.CALL_ARG || !ctx.funcs.map.get(u[BINDING_USE_CALLEE])?.body)) continue
-
-      pins.push({ k })
-      perPosKinds.push(siteKinds)
+      pins.push({ k, present, facts })
     }
-    if (!pins.length) continue
+    const kinds = pins.filter(pin => !pin.present)
+    const kept = kinds.length ? kinds : pins
+    if (!kept.length) continue
 
-    // One clone per combination of kinds the resolved sites carry at the
-    // pinned positions (two positions of two kinds each: up to four), each
-    // pinned to its combination and called by exactly the sites carrying it.
-    // A site unresolved at any pinned position keeps calling the untouched,
-    // fully generic original, which the summary then walks only where such a
-    // site exists: `Matrix4.setPosition(x, y, z)`, given a number by one
-    // caller and a Vector3 by another, is two functions, each of one kind.
-    // No `sig` override: this pass never changes the ABI, only paramReps —
-    // materializeVariant's default (a fresh copy of origin.sig) is exactly
-    // the clone this used to build by hand.
-    const combos = new Map()   // kinds joined → { kinds, sites }
+    // One copy per combination of facts the sites carry at the pinned positions
+    // (two kind positions of two kinds each: up to four; presence alone: one),
+    // called by exactly the sites carrying it. A site with no fact at a pinned
+    // position keeps calling the original. No `sig` override: the ABI stays.
+    const combos = new Map()   // facts joined → { facts, sites }
     sites.forEach((site, si) => {
-      const kinds = pins.map((_, pi) => perPosKinds[pi][si])
-      if (kinds.some(k => k == null)) return
-      const key = kinds.join('$')
+      const facts = kept.map(pin => pin.facts[si])
+      if (facts.some(f => f == null)) return
+      const key = facts.join('$')
       let c = combos.get(key)
-      if (!c) combos.set(key, c = { kinds, sites: [] })
+      if (!c) combos.set(key, c = { facts, sites: [] })
       c.sites.push(site)
     })
-    for (const { kinds, sites: eligibleSites } of combos.values()) {
+    for (const { facts, sites: eligibleSites } of combos.values()) {
+      const name = kinds.length ? `${func.name}$${facts.join('$')}` : `${func.name}$present`
+      // a later round's sites join the copy an earlier round made for the same facts (`key`)
+      const reused = ctx.funcs.map.get(name)?.factsOf === func.name
       const clone = materializeVariant({
-        origin: func, name: `${func.name}$${kinds.join('$')}`, kind: 'val-kind', paramReps,
-        factOverrides: pins.map(({ k }, pi) => ({
-          k, patch: r => { r.val = kinds[pi]; joinKinds(r, 'possibleKinds', [kinds[pi]]) },
-        })),
+        origin: func, key: reused ? name : undefined, name, kind: kinds.length ? 'val-kind' : 'presence', paramReps,
+        factOverrides: kept.map((pin, pi) => ({ k: pin.k, patch: pin.present ? pinPresent(facts[pi]) : pinKind(facts[pi]) })),
         eligibleSites, fallback: func,
       })
+      // (sites moved to a copy the summary already holds: the program changed under the same functions)
+      if (reused) { getFactStore().revision++; continue }
+      clone.factsOf = func.name
+      recordOwnSites(func, clone, callSites)
+      if (!kinds.length) made.push(clone)
       if (typeof process !== 'undefined' && process.env?.JZ_DBG_VALKIND)
-        console.error('[valkind-clone]', func.name, '->', clone.name, JSON.stringify(kinds))
+        console.error('[valkind-clone]', func.name, '->', clone.name, JSON.stringify(facts), nodeSize(func.body))
     }
   }
 
   if (DBG_INVARIANTS) assertValKindConsistent(paramReps)
+  return made
 }
 
 /** Module-scope ITERATIVE call-site walk for specializeUnionCursorParams —

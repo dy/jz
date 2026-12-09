@@ -87,6 +87,19 @@ const ownClosures = (body) => {
   return body
 }
 
+/** Each node of `from` → its copy in `to`, a structural clone (ast.js cloneNode):
+ *  where a variant's body stands for each node of its origin's. */
+export function twinNodes(from, to) {
+  const twin = new Map(), stack = [from, to]
+  while (stack.length) {
+    const b = stack.pop(), a = stack.pop()
+    if (!Array.isArray(a) || !Array.isArray(b)) continue
+    twin.set(a, b)
+    for (let i = 0; i < a.length; i++) stack.push(a[i], b[i])
+  }
+  return twin
+}
+
 export function materializeVariant({
   origin, key, name, kind, sig, body, rest = origin.rest, paramReps, factOverrides, eligibleSites, fallback,
 }) {

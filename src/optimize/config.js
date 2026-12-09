@@ -158,6 +158,7 @@ const LEVEL_PRESETS = Object.freeze({
     versionTypedBounds: false,// typed-bounds loop versioning duplicates every proven nest (guarded fast arm + checked twin, ×1.5-3 on small kernels) — the branchless checked reads alone are the size-tier lowering; speed-only trade
     wideAccumulator: false,   // i64-carried accumulator versions the loop (guarded fast clone + the f64 original) — speed-only
     specializeLoops: false,   // a specialized copy keeps the loop as written beside it: speed-only
+    presenceClones: false,    // a copy of a function beside the original for its present-Number sites: speed-only
     sourceInlineDup: false,   // shared/exported source bodies stay outlined; single-use internal bodies still inline
     rawExports: false,        // the names of the exports the host hands out as they are, 24 bytes of a 220-byte kernel: the size tier's host calls each through its own function — speed-for-size
     rewindGuard: false,       // a comparison at each return of a rewound frame, sparing a call that allocated nothing the release: speed-for-size

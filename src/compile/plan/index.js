@@ -37,7 +37,7 @@ import {
 import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-index.js'
 import narrowSignatures, {
   specializeBimorphicTyped, specializeValKindDichotomy, speculateTypedParams, refineDynKeys,
-  applyJsstringBoundaryCarrierStandalone, seedResultKinds,
+  applyJsstringBoundaryCarrierStandalone, seedResultKinds, seedVariantResultKinds,
   strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld, splitArrayKinds,
 } from '../narrow.js'
 
@@ -474,10 +474,18 @@ export default function plan(ast, profiler, summarize) {
     if (optimizing()) t('scanInplaceStores', () => scanInplaceStores(programFacts))
   t('specializeBimorphicTyped', () => specializeBimorphicTyped(programFacts))
 
-  // VAL-kind landslide specialization (.work/archive/context-sensitivity-survey.md §3-4): a
-    // pure precision/perf slice, sized/gated the same as speculateTypedParams.
+  // A copy of a function for the kind or the presence a group of its sites proves beyond the join
+    // (narrow/specialize.js): a pure precision/perf slice, gated the same as speculateTypedParams.
     // `optimize: { valKindClones: false }` keeps a parameter's kind the join of every call site (test/summary.js reads it so)
-    if (optimizing() && ctx.transform.optimize?.valKindClones !== false) t('specializeValKindDichotomy', () => specializeValKindDichotomy(programFacts))
+    // A copy calls what its origin calls with stronger facts: the summary of the program with the copies
+    // reads their results and what they pass, and the rule applied again splits those callees (twice at most).
+    if (optimizing() && ctx.transform.optimize?.valKindClones !== false) t('specializeValKindDichotomy', () => {
+      for (let round = 0, made = specializeValKindDichotomy(programFacts); made.length; round++) {
+        ctx.summary = summarize()
+        seedVariantResultKinds(made)
+        made = round < 1 ? specializeValKindDichotomy(programFacts, true) : []
+      }
+    })
     if (optimizing()) t('speculateTypedParams', () => speculateTypedParams(programFacts, ast))
     t('refineDynKeys', () => refineDynKeys(programFacts))
   // Freeze point (.work/archive/program-facts-split.md §7): paramReps/callSites' true last

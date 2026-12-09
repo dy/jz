@@ -7,6 +7,8 @@ export function createFunction(name, body, sig, exported = false, defaults = nul
     name, body, sig, exported, defaults, rest, loc: Array.isArray(body) ? body.loc ?? null : null,
     valResult: null, valResultMayBeUndefined: false,
     arrayElemSchema: null, arrayElemSchemaSet: null,
+    // the function a copy for the facts a group of its sites proves was made from (narrow/specialize.js)
+    factsOf: null,
   }
 }
 

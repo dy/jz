@@ -268,25 +268,33 @@ export function narrowI32Results(funcs, paramReps) {
  *  boolean crosses the host boundary as its atom and a BigInt through its
  *  tagged carrier). */
 export function seedResultKinds() {
-  const index = ctx.plans.programIndex
-  for (const func of ctx.funcs.list) {
-    // A multi-value result (a scalarized array return) is no one value.
-    if (func.raw || !func.body || func.sig.results.length !== 1) continue
-    const contract = ctx.summary.resultContract(func.name), k = contract.kind
-    index.publishResultContract(func, contract)
-    const v = valOf(core(k))
-    if (v == null) continue
-    func.valResult = v
-    // Presence beside the kind, as for a parameter (narrow/index.js seedParamKinds).
-    // BigInt needs this especially: without it the raw i64 result would reinterpret
-    // an out-of-range read's undefined atom as an integer payload.
-    if (contract.presence !== PRESENCE.PRESENT) func.valResultMayBeUndefined = true
-    // The element schema, for a caller's schema census (analyzeBody); the
-    // element kind a caller reads from the summary's cell directly.
-    if (v === VAL.ARRAY) {
-      const e = ctx.summary.elemOfKind(k)
-      if (!hasTag(e, K.NULLISH) && tagOf(e) === K.OBJECT && paramOf(e) !== UNKNOWN) func.arrayElemSchema = paramOf(e)
-    }
+  for (const func of ctx.funcs.list) seedResultOf(func)
+}
+
+/** The same for the variants a later round made (narrow/specialize.js), from the
+ *  summary that sees them: a copy for stronger argument facts may return a
+ *  stronger result than the origin's it was made with. */
+export function seedVariantResultKinds(funcs) {
+  for (const func of funcs) seedResultOf(func)
+}
+
+function seedResultOf(func) {
+  // A multi-value result (a scalarized array return) is no one value.
+  if (func.raw || !func.body || func.sig.results.length !== 1) return
+  const contract = ctx.summary.resultContract(func.name), k = contract.kind
+  ctx.plans.programIndex.publishResultContract(func, contract)
+  const v = valOf(core(k))
+  if (v == null) return
+  func.valResult = v
+  // Presence beside the kind, as for a parameter (narrow/index.js seedParamKinds).
+  // BigInt needs this especially: without it the raw i64 result would reinterpret
+  // an out-of-range read's undefined atom as an integer payload.
+  func.valResultMayBeUndefined = contract.presence !== PRESENCE.PRESENT
+  // The element schema, for a caller's schema census (analyzeBody); the
+  // element kind a caller reads from the summary's cell directly.
+  if (v === VAL.ARRAY) {
+    const e = ctx.summary.elemOfKind(k)
+    if (!hasTag(e, K.NULLISH) && tagOf(e) === K.OBJECT && paramOf(e) !== UNKNOWN) func.arrayElemSchema = paramOf(e)
   }
 }
 

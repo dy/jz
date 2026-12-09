@@ -23,7 +23,7 @@ import { hasModeledResult, answeredAtCall } from '../../summary/index.js'
 import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'
-import { materializeVariant } from '../variant.js'
+import { materializeVariant, twinNodes } from '../variant.js'
 import { mixesNumericKinds } from '../numeric-mix.js'
 
 // A mutable i32 parameter holds a signed word over its lifetime only where
@@ -395,17 +395,6 @@ const OPEN_VARIANTS = [
   { key: 'F32', inPlace: 'Float32Array', other: 'Float32Array', open: true },
 ]
 
-/** Each node of `from` → its copy in `to`, a structural clone (ast.js cloneNode). */
-function twinNodes(from, to) {
-  const twin = new Map(), stack = [from, to]
-  while (stack.length) {
-    const b = stack.pop(), a = stack.pop()
-    if (!Array.isArray(a) || !Array.isArray(b)) continue
-    twin.set(a, b)
-    for (let i = 0; i < a.length; i++) stack.push(a[i], b[i])
-  }
-  return twin
-}
 
 /** A slot takes the typed pointer ABI in `ctor`'s kind: the wrapper normalizes
  *  the host value at entry, the lattice sees a typed argument at every
