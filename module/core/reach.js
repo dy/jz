@@ -73,7 +73,7 @@ export const registerReach = () => {
   // stands at the slot its address names or at the next one free, so a store
   // into a receiver the log holds finds it at once, however many it holds;
   // no entry is zero, and half the slots stay empty.
-  ctx.core.stdlib['__root'] = `(func $__root (param $b i64)
+  ctx.core.stdlib['__root'] = () => `(func $__root (param $b i64)
     (local $n i32) (local $p i32) (local $lo i32) (local $w i64)
     (global.set $__rootl (local.get $b))
     (local.set $n (global.get $__rootn))
@@ -81,6 +81,7 @@ export const registerReach = () => {
     (if (i32.eqz (local.tee $lo (global.get $__roots))) (then (global.set $__rootn (i32.const -1)) (return)))
     (local.set $p (i32.add (local.get $lo)
       (i32.shl (i32.shr_u (i32.mul (i32.wrap_i64 (i64.shr_u (local.get $b) (i64.const 3))) (i32.const 0x9E3779B1)) (i32.const ${32 - Math.log2(SLOTS)})) (i32.const 3))))
+    ${ctx.plans.logSites ? '(block $laid' : ''}
     (loop $probe
       (if (i64.eq (local.tee $w (i64.load (local.get $p))) (local.get $b)) (then (return)))
       (if (i64.eqz (local.get $w))
@@ -88,20 +89,22 @@ export const registerReach = () => {
           (if (i32.ge_u (local.get $n) (i32.const ${ROOTS})) (then (global.set $__rootn (i32.const -1)) (return)))
           (i64.store (local.get $p) (local.get $b))
           (global.set $__rootn (i32.add (local.get $n) (i32.const 1)))
-          (if (i32.gt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)) (then (global.set $__root_hi (i32.wrap_i64 (local.get $b)))))
-          (return)))
+          ${ctx.plans.logSites ? '(br $laid)' : '(return)'}))
       (local.set $p (i32.add (local.get $p) (i32.const 8)))
       (if (i32.eq (local.get $p) (i32.add (local.get $lo) (i32.const ${ROOT_LOG_BYTES}))) (then (local.set $p (local.get $lo))))
-      (br $probe)))`
+      (br $probe))
+    ${ctx.plans.logSites ? `)
+    ;; the highest address the log names, once an entry is laid (\`__root_drop\`)
+    (if (i32.gt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)) (then (global.set $__root_hi (i32.wrap_i64 (local.get $b)))))` : ''})`
 
   // The log starts empty with the outermost frame: emptied where the frame
   // before it wrote one, so a call that logs nothing pays a test.
-  ctx.core.stdlib['__root_reset'] = `(func $__root_reset
+  ctx.core.stdlib['__root_reset'] = () => `(func $__root_reset
     (if (global.get $__rootn)
       (then
         (if (global.get $__roots) (then (memory.fill (global.get $__roots) (i32.const 0) (i32.const ${ROOT_LOG_BYTES}))))
         (global.set $__rootl (i64.const 0))
-        (global.set $__root_hi (i32.const 0))
+        ${ctx.plans.logSites ? '(global.set $__root_hi (i32.const 0))' : ''}
         (global.set $__rootn (i32.const 0)))))`
 
   // Memory from `top` on given back (a frame's release, a loop's release of its iterations): the
@@ -110,6 +113,7 @@ export const registerReach = () => {
   // the log precisely (module/core/compact.js `__gc_begin`): an entry a frame inside an earlier
   // scope logged, the frame then giving its receiver back, named whatever the heap put there next.
   // A slot emptied ends a probe early: the receiver past it may be logged again, which costs a slot.
+  // Where no loop site walks from the log, no walk reads it precisely: nothing prunes it.
   ctx.core.stdlib['__root_drop'] = `(func $__root_drop (param $top i32)
     (local $p i32) (local $e i32) (local $a i32) (local $hi i32)
     (if (i32.lt_u (global.get $__root_hi) (local.get $top)) (then (return)))
@@ -441,14 +445,14 @@ export const registerReach = () => {
 export const registerIterRelease = () => {
   const heap = ctx.memory.shared ? `(i32.load (i32.const ${HEAP.PTR_ADDR}))` : '(global.get $__heap)'
   const setHeap = (v) => ctx.memory.shared ? `(i32.store (i32.const ${HEAP.PTR_ADDR}) ${v})` : `(global.set $__heap ${v})`
-  ctx.core.stdlib['__iter_release'] = `(func $__iter_release (param $mark i32) (result i32)
+  ctx.core.stdlib['__iter_release'] = () => `(func $__iter_release (param $mark i32) (result i32)
     (local $top i32)
     (if (i32.eq (global.get $__base) (i32.const -1)) (then (return ${heap})))
     (if (i32.ge_u (global.get $__esc) (local.get $mark))
-      (then ${DBG_POISON ? `(memory.fill (local.get $mark) (i32.const 255) (i32.sub ${heap} (local.get $mark)))` : ''} ${setHeap('(local.get $mark)')} (call $__root_drop (local.get $mark)) (return (local.get $mark))))
+      (then ${DBG_POISON ? `(memory.fill (local.get $mark) (i32.const 255) (i32.sub ${heap} (local.get $mark)))` : ''} ${setHeap('(local.get $mark)')} ${ctx.plans.logSites ? '(call $__root_drop (local.get $mark))' : ''} (return (local.get $mark))))
     (local.set $top (call $__survive (local.get $mark)))
     ${setHeap('(local.get $top)')}
-    (call $__root_drop (local.get $top))
+    ${ctx.plans.logSites ? '(call $__root_drop (local.get $top))' : ''}
     (if (i32.gt_u (local.get $top) (global.get $__ibase)) (then (global.set $__ibase (local.get $top))))
     (local.get $top))`
   // The release of a function's outermost released loop takes the flag over:
@@ -516,7 +520,7 @@ export const REACH_DEPS = {
   __reach_props: ['__reach_see', '__reach_in'],
   __reach_in: () => ['__reach_new', '__reach_end', '__reach_fit', '__reach_cells', '__reach_see', '__reach_props', ...(keyedProps() ? ['__ihash_get_local'] : [])],
   __survive: ['__reach_room', '__reach_end', '__reach_fit', '__reach_see', '__reach_in'],
-  __iter_release: ['__survive', '__root_drop'],
+  __iter_release: () => ['__survive', ...(ctx.plans.logSites ? ['__root_drop'] : [])],
   __iter_take: ['__iter_release'],
   __iter_leave: [],
   __log_open: ['__root_reset'],

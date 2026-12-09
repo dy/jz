@@ -231,7 +231,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           : clone(leaves)]
         next = ['select', ['i32.const', -1], next, clone(leaves)]
       }
-      return ['if', ['call', '$__gc_begin', floor, ['i32.const', logged ? 1 : 0]],
+      return ['if', ['call', '$__gc_begin', floor, ['i32.const', logged ? 2 : 1]],
         ['then', ...marks, ['call', '$__gc_walk'], ...fwds, ['drop', ['call', '$__gc_move']],
           ['local.set', thresh, ['call', '$__gc_thresh', ['local.get', mark], ['global.get', '$__g_cost'], ['i32.const', cap - 1], ['local.get', thresh]]],
           ['global.set', win, ['i32.sub', ['local.get', thresh], ['local.get', mark]]]],

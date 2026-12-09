@@ -323,6 +323,57 @@ test('compact: every pointer a loop still leads to survives its compactions', ()
   }
 })
 
+// A value a module binding takes in a loop is logged by its own address (module/core/reach.js
+// `__esc_root`), above the loop's floor: a loop site's walk forwards that entry with the move, and the
+// frame around reads it as a way in as it returns. Dropped for lying above the floor, the frame read that
+// nothing escaped and gave the binding's string back, which the next call's object overwrote (`len()` 0,
+// `head()` empty). The stress form's: the loop's end walk after its last store, which a walk at every
+// round brings. LIVE's `dropped`, a loop that walks from the log, writes the log's path into the module.
+test('compact: a value a loop gave a module binding outlives the loop\'s walks and the frame around', () => {
+  if (!stressed() || !counted()) return
+  const src = `const q = [{ y: 1 }]
+    export const obj = () => { q[0].y = { v: 1 }; return 0 }
+    let t = ''
+    export const add = (n) => { for (let i = 0; i < n; i++) t += 'w' + i; return t.length }
+    export const len = () => t.length
+    export const head = () => t.slice(0, 8)
+    ${LIVE.dropped}`
+  for (const optimize of levels(2, 3)) {
+    const want = oracle(src), { exports: m } = jz(src, { optimize })
+    is([m.add(20), m.obj(), m.len(), m.head()].join(), [want.add(20), want.obj(), want.len(), want.head()].join(), `O${optimize}: add(20) obj() len() head()`)
+  }
+})
+
+// The log each loop site asks its kernel for (module/core/compact.js `__gc_begin`): 1 a site whose
+// roots name every block its iterations store into, 2 one that walks from the escape log as well;
+// the host's compaction asks 0.
+const siteLogs = (wat) => [...wat.matchAll(/\(call \$__gc_begin\b/g)].map(m => {
+  let depth = 0, end = m.index
+  for (; end < wat.length; end++) { if (wat[end] === '(') depth++; else if (wat[end] === ')' && --depth === 0) break }
+  return Number(wat.slice(m.index, end + 1).match(/\(i32\.const (\d)\)\s*\)$/)?.[1])
+}).filter(log => log !== 0)
+
+// A store into a name of the loop's function that every walk of its site reaches (a declaration or a
+// parameter written only where it is declared, not rebound in the loop, or a module const, a global
+// every walk roots) needs no escape log: the walk reaches the block and reads what it holds then. A
+// record taken from a table and deleted from it (LIVE's `dropped`) is no such name: its loop walks
+// from the log.
+test('compact: a loop that stores only into names its walk reaches reads no escape log', () => {
+  if (!counted()) return
+  const src = `const fill = (out, bag, n, depth) => { if (depth > 0) return fill(out, bag, n, depth - 1); let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; out.push({ i, s: s.length }); bag.last = [i] } return s.length }
+    export const f = n => { const out = [], bag = { last: null }; const r = fill(out, bag, n, 1); return r + out.length + out[n - 1].s + bag.last[0] }`
+  // (a module const's array, filled and then each record replaced, as data-forms' `renew` does)
+  const held = `const ps = []
+    export const g = n => { for (let i = 0; i < n; i++) ps.push({ i, s: 'k' + i }); for (let i = 0; i < n; i++) ps[i] = { i: ps[i].i + 1, s: ps[i].s + '!' }; return ps.length + ps[n - 1].i + ps[n - 1].s.length }`
+  const want = oracle(src), { exports } = jz(src)
+  for (const n of [7, 60000]) is(exports.f(n), want.f(n), `f(${n})`)
+  // (under the switch every round walks the module's array whole: 2000 rounds)
+  for (const n of [7, stressed() ? 2000 : 60000]) is(jz(held).exports.g(n), oracle(held).g(n), `g(${n})`)
+  const rooted = [src, held].flatMap(s => siteLogs(compile(s, { wat: true }))), logged = siteLogs(compile(LIVE.dropped, { wat: true }))
+  ok(rooted.length > 0 && rooted.every(log => log === 1), `every site of the named stores walks its roots alone (${rooted.join(' ')})`)
+  ok(logged.includes(2), `the loop that stores into a record it took from a table walks from the log (${logged.join(' ')})`)
+})
+
 test('compact: compactions amortize what they walk, not only what they keep above the floor', () => {
   if (!counted()) return
   // a module holding a large structure below the floor: every compaction

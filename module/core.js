@@ -265,7 +265,7 @@ export default (ctx) => {
     __park_write_bytes: ['__park_room'],
     __park_read_bytes: ['__park_take'],
     __park_rewind_to: ['__durable_state'],
-    __gc_phase: ['__gc_open', '__gc_push', '__gc_walk', '__gc_fwd', '__gc_move'],
+    __gc_phase: ['__gc_begin', '__gc_push', '__gc_walk', '__gc_fwd', '__gc_move'],
   })
 
   ctx.core.stdlib['__is_nullish'] = `(func $__is_nullish (param $v i64) (result i32)
@@ -1400,7 +1400,7 @@ export default (ctx) => {
       (global.set $__park_base (i32.const 0))
       (global.set $__park_cursor (i32.const 0))
       (global.set $__park_read (i32.const 0))
-      (if (i32.eqz (call $__gc_open (local.get $mark))) (then (return (local.get $out))))
+      (if (i32.eqz (call $__gc_begin (local.get $mark) (i32.const 0))) (then (return (local.get $out))))
       (call $__gc_push (i64.reinterpret_f64 (local.get $out)))
       (call $__gc_push (i64.reinterpret_f64 (local.get $run)))
       (call $__gc_walk)

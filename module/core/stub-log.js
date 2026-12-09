@@ -81,8 +81,9 @@ export const declareSites = () => {
   const dbg = typeof process !== 'undefined' && process.env?.JZ_DEBUG_GC === '1'
   for (const g of ['__stubs', '__stubn']) declGlobal(g, 'i32', 0, dbg ? { export: g } : undefined)
   declGlobal('__stub_lost', 'i32', -1, dbg ? { export: '__stub_lost' } : undefined)
-  // whether the walk under way is a loop site's, which leaves the escape log naming no memory it moves (module/core/compact.js `__gc_begin`)
-  declGlobal('__g_logged', 'i32', 0)
+  // whether the walk under way is a loop site's, which leaves the escape log naming no memory it moves (module/core/compact.js
+  // `__gc_begin`), where a site walks from the log
+  if (ctx.plans.logSites) declGlobal('__g_logged', 'i32', 0)
 }
 /** A growth helper's log of the stub it leaves at `off`, forwarding to `newOff`. */
 export const stubLogIR = (off, newOff, tag) => sitesOn()

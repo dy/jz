@@ -235,8 +235,10 @@ const ITER_RELEASE = '$__iter_release'
 const ITER_TAKE = '$__iter_take', ITER_LEAVE = '$__iter_leave'
 const ITER_TAKES = new Set([ITER_TAKE, ITER_LEAVE])
 /** A compacting loop's scope of the log (module/core/reach.js `__log_open`, emit/control-flow.js
- *  logScope): its walk reads the log, so the frame holding it is a reader, and the scope writes
- *  the flag as a released loop's end does. */
+ *  logScope): its walk reads the log, so what the function holding it reaches keeps its lowerings
+ *  (a reader of the log), and the scope writes the flag as a released loop's end does. It reads no
+ *  frame's flag: a release of iterations in a function no reader of the flag reaches stays inert, as
+ *  it is with no reader at all. */
 const LOG_OPEN = '$__log_open', LOG_CLOSE = '$__log_close'
 /** The checkpoint's other helpers before its verdict, and the heap's marks: they read and set the protocol's globals, no escape. */
 const PARK_CALLS = /^\$__(park_(mark|enter|low_enter|base_enter|worth|end)|durable_state|heap_since|heap_mark|heap_large|esc_get)$/
@@ -583,7 +585,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         if (callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n') rec.allocs = true
         if (LOWERS.has(callee)) { if (!LOWERS.has(name)) { rec.lowers = true; if (rec.censused) rec.ownFlag = true } return }
         if (ITER_TAKES.has(callee)) { rec.calls.add(callee); return }
-        if (callee === LOG_OPEN || callee === LOG_CLOSE) { if (callee === LOG_OPEN) rec.reader = true; rec.calls.add(callee); return }
+        if (callee === LOG_OPEN || callee === LOG_CLOSE) { if (callee === LOG_OPEN) rec.logReader = true; rec.calls.add(callee); return }
         if (callee !== null && REACH.test(callee)) return
         // the checkpoint's helpers write the flag: reached from their caller, a reader, so their writes stay
         if (callee === PARK_SAFE || callee === ITER_RELEASE || PARK_CALLS.test(callee)) { if (callee === PARK_SAFE || callee === ITER_RELEASE) rec.reader = true; rec.calls.add(callee); return }
@@ -1155,18 +1157,24 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // host by the conditional exports it releases, and by a phase checkpoint
   // (`readers`): every function they can reach keeps its writes; elsewhere they go.
   for (const [name, rec] of info) if (rec.reader) readers.add(name)
-  const reached = new Set(), work = heapless ? [] : [...readers]
-  let viaTable = false
-  while (work.length) {
-    const n = work.pop()
-    if (reached.has(n)) continue
-    reached.add(n)
-    const r = info.get(n)
-    if (!r) continue
-    for (const c of r.calls) work.push(c)
-    if (r.resolved) for (const t of r.targets) work.push(t)
-    else if (r.indirect && !viaTable) { viaTable = true; for (const t of table) work.push(t) }
+  const reachOf = (from) => {
+    const reached = new Set(), work = heapless ? [] : [...from]
+    let viaTable = false
+    while (work.length) {
+      const n = work.pop()
+      if (reached.has(n)) continue
+      reached.add(n)
+      const r = info.get(n)
+      if (!r) continue
+      for (const c of r.calls) work.push(c)
+      if (r.resolved) for (const t of r.targets) work.push(t)
+      else if (r.indirect && !viaTable) { viaTable = true; for (const t of table) work.push(t) }
+    }
+    return reached
   }
+  // what the readers of the flag reach, and with the scopes of the log what keeps its lowerings
+  const logReaders = [...info].filter(([, rec]) => rec.logReader).map(([name]) => name)
+  const reached = reachOf(readers), logged = logReaders.length ? reachOf([...readers, ...logReaders]) : reached
   const lowersFlag = (id) => id !== NONE && (T.op[id] === GLOBAL_SET ? text(T.a[id]) === '$__esc' : T.op[id] === CALL && LOWERS.has(text(T.a[id])))
   const setsLocal = (id) => { let sets = false; walk(id, (n) => { if (sets) return false; if (T.op[n] === LOCAL_SET || T.op[n] === LOCAL_TEE) sets = true }); return sets }
   // `(if test (then lowerings…))`: an if whose only work is to lower the flag.
@@ -1216,7 +1224,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   phase(() => { for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
     const name = text(T.a[f]), rec = name === null ? null : info.get(name)
-    if (!reached.has(name)) {
+    if (!logged.has(name)) {
       if (LOWERS.has(name)) continue
       const marks = []
       walk(f, (id, parent) => {
@@ -1261,6 +1269,15 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       }
       continue
     }
+    // Reached by a scope of the log alone: a release of its iterations reads a flag no reader around it
+    // reads, and gives back nothing, as where no reader reaches it and the base it asks is a constant
+    // (link/sections.js keeps `$__base` mutable for the scope's writes): its take-over a read of the
+    // heap's top, the loop's end handing nothing back.
+    if (!reached.has(name)) walk(f, (id, parent) => {
+      if (parent === NONE) return
+      if (T.op[id] === CALL && (text(T.a[id]) === ITER_TAKE || text(T.a[id]) === ITER_RELEASE)) { const top = heapGet(); T.op[id] = T.op[top]; T.a[id] = T.a[top]; return false }
+      if (T.op[id] === CALL && text(T.a[id]) === ITER_LEAVE) { remove(parent, id); return false }
+    })
     if (!rec) continue
     if (rec.flagAt.length) {
       const up = new Map()
@@ -1286,7 +1303,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   }
   // The log the module makes as it starts (wat/assemble/stdlib-pull.js) goes
   // where no frame walks from it.
-  if (rewrite && !(reach && !heapless && readers.size)) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
+  if (rewrite && !(reach && !heapless && (readers.size || logReaders.length))) for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC || text(T.a[f]) !== '$__start') continue
     walk(f, (id, parent) => { if (parent !== NONE && T.op[id] === GLOBAL_SET && text(T.a[id]) === ROOTS) { remove(parent, id); return false } })
   }

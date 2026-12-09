@@ -474,9 +474,15 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // receiver the emitter keeps as it is evaluated, where it cannot read it again.
   // (`early`: the callees reached ahead of the body's first return, where the frame itself had made
   // nothing by then; `lateKeeps`: why the frame keeps on every call that passes that return)
+  // `siteRecv`: per site, the name its stores wrote into, null where one wrote through a path or the
+  // site escapes otherwise; `stableNames`: the parameters and declarations of the scope written nowhere
+  // but where they are declared, and the module consts its stores name (a compacting loop's need of
+  // the log, transitiveFrameEffects)
   const out = { writesOuter: false, arenaUnsafe: false, keeps: false, flagged: false, unsited: false, allocates: false, callsUnknown: false, callsUnnamed: false, runsAccessor: false, why: null, keepsWhy: null, early: null, lateKeeps: null,
-    callees: new Set(), unguarded: new Set(), closures: new Set(), closureCalls: [], carriedStores: false, sites: new Set(), siteWhy: null, siteKinds: new Map(), siteGrows: new Set(), siteGrown: new Set(), siteAsked: new Set(), siteKeyed: new Set(), siteKept: new Set(), siteNames: new Map(), siteWhys: new Map(), inline: new Set(), freshObjects: null }
+    callees: new Set(), unguarded: new Set(), closures: new Set(), closureCalls: [], carriedStores: false, sites: new Set(), siteWhy: null, siteKinds: new Map(), siteGrows: new Set(), siteGrown: new Set(), siteAsked: new Set(), siteKeyed: new Set(), siteKept: new Set(), siteNames: new Map(), siteWhys: new Map(), inline: new Set(), freshObjects: null, siteRecv: new Map(), stableNames: null }
   // The node the walk stands on: an escape found there is a site of it.
+  // (`recvOf`: the name the store being judged writes into, null for a path, undefined for no store)
+  let recvOf
   let at = null
   // Branches and early returns around it: nonzero where it may not run on a call.
   let guarded = 0
@@ -499,8 +505,10 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       if (kept) out.siteKept.add(at)
       if (out.sites.has(at)) return
       out.sites.add(at); out.siteGrown.add(at); out.siteKinds.set(at, kind); out.siteWhys.set(at, why)
+      noteRecv(at, isName(name) ? name : null)
     }
   }
+  const noteRecv = (n, name) => out.siteRecv.set(n, out.siteRecv.has(n) && out.siteRecv.get(n) !== name ? null : name)
   // The end of a loop: where it is quiet (it allocates nothing but by its
   // stores' growth, and neither a `return` nor a jump to a label leaves it)
   // each growth it holds the receiver of may stand around it, or around a
@@ -637,6 +645,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     out.sites.add(at)
     out.siteGrown.delete(at)
     out.siteKinds.set(at, kind)
+    noteRecv(at, recvOf === undefined ? null : recvOf)
     if (kept) out.siteKept.add(at)
     out.siteWhys.set(at, why)
     // Past the first return of a body that had made nothing by it, and under nothing else, the
@@ -720,8 +729,11 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     // a typed array takes numbers in place: nothing grows, nothing is held
     if (numeric && typedRecv(recv)) return
     const kind = arg ? SITE.ARG : numeric ? SITE.ELEM : SITE.RECV, kept = !readable(recv)
+    const was = recvOf
+    recvOf = isName(recv) ? recv : null
     if (grows) { if (!olderName(recv)) youngGrowth = true; escape('grows ' + spell(recv), kind, { grows: arg ? false : recv, kept, keyed }) }
     if (heap) escape('heap value into ' + spell(recv), kind, { asked, kept, older: olderName(recv) && !(numeric && mayBeTyped(view, recv)) })
+    recvOf = was
   }
   const anyHeap = (list) => list.some(v => mayCarryFreshHeap(view, v))
   // A value the receiver of the store `n` held already, read off it by the
@@ -1081,6 +1093,12 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // (the same of a frame that calls is settled over the call graph, transitiveFrameEffects: there
   // a store through a member grows older storage too, the frame and its callees making nothing)
   out.growsOnly = conditional && !out.allocates && !out.callsUnknown && out.closures.size === 0 && [...out.sites].every(n => out.siteGrown.has(n))
+  out.stableNames = new Set([...params, ...decl.keys()].filter(n => !assigned.has(n) && !writtenNested.has(n)))
+  // (and a module `const` a store names unshadowed: a block it holds is in a mutable global, which
+  // every walk roots, module/core/compact.js `__gc_roots`, and nothing rebinds it)
+  const consts = ctx.scope.consts
+  if (consts?.size) for (const n of [...out.siteRecv.values(), ...[...out.siteNames.values()].flatMap(m => [...m.keys()])])
+    if (typeof n === 'string' && consts.has(n) && ctx.scope.userGlobals?.has(n) && outerName(n)) out.stableNames.add(n)
   return out
   } finally {
     releaseScratchSet(nestedDecl); releaseScratchSet(writtenNested); releaseScratchSet(scanned); releaseScratchSet(assigned)
@@ -1461,17 +1479,37 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   const heapOwn = (o) => o.unsited || o.callsUnnamed !== false || [...o.sites].some(n => { const k = o.siteKinds.get(n); return k !== SITE.CELL && k !== SITE.ROOT })
   const heapy = new Map()
   for (const [name, o] of nodes) heapy.set(name, heapOwn(o))
-  const runsHeapy = (o) => [...o.callees].some(c => heapy.get(c) !== false) || [...(o.closures ?? [])].some(id => heapy.get(id) !== false) ||
+  // (a function of the host's stores into no memory of the program's: handed a value of it, the call
+  // lowers the flag to zero where it runs, and the loop's walk declines on that)
+  const heapyCallee = (c) => heapy.has(c) ? heapy.get(c) : !hosts(c)
+  const runsHeapy = (o) => [...o.callees].some(heapyCallee) || [...(o.closures ?? [])].some(id => heapy.get(id) !== false) ||
     (o.closureCalls ?? []).some(({ ids }) => ids.some(id => heapy.get(id) !== false))
   for (let changed = true; changed;) {
     changed = false
     for (const [name, o] of nodes) if (!heapy.get(name) && runsHeapy(o)) { heapy.set(name, true); changed = true }
   }
-  const logs = (l) => heapOwn(l) || runsHeapy(l)
+  // A store into a name of the loop's function that every walk of the loop's site reaches needs no log:
+  // a parameter or a declaration of the function written nowhere but where it is declared (`stableNames`)
+  // and not rebound in the loop, which its site roots (the locals the loop reads, optimize/loop-compact.js),
+  // or a module const, a global every walk roots; so the walk reads what the block it names holds when
+  // it walks. One into a name the loop declares, or
+  // through a path (`r.a[i] = v`, a value a call returned, a table's entry), keeps needing it: the path may
+  // be cut while a caller still holds the block (a record taken from a table, then deleted from it).
+  const rootedIn = (o, body) => (name) => typeof name === 'string' && !!o.stableNames?.has(name) && !rebinds(body, name)
+  const siteRooted = (l, n, rooted) => {
+    const k = l.siteKinds.get(n)
+    if (k === SITE.CELL || k === SITE.ROOT) return true
+    const names = l.siteNames.get(n)
+    return names ? [...names.keys()].every(rooted) : rooted(l.siteRecv?.get(n))
+  }
+  const logs = (l, o, body) => {
+    const rooted = rootedIn(o, body)
+    return l.unsited || l.callsUnnamed !== false || [...l.sites].some(n => !siteRooted(l, n, rooted)) || runsHeapy(l)
+  }
   // (judged by the census that flags the iteration's escapes, as a release's is: the loop's plain one lists none)
-  for (const [name, o] of own) { const f = facts.get(name); f.logLoops = new Set(); for (const { body, own: l, iteration } of o.loops) if (f.allocLoops.has(body) && (logs(l) || logs(iteration()))) f.logLoops.add(body) }
+  for (const [name, o] of own) { const f = facts.get(name); f.logLoops = new Set(); for (const { body, own: l, iteration } of o.loops) if (f.allocLoops.has(body) && (logs(l, o, body) || logs(iteration(), o, body))) f.logLoops.add(body) }
   facts.closureLogLoops = new Set()
-  for (const o of closureOwn.values()) for (const { body, own: l, iteration } of o.loops ?? []) if (facts.closureAllocLoops.has(body) && (logs(l) || logs(iteration()))) facts.closureLogLoops.add(body)
+  for (const o of closureOwn.values()) for (const { body, own: l, iteration } of o.loops ?? []) if (facts.closureAllocLoops.has(body) && (logs(l, o, body) || logs(iteration(), o, body))) facts.closureLogLoops.add(body)
   return facts
 }
 

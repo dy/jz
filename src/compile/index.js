@@ -392,6 +392,7 @@ export function assemble(ast, profiler) {
     // Those of them whose walk needs the escape log (frame-effects.js logLoops, emit/control-flow.js logScope).
     const logged = ctx.plans.logLoops = new WeakSet()
     ctx.plans.compactLoopLabels = null
+    ctx.plans.logSites = false
     // Loops whose iterations are released by the escape flag and the walk
     // from its log (emit/control-flow.js iterationRelease): where the walk runs.
     const releases = ctx.plans.releaseLoops = reachOn() && !ctx.memory.shared && ctx.transform.optimize?.iterationRelease !== false ? new WeakSet() : null

@@ -315,6 +315,8 @@ export function pullStdlib(sec) {
   if (pullCompact()) { declarePin(); inc('__compact'); resolveIncludes() }
   // A loop that compacts what it keeps (optimize/loop-compact.js) calls the kernel's halves itself.
   if (needsAlloc && compactOn() && ctx.plans.compactLoopLabels?.size && ctx.core.stdlib['__gc_begin'] != null) {
+    // whether a loop site walks from the escape log: its scope still stands where quiet-loops left the loop its compaction
+    ctx.plans.logSites = [...ctx.plans.compactLoopLabels.values()].some(o => [...(o.logs ?? [])].some(l => o.labels.has(l)))
     declareSites(); inc('__gc_begin', '__gc_walk', '__gc_move', '__gc_mark', '__gc_cell', '__gc_fwd', '__gc_fwd_raw', '__mkptr', '__gc_stub', '__gc_thresh', '__gc_end'); resolveIncludes()
     // the stub log's table, made as the module starts, below every mark (module/core/compact.js)
     let start = sec.start.find(n => Array.isArray(n) && n[0] === 'func' && n[1] === '$__start')
@@ -323,7 +325,7 @@ export function pullStdlib(sec) {
       ...(ctx.scope.globals.has('__durable_lo') ? [['global.set', '$__durable_lo', ['global.get', '$__heap']], ['global.set', '$__durable_skip', ['i32.const', stubLogBytes()]]] : []))
   }
   if (ctx.core.includes.has('__root')) {
-    inc('__survive', '__root_reset', '__root_drop'); resolveIncludes()
+    inc('__survive', '__root_reset', ...(ctx.plans.logSites ? ['__root_drop'] : [])); resolveIncludes()
     // Its log is made first thing as the module starts, below every mark a
     // frame takes; link takes the allocation back where no frame reads it.
     if (needsAlloc) {
@@ -368,7 +370,7 @@ export function pullStdlib(sec) {
   // The compaction's table (module/core/compact.js gcTableBytes): a lazy table
   // like the others, gone with the kernel where link drops it; the interned
   // spans before it stay reclaimable past it (static-data.js).
-  if (ctx.core.includes.has('__gc_open')) injectTable('__gc_open', '__gc_tbl', gcTableBytes())
+  if (ctx.core.includes.has('__gc_begin')) injectTable('__gc_begin', '__gc_tbl', gcTableBytes())
   if (injectTable('__schema_value', '__schema_number', ctx.runtime.schemaNumberTable)) ctx.runtime.schemaNumberTable = null
   if (injectTable('__dec_to_f64', '__el_tbl', ctx.runtime.elTable)) ctx.runtime.elTable = null
   if (injectTable('__ryu_pow5', '__ryu_tbl', ctx.runtime.ryuTable)) ctx.runtime.ryuTable = null

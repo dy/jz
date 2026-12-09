@@ -339,7 +339,7 @@ export const registerCompact = () => {
   // forward of one below its floor and keeps what it names, for the caller's
   // local that may still name the stub; one above the floor it skips. A full
   // log keeps the lowest address it could not take (`__stub_lost`): a
-  // compaction whose floor lies above it declines (`__gc_open`), one whose
+  // compaction whose floor lies above it declines (`__gc_begin`), one whose
   // floor lies at or below it runs, needing no entry of a stub above its
   // floor, and its move makes the log whole again.
   ctx.core.stdlib['__gc_stub'] = `(func $__gc_stub (param $off i32) (param $box i64)
@@ -1043,7 +1043,7 @@ export const registerCompact = () => {
     ${lines.join('\n    ')})`
   }
 
-  // The compaction in three parts around the roots a site names: `__gc_open`
+  // The compaction in three parts around the roots a site names: `__gc_begin`
   // lays the scratch out above the heap and marks the module's globals,
   // `__gc_walk` walks what waits and rewrites every pointer the module holds
   // where it stands, `__gc_move` slides the live words down and answers the
@@ -1051,11 +1051,37 @@ export const registerCompact = () => {
   // loop's site (optimize/loop-compact.js) marks its function's locals after
   // the first and forwards them after the second, while the memory they name
   // still stands.
-  ctx.core.stdlib['__gc_open'] = () => `(func $__gc_open (param $floor i32) (result i32)
-    (local $top i32) (local $s i32) (local $nv i32) (local $nd i32) (local $nl i32)
+  //
+  // `log`: 0 for the host's and a phase checkpoint's compaction, 1 for a loop site, 2 for a loop
+  // site that walks from the escape log as well (optimize/loop-compact.js; module/core/reach.js
+  // `__log_open`). A store of a value the loop made into memory older than its floor is a way into
+  // what the move slides, and nothing below the floor is walked but what the roots reach: the
+  // receiver a loop took from a record and then dropped, which only a caller still holds, kept a
+  // pointer into the freed run (a pass rewriting a tree in place, its tee filed into a store node it
+  // found through a table it then cleared, read an empty array where the tee stood). Such a loop is
+  // the log's scope, its walk taking the log's entries below the floor for roots; it declines where
+  // the log cannot name every way in (no frame reads the flag, an escape went where no log names it,
+  // the flag at zero, or the log is full). An entry at or above the floor is no root of any site: the
+  // move forwards it where the walk reached its block and drops it where the walk did not, the block
+  // garbage (`__gc_log_fwd`, `__gc_log_lay`). Kept, for the frames around read the log as they return:
+  // a module binding that took a fresh value is logged by the value's own address (module/core/reach.js
+  // `__esc_root`), above the floor, and dropped though reached, a frame's release read that nothing
+  // escaped and gave back the string a binding held (`t += 'w' + i` in a loop, then read after another
+  // call made an object over it). No root: every value such a binding held before stayed (`state = []`
+  // each round of a loop, 75 MB over 300 rounds). Left full, the log would decline every walk of the
+  // loop after. The host's and a phase checkpoint's walks take none, and the move reads the log full
+  // after them. Written only where a site walks from the log (`ctx.plans.logSites`): elsewhere the
+  // argument is the host's alone.
+  ctx.core.stdlib['__gc_begin'] = () => `(func $__gc_begin (param $floor i32) (param $log i32) (result i32)
+    (local $top i32) (local $s i32) (local $nv i32) (local $nd i32) (local $nl i32)${ctx.plans.logSites ? ' (local $p i32) (local $e i32) (local $b i64)' : ''}
+    ${ctx.plans.logSites ? `(if (i32.eq (local.get $log) (i32.const 2)) (then
+      (if (i32.or (i32.eq (global.get $__base) (i32.const -1)) (i32.or (i32.eqz (global.get $__esc)) (i32.lt_s (global.get $__rootn) (i32.const 0))))
+        (then (return (i32.const 0))))
+      ;; and what the releases inside the loop took over from the flag
+      (if (i32.eqz (global.get $__esc_held)) (then (return (i32.const 0))))))` : ''}
     (local.set $top (global.get $__heap))
     (global.set $__g_fail (i32.const 1))
-    ${has('__g_logged') ? '(global.set $__g_logged (i32.const 0))' : ''}
+    ${ctx.plans.logSites ? '(global.set $__g_logged (i32.const 0))' : ''}
     ${DBG_GC ? '(global.set $__g_asks (i32.add (global.get $__g_asks) (i32.const 1)))' : ''}
     (if (i32.lt_u (local.get $floor) (global.get $__heap_reset)) (then (local.set $floor (global.get $__heap_reset))))
     (if (i32.lt_u (local.get $floor) (global.get $__pin)) (then (local.set $floor (global.get $__pin))))
@@ -1099,49 +1125,84 @@ export const registerCompact = () => {
     ${DBG_GC ? '(global.set $__g_runs (i32.add (global.get $__g_runs) (i32.const 1))) (global.set $__g_walked (i32.add (global.get $__g_walked) (i32.shr_u (i32.sub (local.get $top) (local.get $floor)) (i32.const 3))))' : ''}
     ;; 1. the module's roots, marked; what they reach waits on the stack
     (call $__gc_roots (i32.const 0))
+    ${ctx.plans.logSites ? `(if (local.get $log) (then
+      (global.set $__g_logged (i32.const 1))
+      ;; the log's entries below the floor, which never move, roots where the loop stores into heap
+      ;; blocks: a cell's address, as the log keeps it, or a receiver's box
+      (if (i32.and (i32.eq (local.get $log) (i32.const 2)) (i32.and (i32.ge_s (global.get $__rootn) (i32.const 0)) (i32.ne (local.tee $p (global.get $__roots)) (i32.const 0)))) (then
+        (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
+        (block $logged (loop $entry
+          (br_if $logged (i32.ge_u (local.get $p) (local.get $e)))
+          (local.set $b (i64.load (local.get $p)))
+          (if (i32.and (i64.ne (local.get $b) (i64.const 0)) (i32.lt_u (i32.wrap_i64 (local.get $b)) (local.get $floor)))
+            (then (if (i64.eqz (i64.shr_u (local.get $b) (i64.const 32)))
+              (then (call $__gc_cell (i32.wrap_i64 (local.get $b)) (i32.const 1)))
+              (else (call $__gc_push (local.get $b))))))
+          (local.set $p (i32.add (local.get $p) (i32.const 8)))
+          (br $entry)))))))` : ''}
     (i32.const 1))`
 
-  // A loop site's compaction (optimize/loop-compact.js): `__gc_open`, and the escape log's
-  // receivers below the floor as roots beside the module's. A store of a value the loop made into
-  // memory older than its floor is a way into what the move slides, and nothing below the floor is
-  // walked but what the roots reach: the receiver a loop took from a record and then dropped, which
-  // only a caller still holds, kept a pointer into the freed run (a pass rewriting a tree in place,
-  // its tee filed into a store node it found through a table it then cleared, read an empty array
-  // where the tee stood). The loop's scope keeps the log (module/core/reach.js `__log_open`): every
-  // such receiver logged while it runs, the flag its own. An entry at or above the floor names
-  // memory the loop made, which the walk reaches through older memory or not at all; logged for a
-  // scope inside the loop, now closed, it goes (`__root_drop`), and what stays never moves. The
-  // site declines where the log cannot name every way in: no frame reads the flag, an escape went
-  // where no log names it (the flag at zero), or the log is full.
-  ctx.core.stdlib['__gc_begin'] = () => `(func $__gc_begin (param $floor i32) (param $log i32) (result i32)
+
+  // The log past a site's walk (`__gc_begin`): an entry at or above the floor forwarded where it
+  // stands before the slide (the chains of stubs still stand, the counts read) if the walk reached
+  // its block, emptied if not, then every entry laid anew by its new bits at `tmp`, the heap's new
+  // top, once the move is done (no entry stays where its old bits hashed). Reached: a cell or a box
+  // the walk marked (`__gc_was` where `__gc_mark` marks: the block's handle, past a shifted array's
+  // base record), or a slice, which it keeps by its bytes alone (a live bit at its address); a box
+  // whose block lies below the floor stays.
+  ctx.core.stdlib['__gc_log_fwd'] = `(func $__gc_log_fwd
+    (local $p i32) (local $e i32) (local $a i32) (local $c i32) (local $i i32) (local $b i64)
+    (local.set $p (global.get $__roots))
+    (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
+    (block $forwarded (loop $entry
+      (br_if $forwarded (i32.ge_u (local.get $p) (local.get $e)))
+      (local.set $a (i32.wrap_i64 (local.tee $b (i64.load (local.get $p)))))
+      (if (i32.and (i64.ne (local.get $b) (i64.const 0)) (i32.ge_u (local.get $a) (global.get $__g_floor)))
+        (then
+          (local.set $c (local.get $a))
+          (if (i64.ne (i64.shr_u (local.get $b) (i64.const 32)) (i64.const 0))
+            (then
+              (local.set $c (call $__gc_canon (local.get $a) ${tagOf('(local.get $b)')}))
+              ;; past a base record to the live header it forwards to, which the walk marks (\`__gc_mark\`)
+              (if (i32.and (i32.ge_u (local.get $c) (i32.const 16)) (i32.le_u (local.get $c) (global.get $__g_top)))
+                (then (if (i32.eq (i32.load (i32.sub (local.get $c) (i32.const 4))) (i32.const -1))
+                  (then (local.set $c (i32.load (i32.sub (local.get $c) (i32.const 8))))))))))
+          (local.set $i (i32.const 1))
+          (if (i32.ge_u (local.get $c) (global.get $__g_floor))
+            (then
+              (local.set $i (i32.const 0))
+              (if (i32.le_u (local.get $c) (global.get $__g_top))
+                (then
+                  (local.set $i (call $__gc_was (local.get $c)))
+                  (if (i32.and (i32.eqz (local.get $i)) (i32.and (i32.eq ${tagOf('(local.get $b)')} (i32.const ${PTR.STRING}))
+                        (i32.ne (i32.and ${auxOf('(local.get $b)')} (i32.const ${LAYOUT.SLICE_BIT})) (i32.const 0))))
+                    (then
+                      (local.set $c (i32.shr_u (i32.sub (local.get $a) (global.get $__g_floor)) (i32.const 3)))
+                      (local.set $i (i32.and (i32.shr_u (i32.load8_u (i32.add (global.get $__g_live) (i32.shr_u (local.get $c) (i32.const 3))))
+                        (i32.and (local.get $c) (i32.const 7))) (i32.const 1)))))))))
+          (i64.store (local.get $p) (if (result i64) (i32.eqz (local.get $i))
+            (then (i64.const 0))
+            (else (if (result i64) (i64.eqz (i64.shr_u (local.get $b) (i64.const 32)))
+              (then (i64.extend_i32_u (call $__gc_fwd_raw (local.get $a))))
+              (else (call $__gc_fwd (local.get $b)))))))))
+      (local.set $p (i32.add (local.get $p) (i32.const 8)))
+      (br $entry))))`
+  ctx.core.stdlib['__gc_log_lay'] = `(func $__gc_log_lay (param $tmp i32)
     (local $p i32) (local $e i32) (local $b i64)
-    ;; a loop whose iteration stores into no heap block (src/compile/analyze/frame-effects.js logLoops): its roots name
-    ;; all it keeps, and of the log only the entries the move may change go
-    (if (i32.eqz (local.get $log)) (then
-      (if (i32.eqz (call $__gc_open (local.get $floor))) (then (return (i32.const 0))))
-      (call $__root_drop (global.get $__g_floor))
-      (global.set $__g_logged (i32.const 1))
-      (return (i32.const 1))))
-    (if (i32.or (i32.eq (global.get $__base) (i32.const -1)) (i32.or (i32.eqz (global.get $__esc)) (i32.lt_s (global.get $__rootn) (i32.const 0))))
-      (then (return (i32.const 0))))
-    ${has('__esc_held') ? `;; and what the releases inside the loop took over from the flag
-    (if (i32.eqz (global.get $__esc_held)) (then (return (i32.const 0))))` : ''}
-    (if (i32.eqz (call $__gc_open (local.get $floor))) (then (return (i32.const 0))))
-    (call $__root_drop (global.get $__g_floor))
-    (if (local.tee $p (global.get $__roots)) (then
-      (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
-      (block $logged (loop $entry
-        (br_if $logged (i32.ge_u (local.get $p) (local.get $e)))
-        (local.set $b (i64.load (local.get $p)))
-        (if (i64.ne (local.get $b) (i64.const 0))
-          ;; a cell's address, as the log keeps it (module/core/reach.js), or a receiver's box
-          (then (if (i64.eqz (i64.shr_u (local.get $b) (i64.const 32)))
-            (then (call $__gc_cell (i32.wrap_i64 (local.get $b)) (i32.const 1)))
-            (else (call $__gc_push (local.get $b))))))
-        (local.set $p (i32.add (local.get $p) (i32.const 8)))
-        (br $entry)))))
-    (global.set $__g_logged (i32.const 1))
-    (i32.const 1))`
+    (if (i32.lt_s (global.get $__rootn) (i32.const 0)) (then (return)))
+    (local.set $tmp (i32.and (i32.add (local.get $tmp) (i32.const 7)) (i32.const -8)))
+    (memory.copy (local.get $tmp) (global.get $__roots) (i32.const ${ROOT_LOG_BYTES}))
+    (memory.fill (global.get $__roots) (i32.const 0) (i32.const ${ROOT_LOG_BYTES}))
+    (global.set $__rootn (i32.const 0))
+    (global.set $__root_hi (i32.const 0))
+    (local.set $p (local.get $tmp))
+    (local.set $e (i32.add (local.get $tmp) (i32.const ${ROOT_LOG_BYTES})))
+    (block $laid (loop $entry
+      (br_if $laid (i32.ge_u (local.get $p) (local.get $e)))
+      (if (i64.ne (local.tee $b (i64.load (local.get $p))) (i64.const 0)) (then (call $__root (local.get $b))))
+      (local.set $p (i32.add (local.get $p) (i32.const 8)))
+      (br $entry)))
+    (global.set $__rootl (i64.const 0)))`
 
   const endParts = () => {
     const resets = []
@@ -1152,11 +1213,10 @@ export const registerCompact = () => {
     // and the frames around the compaction read it as they return: it reads full, so they keep all.
     // Emptied, it read as nothing escaped before the move: a frame whose last escape came before a
     // loop's last walk (the round that leaves, the end walk) released all the walk kept. A loop
-    // site keeps of the log only the entries below its floor (`__gc_begin`), its walk taking them as
-    // roots where its loop stores into heap blocks: those name no memory the move changed, and the log
-    // stays as it is, for the loop's next walk and the frames around.
+    // site's walk leaves the log whole (`__gc_begin`): the move forwards what it reached of it and
+    // drops what it freed, for the loop's next walk and the frames around.
     const full = [has('__rootn') ? `(global.set $__rootn (i32.const -1))` : '', has('__rootl') ? `(global.set $__rootl (i64.const 0))` : ''].join(' ')
-    if (has('__g_logged') && has('__rootn')) resets.push(`(if (i32.eqz (global.get $__g_logged)) (then ${full}))`)
+    if (ctx.plans.logSites && has('__rootn')) resets.push(`(if (global.get $__g_logged) (then (call $__gc_log_lay (local.get $dst))) (else ${full}))`)
     else if (full.trim()) resets.push(full)
     // a loop releasing its iterations walks from a mark the move left behind (module/core/reach.js `__iter_release`)
     if (has('__gc_epoch')) resets.push(`(global.set $__gc_epoch (i32.add (global.get $__gc_epoch) (i32.const 1)))`)
@@ -1279,6 +1339,8 @@ export const registerCompact = () => {
     (local.set $top (global.get $__g_top))
     (local.set $floor (global.get $__g_floor))
     (if (global.get $__g_fail) (then (return (local.get $top))))
+    ${ctx.plans.logSites ? `;; the escape log a site's walk took as roots, forwarded while the chains still stand
+    (if (global.get $__g_logged) (then (call $__gc_log_fwd)))` : ''}
     ${has('__stubn') ? `;; the stub log's boxes, forwarded while the chains still stand, and the log
     ;; closed up over the entries this move leaves dead: a stub at or above the
     ;; floor (every pointer to it the walk could see collapsed, and no frame
@@ -1288,7 +1350,7 @@ export const registerCompact = () => {
     ;; stays logged, reached or not: a later walk from a lower floor may reach
     ;; its block through roots this one does not have. A log kept whole filled
     ;; with the dead across a call's compactions and, full, declined every one
-    ;; after (\`__gc_open\`).
+    ;; after (\`__gc_begin\`).
     (local.set $i (i32.const 0))
     (local.set $j (i32.const 0))
     (block $logged (loop $entry
@@ -1308,7 +1370,7 @@ export const registerCompact = () => {
       (local.set $j (i32.add (local.get $j) (i32.const 1)))
       (br $entry)))
     (global.set $__stubn (local.get $j))
-    ;; and every stub the full log lost lay at or above the floor (\`__gc_open\`): the log is whole again
+    ;; and every stub the full log lost lay at or above the floor (\`__gc_begin\`): the log is whole again
     (global.set $__stub_lost (i32.const -1))` : ''}
     ;; the stubs' forwards, each once, now that every pointer forwarded through the chains as they stood
     (block $written (loop $pair
@@ -1360,7 +1422,7 @@ export const registerCompact = () => {
   // The host's compaction, as the outermost call returns: no roots but the module's.
   ctx.core.stdlib['__compact'] = () => `(func $__compact (export "__jz_compact") (param $floor i32) (result i32)
     ${has('__stubn') ? '(global.set $__stubn (i32.const 0)) (global.set $__stub_lost (i32.const -1))' : ''}
-    (if (i32.eqz (call $__gc_open (local.get $floor))) (then (return (global.get $__heap))))
+    (if (i32.eqz (call $__gc_begin (local.get $floor) (i32.const 0))) (then (return (global.get $__heap))))
     (call $__gc_walk)
     (call $__gc_move))`
 }
@@ -1393,10 +1455,12 @@ export const COMPACT_DEPS = {
   __gc_rehash: ['__gc_box', '__gc_room', '__map_hash'],
   __gc_rehash_ord: ['__gc_box', '__map_hash'],
   __gc_roots: () => ['__gc_mark', '__gc_fwd', '__gc_fwd_raw', '__gc_keep', '__gc_rec', '__gc_push', '__mkptr'],
-  __gc_open: ['__gc_room', '__gc_roots'],
   __gc_walk: ['__gc_mark', '__gc_update', '__gc_fwd_raw', '__gc_roots', '__gc_was', '__gc_canon', '__gc_seen', '__gc_list'],
   __gc_was: [],
-  __gc_move: () => ['__gc_fwd', '__gc_was', '__gc_canon', ...(ctx.linkDemand.set || ctx.linkDemand.map ? ['__gc_rehash_ord'] : [])],
-  __gc_begin: ['__gc_open', '__gc_cell', '__gc_push', '__root_drop'],
-  __compact: ['__gc_open', '__gc_walk', '__gc_move'],
+  __gc_move: () => ['__gc_fwd', '__gc_was', '__gc_canon', ...(ctx.linkDemand.set || ctx.linkDemand.map ? ['__gc_rehash_ord'] : []),
+    ...(ctx.plans.logSites ? ['__gc_log_fwd', '__gc_log_lay'] : [])],
+  __gc_begin: () => ['__gc_room', '__gc_roots', ...(ctx.plans.logSites ? ['__gc_cell', '__gc_push'] : [])],
+  __gc_log_fwd: ['__gc_fwd', '__gc_fwd_raw', '__gc_canon', '__gc_was'],
+  __gc_log_lay: ['__root'],
+  __compact: ['__gc_begin', '__gc_walk', '__gc_move'],
 }
