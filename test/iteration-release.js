@@ -120,8 +120,14 @@ test('iteration release: a released loop inside another takes nothing over, and 
     for (const [b, n] of [[1, 10], [4, 3000], [6, 5000]]) is(m.f(b, n), host.f(b, n), `${optimize}: f(${b}, ${n})`)
   }
   // where no frame reads the flag (test/perf.js's closure-heavy parser), link drops
-  // its writes and the take-over with them: the release alone stays, and folds away
-  const parser = `export let f = (s) => {
+  // its writes and the take-over with them: the release alone stays, and folds away.
+  // A loop whose compaction reads the escape log is a reader (emit/control-flow.js logScope:
+  // its iteration may store into a block older than it, which no local of its may name by
+  // the time it walks). The parser over a parameter of no known kind is one: its
+  // `c.charCodeAt(0)` may run any closure stored under that name. Over a string it calls
+  // nothing that stores into a heap block, and takes nothing over.
+  const parser = (input) => `export let f = (text) => {
+    const s = ${input}
     let i = 0, n = s.length
     let peek = () => i < n ? s[i] : ''
     let next = () => { let c = peek(); i++; return c }
@@ -131,7 +137,8 @@ test('iteration release: a released loop inside another takes nothing over, and 
     return total
   }`
   for (const optimize of levels(2, 3, 'speed'))
-    ok(!/\$__(iter_take|esc_held)\b/.test(compile(parser, { optimize, wat: true })), `${optimize}: a loop no reader reaches takes nothing over`)
+    ok(!/\$__(iter_take|esc_held)\b/.test(compile(parser('String(text)'), { optimize, wat: true })), `${optimize}: a loop no reader reaches takes nothing over`)
+  for (const input of ['String(text)', 'text']) agree(parser(input), ['a1b22c333 ', '7', ''])
 })
 
 test('iteration release: a store through a receiver the site keeps names the receiver, re-read through its owner', () => {

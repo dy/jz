@@ -474,7 +474,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // receiver the emitter keeps as it is evaluated, where it cannot read it again.
   // (`early`: the callees reached ahead of the body's first return, where the frame itself had made
   // nothing by then; `lateKeeps`: why the frame keeps on every call that passes that return)
-  const out = { writesOuter: false, arenaUnsafe: false, keeps: false, flagged: false, unsited: false, allocates: false, callsUnknown: false, runsAccessor: false, why: null, keepsWhy: null, early: null, lateKeeps: null,
+  const out = { writesOuter: false, arenaUnsafe: false, keeps: false, flagged: false, unsited: false, allocates: false, callsUnknown: false, callsUnnamed: false, runsAccessor: false, why: null, keepsWhy: null, early: null, lateKeeps: null,
     callees: new Set(), unguarded: new Set(), closures: new Set(), closureCalls: [], carriedStores: false, sites: new Set(), siteWhy: null, siteKinds: new Map(), siteGrows: new Set(), siteGrown: new Set(), siteAsked: new Set(), siteKeyed: new Set(), siteKept: new Set(), siteNames: new Map(), siteWhys: new Map(), inline: new Set(), freshObjects: null }
   // The node the walk stands on: an escape found there is a site of it.
   let at = null
@@ -651,7 +651,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // A call the census cannot name: no escape of a frame (the code it runs
   // lowers the flag itself), a verdict of a loop.
   const unknownCall = (why) => {
-    out.callsUnknown = true; out.writesOuter = true
+    out.callsUnknown = true; out.callsUnnamed = true; out.writesOuter = true
     noise++
     if (!conditional) return verdict(why)
     out.flagged = true
@@ -1237,7 +1237,7 @@ function frameEffectsOf(func, loops) {
 
 // A frame the census has no body of: it may do anything, at no site the
 // emitter could flag (`unsited`: link lowers the flag where the frame is entered).
-const UNKNOWN_FRAME = { writesOuter: true, arenaUnsafe: true, keeps: false, flagged: true, unsited: true, allocates: true, callsUnknown: true, runsAccessor: false, keepsWhy: null, siteWhy: null }
+const UNKNOWN_FRAME = { writesOuter: true, arenaUnsafe: true, keeps: false, flagged: true, unsited: true, allocates: true, callsUnknown: true, callsUnnamed: true, runsAccessor: false, keepsWhy: null, siteWhy: null }
 
 /** A closure's own facts: its arrow's body censused through its own view,
  *  its parameters as the function's are (outer storage), its captures as
@@ -1455,8 +1455,10 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   // iteration, or code it may run, stores into a heap block, which its locals may name no longer by the
   // time it walks. A store into a binding's cell or a module binding writes what the walk's roots name
   // (the cells and the globals, optimize/loop-compact.js); an escape at no site, or code the census
-  // cannot name, may write anywhere.
-  const heapOwn = (o) => o.unsited || o.callsUnknown || [...o.sites].some(n => { const k = o.siteKinds.get(n); return k !== SITE.CELL && k !== SITE.ROOT })
+  // cannot name, may write anywhere. A call of closures the summary names counts as unknown for what
+  // a frame writes (`callsUnknown`, closureFamily), and runs here as `closureCalls` names it:
+  // what it may write is asked of the closures themselves (`callsUnnamed` the calls of none).
+  const heapOwn = (o) => o.unsited || o.callsUnnamed !== false || [...o.sites].some(n => { const k = o.siteKinds.get(n); return k !== SITE.CELL && k !== SITE.ROOT })
   const heapy = new Map()
   for (const [name, o] of nodes) heapy.set(name, heapOwn(o))
   const runsHeapy = (o) => [...o.callees].some(c => heapy.get(c) !== false) || [...(o.closures ?? [])].some(id => heapy.get(id) !== false) ||
