@@ -163,9 +163,9 @@
   "typed_idx_tagged?": 2
  },
  "watr/pushRev": {
-  "dyn_get_any?": 16,
-  "dyn_get_expr_t_h?": 4,
-  "typed_idx_tagged?": 16
+  "dyn_get_any?": 8,
+  "dyn_get_expr_t_h?": 2,
+  "typed_idx_tagged?": 8
  },
  "watr/blocktype": {
   "typed_idx_tagged?": 1
@@ -310,6 +310,16 @@
  "watr/~closure60": {
   "typed_idx_tagged?": 1
  },
+ "watr/pushRev.s0": {
+  "dyn_get_any?": 4,
+  "dyn_get_expr_t_h?": 1,
+  "typed_idx_tagged?": 4
+ },
+ "watr/pushRev.s1": {
+  "dyn_get_any?": 4,
+  "dyn_get_expr_t_h?": 1,
+  "typed_idx_tagged?": 4
+ },
  "watr/assemble.s0": {
   "dyn_get_any_t?": 1,
   "to_num?": 1,
@@ -344,14 +354,14 @@
   "typed_idx_tagged?": 1
  },
  "watr/normalize.s1": {
+  "dyn_get_expr_t_h?": 2
+ },
+ "watr/normalize.s2": {
   "arr_prop?": 1,
   "dyn_has?": 1,
   "ext_has?": 1,
   "to_str?": 1,
   "typed_idx?": 1
- },
- "watr/normalize.s2": {
-  "dyn_get_expr_t_h?": 2
  },
  "watr/normalize.s3": {
   "dyn_get_expr_t_h?": 2
