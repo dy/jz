@@ -196,6 +196,9 @@ export function publishLoopRewinds(ctx, name) {
   // kind and layout (reps.js ptrKind/ptrAux; a closure's by the table index emission minted for the local, which
   // ir/vars.js boxes it by). One whose
   // layout is unknown (an object of no settled schema, a closure of no one function) declines the function's loops.
+  // And the locals holding the cell of a binding closures share (ir/vars.js boxedAddr: the
+  // function's own, or one it captured), each with whether its cell holds a value or an i32
+  // (`cellTypes`): the binding's value lies in the cell, which no other root of the loop may name.
   const compacts = ctx.func.loopCompacts
   if (!compacts?.size) return
   const raw = []
@@ -206,5 +209,7 @@ export function publishLoopRewinds(ctx, name) {
     if (tag == null || aux == null) return
     raw.push([`$${nm}`, tag, aux])
   }
-  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw })
+  const cells = []
+  for (const [nm, cell] of ctx.func.boxed ?? []) cells.push([`$${cell}`, ctx.func.cellTypes?.has(nm) ? 0 : 1])
+  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw, cells })
 }

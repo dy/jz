@@ -303,6 +303,9 @@ const LIVE = {
   // a container a closure captures and grows in its loop, reached through
   // the environment address the closure took at its entry
   captured: `export const f = n => { const log = []; const g = () => { let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; if (i % 500 == 0) log.push({ i, s: s.length }) } return s.length }; const r = g(); let t = 0; for (const e of log) t += e.i + e.s; return r + t }`,
+  // a closure named before it is defined, read by the loop through its binding's cell: the Map
+  // its calls number keys in grows in the loop, and no root but the cell leads to it
+  cell: `export const f = n => { const ids = new Map(); const id = (s) => { let v = ids.get(s); if (v == null) { v = '#' + ids.size; ids.set(s, v) } return v }; const walk = (t) => Array.isArray(t) ? id(t.map(leaf).join(' ')) : leaf(t); const leaf = (x) => Array.isArray(x) ? walk(x) : id('v' + x); let s = 0; for (let i = 0; i < n; i++) s += leaf([i % 997, [i % 7, [i % 3]]]).length; return s }`,
   // a module array of the static data the loop stores into and grows (its stub left there)
   static: `const at = [0, 0], grown = [1]
     export const f = n => { let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; if (i % 1000 == 0) { at[(i / 1000) & 1] = { v: i }; grown.push([i]) } } return s.length + at[0].v + at[1 & (n > 1000)].v + grown[grown.length - 1][0] + grown.length }`,

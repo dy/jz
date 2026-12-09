@@ -20,8 +20,14 @@
  *
  * Roots: the f64 parameters and f64 locals live at the loop's top (a value
  * in one either names a block, which the kernel forwards, or is a number,
- * which it leaves), and the locals among them holding a raw address by its
- * kind (active-function.js publishLoopRewinds). Live by a backward pass over
+ * which it leaves), the locals among them holding a raw address by its
+ * kind, and those holding the cell of a binding closures share
+ * (active-function.js publishLoopRewinds). A cell is a root as an
+ * environment's cell slot is (`__gc_cell`): the binding's value lies in it,
+ * and a loop reading a closure named before it is defined reads it there
+ * alone. Left out, a Map that closure's calls grew in the loop lost its table
+ * to the first walk: the stub below the floor forwarded into the freed run, and
+ * no root but the cell led to it. Live by a backward pass over
  * the function's structured code, expressions included (a `local.set` kills,
  * a read brings in, a branch brings in what is live past its target, a loop
  * its own live-in as a fixed point), among the locals written at all.
@@ -137,10 +143,17 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
       ;(h[0] === 'param' ? params : f64Locals).push(h[1])
     }
     // the raw addresses by kind among the i32 locals, a specialized path's
-    // copy of a local (`$x.f0`, optimize/specialize.js) by the local's kind
+    // copy of a local (`$x.f0`, optimize/specialize.js) by the local's kind;
+    // and the cells of the bindings closures share, each with whether it holds a value
     const rawKind = new Map(own.raw.map(([name, tag, aux]) => [name, [tag, aux]]))
-    const raws = []
-    for (const h of fn) if (Array.isArray(h) && (h[0] === 'local' || h[0] === 'param') && h[2] === 'i32' && rawKind.has(written(h[1]))) raws.push([h[1], ...rawKind.get(written(h[1]))])
+    const cellKind = new Map(own.cells ?? [])
+    const raws = [], cells = []
+    for (const h of fn) {
+      if (!Array.isArray(h) || (h[0] !== 'local' && h[0] !== 'param') || h[2] !== 'i32') continue
+      if (rawKind.has(written(h[1]))) raws.push([h[1], ...rawKind.get(written(h[1]))])
+      else if (cellKind.has(written(h[1]))) cells.push([h[1], cellKind.get(written(h[1]))])
+    }
+    const cellSet = new Set(cells.map(([n]) => n))
     // written: every parameter, whatever its type (a raw address or a box
     // comes in as one), and every local some instruction sets
     const writes = new Set(), i64Locals = []
@@ -178,13 +191,15 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     const compaction = (mark, thresh, win, read, leaves, ends) => {
       const marks = [], fwds = []
       const derived = new Set()
-      for (const n of read) for (const s of sources.get(n) ?? []) if (f64Set.has(s)) derived.add(s)
+      for (const n of read) for (const s of sources.get(n) ?? []) if (f64Set.has(s) || cellSet.has(s)) derived.add(s)
       const root = (n) => (read.has(n) || derived.has(n)) && writes.has(n)
       const f64 = [...params.filter(n => read.has(n) || derived.has(n)), ...f64Locals.filter(root)]
       // a box an i64 local holds (a value the optimizer narrowed, an error's
       // message): marked and forwarded as one, a number left alone (__gc_box)
       const i64 = i64Locals.filter(root)
       const raw = raws.filter(([name]) => read.has(name) && writes.has(name))
+      // a cell: kept, its value walked (`__gc_cell`, a closure environment's cell alike)
+      const cell = cells.filter(([name]) => root(name))
       for (const name of f64) {
         marks.push(['call', '$__gc_mark', ['i64.reinterpret_f64', ['local.get', name]]])
         fwds.push(['local.set', name, ['f64.reinterpret_i64', ['call', '$__gc_fwd', ['i64.reinterpret_f64', ['local.get', name]]]]])
@@ -195,6 +210,10 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
       }
       for (const [name, tag, aux] of raw) {
         marks.push(['call', '$__gc_mark', ['i64.reinterpret_f64', ['call', '$__mkptr', ['i32.const', tag], ['i32.const', aux], ['local.get', name]]]])
+        fwds.push(['local.set', name, ['call', '$__gc_fwd_raw', ['local.get', name]]])
+      }
+      for (const [name, wide] of cell) {
+        marks.push(['call', '$__gc_cell', ['local.get', name], ['i32.const', wide]])
         fwds.push(['local.set', name, ['call', '$__gc_fwd_raw', ['local.get', name]]])
       }
       // declined (the kernel has no room, a checkpoint holds parked data, the
@@ -215,7 +234,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     }
     const locals = [], done = new Set()
     // the locals live at each site loop's top, before any site reads them
-    const liveAt = new Map(), all = new Set([...params, ...f64Locals, ...raws.map(([n]) => n)])
+    const liveAt = new Map(), all = new Set([...params, ...f64Locals, ...raws.map(([n]) => n), ...cellSet])
     // A site loop's own test: the first \`br_if\` among its statements that
     // leaves it for an enclosing block, and that block, past which what is live
     // is what a compaction as the loop ends keeps. A site loop inside another
