@@ -42,6 +42,7 @@ import { collectBindings, nodeSize } from './plan/common.js'
 import { invalidateBodies } from './analyze.js'
 import { invalidateProgramFactsCache } from './program-facts.js'
 import { includeModule } from '../autoload.js'
+import { NUMBER_OPERATORS, opsBut } from '../evaluation-effects.js'
 
 const I32_MAX = 2147483647, I32_MIN = -2147483648
 const MAX_SIZE = 800   // nodes a copy duplicates at most (plan/unswitch-loops.js's budget)
@@ -167,8 +168,7 @@ function rewritePair(body, P, r, q, baseNonneg) {
 
 // operators that, on Numbers, compute from their operands and nothing else: no call, no
 // read of memory, no write, no throw (a BigInt or an object operand could throw or run code)
-const PURE_OPS = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>', '~', '!',
-  '==', '===', '!=', '!==', '<', '<=', '>', '>=', '&&', '||', '?:'])
+const PURE_OPS = opsBut(NUMBER_OPERATORS, ['**', 'u-', 'u+', '??'])
 
 /**
  * A copy of `body` where `r === 0` holds, or null where a pass with `r !== 0` might do

@@ -18,13 +18,13 @@
  */
 import { ctx } from '../../ctx.js'
 import { isBlockBody, isReassigned } from '../../ast.js'
+import { CONVERTS_NOTHING, NUMBER_OPERATORS } from '../../evaluation-effects.js'
 import { freshId } from '../../ir.js'
 import { K, tagOf, core } from '../../summary/kind.js'
 import { VAL } from '../../reps.js'
 
 const isArr = Array.isArray
-const PURE_OPS = new Set(['+', '-', '*', '/', '%', '**', '|', '&', '^', '<<', '>>', '>>>', '~', '!',
-  '&&', '||', '??', '?:', '==', '===', '!=', '!==', '<', '<=', '>', '>=', 'u-', 'u+', 'void', 'typeof', '()'])
+const PURE_OPS = new Set([...NUMBER_OPERATORS, ...CONVERTS_NOTHING])
 
 /** `recv.method(...)` → its arguments, else null. */
 const methodCall = (n, recv, method) =>
@@ -66,7 +66,7 @@ const quiet = (n, m, k, get, view, top = true) => {
   for (let i = 1; i < n.length; i++) if (!quiet(n[i], m, k, get, view, !plainOperands)) return false
   return true
 }
-const KEEPS = new Set(['===', '!==', '!', 'typeof', 'void', '&&', '||', '??', '?:'])
+const KEEPS = CONVERTS_NOTHING
 
 /** The statements of an arm, and how to put them back. */
 const armStatements = (arm) => {

@@ -129,3 +129,22 @@ test('lanes: a key the callee never reads is evaluated only when effect-free', (
   ok(!/\$len\$lanes/.test(wat(effect)), 'an unread effectful key keeps the record')
   for (const optimize of levels(0, 2, 3)) is(jz(effect, { optimize }).exports.f(4), 5, `O${optimize}: the effect ran`)
 })
+
+test('lanes: a getter or a conversion method an argument runs keeps it evaluated and in order', () => {
+  const getter = `let n = 0
+    const o = { get f() { n++; return 1 } }
+    function len(v) { return v.x * 3 }
+    export function f(a) { return len({ x: a, y: o.f }) * 100 + n }`
+  const valueOf = `let n = 0
+    const o = { valueOf() { n++; return 1 } }
+    function len(v) { return v.x * 3 }
+    export function f(a) { return len({ x: a, y: o + 1 }) * 100 + n }`
+  const order = `let s = ''
+    const a = { valueOf() { s += 'a'; return 1 } }, b = { valueOf() { s += 'b'; return 2 } }
+    function f2(p) { return p.x * 10 + p.y }
+    export function f() { const r = f2({ y: b * 1, x: a * 1 }); return s + r }`
+  for (const [label, src, args] of [['getter', getter, [2]], ['valueOf', valueOf, [2]], ['order', order, []]]) {
+    const want = oracle(src).f(...args)
+    for (const optimize of levels(2, 3)) is(jz(src, { optimize: { level: optimize, sourceInline: false } }).exports.f(...args), want, `O${optimize}: ${label}`)
+  }
+})

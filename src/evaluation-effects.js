@@ -4,8 +4,11 @@
  *
  * Method effects require a proven receiver and no own override, not just a name matching a
  * built-in.
+ * The source passes that move, repeat or drop an expression ask here which operators run no code
+ * (over any operands, or over Numbers and booleans, whose kinds the reader proves), which Math
+ * calls are pure, and whether an expression runs no code at all.
  */
-import { RELATIONAL_OPS, ASSIGN_OPS } from './ast.js'
+import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS } from './ast.js'
 import { ctx } from './ctx.js'
 import { COMPOUND_NUMERIC_OPS } from './kind-traits.js'
 import { K, tagOf, tagsOf, hasTag, bitOf, NUMBER_OPS } from './summary/kind.js'
@@ -21,6 +24,29 @@ const CONVERTING_OPS = new Set([...NUMBER_OPS, ...COMPOUND_NUMERIC_OPS, ...RELAT
 const PRIMITIVE_BITS = [K.NUMBER, K.STRING, K.BOOL, K.BIGINT, K.NULLISH, K.ABSENT].reduce((m, t) => m | bitOf(t), 0)
 const isArr = Array.isArray
 const isName = x => typeof x === 'string'
+
+/** The operators that run no code and throw nothing whatever their operands hold: they
+ *  compare identities, test truth, name a type or choose, and convert nothing. */
+export const CONVERTS_NOTHING = new Set(['===', '!==', '!', 'typeof', 'void', '&&', '||', '??', '?:'])
+/** The operators that answer a Number from Numbers alone: no conversion runs, nothing throws. */
+export const NUMBER_ARITH = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', '~', 'u-', 'u+'])
+/** The operators that answer from Numbers and booleans alone: arithmetic, comparison, truth and choice. */
+export const NUMBER_OPERATORS = new Set([...NUMBER_ARITH, ...COMPARE_OPS, '!', '&&', '||', '??', '?:'])
+/** The operators of `ops` but those in `but`: a reader's narrower set, each left out by name. */
+export const opsBut = (ops, but) => new Set([...ops].filter(op => !but.includes(op)))
+/** A call of Math's whose answer is a function of its arguments alone: every one but `random`, which keeps a state. */
+export const pureMath = (callee) => isName(callee) && callee.startsWith('math.') && callee !== 'math.random'
+
+/** Whether evaluating `n` runs no code of the program's: no call, no construction, no
+ *  suspension, no accessor, no conversion method. `beforeEmit`: asked by a source pass. */
+export function runsNothing(view, n, beforeEmit = false) {
+  if (!isArr(n)) return true
+  const op = n[0]
+  if (op === '()' || op === '?.()' || op === 'new' || op === 'yield' || op === 'await' || op === '__tp_call') return false
+  if (runsAccessor(view, n, beforeEmit) || runsConversion(view, n, beforeEmit)) return false
+  for (let i = 1; i < n.length; i++) if (!runsNothing(view, n[i], beforeEmit)) return false
+  return true
+}
 
 /** Whether evaluating `node` itself may run an object literal's getter or
  *  setter, in a program whose lowered code builds one (module/schema.js

@@ -35,13 +35,13 @@
 import { findBodyStart } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { addressOf, mayAlias } from './address.js'
+import { trapsOp } from './op-sets.js'
 
 const isArr = Array.isArray
 const STORE = /^(?:i32|i64|f32|f64)\.store(?:8|16|32)?$/
 const LOAD = /^(?:i32|i64|f32|f64)\.load(?:8|16|32)?(?:_[su])?$/
 const STOP = new Set(['br', 'br_if', 'br_table', 'return', 'return_call', 'return_call_indirect', 'return_call_ref', 'unreachable', 'throw', 'throw_ref', 'rethrow',
   'block', 'loop', 'if', 'try', 'try_table', 'call', 'call_indirect', 'call_ref', 'global.set', 'select'])
-const TRAPS = /^(?:i32|i64)\.(?:div|rem)_[su]$|^(?:i32|i64)\.trunc_f(?:32|64)_[su]$/
 const SLOW = /^f(?:32|64)\.(?:div|sqrt)$/
 // the cycles of the deepest chain a statement must hold for a store to cross it
 const LATENCY = 8
@@ -49,7 +49,7 @@ const LATENCY = 8
 const walk = (n, f) => { if (!isArr(n)) return; f(n); for (let i = 1; i < n.length; i++) walk(n[i], f) }
 const writes = (c) => (c[0] === 'local.set' || c[0] === 'local.tee') && typeof c[1] === 'string'
 /** Whether a node's operation is one no statement may cross: control, a call, a trap, a global or memory-wide write. */
-const fixed = (op) => typeof op !== 'string' || STOP.has(op) || TRAPS.test(op) || op.startsWith('memory.') || op.includes('atomic') || op.startsWith('v128.') && (op.includes('load') || op.includes('store'))
+const fixed = (op) => typeof op !== 'string' || STOP.has(op) || trapsOp(op) || op.startsWith('memory.') || op.includes('atomic') || op.startsWith('v128.') && (op.includes('load') || op.includes('store'))
 /** What an access moving past node `c` cannot pass, of the module's effects `fx`: a fixed node,
  *  but a call whose result is a function of its operands alone and that cannot throw (it reads
  *  and writes nothing of the program), and a global's write, which is no memory, but to an

@@ -76,6 +76,7 @@
  */
 
 import { CALLS } from './op-sets.js'
+import { mathKernel } from './effects.js'
 
 const isArr = Array.isArray
 const isName = (x) => typeof x === 'string' && x.length > 1 && x.charCodeAt(0) === 36
@@ -123,8 +124,6 @@ const sizeTo = (n, max) => {
   return s
 }
 const union = (a, b) => { for (const x of b) a.add(x); return a }
-/** The math runtime depends only on its operands (effects.js mathKernel): a call to it is arithmetic. */
-const pureCall = (name) => typeof name === 'string' && name.startsWith('$math.') && !name.startsWith('$math.random')
 
 /**
  * Backward liveness over structured code (after optimize/loop-compact.js): the locals live before
@@ -264,7 +263,7 @@ const callsAlways = (list) => {
     if (!isArr(n)) return false
     const op = n[0]
     if (op === 'then' || op === 'else') return false
-    if (CALLS.has(op) && !(op === 'call' && pureCall(n[1]))) return true
+    if (CALLS.has(op) && !(op === 'call' && mathKernel(n[1]))) return true
     let end = n.length
     if (op === 'block') {
       let i = 1

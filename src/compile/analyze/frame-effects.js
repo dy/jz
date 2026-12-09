@@ -121,7 +121,7 @@
  */
 import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
 import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
-import { TO_PRIMITIVE, runsAccessor, runsConversion, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
+import { TO_PRIMITIVE, runsAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 export { runsAccessor, runsConversion } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
@@ -151,16 +151,6 @@ function mayLeave(n) {
   if (n[0] === 'return' || ((n[0] === 'break' || n[0] === 'continue') && n[1] != null)) return true
   for (let i = 1; i < n.length; i++) if (mayLeave(n[i])) return true
   return false
-}
-/** Whether evaluating `n` runs no code of the program's: no call, no
- *  construction, no suspension, no accessor, no conversion method. */
-function runsNothing(view, n) {
-  if (!isArr(n)) return true
-  const op = n[0]
-  if (op === '()' || op === '?.()' || op === 'new' || op === 'yield' || op === 'await' || op === '__tp_call') return false
-  if (runsAccessor(view, n) || runsConversion(view, n)) return false
-  for (let i = 1; i < n.length; i++) if (!runsNothing(view, n[i])) return false
-  return true
 }
 /** Whether evaluating `e` allocates nothing, whatever it yields: a name, a
  *  literal that is no aggregate, an operator of scalars over such operands,

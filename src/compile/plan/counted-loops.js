@@ -50,6 +50,7 @@ import { optimizing, nodeSize, collectBindings, landing } from './common.js'
 import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { bindingNumbers } from '../../type/interval-proof.js'
 import { K, NUMBER, core, tagOf } from '../../summary/kind.js'
+import { NUMBER_ARITH, opsBut } from '../../evaluation-effects.js'
 
 const lit = (v) => [null, v]
 const TRY = new Set(['try', 'catch', 'finally'])
@@ -76,7 +77,7 @@ const mentions = (node, name) => {
 }
 /** Arithmetic over proved Numbers, or immutable built-in lengths: no coercion calls. A name is a Number by the
  *  summary's kind, or where `held(name)` says so (a binding a sweep after the summary made, and holds to integers). */
-const PURE_OPS = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>', 'u-', 'u+', '~'])
+const PURE_OPS = opsBut(NUMBER_ARITH, ['**'])
 const pure = (n, view, held) => {
   if (typeof n === 'string') return view.kindOfExpr(n) === NUMBER || !!held?.(n)
   if (typeof n === 'number') return true

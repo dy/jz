@@ -3,6 +3,8 @@ import { readsBeforeWrite } from './addr-model.js'
 import { isArr } from './node-utils.js'
 import { bumpPixelIV } from './outer-scaffold.js'
 import { stripBlock } from './scaffold.js'
+import { mathKernel } from '../effects.js'
+import { traps } from '../op-sets.js'
 
 /**
  * Two pixels' inner loops, run side by side.
@@ -36,17 +38,11 @@ import { stripBlock } from './scaffold.js'
  * last item runs the loop as written, which follows.
  */
 
-const PURE_MATH_EXCEPT = new Set(['$math.random'])
 const NO_PAIR_OPS = new Set(['return', 'return_call', 'return_call_indirect', 'unreachable', 'throw', 'throw_ref', 'try_table', 'try', 'call_indirect', 'call_ref',
-  'br_table', 'global.set', 'memory.grow', 'memory.fill', 'memory.copy', 'memory.init', 'data.drop',
-  'i32.trunc_f64_s', 'i32.trunc_f64_u', 'i32.trunc_f32_s', 'i32.trunc_f32_u', 'i64.trunc_f64_s', 'i64.trunc_f64_u', 'i64.trunc_f32_s', 'i64.trunc_f32_u'])
-const DIVS = new Set(['i32.div_s', 'i32.div_u', 'i32.rem_s', 'i32.rem_u', 'i64.div_s', 'i64.div_u', 'i64.rem_s', 'i64.rem_u'])
+  'br_table', 'global.set', 'memory.grow', 'memory.fill', 'memory.copy', 'memory.init', 'data.drop'])
 const isStore = (op) => typeof op === 'string' && /^(i32|i64|f32|f64|v128)\.store/.test(op)
 const isLoad = (op) => typeof op === 'string' && /^(i32|i64|f32|f64|v128)\.load/.test(op)
 const isLabel = (s) => typeof s === 'string' && s[0] === '$'
-// a constant divisor that neither is zero nor, signed, -1 (INT_MIN / -1 traps)
-const safeDivisor = (op, d) => isArr(d) && (d[0] === 'i32.const' || d[0] === 'i64.const') &&
-  Number(d[1]) !== 0 && !(op.endsWith('div_s') && Number(d[1]) === -1)
 const MAX_NODES = 12000
 
 // `(if label? (result …)? cond (then …) (else …)?)` → its parts, or null for a typed or labeled if
@@ -177,8 +173,8 @@ export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, 
     if (bad) return false
     const o = n[0]
     if (NO_PAIR_OPS.has(o)) { bad = true; return false }
-    if (o === 'call') { if (typeof n[1] !== 'string' || !n[1].startsWith('$math.') || PURE_MATH_EXCEPT.has(n[1])) { bad = true; return false } }
-    if (DIVS.has(o) && !safeDivisor(o, n[2])) { bad = true; return false }
+    if (o === 'call') { if (!mathKernel(n[1])) { bad = true; return false } }
+    if (traps(n)) { bad = true; return false }
     if ((o === 'local.set' || o === 'local.tee') && typeof n[1] === 'string') {
       W.add(n[1]); defsCount.set(n[1], (defsCount.get(n[1]) || 0) + 1); defs.set(n[1], n[2])
     }

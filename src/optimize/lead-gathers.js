@@ -52,6 +52,7 @@
  *
  * @module optimize/lead-gathers
  */
+import { trapsOp } from './op-sets.js'
 
 const isArr = Array.isArray
 const MAX_NODES = 48   // nodes of a gather read a round ahead at most
@@ -72,11 +73,8 @@ const op = (n) => isArr(n) && typeof n[0] === 'string' ? n[0] : ''
 const isLoad = (n) => { const o = op(n); return o.indexOf('.load') > 0 && !o.startsWith('v128') && o.indexOf('atomic') < 0 }
 const isStore = (n) => { const o = op(n); return o.indexOf('.store') > 0 || o.indexOf('atomic') >= 0 || o.startsWith('memory.') || o.startsWith('table.') }
 const isWrite = (n) => (op(n) === 'local.set' || op(n) === 'local.tee') && typeof n[1] === 'string'
-/** What may trap besides a load: a division, a float truncation, an explicit trap. */
-const traps = (n) => {
-  const o = op(n)
-  return o.indexOf('.div_') > 0 || o.indexOf('.rem_') > 0 || o.indexOf('.trunc_f') > 0 && o.indexOf('_sat_') < 0 || o === 'unreachable'
-}
+/** What may trap besides a load: a division, a float truncation (op-sets.js trapsOp), an explicit trap. */
+const traps = (n) => trapsOp(op(n)) || op(n) === 'unreachable'
 /** Plain: no branch, no call, no store, no nested control. */
 const plain = (n) => !has(n, c => { const o = op(c)
   return BRANCH.has(o) || LABELED.has(o) || o.startsWith('call') || o.startsWith('return') || o.startsWith('throw') || o === 'rethrow' || isStore(c) || o === 'select' && c.length > 4 })

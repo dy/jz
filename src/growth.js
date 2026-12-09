@@ -58,6 +58,7 @@
  * @module growth
  */
 import { some } from './ast.js'
+import { pureMath } from './evaluation-effects.js'
 import { mathKernel } from './optimize/effects.js'
 
 /** The source nodes past which a function takes no more copies but its kernel
@@ -76,10 +77,9 @@ export const SOURCE_FULL = 3000
  *  with its integral versions and leaves it at 21.9K. */
 export const IR_FULL = 13000
 
-/** Whether a source loop is a kernel's: it calls no function but Math's
- *  (`math.random` keeps a state, a call of its own). */
-export const kernelLoop = (loop) => !some(loop, n => n[0] === 'new' || n[0] === '?.()' ||
-  n[0] === '()' && n.length > 2 && !(typeof n[1] === 'string' && n[1].startsWith('math.') && n[1] !== 'math.random'))
+/** Whether a source loop is a kernel's: it calls no function but Math's pure ones
+ *  (evaluation-effects.js pureMath). */
+export const kernelLoop = (loop) => !some(loop, n => n[0] === 'new' || n[0] === '?.()' || n[0] === '()' && n.length > 2 && !pureMath(n[1]))
 
 // The calls a kernel makes: the math kernels, the integer conversion and
 // remainder, a throw, which never comes back to the loop, and the chase of a

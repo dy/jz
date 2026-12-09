@@ -17,6 +17,7 @@ import { findBodyStart, writtenLocals, buildRefcount, nextLocalId } from '../ir.
 import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
+import { trapsOp } from './op-sets.js'
 import { HEADER_STORE_FREE, carry } from './address.js'
 
 /**
@@ -862,7 +863,6 @@ const foldsToConst = (n, consts) => {
 // none of them (the lanes read a block of sets and a loop, vectorize/scaffold.js preambleOf);
 // else ahead of the loop where it stands.
 const SEQUENCE = new Set(['block', 'loop', 'then', 'else', 'func'])
-const TRAPPING = (op) => op.includes('.div_') || op.includes('.rem_') || op.includes('.trunc_f')
 const NUMERIC = (op) => op.startsWith('i32.') || op.startsWith('i64.') || op.startsWith('f64.') || op.startsWith('f32.')
 function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
   let caught = false, loops = false
@@ -875,7 +875,7 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
     if (op === 'local.set' || op === 'local.tee') return mine?.has(n[1]) === true || writes && !caught
     if (op === 'call') { const k = fx.kind(n[1]); return k === 'pure' || k === 'header' }
     if (op === 'local.get' || op === 'global.get' || op === 'select' || op === 'drop' || op === 'block' || op === 'if' || op === 'then' || op === 'else' || op === 'result') return true
-    return NUMERIC(op) && !TRAPPING(op) && !isMemWrite(op)
+    return NUMERIC(op) && !trapsOp(op) && !isMemWrite(op)
   }
   const quiet = (n, writes, mine = null) => {
     if (!Array.isArray(n)) return true

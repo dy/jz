@@ -43,11 +43,11 @@
  */
 
 import { ctx, holds } from '../../ctx.js'
-import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { runsAccessor, runsConversion, CONVERTS_NOTHING, NUMBER_ARITH, NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
   callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, CLASS_T, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
-  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList,
+  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
@@ -72,10 +72,7 @@ import { pureNames, ops } from './loop-invariants.js'
 // moves it into a caller containing unrelated calls. Pure scalar comparison
 // trees are non-trapping and canonical 0/1, so &&/|| can become &/| in the
 // cloned AST without changing evaluation or value semantics.
-const BOOL_LEAF_OPS = new Set(['>', '<', '>=', '<=', '==', '!=', '===', '!=='])
-const PURE_SCALAR_OPS = new Set([
-  'u-', 'u+', '~', '+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>',
-])
+const PURE_SCALAR_OPS = opsBut(NUMBER_ARITH, ['**'])
 const pureScalarExpr = n => {
   if (typeof n === 'number' || typeof n === 'string') return true
   if (!Array.isArray(n)) return false
@@ -83,7 +80,7 @@ const pureScalarExpr = n => {
   return PURE_SCALAR_OPS.has(n[0]) && n.slice(1).every(pureScalarExpr)
 }
 const pureCanonicalBool = n => Array.isArray(n) && (
-  (BOOL_LEAF_OPS.has(n[0]) && pureScalarExpr(n[1]) && pureScalarExpr(n[2])) ||
+  (COMPARE_OPS.has(n[0]) && pureScalarExpr(n[1]) && pureScalarExpr(n[2])) ||
   (n[0] === '!' && pureCanonicalBool(n[1])) ||
   ((n[0] === '&&' || n[0] === '||') && pureCanonicalBool(n[1]) && pureCanonicalBool(n[2])))
 // Encode leaf provenance in an internal AST operator rather than an array
@@ -97,8 +94,6 @@ const eagerCallFreeBooleans = n => walkAst(n, { enter: n => {
   if (n[0] === '=>') return false
   if ((n[0] === '&&' || n[0] === '||') && pureCanonicalBool(n)) n[0] = n[0] === '&&' ? '__eager&&' : '__eager||'
 } })
-
-const isPureCallee = name => typeof name === 'string' && name.startsWith('math.') && name !== 'math.random'
 
 const bodyHasCall = body => some(body, n => n[0] === '()' || n[0] === 'new')
 // A property or an element read of a value of several kinds is answered by a dispatch over
@@ -180,13 +175,13 @@ const steadyDefault = (d, params, i) => typeof d === 'number' || (Array.isArray(
 
 // A one-use argument can replace the first evaluated operand of a leaf.
 // No body operation or other nonliteral argument may run before that read.
-const EAGER_OPERANDS = new Set([...PURE_SCALAR_OPS, ...BOOL_LEAF_OPS, '!', 'typeof', ',', '('])
+const EAGER_OPERANDS = new Set([...PURE_SCALAR_OPS, ...COMPARE_OPS, '!', 'typeof', ',', '('])
 const firstRead = (node, name) => {
   if (node === name) return true
   if (!Array.isArray(node)) return false
   if (node[0] === '.' || node[0] === '[]') return firstRead(node[1], name)
   const operands = node[0] === '()'
-    ? typeof node[1] === 'string' && node[1].startsWith('math.') && node[1] !== 'math.random' ? callArgs(node) : null
+    ? pureMath(node[1]) ? callArgs(node) : null
     : EAGER_OPERANDS.has(node[0]) ? node.slice(1) : null
   if (!operands) return false
   for (const operand of operands) {
@@ -209,7 +204,7 @@ const readCount = (node, name) => {
 }
 // Re-reading a binding is safe only when the entire leaf cannot call user
 // code. Arithmetic and loose/relational comparisons may invoke valueOf.
-const NO_COERCION = new Set(['===', '!==', '!', 'typeof', '&&', '||', '??', '?:', '(', ','])
+const NO_COERCION = new Set([...opsBut(CONVERTS_NOTHING, ['void']), '(', ','])
 const noCoercion = node => !Array.isArray(node) || isLiteral(node) ||
   NO_COERCION.has(node[0]) && node.slice(1).every(noCoercion)
 
@@ -485,7 +480,7 @@ const spliceEffects = (prefix, callee, args) => {
     if (MUTATE_OPS.has(x[0])) { if (typeof x[1] === 'string') names.add(x[1]); else mem = true }
     else if (x[0] === 'delete') mem = true
   } })
-  const runs = (n, view) => some(n, x => (x[0] === '()' && !isPureCallee(x[1])) || x[0] === '?.()' || x[0] === 'new' || implicitEffect(x, view))
+  const runs = (n, view) => some(n, x => (x[0] === '()' && !pureMath(x[1])) || x[0] === '?.()' || x[0] === 'new' || implicitEffect(x, view))
   const calls = callee ? runs(callee.body, ctx.summary?.at(callee.sig) ?? callerView) || args.some(a => runs(a, callerView)) : runs([';', ...prefix], callerView)
   return { names, mem, calls }
 }
@@ -495,7 +490,7 @@ const inertPart = (p) => typeof p === 'string' || isLiteral(p) || (Array.isArray
   !implicitEffect(p) && (
     (p[0] === '.' && p.length === 3 && typeof p[2] === 'string' && inertPart(p[1])) ||
     (p[0] === '[]' && p.length === 3 && inertPart(p[1]) && inertPart(p[2])) ||
-    ((PURE_SCALAR_OPS.has(p[0]) || BOOL_LEAF_OPS.has(p[0])) && p.slice(1).every(inertPart)))))
+    ((PURE_SCALAR_OPS.has(p[0]) || COMPARE_OPS.has(p[0])) && p.slice(1).every(inertPart)))))
 // Whether an inert part reads the same after code of effects `eff` as before it: no
 // name it reads is one the code stores, or one unseen code may store; no memory it
 // reads is stored.
@@ -679,10 +674,7 @@ const isCandidateCall = (node, candidates, hot = false) => {
 // Arithmetic-shaped expression candidates stay small enough to inline. This
 // syntactic test selects bodies; it does not prove their coercions effect-free.
 // Argument captures and prefix declarations retain their evaluation order.
-const PURE_FLATTEN_OPS = new Set([
-  '+', '-', '*', '/', '%', 'u-', 'u+', '&', '|', '^', '<<', '>>', '>>>',
-  '<', '<=', '>', '>=', '==', '!=', '===', '!==', '&&', '||', '!', '~', '?:',
-])
+const PURE_FLATTEN_OPS = opsBut(NUMBER_OPERATORS, ['**', '??'])
 const pureSIMDCall = n => Array.isArray(n) && n[0] === '()' &&
   typeof n[1] === 'string' && /^(?:v128|[ifu](?:8|16|32|64)x\d+)\./.test(n[1]) &&
   !/\.(?:load|store)/.test(n[1])
@@ -693,7 +685,7 @@ const pureFlattenExpr = (n) => {
   if (op == null) return true                                       // boxed literal [null, v]
   // Native SIMD constructors/arithmetic are effect-free and non-trapping,
   // so their initializers qualify for the same splicing as scalar arithmetic.
-  if (pureSIMDCall(n) || op === '()' && isPureCallee(n[1])) {
+  if (pureSIMDCall(n) || op === '()' && pureMath(n[1])) {
     const args = callArgs(n)
     return !!args && args.every(pureFlattenExpr)
   }
@@ -970,9 +962,9 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
   // belong to the caller, even when a parameter shares a caller binding's name.
   const viewOf = f => ctx.summary?.at(f.sig) ?? null
   const touchesMemory = (b, view, seen = null) => some(b, n => n[0] === 'new' || n[0] === '?.()' || implicitEffect(n, view) || (MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string')
-    || (n[0] === '()' && !isPureCallee(n[1]) && !pureSIMDCall(n) && (typeof n[1] !== 'string' || !bodies.has(n[1]) || (!seen?.has(n[1]) && touchesMemory(bodies.get(n[1]).body, viewOf(bodies.get(n[1])), (seen ??= new Set()).add(n[1]))))))
+    || (n[0] === '()' && !pureMath(n[1]) && !pureSIMDCall(n) && (typeof n[1] !== 'string' || !bodies.has(n[1]) || (!seen?.has(n[1]) && touchesMemory(bodies.get(n[1]).body, viewOf(bodies.get(n[1])), (seen ??= new Set()).add(n[1]))))))
   const assigns = (b, x, view, seen = null) => some(b, n => n[0] === 'new' || n[0] === '?.()' || implicitEffect(n, view) || (MUTATE_OPS.has(n[0]) && n[1] === x)
-    || (n[0] === '()' && !isPureCallee(n[1]) && !pureSIMDCall(n) && (typeof n[1] !== 'string' || !bodies.has(n[1]) || (!seen?.has(n[1]) && assigns(bodies.get(n[1]).body, x, viewOf(bodies.get(n[1])), (seen ??= new Set()).add(n[1]))))))
+    || (n[0] === '()' && !pureMath(n[1]) && !pureSIMDCall(n) && (typeof n[1] !== 'string' || !bodies.has(n[1]) || (!seen?.has(n[1]) && assigns(bodies.get(n[1]).body, x, viewOf(bodies.get(n[1])), (seen ??= new Set()).add(n[1]))))))
   // `whole`: an expression that moves as it stands (a conditional lifted to a statement), in place of a call and its body
   const commutes = (call, eff, whole = null) => {
     if (eff.seen === true) return false
@@ -1472,7 +1464,7 @@ const inlineHot = (programFacts, ast) => {
         if (nodeSize(body) > 48) return false
         seen.add(callee)
         return !some(body, n => MUTATE_OPS.has(n[0]) || n[0] === 'new' || n[0] === '?.()' ||
-          (n[0] === '()' && !isPureCallee(n[1]) && !pureSIMDCall(n) && !(typeof n[1] === 'string' && pureLeaf(n[1], seen))))
+          (n[0] === '()' && !pureMath(n[1]) && !pureSIMDCall(n) && !(typeof n[1] === 'string' && pureLeaf(n[1], seen))))
       }
       const inlinesAway = (callee) => candidates.has(callee) && (speedTier || sitesByCallee.get(callee)?.length === 1 || pureLeaf(callee) ||
         (sites.length === 1 && leaves.has(callee) && !hotOnly.has(callee)) ||
@@ -1904,7 +1896,6 @@ const restIndexExpr = (idx, restParams) => {
 const isIterAlias = (d, rest) => Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string'
   && Array.isArray(d[2]) && d[2][0] === '()' && d[2][1] === '__iter_arr' && d[2][2] === rest
 
-const COMPARE_OPS = new Set(['<', '<=', '>', '>=', '===', '!==', '==', '!='])
 const compare = (op, a, b) => op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : op === '===' || op === '==' ? a === b : a !== b
 const isArr = Array.isArray
 

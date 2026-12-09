@@ -46,19 +46,20 @@ import { nodeSize } from '../../growth.js'
 import { preservesLoopBounds, scanBoundedArrIdx, isUnitIncrement } from '../../type/canonical-bounds.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
+import { NUMBER_OPERATORS, pureMath } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const MAX_RUN_NODES = 160   // the nodes a run copies at most
 const ARRAY_TOP = 0x1ffffffe   // the count an array holds at most
-// The operators of a run's expressions: arithmetic, comparison, choice, a member's and an element's read.
-const PURE = new Set(['+', '-', '*', '/', '%', '**', 'u-', 'u+', '!', '~', '<', '<=', '>', '>=', '==', '!=', '===', '!==',
-  '&', '|', '^', '<<', '>>', '>>>', '&&', '||', '??', '?:', '.', '[]'])
+// The operators of a run's expressions: a Number's, a member's and an element's read (what they may
+// run implicitly, the canonical loop's question asks: preservesLoopBounds).
+const PURE = new Set([...NUMBER_OPERATORS, '.', '[]'])
 const LOGICAL_ASSIGN = new Set(['||=', '&&=', '??='])
 const pure = (n) => {
   if (!isArr(n)) return true
   if (n[0] == null || n[0] === 'str') return true
   if (n[0] === '()') {
-    if (typeof n[1] !== 'string' || !n[1].startsWith('math.') || n[1] === 'math.random') return false
+    if (!pureMath(n[1])) return false
     const a = n[2]
     return a == null || (isArr(a) && a[0] === ',' ? a.slice(1).every(pure) : pure(a))
   }

@@ -31,18 +31,19 @@ import { materializeVariant } from '../variant.js'
 import { isExported } from '../func-exports.js'
 import { transitiveFrameEffects } from '../analyze/frame-effects.js'
 import { frameRoots } from '../../function.js'
+import { NUMBER_OPERATORS, opsBut, runsNothing } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const isName = (x) => typeof x === 'string'
 const MAX_LANES = 8
-const PURE_OPS = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', '~', '!', '<', '<=', '>', '>=', '==', '!=', '===', '!==', '&&', '||', '??', 'str', 'bool'])
+const PURE_OPS = opsBut(NUMBER_OPERATORS, ['u-', 'u+', '?:'])
 
-/** An expression whose evaluation neither reads nor writes anything another
- *  expression's evaluation could change: names, literals, field reads of names,
- *  and operators over such. */
-const effectFree = (e) => e == null || isName(e) || (isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' ||
+/** An expression whose evaluation neither reads nor writes anything another expression's evaluation
+ *  could change: names, literals, field reads of names and operators over such, running no code. */
+const shape = (e) => e == null || isName(e) || (isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' ||
   (e[0] === '.' && isName(e[1]) && isName(e[2])) || (e[0] === '[]' && isName(e[1]) && isName(e[2])) ||
-  (PURE_OPS.has(e[0]) && e.slice(1).every(effectFree))))
+  (PURE_OPS.has(e[0]) && e.slice(1).every(shape))))
+const effectFree = (e, view) => shape(e) && runsNothing(view, e, true)
 
 /** The literal keys and values of an object literal (`[':', key, value]`
  *  properties only: no spreads, computed keys or methods), or null. */
@@ -94,7 +95,7 @@ function laneBody(body, p, laneOf) {
 
 /** The argument at a site as one lane expression per key, or null when the site is ineligible. */
 function laneArgs(site, arg, keys, mayLoadFields) {
-  const lit = literalProps(arg)
+  const lit = literalProps(arg), view = ctx.summary?.at(site.callerFunc ?? '')
   if (lit) {
     const read = lit.names.filter(k => keys.includes(k))
     // The lanes evaluate in parameter order; a literal may reorder its values
@@ -102,8 +103,8 @@ function laneArgs(site, arg, keys, mayLoadFields) {
     // still a spelled expression: it stays evaluated only when it is free of
     // effects, so a literal with such a key qualifies only then.
     const ordered = read.every((k, i) => i === 0 || keys.indexOf(read[i - 1]) < keys.indexOf(k))
-    if (!ordered && !lit.values.every(effectFree)) return null
-    for (let i = 0; i < lit.names.length; i++) if (!keys.includes(lit.names[i]) && !effectFree(lit.values[i])) return null
+    if (!ordered && !lit.values.every(v => effectFree(v, view))) return null
+    for (let i = 0; i < lit.names.length; i++) if (!keys.includes(lit.names[i]) && !effectFree(lit.values[i], view)) return null
     // A read key the literal lacks would need an undefined lane; leave that shape.
     if (!keys.every(k => lit.names.includes(k))) return null
     return keys.map(k => lit.values[lit.names.indexOf(k)])
@@ -113,8 +114,7 @@ function laneArgs(site, arg, keys, mayLoadFields) {
   // where the name holds an object: one that may be missing throws at the call
   // what the callee threw only where it read it (under a condition, or not at
   // all through `p?.k`), so that site keeps the record.
-  if (!isName(arg) || !mayLoadFields || !site.argList.every(a => a === arg || effectFree(a))) return null
-  const view = ctx.summary?.at(site.callerFunc ?? '')
+  if (!isName(arg) || !mayLoadFields || !site.argList.every(a => a === arg || effectFree(a, view))) return null
   if (view?.objectSidOfExpr(arg) == null || view.mayBeNullishExpr(arg) !== false) return null
   return keys.map(k => ['.', arg, k])
 }

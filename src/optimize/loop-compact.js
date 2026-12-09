@@ -75,15 +75,15 @@
  */
 import { T as MARK } from '../ast.js'
 import { liveSeq } from './liveness.js'
+import { scalarOp } from './op-sets.js'
 
 const HEADER = new Set(['export', 'param', 'result', 'local'])
 const written = (label) => typeof label === 'string' ? label.replace(/(?:\.f\d+)+$/, '') : label
 const clone = (n) => Array.isArray(n) ? n.map(clone) : n
 // An expression asked twice answers the same and changes nothing: reads of locals, globals and
-// memory and arithmetic over them, no write of a local (`while (--n)` tees what it reads), call,
-// store or branch.
-const PURE = /^(local\.get|global\.get|select|memory\.size|ref\.is_null|[if](32|64)\.(?!store|atomic)[\w.]+)$/
-const repeatable = (n) => !Array.isArray(n) || typeof n[0] === 'string' && PURE.test(n[0]) && n.every((c, i) => i === 0 || repeatable(c))
+// memory and arithmetic over them (op-sets.js scalarOp), the memory's size, a null test; no write
+// of a local (`while (--n)` tees what it reads), call, store or branch.
+const repeatable = (n) => !Array.isArray(n) || (scalarOp(n[0]) || n[0] === 'memory.size' || n[0] === 'ref.is_null') && n.every((c, i) => i === 0 || repeatable(c))
 const setsIn = (n, into) => { if (!Array.isArray(n)) return into; if (n[0] === 'local.set' || n[0] === 'local.tee') into.add(n[1]); for (let i = 1; i < n.length; i++) setsIn(n[i], into); return into }
 // an expression of locals and constants alone, none of them in `set`
 const localsOnly = (n, set) => !Array.isArray(n) || (n[0] === 'local.get' ? !set.has(n[1]) : !/^(global\.get|memory\.size)$|\.load/.test(n[0]) && n.every((c, i) => i === 0 || localsOnly(c, set)))

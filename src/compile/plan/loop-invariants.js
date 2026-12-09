@@ -35,11 +35,11 @@ import { K, tagOf, core } from '../../summary/index.js'
 import { normalizeLoop, rewriteBlocks, closureMutatedVars, loopHazards } from '../loop-model.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
+import { NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const LOOPS = new Set(['for', 'while', 'do'])
-const PURE_OPS = new Set(['+', '-', '*', '/', '%', '**', 'u-', 'u+', '<', '<=', '>', '>=', '===', '!==', '==', '!=', '!', '?:', '&&', '||'])
-const pureMath = (callee) => typeof callee === 'string' && callee.startsWith('math.') && callee !== 'math.random'
+const PURE_OPS = opsBut(NUMBER_OPERATORS, ['&', '|', '^', '<<', '>>', '>>>', '~', '??'])
 
 /** The names `n` reads, or null where it is no pure Number arithmetic. */
 export const pureNames = (n, out = new Set()) => {

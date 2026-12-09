@@ -30,6 +30,7 @@
  * @module optimize/pack-pairs
  */
 import { addressOf, mayAlias } from './address.js'
+import { quietScalar } from './op-sets.js'
 
 const isArr = Array.isArray
 export const SAVED = 2
@@ -40,11 +41,6 @@ const LANE = {
   'f64.ceil': 'f64x2.ceil', 'f64.floor': 'f64x2.floor', 'f64.trunc': 'f64x2.trunc', 'f64.nearest': 'f64x2.nearest',
 }
 const SWAPS = new Set(['f64.add', 'f64.mul', 'f64.min', 'f64.max'])
-// A value that writes nothing and calls nothing: reads, arithmetic, locals and globals.
-const QUIET_RE = /^(?:local\.get|global\.get|select|(?:i32|i64|f32|f64)\.(?!store)[a-z0-9_]+)$/
-const quiet = n => isArr(n)
-  ? QUIET_RE.test(n[0]) && n.every((x, i) => i === 0 || typeof x === 'number' || typeof x === 'string' || quiet(x))
-  : typeof n === 'number' || typeof n === 'string'
 const same = (a, b) => isArr(a) && isArr(b) ? a.length === b.length && a.every((x, i) => same(x, b[i])) : a === b
 const leaf = n => isArr(n) && (n[0] === 'local.get' || n[0] === 'global.get')
 // The operators a tree runs: its nodes but for the reads of locals and globals and the literals.
@@ -80,7 +76,7 @@ const pair = (s1, s2, before) => {
   if (!isArr(s1) || !isArr(s2) || s1[0] !== 'f64.store' || s2[0] !== 'f64.store') return null
   const a1 = addressOf(s1), a2 = addressOf(s2)
   if (!a1 || !a2 || a1.key == null || a1.key !== a2.key || Math.abs(a1.at - a2.at) !== 8) return null
-  if (!quiet(a1.addr) || !quiet(a2.addr) || !quiet(a1.val) || !quiet(a2.val)) return null
+  if (!quietScalar(a1.addr) || !quietScalar(a2.addr) || !quietScalar(a1.val) || !quietScalar(a2.val)) return null
   // (the second value is read before the first slot is stored)
   for (const l of loads(a2.val)) { const x = addressOf(l); if (!x || mayAlias(x, a1)) return null }
   const whole = (x) => !before.some(st => mayAlias({ ...x, bytes: 16 }, st))

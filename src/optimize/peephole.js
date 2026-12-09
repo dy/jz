@@ -18,7 +18,7 @@ import { clearFlowRanges, tagFlowRanges } from './flow-range.js'
 import { rewriteBy, immediate, WALK, HELPERS, LOADS } from './rules.js'
 import { IR_FULL, irSize } from '../growth.js'
 import { joinByteLoads } from './byte-reads.js'
-import { TESTS } from './op-sets.js'
+import { TESTS, quietScalar } from './op-sets.js'
 const TWO_63 = 2 ** 63
 
 const MEMOP = /^[fi](32|64)\.(load|store)(\d+(_[su])?)?$/
@@ -662,12 +662,6 @@ const storeStmt = stmt => {
   return parts ? { node: stmt, parts, temp: null } : null
 }
 const isLocalGetOf = (n, name) => Array.isArray(n) && n[0] === 'local.get' && n[1] === name
-// A pure expression over locals and constants: evaluating it again between two
-// stores reads nothing the first store could have written.
-const PURE_RE = /^(?:local\.get|global\.get|select|(?:i32|i64|f32|f64)\.(?!load|store)[a-z0-9_]+)$/
-const pureExpr = n => Array.isArray(n)
-  ? PURE_RE.test(n[0]) && n.every((x, i) => i === 0 || typeof x === 'number' || typeof x === 'string' || pureExpr(x))
-  : typeof n === 'number' || typeof n === 'string'
 const localsOf = (n, out = []) => {
   if (!Array.isArray(n)) return out
   if (n[0] === 'local.get') out.push(n[1])
@@ -675,14 +669,15 @@ const localsOf = (n, out = []) => {
   return out
 }
 // Byte `k` (of `width` bytes) of a word, as a store value: the word itself for
-// k = 0, else the word shifted down by k bytes; a mask of the byte is idle.
+// k = 0, else the word shifted down by k bytes; a mask of the byte is idle. The word reads
+// no memory, so evaluating it again between two stores reads what the first did.
 // Returns the word expression, or null.
 const wordByte = (value, width, k) => {
   const v = unmask(value, width === 1 ? 255 : 65535)
-  if (k === 0) return pureExpr(v) ? v : null
+  if (k === 0) return quietScalar(v, false) ? v : null
   if (!Array.isArray(v) || (v[0] !== 'i32.shr_u' && v[0] !== 'i32.shr_s') || v.length !== 3) return null
   if (!Array.isArray(v[2]) || v[2][0] !== 'i32.const' || v[2][1] !== 8 * width * k) return null
-  return pureExpr(v[1]) ? v[1] : null
+  return quietScalar(v[1], false) ? v[1] : null
 }
 
 /** (i32.store8 A W) (i32.store8 offset=1 A (i32.shr_u W 8)) → (i32.store16 A W):

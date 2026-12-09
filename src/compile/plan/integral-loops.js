@@ -225,7 +225,7 @@ import { enterActiveFunction, restoreActiveFunction } from '../active-function.j
 import { nrWord } from '../../summary/num-range.js'
 import { MAX_SMALL_FOR_UNROLL } from '../../type/loop-unroll.js'
 import { maxAdvanceBudget, minAdvanceBudget, maxMovementBudget } from '../../type/canonical-bounds.js'
-import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { runsAccessor, runsConversion, pureMath } from '../../evaluation-effects.js'
 import { K, core, hasTag, tagOf, NUMBER } from '../../summary/kind.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
@@ -2214,7 +2214,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const bailable = loop[0] === 'while' || loop[0] === 'for' && (loop[1] == null || MUTATE_OPS.has(loop[1]?.[0]) ||
       typeof counterName === 'string' && loop[1].length === 2 && loop[1][1][0] === '=' && !writesIn(loop[4]).has(counterName))
     const impure = (st, target = null) => some(st, n => n[0] === '=>' || n[0] === 'new' || n[0] === '?.()' || n[0] === 'yield' || n[0] === 'await' || n[0] === 'delete' ||
-      n[0] === '()' && n.length === 3 && !(typeof n[1] === 'string' && n[1].startsWith('math.') && n[1] !== 'math.random') ||
+      n[0] === '()' && n.length === 3 && !pureMath(n[1]) ||
       MUTATE_OPS.has(n[0]) && n !== target && !(typeof n[1] === 'string' && inner.has(n[1])) ||
       ALL_LOOPS.has(n[0]) || LEAVES.has(n[0]) || runsAccessor(view, n, true) || runsConversion(view, n, true))
     const FULL = () => [lit(I32_MIN), lit(I32_MAX)]

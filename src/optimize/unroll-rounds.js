@@ -64,6 +64,7 @@
 
 import { linear, termsKey, memop } from './address.js'
 import { liveSeq } from './liveness.js'
+import { traps } from './op-sets.js'
 
 const isArr = Array.isArray
 export const ROUND = 4, MAX_BODY = 48
@@ -248,17 +249,8 @@ const pointersOf = (work, stride, outside, fresh) => {
 const HELD = 8
 const storedAs = (op) => op === 'v128.store' ? 'v128' : op.startsWith('v128') ? null
   : op.endsWith('.store') || op.endsWith('.store8') || op.endsWith('.store16') || op.endsWith('.store32') ? op.slice(0, 3) : null
-// what may trap, or touch memory, beside the accesses: a division or a remainder (but by a literal that is not
-// zero, a signed division not by -1), a conversion to a word that does not saturate, a memory or table operation
-const mayTrap = (n) => {
-  const op = n[0]
-  if (op.startsWith('memory.') || op.startsWith('table.') || op.includes('.atomic.')) return true
-  if (!op.startsWith('i32.') && !op.startsWith('i64.')) return false
-  if (op.includes('.trunc_f')) return true
-  if (!op.includes('.div_') && !op.includes('.rem_')) return false
-  const d = n[2], k = isArr(d) && d.length === 2 && (d[0] === 'i32.const' || d[0] === 'i64.const') ? Number(d[1]) : 0
-  return !(k < 0 || k > 0) || k === -1 && op.endsWith('.div_s')
-}
+// what may trap, or touch memory, beside the accesses: an operation that traps (op-sets.js), a memory or table operation
+const mayTrap = (n) => n[0].startsWith('memory.') || n[0].startsWith('table.') || n[0].includes('.atomic.') || traps(n)
 const storesOf = (work, at, still, trips) => {
   const acc = []
   let plain = true

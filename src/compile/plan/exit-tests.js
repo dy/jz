@@ -42,6 +42,7 @@ import { T, some, isReassigned } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { K, core, tagOf, isNullable, hasTag } from '../../summary/kind.js'
 import { plainMember } from '../../member-uses.js'
+import { NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { cloneWithSubst, smallConstForTripCount } from '../../type.js'
@@ -52,10 +53,7 @@ export const MAX_PASSES = 8
 const MAX_NODES = 600
 const EXITS = new Set(['break', 'continue', 'return', 'label', 'throw', 'yield', 'await', '=>'])
 // Number and boolean operators: no conversion runs where every operand is a Number or a boolean
-const ARITH = new Set(['+', '-', '*', '/', '%', '**', '<', '<=', '>', '>=', '===', '!==', '==', '!=', 'u-', 'u+', '!', '&&', '||', '?',
-  '&', '|', '^', '<<', '>>', '>>>', '~'])
-// Math's functions that read Numbers and write nothing
-const IMPURE_MATH = new Set(['math.random'])
+const ARITH = new Set([...opsBut(NUMBER_OPERATORS, ['??', '?:']), '?'])
 const ORDERS = new Set(['<', '<=', '>', '>='])
 
 const lit = (n) => Array.isArray(n) && n[0] == null && typeof n[1] === 'number' ? n[1] : typeof n === 'number' ? n : null
@@ -88,7 +86,7 @@ export const speculative = (e, view) => {
     if (tag(k) === K.TYPED) return true
     return tag(k) === K.ARRAY && view.arrayDenseOfExpr(e[1]) && (view.fixedLenOfExpr(e[1]) ?? -1) > i
   }
-  if (op === '()') return typeof e[1] === 'string' && e[1].startsWith('math.') && !IMPURE_MATH.has(e[1]) &&
+  if (op === '()') return pureMath(e[1]) &&
     (e.length < 3 || (Array.isArray(e[2]) && e[2][0] === ',' ? e[2].slice(1) : e.slice(2)).every(c => speculative(c, view) && primitive(view.kindOfExpr(c))))
   return false
 }

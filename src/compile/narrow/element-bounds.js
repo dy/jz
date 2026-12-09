@@ -12,6 +12,7 @@ import { ctx, getFactStore } from '../../ctx.js'
 import { walkAst, callArgs, MUTATE_OPS } from '../../ast.js'
 import { frameNode } from '../../function.js'
 import { NUMBER, isNullable } from '../../summary/kind.js'
+import { NUMBER_ARITH, opsBut } from '../../evaluation-effects.js'
 import { typedCtorBase, typedElementKey } from '../../typed-provenance.js'
 import { scanBoundedArrIdx } from '../../type/canonical-bounds.js'
 import { isExported } from '../func-exports.js'
@@ -27,7 +28,7 @@ const CTORS = new Set(['new.Int8Array', 'new.Uint8Array', 'new.Uint8ClampedArray
 // signed i32 and therefore never wrap when stored back to an Int32Array.
 // Unsigned/clamped stores of a nonnegative integer can only lower its value.
 const INDEX_CTORS = new Set(['new.Int32Array', 'new.Uint8Array', 'new.Uint8ClampedArray', 'new.Uint16Array', 'new.Uint32Array'])
-const PURE = new Set(['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '>>>', 'u+', 'u-'])
+const PURE = opsBut(NUMBER_ARITH, ['**', '~'])
 const literal = n => typeof n === 'number' ? n
   : Array.isArray(n) && n[0] == null && typeof n[1] === 'number' ? n[1] : null
 const unwrap = n => Array.isArray(n) && n.length === 2 && n[0] === 'u+' ? unwrap(n[1]) : n

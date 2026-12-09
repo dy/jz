@@ -87,6 +87,7 @@ import { K, core, tagOf, paramOf, isNullable, hasTag } from '../../summary/kind.
 import { TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
 import { invalidateBodies } from '../analyze.js'
 import { plainMember } from '../../member-uses.js'
+import { pureMath } from '../../evaluation-effects.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { LOOP_OPS, collectBindings, nodeSize } from './common.js'
 import { fitting } from '../fp-registers.js'
@@ -202,7 +203,7 @@ const censusOf = (loop, view) => {
     if (op === ':') { visit(n[2], n, 2); return }
     if (BARRIERS.has(op) || (LOOP_OPS.has(op) && n !== loop)) { open = true; return }
     if (op === '()') {
-      if (!isName(n[1]) || !n[1].startsWith('math.') || n[1] === 'math.random') { open = true; return }
+      if (!pureMath(n[1])) { open = true; return }
       for (let i = 2; i < n.length; i++) visit(n[i], n, i)
       return
     }

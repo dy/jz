@@ -32,6 +32,7 @@
 import { ctx } from '../../ctx.js'
 import { K, tagOf, hasTag, core } from '../../summary/kind.js'
 import { VAL } from '../../reps.js'
+import { CONVERTS_NOTHING, opsBut } from '../../evaluation-effects.js'
 import { isReassigned, T } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
@@ -61,7 +62,7 @@ const arrayOrMissing = (view, e) => {
   return k != null && tagOf(core(k)) === K.ARRAY
 }
 
-const PURE_OPS = new Set(['===', '!==', '!', 'typeof', '??', '||', '&&', '?:'])
+const PURE_OPS = opsBut(CONVERTS_NOTHING, ['void'])
 const PROTOCOL = /\$__it_(open|step|skip|rest|close)$/
 
 /** Whether an expression of the pulls runs no code: a name, a literal, one

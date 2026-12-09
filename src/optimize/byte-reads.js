@@ -27,6 +27,7 @@
 import { addressOf, linear, constOf } from './address.js'
 import { liveSeq } from './liveness.js'
 import { rewriteBy, SIGNS } from './rules.js'
+import { quietScalar, scalarOp } from './op-sets.js'
 
 const isArr = Array.isArray
 const JOIN_TERMS = 16
@@ -34,16 +35,11 @@ const BYTES = { 'i32.load8_u': 1, 'i32.load8_s': 1, 'i32.load16_u': 2, 'i32.load
 const JOINED = new Set(['i32.or', 'i32.add', 'i32.xor'])
 const LISTS = new Set(['block', 'loop', 'then', 'else', 'func'])
 const HEADER = new Set(['param', 'result', 'local', 'export', 'type'])
-// Code that writes nothing: no store, call, set, or block of statements.
-const QUIET_RE = /^(?:local\.get|global\.get|select|(?:i32|i64|f32|f64)\.(?!store)[a-z0-9_]+)$/
-const quiet = n => isArr(n)
-  ? QUIET_RE.test(n[0]) && n.every((x, i) => i === 0 || typeof x === 'number' || typeof x === 'string' || quiet(x))
-  : typeof n === 'number' || typeof n === 'string'
 const sets = n => isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee' || n.some(sets))
 const reads = (n, name) => isArr(n) && (n[0] === 'local.get' && n[1] === name || n.some(c => reads(c, name)))
 const isByte = n => isArr(n) && BYTES[n[0]] !== undefined
 // An address that writes nothing but the names it tees.
-const bare = n => !isArr(n) || (n[0] === 'local.tee' || QUIET_RE.test(n[0]) && !n[0].includes('.load')) && n.every((x, i) => i === 0 || bare(x))
+const bare = n => !isArr(n) || (n[0] === 'local.tee' || scalarOp(n[0], false)) && n.every((x, i) => i === 0 || bare(x))
 /** The tees of `n`, in the order it evaluates them. */
 const teesOf = (n, out = []) => {
   if (!isArr(n)) return out
@@ -101,7 +97,7 @@ export function joinByteLoads(node) {
       const a = i < j ? i : j, b = i < j ? j : i, first = found[a]
       if (found[b].tee || lo.at < first.base) continue
       let apart = true
-      for (let k = a + 1; k < b && apart; k++) apart = quiet(terms[k])
+      for (let k = a + 1; k < b && apart; k++) apart = quietScalar(terms[k])
       if (!apart) continue
       const wide = [lo.width === 1 ? 'i32.load16_u' : 'i32.load']
       if (lo.at > first.base) wide.push(`offset=${lo.at - first.base}`)
@@ -154,7 +150,7 @@ export function joinReads(fn) {
         if (simple(st)) {
           const names = teesOf(st).filter(t => isByte(t[2])).map(t => t[1])
           if (names.length) teed.set(st, names)
-          if (run.length && st.every((x, k) => k === 0 || quiet(x)) && run.some(d => joins(st, d[1]))) runs.push([n, st, run])
+          if (run.length && st.every((x, k) => k === 0 || quietScalar(x)) && run.some(d => joins(st, d[1]))) runs.push([n, st, run])
         }
         run = []
       }

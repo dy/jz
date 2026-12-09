@@ -24,6 +24,7 @@ import { createFunction, frameRoots } from '../../function.js'
 import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
+import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut } from '../../evaluation-effects.js'
 import { typedStaticLen } from '../../type.js'
 import { K, tagOf, paramOf, isNullable, hasTag, valOf, core, UNKNOWN } from '../../summary/index.js'
 import { typedElemAux, ctorFromElemAux } from '../../../layout.js'
@@ -57,8 +58,7 @@ export function holdModuleNumbers() {
 }
 
 /** The operators over numbers that convert nothing, so run no code. */
-const INERT_OPS = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', 'u-', 'u+', '~', '!',
-  '<', '<=', '>', '>=', '===', '!==', '==', '!=', '?:'])
+const INERT_OPS = opsBut(NUMBER_OPERATORS, ['&&', '||', '??'])
 /** The count of an array literal (`[a, b, c]`, no spread), or -1. */
 const literalCount = (n) => !Array.isArray(n) || n[0] !== '[' || n.some((e, i) => i > 0 && Array.isArray(e) && e[0] === '...') ? -1 : n.length - 1
 /** `init` with each `X.length` of an array `fresh` counts read as the count. */
@@ -1195,11 +1195,10 @@ export const holdModuleRegexes = (ast) => {
 }
 
 // The operators that evaluate their operands and nothing else, whatever the operands hold.
-const PLAIN_OPS = new Set(['!', 'typeof', 'void', '?:', '?', '&&', '||', '??', '===', '!==', ','])
+const PLAIN_OPS = new Set([...CONVERTS_NOTHING, '?', ','])
 // The operators that convert an operand: an object's conversion calls its
 // `valueOf`, a BigInt's can throw. Over numbers, strings and booleans they run nothing.
-const CONVERTING_OPS = new Set(['+', '-', '*', '/', '%', '**', 'u-', 'u+', '~', '==', '!=', '<', '<=', '>', '>=',
-  '&', '|', '^', '<<', '>>', '>>>'])
+const CONVERTING_OPS = opsBut(NUMBER_OPERATORS, [...CONVERTS_NOTHING])
 const SCALAR_TAGS = new Set([K.NUMBER, K.STRING, K.BOOL])
 // An expression whose evaluation has no effect, `view` the summary of the module's own statements.
 // A fresh array or object literal of such parts only allocates; so does a call

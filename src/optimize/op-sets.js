@@ -3,7 +3,8 @@
  * compare, which call, what an expression may not hold to be moved or skipped, which nodes
  * hold statements.
  *
- * (Sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests.)
+ * (Sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests;
+ * the scalar operators, a family of four types, are the one pattern.)
  *
  * @module optimize/op-sets
  */
@@ -29,6 +30,23 @@ export const BARRIERS = new Set(['call', 'call_indirect', 'call_ref', 'return_ca
   'br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'block', 'loop', 'if', 'try', 'try_table'])
 /** Whether running `n` or not changes nothing but its own value: it writes nothing, calls nothing, leaves nothing. */
 export const quiet = (n) => !isArr(n) || !(BARRIERS.has(n[0]) || n[0] === 'local.tee' || typeof n[0] === 'string' && isMemWrite(n[0])) && n.every(quiet)
+// A scalar operation that writes nothing: a read of a local or a global, a choice, an operator of
+// i32, i64, f32 or f64 but a store (a load reads memory, a division may trap).
+const SCALAR = /^(?:local\.get|global\.get|select|(?:i32|i64|f32|f64)\.(?!store)[a-z0-9_]+)$/
+/** Whether `op` is such an operation; `reads`: whether it may read memory, else it reads locals and globals alone. */
+export const scalarOp = (op, reads = true) => typeof op === 'string' && SCALAR.test(op) && (reads || op.indexOf('.load') < 0)
+/** Whether `n` is `quiet` and of scalar operations alone (no lane, bulk or atomic operation); `reads` as for `scalarOp`. */
+export const quietScalar = (n, reads = true) => isArr(n)
+  ? scalarOp(n[0], reads) && n.every((x, i) => i === 0 || typeof x === 'number' || typeof x === 'string' || quietScalar(x, reads))
+  : typeof n === 'number' || typeof n === 'string'
+/** Whether operation `op` may trap on its operands' values: an integer division or remainder, a
+ *  float's truncation to a word that does not saturate. */
+export const trapsOp = (op) => typeof op === 'string' && (op.startsWith('i32.') || op.startsWith('i64.')) && (op.includes('.div_') || op.includes('.rem_') || op.includes('.trunc_f'))
+/** Whether node `n` may trap: such an operation, but a division or a remainder by a literal neither
+ *  zero nor, signed, -1 (INT_MIN / -1 traps). */
+export const traps = (n) => trapsOp(n[0]) && (n[0].includes('.trunc_f') || !safeDivisor(literalOf(n[2]), n[0].endsWith('.div_s')))
+const literalOf = (d) => isArr(d) && d.length === 2 && (d[0] === 'i32.const' || d[0] === 'i64.const') ? Number(d[1]) : 0
+const safeDivisor = (k, signed) => (k < 0 || k > 0) && !(signed && k === -1)
 /** The nodes that hold a list of statements, and the nodes of a function's head. */
 export const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
 export const HEADER = new Set(['export', 'param', 'result', 'local', 'type'])
