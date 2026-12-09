@@ -17,7 +17,7 @@
       "entered": 581
     },
     "buf": {
-      "total": 31986,
+      "total": 32016,
       "entered": 1816
     },
     "nest": {
@@ -25,7 +25,7 @@
       "entered": 1986
     },
     "slice": {
-      "total": 238322,
+      "total": 238562,
       "entered": 32101
     },
     "ring": {
@@ -33,7 +33,7 @@
       "entered": 4720
     },
     "condref": {
-      "total": 191231,
+      "total": 191471,
       "entered": 2294
     },
     "fgather": {
@@ -59,7 +59,7 @@
       "entered": 581
     },
     "buf": {
-      "total": 31986,
+      "total": 32016,
       "entered": 1816
     },
     "nest": {
@@ -67,7 +67,7 @@
       "entered": 1986
     },
     "slice": {
-      "total": 238306,
+      "total": 238546,
       "entered": 32101
     },
     "ring": {
@@ -75,7 +75,7 @@
       "entered": 4720
     },
     "condref": {
-      "total": 191231,
+      "total": 191471,
       "entered": 2294
     },
     "fgather": {

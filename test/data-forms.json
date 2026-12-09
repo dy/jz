@@ -324,7 +324,7 @@
   "rec/spread/renew/2": {"calls":3,"ops":2313,"mem":8192},
   "rec/spread/renew/speed": {"calls":2,"ops":19275,"mem":8192},
   "rec/spreadOpen/step/2": {"simd":"lost","calls":20,"ops":231997},
-  "rec/spreadOpen/step/speed": {"simd":"lost","calls":59,"ops":1352090},
+  "rec/spreadOpen/step/speed": {"simd":"lost","calls":59,"ops":1355180},
   "rec/spreadOpen/advance/2": {"simd":"lost","calls":17,"ops":271218},
   "rec/spreadOpen/advance/speed": {"simd":"lost","calls":23,"ops":298098},
   "rec/spreadOpen/renew/2": {"simd":"lost","calls":82,"ops":1170195,"mem":77736},
