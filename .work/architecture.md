@@ -8282,6 +8282,45 @@ Run 48225749225 at `19d802ec6` (the lane's pinned Xeon 6975P-C), every program o
 
 On `3b910b2da`. By hand: the core leg at the default level 8,067 of 8,069 on the fourth commit, its two failures test/errors.js's pins of the refusal of `this`, kept by the next commit and rerun with the files beside them (459 pass); the landing check green on `a3ccd8ff6` (no listing moved); test262's language run over the head (4,145 pass, 4,045 negatives refused, none accepted, none failed). Level 0, the armed level 3 and the self gate were not run by hand on the last commits: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main, `self-compile` and `test262` green; `examples-perf` green on `3dde18e82`, the last push it ran on. Three red jobs on the way, each read: test262 on `3dde18e82` (S12.2_A9) and on `be7fea83f` (the four early errors), both put right above; and on `be7fea83f` one job of `test`, test/limits.js's "const declarations at 10000 links, the level off" at a CPU ratio of 6.3 against its 6, which measured on both trees here is the same (2.4 to 3.1) and is green on the head.
 
+## The land-c71 landing: a run of a plain array's elements guarded once ahead of its counted loop (2026-12-09)
+
+Three commits, the integrator's, on `ac959db82`: the lift (`d8dac6bb8`), an index in a name of the round and the loop set (`f21d7caa9`), the lift made lean (`8ffdd0694`). Phases 12 and 14.
+
+### What it was
+
+fannkuch's flip over a plain array, `for (let i = 0; i < h; i++) { const t = a[i]; a[i] = a[k - i]; a[k - i] = t }`, is a run of plan/element-runs.js: its guard, every index an integer inside the length, was tested every round, the array and its length read ahead of each test, and the statements as written, which can grow the array, stood in the same loop, so nothing could leave it (the forwarding test, the length). A typed array has a version of the whole loop (type/loop-versioning.js); a plain array had the guard a round.
+
+### What landed
+
+- **The run's guard lifted out of a counted loop** (plan/element-runs.js `lifted`): a loop `for (let i = c; i < B; i++)` of plain statements whose run's indexes are sums of the counter and of names the body leaves alone (a literal multiple of either, at most 2^20: every partial sum exact), read through a name the round declares once (`const j = k - i`). Each index moves one way as the counter steps, so the guard tests it at its least and at its most: where the counter starts and where it ends (`slope`). The arm's loop holds the cells in place; the loop as written is the other arm whole.
+- test/element-runs.js: seven programs against Node wherever the ends fall (inside, at and past the length, a bound and an offset of any number, holes, a second name of the array, growth by the rounds), the arms counted on the plan (`lifts`), an index the body writes and one that is no sum left to the guard a round. bench/_loops/flip.mjs.
+
+### Two forms of it that were not kept
+
+The first lift kept the loop as written with its run's own guard a round in the other arm: three copies of the body. polytri then ran in 1.032 of main's time (bench-probe 48225824571, an EPYC 9V74, six rounds of seven at 1.029 or more), by no loop of the lift's: in `triangulatePolygon2`, one function of 109 kB of WAT, the specializer's copy of the ear search (1,061 nodes, the copy 1,201, its gain 128) fits the function's room (optimize/specialize.js, IR_FULL less the function) with 80 nodes to spare, and the lift's 504 nodes took the room, a copy of another loop (gain 16) taken in its place. Read by a trace of the specializer on both trees. With two copies and the ends an index can reach, the function is 72 nodes larger, the copy fits with 92 to spare, and polytri runs in 0.972 (below).
+
+### Measured
+
+bench/_loops/flip.mjs: a prefix of a 64-element array reversed in place, 64 reversals a call of 16 swaps each on average, ns a swap, this tree against main, the default level and `'speed'` alike.
+
+| the swap | M4 Max, main | this | x64, main | this |
+|---|---|---|---|---|
+| `a[i]` and `a[k - i]`, a plain array | 1.58 | 0.53 | 3.43 | 1.25 |
+| `const j = k - i`, a plain array | 2.50 | 0.54 | 4.98 | 1.26 |
+| `a[i]` and `a[k - i]`, an Int32Array | 0.42 | 0.43 | 1.00 | 1.00 |
+
+(The M4 by hand, the least of 3 rounds; x64 by loop-probe 48286398014, an EPYC 7763, the least of 5; the other 122 rows of that run lie between 0.986 and 1.013.) The corpus: polytri alone moves in bytes (360 more at `'speed'`) and runs in 0.972 of main's time (bench-probe 48286480329, an EPYC 9V45, seven paired rounds, 0.937 to 1.004).
+
+### Not done
+
+- The cliff under polytri stays: its worthiest copy sits within a hundred nodes of its function's room, and the room is spent on loops in the order they stand, so growth of that function by any change costs about 3%. The specializer should spend its room by what a copy is worth.
+- A loop starting at a name (`for (let i = lo; …)`), a shift (`a[i + k] = a[i] + 1`) and a stride of the counter alone (`a[2 * i]`, left to the counters' own proof) take no lift: not looked into.
+- Whole fannkuch over a plain array gains a tenth (2.04 to 1.83 of Node on the M4, its sizes made integers by hand): its loops are 2 to 5 rounds, and what is left is paid where each is entered. As written, its sizes numbers of unknown integrality, it is 3.6 and does not move.
+
+### The check
+
+On `8ffdd0694`. By hand: the core leg at the default level 8,071 pass on the first commit; the landing check green on the head (no listing moved); fourteen programs of such loops against Node at seven levels over ends in and out of the length (63,210 runs, no difference). Level 0, the armed level 3, the self gate, and the core on the last two commits were not run by hand: the battery's legs are what was read for them. The branch's battery on the head, read whole before main moved: `test` 33 jobs green and `claims` red as on main; `self-compile`, `test262` and `examples-perf` green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

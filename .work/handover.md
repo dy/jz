@@ -2162,3 +2162,16 @@ be7fea83f c70      test/test262.js: S12.2_A9 in the ledger.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
           (kept)   tools/lane; tools/pop; tools/set2.
 ```
+
+## Branches of the land-c71 landing (2026-12-09)
+
+```
+d8dac6bb8 c71      plan/element-runs.js `lifted`: a run's guard ahead of its counted loop; test/element-runs.js.
+f21d7caa9 c71      an index in a name of the round; bench/_loops/flip.mjs.
+8ffdd0694 c71      two copies of the loop, the ends an index can reach (`slope`).
+                   Pushed as origin/probe/loops/c71. Deleted with its worktree `flip`.
+          dyn      local, one commit on the c70 record's head: optimize/arena-rewind.js `loopFlag` (a growth's move of
+                   dynamic properties no reason against a loop's iterations) and its test. The next landing.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
