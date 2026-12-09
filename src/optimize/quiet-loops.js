@@ -174,15 +174,16 @@ const releaseOf = (loop) => {
 
 /** Take a release out of `fn` whole: every node tagged with it, where each
  *  one it tagged is found and no read or write of its locals stands outside
- *  them. Otherwise nothing changes. */
-function dropRelease(fn, rel) {
+ *  them. Otherwise nothing changes. A compacting loop's scope of the log the
+ *  same way, by its own tag (`key`). */
+function dropRelease(fn, rel, key = 'iterRelease') {
   const found = [], names = new Set(rel.locals)
   let stray = false
   const visit = (n) => {
     for (let i = 1; i < n.length && !stray; i++) {
       const c = n[i]
       if (!isArr(c)) continue
-      if (c.iterRelease === rel) { found.push([n, c]); continue }
+      if (c[key] === rel) { found.push([n, c]); continue }
       if ((c[0] === 'local.get' || c[0] === 'local.set' || c[0] === 'local.tee') && names.has(c[1])) { stray = true; return }
       visit(c)
     }
@@ -233,6 +234,8 @@ export function quietLoops(sec, facts) {
       const own = compacts.get(fn[1])
       own.labels.delete(loop[1])
       if (!own.labels.size) compacts.delete(fn[1])
+      // and the scope of the log its walk would have read (emit/control-flow.js logScope)
+      if (loop.logScopeOf) dropRelease(fn, loop.logScopeOf, 'logScope')
     }
     if (rel) dropRelease(fn, rel)
   }

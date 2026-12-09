@@ -32,6 +32,7 @@ export function createActiveFunction({
     current: sig,
     loopRewinds: null,    // labels of this function's loops granted a per-iteration rewind (emit/control-flow.js), published under its WAT name once emitted (publishLoopRewinds)
     loopCompacts: null,   // the labels of its loops that compact what they keep in place (optimize/loop-compact.js), published beside
+    loopLogs: null,       // those of them whose walk takes the escape log as roots (emit/control-flow.js logScope)
     body,
     exported: !!exported,
     atModuleScope: !!moduleScope,
@@ -62,7 +63,9 @@ export function createActiveFunction({
     uniq,
     inTry: false,
     releaseDepth: 0,     // released loops around the code being emitted (emit/control-flow.js iterationRelease)
+    logDepth: 0,         // compacting loops around it, each the escape log's scope (emit/control-flow.js logScope)
     releases: null,      // each release of its loops by the local its floor is kept in (emit/control-flow.js iterationRelease)
+    logScopes: null,     // each compacting loop's scope of the log by the local its base is kept in (emit/control-flow.js logScope)
     noFill: false,       // the declarator being emitted is a read buffer (plan/read-buffers.js): its constructor skips the zero fill
     arrowBinding: null,  // the binding whose initializer, an arrow, is emitted next: closure.make's `self`
     finallyStack: null,
@@ -211,5 +214,5 @@ export function publishLoopRewinds(ctx, name) {
   }
   const cells = []
   for (const [nm, cell] of ctx.func.boxed ?? []) cells.push([`$${cell}`, ctx.func.cellTypes?.has(nm) ? 0 : 1])
-  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw, cells })
+  ;(ctx.plans.compactLoopLabels ??= new Map()).set(`$${name}`, { labels: new Set(compacts), raw, cells, logs: new Set(ctx.func.loopLogs ?? []) })
 }

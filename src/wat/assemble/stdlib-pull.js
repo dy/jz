@@ -254,12 +254,12 @@ export function pullStdlib(sec) {
   let needsAlloc = strPoolLen() > 0 || ALLOC_FUNCS.some(a => reachable.has(a)) ||
     // shared memory memory.init's the static region into __alloc'd space at start
     !!(ctx.memory.shared && dataLen() > 0)
-  // A loop's release of its iterations (emit/control-flow.js iterationRelease)
-  // in a program that allocates nothing: no heap, nothing to release.
-  if (!needsAlloc && (reachable.has('__iter_release') || reachable.has('__iter_take'))) {
-    const strip = (node) => { for (let i = node.length - 1; i > 0; i--) { const c = node[i]; if (!Array.isArray(c)) continue; if (c.iterRelease) node.splice(i, 1); else strip(c) } }
+  // A loop's release of its iterations (emit/control-flow.js iterationRelease), and a compacting
+  // loop's scope of the log (logScope), in a program that allocates nothing: no heap, nothing to release.
+  if (!needsAlloc && (reachable.has('__iter_release') || reachable.has('__iter_take') || reachable.has('__log_open'))) {
+    const strip = (node) => { for (let i = node.length - 1; i > 0; i--) { const c = node[i]; if (!Array.isArray(c)) continue; if (c.iterRelease || c.logScope) node.splice(i, 1); else strip(c) } }
     for (const f of sec.funcs) strip(f)
-    for (const name of ['__iter_release', '__iter_take', '__iter_leave']) ctx.core.includes.delete(name)
+    for (const name of ['__iter_release', '__iter_take', '__iter_leave', '__log_open', '__log_close']) ctx.core.includes.delete(name)
     reachable = reachableStdlib(sec)
   }
   // No allocator, no heap and no mark to rewind to: gone before a helper
@@ -323,7 +323,7 @@ export function pullStdlib(sec) {
       ...(ctx.scope.globals.has('__durable_lo') ? [['global.set', '$__durable_lo', ['global.get', '$__heap']], ['global.set', '$__durable_skip', ['i32.const', stubLogBytes()]]] : []))
   }
   if (ctx.core.includes.has('__root')) {
-    inc('__survive', '__root_reset'); resolveIncludes()
+    inc('__survive', '__root_reset', '__root_drop'); resolveIncludes()
     // Its log is made first thing as the module starts, below every mark a
     // frame takes; link takes the allocation back where no frame reads it.
     if (needsAlloc) {
@@ -368,7 +368,7 @@ export function pullStdlib(sec) {
   // The compaction's table (module/core/compact.js gcTableBytes): a lazy table
   // like the others, gone with the kernel where link drops it; the interned
   // spans before it stay reclaimable past it (static-data.js).
-  if (ctx.core.includes.has('__gc_begin')) injectTable('__gc_begin', '__gc_tbl', gcTableBytes())
+  if (ctx.core.includes.has('__gc_open')) injectTable('__gc_open', '__gc_tbl', gcTableBytes())
   if (injectTable('__schema_value', '__schema_number', ctx.runtime.schemaNumberTable)) ctx.runtime.schemaNumberTable = null
   if (injectTable('__dec_to_f64', '__el_tbl', ctx.runtime.elTable)) ctx.runtime.elTable = null
   if (injectTable('__ryu_pow5', '__ryu_tbl', ctx.runtime.ryuTable)) ctx.runtime.ryuTable = null
@@ -456,7 +456,7 @@ export function pullStdlib(sec) {
         const startFn = sec.start.find(n => Array.isArray(n) && n[0] === 'func' && n[1] === '$__start')
         const SNAP_PROTOCOL = new Set(['__heap', '__heap_reset', '__heap_start', '__symbol_id',
           '__dyn_get_cache_off', '__dyn_get_cache_props', '__durable_fwd_buf', '__durable_fwd_n', '__durable_fwd_cap',
-          '__durable_arr_seen', '__durable_arr_log', '__durable_tbl_last', '__durable_obj_last', '__gsnap_base', '__esc', '__base', '__esc_low', '__esc_held', '__rootn', '__rootl'])
+          '__durable_arr_seen', '__durable_arr_log', '__durable_tbl_last', '__durable_obj_last', '__gsnap_base', '__esc', '__base', '__esc_low', '__esc_held', '__rootn', '__root_hi', '__rootl'])
         const runtimeWritten = new Set()
         const scanSet = (node) => {
           if (node[0] === 'global.set' && typeof node[1] === 'string' && node[1][0] === '$') runtimeWritten.add(node[1].slice(1))

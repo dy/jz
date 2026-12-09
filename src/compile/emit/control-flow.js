@@ -5,6 +5,7 @@
  */
 
 import { compactOn } from '../../../module/core/compact.js'
+import { reachOn } from '../../../module/core/reach.js'
 import { encodePtrHi, i64Hex, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
 import { enumKeys } from '../../../module/schema.js'
 import {
@@ -657,6 +658,38 @@ const iterationRelease = (take) => {
     cleanup: ['#logFloor', was, held],
   }
 }
+/**
+ * The scope of the escape log a compacting loop reads (optimize/loop-compact.js, module/core/
+ * reach.js `__log_open`): its compaction walks from every receiver older than the loop that a store
+ * gave a value of its iterations, which its locals may name no longer. As the loop begins it is
+ * the log's floor and opens the log where no frame reads the flag; the function's outermost such
+ * loop, released or compacting (`take`), takes the flag over too, and one inside it holds no state
+ * of the take-over. Its end, and a return or a branch out of it, put back what it found.
+ */
+const logScope = (take) => {
+  inc('__log_open'); inc('__log_close')
+  const base = tempI32('lsb'), floor = tempI32('lsf'), held = take ? tempI32('lsh') : null, flag = take ? tempI32('lse') : null
+  // the scope its statements are tagged with: its locals, and how many it tagged
+  const rec = { locals: [base, floor, held, flag].filter(n => n !== null).map(n => `$${n}`), count: 0 }
+  ;(ctx.func.logScopes ??= new Map()).set(base, rec)
+  const top = () => ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap']
+  return {
+    pre: [['local.set', `$${base}`, ['global.get', '$__base']], ['local.set', `$${floor}`, ['global.get', '$__ibase']],
+      ...(take ? [['local.set', `$${held}`, ['global.get', '$__esc_held']], ['local.set', `$${flag}`, ['global.get', '$__esc']]] : []),
+      ['call', '$__log_open', top(), ['i32.const', take ? 1 : 0]]].map(n => scoping(n, rec)),
+    post: logClose(base, floor, held, flag),
+    cleanup: ['#logClose', base, floor, held, flag],
+    rec,
+  }
+}
+const logClose = (base, floor, held, flag) => scoping(['call', '$__log_close', ['local.get', `$${base}`], ['local.get', `$${floor}`],
+  held == null ? ['i32.const', 0] : ['local.get', `$${held}`], flag == null ? ['i32.const', 0] : ['local.get', `$${flag}`], ['i32.const', held == null ? 0 : 1]],
+  ctx.func.logScopes?.get(base))
+/** A statement of a log scope, tagged with the scope it belongs to: a loop that allocates nothing as
+ *  emitted loses every one of them with its compaction (optimize/quiet-loops.js), a program that
+ *  allocates nothing has no heap to read and the stdlib's pull takes them out (wat/assemble/stdlib-pull.js),
+ *  as each takes a release's. */
+const scoping = (n, rec) => { if (rec) rec.count++; n.logScope = rec ?? true; return n }
 /** The loop's end, or a return or a branch out of it: the log's floor put back,
  *  and where the loop takes the flag over, the lowest it took (iterationRelease). */
 const logFloor = (was, held) => releasing(held == null ? ['global.set', '$__ibase', ['local.get', `$${was}`]]
@@ -1459,13 +1492,26 @@ export const controlFlowOps = {
     // the loop puts the log's floor back, as the loop's end does.
     // The function's outermost released loop takes the flag over at its releases; one inside it does not.
     const release = ctx.plans.releaseLoops?.has(bodyNode0) && !ctx.memory.atomic ? iterationRelease(ctx.func.releaseDepth === 0) : null
+    // A loop whose iterations keep some of what they allocate compacts it in place (below), and its
+    // compaction reads the escape log: the loop is the log's scope (logScope), closed as a release is.
+    const rewound = ctx.plans.rewindLoops?.has(bodyNode0) && !ctx.memory.atomic && (!ctx.transform.optimize || ctx.transform.optimize.arenaRewind !== false)
+    const compacting = !rewound && ctx.plans.compactLoops?.has(bodyNode0) && compactOn() && ctx.transform.optimize?.loopCompact !== false && reachOn()
+    // (where its iteration stores into no heap block, frame-effects.js logLoops, its locals and cells name all it keeps)
+    const scope = compacting && ctx.plans.logLoops?.has(bodyNode0) ? logScope(ctx.func.releaseDepth === 0 && ctx.func.logDepth === 0) : null
     const bodyOf = () => withRefinements(bodyRefs, body, () => withRefinements(savedRefs, body, () => emitVoid(body)))
     const releasedBody = () => {
       ctx.func.releaseDepth++
       try { return withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: release.cleanup, depth: ctx.func.stack.length - 1 }]), bodyOf) }
       finally { ctx.func.releaseDepth-- }
     }
-    const emitLoopBody = release ? releasedBody : bodyOf
+    const inner = release ? releasedBody : bodyOf
+    // (a compacting loop inside reads the flag this one takes over; a released one takes it over for its releases)
+    const scopedBody = () => {
+      ctx.func.logDepth++
+      try { return withFinallyStack((ctx.func.finallyStack || []).concat([{ cleanup: scope.cleanup, depth: ctx.func.stack.length - 1 }]), inner) }
+      finally { ctx.func.logDepth-- }
+    }
+    const emitLoopBody = scope ? scopedBody : inner
     const loopBody = []
     if (condForLoop) loopBody.push(['br_if', brk, ['i32.eqz',
       withRefinements(initRefs, condForLoop, () => withRefinements(testRefinements(facts), condForLoop, () => toBool(condForLoop)))]])
@@ -1481,12 +1527,15 @@ export const controlFlowOps = {
     // A binding that carries the last iteration's value out of the loop
     // (frame-effects.js carriedBindings) keeps it: its release follows the
     // test, so the iteration that fails it releases nothing.
+    if (scope) result.push(...scope.pre)
     if (release) {
       if (condForLoop && ctx.plans.releaseAfterTest?.has(bodyNode0)) loopBody.splice(1, 0, release.top)
       else loopBody.unshift(release.top)
       result.push(...release.pre)
     }
     const loopBlockNode = ['block', brk, ['loop', loop, ...loopBody]]
+    // (the loop names its scope, which quiet-loops takes out with its compaction)
+    if (scope) loopBlockNode[2].logScopeOf = scope.rec
     // (`cold` on the IR too: the vectorizer leaves a cold loop; `checkedTwin` is specialize's mark)
     if (cold) { loopBlockNode.checkedTwin = true; walkAst(loopBlockNode, { enter: n => { if (n[0] === 'loop') { n.checkedTwin = true; n.cold = true } } }) }
     if (frame.boundsMotion) loopBlockNode[2].boundsOwner = frame.loop
@@ -1502,20 +1551,20 @@ export const controlFlowOps = {
     // pointer's home (the `$__heap` global of an owned memory, the reserved
     // word of a shared one) is declared with the allocator after emission;
     // the pass checks for it at link.
-    if (ctx.plans.rewindLoops?.has(bodyNode0) && !ctx.memory.atomic
-        && (!ctx.transform.optimize || ctx.transform.optimize.arenaRewind !== false))
-      (ctx.func.loopRewinds ??= new Set()).add(loop)
+    if (rewound) (ctx.func.loopRewinds ??= new Set()).add(loop)
     // An iteration that allocates and keeps some of it: the loop compacts what
     // it keeps in place once that piles up (optimize/loop-compact.js), the
-    // function's locals its roots (active-function.js publishLoopRewinds).
-    else if (ctx.plans.compactLoops?.has(bodyNode0) && compactOn() && ctx.transform.optimize?.loopCompact !== false)
-      (ctx.func.loopCompacts ??= new Set()).add(loop)
+    // function's locals and the log of its scope its roots (active-function.js
+    // publishLoopRewinds, logScope). Without the log (`arenaReach` off) no walk
+    // could name the older memory its iterations wrote into: the loop keeps all.
+    else if (compacting) { (ctx.func.loopCompacts ??= new Set()).add(loop); if (scope) (ctx.func.loopLogs ??= new Set()).add(loop) }
     // The lowering link hands this loop's facts to the optimizer (src/ir/control.js):
     // `plan` the facts, `lowering` the WAT names of its counter and guard, which a rename
     // of this block's locals keeps current (freshenUnrolledScalarBindings).
     ctx.plans.loweringLinks.set(loopBlockNode, { plan: facts, lowering: { ivName: counterName, guardName }, loc: bodyNode0?.loc })
     result.push(loopBlockNode)
     if (release) result.push(release.post)
+    if (scope) result.push(scope.post)
     return result.length === 1 ? result[0] : result
     })
   },
@@ -1523,6 +1572,8 @@ export const controlFlowOps = {
   'while': (cond, body) => controlFlowOps['for'](null, cond, null, body),
   // a released loop's floor put back where a return or a branch leaves it (iterationRelease)
   '#logFloor': (was, held) => typed(logFloor(was, held), 'void'),
+  // a compacting loop's scope of the log closed where a return or a branch leaves it (logScope)
+  '#logClose': (base, floor, held, flag) => typed(logClose(base, floor, held, flag), 'void'),
   'label': (name, body) => {
     const brk = `$label${freshId(ctx)}`
     return withControlFrame({ label: name, brk }, () =>

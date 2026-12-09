@@ -1257,7 +1257,8 @@ function closureEffectsOf(id) {
   const out = census(view, frameRoots({ body, defaults }), [body], params, NO_NAMES, true, false, null, loopTests, NO_NAMES, inBounds)
   // its loops as a function's (frameEffectsOf): a compaction site in one
   // roots the closure's live locals as it would a function's
-  out.loops = loopsOf(body).map(({ body: loopBody, roots }) => ({ body: loopBody, own: census(view, roots, [loopBody], NO_NAMES, NO_NAMES, false, false, loopTests.get(loopBody) ?? null, null, NO_NAMES, inBounds) }))
+  out.loops = loopsOf(body).map(({ body: loopBody, roots }) => ({ body: loopBody, own: census(view, roots, [loopBody], NO_NAMES, NO_NAMES, false, false, loopTests.get(loopBody) ?? null, null, NO_NAMES, inBounds),
+    iteration: () => census(view, roots, [loopBody], NO_NAMES, NO_NAMES, true, false, loopTests.get(loopBody) ?? null, null, NO_NAMES, inBounds) }))
   return out
 }
 
@@ -1450,6 +1451,25 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   // passes run in callbacks, and their loops are where a compile's memory goes
   facts.closureAllocLoops = new Set()
   for (const o of closureOwn.values()) for (const { body, own: l } of o.loops ?? []) if (allocating(l) && !rewindable(l)) facts.closureAllocLoops.add(body)
+  // The compacting loops whose walk needs the escape log (emit/control-flow.js logScope): those whose
+  // iteration, or code it may run, stores into a heap block, which its locals may name no longer by the
+  // time it walks. A store into a binding's cell or a module binding writes what the walk's roots name
+  // (the cells and the globals, optimize/loop-compact.js); an escape at no site, or code the census
+  // cannot name, may write anywhere.
+  const heapOwn = (o) => o.unsited || o.callsUnknown || [...o.sites].some(n => { const k = o.siteKinds.get(n); return k !== SITE.CELL && k !== SITE.ROOT })
+  const heapy = new Map()
+  for (const [name, o] of nodes) heapy.set(name, heapOwn(o))
+  const runsHeapy = (o) => [...o.callees].some(c => heapy.get(c) !== false) || [...(o.closures ?? [])].some(id => heapy.get(id) !== false) ||
+    (o.closureCalls ?? []).some(({ ids }) => ids.some(id => heapy.get(id) !== false))
+  for (let changed = true; changed;) {
+    changed = false
+    for (const [name, o] of nodes) if (!heapy.get(name) && runsHeapy(o)) { heapy.set(name, true); changed = true }
+  }
+  const logs = (l) => heapOwn(l) || runsHeapy(l)
+  // (judged by the census that flags the iteration's escapes, as a release's is: the loop's plain one lists none)
+  for (const [name, o] of own) { const f = facts.get(name); f.logLoops = new Set(); for (const { body, own: l, iteration } of o.loops) if (f.allocLoops.has(body) && (logs(l) || logs(iteration()))) f.logLoops.add(body) }
+  facts.closureLogLoops = new Set()
+  for (const o of closureOwn.values()) for (const { body, own: l, iteration } of o.loops ?? []) if (facts.closureAllocLoops.has(body) && (logs(l) || logs(iteration()))) facts.closureLogLoops.add(body)
   return facts
 }
 

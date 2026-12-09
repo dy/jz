@@ -140,7 +140,7 @@ const HEAP_GLOBALS = new Set(['$__heap', '$__heap_end', '$__heap_end64', '$__hea
   '$__ic_found_slot', '$__ic_found_hi', '$__dyn_get_cache_off', '$__dyn_get_cache_props', '$__enumc_epoch', '$__coll_order_n', '$__esc', '$__base', '$__esc_low',
   '$__jbuf', '$__jstack', '$__jscap', '$__jpos', '$__jcap', '$__jgap', '$__jgaplen', '$__jdepth', '$__jsp', '$__jpstr', '$__jplen', '$__jppos', '$__jp_err',
   '$__closure_spill', '$math.rng_state', '$math.rng_seeded',
-  '$__roots', '$__rootn', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__ibase', '$__gc_epoch', '$__esc_held',
+  '$__roots', '$__rootn', '$__root_hi', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__ibase', '$__gc_epoch', '$__esc_held',
   // the reset's log (module/core/durable-log.js; who lowers the flag for each writer, CENSUS_SITED), the table it saved last and the field it was asked last
   '$__durable_arr_seen', '$__durable_arr_log', '$__durable_tbl_last', '$__durable_obj_last',
   // the park lane's cursors (module/core.js): scratch above the heap a phase checkpoint writes and reads back at once
@@ -213,8 +213,8 @@ const LOWERS = new Set(['$__esc_at', '$__esc_val', '$__esc_elem', '$__esc_cell',
 // The log of what the escapes wrote into and the walk from it as a frame
 // returns (module/core/reach.js): kernels of the protocol itself, whose
 // stores go into the log and into scratch above the heap.
-const REACH = /^\$__(root|root_reset|survive|reach_\w+|gc_\w+|compact|iter_release|iter_take|iter_leave)$/
-const SURVIVE = '$__survive', ROOTN = '$__rootn', ROOTS = '$__roots', ROOT_RESET = '$__root_reset'
+const REACH = /^\$__(root|root_reset|root_drop|survive|reach_\w+|gc_\w+|compact|iter_release|iter_take|iter_leave|log_open|log_close)$/
+const SURVIVE = '$__survive', ROOTN = '$__rootn', ROOTS = '$__roots', ROOT_RESET = '$__root_reset', ROOT_DROP = '$__root_drop'
 // The lowest the flag stood at since the outermost reading frame was entered:
 // a handler's flag (compile/emit/statements.js).
 const ESC_LOW = '$__esc_low'
@@ -234,6 +234,10 @@ const ITER_RELEASE = '$__iter_release'
  *  where the loop's frame keeps its writes (reached from a reader with it); where it drops them, they go. */
 const ITER_TAKE = '$__iter_take', ITER_LEAVE = '$__iter_leave'
 const ITER_TAKES = new Set([ITER_TAKE, ITER_LEAVE])
+/** A compacting loop's scope of the log (module/core/reach.js `__log_open`, emit/control-flow.js
+ *  logScope): its walk reads the log, so the frame holding it is a reader, and the scope writes
+ *  the flag as a released loop's end does. */
+const LOG_OPEN = '$__log_open', LOG_CLOSE = '$__log_close'
 /** The checkpoint's other helpers before its verdict, and the heap's marks: they read and set the protocol's globals, no escape. */
 const PARK_CALLS = /^\$__(park_(mark|enter|low_enter|base_enter|worth|end)|durable_state|heap_since|heap_mark|heap_large|esc_get)$/
 // What asks of a frame's result whether the frame made it (module/core.js).
@@ -579,6 +583,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         if (callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n') rec.allocs = true
         if (LOWERS.has(callee)) { if (!LOWERS.has(name)) { rec.lowers = true; if (rec.censused) rec.ownFlag = true } return }
         if (ITER_TAKES.has(callee)) { rec.calls.add(callee); return }
+        if (callee === LOG_OPEN || callee === LOG_CLOSE) { if (callee === LOG_OPEN) rec.reader = true; rec.calls.add(callee); return }
         if (callee !== null && REACH.test(callee)) return
         // the checkpoint's helpers write the flag: reached from their caller, a reader, so their writes stay
         if (callee === PARK_SAFE || callee === ITER_RELEASE || PARK_CALLS.test(callee)) { if (callee === PARK_SAFE || callee === ITER_RELEASE) rec.reader = true; rec.calls.add(callee); return }
@@ -966,7 +971,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const giveKernel = () => give ??= (kernels.push(['func', GIVE, ['param', '$save', 'i32'], ['param', '$bsave', 'i32'],
     ['if', ['i32.ge_u', ['global.get', '$__esc'], ['local.get', '$save']],
       ['then', ...(DBG_POISON ? [['memory.fill', ['local.get', '$save'], ['i32.const', 255], ['i32.sub', heapAt(), ['local.get', '$save']]]] : []), heapTo(['local.get', '$save'])],
-      ...(reach ? [['else', ['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', heapTo(['call', SURVIVE, ['local.get', '$save']])]]]] : [])]]), GIVE)
+      ...(reach ? [['else', ['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', heapTo(['call', SURVIVE, ['local.get', '$save']])]]]] : [])],
+    // the log's entries naming what went back go with it (module/core/reach.js `__root_drop`)
+    ...(reach && info.has(ROOT_DROP) ? [['call', ROOT_DROP, heapAt()]] : [])]), GIVE)
   // `$__frame_outer()`: the outermost frame reading the flag starts the log
   // empty and the lowest flag clear, no loop's floor raised.
   let outer = null

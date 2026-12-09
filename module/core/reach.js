@@ -88,6 +88,7 @@ export const registerReach = () => {
           (if (i32.ge_u (local.get $n) (i32.const ${ROOTS})) (then (global.set $__rootn (i32.const -1)) (return)))
           (i64.store (local.get $p) (local.get $b))
           (global.set $__rootn (i32.add (local.get $n) (i32.const 1)))
+          (if (i32.gt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)) (then (global.set $__root_hi (i32.wrap_i64 (local.get $b)))))
           (return)))
       (local.set $p (i32.add (local.get $p) (i32.const 8)))
       (if (i32.eq (local.get $p) (i32.add (local.get $lo) (i32.const ${ROOT_LOG_BYTES}))) (then (local.set $p (local.get $lo))))
@@ -100,7 +101,35 @@ export const registerReach = () => {
       (then
         (if (global.get $__roots) (then (memory.fill (global.get $__roots) (i32.const 0) (i32.const ${ROOT_LOG_BYTES}))))
         (global.set $__rootl (i64.const 0))
+        (global.set $__root_hi (i32.const 0))
         (global.set $__rootn (i32.const 0)))))`
+
+  // Memory from `top` on given back (a frame's release, a loop's release of its iterations): the
+  // entries naming it go, so the log names only memory that stands (`$__root_hi` the highest
+  // address it names, which spares the scan where none lies there). A compacting loop walks from
+  // the log precisely (module/core/compact.js `__gc_begin`): an entry a frame inside an earlier
+  // scope logged, the frame then giving its receiver back, named whatever the heap put there next.
+  // A slot emptied ends a probe early: the receiver past it may be logged again, which costs a slot.
+  ctx.core.stdlib['__root_drop'] = `(func $__root_drop (param $top i32)
+    (local $p i32) (local $e i32) (local $a i32) (local $hi i32)
+    (if (i32.lt_u (global.get $__root_hi) (local.get $top)) (then (return)))
+    (if (i32.le_s (global.get $__rootn) (i32.const 0)) (then (return)))
+    (local.set $p (global.get $__roots))
+    (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
+    (block $done (loop $slot
+      (br_if $done (i32.ge_u (local.get $p) (local.get $e)))
+      (if (i64.ne (i64.load (local.get $p)) (i64.const 0))
+        (then
+          (local.set $a (i32.wrap_i64 (i64.load (local.get $p))))
+          (if (i32.ge_u (local.get $a) (local.get $top))
+            (then
+              (i64.store (local.get $p) (i64.const 0))
+              (global.set $__rootn (i32.sub (global.get $__rootn) (i32.const 1))))
+            (else (if (i32.gt_u (local.get $a) (local.get $hi)) (then (local.set $hi (local.get $a))))))))
+      (local.set $p (i32.add (local.get $p) (i32.const 8)))
+      (br $slot)))
+    (global.set $__root_hi (local.get $hi))
+    (if (i32.ge_u (i32.wrap_i64 (global.get $__rootl)) (local.get $top)) (then (global.set $__rootl (i64.const 0)))))`
 
   // The cell of a captured binding took a value: the flag goes down to the
   // cell, and a cell older than every reading frame is a way in.
@@ -416,9 +445,10 @@ export const registerIterRelease = () => {
     (local $top i32)
     (if (i32.eq (global.get $__base) (i32.const -1)) (then (return ${heap})))
     (if (i32.ge_u (global.get $__esc) (local.get $mark))
-      (then ${DBG_POISON ? `(memory.fill (local.get $mark) (i32.const 255) (i32.sub ${heap} (local.get $mark)))` : ''} ${setHeap('(local.get $mark)')} (return (local.get $mark))))
+      (then ${DBG_POISON ? `(memory.fill (local.get $mark) (i32.const 255) (i32.sub ${heap} (local.get $mark)))` : ''} ${setHeap('(local.get $mark)')} (call $__root_drop (local.get $mark)) (return (local.get $mark))))
     (local.set $top (call $__survive (local.get $mark)))
     ${setHeap('(local.get $top)')}
+    (call $__root_drop (local.get $top))
     (if (i32.gt_u (local.get $top) (global.get $__ibase)) (then (global.set $__ibase (local.get $top))))
     (local.get $top))`
   // The release of a function's outermost released loop takes the flag over:
@@ -437,6 +467,35 @@ export const registerIterRelease = () => {
   ctx.core.stdlib['__iter_leave'] = `(func $__iter_leave (param $held i32)
     (if (i32.lt_u (global.get $__esc_held) (global.get $__esc)) (then (global.set $__esc (global.get $__esc_held))))
     (global.set $__esc_held (local.get $held)))`
+  // A loop that compacts what it keeps (optimize/loop-compact.js) reads the log: a store of a
+  // value the loop made into memory older than the loop is a way into what its compaction moves,
+  // and the loop's locals may name that memory no longer (the record it took the receiver from,
+  // deleted; the caller alone holds the receiver). While the loop runs it is the log's floor, as
+  // a released loop is; and where no frame reads the flag it opens the log itself, its mark the
+  // base, so no frame inside empties the log as an outermost one does. The function's outermost
+  // such loop (`take`) takes the flag over as well, as a released loop does, both it and the
+  // lowest a release takes (`$__esc_held`) cleared, so its compaction asks whether an escape
+  // since went where no log names it (`__gc_begin`). The loop keeps what it found (the base, the
+  // floor, and taking over, the held lowest and the flag), which `__log_close` puts back.
+  ctx.core.stdlib['__log_open'] = () => `(func $__log_open (param $mark i32) (param $take i32)
+    (if (i32.eq (global.get $__base) (i32.const -1))
+      (then (call $__root_reset)${ctx.scope.globals.has('__esc_low') ? ' (global.set $__esc_low (i32.const -1))' : ''} (global.set $__ibase (i32.const 0)) (global.set $__base (local.get $mark))))
+    (if (i32.gt_u (local.get $mark) (global.get $__ibase)) (then (global.set $__ibase (local.get $mark))))
+    (if (local.get $take) (then
+      ${ctx.plans.catches && ctx.scope.globals.has('__esc_low') ? '(if (i32.lt_u (global.get $__esc) (global.get $__esc_low)) (then (global.set $__esc_low (global.get $__esc))))' : ''}
+      (global.set $__esc_held (i32.const -1))
+      (global.set $__esc (i32.const -1)))))`
+  // The loop's end, or a branch out of it: taking over, the lowest of the flag, of what the
+  // releases inside took and of the flag it found put back into the flag (through the held lowest,
+  // as `__iter_leave` puts it back: link reads that as no lowering), the held lowest as it was; the
+  // base and the log's floor as they were.
+  ctx.core.stdlib['__log_close'] = `(func $__log_close (param $base i32) (param $floor i32) (param $held i32) (param $flag i32) (param $take i32)
+    (if (local.get $take) (then
+      (if (i32.lt_u (local.get $flag) (global.get $__esc_held)) (then (global.set $__esc_held (local.get $flag))))
+      (if (i32.lt_u (global.get $__esc_held) (global.get $__esc)) (then (global.set $__esc (global.get $__esc_held))))
+      (global.set $__esc_held (local.get $held))))
+    (global.set $__base (local.get $base))
+    (global.set $__ibase (local.get $floor)))`
 }
 
 /** Whether the program keeps properties in the runtime's table by address
@@ -449,6 +508,7 @@ const keyedProps = () => ctx.scope.globals.has('__dyn_props') && (ctx.core.inclu
 export const REACH_DEPS = {
   __root: [],
   __root_reset: [],
+  __root_drop: [],
   __esc_cell: ['__esc_at', '__root'],
   __esc_root: ['__root'],
   __reach_see: ['__reach_room'],
@@ -456,7 +516,9 @@ export const REACH_DEPS = {
   __reach_props: ['__reach_see', '__reach_in'],
   __reach_in: () => ['__reach_new', '__reach_end', '__reach_fit', '__reach_cells', '__reach_see', '__reach_props', ...(keyedProps() ? ['__ihash_get_local'] : [])],
   __survive: ['__reach_room', '__reach_end', '__reach_fit', '__reach_see', '__reach_in'],
-  __iter_release: ['__survive'],
+  __iter_release: ['__survive', '__root_drop'],
   __iter_take: ['__iter_release'],
   __iter_leave: [],
+  __log_open: ['__root_reset'],
+  __log_close: [],
 }

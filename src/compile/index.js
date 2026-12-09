@@ -389,6 +389,8 @@ export function assemble(ast, profiler) {
     const loops = ctx.plans.rewindLoops = new WeakSet()
     ctx.plans.rewindLoopLabels = null
     const compacts = ctx.plans.compactLoops = new WeakSet()
+    // Those of them whose walk needs the escape log (frame-effects.js logLoops, emit/control-flow.js logScope).
+    const logged = ctx.plans.logLoops = new WeakSet()
     ctx.plans.compactLoopLabels = null
     // Loops whose iterations are released by the escape flag and the walk
     // from its log (emit/control-flow.js iterationRelease): where the walk runs.
@@ -400,7 +402,7 @@ export function assemble(ast, profiler) {
     // (module/core/reach.js `__iter_take`).
     ctx.plans.catches = !!releases && [ast, ...(ctx.module.moduleInits ?? []), ...ctx.funcs.list.map(f => f.body)]
       .some(r => r != null && some(r, n => n[0] === 'catch' || n[0] === 'finally', { skipArrow: false }))
-    let released = false
+    let released = false, compacting = false
     ctx.plans.hasCompactLoops = false
     const facts = transitiveFrameEffects(ctx.funcs.list, [ast, ...(ctx.module.moduleInits ?? [])], iterations)
     ctx.plans.closureCalls = facts.closureCalls
@@ -439,12 +441,14 @@ export function assemble(ast, profiler) {
       if (!f) continue
       f.frame = frame
       for (const body of frame.loops) loops.add(body)
-      for (const body of frame.allocLoops ?? []) compacts.add(body)
+      for (const body of frame.allocLoops ?? []) { compacts.add(body); compacting = true }
+      for (const body of frame.logLoops ?? []) logged.add(body)
       if (releases) for (const body of frame.releaseLoops ?? []) { releases.add(body); released = true; if (frame.releaseAfterTest?.has(body)) afterTest.add(body) }
       join(frame)
     }
     for (const o of facts.closureSiteFacts.values()) join(o)
-    for (const body of facts.closureAllocLoops ?? []) compacts.add(body)
+    for (const body of facts.closureAllocLoops ?? []) { compacts.add(body); compacting = true }
+    for (const body of facts.closureLogLoops ?? []) logged.add(body)
     // The escape flag, the lowest address an escape wrote into (all ones while
     // none ran): census sites lower it, and link lowers it where its own vetoes
     // run (optimize/arena-rewind.js), so it is declared for every program;
@@ -465,7 +469,7 @@ export function assemble(ast, profiler) {
     // frame returns (module/core/reach.js): the frame's mark and the heap's
     // top, the bits of the blocks met, the stack's pointer and the memory's
     // end, the highest end reached.
-    for (const g of ['__roots', '__rootn', '__r_mark', '__r_top', '__r_bits', '__r_sp', '__r_lim', '__r_end']) declGlobal(g, 'i32', 0)
+    for (const g of ['__roots', '__rootn', '__root_hi', '__r_mark', '__r_top', '__r_bits', '__r_sp', '__r_lim', '__r_end']) declGlobal(g, 'i32', 0)
     declGlobal('__rootl', 'i64', 0)
     // Below it, while a loop releases its iterations, a receiver is logged
     // too: the walk from a loop's mark needs every way into what the
@@ -474,7 +478,9 @@ export function assemble(ast, profiler) {
     // releases of the outermost released loop running took over (all ones while
     // none took anything), which the loop's end puts back (module/core/reach.js
     // `__iter_take`, `__iter_leave`).
-    if (released) { declGlobal('__ibase', 'i32', 0); declGlobal('__gc_epoch', 'i32', 0); declGlobal('__esc_held', 'i32', -1) }
+    // A compacting loop's scope of the log (emit/control-flow.js logScope) raises the same floor and
+    // holds the flag it takes over in the same global.
+    if (released || compacting && reachOn() && compactOn()) { declGlobal('__ibase', 'i32', 0); declGlobal('__gc_epoch', 'i32', 0); declGlobal('__esc_held', 'i32', -1) }
     // The highest address among the keys the tables took as new entries (module/core.js `__ink_note`)
     // since a site last asked: a store whose key may be a string a running call made reads it against
     // `__base` and clears it (emit/dispatch.js keyNoted).

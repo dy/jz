@@ -305,6 +305,10 @@ const LIVE = {
   captured: `export const f = n => { const log = []; const g = () => { let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; if (i % 500 == 0) log.push({ i, s: s.length }) } return s.length }; const r = g(); let t = 0; for (const e of log) t += e.i + e.s; return r + t }`,
   // a closure named before it is defined, read by the loop through its binding's cell: the Map
   // its calls number keys in grows in the loop, and no root but the cell leads to it
+  // a value the loop made, filed into an older object it took from a table and then deleted from
+  // it: a caller alone holds the object, which only the escape log names to the walk
+  dropped: `const fill = (table, n, depth) => { if (depth > 0) return fill(table, n, depth - 1); let s = ''; for (let i = 0; i < n; i++) { s = (i % 10) + s; const o = table.get(i); if (o) { o.v = ['x' + i]; table.delete(i) } } return s.length }
+    export const f = n => { const nodes = [], table = new Map(); for (let i = 0; i < 50; i++) { const o = { v: null }; nodes.push(o); table.set(i * 97, o) } const r = fill(table, n, 1); let t = 0; for (const o of nodes) t += o.v ? o.v[0].length : 0; return r + t }`,
   cell: `export const f = n => { const ids = new Map(); const id = (s) => { let v = ids.get(s); if (v == null) { v = '#' + ids.size; ids.set(s, v) } return v }; const walk = (t) => Array.isArray(t) ? id(t.map(leaf).join(' ')) : leaf(t); const leaf = (x) => Array.isArray(x) ? walk(x) : id('v' + x); let s = 0; for (let i = 0; i < n; i++) s += leaf([i % 997, [i % 7, [i % 3]]]).length; return s }`,
   // a module array of the static data the loop stores into and grows (its stub left there)
   static: `const at = [0, 0], grown = [1]

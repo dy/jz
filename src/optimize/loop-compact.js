@@ -27,7 +27,12 @@
  * and a loop reading a closure named before it is defined reads it there
  * alone. Left out, a Map that closure's calls grew in the loop lost its table
  * to the first walk: the stub below the floor forwarded into the freed run, and
- * no root but the cell led to it. Live by a backward pass over
+ * no root but the cell led to it. And the receivers the escape log names below
+ * the floor (`__gc_begin`): memory older than the loop that a store gave a value
+ * of its iterations, which no local may name by the time it walks (a record the
+ * loop took the receiver from and deleted; a caller alone holds it). The loop
+ * is the log's scope (emit/control-flow.js logScope), and a site whose log
+ * cannot name every such receiver declines. Live by a backward pass over
  * the function's structured code, expressions included (a `local.set` kills,
  * a read brings in, a branch brings in what is live past its target, a loop
  * its own live-in as a fixed point), among the locals written at all.
@@ -40,7 +45,7 @@
  * no root holds an address of moved memory; a dead root's block stays one
  * round more. Values held outside the function (the module's bindings, the
  * host's handles, containers older than the loop) are reached from the
- * globals and from the locals that name them, and the host's pin keeps the
+ * globals, from the locals that name them and from the log, and the host's pin keeps the
  * heap below what it holds. Memory below the loop's mark never moves, so no
  * address a caller holds changes.
  *
@@ -188,7 +193,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     // `__gc_end` on the window it has; declined, the threshold passes every
     // address, so the end that follows does not ask again on a window the
     // decline made.
-    const compaction = (mark, thresh, win, read, leaves, ends) => {
+    const compaction = (mark, thresh, win, read, leaves, ends, logged) => {
       const marks = [], fwds = []
       const derived = new Set()
       for (const n of read) for (const s of sources.get(n) ?? []) if (f64Set.has(s) || cellSet.has(s)) derived.add(s)
@@ -226,7 +231,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           : clone(leaves)]
         next = ['select', ['i32.const', -1], next, clone(leaves)]
       }
-      return ['if', ['call', '$__gc_begin', floor],
+      return ['if', ['call', '$__gc_begin', floor, ['i32.const', logged ? 1 : 0]],
         ['then', ...marks, ['call', '$__gc_walk'], ...fwds, ['drop', ['call', '$__gc_move']],
           ['local.set', thresh, ['call', '$__gc_thresh', ['local.get', mark], ['global.get', '$__g_cost'], ['i32.const', cap - 1], ['local.get', thresh]]],
           ['global.set', win, ['i32.sub', ['local.get', thresh], ['local.get', mark]]]],
@@ -305,7 +310,8 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           }
           const leaves = leavingTest(loopNode)
           loopNode.splice(2, 0, ['br_if', out, ['i32.gt_u', ['global.get', '$__heap'], ['local.get', thresh]]])
-          const walk = compaction(mark, thresh, win, top, leaves, ends)
+          // (a loop whose iteration stores into heap blocks walks from the escape log too: its scope's, logScope)
+          const walk = compaction(mark, thresh, win, top, leaves, ends, own.logs?.has(written(loopNode[1])))
           const around = ends
             ? ['block', exit, ['loop', again,
               ['block', out, ['block', endBlock, loopNode, ['br', exit]], ['local.set', ended, ['i32.const', 1]]],
