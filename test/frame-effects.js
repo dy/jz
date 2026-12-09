@@ -1899,6 +1899,49 @@ test('frame effects: a class function no call reaches asks nothing of the runtim
   }
 })
 
+// An array's growth moves the array's dynamic properties where the module's table holds them
+// (module/array.js maybeDynMoveIR): a write of that table, which a loop that restores at every
+// iteration may not make. One dynamic property written anywhere in a module put the move into
+// every growth, and every loop that grew an array of its own kept each iteration for good (17 MB
+// over 20,000 rounds of a 40-element array). The move writes only for an array the table names:
+// one older than the loop, whose growth is an escape the census sees, or one a kernel that writes
+// the table filed there in the same iteration, a reason of its own. So a growth's call of the
+// move is no reason against the iterations (optimize/arena-rewind.js `loopFlag`).
+test('frame effects: a loop that grows arrays of its own gives its iterations back beside a dynamic write elsewhere', () => {
+  const fill = `const b = []; for (let i = 0; i < 40; i++) b.push(i * r); s += b[39] + b.length`
+  const src = `export let tag = (o, k, v) => { o[k] = v; return o[k] }
+    export let f = (n) => { let s = 0; for (let r = 0; r < n; r++) { ${fill} } return s }`
+  const want = oracle(src)
+  for (const optimize of levels(true, 2, 3, 'size')) {
+    const { exports: m, memory } = jz(src, { optimize })
+    is(m.f(10), want.f(10), `the sum at ${optimize}`)
+    const bytes = memory.buffer.byteLength
+    is(m.f(20000), want.f(20000), `the sum of 20000 rounds at ${optimize}`)
+    is(memory.buffer.byteLength, bytes, `20000 rounds take the memory of 10 at ${optimize}`)
+    const dropped = []
+    compile(src, { optimize, whyNotRewind: (name, why) => { if (why.startsWith('loop:')) dropped.push(why) } })
+    is(dropped.filter(why => why.includes('__dyn_move')).length, 0, `no iteration is kept for the move of an array's properties at ${optimize}`)
+  }
+  // Where the table does name an array, its growth is the census's or a kernel's own reason, and every answer is the host's:
+  // an array older than the loop with properties a shift filed there, grown in the loop, through a call, and after it; an
+  // array of the iteration given properties and shifted there; a table of sixty such arrays read back after the loops.
+  const SHIFTED = `const a = [1, 2, 3]; a.tag = 'x'; a.shift()`
+  for (const [name, body] of [
+    ['an older array grown in the loop', `${SHIFTED}\n let s = 0\n for (let r = 0; r < n; r++) { ${fill}; a.push(r) }\n return s + a.length + (a.tag === 'x' ? 1000 : 0) + (n ? a[a.length - 1] : 0)`],
+    ['an older array grown after the loop', `${SHIFTED}\n let s = 0\n for (let r = 0; r < n; r++) { ${fill} }\n for (let k = 0; k < 50; k++) a.push(k)\n return s + a.length + (a.tag === 'x' ? 1000 : 0)`],
+    ['an older array grown through a call', `${SHIFTED}\n let s = 0\n for (let r = 0; r < n; r++) { ${fill}; s += grow(a, r) }\n return s + (a.tag === 'x' ? 1000 : 0)`],
+    ['an array of the iteration with properties, shifted and grown', `let s = 0\n for (let r = 0; r < n; r++) { const a = [r, 1, 2]; a.tag = 'k' + (r % 7); a.shift(); for (let i = 0; i < 40; i++) a.push(i); s += a.length + a.tag.length }\n return s`],
+    ['a table of sixty arrays read back after the loops', `const all = []\n for (let k = 0; k < 60; k++) { const a = [k, k + 1, k + 2]; a.tag = k; a.shift(); all.push(a) }\n let s = 0\n for (let r = 0; r < n; r++) { ${fill} }\n for (let k = 0; k < 60; k++) { all[k].push(k); s += all[k].tag + all[k].length }\n return s`],
+  ]) {
+    const prog = `const grow = (a, v) => { a.push(v); return a.length }\nexport let f = (n) => {\n ${body}\n}`
+    const host = oracle(prog)
+    for (const optimize of levels(0, true, 3, 'size')) {
+      const m = jz(prog, { optimize }).exports
+      for (const n of [0, 1, 7, 300, 3000]) is(m.f(n), host.f(n), `${name}: ${n} rounds at ${optimize}`)
+    }
+  }
+})
+
 test('frame effects: an arrow called where it stands is walked in the frame', () => {
   const src = `export function f(k, o) { const t = new Float64Array(k + 2); const v = o ?? (() => { throw TypeError('missing') })(); t[0] = v.a + v.b; return t[0] }
     export function g(k, o) { const t = new Float64Array(k + 2); let { a, b } = o; t[0] = a + b; return t[0] }`

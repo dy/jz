@@ -226,6 +226,8 @@ const IBASE = '$__ibase'
 const ASKS = '$__esc_new'
 /** A phase checkpoint's read of the flag (module/core.js, scripts/self.js checkpointPhase): the frame that calls it is a reader. */
 const PARK_SAFE = '$__park_safe'
+/** An array's growth, and the move of its dynamic properties it calls (module/array.js relocateWat, maybeDynMoveIR). */
+const GROWTH = /^\$__arr_grow/, MOVES_PROPS = '$__dyn_move'
 /** A loop's release of an iteration (module/core/reach.js, emit/control-flow.js iterationRelease): its frame reads the flag too. */
 const ITER_RELEASE = '$__iter_release'
 /** The release that takes the flag over, and the loop's end that puts the lowest it took back: they write the flag
@@ -665,6 +667,25 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       if (via !== undefined) { rec.tapeFlag = true; rec.tapeFlagWhy = 'calls ' + via + ': ' + info.get(via).tapeFlagWhy; changed = true }
     }
   } })
+  // The flag as a loop's iterations ask it. A loop that restores at each iteration reads no flag: nothing
+  // it runs may lower one. An array's growth moves the array's dynamic properties (module/array.js
+  // maybeDynMoveIR, `__dyn_move`), a write of the module's table of them, where the array has an entry
+  // there: an array older than the loop, whose growth the census counts an escape of the iteration (no
+  // rewind is asked for), or one a kernel that writes the table filed there in the same iteration (`o[k] =
+  // v` on it, a shift of one with properties: each a reason of its own here). An array an iteration made
+  // and nothing else touched has none, so its growth's call of the move writes nothing: no reason against
+  // the iterations of a loop that has no other. The frames and the releases that read the flag read the
+  // move's lowering as before.
+  for (const [, rec] of info) rec.loopFlag = rec.lowers || rec.flagAt.length > 0 || rec.unsafe || rec.keeps || rec.entry
+  phase(() => { for (let changed = true; changed;) {
+    changed = false
+    for (const [name, rec] of info) {
+      if (rec.loopFlag || !rec.tapeFlag) continue
+      const grows = GROWTH.test(name)
+      const viaTable = rec.indirect && !rec.resolved, reached = rec.resolved ? [...rec.calls, ...rec.targets] : [...rec.calls]
+      if (viaTable || reached.some(c => !(grows && c === MOVES_PROPS) && info.get(c)?.loopFlag)) { rec.loopFlag = true; changed = true }
+    }
+  } })
   // Whether what `from` runs may run `name` again: by a call, a tail call, a
   // closure a resolved call runs, or the table. A search from every tail call's
   // callee over the whole call graph ran the compiler's own link a third of its
@@ -782,7 +803,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         const g = info.get(callee)
         if (g === undefined) why = 'calls ' + callee + ' (undefined)'
         else if (g.tapeUnsafe) why = 'calls ' + callee + ': ' + g.tapeWhy
-        else if (g.tapeFlag) why = 'calls ' + callee + ': ' + g.tapeFlagWhy
+        else if (g.loopFlag) why = 'calls ' + callee + ': ' + g.tapeFlagWhy
       }
     })
     return why
