@@ -260,6 +260,10 @@ const integral = (e, out, intArray = NO_ARRAY) => {
   return all
 }
 const NO_ARRAY = () => false
+/** Whether an integer by `integral` holds a remainder by a divisor `nonzero` does not
+ *  hold away from zero: NaN there, where a bit operation does not take it to a word. */
+const remainsNaN = (e, nonzero) => Array.isArray(e) && e[0] != null && !BITWISE.has(e[0]) && e[0] !== '.' && e[0] !== '[]' &&
+  (e[0] === '%' && e.length === 3 && !nonzero(e[2]) || e.some((c, i) => i > (e[0] === '?:' ? 1 : 0) && remainsNaN(c, nonzero)))
 /** The ends an integer a call hands lies between, read off the argument as written (`integral`
  *  of immutable integer module bindings), or null where it names none: a literal, a module
  *  constant, a bit operation (a word; a mask or an unsigned shift by a literal its own), a
@@ -318,7 +322,8 @@ const writesIn = (node) => {
     if (n[0] === 'let' || n[0] === 'const') { for (let i = 1; i < n.length; i++) { const d = n[i]; if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') add(d[1], d[2]) } return }
     if (parent?.[0] === 'let' || parent?.[0] === 'const') return
     if (typeof n[1] !== 'string' || !MUTATE_OPS.has(n[0])) return
-    add(n[1], n[0] === '=' ? n[2] : STEPS.has(n[0]) ? n[2] : n[0] === '++' || n[0] === '--' || n[0] === '+1' || n[0] === '-1' ? [null, 1] : BITWISE.has(n[0].slice(0, -1)) ? [null, 0] : null)
+    // (`w %= len` as its remainder: NaN where the divisor is zero, whatever the name held)
+    add(n[1], n[0] === '=' ? n[2] : n[0] === '%=' ? ['%', n[1], n[2]] : STEPS.has(n[0]) ? n[2] : n[0] === '++' || n[0] === '--' || n[0] === '+1' || n[0] === '-1' ? [null, 1] : BITWISE.has(n[0].slice(0, -1)) ? [null, 0] : null)
   } })
   return out
 }
@@ -947,13 +952,32 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // a name every write of which, anywhere, is an integer of such names is
     // one already; so is a parameter every call passes an integer of none, and
     // a module constant of one word (`p = (p + 1) % M` as `% 16`)
+    // (a remainder by what the program does not hold away from zero is NaN there, no integer:
+    // `w = (w + 1) % len` over a length that may be none)
     const already = (n, seen = new Set()) => {
       if (seen.has(n)) return true
       seen.add(n)
       if (!locals.has(n) && constIntExpr(n) != null) return true
       const values = bodyWrites.get(n) ?? NO_WRITES, found = new Set()
       if (params.has(n) ? !integralEntry(n) : values.length === 0) return false
-      return values.every(v => v !== null && integral(v, found, intArray)) && [...found].every(x => already(x, seen))
+      return values.every(v => v !== null && integral(v, found, intArray) && !remainsNaN(v, nonzero)) && [...found].every(x => already(x, seen))
+    }
+    // (by the emitter's range of it, by the summary's hull, or above zero by the guard of the version that
+    // declares it: `const m = mem.length` under `mem.length > 0`, prepare/split-bindings.js)
+    const nonzero = (d) => [intExprRange(d), typeof d === 'string' ? view?.hullOf?.(d) : null].some(r => r != null && (r[0] >= 1 || r[1] <= -1)) || typeof d === 'string' && notedLo(d) >= 1
+    // The least a versioned declaration's guard holds a name at (its `lo` note: the summary's hull of
+    // the name, which is not solved where the plan stands), every declaration of the name noting one.
+    let los = null
+    const notedLo = (n) => {
+      if (!los) {
+        los = new Map()
+        walkAst(body, { enter: (m) => {
+          if (m[0] === '=>') return false
+          if (m[0] !== 'let' && m[0] !== 'const') return
+          for (let i = 1; i < m.length; i++) { const d = m[i]; if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') los.set(d[1], d.lo == null || los.get(d[1]) === null ? null : Math.min(d.lo, los.get(d[1]) ?? d.lo)) }
+        } })
+      }
+      return los.get(n) ?? null
     }
     // A name the emitter holds to an int32 on every run, which the copy may take as one: a
     // parameter every call passes an integer of none, a module binding the program stores
@@ -2693,6 +2717,14 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       : [['>=', own.get(n), [null, 0]], ['<=', own.get(n), [null, box.top]]]),
       ...box.entryTests.filter(([op, w]) => !(op === '>=' && moving.includes(w))).map(([op, w, k]) => [op, names.includes(w) ? own.get(w) : w, k])] : []
     // (a seeded name enters the loop within its seed: an int32 as every write leaves it, its ends the test)
+    // A ring's cursor, a moving name every write of which in the loop is a remainder by one divisor the guard holds
+    // above zero (`w = (w + 1) % len`), enters below its divisor, where every round leaves it: the copy's word of
+    // it lies in the ring over the whole of its lifetime, and a step of it is a sum inside the word.
+    const ringOf = (n) => {
+      const vs = loopWrites.get(n), d = Array.isArray(vs[0]) && vs[0][0] === '%' && vs[0].length === 3 ? vs[0][2] : null
+      return typeof d === 'string' && allDivisors.includes(d) && vs.every(v => Array.isArray(v) && v[0] === '%' && v.length === 3 && v[2] === d) ? d : null
+    }
+    const ringTests = moving.flatMap(n => { const d = ringOf(n); return d == null ? [] : [['<', own.get(n), divisors.includes(d) ? own.get(d) : d]] })
     const seedTests = [...seed.held].flatMap(([n, [lo, hi]]) => [...(lo > I32_MIN ? [['>=', n, [null, lo]]] : []), ...(hi < I32_MAX ? [['<=', n, [null, hi]]] : [])])
     const conj = {
       typeTests: typeNames.map(n => ({ n, test: numberGuard(n) })),
@@ -2701,10 +2733,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       boundPosTests: moving.length ? bounds.map(n => ({ n, alias: own.get(n), test: ['>', own.get(n), [null, 0]] })) : [],
       divisorTests: [...divisors.map(n => ({ n, alias: own.get(n), test: ['>', own.get(n), [null, 0]] })), ...heldDivisors.map(n => ({ n, test: ['>', n, [null, 0]] }))],
       numberTests: numbers.map(n => ({ n, test: ['===', ['typeof', n], [null, TYPEOF.number]] })),
-      rest: [...boundTest, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests],
+      rest: [...boundTest, ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests, ...ringTests],
     }
     const tests = [...conj.typeTests.map(t => t.test), ...boundTest, ...conj.nameTests.map(t => t.test), ...conj.movingTests.map(t => t.test), ...conj.boundPosTests.map(t => t.test), ...conj.divisorTests.map(t => t.test),
-      ...conj.numberTests.map(t => t.test), ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests]
+      ...conj.numberTests.map(t => t.test), ...present.map(n => ['!=', n, [null, null]]), ...presenceTests, ...innerTests, ...cursorTests, ...wordTests, ...boxTests, ...seedTests, ...ringTests]
     const test = tests.length ? tests.reduce((a, b) => ['&&', a, b]) : null
     // (a counter enters as its literal; a cursor as its word, an int32 by the guard)
     // (the loop as written runs for the values the guard rejects: cold, with every loop in it;
@@ -2730,13 +2762,24 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (r[0] === 'for') r[1] = bailSave ? ['let', ['=', ren.get(counterName), bailSave]] : null
       return ['{}', [';', ...outer.filter(n => loopWrites.has(n) && !readAfter(n)).map(n => landing(['=', n, own.get(n)], r)), r]]
     }
+    // A word the guard holds within ends that the copy writes (a moving index, at 0 or above; a ring's cursor,
+    // below its divisor), and a divisor it holds above zero, is a binding of the arm from there on, declared
+    // from what the guard read: the numbers it holds over its lifetime are then the guard's ends and what each
+    // write leaves it (type/interval-proof.js), none from before the test. A remainder by the divisor is a
+    // word's there, and a ring's step a sum inside the word, which the emitter takes by a compare.
+    // (declared as the word it is, `| 0`: an enclosing copy reads the binding's writes for an int32's)
+    // (a divisor its own declaration's guard holds above zero is that already: the summary's hull of it, and its length's alias)
+    const arm = new Map([...moving.map(n => own.get(n)), ...divisors.map(n => own.get(n)), ...heldDivisors.filter(n => !(notedLo(n) >= 1))].map(c => [c, `${c}${T}arm${freshId(ctx)}`]))
+    for (const a of arm.values()) fresh.add(a)
+    const inArm = (node) => arm.size ? cloneWithSubst(node, new Map(), arm) : node
     // (the declarations first: an enclosing copy reads them there, plan/integral-loops.js `undo`)
-    const decl = ['let', ...boundDecl, ...strideDecls, ...outer.filter(n => !names.includes(n)).map(n => ['=', own.get(n), counters.includes(n) ? [null, counterBound.entry] : cursors.has(n) ? cursorEntry.has(n) ? [null, cursorEntry.get(n)] : ['|', n, [null, 0]] :
-      boxed(n) ? box.entries.get(n).lit != null ? [null, box.entries.get(n).lit] : ['|', n, [null, 0]] : already(n) ? ['u+', n] : n])]
+    const decl = ['let', ...[...arm].map(([c, a]) => ['=', a, ['|', c, [null, 0]]]), ...[...boundDecl, ...strideDecls, ...outer.filter(n => !names.includes(n)).map(n => ['=', own.get(n), counters.includes(n) ? [null, counterBound.entry] : cursors.has(n) ? cursorEntry.has(n) ? [null, cursorEntry.get(n)] : ['|', n, [null, 0]] :
+      boxed(n) ? box.entries.get(n).lit != null ? [null, box.entries.get(n).lit] : ['|', n, [null, 0]] : already(n) ? ['u+', n] : n])].map(inArm)]
     // what the copy wrote under a name of its own, where the body reads it after the loop
     // or a loop around runs it again (a Number every write keeps an integer is renamed too: its sum is the copy's)
-    const back = outer.filter(n => loopWrites.has(n) && readAfter(n)).map(n => landing(['=', n, own.get(n)], loop))
-    const version = ['{}', [';', decl, ...(bailFlag ? [['=', bailFlag, [null, 0]]] : []), copy, ...back, ...(bailFlag ? [['if', bailFlag, resumption()]] : [])]]
+    const back = outer.filter(n => loopWrites.has(n) && readAfter(n)).map(n => inArm(landing(['=', n, own.get(n)], loop)))
+    const inCopy = inArm(copy)
+    const version = ['{}', [';', decl, ...(bailFlag ? [['=', bailFlag, [null, 0]]] : []), inCopy, ...back, ...(bailFlag ? [['if', bailFlag, inArm(resumption())]] : [])]]
     // (nothing to test, a cursor from a literal: the copy alone, the loop as written for an enclosing version's other arm)
     const asWritten = ctx.transform.optimize?.coldTrap ? trap() : ['{}', [';', loop]]
     // A copy that can leave a while for the loop as written, standing alone, leaves to the loop as
@@ -2744,9 +2787,9 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // until the copy starts). An enclosing copy that takes its fast arm takes it with its own resumption.
     // (a `for` with an init is no resumption of itself: the loop as written would run `z += 5` again)
     const merged = bailFlag && test && !bailSave && (loop[0] === 'while' || loop[1] == null) && !ctx.transform.optimize?.coldTrap
-    const rest = merged ? outer.filter(n => loopWrites.has(n) && !readAfter(n)).map(n => landing(['=', n, own.get(n)], loop)) : null
+    const rest = merged ? outer.filter(n => loopWrites.has(n) && !readAfter(n)).map(n => inArm(landing(['=', n, own.get(n)], loop))) : null
     const guarded = !test ? [version] : !merged ? [['if', test, version, asWritten]]
-      : [['if', test, ['{}', [';', decl, ['=', bailFlag, [null, 0]], copy, ...back, ...(rest.length ? [['if', bailFlag, ['{}', [';', ...rest]]]] : [])]]], ['if', bailFlag, asWritten]]
+      : [['if', test, ['{}', [';', decl, ['=', bailFlag, [null, 0]], inCopy, ...back, ...(rest.length ? [['if', bailFlag, ['{}', [';', ...rest]]]] : [])]]], ['if', bailFlag, asWritten]]
     const aliases = [...names.map(n => own.get(n)), ...hoistedAliases, ...(bailFlag ? [bailFlag, ...(bailSave ? [bailSave] : [])] : [])]
     const wrapped = aliases.length ? ['{}', [';', ['let', ...aliases.map(a => ['=', a, [null, merged && a === bailFlag ? 1 : 0]])], ...guarded]] : guarded[0]
     const found = new Set()
@@ -2755,7 +2798,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const record = { test, version, asWritten, loop, names: [...found], aliases, undo, trip: counterBound?.trip ?? null, advances: cursors, cursorHulls, conj, box: !!box || tookBox }
     // (the slot of the loop as written in this version: where a copy with a box above takes the other arm)
     const otherAt = !test ? null : merged ? [guarded[1], 2] : [guarded[0], 3]
-    const built = { node: wrapped, records: [[wrapped, record]], versions: [version], owns: [own], boundDecls: [boundDecl], record, test, asWritten, slot: otherAt, aliases, merged, bailFlag, fast: merged ? guarded[0][2] : null }
+    const built = { node: wrapped, records: [[wrapped, record]], versions: [version], owns: [own, arm], boundDecls: [boundDecl], record, test, asWritten, slot: otherAt, aliases, merged, bailFlag, fast: merged ? guarded[0][2] : null }
     pending.done = true
     if (!passB && pending.needB) {
       // (the pass with no box hands over to the boxes': the loop as it found it; the mark is

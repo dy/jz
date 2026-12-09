@@ -2532,3 +2532,93 @@ test('integral loops: a cursor near 2^31 - 1 stepped in a nest keeps its value p
     }
   }
 })
+
+// A ring's cursor: `w = (w + 1) % len`, the length a number the program does not hold above
+// zero, so the remainder as written may be NaN and the cursor a float. The copy tests the
+// length above zero and the cursor inside the ring, and declares both afresh in its arm: a
+// binding that starts under the guard holds, over its whole lifetime, the guard's ends and
+// what each write leaves it, so the cursor is a word, its step a sum inside the word the
+// emitter takes by a compare, and a tap behind it (`buf[(w + len - d) % len]`, a dividend
+// that may be below zero) the hardware's remainder of words, read as a key.
+const ring = (ctor, body, extra = '') => `const st = { w: 0, d: 3 }
+export let set = (w, d) => { st.w = w; st.d = d }
+export let cursor = () => st.w
+${extra}
+export let go = (n, m) => {
+  const a = ${ctor}
+  let s = 0, w = st.w, d = st.d
+  ${body}
+  st.w = w
+  return s
+}`
+const RINGS = {
+  'a tap behind the cursor': ring('new Float64Array(n)', `const len = a.length
+  for (let i = 0; i < m; i++) { const y = a[(w + len - 3) % len]; a[w] = (i & 15) + y * 0.5; w = (w + 1) % len; s += y }`),
+  'a tap a distance the state holds': ring('new Float64Array(n)', `const len = a.length
+  for (let i = 0; i < m; i++) { const y = a[(w - d + len) % len]; a[w] = (i & 15) + y * 0.5; w = (w + 1) % len; s += y }`),
+  'a step by a compound remainder': ring('new Float64Array(n)', `const len = a.length
+  for (let i = 0; i < m; i++) { a[w] = i + 1; w++; w %= len; s += a[(w + 1) % len] }`),
+  'a cursor stepping down': ring('new Float64Array(n)', `const len = a.length
+  for (let i = 0; i < m; i++) { a[w] = i + 1; w = (w - 1) % len; s += a[(w + 2) % len] }`),
+  'a ring of a count the state holds': ring('new Float64Array(8)', `for (let i = 0; i < m; i++) { a[w] = i + 1; w = (w + 1) % d; s += a[(w + 5) % d] }`),
+  'a ring of the function\'s own parameter': ring('new Float64Array(8)', `for (let i = 0; i < m; i++) { a[w] = i + 1; w = (w + 1) % n; s += a[(w + n - 2) % n] }`),
+  'two cursors of one ring': ring('new Int32Array(n)', `const len = a.length
+  let r = (w + 1) % len
+  for (let i = 0; i < m; i++) { a[w] = i + 1; s += a[r]; w = (w + 1) % len; r = (r + 2) % len }`),
+  'a ring under a loop around it': ring('new Float64Array(n)', `const len = a.length
+  for (let k = 0; k < 3; k++) for (let i = 0; i < m; i++) { const y = a[(w + len - 3) % len]; a[w] = k + (i & 15) + y * 0.5; w = (w + 1) % len; s += y }`),
+  'a cursor read after its wrap, in a loop a test leaves': ring('new Float64Array(n)', `const len = a.length
+  for (let i = 0; i < m; i++) { a[w] = i + 1; w = (w + 1) % len; s += w; if (w === 2 && i > 5) break }`),
+  'a ring stepped by a function called per sample': ring('new Float64Array(n)', `for (let i = 0; i < m; i++) s += tick(a, i)
+  w = pos`, `let pos = 0
+const tick = (buf, x) => { const len = buf.length, y = buf[(pos + len - 2) % len]; buf[pos] = x + y * 0.5; pos = (pos + 1) % len; return y }
+export let seek = (p) => { pos = p }`),
+}
+
+test('integral loops: a ring\'s cursor by a remainder agrees with JS, whatever the length and where it enters', () => {
+  for (const [name, src] of Object.entries(RINGS)) {
+    const js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed')) {
+      const m = jz(src, { optimize }).exports
+      for (const n of [0, 1, 2, 3, 5, 8]) for (const w of [0, 1, n - 1, n, n + 5, -1, -0, 0.5, NaN, 2 ** 31 - 1, 2 ** 31]) for (const d of [3, 0, -2, 2.5]) {
+        for (const x of [js, m]) { x.set(w, d); x.seek?.(w) }
+        for (const count of [0, 9, 40]) {
+          const a = js.go(n, count), b = m.go(n, count)
+          if (!Object.is(a, b) || !Object.is(js.cursor(), m.cursor()))
+            ok(false, `${name} at ${optimize}: a length of ${n}, entering at ${Object.is(w, -0) ? '-0' : w}, d = ${d}, ${count} rounds: ${b} for ${a}, the cursor ${m.cursor()} for ${js.cursor()}`)
+        }
+      }
+    }
+    ok(true, name)
+  }
+})
+
+test('integral loops: a ring\'s cursor is a word of the copy, its step a compare and a tap behind it the remainder of words', () => {
+  if (belowOpt(2)) return
+  const innermost = (text) => {
+    const loops = []
+    for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 1)) {
+      let depth = 0, end = at
+      do { const c = text[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth && end < text.length)
+      const l = text.slice(at, end)
+      if (!/\(loop[\s\S]*\(loop/.test(l)) loops.push(l)
+    }
+    return loops
+  }
+  // (the ring's loops: those that read the buffer and add to the sum; a constructor's copy loop, inlined, adds nothing)
+  const ringLoops = (name) => innermost(funcWat(wat(RINGS[name], { optimize: 'speed' }), 'go')).filter(l => /f64\.load/.test(l) && /f64\.add/.test(l))
+  // (a float remainder: the call, the sign a float's zero keeps, a conversion of the result back to a word)
+  const FLOAT_REM = /call \$__rem|f64\.copysign|trunc_sat/
+  for (const name of ['a tap behind the cursor', 'a tap a distance the state holds', 'a ring of a count the state holds', 'a ring under a loop around it']) {
+    const hot = ringLoops(name)
+    ok(hot.some(l => !FLOAT_REM.test(l)), `${name}: a loop of the ring holds no float remainder`)
+    // (a buffer's length bounds its cursor inside the word, so a tap of it is a sum of words: no 64-bit
+    // division; a count or a distance of unknown size leaves the tap's sum past the word, which compares
+    // before it divides)
+    if (name === 'a ring of a count the state holds' || name === 'a tap a distance the state holds') ok(hot.some(l => !FLOAT_REM.test(l) && /i64\.lt_u[\s\S]*i64\.rem_s/.test(l)), `${name}: the tap compares before it divides`)
+    else ok(hot.some(l => !FLOAT_REM.test(l) && !/i64\.rem_s/.test(l)), `${name}: every remainder is a word's`)
+  }
+  // the tap behind a cursor in its ring: no division on the path the cursor wraps by
+  const hot = ringLoops('a tap behind the cursor').filter(l => !FLOAT_REM.test(l))
+  ok(hot.some(l => /i32\.lt_u/.test(l)), 'the step compares before it divides')
+})
