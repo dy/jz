@@ -38,7 +38,7 @@ import { DERIVED_PROP_MODULES } from '../../prop-modules.generated.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { GLOBAL_TYPEOF, builtinGlobalOf } from '../../prepare/state.js'
-import { CMP_SET, boolEagerBody, copyReceiverFacts, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK } from './shared.js'
+import { CMP_SET, belowDivisorRem, boolEagerBody, copyReceiverFacts, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames } from './shared.js'
 import { K, NUMBER, hasTag, isNullable, orAbsent, valOf, core as summaryCore, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { flatStoredValue } from '../../bridge.js'
@@ -98,6 +98,28 @@ function tryI32Index(e) {
     return typed(['if', ['result', 'i32'], toBool(e[1]), ['then', a], ['else', b]], 'i32')
   }
   if (Array.isArray(e)) {
+    // A remainder of a word by a word above zero is the hardware's, as a key: its zero of a
+    // dividend below zero is the key 0, as the -0 `%` answers there is, and a remainder below
+    // zero a word below zero, which names no element where the unsigned length test reads it
+    // (`buf[(w + len - d) % len]`, a ring's tap behind its cursor). A dividend of none below
+    // zero is the emitter's own word (emit/arithmetic.js).
+    if (e[0] === '%' && e.length === 3) {
+      const n = intExprRange(e[1], indexWordRange), d = intExprRange(e[2], indexWordRange)
+      if (!n || !d || n[0] >= 0 || d[0] < 1 || d[1] > 2147483647) return null
+      const b = tryI32Index(e[2]); if (b == null) return null
+      // (a cursor's sum stays near its divisor: the compares first, emit/shared.js)
+      const near = sumOfNames(e[1])
+      // (a sum of words past the word, `w - d + len` over a distance of any size: its exact integer in
+      // 64 bits, whose remainder, below the divisor in magnitude, is a word again)
+      if (n[0] < -2147483648 || n[1] > 2147483647) {
+        const wide = tryWideIndex(e[1], 0); if (wide == null) return null
+        const m = ['i64.extend_i32_s', b]
+        return typed(['i32.wrap_i64', near ? belowDivisorRem('i64.rem_s', wide, m) : ['i64.rem_s', wide, m]], 'i32')
+      }
+      const a = tryI32Index(e[1]); if (a == null) return null
+      // (where `t - m` is a difference inside the word)
+      return near && n[0] - d[1] >= -2147483648 ? belowDivisorRem('i32.rem_s', a, b) : typed(['i32.rem_s', a, b], 'i32')
+    }
     const inner = I32_INDEX_OP[e[0]]
     if (inner && e[2] != null) {
       // Every intermediate must agree with JS integer arithmetic: a large
@@ -127,12 +149,13 @@ function provedWord(e) {
 }
 
 /** A key of words by sums and differences with one product among them
- * (`y * w + x`, `(j + 1) * w - i`): its exact integer in i64, or null. Below
+ * (`y * w + x`, `(j + 1) * w - i`; with none where `count` is 0: the
+ * dividend of a key's remainder, tryI32Index): its exact integer in i64, or null. Below
  * 2^53 the Number is that integer. Past it the product rounds, but the rest
  * stays under 2^52, so either key lies past 2^52 from zero: no element of a
  * typed array, whose length is a word. */
 const WIDE_INDEX_OP = { '+': 'i64.add', '-': 'i64.sub', '*': 'i64.mul' }
-function tryWideIndex(e) {
+function tryWideIndex(e, count = 1) {
   const unwrap = e => Array.isArray(e) && e[0] === '()' && e.length === 2 ? unwrap(e[1]) : e
   // the magnitude bound of a term and of the terms beside the product, or null: checked before any IR
   let products = 0, rest = 0
@@ -151,7 +174,7 @@ function tryWideIndex(e) {
   }
   if (!Array.isArray(unwrap(e)) || !WIDE_INDEX_OP[unwrap(e)[0]]) return null
   const total = bound(e, false)
-  if (total == null || products !== 1 || total >= 2 ** 63 || rest > 2 ** 52) return null
+  if (total == null || products !== count || total >= 2 ** 63 || rest > 2 ** 52) return null
   const form = e => {
     e = unwrap(e)
     const lit = constIntExpr(e)

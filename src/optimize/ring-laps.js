@@ -31,7 +31,7 @@
  * laps of jz's own loop, measured against it).
  *
  * Exact. Under `0 <= p <u m` each RING form is `p + 1` below m and 0 at it: the
- * remainder below the divisor (emit/arithmetic.js belowDivisorRem: `t <u m ? t :
+ * remainder below the divisor (emit/shared.js belowDivisorRem: `t <u m ? t :
  * t - m <u m ? t - m : t % m`, whose division a cursor below m never reaches), a
  * remainder `(p + 1) % m` (signed, under `m > 0` as well), a mask `(p + 1) & k`
  * of a ring of `k + 1 = 2^j` slots, a reset of the step where it reaches the size

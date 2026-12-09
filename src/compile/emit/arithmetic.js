@@ -168,7 +168,7 @@ import { emit, emitBoolStr, tryConcatChain } from './dispatch.js'
 import {
   addBoundedFaithful, addFitsI32, addLiteralFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subLiteralFitsI32, subRangeFitsI32,
 } from './i32-bounds.js'
-import { foldOperandPure, isI32Num, isNumArm, isSideEffectFree } from './shared.js'
+import { belowDivisorRem, foldOperandPure, isI32Num, isNumArm, isSideEffectFree, sumOfNames } from './shared.js'
 
 
 // Peel an emitted operand back to its raw i32 value when it carries one: a value already
@@ -181,23 +181,6 @@ const peelI32 = (v) =>
       : null
 // The i32 whose signed reading is the value: no uint32 word, flagged or behind its widening.
 const signedWord = (v) => v.unsigned || Array.isArray(v) && v[0] === 'f64.convert_i32_u' ? null : peelI32(v)
-
-// The remainder of a non-negative word by a positive runtime word `m`: a dividend
-// below m is its own remainder, one below 2m its difference with m, and only
-// the others divide. A ring's step `(p + 1) % m` stays below m but at its wrap,
-// which is m itself; a counter `i % seg` over two segments stays below 2m. The
-// hardware division is 20 to 40 cycles on the loop's carried path; the tests are
-// a compare each, predicted. (Unsigned tests: a dividend at or past 2^31 is no
-// word of a non-negative value, and m is positive, so `t <u m` is `0 <= t < m`.)
-const belowDivisorRem = (op, pa, pb) => {
-  const t = `$${tempI32('rem')}`, m = Array.isArray(pb) && (pb[0] === 'local.get' || pb[0] === 'global.get' || pb[0] === 'i32.const') ? null : `$${tempI32('rem')}`
-  const mGet = m ? ['local.get', m] : pb, s = `$${tempI32('rem')}`
-  return typed(['if', ['result', 'i32'], ['i32.lt_u', ['local.tee', t, pa], m ? ['local.tee', m, pb] : pb],
-    ['then', ['local.get', t]],
-    ['else', ['if', ['result', 'i32'], ['i32.lt_u', ['local.tee', s, ['i32.sub', ['local.get', t], mGet]], mGet],
-      ['then', ['local.get', s]],
-      ['else', [op, ['local.get', t], mGet]]]]], 'i32')
-}
 
 // A source-inlined uint32 result may retain f64 storage. Its settled all-writes
 // fact still proves an exact unsigned word, provided the read is present.
@@ -864,7 +847,7 @@ export const arithmeticOps = {
           // divisor where it reaches it: a ring's step `(p + 1) % M` of a cursor in its ring, a checksum's
           // `(h + byte) % K`. The division, a multiply-high and its correction, stands on the path the value
           // carries from pass to pass. A name stepped by a constant wraps on its own period: a test, predicted,
-          // the first two arms of belowDivisorRem above. A dividend that takes in anything else may wrap as its
+          // the first two arms of belowDivisorRem (emit/shared.js). A dividend that takes in anything else may wrap as its
           // data will: a select, no branch to miss. Counted with the lowering of a division by a constant.)
           const K = Math.abs(litVal(vb)), o = ctx.transform.optimize
           // (by a power of two, its low bits, whatever the dividend's size)
@@ -925,7 +908,8 @@ export const arithmeticOps = {
       // below answers with NaN.
       const pb = peelI32(vb), pb64 = pb ? ['i64.extend_i32_s', pb] : wholeKey(b) ? ['i64.trunc_sat_f64_s', toNumF64(b, vb)] : null
       const positive = divisorRange && divisorRange[0] > 0
-      if (pb && positive && range && range[0] >= 0) return typed(['i32.wrap_i64', ['i64.rem_s', ['i64.trunc_sat_f64_s', toNumF64(a, va)], pb64]], 'i32')
+      // (a cursor's sum that may pass the word, `(p + k) % m` of a cursor at the word's top: near its divisor, by the compares)
+      if (pb && positive && range && range[0] >= 0) { const wide = ['i64.trunc_sat_f64_s', toNumF64(a, va)]; return typed(['i32.wrap_i64', sumOfNames(a) ? belowDivisorRem('i64.rem_s', wide, pb64) : ['i64.rem_s', wide, pb64]], 'i32') }
       // (a negative dividend's exact zero remainder is -0: the dividend's sign, once)
       if (pb64 && positive) return withTemp(toNumF64(a, va), t => typed(['f64.copysign', ['f64.convert_i64_s', ['i64.rem_s', ['i64.trunc_sat_f64_s', ['local.get', `$${t}`]], pb64]], ['local.get', `$${t}`]], 'f64'), 'rem')
       // a divisor that may be zero: NaN there, as JS answers, the remainder otherwise; both operands run once, in order

@@ -7,7 +7,7 @@
 import { MUTATE_OPS, REFS_THROUGH_ARROWS, some, walkAst } from '../../ast.js'
 import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
-import { dataDependentFlag, hasExpensiveOp, isPureIR, resolveValType } from '../../ir.js'
+import { dataDependentFlag, hasExpensiveOp, isPureIR, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType, repOf } from '../../reps.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
@@ -172,3 +172,31 @@ export const isSideEffectFree = (n) => {
   for (let i = 1; i < n.length; i++) if (!isSideEffectFree(n[i])) return false
   return true
 }
+
+// The remainder of a non-negative word by a positive runtime word `m`: a dividend
+// below m is its own remainder, one below 2m its difference with m, and only
+// the others divide. A ring's step `(p + 1) % m` stays below m but at its wrap,
+// which is m itself; a counter `i % seg` over two segments stays below 2m. The
+// hardware division is 20 to 40 cycles on the loop's carried path; the tests are
+// a compare each, predicted. (Unsigned tests: a dividend at or past 2^31 is no
+// word of a non-negative value, and m is positive, so `t <u m` is `0 <= t < m`.
+// A dividend below zero fails both and divides, where `t - m` stays in the word:
+// a ring's tap behind its cursor, emit/dispatch.js tryI32Index.) `op` names the
+// width: a dividend with no word, `(p + k) % m` of a cursor that may stand at the
+// word's top, takes the same compares of its 64-bit integers.
+export const belowDivisorRem = (op, pa, pb) => {
+  const w = op.slice(0, 3), tmp = () => `$${w === 'i64' ? tempI64('rem') : tempI32('rem')}`
+  const t = tmp(), m = Array.isArray(pb) && (pb[0] === 'local.get' || pb[0] === 'global.get' || pb[0] === w + '.const') ? null : tmp()
+  const mGet = m ? ['local.get', m] : pb, s = tmp()
+  return typed(['if', ['result', w], [w + '.lt_u', ['local.tee', t, pa], m ? ['local.tee', m, pb] : pb],
+    ['then', ['local.get', t]],
+    ['else', ['if', ['result', w], [w + '.lt_u', ['local.tee', s, [w + '.sub', ['local.get', t], mGet]], mGet],
+      ['then', ['local.get', s]],
+      ['else', [op, ['local.get', t], mGet]]]]], w)
+}
+
+// A dividend made of names and literals by sums and differences alone (a ring's cursor and its
+// offsets, `w + len - d`) stays near its divisor, where the compares above answer; one with a
+// product or anything else in it ranges over its quotients, and divides.
+export const sumOfNames = (e) => typeof e === 'string' || Array.isArray(e) && (e[0] == null && typeof e[1] === 'number' ||
+  e[0] === '()' && e.length === 2 && sumOfNames(e[1]) || (e[0] === '+' || e[0] === '-') && e.length === 3 && sumOfNames(e[1]) && sumOfNames(e[2]))
