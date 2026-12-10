@@ -11,20 +11,30 @@
  *
  * The address is the same where the sum does not wrap: a memarg adds without
  * wrapping where the `i32.add` wraps. Both the base and the index come from
- * the intervals optimize/word-ranges.js reads off the function: the base a
+ * the intervals optimize/int-range.js reads off the function: the base a
  * single address below 2^31, the index non-negative (a counter under its
  * loop's test, a masked hash, a byte), so N + E stays below 2^32. A negative
  * index is no index into the array at N: `samples[j + 1]` at j = -1 adds
  * `j << 3` to the base and takes its 8 from the memarg, where folding the base
  * would leave -8 wrapping past it.
  *
- * A local no read is left of loses its literal writes.
+ * A local no read is left of loses its literal writes. The intervals are asked
+ * only of a function whose access adds a local some write sets to a positive
+ * literal, itself or through copies: a parameter no write touches is any address,
+ * a local none touches is 0, and one every write of which computes is one address
+ * only where the computation is of literals, which the optimizer before folded (on
+ * the bench corpus, 11 of 630 functions solved held a base, every one written so;
+ * asking all 630 was the pass's whole cost). Where unsignedDivision solved a function,
+ * its solve serves (`solved`: its renames keep every value). Code the engine proves no
+ * way reaches (a remainder loop whose test an unrolled loop's rounds decide) has no
+ * interval, and its accesses stay as written.
  *
  * @module optimize/const-bases
  */
 
-import { wordRanges } from './word-ranges.js'
-import { memop } from './address.js'
+import { intRanges } from './int-range.js'
+import { memop, wordOf } from './address.js'
+import { findBodyStart } from '../ir.js'
 
 const isArr = Array.isArray
 // an access whose first operand is its address (a load, a store, a v128 load or store): no lane operand, no atomics
@@ -37,16 +47,19 @@ const ACCESS = new Set([
 ])
 const ADDRESS_MAX = 0x7FFFFFFF
 
-/** Fold the constant-address locals of every function of `ast` (a module) into the memargs of their accesses. */
-export function constBases(ast) {
+/** Fold the constant-address locals of every function of `ast` (a module) into the memargs of their accesses;
+ *  `solved`, function to the intervals a pass before solved it to (words mode), where it did. */
+export function constBases(ast, solved = null) {
   if (!isArr(ast)) return ast
-  for (const fn of ast) if (isArr(fn) && fn[0] === 'func') foldFunc(fn)
+  for (const fn of ast) if (isArr(fn) && fn[0] === 'func') foldFunc(fn, solved)
   return ast
 }
 
-function foldFunc(fn) {
-  if (!hasAccess(fn)) return
-  const ranges = wordRanges(fn)
+function foldFunc(fn, solved) {
+  if (!hasCandidate(fn)) return
+  const facts = solved?.has(fn) ? solved.get(fn) : intRanges(fn, findBodyStart(fn), null, null, false, true)
+  solved?.delete(fn)
+  const ranges = facts?.av
   if (!ranges) return
   // the address a read holds: one value the flow allows, a place in memory
   const baseOf = (n) => {
@@ -96,4 +109,22 @@ function foldFunc(fn) {
   }
 }
 
-const hasAccess = (n) => isArr(n) && (ACCESS.has(n[0]) || n.some(hasAccess))
+// An access whose address adds a local some write sets to an address literal, or to the
+// value of such a local (a copy, an inlined parameter's).
+const hasCandidate = (fn) => {
+  const placed = new Set(), copies = [], adds = []
+  const scan = (n) => {
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string' && isArr(n[2])) {
+      const v = n[2], k = v[0] === 'i32.const' ? wordOf(v) : null
+      if (k != null && k > 0) placed.add(n[1])
+      else if ((v[0] === 'local.get' || v[0] === 'local.tee') && typeof v[1] === 'string') copies.push([n[1], v[1]])
+    }
+    if (ACCESS.has(n[0])) { const a = memop(n).addr; if (isArr(a) && a[0] === 'i32.add' && a.length === 3) adds.push(a) }
+    for (let i = 1; i < n.length; i++) if (isArr(n[i])) scan(n[i])
+  }
+  scan(fn)
+  if (!adds.length || !placed.size) return false
+  for (let more = true; more;) { more = false; for (const [x, y] of copies) if (placed.has(y) && !placed.has(x)) { placed.add(x); more = true } }
+  const base = (x) => isArr(x) && x[0] === 'local.get' && placed.has(x[1])
+  return adds.some(a => base(a[1]) || base(a[2]))
+}

@@ -155,7 +155,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   }
   // The interval each numeric parameter receives over the function's calls
   // (summary `paramRangesOf`): the flow ranges start from it, so a ToInt32 of
-  // `floor(y) + gy` inside knows the sum finite (optimize/flow-range.js).
+  // `floor(y) + gy` inside knows the sum finite (optimize/int-range.js tagFlowRanges).
   const paramRanges = new Map()
   if (!isExported(func)) {
     const ranges = ctx.summary?.paramRangesOf?.(name)

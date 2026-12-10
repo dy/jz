@@ -14,7 +14,7 @@ import { nanboxF64 } from '../abi/index.js'
 import { findBodyStart, isPureIR, hasExpensiveOp, f64Range, cloneIR, valueTruthyIR, numberNanIR } from '../ir.js'
 import { foldIntCompare, narrowI32, int32Operand, guardedInt32Operand } from '../ir/numeric.js'
 import { isLeaf, walkAst, nodeEqual } from '../ast.js'
-import { clearFlowRanges, tagFlowRanges } from './flow-range.js'
+import { clearFlowRanges, tagFlowRanges } from './int-range.js'
 import { rewriteBy, immediate, WALK, HELPERS, LOADS } from './rules.js'
 import { IR_FULL, irSize } from '../growth.js'
 import { joinByteLoads } from './byte-reads.js'
@@ -289,10 +289,11 @@ export function fusedRewrite(fn, bigint = false, inlineTruthy = true, links = nu
   // pre+post phases both run this pass — continue numbering past any scratch
   // locals the earlier phase already declared, or the decls collide.
   let scratchN = 0
-  const params = new Set(), floatLocals = new Set()
+  const params = new Set(), floatLocals = new Set(), floats = new Set()
   for (let i = 2; i < bodyStart; i++) {
     const d = fn[i]
     if (!Array.isArray(d)) continue
+    if ((d[0] === 'param' || d[0] === 'local') && d[2] === 'f64') floats.add(d[1])
     if (d[0] === 'param' && typeof d[1] === 'string') params.add(d[1])
     if (d[0] === 'local' && d[2] === 'f64') floatLocals.add(d[1])
     if (Array.isArray(d) && d[0] === 'local' && typeof d[1] === 'string') {
@@ -360,13 +361,24 @@ export function fusedRewrite(fn, bigint = false, inlineTruthy = true, links = nu
     }
     return readCount.get(name) || 0
   }
-  // Flow intervals for the range folds below, valid for this walk's tree only.
-  tagFlowRanges(fn, bodyStart, floatLocals)
+  // Flow intervals for the range folds below, valid for this walk's tree only: the first
+  // fold a read's interval could decide asks for them (optimize/int-range.js), and the
+  // enclosures read before them are read again. A fold of an operand that reads no float
+  // local or parameter reads no interval of one, through a definition or not.
+  let flowing = false
+  const readsFloat = n => Array.isArray(n) && (n[0] === 'local.get' && floats.has(n[1]) || n.some(readsFloat))
+  get.flow = x => {
+    if (flowing || !readsFloat(x)) return false
+    flowing = true
+    tagFlowRanges(fn, bodyStart)
+    bounds?.clear()
+    return true
+  }
   for (let i = bodyStart; i < fn.length; i++) {
     const c = fn[i]
     if (Array.isArray(c)) fn[i] = walkRewrite(c, !skipInline, freshI64, freshF64, get, bigint, inlineTruthy)
   }
-  clearFlowRanges(fn)
+  if (flowing) clearFlowRanges(fn)
   mergeByteStores(fn, bodyStart, get.reads)
   if (newDecls.length) fn.splice(bodyStart, 0, ...newDecls)
 }
@@ -823,6 +835,9 @@ function foldRangeUnions(node) {
   return did ? terms.reduce((x, y) => ['i32.or', x, y]) : null
 }
 
+// (a range a truncation through i64 takes exactly: finite and below 2^63)
+const below63 = r => !!r && r.lo > -TWO_63 && r.hi < TWO_63
+
 function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTruthy) {
   if (!Array.isArray(node)) return node
   for (let i = 0; i < node.length; i++) {
@@ -954,11 +969,9 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
       // lowering of `i32.trunc_sat_f64_s` adds a float round-trip and range
       // checks (a 5e7-iteration micro: i64 wrap 294 ns, guarded 343, bare
       // i32 trunc_sat 446), so a proven range drops the guard and keeps i64.
-      const rng = f64Range(inner, get, !!conversion)
-      if (rng && rng.lo > -TWO_63 && rng.hi < TWO_63) return v
-      // Loop invariants only remove the guard, preserving the captured value.
-      const bound = conversion && get && f64Range(inner, name => get(name, true), true)
-      if (bound && bound.lo > -TWO_63 && bound.hi < TWO_63) return v
+      // (loop invariants only remove the guard, preserving the captured value)
+      const fits = () => below63(f64Range(inner, get, !!conversion)) || !!conversion && !!get && below63(f64Range(inner, name => get(name, true), true))
+      if (fits() || conversion && get?.flow(inner) && fits()) return v
     }
   }
   // The exact element-store conversion (toInt32's `call $__to_int32 X`) folds the
@@ -967,8 +980,8 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
   if (op === 'call' && node[1] === '$__to_int32' && node.length === 3) {
     const i = narrowI32(node[2], true)?.node
     if (i) return i
-    const rng = f64Range(node[2], get, true) || (get && f64Range(node[2], name => get(name, true), true))
-    if (rng && rng.lo > -TWO_63 && rng.hi < TWO_63) return ['i32.wrap_i64', ['i64.trunc_sat_f64_s', node[2]]]
+    const fits = () => below63(f64Range(node[2], get, true) || (get && f64Range(node[2], name => get(name, true), true)))
+    if (fits() || get?.flow(node[2]) && fits()) return ['i32.wrap_i64', ['i64.trunc_sat_f64_s', node[2]]]
   }
   // The same conversion behind its inline fast path (toInt32 at the speed tiers):
   //   (if (result i32) (f64.lt (f64.abs [local.tee T] X) 2^63) (then (wrap (trunc T))) (else (call $__to_int32 T)))
@@ -978,8 +991,7 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
     const x = Array.isArray(held) && held[0] === 'local.tee' && held.length === 3 ? held[2] : held
     const i = narrowI32(x, true)?.node
     if (i) return i
-    const rng = f64Range(x, get, true)
-    if (rng && rng.lo > -TWO_63 && rng.hi < TWO_63) return ['i32.wrap_i64', ['i64.trunc_sat_f64_s', x]]
+    if (below63(f64Range(x, get, true)) || get?.flow(x) && below63(f64Range(x, get, true))) return ['i32.wrap_i64', ['i64.trunc_sat_f64_s', x]]
   }
   // if→select for a value-producing f64 `if` with PURE arms: (if (result f64) COND (then A)
   // (else B)) → (select A B COND). This is the branchless `cmov` lowering LLVM/clang apply to

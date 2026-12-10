@@ -406,7 +406,7 @@ const nanConst = (v) => typeof v === 'number' ? Number.isNaN(v) : typeof v === '
  *  strictness only shrinks a closed interval. The false side may also carry
  *  NaN, which every NaN-admitting consumer already maps. Null for any other
  *  condition. */
-export const compareFacts = c => {
+const compareFacts = c => {
   if (!Array.isArray(c)) return null
   const op = c[0]
   if (op !== 'f64.lt' && op !== 'f64.gt' && op !== 'f64.le' && op !== 'f64.ge') return null
@@ -454,7 +454,7 @@ export const f64Range = (n, get, allowNaN = false) => {
     if (op === 'local.get' && typeof n[1] === 'string') {
       let lo = -Infinity, hi = Infinity, fact = false
       for (let e = env; e; e = e.next) if (e.name === n[1]) { fact = true; if (e.lo > lo) lo = e.lo; if (e.hi < hi) hi = e.hi }
-      // The flow interval the optimizer tagged at this read (optimize/flow-range.js);
+      // The flow interval the optimizer tagged at this read (optimize/int-range.js tagFlowRanges);
       // it admits NaN, so only a NaN-admitting query may use it.
       if (allowNaN && n.range) { fact = true; if (n.range.lo > lo) lo = n.range.lo; if (n.range.hi < hi) hi = n.range.hi }
       let rng = null

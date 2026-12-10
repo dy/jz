@@ -69,7 +69,9 @@ test('store-int32: finite constant steps have a floating magnitude enclosure', (
     [2 ** 53 - 1, 1, true], [2 ** 53, 1, true], [-(2 ** 53), -1, true],
     [2 ** 62, 1, true], [-(2 ** 62), -1, true], [2 ** 63, 1, false],
     [NaN, 1, true], [Infinity, 1, false], [-Infinity, -1, false],
-    [Number.MAX_VALUE, Number.MAX_VALUE, false], [0, 1e300, false],
+    // (a step of 1e300 sums to Infinity; cancelled within the round, v is back at its seed 0
+    // every round: [0, 0], a finite enclosure, which removes the helper)
+    [Number.MAX_VALUE, Number.MAX_VALUE, false], [0, 1e300, 'cancel'],
     [null, 1, false], [0, null, false], [0, 1, false, true],
   ]
   for (const [seed, step, folded, changed] of cases) for (const cancel of [false, true]) {
@@ -93,7 +95,7 @@ test('store-int32: finite constant steps have a floating magnitude enclosure', (
     }
     numbers(fn)
     fusedRewrite(fn)
-    is(!JSON.stringify(fn).includes('"call","$__to_int32"'), folded, `${seed}, step ${step}, cancellation ${cancel}: only a finite sub-2^63 enclosure removes the helper`)
+    is(!JSON.stringify(fn).includes('"call","$__to_int32"'), folded === 'cancel' ? cancel : folded, `${seed}, step ${step}, cancellation ${cancel}: only a finite sub-2^63 enclosure removes the helper`)
     ok(fn.some(n => n[0] === 'local' && n[1] === '$v' && n[2] === 'f64'), 'magnitude never authorizes word storage')
     const after = instantiate()
     for (const n of [0, 1, 2, 7, 7, 0, 3]) for (const other of [0, -0, 1e100, Infinity, NaN]) {

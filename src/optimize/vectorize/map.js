@@ -1,6 +1,6 @@
 import { nodeEqual as exprEq, cloneNode, walkAst } from '../../ast.js'
 import { _isAddressLocal, _isPixelIndexLocal, _offsetLocalStride, laneAccess, isI32Const, isLocalGet, matchConstMulIV, matchLaneAddr, matchLaneOffset, matchMirrorAddr, matchStrideAddr, affineIvCoeff, hasNestedLoopOrCall, indexDefs, addressTees } from './addr-model.js'
-import { clearFlowRanges, tagFlowRanges } from '../flow-range.js'
+import { clearFlowRanges, tagFlowRanges } from '../int-range.js'
 import { f64Range } from '../../ir.js'
 import { isProfitable } from './cost-model.js'
 import { normTee } from './idioms.js'
@@ -69,13 +69,14 @@ const writtenEachPass = (body, name) => {
 }
 
 // The f64 locals every truncation of the body reads within i32 range: the flow
-// of the body's own clamps and bounded arithmetic (optimize/flow-range.js)
-// decides at each read, and a local counts when all its truncated reads agree.
+// of the body's own clamps and bounded arithmetic (optimize/int-range.js), from
+// nothing known of the locals where it starts, decides at each read, and a local
+// counts when all its truncated reads agree.
 function rangedTruncations(body, fnLocals) {
-  const floats = new Set()
-  for (const [name, type] of fnLocals) if (type === 'f64') floats.add(name)
-  const scope = ['func', '$_', ...body]
-  tagFlowRanges(scope, 2, floats)
+  const decls = []
+  for (const [name, type] of fnLocals) decls.push(['param', name, type])
+  const scope = ['func', '$_', ...decls, ...body]
+  tagFlowRanges(scope, 2 + decls.length)
   const verdict = new Map()
   for (const s of body) walkAst(s, { enter: n => {
     if (n[0] !== 'i64.trunc_sat_f64_s' && n[0] !== 'i32.trunc_sat_f64_s') return

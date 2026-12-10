@@ -1,11 +1,15 @@
-// Value intervals of the numeric locals, read off the control flow.
+// Value intervals of the numeric locals, read off the control flow: the one
+// interval walk of the optimizer, whose readers ask it rather than walk again.
 //
 // A number that holds an integer computes in f64 wherever its local was typed
 // before its range was known: `base = f * 3` over an element `f` may pass 2^31,
 // so `base` is an f64, and every index and comparison it reaches converts.
 // This walk gives each value the closed interval it lies in and whether it is
 // an integer, so that a later pass can carry it in an integer register
-// (optimize/int-narrow.js).
+// (optimize/int-narrow.js); a word that is one address folds into a memarg
+// (optimize/const-bases.js), a counter bounds its loop's passes (`loopTrips`,
+// optimize/wide-accumulator.js), a float a clamp bounds converts without its
+// guard (`flowTags`, optimize/peephole.js and vectorize/map.js).
 //
 // A value is { lo, hi, int, nz, nan }: a number, never a boxed value, within
 // [lo, hi] unless it is NaN (`nan`: it may be), an integer when `int`, maybe
@@ -22,7 +26,12 @@
 // a fixpoint: its head is the hull of its entry and its back edges, bounds
 // that still move after two walks widen to infinity (those of the locals the
 // loop itself writes: one it leaves alone moves only with the loop that
-// writes it, and widens there), and two more walks
+// writes it, and widens there). For the readers of words (`words`), a word's
+// bound widens one past the nearest literal its loop tests a word against,
+// else where a test of its stepped value holds a counter, else one past the
+// nearest end of an interval a test of that loop bounds a word by, else of any
+// test of the function, twice a word at each loop, then to the word's own bounds: a word wraps, and a
+// counter `i + 1` from [0, ∞) is any word, which no later walk takes back. Two more walks
 // without widening take back what the loop's own tests bound (a counter
 // `e >= 0; e--` from E lies in [-1, E]). The function is walked whole each
 // time, every loop from the head it had: the walks are as many as the heads
@@ -31,7 +40,10 @@
 import { isPureIR, writesLocal } from '../ir/classify.js'
 import { nodeEqual, cloneNode } from '../ast.js'
 import { guardDefinitions } from './guard-defs.js'
-import { nrBinary, nrPoint, nrValue } from '../summary/num-range.js'
+import { nrBinary, nrPoint, nrValue, int32 } from '../summary/num-range.js'
+import { wordOf } from './address.js'
+import { stepOf } from './vectorize/addr-model.js'
+import { ATOM, atomNanHex, TOMB_NAN } from '../../layout.js'
 
 const isArr = Array.isArray
 // (whether an expression reads a local)
@@ -41,6 +53,9 @@ const WORDING = new Set(['i32.wrap_i64', 'i32.trunc_sat_f64_s', 'i32.trunc_sat_f
 const wordOfNumber = n => isArr(n) && (WORDING.has(n[0]) || n.some((c, i) => i > 0 && wordOfNumber(c)))
 
 export const LIMIT = 2 ** 52
+// (the widenings of a word at a loop's head that take it to a literal: past them, to the word's bounds)
+const STOPS = 2
+const NO_STEPS = new Set([0]), NO_RESTS = new Map()
 const I32 = Object.freeze({ lo: -(2 ** 31), hi: 2 ** 31 - 1, int: true, nz: false, nan: false })
 const BOOL = Object.freeze({ lo: 0, hi: 1, int: true, nz: false, nan: false })
 /** Any number: what a float element holds. */
@@ -78,6 +93,8 @@ const modest = a => a.lo > -(2 ** 969) && a.hi < 2 ** 969
 /** An i32 word as an unsigned comparison reads it: a negative word lies 2^32
  *  higher, and a word whose sign is not known is any word. */
 const UWORD = Object.freeze({ lo: 0, hi: 2 ** 32 - 1, int: true, nz: false, nan: false })
+/** The bits a non-negative word up to `hi` may set: [0, 2^k - 1]. */
+const setBits = hi => hi <= 0 ? 0 : 2 ** (32 - Math.clz32(hi)) - 1
 const unsignedWord = v => !v || v.of || v.nan || !v.int ? UWORD
   : v.lo >= 0 && v.hi <= I32.hi ? v
   : v.lo >= I32.lo && v.hi < 0 ? val(v.lo + 2 ** 32, v.hi + 2 ** 32)
@@ -141,9 +158,32 @@ const envWithin = (a, b) => {
   }
   return true
 }
+// Where a word's bound below `x` rests: one under the nearest literal of `stops` whose one
+// under is at or below `x`, the loop's own first, then the function's; with none, no bound.
+// (One past the literal: a counter tested against it before its step, `i >= 256` at the top,
+// holds it, and the head that rests a step short moves again.) And above, one over.
+const stopBelow = (s, x) => {
+  let b = -Infinity
+  for (const t of s.own) if (t - 1 <= x && t - 1 > b) b = t - 1
+  if (b === -Infinity) for (const t of s.rests.values()) if (t <= x && t > b) b = t
+  if (b === -Infinity) for (const t of s.steps) if (t - 1 <= x && t - 1 > b) b = t - 1
+  if (b === -Infinity) for (const t of s.all) if (t - 1 <= x && t - 1 > b) b = t - 1
+  return b
+}
+const stopAbove = (s, x) => {
+  let b = Infinity
+  for (const t of s.own) if (t + 1 >= x && t + 1 < b) b = t + 1
+  if (b === Infinity) for (const t of s.rests.values()) if (t >= x && t < b) b = t
+  if (b === Infinity) for (const t of s.steps) if (t + 1 >= x && t + 1 < b) b = t + 1
+  if (b === Infinity) for (const t of s.all) if (t + 1 >= x && t + 1 < b) b = t + 1
+  return b
+}
 // (`open`: the slots of the locals whose bounds may move without end, the ones on
-// a cycle of writes; every other bound is a hull of theirs and settles once they do)
-const widen = (old, next, open) => {
+// a cycle of writes; every other bound is a hull of theirs and settles once they do.
+// `stops`: { own, rests, steps, all, words }, where a word's bound comes to rest first,
+// STOPS times a word (`counts`, slot to the times it widened at this head); past them,
+// the word's own bounds)
+const widen = (old, next, open, stops, counts) => {
   const x = old.runs, y = next.runs, runs = [], mine = []
   for (let c = 0; c < x.length; c++) {
     const p = x[c], q = y[c], r = []
@@ -151,7 +191,14 @@ const widen = (old, next, open) => {
       const u = p[k], v = u && q !== undefined ? q[k] : null
       if (!v) r.push(null)
       else if (u.of || v.of || !open.has(c * RUN + k)) r.push(hull(u, v))
-      else r.push({ lo: v.lo < u.lo ? -Infinity : u.lo, hi: v.hi > u.hi ? Infinity : u.hi, int: u.int && v.int, nz: u.nz || v.nz, nan: u.nan || v.nan })
+      else {
+        const slot = c * RUN + k, word = stops !== null && stops.words.has(slot)
+        let literal = false
+        if (word && (v.lo < u.lo || v.hi > u.hi)) { const w = counts.get(slot) ?? 0; counts.set(slot, w + 1); literal = w < STOPS }
+        r.push({ lo: v.lo >= u.lo ? u.lo : !word ? -Infinity : Math.max(I32.lo, literal ? stopBelow(stops, v.lo) : -Infinity),
+          hi: v.hi <= u.hi ? u.hi : !word ? Infinity : Math.min(I32.hi, literal ? stopAbove(stops, v.hi) : Infinity),
+          int: u.int && v.int, nz: u.nz || v.nz, nan: u.nan || v.nan })
+      }
     }
     runs.push(r)
     mine.push(true)
@@ -160,6 +207,10 @@ const widen = (old, next, open) => {
 }
 
 const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
+// (control the walk does not follow: a handler's ways, a branch on a reference)
+const OPAQUE = new Set(['try', 'try_table', 'catch', 'catch_all', 'delegate', 'br_on_null', 'br_on_non_null', 'br_on_cast', 'br_on_cast_fail'])
+// (the operators of f64 operands that make an f64: of Numbers, a Number or NaN)
+const FLOAT_OPS = new Set(['f64.add', 'f64.sub', 'f64.mul', 'f64.div', 'f64.min', 'f64.max', 'f64.copysign', 'f64.neg', 'f64.abs', 'f64.sqrt', 'f64.floor', 'f64.ceil', 'f64.trunc', 'f64.nearest'])
 const F64_CMP = { 'f64.eq': 'eq', 'f64.ne': 'ne', 'f64.lt': 'lt', 'f64.le': 'le', 'f64.gt': 'gt', 'f64.ge': 'ge' }
 const INT_CMP = {
   'i32.eq': 'eq', 'i32.ne': 'ne', 'i32.lt_s': 'lt', 'i32.le_s': 'le', 'i32.gt_s': 'gt', 'i32.ge_s': 'ge',
@@ -169,6 +220,11 @@ const UNSIGNED_CMP = { 'i32.lt_u': 'lt', 'i32.le_u': 'le', 'i32.gt_u': 'gt', 'i3
 const FLIP = { eq: 'eq', ne: 'ne', lt: 'gt', le: 'ge', gt: 'lt', ge: 'le' }
 const NOT = { eq: 'ne', ne: 'eq', lt: 'ge', le: 'gt', gt: 'le', ge: 'lt' }
 
+// The boxes ToNumber reads as NaN, undefined and a hole, which convert as NaN does: as an
+// `f64.const` writes them, and as their bits (`missingBits`)
+const MISSING = new Set([`nan:${atomNanHex(ATOM.UNDEF)}`, `nan:${TOMB_NAN}`].map(s => s.toLowerCase()))
+const missingConst = n => typeof n[1] === 'string' && MISSING.has(n[1].replace(/^[-+]/, '').toLowerCase())
+const missingBits = n => { const b = constBits(n); return b != null && (b === BigInt(atomNanHex(ATOM.UNDEF)) || b === BigInt(TOMB_NAN)) }
 const numConst = n => isArr(n) && (n[0] === 'f64.const' || n[0] === 'i32.const' || n[0] === 'i64.const') ? constValue(n) : null
 const constValue = n => {
   const v = n[1]
@@ -351,9 +407,14 @@ export const quotientOf = n => {
  *   entry   node of `regions` → the intervals of the locals where it starts
  * or null when the control flow has a shape the walk does not follow (a
  * `try`). `assume` maps a node to the intervals of the locals a test in front
- * of it established (a specialized loop's entry).
+ * of it established (a specialized loop's entry). `numeric`: every f64 the
+ * function holds is a Number, a box none (what a reader of a value the emitter
+ * converts or compares as a Number may assume): an f64 nothing bounds is any
+ * Number or NaN, and the bits of none are known. `words`: a word's bound
+ * widens to the literals first (the readers of words: a counter that wraps from
+ * [0, ∞) is any word); without it, to no bound.
  */
-export function intRanges(fn, bodyStart, assume = null, regions = null) {
+export function intRanges(fn, bodyStart, assume = null, regions = null, numeric = false, words = false) {
   const types = new Map(), params = new Set()
   for (let i = 2; i < bodyStart; i++) {
     const d = fn[i]
@@ -489,15 +550,17 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
   }
   const av = new Map(), writes = new Map(), reads = new Map(), loops = new Map(), entry = new Map()
   const labels = [], stack = []
-  const heads = new Map(), backs = new Map()
+  const heads = new Map(), backs = new Map(), widened = new Map()
   let abort = false, provisional = 0, phase = 'up', round = 0, moved = false
   const note = (n, v) => {
     if (provisional) return v
     av.set(n, av.has(n) ? hull(av.get(n), v) : v)
     return v
   }
+  // (a label by its depth counts every construct around, a conditional's among them)
   const frameOf = name => {
-    for (let i = labels.length - 1; i >= 0; i--) if (labels[i].name === name) return labels[i]
+    if (typeof name === 'number' || /^\d+$/.test(name)) { const f = labels[labels.length - 1 - Number(name)]; if (f) return f }
+    else for (let i = labels.length - 1; i >= 0; i--) if (labels[i].name === name) return labels[i]
     abort = true
     return null
   }
@@ -561,9 +624,55 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     if (d) follow(d.value, d.path)
     proof.active.delete(name)
   }
-  const bound = (env, name, rel, o, floats, proof = null) => {
-    const x = boundOf(env, name)
-    if (x?.of || o.of) return
+  // The ends of the intervals the function's tests compare a word with, each and one on
+  // either side: where a widened word's bound rests that its own loop names no literal for.
+  // (the loop a test stands in: the ends of the interval it bounds a word by are where that
+  // loop's counters rest; of a test of two words, the bound of the first one it names: the
+  // second, where both are locals, is the bound, and its own interval a counter's)
+  // A counter stepped by a literal under a test of the stepped value (`i + c < n`, `<=`, and
+  // counting down `i - c > n`, `>=`, the step stored by a tee or after): what the test holds
+  // the stepped value to is where the counter's head rests, n's top less one for `<`. The
+  // head is inductive there where the step from it does not wrap, which the walks check:
+  // `i + 1 < np` with np any word holds i in [0, 2^31 - 2], from which `i + 1` does not
+  // wrap. (Only the stepped local's: the bound's own refinements, `n > i + 1`, are a
+  // counter's interval, and would step a widening one value at a time.)
+  const inLoops = [], loopSteps = new Map(), loopRests = new Map(), allSteps = new Set([0])
+  const steppedOf = e => {
+    let x = null, v = e
+    if (isArr(e) && e[0] === 'local.tee' && e.length === 3) { x = e[1]; v = e[2] }
+    if (!isArr(v) || v.length !== 3 || (v[0] !== 'i32.add' && v[0] !== 'i32.sub')) return null
+    let r = v[1], k = v[2]
+    if (v[0] === 'i32.add' && isArr(k) && k[0] === 'local.get') { r = v[2]; k = v[1] }
+    const c = isArr(k) && k[0] === 'i32.const' ? constValue(k) : null
+    if (!isArr(r) || r[0] !== 'local.get' || c == null || (x != null && r[1] !== x) || types.get(r[1]) !== 'i32') return null
+    const step = v[0] === 'i32.sub' ? -int32(c) : int32(c)
+    return step === 0 ? null : { name: r[1], step }
+  }
+  const stepRest = (e, rel, o) => {
+    const L = inLoops[inLoops.length - 1], s = L && o && !o.of ? steppedOf(e) : null
+    if (!s) return
+    const t = s.step > 0 ? (rel === 'lt' ? o.hi - 1 : rel === 'le' ? o.hi : NaN) : (rel === 'gt' ? o.lo + 1 : rel === 'ge' ? o.lo : NaN)
+    if (!Number.isFinite(t)) return
+    // (each test's latest: a bound that moves with an outer loop rests where it stands now)
+    let tests = loopRests.get(L)
+    if (!tests) loopRests.set(L, tests = new Map())
+    tests.set(e, t)
+  }
+  const stops = o => {
+    if (!o || o.of) return
+    if (Number.isFinite(o.lo)) allSteps.add(o.lo)
+    if (Number.isFinite(o.hi)) allSteps.add(o.hi)
+    const L = inLoops[inLoops.length - 1]
+    if (!L) return
+    let set = loopSteps.get(L)
+    if (!set) loopSteps.set(L, set = new Set([0]))
+    if (Number.isFinite(o.lo)) set.add(o.lo)
+    if (Number.isFinite(o.hi)) set.add(o.hi)
+  }
+  // (`nan`: the test may have failed on a NaN, which the value keeps where it may be one)
+  const bound = (env, name, rel, o, floats, proof = null, nan = false) => {
+    const x = boundOf(env, name) ?? (types.get(name) === 'i32' ? I32 : null)
+    if (x?.of || o.of || (nan && !x)) return
     // An integer's strict bound steps to the next integer.
     const whole = x ? x.int : !floats
     let lo = x && !none(x) ? x.lo : -Infinity, hi = x && !none(x) ? x.hi : Infinity
@@ -583,7 +692,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     if (!(lo <= hi)) return
     // A comparison that holds has numbers on both sides: NaN fails it, and a
     // box is a NaN.
-    publish(env, name, { lo, hi, int: whole, nz: (x ? x.nz : floats) && lo <= 0 && hi >= 0, nan: false }, proof)
+    publish(env, name, { lo, hi, int: whole, nz: (x ? x.nz : floats) && lo <= 0 && hi >= 0, nan: nan && x.nan }, proof)
   }
   // The word `i32.trunc_sat_f64_s(x)` of an integer that is never NaN equals x
   // wherever it lies inside the i32 range: a checked read's index test on the
@@ -646,7 +755,8 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     const bits = (op === 'i64.eq' || op === 'i64.ne') && p?.[0] === 'i64.reinterpret_f64' && q?.[0] === 'i64.reinterpret_f64' && !stale.has(p) && !stale.has(q)
     if (bits) { p = p[1]; q = q[1] }
     const same = bits ? 'i64.eq' : 'f64.eq', differ = bits ? 'i64.ne' : 'f64.ne'
-    const a = seenAt.get(p) ?? null, b = seenAt.get(q) ?? null
+    // (a word nothing bounds is any word, which a test still bounds)
+    const word32 = op.startsWith('i32.'), a = seenAt.get(p) ?? (word32 ? I32 : null), b = seenAt.get(q) ?? (word32 ? I32 : null)
     let x = stale.has(p) ? null : readName(p)
     const y = stale.has(q) ? null : readName(q)
     const floats = op in F64_CMP
@@ -690,20 +800,39 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       return
     }
     let rel = F64_CMP[op] ?? INT_CMP[op]
+    if (word32) { if (x && types.get(x) === 'i32') stops(b); else if (y && types.get(y) === 'i32') stops(a) }
     if (rel == null) {
       rel = UNSIGNED_CMP[op]
-      if (rel == null || !truth) return
+      if (rel == null) return
+      // (an unsigned test fails where the opposite one holds: no NaN is either side)
+      const held = truth
+      if (!truth) rel = NOT[rel]
       // `x <u n` with n non-negative holds for 0 ≤ x < n alone.
       if ((rel === 'lt' || rel === 'le') && x && b && b.lo >= 0) { bound(env, x, 'ge', { lo: 0, hi: 0 }, false, proof); bound(env, x, rel, b, false, proof) }
       if ((rel === 'gt' || rel === 'ge') && y && a && a.lo >= 0) { bound(env, y, 'ge', { lo: 0, hi: 0 }, false, proof); bound(env, y, FLIP[rel], a, false, proof) }
+      // (two words of known sign, neither negative, compare as signed ones)
+      if ((rel === 'gt' || rel === 'ge') && x && a && a.lo >= 0 && b && b.lo >= 0) bound(env, x, rel, b, false, proof)
+      if ((rel === 'lt' || rel === 'le') && y && b && b.lo >= 0 && a && a.lo >= 0) bound(env, y, FLIP[rel], a, false, proof)
+      if (!held) return
       if ((rel === 'lt' || rel === 'le') && b && b.lo >= 0) truncated(env, p, b.hi - (rel === 'lt' ? 1 : 0), stale, root, proof)
       if ((rel === 'gt' || rel === 'ge') && a && a.lo >= 0) truncated(env, q, a.hi - (rel === 'gt' ? 1 : 0), stale, root, proof)
       return
     }
     // Where an f64 test fails, either operand may be NaN: only numbers that
     // are none turn the failure into the opposite test.
-    if (floats && (truth ? rel === 'ne' : rel !== 'ne') && !(real(a) && real(b))) return
+    if (floats && (truth ? rel === 'ne' : rel !== 'ne') && !(real(a) && real(b))) {
+      // (but a failed test of a number that may be NaN against one that is not holds the
+      // opposite test of it, or it is NaN: `v > K` failed, a clamp's arm that did not
+      // clamp, holds v at most K or NaN; a value that may be a box, which fails as NaN
+      // does, gains nothing)
+      if (truth) return
+      rel = NOT[rel]
+      if (x && real(b) && !none(b)) bound(env, x, rel, b, floats, proof, true)
+      if (y && real(a) && !none(a)) bound(env, y, FLIP[rel], a, floats, proof, true)
+      return
+    }
     if (!truth) rel = NOT[rel]
+    if (word32 && (rel === 'lt' || rel === 'le' || rel === 'gt' || rel === 'ge')) { stepRest(p, rel, b); stepRest(q, FLIP[rel], a) }
     // (a counter's bound: the compared local on a cycle of its writes, the locals a loop steps)
     const bq = x && b && !proof && !floats && cyclic.has(x) ? narrower(b, reachedBy(q, env, b, rel)) : b
     const ap = y && a && !proof && !floats && cyclic.has(y) ? narrower(a, reachedBy(p, env, a, FLIP[rel])) : a
@@ -772,9 +901,10 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     return lo <= hi ? { lo, hi, int: v.int, nz: v.nz && lo <= 0 && hi >= 0, nan } : v
   }
 
+  // (a bare `unreachable` or `return` among the statements ends the way)
   const seq = (list, st) => {
     let last = null
-    for (const s of list) { if (!st.env) return null; last = ev(s, st) }
+    for (const s of list) { if (!st.env) return null; if (s === 'unreachable' || s === 'return') st.env = null; else last = ev(s, st) }
     return st.env ? last : null
   }
   // (each way out takes a stretch of its own: a `br_table` leaves to several labels from
@@ -843,7 +973,17 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
   const ev = (n, st) => {
     if (abort || !st.env || !isArr(n)) return null
     stack.push(n)
-    try { return note(n, visit(n, st)) } finally { stack.pop() }
+    try { return note(n, n.numHull ? summed(n, visit(n, st)) : visit(n, st)) } finally { stack.pop() }
+  }
+  // An element read the summary bounds (module/array.js numHullOf): a Number within its
+  // hull where it is present; one that may miss may be the undefined box, any value, or
+  // where every f64 is a Number (`numeric`, a box read as the NaN it is), one within the
+  // hull or NaN.
+  const summed = (n, v) => {
+    const h = n.numHull, miss = !!h.raw
+    if ((miss && !numeric) || !(h.lo <= h.hi)) return v
+    const s = val(h.lo, h.hi, !!h.int, h.lo <= 0 && h.hi >= 0, miss)
+    return !v || v.of ? s : val(Math.max(v.lo, s.lo), Math.min(v.hi, s.hi), v.int || s.int, v.nz && s.nz, miss && v.nan) ?? s
   }
   const args = (n, st, from = 1) => { const out = []; for (let i = from; i < n.length; i++) out.push(isArr(n[i]) ? ev(n[i], st) : null); return out }
   const given = (n, st) => {
@@ -882,7 +1022,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       for (let i = 2; i < n.length; i++) if (isArr(n[i])) v = i === 2 && n.length === 3 ? ev(n[i], st) : (ev(n[i], st), null)
       if (!st.env) return null
       if (tracked(n[1])) {
-        bind(st.env, n[1], v)
+        bind(st.env, n[1], v ?? (numeric && types.get(n[1]) === 'f64' ? NUMBER : null))
         if (!provisional) {
           const ws = writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])
           if (!ws.includes(n)) { ws.push(n); loops.set(n, stack.reduce((d, p) => d + (p[0] === 'loop'), 0)) }
@@ -892,7 +1032,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       return op === 'local.tee' ? v : null
     }
     if (op === 'f64.const' || op === 'i32.const' || op === 'i64.const') {
-      if (op === 'f64.const' && plainNaN(n)) return NAN
+      if (op === 'f64.const' && (plainNaN(n) || numeric && missingConst(n))) return NAN
       const c = constValue(n)
       if (c == null || Number.isNaN(c)) return null
       return Number.isFinite(c) ? exact(op === 'i32.const' ? c | 0 : c) : val(c, c, false)
@@ -923,7 +1063,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       st.env = null
       return null
     }
-    if (op === 'try' || op === 'try_table' || op === 'catch' || op === 'catch_all' || op === 'delegate') { abort = true; return null }
+    if (OPAQUE.has(op)) { abort = true; return null }
     if (LEAVES.has(op)) { args(n, st); st.env = null; return null }
     if (op === 'select' && n.length === 4) {
       const a = ev(n[1], st), b = ev(n[2], st), c = ev(n[3], st)
@@ -943,8 +1083,14 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     const r = kids.length === n.length - 1 ? remainderOf(n) : null
     if (r) {
       // (the lowering is the remainder where its quotient is exact: an integer within 2^52)
-      const v = seenAt.get(r.x) ?? null
-      return isInt(v) ? ofNum(nrBinary('%', numOf(v), nrPoint(r.k))) : v ? NUMBER : null
+      const v = seenAt.get(r.x) ?? (numeric ? NUMBER : null)
+      // (of any other number, one of its sign below the divisor and the dividend in magnitude,
+      // NaN where the dividend is infinite)
+      if (isInt(v)) return ofNum(nrBinary('%', numOf(v), nrPoint(r.k)))
+      if (!v || v.of) return null
+      if (none(v)) return NAN
+      const m = Math.min(Math.abs(r.k), Math.max(-v.lo, v.hi))
+      return val(v.lo >= 0 ? 0 : -m, v.hi <= 0 ? 0 : m, false, v.nz || v.lo < 0, v.nan || unbounded(v))
     }
     return value(n, op, vs[0], vs[1], kids[0], kids[1])
   }
@@ -955,14 +1101,15 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
 
   // The interval of an operator over the intervals of its operands.
   const value = (n, op, a, b, x, y) => {
+    if (numeric && (op in F64_CMP || FLOAT_OPS.has(op))) { a ??= NUMBER; if (y) b ??= NUMBER }
     switch (op) {
       // (a word holds no more than its width: a bound a loop widened past it is the width's)
       case 'f64.convert_i32_s': case 'i64.extend_i32_s': return word(a) ? val(Math.max(a.lo, I32.lo), Math.min(a.hi, I32.hi)) ?? I32 : I32
       case 'f64.convert_i32_u': case 'i64.extend_i32_u': return word(a) && a.lo >= 0 ? val(a.lo, Math.min(a.hi, 2 ** 32 - 1)) ?? a : val(0, 2 ** 32 - 1)
       case 'f64.convert_i64_s': return word(a)
       case 'f64.promote_f32': return NUMBER
-      case 'i64.reinterpret_f64': return bitsOf(a?.of ? null : a)
-      case 'f64.reinterpret_i64': return a?.of && a.mask == null ? a.of : null
+      case 'i64.reinterpret_f64': return numeric ? null : bitsOf(a?.of ? null : a)
+      case 'f64.reinterpret_i64': return a?.of && a.mask == null ? a.of : numeric && missingBits(x) ? NAN : null
       case 'i64.and': {
         const m = constBits(y) ?? constBits(x), v = constBits(y) != null ? a : b
         return v?.of && m != null && (m & EXPONENT) === EXPONENT ? bitsOf(v.of, v.mask == null ? m : v.mask & m) : null
@@ -971,7 +1118,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       // field. A Float64Array's element is a number where its read says so
       // (the emitter's mark on a read it proved, a specialized loop's on one
       // it tests).
-      case 'f64.load': return n.presentNumRead || n.numberRead ? NUMBER : null
+      case 'f64.load': return n.presentNumRead || n.numberRead || numeric ? NUMBER : null
       case 'i32.wrap_i64': return fitsI32(a) ? a : I32
       case 'i64.trunc_sat_f64_s': {
         if (!a) return null
@@ -1031,7 +1178,13 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
       case 'f64.min': return a && b && (none(a) || none(b) ? NAN : val(Math.min(a.lo, b.lo), Math.min(a.hi, b.hi), a.int && b.int, a.nz || b.nz, a.nan || b.nan))
       case 'f64.max': return a && b && (none(a) || none(b) ? NAN : val(Math.max(a.lo, b.lo), Math.max(a.hi, b.hi), a.int && b.int, a.nz || b.nz, a.nan || b.nan))
       case 'f64.sqrt': return a && (a.hi < 0 || none(a) ? NAN : val(Math.sqrt(Math.max(0, a.lo)), Math.sqrt(a.hi), false, a.nz, a.nan || a.lo < 0))
-      case 'f64.copysign': return a && b ? NUMBER : null
+      // (the magnitude of the first operand under either sign)
+      case 'f64.copysign': {
+        if (!a || a.of) return null
+        if (none(a)) return NAN
+        const m = Math.max(-a.lo, a.hi)
+        return val(-m, m, a.int, a.nz || (a.lo <= 0 && a.hi >= 0), a.nan)
+      }
       case 'f64.floor': return a && (none(a) ? NAN : val(Math.floor(a.lo), Math.floor(a.hi), true, a.int ? a.nz : a.lo <= 0 && a.hi >= 0, a.nan))
       case 'f64.ceil': return a && (none(a) ? NAN : val(Math.ceil(a.lo), Math.ceil(a.hi), true, a.int ? a.nz : a.lo <= 0 && a.hi > -1, a.nan))
       case 'f64.trunc': return a && (none(a) ? NAN : val(Math.trunc(a.lo), Math.trunc(a.hi), true, a.int ? a.nz : a.lo <= 0 && a.hi > -1, a.nan))
@@ -1069,11 +1222,17 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
         if (k == null || k === 0) return op === 'i32.rem_s' ? I32 : null
         return ofNum(nrBinary('%', numOf(a && !a.of ? a : op === 'i32.rem_s' ? I32 : INTEGER, true), nrPoint(k)), true)
       }
-      // (an unsigned remainder by a positive constant is below it, whatever the dividend's word)
+      // (an unsigned remainder by a positive constant is below it, whatever the dividend's word;
+      // of two words neither negative, the remainder of the values)
       case 'i32.rem_u': {
         const k = numConst(y)
-        return k > 0 ? val(0, a && a.lo >= 0 ? Math.min(a.hi, k - 1) : k - 1) : I32
+        if (k > 0) return val(0, a && a.lo >= 0 ? Math.min(a.hi, k - 1) : k - 1)
+        return a && b && a.lo >= 0 && b.lo > 0 ? ofNum(nrBinary('%', numOf(a, true), numOf(b, true)), true) ?? I32 : I32
       }
+      case 'i32.div_u': return a && b && a.lo >= 0 && b.lo > 0 ? val(Math.floor(a.lo / b.hi), Math.floor(a.hi / b.lo)) : I32
+      // (of words neither negative, the bits either sets: below the next power of two)
+      case 'i32.or': case 'i32.xor': return a && b && a.lo >= 0 && b.lo >= 0 && a.hi <= I32.hi && b.hi <= I32.hi ? val(op === 'i32.or' ? Math.max(a.lo, b.lo) : 0, setBits(Math.max(a.hi, b.hi))) : I32
+      case 'i64.eqz': case 'f32.eq': case 'f32.ne': case 'f32.lt': case 'f32.le': case 'f32.gt': case 'f32.ge': return BOOL
       case 'i32.div_s': case 'i64.div_s': {
         const k = numConst(y), v = a ?? (op === 'i32.div_s' ? I32 : null)
         if (k == null || k === 0 || k === -1 || !v) return op === 'i32.div_s' ? I32 : null
@@ -1162,14 +1321,20 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     let head = heads.get(n)
     if (phase === 'up') {
       if (!head) { head = entering; moved = true }
-      else if (!envWithin(entering, head)) { head = round > 2 ? widen(head, entering, openIn(n)) : joinEnv(head, entering); moved = true }
+      else if (!envWithin(entering, head)) {
+        if (round > 2) { let counts = widened.get(n); if (!counts) widened.set(n, counts = new Map()); head = widen(head, entering, openIn(n), words ? stopsIn(n) : null, counts) }
+        else head = joinEnv(head, entering)
+        moved = true
+      }
     } else if (phase === 'down' && head && envWithin(entering, head)) head = entering
     else if (!head) head = entering
     heads.set(n, head)
     const frame = { name, loop: true, backs: [] }
     labels.push(frame)
     const inner = { env: fork(head) }
+    inLoops.push(n)
     const v = seq(body, inner)
+    inLoops.pop()
     labels.pop()
     let back = null
     for (const b of frame.backs) back = joinEnv(back, b)
@@ -1194,9 +1359,19 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
         return { env: s.env, v }
       } finally { stack.pop() }
     }
+    // (the arms are the conditional's label's: a branch to it leaves to its end)
+    const frame = { name: typeof n[1] === 'string' ? n[1] : null, loop: false, exits: [], values: [] }
+    labels.push(frame)
     const yes = arm(then, true), no = arm(otherwise, false)
+    labels.pop()
     st.env = joinEnv(yes.env, no.env)
-    return !yes.env ? no.v : !no.env ? yes.v : hull(yes.v, no.v)
+    let v = !yes.env ? no.v : !no.env ? yes.v : hull(yes.v, no.v), reached = !!st.env
+    for (let k = 0; k < frame.exits.length; k++) {
+      st.env = joinEnv(st.env, frame.exits[k])
+      v = reached ? hull(v, frame.values[k]) : frame.values[k]
+      reached = true
+    }
+    return v
   }
 
   const env = envOf(new Map())
@@ -1216,7 +1391,33 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     openSlots.set(loop, slots)
     return slots
   }
-  for (const [name, type] of types) if (type === 'f64' || type === 'i32' || type === 'i64') bind(env, name, params.has(name) ? type === 'i32' ? I32 : null : exact(0))
+  // The literals a loop's tests of words name, each and one on either side: where its
+  // counters rest. (Climbing every bound the function names, a counter ran out of walks
+  // among the bounds of the loops before its own and lost its range.)
+  const ownStops = new Map()
+  let wordSlots = null
+  const stopsIn = loop => {
+    let own = ownStops.get(loop)
+    if (!own) {
+      own = []
+      const scan = m => {
+        if (!isArr(m)) return
+        if (m.length === 3 && (INT_CMP[m[0]] || UNSIGNED_CMP[m[0]]) && m[0].startsWith('i32.'))
+          for (let i = 1; i < 3; i++) { const k = isArr(m[i]) && m[i][0] === 'i32.const' ? constValue(m[i]) : null; if (k != null) own.push(int32(k)) }
+        for (let i = 1; i < m.length; i++) scan(m[i])
+      }
+      scan(loop)
+      ownStops.set(loop, own)
+    }
+    if (!wordSlots) { wordSlots = new Set(); for (const [name, i] of env.index) if (types.get(name) === 'i32') wordSlots.add(i) }
+    return { own, rests: loopRests.get(loop) ?? NO_RESTS, steps: loopSteps.get(loop) ?? NO_STEPS, all: allSteps, words: wordSlots }
+  }
+  // (a parameter no call bounds is any value; one whose calls do, a Number within their hull:
+  // compile/emit-func.js `paramRanges`)
+  const entryOf = (name, type) => !params.has(name) ? exact(0) : type === 'i32' ? I32
+    : type === 'f64' && fn.paramRanges?.has(name) ? val(fn.paramRanges.get(name).lo, fn.paramRanges.get(name).hi, false, true, true)
+    : type === 'f64' && numeric ? NUMBER : null
+  for (const [name, type] of types) if (type === 'f64' || type === 'i32' || type === 'i64') bind(env, name, entryOf(name, type))
   const body = fn.slice(bodyStart)
   const walk = () => seq(body, { env: fork(env) })
   const holdsLoop = (n) => { if (!isArr(n)) return false; if (n[0] === 'loop') return true; for (let i = 1; i < n.length; i++) if (holdsLoop(n[i])) return true; return false }
@@ -1253,4 +1454,75 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
   provisional = 0
   walk()
   return abort ? null : { av, types, params, writes, reads, loops, entry }
+}
+
+const HEADER = new Set(['param', 'result', 'type'])
+const writesOf = (n, name) => { let k = 0; const w = m => { if (!isArr(m)) return; if ((m[0] === 'local.set' || m[0] === 'local.tee') && m[1] === name) k++; for (let i = 1; i < m.length; i++) w(m[i]) }; w(n); return k }
+/** The most passes a loop runs per entry, by the intervals `av` gives (intRanges), or
+ *  Infinity: a counter the loop writes once, `i = i + k` (k > 0) as a statement of its body
+ *  or as a tee its one way back tests last, steps on every pass that goes round, never past
+ *  the word (the read it adds to lies at least k under the word's top), so a pass that goes
+ *  round takes one more of the values its read holds, and one pass more may leave before the step. */
+export function loopTrips(loop, av) {
+  const label = loop[1]
+  if (!isArr(loop) || loop[0] !== 'loop' || typeof label !== 'string') return Infinity
+  let i = 2
+  while (isArr(loop[i]) && HEADER.has(loop[i][0])) i++
+  const body = loop.slice(i), last = body[body.length - 1]
+  if (!isArr(last) || (last[0] !== 'br' && last[0] !== 'br_if') || last[1] !== label) return Infinity
+  let backs = 0
+  const count = (n) => {
+    if (!isArr(n)) return
+    if ((n[0] === 'br' || n[0] === 'br_if') && n[1] === label) backs++
+    else if (n[0] === 'br_table' && n.includes(label)) backs += 2
+    for (let j = 1; j < n.length; j++) count(n[j])
+  }
+  count(loop)
+  if (backs !== 1) return Infinity
+  // the steps: statements of the body, and a tee the way back compares
+  const steps = []
+  const step = (n) => { const s = isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && stepOf(n[1], n[2]); return s && s.op === 'i32.add' && !s.swapped && s.by > 0 ? n : null }
+  for (const s of body.slice(0, -1)) if (isArr(s) && s[0] === 'local.set' && step(s)) steps.push(s)
+  if (last[0] === 'br_if') {
+    let c = last[last.length - 1]
+    if (isArr(c) && c[0] === 'i32.eqz') c = c[1]
+    if (isArr(c) && c.length === 3 && (INT_CMP[c[0]] || UNSIGNED_CMP[c[0]]) && c[0].startsWith('i32.')) for (const o of [c[1], c[2]]) if (isArr(o) && o[0] === 'local.tee' && step(o)) steps.push(o)
+  }
+  let trips = Infinity
+  for (const s of steps) {
+    if (writesOf(loop, s[1]) !== 1) continue
+    const r = av.get(s[2][1]), by = wordOf(s[2][2])
+    if (!r || r.of || !(r.lo >= I32.lo) || !(r.hi + by <= I32.hi)) continue
+    trips = Math.min(trips, Math.floor((r.hi - r.lo) / by) + 2)
+  }
+  return trips
+}
+
+/** Tag each read of an f64 local or parameter of `fn` with the interval the walk holds it
+ *  to there (`node.range`, `{ lo, hi }`), which ir/numeric.js f64Range reads where a NaN
+ *  converts as a number does (the interval admits one); none where the walk does not follow
+ *  the function. A clamp is a guarded write: after `if (v > K) v = K; else if (v < L) v = L`
+ *  the local lies in [L, K] or is NaN, where every definition-based range sees three writers.
+ *  The tags describe the tree as it stands: `clearFlowRanges` drops them. */
+export function tagFlowRanges(fn, bodyStart) {
+  // (a read the tags serve is one the emitter converts or compares as a Number)
+  const facts = intRanges(fn, bodyStart, null, null, true, true)
+  if (!facts) return
+  for (const [name, list] of facts.reads) {
+    if (facts.types.get(name) !== 'f64') continue
+    for (const [n] of list) {
+      const v = n[0] === 'local.get' ? facts.av.get(n) : null
+      if (v && !v.of && v.lo <= v.hi) n.range = { lo: v.lo, hi: v.hi }
+    }
+  }
+}
+
+/** Drop every flow tag: the tags describe the tree as it was when tagged. */
+export function clearFlowRanges(fn) {
+  const w = n => {
+    if (!isArr(n)) return
+    if (n[0] === 'local.get') { if (n.range) n.range = null; return }
+    for (let i = 1; i < n.length; i++) w(n[i])
+  }
+  w(fn)
 }

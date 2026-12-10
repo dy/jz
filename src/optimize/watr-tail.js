@@ -821,8 +821,9 @@ export const TAIL = [
   ['inlineTiny', (t, cfg) => {
     if (t.watrOpts) t.time('inlineTiny', () => inlineTiny(t.m, { pin: t.watrOpts.pin, max: cfg.tinyNodes ?? 0, loop: cfg.loopNodes ?? 90, kernel: cfg.kernelNodes ?? 300, user: t.user }))
   }],
-  ['unsignedDivision', (t) => { t.time('unsignedDivision', () => unsignedDivision(t.m)) }],
-  ['constBases', (t) => { t.time('constBases', () => constBases(t.m)) }],
+  // (the intervals it solves hold for the step after it: a renamed division keeps its value)
+  ['unsignedDivision', (t, cfg, x) => { x.ranges = new Map(); t.time('unsignedDivision', () => unsignedDivision(t.m, x.ranges)) }],
+  ['constBases', (t, cfg, x) => { t.time('constBases', () => constBases(t.m, x.ranges)) }],
   ['poolFloats', (t) => { t.time('poolFloatConstants', () => poolFloatConstants(t.m)) }],
   ['loopPasses', (t) => { t.time('loopPasses', () => loopPasses(t.m, { user: t.user })) }],
   ['splitFuncs', (t, cfg) => { t.time('splitFuncs', () => splitFuncs(t.m, { fnMin: cfg.splitFn, fnTo: cfg.splitTo, armMin: cfg.splitArm })) }],
@@ -847,7 +848,7 @@ export function watrTail(module, cfg, {
   funcCount = 0, boundaryPins = [], time = (n, f) => f(), targetProfile,
   lazyDataSpans = [], staticDataSpan = null, dataRecords = null, callsNothing = null, noSimd = false, userFuncs = null, kept = null, keptCheck = false,
 } = {}) {
-  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck }
+  const x = { funcCount, boundaryPins, targetProfile, lazyDataSpans, staticDataSpan, dataRecords, callsNothing, noSimd, kept, keptCheck, ranges: null }
   // (an export's boundary wrapper, `$name$exp` (compile/boundary-wrap.js), is the program's own:
   // the body it calls once is inlined there)
   const user = name => !!userFuncs?.has(name.slice(1)) || name.endsWith('$exp') && !!userFuncs?.has(name.slice(1, -4))

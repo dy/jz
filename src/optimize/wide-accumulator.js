@@ -32,7 +32,7 @@
  * f64 value restored, so an accumulator that outgrows 2⁵³ (where JS rounds)
  * continues under f64 semantics from that point: no trip-count proof, and
  * zero-trip loops, early exits and any trip count behave as before. A loop
- * whose passes a counter bounds (optimize/word-ranges.js loopTrips: `i = i + 1`
+ * whose passes a counter bounds (optimize/int-range.js loopTrips: `i = i + 1`
  * on every way round, within the interval its test holds it to) needs no
  * header: T passes of steps of magnitude D (a literal's, 2³¹ for an int32, 2³²
  * for a uint32) move the carrier by at most T·D, so an entry within 2⁵³ − T·D
@@ -52,7 +52,7 @@
 import { findBodyStart, cloneIR } from '../ir.js'
 import { walkAst } from '../ast.js'
 import { int32Operand, guardedInt32Operand } from '../ir/numeric.js'
-import { wordRanges, loopTrips } from './word-ranges.js'
+import { intRanges, loopTrips } from './int-range.js'
 import { IR_FULL, irSize, kernelLoopIR } from '../growth.js'
 
 const isArr = Array.isArray
@@ -144,7 +144,7 @@ export function wideAccumulator(fn) {
   }
   // (the passes each loop runs, as the function stands before any loop is versioned)
   let ranges
-  const trips = (loop) => (ranges ??= wordRanges(fn) || false) ? loopTrips(loop, ranges) : Infinity
+  const trips = (loop) => (ranges ??= intRanges(fn, bodyStart, null, null, false, true)?.av || false) ? loopTrips(loop, ranges) : Infinity
   // the labels of the function's blocks of no result: where a branch out may go after the restore
   // (a label named twice could be another construct where a branch resolves it)
   const plainBlocks = new Set(), named = new Set(), twice = new Set()

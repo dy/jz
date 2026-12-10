@@ -10,10 +10,13 @@
  * the window, are such dividends; so is a counter's remainder (`i % 9` with
  * `i >= 0`), a byte (`load8_u`), a masked or right-shifted word.
  *
- * The intervals are the function's own (optimize/int-range.js), read once a
- * function holds a signed division whose divisor may be positive; a dividend or
- * divisor they do not bound stays signed. It runs after watr, on every division
- * the passes before it emitted, the vectorizer's epilogues among them.
+ * The intervals are the function's own (optimize/int-range.js, a word's bound
+ * resting at the literals its loop tests first), read once a function holds a
+ * signed division whose divisor may be positive; a dividend or divisor they do
+ * not bound stays signed. It runs after watr, on every division the passes
+ * before it emitted, the vectorizer's epilogues among them. A renamed division
+ * keeps its value, and so does every other node: what it solved (`solved`,
+ * function to facts) holds for constBases after it.
  *
  * @module optimize/unsigned-div
  */
@@ -26,8 +29,8 @@ const HEAD = new Set(['export', 'type', 'param', 'result', 'local'])
 const notPositive = (d) => isArr(d) && (d[0] === 'i32.const' || d[0] === 'i64.const') && !(Number(d[1]) > 0)
 
 /** Make each signed division or remainder of `module`'s functions whose operands the intervals
- *  prove non-negative and positive the unsigned one. */
-export function unsignedDivision(module) {
+ *  prove non-negative and positive the unsigned one; `solved` takes each function's facts. */
+export function unsignedDivision(module, solved = null) {
   if (!isArr(module)) return module
   for (const fn of module) {
     if (!isArr(fn) || fn[0] !== 'func') continue
@@ -40,7 +43,8 @@ export function unsignedDivision(module) {
     if (!sites.length) continue
     let k = 2
     while (isArr(fn[k]) && HEAD.has(fn[k][0])) k++
-    const facts = intRanges(fn, k)
+    const facts = intRanges(fn, k, null, null, false, true)
+    solved?.set(fn, facts)
     if (!facts) continue
     for (const n of sites) {
       const x = facts.av.get(n[1]), y = facts.av.get(n[2])

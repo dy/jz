@@ -1,6 +1,6 @@
 // Integers kept as words: ToInt32 and division lowering, the integer narrowing and
 // its range facts, conversions the peephole folds, charCodeAt and single-character
-// reads, and the intervals wordRanges computes.
+// reads, and the intervals the engine gives words (optimize/int-range.js).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, levels, belowOpt, ownedLevels } from './_matrix.js'
@@ -9,7 +9,8 @@ import { lowerToInt32Tails } from '../src/optimize/peephole.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { peelNarrowConv } from '../src/optimize/vectorize/lift.js'
-import { wordRanges, loopTrips } from '../src/optimize/word-ranges.js'
+import { intRanges, loopTrips } from '../src/optimize/int-range.js'
+import { findBodyStart } from '../src/ir.js'
 import { foldWords, funcWat, run, oracle, jz, compile } from './util.js'
 import { parse, loopCount, count, walk } from '../scripts/wat-probe.mjs'
 import { findFunc, exactToInt32 } from './_optimizer.js'
@@ -1026,9 +1027,22 @@ test('a flag of literals: a write nested in another write\'s value is a write of
   for (const optimize of levels(0, 2, 'speed')) is(run(src, { optimize }).main(), 2, `at ${optimize}`)
 })
 
-// The interval each i32 value holds where it is computed (optimize/word-ranges.js),
+// The interval each i32 value holds where it is computed (optimize/int-range.js),
 // read off control flow: a counter under its loop test, a mask, a byte; a sum a word
-// could wrap in has none.
+// could wrap in has none. `wordRanges` is the engine's intervals of the words alone:
+// an i32 operator's, a comparison's, a read or tee of an i32 local's, `{ lo, hi }`, a
+// word nothing bounds (any word) left out.
+const WORD_LOCAL = new Set(['local.get', 'local.tee'])
+const wordRanges = (fn) => {
+  const facts = intRanges(fn, findBodyStart(fn), null, null, false, true)
+  if (!facts) return null
+  const out = new Map()
+  for (const [n, v] of facts.av) {
+    const op = n[0], word = WORD_LOCAL.has(op) ? facts.types.get(n[1]) === 'i32' : /^i32\.(?!store)|^(i64|f32|f64)\.(eqz?|ne|[lg][te]_?[su]?)$/.test(op)
+    if (word && v && !v.of && !(v.lo <= -2147483648 && v.hi >= 2147483647)) out.set(n, { lo: Math.max(v.lo, -2147483648), hi: Math.min(v.hi, 2147483647) })
+  }
+  return out
+}
 const WORD_KERNELS = [
   // an insertion sort: a counter stepped down past zero, `a[j + 1]` at j = -1
   `export let f = () => {
@@ -1159,7 +1173,7 @@ test('wordRanges: a write costs a run of locals, not every local of the function
   is(r.get(mid), { lo: 7, hi: 3000 & 255 }, 'one in the middle')
   is(r.get(last), { lo: 7, hi: (N - 1) & 255 }, 'the last')
   // (the parameter each test bounds on either side: the two arms joined, any word again)
-  is(r.get(unset), { lo: -2147483648, hi: 2147483647 }, 'a parameter the arms bound apart holds any word after them')
+  is(r.get(unset) ?? null, null, 'a parameter the arms bound apart holds any word after them')
   ok(ms < 2000, `${N} locals written under ${N} tests: ${ms.toFixed(0)} ms`)
 })
 

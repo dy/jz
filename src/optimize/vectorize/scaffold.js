@@ -95,7 +95,7 @@ export function simdBound(iv, bound, lanes, overread = 0, dir = 1) {
     // Counting down to the low end `bound`, inclusive: a strip runs while its lane base, W − 1
     // below the counter (simdLoop), is at the low end or above it (an iteration above it with
     // an over-read of one), so the limit is one below that, a word the base's interval starts
-    // past (optimize/word-ranges.js: an address at the base folds its array, const-bases.js).
+    // past (optimize/int-range.js: an address at the base folds its array, const-bases.js).
     // The strips stop where the iterations left are fewer than W, in the loop's last ones. A
     // base steps W below the last strip's: a low end within W of the lowest word wraps it,
     // and a counter within W − 1 of it has no base, so no strip runs there (shut).

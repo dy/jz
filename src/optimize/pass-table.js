@@ -229,8 +229,9 @@ export const PASSES = [
   P('pairTests', 'tail', '+pairTests', { takes: 'noSimd' }),
   P('shortAnds', 'tail', '+shortAnds', { after: [['pairTests', 'the tests it runs two to a vector are joined ones']], takes: 'userFuncs' }),
   P('inlineTiny', 'tail', '+inlineTiny', { after: [['searchLoops', 'after the passes that read the runtime\'s calls by name']], takes: 'watrOpts userFuncs' }),
-  P('unsignedDivision', 'tail', 'unsignedDivision', { after: [['inlineTiny', 'every division, the inlined helpers\' among them']] }),
-  P('constBases', 'tail', 'constBases', { after: [['inlineTiny', 'the inliner\'s constant arguments'], ['unsignedDivision', 'the passes that read an address as written']] }),
+  P('unsignedDivision', 'tail', 'unsignedDivision', { after: [['inlineTiny', 'every division, the inlined helpers\' among them']],
+    makes: 'ranges', why: 'the intervals it solves a function to, which its renames keep: valid until a step after it rewrites a value' }),
+  P('constBases', 'tail', 'constBases', { after: [['inlineTiny', 'the inliner\'s constant arguments'], ['unsignedDivision', 'the passes that read an address as written, and its solves']], takes: 'ranges' }),
   P('poolFloats', 'tail', '+poolFloats', {
     after: [['forwardChecked', 'the float literals the passes before it read as constants'], ['guardExtremes', 'a running extreme\'s canonicalization reads its NaN as a literal'], ['pairTests', 'the same'], ['constBases', 'the same']] }),
   P('loopPasses', 'tail', '+loopPasses', { after: [['inlineTiny', 'an inliner would splice a pass back into the function that runs once']], takes: 'userFuncs' }),
