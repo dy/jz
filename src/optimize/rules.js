@@ -266,11 +266,14 @@ const named = (...names) => ROWS.filter(r => names.includes(r[0]))
 /** fusedRewrite's walk, at every node. */
 export const WALK = rulesOf(named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
   'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-shl', 'shl-add', 'shl-add-left',
-  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'mul-one', 'mul-one-left', 'div-one', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
+  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** The walk outside the runtime's own tag-test bodies. */
 export const HELPERS = rulesOf(named('ptr-type', 'ptr-aux', 'is-null', 'is-nullish'))
-/** foldWrappedWords, before watr and after it: the words, and the ones its propagation set beside an operator. */
-export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u', 'mul-one', 'mul-one-left', 'div-one'))
+/** foldWrappedWords, before watr and after it. */
+export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u'))
+/** foldWrappedWords after watr alone: the ones its propagation set beside an operator (ahead of watr the fold
+ *  leaves a literal spelled as the source spelled it, which watr's pool of constants counts apart from its own). */
+export const ONES = rulesOf(named('mul-one', 'mul-one-left', 'div-one'))
 /** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
 export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */

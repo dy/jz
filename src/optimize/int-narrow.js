@@ -25,7 +25,7 @@
 
 import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, LIMIT } from './int-range.js'
 import { int32 } from '../static.js'
-import { rewriteBy, WORDS } from './rules.js'
+import { rewriteBy, WORDS, ONES } from './rules.js'
 
 const isArr = Array.isArray
 const RESULT = n => isArr(n) && n[0] === 'result' ? n[1] : null
@@ -264,7 +264,7 @@ const roundedWide = (n) => {
   const c = converted(bits[1][1])
   return c ? [c[0] === 'f64.convert_i32_u' ? 'i64.extend_i32_u' : 'i64.extend_i32_s', c[1]] : null
 }
-export function foldWrappedWords(module) {
+export function foldWrappedWords(module, late = false) {
   if (!Array.isArray(module)) return module
   for (const fn of module) {
     if (!Array.isArray(fn) || fn[0] !== 'func') continue
@@ -278,7 +278,7 @@ export function foldWrappedWords(module) {
       // (a word rounded back stored as a word: the low word of the i64 is the word; truncated, a word is itself)
       if (n[0] === 'i64.store32') { const w = roundedWord(n[n.length - 1]); if (w) return ['i32.store', ...n.slice(1, -1), w] }
       // (a word truncated is itself, a literal word converted the literal Number: the table's rows, optimize/rules.js)
-      const r = rewriteBy(WORDS, n)
+      const r = rewriteBy(WORDS, n) ?? (late ? rewriteBy(ONES, n) : null)
       if (r !== null) return r
       if (n[0] === 'i64.sub') return roundedWide(n) ?? n
       if (n[0] !== 'i32.wrap_i64') return n

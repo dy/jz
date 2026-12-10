@@ -777,7 +777,7 @@ export const TAIL = [
   // (again, over what the optimizer's propagation and the truncation's lowering brought together:
   // a word converted to a Number and rounded back is the word; a flag of literals, read as the
   // optimizer leaves it, against literals, is a word)
-  ['foldWrappedWords.late', (t) => { foldWrappedWords(t.m) }],
+  ['foldWrappedWords.late', (t) => { foldWrappedWords(t.m, true) }],
   ['narrowFlagLocals', (t) => { for (const n of t.m) narrowFlagLocals(n) }],
   // (again, over what the optimizer's propagation brought together: a byte bound to a name beside the bytes after it)
   ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],

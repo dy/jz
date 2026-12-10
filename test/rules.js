@@ -53,7 +53,8 @@ test('rules: a ternary of a Boolean and a Number under a constant condition, com
 test('rules: a product by a one that a store left is the value', () => {
   // a transform composed into one array, its last row 0 and 1, then multiplied: the stores are forwarded
   // into the products, and `x * 1` is x (the mul-one rows, where watr's propagation set the one beside
-  // the operator). `x * 0` stays: NaN, the infinities and the zero's sign keep it
+  // the operator). `x * 0` stays: NaN, the infinities and the zero's sign keep it. At the speed tier:
+  // below it watr's pool of constants has taken the literal into a global before the fold runs
   const src = `const compose = (te, x, y) => { te[0] = x; te[1] = y; te[2] = 0; te[3] = 1 }
   const mul = (out, a, b) => { const a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3]
     out[0] = a0 * b0 + a2 * b1; out[1] = a1 * b0 + a3 * b1; out[2] = a0 * b2 + a2 * b3; out[3] = a1 * b2 + a3 * b3 }
@@ -63,8 +64,8 @@ test('rules: a product by a one that a store left is the value', () => {
     return s }`
   for (const optimize of CONFIGS) for (const args of [[9, 1.5, 0.5], [9, -0, -0], [3, NaN, 1], [3, Infinity, -Infinity], [5, 2, 0]]) agree(src, 'f', args, { optimize })
   if (onKernel()) return
-  // (a float literal of the module stands in a global of its own: a one is the literal or a read of that global)
-  for (const optimize of [2, 'speed']) {
+  // (a float literal of the module may stand in a global of its own: a one is the literal or a read of that global)
+  for (const optimize of ['speed']) {
     const tree = parse(src, optimize), ones = new Set()
     const lit = (n) => Array.isArray(n) && n[0] === 'f64.const' && Number(n[1]) === 1
     for (const g of tree) if (Array.isArray(g) && g[0] === 'global' && g[2] === 'f64' && lit(g[3])) ones.add(g[1])
