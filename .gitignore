@@ -162,3 +162,5 @@ examples/threejs-math/three/
 /.playwright-mcp
 /.vscode
 *.swf
+# scripts/work.mjs: one day's count of executed operators, written on demand
+bench/work.json
