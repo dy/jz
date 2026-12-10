@@ -173,5 +173,8 @@ test('wide accumulator: a counted loop from a literal carries its sum alone', ()
   ok(/i64\.add/.test(pw) && !/\$__to_int32/.test(pw), 'the sum adds as an integer and stores its low word')
   is((pw.match(/\(loop /g) || []).length, 3, 'no loop as written beside the copy')
   const tk = funcWat(compile(tokens, { optimize: 'speed', wat: true }), 'f')
-  ok(/i64\.add \(local\.get \$[^\s)]*__wa\d+\) \(i64\.const 1\)/.test(tk), 'the token count steps as an integer')
+  // (a count no word of which the loop reads, its passes counted: its f64 update is exact as it stands, and
+  // the carrier would only reshape the loop, which watr then rotates; tokenizer's scan ran 0.78 of its time on
+  // x64 with it, its rotated loop as slowly with the f64 count as with the carrier)
+  ok(!/__wa\d+/.test(tk), 'the token count, read after its loop alone, is left as it is')
 })

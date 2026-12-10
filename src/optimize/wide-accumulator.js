@@ -217,7 +217,7 @@ export function wideAccumulator(fn) {
     if (!names.length) return
     const wide = new Map(names.map(name => [name, `$__wa${id++}`]))
     // Rewrite a clone: every read of a candidate must be its own update or sit under a sink.
-    let ok = true, sinkLeaves = 0, sinkMag = 0
+    let ok = true, sinks = 0, sinkLeaves = 0, sinkMag = 0
     const rejected = new Set()
     const dropped = new Map()   // guard temps whose only read was the select's re-read
     const accOf = (n) => !isArr(n) ? null
@@ -245,6 +245,7 @@ export function wideAccumulator(fn) {
         const name = accOf(v), t = name != null && intTree(v, name)
         if (t?.self) {
           if (e[0] === 'local.tee') dropped.set(e[1], (dropped.get(e[1]) ?? 0) + (plain ? 1 : 2))
+          sinks++
           sinkLeaves = Math.max(sinkLeaves, t.k)
           sinkMag = Math.max(sinkMag, t.mag)
           return mk32(v)
@@ -264,7 +265,7 @@ export function wideAccumulator(fn) {
       for (const name of rejected) wide.delete(name)
       names = names.filter(name => wide.has(name))
       if (!names.length) return
-      rejected.clear(); dropped.clear(); sinkLeaves = 0; sinkMag = 0
+      rejected.clear(); dropped.clear(); sinks = 0; sinkLeaves = 0; sinkMag = 0
     }
     // A deleted tee may feed code after this loop. Only its own guard reads
     // may disappear; the census includes every read in the whole function.
@@ -277,6 +278,13 @@ export function wideAccumulator(fn) {
     // iteration tests.
     const growth = trips(orig) * Math.max(...names.map(name => mags.get(name)))
     const counted = growth + sinkMag < 2 ** 52
+    // Counted passes and no word read in the loop: the f64 updates are exact as they stand
+    // (an entry within 2⁵³ − growth stays an integer f64 holds), and the carrier would only
+    // reshape the loop: the block it enters by takes the loop's exit, which watr then rotates
+    // to a test at its foot. tokenizer's scan ran 0.78 of its time on x64 (EPYC 7763) without
+    // the carrier; on an M4 under TurboFan alone, its loop rotated with the f64 counter (no
+    // carrier) ran as slowly as with it, the carrier as an f64 in the rotated loop no faster.
+    if (counted && !sinks) return
     const C = counted ? 2 ** 53 - growth - sinkMag : 2 ** 53 - K * 2 ** 32, C64 = String(C), C64x2 = String(2 * C), Cf = C
     const exit = `$__wa${id++}x`, slow = `$__wa${id++}s`, done = `$__wa${id++}d`
     const relabel = (n) => {
