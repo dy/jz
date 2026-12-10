@@ -34,12 +34,15 @@ const TYPED_ELEM_BYTE_WIDTH = [1, 1, 2, 2, 4, 4, 4, 8]
  *  its element width (its length word and the word at 0 no allocation takes
  *  aside), where that fits a signed word: two bytes or more. Null otherwise. */
 export const typedLengthCap = (name, raw = typedCtorRawOf(name)) => {
-  if (raw == null) return null
-  const code = TYPED_ELEM_CODE[typedCtorName(raw)]
-  const width = code != null ? TYPED_ELEM_BYTE_WIDTH[code] : null
+  const width = typedElemWidth(name, raw)
   if (width == null) return null
   const cap = Math.floor((0x100000000 - 16) / width)
   return cap <= 0x7fffffff ? cap : null
+}
+/** The bytes an element of the typed array this name holds takes, or null. */
+export const typedElemWidth = (name, raw = typedCtorRawOf(name)) => {
+  const code = raw == null ? null : TYPED_ELEM_CODE[typedCtorName(raw)]
+  return code != null ? TYPED_ELEM_BYTE_WIDTH[code] ?? null : null
 }
 export const typedCtorRawOf = (name) =>
   ctx.func?.localTypedElemsOverlay?.get(name) ?? ctx.func?.typedElem?.get(name) ?? ctx.scope?.globalTypedElem?.get(name) ?? null

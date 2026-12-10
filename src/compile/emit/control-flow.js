@@ -17,13 +17,13 @@ import {
 } from '../../ir.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
-import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift } from '../../static.js'
+import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift, typedElemWidth } from '../../static.js'
 import { loopFacts, counterRefinements, testRefinements } from '../loop-model.js'
 import {
-  MAX_NESTED_FOR_UNROLL, MAX_SMALL_FOR_UNROLL, SLOT_OPS, cloneWithSubst, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, containsNestedClosure, containsNestedLoop, exprType, idxKey, nestedSmallLoopBudget, smallConstForTripCount, versionableTypedNest, inBoundsArrIdx } from '../../type.js'
+  MAX_NESTED_FOR_UNROLL, MAX_SMALL_FOR_UNROLL, SLOT_OPS, cloneWithSubst, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, laneKernel, containsNestedClosure, containsNestedLoop, exprType, idxKey, nestedSmallLoopBudget, smallConstForTripCount, versionableTypedNest, inBoundsArrIdx } from '../../type.js'
 import { withControlFrame, withFinallyStack, withPendingLabel, withSchemaSpeculation } from '../flow-state.js'
 import { assignedOver, extractRefinements, inferSchemaBranch, mergeRefinement, withRefinements } from '../flow-types.js'
-import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
+import { plannedTypedStorageCtor, plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { representationCarryCopy } from '../representation-plan.js'
 import { emit, emitVoid, markDropped, provedPresent, toBool } from './dispatch.js'
 import { fuseProbeIf } from './fuse-probes.js'
@@ -301,6 +301,10 @@ function unrollSmallConstFor(init, cond, step, body) {
   }
   if (hasOwnBreakOrContinue(body) || containsNestedClosure(body) || containsDeclOf(body, name)) return null
   if (isReassigned(body, name)) return null
+  // A lane kernel stays a loop where the lane lift runs: it does the loop in trips / lanes
+  // operations, and copies are scalar rounds it cannot lift (decode-tta's filter, three
+  // 8-round loops over Int32Arrays, a tenth of its time copied out).
+  if (ctx.transform.optimize?.vectorizeLaneLocal && laneKernel(body, name, tripCount, a => typedElemWidth(a, plannedTypedStorageCtor(ctx, a)))) return null
   // Copies of a large body cost more than the loop they save: noise's four
   // octaves of an inlined perlin (444 nodes each) ran 3.6% faster rolled. A
   // copy is measured with its counter substituted: the index arithmetic over

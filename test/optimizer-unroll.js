@@ -50,6 +50,39 @@ test('small const-count for-loop unrolls', () => {
   is(main(), 30)
 })
 
+// A counted loop that is a lane kernel (a store at the counter, or one word folded across the
+// rounds, over typed elements at the counter alone) stays a loop where the lane lift runs: an
+// 8-round loop over Int32Arrays is two i32x4 operations, its copies eight scalar rounds. TTA's
+// adaptive filter (decode-tta) ran a tenth slower copied out. Where no lift runs it is copied.
+test('a small counted lane kernel stays a loop for the lane lift', () => {
+  const src = `const mk = () => ({ qm: new Int32Array(8), dx: new Int32Array(8), dl: new Int32Array(8), e: 0 })
+    const filter = (ch, v) => {
+      const { qm, dx, dl } = ch
+      if (ch.e < 0) for (let i = 0; i < 8; i++) qm[i] -= dx[i]
+      else if (ch.e > 0) for (let i = 0; i < 8; i++) qm[i] += dx[i]
+      let sum = 1 << 9
+      for (let i = 0; i < 8; i++) sum = sum + Math.imul(dl[i], qm[i]) | 0
+      dx[v & 7] = (v >> 30) | 1
+      dl[(v >> 3) & 7] = v
+      ch.e = v
+      return v + (sum >> 10) | 0
+    }
+    export let f = (n) => {
+      const ch = mk()
+      let h = 0, v = 12345
+      for (let r = 0; r < n; r++) { v = (Math.imul(v, 1103515245) + 12345) | 0; h = (h ^ filter(ch, (v >> 16) - 16384)) | 0 }
+      return h
+    }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const ex = run(src, { optimize })
+    for (const n of [0, 1, 2, 7, 300]) is(ex.f(n), host.f(n), `f(${n}) at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const body = funcWat(compile(src, { wat: true, optimize: 'speed' }), 'f')
+  for (const op of ['i32x4.add', 'i32x4.sub', 'i32x4.mul']) ok(body.includes(op), `${op}: the kernel's rounds run on lanes`)
+})
+
 test('small const-count for-loop respects optimize:false', () => {
   const wat = compile(`
     export const main = () => {

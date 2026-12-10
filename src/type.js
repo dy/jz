@@ -54,7 +54,7 @@ export {
 } from './type/canonical-bounds.js'
 export {
   MAX_SMALL_FOR_UNROLL, MAX_NESTED_FOR_UNROLL, containsNestedClosure, containsNestedLoop,
-  nestedSmallLoopBudget, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, smallConstForTripCount,
+  nestedSmallLoopBudget, containsDeclOf, containsKnownTypedArrayIndex, sumsTypedElements, laneKernel, smallConstForTripCount,
   isTerminator,
 } from './type/loop-unroll.js'
 export { exprType, isUnsignedI32Expr, wholeKey, wholeOrMissKey } from './type/expr-type.js'
