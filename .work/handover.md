@@ -2330,3 +2330,20 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c84 landing (2026-12-10)
+
+```
+694edada0 slp      optimize/pack-pairs.js `padded`, `localsOf`, `commit`; test/pack-pairs.js.
+                   Pushed as origin/probe/loops/slp. Deleted with its worktree.
+          id1      local, one commit on 0b5814905, the next landing: optimize/rules.js mul-one, mul-one-left, div-one
+                   (a product or a quotient by one is the value); test/rules.js.
+          s3       worktree only (an agent's), on 08030f0c5: the proposal's step S3, one WAT interval engine
+                   (word-ranges.js and flow-range.js deleted, their clients on int-range.js). Uncommitted, second round.
+          ab1      local and origin/probe/ablate/ab1, PROBE ONLY: scripts/ablate.mjs, each named pass off over the
+                   corpus's bytes, and over a case's time.
+          lp2      local and origin/probe/loops/lp2, PROBE ONLY: loop sets and hand-edited WAT pairs.
+          p12      worktree only (an agent's scratch): the pairs' sources and tools (the tools directory, p12).
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

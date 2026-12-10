@@ -8679,6 +8679,51 @@ Loop sets and hand-edited WAT pairs on a probe-only branch (origin/probe/loops/l
 
 On `16dfd97c2`. By hand: the core leg at the default level 8,085 pass; test262's language run 4,184 pass, no failure, no accepted negative; no listing moved; the landing check green against `08030f0c5` with no leg over its CPU budget (quick 910 of 982 CPU seconds, quick at level 3 armed 1,046 of 1,088). The audit test run without its fix fails ("b c a p" for "a c p b"). CI on the four commits (origin/probe/loops/c82): `test` 33 of 34 jobs green, `claims` red by its standing cause, the generated jobs with the two populations among the green; self-compile green in every job (the kernel, the bootstrap, the recursive check, the ten slices of the hosted suite), where the branch's first form was red in five; test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c84 landing: a lane left alone packs with the operator's identity, and entity leads the wasm producers (2026-12-10)
+
+One commit, the integrator's, on `0b5814905` (the land-c82 head): `694edada0`. Phase 11 (entity's gap) and the proposal's step S6 (a general superword rule), its first statement.
+
+### What it was
+
+The reference run left entity 1.303 behind the best wasm rival. The probe of land-c82's record named the cause: a record's step `const nvy = p.vy + g; p.x = p.x + p.vx * dt; p.y = p.y + nvy * dt; p.vy = nvy` packs its two position stores into one vector store (optimize/pack-pairs.js), and the multiplier's two lanes, a read of `vx` and the local `nvy`, have no common form, so they were set into the vector a lane at a time (`v128.load64_zero`, `f64x2.replace_lane`) beside a scalar path for `vy`. LLVM's superword pass gives the lane left alone the operator's identity and packs the pair.
+
+### What landed
+
+- **Two operands of no common form, one `op(v, k)` and the other a value `u`, are one operator over the two lanes** (optimize/pack-pairs.js `padded`): `u` is `op(u, e)` for the operator's right identity (`u + -0`, `u - 0`, `u * 1`, `u / 1`: `u` itself, -0 and the infinities included; `u + 0` is not), and the pairs (u, v) and (e, k) pack as the pass packs any pair, two reads of adjacent slots one `v128.load`.
+- **The operator's lane may be a local the list set earlier** (`localsOf`, `commit`): the vector is made where the local was set, the local reads its lane (`f64x2.extract_lane`, the scalar's bits), the pair reads the vector. Taken where the local's tree writes nothing and calls nothing, the local is written nowhere between, and `u` reads nothing the statements between write.
+- **Only as an operand of arithmetic** (`PADS_INTO`): the padded lane is never stored, never handed out of the vector, never under `f64.neg` or `f64.abs`, which keep a NaN's payload and so a boxed value's bits. Where `u` is a NaN the operator above yields a NaN whose payload the engine chooses with or without the padding, the pass's own bar.
+- The pass's cost test decides as it did, a local's vector counted at what it adds where the local is set.
+- test/pack-pairs.js: the forms run against the statements as written over memory holding -0, NaN and the infinities, bit for bit (a sum, a crossed product, a quotient and a difference beside bare reads; a local set between pairs); the controls (a bare read stored as it is, a bare read under a sign, the bare slot written between the local and the pair); a compiled kernel against Node at five levels. Two of its four cases fail with the rule taken out.
+
+### Measured
+
+- **entity on x64** (bench-probe 48519964163, an EPYC 7763, seven paired rounds against `0b5814905`): **0.861 of its time (11.35 ms against 13.16), 0.944 of rust-wasm, 0.949 of clang's wasm, 0.946 of clang's fast-math wasm.** Its step executes the Rust build's operators class for class (scripts/work.mjs: two vector loads a record where a vector load and two scalar loads, no scalar add, no pooled constant read; 151.0 million paid operators a timed run where 167.8).
+- Bytes: entity alone moves, 37 more at 'speed'.
+- With land-c76 and land-c83 this closes three of the six gaps the reference run left against the wasm producers (stdlib-gamma, munsell, entity).
+
+### The other gaps, probed further on x64
+
+On the probe-only branch of land-c82's record (loop-probe 48522132036 on an EPYC 9V45, 48523034121 on a Xeon 6975P-C, 48517874942 on an EPYC 7763), b over a of a hand-edited pair, three or four runs:
+
+- **threescene (1.420): no class of operators explains it.** The bench's own module with one class removed by hand: the pointers narrowed once where set 1.021 to 1.029 (slower); the reloads held in locals 0.985 to 1.005; the index and undefined checks a bound proves removed 1.040 to 1.044 (slower); a field's undefined test and its store's NaN canonicalization removed 0.981 to 0.991; the pooled float constants as literals 0.974 to 0.984; the four products by a forwarded 1 folded 0.974 to 0.977 (the next landing); the parent's sixteen reads moved to their uses, the Rust order, 0.973 to 0.979. Together under a tenth of a gap of four tenths.
+- **entity's record alignment**: records at 32 mod 64 in place of 16: 1.015, 1.080, 0.941, 1.031. Nothing.
+- **sosfilter: the order's effect flips by processor.** optimize/issue-order.js extended to runs within a loop's body with reads of memory as values reordered the cascade written out a section at a time, and it ran 1.8% slower on the EPYC 7763 the pass's model was fitted on; and on that processor the three spellings of land-c82's record time 11.20, 10.32 and 11.92: the outputs-first order, the fastest on the three other processors, is the slowest. No rule; the extension is not landed.
+- So sosfilter, tokenizer and the rest of threescene have no cause in the operators jz emits that these pairs could isolate. What is left is what the engine makes of each function on x64 (which values it keeps in registers, where it places the code), and whether jz's own rewrites cost there: the next measurement switches each pass off a case and times it (a probe tool, in work).
+
+### The self-compile case on x64
+
+Owed by land-c75's and land-c82's records: bench-probe 48504795363 on the land-c82 commits, seven paired rounds: jz's wasm 365.4 ms, V8 310.5 ms, 1.168, parity ok, 1,930 MB peak resident against 478. After land-c74 it stood at 1,022.7 ms against 466.1 (2.19), and trapped before it. The probe's base lane skips this case, so the effect of land-c82's staged operators alone was not isolated.
+
+### Not done
+
+- A non-constant increment (`p.vy + g`, `g` a parameter): the pair of the identity and `g` costs a splat and a lane set at every record, the cost test ties and the rule does not apply; the rival builds that vector once outside the loop, and nothing in jz hoists an invariant vector that is no constant.
+- Slots that are not adjacent, and fields read through an undefined test or stored through NaN canonicalization, pack by neither form.
+- Fresh locals: this pass declares its vector locals by a helper of its own, as about a dozen passes do theirs. One helper for a WAT function's locals is a step of the structure work, not taken here.
+
+### The check
+
+On `694edada0` (the commit as tested, `2e32436d0`, rebased over three records of the lane, results files). By hand: the core leg at the default level 8,086 pass; no listing moved; the landing check green against `0b5814905` in 7.6 minutes, no leg over its CPU budget; two of the test's four cases fail with the rule taken out (the writing agent's run; the pass's three test files 22 of 22 here). CI on the commit (origin/probe/loops/slp): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. The lane after land-c82 and land-c83 (contact 48516997412): Are We Fast Yet 1.752 over 14 (1.719 before, jz's own times unmoved: cd 134.4 ms, storage 85.5, havlak 312.5; V8's moved), the first shootout set 0.615, the second 2.812, all 1.396 over 29. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

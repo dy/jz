@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pack a lane left alone beside an operator's lane as the operator with its identity (src/optimize/pack-pairs.js): a record's velocity stepped in one field beside both positions is two vector loads and no scalar path. entity runs at 0.861 of its time on x64, ahead of the Rust and C wasm builds.
 - Two generated populations against Node (test/memory-population.js, test/effects-population.js), in CI's generated suite: programs whose loops make, keep and drop values under the memory method, plain and under the compaction's stress form; and programs whose every operand logs its evaluation.
 - Evaluate both operands of `- * / % ** & | ^ << >> >>>` before converting either (src/compile/emit/dispatch.js, src/compile/emit/assignment.js): the left operand's `valueOf` ran before a getter, a call or an assignment on the right, at every level.
 - `delete box.c[k]` on a local record compiles (src/compile/emit/dispatch.js): it was refused as "'box' is not in scope".
