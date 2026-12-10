@@ -57,6 +57,8 @@
  *
  * @module optimize/ring-laps
  */
+import { wordOf } from './address.js'
+import { readLoop } from './vectorize/addr-model.js'
 import { nodeEqual } from '../ast.js'
 
 const isArr = Array.isArray
@@ -69,7 +71,6 @@ const LABELED = new Set(['block', 'loop', 'if', 'try', 'try_table'])
 // the loop's own exit tests: below the bound, signed or not, or short of it
 const EXIT_CMP = new Set(['i32.lt_s', 'i32.lt_u', 'i32.ne'])
 
-const constOf = (n) => isArr(n) && n[0] === 'i32.const' && n.length === 2 && Number.isInteger(Number(n[1])) ? Number(n[1]) | 0 : null
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const typed = (n) => n.slice(2, 4).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))
 const getOf = (n, x) => isArr(n) && n[0] === 'local.get' && n[1] === x && n.length === 2
@@ -84,7 +85,7 @@ const size = (n) => isArr(n) ? n.reduce((s, c) => s + size(c), 1) : 0
 const g = (x) => ['local.get', x], k = (v) => ['i32.const', String(v)]
 
 /** `x + 1`, either order. */
-const plusOne = (e, x) => isArr(e) && e[0] === 'i32.add' && e.length === 3 && (getOf(e[1], x) && constOf(e[2]) === 1 || getOf(e[2], x) && constOf(e[1]) === 1)
+const plusOne = (e, x) => isArr(e) && e[0] === 'i32.add' && e.length === 3 && (getOf(e[1], x) && wordOf(e[2]) === 1 || getOf(e[2], x) && wordOf(e[1]) === 1)
 /** The one value an arm (`then`/`else`) yields, or null. */
 const armValue = (a, tag) => isArr(a) && a[0] === tag && a.length === 2 ? a[1] : null
 const tee = (n) => isArr(n) && n[0] === 'local.tee' && n.length === 3 && typeof n[1] === 'string' ? n : null
@@ -109,13 +110,13 @@ const ringOf = (e, p) => {
     return { m, temps: [t[1], s[1]], signed: false }
   }
   if ((e[0] === 'i32.rem_s' || e[0] === 'i32.rem_u') && e.length === 3 && plusOne(e[1], p)) {
-    const v = constOf(e[2])
+    const v = wordOf(e[2])
     if (v !== null) return v > 0 ? { m: e[2], temps: [], signed: false } : null
     return isArr(e[2]) && e[2][0] === 'local.get' && e[2].length === 2 ? { m: e[2], temps: [], signed: e[0] === 'i32.rem_s' } : null
   }
   // a mask of 2^j - 1 slots: (p + 1) & k
   if (e[0] === 'i32.and' && e.length === 3) {
-    const v = plusOne(e[1], p) ? constOf(e[2]) : plusOne(e[2], p) ? constOf(e[1]) : null
+    const v = plusOne(e[1], p) ? wordOf(e[2]) : plusOne(e[2], p) ? wordOf(e[1]) : null
     if (v !== null && v > 0 && (v & (v + 1)) === 0) return { m: k((v + 1) | 0), temps: [], signed: false }
   }
   // a reset where the step reaches the size: `t == m ? 0 : t`, or `t != m ? t : 0`, `t < m ? t : 0`, t the step
@@ -125,14 +126,14 @@ const ringOf = (e, p) => {
     // the step: teed once, in the operand evaluated first that holds it, and read back after; or written out each time
     const teeOf = (n) => tee(n) ?? (isArr(n) && n[0] === 'i32.sub' && n.length === 3 ? tee(n[1]) : null)
     const t = teeOf(x) ?? tee(y), T = t && plusOne(t[2], p) ? t[1] : null
-    if (t && (!T || t !== teeOf(x) && constOf(x) !== 0)) return null
+    if (t && (!T || t !== teeOf(x) && wordOf(x) !== 0)) return null
     const stepped = (n) => T ? n === t || getOf(n, T) : plusOne(n, p)
     const m = stepped(c[1]) ? c[2] : (op === 'i32.eq' || op === 'i32.ne') && stepped(c[2]) ? c[1] : null
     if (!m) return null
     // (0, or the step less the size, which is 0 where the step reaches it)
-    const zero = (n) => constOf(n) === 0 || isArr(n) && n[0] === 'i32.sub' && n.length === 3 && stepped(n[1]) && same(n[2], m)
+    const zero = (n) => wordOf(n) === 0 || isArr(n) && n[0] === 'i32.sub' && n.length === 3 && stepped(n[1]) && same(n[2], m)
     const wraps = op === 'i32.eq' || op === 'i32.ge_s' || op === 'i32.ge_u', stays = op === 'i32.ne' || op === 'i32.lt_s' || op === 'i32.lt_u'
-    const v = constOf(m)
+    const v = wordOf(m)
     // (a constant size is positive; any other the plan asks to be a local the loop leaves alone)
     if ((wraps ? zero(x) && stepped(y) : stays && stepped(x) && zero(y)) && (v === null || v > 0))
       return { m, temps: T && T !== p ? [T] : [], signed: v === null && (op === 'i32.lt_s' || op === 'i32.ge_s') }
@@ -149,9 +150,9 @@ const ringStep = (s) => {
   if (!isArr(s) || s[0] !== 'if' || s.length !== 3 || !isArr(s[1]) || s[1].length !== 3 || !isArr(s[2]) || s[2][0] !== 'then' || s[2].length !== 2) return null
   const c = s[1], t = tee(c[1]), w = s[2][1]
   if (!t || !plusOne(t[2], t[1]) || (c[0] !== 'i32.eq' && c[0] !== 'i32.ge_s' && c[0] !== 'i32.ge_u')) return null
-  const p = t[1], m = c[2], v = constOf(m)
+  const p = t[1], m = c[2], v = wordOf(m)
   if (!isArr(w) || w[0] !== 'local.set' || w.length !== 3 || w[1] !== p) return null
-  const zero = constOf(w[2]) === 0 || isArr(w[2]) && w[2][0] === 'i32.sub' && w[2].length === 3 && getOf(w[2][1], p) && same(w[2][2], m)
+  const zero = wordOf(w[2]) === 0 || isArr(w[2]) && w[2][0] === 'i32.sub' && w[2].length === 3 && getOf(w[2][1], p) && same(w[2][2], m)
   if (!zero || v !== null && v <= 0) return null
   return { p, m, temps: [], signed: v === null && c[0] === 'i32.ge_s' }
 }
@@ -161,7 +162,7 @@ const wrapOf = (s, p) => {
   if (!isArr(s) || s[0] !== 'if' || s.length !== 3 || !isArr(s[2]) || s[2][0] !== 'then') return null
   const c = s[1]
   const zero = isArr(c) && (c[0] === 'i32.eqz' && c.length === 2 && getOf(c[1], p) ||
-    c[0] === 'i32.eq' && c.length === 3 && (getOf(c[1], p) && constOf(c[2]) === 0 || getOf(c[2], p) && constOf(c[1]) === 0))
+    c[0] === 'i32.eq' && c.length === 3 && (getOf(c[1], p) && wordOf(c[2]) === 0 || getOf(c[2], p) && wordOf(c[1]) === 0))
   return zero ? s[2].slice(1) : null
 }
 
@@ -180,12 +181,11 @@ const rewriteFunc = (fn) => {
   const plan = (L) => {
     const lab = label(L)
     if (!lab || typed(L) || size(L) > MAX_NODES) return null
-    const S = L.slice(2), back = S[S.length - 1]
-    if (!isArr(back) || back[0] !== 'br_if' || back.length !== 3 || back[1] !== lab) return null
-    const test = back[2], ti = EXIT_CMP.has(test?.[0]) && test.length === 3 ? tee(test[1]) : null
-    if (!ti || !plusOne(ti[2], ti[1])) return null
-    const i = ti[1], N = test[2]
-    const invariant = (n) => constOf(n) !== null || isArr(n) && n[0] === 'local.get' && n.length === 2 && !writes(L, n[1])
+    // the test at the bottom steps the counter by one in a tee on its left (addr-model.js readLoop)
+    const S = L.slice(2), lp = readLoop(L, 'left'), ct = lp?.test, st = lp?.step
+    if (!lp || lp.form !== 'bottom' || !EXIT_CMP.has(ct.op) || ct.flips || st?.at !== 'test' || st.op !== 'i32.add' || st.by !== 1) return null
+    const i = ct.counter, N = ct.bound
+    const invariant = (n) => wordOf(n) !== null || isArr(n) && n[0] === 'local.get' && n.length === 2 && !writes(L, n[1])
     if (!invariant(N) || getOf(N, i)) return null
     // the cursor: one statement steps it around its ring
     let at = -1, ring = null
@@ -223,7 +223,7 @@ const rewriteFunc = (fn) => {
     }
     S.slice(0, -1).forEach(scan)
     if (escapes) return null
-    return { L, S, at, i, N, p, m, ring, S2, W, op: test[0], lone }
+    return { L, S, at, i, N, p, m, ring, S2, W, op: ct.op, lone }
   }
 
   // the laps of a plan beside the loop as written

@@ -1,6 +1,7 @@
 import { nodeEqual as exprEq, nodeKey, walkAst } from '../../ast.js'
 import { LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
+import { wordOf } from '../address.js'
 
 export function isLocalGet(node, name) {
   return isArr(node) && node[0] === 'local.get' && (name == null || node[1] === name)
@@ -14,68 +15,107 @@ export function constNum(node) {
   return typeof v === 'number' ? v : (typeof v === 'string' ? parseInt(v, 10) : null)
 }
 
-// ---- A counted loop's step and exit test, as the emitter writes them ----------
+// ---- A counted loop: its counter, its step and its test ----------------------------
 //
-// The one reading of both for every recognizer and the legality: a recognizer asks which
-// forms it lifts of what these return, never matches a step or a test for itself.
+// The one reading of a loop's counter for every pass, before watr and in the tail after it
+// (where `i32.eqz` folds into the comparison, a loop tests at its bottom and its test may step
+// the counter in a tee): a pass asks which forms it takes of what these return, never matches a
+// step or a test for itself. Literals read as words (optimize/address.js wordOf).
 
-/**
- * A step of a counter: `(local.set $X (T.add (local.get $X) AMOUNT))` or `T.sub`, T i32
- * (AMOUNT an `i32.const` or a `local.get`) or f64 (an `f64.const`: a Number counter's step,
- * `x += 1.0`). Returns { name, by, amount, type, op }: `by` the constant step, signed (a
- * `sub` steps by −C), null for a local amount; `op` the add or sub as written. Else null.
- * The emitter writes `++i` so, and every source step of one reaches it as `++i`
- * (src/normalize.js).
- */
-export function readStep(stmt) {
-  if (!isArr(stmt) || stmt[0] !== 'local.set' || stmt.length !== 3) return null
-  const x = stmt[1], v = stmt[2]
-  if (!isArr(v) || v.length !== 3 || !isLocalGet(v[1], x)) return null
-  const amount = v[2]
+/** The step of local `x` value `v` computes: `(T.add (local.get $x) AMOUNT)` or `T.sub`, T i32 (AMOUNT
+ *  an `i32.const` or a `local.get`) or f64 (an `f64.const`), or an add the other way round (`swapped`).
+ *  { name, by, amount, type, op, swapped }: `by` the constant step, signed, null for a local amount. */
+export function stepOf(x, v) {
+  if (!isArr(v) || v.length !== 3 || typeof v[0] !== 'string') return null
+  const swapped = !isLocalGet(v[1], x)
+  if (swapped && !(v[0].endsWith('.add') && isLocalGet(v[2], x))) return null
+  const amount = swapped ? v[1] : v[2]
   if (v[0] === 'i32.add' || v[0] === 'i32.sub') {
-    const c = constNum(amount)
+    const c = wordOf(amount)
     if (c == null && !isLocalGet(amount)) return null
-    return { name: x, by: c == null ? null : v[0] === 'i32.add' ? c : -c | 0, amount, type: 'i32', op: v[0] }
+    return { name: x, by: c == null ? null : v[0] === 'i32.add' ? c : -c | 0, amount, type: 'i32', op: v[0], swapped }
   }
   if ((v[0] === 'f64.add' || v[0] === 'f64.sub') && isArr(amount) && amount[0] === 'f64.const' && amount[1] != null) {
     const c = Number(amount[1])
-    return Number.isFinite(c) ? { name: x, by: v[0] === 'f64.add' ? c : -c, amount, type: 'f64', op: v[0] } : null
+    return Number.isFinite(c) ? { name: x, by: v[0] === 'f64.add' ? c : -c, amount, type: 'f64', op: v[0], swapped } : null
   }
   return null
 }
 
-// A comparison as a relation of its left operand to its right: `<`, `<=`, `>`, `>=`, with
-// its signedness (f64 compares the values themselves).
+/** A statement stepping a counter, `(local.set $X STEP)`, STEP stepOf's with the local first: the
+ *  emitter's `++i`, which every source step of one is (src/normalize.js). */
+export function readStep(stmt) {
+  if (!isArr(stmt) || stmt[0] !== 'local.set' || stmt.length !== 3) return null
+  const s = stepOf(stmt[1], stmt[2])
+  return s && !s.swapped ? s : null
+}
+
+// A comparison as a relation of its left operand to its right: `<`, `<=`, `>`, `>=`, `==`, `!=`,
+// with its signedness (f64 compares the values themselves).
 const RELATIONS = {
   'i32.lt_s': ['<', true], 'i32.lt_u': ['<', false], 'i32.le_s': ['<=', true], 'i32.le_u': ['<=', false],
   'i32.gt_s': ['>', true], 'i32.gt_u': ['>', false], 'i32.ge_s': ['>=', true], 'i32.ge_u': ['>=', false],
+  'i32.eq': ['==', true], 'i32.ne': ['!=', true],
   'f64.lt': ['<', true], 'f64.le': ['<=', true], 'f64.gt': ['>', true], 'f64.ge': ['>=', true],
 }
 
-/**
- * A loop's exit test as the emitter writes it at the head: `(br_if $LABEL (i32.eqz CMP))`,
- * CMP a comparison of the counter, shifted by a constant or not (`i + K`, `i - K`), against
- * a bound. `label` null takes any label. Returns { counter, op, rel, signed, type, shift,
- * bound } (the loop runs while `counter + shift REL bound`) or null.
- */
+// A counter as a test reads it, of type T: `(local.get $i)`, `(local.tee $i V)` (`tee`: V), or a read of
+// it shifted by a constant (`i + K`, `i - K`, `K + i`): { counter, tee, shift }, or null.
+const counterOf = (n, type) => {
+  if (isLocalGet(n) && typeof n[1] === 'string') return { counter: n[1], tee: null, shift: 0 }
+  if (isArr(n) && n[0] === 'local.tee' && n.length === 3 && typeof n[1] === 'string') return { counter: n[1], tee: n[2], shift: 0 }
+  if (!isArr(n) || n.length !== 3 || (n[0] !== `${type}.add` && n[0] !== `${type}.sub`)) return null
+  // (a shift of 0 is no shift: identities fold before any pass reads the test)
+  const k = (m) => { const v = type === 'i32' ? wordOf(m) : isArr(m) && m[0] === 'f64.const' && m[1] != null ? Number(m[1]) : null; return Number.isInteger(v) && v !== 0 ? v : null }
+  if (isLocalGet(n[1]) && k(n[2]) != null) return { counter: n[1][1], tee: null, shift: n[0].endsWith('add') ? k(n[2]) : -k(n[2]) }
+  if (n[0].endsWith('add') && isLocalGet(n[2]) && k(n[1]) != null) return { counter: n[2][1], tee: null, shift: k(n[1]) }
+  return null
+}
+
+/** A test of a counter: C under any number of `i32.eqz` (`flips`), a comparison of a counter (counterOf)
+ *  with a bound, the counter on `side` ('left', 'right'; unset, the left where it reads one, else the
+ *  right). { op, rel, signed, type, flips, side, counter, tee, shift, bound }, as written: `counter +
+ *  shift REL bound` on the left, `bound REL counter + shift` on the right. */
+export function readTest(cond, side = null) {
+  let flips = 0
+  while (isArr(cond) && cond[0] === 'i32.eqz' && cond.length === 2) { flips++; cond = cond[1] }
+  const r = isArr(cond) && cond.length === 3 ? RELATIONS[cond[0]] : null
+  if (!r) return null
+  const type = cond[0].slice(0, 3)
+  const at = (s) => {
+    const c = counterOf(cond[s === 'left' ? 1 : 2], type)
+    return c && { op: cond[0], rel: r[0], signed: r[1], type, flips, side: s, counter: c.counter, tee: c.tee, shift: c.shift, bound: cond[s === 'left' ? 2 : 1] }
+  }
+  return side ? at(side) : at('left') ?? at('right')
+}
+
+/** A loop's exit test as the emitter writes it at the head, `(br_if $LABEL (i32.eqz CMP))`, CMP an
+ *  ordering with the counter on its left (readTest); `label` null takes any. { counter, op, rel, signed,
+ *  type, shift, bound }: the loop runs while `counter + shift REL bound`. */
 export function readExit(stmt, label) {
   if (!isArr(stmt) || stmt[0] !== 'br_if' || (label != null && stmt[1] !== label)) return null
-  const cond = stmt[2]
-  if (!isArr(cond) || cond[0] !== 'i32.eqz') return null
-  const cmp = cond[1]
-  const r = isArr(cmp) && cmp.length === 3 ? RELATIONS[cmp[0]] : null
-  if (!r) return null
-  const type = cmp[0].slice(0, 3), lhs = cmp[1]
-  let counter = null, shift = 0
-  if (isLocalGet(lhs)) counter = lhs[1]
-  else if (isArr(lhs) && lhs.length === 3 && (lhs[0] === `${type}.add` || lhs[0] === `${type}.sub`)) {
-    // (a shift of 0 is no shift: identities fold before any recognizer reads the test)
-    const k = (n) => { const v = type === 'i32' ? constNum(n) : isArr(n) && n[0] === 'f64.const' && n[1] != null ? Number(n[1]) : null; return Number.isInteger(v) && v !== 0 ? v : null }
-    if (isLocalGet(lhs[1]) && k(lhs[2]) != null) { counter = lhs[1][1]; shift = lhs[0].endsWith('add') ? k(lhs[2]) : -k(lhs[2]) }
-    else if (lhs[0].endsWith('add') && isLocalGet(lhs[2]) && k(lhs[1]) != null) { counter = lhs[2][1]; shift = k(lhs[1]) }
-  }
-  if (counter == null) return null
-  return { counter, op: cmp[0], rel: r[0], signed: r[1], type, shift, bound: cmp[2] }
+  const t = readTest(stmt[2], 'left')
+  if (!t || t.flips !== 1 || t.tee || t.rel === '==' || t.rel === '!=') return null
+  return { counter: t.counter, op: t.op, rel: t.rel, signed: t.signed, type: t.type, shift: t.shift, bound: t.bound }
+}
+
+/** A loop's counted test, read off its WAT alone: { label, form, out, at, test, step }, or null. `form`
+ *  'top': `(br_if OUT C)` first and `(br L)` last; 'bottom': `(br_if L C)` last. `at` the test's index,
+ *  `test` C (readTest, the counter on `side`), `step` the counter's: the tee C reads (stepOf, `at`
+ *  'test') or a statement of the loop's list (readStep, `at` its index; the last of several). */
+export function readLoop(loop, side = null) {
+  const label = isArr(loop) && loop[0] === 'loop' && typeof loop[1] === 'string' && loop[1][0] === '$' ? loop[1] : null
+  if (!label) return null
+  const first = loop[2], last = loop[loop.length - 1]
+  const top = isArr(last) && last[0] === 'br' && last.length === 2 && last[1] === label &&
+    isArr(first) && first[0] === 'br_if' && first.length === 3 && typeof first[1] === 'string' && first[1] !== label
+  if (!top && !(isArr(last) && last[0] === 'br_if' && last.length === 3 && last[1] === label)) return null
+  const at = top ? 2 : loop.length - 1, test = readTest(loop[at][2], side)
+  if (!test) return null
+  let step = test.tee ? stepOf(test.counter, test.tee) : null
+  if (step) step.at = 'test'
+  else for (let i = 2; i < loop.length; i++) { const s = readStep(loop[i]); if (s && s.name === test.counter) { s.at = i; step = s } }
+  return { label, form: top ? 'top' : 'bottom', out: top ? first[1] : null, at, test, step }
 }
 
 /**

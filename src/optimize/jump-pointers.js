@@ -56,6 +56,8 @@
  *
  * @module optimize/jump-pointers
  */
+import { wordOf } from './address.js'
+import { stepOf } from './vectorize/addr-model.js'
 
 const isArr = Array.isArray
 // (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
@@ -67,7 +69,6 @@ const CONTROL = new Set(['block', 'loop', 'if', 'br', 'br_if', 'br_table', 'retu
 // a scale an x64 index forms in the address itself
 const FOLDS = new Set([1, 2, 4, 8, -1, -2, -4, -8])
 
-const constOf = (n) => isArr(n) && n[0] === 'i32.const' && n.length === 2 && Number.isInteger(Number(n[1])) ? Number(n[1]) | 0 : null
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const memOp = (op) => typeof op === 'string' && (op.includes('.load') || op.includes('.store')) && !op.includes('.atomic') && !op.startsWith('memory.')
 const getOf = (n, x) => isArr(n) && n[0] === 'local.get' && n[1] === x && n.length === 2
@@ -109,13 +110,8 @@ const build = (a, x, xv) => {
   return a.c ? ['i32.add', acc, ['i32.const', a.c]] : acc
 }
 
-/** The step `s` of `x ± s` (s a constant), or null. */
-const stepOf = (v, x) => {
-  if (!isArr(v) || v.length !== 3) return null
-  if (v[0] === 'i32.add') return getOf(v[1], x) ? constOf(v[2]) : getOf(v[2], x) ? constOf(v[1]) : null
-  if (v[0] === 'i32.sub' && getOf(v[1], x)) { const s = constOf(v[2]); return s === null ? null : -s | 0 }
-  return null
-}
+/** The step `s` of `x ± s` (s a constant; addr-model.js stepOf's i32 forms), or null. */
+const stepBy = (v, x) => { const s = stepOf(x, v); return s && s.type === 'i32' && s.by != null ? s.by : null }
 
 /**
  * The places value `V` of a write yields its value from: [list, index, node] with `node`
@@ -243,7 +239,7 @@ const rewriteFunc = (fn) => {
     collect(L)
     const plans = []
     for (const w of stores) {
-      if (stepOf(w[2], x) !== null) { plans.push({ w, step: true }); continue }
+      if (stepBy(w[2], x) !== null) { plans.push({ w, step: true }); continue }
       const ys = yieldsOf(w[2])
       if (ys) plans.push({ w, ys })
       else if (isArr(w[2]) && (w[2][0] === 'block' || w[2][0] === 'if') && resultOf(w[2])) return null
@@ -271,7 +267,7 @@ const rewriteFunc = (fn) => {
     const ev = (n, env) => {
       if (!isArr(n) || env.dead) return null
       const op = n[0]
-      if (op === 'i32.const') { const c = constOf(n); return c === null ? null : form(c) }
+      if (op === 'i32.const') { const c = wordOf(n); return c === null ? null : form(c) }
       if (op === 'local.get') {
         const y = n[1]
         if (y === x) return term(x)
@@ -366,7 +362,7 @@ const rewriteFunc = (fn) => {
     // the values x takes: a variable that only steps is strength reduction's, one that only
     // jumps forms the address again at each jump
     let steps = 0, jumps = 0
-    for (const p of plans) for (const v of p.ys ? p.ys.map(valueOf) : [p.w[2]]) { if (stepOf(v, x) !== null) steps++; else jumps++ }
+    for (const p of plans) for (const v of p.ys ? p.ys.map(valueOf) : [p.w[2]]) { if (stepBy(v, x) !== null) steps++; else jumps++ }
     if (!best || !steps || !jumps) return null
     return { sites: best, plans }
   }
@@ -438,7 +434,7 @@ const rewriteFunc = (fn) => {
         // last first: an insertion shifts the places after it in its list
         for (let j = ys.length - 1; j >= 0; j--) {
           const [lst, idx, y] = ys[j], isBr = isArr(y) && y[0] === 'br', Y = valueOf(ys[j])
-          const s = stepOf(Y, x), c = constOf(Y)
+          const s = stepBy(Y, x), c = wordOf(Y)
           let upd
           if (s !== null) upd = ['i32.add', ['local.get', p], ['i32.const', Math.imul(k, s)]]
           else if (c !== null) upd = atConst(c)
@@ -454,7 +450,7 @@ const rewriteFunc = (fn) => {
         }
         continue
       }
-      const h = holder(L), i = h.indexOf(w), s = stepOf(w[2], x), c = constOf(w[2])
+      const h = holder(L), i = h.indexOf(w), s = stepBy(w[2], x), c = wordOf(w[2])
       h.splice(i + 1, 0, ['local.set', p, s !== null ? ['i32.add', ['local.get', p], ['i32.const', Math.imul(k, s)]] : c !== null ? atConst(c) : at(null)])
     }
     parent.splice(parent.indexOf(L), 0, ['local.set', p, at(null)])

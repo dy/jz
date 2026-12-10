@@ -50,6 +50,8 @@
  *
  * @module optimize/pointer-exits
  */
+import { wordOf } from './address.js'
+import { stepOf } from './vectorize/addr-model.js'
 
 const isArr = Array.isArray
 const LIM = 4294967296, HALF = 2147483648
@@ -60,20 +62,14 @@ const SWAP = new Map([['i32.eq', 'i32.eq'], ['i32.ne', 'i32.ne'], ['i32.lt_s', '
   ['i32.le_u', 'i32.ge_u'], ['i32.gt_s', 'i32.lt_s'], ['i32.gt_u', 'i32.lt_u'], ['i32.ge_s', 'i32.le_s'], ['i32.ge_u', 'i32.le_u']])
 const BRANCH = new Set(['br', 'br_if', 'br_table'])
 
-const constOf = (n) => isArr(n) && n[0] === 'i32.const' && n.length === 2 && Number.isInteger(Number(n[1])) ? Number(n[1]) | 0 : null
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const typed = (n) => n.slice(2, 4).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))
 const getOf = (n, x) => isArr(n) && n[0] === 'local.get' && n[1] === x && n.length === 2
 const writesTo = (n, x) => isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === x
 const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
 
-/** The constant `x` steps by in `e` (`x + c`, `c + x`, `x - c`), or 0. */
-const stepBy = (e, x) => {
-  if (!isArr(e) || e.length !== 3) return 0
-  if (e[0] === 'i32.add') return (getOf(e[1], x) ? constOf(e[2]) : getOf(e[2], x) ? constOf(e[1]) : 0) || 0
-  if (e[0] === 'i32.sub' && getOf(e[1], x)) return -(constOf(e[2]) || 0) | 0
-  return 0
-}
+/** The constant `x` steps by in `e` (`x + c`, `c + x`, `x - c`: addr-model.js stepOf's i32 forms), or 0. */
+const stepBy = (e, x) => { const s = stepOf(x, e); return s && s.type === 'i32' && s.by != null ? s.by : 0 }
 /** `(local.set x (x + c))`: c, or 0. */
 const stepStmt = (s, x) => isArr(s) && s[0] === 'local.set' && s[1] === x && s.length === 3 ? stepBy(s[2], x) : 0
 /** The local a statement steps by a constant, or null. */
@@ -98,12 +94,12 @@ const testOf = (cond) => {
   let neg = false
   while (isArr(cond) && cond[0] === 'i32.eqz' && cond.length === 2) { neg = !neg; cond = cond[1] }
   if (!isArr(cond) || !CMP.has(cond[0]) || cond.length !== 3) return null
-  let op = cond[0], a = cond[1], n = constOf(cond[2])
-  if (n === null) { n = constOf(cond[1]); a = cond[2]; op = SWAP.get(op) }
+  let op = cond[0], a = cond[1], n = wordOf(cond[2])
+  if (n === null) { n = wordOf(cond[1]); a = cond[2]; op = SWAP.get(op) }
   if (n === null || !isArr(a) || typeof a[1] !== 'string') return null
   if (a[0] === 'local.get' && a.length === 2) return { x: a[1], op, n, neg, tee: false, step: 0, start: null }
   if (a[0] !== 'local.tee' || a.length !== 3) return null
-  const step = stepBy(a[2], a[1]), start = constOf(a[2])
+  const step = stepBy(a[2], a[1]), start = wordOf(a[2])
   return step || start !== null ? { x: a[1], op, n, neg, tee: true, step, start: step ? null : start } : null
 }
 
@@ -200,7 +196,7 @@ const rewriteFunc = (fn) => {
       for (let i = list.indexOf(node) - 1; i >= 1; i--) {
         const s = list[i]
         if (!has(s, n => writesTo(n, x))) continue
-        if (isArr(s) && s[0] === 'local.set' && s[1] === x && s.length === 3 && constOf(s[2]) !== null) return { value: constOf(s[2]), stmt: s, list }
+        if (isArr(s) && s[0] === 'local.set' && s[1] === x && s.length === 3 && wordOf(s[2]) !== null) return { value: wordOf(s[2]), stmt: s, list }
         const t = isArr(s) && s[0] === 'br_if' && s.length === 3 ? testOf(s[2]) : null
         if (t && t.x === x && t.start !== null) return { value: t.start, guard: s, list, t }
         return null

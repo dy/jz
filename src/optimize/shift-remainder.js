@@ -15,10 +15,10 @@
 // handler, and after any construct a branch may leave early. The arms of an
 // `if` each start from what held after its condition.
 
+import { wordOf } from './address.js'
 import { typed } from '../ir.js'
 
 const isArr = Array.isArray
-const constOf = n => isArr(n) && n[0] === 'i32.const' && Number.isInteger(Number(n[1])) ? Number(n[1]) | 0 : null
 const localOf = n => isArr(n) && n.length === 2 && n[0] === 'local.get' && typeof n[1] === 'string' ? n[1] : null
 // The local an operand leaves its value in: read, or written by a tee.
 const holderOf = n => isArr(n) && (n[0] === 'local.get' && n.length === 2 || n[0] === 'local.tee' && n.length === 3) && typeof n[1] === 'string' ? n[1] : null
@@ -26,7 +26,7 @@ const holderOf = n => isArr(n) && (n[0] === 'local.get' && n.length === 2 || n[0
 /** `Q << k` or `Q * 2^k` as [Q, k], or null. */
 const scaled = n => {
   if (!isArr(n) || n.length !== 3) return null
-  const c = constOf(n[2])
+  const c = wordOf(n[2])
   if (c == null) return null
   if (n[0] === 'i32.shl') return c > 0 && c < 32 ? [n[1], c] : null
   if (n[0] !== 'i32.mul') return null
@@ -36,7 +36,7 @@ const scaled = n => {
 /** `x >> k` of a local read as { x, k }, or null. */
 const quotient = n => {
   if (!isArr(n) || n.length !== 3 || n[0] !== 'i32.shr_u' && n[0] !== 'i32.shr_s') return null
-  const x = localOf(n[1]), k = constOf(n[2])
+  const x = localOf(n[1]), k = wordOf(n[2])
   return x != null && k != null && k > 0 && k < 32 ? { x, k } : null
 }
 const mask = k => ['i32.const', k === 31 ? 0x7fffffff : (1 << k) - 1]
@@ -69,7 +69,7 @@ export function foldShiftRemainder(fn) {
       forget(node[1])
       const v = node[2]
       if (isArr(v) && v.length === 3 && (v[0] === 'i32.shr_u' || v[0] === 'i32.shr_s')) {
-        const x = holderOf(v[1]), k = constOf(v[2])
+        const x = holderOf(v[1]), k = wordOf(v[2])
         if (x != null && x !== node[1] && k != null && k > 0 && k < 32) quot.set(node[1], { x, k })
       }
       return node

@@ -66,6 +66,16 @@ export const headerStore = (n) => {
   return at != null && at < 0 && at + m.bytes > -8
 }
 
+/** The word an `(i32.const v)` spells, v a number or a decimal or hex literal with its sign; null for any other node. */
+export const wordOf = (n) => {
+  if (!isArr(n) || n[0] !== 'i32.const' || n.length !== 2) return null
+  const v = n[1]
+  if (typeof v === 'number') return Number.isInteger(v) ? v | 0 : null
+  if (typeof v !== 'string' || !WORD.test(v)) return null
+  return (v[0] === '-' ? -Number(v.slice(1)) : Number(v[0] === '+' ? v.slice(1) : v)) | 0
+}
+const WORD = /^[-+]?(?:0x[0-9a-f]+|\d+)$/i
+
 /** A constant i32 subtree's value, folding the arithmetic jz leaves in a constant index; NaN when it is not one. */
 export const constOf = (n) => {
   if (!isArr(n)) return NaN

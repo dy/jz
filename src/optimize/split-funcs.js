@@ -77,6 +77,7 @@
 
 import { CALLS } from './op-sets.js'
 import { mathKernel } from './effects.js'
+import { readStep, readTest, stepOf } from './vectorize/addr-model.js'
 
 const isArr = Array.isArray
 const isName = (x) => typeof x === 'string' && x.length > 1 && x.charCodeAt(0) === 36
@@ -506,36 +507,36 @@ const passCounter = (loop) => {
   while (start < loop.length && isArr(loop[start]) && BLOCK_HEAD.has(loop[start][0])) start++
   const back = (n) => isArr(n) && ((BR.has(n[0]) && n.includes(label)) || n.some(back))
   for (let k = start; k < loop.length - 1; k++) if (back(loop[k])) return null
-  const stepOf = (e, name, t) => isArr(e) && e[0] === `${t}.add` && isArr(e[1]) && e[1][0] === 'local.get' && e[1][1] === name && isArr(e[2]) && e[2][0] === `${t}.const` && Number(e[2][1]) === 1
   const typeOf = (op, lt) => (lt ? op === 'i32.lt_s' || op === 'i32.lt_u' : op === 'i32.ge_s' || op === 'i32.ge_u') ? 'i32' : op === (lt ? 'f64.lt' : 'f64.ge') ? 'f64' : null
-  // the one statement of the loop's own list after `from` stepping the counter
+  // a test of the counter itself (addr-model.js readTest) going round below a constant (`lt`) or leaving at it: { ...test, t }
+  const read = (cond, lt) => { const c = readTest(cond, 'left'), t = c && !c.flips && !c.shift && typeOf(c.op, lt); return t && isArr(c.bound) && c.bound[0] === `${t}.const` ? { ...c, t } : null }
+  const unit = (s, t) => !!s && s.op === `${t}.add` && !s.swapped && s.by === 1
+  // the one statement of the loop's own list after `from` stepping the counter by one
   const stepIn = (name, t, from) => {
     let step = null
     for (let k = from; k < loop.length - 1; k++) {
-      const s = loop[k]
-      if (!isArr(s) || s[0] !== 'local.set' || s[1] !== name || !stepOf(s[2], name, t)) continue
+      const s = readStep(loop[k])
+      if (!s || s.name !== name || !unit(s, t)) continue
       if (step) return null
-      step = s
+      step = loop[k]
     }
     return step
   }
-  if (last[0] === 'br_if' && last[1] === label && isArr(last[2]) && last[2].length === 3) {
-    const [op, test, bound] = last[2], t = typeOf(op, true)
-    if (!t || !isArr(bound) || bound[0] !== `${t}.const` || !isArr(test)) return null
-    if (test[0] === 'local.tee' && stepOf(test[2], test[1], t)) return { i: test[1], t, n: Number(bound[1]), step: test }
-    const step = test[0] === 'local.get' ? stepIn(test[1], t, start) : null
-    return step ? { i: test[1], t, n: Number(bound[1]), step } : null
+  if (last[0] === 'br_if' && last[1] === label) {
+    const c = read(last[2], true)
+    if (!c) return null
+    const step = c.tee ? unit(stepOf(c.counter, c.tee), c.t) && last[2][1] : stepIn(c.counter, c.t, start)
+    return step ? { i: c.counter, t: c.t, n: Number(c.bound[1]), step } : null
   }
   if (last[0] === 'br' && last[1] === label && last.length === 2) {
     // the exits opening the pass, one of them the counter's test
     for (let k = start; k < loop.length - 1; k++) {
       const head = loop[k]
       if (!isArr(head) || head[0] !== 'br_if' || head.length !== 3 || !isArr(head[2])) return null
-      if (head[2].length !== 3) continue
-      const [op, get, bound] = head[2], t = typeOf(op, false)
-      if (!t || !isArr(get) || get[0] !== 'local.get' || !isArr(bound) || bound[0] !== `${t}.const`) continue
-      const step = stepIn(get[1], t, k + 1)
-      return step ? { i: get[1], t, n: Number(bound[1]), step } : null
+      const c = read(head[2], false)
+      if (!c || c.tee) continue
+      const step = stepIn(c.counter, c.t, k + 1)
+      return step ? { i: c.counter, t: c.t, n: Number(c.bound[1]), step } : null
     }
   }
   return null

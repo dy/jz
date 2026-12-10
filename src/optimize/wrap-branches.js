@@ -47,10 +47,10 @@
  *
  * @module optimize/wrap-branches
  */
+import { wordOf } from './address.js'
 const isArr = Array.isArray
 const CONSTS = new Set(['i32.const', 'f64.const', 'f32.const'])
 const ADD = new Set(['i32.add', 'f64.add', 'f32.add']), SUB = new Set(['i32.sub', 'f64.sub', 'f32.sub'])
-const constOf = (n) => isArr(n) && n[0] === 'i32.const' && n.length === 2 && Number.isInteger(Number(n[1])) ? Number(n[1]) | 0 : null
 const getOf = (n, x) => isArr(n) && n[0] === 'local.get' && n[1] === x && n.length === 2
 const tee = (n) => isArr(n) && n[0] === 'local.tee' && n.length === 3 && typeof n[1] === 'string' ? n : null
 const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
@@ -93,12 +93,12 @@ const branchOf = (s, lone, still) => {
   const wraps = read(b) && left(a), stays = read(a) && left(b)
   if (!wraps && !stays) return null
   const z = wraps ? a : b
-  const by = constOf(amount) === null ? null : Math.abs(constOf(amount))
+  const by = wordOf(amount) === null ? null : Math.abs(wordOf(amount))
   if (by !== null) {
     // A word stepped by a constant. How far the wrap takes it back, where the constants say: the bound less a
     // constant it leaves, or the amount it adds or subtracts. A wrap no oftener than a pass in eight is the
     // branch's to predict whatever its period; where they do not say, a step of one (a ring's).
-    const far = constOf(z) !== null ? (constOf(bound) !== null ? Math.abs(constOf(bound) - constOf(z)) : null) : quiet(z) ? null : constOf(z[2])
+    const far = wordOf(z) !== null ? (wordOf(bound) !== null ? Math.abs(wordOf(bound) - wordOf(z)) : null) : quiet(z) ? null : wordOf(z[2])
     if (far === null ? by !== 1 : by * 8 > Math.abs(far)) return null
   // A phase: stepped by an amount, wrapped at a bound and by an amount, each of which its loop leaves alone
   // (`ph += dph; if (ph >= 1) ph -= 1`). It wraps on its own period, as the word does.

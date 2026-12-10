@@ -20,6 +20,8 @@
  * @module optimize/word-ranges
  */
 
+import { wordOf } from './address.js'
+import { stepOf } from './vectorize/addr-model.js'
 import { nrBinary, nrInts, nrSpan } from '../summary/num-range.js'
 
 const isArr = Array.isArray
@@ -37,13 +39,6 @@ const SWAP = { 'i32.lt_s': 'i32.gt_s', 'i32.gt_s': 'i32.lt_s', 'i32.le_s': 'i32.
   'i32.lt_u': 'i32.gt_u', 'i32.gt_u': 'i32.lt_u', 'i32.le_u': 'i32.ge_u', 'i32.ge_u': 'i32.le_u', 'i32.eq': 'i32.eq', 'i32.ne': 'i32.ne' }
 const WIDEN_AFTER = 2, PASSES = 4, NARROW = 3
 
-// a literal's value: a number, or its text (`0xff`, `-8`) where the tree came from text
-const constOf = (n) => {
-  if (!isArr(n) || n[0] !== 'i32.const' || n.length !== 2) return null
-  let v = n[1]
-  if (typeof v === 'string') { const m = /^([-+]?)(0x[0-9a-f]+|\d+)$/i.exec(v); v = m ? (m[1] === '-' ? -1 : 1) * Number(m[2]) : NaN }
-  return typeof v === 'number' && Number.isInteger(v) ? v | 0 : null
-}
 const join = (a, b) => !a || !b ? null : { lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) }
 const within = (a, b) => !b || (!!a && a.lo >= b.lo && a.hi <= b.hi)
 const same = (u, v) => u === v || (!!u && !!v && u.lo === v.lo && u.hi === v.hi)
@@ -306,7 +301,7 @@ export function wordRanges(fn) {
   // the interval of an operator over operands the walk has evaluated
   const rangeOf = (n) => {
     const op = n[0]
-    const k = constOf(n)
+    const k = wordOf(n)
     if (k != null) return { lo: k, hi: k }
     if (FLAG.has(op)) return { lo: 0, hi: 1 }
     if (op === 'i32.load8_u') return { lo: 0, hi: 255 }
@@ -316,7 +311,7 @@ export function wordRanges(fn) {
     if (op === 'i32.clz' || op === 'i32.ctz' || op === 'i32.popcnt') return { lo: 0, hi: 32 }
     if (op === 'select') return join(out.get(n[1]), out.get(n[2]))
     if (n.length !== 3 || typeof op !== 'string' || !op.startsWith('i32.')) return null
-    const a = out.get(n[1]), b = out.get(n[2]), kb = constOf(n[2])
+    const a = out.get(n[1]), b = out.get(n[2]), kb = wordOf(n[2])
     if (op === 'i32.and') {
       const na = a && a.lo >= 0 ? a : null, nb = b && b.lo >= 0 ? b : null
       return na && nb ? { lo: 0, hi: Math.min(na.hi, nb.hi) } : na ? { lo: 0, hi: na.hi } : nb ? { lo: 0, hi: nb.hi } : null
@@ -363,7 +358,7 @@ function widen(head, next, steps, more) {
 function thresholds(loop, out) {
   const w = (n) => {
     if (!isArr(n)) return
-    if (NEGATE[n[0]]) for (const c of [n[1], n[2]]) { const k = constOf(c); if (k != null) { out.add(k - 1); out.add(k); out.add(k + 1) } }
+    if (NEGATE[n[0]]) for (const c of [n[1], n[2]]) { const k = wordOf(c); if (k != null) { out.add(k - 1); out.add(k); out.add(k + 1) } }
     for (let i = 1; i < n.length; i++) w(n[i])
   }
   w(loop)
@@ -400,8 +395,7 @@ export function loopTrips(loop, ranges) {
   if (backs !== 1) return Infinity
   // the steps: statements of the body, and a tee the way back compares
   const steps = []
-  const step = (n) => isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && isArr(n[2]) && n[2][0] === 'i32.add' &&
-    isArr(n[2][1]) && n[2][1][0] === 'local.get' && n[2][1][1] === n[1] && constOf(n[2][2]) > 0 ? n : null
+  const step = (n) => { const s = isArr(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && stepOf(n[1], n[2]); return s && s.op === 'i32.add' && !s.swapped && s.by > 0 ? n : null }
   for (const s of body.slice(0, -1)) if (s?.[0] === 'local.set' && step(s)) steps.push(s)
   if (last[0] === 'br_if') {
     let c = last[last.length - 1]
@@ -413,7 +407,7 @@ export function loopTrips(loop, ranges) {
     if ((writesIn(loop).get(s[1]) || 0) !== 1) continue
     const r = ranges.get(s[2][1])
     if (!r || !ranges.get(s[2])) continue
-    trips = Math.min(trips, Math.floor((r.hi - r.lo) / constOf(s[2][2])) + 2)
+    trips = Math.min(trips, Math.floor((r.hi - r.lo) / wordOf(s[2][2])) + 2)
   }
   return trips
 }

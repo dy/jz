@@ -63,6 +63,8 @@
  */
 
 import { linear, termsKey, memop } from './address.js'
+import { wordOf } from './address.js'
+import { readLoop, stepOf } from './vectorize/addr-model.js'
 import { liveSeq } from './liveness.js'
 import { traps } from './op-sets.js'
 
@@ -80,14 +82,8 @@ const MEMOP = /^(?:i32|i64|f32|f64|v128)\.(?:load|store)/
 const LEAVES = { 'i32.lt_s': 'i32.ge_s', 'i32.ge_s': 'i32.lt_s', 'i32.gt_s': 'i32.le_s', 'i32.le_s': 'i32.gt_s',
   'i32.lt_u': 'i32.ge_u', 'i32.ge_u': 'i32.lt_u', 'i32.gt_u': 'i32.le_u', 'i32.le_u': 'i32.gt_u' }
 
-const i32 = (n) => isArr(n) && n[0] === 'i32.const' && n.length === 2 && /^[-+]?(0x[0-9a-f]+|\d+)$/i.test(String(n[1])) ? Number(n[1]) | 0 : null
-const get = (n, k) => isArr(n) && n[0] === 'local.get' && n[1] === k && n.length === 2
-// `(i32.add (local.get $k) (i32.const s))`: s, and `(i32.sub (local.get $k) (i32.const d))`: -d; else null
-const stepOf = (n, k) => {
-  if (!isArr(n) || n.length !== 3 || !get(n[1], k) || (n[0] !== 'i32.add' && n[0] !== 'i32.sub')) return null
-  const c = i32(n[2])
-  return c == null ? null : n[0] === 'i32.add' ? c : -c | 0
-}
+// `(i32.add (local.get $k) (i32.const s))`: s, and `(i32.sub (local.get $k) (i32.const d))`: -d; else null (stepOf's i32 forms, the local first)
+const stepBy = (k, v) => { const s = stepOf(k, v); return s && s.type === 'i32' && !s.swapped && s.by != null ? s.by : null }
 const size = (n) => { if (!isArr(n)) return 0; let s = typeof n[0] === 'string' && !WRAPPER.has(n[0]) ? 1 : 0; for (let i = 1; i < n.length; i++) s += size(n[i]); return s }
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const writes = (n, k) => some(n, m => (m[0] === 'local.set' || m[0] === 'local.tee') && m[1] === k)
@@ -346,39 +342,37 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
   if (!label) return null
   const stmts = loop.slice(2)
   if (stmts.some(s => isArr(s) && (s[0] === 'result' || s[0] === 'param' || s[0] === 'type'))) return null
-  // the test, at the bottom (the loop goes round while it holds) or at the top (it leaves where it fails)
-  const first = stmts[0], last = stmts[stmts.length - 1]
-  const top = isArr(last) && last[0] === 'br' && last[1] === label && last.length === 2 &&
-    isArr(first) && first[0] === 'br_if' && first.length === 3 && typeof first[1] === 'string' && first[1] !== label
-  if (!top && !(isArr(last) && last[0] === 'br_if' && last[1] === label && last.length === 3)) return null
-  const body = top ? stmts.slice(1, -1) : stmts.slice(0, -1), cond = top ? first[2] : last[2]
+  // the test, at the bottom (the loop goes round while it holds) or at the top (it leaves where it fails), the
+  // counter on its left (addr-model.js readLoop)
+  const r = readLoop(loop, 'left'), top = r?.form === 'top', t = r?.test
+  if (!r) return null
+  const body = top ? stmts.slice(1, -1) : stmts.slice(0, -1)
   if (!body.length || body.some(s => !isArr(s) || some(s, m => STRAIGHT_OUT.has(m[0])))) return null
   // (a strip of lanes is counted below, as a round holds it)
   if (body.reduce((s, x) => s + size(x), 0) > (top ? 4 * MAX_BODY : MAX_BODY)) return null
   // the counter below a bound the loop leaves alone, or above one (`down`), which it may reach (`ge`) where it
   // counts down: `for (let i = n - 1; i >= 0; i--)`
-  if (!isArr(cond) || cond.length !== 3) return null
-  const rel = top ? LEAVES[cond[0]] : cond[0]
+  // (the forms of readTest's this pass takes: no `i32.eqz`, no shift, a tee at the bottom alone)
+  if (t.flips || t.shift || t.tee && top) return null
+  const rel = top ? LEAVES[t.op] : t.op
   if (rel !== 'i32.lt_s' && rel !== 'i32.lt_u' && rel !== 'i32.gt_s' && rel !== 'i32.gt_u' && rel !== 'i32.ge_s' && rel !== 'i32.ge_u') return null
   const down = rel[4] === 'g', reach = rel[5] === 'e'
-  const K = cond[1], E = cond[2]
-  const k = isArr(K) && (K[0] === 'local.get' && K.length === 2 || !top && K[0] === 'local.tee' && K.length === 3) && typeof K[1] === 'string' ? K[1] : null
-  if (!k) return null
-  if (i32(E) == null && !(isArr(E) && E[0] === 'local.get' && E.length === 2 && typeof E[1] === 'string' && E[1] !== k && !writes(loop, E[1]))) return null
+  const k = t.counter, E = t.bound
+  if (wordOf(E) == null && !(isArr(E) && E[0] === 'local.get' && E.length === 2 && typeof E[1] === 'string' && E[1] !== k && !writes(loop, E[1]))) return null
   // the locals the body steps once by a constant, each in a statement nothing after reads it past
   const steps = new Map()
   for (let i = 0; i < body.length; i++) {
     const s = body[i]
     if (s[0] !== 'local.set' || s.length !== 3 || typeof s[1] !== 'string') continue
-    const d = stepOf(s[2], s[1])
+    const d = stepBy(s[1], s[2])
     if (d == null || d === 0) continue
     if (body.some((o, j) => j !== i && writes(o, s[1])) || body.some((o, j) => j > i && reads(o, s[1]))) continue
     steps.set(s[1], [d, i])
   }
   // the counter's step: the test's own, or the body's
   let s
-  if (K[0] === 'local.tee') {
-    s = stepOf(K[2], k)
+  if (t.tee) {
+    s = stepBy(k, t.tee)
     if (s == null || body.some(o => writes(o, k))) return null
   } else {
     if (!steps.has(k)) return null
@@ -390,7 +384,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
   // a trip's statements but its steps, and its accesses off pointers
   const stride = new Map(), work = body.filter((st, i) => !(steps.has(st[1]) && steps.get(st[1])[1] === i))
   for (const [name, [d]] of steps) stride.set(name, d)
-  if (K[0] === 'local.tee') stride.set(k, s)
+  if (t.tee) stride.set(k, s)
   const { at, inits, bumps, still } = pointersOf(work, stride, outside, () => local('rp', 'i32'))
   // a trip as a round holds it: an access off a pointer has no address of its own to compute
   const lean = (n) => {
@@ -431,11 +425,11 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
     for (const p of stores.order) copies.push(...(late.get(p) || []))
   }
   const stepped = [...steps].map(([name, [d]]) => ['local.set', name, ['i32.add', ['local.get', name], ['i32.const', ROUND * d]]])
-  const next = K[0] === 'local.tee' ? ['local.tee', k, ['i32.add', ['local.get', k], ['i32.const', ROUND * s]]] : ['local.get', k]
+  const next = t.tee ? ['local.tee', k, ['i32.add', ['local.get', k], ['i32.const', ROUND * s]]] : ['local.get', k]
   // the rounds' limit: a literal where the bound is one (the round loop then counts to a literal, as the loop
   // written did, for whoever bounds a function's work by its loops), a local set where they are entered
   // (the tests a round skips: the bound moved that far toward the counter is the rounds' limit)
-  const lit = i32(E), skipped = (ROUND - 1) * d, toward = down ? skipped : -skipped
+  const lit = wordOf(E), skipped = (ROUND - 1) * d, toward = down ? skipped : -skipped
   const limit = () => lit != null ? ['i32.const', (lit + toward) | 0] : ['local.get', lim]
   const rounds = ['loop', round, ...copies, ...stepped, ...bumps, ['br_if', round, [rel, next, limit()]]]
   const apart = stores.tests.reduce((a, b) => a ? ['i32.and', a, b] : b, null)

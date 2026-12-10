@@ -38,6 +38,8 @@
  *
  * @module optimize/unroll-trips
  */
+import { wordOf } from './address.js'
+import { readLoop, readTest, stepOf } from './vectorize/addr-model.js'
 
 const isArr = Array.isArray
 export const MIN_TRIPS = 4, MAX_TRIPS = 16, MAX_SIZE = 300
@@ -51,10 +53,8 @@ const CMP = {
   'i32.eq': (a, b) => a === b, 'i32.ne': (a, b) => a !== b,
 }
 
-const i32 = (n) => isArr(n) && n[0] === 'i32.const' && n.length === 2 && /^[-+]?(0x[0-9a-f]+|\d+)$/i.test(String(n[1])) ? Number(n[1]) | 0 : null
-const get = (n, k) => isArr(n) && n[0] === 'local.get' && n[1] === k
-// `(i32.add (local.get $k) (i32.const s))`: s, else null
-const stepOf = (n, k) => isArr(n) && n[0] === 'i32.add' && n.length === 3 && get(n[1], k) ? i32(n[2]) : null
+// `(i32.add (local.get $k) (i32.const s))`: s, else null (the forms of a step this pass takes of stepOf's)
+const stepBy = (k, v) => { const s = stepOf(k, v); return s && s.op === 'i32.add' && !s.swapped && s.by != null ? s.by : null }
 const size = (n) => { if (!isArr(n)) return 0; let s = typeof n[0] === 'string' && !WRAPPER.has(n[0]) ? 1 : 0; for (let i = 1; i < n.length; i++) s += size(n[i]); return s }
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const writes = (n, k) => some(n, m => (m[0] === 'local.set' || m[0] === 'local.tee') && m[1] === k)
@@ -102,7 +102,7 @@ const entryValues = () => {
           const ev = (n) => {
             if (!isArr(n)) return null
             const op = n[0]
-            if (op === 'i32.const') return i32(n)
+            if (op === 'i32.const') return wordOf(n)
             if (op === 'local.get') return env.has(n[1]) ? env.get(n[1]) : at(before, n[1], depth + 1)
             if (op === 'local.set' || op === 'local.tee') { const v = n.length === 3 ? ev(n[2]) : null; env.set(n[1], v); return op === 'local.tee' ? v : null }
             const vs = []
@@ -122,18 +122,20 @@ const entryValues = () => {
   return at
 }
 
+// the tests this pass takes of readTest's: an i32 comparison of the counter itself, no `i32.eqz` over it
+const takes = (t) => !!t && t.type === 'i32' && !t.flips && !t.shift
 /** The test of `cond`: { k, step, test(k) } where C compares the counter with a word `bound`
- *  gives (a literal, a local the loop does not write), possibly through the counter's own step. */
+ *  gives (a literal, a local the loop does not write), possibly through the counter's own step:
+ *  the counter on the left, but where the right reads as one and the left is no such word. */
 const testOf = (cond, bound) => {
-  if (!isArr(cond) || !CMP[cond[0]] || cond.length !== 3) return null
-  let [, a, b] = cond, f = CMP[cond[0]]
-  const counter = (n) => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.tee' && n.length === 3) && typeof n[1] === 'string'
-  if (!counter(a) || counter(b) && bound(b) == null) { [a, b] = [b, a]; const g = f; f = (x, y) => g(y, x) }
-  const c = bound(b)
-  if (c == null || !counter(a)) return null
-  if (a[0] === 'local.get') return { k: a[1], step: null, test: v => f(v, c) }
-  const s = stepOf(a[2], a[1])
-  return s == null ? null : { k: a[1], step: s, test: v => f(v, c) }
+  const left = readTest(cond, 'left'), right = readTest(cond, 'right')
+  const t = takes(left) && !(takes(right) && bound(left.bound) == null) ? left : right
+  const c = takes(t) ? bound(t.bound) : null
+  if (c == null) return null
+  const f = CMP[t.op], test = t.side === 'left' ? v => f(v, c) : v => f(c, v)
+  if (!t.tee) return { k: t.counter, step: null, test }
+  const s = stepBy(t.counter, t.tee)
+  return s == null ? null : { k: t.counter, step: s, test }
 }
 
 /** The copy `i` of `stmts`, the labels their blocks declare named afresh (nothing branches to them). */
@@ -191,28 +193,24 @@ function unrollAt(loop, list, pos, path, taken, at) {
   if (!label) return null
   const body = loop.slice(2)
   if (body.some(s => isArr(s) && (s[0] === 'result' || s[0] === 'param' || s[0] === 'type'))) return null
+  // (a top test leaves to the block the loop ends)
+  const r = readLoop(loop), shape = r?.form
+  if (!r || shape === 'top' && !(list[0] === 'block' && list[1] === r.out && pos === list.length - 1)) return null
+  const cond = loop[r.at][2], inner = shape === 'top' ? body.slice(1, -1) : body.slice(0, -1)
   // straight-line work: no inner loop, no branch, no choice, no handler
-  const first = body[0], last = body[body.length - 1]
-  let shape, cond, inner
-  if (isArr(last) && last[0] === 'br' && last[1] === label && last.length === 2 &&
-      isArr(first) && first[0] === 'br_if' && first.length === 3 && list[0] === 'block' && list[1] === first[1] && pos === list.length - 1) {
-    shape = 'top'; cond = first[2]; inner = body.slice(1, -1)
-  } else if (isArr(last) && last[0] === 'br_if' && last[1] === label && last.length === 3) {
-    shape = 'bottom'; cond = last[2]; inner = body.slice(0, -1)
-  } else return null
   if (inner.some(s => some(s, m => STRAIGHT_OUT.has(m[0])))) return null
   const into = path.concat([[list, pos]])
   // a bound: a literal, or a local the loop leaves alone that holds a word on the way in
-  const bound = (b) => i32(b) ?? (isArr(b) && b[0] === 'local.get' && typeof b[1] === 'string' && !writes(loop, b[1]) ? at(into, b[1]) : null)
+  const bound = (b) => wordOf(b) ?? (isArr(b) && b[0] === 'local.get' && typeof b[1] === 'string' && !writes(loop, b[1]) ? at(into, b[1]) : null)
   const t = testOf(cond, bound)
   if (!t || (shape === 'top' && t.step != null)) return null
   const { k } = t
   // the counter's writes: its steps among the body's own statements, the step of the test
   let step = t.step
   for (const s of inner) {
-    if (isArr(s) && s[0] === 'local.set' && s[1] === k && s.length === 3 && stepOf(s[2], k) != null && !writes(s[2], k)) {
+    if (isArr(s) && s[0] === 'local.set' && s[1] === k && s.length === 3 && stepBy(k, s[2]) != null && !writes(s[2], k)) {
       if (step != null) return null
-      step = stepOf(s[2], k)
+      step = stepBy(k, s[2])
     } else if (writes(s, k)) return null
   }
   if (!step) return null
