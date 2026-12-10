@@ -2264,3 +2264,16 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c80 landing (2026-12-10)
+
+```
+93ad3d9fd c80      optimize/arena-rewind.js (a probe's globals, an upsert's result, censused functions), test/compact.js;
+595e0efec          module/core/reach.js `$__root_lost`, module/core/compact.js `__gc_begin`, emit/control-flow.js,
+                   test/compact.js. Pushed as origin/probe/loops/c80. Deleted with its worktree.
+          c78      local and origin/probe/loops/c78: one description of a WAT loop's counter. The next landing.
+          m1, v1   worktrees only (uncommitted): scripts/work.mjs (executed operators a case and target, a tool for
+                   causes); the memory method's generated population, an agent's.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

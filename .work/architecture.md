@@ -8519,6 +8519,39 @@ The growth stubs had a log for this; plain stores had none. Loop compaction was 
 
 On `d769a93a6`, the four commits rebased onto the land-c76 head. By hand, on the rebased tree: the core leg at the default level 8,080 pass; no listing moved; **the landing check's tests are green and two legs are over their CPU budgets** (quick 1,077 of 982 CPU seconds, quick at level 3 armed 1,279 of 1,088) with agents' suites on the machine at a load of 10 and more, as land-c76's were; the same check on the same four commits before two rebases was green at 10.5 minutes on a quieter machine. CI on the four commits rebased onto the land-c77 head (origin/probe/loops/c75): `test` 33 of 34 jobs green, `claims` red by its standing cause, the compaction's stress form among the green; self-compile, test262 and examples-perf green. The combination with land-c76 was run by hand only (the core leg and the landing check's tests): its battery is main's, on this push. The first form of the change failed nine jobs of an earlier battery, one of them a wrong answer of the change's own (the entry of a module binding's value dropped by a site, the third commit's subject). Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c80 landing: the walks land-c75 declined run again (2026-12-10)
+
+Two commits, the integrator's, on `8eec201dc` (the lane's record on the land-c75 head): `93ad3d9fd`, `595e0efec`. Phase 14 (the memory method).
+
+### What it was
+
+Land-c75 left five dynamic cases 1.25 to 1.75 times their time on x64: a site that walks from the escape log declines where the log cannot name every way in, and in those cases it declined every walk, for two reasons neither of which was an escape.
+
+- **The flag stood at zero for writes that are no escape.** Link (optimize/arena-rewind.js) counts a write of a global that is no scratch, and a runtime kernel's store through an address a global reaches, as an escape with no address. A table probe leaves its bucket and its hash in two globals for the insert after it, numbers read at once: every lookup of a Map zeroed the flag (mapint: 0 of 26 walks, 68 MB where 4). An imported module's functions are named `$__<module>$<name>`, as runtime kernels are, and took the kernels' fallback though the census had sited their stores (watr's `uleb`). An upsert's result was not known to be its receiver or fresh storage, so a record turned dictionary read as a store into the module's table of names.
+- **The log filled.** It holds 128 receivers; a loop that pushes onto thousands of older arrays, each reached through a Map, filled it in its first rounds (mapobj), and a full log declined every walk after.
+
+### What landed
+
+- **Three classifications** (optimize/arena-rewind.js): `$__find_b` and `$__find_h` are scratch; an upsert (`__hash_set_local`, `__ihash_set_local`, `__hash_set`) returns its receiver or the table it made; the kernels' fallback leaves a function the census sited to the census. test/compact.js "a Map lookup in a loop that walks from the log sets no flag to zero".
+- **A full log declines a site only where it lost a receiver below the site's floor** (module/core/reach.js `$__root_lost`, `$__root_held`; module/core/compact.js `__gc_begin`): the log keeps the lowest receiver it could not take since the innermost scope opened. A store into a receiver at or above the floor is reached by the walk itself, and one the log lost before the floor stored a value older than the floor. Full, it still takes a receiver lower than its highest entry, which goes and counts as lost. A scope hands the bound back as it closes; the move forwards it; a frame reads a full log as before and keeps all. test/compact.js "a loop whose full log lost only receivers above its floor still walks".
+
+### Measured
+
+- Walks run of walks asked, and peak memory, on the M4: mapint 26 of 26 and 4 MB (0 of 26, 68 MB on land-c75); mapobj 14 of 14, 8 MB (0 of 12, 68 MB); async 9 of 9, 4 MB (0 of 11, 34 MB); jessie 13 of 14, 8 MB (1, 68 MB); watr 8 of 9, 4 MB (36 MB).
+- **x64** (bench-probe 48456630814, seven paired rounds, this build over `d81befac2`, the tree before land-c75): **mapobj 1.099, async 1.110, jessie 1.061, mapint 1.017, watr 0.987**, where land-c75 alone stood at 1.745, 1.399, 1.310, 1.322, 1.254. Against V8: mapobj 0.587, mapint 0.691, async 0.856, jessie 0.932, watr 1.034.
+- Bytes against land-c75: 26 cases move, 12,068 at 'speed', 82 fewer at 'size'.
+
+### Not done
+
+- **What is left of the cost**: async opens and closes a scope 620,129 times a run, its state machines' loops entered that often (about 48 operators an entry); mapobj pays the store's test of the log on `u.push(m)`, a value older than its receiver, which needs no entry. A patch for the first is kept and not landed (the tools directory, fc/lazy.diff: a scope opened at its site's first threshold crossing, the floor the heap's top then): it buys async's scopes and costs mapint 5% of its operators, a window of memory a scope and more declines at larger sizes. A change for the second miscompiled watr and was taken out before it reached a branch.
+- The classifications' second and third parts have no test of their own (no minimal program reached them through a reader of the log); their evidence is watr's walks.
+
+### The check
+
+On `595e0efec`, the two commits rebased onto the lane's record (a results file). By hand, on `f2a8f39f1`: the core leg at the default level 8,082 pass; no listing moved; the landing check's tests green, one leg over its CPU budget (quick at level 3 armed, 1,132 of 1,088 CPU seconds) with an agent's suites on the machine at a load of 6 to 15; both tests run on the tree before their part and failing there (the Map's probe sets the flag to zero; no walk runs). CI on the two commits before the rebases (origin/probe/loops/c80): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262, examples-perf and the small loops green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
+The lane after land-c75 and land-c76 (contact 48457177093 at `f2a8f39f1`; jz's time over V8's, the contact before in brackets): Are We Fast Yet 1.766 over 14 (1.811); havlak 287.0 ms where 447, 3.163 (5.258); deltablue 47.2 ms where 41.0, 1.736 (1.567) and bounce 39.3 ms where 36.9, 1.549 (1.460), slower, which this landing's walks are expected to give back: the next contact reads them. The first set 0.615, the second 2.771.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -8647,8 +8680,11 @@ On `d769a93a6`, the four commits rebased onto the land-c76 head. By hand, on the
   walk with guard facts; S5 one versioning driver with one budget; S6 a general SLP and the kernel-family lowerings
   retired; S7 the boundary with watr decided (CONTRIBUTING.md says generic passes go into watr, this plan that
   watr stays generic and facts live in jz) and the duplicates removed from one side. V a validity gate: generated
-  programs under the stress switches against Node, the memory method's invariants as one list. M a work ratchet:
-  executed operators a case against the best wasm rival's. Each step lands with the corpus's bytes unmoved unless
+  programs under the stress switches against Node, the memory method's invariants as one list. M, a work ratchet of
+  executed operators a case against the best wasm rival's, is WITHDRAWN (2026-12-10): fitted to x64 medians the
+  counts explain time with an R² of 0.71 and a median error of 32%, loads and stores carry no separable time, and
+  jz leads biquad on x64 while executing twice clang's moves. The counter (scripts/work.mjs) is a tool for a
+  gap's cause once paired x64 time shows the gap; the measure stays the claims gate's. Each step lands with the corpus's bytes unmoved unless
   it says why, and with fewer lines or a reason.
 - Whether `do…while` becomes a first-class bottom-tested loop through emit, or a counted
   `for` with bound `N > i0 + s ? N : i0 + s` under a guard fact. Decide in phase 1 from
