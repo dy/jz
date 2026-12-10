@@ -1362,6 +1362,30 @@ test('audit: checked integer comparisons coerce objects instead of comparing poi
   }
 })
 
+// A numeric operator whose operands are evaluated into locals before either converts (emit/dispatch.js
+// stagedOperands) and whose operands may be BigInts: its result's box (ir/bigint.js deferBigintBox)
+// was the operator's alone, and a consumer that boxed read the locals with neither operand evaluated
+// (0 for every result, the comparator's sort left as it was). The compiler built by itself sorted its
+// functions so (link/order.js), and every hosted compile differed from the native one.
+test('audit: an operator evaluating its operands first boxes its BigInt result behind them', () => {
+  const src = `const box = { valueOf() { return 2 } }
+  const f = (x) => x
+  export function sub(n) { return f(n) - f(box) }
+  export function big(n) { return String(n > 9 ? f(BigInt(n)) - f(2n) : f(n) * f(box)) }
+  export function order() {
+    const m = new Map([['a', 3], ['b', 1], ['c', 2], ['p', box], ['x', 5n]])
+    const get = (n) => m.get(n) || 0
+    return ['b', 'c', 'a', 'p'].sort((a, b) => get(b) - get(a)).join(' ')
+  }`
+  const js = oracle(src)
+  for (const optimize of TIERS) {
+    const e = jz(src, { optimize }).exports
+    for (const n of [1, 7]) is(e.sub(n), js.sub(n), `${optimize}: sub(${n})`)
+    for (const n of [3, 12]) is(e.big(n), js.big(n), `${optimize}: big(${n})`)
+    is(e.order(), js.order(), `${optimize}: the comparator's order`)
+  }
+})
+
 test('audit: cached global typed lengths survive empty, nullish and replacement lifecycles', () => {
   const src = `let a;
     export function reset(n,view){const b=new Int32Array(n+2);a=view?b.subarray(1,n+1):new Int32Array(n);for(let i=0;i<n;i++)a[i]=i+7}

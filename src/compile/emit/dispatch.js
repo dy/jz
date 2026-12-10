@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -2428,7 +2428,7 @@ export const withEscapeFlag = (ir, flag = flagToZero()) => {
 // (emit/assignment.js compoundAssign) takes the binary form where this holds.
 const CONVERTED_PAIR = new Set(['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
 const STAGED = new WeakMap(), STAGED_NAMES = new Map(), STAGE_TAG = 'stg'
-const STAGED_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'bigintBox', 'unsigned']
+const STAGED_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'unsigned']
 let staging = 0
 const writes = (n) => some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
 /** Whether `[op, left, right]` must evaluate both operands before it converts either: the program
@@ -2451,7 +2451,9 @@ function stagedRead(node) {
 function stagedOperands(node, run) {
   const view = ctx.summary?.at(ctx.func.current), sets = [], cells = []
   for (const [n, convert] of [[node[1], false], [node[2], primitiveKind(view, node[2]) && !mayBeBigint(view, node[2])]]) {
-    let ir = emit(n)
+    // (a checked BigInt read boxes by a recipe of its own, ir/bigint.js deferBigintBox: it is resolved
+    // before the value goes into a local, whose read carries no recipe)
+    let ir = materializeDeferredBigint(emit(n))
     if (!Array.isArray(ir) || (ir.type !== 'f64' && ir.type !== 'i32' && ir.type !== 'i64')) return null
     if (convert) ir = toNumF64(n, ir)
     const local = escLocal(ir.type, STAGE_TAG)
@@ -2465,7 +2467,16 @@ function stagedOperands(node, run) {
   let ir
   try { ir = run() } finally { staging--; for (const c of cells) (typeof c.node === 'string' ? STAGED_NAMES : STAGED).delete(c.node) }
   if (!cells.every(c => c.used) || !Array.isArray(ir) || !ir.type || ir.type === 'void') return null
-  return factsOf(ir, typed(['block', ['result', ir.type], ...sets, ir], ir.type))
+  return afterOperands(sets, ir)
+}
+/** The operator's IR behind the evaluation of its operands, its facts kept. A BigInt result's box
+ *  recipe (ir/bigint.js deferBigintBox) is the operator's alone: a consumer that boxed by it read the
+ *  operands' locals with nothing written into them, so the recipe's box comes behind the same
+ *  evaluation (as call-args.js `prefixed`). */
+function afterOperands(sets, ir) {
+  const out = factsOf(ir, typed(['block', ['result', ir.type], ...sets, ir], ir.type))
+  if (ir.bigintBox) deferBigintBox(out, () => afterOperands(sets, materializeDeferredBigint(ir)))
+  return out
 }
 const mayBeBigint = (view, n) => { try { const k = view?.kindOfExpr(n); return k == null || hasTag(k, K.BIGINT) } catch { return true } }
 
