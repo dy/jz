@@ -227,6 +227,10 @@ const ROWS = [
   // a doubling of a value read once is a sum (an add is the shorter latency)
   rule('mul-two', NAN, ['f64.mul', ['f64.const', 2], '?x'], ['f64.add', '?x', '?x'], cheapF64),
   rule('mul-two-right', NAN, ['f64.mul', '?x', ['f64.const', 2]], ['f64.add', '?x', '?x'], cheapF64),
+  // a product or a quotient by one is the value: what a store of 1 leaves where it is forwarded (a matrix's last row)
+  rule('mul-one', NAN, ['f64.mul', '?x', ['f64.const', 1]], '?x'),
+  rule('mul-one-left', NAN, ['f64.mul', ['f64.const', 1], '?x'], '?x'),
+  rule('div-one', NAN, ['f64.div', '?x', ['f64.const', 1]], '?x'),
   // the low word of a high part or'ed with a word is the word: a NaN box's offset
   rule('wrap-or-extend', EXACT, ['i32.wrap_i64', ['i64.or', ['i64.const', '?h'], '?e']], (h, e) => e[1], (h, e) => (h & 0xFFFFFFFFn) === 0n && extend(e)),
   rule('wrap-or-extend-right', EXACT, ['i32.wrap_i64', ['i64.or', '?e', ['i64.const', '?h']]], (e, h) => e[1], (e, h) => (h & 0xFFFFFFFFn) === 0n && extend(e)),
@@ -262,11 +266,11 @@ const named = (...names) => ROWS.filter(r => names.includes(r[0]))
 /** fusedRewrite's walk, at every node. */
 export const WALK = rulesOf(named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
   'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-shl', 'shl-add', 'shl-add-left',
-  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
+  'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'mul-one', 'mul-one-left', 'div-one', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** The walk outside the runtime's own tag-test bodies. */
 export const HELPERS = rulesOf(named('ptr-type', 'ptr-aux', 'is-null', 'is-nullish'))
-/** foldWrappedWords, after watr. */
-export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u'))
+/** foldWrappedWords, before watr and after it: the words, and the ones its propagation set beside an operator. */
+export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u', 'mul-one', 'mul-one-left', 'div-one'))
 /** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
 export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */

@@ -25,7 +25,8 @@ import { selectBits } from '../src/optimize/select-bits.js'
 import { selectArms } from '../src/optimize/select-arms.js'
 import { narrowFloat32 } from '../src/optimize/float32.js'
 import { stripDeadCanons } from '../src/optimize/nan-canon.js'
-import { ownedLevels } from './_matrix.js'
+import { ownedLevels, onKernel } from './_matrix.js'
+import { parse, has } from '../scripts/wat-probe.mjs'
 
 const CONFIGS = ownedLevels(false, 2, 'size', 'speed')
 
@@ -47,6 +48,29 @@ test('rules: a ternary of a Boolean and a Number under a constant condition, com
   // the unrolled counter makes `i % 2^32` a literal; the arm taken was compared by its bits unboxed
   const src = 'export let f = (c) => { let r = 0; for (let i = 0; i < 3; i++) { r += (((i % 4294967296) ? (c !== i) : 0.5) !== 1) } return r }'
   for (const optimize of CONFIGS) for (const c of [1, 2, NaN]) agree(src, 'f', [c], { optimize })
+})
+
+test('rules: a product by a one that a store left is the value', () => {
+  // a transform composed into one array, its last row 0 and 1, then multiplied: the stores are forwarded
+  // into the products, and `x * 1` is x (the mul-one rows, where watr's propagation set the one beside
+  // the operator). `x * 0` stays: NaN, the infinities and the zero's sign keep it
+  const src = `const compose = (te, x, y) => { te[0] = x; te[1] = y; te[2] = 0; te[3] = 1 }
+  const mul = (out, a, b) => { const a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3]
+    out[0] = a0 * b0 + a2 * b1; out[1] = a1 * b0 + a3 * b1; out[2] = a0 * b2 + a2 * b3; out[3] = a1 * b2 + a3 * b3 }
+  export let f = (n, u, v) => { const loc = new Float64Array(4), par = new Float64Array(4), out = new Float64Array(4)
+    par[0] = 1; par[1] = u; par[2] = v; par[3] = 2; let s = 0
+    for (let i = 0; i < n; i++) { compose(loc, i * 0.25, u); mul(out, par, loc); s += out[0] + out[1] + 1 / out[2] + out[3] }
+    return s }`
+  for (const optimize of CONFIGS) for (const args of [[9, 1.5, 0.5], [9, -0, -0], [3, NaN, 1], [3, Infinity, -Infinity], [5, 2, 0]]) agree(src, 'f', args, { optimize })
+  if (onKernel()) return
+  // (a float literal of the module stands in a global of its own: a one is the literal or a read of that global)
+  for (const optimize of [2, 'speed']) {
+    const tree = parse(src, optimize), ones = new Set()
+    const lit = (n) => Array.isArray(n) && n[0] === 'f64.const' && Number(n[1]) === 1
+    for (const g of tree) if (Array.isArray(g) && g[0] === 'global' && g[2] === 'f64' && lit(g[3])) ones.add(g[1])
+    const one = (n) => lit(n) || (Array.isArray(n) && n[0] === 'global.get' && ones.has(n[1]))
+    ok(!has(tree, n => (n[0] === 'f64.mul' && (one(n[1]) || one(n[2]))) || (n[0] === 'f64.div' && one(n[2]))), `at ${optimize} no product by one is left`)
+  }
 })
 
 // the grids
