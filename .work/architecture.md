@@ -8576,6 +8576,28 @@ A loop's counter, its step, its test and its exit were read off the WAT by twelv
 
 On `023d3d9b4`. By hand: the core leg at the default level 8,080 pass (on the commit before two rebases, over land-c75); the landing check green against `bbdf59e58`: no listing moved, and no case of the corpus moves a byte at either level, so there is no time to read. CI on the commit before the rebases (origin/probe/loops/c78): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262, examples-perf and the small loops green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c81 landing: a counter of executed operators, a tool for causes (2026-12-10)
+
+One commit, the integrator's, on `8b3f346ba` (the lane's record on the land-c78 head): `01a65b894`.
+
+### What landed
+
+- **scripts/work.mjs**: for each bench case and each wasm target that builds on the machine (jz at 'speed'; c-wasm, c-wasm-fast, rust-wasm, as), the wasm built as the bench builds it and rewritten with a counter for each straight run of code, in exported globals; one pass of `main` run as the bench's runners run it; executed operators in total, by function and by kind (`--classes`), the timed runs counted apart from the warm-ups (between the clock's reads), the checksum held to the plain module's. Its output (bench/work.json) is written on demand and ignored by git.
+
+### What it is for, and what it is not
+
+It was proposed with land-c77 as the measure of how far a case stands from the best code a wasm producer makes (the plan's M), and withdrawn with land-c80: fitted to x64 medians over 409 builds, the counts explain time with an R² of 0.71 and a median error of 32%; loads and stores carry no separable time; jz leads biquad on x64 while executing twice clang's moves. Two of its leads were then put to the x64 loop probe and one refuted: the section cascade's coefficients held in locals, which the count called sosfilter's excess, run 11% SLOWER than read from their records every sample (3.81 ns a sample as written, 4.23 hoisted; loop-probe 48468235382), so plan/loop-fields.js's register budget stands on x64 as on arm64 and sosfilter's 1.09 behind clang has no known cause. The other held: stdlib-gamma's shared helper, whose fix measured 0.925 (land-c76).
+
+So: paired x64 time shows a gap; the counter names candidates for its cause by function and by kind of operator; two spellings in a loop set under bench/_loops, timed on x64, decide; a mechanism is built for a difference the probe shows and for no other.
+
+### The lane after land-c80
+
+Contact 48466995245 at `bbdf59e58` (jz's time over V8's, the contact before in brackets): Are We Fast Yet 1.719 over 14 (1.766; 1.811 before land-c75): cd 134.5 ms where 166.9, 1.874 (2.360); deltablue 42.5 ms, 1.590 (1.736), back from land-c75's 47.2; havlak 309.4 ms, 3.447 (3.163; 447 ms and 5.26 before land-c75); storage 1.628 (1.793). The first set 0.613, the second 2.806; 1.382 over all 29.
+
+### The check
+
+On `01a65b894`. The landing check green against `6ea205d69` on a quiet machine, every leg within its budget (quick 859 of 982 CPU seconds, quick at level 3 armed 946 of 1,088, the corpus's bytes 1,238 of 1,597, no byte moved): the quiet run land-c76's and land-c80's records owed, with both in the tree. CI on the commit (origin/probe/loops/c81): `test` 33 of 34 jobs green, `claims` red by its standing cause; the other workflows were cancelled for a script nothing imports. Main's battery on `6ea205d69`, every landing of the two days in it: `test` 33 of 34, self-compile and test262 green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2288,3 +2288,13 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c81 landing (2026-12-10)
+
+```
+01a65b894 c81      scripts/work.mjs; .gitignore (bench/work.json). Pushed as origin/probe/loops/c81. Deleted with its worktree.
+          v1       worktree only (uncommitted, an agent's): test/memory-population.js, test/effects-population.js, a fix of
+                   a delete's receiver (emit/dispatch.js), and in work the order of a numeric operator's conversions.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
