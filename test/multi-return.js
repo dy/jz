@@ -305,6 +305,38 @@ test('multi: a kept tuple call read by position holds no array, wherever its rea
   }
 })
 
+// A binding of a kept tuple call takes the results off the stack into its slots (`local.set
+// $res#1`, `local.set $res#0`: no operand), and a copy of a slot read straight after (`r =
+// res[0]`) follows the last of them. nan-canon, once it drops a canonicalization (here `-r`'s),
+// folds a temp read once into its copy (`local.set t v; local.set y (local.get t)` into
+// `local.set y v`): it took the operand as given and wrote `local.set $r undefined`, the
+// stack's value left behind, and the module failed to assemble at the default options.
+test('multi: a result taken off the stack into a slot folds into the slot\'s copy', () => {
+  const pair = `const pair = (x) => {
+      let a = 0, b = 1, c = 2
+      for (let k = 0; k < 5; k++) { a += x * k; b = b * 0.5 + a; if (a > 100) a -= 50; else c += a * 0.25 }
+      for (let k = 0; k < 7; k++) { c = c * 0.75 + b; if (c > 1e3) { c = c / 3; b += 1 } else b -= 0.5 }
+      if (x < 0) return [a - c, b + c]
+      return [a + b, c - a]
+    }
+    const other = (y) => { const t = pair(y * 2); return t[0] - t[1] }`
+  const srcs = {
+    'a copy before a loop': `${pair}
+      export let f = (x, k) => { let r = 0, g = 0; const res = pair(x); r = res[0]; g = res[1]; let s = 0; for (let i = 0; i < k; i++) { const u = i & 1 ? r : -r; s = s + u * g } return s + other(x) }`,
+    'a copy in a loop': `${pair}
+      export let f = (x, k) => { let s = 0; for (let i = 0; i < k; i++) { const res = pair(x + i); const r = res[0]; const u = i & 1 ? x : -x; s = s + r * res[1] + u } return s + other(x) }`,
+  }
+  const args = [[1, 3], [-2, 5], [0.5, 0], [3, 8], [-0.25, 2]]
+  const opts = levels(true, 0, 2, 3, 'speed', { level: 'speed', loopInvariants: false }, { level: 'speed', versionTypedBounds: false }, { level: 'size', numericArrays: false })
+  for (const [name, src] of Object.entries(srcs)) {
+    const host = oracle(src)
+    for (const optimize of opts) {
+      const ex = run(src, { optimize })
+      for (const a of args) is(ex.f(...a), host.f(...a), `${name}: f(${a}) at ${JSON.stringify(optimize)}`)
+    }
+  }
+})
+
 // A small tuple helper spliced into a loop leaves no list behind: the pattern
 // that takes its first lane reads the lane's local, and a call whose result
 // is dropped keeps only what its elements run (plan/inline.js, literals.js).

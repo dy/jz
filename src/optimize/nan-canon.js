@@ -400,12 +400,14 @@ export function stripDeadCanons(fn) {
   if (!changed) return false
   // The emitter's sum lands in a temp the canon reads into its accumulator
   // (`num = acc + p; acc = canon(num)`): with the canon gone the temp is a copy,
-  // read once, which the lifts would not see through. The value lands directly.
+  // read once, which the lifts would not see through. The value lands directly:
+  // the temp's operand, or the stack where a multi-value call's result sits
+  // (`local.set $t` with no operand), which then lands in the copy.
   const once = (t) => (reads.get(t)?.length ?? 0) === 1
   const fold = (list, from) => {
     for (let i = from; i + 1 < list.length; i++) {
       const a = list[i], b = list[i + 1]
-      if (isArr(a) && a[0] === 'local.set' && isArr(b) && b[0] === 'local.set' && isGet(b[2], a[1]) && once(a[1])) { list.splice(i, 2, ['local.set', b[1], a[2]]); i-- }
+      if (isArr(a) && a[0] === 'local.set' && isArr(b) && b[0] === 'local.set' && isGet(b[2], a[1]) && once(a[1])) { list.splice(i, 2, ['local.set', b[1], ...a.slice(2)]); i-- }
     }
   }
   walkAst(fn, { enter: (n) => {
