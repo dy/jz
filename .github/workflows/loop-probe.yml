@@ -36,8 +36,18 @@ jobs:
       - name: time the loops
         run: |
           grep -m1 'model name' /proc/cpuinfo | tee loop-probe.txt
-          node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'tokenizer-width,tokenizer-flush,entity-pair,entity-const,sosfilter-order,sosfilter-narrow' }} --rounds=${{ inputs.rounds || '5' }} | tee -a loop-probe.txt
+          node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'sosfilter-order,tokenizer-width' }} --rounds=${{ inputs.rounds || '5' }} | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs sosfilter-copies 4096 200 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs tokenizer-count 39424 60 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs entity-rust 2097152 4 7 | tee -a loop-probe.txt
           node bench/_loops/_pair/pair.mjs sosfilter-narrow 4096 200 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs sosfilter-copies 4096 200 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs tokenizer-count 39424 60 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs entity-rust 2097152 4 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs sosfilter-narrow 4096 200 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs sosfilter-copies 4096 200 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs tokenizer-count 39424 60 7 | tee -a loop-probe.txt
+          node bench/_loops/_pair/pair.mjs entity-rust 2097152 4 7 | tee -a loop-probe.txt
           node bench/_loops/_pair/pair.mjs sosfilter-narrow 4096 200 7 | tee -a loop-probe.txt
       - uses: actions/upload-artifact@v4
         with:
