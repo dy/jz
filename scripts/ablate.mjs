@@ -8,11 +8,20 @@
 //
 //   node scripts/ablate.mjs [--shard=<i>/<n>] [--passes=a,b] [--cases=a,b] [--jobs=<n>]   a JSON line a pass
 //   node scripts/ablate.mjs --one --pass=<name|-> <case>...                                a JSON line a case (a worker)
-import { readdirSync, existsSync } from 'node:fs'
+//
+// And what it does to time (`--time`): a case's 'speed' build beside the build with each pass off that
+// moves its bytes (`--pairs=<file>`: { case: [pass, ...] }, read off the lines above), each run as the
+// bench runs a jz module (bench/_lib/run-jz-host.mjs, the pass rule), the builds in turn round after
+// round, one process at a time. A line a case: the builds whose bytes are the same are one, its
+// time each round, its checksum (a pass switched off that changes the answer is a fault found) and
+// the median over the rounds of its time over the plain build's of the same round.
+//
+//   node scripts/ablate.mjs --time --pairs=<file> [--shard=<i>/<n>] [--rounds=5] [--cases=a,b]
+import { readdirSync, existsSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { cpus } from 'node:os'
+import { cpus, tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { PASS_NAMES } from '../src/passes.js'
 
@@ -32,6 +41,44 @@ if (process.argv.includes('--one')) {
       } catch (e) { row[level] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
     }
     console.log(JSON.stringify(row))
+  }
+  process.exit(0)
+}
+
+if (process.argv.includes('--time')) {
+  const { compileJzAt } = await import('../bench/_lib/compile.js')
+  const pairs = JSON.parse(readFileSync(arg('pairs'), 'utf8')), rounds = Number(arg('rounds')) || 5
+  const [ti, tn] = (arg('shard') || '1/1').split('/').map(Number), pick = arg('cases')?.split(',')
+  const cases = Object.keys(pairs).sort().filter(id => !pick || pick.includes(id)).filter((_, k) => k % tn === ti - 1)
+  const dir = mkdtempSync(join(tmpdir(), 'jz-ablate-')), cpu = cpus()[0]?.model ?? '?'
+  const median = (a) => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : NaN }
+  const run = (file) => {
+    const r = spawnSync(process.execPath, [join(root, 'bench/_lib/run-jz-host.mjs'), file], { encoding: 'utf8', timeout: 180000 })
+    const lines = (r.stdout || '').split('\n').filter(l => l.startsWith('median_us=')), last = lines[lines.length - 1]
+    if (r.status !== 0 || !last) return { err: `exit ${r.status}: ${(r.stderr || '').trim().split('\n').pop()?.slice(0, 100)}` }
+    return { us: Number(last.match(/median_us=(\S+)/)[1]), checksum: last.match(/checksum=(\S+)/)[1] }
+  }
+  for (const id of cases) {
+    const c = { id, js: join(root, 'bench', id, `${id}.js`) }, builds = new Map()
+    const add = (pass) => {
+      try {
+        const w = compileJzAt(c, pass === '-' ? { level: 'speed' } : { level: 'speed', [pass]: false })
+        const h = createHash('sha1').update(w).digest('hex').slice(0, 12)
+        if (!builds.has(h)) { const file = join(dir, `${id}.${builds.size}.wasm`); writeFileSync(file, w); builds.set(h, { passes: [], bytes: w.length, file, us: [], checksums: new Set(), errs: [] }) }
+        builds.get(h).passes.push(pass)
+      } catch (e) { console.log(JSON.stringify({ case: id, pass, err: String(e.message).split('\n')[0].slice(0, 120) })) }
+    }
+    add('-')
+    for (const pass of pairs[id]) add(pass)
+    const all = [...builds.values()]
+    for (let r = 0; r < rounds; r++) for (let k = 0; k < all.length; k++) {
+      const b = all[(k + r) % all.length], t = run(b.file)
+      if (t.err) b.errs.push(t.err); else { b.us[r] = t.us; b.checksums.add(t.checksum) }
+    }
+    const plain = all.find(b => b.passes.includes('-'))
+    const row = (b) => ({ passes: b.passes, bytes: b.bytes, us: b.us, checksum: [...b.checksums].join('|'), errs: b.errs.length ? b.errs.slice(0, 2) : undefined,
+      ratio: +median(b.us.map((u, r) => u / plain.us[r]).filter(Number.isFinite)).toFixed(4) })
+    console.log(JSON.stringify({ case: id, cpu, plain: row(plain), off: all.filter(b => b !== plain).map(row) }))
   }
   process.exit(0)
 }
