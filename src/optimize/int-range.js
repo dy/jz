@@ -36,6 +36,9 @@ import { nrBinary, nrPoint, nrValue } from '../summary/num-range.js'
 const isArr = Array.isArray
 // (whether an expression reads a local)
 const readsAnyLocal = n => isArr(n) && (n[0] === 'local.get' || n.some((c, i) => i > 0 && readsAnyLocal(c)))
+// (whether an expression makes a word of a wider value: a wrap or a truncation)
+const WORDING = new Set(['i32.wrap_i64', 'i32.trunc_sat_f64_s', 'i32.trunc_sat_f64_u', 'i32.trunc_f64_s', 'i32.trunc_f64_u'])
+const wordOfNumber = n => isArr(n) && (WORDING.has(n[0]) || n.some((c, i) => i > 0 && wordOfNumber(c)))
 
 export const LIMIT = 2 ** 52
 const I32 = Object.freeze({ lo: -(2 ** 31), hi: 2 ** 31 - 1, int: true, nz: false, nan: false })
@@ -701,8 +704,9 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     // are none turn the failure into the opposite test.
     if (floats && (truth ? rel === 'ne' : rel !== 'ne') && !(real(a) && real(b))) return
     if (!truth) rel = NOT[rel]
-    const bq = x && b && !proof && !floats ? narrower(b, reachedBy(q, env, b, rel)) : b
-    const ap = y && a && !proof && !floats ? narrower(a, reachedBy(p, env, a, FLIP[rel])) : a
+    // (a counter's bound: the compared local on a cycle of its writes, the locals a loop steps)
+    const bq = x && b && !proof && !floats && cyclic.has(x) ? narrower(b, reachedBy(q, env, b, rel)) : b
+    const ap = y && a && !proof && !floats && cyclic.has(y) ? narrower(a, reachedBy(p, env, a, FLIP[rel])) : a
     if (x && bq && !none(bq)) bound(env, x, rel, bq, floats, proof)
     if (y && ap && !none(ap)) bound(env, y, FLIP[rel], ap, floats, proof)
   }
@@ -790,9 +794,9 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
   // -2^31`, a version's test the hoist took out too), bounds it as it bounds `n`. A bound declared
   // before a loop and tested in one inside it is the same bound there (decode-qoa's slice length
   // `n = min(20, samples - s)`, taken out of the channel loop: the sample loop's `57 - 3 * i` ran
-  // in i64). Asked where the answer decides something, the bound of a comparison, and in the walk
-  // that records alone; taken in a copy of the computation, in an environment of its own,
-  // recording nothing.
+  // in i64). Asked where the answer decides something, a counter's bound at its comparison, and
+  // in the walk that records alone; taken in a copy of the computation, in an environment of its
+  // own, recording nothing.
   const pathTo = (from, target, path) => {
     if (from === target) return path
     if (!isArr(from)) return null
@@ -800,13 +804,14 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     return null
   }
   // (asked where the bound's end the comparison reads is a word's or open: one a write already
-  // bounds holds that bound; and of a local some write of which computes or copies)
+  // bounds holds that bound; and of a word some write of which copies one or makes one of a
+  // number, the hoisted word of a bound the guard holds in range)
   const WORD_TOP = 2 ** 31 - 1, WORD_BOTTOM = -(2 ** 31)
   const open = (v, rel) => rel === 'lt' || rel === 'le' ? v.hi >= WORD_TOP : rel === 'gt' || rel === 'ge' ? v.lo <= WORD_BOTTOM : false
   const askable = new Map()   // a local → whether some write of it computes or copies (read once a walk's run)
   const asks = (name) => {
     let ok = askable.get(name)
-    if (ok === undefined) { const ws = wexprs.get(name); askable.set(name, ok = !!ws && ws.length <= 4 && ws.some(e => isArr(e) && (e[0] === 'local.get' || readsAnyLocal(e)))) }
+    if (ok === undefined) { const ws = wexprs.get(name); askable.set(name, ok = types.get(name) === 'i32' && !!ws && ws.length <= 4 && ws.some(e => isArr(e) && (e[0] === 'local.get' || wordOfNumber(e)))) }
     return ok
   }
   const reachedBy = (read, env, v, rel) => {

@@ -1,7 +1,6 @@
 // Demand-only reaching definitions for a saved scalar guard. A statement that
 // may write the name conditionally blocks the lookup; crossing a loop that
 // writes it would confuse the first entry with later iterations.
-import { writesLocal } from '../ir/classify.js'
 
 const ENTRY = {}, UNKNOWN = {}
 const CONTROL = new Set(['if', 'block', 'loop', 'try', 'try_table', 'catch', 'catch_all', 'br', 'br_if', 'br_table', 'return', 'return_call', 'return_call_indirect', 'return_call_ref', 'throw', 'throw_ref', 'rethrow'])
@@ -10,6 +9,19 @@ const samePath = (a, b) => a?.length === b.length && a.every((n, i) => n === b[i
 
 export function guardDefinitions(written = null) {
   const cache = new WeakMap()
+  // (the locals a node writes, read once a node: a lookup scans the statements before it and the
+  // structures around it, and a function's walk asks again of the same ones)
+  const names = new WeakMap()
+  const writtenIn = (n) => {
+    let s = names.get(n)
+    if (s) return s
+    s = new Set()
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') s.add(n[1])
+    for (let i = 1; i < n.length; i++) if (arr(n[i])) for (const x of writtenIn(n[i])) s.add(x)
+    names.set(n, s)
+    return s
+  }
+  const writesLocal = (n, name) => arr(n) && writtenIn(n).has(name)
   const write = (n, name, path) => {
     if (!arr(n) || !writesLocal(n, name)) return null
     const parent = path[path.length - 1]
