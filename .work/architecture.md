@@ -8419,6 +8419,35 @@ Timed on x64 against `e13b453ff`, seven paired rounds (bench-probe 48355009619, 
 
 Both tests were run on a tree without their fix and fail there: the cell's with a trap, the chain's with 100001 for 2050677040. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c77 landing: each purity question stated once, and the plan read against its target (2026-12-10)
+
+One commit, the integrator's, on `363f21ed0` (the lane's record on the land-c74 head): `eb8ca0e17`. Phases 5 and 7 (the structure the plan names as its target), re-opened.
+
+### The plan against its target
+
+The owner asked whether the plan as it stands leads to "a generic valid optimizer", "max theoretically possible performance with minimal direct possible architecture". An inventory was made for the answer (the passes by class, each pass's private analyses, what is implemented more than once; kept in the tools directory, arch/inventory.md). What it shows:
+
+- **The target the plan states is the right one** (the head of this file: one abstract interpretation; versioning only for what cannot be proven; passes `(IR, facts) → IR` in one table over one def-use and loop index; "a pass that names a bench, or accepts one written form, is the wrong pass"; "each phase ends with fewer lines in src/ than it began").
+- **The phases that remain do not lead to it.** Phases 12 to 16 and 11 are gates on outcomes (the claims, the held-out ratios, the listings); none has a criterion on the structure. The structural phases stand at "partly": 1, 2, 3, 5 (closed with no shared index), 7 (no def-use or loop index exists in src), 10. Each gap since has been closed by one more pass or one more versioning mechanism, land-c70's and land-c71's among them. Since the plan began src grew from 130,816 lines to 143,944, src/optimize from 33,630 to 38,040.
+- **What is implemented more than once**: value numbering five times beside watr's; an address's affine form eight; memory versions or alias nine; a flow-sensitive interval walk four (one on the AST, three on WAT, re-derived because fifteen steps drop the emitter's range mark); guard facts twelve, none shared; a WAT loop's counter twelve beside the shared readers; purity eighteen sets and ten spellings of one rule; liveness five; about twenty versioning mechanisms; SLP's store pairing twice. watr runs a second optimizer of 54 passes with its own numbering, CSE, LICM, strength reduction, unrolling and inlining, and CONTRIBUTING and this plan say opposite things about which side owns generic passes.
+- **"Valid" has no phase and "theoretically possible" has no measure.** Land-c74's two memory faults and the third, which the branch c75 holds, were wrong answers of plain programs at the default level, on main since loop compaction landed, found through the self-compile case and a generator written for one pass. A work measure exists since land-c74's investigation (executed wasm operators, within 0.2% of wasmtime's fuel, against clang's wasm of the same kernel) and is no gate.
+
+**Proposed, for the owner's ruling** (entered under Open questions): structure steps with deletion criteria, each landing with the corpus's bytes unmoved unless it says why. S1 one purity predicate a question (this landing). S2 one description of a WAT loop's counter. S3 one WAT interval engine, or the emitter's facts carried instead of dropped. S4 one numbering and memory-version walk with guard facts, of which forwarding, load reuse and the motion of loads are clients. S5 one versioning driver with one budget. S6 a general SLP, and the kernel-family lowerings retired as the general ones cover them. S7 the boundary with watr decided and the duplicate passes removed from one side. V a validity gate: generated programs under the stress switches against Node, the memory method's invariants as one list with a stress test each. M a work ratchet: executed operators a case against the best wasm rival's, the gaps listed with causes. The gaps of phases 11 and 12 are then closed by general mechanisms (the call-site facts of the branch c76 is one), not by a pass a gap.
+
+### What landed
+
+- **One home a question** (src/evaluation-effects.js: `CONVERTS_NOTHING`, `NUMBER_OPERATORS`, `NUMBER_ARITH`, `pureMath`, `runsNothing`; src/optimize/op-sets.js: `quietScalar`, `scalarOp`, `trapsOp`, `traps`; optimize/effects.js `mathKernel`). Eighteen operator sets and ten spellings of "a Math call but `random` is pure" asked four questions under one word. Each site reads the predicate of the question it asks and names what it leaves out where it admits less (`opsBut(NUMBER_OPERATORS, ['**', '??'])`). Every rewritten set equals what it was (a script over the eighteen; a brute force over watr's 726 opcodes for the WAT predicates, where the one difference is six rounding divisions jz never emits).
+- **A miscompile the private copy hid** (compile/plan/lanes.js `effectFree`): a literal's field was taken for free of effects by its shape, so a getter or a `valueOf` an argument ran was dropped with the field, or run out of order: 22500 for 22502 at the default options. test/lanes.js "a getter or a conversion method an argument runs keeps it evaluated and in order", failing without the fix.
+
+### Not done
+
+- The admissions the sites miss are kept as they were, listed in the tools directory (s1/purity.md): `**`, the signs, `??`, `?:` and the bitwise operators at several plan sites; scalar-only WAT sites; early-stores' and lead-chains' sets differing on `select` and `table.*`; tested-choices taking float division for a trap; three vectorizer scans taking `math.random` for pure (no differing program found).
+- src is three lines shorter, not hundreds: a private set became a one-line composition and an import. The gain is one definition a question.
+
+### The check
+
+On `eb8ca0e17`. By hand: the core leg at the default level 8,077 pass; the landing check green against `363f21ed0`: no listing moved, and no case of the corpus moves a byte at either level, so there is no time to read; the new test run on a tree without the fix fails there (600 for 601). CI on the pushed branch (origin/probe/loops/c77): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -8540,6 +8569,16 @@ Both tests were run on a tree without their fix and fail there: the cell's with 
 
 ## Open questions
 
+- **The structure steps and the two gates the plan lacks (proposed 2026-12-10, the owner to rule; see the land-c77
+  landing).** The remaining phases gate outcomes and none gates the target's structure, and the tree grew 13,000
+  lines since the plan began. Proposed: S1 one purity predicate a question (landed); S2 one description of a WAT
+  loop's counter; S3 one WAT interval engine, or the emitter's facts carried; S4 one numbering and memory-version
+  walk with guard facts; S5 one versioning driver with one budget; S6 a general SLP and the kernel-family lowerings
+  retired; S7 the boundary with watr decided (CONTRIBUTING.md says generic passes go into watr, this plan that
+  watr stays generic and facts live in jz) and the duplicates removed from one side. V a validity gate: generated
+  programs under the stress switches against Node, the memory method's invariants as one list. M a work ratchet:
+  executed operators a case against the best wasm rival's. Each step lands with the corpus's bytes unmoved unless
+  it says why, and with fewer lines or a reason.
 - Whether `do…while` becomes a first-class bottom-tested loop through emit, or a counted
   `for` with bound `N > i0 + s ? N : i0 + s` under a guard fact. Decide in phase 1 from
   what the emitter and the vectorizer scaffold accept.

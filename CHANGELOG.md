@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- State each purity question once (src/evaluation-effects.js, src/optimize/op-sets.js; test/lanes.js): a getter or a `valueOf` run by an argument's unread field was dropped with the field or run out of order, 22500 for 22502.
 - Keep a logged stub's forward where its target lies below a compaction's floor (module/core/compact.js; test/compact.js): a function that pushed onto its caller's array in one loop and again in a second answered 100001 for 2050677040 at a hundred thousand elements.
 - Root the cell of a binding closures share at a loop's compaction (src/optimize/loop-compact.js, src/compile/active-function.js; test/compact.js): a loop calling a closure named before it is defined lost the Map that closure's calls grew, and the bench's `jz` case trapped for it.
 - Read the `this` of a function no call hands a receiver as undefined (jzify/rename.js, jzify/transform.js; test/objects.js): a declaration every mention of which calls it, and a function called where it is written, by ECMA-262 10.2.1.2. `(function f(a) { … }(9))` returned the function uncalled.

@@ -2217,3 +2217,18 @@ af28c8fa0          test/test262-builtins.js and the README (`arguments` is an ar
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c77 landing (2026-12-10)
+
+```
+eb8ca0e17 c77      src/evaluation-effects.js, src/optimize/op-sets.js and the 27 files that read them; plan/lanes.js
+                   `effectFree`; test/lanes.js. Pushed as origin/probe/loops/c77. Deleted with its worktree.
+          c75      local and origin/probe/loops/c75: a site reads the escape log. Held for five dynamic cases' time on
+                   x64; an agent has the cause (declined walks) and is writing the lazy scope. Lands with or without
+                   the last of the cost, by the owner's word.
+          c76      local and origin/probe/loops/c76, two commits on main: the presence split of
+                   compile/narrow/specialize.js (a copy of a function for the sites a loop runs with present Numbers).
+          s2       worktree only (detached on c77, uncommitted): one description of a WAT loop's counter, an agent's.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
