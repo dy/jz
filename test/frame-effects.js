@@ -113,6 +113,22 @@ test('frame effects: delete operand calls and key conversion retain published st
   }
 })
 
+// A delete's site names the object it deletes from, `box.c` of `delete box.c[k]`, as the census
+// reads it (a delete as prepared is ['delete', receiver, key]). The emitter read it as a member and
+// named `box`: a local record held as its fields' locals has no such name, and the module was
+// refused ("'box' is not in scope"); one held whole had its flag lowered by the wrong object.
+test('frame effects: a delete through a member names the object it deletes from', () => {
+  const src = `export const f = (k) => { const box = { c: { a: 1, b: 2 } }; delete box.c[k]; return Object.keys(box.c).join() }
+export const g = (k) => { const box = { c: [1, 2, 3] }; delete box.c[k]; return box.c.length + (box.c[k] === undefined ? 10 : 0) }
+export const h = (k) => { const box = { c: { d: { a: 1 } } }; delete box.c.d[k]; return Object.keys(box.c.d).length }
+const kept = { c: { a: 1, b: 2 } }
+export const m = (k) => { const box = { c: kept.c }; delete box.c[k]; return Object.keys(kept.c).join() }`
+  for (const optimize of levels(0, 1, 2, 3, 'size')) {
+    const got = jz(src, { optimize }).exports, want = oracle(src)
+    is([got.f('a'), got.g(1), got.h('a'), got.m('b')].join(' '), [want.f('a'), want.g(1), want.h('a'), want.m('b')].join(' '), `O${optimize}`)
+  }
+})
+
 test('frame effects: optional mutations retain grown collection storage', () => {
   for (const [init, method, args, size, read] of [
     ['new Set()', 'add', 'k', 'size', 'has(k)'],

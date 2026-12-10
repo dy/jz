@@ -2254,6 +2254,10 @@ export function siteFlag(node, target = undefined, held = null) {
  *  else the receiver of the member it calls or assigns through. */
 function receiverNode(node, kind) {
   if (kind === SITE.ARG) { const a = node[2]; return a == null ? null : Array.isArray(a) && a[0] === ',' ? a[1] : a }
+  // (a delete as prepared, ['delete', receiver, key], names its receiver whole, as the census reads
+  // it: frame-effects.js. Read as a member, `delete box.c[k]` named `box`, a record held as its
+  // fields' locals, and the module was refused)
+  if (node[0] === 'delete' && node.length === 3) return node[1]
   let t = node[1]
   while (Array.isArray(t) && t[0] === '(') t = t[1]
   return Array.isArray(t) && (t[0] === '.' || t[0] === '?.' || t[0] === '[]') ? t[1] : null
