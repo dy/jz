@@ -1412,10 +1412,14 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
     if (!wordSlots) { wordSlots = new Set(); for (const [name, i] of env.index) if (types.get(name) === 'i32') wordSlots.add(i) }
     return { own, rests: loopRests.get(loop) ?? NO_RESTS, steps: loopSteps.get(loop) ?? NO_STEPS, all: allSteps, words: wordSlots }
   }
-  // (a parameter no call bounds is any value; one whose calls do, a Number within their hull:
-  // compile/emit-func.js `paramRanges`)
+  // (a parameter no call bounds is any value; one whose calls do is, for the tags
+  // (`numeric`), a Number within their hull, or NaN: compile/emit-func.js `paramRanges`. The
+  // other readers take nothing from the calls: a word int-narrow narrows at the function
+  // from such a hull may be NaN, and takes the truncation there, where the tail proves the
+  // body it was inlined into a NaN-free integer and takes the rounding add instead
+  // (worley ran 1.113 times main's time on x64, six such conversions)
   const entryOf = (name, type) => !params.has(name) ? exact(0) : type === 'i32' ? I32
-    : type === 'f64' && fn.paramRanges?.has(name) ? val(fn.paramRanges.get(name).lo, fn.paramRanges.get(name).hi, false, true, true)
+    : type === 'f64' && numeric && fn.paramRanges?.has(name) ? val(fn.paramRanges.get(name).lo, fn.paramRanges.get(name).hi, false, true, true)
     : type === 'f64' && numeric ? NUMBER : null
   for (const [name, type] of types) if (type === 'f64' || type === 'i32' || type === 'i64') bind(env, name, entryOf(name, type))
   const body = fn.slice(bodyStart)
