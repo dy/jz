@@ -8872,6 +8872,39 @@ Four commits, the integrator's, on `a2a75a082` (the lane's record on the land-c8
 
 On `d7731893c`. By hand: the core leg at the default level 8,099 pass on the three source commits; the landing check green against `bfe05e12f` on the four (the listings the fourth; four cases of the corpus move). The refusal's test fails without its fix with the refusal; the two decoders' tests fail without theirs (the writing agent's runs). The lane after land-c87 (contact 48586381296): Are We Fast Yet 1.774 over 14, the first shootout set 0.612 over 9, the second 2.806, all 1.402 over 29, every program answering. Main's battery on the land-c87 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. CI on the three source commits (origin/probe/loops/fz2): the four integration jobs, the five fuzz jobs and seven of the nine generated jobs green, two still running, and `generated (default) 3/4` red for the data-forms listing alone ("no ops past the best form now, listed 2688": the cells the fourth commit's listing records); self-compile and test262 were still running: the battery is main's on this push. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c89 landing: no carrier for a count under a test, and rotation read (2026-12-10)
+
+One commit, the integrator's, on `ff331f457` (the lane's record on the land-c88 head): `1f648349c`. Phase 11, out of the measurement of land-c87's record.
+
+### What it was
+
+setops ran 0.924 and 0.940 of its time with optimize/wide-accumulator.js off. Its loops are not counted, so land-c87's rule did not reach them: the pass carried four counts of matches as i64, a test a pass and the loop as written beside it, and none of the four is read as a word inside the loop. The first widening (no carrier for any accumulator its loop reads no word of) timed well and broke four pins of the core suite, whose kernels lean on the copy of the loop the carrier brings (land-c88's record).
+
+### What landed
+
+- **In a loop nothing counts, an accumulator no word of which the loop reads is carried only where every update of it is a statement of the loop's own body** (optimize/wide-accumulator.js): a running sum's `s = s + i` extends the chain every pass, a count under a test does not. The four pins hold; test/data.js "a probe keyed by a walked key takes its stored hash" now takes the probe either as the call or as watr's splice of it with the stored hash handed in (with no copy of the loop the probe has one caller, and watr inlines it).
+- test/wide-accumulator.js: the same loop both ways, the count under a test with no carrier and the count added every pass carried; the first fails on the land-c88 head.
+
+### Measured
+
+- **x64, seven paired rounds against `113c7d79e`** (bench-probe 48622971092, an EPYC 9V74): **setops 0.920 of its time**; tokenizer 0.984, watr 1.009, mapstr 1.014.
+- Bytes: four cases at 'speed' (setops -2,953, tokenizer -497, watr -413, mapstr -360), none at 'size'.
+
+### Loop rotation, read and left as it is
+
+The speed tier's 35 own flags were timed as the named passes were (the measurement of land-c87's record; 105 cases). With rotateLoops off: tokenizer 0.824, spmv 0.812, dict 0.941, sosfilter 0.943 of their time; movavg 1.601, lz 1.306, threecull 1.261, threegeom 1.216, trace 1.191; 83 cases within 3%. Read closely, the costs are not the loops' shape: tokenizer's timed function is byte for byte the same with the flag on and off (another function of the module differs), and spmv's rotated row loop runs the same compares as the loop as written and times alike on an M4; where rotation helps (movavg, lz) it helps on the M4 too and comes with other loop structure. So what the two costs measure is where the engine places or tiers the code, and no rule of the pass was written. sosfilter (0.943 here, 1.094 behind clang's wasm in the claims) has no cause in what jz emits that these measurements found.
+
+Of the same run: six speed-tier flags move no case past 5% (earlyStores, leadChains, issueOrder, shortAnds, maskOperands, carryStores, about 1,000 lines), candidates for the owner's ruling with land-c86's six; and webaudio's run fails with `inlineFns` off, not looked into.
+
+### Not done
+
+- The carrier that stays (uncounted loops with an update every pass; loops that read a word of the accumulator) has no timing in its favour on the corpus (decode-alac 1.018 and watr 1.019 with the pass on, one run each): whether the pass stays at all is the owner's.
+- A program's never-returning function is kept a call today only where its caller's loop is copied; pinning it against watr's inliner is three lines, written and not landed (no kernel needs it, its bytes unmeasured).
+
+### The check
+
+On `1f648349c` (the commit as tested, `71d33d9e7`, rebased over two records of the lane). By hand: the landing check green against `113c7d79e` (no listing moved; four cases of the corpus move); the whole core suite by the writing agent, 8,099 of 8,100 with the one its own restated check, corrected since (test/data.js 255 of 255). CI on the commit (origin/probe/loops/acc2), whole: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf 3 of 3. Main's battery on the land-c88 head: the same, green. The lane after land-c88 (contact 48613346286): Are We Fast Yet 1.730 over 14, the second shootout set 2.799 over 6; the first set drew no pinned runner and is not measured. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

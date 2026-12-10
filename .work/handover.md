@@ -2407,3 +2407,18 @@ d7731893c fz2  type/loop-unroll.js `laneKernel`, static.js, type.js, test/optimi
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c89 landing (2026-12-10)
+
+```
+1f648349c acc2 optimize/wide-accumulator.js; test/wide-accumulator.js, test/data.js. Pushed as origin/probe/loops/acc2.
+                   Deleted with its worktree (rot1).
+          fy2      worktree and branch: the first widening of the rule, superseded. To delete.
+          s3       local and origin/probe/loops/s3: the step S3, one WAT interval engine. HELD on a watr release
+                   (branch hoist-set-order of the watr repository, three fixes, not pushed).
+          ab1      local and origin/probe/ablate/ab1, PROBE ONLY: scripts/ablate.mjs.
+          lp2      local and origin/probe/loops/lp2, PROBE ONLY: loop sets and hand-edited WAT pairs.
+          dbl, p12, wfjz   worktrees only (agents' scratch).
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
