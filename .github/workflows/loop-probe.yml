@@ -37,20 +37,16 @@ jobs:
         run: |
           grep -m1 'model name' /proc/cpuinfo | tee loop-probe.txt
           node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'sosfilter-order,tokenizer-width' }} --rounds=${{ inputs.rounds || '5' }} | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs sosfilter-copies 4096 200 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs tokenizer-count 39424 60 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs entity-rust 2097152 4 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs sosfilter-narrow 4096 200 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs sosfilter-copies 4096 200 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs tokenizer-count 39424 60 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs entity-rust 2097152 4 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs sosfilter-narrow 4096 200 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs sosfilter-copies 4096 200 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs tokenizer-count 39424 60 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs entity-rust 2097152 4 7 | tee -a loop-probe.txt
-          node bench/_loops/_pair/pair.mjs sosfilter-narrow 4096 200 7 | tee -a loop-probe.txt
+          LOOP_LISTING=1 node bench/_loops/_x64/code.mjs --set=sosfilter-order --k=0 --tree=. --sets=bench/_loops --out=x64-code | tee -a loop-probe.txt
+          LOOP_LISTING=1 node bench/_loops/_x64/code.mjs --set=sosfilter-order --k=1 --tree=. --sets=bench/_loops --out=x64-code | tee -a loop-probe.txt
+          LOOP_LISTING=1 node bench/_loops/_x64/code.mjs --set=sosfilter-order --k=2 --tree=. --sets=bench/_loops --out=x64-code | tee -a loop-probe.txt
+          LOOP_LISTING=1 node bench/_loops/_x64/code.mjs --set=tokenizer-width --k=0 --tree=. --sets=bench/_loops --out=x64-code | tee -a loop-probe.txt
+          LOOP_LISTING=1 node bench/_loops/_x64/code.mjs --set=tokenizer-width --k=1 --tree=. --sets=bench/_loops --out=x64-code | tee -a loop-probe.txt
+          LOOP_LISTING=1 node bench/_loops/_x64/code.mjs --set=tokenizer-width --k=2 --tree=. --sets=bench/_loops --out=x64-code | tee -a loop-probe.txt
       - uses: actions/upload-artifact@v4
         with:
           name: loop-probe
-          path: loop-probe.txt
+          path: |
+            loop-probe.txt
+            x64-code
           retention-days: 14
