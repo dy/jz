@@ -54,6 +54,44 @@ test('forward hops: a source read while pushing asks before the loop', () => {
   for (const optimize of levels(2, 'speed', 'size')) is(jz(src, { optimize }).exports.f(20), want, `f(20) at ${optimize}`)
 })
 
+// A closure's loop over a list of tables it never stores to or calls out of: the hop of the list is
+// resolved once before the loop. The loop-invariant hoist took the chase alone out of the hop's arm
+// (`__ptr_offset_fwd`, the cold path), which left the hop's test, a header load and a select, in the
+// loop at every read, in a shape this pass no longer knew (decode-dsd's stage-1 filter, twice a round).
+test('forward hops: a hop the loop-invariant hoist meets first is resolved whole before the loop', () => {
+  if (onKernel()) return  // kernel WAT shape differs; the in-process leg owns shape checks
+  const src = `const channel = (tables, n) => {
+      let pos = 0
+      return {
+        push (b) {
+          let s = 0
+          for (let i = 0; i < n; i++) s += tables[i][(b + i * 7 + pos) & 255]
+          pos = (pos + 1) & 255
+          return s
+        }
+      }
+    }
+    export let f = (rounds) => {
+      const tables = []
+      for (let k = 0; k < 6; k++) { const t = new Float32Array(256); for (let j = 0; j < 256; j++) t[j] = (j * (k + 3)) % 17 - 8; tables.push(t) }
+      const ch = channel(tables, tables.length)
+      let h = 0
+      for (let r = 0; r < rounds; r++) h += ch.push(r)
+      return h
+    }`
+  for (const n of [0, 1, 9, 500]) agrees(src, `f(${n})`, [n])
+  // every loop reading the tables (an f32 element) asks no hop: no forward word's test in it
+  const text = wat(src, { optimize: 'speed' }), loops = []
+  for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 1)) {
+    let d = 0, e = at
+    do { const c = text[e++]; if (c === '(') d++; else if (c === ')') d-- } while (d && e < text.length)
+    loops.push(text.slice(at, e))
+  }
+  const reads = loops.filter(l => /f32\.load/.test(l))
+  ok(reads.length > 0, 'the tables are read in a loop')
+  for (const l of reads) ok(!/i32\.const -1\b/.test(l), 'no forward word is tested in the loop')
+})
+
 // The immutable-update step (emit-assign.js tryStructInlineReplaceStore writes
 // each record into the cells it had) with a push on a rare path into a module
 // array: the push allocates and escapes, so the loop keeps the compaction of

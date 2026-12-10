@@ -1075,7 +1075,12 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
       } : null
       const { pureGiven, hasV128 } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays: presentOf(loop), presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, fixedLoad, scopedLoad })
       const arith = !hasV128 && (nested || everyLoop)
-      const moves = (node, bound) => !constTree(node) &&
+      // A forward chase (`__ptr_offset_fwd`, the cold arm of a hop, ir/pointers.js fwdOffsetIR)
+      // moves with its hop or stays. Taken alone it runs ahead of every entry and leaves the hop's
+      // header test in the loop, a load and a select a read, in a shape forward-hops.js no longer
+      // knows: there it resolves the hop whole, guards and all, once a loop (decode-dsd's
+      // stage-1 filter read its table list's forward word twice a round, 6% of its operators).
+      const moves = (node, bound) => !constTree(node) && !(node[0] === 'call' && node[1] === '$__ptr_offset_fwd') &&
         (hasHardOp(node, hardOpCache) || isPtrBaseDecode(node) || arith && doesWork(node) && !foldsToConst(node, consts)) && pureGiven(node, bound)
       // A load taken out of the loop is a Number the loop holds: with room in the registers it is a
       // load saved a round, past them a stack slot (the same load) that may take the register of a
