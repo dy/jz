@@ -374,6 +374,18 @@ test('compact: a loop that stores only into names its walk reaches reads no esca
   ok(logged.includes(2), `the loop that stores into a record it took from a table walks from the log (${logged.join(' ')})`)
 })
 
+// A table's probe leaves the bucket and the hash it ended at in globals for the insert after it
+// (collection/ordered.js genOrdFind): numbers, which no frame's release and no loop's walk takes for
+// an escape (optimize/arena-rewind.js HEAP_GLOBALS). Counted as one, every lookup of a Map a reader
+// of the log reached set the flag to zero, and the loop's compactions declined (bench mapint, mapobj).
+test('compact: a Map lookup in a loop that walks from the log sets no flag to zero', () => {
+  if (!counted()) return
+  const src = `export const f = (n) => { const adj = new Map(); for (let i = 0; i < n; i++) { const a = i % 211, b = (i * 7) % 211; let la = adj.get(a); if (la === undefined) { la = []; adj.set(a, la) } la.push(b) } let s = 0; for (const [, l] of adj) s += l.length; return s }`
+  is(jz(src).exports.f(20000), oracle(src).f(20000), 'f(20000)')
+  const probes = String(compile(src, { optimize: 2, wat: true })).split('\n  (func ').filter(b => /^\$__(map|set)_find/.test(b))
+  ok(probes.length > 0 && probes.every(b => !/\(global\.set \$__esc\s*\(i32\.const 0\)\)/.test(b)), `no probe sets the flag to zero (${probes.map(b => b.split(/\s/)[0]).join(' ')})`)
+})
+
 test('compact: compactions amortize what they walk, not only what they keep above the floor', () => {
   if (!counted()) return
   // a module holding a large structure below the floor: every compaction

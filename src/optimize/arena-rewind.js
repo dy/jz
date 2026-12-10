@@ -129,7 +129,10 @@ const DECLS = ['export', 'import', 'type', 'param', 'result', 'local']
 // array a rewind may free: it stays vetoed. Its epoch counter
 // (`__enumc_epoch`, bumped by a dynamic property write) only makes the cache
 // miss, which strands nothing. The count a collection's ordering leaves for
-// its caller (`__coll_order_n`, module/core.js) is a number read at once.
+// its caller (`__coll_order_n`, module/core.js) is a number read at once, as
+// are the bucket and the hash a table's probe leaves for the insert after it
+// (`__find_b`, `__find_h`, collection/ordered.js genOrdFind): counted as
+// escapes, every lookup of a Map a flag's reader reached set the flag to zero.
 // Scratch of one call of the runtime, set anew before it is read: the JSON
 // writer's buffer, position and depth and the parser's input and cursor
 // (module/json.js: `__stringify` and `__jp` start each from their own), the
@@ -137,7 +140,7 @@ const DECLS = ['export', 'import', 'type', 'param', 'result', 'local']
 // (`__closure_spill`, module/function.js). Numbers the runtime keeps: the
 // random generator's state, a regex's last index and its groups' bounds.
 const HEAP_GLOBALS = new Set(['$__heap', '$__heap_end', '$__heap_end64', '$__heap_start', '$__heap_reset', '$__jz_last_err_bits', '$__seq',
-  '$__ic_found_slot', '$__ic_found_hi', '$__dyn_get_cache_off', '$__dyn_get_cache_props', '$__enumc_epoch', '$__coll_order_n', '$__esc', '$__base', '$__esc_low',
+  '$__ic_found_slot', '$__ic_found_hi', '$__dyn_get_cache_off', '$__dyn_get_cache_props', '$__enumc_epoch', '$__coll_order_n', '$__find_b', '$__find_h', '$__esc', '$__base', '$__esc_low',
   '$__jbuf', '$__jstack', '$__jscap', '$__jpos', '$__jcap', '$__jgap', '$__jgaplen', '$__jdepth', '$__jsp', '$__jpstr', '$__jplen', '$__jppos', '$__jp_err',
   '$__closure_spill', '$math.rng_state', '$math.rng_seeded',
   '$__roots', '$__rootn', '$__root_hi', '$__rootl', '$__ink', '$__r_mark', '$__r_top', '$__r_bits', '$__r_sp', '$__r_lim', '$__r_end', '$__ibase', '$__gc_epoch', '$__esc_held',
@@ -338,8 +341,12 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // What the allocator returns is fresh whatever sized it (a count read off a
   // table is no address in one).
   const ALLOCATES = new Set(['$__alloc', '$__alloc_hdr', '$__alloc_hdr_n'])
-  // Growth returns its receiver or fresh storage; its capacity is no address.
-  const GROWS = new Set(['$__arr_grow', '$__arr_grow_known'])
+  // Growth returns its receiver or fresh storage; its capacity is no address. So does a table's
+  // upsert (module/collection/upsert.js genUpsertGrow): the table it was handed, or the larger one
+  // it made; its key and value are no address of its result (a record turned dictionary,
+  // `__rec_hash`, took its keys off the module's table of names, and its store into the
+  // dictionary it made read as one into that table, the flag at zero).
+  const GROWS = new Set(['$__arr_grow', '$__arr_grow_known', '$__hash_set_local', '$__ihash_set_local', '$__hash_set'])
   // The JSON writer's output buffer and cycle stack: allocated afresh by the
   // call that writes them (module/json.js `__stringify`), so a store into
   // them is a store into the call's own memory, and nothing reads them after
@@ -606,7 +613,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         if (!neverReturns(callee, id) && !ROUND_ALLOCS.has(callee)) rec.allocCalls.add(callee)
       }
     })
-    if (name.startsWith('$__') && !CENSUS_SITED.test(name) && name !== LOG_LOWERS && !LOWERS.has(name) && !LENDS.has(name) && !REACH.test(name)) for (const id of storesOutside(f)) escapeAt(rec, id, 'stores outside')
+    // (a runtime kernel: an imported module's function is named `$__<module>$<name>` too, and the
+    // census sited its stores, as a store of `uleb`'s byte into its buffer, which zeroed the flag)
+    if (name.startsWith('$__') && !rec.censused && !CENSUS_SITED.test(name) && name !== LOG_LOWERS && !LOWERS.has(name) && !LENDS.has(name) && !REACH.test(name)) for (const id of storesOutside(f)) escapeAt(rec, id, 'stores outside')
     info.set(name, rec)
   } })
   // A module with no heap pointer and no call of the allocator allocates
