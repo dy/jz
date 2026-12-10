@@ -2002,11 +2002,14 @@ test('integral loops: a walk entering from the counters of the loops around it s
         if (bmp[y * W + x] === 1 && bmp[y * W + x - 1] === 0) { const start = nc; nc = trace(bmp, codes, nc, ${start}, y); h = Math.imul(h ^ (nc - start), 16777619) }
       return h
     }`
+  // the walk's loops, wherever the module holds them (main, or a function split off it): the innermost
+  // loops that store a code
   const innermost = (text) => {
     let k = 0
     const inner = (n) => Array.isArray(n) && (n[0] === 'loop' || n.some(inner))
-    const walk = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !n.slice(1).some(inner)) { k++; return } for (const c of n) walk(c) }
-    walk(parseWat(funcWat(text, 'main')))
+    const stores = (n) => Array.isArray(n) && (n[0] === 'i32.store8' || n.some(stores))
+    const walk = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop' && !n.slice(1).some(inner)) { if (stores(n)) k++; return } for (const c of n) walk(c) }
+    walk(parseWat(text))
     return k
   }
   const counts = []
@@ -2021,7 +2024,10 @@ test('integral loops: a walk entering from the counters of the loops around it s
     counts.push(innermost(text))
     if (start === 'x') is(loopFloats(text), 0, 'no Number arithmetic in main\'s loops')
   }
-  if (!belowOpt(2)) is(counts[0], counts[1] - 1, 'the walk from the scan\'s counters has no loop as written beside its copy')
+  // (the scan's first test runs on lanes, optimize/vectorize/prefilter.js, so the walk stands at each of the
+  // scan's sites, one copy a site here and a loop as written beside each there: fewer of the walk's loops
+  // here, and no Number arithmetic above, is the statement)
+  if (!belowOpt(2)) ok(counts[0] < counts[1], `the walk from the scan's counters has no loop as written beside its copy (${counts[0]} loops against ${counts[1]})`)
 })
 
 test('forward conditions: a boolean declared once for the `if` right after it is the test itself', () => {
