@@ -8752,6 +8752,49 @@ One of threescene's classes of land-c84's record: a transform composed into an a
 
 On `21177ab64` (the commits as tested, `d46b0d14a` and `494c8a497`, rebased over three records of the lane). By hand: the core leg at the default level 8,089 pass on the first form (the second rewrites strictly less; its landing check, which holds the quick tier at both levels and the corpus's bytes, is green in 9.0 minutes; no listing moved). The test fails with the late fold off ("at speed no product by one is left"). CI on the two commits (origin/probe/loops/id1): `test` 33 of 34 jobs green, `claims` red by its standing cause; test262 and examples-perf green; self-compile green on the second attempt of one job (hosted suite 7 of 10: the runner lost communication after 56 minutes, its log gone; run again it passed in 14). Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c86 landing: two wrong answers an adversarial review found, two refusals the day's own landings brought in, and a population for the interval walk (2026-12-10)
+
+Five commits, the integrator's, on `6f2c7cebe` (the land-c85 head): `4022743a4`, `0306ec9ed`, `ecd995088`, `adbb8cff8`, `edecf5f2c`. The proposal's step V (validity), on the engine its step S3 makes the only one.
+
+### What it was
+
+The branch of step S3 (one interval engine on WAT, the next landing) was handed to a reviewer told to break it: generated WAT functions run with every interval the walk records checked against the values the function takes, and generated JavaScript against Node. It found no fault of the branch and two of main, each a wrong answer of a plain program:
+
+- **A chain of five or more `if (s === K)` arms, then a remainder, answered wrong at the default level and at speed.** `if (s === 0) { x = 1; r = 2 } else if (s === 1) { … } … else if (s === 5) { x = 6; r = 13 } return r + x % 4`: `f(9, -7)` gave -1 for -3. The tail writes such a chain as a `br_table` (optimize/guard-tables.js, watr's chainTable), and optimize/int-range.js `exitTo` handed the table's point of intervals to every label as one object; the code the first label's join starts wrote its assignments into it, and the path no arm takes read `x` as an arm had set it. optimize/unsigned-div.js then proved `x` non-negative and wrote `rem_u`.
+- **`~~y` as an operand of arithmetic took y's value where y is a uint32, at every level, level 0 too.** `let y = x; y = 3000000000; return ~~y + 1` gave 3000000001 for -1294967295; so `x >>> 0` and a Uint32Array's element. The emitter's fold of the pair (compile/emit/bitwise.js) answers ToInt32 of the operand, and for a word handed back the operand's own node, its unsigned reading with it. `return ~~y` alone, `y | 0`, `y >> 0` and `~y` were right.
+
+And two faults **of the integrator's own landings of the day**, one shown by the measurement that switches each pass off (below), one by the held-out lane:
+
+- **A flat record of a multi-value call's results, copied right after the call, was refused at every level but 0** ("Unknown instruction undefined"): `const res = pair(x); r = res[0]; g = res[1]` in a function where a NaN canonicalization is stripped, the callee too large to inline and called from two places. Land-c83 takes the call's results off the stack into the binding's slots by sets with no operand; optimize/nan-canon.js folds a temporary read once into its copy and took the set's operand as given: `local.set $r undefined`. Three flags switched off reached it on the corpus (loopInvariants and versionTypedBounds on munsell at speed, numericArrays on stdlib-dists and stdlib-special at size), which is how it was seen; a program at default options reaches it too.
+- **A local stepped in place ahead of a packed pair overflowed the compiler's stack** ("Maximum call stack size exceeded"), at the speed tier, since land-c84: the identity-lane rule read a local's tree and looked the locals of that tree up in the list again, as of the pair, so `t = t + k` named its own statement without end. The lane's contact after land-c84 (48534770387) lost clbg-nbody-node-5 to it: the lane did what it is for.
+
+### What landed
+
+- **Each way out of a branch takes a stretch of intervals of its own** (optimize/int-range.js `exitTo`). test/int-narrow.js: the chain, its form in a loop with `continue` arms, and the walk on the WAT counterexample (a counter stepped past a table's store read [0, 256] where it took -2147483647).
+- **The pair of complements over a uint32 word is a signed word of its own** (compile/emit/bitwise.js). test/unsigned.js: `~~y + 1`, `-~~y`, `~~y * 2`, comparisons, `r += ~~y`, over constants on both sides of ±2^31 and 2^32, `x >>> 0`, a Uint32Array's element and a plain Number, at levels 0, 2 and speed.
+- **A temporary set from the stack folds into its copy as a set from the stack** (optimize/nan-canon.js `stripDeadCanons`). test/multi-return.js: two programs at five levels and with the three flags off; both refuse without the fix at every option but level 0.
+- **A local's tree is read where the local was set, with no lookup** (optimize/pack-pairs.js `padded`). test/pack-pairs.js: a local stepped in place between pairs, and one scaled in place twice, run against the statements as written.
+- **test/ranges-population.js**, in the generated suite: 120 seeds of generated WAT functions (counters stepped up and down by 1 to 2^31 - 1 under signed, unsigned and inequality tests, bounds a loop moves, nests whose bound reads the outer counter, tables, branches carrying values out of nested blocks, float clamps over NaN, -0 and the infinities) walked by `intRanges` in every mode it takes, then run with each recorded value passed through a check: a value outside its interval, or a value of code the walk calls unreachable, fails. 15 seconds. 33 of the 120 fail with the first fix taken back.
+
+### Measured
+
+No case of the corpus moves a byte at either level, so there is no time to read. With both fixes taken out of the tree the three test files fail 37 of their 281 tests; with them none.
+
+### What else the day's measurements found, not acted on here
+
+- **Each named pass switched off over the corpus** (scripts/ablate.mjs on a probe-only branch; 144 passes, 105 cases, both levels): 18 passes move no byte of any case, 18 move exactly one case, 14 two. Checked further against the examples, the spellings and vector-coverage listings, the level the hosted compiler builds at and each pass's own tests: six have no pin and no reach anywhere (forwardConditions, cseScalarLoad, hoistSiteReceivers, hoistConstLit, adoptLoopCounters, inplaceStore: about 480 lines) and are the first deletions proposed; forwardChecked (294 lines) moves five bytes of one case and no test pins it.
+- **Three flags switched off refused a compile**: the fault above. A check under the armed level that no node of the IR holds nothing after a pass would have caught it the day it landed, and is not built.
+- **The same builds timed on x64, a pass off against the plain build** (3,358 pairs, seven paired rounds; 11 of 14 shards read): no pass off changes an answer. Passes that cost time on a case: wideAccumulator on tokenizer (off 0.868 of the plain build: the first named candidate for tokenizer's gap) and setops (0.924); loadCSE on quatmul (0.839); sourceInlineDup on noise (0.866); watr's fixpoint on stdlib-erf (0.888), stdlib-exp (0.917), spmv (0.937). 32 passes move no case they touch past 4%.
+
+### Not done
+
+- The interval walk's `rem_u` by a literal reads the literal unnormalized (a text literal in (2^31, 2^32) would bound wrong; the emitter writes none), and `loopTrips` counts a branch back by its label's name only: no reachable case found for either.
+- Functions with a depth label or a branch to a conditional's own label get no intervals on this head and check nothing in the population until the next landing teaches the walk those shapes.
+
+### The check
+
+On `edecf5f2c`. By hand: the landing check green against `6f2c7cebe` on the five commits (12.4 minutes; no listing moved, no case of the corpus moves a byte); the core leg at the default level 8,091 pass on the first four (the fifth touches optimize/pack-pairs.js and its test, which the landing check's quick tier and touched files hold). With the first two fixes out of the tree the three test files fail 37 of their 281 tests; the test of the fourth fails without it ("Unknown instruction undefined"), the forms of the fifth without it ("Maximum call stack size exceeded"). **Landed on the landing check, as AGENTS.md has it, with CI's battery of the branch not yet run** (its jobs stood queued behind the day's probes): main held two refusals of its own landings, and the battery is main's on this push, read in the next record. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2360,3 +2360,18 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
                    test/ranges-population.js.
           s3       local and origin/probe/loops/s3, on bt1: the proposal's step S3, one WAT interval engine.
 ```
+
+## Branches of the land-c86 landing (2026-12-10)
+
+```
+edecf5f2c pk1      optimize/int-range.js `exitTo`; compile/emit/bitwise.js; optimize/nan-canon.js; optimize/pack-pairs.js
+                   `padded`; test/ranges-population.js and the tests of each. Five commits.
+                   Pushed (before a rebase over land-c85) as origin/probe/loops/bt1. Deleted with its worktrees.
+          s3       local and origin/probe/loops/s3: the proposal's step S3, one WAT interval engine (word-ranges.js and
+                   flow-range.js deleted). Timed on x64, reviewed; to rebase, check and land.
+          ab1      local and origin/probe/ablate/ab1, PROBE ONLY: scripts/ablate.mjs (bytes and time of each pass off).
+          lp2      local and origin/probe/loops/lp2, PROBE ONLY: loop sets and hand-edited WAT pairs.
+          dbl, t83, p12   worktrees only (agents' scratch).
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

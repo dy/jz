@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A chain of five or more `if (s === K)` arms followed by a remainder answered wrong at the default level (src/optimize/int-range.js): the intervals of a `br_table`'s point were shared by its labels.
+- `~~y` as an operand of arithmetic took y's value where y is a uint32 (`x >>> 0`, a Uint32Array's element), at every level (src/compile/emit/bitwise.js).
+- A flat record of a multi-value call's results copied right after the call compiles (src/optimize/nan-canon.js): refused since the tuple slots landed, at every level but 0.
+- A generated population for the interval walk (test/ranges-population.js): each interval it records checked against a run.
+- A local stepped in place ahead of a packed pair compiles at the speed tier (src/optimize/pack-pairs.js): the compiler overflowed its stack since the identity lane landed.
 - A product or a quotient by a literal one folds after forwarding at the speed tier (src/optimize/rules.js, src/optimize/int-narrow.js): threescene 0.989 of its time on x64.
 - Pack a lane left alone beside an operator's lane as the operator with its identity (src/optimize/pack-pairs.js): a record's velocity stepped in one field beside both positions is two vector loads and no scalar path. entity runs at 0.861 of its time on x64, ahead of the Rust and C wasm builds.
 - Two generated populations against Node (test/memory-population.js, test/effects-population.js), in CI's generated suite: programs whose loops make, keep and drop values under the memory method, plain and under the compaction's stress form; and programs whose every operand logs its evaluation.
