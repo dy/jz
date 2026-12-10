@@ -101,17 +101,20 @@ export default (ctx) => {
       // write censuses is physical allocation provenance; a broad flow kind is
       // not, because prepared IIFEs and spreads can forward another literal.
       const writtenAsRecord = target && ctx.types.literalWriteKeys?.get(target)?.size
-      // A module binding is read by every function: it holds a dictionary only
-      // where the plan published it as one (classifyHashDictGlobals), else its
-      // readers take it for the object the summary sees. A function's binding
-      // is allocated as its plan reads it: a dictionary where the plan types
-      // it HASH (an inlined copy under a name the censuses never saw too), an
-      // object where it types it otherwise; the censuses decide only where the
-      // plan has no type for it.
+      // A module binding is read by every function, each by the kind the summary
+      // gives it (summary/index.js dictLiteral): one the program declares holds a
+      // dictionary only where the plan published it as one (classifyHashDictGlobals),
+      // and one it names only by its writes (a function's property flattened to a
+      // module global, `W.b = {}`) holds one where keys are written into it, as
+      // the summary types it. A function's binding is allocated as its plan reads
+      // it: a dictionary where the plan types it HASH (an inlined copy under a
+      // name the censuses never saw too), an object where it types it otherwise;
+      // the censuses decide only where the plan has no type for it.
       const planned = repOf(target)?.val
+      const keyed = ctx.types.dynWriteVars?.has(target) || writtenAsRecord
       if (target && !merged?.length && (isGlobal(target)
-        ? ctx.scope.globalValTypes?.get(target) === VAL.HASH && (ctx.types.dynWriteVars?.has(target) || writtenAsRecord)
-        : planned === VAL.HASH || planned == null && (ctx.types.dynWriteVars?.has(target) || writtenAsRecord))) {
+        ? (ctx.scope.globalValTypes?.get(target) === VAL.HASH || !ctx.scope.userGlobals?.has(target)) && keyed
+        : planned === VAL.HASH || planned == null && keyed)) {
         ctx.module.include('collection')
         const domain = ctx.func.leanHashDomains?.get(target)
         // Clearing a previous allocation is legal only when no alias or

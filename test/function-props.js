@@ -143,3 +143,30 @@ test('function properties: a builtin call during initialization that runs nothin
   if (onKernel() || belowOpt(1)) return   // the unroll is an optimization pass
   for (const [name, src] of rows) ok(!/call \$__(prop_order|keys_ro|keys_dyn)\b/.test(compile(src, { wat: true })), `${name}: the for-in unrolls`)
 })
+
+// A property flattened to a module global and holding `{}` the program writes keys into is the
+// dictionary the summary types it (summary/index.js dictLiteral): its readers, where it may still
+// be undefined (a call ran before `W.b = {}`), read it as a HASH. The literal was allocated as an
+// OBJECT, which the dictionary read (`__hash_get_local`) answers undefined for: a cache stored a
+// value and read undefined back at level 0, 1 and size (web-audio-api's `PeriodicWave._builtIn`,
+// an oscillator's wavetable lost every render quantum), at every level through `Object.assign`.
+test('function properties: a flattened `{}` written by key is the dictionary its readers read', () => {
+  const head = (store, read = 'W.b[type]') => `function W () {}
+    W.get = function (type) { if (!W.b) return null; if (${read}) return ${read}; const t = [type.length, 7]; ${store}; return ${read} }
+    const early = W.get('none')
+    W.b = {}`
+  const tail = `export let f = () => { const a = W.get('saw'), b = W.get('saw'); return (a ? a[0] : -1) * 10 + (a === b ? 1 : 0) + (early === null ? 100 : 0) }`
+  const cases = {
+    'a computed key': head('W.b[type] = t') + '\n' + tail,
+    'a literal key': head('W.b.saw = t', 'W.b.saw') + '\n' + tail,
+    'a literal key written, a computed one read': head("if (type === 'saw') W.b.saw = t; else W.b[type] = t") + '\n' + tail,
+    'Object.assign': head('Object.assign(W.b, { [type]: t })') + '\n' + tail,
+    'for-in': head('W.b[type] = t') + `\nexport let f = () => { W.get('saw'); W.get('sine'); let s = ''; for (const k in W.b) s += k + ':' + W.b[k][0] + ' '; return s + (early === null) }`,
+    'in and delete': head('W.b[type] = t') + `\nexport let f = () => { W.get('saw'); const k = 'saw'; const had = k in W.b; delete W.b[k]; return String(had) + (k in W.b) + (early === null) }`,
+    'Object.keys': head('W.b[type] = t') + `\nexport let f = () => { W.get('saw'); W.get('tri'); return Object.keys(W.b).join(',') + (early === null) }`,
+  }
+  for (const [name, src] of Object.entries(cases)) {
+    const want = show(oracle(src).f())
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f()), want, `${name} at ${optimize}`)
+  }
+})
