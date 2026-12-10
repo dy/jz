@@ -21,7 +21,7 @@ import {
 } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { I64_ARITH_OP, bigIntDivIR, bigIntDomainsCanMix, bigIntOperand, bigintMixReject } from './bigint.js'
-import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs } from './dispatch.js'
+import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, evaluatedFirst } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
 import { privateStringBuilder } from '../analyze-scans.js'
 import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
@@ -198,7 +198,9 @@ function compoundAssign(name, val, f64op, i32op, arithOp) {
   // decides, throwing on a Number beside a BigInt, and the compound identity
   // boxes the BigInt arm on the way back (`value -= 4n` on a Number|BigInt
   // local ran i64 arithmetic on the Number's bits).
-  if (arithOp && typeof name === 'string' && bigIntDomainsCanMix(name, val, true)) {
+  // (as where the binding's conversion may run a valueOf ahead of what the right runs: the binary
+  // form evaluates both operands before it converts either, emit/dispatch.js evaluatedFirst)
+  if (arithOp && typeof name === 'string' && (bigIntDomainsCanMix(name, val, true) || evaluatedFirst([arithOp, name, val]))) {
     const bin = [arithOp, name, val]
     ctx.plans.compoundOf.set(bin, name)
     return emit(['=', name, bin])

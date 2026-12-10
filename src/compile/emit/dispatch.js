@@ -15,7 +15,7 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
   keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
@@ -36,6 +36,7 @@ import {
 import { CARRIER } from '../../summary/contract.js'
 import { DERIVED_PROP_MODULES } from '../../prop-modules.generated.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
+import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { GLOBAL_TYPEOF, builtinGlobalOf } from '../../prepare/state.js'
 import { CMP_SET, belowDivisorRem, boolEagerBody, copyReceiverFacts, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames } from './shared.js'
@@ -2021,6 +2022,7 @@ export function emitReference(node, receiver) {
 // the emitter made in place (emit-assign.js `inPlace`) lowers nothing.
 const LOGICAL_ASSIGN = new Set(['??=', '||=', '&&='])
 export function emit(node, expect) {
+  if (staging > 0) { const read = stagedRead(node); if (read) return read }
   if (!Array.isArray(node)) return emitNode(node, expect)
   const at = ctx.error, outerNode = at.node, outerLoc = at.loc
   at.node = node
@@ -2413,6 +2415,60 @@ export const withEscapeFlag = (ir, flag = flagToZero()) => {
   return out
 }
 
+// A numeric binary operator evaluates both operands and then converts the left and the right, in
+// that order (ECMA-262 13.15.3, ApplyStringOrNumericBinaryOperator: ToNumeric of lval, then of
+// rval; a compound assignment and `**` alike). Its emitter converts each operand as it emits it,
+// so the left's conversion ran before the right was evaluated: a `valueOf` of the left ahead of a
+// getter or a call on the right. Where that can be seen (the program converts through a method of
+// its own, the summary does not prove the left a primitive, and the right runs code or writes),
+// both operands are evaluated into locals first and the emitter converts the locals: the left's
+// raw, a right the summary proves a primitive (no BigInt) converted at once, which runs no code.
+// Anywhere else the operator is emitted as it was. `+` and the comparisons evaluate both sides
+// before ToPrimitive already (genericAdd, the runtime compare). A compound assignment to a binding
+// (emit/assignment.js compoundAssign) takes the binary form where this holds.
+const CONVERTED_PAIR = new Set(['-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
+const STAGED = new WeakMap(), STAGED_NAMES = new Map(), STAGE_TAG = 'stg'
+const STAGED_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'bigintBox', 'unsigned']
+let staging = 0
+const writes = (n) => some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
+/** Whether `[op, left, right]` must evaluate both operands before it converts either: the program
+ *  converts through a method of its own, the left may be no primitive, and the right runs code or writes. */
+export function evaluatedFirst(node) {
+  if (!ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number)) return false
+  const view = ctx.summary?.at(ctx.func.current)
+  return !primitiveKind(view, node[1]) && (!runsNothing(view, node[2]) || writes(node[2]))
+}
+const factsOf = (from, to) => { for (const k of STAGED_FACTS) if (from[k] !== undefined) to[k] = from[k]; return to }
+/** The read of an operand evaluated ahead of its operator, while the operator emits. */
+function stagedRead(node) {
+  const cell = typeof node === 'string' ? STAGED_NAMES.get(node) : Array.isArray(node) ? STAGED.get(node) : undefined
+  if (!cell) return null
+  cell.used = true
+  return factsOf(cell.read, typed(cell.read.slice(), cell.read.type))
+}
+/** `run()`, the operator's emission, over its operands evaluated into locals first, or null where
+ *  its emitter takes an operand apart (it never emits one whole): the operator is emitted as it was. */
+function stagedOperands(node, run) {
+  const view = ctx.summary?.at(ctx.func.current), sets = [], cells = []
+  for (const [n, convert] of [[node[1], false], [node[2], primitiveKind(view, node[2]) && !mayBeBigint(view, node[2])]]) {
+    let ir = emit(n)
+    if (!Array.isArray(ir) || (ir.type !== 'f64' && ir.type !== 'i32' && ir.type !== 'i64')) return null
+    if (convert) ir = toNumF64(n, ir)
+    const local = escLocal(ir.type, STAGE_TAG)
+    sets.push(['local.set', local, ir])
+    const read = factsOf(ir, typed(['local.get', local], ir.type))
+    if (convert) read.valKind = VAL.NUMBER
+    cells.push({ node: n, read, used: false })
+  }
+  for (const c of cells) (typeof c.node === 'string' ? STAGED_NAMES : STAGED).set(c.node, c)
+  staging++
+  let ir
+  try { ir = run() } finally { staging--; for (const c of cells) (typeof c.node === 'string' ? STAGED_NAMES : STAGED).delete(c.node) }
+  if (!cells.every(c => c.used) || !Array.isArray(ir) || !ir.type || ir.type === 'void') return null
+  return factsOf(ir, typed(['block', ['result', ir.type], ...sets, ir], ir.type))
+}
+const mayBeBigint = (view, n) => { try { const k = view?.kindOfExpr(n); return k == null || hasTag(k, K.BIGINT) } catch { return true } }
+
 function emitNode(node, expect) {
   ctx.func._expect = expect || null
   if (node == null) return null
@@ -2641,8 +2697,9 @@ function emitNode(node, expect) {
   const handler = ctx.core.emit[op]
   if (!handler) err(`Unknown op: ${op}`)
   const selfAware = SELF_AWARE_OPS.has(op)
-  let ir
-  switch (node.length) {
+  let ir = node.length === 3 && CONVERTED_PAIR.has(op) && evaluatedFirst(node)
+    ? stagedOperands(node, () => selfAware ? handler(node[1], node[2], node) : handler(node[1], node[2])) : null
+  if (!ir) switch (node.length) {
     case 1: ir = selfAware ? handler(node) : handler(); break
     case 2: ir = selfAware ? handler(node[1], node) : handler(node[1]); break
     case 3: ir = selfAware ? handler(node[1], node[2], node) : handler(node[1], node[2]); break
