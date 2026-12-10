@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,7 +19,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
       - name: each pass off, timed
-        run: node scripts/ablate.mjs --time --pairs=scripts/ablate-pairs.json --shard=${{ matrix.shard }}/2 --rounds=11 | tee ablate-time-${{ matrix.shard }}.jsonl
+        run: node scripts/ablate.mjs --time --pairs=scripts/ablate-pairs.json --shard=${{ matrix.shard }}/10 --rounds=7 | tee ablate-time-${{ matrix.shard }}.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
