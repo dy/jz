@@ -8795,6 +8795,49 @@ No case of the corpus moves a byte at either level, so there is no time to read.
 
 On `edecf5f2c`. By hand: the landing check green against `6f2c7cebe` on the five commits (12.4 minutes; no listing moved, no case of the corpus moves a byte); the core leg at the default level 8,091 pass on the first four (the fifth touches optimize/pack-pairs.js and its test, which the landing check's quick tier and touched files hold). With the first two fixes out of the tree the three test files fail 37 of their 281 tests; the test of the fourth fails without it ("Unknown instruction undefined"), the forms of the fifth without it ("Maximum call stack size exceeded"). **Landed on the landing check, as AGENTS.md has it, with CI's battery of the branch not yet run** (its jobs stood queued behind the day's probes): main held two refusals of its own landings, and the battery is main's on this push, read in the next record. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c87 landing: trace and tokenizer at two thirds of their time, and the measurement that found them (2026-12-10)
+
+Four commits, the integrator's, on `6ad77f166` (the lane's record on the land-c86 head): `22c1a3afa`, `df2c661f4`, `0f6d9a0ae`, `0ac8d360f`. Phase 11 (tokenizer's gap), and the first results of a measure the plan lacked.
+
+### The measure: each pass switched off, timed
+
+The hand-edited pairs of land-c82's and land-c84's records isolated classes of operators and explained almost nothing of the gaps left. The question was turned round: not what the rival does that jz does not, but **what jz's own passes cost**. scripts/ablate.mjs (a probe-only branch; not landed) builds every case of the corpus at 'speed' with each of the 144 named passes off in turn, keeps the 3,358 builds whose bytes differ from the plain one, and times each beside the plain build as the bench runs a jz module, seven paired rounds on CI's x64 processors (the pairs that mattered again with eleven, on other processors).
+
+- No pass switched off changes an answer.
+- **Passes that cost time on a case, confirmed twice** (off over plain): trace with hoistAddrBase 0.516 and 0.611, with fusedRewrite 0.532 and 0.626; tokenizer with wideAccumulator 0.783 and 0.868; dict with propagateLocals 0.695 and 0.942; spmv with watr's fixpoint 0.805 and 0.937; noise with sourceInlineDup 0.889 and 0.866; nqueens with sourceInline 0.896 and 0.929; decode-tta with smallConstForUnroll 0.911 and 0.913; decode-dsd with hoistInvariantLoop 0.924 and 0.926; decode-qoa with loopInvariants 0.921 and 0.920; stdlib-exp with watr 0.919 and 0.917.
+- 32 passes move no case they touch past 5%; 18 move no byte of any case (land-c86's record has the first deletions proposed).
+- The speed tier's 35 own flags are outside the named passes and are being timed the same way.
+
+### What it was
+
+- **trace lost a lane scan to a temporary.** Its pixel loop tests `bmp[y*W+x] === 1 && bmp[y*W+x-1] === 0 && visited[y*W+x] === 0`; optimize/vectorize/prefilter.js runs such a first test on sixteen pixels at once and steps over a span with no ink. fusedRewrite brings the three addresses to one shared sum, hoistAddrBase's numbering tees that sum inside the first address, and the prefilter read a tee only at the top of an address: it gave up, and the loop ran a pixel at a time. With either pass off the scan came back, which is how it showed.
+- **tokenizer's scan was reshaped by a carrier it has no use for.** optimize/wide-accumulator.js carries its token count as an i64; the block the carrier enters by takes the loop's exit, watr then rotates the loop to a test at its foot, and under TurboFan the rotated loop is the slow one. Four variants timed (the pass off, on, on with the count an f64 again, off with the loop rotated by hand) put the cost on the shape, none on the count's width, as land-c82's pair had.
+
+### What landed
+
+- **An address the scalar keeps in a temp, whole or any part of its sum, is its value to the lanes** (vectorize/prefilter.js `untee`). test/prefilter.js: a row scan whose three tests share `y * W + x`, against Node over seven densities and eight widths, with the first test on lanes at level 3 and at speed.
+- test/integral-loops.js "a walk entering from the counters of the loops around it stands alone, untested" counted main's innermost loops to tell a loop as written from its copy; its scan is trace's, the first test now runs on lanes, and the walk stands at each of the scan's sites and in functions split off main. Restated over the module: fewer of the walk's loops where it starts from the scan's counters than where it does not.
+- **A counted loop whose accumulator no ToInt32 reads inside it is left as it is** (optimize/wide-accumulator.js): its f64 updates are exact as they stand. test/wide-accumulator.js pinned the count stepped as an integer; it now holds that the counted loops carry none.
+
+### Measured
+
+- **x64, seven paired rounds against `bf2f6c691`.** trace (bench-probe 48567560598, an EPYC 7763): **0.662 of its time**, 0.600 of clang's wasm, 0.437 of Rust's, 0.322 of AssemblyScript's. tokenizer (48567566527, a Xeon 6973P-C): **0.662 of its time, 0.686 of clang's wasm** where it stood 1.036 behind on that processor and 1.177 in the reference run, 0.523 of Rust's. threecull 1.000, polytri 1.000 (2.121 of clang's wasm, its `open` exception).
+- Bytes: four cases at 'speed' (trace +441, tokenizer -23, threecull -3,310, polytri -5), none at 'size'.
+- **Four of the six gaps the reference run left against the wasm producers are closed**: stdlib-gamma, munsell, entity, tokenizer. Left: threescene (1.112 of clang's wasm on a Xeon Platinum 8370C), and sosfilter, whose spellings rank differently by processor.
+
+### Not done
+
+- setops (0.924 and 0.940 with wideAccumulator off): its loops are not counted, and the rule does not reach them.
+- A counter bounded by its loop's passes times its step is a plain i32 with no carrier (threecull's, polytri's): that relation belongs in the interval engine and is not written.
+- dict: propagateLocals costs it because the propagated form is the one optimize/lead-gathers.js takes; with leadGathers off dict is 0.933 to 0.943 on an EPYC 9V74 (loop-probe 48567805491): its table stays in cache, so reading a round ahead only adds work. No rule yet for when it pays.
+- spmv's 0.805 with watr off was an EPYC 7763's; on a 9V74 it is 0.976 and no single pass of watr's moves it 3%.
+- The other confirmed costs (noise, nqueens, decode-tta, decode-dsd, decode-qoa, stdlib-exp) have no cause named yet.
+- **The step S3 (one interval engine) is held**: timed, reviewed and green by hand, it fails CI's recursive self-check by memory (the compiler compiled by itself, compiling itself: "Out of memory: the heap cannot grow"). In work.
+
+### The check
+
+On `0ac8d360f`. By hand: the landing check green against `6ad77f166` on the four commits (no listing moved; four cases of the corpus move); the core leg at the default level 8,095 pass on the first three with the one assertion of test/integral-loops.js failing, which the fourth restates (the file then 78 of 78). The lane after land-c85 and land-c86 (contact 48562667343): clbg-nbody-node-5 answers again (31.9 ms, 0.871 of V8); Are We Fast Yet 1.743 over 14, the first shootout set 0.613 over 9, the second 2.798, all 1.390 over 29. Main's battery on the land-c86 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. CI on the first three commits (origin/probe/loops/fx): test262, examples-perf, the four integration jobs, the five fuzz jobs and the nine generated jobs green; the one assertion red in a core job and a hosted slice, restated since; the rest of that run, and the fourth commit's own battery, are main's on this push. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2375,3 +2375,18 @@ edecf5f2c pk1      optimize/int-range.js `exitTo`; compile/emit/bitwise.js; opti
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c87 landing (2026-12-10)
+
+```
+0ac8d360f fx  optimize/vectorize/prefilter.js `untee`, test/prefilter.js; optimize/wide-accumulator.js,
+                   test/wide-accumulator.js. Three commits. Pushed as origin/probe/loops/fx. Deleted with its worktree.
+          s3       local and origin/probe/loops/s3, five commits on bf2f6c691: the proposal's step S3, one WAT interval
+                   engine. HELD: CI's recursive self-check runs out of memory on it; an agent on the engine's memory.
+          ab1      local and origin/probe/ablate/ab1, PROBE ONLY: scripts/ablate.mjs (bytes and time of each pass off);
+                   the speed tier's 35 flags being timed.
+          lp2      local and origin/probe/loops/lp2, PROBE ONLY: loop sets and hand-edited WAT pairs.
+          fx1, fx2, dbl, t83, p12   worktrees only (agents' scratch).
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

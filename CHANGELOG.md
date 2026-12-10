@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A scan's first test runs on lanes where its address holds a temporary inside its sum (src/optimize/vectorize/prefilter.js): trace runs at 0.662 of its time on x64.
+- A counted loop whose accumulator no ToInt32 reads keeps its f64 form (src/optimize/wide-accumulator.js): tokenizer runs at 0.662 of its time on x64, ahead of the C and Rust wasm builds.
 - A chain of five or more `if (s === K)` arms followed by a remainder answered wrong at the default level (src/optimize/int-range.js): the intervals of a `br_table`'s point were shared by its labels.
 - `~~y` as an operand of arithmetic took y's value where y is a uint32 (`x >>> 0`, a Uint32Array's element), at every level (src/compile/emit/bitwise.js).
 - A flat record of a multi-value call's results copied right after the call compiles (src/optimize/nan-canon.js): refused since the tuple slots landed, at every level but 0.
