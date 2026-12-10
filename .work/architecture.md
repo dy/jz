@@ -8552,6 +8552,30 @@ On `595e0efec`, the two commits rebased onto the lane's record (a results file).
 
 The lane after land-c75 and land-c76 (contact 48457177093 at `f2a8f39f1`; jz's time over V8's, the contact before in brackets): Are We Fast Yet 1.766 over 14 (1.811); havlak 287.0 ms where 447, 3.163 (5.258); deltablue 47.2 ms where 41.0, 1.736 (1.567) and bounce 39.3 ms where 36.9, 1.549 (1.460), slower, which this landing's walks are expected to give back: the next contact reads them. The first set 0.615, the second 2.771.
 
+## The land-c78 landing: one description of a WAT loop's counter (2026-12-10)
+
+One commit, the integrator's, on `bbdf59e58` (the land-c80 head): `023d3d9b4`. The structure steps proposed with land-c77: S2.
+
+### What it was
+
+A loop's counter, its step, its test and its exit were read off the WAT by twelve matchers beside the two shared readers (`readStep`, `readExit`, which read the emitter's shapes alone), each taking the forms its author met, with seven readers of an integer literal of three behaviours (one read a hex amount as a step of zero, one an unsigned literal as a step of 4,294,967,295 where wasm steps by minus one: both made a pass decline a loop, neither miscompiled one, and jz emits neither spelling).
+
+### What landed
+
+- **The record** (optimize/vectorize/addr-model.js): `stepOf` (the stepped local, by what, add or sub, the operands' order), `readTest` (the comparison, its relation and signedness, the count of `eqz` around it, which side the counter stands on, read by a `get`, a `tee` or a shifted read, the bound), `readLoop` (the test at the top or the bottom, where it leaves to, the step a statement or a tee in the test). Read from the WAT alone: the emitter's shapes before watr, and what watr's folding and the rotation leave in the tail. `readStep` and `readExit` are projections of it. optimize/address.js `wordOf` is the one reader of an `i32.const`.
+- **Its readers**: unroll-trips, unroll-rounds, ring-laps, the function splitter's pass counter, the trip reader of word-ranges, and the `x ± c` readers of jump-pointers and pointer-exits; the literal readers of wrap-branches, shift-remainder and word-ranges. Each keeps the forms it took by an explicit condition on the record.
+- The corpus moves no byte. Old matcher against new reading, each pass over 340,200 generated loops (fifteen comparisons, ten spellings of the counter, nine bounds, an `eqz` depth of 0 to 2, seven steps, three entry values, both forms): the same loops rewritten, the same way; the two shared readers differ on twelve of 16,393 spellings, all literals.
+
+### Not done
+
+- **The widenings**, which are the point and are not measured: unroll-trips would take a shifted test (`i + K < n`) and a commuted tee; unroll-rounds `le` counting up, `ne` and `eq` exits and the counter on the right; ring-laps a step by a statement or by more than one; the pass counter steps other than one and counting down. Each wants a loop set under bench/_loops and an x64 probe.
+- skip-latches keeps its own literal reader (its test compiles the file alone at the self-compile profile, where it can import nothing), pointer-exits its own reader of several tests, wrap-branches its step of any node.
+- src is 29 lines longer: the record is forty lines, and a pass that keeps its old forms by a condition sheds only a few. Lines go when the widenings make matchers redundant.
+
+### The check
+
+On `023d3d9b4`. By hand: the core leg at the default level 8,080 pass (on the commit before two rebases, over land-c75); the landing check green against `bbdf59e58`: no listing moved, and no case of the corpus moves a byte at either level, so there is no time to read. CI on the commit before the rebases (origin/probe/loops/c78): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262, examples-perf and the small loops green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

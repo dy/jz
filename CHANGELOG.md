@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read a WAT loop's counter by one description (src/optimize/vectorize/addr-model.js, src/optimize/address.js): the unrollers, the ring pass, the splitter's pass counter and the pointer passes each matched a loop's step, test and exit for themselves; no byte of the corpus moves.
 - Let a loop's compaction run where the escape log is full or the flag was lowered by no escape (module/core/reach.js, module/core/compact.js, src/optimize/arena-rewind.js; test/compact.js): a Map looked up in a loop, or a loop pushing onto thousands of older arrays, kept eight times the memory and ran up to 1.7 times as long.
 - Walk a loop's compaction from the escape log as well as its roots (module/core/compact.js, module/core/reach.js, src/compile/emit/control-flow.js, src/compile/analyze/frame-effects.js; test/compact.js): a loop that took a record from a table, stored an array it made into it and deleted the entry left its caller a freed array, 60000 for 60236 at sixty thousand rounds.
 - Give the sites a loop runs with present Numbers a copy of the function they call (src/compile/narrow/specialize.js; test/inference.js): a helper shared with sites passing a plain array's elements tested every argument and result for undefined. stdlib-gamma runs at 0.925 of its time on x64, ahead of clang's wasm.

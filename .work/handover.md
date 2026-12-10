@@ -2277,3 +2277,14 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c78 landing (2026-12-10)
+
+```
+023d3d9b4 c78      optimize/vectorize/addr-model.js (`stepOf`, `readTest`, `readLoop`), optimize/address.js `wordOf`, and
+                   the nine passes that read them. Pushed as origin/probe/loops/c78. Deleted with its worktree.
+          m1, v1   worktrees only (uncommitted): scripts/work.mjs (executed operators a case and target, a tool for
+                   causes); test/memory-population.js and, in work, an effects population, an agent's.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
