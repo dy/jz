@@ -701,8 +701,10 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     // are none turn the failure into the opposite test.
     if (floats && (truth ? rel === 'ne' : rel !== 'ne') && !(real(a) && real(b))) return
     if (!truth) rel = NOT[rel]
-    if (x && b && !none(b)) bound(env, x, rel, b, floats, proof)
-    if (y && a && !none(a)) bound(env, y, FLIP[rel], a, floats, proof)
+    const bq = x && b && !proof && !floats ? narrower(b, reachedBy(q, env, b, rel)) : b
+    const ap = y && a && !proof && !floats ? narrower(a, reachedBy(p, env, a, FLIP[rel])) : a
+    if (x && bq && !none(bq)) bound(env, x, rel, bq, floats, proof)
+    if (y && ap && !none(ap)) bound(env, y, FLIP[rel], ap, floats, proof)
   }
 
   const answer = t => val(t, t)
@@ -781,27 +783,54 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     else { f.exits.push(env); f.values.push(value) }
   }
 
-  // A local read where the write that reaches it computes from locals no write has changed since
-  // (guard-defs.js `saved`: a value the loop-invariant hoist took ahead of a loop, `$__li =
-  // (i32.wrap_i64 n)`) holds what that computation gives over the intervals at the read: a guard
-  // tested between, on what the computation reads (`n >= -2^31`, a version's test the hoist took
-  // out too), bounds it as it bounds `n`. A bound declared before a loop and read in one inside it
-  // is the same bound there (decode-qoa's slice length `n = min(20, samples - s)`, taken out of the
-  // channel loop: the sample loop's `57 - 3 * i` ran in i64). Taken in a copy of the computation,
-  // in an environment of its own, recording nothing: its own node keeps the write's interval.
-  let recomputing = 0
-  const recomputed = (n, st, v) => {
-    const ws = wexprs.get(n[1])
-    if (v?.of || recomputing > 3 || !ws || ws.length > 4 || !ws.some(e => isArr(e) && e[0] !== 'local.get' && readsAnyLocal(e))) return v
+  // A comparison's operand, a local the write that reaches it computes from locals no write has
+  // changed since (guard-defs.js `saved`: a value the loop-invariant hoist took ahead of a loop,
+  // `$__li = (i32.wrap_i64 n)`, or a copy of one), holds what that computation gives over the
+  // intervals at the comparison: a guard tested between, on what the computation reads (`n >=
+  // -2^31`, a version's test the hoist took out too), bounds it as it bounds `n`. A bound declared
+  // before a loop and tested in one inside it is the same bound there (decode-qoa's slice length
+  // `n = min(20, samples - s)`, taken out of the channel loop: the sample loop's `57 - 3 * i` ran
+  // in i64). Asked where the answer decides something, the bound of a comparison, and in the walk
+  // that records alone; taken in a copy of the computation, in an environment of its own,
+  // recording nothing.
+  const pathTo = (from, target, path) => {
+    if (from === target) return path
+    if (!isArr(from)) return null
+    for (let i = 1; i < from.length; i++) if (isArr(from[i])) { path.push(from[i]); if (pathTo(from[i], target, path)) return path; path.pop() }
+    return null
+  }
+  // (asked where the bound's end the comparison reads is a word's or open: one a write already
+  // bounds holds that bound; and of a local some write of which computes or copies)
+  const WORD_TOP = 2 ** 31 - 1, WORD_BOTTOM = -(2 ** 31)
+  const open = (v, rel) => rel === 'lt' || rel === 'le' ? v.hi >= WORD_TOP : rel === 'gt' || rel === 'ge' ? v.lo <= WORD_BOTTOM : false
+  const askable = new Map()   // a local → whether some write of it computes or copies (read once a walk's run)
+  const asks = (name) => {
+    let ok = askable.get(name)
+    if (ok === undefined) { const ws = wexprs.get(name); askable.set(name, ok = !!ws && ws.length <= 4 && ws.some(e => isArr(e) && (e[0] === 'local.get' || readsAnyLocal(e)))) }
+    return ok
+  }
+  const reachedBy = (read, env, v, rel) => {
+    if (provisional || !open(v, rel) || !isArr(read) || read[0] !== 'local.get' || !tracked(read[1]) || !asks(read[1])) return null
+    const top = stack[stack.length - 1], path = pathTo(top, read, [...stack])
+    if (!path) return null
     definitions ||= guardDefinitions(wexprs)
-    const d = definitions.saved(n[1], stack, n)
-    if (!d || !isArr(d.value) || d.value[0] === 'local.get' || !readsAnyLocal(d.value)) return v
-    recomputing++
-    const was = provisional
-    provisional = 1
-    let w
-    try { w = ev(cloneNode(d.value), { env: fork(st.env) }) } finally { provisional = was; recomputing-- }
-    if (!w || w.of) return v
+    let name = read[1]
+    for (let depth = 0; depth < 4; depth++) {
+      const ws = wexprs.get(name)
+      if (!ws || ws.length > 4) return null
+      const d = definitions.saved(name, path, read)
+      if (!d || !isArr(d.value)) return null
+      // (a copy: the local it copies, unchanged since the copy, is what the comparison reads)
+      if (d.value[0] === 'local.get' && typeof d.value[1] === 'string') { name = d.value[1]; continue }
+      if (!readsAnyLocal(d.value)) return null
+      const was = provisional
+      provisional = 1
+      try { const w = ev(cloneNode(d.value), { env: fork(env) }); return w && !w.of ? w : null } finally { provisional = was }
+    }
+    return null
+  }
+  const narrower = (v, w) => {
+    if (!w) return v
     if (!v) return w
     const lo = Math.max(v.lo, w.lo), hi = Math.min(v.hi, w.hi)
     return lo <= hi ? { lo, hi, int: v.int || w.int, nz: v.nz && w.nz, nan: v.nan && w.nan } : v
@@ -839,7 +868,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     if (op === 'local.get') {
       if (typeof n[1] !== 'string') { abort = true; return null }
       if (!provisional && tracked(n[1])) (reads.get(n[1]) ?? reads.set(n[1], []).get(n[1])).push([n, stack.slice(0, -1)])
-      return recomputed(n, st, boundOf(st.env, n[1]))
+      return boundOf(st.env, n[1])
     }
     if (op === 'local.set' || op === 'local.tee') {
       if (typeof n[1] !== 'string') { abort = true; return null }
