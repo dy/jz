@@ -757,11 +757,14 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     for (const s of list) { if (!st.env) return null; last = ev(s, st) }
     return st.env ? last : null
   }
+  // (each way out takes a stretch of its own: a `br_table` leaves to several labels from
+  // one point, and the code a label's join starts writes the intervals it was handed)
   const exitTo = (name, st, value) => {
     const f = frameOf(name)
     if (!f || !st.env) return
-    if (f.loop) f.backs.push(st.env)
-    else { f.exits.push(st.env); f.values.push(value) }
+    const env = fork(st.env)
+    if (f.loop) f.backs.push(env)
+    else { f.exits.push(env); f.values.push(value) }
   }
 
   const ev = (n, st) => {

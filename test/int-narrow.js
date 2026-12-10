@@ -1190,3 +1190,45 @@ test('int-range: an unsigned remainder by a positive constant is below it', () =
   is(read('(i32.rem_u (local.get $x) (i32.const -7))'), word, 'a divisor past 2^31')
   is(read('(i32.rem_u (local.get $x) (local.get $b))'), word, 'a divisor no constant names')
 })
+
+// A `br_table` leaves to each of its labels from one point. Each way out holds the intervals of
+// that point, whatever the code a label's join starts then writes: a dispatch the tail makes a
+// table of (optimize/guard-tables.js, watr's chainTable), each arm setting `x` before it leaves,
+// keeps `x` as it came on the way no key takes. Before each exit took a stretch of its own, the
+// arms wrote into the one the table handed every label, the way past the table read the last arm's
+// literal, and the remainder of `x` became unsigned (optimize/unsigned-div.js): -1 for Node's -3.
+const tableAgrees = (src, rows) => {
+  const host = oracle(src).f
+  for (const optimize of ownedLevels(true, 'speed')) {
+    const f = run(src, { optimize }).f
+    for (const args of rows) is(f(...args), host(...args), `${optimize}: ${args}`)
+  }
+}
+test('int-range: the way no key of a table takes keeps what the arms write before they leave', () => {
+  tableAgrees(`export let f = (s, x) => { s = s | 0; x = x | 0; let r = 0;
+    if (s === 0) { x = 1; r = 2 } else if (s === 1) { x = 2; r = 3 } else if (s === 2) { x = 3; r = 5 }
+    else if (s === 3) { x = 4; r = 7 } else if (s === 4) { x = 5; r = 11 } else if (s === 5) { x = 6; r = 13 }
+    return r + x % 4 }`, [[9, -7], [9, 7], [2, -7], [-1, -13], [5, -1]])
+})
+// (the same run of arms leaving a loop's pass: the pass no key takes read the `x` an arm wrote, 20 for Node's 0)
+test('int-range: a pass no key of a table takes keeps the value an arm wrote on a pass before', () => {
+  tableAgrees(`export let f = (n, x) => { x = x | 0; let t = 0; for (let i = 0; i < n; i++) { const s = (i * 7) & 15;
+    if (s === 0) { x = 1; continue } if (s === 1) { x = 2; continue } if (s === 2) { x = 3; continue }
+    if (s === 3) { x = 4; continue } if (s === 4) { x = 5; continue }
+    t = (t + x % 4) | 0; x = (x - 9) | 0 } return t }`, [[20, -7], [20, 7], [5, -100], [1, -3]])
+})
+// The engine alone: a counter stepped by -(2^31 - 1) from 0 wraps to 2 on its second pass. A table in
+// the loop's body leaves to the store of 256 or past it, so the step reads a counter below zero too.
+test('int-range: a table\'s labels each keep the counter the table saw', () => {
+  const ir = parseWat(`(module (func $f (param $a i32) (result i32) (local $j i32)
+    (block $out (loop $l
+      (br_if $out (i32.eqz (i32.ne (i32.sub (local.get $j) (i32.const 2147483647)) (i32.const 2147483632))))
+      (local.set $j (i32.sub (local.get $j) (i32.const 2147483647)))
+      (block $skip (block $store (br_table $store $skip $store (i32.and (local.get $a) (i32.const 3))))
+        (local.set $j (i32.const 256)))
+      (br $l)))
+    (local.get $j)))`)
+  const fn = ir[1], step = (n) => !Array.isArray(n) ? null : n[0] === 'local.set' ? n : n.reduce((r, c) => r ?? step(c), null)
+  const v = intRanges(fn, 5)?.av.get(step(fn)[2][1])
+  ok(v && v.lo <= -2147483647 && v.hi >= 256, `the step reads [${v?.lo}, ${v?.hi}], which holds -2147483647 and 256`)
+})
