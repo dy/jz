@@ -8628,6 +8628,57 @@ With land-c76 this closes two of the six gaps the reference run left against the
 
 On `1f90042f1`. By hand: the core leg at the default level 8,083 pass; no listing moved; the landing check green against `c66a2a58d`; the test run with the rule off fails there (the function calls `__alloc_hdr_2_2` and `__mkptr_1_1_d`). CI on the commit (origin/probe/loops/c83b): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c82 landing: two generated populations for validity, and the two faults they found (2026-12-10)
+
+Four commits, the integrator's, on `08030f0c5` (the lane's record on the land-c83 head): `282975bd4`, `8bc7fc9b2`, `efc486a2e`, `16dfd97c2`. The proposal's step V (a validity gate), with phases 13 (what compiles) and 14 (the memory method).
+
+### What it was
+
+The five wrong answers of plain programs found on 2026-12-09 and 12-10 (the cell no site rooted, the stub's chain, the record a caller alone held, the module binding's value, the getter an argument's shape dropped) were each found by accident: through the self-compile case, a generator written for one pass, an audit by reading. No gate asked the question. Two populations of generated programs now do, each against Node, and writing them found two faults more:
+
+- **`delete box.c[k]` was refused** ("'box' is not in scope"): compile/emit/dispatch.js `receiverNode` read the prepared `['delete', receiver, key]` as a member expression and named `box`, which a local record held as its fields' locals does not have. `delete o[k]` named nothing and put the escape flag at zero where it should lower it to `o`. The memory population's seed 35.
+- **The left operand of `- * / % ** & | ^ << >> >>>` was converted before the right was evaluated**, at every level, level 0 too: `N - G.w` ran `N`'s `valueOf` before the getter `w`, where ECMA-262 13.15.3 and 13.15.4 read both values and then convert them in order. 72 of the effects population's first 3,600 programs, one cause. `+` and the comparisons agreed already.
+
+### What landed
+
+- **test/memory-population.js**: a program is a container (an array, an array of arrays, a record, a Map, a Set, a built string, a Float64Array as the control), where it is made, who holds it while a loop runs (a local, a parameter, a cell closures share, a module binding, a slot of an older container, the caller alone with the path dropped), what a round does to it (grow, store, chain, replace the binding, delete, directly, through a callee, nested, through a builtin's callback) and the loop's shape; the answer is read through every holder after the loop and again after an allocation. Plain and under the compaction's stress form, where its fixed programs and first seed join the stress gate's cut (test/compact-stress.js). On the trees before their fixes it shows three of the four memory faults; the cell's it does not reach (test/compact.js LIVE's `cell` stays that fault's pin).
+- **test/effects-population.js**: every operand whose evaluation may run code does run it and says so (a getter, a `valueOf`, a `toString`, a logging call, an accessor pair, a `length` getter), in every position (operands, arguments one of them never read, a literal's fields, elements and indices, a loop's bound and step, an operand a hoist could move, a subexpression written twice, a value never read); the answer is the log. At levels 2, the default, 3 and size. It shows the lanes fault of land-c77 on the tree before it.
+- Both run in CI's generated suite (test/_suites.js), a seed in a worker stopped at a limit, so a hang is a failed assertion.
+- **A delete names its receiver whole where its escape is flagged** (`receiverNode`); test/frame-effects.js "a delete through a member names the object it deletes from".
+- **Both operands evaluated before either converts** (emit/dispatch.js `evaluatedFirst`, `stagedOperands`, `afterOperands`; emit/assignment.js for a binding's compound assignment): only where the program defines a conversion method, the left is no proven primitive and the right may run code or write. There both go into locals and the operator's own emitter reads them. Everywhere else the emission is what it was: no case of the corpus but the self-compile moves a byte for it.
+- **A staged operator's BigInt result is boxed behind its operands.** The first form of the change put the operator's box recipe (ir/bigint.js `deferBigintBox`) on the block that evaluates the operands, so a consumer that boxed took the operator alone and read the locals with nothing written into them: 0 for every difference where an operand may be a BigInt. The self-compile gate showed it: the compiler defines a conversion method, link/order.js orders functions by `calls(b) - calls(a)`, and the compiler built by itself emitted its functions in another order than under Node (same bytes' count, other bytes). A fault of the branch, never on main. test/audit-regressions.js "an operator evaluating its operands first boxes its BigInt result behind them", failing without the fix ("b c a p" for "a c p b").
+
+### Measured
+
+- On the final tree, by hand: the effects population's seeds 7 to 106 (100 seeds of 12 programs, four levels) and the memory population's seeds 5 to 34 (30 seeds of 10 programs, plain) answer as Node does, beside the seeds the files run. The wider sweeps of the branch's first form (300 seeds of the effects population, 40 a mode of the memory population plain, stressed and poisoned) were the writing agent's and are not repeated here.
+- Bytes: one case of the corpus moves, stdlib-dists, by the delete's receiver (the flag lowered to the object where it went to zero); the totals stay 2,689,447 at 'size' and 5,975,997 at 'speed'. The self-compile case is outside that listing and does move: the compiler defines a conversion method, so its own build stages operators (81 counted on the branch's first form). Its module built by itself, same options: 40,202,642 bytes without the staging, 40,217,466 with it (0.04%).
+- **The self-compile case's time on x64 was not read before the landing**: bench-probe 48504795363 (seven paired rounds against `08030f0c5`) was still in its rounds. Owed to the next record.
+- The landing check with the two populations among the touched files: 25.4 minutes, of which the populations under the sweep of levels and under WASI are 15.5; a landing that does not touch them pays nothing for them.
+
+### The open gaps against the wasm producers, probed on x64
+
+Loop sets and hand-edited WAT pairs on a probe-only branch (origin/probe/loops/lp2; loop-probe 48506637853 on an EPYC 9V45, 48509260079 on a Xeon 6975P-C, 48512646760 on an EPYC 9V74 with V8's machine code printed), ns an element. Two spellings of one loop under one compiler; two processes of the same compiler differ by up to 5% on most kernels.
+
+- **entity (1.303): one cause found.** A record's step in Rust's form (the velocity pair loaded as one vector and added to `(-0, g·dt)`, its second lane stored, the position pair loaded, multiplied, added and stored as one vector) against jz's (a scalar `vy`, `v128.load64_zero` of `vx`, a lane replaced): 0.882, 0.875 and 0.918 of jz's time on the Xeon. optimize/pack-pairs.js sets two lanes of no common form lane by lane; a lane left alone can take the operator's identity and the pair pack as one. In work. Refuted: the pair built another way (0.62 against 0.65), the pooled constant (3 to 4%, inside the noise). Not tested: jz's 32-byte records start at 16 mod 64, so every second one spans two cache lines; Rust's start at 32.
+- **sosfilter (1.094): no cause in the operators.** The cascade as a loop over its sections, written out a section at a time, and written out with the eight outputs first execute the same operators and time 7.97, 7.40 and 7.22 on the 9V45, 9.25, 8.83 and 8.54 on the Xeon, 9.73, 9.85 and 9.45 on the 9V74. Removing the eight local copies the unrolled loop keeps moves nothing (1.004, 1.003, 0.999); narrowing the record pointers once ahead of the loop 0 to 2%. In V8's x64 code (the listings read by the agent that wrote the sets; the counts of stack loads and stores by its reducer) all three keep the forty coefficients as memory operands and spill five to eight of the sixteen state values; the forms differ in which state a sample reloads in the middle of its chain and in register moves at the loop's head: the engine's allocation. The one thing the WAT decides is the order (the outputs first, the rival's): 2 to 4% on each processor, and optimize/issue-order.js leaves a run with loads in it as written.
+- **tokenizer (1.177): no cause in the operators.** Refuted: the flush as a select in place of jz's branch (the select is 44% slower), the character's width (a Uint8Array is no faster than a Uint16Array), the i64 token counter (0.996 to 0.998). The same scan over a string, a Uint8Array and a Uint16Array runs the same operators in a hot loop (50 and 46 instructions in V8's code, by the same reading) and times 1.61, 1.57 and 1.32 on the Xeon; and two processes of one compiler timed the string's loop 1.76 and 1.53 on the 9V74, the code identical: where the engine places it.
+- **threescene (1.420)**: its set is unfinished; nothing read.
+
+### Not done
+
+- The same shape as the branch's own fault, on main and not shown reachable: emit/dispatch.js `around()` and `whereNew()` copy an IR's facts, the box recipe among them, onto a block with statements before the value.
+- `(m.get(b) || 0) - (m.get(a) || 0)` over a Map holding BigInts throws "Cannot convert a BigInt value to a number" where Node answers `0n`: on main before this landing, not minimized.
+- The memory population does not reach the closure cell's fault (it needs interning at two levels of a recursion through `map`).
+- The populations ask what Node answers, not what is fastest: a program they pass may still be slow.
+
+### The owner's word on the structure steps (2026-12-10)
+
+"Continue with finishing the phases and optimizing the process - we need not do analysis of the same many times, please work on bringing to that final optimal form." Read as the ruling the proposal asked for: the structure steps go alongside phases 11 and 12. S3 (one WAT interval engine) is in work on its own branch. The boundary with watr was not ruled; assumed until it is: what needs jz's facts stays in jz, and a generic pass both sides have is removed from jz where watr's does the same on the corpus (bytes and tests), since jz pins a watr release it cannot publish.
+
+### The check
+
+On `16dfd97c2`. By hand: the core leg at the default level 8,085 pass; test262's language run 4,184 pass, no failure, no accepted negative; no listing moved; the landing check green against `08030f0c5` with no leg over its CPU budget (quick 910 of 982 CPU seconds, quick at level 3 armed 1,046 of 1,088). The audit test run without its fix fails ("b c a p" for "a c p b"). CI on the four commits (origin/probe/loops/c82): `test` 33 of 34 jobs green, `claims` red by its standing cause, the generated jobs with the two populations among the green; self-compile green in every job (the kernel, the bootstrap, the recursive check, the ten slices of the hosted suite), where the branch's first form was red in five; test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -8749,7 +8800,7 @@ On `1f90042f1`. By hand: the core leg at the default level 8,083 pass; no listin
 
 ## Open questions
 
-- **The structure steps and the two gates the plan lacks (proposed 2026-12-10, the owner to rule; see the land-c77
+- **The structure steps and the two gates the plan lacks (proposed 2026-12-10; the owner's word the same day: go on, alongside the phases, land-c82's record; the watr boundary assumed there, not ruled; see the land-c77
   landing).** The remaining phases gate outcomes and none gates the target's structure, and the tree grew 13,000
   lines since the plan began. Proposed: S1 one purity predicate a question (landed); S2 one description of a WAT
   loop's counter; S3 one WAT interval engine, or the emitter's facts carried; S4 one numbering and memory-version

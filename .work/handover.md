@@ -2312,3 +2312,21 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c82 landing (2026-12-10)
+
+```
+16dfd97c2 c82      compile/emit/dispatch.js `receiverNode`, `evaluatedFirst`, `stagedOperands`, `afterOperands`,
+                   emit/assignment.js; test/memory-population.js, test/effects-population.js, test/_suites.js,
+                   test/index.js, test/compact-stress.js, test/frame-effects.js, test/audit-regressions.js.
+                   Pushed as origin/probe/loops/c82. Deleted with its worktree.
+          s3       worktree only (an agent's), on 08030f0c5: the proposal's step S3, one WAT interval engine
+                   (optimize/int-range.js the engine; word-ranges.js and flow-range.js to go). Uncommitted.
+          slp      worktree only (an agent's), on 16dfd97c2: optimize/pack-pairs.js, a lane left alone takes the
+                   operator's identity (entity's cause, measured on x64). Uncommitted.
+          lp2      local and origin/probe/loops/lp2, PROBE ONLY, never lands: loop sets and hand-edited WAT pairs
+                   for tokenizer, entity and sosfilter, V8's machine code printed (bench/_loops, loop-probe.yml).
+          p12      worktree only (an agent's scratch): the sets' sources and tools (the tools directory, p12).
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Two generated populations against Node (test/memory-population.js, test/effects-population.js), in CI's generated suite: programs whose loops make, keep and drop values under the memory method, plain and under the compaction's stress form; and programs whose every operand logs its evaluation.
+- Evaluate both operands of `- * / % ** & | ^ << >> >>>` before converting either (src/compile/emit/dispatch.js, src/compile/emit/assignment.js): the left operand's `valueOf` ran before a getter, a call or an assignment on the right, at every level.
+- `delete box.c[k]` on a local record compiles (src/compile/emit/dispatch.js): it was refused as "'box' is not in scope".
 - Take a multi-value call's results into its binding's slots wherever they are read (src/compile/analyze-scans.js, src/compile/emit/dispatch.js; test/multi-return.js): a pair read after its call, or by pulls the inliner had split off, was made on the heap. munsell runs at 0.754 of its time on x64, ahead of clang's fast-math wasm.
 - Count the operators a wasm build of a bench case executes, by function and by kind (scripts/work.mjs): a tool for the cause of a gap that paired time has shown.
 - Read a WAT loop's counter by one description (src/optimize/vectorize/addr-model.js, src/optimize/address.js): the unrollers, the ring pass, the splitter's pass counter and the pointer passes each matched a loop's step, test and exit for themselves; no byte of the corpus moves.
