@@ -1232,3 +1232,38 @@ test('int-range: a table\'s labels each keep the counter the table saw', () => {
   const v = intRanges(fn, 5)?.av.get(step(fn)[2][1])
   ok(v && v.lo <= -2147483647 && v.hi >= 256, `the step reads [${v?.lo}, ${v?.hi}], which holds -2147483647 and 256`)
 })
+
+// A slice's sample loop bounded by a length declared before the loop around it (QOA's frame: `n =
+// min(SLICE, samples - s)`, declared in the channel loop or, once plan/loop-invariants.js moved it,
+// one loop out): its counter lies below the length's 20, and `57 - 3 * i` is an i32. Three ways the
+// length reached the counter's test with its 20 lost, each a rule of int-range.js:
+//   - the loop-invariant hoist took the version's word of the length (`$__li = (i32.wrap_i64 n)`)
+//     and its test ahead of the loop between: a read where the write that reaches it computes from
+//     locals unchanged since holds what that computation gives there, under the guard tested since;
+//   - an integral copy's entry test `n === (n$ = n | 0)` bounded `n` and not its word `n$`, which
+//     the test holds equal to it;
+//   - the word, ToInt32's `select(w, 0, n ≠ n)`, read back through its NaN arm where the test holds.
+test('int-range: a length declared one loop out bounds the counter it limits', () => {
+  const src = (slice, channels) => `export let f = (samples, hi, lo, channels) => {
+    let h = 0
+    for (let s = 0; s < samples; s += 20) {
+      ${slice ? 'let n = Math.min(20, samples - s)' : ''}
+      for (let c = 0; c < ${channels}; c++) {
+        ${slice ? '' : 'let n = Math.min(20, samples - s)'}
+        for (let i = 0; i < n; i++) { let sh = 57 - 3 * i; h = (h * 31 + (sh >= 32 ? hi >>> sh - 32 & 7 : lo >>> sh & 7) + c) | 0 }
+      }
+    }
+    return h
+  }`
+  const args = [[45, 0x12345678, -0x5555, 2], [7, -1, 3, 1], [0, 1, 2, 3], [61, 9, 9, 3], [40.5, 5, 6, 2], [-3, 1, 1, 1]]
+  for (const slice of [false, true]) for (const channels of ['2', 'channels']) {
+    const code = src(slice, channels), host = oracle(code).f, label = `${slice ? 'slice' : 'channel'} length, ${channels} channels`
+    for (const optimize of ownedLevels(0, 2, 3, 'speed', { level: 'speed', loopInvariants: false })) {
+      const f = run(code, { optimize }).f
+      for (const a of args) is(f(...a), host(...a), `${label}: f(${a}) at ${JSON.stringify(optimize)}`)
+    }
+    if (belowOpt(2)) continue
+    for (const optimize of ['speed', { level: 'speed', loopInvariants: false }])
+      is(count(wat(code, { optimize }), 'i64.mul'), 0, `${label} at ${JSON.stringify(optimize)}: the sample's shift in an i32`)
+  }
+})

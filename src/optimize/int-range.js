@@ -29,11 +29,13 @@
 // take to settle, whatever the nesting. Only the last walk records.
 
 import { isPureIR, writesLocal } from '../ir/classify.js'
-import { nodeEqual } from '../ast.js'
+import { nodeEqual, cloneNode } from '../ast.js'
 import { guardDefinitions } from './guard-defs.js'
 import { nrBinary, nrPoint, nrValue } from '../summary/num-range.js'
 
 const isArr = Array.isArray
+// (whether an expression reads a local)
+const readsAnyLocal = n => isArr(n) && (n[0] === 'local.get' || n.some((c, i) => i > 0 && readsAnyLocal(c)))
 
 export const LIMIT = 2 ** 52
 const I32 = Object.freeze({ lo: -(2 ** 31), hi: 2 ** 31 - 1, int: true, nz: false, nan: false })
@@ -224,13 +226,18 @@ const ROUNDS = new Set(['f64.trunc', 'f64.floor', 'f64.ceil', 'f64.nearest'])
 /** How `y` reads the local `x` back: 'self' (the local itself: equal where
  *  it is a number), 'whole' (its truncation: equal where it is an integer),
  *  'i32', 'u32', 'i64' (its truncation through that integer: equal where it
- *  is one the integer holds), or null. A tee on the way keeps the value. */
-export const readBack = (y, x) => {
+ *  is one the integer holds), or null. A tee on the way keeps the value.
+ *  `chosen`: where a test of `x` against `y` holds, a word chosen apart from a
+ *  constant (`select(w, 0, c)`, ToInt32's NaN arm) is `w` or that constant,
+ *  an i32 either way; a test that only may hold reads it as no way back. */
+export const readBack = (y, x, chosen = false) => {
   const ops = []
-  for (; isArr(y) && y[0] !== 'local.get'; y = y[y.length - 1]) {
-    if (y[0] === 'local.tee' && y.length === 3) continue
+  while (isArr(y) && y[0] !== 'local.get') {
+    if (y[0] === 'local.tee' && y.length === 3) { y = y[2]; continue }
+    if (chosen && y[0] === 'select' && y.length === 4 && ops.length === 1 && ops[0] === 'f64.convert_i32_s' && isArr(y[2]) && y[2][0] === 'i32.const') { y = y[1]; continue }
     if (y.length !== 2 || ops.length === 3) return null
     ops.push(y[0])
+    y = y[1]
   }
   if (!isArr(y) || y[1] !== x) return null
   const [out, inner, third] = ops
@@ -640,10 +647,10 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     let x = stale.has(p) ? null : readName(p)
     const y = stale.has(q) ? null : readName(q)
     const floats = op in F64_CMP
-    let back = (op === same || op === differ) && x != null ? readBack(q, x) : null
+    let back = (op === same || op === differ) && x != null ? readBack(q, x, true) : null
     let converted = q
     if (!back && (op === same || op === differ) && y != null) {
-      back = readBack(p, y)
+      back = readBack(p, y, true)
       if (back) { x = y; converted = p }
     }
     if (bits && (back === 'self' || back === 'whole')) back = null
@@ -660,6 +667,13 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
           if (alias && types.get(alias) === 'i32') proof.links.push([x, alias])
         }
         publish(env, x, { lo, hi, int: true, nz: !bits && (v ? v.nz : true) && lo <= 0 && hi >= 0, nan: false }, proof)
+        // (the word the test reads the number back through is the number where it holds: `n ===
+        // (n$ = n | 0)`, an integral copy's entry test, holds the word in the number's interval)
+        const word = back === 'i32' && !stale.has(converted?.[1]) ? converted?.[1] : null, alias = readName(word)
+        if (alias && alias !== x && types.get(alias) === 'i32') {
+          const w = boundOf(env, alias), wlo = w && !w.of ? w.lo : -Infinity, whi = w && !w.of ? w.hi : Infinity
+          if (Math.max(lo, wlo) <= Math.min(hi, whi)) publish(env, alias, { lo: Math.max(lo, wlo), hi: Math.min(hi, whi), int: true, nz: false, nan: false }, proof)
+        }
       }
       return
     }
@@ -767,6 +781,31 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     else { f.exits.push(env); f.values.push(value) }
   }
 
+  // A local read where the write that reaches it computes from locals no write has changed since
+  // (guard-defs.js `saved`: a value the loop-invariant hoist took ahead of a loop, `$__li =
+  // (i32.wrap_i64 n)`) holds what that computation gives over the intervals at the read: a guard
+  // tested between, on what the computation reads (`n >= -2^31`, a version's test the hoist took
+  // out too), bounds it as it bounds `n`. A bound declared before a loop and read in one inside it
+  // is the same bound there (decode-qoa's slice length `n = min(20, samples - s)`, taken out of the
+  // channel loop: the sample loop's `57 - 3 * i` ran in i64). Taken in a copy of the computation,
+  // in an environment of its own, recording nothing: its own node keeps the write's interval.
+  let recomputing = 0
+  const recomputed = (n, st, v) => {
+    const ws = wexprs.get(n[1])
+    if (v?.of || recomputing > 3 || !ws || ws.length > 4 || !ws.some(e => isArr(e) && e[0] !== 'local.get' && readsAnyLocal(e))) return v
+    definitions ||= guardDefinitions(wexprs)
+    const d = definitions.saved(n[1], stack, n)
+    if (!d || !isArr(d.value) || d.value[0] === 'local.get' || !readsAnyLocal(d.value)) return v
+    recomputing++
+    const was = provisional
+    provisional = 1
+    let w
+    try { w = ev(cloneNode(d.value), { env: fork(st.env) }) } finally { provisional = was; recomputing-- }
+    if (!w || w.of) return v
+    if (!v) return w
+    const lo = Math.max(v.lo, w.lo), hi = Math.min(v.hi, w.hi)
+    return lo <= hi ? { lo, hi, int: v.int || w.int, nz: v.nz && w.nz, nan: v.nan && w.nan } : v
+  }
   const ev = (n, st) => {
     if (abort || !st.env || !isArr(n)) return null
     stack.push(n)
@@ -800,7 +839,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null) {
     if (op === 'local.get') {
       if (typeof n[1] !== 'string') { abort = true; return null }
       if (!provisional && tracked(n[1])) (reads.get(n[1]) ?? reads.set(n[1], []).get(n[1])).push([n, stack.slice(0, -1)])
-      return boundOf(st.env, n[1])
+      return recomputed(n, st, boundOf(st.env, n[1]))
     }
     if (op === 'local.set' || op === 'local.tee') {
       if (typeof n[1] !== 'string') { abort = true; return null }
