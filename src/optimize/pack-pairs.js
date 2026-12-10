@@ -111,7 +111,10 @@ const padded = (a, b, whole, at) => {
     if (!isArr(op) || IDENTITY[op[0]] === undefined || op.length !== 3 || !isArr(u) || u[0] === op[0]) continue
     if (set && !at.still(u, set.j, x[1])) continue
     const pad = [op[0], u, ['f64.const', IDENTITY[op[0]]]]
-    const v = lane ? pack(pad, op, whole, at) : pack(op, pad, whole, at)
+    // (a local's tree is read where the local was set: a local it reads holds what it held there, the
+    // local itself among them, `t = t + k`, so no statement of the list is looked up for it)
+    const inner = set ? null : at
+    const v = lane ? pack(pad, op, whole, inner) : pack(op, pad, whole, inner)
     if (v[0] !== LANE[op[0]]) continue
     if (!set) return v
     // (a vector made where a local was set reads no other such vector: it would be made there too)

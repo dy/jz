@@ -44,6 +44,9 @@ test('pack pairs: two statements over adjacent Numbers are one over two lanes', 
     'two pairs in a row': [step(0, ld(32)), step(8, ld(40)), step(16, ld(48)), step(24, ld(56))],
     'reads a slot apart': [st(0, ['f64.sub', ld(0), ld(32)]), st(8, ['f64.sub', ld(8), ld(48)])],
     'a sum beside a bare read': [step(0, ld(16)), st(8, ['f64.add', ld(8), ['f64.mul', ['f64.add', ld(24), f(-0.153125)], f(0.015625)]])],
+    // (the local's tree reads the local: its value before the statement, which no vector made there replaces)
+    'a local stepped in place between pairs': [['local.set', '$t', ld(24)], ['local.set', '$t', ['f64.add', g('$t'), f(0.25)]], step(0, ld(16)), step(8, g('$t')), st(24, g('$t'))],
+    'a local scaled in place, twice': [['local.set', '$t', ld(24)], ['local.set', '$t', ['f64.mul', g('$t'), f(0.5)]], ['local.set', '$t', ['f64.mul', g('$t'), g('$a')]], step(0, ld(16)), step(8, g('$t')), st(24, g('$t'))],
     'a product beside a bare read, crossed': [st(0, ['f64.add', ld(0), ['f64.mul', ['f64.mul', f(1.5), ld(16)], f(0.25)]]), st(8, ['f64.add', ld(8), ['f64.mul', ld(24), f(0.25)]])],
     'a quotient and a difference beside bare reads': [st(0, ['f64.mul', ld(0), ['f64.div', ld(16), g('$a')]]), st(8, ['f64.mul', ld(8), ld(24)]), st(16, ['f64.add', ld(16), ['f64.sub', ld(32), g('$b')]]), st(24, ['f64.add', ld(24), ld(40)])],
   }
