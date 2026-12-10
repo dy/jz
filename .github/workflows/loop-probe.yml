@@ -36,24 +36,14 @@ jobs:
       - name: time the loops
         run: |
           grep -m1 'model name' /proc/cpuinfo | tee loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-narrow-once 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-held-loads 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-bounds 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-x-checks 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-consts 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-times-one 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-narrow-once 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-held-loads 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-bounds 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-x-checks 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-consts 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-times-one 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-narrow-once 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-held-loads 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-bounds 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-x-checks 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-consts 200000 20 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-times-one 200000 20 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-order 200000 20 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs entity-align 16777216 6 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-order 200000 20 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs entity-align 16777216 6 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-order 200000 20 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs entity-align 16777216 6 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs threescene-order 200000 20 7 | tee -a loop-probe.txt
+          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs entity-align 16777216 6 7 | tee -a loop-probe.txt
       - uses: actions/upload-artifact@v4
         with:
           name: loop-probe
