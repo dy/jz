@@ -590,9 +590,11 @@ test('Map/Set: a probe keyed by a walked key takes its stored hash', () => {
     const e = jz(src, { optimize }).exports
     for (const n of [0, 5, 300]) for (const name of ['inter', 'short', 'nums', 'mapKeys', 'walking', 'rebound', 'objects']) is(e[name](n), js[name](n), `${name}(${n}), O${optimize}`)
   }
+  // (the probe's call, or its body where watr's single-caller inliner spliced it at its one
+  // call: its hash parameter, `hk`, then set from the stored hash)
   const stored = (body) => {
     const f = funcWat(compile(`export let f = (n) => { ${body} }`, { optimize: 'speed', wat: true }), 'f')
-    return /call \$__set_has_h\b[^]{0,240}?cch\d/.test(f)
+    return /call \$__set_has_h\b[^]{0,240}?cch\d|local\.set \$__inl\d+_hk \(local\.get \$\S*cch\d/.test(f)
   }
   ok(stored(`const a = new Set(), b = new Set(); for (let i = 0; i < n; i++) { a.add('w' + i); b.add('v' + i) } let c = 0; for (const w of a) if (b.has(w)) c++; return c`), 'a walked string key: the stored hash')
   ok(!stored(`const a = new Set(), b = new Set(); for (let i = 0; i < n; i++) { const o = { i }; a.add(o); if (i % 2) b.add(o) } let c = 0; for (const o of a) if (b.has(o)) c++; return c`), 'a walked object key hashes anew')

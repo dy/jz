@@ -285,6 +285,17 @@ export function wideAccumulator(fn) {
     // the carrier; on an M4 under TurboFan alone, its loop rotated with the f64 counter (no
     // carrier) ran as slowly as with it, the carrier as an f64 in the rotated loop no faster.
     if (counted && !sinks) return
+    // Uncounted passes and no word read in the loop: the carrier's one gain is its integer add on
+    // the chain the loop carries, a chain every pass extends only where the update is a statement
+    // of the loop's own body (a running sum's `s = s + i`). An update under a test (a count of
+    // matches) gains nothing for the test a pass and the loop as written beside it: setops'
+    // compare ran 0.92 and 0.94 of its time on x64 without its carriers, 0.82 on an M4 under TurboFan.
+    if (!sinks) {
+      const own = new Set(loop.slice(2))
+      let chained = true
+      walkAst(loop, { enter: n => { if ((n[0] === 'local.set' || n[0] === 'local.tee') && wide.has(n[1]) && !own.has(n)) chained = false } })
+      if (!chained) return
+    }
     const C = counted ? 2 ** 53 - growth - sinkMag : 2 ** 53 - K * 2 ** 32, C64 = String(C), C64x2 = String(2 * C), Cf = C
     const exit = `$__wa${id++}x`, slow = `$__wa${id++}s`, done = `$__wa${id++}d`
     const relabel = (n) => {

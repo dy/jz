@@ -180,3 +180,23 @@ test('wide accumulator: a counted loop from a literal carries its sum alone', ()
   const counted = [...tk.matchAll(/\(loop \$\S*_loop0\b/g)].map(m => { let d = 0, j = m.index; do { d += tk[j] === '(' ? 1 : tk[j] === ')' ? -1 : 0; j++ } while (d > 0); return tk.slice(m.index, j) })
   ok(counted.length && counted.every(l => !/__wa\d+/.test(l)), 'the token count, read after its counted loop alone, is left as it is there')
 })
+
+// A count of matches in a loop whose passes nothing counts, read after it alone (setops' compare): the
+// carrier would add a test a pass and the loop as written beside it, and its integer add is on no chain
+// every pass extends. The same count as a statement of the loop's body, added every pass, is carried.
+test('wide accumulator: an uncounted count no word of which the loop reads is carried where every pass adds it', () => {
+  // (a cursor that is a Number: no word counts the passes)
+  const tested = `export function f(n, p) { let c = 0, d = 0, i = 0.5; while (i < n) { if ((p ^ i) & 1) c++; else d += 2; i += 1 } return c * 3 + d }`
+  const every = `export function f(n, p) { let c = 0, i = 0.5; while (i < n) { c += (p ^ i) & 1; i += 1 } return c * 3 }`
+  for (const src of [tested, every]) {
+    const want = oracle(src).f
+    for (const optimize of levels(2, 3, 'speed')) {
+      const got = jz(src, { optimize }).exports.f
+      for (const [n, p] of [[0, 1], [5, 7], [100, 12345], [3.5, -1]]) is(got(n, p), want(n, p), `${optimize}: ${n} ${p}`)
+    }
+  }
+  if (onKernel()) return
+  const wat = (src) => funcWat(compile(src, { optimize: { level: 2, watr: false }, wat: true }), 'f')
+  ok(!/\$__wa\d+/.test(wat(tested)), 'a count under a test: no carrier')
+  ok(/\$__wa\d+/.test(wat(every)), 'a count every pass adds: carried')
+})
