@@ -85,7 +85,12 @@ export const bitwiseOps = {
       if (hasBigintDomain(inner))
         return bigIntUnary(inner, v => v, v => ['f64.convert_i32_s', toInt32(v)], computedBoxOf(self))
       const iv = emit(inner)
-      return isLit(iv) ? emitNum(int32(litVal(iv))) : typed(toI32(isI32Num(iv) ? iv : toNumF64(inner, iv, true)), 'i32')
+      if (isLit(iv)) return emitNum(int32(litVal(iv)))
+      // (a word that reads as a uint32, `x >>> 0` or a Uint32Array's element, holds ToInt32's
+      // bits already, but its value is the unsigned one: the signed word is a node of its own,
+      // without that reading, or `~~y + 1` adds 1 to y where y is 2^31 or more)
+      const w = toI32(isI32Num(iv) ? iv : toNumF64(inner, iv, true))
+      return typed(w.unsigned ? w.slice() : w, 'i32')
     }
     // BigInt complement is the i64 `x ^ -1` (all bits flipped), like emitNeg's i64.sub.
     // bigIntUnary: a maybeUndefined-BIGINT operand's real

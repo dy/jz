@@ -988,3 +988,26 @@ test('uint32: a range test of a uint32 against an end below zero reads its unsig
     }
   }
 })
+
+// `~~y` is ToInt32(y): a uint32 (a constant past 2^31 a local holds, `x >>> 0`, a Uint32Array's
+// element) keeps its bits and takes the signed value. compile/emit/bitwise.js folds the pair to the
+// word itself, which was y's own node, read as y reads, unsigned: `~~y + 1` at y = 3000000000 was
+// 3000000001 for Node's -1294967295, `-~~y` -3000000000 for 1294967296, at levels 0, 2 and speed
+// on 15f742490. `~~y` returned alone reads as the function's value, and was right. `y | 0`, `y >> 0`,
+// `y << 0`, `y ^ 0`, `y & -1` and `~y` each make a node of their own, and were right. Node answers.
+test('uint32: `~~y` as an operand of arithmetic takes the signed value', () => {
+  const forms = ['~~y + 1', '-~~y', '~~y * 2', '~~y < 0 ? 1 : 2', '~~y >= 2147483648 ? 1 : 2', '(y | 0) + (y >> 0) + (y >>> 0) + ~y']
+  const sources = {
+    constant: 'let y = x; y = 3000000000;', wide: 'let y = x; y = 4294967297;', negative: 'let y = x; y = -2147483649;',
+    shifted: 'let y = x >>> 0;', element: 'const u = new Uint32Array(1); u[0] = x; let y = u[0];', number: 'let y = x;',
+  }
+  let k = 0, src = ''
+  for (const d of Object.values(sources)) for (const e of forms) src += `export let f${k++} = (x) => { ${d} return ${e} }\n`
+  for (const d of Object.values(sources)) src += `export let f${k++} = (x) => { ${d} let r = 0; r += ~~y; r += ~~y; return r }\n`
+  const want = oracle(src)
+  const X = [0, 1, 2147483647, 2147483648, -2147483648, -2147483649, 3000000000, 4294967295, 4294967296, 4294967297, -4294967297, 2.5]
+  for (const optimize of levels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (let i = 0; i < k; i++) for (const x of X) is(got[`f${i}`](x), want[`f${i}`](x), `${optimize}: ${src.split('\n')[i]} at ${x}`)
+  }
+})
