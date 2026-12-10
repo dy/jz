@@ -46,46 +46,59 @@ const NO_PRESENT_READS = new Set()
  *  facts, its tag set as `possibleKinds`, its NULLISH tag as `nullable`, its
  *  ABSENT tag as presence. A parameter never bound has no record, as before. */
 function seedParamKinds(paramReps, addressTaken) {
-  for (const func of ctx.funcs.list) {
-    if (!func.body || func.raw || isExported(func) || addressTaken.has(func.name)) continue
-    const summary = ctx.summary.at(func.sig)
-    const restIdx = func.rest ? func.sig.params.length - 1 : -1
-    for (let k = 0; k < func.sig.params.length; k++) {
-      if (k === restIdx) continue
-      const kd = summary.paramKindOf(func.sig.params[k].name), t = tagOf(kd), p = paramOf(kd)
-      if (t === K.NONE) continue
-      const r = ensureParamRep(paramReps, func.name, k)
-      r.possibleKinds = new Set(valsOf(kd))
-      const nullable = hasTag(kd, K.NULLISH) || hasTag(kd, K.ABSENT)
-      r.presentVal = nullable ? valOf(core(kd)) ?? undefined : undefined
-      r.mayBeUndefined = nullable
-      r.presence = nullable ? 'maybe-undef' : 'present'
+  for (const func of ctx.funcs.list) seedParamKindsOf(paramReps, addressTaken, func)
+}
 
-      // A kind some argument makes nullish carries no value fact (the callee's
-      // reads stay dynamic and its nullish tests live), except BIGINT: its i64
-      // bits carry no tag, so the kind holds and the parameter is nullable
-      // beside it. A kind absent on a path the program does not mean to take
-      // (an element past the end, a binding before its assignment) keeps its
-      // facts, and the reads that test for it stay live through presence;
-      // not for BIGINT, whose absent update the representation plan rejects
-      // into f64 arithmetic (ledger-correctness.md 9, open).
-      if (hasTag(kd, K.NULLISH)) { r.nullable = true; if (t === K.BIGINT) r.val = VAL.BIGINT; continue }
-      if (hasTag(kd, K.ABSENT) && t !== K.BIGINT) { r.mayBeUndefined = true; r.presence = 'maybe-undef' }
-      r.val = valOf(core(kd))
-      if (t === K.OBJECT && p !== UNKNOWN) r.schemaId = p
-      if (t === K.TYPED) r.typedCtor = p !== UNKNOWN ? ctorFromElemAux(p) : null
-      if (t === K.ARRAY) {
-        // The element facts likewise: an element absent on a path the program does not take keeps its kind.
-        const e = summary.elemOfKind(kd)
-        if (!hasTag(e, K.NULLISH)) {
-          if (tagOf(e) === K.OBJECT && paramOf(e) !== UNKNOWN) r.arrayElemSchema = paramOf(e)
-          const ev = valOf(core(e))
-          if (ev != null) { r.arrayElemValType = ev; if (hasTag(e, K.ABSENT)) r.arrayHoles = true }
-        }
+/** The same for the functions whose sites a specialization round moved (each copy
+ *  and the function it was copied from, narrow/specialize.js), from the summary that
+ *  sees the copies: a body that kept fewer sites holds its parameters as that summary
+ *  does, or one emitter reads the summary's fact and another the record's
+ *  (`i = a.length` with no nullish test, then `a[i]` unproven an array). */
+export function seedVariantParamKinds(paramReps, addressTaken, funcs) {
+  for (const func of funcs) seedParamKindsOf(paramReps, addressTaken, func)
+}
+
+function seedParamKindsOf(paramReps, addressTaken, func) {
+  if (!func.body || func.raw || isExported(func) || addressTaken.has(func.name)) return
+  const summary = ctx.summary.at(func.sig)
+  const restIdx = func.rest ? func.sig.params.length - 1 : -1
+  for (let k = 0; k < func.sig.params.length; k++) {
+    if (k === restIdx) continue
+    const kd = summary.paramKindOf(func.sig.params[k].name), t = tagOf(kd), p = paramOf(kd)
+    if (t === K.NONE) continue
+    const r = ensureParamRep(paramReps, func.name, k)
+    r.possibleKinds = new Set(valsOf(kd))
+    const nullable = hasTag(kd, K.NULLISH) || hasTag(kd, K.ABSENT)
+    r.presentVal = nullable ? valOf(core(kd)) ?? undefined : undefined
+    r.mayBeUndefined = nullable
+    r.presence = nullable ? 'maybe-undef' : 'present'
+    // (a record seeded again from a narrower join: a nullish it no longer holds)
+    if (r.nullable && !hasTag(kd, K.NULLISH)) r.nullable = false
+
+    // A kind some argument makes nullish carries no value fact (the callee's
+    // reads stay dynamic and its nullish tests live), except BIGINT: its i64
+    // bits carry no tag, so the kind holds and the parameter is nullable
+    // beside it. A kind absent on a path the program does not mean to take
+    // (an element past the end, a binding before its assignment) keeps its
+    // facts, and the reads that test for it stay live through presence;
+    // not for BIGINT, whose absent update the representation plan rejects
+    // into f64 arithmetic (ledger-correctness.md 9, open).
+    if (hasTag(kd, K.NULLISH)) { r.nullable = true; if (t === K.BIGINT) r.val = VAL.BIGINT; continue }
+    if (hasTag(kd, K.ABSENT) && t !== K.BIGINT) { r.mayBeUndefined = true; r.presence = 'maybe-undef' }
+    r.val = valOf(core(kd))
+    if (t === K.OBJECT && p !== UNKNOWN) r.schemaId = p
+    if (t === K.TYPED) r.typedCtor = p !== UNKNOWN ? ctorFromElemAux(p) : null
+    if (t === K.ARRAY) {
+      // The element facts likewise: an element absent on a path the program does not take keeps its kind.
+      const e = summary.elemOfKind(kd)
+      if (!hasTag(e, K.NULLISH)) {
+        if (tagOf(e) === K.OBJECT && paramOf(e) !== UNKNOWN) r.arrayElemSchema = paramOf(e)
+        const ev = valOf(core(e))
+        if (ev != null) { r.arrayElemValType = ev; if (hasTag(e, K.ABSENT)) r.arrayHoles = true }
       }
-      // module/array.js's numeric-key receiver guard (reps.js recvArrTyped): every argument an array or a typed array.
-      if (valsOf(kd).every(v => v === VAL.ARRAY || v === VAL.TYPED)) r.recvArrTyped = true
     }
+    // module/array.js's numeric-key receiver guard (reps.js recvArrTyped): every argument an array or a typed array.
+    if (valsOf(kd).every(v => v === VAL.ARRAY || v === VAL.TYPED)) r.recvArrTyped = true
   }
 }
 

@@ -37,7 +37,7 @@ import {
 import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-index.js'
 import narrowSignatures, {
   specializeBimorphicTyped, specializeValKindDichotomy, speculateTypedParams, refineDynKeys,
-  applyJsstringBoundaryCarrierStandalone, seedResultKinds, seedVariantResultKinds,
+  applyJsstringBoundaryCarrierStandalone, seedResultKinds, seedVariantResultKinds, seedVariantParamKinds,
   strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld, splitArrayKinds,
 } from '../narrow.js'
 
@@ -482,6 +482,8 @@ export default function plan(ast, profiler, summarize) {
     if (optimizing() && ctx.transform.optimize?.valKindClones !== false) t('specializeValKindDichotomy', () => {
       for (let round = 0, made = specializeValKindDichotomy(programFacts); made.length; round++) {
         ctx.summary = summarize()
+        // each copy and the function it left keep the facts this summary gives their sites
+        seedVariantParamKinds(programFacts.paramReps, programFacts.programIndex.addressTaken, [...made, ...made.map(c => ctx.funcs.map.get(c.factsOf))])
         seedVariantResultKinds(made)
         made = round < 1 ? specializeValKindDichotomy(programFacts, true) : []
       }

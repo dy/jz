@@ -22,7 +22,7 @@
  * @module compile/narrow
  */
 
-export { default as default } from './narrow/index.js'
+export { default as default, seedVariantParamKinds } from './narrow/index.js'
 export { applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld, splitArrayKinds } from './narrow/param-abi.js'
 export { applyJsstringBoundaryCarrierStandalone, adviseJsstringCarrier } from './narrow/jsstring-carrier.js'
 export { seedResultKinds, seedVariantResultKinds } from './narrow/results.js'
