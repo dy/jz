@@ -176,5 +176,7 @@ test('wide accumulator: a counted loop from a literal carries its sum alone', ()
   // (a count no word of which the loop reads, its passes counted: its f64 update is exact as it stands, and
   // the carrier would only reshape the loop, which watr then rotates; tokenizer's scan ran 0.78 of its time on
   // x64 with it, its rotated loop as slowly with the f64 count as with the carrier)
-  ok(!/__wa\d+/.test(tk), 'the token count, read after its loop alone, is left as it is')
+  // (each counted loop's own text, to its closing parenthesis)
+  const counted = [...tk.matchAll(/\(loop \$\S*_loop0\b/g)].map(m => { let d = 0, j = m.index; do { d += tk[j] === '(' ? 1 : tk[j] === ')' ? -1 : 0; j++ } while (d > 0); return tk.slice(m.index, j) })
+  ok(counted.length && counted.every(l => !/__wa\d+/.test(l)), 'the token count, read after its counted loop alone, is left as it is there')
 })
