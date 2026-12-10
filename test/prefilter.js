@@ -137,6 +137,34 @@ test('prefilter: signed and wider elements, ordered and bare tests', () => {
   }
 })
 
+// A row's tests share their index (`r + x`): the numbering keeps it in a temp the first test's
+// address tees (`a + (tee t (r + x))`), which is still the element `x` steps by one. Read only
+// where the tee stood at the top, it kept trace's pixel scan scalar, at twice the time.
+test('prefilter: a first test whose index the guard\'s other tests share scans by spans', () => {
+  const src = `const W = 40, H = 6
+const walk = (a, i, n) => {
+  let s = 0
+  for (let k = i; k < n && k < i + 5; k++) s = (s * 31 + a[k] + k) | 0
+  return s
+}
+export let f = (density, w) => {
+  const a = new Uint8Array(W * H), seen = new Uint8Array(W * H)
+  for (let i = 0; i < W * H; i++) a[i] = density > 0 && i % density === 0 ? 1 : 0
+  let h = 0
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < w; x++)
+    if (a[y * W + x] === 1 && a[y * W + x - 1] === 0 && seen[y * W + x] === 0) {
+      seen[y * W + x] = 1
+      h = (h * 33 + walk(a, y * W + x, W * H) + x) | 0
+    }
+  for (let i = 0; i < W * H; i++) h = (h * 31 + seen[i]) | 0
+  return h
+}`
+  ok(scans(src), 'the first test runs on lanes')
+  ok(/\.bitmask/.test(wat(src, { optimize: 'speed' })), 'and at speed')
+  const built = builds(src)
+  for (const d of [0, 1, 2, 3, 16, 17, 41]) for (const w of [0, 1, 2, 16, 17, 18, 33, 39]) check(built, [d, w], `rows(${d}, ${w})`)
+})
+
 test('prefilter: light work, a break, or a written counter keeps the scalar loop', () => {
   const light = `export let f = (density, n) => {
   const a = new Uint8Array(700)

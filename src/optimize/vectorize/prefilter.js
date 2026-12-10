@@ -82,6 +82,9 @@ function affine(addr, x, stride, writes) {
   return ok && coeff === stride
 }
 
+/** A copy of `n` with each `local.tee` read as its value. */
+const untee = n => !isArr(n) ? n : n[0] === 'local.tee' && n.length === 3 ? untee(n[2]) : n.map((c, i) => i ? untee(c) : c)
+
 /** The lane test of `a` over the counter `x`: { test, lanes, shape }, or null. */
 function laneTest(a, x, writes) {
   if (!isArr(a)) return null
@@ -97,13 +100,15 @@ function laneTest(a, x, writes) {
   if (!isI32Const(k) || constNum(k) < info.lo || constNum(k) > info.hi) return null
   const unsigned = a[0].endsWith('_u')
   if (unsigned && info.sign === 's' && info.stride < 4) return null
-  // An address the scalar keeps in a temp is its value here: the lanes write no local.
-  let addr = load[1]
-  while (isArr(addr) && addr[0] === 'local.tee' && addr.length === 3) addr = addr[2]
+  // An address the scalar keeps in a temp, whole or any part of its sum, is its value here: the
+  // lanes write no local. (The numbering tees an index the guard's later tests share, `r + x` of
+  // `a[r + x] === 1 && a[r + x - 1] === 0`, inside the first test's address; localsHold, past
+  // this, answers for the temp as for any local the loop writes.)
+  const addr = untee(load[1])
   if (!affine(addr, x, info.stride, writes)) return null
   const sign = info.stride === 4 ? (unsigned ? 'u' : 's') : info.sign
   const op = cmp === 'eq' || cmp === 'ne' ? `${info.shape}.${cmp}` : `${info.shape}.${cmp}_${sign}`
-  return { ...info, test: [op, ['v128.load', cloneNode(addr)], [`${info.shape}.splat`, ['i32.const', constNum(k)]]] }
+  return { ...info, test: [op, ['v128.load', addr], [`${info.shape}.splat`, ['i32.const', constNum(k)]]] }
 }
 
 /** Whether `body` leaves only through labels of its own, and returns nowhere. */
