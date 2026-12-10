@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A small counted loop over typed elements stays a loop where the vectorizer runs (src/type/loop-unroll.js): decode-tta runs at 0.931 of its time on x64.
+- A forward hop leaves a loop whole (src/optimize/licm.js): decode-dsd runs at 0.883 of its time on x64, ahead of V8.
+- A loop of two to sixteen literal rounds whose body is one compound store compiles inside a loop that holds typed arrays (src/compile/loop-cells.js): it was refused at the default level.
 - A scan's first test runs on lanes where its address holds a temporary inside its sum (src/optimize/vectorize/prefilter.js): trace runs at 0.662 of its time on x64.
 - A counted loop whose accumulator no ToInt32 reads keeps its f64 form (src/optimize/wide-accumulator.js): tokenizer runs at 0.662 of its time on x64, ahead of the C and Rust wasm builds.
 - A chain of five or more `if (s === K)` arms followed by a remainder answered wrong at the default level (src/optimize/int-range.js): the intervals of a `br_table`'s point were shared by its labels.

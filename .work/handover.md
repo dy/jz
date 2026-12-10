@@ -2390,3 +2390,20 @@ edecf5f2c pk1      optimize/int-range.js `exitTo`; compile/emit/bitwise.js; opti
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c88 landing (2026-12-10)
+
+```
+d7731893c fz2  type/loop-unroll.js `laneKernel`, static.js, type.js, test/optimizer-unroll.js; optimize/licm.js `moves`,
+                   test/forward-hops.js; compile/loop-cells.js, test/loop-cells.js; the listings.
+                   Pushed as origin/probe/loops/fz2. Deleted with its worktree.
+          fy2      worktree and branch, one commit on bfe05e12f: the accumulator rule widened to uncounted loops
+                   (optimize/wide-accumulator.js). NOT landed: four core pins fail on it.
+          s3       local and origin/probe/loops/s3: the proposal's step S3, one WAT interval engine. HELD on a watr
+                   release (branch hoist-set-order of the watr repository, three fixes, not pushed).
+          ab1      local and origin/probe/ablate/ab1, PROBE ONLY: scripts/ablate.mjs.
+          lp2      local and origin/probe/loops/lp2, PROBE ONLY: loop sets and hand-edited WAT pairs.
+          fy1, rf1, dbl, p12, wfjz   worktrees only (agents' scratch).
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

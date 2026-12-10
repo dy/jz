@@ -8838,6 +8838,40 @@ The hand-edited pairs of land-c82's and land-c84's records isolated classes of o
 
 On `0ac8d360f`. By hand: the landing check green against `6ad77f166` on the four commits (no listing moved; four cases of the corpus move); the core leg at the default level 8,095 pass on the first three with the one assertion of test/integral-loops.js failing, which the fourth restates (the file then 78 of 78). The lane after land-c85 and land-c86 (contact 48562667343): clbg-nbody-node-5 answers again (31.9 ms, 0.871 of V8); Are We Fast Yet 1.743 over 14, the first shootout set 0.613 over 9, the second 2.798, all 1.390 over 29. Main's battery on the land-c86 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. CI on the first three commits (origin/probe/loops/fx): test262, examples-perf, the four integration jobs, the five fuzz jobs and the nine generated jobs green; the one assertion red in a core job and a hosted slice, restated since; the rest of that run, and the fourth commit's own battery, are main's on this push. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c88 landing: two decoders faster by a pass put right, and a plain loop that was refused (2026-12-10)
+
+Four commits, the integrator's, on `a2a75a082` (the lane's record on the land-c87 head): `c0692a09a`, `b87784877`, `1f1d0038e`, `d7731893c`. Phase 11 (the decoders against V8) and phase 13 (what compiles), both out of the measurement of land-c87's record.
+
+### What it was
+
+- **decode-tta: an early unroll hid three loops from the lane lift.** Its filter runs three 8-round loops over Int32Arrays (`qm[i] -= dx[i]`, `qm[i] += dx[i]`, `sum = sum + Math.imul(dl[i], qm[i]) | 0`). The emitter's small-loop unroll wrote them out before the vectorizer saw them: 130 vector operators in the frame decoder with the unroll off, none in the plain build. With smallConstForUnroll off the case ran 0.911 and 0.913 of its time.
+- **decode-dsd: a hoist took half of a forward hop.** The hot closure reads a captured list through a hop (`if (load(t - 4) == -1) chase(t) else t`). optimize/licm.js moved the chase call alone out of the loop and left the header load and a select at both reads every round, in a shape optimize/forward-hops.js no longer matched; with hoistInvariantLoop off, forward-hops resolved the whole hop once ahead of the loop. 0.924 and 0.926 with the pass off.
+- **A loop of two to sixteen literal rounds inside a loop that holds cells was refused where its body is one statement** ("internal: `=` is no property of an object literal"), at the default level and at speed: `for (let i = 0; i < 8; i++) qm[i] -= dx[i]` over module typed arrays inside another loop. compile/loop-cells.js writes such a loop out a block a round and put the lone statement, or a braced body, into the block bare; the emitter read it as an object literal. On main before the day's landings too. Found while reducing decode-tta.
+
+### What landed
+
+- **A small counted loop that is a lane kernel stays a loop where the lane lift runs** (type/loop-unroll.js `laneKernel`; static.js, type.js): every statement stores a typed element at the counter or folds into one word declared outside, no branch, no call but `Math.imul`, a whole number of vectors of its widest element. test/optimizer-unroll.js: a filter of that shape against Node at four levels, with `i32x4.add`, `sub` and `mul` at speed.
+- **A forward hop is hoisted whole or left for forward-hops** (optimize/licm.js `moves`). test/forward-hops.js: a closure reading a captured list of Float32Arrays in a store-free loop, no forward test left in a loop that reads an element, against Node at five levels.
+- **A written-out loop's copy is a statement list** (compile/loop-cells.js, ast.js `blockList`). test/loop-cells.js: the program, seven compound operators over three element kinds, one to sixteen rounds, local and module, alone and nested, against Node at five levels. A sweep of 3,360 generated loops of compound stores (the writing agent's): 672 refused before, none after, no wrong answer either way.
+
+### Measured
+
+- **x64, seven paired rounds against `bfe05e12f`** (bench-probe 48596837220, a Xeon Platinum 8573C, on the two decoder commits): **decode-dsd 0.883 of its time and 0.920 of V8's, where it stood behind V8; decode-tta 0.931 and 1.053 of V8's** (1.13 before). jessie 1.003, polytri 0.991, decode-qoa 0.995, decode-alac 1.003, decode-wav 1.004. As hand pairs on an EPYC 9V74 (loop-probe 48597029399): decode-tta 0.940, decode-dsd 0.882; and the cost decode-tta paid to `aliases` (0.975) is gone with the fix (1.002).
+- Bytes: four cases at 'speed' (decode-tta +5,913, decode-dsd +19, jessie -26, polytri -188), none at 'size'; the refusal's fix moves none.
+- The listings: six cells of the data forms reach their kernel's best form (a closure pushing through a captured list), 490 cells short of it where 496.
+
+### Not done, and what the same measurement still shows
+
+- **The accumulator rule of land-c87 widened to loops nothing counts** (setops 0.952 on x64) is written and NOT landed: it breaks four pins of the core suite (a Map probe by a stored hash, an inliner's kept call, an integer add under a guard, a split loop pass), whose kernels lean on the carrier's shape. Each needs reading before the rule can land.
+- decode-qoa (0.918 to 0.921 with loopInvariants off): `n = Math.min(SLICE, samples - s)` hoisted out of the channel loop loses the counter's int-word proof, and `57 - 3 * i` then runs in i64. The cause is the proof's, not the hoist's; not fixed.
+- dict loses 6.5% to optimize/lead-gathers.js and hashjoin gains 9.6% from it (hand pairs, the 9V74): its lookups all hit, hashjoin's half miss. Nothing at compile time tells them apart; left as it is.
+- nqueens' cost under sourceInline and staticLocals is V8's own inlining budget (a smaller module gets less; `--no-wasm-inlining` levels them): nothing of jz's. noise, stdlib-dists and stringify are not attributed.
+- watr: three miscompiles found from the step S3's wrong answer stand fixed on a branch of watr for its owner to release (a sunk set's value against the writes it crosses; a decided branch dropping the value it carries; a store in a branch's operand taken for dead). S3 waits on that release.
+
+### The check
+
+On `d7731893c`. By hand: the core leg at the default level 8,099 pass on the three source commits; the landing check green against `bfe05e12f` on the four (the listings the fourth; four cases of the corpus move). The refusal's test fails without its fix with the refusal; the two decoders' tests fail without theirs (the writing agent's runs). The lane after land-c87 (contact 48586381296): Are We Fast Yet 1.774 over 14, the first shootout set 0.612 over 9, the second 2.806, all 1.402 over 29, every program answering. Main's battery on the land-c87 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. CI on the three source commits (origin/probe/loops/fz2): the four integration jobs, the five fuzz jobs and seven of the nine generated jobs green, two still running, and `generated (default) 3/4` red for the data-forms listing alone ("no ops past the best form now, listed 2688": the cells the fourth commit's listing records); self-compile and test262 were still running: the battery is main's on this push. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
