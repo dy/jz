@@ -1,0 +1,27 @@
+name: ablate
+# Probe only: what each named pass does to the bench corpus's bytes (scripts/ablate.mjs), a shard a job.
+on:
+  push:
+    branches: ['probe/ablate/**']
+jobs:
+  ablate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - name: one pass off at a time
+        run: node scripts/ablate.mjs --shard=${{ matrix.shard }}/24 | tee ablate-${{ matrix.shard }}.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ablate-${{ matrix.shard }}
+          path: ablate-${{ matrix.shard }}.jsonl
+          retention-days: 14
