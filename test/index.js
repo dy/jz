@@ -352,6 +352,8 @@ const TESTS = [
   'float-order-population',
   'licm-population',
   'constant-reads-population',
+  'memory-population',
+  'effects-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',

@@ -5,6 +5,8 @@
 // it here, each in a process of its own (the switch is read as the modules load), their answers
 // held as they are; what is policy there (how often a walk comes, how much memory a call keeps or
 // the memory grows) is skipped under `stressed()` (test/_matrix.js).
+// The memory method's own population (test/memory-population.js) runs its fixed programs and its
+// first seed here: thirteen seconds.
 // The generated suite runs a cut, 4.5 minutes one file after another on 14 cores at a load of 14
 // (2026-11-17): each file at level 2 alone (the default leg's level; a leg that names one keeps its
 // own), a population its first seed. It leaves out the map, store, element and plain-lift
@@ -46,6 +48,7 @@ const FILES = [
   ['iteration-release', '^(?!.*(a store into a binding outside the loop|a release after a compaction|a binding the next iteration replaces|a receiver made before the loop))'],
   ['frame-effects', true], ['call-release', true], ['growth', true],
   ['reset-population', FIRST_SEED], ['start-population', FIRST_SEED], ['durable-join-population', true],
+  ['memory-population', FIRST_SEED],
   ['reentry-population', '^(?!.*generated programs)'],
   ['handler-population', 'what a compaction keeps'], ['finalizer-population', 'a finalizer in a loop'],
   ['store-population', false], ['elem-population', false], ['map-population', false], ['plain-lift-population', false],
