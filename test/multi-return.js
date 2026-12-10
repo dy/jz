@@ -276,6 +276,35 @@ test('multi: a pattern over a kept tuple call binds its results, no array', () =
   }
 })
 
+// A binding of a kept tuple call that is read only by position, wherever its reads stand, holds
+// no array: the results go into its slots (analyze-scans.js flatObjectCandidate). A pattern's
+// pulls taken apart from its temp by a splice are the same shape (munsell's fourth corner, once
+// its sibling declarators were spliced, made the pair on the heap every round: 18% of its work).
+// A read of the length, or the binding passed on, keeps the array.
+test('multi: a kept tuple call read by position holds no array, wherever its reads stand', () => {
+  const src = `const tbl = new Float64Array(72)
+    for (let i = 0; i < 72; i++) tbl[i] = (i * 2654435761) % 10000 / 1e4
+    const corner = (h, c) => {
+      if (c > 100) { const [p, q] = corner(h + 1, c - 100); return [p, q] }
+      const o = (h & 31) * 2
+      return [tbl[o] * c, tbl[o + 1] * c]
+    }
+    export let f = (n) => { let s = 0; for (let i = 0; i < n; i++) { const t = corner(i, 1.5 + (i & 7)); const u = i * 0.5; s += u + t[0] * 3; s -= t[1] } return s }
+    export let g = (n) => { let s = 0; for (let i = 0; i < n; i++) { let x, y; const t = corner(i, 99.5 + (i & 3)); x = t[0]; y = t[1]; s += x * 3 - y } return s }
+    export let h = (n) => { let s = 0; const keep = []; for (let i = 0; i < n; i++) { const t = corner(i, 2.5), w = corner(i, 3); keep.push(w); s += t.length + t[0] + w[1] } return s + keep.length }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size')) {
+    const ex = run(src, { optimize })
+    for (const n of [0, 1, 9, 40]) for (const fn of ['f', 'g', 'h']) is(ex[fn](n), host[fn](n), `${fn}(${n}) O${optimize}`)
+  }
+  if (belowOpt(2)) return
+  for (const optimize of [2, 'speed']) {
+    const text = wat(src, { optimize })
+    ok(/\(func \$corner\b/.test(text), 'the helper stays a function')
+    for (const fn of ['f', 'g']) ok(!/call \$__(alloc|mkptr)/.test(funcWat(text, fn)), `${fn} at ${optimize}: the pair goes into its slots, no array (no __alloc*, no __mkptr*)`)
+  }
+})
+
 // A small tuple helper spliced into a loop leaves no list behind: the pattern
 // that takes its first lane reads the lane's local, and a call whose result
 // is dropped keeps only what its elements run (plan/inline.js, literals.js).

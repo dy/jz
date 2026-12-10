@@ -3,7 +3,7 @@
  * @module analyze-scans
  */
 
-import { ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
+import { ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, commaList, effectiveWriteValue, ACCESSOR_GET, ACCESSOR_SET, collectAssignedNames, collectParamName, collectParamNames, extractParams, classifyParam, PARAM_DEFAULT, isBlockBody, REFS_IN_EXPR, refsName, some, T, isLiteralStr, walkAst, isReassigned, takeScratchMap, releaseScratchMap, I32_MIN, I32_MAX } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import {
   staticObjectProps, staticArrayElems, staticIndexKey, staticValue, intExprRange, NO_VALUE,
@@ -746,6 +746,15 @@ function writtenSlotFacts(body, name, written) {
   return { selfPreserving, writes }
 }
 
+/** A direct call of a program function answering more than one result (prepare/handlers.js: an
+ *  array literal of fixed length on every return), its arguments without a spread: the call
+ *  emit/dispatch.js bindTuple and a flat binding's declaration take straight into names. */
+export const multiCall = (init) => {
+  if (!Array.isArray(init) || init[0] !== '()' || typeof init[1] !== 'string' || !ctx.funcs.names?.has(init[1])) return false
+  const func = ctx.funcs.map.get(init[1])
+  return !!func && func.sig.results.length > 1 && !func.rest && !commaList(init[2]).some(a => Array.isArray(a) && a[0] === '...')
+}
+
 // Flat-object (SRoA) classification of one binding, run inside
 // scanObjectArrayFacts' single scanBindingUses(body) loop. Returns the
 // `{names, values, written, selfPreserving, writes}` entry, or null when `name`
@@ -773,6 +782,12 @@ function flatObjectCandidate(name, s, body) {
     // array heap-backed.
     if (!elems.every(e => staticValue(e) !== NO_VALUE)) return null
     props = { names: elems.map((_, i) => String(i)), values: elems }
+  } else if (multiCall(s[BINDING_USE_INIT])) {
+    // A call of a function that answers its results as values (prepare's multi-value return): the
+    // binding read only by position takes them into its slots, the array never made. Its slots'
+    // values are the call's, known to no literal here (their kinds are the reads' own).
+    const n = ctx.funcs.map.get(s[BINDING_USE_INIT][1]).sig.results.length
+    props = { names: Array.from({ length: n }, (_, i) => String(i)), values: new Array(n).fill(undefined) }
   } else return null
   const isArr = s[BINDING_USE_INIT][0] !== '{}'
   if (!props || new Set(props.names).size !== props.names.length) return null

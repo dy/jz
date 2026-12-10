@@ -26,7 +26,7 @@ import { constIntExpr, staticPropertyKey, staticArrayElems, staticObjectProps, i
 import { functionLength } from '../../function.js'
 import { exprType, wholeKey, wholeOrMissKey, isTerminator, containsDeclOf } from '../../type.js'
 import {
-  BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_OPTIONAL, BINDING_USE_USES, USE, scanBindingUses,
+  BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_OPTIONAL, BINDING_USE_USES, USE, multiCall, scanBindingUses,
 } from '../analyze-scans.js'
 import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view.js'
 import { extractRefinements, withRefinements, heldOver } from '../flow-types.js'
@@ -1043,6 +1043,14 @@ export function emitDecl(...inits) {
     // Multi-value ephemeral destructuring: the temp's pulls take the call's results.
     const tuple = bindTuple(name, init, inits, ii + 1)
     if (tuple) { result.push(...tuple.ir); ii += tuple.pulls; continue }
+    // A binding of a multi-value call read only by position, wherever its reads stand (analyze-scans.js
+    // flatObjectCandidate): the results go into its slots, read as they are.
+    if (flatDecl && multiCall(init) && ctx.funcs.map.get(init[1]).sig.results.length === flatDecl.names.length) {
+      const func = ctx.funcs.map.get(init[1])
+      result.push(callWithArgs(init[1], emitCallArgs(commaList(init[2]), func.sig.params, func), func.sig))
+      for (let j = flatDecl.names.length - 1; j >= 0; j--) result.push(['local.set', `$${name}#${j}`])
+      continue
+    }
     // No-copy slice view: `let t = s.slice(...)` whose result sliceViewCandidate
     // proved never escapes — lower the initializer to a SLICE_BIT view instead
     // of a copying slice. Everything downstream treats `t` as an ordinary
