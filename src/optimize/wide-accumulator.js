@@ -144,7 +144,7 @@ export function wideAccumulator(fn) {
   }
   // (the passes each loop runs, as the function stands before any loop is versioned)
   let ranges
-  const trips = (loop) => (ranges ??= intRanges(fn, bodyStart, null, null, false, true)?.av || false) ? loopTrips(loop, ranges) : Infinity
+  const trips = (loop) => (ranges ??= intRanges(fn, bodyStart, null, null, false, true, false)?.av || false) ? loopTrips(loop, ranges) : Infinity
   // the labels of the function's blocks of no result: where a branch out may go after the restore
   // (a label named twice could be another construct where a branch resolves it)
   const plainBlocks = new Set(), named = new Set(), twice = new Set()

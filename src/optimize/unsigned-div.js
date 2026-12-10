@@ -43,7 +43,7 @@ export function unsignedDivision(module, solved = null) {
     if (!sites.length) continue
     let k = 2
     while (isArr(fn[k]) && HEAD.has(fn[k][0])) k++
-    const facts = intRanges(fn, k, null, null, false, true)
+    const facts = intRanges(fn, k, null, null, false, true, false)
     solved?.set(fn, facts)
     if (!facts) continue
     for (const n of sites) {

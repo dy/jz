@@ -57,7 +57,7 @@ export function constBases(ast, solved = null) {
 
 function foldFunc(fn, solved) {
   if (!hasCandidate(fn)) return
-  const facts = solved?.has(fn) ? solved.get(fn) : intRanges(fn, findBodyStart(fn), null, null, false, true)
+  const facts = solved?.has(fn) ? solved.get(fn) : intRanges(fn, findBodyStart(fn), null, null, false, true, false)
   solved?.delete(fn)
   const ranges = facts?.av
   if (!ranges) return

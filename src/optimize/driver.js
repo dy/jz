@@ -47,7 +47,7 @@ export const RUN = [
   ['narrowLoopBound', (fn) => narrowLoopBound(fn)],
   // Unified LICM (replaces hoistInvariantToInt32 / PtrOffsetLoop / CellLoads), at both maturity points (idempotent).
   ['hoistInvariantLoop', (fn, cfg, facts) => hoistInvariantLoop(fn, facts)],
-  ['fusedRewrite', (fn, cfg, facts) => fusedRewrite(fn, !!facts.hasBigint, !cfg?.leanRuntime, facts.loweringLinks)],
+  ['fusedRewrite', (fn, cfg, facts) => fusedRewrite(fn, !!facts.hasBigint, !cfg?.leanRuntime, facts.loweringLinks, cfg?.intNarrow === false)],
   ['unswitchStringRepLoop', (fn, cfg, facts) => {
     if ((facts.fewFuncs ?? true) && fn.some(n => Array.isArray(n) && n[0] === 'local' && typeof n[1] === 'string' && n[1].endsWith('$ccsso'))) unswitchStringRepLoop(fn)
   }],

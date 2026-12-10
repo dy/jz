@@ -143,7 +143,9 @@ const generate = (seed, count, loopy) => {
 // The modes the walk takes beside its four arguments, read off its parameters (`numeric`: an f64
 // is a Number, a box NaN; `words`: a word's bound rests at literals first): each combination.
 const params = String(intRanges).slice(0, String(intRanges).indexOf(')'))
-const MODES = [[], ...(params.includes('words') ? [[false, true]] : []), ...(params.includes('numeric') ? [[true, params.includes('words')]] : [])]
+const MODES = [[], ...(params.includes('words') ? [[false, true]] : []), ...(params.includes('numeric') ? [[true, params.includes('words')]] : []),
+  // (`once`: one walk, a loop's head knowing nothing of what it writes)
+  ...(params.includes('once') ? [[true, true, false, true]] : [])]
 const CMP = /\.(eqz?|ne|[lg][te](_[su])?)$/
 // (the type a node leaves: a wasm operator's prefix, or i32 of a test; none of a store or an f32)
 const typeOf = (n, locals) => {

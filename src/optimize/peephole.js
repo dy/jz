@@ -269,7 +269,7 @@ export function inlinePtrOffsetFastPass(fn) {
 // `links` maps an emitted loop's block to the facts the emitter proved of it
 // (ctx.plans.loweringLinks, src/ir/control.js): a counter's hull bounds a float
 // accumulator's steps.
-export function fusedRewrite(fn, bigint = false, inlineTruthy = true, links = null) {
+export function fusedRewrite(fn, bigint = false, inlineTruthy = true, links = null, flowOnce = false) {
   if (!Array.isArray(fn) || fn[0] !== 'func') {
     if (Array.isArray(fn)) {
       for (let i = 0; i < fn.length; i++) {
@@ -364,13 +364,16 @@ export function fusedRewrite(fn, bigint = false, inlineTruthy = true, links = nu
   // Flow intervals for the range folds below, valid for this walk's tree only: the first
   // fold a read's interval could decide asks for them (optimize/int-range.js), and the
   // enclosures read before them are read again. A fold of an operand that reads no float
-  // local or parameter reads no interval of one, through a definition or not.
+  // local or parameter reads no interval of one, through a definition or not. Where the
+  // integer narrowing is off (`flowOnce`, level 1: the configuration the compiler is built
+  // in, which frees nothing within a compile), the intervals take one walk, a loop's head
+  // knowing nothing of what the loop writes.
   let flowing = false
   const readsFloat = n => Array.isArray(n) && (n[0] === 'local.get' && floats.has(n[1]) || n.some(readsFloat))
   get.flow = x => {
     if (flowing || !readsFloat(x)) return false
     flowing = true
-    tagFlowRanges(fn, bodyStart)
+    tagFlowRanges(fn, bodyStart, flowOnce)
     bounds?.clear()
     return true
   }

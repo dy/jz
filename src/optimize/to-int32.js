@@ -239,7 +239,7 @@ export function guardToInt32(module, add = false) {
     for (let i = at; i < node.length && !body; i++) body = converts(node[i], add)
     if (!body) continue
     // (read before any rewrite: the intervals key the nodes the walk visited)
-    const facts = intRanges(node, at)
+    const facts = intRanges(node, at, null, null, false, false, false)
     const av = facts?.av
     if (add) exactKeys(node)
     const decls = []

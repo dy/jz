@@ -208,6 +208,7 @@ const widen = (old, next, open, stops, counts) => {
 
 const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
 // (control the walk does not follow: a handler's ways, a branch on a reference)
+const UNNAMED = Object.freeze({ name: null, loop: false, exits: Object.freeze([]), values: Object.freeze([]) })
 const OPAQUE = new Set(['try', 'try_table', 'catch', 'catch_all', 'delegate', 'br_on_null', 'br_on_non_null', 'br_on_cast', 'br_on_cast_fail'])
 // (the operators of f64 operands that make an f64: of Numbers, a Number or NaN)
 const FLOAT_OPS = new Set(['f64.add', 'f64.sub', 'f64.mul', 'f64.div', 'f64.min', 'f64.max', 'f64.copysign', 'f64.neg', 'f64.abs', 'f64.sqrt', 'f64.floor', 'f64.ceil', 'f64.trunc', 'f64.nearest'])
@@ -412,9 +413,15 @@ export const quotientOf = n => {
  * converts or compares as a Number may assume): an f64 nothing bounds is any
  * Number or NaN, and the bits of none are known. `words`: a word's bound
  * widens to the literals first (the readers of words: a counter that wraps from
- * [0, ∞) is any word); without it, to no bound.
+ * [0, ∞) is any word); without it, to no bound. `census`: `writes`, `loops` and
+ * `reads` are taken (int-narrow reads them; a reader of `av` alone leaves them empty:
+ * the compiler built by itself frees nothing within a compile, and a read's
+ * ancestors are a list a read). `once`: one walk, a loop's head knowing nothing of
+ * what the loop writes, and nothing of the arrays the function makes (a load the walk
+ * meets before a store of a later round would not see it): no fixpoint, the facts a
+ * reader that runs where the integer narrowing does not can afford.
  */
-export function intRanges(fn, bodyStart, assume = null, regions = null, numeric = false, words = false) {
+export function intRanges(fn, bodyStart, assume = null, regions = null, numeric = false, words = false, census = true, once = false) {
   const types = new Map(), params = new Set()
   for (let i = 2; i < bodyStart; i++) {
     const d = fn[i]
@@ -499,7 +506,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   }
   for (let i = bodyStart; i < fn.length; i++) escapes(fn[i], null, 0)
   const elements = new Map()   // root → { hull, ones, unknown }: what the function stored, whether it filled with ones
-  for (const r of new Set(rootOf.values())) if (!escaped.has(r)) elements.set(r, { hull: exact(0), ones: false, unknown: false, moves: 0 })
+  if (!once) for (const r of new Set(rootOf.values())) if (!escaped.has(r)) elements.set(r, { hull: exact(0), ones: false, unknown: false, moves: 0 })
   let elementsMoved = false
   const rootAt = e => { const b = baseOf(e); return b == null ? null : elements.get(rootOf.get(b)) ?? null }
   const stored = (el, v, fits) => {
@@ -559,7 +566,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   }
   // (a label by its depth counts every construct around, a conditional's among them)
   const frameOf = name => {
-    if (typeof name === 'number' || /^\d+$/.test(name)) { const f = labels[labels.length - 1 - Number(name)]; if (f) return f }
+    if (typeof name === 'number' || /^\d+$/.test(name)) { const f = labels[labels.length - 1 - Number(name)]; if (f && f !== UNNAMED) return f }
     else for (let i = labels.length - 1; i >= 0; i--) if (labels[i].name === name) return labels[i]
     abort = true
     return null
@@ -570,6 +577,9 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   // The interval each operand had when its operator ran (the recorded `av` is
   // the hull of every visit; a refinement uses this visit's).
   const seenAt = new Map()
+  // (a conditional's parts, read once a solve rather than once a walk)
+  const parts = new Map()
+  const partsOf = n => { let p = parts.get(n); if (!p) parts.set(n, p = conditional(n)); return p }
   // A comparison describes the value read by each operand. A later operand
   // can overwrite that local before either arm starts. Walk each guard once
   // backwards to exclude those stale reads from its refinements.
@@ -721,7 +731,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
     if (op === 'i32.eqz') return refine(c.find(isArr), !truth, env, stale, root, proof)
     if ((op === 'i32.and' && truth) || (op === 'i32.or' && !truth)) { for (const k of c) if (isArr(k)) refine(k, truth, env, stale, root, proof); return }
     if (op === 'if' && c[1]?.[0] === 'result' && c[1][1] === 'i32') {
-      const { test, then, otherwise } = conditional(c)
+      const { test, then, otherwise } = partsOf(c)
       const kept = truth ? then : otherwise, other = truth ? otherwise : then
       const value = other?.length === 2 ? other[1] : null
       const saved = value?.[0] === 'local.get' && value[1] === readName(test)
@@ -748,7 +758,8 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       if (op === 'local.tee') refine(c[2], truth, env, stale, root, proof)
       return
     }
-    let [p, q] = c.filter(isArr)
+    let p = null, q = null
+    for (let i = 1; i < c.length && q === null; i++) if (isArr(c[i])) { if (p === null) p = c[i]; else q = c[i] }
     // The bits of a number against the bits of its way back through an integer:
     // equal where it is that integer, which is never -0 (a box's, a NaN's and
     // -0's bits are no integer's).
@@ -882,7 +893,8 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       const op = c?.[0], floats = op in F64_CMP
       let rel = F64_CMP[op] ?? INT_CMP[op]
       if (rel == null) continue
-      const [p, q] = c.filter(isArr)
+      let p = null, q = null
+      for (let i = 1; i < c.length && q === null; i++) if (isArr(c[i])) { if (p === null) p = c[i]; else q = c[i] }
       let o
       if (readName(p) === x) o = seenAt.get(q)
       else if (readName(q) === x) { o = seenAt.get(p); rel = FLIP[rel] }
@@ -909,12 +921,13 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   }
   // (each way out takes a stretch of its own: a `br_table` leaves to several labels from
   // one point, and the code a label's join starts writes the intervals it was handed)
+  // (the way out takes the environment it is handed: a `br` leaves its own, a `br_if` the fork
+  // its test refines; a `br_table` hands each label a fork of the one it has)
   const exitTo = (name, st, value) => {
     const f = frameOf(name)
     if (!f || !st.env) return
-    const env = fork(st.env)
-    if (f.loop) f.backs.push(env)
-    else { f.exits.push(env); f.values.push(value) }
+    if (f.loop) f.backs.push(st.env)
+    else { f.exits.push(st.env); f.values.push(value) }
   }
 
   // A comparison's operand, a local the write that reaches it computes from locals no write has
@@ -1012,7 +1025,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
     starts(n, st)
     if (op === 'local.get') {
       if (typeof n[1] !== 'string') { abort = true; return null }
-      if (!provisional && tracked(n[1])) (reads.get(n[1]) ?? reads.set(n[1], []).get(n[1])).push([n, stack.slice(0, -1)])
+      if (census && !provisional && tracked(n[1])) (reads.get(n[1]) ?? reads.set(n[1], []).get(n[1])).push([n, stack.slice(0, -1)])
       return boundOf(st.env, n[1])
     }
     if (op === 'local.set' || op === 'local.tee') {
@@ -1023,7 +1036,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       if (!st.env) return null
       if (tracked(n[1])) {
         bind(st.env, n[1], v ?? (numeric && types.get(n[1]) === 'f64' ? NUMBER : null))
-        if (!provisional) {
+        if (census && !provisional) {
           const ws = writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])
           if (!ws.includes(n)) { ws.push(n); loops.set(n, stack.reduce((d, p) => d + (p[0] === 'loop'), 0)) }
           if (op === 'local.tee') (reads.get(n[1]) ?? reads.set(n[1], []).get(n[1])).push([n, stack.slice(0, -1)])
@@ -1046,8 +1059,10 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       return null
     }
     if (op === 'br_if') {
-      const parts = n.filter(isArr), c = parts[parts.length - 1]
-      const v = parts.length > 1 ? ev(parts[0], st) : null
+      // (its operands: the value it carries, where it has one, and its test, the last)
+      let first = null, c = null
+      for (let i = 1; i < n.length; i++) if (isArr(n[i])) { if (first === null) first = n[i]; c = n[i] }
+      const v = first !== c ? ev(first, st) : null
       const t = ev(c, st)
       if (!st.env) return null
       const here = st.env
@@ -1059,7 +1074,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
     }
     if (op === 'br_table') {
       for (let i = 1; i < n.length; i++) if (isArr(n[i])) ev(n[i], st)
-      for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') exitTo(n[i], st, null)
+      if (st.env) for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') exitTo(n[i], { env: fork(st.env) }, null)
       st.env = null
       return null
     }
@@ -1072,15 +1087,23 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
     }
     // The operands are the children that are nodes: a memory argument, or a
     // comment a kernel written as text keeps, is none.
-    const kids = n.filter(isArr), vs = []
-    for (const k of kids) vs.push(ev(k, st))
+    // (the operands, each as it ran, the first two by name: no list a visit, the compiler
+    // built by itself keeping every one a walk made)
+    let a = null, b = null, x = null, y = null, kids = 0
+    for (let i = 1; i < n.length; i++) {
+      const k = n[i]
+      if (!isArr(k)) continue
+      const v = ev(k, st)
+      seenAt.set(k, v)
+      if (kids === 0) { a = v; x = k } else if (kids === 1) { b = v; y = k }
+      kids++
+    }
     if (!st.env) return null
-    if (FITS[op] && kids.length === 2) { const el = rootAt(kids[0]); if (el) stored(el, vs[1], FITS[op]) }
+    if (FITS[op] && kids === 2) { const el = rootAt(x); if (el) stored(el, b, FITS[op]) }
     // (a store of another width, the tone-map lift's two pixels in one `i64.store`: any element)
-    else if (op.includes('.store') && kids.length === 2) { const el = rootAt(kids[0]); if (el) stored(el, null) }
-    else if (op === 'memory.fill' && kids.length === 3) { const el = rootAt(kids[0]); if (el && !el.unknown) { const b = vs[1]; if (b && b.lo === b.hi && (b.lo & 255) === 0) {} else if (b && b.lo === b.hi && (b.lo & 255) === 255) { if (!el.ones) { el.ones = true; elementsMoved = true } } else { el.unknown = true; elementsMoved = true } } }
-    for (let i = 0; i < kids.length; i++) seenAt.set(kids[i], vs[i])
-    const r = kids.length === n.length - 1 ? remainderOf(n) : null
+    else if (op.includes('.store') && kids === 2) { const el = rootAt(x); if (el) stored(el, null) }
+    else if (op === 'memory.fill' && kids === 3) { const el = rootAt(x); if (el && !el.unknown) { if (b && b.lo === b.hi && (b.lo & 255) === 0) {} else if (b && b.lo === b.hi && (b.lo & 255) === 255) { if (!el.ones) { el.ones = true; elementsMoved = true } } else { el.unknown = true; elementsMoved = true } } }
+    const r = kids === n.length - 1 ? remainderOf(n) : null
     if (r) {
       // (the lowering is the remainder where its quotient is exact: an integer within 2^52)
       const v = seenAt.get(r.x) ?? (numeric ? NUMBER : null)
@@ -1092,7 +1115,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       const m = Math.min(Math.abs(r.k), Math.max(-v.lo, v.hi))
       return val(v.lo >= 0 ? 0 : -m, v.hi <= 0 ? 0 : m, false, v.nz || v.lo < 0, v.nan || unbounded(v))
     }
-    return value(n, op, vs[0], vs[1], kids[0], kids[1])
+    return value(n, op, a, b, x, y)
   }
 
   // A sum or a product of numbers is a number; of reals within bounds, a real.
@@ -1316,10 +1339,12 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       return v
     }
     // One head per loop, kept across the walks of the function: the hull of
-    // what enters and what its back edges carried on the walk before.
-    const entering = joinEnv(st.env, backs.get(n) ?? null)
-    let head = heads.get(n)
-    if (phase === 'up') {
+    // what enters and what its back edges carried on the walk before. (Walked
+    // once, what enters less what the loop writes.)
+    const entering = once ? forgot(st.env, n) : joinEnv(st.env, backs.get(n) ?? null)
+    let head = once ? entering : heads.get(n)
+    if (once) {}
+    else if (phase === 'up') {
       if (!head) { head = entering; moved = true }
       else if (!envWithin(entering, head)) {
         if (round > 2) { let counts = widened.get(n); if (!counts) widened.set(n, counts = new Map()); head = widen(head, entering, openIn(n), words ? stopsIn(n) : null, counts) }
@@ -1344,7 +1369,7 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   }
 
   const branch = (n, st) => {
-    const { test: c, then, otherwise } = conditional(n)
+    const { test: c, then, otherwise } = partsOf(n)
     const t = ev(c, st)
     if (!st.env) return null
     const arm = (a, truth) => {
@@ -1360,7 +1385,9 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
       } finally { stack.pop() }
     }
     // (the arms are the conditional's label's: a branch to it leaves to its end)
-    const frame = { name: typeof n[1] === 'string' ? n[1] : null, loop: false, exits: [], values: [] }
+    // (an unnamed one, the most, holds the place of its label in the depths: a branch to it by depth
+    // gives the walk up, as one to a label it cannot find does)
+    const frame = typeof n[1] === 'string' ? { name: n[1], loop: false, exits: [], values: [] } : UNNAMED
     labels.push(frame)
     const yes = arm(then, true), no = arm(otherwise, false)
     labels.pop()
@@ -1375,6 +1402,20 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   }
 
   const env = envOf(new Map())
+  // (the environment `e` with every local loop `n` writes any value of its type)
+  const loopWrites = new Map()
+  const forgot = (e, n) => {
+    let names = loopWrites.get(n)
+    if (!names) {
+      names = new Set()
+      const scan = m => { if (!isArr(m)) return; if ((m[0] === 'local.set' || m[0] === 'local.tee') && typeof m[1] === 'string' && tracked(m[1])) names.add(m[1]); for (let i = 1; i < m.length; i++) scan(m[i]) }
+      scan(n)
+      loopWrites.set(n, names)
+    }
+    const out = fork(e)
+    for (const name of names) bind(out, name, types.get(name) === 'i32' ? I32 : numeric && types.get(name) === 'f64' ? NUMBER : null)
+    return out
+  }
   // The slots a loop's head widens: the locals on a cycle of writes that the loop
   // itself writes. One it leaves alone enters each pass as it entered the first,
   // and the loop around that writes it widens it there (an outer counter keeps the
@@ -1431,6 +1472,12 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
   // A function with no loop: its first walk records where it moves no element
   // (the walks after it repeat it); where one moves, a later walk reads it, and
   // the records start over with the walks below, as from their second round.
+  if (once) {
+    provisional = 0
+    phase = 'last'
+    walk()
+    return abort ? null : { av, types, params, writes, reads, loops, entry }
+  }
   const loopy = body.some(holdsLoop)
   if (!loopy) {
     provisional = 0
@@ -1508,17 +1555,12 @@ export function loopTrips(loop, av) {
  *  the function. A clamp is a guarded write: after `if (v > K) v = K; else if (v < L) v = L`
  *  the local lies in [L, K] or is NaN, where every definition-based range sees three writers.
  *  The tags describe the tree as it stands: `clearFlowRanges` drops them. */
-export function tagFlowRanges(fn, bodyStart) {
+export function tagFlowRanges(fn, bodyStart, once = false) {
   // (a read the tags serve is one the emitter converts or compares as a Number)
-  const facts = intRanges(fn, bodyStart, null, null, true, true)
+  const facts = intRanges(fn, bodyStart, null, null, true, true, false, once)
   if (!facts) return
-  for (const [name, list] of facts.reads) {
-    if (facts.types.get(name) !== 'f64') continue
-    for (const [n] of list) {
-      const v = n[0] === 'local.get' ? facts.av.get(n) : null
-      if (v && !v.of && v.lo <= v.hi) n.range = { lo: v.lo, hi: v.hi }
-    }
-  }
+  for (const [n, v] of facts.av)
+    if (n[0] === 'local.get' && facts.types.get(n[1]) === 'f64' && v && !v.of && v.lo <= v.hi) n.range = { lo: v.lo, hi: v.hi }
 }
 
 /** Drop every flow tag: the tags describe the tree as it was when tagged. */

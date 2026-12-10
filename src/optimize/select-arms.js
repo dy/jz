@@ -154,7 +154,7 @@ export function selectArms(module) {
     // (the intervals, read once before any rewrite where an arm's rounding asks: they key the nodes)
     let av
     const at = n => {
-      if (av === undefined) { let k = 2; while (isArr(fn[k]) && ['export', 'type', 'param', 'result', 'local'].includes(fn[k][0])) k++; av = intRanges(fn, k)?.av ?? null }
+      if (av === undefined) { let k = 2; while (isArr(fn[k]) && ['export', 'type', 'param', 'result', 'local'].includes(fn[k][0])) k++; av = intRanges(fn, k, null, null, false, false, false)?.av ?? null }
       return av?.get(n) ?? null
     }
     const visit = (n, path) => {
