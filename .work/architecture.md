@@ -8905,6 +8905,37 @@ Of the same run: six speed-tier flags move no case past 5% (earlyStores, leadCha
 
 On `1f648349c` (the commit as tested, `71d33d9e7`, rebased over two records of the lane). By hand: the landing check green against `113c7d79e` (no listing moved; four cases of the corpus move); the whole core suite by the writing agent, 8,099 of 8,100 with the one its own restated check, corrected since (test/data.js 255 of 255). CI on the commit (origin/probe/loops/acc2), whole: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf 3 of 3. Main's battery on the land-c88 head: the same, green. The lane after land-c88 (contact 48613346286): Are We Fast Yet 1.730 over 14, the second shootout set 2.799 over 6; the first set drew no pinned runner and is not measured. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c90 landing: a function's `{}` property written by key is the dictionary its readers read (2026-12-10)
+
+One commit, the integrator's, on `c4d034585` (the lane's record on the land-c89 head): `3947e09a7`. Phase 13 (what compiles, and answers), found through the measurement of land-c87's record.
+
+### What it was
+
+The time ablation's one failing run: webaudio built at speed with `inlineFns` off ended on an uncaught exception. Traced, it was no fault of that flag. The owner's web-audio-api caches its wave tables in a class's static `{}` (`PeriodicWave._builtIn[type] = table`, read back as `this._builtIn[type]`), and a render through an oscillator read undefined right after its own store, every quantum, **at level 0, level 2 and the size tier**; the default and the speed tier answered only because their inliner splices the read to a place where it takes another path.
+
+- **The store and the read disagreed on what the object is.** A function's or a class's property is flattened to a module global the program never declares (plan/scope.js). module/object.js allocated such a `{}` as an object: for a global it made a dictionary only where the plan had published one, and that census runs ahead of the flattening and sees declared bindings alone. The summary types the same global a dictionary once a key is written into it ("as module/object.js allocates it", its comment said). A read where the global may still be undefined probes it as a dictionary, and the probe answers "missing" for anything that is not one.
+- Self-contained, seven lines (`function W () {}`, a getter that caches into `W.b[type]`, `W.b = {}` after a first call): 91 for Node's 131 at level 0 and at size. Siblings wrong at every level, the default among them: the store written as `Object.assign(W.b, { [type]: t })`; a `for (k in W.b)` reading `W.b[k]`, which threw.
+
+### What landed
+
+- **A `{}` assigned into a module global the program does not declare is allocated a dictionary where keys are written into it** (module/object.js): the summary's own rule. A declared global keeps the plan's published census; a namespace record whose literal keys took slots keeps its schema and stays an object.
+- test/function-props.js "a flattened `{}` written by key is the dictionary its readers read": the program and six siblings (a computed key, a literal one, both, `Object.assign`, `for…in`, `in` and `delete`, `Object.keys`) against Node at six levels; fails without the fix at level 0.
+
+### Measured
+
+- The library's oscillator render answers at levels 0 and 2 and at size. The bench's eleven cases with a module graph (webaudio, watr, jessie, polytri, worley, fabrik, quatmul, the four three.js ones), built at speed, at size and at level 2 and run: all thirty-three answer their speed build's checksum, webaudio the reference's at all three (the writing agent's runs; on the land-c89 head webaudio at level 2 ended on the exception).
+- Bytes: webaudio 29 fewer at 'size'; nothing else moves, so there is no time to read.
+
+### Not done
+
+- **No gate runs the corpus's size or level-2 builds.** The bench times the speed tier and counts the size tier's bytes; this fault stood in webaudio's level-2 build unseen. Running each case's size build against its checksum once is cheap and is not built.
+- **The decode-qoa fix is written and held** (the interval walk loses a counter's bound when its length is hoisted one loop out; three rules restore it: decode-qoa 0.918 of its time on x64 and 0.828 of V8's, decode-alac 0.967): it doubles compile time on large programs (webaudio at speed 47.7 s to 95.2 s), which the landing check's CPU budget caught. Being reworked.
+- The default preset and an explicit level 2 are different sets of passes by design (the default is the speed tier's code less its float relaxations): a program can answer at one and not the other, as this one did.
+
+### The check
+
+On `3947e09a7`. By hand: the landing check green against `c4d034585` (no listing moved; one case of the corpus moves); the seven-line program answers 91 for Node's 131 at level 0 and at the size tier on the land-c89 head and 131 here; the test fails with the fix out ("a computed key at 1"); the whole core suite by the writing agent, 8,101 of 8,101, and the memory, effects and reentry populations whole. CI on the commit (origin/probe/loops/wa1), whole: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf 3 of 3. Main's battery on the land-c89 head: the same, green. The lane after land-c89 (contact 48631741461): Are We Fast Yet 1.747 over 14, the first shootout set 0.618 over 9, the second 2.802 over 6, all 1.395 over 29, every program answering. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

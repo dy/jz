@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A `{}` assigned to a property of a function or a class and written by key reads back what was stored (module/object.js): a computed read missed it at level 0, level 2 and the size tier, which broke web-audio-api's oscillator there.
 - A count under a test in a loop nothing counts keeps its f64 form (src/optimize/wide-accumulator.js): setops runs at 0.920 of its time on x64.
 - A small counted loop over typed elements stays a loop where the vectorizer runs (src/type/loop-unroll.js): decode-tta runs at 0.931 of its time on x64.
 - A forward hop leaves a loop whole (src/optimize/licm.js): decode-dsd runs at 0.883 of its time on x64, ahead of V8.
