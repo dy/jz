@@ -2246,3 +2246,21 @@ bd4f28e7b          `seedVariantParamKinds`, plan/index.js, variant.js; test/infe
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c75 landing (2026-12-09)
+
+```
+466f4d4b9 c75l     module/core/compact.js `__gc_begin(floor, log)`, `__gc_log_fwd`, `__gc_log_lay`; module/core/reach.js
+ba149360a          `__log_open`, `__log_close`; emit/control-flow.js `logScope`; analyze/frame-effects.js `logLoops`,
+471751079          `stableNames`, `callsUnnamed`; optimize/arena-rewind.js `logReader`; test/compact.js,
+d769a93a6          test/iteration-release.js; the listing. Pushed as origin/probe/loops/c75. Deleted with its worktree.
+          c79      local and origin/probe/loops/c79, on this landing: optimize/arena-rewind.js's three classifications
+                   (a table probe's globals, an upsert's result, censused functions). The next landing.
+          c80      local and origin/probe/loops/c80, on c79: a full log no longer declines a site (`$__root_lost`).
+          c75      worktree of an agent (uncommitted on the unrebased head): the lazy scope, the third patch.
+          c78      local and origin/probe/loops/c78: one description of a WAT loop's counter.
+          m1, v1   worktrees only (uncommitted): scripts/work.mjs (executed operators a case and target), and the
+                   memory method's generated population, an agent's.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

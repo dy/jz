@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Walk a loop's compaction from the escape log as well as its roots (module/core/compact.js, module/core/reach.js, src/compile/emit/control-flow.js, src/compile/analyze/frame-effects.js; test/compact.js): a loop that took a record from a table, stored an array it made into it and deleted the entry left its caller a freed array, 60000 for 60236 at sixty thousand rounds.
 - Give the sites a loop runs with present Numbers a copy of the function they call (src/compile/narrow/specialize.js; test/inference.js): a helper shared with sites passing a plain array's elements tested every argument and result for undefined. stdlib-gamma runs at 0.925 of its time on x64, ahead of clang's wasm.
 - State each purity question once (src/evaluation-effects.js, src/optimize/op-sets.js; test/lanes.js): a getter or a `valueOf` run by an argument's unread field was dropped with the field or run out of order, 22500 for 22502.
 - Keep a logged stub's forward where its target lies below a compaction's floor (module/core/compact.js; test/compact.js): a function that pushed onto its caller's array in one loop and again in a second answered 100001 for 2050677040 at a hundred thousand elements.
