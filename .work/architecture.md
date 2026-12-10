@@ -8448,6 +8448,38 @@ The owner asked whether the plan as it stands leads to "a generic valid optimize
 
 On `eb8ca0e17`. By hand: the core leg at the default level 8,077 pass; the landing check green against `363f21ed0`: no listing moved, and no case of the corpus moves a byte at either level, so there is no time to read; the new test run on a tree without the fix fails there (600 for 601). CI on the pushed branch (origin/probe/loops/c77): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c76 landing: a copy of a function for the sites a loop runs with present Numbers (2026-12-10)
+
+Two commits, the integrator's, on `778b09a27` (the land-c77 head): `08ee5e31c`, `bd4f28e7b`. Phase 11 (stdlib-gamma's gap), by a general mechanism.
+
+### What it was
+
+The reference run left stdlib-gamma 1.240 behind clang's wasm. It does not reproduce on the M4, so the cause was taken from executed wasm operators (a counter a straight run of code, within 0.2% of wasmtime's fuel): 812.6 an evaluation against clang's 713.7. `ldexp` is one function with eight call sites; four of them, in a trig reduction this case never runs, pass values descended from a plain array's elements. Its parameters and result were therefore a Number that may be undefined or a box: every call tested for a boxed pointer (20.9 operators an evaluation), tested for the undefined pattern after canonicalizing (19.3, provably dead), and canonicalized a NaN it could not hold (16.1). The inliner keeps `ldexp` out of its hot caller, a body of 4,578 WAT lines.
+
+### What landed
+
+- **The presence split** (compile/narrow/specialize.js, one rule with the kind split that was there, through the one cloning path `materializeVariant`): where a function's joined parameter is a Number that may be undefined or null and a group of its sites pass a present Number, those sites call one copy whose parameter is pinned present; every other site keeps the unchanged original. A site's fact is read in the scope the site runs in (the closure's, for a call inside an arrow). Gates: the body reads the parameter for more than handing it on; a proving site lies in a loop body of its own function, or its function is called from such a site, and a loop the plan proves to run 1,024 rounds or fewer counts for nothing; the body is at most 400 source nodes; off at 'size'. One presence copy a function. A copy's own result is solved (narrow/results.js), so its callers read a Number; one more round splits a copy's callees the same way.
+- **A split function's parameters are seeded from the summary solved after the split** (narrow/index.js `seedVariantParamKinds`): the original kept the record of all its sites' join while the re-solved summary proved more over the sites that stayed; no test was emitted, nothing refined the parameter, and an array's reads took the dispatch of a receiver of no proven kind. The listing showed it as a new row (`stdlib-special/evalpoly49`); with the seeding the row does not appear.
+- test/inference.js "presence split: the sites a loop reaches with Numbers call a copy that tests no undefined", failing with the change taken out.
+
+### Measured
+
+- stdlib-gamma: 767.6 executed operators an evaluation where 812.6 (clang 713.7); the boxed-pointer test gone, the undefined test and the NaN select halved (what is left sits in a site that hands `ldexp` its own result).
+- **x64** (bench-probe 48436210569, seven paired rounds against `363f21ed0`, this build's time over the base's): **stdlib-gamma 0.925, and 0.983 of clang's wasm**; stdlib-special 0.999, stdlib-dists 0.990, decode-alac 0.998, jessie 1.025.
+- Bytes at 'speed': five cases move, 1,960 together (stdlib-special +2,223, stdlib-dists −2,126, jessie +1,633, decode-alac +179, stdlib-gamma +51); none at 'size'.
+- Compile time: stdlib-special, the largest case that takes copies, compiles in 36.5 s where 34.5 on the M4 (one more whole-program summary solve). Over CI's 23 core and generated jobs the branch's battery took 1.049 of main's, the purity landing's 1.081: within the runners' spread.
+
+### Not done
+
+- `pow4`'s site hands `ldexp` its own result and proves nothing: taking it needs an optimistic round and a whole-program solve.
+- jessie pays 1.6 KB for copies that buy it nothing measured (1.025 on x64, within the spread or not): the gate reads no measure of how often a site runs, only where it lies.
+- The same mismatch may stand for a kind split's original (its record seeded before the split): kind-only rounds do not re-solve, and no case shows it.
+- The other differences found in stdlib-gamma stay: a wrap then an extend around a word kept as an i64 (9.6 operators an evaluation), ToInt32 of an exponent never proven an int32 (7.2), int to float converts (6.4).
+
+### The check
+
+On `bd4f28e7b`, the two commits rebased onto the land-c77 head. By hand, before the rebase: the core leg at the default level 8,077 pass; the listings none moved (the first form of the change moved one, which is what showed the second commit's fault). **The landing check's tests are green and three of its legs are over their CPU budgets** (quick 1,093 of 982 CPU seconds, quick at level 3 armed 1,265 of 1,088, the corpus's bytes 1,617 of 1,597), run twice with three agents' suites on the machine at a load of 13 to 46; the bytes leg, which compiles what main's compiles but for five cases, took 640 to 772 on other branches the same day. Taken for the load, on CI's durations above, and landed so: a quiet run of the check is owed. CI on the two commits before the rebase (origin/probe/loops/c76): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2232,3 +2232,17 @@ eb8ca0e17 c77      src/evaluation-effects.js, src/optimize/op-sets.js and the 27
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c76 landing (2026-12-10)
+
+```
+08ee5e31c c76      compile/narrow/specialize.js (the presence split), narrow/results.js, narrow/index.js
+bd4f28e7b          `seedVariantParamKinds`, plan/index.js, variant.js; test/inference.js. Pushed as origin/probe/loops/c76.
+                   Deleted with its worktree.
+          c75l     local and origin/probe/loops/c75: the escape log read by a site, four commits rebased on the land-c77
+                   head; lands next as it stands, five dynamic cases slower. The agent's three patches (a, b, lazy) follow.
+          c78      local and origin/probe/loops/c78: one description of a WAT loop's counter.
+          m1       worktree only (uncommitted): scripts/work.mjs, bench/work.json, the work measure.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```
