@@ -60,7 +60,7 @@
  */
 import { ctx } from '../ctx.js'
 import { includeModule } from '../autoload.js'
-import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T } from '../ast.js'
+import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T, blockList } from '../ast.js'
 import { freshId } from '../ir.js'
 import { TYPED_ELEM_CODE } from '../../layout.js'
 import { typedStorageNameCtor } from '../typed-context.js'
@@ -255,7 +255,9 @@ function writtenOut(L, named) {
     for (let k = 0; k < count; k++) {
       const ren = new Map()
       for (const x of own) { const fresh = `${T}lu${freshId(ctx)}_${x}`; ren.set(x, fresh); named(fresh, x) }
-      list.push(['{}', folded(cloneWithSubst(body, new Map([[name, num(k)]]), ren), new Map())])
+      // (a block holds a statement list, ast.js isBlockBody: a loop's lone statement, `qm[i] -= dx[i]`,
+      // copied bare into one, was read as an object literal of that statement)
+      list.push(['{}', blockList(folded(cloneWithSubst(body, new Map([[name, num(k)]]), ren), new Map()))])
     }
     return ['{}', [';', ...list]]
   }

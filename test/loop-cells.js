@@ -849,3 +849,39 @@ test('loop cells: a single float is held in a program that names no Math', () =>
     }
   }
 })
+
+// A loop of a few literal trips written out puts each copy in a block of its own, and a block holds a
+// statement list (ast.js isBlockBody). A lone statement, `qm[i] -= dx[i]` with or without braces,
+// was copied in bare, and the emitter read the block as an object literal of it: the program was
+// refused ("`=` is no property of an object literal") at the default level and at speed, a compound
+// assignment of every operator to the elements of a module typed array in a loop of 2 or more trips
+// inside another loop.
+test('loop cells: a written-out loop whose body is one compound store answers as the host does', () => {
+  const ops = ['-=', '+=', '*=', '|=', '<<=', '**=', '??=']
+  const kinds = { Int32Array: 'i * 3 - 7', Float64Array: 'i * 0.75 - 2.5', Uint8Array: '(i * 37 + 5) & 255' }
+  const program = ({ ctor, b, op, trips, local, nest, braced }) => {
+    const len = Math.max(trips, 4), rhs = op === '**=' ? '(b[i] & 1) + 1' : 'b[i]'
+    const stmt = `a[i] ${op} ${rhs}`, loop = `for (let i = 0; i < ${trips}; i++) ${braced ? `{ ${stmt} }` : stmt}`
+    const decl = `const a = new ${ctor}(${len}), b = new ${ctor}(${len})`
+    const init = `for (let i = 0; i < ${len}; i++) { a[i] = ${op === '**=' ? '(i % 3) - 1' : '(i * 5 + 1) % 9 - 2'}; b[i] = ${b} }`
+    const body = nest ? `for (let r = 0; r < n; r++) { ${loop}; g = g * 0.25 + a[2] }` : loop
+    const fn = `{ ${local ? decl + '; ' : ''}${init}; let g = 0; ${body}; let h = 0; for (let i = 0; i < ${len}; i++) h = h * 0.5 + a[i]; return h + g }`
+    return `${local ? '' : decl + '\n'}export let f = (n) => ${fn}`
+  }
+  // the program as reported, then each operator, kind, placement, trip count and nesting
+  const cases = []
+  // every operator and kind in the reported shape: eight trips over module arrays, inside another loop
+  for (const op of ops) for (const [ctor, b] of Object.entries(kinds)) cases.push({ ctor, b, op, trips: 8, local: false, nest: true, braced: false })
+  // each kind at each trip count, module and local, alone and inside another loop, braced at two trips
+  for (const [ctor, b] of Object.entries(kinds)) for (const trips of [1, 2, 8, 16]) for (const local of [false, true]) for (const nest of [false, true])
+    cases.push({ ctor, b, op: '-=', trips, local, nest, braced: trips === 2 })
+  let runs = 0
+  for (const c of cases) {
+    const src = program(c), want = oracle(src).f
+    for (const optimize of levels(0, 2, 3, 'speed', 'size')) {
+      const got = jz(src, { optimize }).exports.f
+      for (const n of [0, 3]) { runs++; is(got(n), want(n), `${c.op} ${c.ctor}[${c.trips}] ${c.local ? 'local' : 'module'}${c.nest ? ', in a loop' : ''}${c.braced ? ', braced' : ''} at ${JSON.stringify(optimize)}: f(${n})`) }
+    }
+  }
+  ok(runs > 0, 'the cases ran')
+})
