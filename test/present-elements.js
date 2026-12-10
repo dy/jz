@@ -230,9 +230,9 @@ test('present elements: the copy still asks a local another write may have reach
   holds('the value of a labeled block', `(local.set $p (block $pick (result f64) (drop (br_if $pick ${READ('q')} ${ODD})) ${READ('p')})) ${USE}`, true)
   // set past a branch to the end of a labeled block inside a statement
   holds('set past a branch out of a block', `${Q} (drop (block $skip (result i32) (drop (br_if $skip (i32.const 0) ${ODD})) ${P} (i32.const 1))) ${USE}`, true)
-  // (a loop with a branch to a conditional's own label gets no copy: where it gets one, a local set
-  // past that branch is no present one, as past the block's)
-  is(built(`${Q} (if $skip (f64.lt (local.get $i) (f64.const 100)) (then (br_if $skip ${ODD}) ${P})) ${USE}`).asks, -1, 'a branch to a conditional\'s label: no copy')
+  // set past a branch to a conditional's own label (the walk follows it, optimize/int-range.js, so the
+  // loop has its copy): no present one, as past the block's
+  holds('set past a branch to a conditional\'s label', `${Q} (if $skip (f64.lt (local.get $i) (f64.const 100)) (then (br_if $skip ${ODD}) ${P})) ${USE}`, true)
   // a conditional with another arm keeps both; a test of two locals is of neither
   holds('a test with another arm', `${P} (if (i64.eq ${BITS('p')} (i64.const ${UNDEF})) (then (call $__fail)) (else ${ADD('(f64.const 100)')})) ${ADD(FIELD('p'))}`, true)
   holds('a test of two locals', `${P} (local.set $q ${READ('q')}) (if (i32.or (i64.eq ${BITS('p')} (i64.const ${NULL})) (i64.eq ${BITS('q')} (i64.const ${UNDEF}))) (then (call $__fail))) ${ADD(FIELD('q'))}`, true)

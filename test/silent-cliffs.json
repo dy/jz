@@ -642,13 +642,13 @@
  "webaudio/DelayNode._tick.s1$s1": {
   "dyn_set?": 1
  },
- "webaudio/kaiserBesselDerived.s0$s5": {
+ "webaudio/kaiserBesselDerived.s0$s4": {
+  "to_num?": 1
+ },
+ "webaudio/dolphChebyshev.s0$s3": {
   "to_num?": 1
  },
  "webaudio/dolphChebyshev.s0$s4": {
-  "to_num?": 1
- },
- "webaudio/dolphChebyshev.s0$s5": {
   "to_num?": 1
  },
  "webaudio/taylor.s0$s0": {
