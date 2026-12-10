@@ -36,13 +36,7 @@ jobs:
       - name: time the loops
         run: |
           grep -m1 'model name' /proc/cpuinfo | tee loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs dict-proplocals 983040 5 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs dict-leadgathers 983040 5 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs dict-proplocals 983040 5 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs dict-leadgathers 983040 5 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs dict-proplocals 983040 5 7 | tee -a loop-probe.txt
-          TREE=$PWD/ node bench/_loops/_pair/pair2.mjs dict-leadgathers 983040 5 7 | tee -a loop-probe.txt
-          node bench/_loops/_spmv/run.mjs $PWD 9 | tee -a loop-probe.txt
+          node bench/_loops/_p7/pairs.mjs $PWD 9 tta-unroll tta-alias tta-alias2 dsd-hop qoa-bound dict-lead hashjoin-lead | tee -a loop-probe.txt
       - uses: actions/upload-artifact@v4
         with:
           name: loop-probe
