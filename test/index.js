@@ -354,6 +354,7 @@ const TESTS = [
   'constant-reads-population',
   'memory-population',
   'effects-population',
+  'ranges-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',
