@@ -2298,3 +2298,17 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c83 landing (2026-12-10)
+
+```
+1f90042f1 c83b     compile/analyze-scans.js `multiCall`, emit/dispatch.js `emitDecl`; test/multi-return.js.
+                   Pushed as origin/probe/loops/c83b. Deleted with its worktree.
+          c82      local and origin/probe/loops/c82, three commits: a delete's receiver (emit/dispatch.js), the operands'
+                   conversion order (emit/dispatch.js `stagedOperands`), the memory and effects populations. HELD: the
+                   self-compile gate is red on it (the compiler compiled by itself emits another module); an agent is
+                   finding which construct of the new emitter code.
+          p12      worktree only (an agent's): experiments for the x64 loop probe on tokenizer, entity, threescene, sosfilter.
+          analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
+          lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
+```

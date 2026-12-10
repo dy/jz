@@ -8598,6 +8598,36 @@ Contact 48466995245 at `bbdf59e58` (jz's time over V8's, the contact before in b
 
 On `01a65b894`. The landing check green against `6ea205d69` on a quiet machine, every leg within its budget (quick 859 of 982 CPU seconds, quick at level 3 armed 946 of 1,088, the corpus's bytes 1,238 of 1,597, no byte moved): the quiet run land-c76's and land-c80's records owed, with both in the tree. CI on the commit (origin/probe/loops/c81): `test` 33 of 34 jobs green, `claims` red by its standing cause; the other workflows were cancelled for a script nothing imports. Main's battery on `6ea205d69`, every landing of the two days in it: `test` 33 of 34, self-compile and test262 green.
 
+## The land-c83 landing: a multi-value call's results in its binding's slots, wherever they are read (2026-12-10)
+
+One commit, the integrator's, on `c66a2a58d` (the land-c81 head): `1f90042f1`. Phase 11 (munsell's gap), by a general rule.
+
+### What it was
+
+The reference run left munsell 1.252 behind clang's fast-math wasm. Counted (scripts/work.mjs), 6.4% of its executed operators were `__alloc`, `__alloc_hdr` and `__mkptr` inside the timed loop: a pair made on the heap a corner. In `xyy_munsell`'s search loop three of `muXyY`'s four `muCorner` calls are spliced in and the fourth stays a call, the caller past the inliner's growth budget. `muXyY` declares `const [cx, cy] = muCorner(…), [dx, dy] = muCorner(…)`, and the inliner's splice of a list of declarators leaves the last as `let dx, dy; let T = muCorner(…); dx = T[0]; dy = T[1]`, the pulls statements of their own. emit/dispatch.js `bindTuple` takes a multi-value call's results into names only where the pulls follow the call in one declarator list or comma sequence; anywhere else the call's results were made an array and read back through its box (emit/call.js, `materializeMulti`). So was any pair read later: `const t = f(); …; s += t[0]; s -= t[1]`.
+
+### What landed
+
+- **A binding of a multi-value call whose every mention is a read or a write at a literal index is a flat record of the results** (compile/analyze-scans.js `multiCall`, `flatObjectCandidate`; emit/dispatch.js `emitDecl`): what the scan already proves for a literal (one declaration, never reassigned, no argument, return, store, capture, alias, spread, iteration, computed index, `.length`, delete) proves here that the array's identity and length are never observed. The call's results go into the binding's slots; no array is made. It runs on the tree after the plan, so it reads whatever the inliner, an unrolling or a loop's copies left. `bindTuple` stays first where its adjacent pulls apply.
+- test/multi-return.js "a kept tuple call read by position holds no array, wherever its reads stand" (reads at a distance, split pulls, and a control that reads `.length` and keeps its array), failing with the rule off.
+
+### Measured
+
+- munsell's timed runs execute 1,719 million operators where 2,088 (−17.7%); the three allocation kernels' 51.4, 38.5 and 44.9 million calls are gone; the checksum is the same.
+- **x64** (bench-probe 48484847262, seven paired rounds against `c66a2a58d`): **munsell 0.754 of its time, 0.891 of clang's fast-math wasm and 0.486 of clang's**; stdlib-dists 0.995, stdlib-special 0.995 (the same shape in two and one of their functions).
+- Bytes: three cases move, 1,385 fewer at 'speed' and 218 fewer at 'size'.
+
+With land-c76 this closes two of the six gaps the reference run left against the wasm producers (stdlib-gamma 1.240 → 0.983 of c-wasm; munsell 1.252 → 0.891 of c-wasm-fast). Open: tokenizer 1.177, entity 1.303, threescene 1.420, sosfilter 1.094, their causes not known; experiments for the x64 loop probe are being prepared.
+
+### Not done
+
+- munsell's other differences from clang's fast-math build stay: its divisions by constants (the reciprocal was dropped for checksum parity, the owner's ruling), an index computed in i64, pairs clang packs into f64x2.
+- The kernel of the test keeps its helper a call by recursion, not by the growth budget munsell meets.
+
+### The check
+
+On `1f90042f1`. By hand: the core leg at the default level 8,083 pass; no listing moved; the landing check green against `c66a2a58d`; the test run with the rule off fails there (the function calls `__alloc_hdr_2_2` and `__mkptr_1_1_d`). CI on the commit (origin/probe/loops/c83b): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

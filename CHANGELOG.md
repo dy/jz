@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Take a multi-value call's results into its binding's slots wherever they are read (src/compile/analyze-scans.js, src/compile/emit/dispatch.js; test/multi-return.js): a pair read after its call, or by pulls the inliner had split off, was made on the heap. munsell runs at 0.754 of its time on x64, ahead of clang's fast-math wasm.
 - Count the operators a wasm build of a bench case executes, by function and by kind (scripts/work.mjs): a tool for the cause of a gap that paired time has shown.
 - Read a WAT loop's counter by one description (src/optimize/vectorize/addr-model.js, src/optimize/address.js): the unrollers, the ring pass, the splitter's pass counter and the pointer passes each matched a loop's step, test and exit for themselves; no byte of the corpus moves.
 - Let a loop's compaction run where the escape log is full or the flag was lowered by no escape (module/core/reach.js, module/core/compact.js, src/optimize/arena-rewind.js; test/compact.js): a Map looked up in a loop, or a loop pushing onto thousands of older arrays, kept eight times the memory and ran up to 1.7 times as long.
