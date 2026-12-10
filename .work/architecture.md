@@ -8936,6 +8936,33 @@ The time ablation's one failing run: webaudio built at speed with `inlineFns` of
 
 On `3947e09a7`. By hand: the landing check green against `c4d034585` (no listing moved; one case of the corpus moves); the seven-line program answers 91 for Node's 131 at level 0 and at the size tier on the land-c89 head and 131 here; the test fails with the fix out ("a computed key at 1"); the whole core suite by the writing agent, 8,101 of 8,101, and the memory, effects and reentry populations whole. CI on the commit (origin/probe/loops/wa1), whole: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf 3 of 3. Main's battery on the land-c89 head: the same, green. The lane after land-c89 (contact 48631741461): Are We Fast Yet 1.747 over 14, the first shootout set 0.618 over 9, the second 2.802 over 6, all 1.395 over 29, every program answering. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c91 landing: each bench case run at three tiers to one checksum (2026-12-10)
+
+One commit, the integrator's, on `6603a82a2` (the land-c90 head): `520b68788`. The proposal's step V (validity), a gate land-c90's record named.
+
+### What it was
+
+The bench times the speed tier and counts the size tier's bytes; nothing ran a case's size build or its level-2 build. Webaudio's level-2 build ended on an uncaught exception for as long as the fault of land-c90 stood, and only the measurement that switches passes off met it, by way of a flag that took the speed tier's inliner away.
+
+### What landed
+
+- **scripts/bench-bytes.mjs runs each case of the tree once at the size tier, at level 2 and at the speed tier** (bench/_lib/run-jz-host.mjs, one pass) and holds the three to one checksum (`tiersApart`); a tier whose run fails, or that answers otherwise, is a line and exit 1. It is the landing check's bytes leg and CI's, so it runs on every landing.
+- test/test-infrastructure.js holds the reading of the rows (a run that failed, a tier that answers otherwise, a case not run).
+
+### Measured
+
+- On the land-c89 head the run answers `ERR exit 1` for webaudio at level 2 beside 2866527759 at the two other tiers; on this head the 105 cases agree at all three.
+- The leg: 975 CPU seconds where about 650 (its budget 1,597), 139 seconds of wall at ten processes.
+
+### Not done
+
+- Level 0 is not run here (a case's level-0 build can take minutes a pass); the core suite's level-0 leg runs the tests there, not the corpus.
+- The checksum of the bench is tolerant where a case's own is (single precision for threescene's): a tier a last bit apart is one answer, as it is across the lanes.
+
+### The check
+
+On `520b68788`. By hand: the landing check green against `6603a82a2` with the new run in its bytes leg (no listing moved, no byte moves); the infrastructure test 20 of 20. Main's battery on the land-c90 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. This commit's own battery is main's on this push.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2437,3 +2437,13 @@ d7731893c fz2  type/loop-unroll.js `laneKernel`, static.js, type.js, test/optimi
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c91 landing (2026-12-10)
+
+```
+520b68788 tier1    scripts/bench-bytes.mjs `tiersApart`, test/test-infrastructure.js, AGENTS.md, CONTRIBUTING.md.
+                   Local only. Deleted with its worktree.
+          qoa1     worktree, branch and origin/probe/loops/qoa1: decode-qoa's bound across a loop (optimize/int-range.js),
+                   HELD on its compile time; an agent reworking it.
+          s3       local and origin/probe/loops/s3: the step S3, one WAT interval engine. HELD on a watr release.
+```
