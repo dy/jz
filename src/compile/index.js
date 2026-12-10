@@ -472,6 +472,11 @@ export function assemble(ast, profiler) {
     // end, the highest end reached.
     for (const g of ['__roots', '__rootn', '__root_hi', '__r_mark', '__r_top', '__r_bits', '__r_sp', '__r_lim', '__r_end']) declGlobal(g, 'i32', 0)
     declGlobal('__rootl', 'i64', 0)
+    // the lowest receiver the log could not take since the innermost compacting loop's scope
+    // opened, all ones while it lost none (module/core/reach.js `__root`)
+    declGlobal('__root_lost', 'i32', -1)
+    // the entries a full log holds, which it takes more of while they are fewer than its count
+    declGlobal('__root_held', 'i32', 0)
     // Below it, while a loop releases its iterations, a receiver is logged
     // too: the walk from a loop's mark needs every way into what the
     // iteration made. And the count of compactions, which move what a mark

@@ -73,15 +73,28 @@ export const registerReach = () => {
   // stands at the slot its address names or at the next one free, so a store
   // into a receiver the log holds finds it at once, however many it holds;
   // no entry is zero, and half the slots stay empty.
-  ctx.core.stdlib['__root'] = () => `(func $__root (param $b i64)
+  //
+  // Where a loop site walks from the log (`ctx.plans.logSites`), a receiver the log cannot take
+  // lowers `$__root_lost`: a site whose floor lies at or below the lowest such receiver walks from
+  // the log all the same (module/core/compact.js `__gc_begin`), as one at or below the stub log's
+  // `__stub_lost` does. It is not kept as the last entry: a store into it asks again, in whatever
+  // scope it runs, and one above the log's highest entry is lost at once. A full log is read by no frame, which keeps all (`__survive`), and a site needs of it the
+  // receivers below its floor alone: so it takes a receiver where it holds fewer than its count
+  // (`$__root_held`, which the gives that prune it lower), and else keeps the lowest it can, a
+  // receiver below its highest entry taking that entry's place, the entry lost. A compaction whose
+  // floor lies at or below every receiver lost walks (an outer loop, whose floor is the lower), one
+  // whose floor lies above any declines; the receivers a store made a way into are older than the
+  // values stored, and the oldest are the ways into the most loops.
+  const SLOT = (b) => `(i32.shl (i32.shr_u (i32.mul (i32.wrap_i64 (i64.shr_u ${b} (i64.const 3))) (i32.const 0x9E3779B1)) (i32.const ${32 - Math.log2(SLOTS)})) (i32.const 3))`
+  const STEP = `(local.set $p (i32.add (local.get $p) (i32.const 8)))
+      (if (i32.eq (local.get $p) (i32.add (local.get $lo) (i32.const ${ROOT_LOG_BYTES}))) (then (local.set $p (local.get $lo))))`
+  ctx.core.stdlib['__root'] = () => !ctx.plans.logSites ? `(func $__root (param $b i64)
     (local $n i32) (local $p i32) (local $lo i32) (local $w i64)
     (global.set $__rootl (local.get $b))
     (local.set $n (global.get $__rootn))
     (if (i32.lt_s (local.get $n) (i32.const 0)) (then (return)))
     (if (i32.eqz (local.tee $lo (global.get $__roots))) (then (global.set $__rootn (i32.const -1)) (return)))
-    (local.set $p (i32.add (local.get $lo)
-      (i32.shl (i32.shr_u (i32.mul (i32.wrap_i64 (i64.shr_u (local.get $b) (i64.const 3))) (i32.const 0x9E3779B1)) (i32.const ${32 - Math.log2(SLOTS)})) (i32.const 3))))
-    ${ctx.plans.logSites ? '(block $laid' : ''}
+    (local.set $p (i32.add (local.get $lo) ${SLOT('(local.get $b)')}))
     (loop $probe
       (if (i64.eq (local.tee $w (i64.load (local.get $p))) (local.get $b)) (then (return)))
       (if (i64.eqz (local.get $w))
@@ -89,13 +102,74 @@ export const registerReach = () => {
           (if (i32.ge_u (local.get $n) (i32.const ${ROOTS})) (then (global.set $__rootn (i32.const -1)) (return)))
           (i64.store (local.get $p) (local.get $b))
           (global.set $__rootn (i32.add (local.get $n) (i32.const 1)))
-          ${ctx.plans.logSites ? '(br $laid)' : '(return)'}))
-      (local.set $p (i32.add (local.get $p) (i32.const 8)))
-      (if (i32.eq (local.get $p) (i32.add (local.get $lo) (i32.const ${ROOT_LOG_BYTES}))) (then (local.set $p (local.get $lo))))
-      (br $probe))
-    ${ctx.plans.logSites ? `)
-    ;; the highest address the log names, once an entry is laid (\`__root_drop\`)
-    (if (i32.gt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)) (then (global.set $__root_hi (i32.wrap_i64 (local.get $b)))))` : ''})`
+          (return)))
+      ${STEP}
+      (br $probe)))` : `(func $__root (param $b i64)
+    (local $n i32) (local $p i32) (local $lo i32) (local $w i64) (local $k i32) (local $hi i32) (local $m i32) (local $q i32) (local $s i32)
+    (global.set $__rootl (local.get $b))
+    (local.set $n (global.get $__rootn))
+    (block $lost
+      (block $laid
+        (if (i32.eqz (local.tee $lo (global.get $__roots))) (then (global.set $__rootn (i32.const -1)) (br $lost)))
+        (local.set $p (i32.add (local.get $lo) ${SLOT('(local.get $b)')}))
+        (if (i32.lt_s (local.get $n) (i32.const 0))
+          (then
+            ;; full: at its count, none above its highest entry; where it stands, or the free slot its probe
+            ;; ends at while the log holds fewer than its count
+            (if (i32.ge_u (global.get $__root_held) (i32.const ${ROOTS}))
+              (then (br_if $lost (i32.gt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)))))
+            (local.set $s (local.get $p))
+            (block $end (loop $scan
+              (if (i64.eq (local.tee $w (i64.load (local.get $p))) (local.get $b)) (then (return)))
+              (br_if $end (i64.eqz (local.get $w)))
+              ${STEP}
+              (br $scan)))
+            (if (i32.ge_u (global.get $__root_held) (i32.const ${ROOTS}))
+              (then
+                ;; else in place of the highest entry, where it lies above this one
+                (br_if $lost (i32.ge_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)))
+                (local.set $k (global.get $__roots))
+                (local.set $hi (i32.const 0))
+                (local.set $m (i32.const 0))
+                (block $top (loop $each
+                  (br_if $top (i32.ge_u (local.get $k) (i32.add (global.get $__roots) (i32.const ${ROOT_LOG_BYTES}))))
+                  (if (i64.ne (local.tee $w (i64.load (local.get $k))) (i64.const 0))
+                    (then (if (i32.ge_u (i32.wrap_i64 (local.get $w)) (local.get $hi))
+                      (then (local.set $m (local.get $hi)) (local.set $hi (i32.wrap_i64 (local.get $w))) (local.set $q (local.get $k)))
+                      (else (if (i32.gt_u (i32.wrap_i64 (local.get $w)) (local.get $m)) (then (local.set $m (i32.wrap_i64 (local.get $w)))))))))
+                  (local.set $k (i32.add (local.get $k) (i32.const 8)))
+                  (br $each)))
+                ;; (the bound a give left loose, made exact)
+                (global.set $__root_hi (local.get $hi))
+                (br_if $lost (i32.ge_u (i32.wrap_i64 (local.get $b)) (local.get $hi)))
+                (if (i32.lt_u (local.get $hi) (global.get $__root_lost)) (then (global.set $__root_lost (local.get $hi))))
+                (global.set $__root_hi (select (local.get $m) (i32.wrap_i64 (local.get $b)) (i32.gt_u (local.get $m) (i32.wrap_i64 (local.get $b)))))
+                ;; its slot the evicted one's where that lies on its probe before the free slot, which a hole there would end
+                (i64.store (local.get $q) (i64.const 0))
+                (if (i32.lt_u (i32.and (i32.sub (local.get $q) (local.get $s)) (i32.const ${ROOT_LOG_BYTES - 1}))
+                              (i32.and (i32.sub (local.get $p) (local.get $s)) (i32.const ${ROOT_LOG_BYTES - 1})))
+                  (then (local.set $p (local.get $q)))))
+              (else (global.set $__root_held (i32.add (global.get $__root_held) (i32.const 1)))))
+            (i64.store (local.get $p) (local.get $b))
+            (br $laid)))
+        (loop $probe
+          (if (i64.eq (local.tee $w (i64.load (local.get $p))) (local.get $b)) (then (return)))
+          (if (i64.eqz (local.get $w))
+            (then
+              (if (i32.ge_u (local.get $n) (i32.const ${ROOTS})) (then (global.set $__rootn (i32.const -1)) (br $lost)))
+              (i64.store (local.get $p) (local.get $b))
+              (global.set $__rootn (i32.add (local.get $n) (i32.const 1)))
+              (br $laid)))
+          ${STEP}
+          (br $probe)))
+      ;; the highest address the log names, once an entry is laid (\`__root_drop\`)
+      (if (i32.gt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_hi)) (then (global.set $__root_hi (i32.wrap_i64 (local.get $b)))))
+      (return))
+    ;; the receiver not taken, the lowest since the innermost scope opened (\`__log_open\`); the count
+    ;; the log held as it went full
+    (if (i32.lt_u (i32.wrap_i64 (local.get $b)) (global.get $__root_lost)) (then (global.set $__root_lost (i32.wrap_i64 (local.get $b)))))
+    (if (i32.ge_s (local.get $n) (i32.const 0)) (then (global.set $__root_held (local.get $n))))
+    (global.set $__rootl (i64.const 0)))`
 
   // The log starts empty with the outermost frame: emptied where the frame
   // before it wrote one, so a call that logs nothing pays a test.
@@ -104,7 +178,7 @@ export const registerReach = () => {
       (then
         (if (global.get $__roots) (then (memory.fill (global.get $__roots) (i32.const 0) (i32.const ${ROOT_LOG_BYTES}))))
         (global.set $__rootl (i64.const 0))
-        ${ctx.plans.logSites ? '(global.set $__root_hi (i32.const 0))' : ''}
+        ${ctx.plans.logSites ? '(global.set $__root_hi (i32.const 0)) (global.set $__root_lost (i32.const -1))' : ''}
         (global.set $__rootn (i32.const 0)))))`
 
   // Memory from `top` on given back (a frame's release, a loop's release of its iterations): the
@@ -113,11 +187,14 @@ export const registerReach = () => {
   // the log precisely (module/core/compact.js `__gc_begin`): an entry a frame inside an earlier
   // scope logged, the frame then giving its receiver back, named whatever the heap put there next.
   // A slot emptied ends a probe early: the receiver past it may be logged again, which costs a slot.
-  // Where no loop site walks from the log, no walk reads it precisely: nothing prunes it.
+  // Where no loop site walks from the log, no walk reads it precisely: nothing prunes it. A full log
+  // is pruned too, its count kept full: a site walks from what it holds (\`$__root_lost\`), and a
+  // lost receiver given back is no way in any more.
   ctx.core.stdlib['__root_drop'] = `(func $__root_drop (param $top i32)
     (local $p i32) (local $e i32) (local $a i32) (local $hi i32)
+    (if (i32.ge_u (global.get $__root_lost) (local.get $top)) (then (global.set $__root_lost (i32.const -1))))
     (if (i32.lt_u (global.get $__root_hi) (local.get $top)) (then (return)))
-    (if (i32.le_s (global.get $__rootn) (i32.const 0)) (then (return)))
+    (if (i32.eqz (global.get $__rootn)) (then (return)))
     (local.set $p (global.get $__roots))
     (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
     (block $done (loop $slot
@@ -128,7 +205,8 @@ export const registerReach = () => {
           (if (i32.ge_u (local.get $a) (local.get $top))
             (then
               (i64.store (local.get $p) (i64.const 0))
-              (global.set $__rootn (i32.sub (global.get $__rootn) (i32.const 1))))
+              (if (i32.gt_s (global.get $__rootn) (i32.const 0)) (then (global.set $__rootn (i32.sub (global.get $__rootn) (i32.const 1))))
+                (else (global.set $__root_held (i32.sub (global.get $__root_held) (i32.const 1))))))
             (else (if (i32.gt_u (local.get $a) (local.get $hi)) (then (local.set $hi (local.get $a))))))))
       (local.set $p (i32.add (local.get $p) (i32.const 8)))
       (br $slot)))
@@ -480,26 +558,33 @@ export const registerIterRelease = () => {
   // such loop (`take`) takes the flag over as well, as a released loop does, both it and the
   // lowest a release takes (`$__esc_held`) cleared, so its compaction asks whether an escape
   // since went where no log names it (`__gc_begin`). The loop keeps what it found (the base, the
-  // floor, and taking over, the held lowest and the flag), which `__log_close` puts back.
-  ctx.core.stdlib['__log_open'] = () => `(func $__log_open (param $mark i32) (param $take i32)
+  // floor, and taking over, the held lowest and the flag), which `__log_close` puts back. And it
+  // answers the lowest receiver the log lost before (`$__root_lost`),
+  // which the loop keeps and the close takes back, and starts its own: a store before the loop's
+  // floor stored no value of the loop's, and a receiver lost then asks none of its compactions to
+  // decline.
+  ctx.core.stdlib['__log_open'] = () => `(func $__log_open (param $mark i32) (param $take i32) (result i32)
+    ${ctx.plans.logSites ? '(local $lost i32) (local.set $lost (global.get $__root_lost))' : ''}
     (if (i32.eq (global.get $__base) (i32.const -1))
       (then (call $__root_reset)${ctx.scope.globals.has('__esc_low') ? ' (global.set $__esc_low (i32.const -1))' : ''} (global.set $__ibase (i32.const 0)) (global.set $__base (local.get $mark))))
     (if (i32.gt_u (local.get $mark) (global.get $__ibase)) (then (global.set $__ibase (local.get $mark))))
     (if (local.get $take) (then
       ${ctx.plans.catches && ctx.scope.globals.has('__esc_low') ? '(if (i32.lt_u (global.get $__esc) (global.get $__esc_low)) (then (global.set $__esc_low (global.get $__esc))))' : ''}
       (global.set $__esc_held (i32.const -1))
-      (global.set $__esc (i32.const -1)))))`
+      (global.set $__esc (i32.const -1))))
+    ${ctx.plans.logSites ? '(global.set $__root_lost (i32.const -1)) (local.get $lost)' : '(i32.const 0)'})`
   // The loop's end, or a branch out of it: taking over, the lowest of the flag, of what the
   // releases inside took and of the flag it found put back into the flag (through the held lowest,
   // as `__iter_leave` puts it back: link reads that as no lowering), the held lowest as it was; the
-  // base and the log's floor as they were.
-  ctx.core.stdlib['__log_close'] = `(func $__log_close (param $base i32) (param $floor i32) (param $held i32) (param $flag i32) (param $take i32)
+  // base and the log's floor as they were, and the lowest receiver lost, the loop's and before it.
+  ctx.core.stdlib['__log_close'] = () => `(func $__log_close (param $base i32) (param $floor i32) (param $held i32) (param $flag i32) (param $take i32) (param $lost i32)
     (if (local.get $take) (then
       (if (i32.lt_u (local.get $flag) (global.get $__esc_held)) (then (global.set $__esc_held (local.get $flag))))
       (if (i32.lt_u (global.get $__esc_held) (global.get $__esc)) (then (global.set $__esc (global.get $__esc_held))))
       (global.set $__esc_held (local.get $held))))
     (global.set $__base (local.get $base))
-    (global.set $__ibase (local.get $floor)))`
+    (global.set $__ibase (local.get $floor))
+    ${ctx.plans.logSites ? '(if (i32.lt_u (local.get $lost) (global.get $__root_lost)) (then (global.set $__root_lost (local.get $lost))))' : ''})`
 }
 
 /** Whether the program keeps properties in the runtime's table by address

@@ -668,23 +668,23 @@ const iterationRelease = (take) => {
  */
 const logScope = (take) => {
   inc('__log_open'); inc('__log_close')
-  const base = tempI32('lsb'), floor = tempI32('lsf'), held = take ? tempI32('lsh') : null, flag = take ? tempI32('lse') : null
+  const base = tempI32('lsb'), floor = tempI32('lsf'), held = take ? tempI32('lsh') : null, flag = take ? tempI32('lse') : null, lost = tempI32('lsl')
   // the scope its statements are tagged with: its locals, and how many it tagged
-  const rec = { locals: [base, floor, held, flag].filter(n => n !== null).map(n => `$${n}`), count: 0 }
+  const rec = { locals: [base, floor, held, flag, lost].filter(n => n !== null).map(n => `$${n}`), count: 0 }
   ;(ctx.func.logScopes ??= new Map()).set(base, rec)
   const top = () => ctx.memory.shared ? ['i32.load', ['i32.const', HEAP.PTR_ADDR]] : ['global.get', '$__heap']
   return {
     pre: [['local.set', `$${base}`, ['global.get', '$__base']], ['local.set', `$${floor}`, ['global.get', '$__ibase']],
       ...(take ? [['local.set', `$${held}`, ['global.get', '$__esc_held']], ['local.set', `$${flag}`, ['global.get', '$__esc']]] : []),
-      ['call', '$__log_open', top(), ['i32.const', take ? 1 : 0]]].map(n => scoping(n, rec)),
-    post: logClose(base, floor, held, flag),
-    cleanup: ['#logClose', base, floor, held, flag],
+      ['local.set', `$${lost}`, ['call', '$__log_open', top(), ['i32.const', take ? 1 : 0]]]].map(n => scoping(n, rec)),
+    post: logClose(base, floor, held, flag, lost),
+    cleanup: ['#logClose', base, floor, held, flag, lost],
     rec,
   }
 }
-const logClose = (base, floor, held, flag) => scoping(['call', '$__log_close', ['local.get', `$${base}`], ['local.get', `$${floor}`],
-  held == null ? ['i32.const', 0] : ['local.get', `$${held}`], flag == null ? ['i32.const', 0] : ['local.get', `$${flag}`], ['i32.const', held == null ? 0 : 1]],
-  ctx.func.logScopes?.get(base))
+const logClose = (base, floor, held, flag, lost) => scoping(['call', '$__log_close', ['local.get', `$${base}`], ['local.get', `$${floor}`],
+  held == null ? ['i32.const', 0] : ['local.get', `$${held}`], flag == null ? ['i32.const', 0] : ['local.get', `$${flag}`], ['i32.const', held == null ? 0 : 1],
+  ['local.get', `$${lost}`]], ctx.func.logScopes?.get(base))
 /** A statement of a log scope, tagged with the scope it belongs to: a loop that allocates nothing as
  *  emitted loses every one of them with its compaction (optimize/quiet-loops.js), a program that
  *  allocates nothing has no heap to read and the stdlib's pull takes them out (wat/assemble/stdlib-pull.js),
@@ -1573,7 +1573,7 @@ export const controlFlowOps = {
   // a released loop's floor put back where a return or a branch leaves it (iterationRelease)
   '#logFloor': (was, held) => typed(logFloor(was, held), 'void'),
   // a compacting loop's scope of the log closed where a return or a branch leaves it (logScope)
-  '#logClose': (base, floor, held, flag) => typed(logClose(base, floor, held, flag), 'void'),
+  '#logClose': (base, floor, held, flag, lost) => typed(logClose(base, floor, held, flag, lost), 'void'),
   'label': (name, body) => {
     const brk = `$label${freshId(ctx)}`
     return withControlFrame({ label: name, brk }, () =>

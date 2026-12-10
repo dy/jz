@@ -9,6 +9,7 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels, onWasi, onKernel, belowOpt, stressed } from './_matrix.js'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { oracle, jz, compile } from './util.js'
 import { instantiate } from '../interop.js'
 import { bounded } from './_bounded.js'
@@ -384,6 +385,25 @@ test('compact: a Map lookup in a loop that walks from the log sets no flag to ze
   is(jz(src).exports.f(20000), oracle(src).f(20000), 'f(20000)')
   const probes = String(compile(src, { optimize: 2, wat: true })).split('\n  (func ').filter(b => /^\$__(map|set)_find/.test(b))
   ok(probes.length > 0 && probes.every(b => !/\(global\.set \$__esc\s*\(i32\.const 0\)\)/.test(b)), `no probe sets the flag to zero (${probes.map(b => b.split(/\s/)[0]).join(' ')})`)
+})
+
+// A loop whose stores fill the escape log with receivers it made itself still walks: a receiver the
+// full log could not take lies at or above its floor, where the walk reaches what it holds without
+// the log (module/core/reach.js `$__root_lost`). The bench's mapobj `plan` logs more than 128 users'
+// arrays in its first loop, and every walk after declined, the plan's memory kept to its return (68
+// MB for 8). Its own source, run in a process of its own for the debug build's walk count.
+test('compact: a loop whose full log lost only receivers above its floor still walks', () => {
+  if (onKernel() || !counted()) return
+  const bench = readFileSync(new URL('../bench/mapobj/mapobj.js', import.meta.url), 'utf8')
+  const src = bench.slice(bench.indexOf('const N = 4096'), bench.indexOf('const checksum')) +
+    '\nexport const f = () => { const modules = buildGraph(); let r = null; for (let i = 0; i < 8; i++) r = plan(modules); return r.copies + r.distinct + r.bytes + r.order.length }'
+  const script = `import { jz } from ${JSON.stringify(new URL('./util.js', import.meta.url).href)}
+const { exports, instance } = jz(${JSON.stringify(src)}, { optimize: 2 })
+console.log(JSON.stringify([exports.f(), instance.exports.__g_runs.value]))`
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, JZ_DEBUG_GC: '1' }, encoding: 'utf8' })
+  const [r, runs] = JSON.parse(out.trim().split('\n').pop())
+  is(r, oracle(src).f(), 'plan answers')
+  ok(runs > 0, `its loops walk (${runs} times)`)
 })
 
 test('compact: compactions amortize what they walk, not only what they keep above the floor', () => {
