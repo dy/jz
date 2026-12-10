@@ -8,6 +8,10 @@
 // are kept in the temporary directory by commit, so landings on one base compute them once.
 // Exits 1 when a case the base compiles fails to compile here, or a case's size tier is no
 // smaller than AssemblyScript's (past its band, where it has an exception); a moved byte is a report.
+// And each case of this tree is run once at the size tier, at level 2 and at the speed tier
+// (bench/_lib/run-jz-host.mjs, one pass): the three answer one checksum, or it exits 1. The bench
+// times the speed tier alone, and webaudio's level-2 build ended on an exception no gate ran
+// (land-c90: a dictionary allocated an object, which the speed tier's inliner happened to hide).
 //
 //   node scripts/bench-bytes.mjs [--base=<ref>] [--cases=a,b]   the report (--cases: those alone, the base not cached)
 //   node scripts/bench-bytes.mjs --hash <root> <case>...        one JSON line a case (a worker)
@@ -25,26 +29,39 @@ const only = args.find(a => a.startsWith('--cases='))?.slice(8).split(',')
 
 const cases = dir => readdirSync(join(dir, 'bench')).sort().filter(id => id !== 'jz' && existsSync(join(dir, 'bench', id, `${id}.js`)) && (!only || only.includes(id)))
 
-async function hash(dir, ids) {
+// (`run`: the tiers each case is also run at, its checksum of one pass in `row.answers`)
+async function hash(dir, ids, run = false) {
   const { compileJzAt } = await import(pathToFileURL(join(dir, 'bench/_lib/compile.js')))
+  const tmp = run ? mkdtempSync(join(tmpdir(), 'jz-bench-run-')) : null
+  const answer = (w) => {
+    const file = join(tmp, 'case.wasm')
+    writeFileSync(file, w)
+    const r = spawnSync(process.execPath, [join(dir, 'bench/_lib/run-jz-host.mjs'), file], { encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26, env: { ...process.env, JZ_BENCH_PASSES: 'first' } })
+    const line = (r.stdout || '').split('\n').filter(l => l.startsWith('median_us=')).pop()
+    return r.status === 0 && line ? line.match(/checksum=(\S+)/)[1] : `ERR exit ${r.status}: ${(r.stderr || '').trim().split('\n').pop()?.slice(0, 80)}`
+  }
   for (const id of ids) {
-    const row = { id }
+    const row = { id }, c = { id, js: join(dir, 'bench', id, `${id}.js`) }
+    if (run) row.answers = {}
     for (const level of ['size', 'speed']) {
       try {
-        const w = compileJzAt({ id, js: join(dir, 'bench', id, `${id}.js`) }, { level })
+        const w = compileJzAt(c, { level })
         row[level] = `${w.length}:${createHash('sha1').update(w).digest('hex').slice(0, 12)}`
+        if (run) row.answers[level] = answer(w)
       } catch (e) { row[level] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
     }
+    if (run) try { row.answers[2] = answer(compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
     console.log(JSON.stringify(row))
   }
+  if (tmp) rmSync(tmp, { recursive: true, force: true })
 }
 
 // Every case of `dir`, over JZ_TEST_JOBS worker processes: a Map of id to row.
-async function corpus(dir, label) {
+async function corpus(dir, label, run = false) {
   const ids = cases(dir), jobs = Math.max(1, Math.min(Number(process.env.JZ_TEST_JOBS) || 1, ids.length))
   const parts = Array.from({ length: jobs }, (_, i) => ids.filter((_, k) => k % jobs === i))
   const logDir = mkdtempSync(join(tmpdir(), `jz-bench-bytes-${label}-`))
-  const results = await runTasks(parts.map((p, i) => ({ name: `${label}-${i}`, args: [fileURLToPath(import.meta.url), '--hash', dir, ...p] })), { jobs, cwd: dir, logDir })
+  const results = await runTasks(parts.map((p, i) => ({ name: `${label}-${i}`, args: [fileURLToPath(import.meta.url), run ? '--hash-run' : '--hash', dir, ...p] })), { jobs, cwd: dir, logDir })
   const rows = new Map()
   for (const r of results) for (const line of readFileSync(r.log, 'utf8').split('\n')) if (line.startsWith('{')) { const row = JSON.parse(line); rows.set(row.id, row) }
   rmSync(logDir, { recursive: true, force: true })
@@ -113,11 +130,22 @@ export function sizeBands(here, as, excepted) {
   return lines
 }
 
-if (args[0] === '--hash') await hash(args[1], args.slice(2))
+/** The cases whose tiers do not answer one checksum (`row.answers`: a tier to the checksum of its one
+ *  pass, or `ERR …` where the run failed), a line each; a row that was not run is none. */
+export function tiersApart(here) {
+  const lines = []
+  for (const [id, row] of here) {
+    const a = row.answers ?? {}, seen = [...new Set(Object.values(a))]
+    if (seen.length > 1 || seen.some(v => String(v).startsWith('ERR'))) lines.push(`${id}: size answers ${a.size}, level 2 ${a[2]}, speed ${a.speed}`)
+  }
+  return lines
+}
+
+if (args[0] === '--hash' || args[0] === '--hash-run') await hash(args[1], args.slice(2), args[0] === '--hash-run')
 else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const ref = args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
   const t0 = performance.now()
-  const { sha, rows: base } = await baseRows(ref), here = await corpus(root, 'head')
+  const { sha, rows: base } = await baseRows(ref), here = await corpus(root, 'head', true)
   const { moved, broken, sum, lines } = compareRows(base, here)
   // The bench workflow's gate holds the size tier to AssemblyScript's bytes hours after a landing;
   // read here by the bytes the weekly dataset has for each port, a change that takes a case past
@@ -132,7 +160,10 @@ else if (process.argv[1] === fileURLToPath(import.meta.url)) {
     held = `; ${[...here.keys()].filter(id => as.get(id) > 0).length} cases against AssemblyScript's size, ${past.length} not smaller or past a band`
   }
   console.log(`bench bytes against ${sha.slice(0, 9)} (${ref}): ${here.size} cases, moved ${moved}, ${broken} no longer compiling; size ${sum.size[0]} -> ${sum.size[1]} (${sum.size[1] - sum.size[0]}), speed ${sum.speed[0]} -> ${sum.speed[1]} (${sum.speed[1] - sum.speed[0]}); ${Math.round((performance.now() - t0) / 1000)} s${held}`)
+  const apart = tiersApart(here)
+  console.log(`  ${here.size} cases run at size, level 2 and speed: ${apart.length} with tiers apart`)
   for (const l of lines) console.log(`  ${l}`)
   for (const l of past) console.log(`  ${l}`)
-  process.exitCode = broken || past.length ? 1 : 0
+  for (const l of apart) console.log(`  ${l}`)
+  process.exitCode = broken || past.length || apart.length ? 1 : 0
 }

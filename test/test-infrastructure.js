@@ -8,7 +8,7 @@ import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_sui
 import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
-import { compareRows, sizeBands } from '../scripts/bench-bytes.mjs'
+import { compareRows, sizeBands, tiersApart } from '../scripts/bench-bytes.mjs'
 import { runTasks, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
@@ -154,6 +154,10 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
     new Map([['small', 11], ['even', 20], ['banded', 10], ['past', 10], ['broken', 5], ['alone', 0]]), new Map([['banded', { band: 5 }], ['past', { band: 5 }]])),
   ["even: 20 B is 1.000 of AssemblyScript's 20", "past: 51 B is 5.100 of AssemblyScript's 10, past the 5 of its exception"],
   'a case no smaller, and one past its band; not one within it, one with no port, one that does not compile')
+  // the tiers a case was run at answer one checksum: a run that failed and a tier that answers otherwise are lines
+  is(tiersApart(new Map(Object.entries({ same: { answers: { size: '7', 2: '7', speed: '7' } }, failed: { answers: { size: '7', 2: 'ERR exit 1: boom', speed: '7' } },
+    other: { answers: { size: '8', 2: '7', speed: '7' } }, unrun: {} }))),
+  ['failed: size answers 7, level 2 ERR exit 1: boom, speed 7', 'other: size answers 8, level 2 7, speed 7'], 'a tier whose run failed, a tier that answers otherwise; not a case that was not run')
   // the record: one a count of processes, each of a sample. (A leg it lacks is the landing
   // check's own red, "has no recorded budget", and --record writes it: held here as well, a
   // new leg would fail the core leg the record has to pass.)
