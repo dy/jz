@@ -8724,6 +8724,34 @@ Owed by land-c75's and land-c82's records: bench-probe 48504795363 on the land-c
 
 On `694edada0` (the commit as tested, `2e32436d0`, rebased over three records of the lane, results files). By hand: the core leg at the default level 8,086 pass; no listing moved; the landing check green against `0b5814905` in 7.6 minutes, no leg over its CPU budget; two of the test's four cases fail with the rule taken out (the writing agent's run; the pass's three test files 22 of 22 here). CI on the commit (origin/probe/loops/slp): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile, test262 and examples-perf green. The lane after land-c82 and land-c83 (contact 48516997412): Are We Fast Yet 1.752 over 14 (1.719 before, jz's own times unmoved: cd 134.4 ms, storage 85.5, havlak 312.5; V8's moved), the first shootout set 0.615, the second 2.812, all 1.396 over 29. Level 0, the armed level 3 and the self gate were not run by hand: CI's.
 
+## The land-c85 landing: a product by a one that a store left is the value (2026-12-10)
+
+Two commits, the integrator's, on `6724bfa4e` (the lane's record on the land-c84 head): `f4cd6c500`, `21177ab64`. Phase 11 (threescene), by a rule of the checked table.
+
+### What it was
+
+One of threescene's classes of land-c84's record: a transform composed into an array, its last row 0 and 1, then multiplied. The composed stores are forwarded into the product, watr's propagation sets the literal 1 beside the operator, and nothing folded `x * 1`: four multiplies a node.
+
+### What landed
+
+- **`x * 1`, `1 * x` and `x / 1` are x** (optimize/rules.js `mul-one`, `mul-one-left`, `div-one`, of the relation that leaves a NaN's payload to the engine; the checker runs them over its grid as every row). `x * 0` stays: a NaN, an infinity and the zero's sign keep it.
+- **Applied after watr alone** (rules.js `ONES`; optimize/int-narrow.js `foldWrappedWords(module, late)`; optimize/watr-tail.js). The first form put the rows in fusedRewrite's walk and in the fold ahead of watr too: in the walk they met nothing, and ahead of watr the fold left a literal spelled as the source spelled it, which watr's pool of constants counted apart from its own, so seven cases grew six or seven bytes at the size tier. Taken back before landing.
+- test/rules.js "a product by a one that a store left is the value": against Node at four levels over -0, NaN and the infinities, and no product by one left at speed. Fails with the late fold switched off.
+
+### Measured
+
+- Bytes: four cases move at 'speed' (threescene -12, stdlib-special -4, stdlib-dists -4, raytrace -3), none at 'size'.
+- **x64** (bench-probe 48536736872, a Xeon Platinum 8370C, seven paired rounds against `15f742490`): threescene 0.989 of its time; raytrace 1.000, stdlib-special 0.999, stdlib-dists 1.003. On that processor threescene stands at 1.112 of clang's wasm and 1.156 of Rust's.
+
+### Not done
+
+- **The fold applies at the speed tier only.** Below it watr's pool of constants has taken the literal into a global before the fold runs: any rule over literals that runs after the pool is blind at the default and size levels. The pool belongs last; moving it changes bytes everywhere and is a step of its own.
+- watr holds no such fold: an identity of float arithmetic is generic WAT knowledge and would sit there, were jz not pinned to a release.
+
+### The check
+
+On `21177ab64` (the commits as tested, `d46b0d14a` and `494c8a497`, rebased over three records of the lane). By hand: the core leg at the default level 8,089 pass on the first form (the second rewrites strictly less; its landing check, which holds the quick tier at both levels and the corpus's bytes, is green in 9.0 minutes; no listing moved). The test fails with the late fold off ("at speed no product by one is left"). CI on the two commits (origin/probe/loops/id1): `test` 33 of 34 jobs green, `claims` red by its standing cause; test262 and examples-perf green; self-compile green on the second attempt of one job (hosted suite 7 of 10: the runner lost communication after 56 minutes, its log gone; run again it passed in 14). Level 0, the armed level 3 and the self gate were not run by hand: CI's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2347,3 +2347,16 @@ d769a93a6          test/iteration-release.js; the listing. Pushed as origin/prob
           analogs  local and origin/probe/loops/analogs: 1aaabb562 on 07aeb55fe. Rebase before an A/B.
           lens     HELD, local: 2663449a7 on 403f948dd (see land-c63).
 ```
+
+## Branches of the land-c85 landing (2026-12-10)
+
+```
+21177ab64 id1      optimize/rules.js `mul-one`, `mul-one-left`, `div-one`, `ONES`; optimize/int-narrow.js
+                   `foldWrappedWords(module, late)`; optimize/watr-tail.js; test/rules.js. Two commits.
+                   Pushed as origin/probe/loops/id1. Deleted with its worktree.
+          bt1/pk1  local and origin/probe/loops/bt1, five commits, the next landing: two wrong answers of main (a
+                   `br_table`'s intervals shared by its labels; `~~y` over a uint32 word), two refusals of the day's
+                   landings (nan-canon's fold of a set from the stack; pack-pairs' lookup of a local stepped in place),
+                   test/ranges-population.js.
+          s3       local and origin/probe/loops/s3, on bt1: the proposal's step S3, one WAT interval engine.
+```
