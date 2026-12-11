@@ -2523,3 +2523,12 @@ ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loo
                    Deleted with its worktree, and ln1 (the agent's tree) and pmx (the hand variants, PROBE ONLY).
           pr1      local, on the land-c97 head: optimize/keep-locations.js (an agent's, under review; origin/probe/loops/pr1).
 ```
+
+## Branches of the land-c99 landing (2026-12-11)
+
+```
+b4dbde1e2 pr1      optimize/keep-locations.js, address.js wordOf64, plan/literals.js, fp-registers.js CARRIED_*,
+                   bench/_loops/promote.mjs, test/optimizer-keep.js. Pushed as origin/probe/loops/pr1. Deleted with its worktree.
+          pr2      PROBE ONLY (origin/probe/x/pr2): the second figure at eight. Deleted.
+          sub-of   a worktree of subscript, branch of-source (dff23a1 on 10.8.7): a for-of head's source. LOCAL, the owner's to push.
+```

@@ -9217,6 +9217,42 @@ Each new test against its change: the agent's three fail with the lift returning
 
 CI on the pushed branch (origin/probe/loops/pm1 at `9bb764fc5`): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8. The gallery and the pixel loop above were read on `643808026`, the same source before the rebase over land-c97.
 
+## The land-c99 landing: a loop's fixed memory kept in locals (2026-12-11)
+
+Thirteen commits on `e0e20c874` (the lane's record on the land-c98 head): `10ad6bf93`, `770f20b36` (the probe's spellings, the integrator's), `750e86679`, `d939a4151`, `5e5b5eb33`, `bbebfb137`, `2bb14afff` (an agent's: the pass, its two facts and its tests, a hand-back the integrator reviewed), `67ab791a3`, `2ce2060da`, `ffca9016e`, `233e75616`, `13567aa6e`, `b4dbde1e2` (the integrator's). The checks below name the branch's heads as they stood on `b04e24d02`, where they ran: `8b3ad6b5c` is `233e75616` here, `ce53f280c` is `b4dbde1e2`. The six on top: an import cycle and two forms the compiler's own parser refuses, which the self-compile gate found; one budget shared with what the loop already carries; the budget's second figure; the listing.
+
+### What was found
+
+A census of jz's output at speed (the tools directory: loads at an address no pass of their loop changes, in loops that store and call nothing) named bench/biquad's cascade with 72 such loads a sample, 32 of them state the loop also stores. A filter whose state sits in a typed array carries its recurrence through a store and a load every sample. Measured by spelling (bench/_loops/promote.mjs, a cascade of second-order sections, ns a sample, the state in arrays against in locals): one section 4.03 against 2.52 on a Xeon 8573C, 5.68 against 2.80 on an EPYC 7763, 5.2 against 2.48 on an M4 Max; four sections 5.98 / 4.37, 7.6 / 6.08, 6.0 / 3.74. The coefficients alone in locals gain nothing; and past what the registers hold the state loses too (eight sections on the EPYC: 18.0 in arrays, 22.8 with all 32 in locals).
+
+optimize/still-loads.js moved loads only out of loops that write no memory. The plan holds state the source names at literal indices (compile/loop-cells.js); nothing held what is fixed only once a loop over the sections is written out.
+
+### What landed
+
+- **optimize/keep-locations.js** (`keepLocations`, a function-stage pass after the loop passes, at the speed tier and the default level). A location a loop stores at an address it does not change, which no other access of the loop can overlap, lives in a local across the loop: read where the loop opens, written back on every way out (at most four; a loop that tests its exit first runs the test once more ahead). Full-width accesses of one type; every other access apart by its bytes, by the emitter's marks, or by two roots the program proves distinct allocations. No test is emitted and no loop is written twice: what the facts do not prove stays in memory. A trap inside the loop leaves memory as the loop found it (optimize/rules.js `AFTER_TRAP`, as a merged store does).
+- **Two facts other passes read too**: a box built from a word and read back is that word (optimize/address.js `wordOf64`: a field's store through the box and its load through the pointer are one address); a module typed array made at a module constant's length owns its buffer (compile/plan/literals.js).
+- **One budget** (compile/fp-registers.js `CARRIED_ALL` 16, `CARRIED_FIRST` 8): what the loop carries in locals already counts, so the plan's cells and this pass's locations draw on one count.
+
+### What it gives
+
+The loop probe on x64, main against the branch, ns a sample (run 48815834563, an EPYC 7763, with the second figure still twelve): one section 5.68 to 2.80, two 5.77 to 3.09, four 7.71 to 5.94, eight 18.37 to 17.25. A ring's write index among four and among sixteen in an Int32Array: 0.87 and 0.74 of main's time. With eight (runs 48818183632 and 48818189368): on an EPYC 9V45 one section 0.47 of main's time, two 0.52, four 0.78, eight 0.88; on a Xeon 6975P-C 0.60, 0.68, 0.84, 0.97.
+
+The bench cases whose bytes move, seven rounds against main. With the second figure twelve, on an EPYC 7763 (bench-probe 48815823166): biquad 0.947 of its time (12 of its 32 locations kept), decode-alac 0.999, quatmul 1.000, threeanim 0.998, threecull 1.002, threegeom 1.005, threescene 0.999, webaudio 1.001: all but biquad and threegeom move by the two facts alone. With eight, on an EPYC 9V45 (48823154764): biquad 0.930, threegeom 0.994. The four examples the facts move, on a Xeon 6975P-C (examples-perf 48821561518) beside main's runs on that model: field-lines 1.13 of JS (1.08), maze 1.19 (1.18), pendulum 1.16 (1.16 to 1.19), lsystem 1.39 (1.38 to 1.41); the gallery 1.44 and 59 of 66 faster (1.44, 58).
+
+### What it costs, and what is left
+
+- A cascade written out section by section, past the budget: with twelve kept, 1.08 times main's time on the EPYC 7763 at six and at eight sections; with eight, 0.91 to 0.92 on the 9V45 and 1.02 on the Xeon. The 7763 was not drawn for eight. The budget is two figures from one kernel family.
+- test/data-forms.json moves four cells: a typed array's gather at level 2 comes 768 ops nearer its best form in two holdings; a class's renewed records lose their four packed stores (the address reader's doing) while running fewer operators (148,894 to 146,838 at level 2, 152,506 to 150,962 at speed), and the listing marks them `simd: lost`.
+- test/optimizer-schedule.js reads the order of a cascade's state stores with the pass off: the pass takes those stores out of the loop.
+- Not kept: narrow accesses (decode-qoa's Int16 history and weights, 32 locations, untouched), an index that comes from a load, a loop the tail writes out after the pass (examples/spectra), a loop with a call; two arrays nothing proves apart (a test of their pointers and a second copy of the loop would).
+- Found on the way, not fixed here: the parser refuses `for (const g of a > b ? c : d)` ("const declaration requires an initializer"; subscript's `of` parses its source at the comparison's precedence). A fix with its test stands on a local branch of subscript.
+
+### The check
+
+By hand: the core leg 8,125 of 8,125, the populations of reentry, effects, memory and ranges clean, and the armed level over the touched files (69 pass), all on `8b3ad6b5c`, one constant before the head (the second figure, twelve to eight); the self gate 89 of 89 on the tree before the shared budget; the landing check green on `ce53f280c` against `b04e24d02` in 10.6 minutes at six jobs: nine cases of the corpus moved, 436 bytes smaller at size and 185 at speed, no listing moved past the one committed. The agent's first core run failed two tests: one a miscompile of its own (an address through a truncation of the counter taken for fixed, a store at `a[i]` kept as one location), fixed with its program pinned in test/optimizer-keep.js; one the order check above.
+
+CI on the pushed branch (origin/probe/loops/pr1 at `ce53f280c`): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8; examples-perf green. Its self-compile was red twice on the way: optimize/address.js and optimize/int-range.js importing each other, and `for (const g of a.length > N ? b : a)`, which the compiler's parser refuses.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

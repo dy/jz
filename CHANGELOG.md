@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A loop keeps in locals the fixed memory it loads and stores (optimize/keep-locations.js): a one-section filter with its state in an array runs 2.80 ns a sample where 5.68 (EPYC 7763).
 - Lanes for a map of gathered reads (optimize/vectorize/gather-map.js): float arithmetic, `x | 0` and the integer packing two iterations a pass; maze 1.18 of JS on a Xeon 6975P-C where 0.87.
 - `packRawLanes`: two lanes packed from one conversion of two scalars pack the scalars and convert the lanes.
 - One interval engine on WAT (optimize/int-range.js): the word walker and the float flow walker are gone, their clients ask it; src 178 lines shorter.
