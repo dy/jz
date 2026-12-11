@@ -223,8 +223,10 @@ test('SIMD gather map: shared addresses require an unconditional definition and 
 // their index arithmetic lane by lane, the colour arithmetic in f64x2, each `| 0` in lanes under a
 // test of its range, the pack in i32x4, two pixels a store. Colours inside a byte, past a word,
 // infinite and NaN; cells past the arrays (a checked read's NaN); widths odd, even, 0 and 1.
+// `rows` stores at `y * W + x` (examples/maze's own), the row's offset an i64 product whose low
+// word the address takes.
 const PIXEL_PACK = `let th = new Float64Array(6), shade = new Int32Array(64), heat = new Float32Array(64)
-let cell = new Int32Array(64), px = new Uint32Array(64)
+let cell = new Int32Array(64), px = new Uint32Array(128), W = 0, H = 0
 export let setup = (k, lo, hi) => { th[k] = lo; th[k + 3] = hi }
 export let put = (i, s, h, c) => { shade[i] = s; heat[i] = h; cell[i] = c }
 export let frame = (w, row) => {
@@ -241,6 +243,29 @@ export let frame = (w, row) => {
   let h = 0
   for (let i = 0; i < 64; i++) h = (Math.imul(h, 31) + px[i]) | 0
   return h
+}
+export let rows = (w, h) => {
+  W = w; H = h
+  for (let i = 0; i < 128; i++) px[i] = 7
+  let y = 0
+  while (y < H) {
+    const row = y * 3
+    let x = 0
+    while (x < W) {
+      const c = row + cell[x]
+      let v = shade[c] / 255 + heat[c]
+      if (v > 1) v = 1
+      const r = (th[0] + (th[3] - th[0]) * v) | 0
+      const g = (th[1] + (th[4] - th[1]) * v) | 0
+      const b = (th[2] + (th[5] - th[2]) * v) | 0
+      px[y * W + x] = (255 << 24) | (b << 16) | (g << 8) | r
+      x++
+    }
+    y++
+  }
+  let s = 0
+  for (let i = 0; i < 128; i++) s = (Math.imul(s, 31) + px[i]) | 0
+  return s
 }`
 // (the words in lanes: the relaxed truncation at the speed tier, the saturating one elsewhere)
 const WORD_LANES = /i32x4\.(?:relaxed_trunc|trunc_sat)_f64x2_s_zero/
@@ -256,12 +281,15 @@ test('SIMD gather map: a pixel packed from gathered reads answers as JS at every
         for (let i = 0; i < 64; i++) m.put(i, (i * 37) & 255, ((i * 11) & 255) / 200, i === 3 ? 100 : i === 4 ? -1 : (i * 7) % 64)
         for (const [i, h] of [[5, Infinity], [7, NaN], [9, -Infinity], [11, 1e300], [13, -7.5]]) m.put(i, i, h, i)
       }
-      for (const w of [0, 1, 2, 3, 7, 8, 62, 63, 64]) for (const row of [0, 1])
+      for (const w of [0, 1, 2, 3, 7, 8, 62, 63, 64]) for (const row of [0, 1]) {
         is(got.frame(w, row), want.frame(w, row), `O${optimize}, colours ${label}, width ${w}, row ${row}`)
+        is(got.rows(w, row + 1), want.rows(w, row + 1), `O${optimize}, colours ${label}, width ${w}, ${row + 1} rows`)
+      }
     }
   }
   if (onKernel()) return
   ok(lanesIn(PIXEL_PACK, 'frame', 'speed'), 'the colours convert in lanes')
+  ok(lanesIn(PIXEL_PACK, 'rows', 'speed'), 'and where the row offset is an i64 product')
   ok(!lanesIn(PIXEL_PACK, 'frame', { level: 'speed', vectorizeLaneLocal: false }), 'and not with the vectorizer off')
 })
 

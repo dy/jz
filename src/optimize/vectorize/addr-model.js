@@ -439,6 +439,7 @@ export const affineAddr = (incVar, writes, defs = null) => {
     if (isLocalGet(n)) return n[1] === incVar ? { c: 1, k: 0, t: new Map() } : defs?.has(n[1]) ? form(defs.get(n[1])) : writes.has(n[1]) ? null : leaf('l' + n[1])
     if (isI32Const(n)) return { c: 0, k: constNum(n), t: new Map() }
     if (isArr(n) && n[0] === 'global.get' && n.length === 2) return leaf('g' + n[1])
+    if (isArr(n) && n[0] === 'i32.wrap_i64' && n.length === 2) return low(n[1])
     if (!isArr(n) || n.length !== 3) return null
     const op = n[0]
     if (op === 'local.tee') return form(n[2])
@@ -446,6 +447,19 @@ export const affineAddr = (incVar, writes, defs = null) => {
     if (op === 'i32.add') return sum(form(n[1]), form(n[2]), 1)
     if (op === 'i32.sub') return sum(form(n[1]), form(n[2]), -1)
     if (op === 'i32.mul') return isI32Const(n[2]) ? scale(form(n[1]), constNum(n[2])) : isI32Const(n[1]) ? scale(form(n[2]), constNum(n[1])) : null
+    return null
+  }
+  // The low word of an i64 as a form of words: that of a sum or a difference is the sum or the
+  // difference of theirs, of an extension the word extended, of an i64 local a leaf of its own,
+  // so `i32.wrap_i64(row + i64.extend_i32_s(i))` moves as `i` does (an address is a word).
+  const low = (n) => {
+    if (!isArr(n)) return null
+    const op = n[0]
+    if ((op === 'i64.extend_i32_s' || op === 'i64.extend_i32_u') && n.length === 2) return form(n[1])
+    if (op === 'i64.const' && n.length === 2) { const v = Number(n[1]); return Number.isSafeInteger(v) && Math.abs(v) < 2 ** 31 ? { c: 0, k: v, t: new Map() } : null }
+    if (isLocalGet(n)) return writes.has(n[1]) || n[1] === incVar ? null : leaf('w' + n[1])
+    if (op === 'i64.add' && n.length === 3) return sum(low(n[1]), low(n[2]), 1)
+    if (op === 'i64.sub' && n.length === 3) return sum(low(n[1]), low(n[2]), -1)
     return null
   }
   return (n) => {
