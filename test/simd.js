@@ -219,6 +219,129 @@ test('SIMD gather map: shared addresses require an unconditional definition and 
   }
 })
 
+// A pixel's colour packed from reads at a computed index (examples/maze's render): the reads and
+// their index arithmetic lane by lane, the colour arithmetic in f64x2, each `| 0` in lanes under a
+// test of its range, the pack in i32x4, two pixels a store. Colours inside a byte, past a word,
+// infinite and NaN; cells past the arrays (a checked read's NaN); widths odd, even, 0 and 1.
+const PIXEL_PACK = `let th = new Float64Array(6), shade = new Int32Array(64), heat = new Float32Array(64)
+let cell = new Int32Array(64), px = new Uint32Array(64)
+export let setup = (k, lo, hi) => { th[k] = lo; th[k + 3] = hi }
+export let put = (i, s, h, c) => { shade[i] = s; heat[i] = h; cell[i] = c }
+export let frame = (w, row) => {
+  for (let i = 0; i < 64; i++) px[i] = 7
+  for (let x = 0; x < w; x++) {
+    const c = row + cell[x]
+    let v = shade[c] / 255 + heat[c]
+    if (v > 1) v = 1
+    const r = (th[0] + (th[3] - th[0]) * v) | 0
+    const g = (th[1] + (th[4] - th[1]) * v) | 0
+    const b = (th[2] + (th[5] - th[2]) * v) | 0
+    px[x] = (255 << 24) | (b << 16) | (g << 8) | r
+  }
+  let h = 0
+  for (let i = 0; i < 64; i++) h = (Math.imul(h, 31) + px[i]) | 0
+  return h
+}`
+// (the words in lanes: the relaxed truncation at the speed tier, the saturating one elsewhere)
+const WORD_LANES = /i32x4\.(?:relaxed_trunc|trunc_sat)_f64x2_s_zero/
+const lanesIn = (src, fn, optimize) => WORD_LANES.test(funcWat(compile(src, { optimize, wat: true }), fn))
+
+test('SIMD gather map: a pixel packed from gathered reads answers as JS at every level', () => {
+  const want = oracle(PIXEL_PACK)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const got = jz(PIXEL_PACK, { optimize }).exports
+    for (const [label, ends] of [['in a byte', [235, 215, 195]], ['past a word', [1e12, -3e9, 2147483900]]]) {
+      for (const m of [want, got]) {
+        for (let k = 0; k < 3; k++) m.setup(k, 10 * (k + 1), ends[k])
+        for (let i = 0; i < 64; i++) m.put(i, (i * 37) & 255, ((i * 11) & 255) / 200, i === 3 ? 100 : i === 4 ? -1 : (i * 7) % 64)
+        for (const [i, h] of [[5, Infinity], [7, NaN], [9, -Infinity], [11, 1e300], [13, -7.5]]) m.put(i, i, h, i)
+      }
+      for (const w of [0, 1, 2, 3, 7, 8, 62, 63, 64]) for (const row of [0, 1])
+        is(got.frame(w, row), want.frame(w, row), `O${optimize}, colours ${label}, width ${w}, row ${row}`)
+    }
+  }
+  if (onKernel()) return
+  ok(lanesIn(PIXEL_PACK, 'frame', 'speed'), 'the colours convert in lanes')
+  ok(!lanesIn(PIXEL_PACK, 'frame', { level: 'speed', vectorizeLaneLocal: false }), 'and not with the vectorizer off')
+})
+
+// The output array an input too: one array passed as both, or under a second module name, the
+// strips run past a test of the two pointers and the loop as written where they are one array; a
+// dependence, each pixel reading the one before it, among them.
+const PIXEL_ALIAS = `let th = new Float64Array(4), cell = new Int32Array(64)
+let a = new Uint32Array(64), b = new Uint32Array(64), c = a
+const paint = (src, out, w) => {
+  for (let x = 0; x < w; x++) {
+    const v = src[cell[x]] / 65536
+    const r = (th[0] + th[1] * v) | 0, g = (th[2] + th[3] * v) | 0
+    out[x] = (g << 16) | (r & 65535)
+  }
+}
+export let run = (w, how, dep) => {
+  for (let i = 0; i < 64; i++) { a[i] = Math.imul(i, 40503) >>> 0; b[i] = i * 3; cell[i] = dep ? (i + 63) % 64 : (i * 5 + 3) % 64 }
+  th[0] = 3; th[1] = 1.5; th[2] = -7; th[3] = 0.25
+  if (how === 0) paint(a, b, w)
+  else if (how === 1) paint(a, a, w)
+  else if (how === 2) paint(a, c, w)
+  else for (let x = 0; x < w; x++) c[x] = (a[cell[x]] * 0.5 + th[0]) | 0
+  let h = 0
+  for (let i = 0; i < 64; i++) h = (Math.imul(h, 31) + a[i] + b[i]) | 0
+  return h
+}`
+
+test('SIMD gather map: an output array that is an input answers as JS', () => {
+  const want = oracle(PIXEL_ALIAS).run
+  for (const optimize of [...levels(0, 1, 2, 3, 'size', 'speed'), GATHER_OPT]) {
+    const run = jz(PIXEL_ALIAS, { optimize }).exports.run
+    for (const how of [0, 1, 2, 3]) for (const dep of [0, 1]) for (const w of [0, 1, 2, 5, 6, 64])
+      is(run(w, how, dep), want(w, how, dep), `O${optimize.level ?? optimize}, ${['two arrays', 'one array passed as both', 'one array under two names', 'two names'][how]}${dep ? ', each pixel reading the last' : ''}, width ${w}`)
+  }
+  if (onKernel()) return
+  ok(lanesIn(PIXEL_ALIAS, 'paint', GATHER_OPT), 'the loop over arrays that may be one is lifted, behind the test')
+})
+
+// A gathered word read straight into an i32 lane beside a float's word (`lut[c] ^ (h * 3 | 0)`),
+// and the counter's own cell (`+ c`); an f64 store of gathered reads, the gather map's first shape.
+const LEAF_WORD = `let lut = new Int32Array(64), cell = new Int32Array(64), heat = new Float64Array(64), px = new Int32Array(64)
+export let words = (w, k) => {
+  for (let i = 0; i < 64; i++) { lut[i] = Math.imul(i, -1640531535); cell[i] = (i * 13 + k) % 70; heat[i] = (i - 20) * k * 1e7; px[i] = 9 }
+  heat[6] = NaN; heat[8] = k > 3 ? Infinity : -Infinity
+  for (let x = 0; x < w; x++) {
+    const c = cell[x]
+    px[x] = (lut[c] ^ ((heat[x] * 3) | 0)) + c
+  }
+  let h = 0
+  for (let i = 0; i < 64; i++) h = (Math.imul(h, 31) + px[i]) | 0
+  return h
+}
+export let floats = (w, k) => {
+  const src = new Float64Array(80), dst = new Float64Array(64)
+  for (let i = 0; i < 80; i++) src[i] = (i - 30) * k + 0.25
+  for (let i = 0; i < 64; i++) { cell[i] = (i * 29 + k) % 82; dst[i] = -1 }
+  for (let x = 0; x < (w & 63); x++) {
+    const j = cell[x], s = src[j], t = src[j + 1]
+    dst[x] = Math.sqrt(s * s + t * t + 1) / (s - t + 0.5) - t / 3
+  }
+  let h = 0
+  for (let i = 0; i < 64; i++) h = h * 0.75 + dst[i]
+  return h
+}`
+
+test('SIMD gather map: a gathered word in an i32 lane, and an f64 store, answer as JS', () => {
+  const want = oracle(LEAF_WORD)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const got = jz(LEAF_WORD, { optimize }).exports
+    for (const k of [0, 1, 3, 10, -7]) for (const w of [0, 1, 2, 3, 63, 64]) {
+      is(got.words(w, k), want.words(w, k), `O${optimize}, words, k ${k}, width ${w}`)
+      is(got.floats(w, k), want.floats(w, k), `O${optimize}, floats, k ${k}, width ${w}`)
+    }
+  }
+  if (onKernel()) return
+  ok(lanesIn(LEAF_WORD, 'words', 'speed'), 'the word store is lifted')
+  const f = funcWat(compile(LEAF_WORD, { optimize: 'speed', wat: true }), 'floats')
+  ok(f.includes('f64x2.replace_lane') && f.includes('f64x2.sqrt') && f.includes('v128.store'), 'the f64 store is lifted, its gathers packed')
+})
+
 // General map: counter gathers and joined tests
 // A Newton step per point of a stroke stored as (x, y) pairs (Schneider's curve fit): the
 // fields read at 2(o+i) and 2(o+i)+1 gather lane by lane, and the update lands only where

@@ -33,7 +33,7 @@ import { isArr } from './node-utils.js'
 const SPLAT = /^(?:i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\.splat$/
 const VECTOR = /^(?:v128|[if](?:8|16|32|64)x\d+)\./
 // scalar operators that cannot trap and read nothing but their operands
-const PURE = /^(?:i32|i64|f32|f64)\.(?:const|add|sub|mul|and|or|xor|shl|shr_[su]|rotl|rotr|eqz?|ne|[lg][te](?:_[su])?|neg|abs|sqrt|min|max|ceil|floor|trunc|nearest|copysign|convert_i(?:32|64)_[su]|promote_f32|demote_f64|trunc_sat_f(?:32|64)_[su]|wrap_i64|extend_i32_[su]|extend(?:8|16|32)_s|reinterpret_[fi](?:32|64))$|^f(?:32|64)\.div$/
+export const PURE = /^(?:i32|i64|f32|f64)\.(?:const|add|sub|mul|and|or|xor|shl|shr_[su]|rotl|rotr|eqz?|ne|[lg][te](?:_[su])?|neg|abs|sqrt|min|max|ceil|floor|trunc|nearest|copysign|convert_i(?:32|64)_[su]|promote_f32|demote_f64|trunc_sat_f(?:32|64)_[su]|wrap_i64|extend_i32_[su]|extend(?:8|16|32)_s|reinterpret_[fi](?:32|64))$|^f(?:32|64)\.div$/
 const CONTROL = new Set(['if', 'block', 'loop', 'br', 'br_if', 'br_table', 'return', 'select'])
 
 /** Hoist the strip-invariant splats of every lane strip in `wrapper`; returns the new locals. */

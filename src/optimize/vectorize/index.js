@@ -381,7 +381,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       take('tryGeneralMap', of(tryGeneralMap(node, fnLocals, freshIdRef, getBlRun())))
       take('tryGeneralStencil', of(tryGeneralStencil(node, fnLocals, freshIdRef, stencil, up)))
       take('tryGeneralReduce', of(tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc)))
-      take('tryGatherMap', of(tryGatherMap(up, fnLocals, freshIdRef, distinctParams)))
+      take('tryGatherMap', of(tryGatherMap(up, fnLocals, freshIdRef)))
       const canon = canonicalizeCounters(node, fnLocals, freshIdRef, desc)
       const cbl = canon && matchBlockLoop(canon.node, { allowPreamble: true, allowInlinedLi: true })
       if (cbl) {

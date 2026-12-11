@@ -88,11 +88,13 @@ export const resetVectorizeState = () => { vecState.whyNotActive = false; vecSta
 // callee (liftStmt/liftExprV/liftFail), so every recognizer builds its ctx here rather than
 // as its own literal. Positional, so no differently-shaped option objects reach it either.
 // Omitted trailing fields read as absent: no AoS stride, no pure-call inlining, no
-// constant locals, no ramp.
+// constant locals, no ramp. `held`: scalar nodes a lift has lifted itself (gather-map.js: a
+// value packed lane by lane, an invariant's splat, a conversion between lane types), node →
+// its v128 value, which liftExprV takes before anything else; null where none is.
 export const liftCtx = (laneType, incVar, localKind, freshIdRef, fnLocals = null, newLanedLocals = new Map(), extraLocals = [],
   aosPixelStride = 1, pureFuncMap = null, constLocals = null, rampVar = null, widenLoads = false) =>
   ({ laneType, incVar, rampVar, rampTemp: null, widenLoads, localKind, fnLocals, newLanedLocals, extraLocals, freshIdRef,
-    fail: false, failReason: null, aosPixelStride, pureFuncMap, inlineDepth: 0, constLocals, laneFit: new Map() })
+    fail: false, failReason: null, aosPixelStride, pureFuncMap, inlineDepth: 0, constLocals, laneFit: new Map(), held: null })
 
 // ---- A comparison in a byte or 16-bit lane -------------------------------------
 // The scalar compares two i32; the lane sees only its own bits. They agree where both
@@ -703,7 +705,7 @@ export function liftStmt(stmt, ctx) {
 // node or null (does NOT set ctx.fail — a non-matching shape is a normal decline, not an error).
 /** The two elements an f64-lane step reads of an integer typed array, widened into
  *  the low i32x4 lanes. Reads exactly two elements, including the final vector chunk. */
-function intPairLanes(ld) {
+export function intPairLanes(ld) {
   const w = INT_WIDEN_F32[ld[0]], ty = LOAD_OPS[ld[0]]
   const load = ty === 'i32' ? 'v128.load64_zero' : ty === 'i16' ? 'v128.load32_zero' : 'i32.load16_u'
   let v = [load, ...ld.slice(1)]
@@ -750,6 +752,8 @@ function liftAddSubOfConverts(v, ctx) {
 /** Lift a value expression into v128 context. */
 export function liftExprV(expr, ctx) {
   if (!isArr(expr)) return liftFail(ctx, 'non-expression operand')
+  const held = ctx.held?.get(expr)
+  if (held) return held
   const op = expr[0]
   const info = LANE_INFO[ctx.laneType]
 
@@ -1187,6 +1191,30 @@ export function peelNarrowConv(val, sty) {
   return null
 }
 
+/** The words of the float lanes the v128 local `vt` holds (f64x2 or f32x4 by `laneType`), in
+ *  the low lanes of an i32x4, each lane the scalar's own conversion of its value: `conversion`
+ *  'call' the exact ToInt32 ($__to_int32), 'select' the Infinity-guarded word of the i64
+ *  truncation, anything else that word alone. Every lane strictly inside ±2³¹: truncation
+ *  lands in a word, so the saturating lane truncation is each of the exact forms. NaN and the
+ *  infinities fail the test and take the lane-by-lane conversion. */
+export function laneWords(vt, laneType, conversion) {
+  const lanes = laneType === 'f64' ? 2 : 4, shape = `${laneType}x${lanes}`
+  const convert = i => {
+    let x = [`${shape}.extract_lane`, i, ['local.get', vt]]
+    if (laneType === 'f32') x = ['f64.promote_f32', x]
+    if (conversion === 'call') return ['call', '$__to_int32', x]
+    const word = ['i32.wrap_i64', ['i64.trunc_sat_f64_s', x]]
+    return conversion === 'select'
+      ? ['select', ['i32.const', 0], word, ['f64.eq', x, ['f64.const', 'inf']]] : word
+  }
+  let exact = ['i32x4.splat', convert(0)]
+  for (let i = 1; i < lanes; i++) exact = ['i32x4.replace_lane', i, exact, convert(i)]
+  const inWord = ['i32x4.all_true', [`${shape}.lt`, [`${shape}.abs`, ['local.get', vt]], [`${shape}.splat`, [`${laneType}.const`, 2147483648]]]]
+  // (where the test holds, the relaxed truncation is the same word, cheaper on x64)
+  const trunc = [`i32x4.${vecState.relaxedSimd ? 'relaxed_trunc' : 'trunc_sat'}_${shape}_s${laneType === 'f64' ? '_zero' : ''}`, ['local.get', vt]]
+  return ['if', ['result', 'v128'], inWord, ['then', trunc], ['else', exact]]
+}
+
 // i8x16.shuffle masks that pack a 4×i32 vector down to the low bytes of each lane
 // (truncating-wrap = scalar store{8,16}), tail zero-filled: _I16 keeps the low 2
 // bytes of each lane (→ 8 bytes / i64.store), _I8 the low byte (→ 4 bytes / i32.store).
@@ -1213,25 +1241,7 @@ function narrowStore(addr, val, laneType, sty, ctx, conversion) {
       const vt = `$__nvi${ctx.freshIdRef.next++}`
       ctx.extraLocals.push(['local', vt, 'v128'])
       sets.push(['local.set', vt, val])
-      const convert = i => {
-        let x = [`${laneType}x${lanes}.extract_lane`, i, ['local.get', vt]]
-        if (laneType === 'f32') x = ['f64.promote_f32', x]
-        if (conversion === 'call') return ['call', '$__to_int32', x]
-        const word = ['i32.wrap_i64', ['i64.trunc_sat_f64_s', x]]
-        return conversion === 'select'
-          ? ['select', ['i32.const', 0], word, ['f64.eq', x, ['f64.const', 'inf']]] : word
-      }
-      let exact = ['i32x4.splat', convert(0)]
-      for (let i = 1; i < lanes; i++) exact = ['i32x4.replace_lane', i, exact, convert(i)]
-      // Every lane strictly inside ±2³¹: truncation lands in a word, so the
-      // saturating lane truncation is each of the exact forms (ToInt32, the
-      // Infinity-guarded word, the word of the i64 truncation). NaN and the
-      // infinities fail the test and take the lane-by-lane conversion.
-      const shape = `${laneType}x${lanes}`
-      const inWord = ['i32x4.all_true', [`${shape}.lt`, [`${shape}.abs`, ['local.get', vt]], [`${shape}.splat`, [`${laneType}.const`, 2147483648]]]]
-      // (where the test holds, the relaxed truncation is the same word, cheaper on x64)
-      const trunc = [`i32x4.${vecState.relaxedSimd ? 'relaxed_trunc' : 'trunc_sat'}_${shape}_s${laneType === 'f64' ? '_zero' : ''}`, ['local.get', vt]]
-      pre = ['if', ['result', 'v128'], inWord, ['then', trunc], ['else', exact]]
+      pre = laneWords(vt, laneType, conversion)
     }
     lane8 = sty === 'i32' ? g : sh(sty === 'i16' ? PACK_I32_TO_I16 : PACK_I32_TO_I8)
     const bytes = lanes * (sty === 'i32' ? 4 : sty === 'i16' ? 2 : 1)
