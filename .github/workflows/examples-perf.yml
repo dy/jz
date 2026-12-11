@@ -47,7 +47,10 @@ jobs:
         run: |
           node -p "process.arch + ' ' + require('os').cpus()[0].model + ' × ' + require('os').cpus().length"
       - name: conversion lowerings
-        run: node bench/lowering.mjs | tee lowering.log
+        run: |
+          set -o pipefail
+          node bench/lowering.mjs | tee lowering.log
+          node bench/pixel.mjs | tee -a lowering.log
       - name: pages
         continue-on-error: true
         env:
