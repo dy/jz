@@ -9123,6 +9123,25 @@ Either alone undone leaves the loop unpaired.
 
 On `c4d18f6cd` (the commit as pushed, on the land-c94 commit `43ab193ff`; the head differs by that landing's record and the lane's). The agent's runs on its own base, reported: the whole core suite 8,106 pass; the four populations (reentry 5, effects 12, memory 8, ranges 120); the self gate 89 of 89; the landing check green (no listing moved, no bench byte). The integrator read the diff and holds the two rules sound under the gate's own model (an access the program runs is within its own array; two pointers are one array or two). Main's battery on the land-c94 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green; the contact (48725897904) has the 29 programs answering, awfy 1.741, clbg 0.620, clbg-2 2.807. CI on the pushed head (origin/probe/loops/bh1): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. By the integrator on the rebased head: test/simd.js and test/wrap-branches.js 322 pass; blackhole 38,073 bytes, 29,765 with the pass off.
 
+## The land-c96 landing: watr 5.13.9 (2026-12-11)
+
+One commit, the integrator's, on `1710e07d3` (the lane's record on the land-c95 head): `7273e6dda`. The pin moves from watr 5.13.8 to 5.13.9, which the owner pushed and published that morning.
+
+### What the release holds for jz
+
+- `propagate` (`sinkSets`) keeps a sunk value's local writes ahead of the writes it crosses. A value moved into a later block wrote a local over that block's own write of it, and a read after took the earlier value. It was found under the one interval engine (step S3, held on this release since 2026-12-10), whose output met it.
+- `branch` keeps the value a decided `br_if` or `br_table` carries; names made inside a function are numbered within it, so a module prints the same whatever was optimized before it; `tailmerge` no longer nests a second block of a label an earlier pipeline left.
+
+### What moves
+
+Over the bench corpus at both tiers and the 68 example kernels at speed (the tools directory, the hash of each under each pin): jessie 181,366 to 181,362 bytes at speed and 77,213 to 77,211 at size, webaudio 1,198,278 to 1,198,274 and 380,182 to 380,176. No other case and no example moves a byte; which of the release's items moves those two was not looked into. The two timed on an EPYC 9V74 (bench-probe 48767220516, seven rounds against `1710e07d3`): jessie 1.003 of its time, webaudio 1.002.
+
+### The check
+
+CI on the pushed branch (origin/probe/loops/pin1), which installs the package from the registry by the lock's integrity: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8; examples-perf green. By hand: the landing check green against `1710e07d3` in 10.2 minutes at six jobs (its byte leg builds base and head over one copy of the package and so reads no move: the moves above are of the two packages side by side).
+
+The lock's entry was edited by hand (version, resolved, integrity as the registry gives them): `npm install` in the shared tree is the owner's. The main checkout's own `node_modules/watr` stays 5.13.8 until it is run there.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

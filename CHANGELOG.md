@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- watr 5.13.9: a sunk value keeps its local writes ahead of the writes it crosses, a decided branch keeps the value it carries.
 - Pair a pixel loop over Number counters again (`pairIterations`; src/optimize/vectorize/alias.js, index.js): blackhole runs 1.34 of V8's speed on an EPYC 7763 where 1.05.
 - Fold an index back into its range by branches (src/optimize/wrap-branches.js): a neighbourhood on a torus runs 0.72 of its time on an EPYC 9V45 and 0.90 on an EPYC 7763; lenia's frame 0.92 of V8's speed on a Xeon 6975P-C where 0.80.
 - Lead a cascade's outputs where its coefficients are read from memory (src/optimize/lead-chains.js): sosfilter runs 0.89 of its time on a Xeon 8573C, 0.92 on an EPYC 9V74, 1.05 on an EPYC 7763.

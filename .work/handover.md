@@ -2496,3 +2496,12 @@ ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loo
           pg1      local, PROBE ONLY: scripts/ablate-pages.mjs and its workflow.
           s3       local, rebased on the land-c92 head: the step S3. HELD on watr 5.13.9 (cut locally, not pushed).
 ```
+
+## Branches of the land-c96 landing (2026-12-11)
+
+```
+7273e6dda pin1     package.json and package-lock.json to watr 5.13.9. Pushed as origin/probe/loops/pin1. Deleted with its worktree.
+          s3       local, rebased on the land-c95 head with the pin on top (origin/probe/loops/s3): the step S3.
+          ln1      local: bench/pixel.mjs and the pair map (an agent's, under review).
+          pr1      local: bench/_loops/promote.mjs (a filter's state in arrays against in locals).
+```
