@@ -45,6 +45,25 @@
  * step (`crc & 1 ? … : …`) and a choice between two values the loop moves (a
  * least, a most: `if (ins < m) m = ins`), which no branch predicts.
  *
+ * An index's fold is a branch too. A value a loop folds back into a range and then
+ * reads an element at,
+ *
+ *   xx = x + kx[k]; if (xx < 0) xx += W; else if (xx >= W) xx -= W; … a[yy * W + xx]
+ *
+ * is tested against the edge of what it indexes: a neighbourhood's wrap on a torus, a
+ * position's on a ring. Such a test holds as a bound check fails, at the edges, and
+ * the select the one-armed test became runs its arm every pass: the add, the test and
+ * the choice, for each coordinate of each read. So `(local.set $v (select Z $v C))`,
+ * alone or as the arm of a conditional that sets `$v`, is `(if C (then (local.set $v
+ * Z)))` where C tests `$v` against a constant or what the loop leaves alone, Z is
+ * `$v` and such a value added or subtracted, and `$v` reaches the address of a load
+ * or a store of the loop. A gather over a torus ran 0.72 of its time on an EPYC 9V45
+ * (bench/_loops/fold.mjs), lenia's frame 0.88 on a Xeon 6975P-C. A value held at a
+ * bound (a clamp at a border, a table index held to its table) is a select with
+ * nothing to compute and stays one (1.14 as branches there); so does a least or a
+ * most, which compares two values the loop moves, and a fold of a value that indexes
+ * nothing.
+ *
  * @module optimize/wrap-branches
  */
 import { wordOf } from './address.js'
@@ -112,6 +131,68 @@ const branchOf = (s, lone, still) => {
   return ['if', test, ['then', ['local.set', x, over(z)]]]
 }
 
+const LOADS = new Set(['i32.load', 'i64.load', 'f32.load', 'f64.load', 'i32.load8_s', 'i32.load8_u', 'i32.load16_s', 'i32.load16_u',
+  'i64.load8_s', 'i64.load8_u', 'i64.load16_s', 'i64.load16_u', 'i64.load32_s', 'i64.load32_u', 'v128.load'])
+const STORES = new Set(['i32.store', 'i64.store', 'f32.store', 'f64.store', 'i32.store8', 'i32.store16', 'i64.store8', 'i64.store16', 'i64.store32', 'v128.store'])
+const TESTS = new Set([...NOT.keys(), ...FLOAT_TESTS, 'i64.lt_s', 'i64.ge_s', 'i64.gt_s', 'i64.le_s', 'i64.lt_u', 'i64.ge_u', 'i64.gt_u', 'i64.le_u', 'i64.eq', 'i64.ne', 'f64.eq', 'f64.ne'])
+const FOLD_ADD = new Set([...ADD, 'i64.add']), FOLD_SUB = new Set([...SUB, 'i64.sub'])
+const WIDENS = new Set(['i64.extend_i32_s', 'i64.extend_i32_u', 'f64.convert_i32_s', 'f64.convert_i32_u', 'f64.convert_i64_s', 'f64.promote_f32', 'i32.wrap_i64'])
+
+/** The locals of `loop` that reach an address: read in the address of a load or a store of it, or in what a local so read is set to. */
+const indexesOf = (loop) => {
+  const idx = new Set(), sets = []
+  const reads = (n, into) => { if (!isArr(n)) return; if (n[0] === 'local.get' && typeof n[1] === 'string') into.add(n[1]); for (const c of n) reads(c, into) }
+  const walk = (n) => {
+    if (!isArr(n)) return
+    if (LOADS.has(n[0]) || STORES.has(n[0])) { let i = 1; while (typeof n[i] === 'string') i++; reads(n[i], idx) }
+    else if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string' && n.length === 3) sets.push(n)
+    for (const c of n) walk(c)
+  }
+  walk(loop)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const s of sets) if (idx.has(s[1])) { const k = idx.size; reads(s[2], idx); if (idx.size > k) grew = true }
+  }
+  return idx
+}
+
+/**
+ * The branches for `(local.set $v E)` where E folds `$v` into a range by selects, or null. `still(n)`: the loop
+ * leaves `n` alone. A select of the fold's own value and what the fold leaves, under a test of the value against
+ * a bound, is an `if` that sets the local; a conditional whose arms are such folds (or the value, or any value)
+ * keeps its test and sets the local in each arm.
+ */
+const foldOf = (s, still) => {
+  const v = s[1]
+  let folds = 0
+  const mine = (n) => getOf(n, v)
+  // (a bound, or one widened or converted: the wide form of a word the loop leaves alone)
+  const bound = (n) => isArr(n) && n.length === 2 && (CONSTS.has(n[0]) || n[0] === 'i64.const' || still(n) || WIDENS.has(n[0]) && isArr(n[1]) && n[1].length === 2 && still(n[1]))
+  // what the fold leaves: the value and a bound added or subtracted. (A value held at a bound, a clamp, is a
+  // select with nothing to compute, and stays one: a stencil held at its border ran 1.14 as branches.)
+  const left = (n) => isArr(n) && n.length === 3 && (FOLD_ADD.has(n[0]) && (mine(n[1]) && bound(n[2]) || mine(n[2]) && bound(n[1])) || FOLD_SUB.has(n[0]) && mine(n[1]) && bound(n[2]))
+  const test = (c) => isArr(c) && c.length === 3 && TESTS.has(c[0]) && (mine(c[1]) && bound(c[2]) || mine(c[2]) && bound(c[1]))
+  // the statements that set `v` to `e`, [] where `e` is `v`; null where `e` holds no fold
+  const into = (e, top) => {
+    if (mine(e)) return top ? null : []
+    if (isArr(e) && e[0] === 'select' && e.length === 4 && test(e[3])) {
+      const [, a, b, c] = e
+      if (mine(b) && left(a)) { folds++; return [['if', c, ['then', ['local.set', v, a]]]] }
+      if (mine(a) && left(b)) { folds++; return [['if', ['i32.eqz', c], ['then', ['local.set', v, b]]]] }
+    }
+    if (isArr(e) && e[0] === 'if' && e.length === 5 && isArr(e[1]) && e[1][0] === 'result' && isArr(e[3]) && e[3][0] === 'then' && e[3].length === 2 &&
+      isArr(e[4]) && e[4][0] === 'else' && e[4].length === 2) {
+      const was = folds
+      const t = into(e[3][1], false) ?? [['local.set', v, e[3][1]]], f = into(e[4][1], false) ?? [['local.set', v, e[4][1]]]
+      if (folds === was) return null
+      return [f.length ? ['if', e[2], ['then', ...t], ['else', ...f]] : ['if', e[2], ['then', ...t]]]
+    }
+    return null
+  }
+  const out = into(s[2], true)
+  return out && folds ? out : null
+}
+
 /** Rewrite the wraps of function `fn`; `fixed`, the module's globals that are constants. */
 const rewriteFunc = (fn, fixed) => {
   const gets = new Map()
@@ -132,7 +213,7 @@ const rewriteFunc = (fn, fixed) => {
   }
   const visit = (n, w) => {
     if (!isArr(n)) return
-    if (n[0] === 'loop') w = writesOf(n)
+    if (n[0] === 'loop') { w = writesOf(n); w.loop = n }
     const still = w && ((m) => isArr(m) && m.length === 2 && (CONSTS.has(m[0]) || m[0] === 'local.get' && !w.locals.has(m[1]) ||
       m[0] === 'global.get' && (fixed.has(m[1]) || !w.calls && !w.globals.has(m[1]))))
     for (let j = 1; j < n.length; j++) {
@@ -142,7 +223,13 @@ const rewriteFunc = (fn, fixed) => {
       let mine = 0
       const lone = (t) => { mine = 0; const own = (m) => { if (!isArr(m)) return; if (m[0] === 'local.get' && m[1] === t) mine++; for (const c of m) own(c) }; own(s); return gets.get(t) === mine }
       const out = branchOf(s, lone, still)
-      if (out) n[j] = out
+      if (out) { n[j] = out; continue }
+      // an index's fold: a local the loop reads an element at, set from selects of itself
+      if (!w || s[0] !== 'local.set' || s.length !== 3 || typeof s[1] !== 'string' || !has(s[2], m => m[0] === 'select')) continue
+      const fold = foldOf(s, still)
+      if (!fold || !(w.indexes ??= indexesOf(w.loop)).has(s[1])) continue
+      n.splice(j, 1, ...fold)
+      j += fold.length - 1
     }
   }
   visit(fn, null)

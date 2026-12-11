@@ -166,3 +166,74 @@ test('branchWraps: a phase and a ring wrap by a branch at levels 2 and speed', (
   ok(/\$__round/.test(body('speed', 'phase')), 'the phase\'s loop at speed is in rounds all the same')
   ok(selected(body('size', 'phase'), 'ph'), 'the size tier keeps its select')
 })
+
+test('branchWraps: a fold of a value the loop reads an element at is a test, a clamp and a least stay selects', () => {
+  const g = (n) => ['local.get', n], k = (v) => ['i32.const', v], set = (x, v) => ['local.set', x, v]
+  // f(n, w, x): n reads of a table of w words at x + (i * 5 % 9 - 4), the index folded by `fold`
+  const fn = (fold, read = ['i32.load', ['i32.shl', g('$v'), k(2)]]) => ['func', '$f', ['param', '$n', 'i32'], ['param', '$w', 'i32'], ['param', '$x', 'i32'], ['result', 'i32'],
+    ['local', '$i', 'i32'], ['local', '$v', 'i32'], ['local', '$s', 'i32'], ['local', '$m', 'i32'],
+    ['block', '$B', ['br_if', '$B', ['i32.ge_s', g('$i'), g('$n')]],
+      ['loop', '$L',
+        set('$v', ['i32.add', g('$x'), ['i32.sub', ['i32.rem_u', ['i32.mul', g('$i'), k(5)], k(9)], k(4)]]),
+        ...fold,
+        set('$s', ['i32.add', ['i32.mul', g('$s'), k(31)], read]),
+        ['br_if', '$L', ['i32.lt_s', ['local.tee', '$i', ['i32.add', g('$i'), k(1)]], g('$n')]]]],
+    g('$s')]
+  const below = ['i32.lt_s', g('$v'), k(0)], past = ['i32.ge_s', g('$v'), g('$w')]
+  const up = ['i32.add', g('$v'), g('$w')], down = ['i32.sub', g('$v'), g('$w')]
+  const one = (f) => branchWraps(['module', JSON.parse(JSON.stringify(f))])[1]
+  const exec = (f, n, w, x) => {
+    const m = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', ['memory', '$m', ['export', '"m"'], 1], [...f.slice(0, 2), ['export', '"f"'], ...f.slice(2)]])))
+    const mem = new Int32Array(m.exports.m.buffer, 0, 64)
+    for (let i = 0; i < 64; i++) mem[i] = i * 7919 + 13
+    return m.exports.f(n, w, x)
+  }
+  const selects = (f) => JSON.stringify(f).split('"select"').length - 1
+  const folds = {
+    'two one-armed tests': [set('$v', ['select', up, g('$v'), below]), set('$v', ['select', down, g('$v'), past])],
+    'a conditional whose other arm is the second fold': [set('$v', ['if', ['result', 'i32'], below, ['then', up], ['else', ['select', down, g('$v'), past]]])],
+    'the value on the left of the select': [set('$v', ['select', up, g('$v'), below]), set('$v', ['select', g('$v'), down, ['i32.lt_s', g('$v'), g('$w')]])],
+  }
+  for (const [name, fold] of Object.entries(folds)) {
+    const before = fn(fold), after = one(before)
+    is(selects(after), 0, `${name}: no select left`)
+    for (const [n, w, x] of [[0, 16, 3], [1, 16, 0], [40, 16, 0], [40, 16, 15], [40, 16, 8], [200, 32, 30], [200, 9, 4]]) is(exec(after, n, w, x), exec(before, n, w, x), `${name}: f(${n}, ${w}, ${x})`)
+  }
+  const kept = (f, why) => is(JSON.stringify(one(f)), JSON.stringify(f), why)
+  kept(fn([set('$v', ['select', k(0), g('$v'), below]), set('$v', ['select', ['i32.sub', g('$w'), k(1)], g('$v'), past])]), 'a value held at its bounds stays')
+  kept(fn([set('$v', ['select', k(0), g('$v'), below])]), 'a value held at zero stays')
+  kept(fn([set('$m', ['select', g('$v'), g('$m'), ['i32.lt_s', g('$v'), g('$m')]])]), 'a least stays')
+  kept(fn([set('$v', ['select', up, g('$v'), ['i32.lt_s', g('$v'), g('$s')]])]), 'a test against a local the loop writes stays')
+  kept(fn([set('$v', ['select', ['i32.add', g('$v'), g('$s')], g('$v'), below])]), 'a fold by an amount the loop writes stays')
+  kept(fn([set('$v', ['select', ['i32.mul', g('$v'), g('$w')], g('$v'), below])]), 'a product is no fold')
+  // (the folded value is summed and indexes nothing: no edge is tested)
+  kept(fn([set('$v', ['select', up, g('$v'), below]), set('$v', ['select', down, g('$v'), past])], g('$v')), 'a fold of a value that indexes nothing stays')
+})
+
+test('branchWraps: a neighbourhood on a torus folds by branches at speed', () => {
+  const taps = (name, fx, fy) => `export function ${name}(n) { let s = 0
+      for (let p = 0; p < n; p++) { const x = (p * 13) & 15, y = (p * 29) & 15; let u = 0
+        for (let k = 0; k < T; k++) { let xx = x + kx[k], yy = y + ky[k]
+          ${fx}
+          ${fy}
+          u += kw[k] * a[yy * W + xx] }
+        s += u }
+      return s }`
+  const src = `const W = 16, H = 16, T = 12
+    const a = new Float64Array(W * H), kx = new Int32Array(T), ky = new Int32Array(T), kw = new Float64Array(T)
+    export const fill = () => { for (let i = 0; i < W * H; i++) a[i] = (i * 7 % 13) * 0.25; for (let k = 0; k < T; k++) { kx[k] = (k * 5 % 9) - 4; ky[k] = (k * 7 % 9) - 4; kw[k] = 1 / (k + 1) } }
+    ${taps('torus', 'if (xx < 0) xx = xx + W; else if (xx >= W) xx = xx - W', 'if (yy < 0) yy = yy + H; else if (yy >= H) yy = yy - H')}
+    ${taps('border', 'if (xx < 0) xx = 0; else if (xx >= W) xx = W - 1', 'if (yy < 0) yy = 0; else if (yy >= H) yy = H - 1')}`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = run(src, { optimize }), want = oracle(src)
+    m.fill(); want.fill()
+    for (const n of [0, 1, 7, 64, 300]) { is(m.torus(n), want.torus(n), `torus(${n}) at ${optimize}`); is(m.border(n), want.border(n), `border(${n}) at ${optimize}`) }
+  }
+  if (belowOpt(2) || onWasi()) return
+  const body = (optimize, name) => { const s = String(compile(src, { wat: true, optimize })), at = s.indexOf(`(func $${name}`); return s.slice(at, s.indexOf('\n  (func ', at + 5)) }
+  // (a select whose first operand adds or subtracts: the fold's, whatever the copies of the loop named its local)
+  const folded = (text) => /\(select\s+\((?:i32|i64|f64)\.(?:add|sub)\s/.test(text)
+  ok(!folded(body('speed', 'torus')), 'the torus folds by branches at speed')
+  ok(folded(body({ level: 'speed', branchWraps: false }, 'torus')), 'branchWraps: false keeps the selects')
+  ok(/\(select/.test(body('speed', 'border')), 'a border\'s clamp keeps its selects')
+})
