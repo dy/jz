@@ -236,6 +236,7 @@ export const PASSES = [
     after: [['forwardChecked', 'the float literals the passes before it read as constants'], ['guardExtremes', 'a running extreme\'s canonicalization reads its NaN as a literal'], ['pairTests', 'the same'], ['constBases', 'the same']] }),
   P('loopPasses', 'tail', '+loopPasses', { after: [['inlineTiny', 'an inliner would splice a pass back into the function that runs once']], takes: 'userFuncs' }),
   P('splitFuncs', 'tail', '+splitFuncs', { after: [['inlineTiny', 'which would splice a single-caller arm back']] }),
+  P('packRawLanes', 'tail', '+packRawLanes', { after: [['splitFuncs', 'each copy of a vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
   P('relaxExtremes', 'tail', '+relaxExtremes +relaxedSimd', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
   P('hoistVectorConsts', 'tail', '+hoistVectorConsts', { last: true, why: 'on the vector loops every pass above left, each where it will run' }),
 ]

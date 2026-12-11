@@ -213,6 +213,7 @@ export const TUNING_KEYS = [
   'unrollTrips',              // an innermost loop of 4 to 16 iterations known at compile time is its body written out (optimize/unroll-trips.js, speed tier)
   'unrollRounds',             // an innermost loop that counts to a bound its entry knows runs in rounds of four under one test (optimize/unroll-rounds.js, speed tier)
   'packPairs',                // two stores of Numbers into adjacent slots, their values one tree over two lanes, are one vector store (optimize/pack-pairs.js, speed tier)
+  'packRawLanes',             // two lanes packed from the same conversion of two scalars pack the scalars and convert the lanes (optimize/vectorize/pack-raw.js)
   'hoistVectorConsts',        // a vector constant in a loop is read from a local set before it (optimize/vectorize/hoist-consts.js, speed tier)
   'pointerExits',             // a loop keeping a counter only to stop stops by the pointer strength reduction steps beside it (optimize/pointer-exits.js, speed tier)
   'jumpPointers',             // a loop variable that jumps carries the address of the record it indexes beside it (optimize/jump-pointers.js, speed tier)

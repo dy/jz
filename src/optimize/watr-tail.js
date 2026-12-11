@@ -29,6 +29,7 @@ import { unrollTrips } from './unroll-trips.js'
 import { unrollRounds } from './unroll-rounds.js'
 import { packPairs } from './pack-pairs.js'
 import { hoistVectorConsts } from './vectorize/hoist-consts.js'
+import { packRawLanes } from './vectorize/pack-raw.js'
 import { truncChoice } from './trunc-choice.js'
 import { constBases } from './const-bases.js'
 import { selectArms } from './select-arms.js'
@@ -827,6 +828,7 @@ export const TAIL = [
   ['poolFloats', (t) => { t.time('poolFloatConstants', () => poolFloatConstants(t.m)) }],
   ['loopPasses', (t) => { t.time('loopPasses', () => loopPasses(t.m, { user: t.user })) }],
   ['splitFuncs', (t, cfg) => { t.time('splitFuncs', () => splitFuncs(t.m, { fnMin: cfg.splitFn, fnTo: cfg.splitTo, armMin: cfg.splitArm })) }],
+  ['packRawLanes', (t, cfg, x) => { if (!x.noSimd) t.time('packRawLanes', () => packRawLanes(t.m)) }],
   // (a round's lane extremes relaxed, tested once, the engine asked once a call)
   ['relaxExtremes', (t, cfg, x) => { if (!x.noSimd) t.time('relaxExtremes', () => relaxExtremes(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],

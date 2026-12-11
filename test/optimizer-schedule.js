@@ -16,6 +16,7 @@ import { earlyStores } from '../src/optimize/early-stores.js'
 import { leadChains } from '../src/optimize/lead-chains.js'
 import { issueOrder } from '../src/optimize/issue-order.js'
 import { hoistVectorConsts } from '../src/optimize/vectorize/hoist-consts.js'
+import { packRawLanes } from '../src/optimize/vectorize/pack-raw.js'
 import { constBases } from '../src/optimize/const-bases.js'
 import { promoteCells } from '../src/optimize/cells.js'
 import { funcWat, run, oracle, compile } from './util.js'
@@ -289,6 +290,107 @@ test('hoistVectorConsts: a vector loop reads its lane ramp from a local set befo
   const inner = []; walk(fn, n => { if (n[0] === 'loop' && n[1] === '$o') inner.push(...n.filter(c => Array.isArray(c) && c[0] === 'local.set' && c[2]?.[0] === 'v128.const')) })
   is(inner.length, 2, 'the inner loop\'s constants are set before it, inside the outer loop, once each')
   is(fn.filter(c => Array.isArray(c) && c[0] === 'local.set' && c[2]?.[0] === 'v128.const').length, 1, 'the outer loop\'s own ramp is set before it')
+})
+
+// A scalar widened and then packed costs x64 the widening inside a vector loop (bench/pixel.mjs): the
+// scalars are packed and the lanes widened, the same two numbers.
+test('packRawLanes: two lanes packed from one conversion of two scalars pack the scalars', () => {
+  const g = (n) => ['local.get', n], k = (v) => ['i32.const', v]
+  const RAW = { 'f64.convert_i32_s': ['i32.load', 'i32x4'], 'f64.convert_i32_u': ['i32.load', 'i32x4'], 'f64.promote_f32': ['f32.load', 'f32x4'] }
+  const at = (i) => ['i32.shl', i, k(2)]
+  // f(n): sums over i < n the pair (CONV m[i], CONV m[i + 1]) times its own index pair, both lanes read back
+  const fn = (conv, { between = [], second = (x) => x, pair = (x) => x, after = [] } = {}) => ['func', '$f', ['param', '$n', 'i32'], ['result', 'f64'],
+    ['local', '$i', 'i32'], ['local', '$g', 'v128'], ['local', '$s', 'f64'], ['local', '$t', 'i32'],
+    ['block', '$out', ['br_if', '$out', ['i32.le_s', g('$n'), k(0)]],
+      ['loop', '$L',
+        ['local.set', '$g', ['f64x2.splat', [conv, [RAW[conv][0], at(g('$i'))]]]],
+        ...between,
+        ['local.set', '$s', ['f64.add', g('$s'), ['f64.add',
+          ['f64x2.extract_lane', 0, pair(['local.tee', '$g', ['f64x2.replace_lane', 1, g('$g'), second([conv, [RAW[conv][0], at(['i32.add', g('$i'), k(1)])]])]])],
+          ['f64.mul', ['f64x2.extract_lane', 1, g('$g')], ['f64.const', 3]]]]],
+        ...after,
+        ['br_if', '$L', ['i32.lt_s', ['local.tee', '$i', ['i32.add', g('$i'), k(1)]], g('$n')]]]],
+    g('$s')]
+  const exec = (f) => {
+    const m = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', ['memory', '$m', ['export', '"m"'], 1], [...f.slice(0, 2), ['export', '"f"'], ...f.slice(2)]]))).exports
+    const words = new Int32Array(m.m.buffer, 0, 64), floats = new Float32Array(m.m.buffer, 0, 64)
+    const out = []
+    for (const fill of [(i) => { words[i] = (i * 2654435761) | 0 }, (i) => { floats[i] = (i - 20) * 1.1 }, (i) => { floats[i] = i % 7 ? i * 1e30 : NaN }, (i) => { words[i] = i & 1 ? -1 : -2147483648 }]) {
+      for (let i = 0; i < 64; i++) fill(i)
+      for (const n of [0, 1, 2, 7, 40]) out.push(m.f(n))
+    }
+    return out
+  }
+  const one = (f) => packRawLanes(['module', JSON.parse(JSON.stringify(f))])[1]
+  for (const conv of Object.keys(RAW)) {
+    const before = fn(conv), after = one(before), text = JSON.stringify(after)
+    ok(text.includes(`"${RAW[conv][1]}.splat"`) && text.includes(`"${RAW[conv][1]}.replace_lane"`) && !text.includes('"f64x2.splat"'), `${conv}: the scalars are packed`)
+    is(exec(after).map(String), exec(before).map(String), `${conv}: the same numbers`)
+    // the second scalar behind a test of its own, as a read behind its bound is
+    const blocked = fn(conv, { second: (x) => ['block', ['result', 'f64'], ['local.set', '$t', k(1)], x] })
+    const took = one(blocked)
+    ok(JSON.stringify(took).includes(`"${RAW[conv][1]}.replace_lane"`), `${conv}: a block ending in the conversion answers its scalar`)
+    is(exec(took).map(String), exec(blocked).map(String), `${conv}: the same numbers through the block`)
+  }
+  const conv = 'f64.promote_f32'
+  const kept = (f, why) => is(JSON.stringify(one(f)), JSON.stringify(f), why)
+  kept(fn(conv, { between: [['local.set', '$s', ['f64.add', g('$s'), ['f64x2.extract_lane', 0, g('$g')]]]] }), 'a read of the local between the two keeps it')
+  kept(fn(conv, { between: [['block', '$skip', ['br_if', '$skip', g('$t')], ['local.set', '$t', k(1)]], ['br_if', '$L', ['i32.eqz', g('$n')]]] }).map((n) => n), 'a branch to the loop is its own')
+  kept(fn(conv, { second: (x) => ['f64.convert_i32_s', ['i32.load', at(g('$i'))]] }), 'another conversion in the second lane keeps it')
+  kept(fn(conv, { pair: (x) => ['if', ['result', 'v128'], g('$t'), ['then', x], ['else', g('$g')]] }), 'a pair an arm may skip keeps it')
+  const strayed = fn(conv, { between: [['br_if', '$in', g('$t')]] })
+  strayed[strayed.length - 2][3] = ['loop', '$L', ['block', '$in', ...strayed[strayed.length - 2][3].slice(2, -1)], strayed[strayed.length - 2][3].at(-1)]
+  kept(strayed, 'a loop whose statements stand in a block of its own keeps it')
+  const read = fn(conv); read.splice(read.length - 1, 1, ['f64.add', g('$s'), ['f64x2.extract_lane', 0, g('$g')]])
+  kept(read, 'a read of the local past the loop keeps it')
+})
+
+test('packRawLanes: a gathered cell is widened in its lanes at the levels that lift', () => {
+  // (bench/pixel.mjs's loop at a smaller size: cells read through a map of the columns, a colour of two theme entries)
+  const src = `let W = 0, H = 0
+    let colMap, rowMap, shade, heat, px
+    let th = new Float64Array(6)
+    export let init = (wild) => {
+      W = 31; H = 9
+      colMap = new Int32Array(31); rowMap = new Int32Array(9)
+      shade = new Int32Array(128); heat = new Float32Array(128); px = new Uint32Array(31 * 9)
+      for (let x = 0; x < 31; x++) colMap[x] = x >> 1
+      for (let y = 0; y < 9; y++) rowMap[y] = y >> 1
+      let s = 12345
+      for (let i = 0; i < 128; i++) { s = (s * 1103515245 + 12345) | 0; shade[i] = (s >>> 8) & 255; heat[i] = ((s >>> 16) & 255) / 200 }
+      th[0] = 10; th[1] = 20; th[2] = 30; th[3] = 235; th[4] = 215; th[5] = 195
+      if (wild === 1) { th[3] = 1e12; th[4] = -3e9; heat[5] = Infinity; heat[17] = NaN; heat[30] = -Infinity; shade[9] = -2147483648 }
+    }
+    export let frame = () => {
+      let y = 0
+      while (y < H) {
+        let brow = rowMap[y] * 16
+        let x = 0
+        while (x < W) {
+          let c = brow + colMap[x]
+          let v = shade[c] / 255.0 + heat[c]
+          if (v > 1.0) v = 1.0
+          let r = (th[0] + (th[3] - th[0]) * v) | 0
+          let g = (th[1] + (th[4] - th[1]) * v) | 0
+          let b = (th[2] + (th[5] - th[2]) * v) | 0
+          px[y * W + x] = (255 << 24) | (b << 16) | (g << 8) | r
+          x++
+        }
+        y++
+      }
+      let h = 0
+      for (let i = 0; i < 31 * 9; i++) h = (Math.imul(h, 31) + px[i]) | 0
+      return h
+    }`
+  const want = oracle(src)
+  for (const optimize of ownedLevels('speed', 2, 3)) {
+    const m = run(src, { optimize })
+    for (const wild of [0, 1]) { m.init(wild); want.init(wild); is(m.frame(), want.frame(), `O${optimize} wild ${wild}`) }
+  }
+  if (onKernel()) return
+  const lanes = (optimize) => /f64x2\.(convert_low_i32x4_s|promote_low_f32x4)/.test(String(compile(src, { wat: true, optimize })))
+  ok(lanes('speed'), 'the cells are widened in lanes at speed')
+  ok(!lanes({ level: 'speed', packRawLanes: false }), 'packRawLanes: false keeps the scalar widening')
 })
 
 // x64 V8 lowers a byte or halfword mask to a zero extension; over `x ^ y` it extends a register into
