@@ -301,3 +301,49 @@ test('keep: a box made of a word and read back is the word, to the address reade
   ok(key(boxed('0x7FFB000100000008', '4294967295')) !== key(p), 'bits in the low word: another word')
   ok(key(boxed('0x7FFB000100000000', '4294967280')) !== key(p), 'a mask that cuts the low word: another word')
 })
+
+// What keeps a location in memory, on WAT: a second width at its bytes, a way out by a table, a
+// memory other threads write.
+test('keep: on WAT, not at two widths, not past a br_table out, not in a shared memory', () => {
+  const text = `(module (memory 1)
+    (func $widths (param $p i32) (param $n i32) (result i32) (local $i i32) (local $w i32)
+      (loop $L
+        (f64.store (local.get $p) (f64.add (f64.load (local.get $p)) (f64.const 1)))
+        (local.set $w (i32.add (local.get $w) (i32.load offset=4 (local.get $p))))
+        (br_if $L (i32.lt_s (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n))))
+      (local.get $w))
+    (func $table (param $p i32) (param $k i32)
+      (block $a (block $b (loop $L
+        (f64.store (local.get $p) (f64.add (f64.load (local.get $p)) (f64.const 1)))
+        (br_table $L $a $b (local.get $k))))))
+    (func $plain (param $p i32) (param $n i32) (local $i i32)
+      (loop $L
+        (f64.store (local.get $p) (f64.add (f64.load (local.get $p)) (f64.const 1)))
+        (br_if $L (i32.lt_s (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n))))))`
+  const fns = (m) => m.filter(n => Array.isArray(n) && n[0] === 'func')
+  const a = parseWat(text), b = parseWat(text)
+  for (const fn of fns(a)) keepLocations(fn)
+  for (const fn of fns(b)) keepLocations(fn, { shared: true })
+  const plain = fns(parseWat(text))
+  fns(a).forEach((fn, k) => is(JSON.stringify(fn) === JSON.stringify(plain[k]), fn[1] !== '$plain', `${fn[1]}: ${fn[1] === '$plain' ? 'kept' : 'as written'}`))
+  fns(b).forEach((fn, k) => is(JSON.stringify(fn), JSON.stringify(plain[k]), `${fn[1]}: as written in a shared memory`))
+})
+
+// An address of the counter's truncation reads the counter, which the loop writes: no location,
+// though the address reader gives the truncation an atom of its own (the store was once kept as one
+// location, its last value written back at the address the counter left; test/unswitch-typed-param.js).
+test('keep: not at an address of a counter the loop converts', () => {
+  const src = `export function f(which, n, empty) {
+  const a = which === 0 ? new Float32Array(empty ? 0 : 4) : which === 1 ? new Float64Array(empty ? 0 : 4) : new BigInt64Array(4)
+  try {
+    for (let i = 0; i < n; i++) a[i] = i === 0 ? -0 : i === 1 ? NaN : i === 2 ? Infinity : -Infinity
+  } catch (e) { return e.name }
+  return [a[0], a[1], a[2], a[3]]
+}`
+  const host = oracle(src).f, show = (v) => Array.isArray(v) ? v.map(x => Object.is(x, -0) ? '-0' : String(x)).join() : String(v)
+  for (const optimize of [ON, ...ownedLevels(0, 2, true)]) {
+    const { f } = run(src, { optimize })
+    for (const which of [0, 1, 2]) for (const n of [0, 1, 4, 5]) for (const empty of [false, true])
+      is(show(f(which, n, empty)), show(host(which, n, empty)), `${JSON.stringify(optimize)} which=${which} n=${n} empty=${empty}`)
+  }
+})

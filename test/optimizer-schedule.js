@@ -695,8 +695,10 @@ test('earlyStores: a store ready before a long computation it does not read goes
     const store = stmts.findIndex(s => s[0] === 'f64.store'), mul = stmts.findIndex(s => JSON.stringify(s).includes('f64.mul'))
     return store < mul
   }
-  ok(ahead('speed'), 'the first state store goes ahead of the first output')
-  ok(!ahead({ level: 'speed', earlyStores: false }), 'earlyStores: false keeps it after')
+  // (the speed tier keeps this state in locals across the sample loop, optimize/keep-locations.js, and
+  // stores none of it there: the order of the stores is read with that pass off)
+  ok(ahead({ level: 'speed', keepLocations: false }), 'the first state store goes ahead of the first output')
+  ok(!ahead({ level: 'speed', earlyStores: false, keepLocations: false }), 'earlyStores: false keeps it after')
 })
 
 test('leadChains: a cascade computes its output chain ahead of the state updates hanging off it', () => {

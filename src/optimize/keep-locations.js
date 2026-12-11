@@ -147,11 +147,14 @@ function keepLoop(loop, list, at, ctx) {
   for (let k = guard ? 3 : 2; k < loop.length && !some(loop[k], m => BRANCHES.has(m[0])); k++) always(loop[k])
   if (!every.size) return 0
   // every access, in the order the body reaches it
+  // (an address is fixed where it reads nothing the loop writes: `linear` answers a sum for a
+  // number of unknown operands too, a truncation of the counter an atom of its own)
+  const still = (e) => quietScalar(e, false) && !some(e, m => m[0] === 'local.get' ? written.has(m[1]) : m[0] === 'global.get' && set.has(m[1]))
   const sites = []
   some(loop, n => {
     const m = memop(n)
     if (!m) return false
-    const lin = quietScalar(m.addr, false) ? linear(m.addr, look) : null
+    const lin = still(m.addr) ? linear(m.addr, look) : null
     sites.push({ node: n, m, acc: accessAt(m, lin, n.mem), fixed: !!lin, root: undefined })
     return false
   })
