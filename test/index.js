@@ -107,6 +107,7 @@ const TESTS = [
   'optimizer-word-numbers',
   'optimizer-nan-canon',
   'optimizer-schedule',
+  'optimizer-keep',
   'optimizer-cursors',
   'wrap-branches',
   'optimizer-typed-bounds',
@@ -490,7 +491,7 @@ const KERNEL_EXCLUDE = new Set(['imports', 'external', 'cli', 'options', 'web-sm
   'effects', // the effects summary and the passes that ask it, called in the host on hand-written IR
   'eager-stdlib-parity', 'refactor-oracle',   // native harnesses: opts._eagerStdlib passthrough and scripts/refactor-oracle.mjs drive the Node compile() directly
   'simd', 'slot-hazards', 'struct-inline',
-  'optimizer-words', 'optimizer-licm', 'optimizer-unroll', 'optimizer-devirt', 'optimizer-promote', 'optimizer-induction', 'optimizer-passes', 'optimizer-inline', 'optimizer-branches', 'optimizer-versioning', 'optimizer-word-numbers', 'optimizer-nan-canon', 'optimizer-schedule', 'optimizer-cursors', 'optimizer-typed-bounds', 'optimizer-array-reads', 'optimizer-array-bounds',
+  'optimizer-words', 'optimizer-licm', 'optimizer-unroll', 'optimizer-devirt', 'optimizer-promote', 'optimizer-induction', 'optimizer-passes', 'optimizer-inline', 'optimizer-branches', 'optimizer-versioning', 'optimizer-word-numbers', 'optimizer-nan-canon', 'optimizer-schedule', 'optimizer-keep', 'optimizer-cursors', 'optimizer-typed-bounds', 'optimizer-array-reads', 'optimizer-array-bounds',
   ])
   // Files whose compile inputs are the same on every leg — measured, not assumed: each was run
   // under the default, opt0, opt3 and wasi legs with every in-process compile hashed (source

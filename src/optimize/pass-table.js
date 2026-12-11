@@ -134,6 +134,9 @@ export const PASSES = [
   P('propagateConstants', 'func', 'propagateConstants', {
     after: [['forwardStores', 'the temporaries its forwarded loads read'], ['specializeLoops', 'each copy\'s own'], ['narrowInts', 'the constants of the integer registers']] }),
   P('settledTests', 'func', 'settledTests', { after: [['combineGuards', 'over the guards every pass above left'], ['specializeLoops', 'the same']] }),
+  P('keepLocations', 'func', '+keepLocations', {
+    after: [['vectorizeLaneLocal', 'the lifts read a loop\'s accesses as written'], ['specializeLoops', 'each copy keeps its own'], ['reuseLoads', 'a load an earlier one read is gone first']],
+    takes: 'freshTypedGlobals shared', reads: 'mem', lost: 'mem', why: 'the loops as the loop passes leave them, the allocations they read still told apart' }),
   // The loop passes above read a loop as the emitter wrote it: the lane lifts its arithmetic in
   // place, specializeLoops the values it reads (a copy that assumes `channels` an integer has
   // nothing to assume once the tests of `channels` left the loop: decode-qoa ran 1.17x slower),

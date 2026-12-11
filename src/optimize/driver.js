@@ -24,6 +24,7 @@ import {
 import { hoistInvariantPtrOffset, splitLoopPrivateScratch, hoistInvariantLoop, narrowLoopBound } from './licm.js'
 import { promoteGlobals, settledGlobal } from './globals.js'
 import { promoteCells } from './cells.js'
+import { keepLocations } from './keep-locations.js'
 import { unswitchTypedParamLoop, unswitchStringRepLoop } from './unswitch.js'
 import { foldGuardedUpdates } from './guarded-update.js'
 import { hoistTypedDecode } from './typed-decode.js'
@@ -136,6 +137,8 @@ export const RUN = [
   ['propagateConstants', (fn) => numberValues(fn, CONSTANT)],
   // One a dominating test settled goes.
   ['settledTests', (fn) => dropSettledTests(fn)],
+  // (a location a loop stores at an address it does not change, overlapped by no other access: a local across the loop)
+  ['keepLocations', (fn, cfg, facts) => keepLocations(fn, facts)],
   // Preserve source-unrolled SSA scratch before propagation sinks its single
   // definition into a local.tee. The transform is gated while it matures.
   ['splitLoopPrivateScratch', (fn, cfg, facts) => splitLoopPrivateScratch(fn, facts)],

@@ -193,7 +193,7 @@ const NUMERIC_INDEX = /^(i32|i64)\.trunc(_sat)?_f64_[su]$/, TEST_OP = /^[if](32|
 // typed-array parameters every caller passes fresh (plan/literals.js
 // analyzeParamDistinctness) and the module bindings that only hold buffers of
 // their own (analyzeFreshTypedGlobals, `freshGlobals`), keyed `global $name`.
-const distinctBases = (fn, freshGlobals) => {
+export const distinctBases = (fn, freshGlobals) => {
   const params = fn.distinctParams || null
   if (!freshGlobals) return params
   // (asked a name at a time: the list of a program's arrays is no fact of a function that names none of them)
@@ -204,7 +204,7 @@ const distinctBases = (fn, freshGlobals) => {
 // locals. Closed numeric recurrences (constants and their own prior value only)
 // contribute no buffer root. Other multi-def locals, loads, calls and globals
 // have unknown origins and block alias-based motion.
-function buildBaseParamOf(fn, bodyStart, distinctParams, freshGlobals) {
+export function buildBaseParamOf(fn, bodyStart, distinctParams, freshGlobals) {
   if (!distinctParams) return () => null
   const paramNames = new Set()
   for (let i = 2; i < bodyStart; i++)

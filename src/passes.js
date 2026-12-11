@@ -202,6 +202,7 @@ export const TUNING_KEYS = [
   'leadGathers',              // a loop over items that searches from a slot it gathers reads the next item's slot a round ahead (optimize/lead-gathers.js, speed tier)
   'carryStores',              // a round's last store to an address its next round reads first passes the value through a local (optimize/carry-stores.js, speed tier)
   'sinkStores',               // a loop's every-round store to a slot nothing in it reads is a local, stored as the loop leaves (optimize/sink-stores.js, speed tier)
+  'keepLocations',            // a location a loop stores at an address it does not change, overlapped by no other access, is a local across the loop (optimize/keep-locations.js, speed tier)
   'skipLatches',              // a test that skips a loop's inner scan runs the rest of the round in a copy of its own (optimize/skip-latches.js, speed tier)
   'guardExtremes',            // a loop's running minimum or maximum is taken after the loop where the round's test says it changes (optimize/extreme-guards.js, speed tier)
   'relaxExtremes',            // a round's lane minima and maxima take the relaxed operators, tested once where the engine's are not IEEE's (optimize/relaxed-extremes.js, speed tier)

@@ -33,3 +33,18 @@ export function fitting(optional, carried, uses) {
   const room = Math.max(0, FP_REGISTERS - FP_RESERVE - carried)
   return new Set(optional.map((v, i) => [v, uses(v), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).slice(0, room).map(([v]) => v))
 }
+
+/**
+ * How many memory locations a loop both loads and stores it keeps in locals
+ * (optimize/keep-locations.js): every one where it has at most CARRIED_ALL,
+ * else the first CARRIED_FIRST the body reaches. Each is a value the loop
+ * carries, on a chain every iteration waits on. Measured on one kernel family,
+ * a cascade of second-order sections, four locations a section
+ * (bench/_loops/promote.mjs, ns a sample, the state in arrays against in
+ * locals): four sections (16) gain on a Xeon 8573C (5.98 / 4.37), an EPYC 7763
+ * (7.6 / 6.08) and an Apple M4 Max (6.0 / 3.74); at eight sections on the EPYC
+ * all 32 lose (18.0 against 22.83), the first 8, 12 and 16 run 17.4, 17.2 and
+ * 19.0. The same count binds integer locations, unmeasured.
+ */
+export const CARRIED_ALL = 16
+export const CARRIED_FIRST = 12
