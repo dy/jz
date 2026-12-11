@@ -45,7 +45,14 @@ export function fitting(optional, carried, uses) {
  * locals): four sections (16) gain on a Xeon 8573C (5.98 / 4.37), an EPYC 7763
  * (7.6 / 6.08) and an Apple M4 Max (6.0 / 3.74); at eight sections on the EPYC
  * all 32 lose (18.0 against 22.83), the first 8, 12 and 16 run 17.4, 17.2 and
- * 19.0. The same count binds integer locations, unmeasured.
+ * 19.0. Kept by the pass, the first twelve of a cascade written out section by
+ * section ran 1.08 times main's time on that EPYC at six and at eight sections,
+ * and 0.94 where the sections stand in a loop; the first eight ran 0.91 to 0.92
+ * of main's on an EPYC 9V45 and 1.02 on a Xeon 6975P-C written out, 0.88 and
+ * 0.97 in the loop (the 7763 was not drawn for eight). So eight: the fewer
+ * kept, the less a file of fifteen registers is asked. The same counts bind
+ * integer locations: a ring's write index among 4 and among 16 in an
+ * Int32Array ran 0.87 and 0.74 of main's time on the 7763.
  */
 export const CARRIED_ALL = 16
-export const CARRIED_FIRST = 12
+export const CARRIED_FIRST = 8
