@@ -118,7 +118,7 @@ export function tryGatherMap(bl, fnLocals, freshIdRef) {
       // (the tee a conversion reads its operand through is the conversion's own, its write dropped)
       let tee = null
       walkAst(n, { enter: c => { if (c[0] === 'local.tee' && c[2] === inner) tee = c[1] } })
-      if (!tee || V.has(tee) && !p.arm && reads(body, tee) === reads(n, tee)) {
+      if (!tee || V.has(tee) && !p.arm && body.reduce((k, s) => k + reads(s, tee), 0) === reads(n, tee)) {
         if (!lane(inner, 'f64', p)) return false
         p.bridges.push([n, op === 'if' ? 'call' : op, inner])
         return true
@@ -169,7 +169,7 @@ export function tryGatherMap(bl, fnLocals, freshIdRef) {
   const addresses = new Map()
   let loads = 0, astray = false
   const based = a => {
-    if (a?.[0] === 'local.tee') a = a[2]
+    if (isArr(a) && a[0] === 'local.tee') a = a[2]
     if (isLocalGet(a) && addresses.has(a[1])) a = addresses.get(a[1])
     return isArr(a) && a[0] === 'i32.add' && isLocalGet(a[1]) && !variant(a[1][1])
   }
@@ -184,8 +184,8 @@ export function tryGatherMap(bl, fnLocals, freshIdRef) {
       if (k > at || !based(c[c.length - 1])) astray = true
       loads++
     } })
-    const v = s[0] === 'local.set' ? s[2] : null, a = v && LOAD_OPS[v[0]] ? v[v.length - 1] : null
-    if (a?.[0] === 'local.tee' && a[2]?.[0] === 'i32.add' && isLocalGet(a[2][1]) && !variant(a[2][1][1]))
+    const v = s[0] === 'local.set' ? s[2] : null, a = isArr(v) && LOAD_OPS[v[0]] ? v[v.length - 1] : null
+    if (isArr(a) && a[0] === 'local.tee' && isArr(a[2]) && a[2][0] === 'i32.add' && isLocalGet(a[2][1]) && !variant(a[2][1][1]))
       addresses.set(a[1], a[2])
   }
   if (astray || !loads) return null
