@@ -2461,3 +2461,15 @@ d7731893c fz2  type/loop-unroll.js `laneKernel`, static.js, type.js, test/optimi
           s3       local and origin/probe/loops/s3: the step S3, one WAT interval engine. HELD on watr 5.13.9,
                    cut locally in the watr repository (7a76c6d, tag v5.13.9), not pushed, not published.
 ```
+
+## Branches of the land-c93 landing (2026-12-11)
+
+```
+4c3dabfb9 lc1      optimize/lead-chains.js `uses`; test/optimizer-schedule.js. Pushed as origin/probe/loops/lc1.
+79d1ed893 del2     optimize/licm.js cseScalarLoad, analyze/ptr-eligibility.js cseSafeLoadBases, their plumbing: deleted.
+c1a46fba0 del2     src/passes.js: three names nothing read; test/passes.js, the converse of the registry's rule.
+ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loops/c93. Deleted with their worktrees.
+          s3       local, rebased on the land-c92 head (044d0717d; one hunk of int-range.js met land-c92's, both kept):
+                   the step S3, one WAT interval engine. Its focused files pass against the fixed watr. HELD on
+                   watr 5.13.9: cut locally in the watr repository (7a76c6d, tag v5.13.9), not pushed, not published.
+```

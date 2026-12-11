@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lead a cascade's outputs where its coefficients are read from memory (src/optimize/lead-chains.js): sosfilter runs 0.89 of its time on a Xeon 8573C, 0.92 on an EPYC 9V74, 1.05 on an EPYC 7763.
+- Removed `cseScalarLoad` and its whitelist analysis (347 lines): no build of the corpus or the examples differs without it.
 - Bound a loop's counter by a length declared one loop out (src/optimize/int-range.js): decode-qoa runs 0.92 of its time on a Xeon 8573C and 0.95 on an EPYC 7763; pcmconvert and upfirdn 1.04 on the EPYC.
 - The landing check runs each bench case once at the size tier, at level 2 and at the speed tier and holds them to one checksum (scripts/bench-bytes.mjs).
 - A `{}` assigned to a property of a function or a class and written by key reads back what was stored (module/object.js): a computed read missed it at level 0, level 2 and the size tier, which broke web-audio-api's oscillator there.

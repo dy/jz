@@ -9001,6 +9001,47 @@ A slice loop's `57 - 3 * i` under `n = Math.min(20, samples - s)`, the length de
 
 On `7324a41db` (the three commits as tested; the head differs by the lane's record, bench/heldout.json alone). By hand: the landing check green against main (the quick tier 829 CPU seconds at the default level, 935 armed at level 3: the first form failed both budgets); test/ranges-population.js and test/int-narrow.js 177 pass; the reviewer's 750 generated programs answer as before at every level; the whole core suite 8,101 pass by the agent's run. CI on the pushed head (origin/probe/loops/qoa1): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green.
 
+## The land-c93 landing: a cascade's outputs lead again; the pass with no use taken out, and three names nothing read (2026-12-11)
+
+Four commits, the integrator's, on `c3d95826d` (the lane's record on the land-c92 head): `4c3dabfb9`, `79d1ed893`, `c1a46fba0`, `ac1dfa246`. Phase 11 (sosfilter, the fifth of the six gaps the reference run left against the wasm producers) and the proposal's debloat, by the owner's word of 2026-12-10 on the six passes land-c86's record gave as having no pin and no reach anywhere: delete where there is no use.
+
+### What it was
+
+**Land-c86's sentence was wrong for five of the six: three were measured through switches nothing reads.** `forwardConditions`, `hoistSiteReceivers` and `adoptLoopCounters` stand in the pass list by name and run whatever the name is set to: plan/index.js runs their sweeps unconditionally. The run of each pass switched off said nothing of them. Run with the sweep itself taken out, over the bench cases at both tiers and the example kernels at speed: adoptLoopCounters moves jessie; forwardConditions moves trace, stdlib-dists and stdlib-special; hoistSiteReceivers moves watr and webaudio. Of the other three, `hoistConstLit` moves a float array literal declared in a loop and a nested literal (shapes the corpus does not hold), `inplaceStore` moves a store of a fresh object into an array's element, and `forwardChecked` was landed for examples/sandpile, which the bench's timing does not run. One had no use.
+
+**And one pass had stopped meeting its own case.** Reading the speed tier's flags of land-c89's record the same way: sosfilter built the same with `leadChains` off, the case the pass was written for (2026-10-25, 0.89 to 0.95 of its time by its header). Its coefficients were locals then and are loads from their records now, and the pass ordered every load before the store that closes the run: each state update, holding a load, was a need of that store, nothing hung off the chain, and the run stayed as written.
+
+### What landed
+
+- **What a link needs is counted along the values that reach it** (optimize/lead-chains.js `uses`): a local's read after its write, a load after a store. The orders that carry no value (a load ahead of a later store, a name's last write after the reads of the value it replaces) still hold every placement and no longer make a statement a need of a link. test/optimizer-schedule.js: the pass's own cascade with its coefficients read from memory, and a source whose coefficients sit in a typed array; both fail on the parent.
+- **optimize/licm.js `cseScalarLoad` and analyze/ptr-eligibility.js `cseSafeLoadBases` are deleted** (347 lines of src): the sharing of a record's repeated loads over straight-line code, on a whitelist of bases computed for every function of every compile. With it off no byte moves over the bench cases at the speed and size tiers (210 builds), the 68 example kernels at speed, or its own documented shapes at four levels; compiling eight of the largest cases it was called 3,227 times, six functions carried a base and none shared a load. Its test of exclusive arms stays, for every pass that shares loads.
+- **The three names come off the pass list**, and test/passes.js holds the converse of the registry's rule: every registered name is read by a switch (a member of a config, or a gate of the two pass tables). It fails with one of the names put back.
+- test/bench.js: the gate's note on sosfilter states this head's measurements.
+
+### Measured
+
+- Bytes: four cases move at speed, none at size: sosfilter 15,027 to 15,001; fft, fftplan and provenance the same size in another order. The deletion moves no byte.
+- **sosfilter on x64**, seven paired rounds against the parent, each processor's runs apart:
+
+  | processor | of its time | of clang's wasm, before and after | runs |
+  |---|---|---|---|
+  | Xeon Platinum 8573C | 0.893 | 1.044, 0.933 | 48688915933 |
+  | EPYC 9V74 | 0.918, 0.918, 0.919 | 0.825, 0.758 | 48686650676, 48688904110, 48688908307 |
+  | EPYC 7763 | **1.050, 1.051** | 0.818, 0.860 | 48686654368, 48688912206 |
+
+  On the 7763 the order costs 5%, every round (1.037 to 1.053); land-c84's record has the same processor ranking the cascade's spellings against the three others. jz leads clang's wasm on each of the three after it. The Xeon 8370C, where the reference run read 1.094, and the EPYC 9V45 were not drawn.
+- fft 1.007 and 1.001, fftplan 0.997 and 1.005, provenance 0.998 and 1.000 (the 9V74 and the 7763).
+
+### Not done
+
+- `maskOperands` no longer meets crc32, the case it was landed for: the mask sits over a tee of the carried key now. One case reaches it (decode-tta, 0.998). Kept, not looked into.
+- `inplaceStore`: on `a[i & 1] = { x: i }` the size build is 1,561 bytes with it and 636 without (it pulls the durable snapshot and the forwarders). What it buys in time and memory there is not measured.
+- The sweeps of the three names have no switch: a build cannot take one out. They are measured by taking the call out.
+
+### The check
+
+On `a06a72dff` (the four commits as tested; the head differs by the lane's record, bench/heldout.json alone). By hand: the whole core suite 8,104 pass; no listing moved; the landing check's legs pass (lint, audit, the quick tier at both levels, the touched files on both hosts, the bytes against main at three tiers to one checksum), and it is red on one CPU budget: the armed quick tier at 1,056 of 1,008 CPU seconds at six processes under a load average of 9 to 18 that is not this session's, where main's own run of the leg beside it took 977 and 1,189 and the branch's 1,162. CI on the pushed head (origin/probe/loops/c93): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. The first commit's own battery (origin/probe/loops/lc1): `test` 33 of 34, `claims` red by its standing cause; self-compile 13 of 13. Main's battery on the land-c92 head: `test` 33 of 34 the same way, self-compile 13 of 13, test262 8 of 8, examples-perf green; the contact (48686572564) has the 29 programs answering, awfy 1.784, clbg 0.614, clbg-2 2.800 (havlak 3.92 where 3.40: jz 306 ms where 310, V8 80.6 where 91.6).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
