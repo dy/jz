@@ -178,7 +178,8 @@ function keepLoop(loop, list, at, ctx) {
   const chosen = []
   for (const float of [true, false]) {
     const same = kept.filter(g => (g.type[0] === 'f') === float)
-    for (const g of same.length > CARRIED_ALL ? same.slice(0, CARRIED_FIRST) : same) chosen.push(g)
+    const taken = same.length > CARRIED_ALL ? same.slice(0, CARRIED_FIRST) : same
+    for (const g of taken) chosen.push(g)
   }
   // the ways out: each branch further out and each return, a statement each
   const exits = []
