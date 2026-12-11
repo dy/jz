@@ -369,7 +369,8 @@ test('SIMD gather map: a gathered word in an i32 lane, and an f64 store, answer 
     }
   }
   if (onKernel()) return
-  ok(lanesIn(LEAF_WORD, 'words', 'speed'), 'the word store is lifted')
+  // (one word packed, its lanes stored: the packing weighs what the lanes do, gather-map.js CROSS)
+  ok(!lanesIn(LEAF_WORD, 'words', 'speed'), 'a word packed and stored with no more work in its lanes than the packing stays scalar')
   const f = funcWat(compile(LEAF_WORD, { optimize: 'speed', wat: true }), 'floats')
   ok(f.includes('f64x2.replace_lane') && f.includes('f64x2.sqrt') && f.includes('v128.store'), 'the f64 store is lifted, its gathers packed')
 })

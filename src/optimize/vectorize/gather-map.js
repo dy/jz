@@ -26,7 +26,7 @@
 // order) orders its loads against the store as it orders every lift's.
 import { cloneNode, walkAst } from '../../ast.js'
 import { affineAddr, collectWrites, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
-import { isProfitable } from './cost-model.js'
+import { isProfitable, liftWeight } from './cost-model.js'
 import { CONVERT_LANES, LANE_COMPARE, LANE_INFO, LANE_PURE, LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { intPairLanes, laneWords, liftCtx, liftExprV, liftStmt, peelNarrowConv, refusedFor } from './lift.js'
 import { isArr } from './node-utils.js'
@@ -37,6 +37,8 @@ import { simdLoop, simdBound } from './scaffold.js'
 const STORE = { 'f64.store': ['f64', 8], 'f32.store': ['f64', 4], 'i32.store': ['i32', 4] }
 const PLAIN = new Set(['block', 'result', 'if', 'then', 'else', 'select', 'drop', 'global.get'])
 const PACK = { f64: ['f64x2.splat', 'f64x2.replace_lane'], i32: ['i32x4.splat', 'i32x4.replace_lane'] }
+// what a word's way between the general and the vector registers weighs, in the cost model's operations
+const CROSS = 3
 // the bytes of an element a load reads
 const BYTES = { 'i32.load8_s': 1, 'i32.load8_u': 1, 'i32.load16_s': 2, 'i32.load16_u': 2, 'i32.load': 4, 'f32.load': 4, 'f64.load': 8 }
 
@@ -254,6 +256,12 @@ export function tryGatherMap(bl, fnLocals, freshIdRef) {
   // (a pass is weighed where every lane lies in the word: the exact conversion lane by lane is
   // the path of a value past it, NaN or infinite)
   const common = n => !isArr(n) ? n : tests.has(n) ? n[3][1] : n.map(common)
+  // The lanes must do more than their packing costs. A value packed is two operations; a word
+  // crosses from the general registers to the vector ones on its way in, and stored, back out
+  // (CROSS each). examples/dithering's threshold loop (one word packed, two shifts and three ors
+  // in lanes, the words stored) ran 1.23 times its scalar time lifted (an M4 Max, a frame).
+  const packing = packs.reduce((w, p) => w + 2 + (p[1] === 'i32' ? 2 * CROSS : 0), 1) + (store[0] === 'i32.store' ? 1 + CROSS : 0)
+  if (liftWeight(lifted.map(common)) <= packing) return refusedFor('cost')
   if (!isProfitable(bl.body, packed.map(common), 2)) return refusedFor('cost')
   const id = freshIdRef.next++, limit = `$__simd_bound${id}`
   const boundSetup = ['local.set', limit, simdBound(incVar, bound, 2)]
