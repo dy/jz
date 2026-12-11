@@ -35,6 +35,17 @@ const stateOnly = (ns, co, st) => `${stages(ns).map(k => `let x1_${k} = ${st}[${
     out[i] = v }
   ${stages(ns).map(k => `${st}[${k * 4}] = x1_${k}; ${st}[${k * 4 + 1}] = x2_${k}; ${st}[${k * 4 + 2}] = y1_${k}; ${st}[${k * 4 + 3}] = y2_${k}`).join('\n  ')}
   return out[N - 1]`
+// the state of the first `kept` sections in locals, the rest and every coefficient in their arrays
+const stateFirst = (ns, kept, co, st) => `${stages(kept).map(k => `let x1_${k} = ${st}[${k * 4}], x2_${k} = ${st}[${k * 4 + 1}], y1_${k} = ${st}[${k * 4 + 2}], y2_${k} = ${st}[${k * 4 + 3}]`).join('\n  ')}
+  for (let i = 0; i < N; i++) { let v = x[i]
+    ${stages(ns).map(k => k < kept
+      ? `{ const y = ${co}[${k * 5}] * v + ${co}[${k * 5 + 1}] * x1_${k} + ${co}[${k * 5 + 2}] * x2_${k} - ${co}[${k * 5 + 3}] * y1_${k} - ${co}[${k * 5 + 4}] * y2_${k}; x2_${k} = x1_${k}; x1_${k} = v; y2_${k} = y1_${k}; y1_${k} = y; v = y }`
+      : `{ const x1 = ${st}[${k * 4}], x2 = ${st}[${k * 4 + 1}], y1 = ${st}[${k * 4 + 2}], y2 = ${st}[${k * 4 + 3}]
+      const y = ${co}[${k * 5}] * v + ${co}[${k * 5 + 1}] * x1 + ${co}[${k * 5 + 2}] * x2 - ${co}[${k * 5 + 3}] * y1 - ${co}[${k * 5 + 4}] * y2
+      ${st}[${k * 4}] = v; ${st}[${k * 4 + 1}] = x1; ${st}[${k * 4 + 2}] = y; ${st}[${k * 4 + 3}] = y1; v = y }`).join('\n    ')}
+    out[i] = v }
+  ${stages(kept).map(k => `${st}[${k * 4}] = x1_${k}; ${st}[${k * 4 + 1}] = x2_${k}; ${st}[${k * 4 + 2}] = y1_${k}; ${st}[${k * 4 + 3}] = y2_${k}`).join('\n  ')}
+  return out[N - 1]`
 export default {
   n: 4096, reps: 600,
   pre: `const N = 4096
@@ -50,5 +61,12 @@ export let init = () => {
     [`${name}, the coefficients in locals`, coeffsOnly(ns, 'c8', 's8')],
     [`${name}, the state in locals`, stateOnly(ns, 'c8', 's8')],
     [`${name}, both in locals`, locals(ns, 'c8', 's8')],
+  ]).concat([
+    ['eight sections written out, state and coefficients in arrays', stateFirst(8, 0, 'c8', 's8')],
+    ['eight sections, the state of the first two in locals', stateFirst(8, 2, 'c8', 's8')],
+    ['eight sections, the state of the first three in locals', stateFirst(8, 3, 'c8', 's8')],
+    ['eight sections, the state of the first four in locals', stateFirst(8, 4, 'c8', 's8')],
+    ['six sections written out, state and coefficients in arrays', stateFirst(6, 0, 'c8', 's8')],
+    ['six sections, the state in locals', stateFirst(6, 6, 'c8', 's8')],
   ])),
 }
