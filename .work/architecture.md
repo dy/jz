@@ -9142,6 +9142,40 @@ CI on the pushed branch (origin/probe/loops/pin1), which installs the package fr
 
 The lock's entry was edited by hand (version, resolved, integrity as the registry gives them): `npm install` in the shared tree is the owner's. The main checkout's own `node_modules/watr` stays 5.13.8 until it is run there.
 
+## The land-c97 landing: one interval engine on WAT (step S3) (2026-12-11)
+
+Five commits on `7c656e46e` (the land-c96 head): `8c108f63a`, `2199ba23b`, `d5967d155`, `f0213a106`, `80501d72f`. The first is an agent's hand-back of 2026-12-10, reviewed; the four after it came of that review. Held since then on watr 5.13.9, which land-c96 pinned.
+
+### What it is
+
+The structure step S3 of the proposal the owner ruled on (2026-12-09): the passes after the emitter asked three walkers what a word or a float could hold, each re-deriving what the others knew. Now one answers (optimize/int-range.js), and the word walker and the float flow walker are deleted (optimize/word-ranges.js, 413 lines; optimize/flow-range.js, 136). Their clients ask the engine: const-bases and wide-accumulator its words, the peephole's ToInt32 folds and the vectorizer's map its float tags; unsigned-division and const-bases share one solve, stated in the pass table. The engine gained what the two had and it lacked: unsigned and failed tests, or, xor, unsigned division and remainder of non-negative words, labeled conditionals and depth labels as branch targets, copysign, float remainders, a parameter's range. src is 178 lines shorter (16 files, 485 lines in, 663 out).
+
+The four commits after it:
+
+- A parameter takes its calls' hull in the tags' solve alone. The integer narrowing had narrowed a word from such a hull at the function, where the hull may be NaN, and taken the 32-bit truncation; the tail, which reads the body the call was inlined into, proves a NaN-free integer and takes the rounding add. worley at speed is main's bytes again (the first form ran it 1.113 times main's time on x64).
+- bench/_loops/toint.mjs: ToInt32 where the intervals prove the range, each form in a hash chain no lane lift takes.
+- The walk follows a branch to a conditional's own label; the copy of such a loop still asks a local set past it.
+- Less is kept of each solve. The compiler built by itself frees nothing within a compile, and at level 1 its peephole's tags solved 1,359 functions in 9,975 walks over 30 million nodes, two lists a node a walk among them. Where the integer narrowing is off, the tags take one walk.
+
+### What moves, and what it costs
+
+Against the land-c96 head, 45 of the bench's cases and 30 of the 68 example kernels move bytes at speed (the tools directory, a hash of each). Every one of the 45 timed on x64, seven rounds of each build in turn:
+
+- bench-probe 48773424074 (EPYC 9V45), 22 cases: from 0.973 of the base's time (decode-qoa) to 1.023 (decode-wav, 412 µs against 399), lz 1.020; the other nineteen within 2%.
+- bench-probe 48773428123 (EPYC 7763), 23 cases: from 0.990 (munsell) to 1.017 (noise); the other twenty-one within 1%.
+
+Compile time, the least of four rounds of each tree in turn on an M4 Max (load average 4 to 8): threescene 0.956 of the base's, decode-alac 0.982, webaudio 1.001 (43.5 s both). Two earlier readings on a loaded machine gave webaudio 1.04 and 1.16 and threescene 1.06 and 1.11: the machine's, not the branch's.
+
+The gallery on the pushed branch (examples-perf 48768838816, a Xeon 6975P-C): 1.43 of JS over 66 pages, 58 faster; main's last run on that model 1.42 and 57.
+
+### The check
+
+By hand, on the branch rebased over land-c95 with the pin: the core leg 8,109 pass. The landing check against `7c656e46e` at six jobs: every leg passed but the byte leg's CPU budget, 1,729 CPU s of 1,480 with the machine at a load average of 21 from an agent's suites; that leg run alone on the quiet machine took 676. The leg reads 46 cases moved, the corpus 833 bytes smaller at size and 6,167 at speed. CI on the pushed branch (origin/probe/loops/s3 at 2a44091b6, the same source): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8; examples-perf green.
+
+### Not done
+
+- S4 to S7 of the proposal. Of the other interval walks the inventory named, skip-latches' bounds is not among the files this changes; the AST-side walk (the emitter's range marks) is of another IR and stays.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
