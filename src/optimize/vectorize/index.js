@@ -222,7 +222,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // back edge). `exact`, the scan the legality asks (legality.js): an `if`'s
   // other arm is no continuation of the arm taken, and a write on both arms
   // of an `if` kills past it. The recognizers' own declines read the coarser
-  // scan they were measured against, so no loop they decline today lifts.
+  // scan they were measured against, so no loop they decline today lifts; the
+  // pairing, a lift of no lane, reads the exact one.
   function liveOutOf(chain, exact) {
     const live = new Set()
     const scan = (n, kills) => {
@@ -406,8 +407,11 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // compares with a lift's, and they are asked where no lowering lifts the loop or a
       // loop inside it.
       if (!r && !inner.length) { r = tryPrefilter(canonical, fnLocals, freshIdRef); if (r && !(localsHold(r, node, liveAfter) && countsSigned(r, node))) r = null }
-      // Not a lane lift: two items' inner loops run side by side (pair-iterations.js).
-      const paired = r || inner.length ? null : legal(tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, pairIterations), node, liveAfter, env)
+      // Not a lane lift: two items' inner loops run side by side (pair-iterations.js). Which
+      // locals are live past the loop it asks of the scan its legality reads: a local every
+      // item sets on both arms of an `if` before reading it (an inlined helper's early return)
+      // is not.
+      const paired = r || inner.length ? null : legal(tryPairIterations(node, fnLocals, freshIdRef, op, liveAfter, pairIterations), node, liveAfter, env)
       // --why-not-simd: a canonical loop-shaped candidate that no SIMD pass took.
       // Reported BEFORE the scalar strength-reduce fallback (which fires on most
       // affine loops and would otherwise mask "didn't vectorize"). Diagnostic only.

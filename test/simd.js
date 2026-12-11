@@ -4213,6 +4213,75 @@ test('paired items - a loop in a condition is no inner loop; one in an else arm 
   }
 })
 
+test('paired items - a local written on both arms of a test, then read, is the item\'s own', () => {
+  // (each item writes `s` before it reads it: the next row's items do not read this one's. An
+  // inlined helper's early return is this shape, its result local set on both arms)
+  const src = pairKern(`let s
+        if (v > 3.0) s = 0.5; else s = Math.sin(v)
+        v += s`)
+  ok(paired(src), 'the pixel loop is paired')
+  const want = oracle(src)
+  for (const optimize of new Set([...levels(0, 1, 2, 3, 'size'), 'speed'])) {
+    const got = runVec(src, { optimize })
+    for (const [w, h, k] of [[1, 3, 0], [2, 3, 0], [5, 7, -1], [63, 9, 0.3], [64, 48, 0]]) {
+      want.render(k, w, h); got.render(k, w, h)
+      is(got.cs(), want.cs(), `${optimize}: ${w}×${h} k=${k} = JS`)
+    }
+  }
+})
+
+test('paired items - over Number counters, a fixed element of another array opens the pair past one test', () => {
+  // A pixel loop too large for an integral copy keeps its counters Numbers (the store's index a
+  // truncated f64 cursor, `px[j]`), and reads an element of another array at a fixed index
+  // (`seed[1]`, its address set ahead of the loop). The two arrays are two pointers: the pair
+  // opens where they differ, and the loop as written runs where they are one.
+  if (onKernel()) return // Exercise the host IR pass directly.
+  const kernel = `(module (memory (export "memory") 1)
+    (func (export "f") (param $pb f64) (param $qb f64) (param $w f64) (param $h i32)
+      (local $p i32) (local $q i32) (local $e i32) (local $t i32) (local $py i32)
+      (local $qx f64) (local $j f64) (local $x f64) (local $v f64) (local $s f64)
+      (local.set $p (i32.wrap_i64 (i64.reinterpret_f64 (local.get $pb))))
+      (local.set $q (i32.wrap_i64 (i64.reinterpret_f64 (local.get $qb))))
+      (block $yb (loop $yl (br_if $yb (i32.eqz (i32.lt_s (local.get $py) (local.get $h))))
+        (local.set $qx (f64.const 0))
+        (block $ob
+          (local.set $e (i32.add (local.get $q) (i32.const 8)))
+          (loop $ol (br_if $ob (i32.eqz (f64.lt (local.get $qx) (local.get $w))))
+            (local.set $t (local.get $e))
+            (local.set $x (f64.add (local.get $qx) (f64.convert_i32_s (local.get $py))))
+            (local.set $v (f64.const 0))
+            (block $ib (loop $il (br_if $ib (f64.gt (local.get $x) (f64.const 100)))
+              (local.set $x (f64.add (f64.mul (local.get $x) (f64.const 1.5)) (f64.load (local.get $t))))
+              (local.set $v (f64.add (local.get $v) (f64.const 1))) (br $il)))
+            (if (f64.gt (local.get $v) (f64.const 3)) (then (local.set $s (f64.const 0.5))) (else (local.set $s (f64.load (local.get $q)))))
+            (f64.store (i32.add (local.get $p) (i32.shl (i32.wrap_i64 (i64.trunc_sat_f64_s (local.get $j))) (i32.const 3)))
+              (f64.add (local.get $v) (local.get $s)))
+            (local.set $j (f64.add (local.get $j) (f64.const 1)))
+            (local.set $qx (f64.add (local.get $qx) (f64.const 1)))
+            (br $ol)))
+        (local.set $py (i32.add (local.get $py) (i32.const 1)))
+        (br $yl)))))`
+  const scalar = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(parseWat(kernel)))).exports
+  const tree = parseWat(kernel)
+  vectorizeLaneLocal(tree.find(n => Array.isArray(n) && n[0] === 'func'), { pairIterations: true })
+  const text = JSON.stringify(tree)
+  ok(/\$__pi\d+_jl/.test(text), 'paired')
+  ok(/\["i32\.ne",\["local\.get","\$[pq]"\],\["local\.get","\$[pq]"\]\]/.test(text), 'behind the test of the two pointers')
+  const lifted = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(tree))).exports
+  // (a pointer's word in the low half of a Number, as a box carries it)
+  const box = (at) => { const d = new DataView(new ArrayBuffer(8)); d.setUint32(0, at, true); d.setUint32(4, 0x40000000, true); return d.getFloat64(0, true) }
+  for (const [P, Q] of [[0, 4096], [4096, 0], [0, 0]]) for (const [w, h] of [[0, 2], [1, 1], [2, 3], [7, 3], [8, 4]]) {
+    for (const m of [scalar, lifted]) { const f = new Float64Array(m.memory.buffer); f.fill(0); f[Q / 8] = 0.75; f[Q / 8 + 1] = 0.125 }
+    scalar.f(box(P), box(Q), w, h); lifted.f(box(P), box(Q), w, h)
+    is([...new Float64Array(lifted.memory.buffer, 0, 1024)], [...new Float64Array(scalar.memory.buffer, 0, 1024)], `${P === Q ? 'one array' : 'two arrays'}, ${w}×${h}`)
+  }
+  // the element read from the array the loop stores into: one array, whose distance no test of
+  // a Number index decides
+  const own = parseWat(kernel.replace('(i32.add (local.get $q) (i32.const 8))', '(i32.add (local.get $p) (i32.const 8))'))
+  vectorizeLaneLocal(own.find(n => Array.isArray(n) && n[0] === 'func'), { pairIterations: true })
+  ok(!/\$__pi\d+_jl/.test(JSON.stringify(own)), 'one array: not paired')
+})
+
 // Compound-top guard `while (escape && i < MAXIT)` — BOTH conditions in the while head, the ESCAPE
 // FIRST (the natural way to write a mandelbrot).
 const escKernCompound = (W, H, MAXIT, x0, dx, y0, dy) => `

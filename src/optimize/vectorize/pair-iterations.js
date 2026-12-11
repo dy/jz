@@ -152,7 +152,7 @@ function rootsOf(expr, defs, out, depth = 0) {
 /**
  * The paired loop for the outer pixel loop `node` (matched as `op`, see
  * matchOuterPixelLoop), or null. `outsideReads` answers which locals the function
- * reads past the loop.
+ * reads past the loop (the exact scan, index.js liveOutOf).
  */
 export function tryPairIterations(node, fnLocals, freshIdRef, op, outsideReads, enabled) {
   if (!enabled || !op) return null

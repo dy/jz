@@ -75,7 +75,10 @@ const distanceExpr = ({ k, terms }) => {
 // pointer's own offset, a parameter narrowed from one), never inside one, as a view's elements
 // are reached through its descriptor. So two pointers are one array or two, sites at one index
 // need no test (the same element, or none of it), and any others P ≠ Q. The test runs at every
-// entry of the loop, often a short one, so this is the case to reach.
+// entry of the loop, often a short one, so this is the case to reach. A site at a fixed offset
+// of a pointer (`seed[1]`, its address set ahead of the loop) is in that pointer's array as a
+// moving one is, and meets a site of another pointer nowhere if they differ, however the other
+// moves: a store at a Number's truncation, which no window of bytes bounds, among them.
 //
 // Otherwise it comes to bytes. Sites moving at one step S per iteration hold a distance D, read
 // at entry: a strip of L lanes is the scalar loop when D = 0 (one element, in order) or
@@ -108,9 +111,10 @@ function memorySites(loop) {
 
 /** What a loop's addresses stand on. `defs`: one i32 definition ahead of every read (`$cse =
  *  base + (i << 3)`) is that value, as every recognizer reads it. `copies`: a preamble local
- *  computing what an earlier one does, which a recognizer reads as a base of its own. `steps`: a
- *  local written once, by a constant or an invariant, moves by it. `written`: every local
- *  written. */
+ *  computing what an earlier one does, which a recognizer reads as a base of its own. `pre`: a
+ *  local the preamble writes once, by a statement of its own, to its value there; `preWritten`:
+ *  every local the preamble writes. `steps`: a local written once, by a constant or an
+ *  invariant, moves by it. `written`: every local the loop writes. */
 function addressFacts(node, loop, fnLocals) {
   const defs = new Map(), body = loop.slice(2), count = new Map(), held = new Map(), steps = new Map()
   const isWrite = n => (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string' && n.length === 3
@@ -121,15 +125,19 @@ function addressFacts(node, loop, fnLocals) {
     if (st && st.type === 'i32' && (st.by != null ? true : st.op === 'i32.add' && !count.has(st.amount[1]))) steps.set(n[1], st.by != null ? ['i32.const', st.by] : st.amount)
     else if (laneAccess(body, n[1]) === 'write') defs.set(n[1], n[2])
   } })
-  const copies = new Map(defs)
+  const copies = new Map(defs), pre = new Map(), preCount = new Map()
   for (const c of node) {
     if (c === loop) break
-    if (!isArr(c) || c[0] !== 'local.set' || fnLocals.get(c[1]) !== 'i32') continue
+    if (!isArr(c)) continue
+    walkAst(c, { enter: n => { if (isWrite(n)) preCount.set(n[1], (preCount.get(n[1]) || 0) + 1) } })
+    if (c[0] !== 'local.set' || fnLocals.get(c[1]) !== 'i32') continue
+    pre.set(c[1], c[2])
     const key = nodeKey(normTee(c[2])), first = held.get(key)
     if (first) copies.set(c[1], ['local.get', first])
     else held.set(key, c[1])
   }
-  return { defs, copies, steps, written: new Set(count.keys()) }
+  for (const [name, k] of preCount) if (k !== 1) pre.delete(name)
+  return { defs, copies, pre, preWritten: new Set(preCount.keys()), steps, written: new Set(count.keys()) }
 }
 
 /** Whether a local holds the pointer of an array: a parameter known for one, or a local, every
@@ -205,7 +213,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
   const loop = node.find(c => isArr(c) && c[0] === 'loop')
   const sites = loop ? memorySites(loop) : []
   if (!sites.some(s => s.store)) return r
-  const { defs, copies, steps, written } = addressFacts(node, loop, fnLocals)
+  const { defs, copies, pre, preWritten, steps, written } = addressFacts(node, loop, fnLocals)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
   // The statements a lift runs lane by lane, in the loop's order (an outer strip's epilogue):
   // two of their sites on one base meet as the loop meets them.
@@ -249,6 +257,31 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
     const a = resolve(n[1]), b = resolve(n[2])
     return leaf(a) && !invariant(b) ? a : leaf(b) && !invariant(a) ? b : null
   }
+  // The pointer an address is an offset of, where no operand of it moves (`t[0]`, an element
+  // address set ahead of the loop): the address itself, or the one operand of its sum that is
+  // a pointer neither the loop nor its preamble writes, past the definitions of its
+  // temporaries there; the other operand reads no pointer. Its site is in that array as a
+  // moving one is: an access the program runs is within the bounds of its own.
+  const pointer = x => isLocalGet(x) && !written.has(x[1]) && !preWritten.has(x[1]) && pointerOf(x[1])
+  const defOf = n => isArr(n) && n[0] === 'local.tee' && n.length === 3 ? n[2]
+    : isLocalGet(n) ? defs.get(n[1]) ?? (!written.has(n[1]) ? pre.get(n[1]) : undefined) : undefined
+  const readsPointer = (n, depth = 0) => {
+    let hit = false
+    walkAst(n, { enter: c => {
+      if (hit || !isLocalGet(c)) return
+      const d = defOf(c)
+      if (d === undefined ? pointerOf(c[1]) : depth >= 8 || readsPointer(d, depth + 1)) hit = true
+    } })
+    return hit
+  }
+  const pointerAt = (addr, depth = 0) => {
+    let n = addr, k = depth
+    for (let d; k < 8 && !pointer(n) && (d = defOf(n)) !== undefined; k++) n = d
+    if (pointer(n)) return n[1]
+    if (k >= 8 || !isArr(n) || n[0] !== 'i32.add' || n.length !== 3) return null
+    const a = pointerAt(n[1], k + 1), b = pointerAt(n[2], k + 1)
+    return a && !b && !readsPointer(n[2]) ? a : b && !a && !readsPointer(n[1]) ? b : null
+  }
   const key = n => n && nodeKey(n)
   for (const s of sites) {
     s.at = expand(s.addr)
@@ -257,7 +290,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
     const base = baseOf(s.ptr, copies)
     s.same = key(base)
     // (a pointer: two are one array or two)
-    s.base = isLocalGet(base) && pointerOf(base[1]) ? base[1] : null
+    s.base = isLocalGet(base) && pointerOf(base[1]) ? base[1] : base == null && s.motion === 0 ? pointerAt(s.ptr) : null
     // bytes an iteration, where they are one number
     s.step = s.motion === 0 ? 0 : null
     if (s.motion === 1) {
@@ -292,7 +325,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
       }
       if (!d.terms.length && !d.k) continue
       if (separate(d)) continue
-      if (s.same !== st.same && s.base && st.base) {
+      if (s.same !== st.same && s.base && st.base && s.base !== st.base) {
         if (d.terms.length === 2 && !d.k) continue
         unequal.set([s.base, st.base].sort().join(), [s.base, st.base])
         continue
