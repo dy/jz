@@ -9178,7 +9178,7 @@ By hand, on the branch rebased over land-c95 with the pin: the core leg 8,109 pa
 
 ## The land-c98 landing: a map of gathered reads in lanes, its words converted there (2026-12-11)
 
-Nine commits on `b8de89962` (the land-c97 head): `a4ef5bdfe` (the measure), `941971ea0`, `e53e183aa`, `8947a40ff`, `a5d6da5d9` (an agent's, under the integrator's review), `6f793cd7b`, `36dd2ef0c`, `e62f23f32`, `9bb764fc5` (the integrator's). The gallery's maze, behind JS on every processor of the dated runs (0.78 to 0.89).
+Nine commits on `c03fb9c39` (the lane's record on the land-c97 head): `937e8749c` (the measure), `44bb0678b`, `7efc955a3`, `acfcffd08`, `949596b30` (an agent's, under the integrator's review), `cde29020a`, `e915202de`, `eca6a0410`, `4752fd70b` (the integrator's). The check below names them as they stood on `b8de89962`, where they were run: `e62f23f32` is `eca6a0410` here, `9bb764fc5` is `4752fd70b`. The gallery's maze, behind JS on every processor of the dated runs (0.78 to 0.89).
 
 ### What was measured first
 
