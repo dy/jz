@@ -9144,7 +9144,7 @@ The lock's entry was edited by hand (version, resolved, integrity as the registr
 
 ## The land-c97 landing: one interval engine on WAT (step S3) (2026-12-11)
 
-Five commits on `7c656e46e` (the land-c96 head): `8c108f63a`, `2199ba23b`, `d5967d155`, `f0213a106`, `80501d72f`. The first is an agent's hand-back of 2026-12-10, reviewed; the four after it came of that review. Held since then on watr 5.13.9, which land-c96 pinned.
+Five commits on `f505eaada` (the lane's record on the land-c96 head): `fa9b7ab2c`, `1b81ffa3d`, `f214eb400`, `0742a549a`, `5291a71bf`. The first is an agent's hand-back of 2026-12-10, reviewed; the four after it came of that review. Held since then on watr 5.13.9, which land-c96 pinned.
 
 ### What it is
 
@@ -9170,7 +9170,7 @@ The gallery on the pushed branch (examples-perf 48768838816, a Xeon 6975P-C): 1.
 
 ### The check
 
-By hand, on the branch rebased over land-c95 with the pin: the core leg 8,109 pass. The landing check against `7c656e46e` at six jobs: every leg passed but the byte leg's CPU budget, 1,729 CPU s of 1,480 with the machine at a load average of 21 from an agent's suites; that leg run alone on the quiet machine took 676. The leg reads 46 cases moved, the corpus 833 bytes smaller at size and 6,167 at speed. CI on the pushed branch (origin/probe/loops/s3 at 2a44091b6, the same source): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8; examples-perf green.
+By hand, on the branch rebased over land-c95 with the pin: the core leg 8,109 pass. The landing check against `7c656e46e` (the base before the lane's record) at six jobs: every leg passed but the byte leg's CPU budget, 1,729 CPU s of 1,480 with the machine at a load average of 21 from an agent's suites; that leg run alone on the quiet machine took 676. The leg reads 46 cases moved, the corpus 833 bytes smaller at size and 6,167 at speed. CI on the pushed branch (origin/probe/loops/s3 at 2a44091b6, the same source): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8; examples-perf green.
 
 ### Not done
 

@@ -2509,7 +2509,7 @@ ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loo
 ## Branches of the land-c97 landing (2026-12-11)
 
 ```
-80501d72f s3       optimize/int-range.js the one engine; word-ranges.js and flow-range.js deleted; bench/_loops/toint.mjs.
+5291a71bf s3       optimize/int-range.js the one engine; word-ranges.js and flow-range.js deleted; bench/_loops/toint.mjs.
                    Pushed as origin/probe/loops/s3 (2a44091b6 before the last rebase). Deleted with its worktree.
           pm1      local, on the land-c96 head: bench/pixel.mjs and the gather map generalized (origin/probe/loops/pm1).
           pr1      local: bench/_loops/promote.mjs; an agent on a loop's fixed state kept in locals.
