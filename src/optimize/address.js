@@ -31,6 +31,7 @@
  */
 import { nodeKey } from '../ast.js'
 import { LAYOUT } from '../../layout.js'
+import { constBits } from './int-range.js'
 
 const isArr = Array.isArray
 const MEMOP = /^(i32|i64|f32|f64|v128)\.(load|store)(8|16|32)?(_[su])?$/
@@ -109,6 +110,28 @@ const bitsOf = (e) => {
   return isArr(b) && (b[0] === 'local.get' || b[0] === 'global.get') ? b : null
 }
 
+const bitsOfConst = constBits
+const LOW = 0xFFFFFFFFn
+/** The word `(i32.wrap_i64 X)` reads where X widens a word and adds only high bits: X
+ *  `(i64.extend_i32_u w)` or `(i64.extend_i32_s w)`, or an `i64.or` of one with a literal
+ *  whose low word is zero (a box made of a pointer and its tag), under any `i64.and` whose
+ *  literal keeps the low word whole: w, or null. The low word of each is w's bits. */
+export const wordOf64 = (e) => {
+  if (!isArr(e) || e[0] !== 'i32.wrap_i64' || e.length !== 2) return null
+  let x = e[1]
+  while (isArr(x) && x[0] === 'i64.and' && x.length === 3) {
+    const m = bitsOfConst(x[2]) ?? bitsOfConst(x[1])
+    if (m == null || (m & LOW) !== LOW) return null
+    x = bitsOfConst(x[2]) != null ? x[1] : x[2]
+  }
+  if (isArr(x) && x[0] === 'i64.or' && x.length === 3) {
+    const k = bitsOfConst(x[1]) ?? bitsOfConst(x[2])
+    if (k == null || (k & LOW) !== 0n) return null
+    x = bitsOfConst(x[1]) != null ? x[2] : x[1]
+  }
+  return isArr(x) && (x[0] === 'i64.extend_i32_u' || x[0] === 'i64.extend_i32_s') && x.length === 2 ? x[1] : null
+}
+
 // The operations an atom may be made of: register arithmetic, no load or call.
 const PURE = new Set(['i32.and', 'i32.or', 'i32.xor', 'i32.shr_u', 'i32.shr_s', 'i32.wrap_i64', 'i32.mul', 'i32.shl',
   'i64.and', 'i64.or', 'i64.shl', 'i64.shr_u', 'i64.reinterpret_f64', 'i64.extend_i32_u', 'i64.const', 'f64.const'])
@@ -164,6 +187,9 @@ export const linear = (n, look = null, depth = 0) => {
     const by = !Number.isNaN(c) ? (op === 'i32.shl' ? 1 << (c & 31) : c) : d
     if (!Number.isNaN(by)) { const x = linear(Number.isNaN(c) ? n[2] : n[1], look, depth + 1); return x && scaled(x, by) }
   }
+  // (a box made of a word and read back is that word)
+  const word = wordOf64(n)
+  if (word) return linear(word, look, depth + 1)
   // a box's pointer: the box's own atom, read through what the reader knows of it (`p:`, of
   // the box's f64; `q:`, of bits held as an i64, which may be no box: never a header)
   const box = unbox(n), bits = box ? null : bitsOf(n)
