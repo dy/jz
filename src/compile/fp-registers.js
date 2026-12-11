@@ -36,8 +36,9 @@ export function fitting(optional, carried, uses) {
 
 /**
  * How many memory locations a loop both loads and stores it keeps in locals
- * (optimize/keep-locations.js): every one where it has at most CARRIED_ALL,
- * else the first CARRIED_FIRST the body reaches. Each is a value the loop
+ * (optimize/keep-locations.js): every one where, with the values the loop
+ * carries in locals already, it has at most CARRIED_ALL; else as many of the
+ * first the body reaches as bring those to CARRIED_FIRST. Each is a value the loop
  * carries, on a chain every iteration waits on. Measured on one kernel family,
  * a cascade of second-order sections, four locations a section
  * (bench/_loops/promote.mjs, ns a sample, the state in arrays against in

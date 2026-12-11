@@ -95,8 +95,10 @@ export function keepLocations(fn, { freshTypedGlobals = null, shared = false } =
   const distinct = distinctBases(fn, freshTypedGlobals)
   const decls = []
   let id = nextLocalId(fn, 'kp'), blocks = 0
+  const types = new Map()
+  for (let i = 2; i < bodyStart; i++) if (isArr(fn[i]) && (fn[i][0] === 'local' || fn[i][0] === 'param') && typeof fn[i][1] === 'string') types.set(fn[i][1], fn[i][2])
   const ctx = {
-    fn, distinct, rootOf: buildBaseParamOf(fn, bodyStart, distinct, freshTypedGlobals), refs: buildRefcount(fn), stepped: new Map(),
+    fn, distinct, types, rootOf: buildBaseParamOf(fn, bodyStart, distinct, freshTypedGlobals), refs: buildRefcount(fn), stepped: new Map(),
     fresh: (t) => { const name = `$__kp${id++}`; decls.push(['local', name, t]); return name },
     label: () => `$__kpb${blocks++}`,
   }
@@ -175,12 +177,25 @@ function keepLoop(loop, list, at, ctx) {
   for (const g of slots.values())
     if (g.ok && g.store && g.every && sites.every(o => g.sites.includes(o) || g.sites.every(s => apart(s, o, loop, ctx)))) kept.push(g)
   if (!kept.length) return 0
+  // What the loop carries already counts against the same registers: a local it writes whose
+  // first access a round is a read (state the source or the plan holds in locals: loop-cells.js
+  // keeps twelve of a cascade's cells, and twelve more kept here ran six sections written out
+  // 1.08 times their time on an EPYC 7763, as all twenty-four in locals do).
+  const carried = { f: 0, i: 0 }, met = new Set()
+  const first = (n) => {
+    if (!isArr(n)) return
+    if (isWrite(n)) { for (let k = 2; k < n.length; k++) first(n[k]); met.add(n[1]); return }
+    if (n[0] === 'local.get' && written.has(n[1]) && !met.has(n[1])) { met.add(n[1]); const t = ctx.types.get(n[1]); if (t) carried[t[0]]++ }
+    for (let k = 1; k < n.length; k++) first(n[k])
+  }
+  first(loop)
   const chosen = []
   for (const float of [true, false]) {
-    const same = kept.filter(g => (g.type[0] === 'f') === float)
-    const taken = same.length > CARRIED_ALL ? same.slice(0, CARRIED_FIRST) : same
+    const same = kept.filter(g => (g.type[0] === 'f') === float), held = carried[float ? 'f' : 'i']
+    const taken = same.length + held > CARRIED_ALL ? same.slice(0, Math.max(0, CARRIED_FIRST - held)) : same
     for (const g of taken) chosen.push(g)
   }
+  if (!chosen.length) return 0
   // the ways out: each branch further out and each return, a statement each
   const exits = []
   let bad = false
