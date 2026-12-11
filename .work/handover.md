@@ -2514,3 +2514,12 @@ ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loo
           pm1      local, on the land-c96 head: bench/pixel.mjs and the gather map generalized (origin/probe/loops/pm1).
           pr1      local: bench/_loops/promote.mjs; an agent on a loop's fixed state kept in locals.
 ```
+
+## Branches of the land-c98 landing (2026-12-11)
+
+```
+9bb764fc5 pm1      bench/pixel.mjs; vectorize/gather-map.js generalized, lift.js laneWords, addr-model.js affineAddr's
+                   low word; vectorize/pack-raw.js; the lift's packing gate. Pushed as origin/probe/loops/pm1.
+                   Deleted with its worktree, and ln1 (the agent's tree) and pmx (the hand variants, PROBE ONLY).
+          pr1      local, on the land-c97 head: optimize/keep-locations.js (an agent's, under review; origin/probe/loops/pr1).
+```

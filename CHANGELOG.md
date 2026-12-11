@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lanes for a map of gathered reads (optimize/vectorize/gather-map.js): float arithmetic, `x | 0` and the integer packing two iterations a pass; maze 1.18 of JS on a Xeon 6975P-C where 0.87.
+- `packRawLanes`: two lanes packed from one conversion of two scalars pack the scalars and convert the lanes.
 - One interval engine on WAT (optimize/int-range.js): the word walker and the float flow walker are gone, their clients ask it; src 178 lines shorter.
 - watr 5.13.9: a sunk value keeps its local writes ahead of the writes it crosses, a decided branch keeps the value it carries.
 - Pair a pixel loop over Number counters again (`pairIterations`; src/optimize/vectorize/alias.js, index.js): blackhole runs 1.34 of V8's speed on an EPYC 7763 where 1.05.

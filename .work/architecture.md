@@ -9176,6 +9176,47 @@ By hand, on the branch rebased over land-c95 with the pin: the core leg 8,109 pa
 
 - S4 to S7 of the proposal. Of the other interval walks the inventory named, skip-latches' bounds is not among the files this changes; the AST-side walk (the emitter's range marks) is of another IR and stays.
 
+## The land-c98 landing: a map of gathered reads in lanes, its words converted there (2026-12-11)
+
+Nine commits on `b8de89962` (the land-c97 head): `a4ef5bdfe` (the measure), `941971ea0`, `e53e183aa`, `8947a40ff`, `a5d6da5d9` (an agent's, under the integrator's review), `6f793cd7b`, `36dd2ef0c`, `e62f23f32`, `9bb764fc5` (the integrator's). The gallery's maze, behind JS on every processor of the dated runs (0.78 to 0.89).
+
+### What was measured first
+
+maze's render loop packs a float colour to a pixel: three `(t + d * v) | 0` a pixel, its cells read through a map of the columns. With the conversions taken out the frame is level with JS (variants of the page on an EPYC 9V45: 0.364 ms a frame against 0.362). No scalar wasm form of ToInt32 reaches the three instructions V8 gives JS (bench/lowering.mjs). bench/pixel.mjs now times that loop as JS, as jz's wasm and by hand, and the hand form two pixels a pass in lanes ran 0.70 of JS's time on an EPYC 7763 and 0.69 on an M1 where jz's scalar code ran 1.44 and 1.30 (run 48762526840).
+
+### What landed
+
+- **The gather map lifts any map of gathered reads** (optimize/vectorize/gather-map.js, 118 lines to 278). A loop of independent iterations ending in one store splits by dataflow: the address arithmetic and the reads no lane can load run lane by lane in the loop's order, each value the lanes need packed where its statement stands; the float arithmetic, each `x | 0` under the word test narrowStore already held (lift.js `laneWords`, one copy now), the integer packing in the low lanes of an i32x4, and one 8-byte store. It was a lift of pure f64 suffixes into an f64 store, for distinct parameters alone; its legality is now the one every lift passes (legality.js), so two arrays nothing proves apart open the strip past a test of their pointers.
+- **An address through an i64 sum** (addr-model.js `affineAddr`): the low word of `row + extend(x)` moves as `x` does. maze's store index is such a sum.
+- **Two lanes packed from one conversion of two scalars pack the scalars and convert the lanes** (optimize/vectorize/pack-raw.js, a tail step). A gathered cell widened as a scalar inside a vector loop is what x64 charges for: by hand, 5.0 ns a pixel so and 2.2 with the words packed (EPYC 9V45), 6.2 and 3.5 (Xeon 6975P-C); the pack itself by a shuffle made no difference, the constants in locals none. With the lift alone jz's loop ran no faster than its scalar code on Zen 4 (5.57 against 5.47 on an EPYC 9V74, 5.45 against 4.61 on a 9V45). The rewrite runs on the code as it will run: the copy of the loop whose reads are proven in range has the bare conversion, the general copy a checked read, which stays.
+- **The lift's own gate** (gather-map.js `CROSS`): the lanes must do more than their packing costs, a word weighed for its way between the general and the vector registers. Without it the generalized lift took examples/dithering's threshold loop (one word packed, two shifts and three ors in lanes) and ran its frame 1.23 times slower on an M4 Max (2.24 of JS to 1.33 on CI's M1). With it the lift takes maze, metaballs and bz, and resample as before.
+
+### What it gives
+
+examples-perf 48794158326 (before the rebase over land-c97), a page's ratio to JS, main's last on the same model beside it:
+
+- Xeon 6975P-C: maze 1.18 (0.87), metaballs 1.57 (1.21), bz 1.33 (1.33); the gallery 1.44 and 58 of 66 faster (1.42, 57). The pixel loop: JS 4.73 ns, jz 4.59 (8.41 with no lanes on that model), the hand lanes 3.53 to 4.04.
+- arm64 Linux: maze 0.87 (0.78), metaballs 1.36 (1.14); 1.42 and 60 (1.42, 59).
+- an M2 Pro runner: maze 1.29, metaballs 1.69; 1.75 and 65 (main's M1 runs 1.73 and 61, another machine).
+
+The bench cases whose bytes the first form moved, on an EPYC 7763 (bench-probe 48783962713): decode-wav 0.977 of its time, pcmconvert 1.005, resample 0.993. The gate has since put decode-wav and pcmconvert back to main's code.
+
+### What it costs, and what is left
+
+- On arm64 Linux the pack rewrite costs the pixel loop 7% (5.70 ns to 6.13; 7.2 with no lanes): converting in lanes is the slower form there, and one module serves both.
+- maze is still behind JS on arm64 Linux (0.87). jz's lanes run 1.3 times the hand lanes' time on x64: the reads' bound tests and the index as a 64-bit sum, which the hand form has none of.
+- A helper kept as a function and inlined by watr at a call that passes one array twice keeps its strip, shut where it opens: dead code in the module (38.7 KB of WAT where 17.8 with the helper inlined in the source). The test that asserted no strip there now holds the answers, which differ on 4 of its 24 inputs with the gate forced open.
+- Not lifted: a `select` or a conditional as a lane value (dithering's comparison could go in lanes whole), stores narrower than a word, the tone-map loops (a store under a condition, a `Math.log` in an arm). tone-map.js keeps a word test of its own.
+- CROSS is 3 on the evidence of one loop.
+
+### The check
+
+By hand on the head: the core leg 8,113 of 8,114 on `e62f23f32`, the one a table of the timed phases that lacked the new step's name (scripts/phase-marks.js, the integrator's miss; `9bb764fc5` adds it, test/self-build 29 pass); the populations of reentry, effects, memory and ranges exit clean; no listing moved; the landing check green against `b8de89962` in 14.3 minutes at six jobs, one case of the corpus moved (resample, 22 bytes smaller at speed). The agent's runs on its own head, before the two fixes: the quick tier, the populations, the armed level over the vector files, and the self gate (89 of 89).
+
+Each new test against its change: the agent's three fail with the lift returning nothing (its run); the pack rewrite's source kernel is asserted to lose its lane widening with `packRawLanes: false`; the word-leaf loop is asserted scalar, where it lifted before the gate.
+
+CI on the pushed branch (origin/probe/loops/pm1 at `9bb764fc5`): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8. The gallery and the pixel loop above were read on `643808026`, the same source before the rebase over land-c97.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
