@@ -2487,3 +2487,12 @@ ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loo
                    populations pass against the fixed watr. HELD on watr 5.13.9, cut locally in the watr repository
                    (7a76c6d, tag v5.13.9), not pushed, not published.
 ```
+
+## Branches of the land-c95 landing (2026-12-11)
+
+```
+30dd1048e bh1      vectorize/alias.js pointerAt and addressFacts' pre; vectorize/index.js: the pairing reads liveAfter;
+                   test/simd.js. Pushed as origin/probe/loops/bh1. Deleted with its worktree.
+          pg1      local, PROBE ONLY: scripts/ablate-pages.mjs and its workflow.
+          s3       local, rebased on the land-c92 head: the step S3. HELD on watr 5.13.9 (cut locally, not pushed).
+```

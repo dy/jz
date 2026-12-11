@@ -9087,6 +9087,42 @@ Declaring the page's bare globals with their arrays changes nothing (lenia 0.76,
 
 On `43ab193ff`. By hand: the whole core suite 8,106 pass; no listing moved; the landing check green against main at six processes (the quick tier 788 CPU seconds, 880 armed at level 3; the bytes at three tiers to one checksum). CI on the pushed head (origin/probe/loops/fold2): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. Main's battery on the land-c93 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green; the contact (48702240511) has the 29 programs answering, awfy 1.708, clbg 0.612, clbg-2 2.799.
 
+## The land-c95 landing: a pixel loop over Number counters pairs again (2026-12-11)
+
+One commit, an agent's under the integrator's review, on `38bdfd9da` (the lane's record on the land-c94 head): `30dd1048e`. The gallery on x64 (blackhole), found by asking of each pass whether it still moves the example its changelog line names (the tools directory, own/lost-examples.mjs): of eight such pairs two no longer did, `pairIterations` with blackhole and `forwardChecked` with boids.
+
+### What it was
+
+`pairIterations` (optimize/vectorize/pair-iterations.js, 2026-10-21) runs two pixels' inner loops side by side, and was landed on blackhole at 0.95 to 1.35 of V8's speed on x64. blackhole's speed build had since become the same with the pass off, and the page stood at 0.96 to 1.06 on every x64 processor of the dated runs. The agent's two bisects name the commits:
+
+- `adb31b66b` (2026-11-04) put the pair behind the strip gate (vectorize/alias.js `gateStrips`). The gate could not decide blackhole's pair of sites: the store `px[j]` at the truncation of a Number cursor, which no window of bytes bounds (the pixel loop is too large for the integral copy, so its counters stay Numbers), against loads of fixed elements of another array, whose base it read as none.
+- `6f96660e2` (2026-11-05) stopped writing `undefined` into a local every read finds assigned. The result local of an inlined helper, set on both arms of an `if`, then read as live past the loop in the coarse scan the recognizer asked, and it declined before the gate.
+
+Either alone undone leaves the loop unpaired.
+
+### What landed
+
+- **The pairing asks the exact live-out scan**, the one its legality already reads (vectorize/index.js `liveOutOf`): a local every item sets on both arms of an `if` before reading it is not live past the loop.
+- **A site at a fixed offset of an array pointer is in that pointer's array** (alias.js `gateStrips`, `pointerAt`; `pre` and `preWritten` of `addressFacts`): the address itself, or one operand of a sum whose other operand reads no pointer, through single definitions in the loop or ahead of it, the pointer written by neither. Against a site of another pointer the strip opens behind P ≠ Q, however the other site moves; two sites of one pointer keep the distance path.
+- test/simd.js: a source kernel that pairs at speed and answers Node at every level, and a WAT kernel through the vectorizer (a Number pixel counter and cursor, a fixed element read through an address set ahead of the loop, a local set on both arms): it pairs behind the pointers' test, its memory equal to the scalar module's for two arrays and for one, and does not pair with the load moved onto the stored array. With either half out a test fails.
+
+### Measured
+
+- **blackhole** (examples-perf 48721313609, this commit on the land-c94 change): on an EPYC 7763 **1.34** of V8's speed (21.07 ms a frame against 28.30) where that processor's dated runs of main read 1.04 and 1.06; on an Apple M1 runner 1.31 where 1.15; on the arm64 Linux runner 1.11, where it read 1.11 before. On the agent's M4, three rounds alternating: 10.13 to 10.25 ms where 12.50 to 12.58.
+- **That run's x64 geomean 1.53, 65 pages of 66 faster** (maze 0.82), with lenia at 1.06 there (land-c94's change; 0.81 and 0.80 on that processor before).
+- Bytes: blackhole 29,765 to 38,073 at speed (a paired loop is written twice; 20,103 to 26,153 at the pass's landing, rebuilt by the agent); no other example kernel and no bench case moves at either tier. Its compile 827 to 852 ms warm before, 1,036 to 1,115 after, by the agent's run. Its frames are the JS module's pixel for pixel at six sizes.
+
+### Not done
+
+- The checked copy of blackhole's pixel loop (the bounds versioning's) is never offered to the pairing: not looked into.
+- A Number-indexed store into the array a load reads still does not pair (a test pins it): bounding a stepped Number's truncation was ruled out as larger than the pointer rule.
+- `forwardChecked` no longer moves boids: not looked into.
+- maze (0.79 to 0.88 on x64 and arm64) is the page left behind V8 on the EPYC 7763.
+
+### The check
+
+On `c4d18f6cd` (the commit as pushed, on the land-c94 commit `43ab193ff`; the head differs by that landing's record and the lane's). The agent's runs on its own base, reported: the whole core suite 8,106 pass; the four populations (reentry 5, effects 12, memory 8, ranges 120); the self gate 89 of 89; the landing check green (no listing moved, no bench byte). The integrator read the diff and holds the two rules sound under the gate's own model (an access the program runs is within its own array; two pointers are one array or two). Main's battery on the land-c94 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green; the contact (48725897904) has the 29 programs answering, awfy 1.741, clbg 0.620, clbg-2 2.807. CI on the pushed head (origin/probe/loops/bh1): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. By the integrator on the rebased head: test/simd.js and test/wrap-branches.js 322 pass; blackhole 38,073 bytes, 29,765 with the pass off.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
