@@ -41,7 +41,7 @@ import { isPureIR, writesLocal } from '../ir/classify.js'
 import { nodeEqual, cloneNode } from '../ast.js'
 import { guardDefinitions } from './guard-defs.js'
 import { nrBinary, nrPoint, nrValue, int32 } from '../summary/num-range.js'
-import { wordOf } from './address.js'
+import { wordOf, constBits } from './address.js'
 import { stepOf } from './vectorize/addr-model.js'
 import { ATOM, atomNanHex, TOMB_NAN } from '../../layout.js'
 
@@ -243,12 +243,8 @@ const constValue = n => {
   if (n[0] === 'f64.const') return /^[-+]?(?:\d|\.\d)/.test(v) && !/^[-+]?0x/i.test(v) ? Number(v) : v === 'inf' || v === '+inf' ? Infinity : v === '-inf' ? -Infinity : null
   try { return Number(BigInt.asIntN(64, BigInt(v.replace(/_/g, '')))) } catch { return null }
 }
-/** The bits of an `i64.const`, or null. */
-export const constBits = n => {
-  if (!isArr(n) || n[0] !== 'i64.const') return null
-  const v = n[1]
-  try { return BigInt.asUintN(64, typeof v === 'string' ? BigInt(v.replace(/_/g, '')) : BigInt(v)) } catch { return null }
-}
+// (the bits of an `i64.const`: address.js, which this file imports, reads them too)
+export { constBits }
 /** Whether the bits are a boxed value's: a NaN with a payload, which no number carries. */
 export const boxBits = b => b != null && (b & 0x7FF0000000000000n) === 0x7FF0000000000000n && (b & 0x0007FFFFFFFFFFFFn) !== 0n
 const f64bits = new BigUint64Array(1), f64of = new Float64Array(f64bits.buffer)
