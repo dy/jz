@@ -804,12 +804,14 @@ export const analyzeParamDistinctness = (programFacts) => {
 // assigned). So a loop that stores to one does not change an element of
 // another: optimize/licm.js moves the other's invariant reads out of it.
 const PRIMITIVE_OPS = new Set(['+', '-', '*', '/', '%', '**', '|', '&', '^', '<<', '>>', '>>>', '~', 'u-', 'u+', '!'])
-const ownsBuffer = (e) => {
+const ownsBuffer = (e, top) => {
   const args = typedElemCtor(e) != null ? callArgs(e) : null
   if (!args || args.length > 1) return false
   const a = args[0]
   if (a == null) return true
-  // (a name may hold an ArrayBuffer, which the array would view)
+  // (a name may hold an ArrayBuffer, which the array would view; at a module declaration, a module
+  // constant folded to an integer holds a length: `const N = 4096, x = new Float64Array(N)`)
+  if (typeof a === 'string') return !!top && !!ctx.scope.constInts?.has(a)
   return Array.isArray(a) && (a[0] == null || PRIMITIVE_OPS.has(a[0]) || (a[0] === '[]' && a.length === 2))
 }
 export const analyzeFreshTypedGlobals = (ast) => {
@@ -817,6 +819,8 @@ export const analyzeFreshTypedGlobals = (ast) => {
   const fresh = new Set(names), strings = (n, out) => { if (typeof n === 'string') out.add(n); else if (Array.isArray(n)) for (const c of n) strings(c, out); return out }
   const lose = (n) => { for (const x of strings(n, new Set())) fresh.delete(x) }
   const top = new Set(Array.isArray(ast) && ast[0] === ';' ? ast.slice(1).flatMap(s => Array.isArray(s) && s[0] === 'export' ? [s, s[1]] : [s]) : [ast])
+  // (a module declaration's own `name = init`, which the walk meets again as an assignment)
+  const declared = new Set()
   const scan = (root) => walkAst(root, { enter: (n) => {
     const op = n[0]
     if (op === 'let' || op === 'const' || op === 'var') {
@@ -824,7 +828,8 @@ export const analyzeFreshTypedGlobals = (ast) => {
       for (let i = 1; i < n.length; i++) {
         const d = n[i]
         if (!top.has(n)) lose(Array.isArray(d) && d[0] === '=' ? d[1] : d)
-        else if (Array.isArray(d) && d[0] === '=' && (typeof d[1] !== 'string' || !ownsBuffer(d[2]))) lose(d[1])
+        else if (Array.isArray(d) && d[0] === '=' && (typeof d[1] !== 'string' || !ownsBuffer(d[2], true))) lose(d[1])
+        else if (Array.isArray(d)) declared.add(d)
       }
       return
     }
@@ -832,7 +837,7 @@ export const analyzeFreshTypedGlobals = (ast) => {
     if (op === 'of' || op === 'in') { lose(n[1]); return }
     if (MUTATE_OPS.has(op)) {
       const t = n[1]
-      if (typeof t === 'string') { if (op !== '=' || !ownsBuffer(n[2])) fresh.delete(t) }
+      if (typeof t === 'string') { if (op !== '=' || !ownsBuffer(n[2], declared.has(n))) fresh.delete(t) }
       // a pattern rebinds every name in it (a member target `a.x` or `a[i]` rebinds none)
       else if (Array.isArray(t) && (t[0] === '{}' || (t[0] === '[]' && t.length === 2) || t[0] === '()')) lose(t)
     }
