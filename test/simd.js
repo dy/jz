@@ -156,7 +156,11 @@ test('SIMD gather map: aliases, views, live-out arithmetic and cheap suffixes ke
     const built = jzWat(src, { optimize: GATHER_OPT }), native = oracle(src).probe, compiled = built.exports.probe
     for (const n of [0, 1, 2, 3, 7, 15]) for (const pick of [-1, 0, n - 1, n])
       is(compiled(n, 0.25, 0.5, pick), native(n, 0.25, 0.5, pick), `declined ${index}: count ${n}, pick ${pick}`)
-    if (!onKernel()) ok(!built.wat.includes('f64x2.replace_lane'),
+    // One array under the helper's two parameters (the first source, and the third, whose view of
+    // the whole buffer is the array's own pointer): the helper's strip stands behind a test that
+    // the two differ (legality.js), so the answers above are what holds it. With the gate answering
+    // yes to everything, four of each source's twenty-four differ. The rest are declined outright.
+    if (!onKernel() && index !== 0 && index !== 2) ok(!built.wat.includes('f64x2.replace_lane'),
       `declined ${index}: no gathered vector strip`)
   }
 })
