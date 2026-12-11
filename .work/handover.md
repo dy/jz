@@ -2447,3 +2447,17 @@ d7731893c fz2  type/loop-unroll.js `laneKernel`, static.js, type.js, test/optimi
                    HELD on its compile time; an agent reworking it.
           s3       local and origin/probe/loops/s3: the step S3, one WAT interval engine. HELD on a watr release.
 ```
+
+## Branches of the land-c92 landing (2026-12-11)
+
+```
+703265635 qoa1     optimize/int-range.js (a read's reaching computation, the integral copy's test, the select read-back),
+                   optimize/guard-defs.js `latest`, test/int-narrow.js. Pushed as origin/probe/loops/qoa1.
+                   Deleted with its worktree.
+          lc1      local, one commit on 7e4832dae: optimize/lead-chains.js counts what a link needs along values;
+                   sosfilter's stage loop is rewritten again. Its x64 timing is not run.
+          del1     local, two commits on 7e4832dae: optimize/licm.js cseScalarLoad and its whitelist taken out,
+                   three names no switch reads off the pass list (test/passes.js holds the converse).
+          s3       local and origin/probe/loops/s3: the step S3, one WAT interval engine. HELD on watr 5.13.9,
+                   cut locally in the watr repository (7a76c6d, tag v5.13.9), not pushed, not published.
+```

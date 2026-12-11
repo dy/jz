@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bound a loop's counter by a length declared one loop out (src/optimize/int-range.js): decode-qoa runs 0.92 of its time on a Xeon 8573C and 0.95 on an EPYC 7763; pcmconvert and upfirdn 1.04 on the EPYC.
 - The landing check runs each bench case once at the size tier, at level 2 and at the speed tier and holds them to one checksum (scripts/bench-bytes.mjs).
 - A `{}` assigned to a property of a function or a class and written by key reads back what was stored (module/object.js): a computed read missed it at level 0, level 2 and the size tier, which broke web-audio-api's oscillator there.
 - A count under a test in a loop nothing counts keeps its f64 form (src/optimize/wide-accumulator.js): setops runs at 0.920 of its time on x64.

@@ -8963,6 +8963,44 @@ The bench times the speed tier and counts the size tier's bytes; nothing ran a c
 
 On `520b68788`. By hand: the landing check green against `6603a82a2` with the new run in its bytes leg (no listing moved, no byte moves); the infrastructure test 20 of 20. Main's battery on the land-c90 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. This commit's own battery is main's on this push.
 
+## The land-c92 landing: a counter bounded by a length declared one loop out (2026-12-11)
+
+Three commits, an agent's under the integrator's review, on `7e4832dae` (the lane's record on the land-c91 head): `3fb96ec9b`, `a3fe86a90`, `703265635`. Phase 11 (decode-qoa, a case named as not leading V8), found by the run of each pass switched off: decode-qoa ran faster with `loopInvariants` off.
+
+### What it was
+
+A slice loop's `57 - 3 * i` under `n = Math.min(20, samples - s)`, the length declared before the channel loop. The loop-invariant hoist reads the length into a local one loop out (`$__li = (i32.wrap_i64 n)`) and takes the version's test with it; the interval engine saw a read of a local written elsewhere and gave it every word, and the index stayed a Number.
+
+### What landed
+
+- **A read whose reaching write computes from locals unchanged since holds what that computation gives under the intervals at the read** (optimize/int-range.js). An integral copy's entry test `n === (n$ = n | 0)` bounds the word `n$` as it bounds `n`, and where such a test holds, ToInt32's word chosen apart from NaN, `select(w, 0, c)`, reads back as `w`.
+- **Asked only where it decides a comparison**, for a counter's bound, a word of a number or a copy of one, in the walk that records and not in the rounds before it; each node's written locals are read once a lookup's life (optimize/guard-defs.js `latest`). The first form recomputed at every read in every round.
+- test/int-narrow.js holds the loop (the index an i32 at speed, the answers Node's).
+
+### Measured
+
+- Bytes at speed: decode-qoa 250,615 to 250,564, decode-alac 310,484 to 310,494, pcmconvert 36,246 to 36,222, upfirdn 14,424 to 14,449.
+- **x64, two processors, the same bytes of those four cases on both** (bench-probe, seven paired rounds against the parent):
+
+  | case | Xeon Platinum 8573C (48639537690, the first form) | EPYC 7763 (48677095716, this head) |
+  |---|---|---|
+  | decode-qoa | 0.918 of its time, 0.828 of V8 | 0.953, 0.711 of V8 |
+  | decode-alac | 0.967 | 0.999 |
+  | pcmconvert | 1.002 | **1.041** |
+  | upfirdn | 0.999 | **1.039** |
+
+  The six other cases the EPYC run timed stand between 0.998 and 1.001 (webaudio, stdlib-special, stdlib-dists, stdlib-gamma, decode-dsd, movavg).
+- **The cost on the EPYC is real**: every round of the seven, 1.031 to 1.066 and 1.032 to 1.047. With the bound known, two more of upfirdn's ToInt32 sites take the guarded form whose range test is the add (optimize `guardedToInt32`: seven sites where five). Both cases run at 0.18 and 0.21 of V8.
+- Compile time: the first form doubled webaudio's speed build (47.7 s to 95.2 s by the integrator's run); this head 47.5 s where the parent 48.5 s.
+
+### Not done
+
+- **The guarded ToInt32's add form on a Zen 3**: not measured apart from this landing. A pair of the two forms on the small-loop probe, on both processors, is the next step for it; were the add form to cost there generally, the form is what changes, not the bound.
+
+### The check
+
+On `7324a41db` (the three commits as tested; the head differs by the lane's record, bench/heldout.json alone). By hand: the landing check green against main (the quick tier 829 CPU seconds at the default level, 935 armed at level 3: the first form failed both budgets); test/ranges-population.js and test/int-narrow.js 177 pass; the reviewer's 750 generated programs answer as before at every level; the whole core suite 8,101 pass by the agent's run. CI on the pushed head (origin/probe/loops/qoa1): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
