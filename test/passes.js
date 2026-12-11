@@ -110,6 +110,29 @@ test('passes: every optimize-config read is a registered pass or tuning key', ()
     `unregistered optimize flags read at call sites: ${[...unknown].map(([n, ps]) => `${n} (${ps[0]})`).join('; ')}`)
 })
 
+// The converse: a name nothing reads switches nothing, and a build with it off says nothing
+// of its pass. Three plan sweeps stood so, each run at every level whatever its name was set
+// to, and a run of each pass switched off over the corpus read them as passes without reach.
+// A read is a member of a config (`cfg.NAME`, `OPTF.NAME`, `o['NAME']`) or a gate of the two
+// pass tables (optimize/pass-table.js, optimize/watr-tail.js: `'NAME'`, `'+NAME'`, `'a NAME'`).
+test('passes: every registered pass name is read by a switch', () => {
+  const files = []
+  const walk = (dir) => {
+    for (const f of readdirSync(dir)) {
+      const p = join(dir, f)
+      if (statSync(p).isDirectory()) walk(p)
+      else if (f.endsWith('.js')) files.push(p)
+    }
+  }
+  for (const d of ['src', 'module', 'jzify']) walk(join(ROOT, d))
+  files.push(join(ROOT, 'index.js'))
+  const strip = (p) => readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+  const text = files.filter(p => p !== join(ROOT, 'src/passes.js')).map(strip).join('\n')
+  const tables = ['src/optimize/pass-table.js', 'src/optimize/watr-tail.js'].map(f => strip(join(ROOT, f))).join('\n')
+  const unread = PASS_NAMES.filter(n => !new RegExp(`\\.${n}\\b(?!\\s*\\()|\\[['"]${n}['"]\\]`).test(text) && !new RegExp(`['" +]${n}['" ]`).test(tables))
+  is(unread.join(', '), '', 'pass names no switch reads')
+})
+
 test('passes: comments and whitespace never change output bytes', () => {
   const SRCS = [
     // small scalar program (the original 2.9× repro shape)

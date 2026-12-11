@@ -134,11 +134,8 @@ export const PASS_NAMES = [
   'splitArrayKinds',          // a function its callers hand arrays of different kinds, typed of one constructor, of another, plain: a copy for each (narrow/param-abi.js), speed-for-size
   'splitHostWorld',           // a function an export calls with the host's values, and the module calls too: a copy for each world (narrow/param-abi.js), speed-for-size
   'hoistObjectReads',         // a key a loop reads of an object the function made and only reads: one read where it is made (plan/object-reads.js)
-  'hoistSiteReceivers',       // a store's unreadable receiver at a statement's head is read into a local the site then names (plan/site-receivers.js)
   'elementRuns',              // a run of accesses of one array at indexes no range holds: under one test of them, in place (plan/element-runs.js), speed-for-size
   'versionIntegralLoops',     // a loop indexing by numbers of unknown integrality: a copy over their int32s where they are ones (plan/integral-loops.js), speed-for-size
-  'adoptLoopCounters',        // a `for` adopts a counter declared outside it and read nowhere else (plan/counted-loops.js)
-  'forwardConditions',        // a boolean declared once from a condition for the `if` right after it: the `if` tests the condition (plan/forward-conditions.js)
   'unswitchLoops',            // a loop testing a name it never writes: a copy for each answer (plan/unswitch-loops.js), speed-for-size
   'loopInvariants',           // a declaration in a loop of a Number the loop never changes moves before the loop (plan/loop-invariants.js)
   'reciprocalDivisors',       // a loop dividing by a name it never writes: a copy multiplying by the reciprocal where the divisor is a power of two (plan/reciprocal-loops.js), speed-for-size
