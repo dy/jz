@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fold an index back into its range by branches (src/optimize/wrap-branches.js): a neighbourhood on a torus runs 0.72 of its time on an EPYC 9V45 and 0.90 on an EPYC 7763; lenia's frame 0.92 of V8's speed on a Xeon 6975P-C where 0.80.
 - Lead a cascade's outputs where its coefficients are read from memory (src/optimize/lead-chains.js): sosfilter runs 0.89 of its time on a Xeon 8573C, 0.92 on an EPYC 9V74, 1.05 on an EPYC 7763.
 - Removed `cseScalarLoad` and its whitelist analysis (347 lines): no build of the corpus or the examples differs without it.
 - Bound a loop's counter by a length declared one loop out (src/optimize/int-range.js): decode-qoa runs 0.92 of its time on a Xeon 8573C and 0.95 on an EPYC 7763; pcmconvert and upfirdn 1.04 on the EPYC.

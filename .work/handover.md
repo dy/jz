@@ -2473,3 +2473,17 @@ ac1dfa246 del2     test/bench.js WASM_TODO sosfilter. Pushed as origin/probe/loo
                    the step S3, one WAT interval engine. Its focused files pass against the fixed watr. HELD on
                    watr 5.13.9: cut locally in the watr repository (7a76c6d, tag v5.13.9), not pushed, not published.
 ```
+
+## Branches of the land-c94 landing (2026-12-11)
+
+```
+43ab193ff fold2    optimize/wrap-branches.js foldOf, indexesOf; bench/_loops/fold.mjs; test/wrap-branches.js.
+                   Pushed as origin/probe/loops/fold2. Deleted with its worktree.
+          bh1      local and origin/probe/loops/bh1, one commit on fold2: the pairing reads the exact live-out scan and
+                   the strip gate takes a fixed element of a pointer as that pointer's array; blackhole pairs again.
+                   An agent's; its x64 timing and its battery are running.
+          pg1      local, PROBE ONLY: scripts/ablate-pages.mjs and its workflow, each flag off over a page's frame.
+          s3       local, rebased on the land-c92 head: the step S3, one WAT interval engine. Its core suite and four
+                   populations pass against the fixed watr. HELD on watr 5.13.9, cut locally in the watr repository
+                   (7a76c6d, tag v5.13.9), not pushed, not published.
+```

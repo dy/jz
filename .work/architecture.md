@@ -9042,6 +9042,51 @@ Four commits, the integrator's, on `c3d95826d` (the lane's record on the land-c9
 
 On `a06a72dff` (the four commits as tested; the head differs by the lane's record, bench/heldout.json alone). By hand: the whole core suite 8,104 pass; no listing moved; the landing check's legs pass (lint, audit, the quick tier at both levels, the touched files on both hosts, the bytes against main at three tiers to one checksum), and it is red on one CPU budget: the armed quick tier at 1,056 of 1,008 CPU seconds at six processes under a load average of 9 to 18 that is not this session's, where main's own run of the leg beside it took 977 and 1,189 and the branch's 1,162. CI on the pushed head (origin/probe/loops/c93): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. The first commit's own battery (origin/probe/loops/lc1): `test` 33 of 34, `claims` red by its standing cause; self-compile 13 of 13. Main's battery on the land-c92 head: `test` 33 of 34 the same way, self-compile 13 of 13, test262 8 of 8, examples-perf green; the contact (48686572564) has the 29 programs answering, awfy 1.784, clbg 0.614, clbg-2 2.800 (havlak 3.92 where 3.40: jz 306 ms where 310, V8 80.6 where 91.6).
 
+## The land-c94 landing: a value folded back into its range by branches where the loop reads an element at it (2026-12-11)
+
+One commit, the integrator's, on `676d88dfb` (the lane's record on the land-c93 head): `43ab193ff`. The gallery on x64, by the measurement that switches each flag off, here over a page's frame.
+
+### What it was
+
+**The gallery's standing against V8 follows the processor, and three pages lose on every x64 one.** examples-perf times each page as JS and as the build the site ships. Seven dated runs of main on x64 (2026-11-22 to 2026-12-11) read by processor: Xeon 6975P-C 1.40 and 1.42 (55 and 58 of 66 pages faster), EPYC 9V45 1.42 (59), Xeon 8370C 1.45 (61), EPYC 9V74 1.50 (62), EPYC 7763 1.52 and 1.52 (63). No page lost ground over the three weeks: a figure that fell was another processor's. On each of them lenia stands at 0.72 to 0.82 of V8's speed, maze at 0.80 to 0.88 and blackhole near 1.0.
+
+**lenia: each flag off, three rounds, on a Xeon 6975P-C** (a probe-only workflow, scripts/ablate-pages.mjs, run 48707539515): the plain build 7.5 to 8.0 ms a frame against JS's 5.8 to 6.2; with `boolConvertToSelect` off 6.55 (0.834), with `watr` off 6.56 (0.833); every other build that is faster stands within the plain build's own three rounds. The kernel sums a neighbourhood on a torus: for each of some 500 taps of each pixel, `xx = x + kx[k]; if (xx < 0) xx += W; else if (xx >= W) xx -= W`, the same for `yy`, then `a[yy * W + xx]`. The one-armed tests reach the tail as selects (watr's ifset at the speed tier), and a select runs its arm every pass: an add, a test and a choice for each coordinate of each tap, where the test holds only at the field's edges.
+
+Declaring the page's bare globals with their arrays changes nothing (lenia 0.76, maze 0.88 on the same processor, a probe): the hypothesis was the integrator's and is refuted.
+
+### What landed
+
+- **An index's fold is a branch** (optimize/wrap-branches.js `foldOf`, `indexesOf`, beside the counter's and the phase's wrap). `(local.set $v (select Z $v C))`, alone or as the arm of a conditional that sets `$v`, is `(if C (then (local.set $v Z)))` where C tests `$v` against a constant or what the loop leaves alone (a word widened or converted among them), Z is `$v` and such a value added or subtracted, and `$v` reaches the address of a load or a store of the loop.
+- **A clamp stays a select**: a value held at a bound has nothing to compute, and the first form, which took clamps too, ran a stencil held at its border at 1.14 of its time. So do a least and a most (two values the loop moves) and a fold of a value that indexes nothing.
+- bench/_loops/fold.mjs, the loops that time it: a torus with constant sizes and with the module's numbers, a border's clamp, a table index held to its table with every value inside and with one in four outside, a walk held to its table.
+- test/wrap-branches.js: the pass's forms executed before and after, what stays, and a source kernel at every level against Node whose folds are branches at speed and selects with the pass off. Both fail with the rule out.
+
+### Measured
+
+- **The loops** (loop-probe, ns an element, this over main):
+
+  | loop | EPYC 9V45 (48714578969, the form that took clamps too) | EPYC 7763 (48716317088, the landed form) |
+  |---|---|---|
+  | a torus | 0.72 | 0.90 at the default level, 0.96 at speed |
+  | a torus, sizes the module's numbers | 0.80 | 0.92 |
+  | a border's clamp | **1.14** | 1.000 |
+  | a table index, every value inside | 1.02 | 0.999 |
+  | a table index, one in four outside | 1.02 | 1.003 |
+  | a walk held to its table | 1.03 | 1.000 |
+
+- **lenia on a Xeon 6975P-C** (examples-perf 48719739652, this head): 0.92 of V8's speed, 6.27 ms a frame against 5.78, where main's run on that processor read 0.80 (48702241819) and the ablation's plain build took 7.5 to 8.0 ms. The run's geomean 1.44 where 1.42, 56 pages of 66 faster where 58 (fireflies at 1.00 and erosion at 0.99 crossed by a hundredth). Still behind V8 there.
+- **Bench**: three cases build to the same size in other bytes (mapint, mapobj, provenance). Seven paired rounds against main: on an EPYC 9V45 (48719784908) 1.001, 1.006, 0.997; on a Xeon 8573C (48719787948) 1.001, 0.998, 1.001.
+
+### Not done
+
+- **lenia is at 0.92, maze at 0.88, blackhole at 0.98 on the 6975P-C.** maze's own flags: `coalesceLocals` off 0.946 of its frame, `hoistInvariantLoop` off 0.947, neither looked into. blackhole: `specializeLoops` off 0.944, `poolFloats` off 0.961, and the pairing it was landed with is lost (the next landing).
+- The pages that lose on the 6975P-C alone (phyllotaxis 0.88, truchet 0.90, ulam 0.95, lbm, ocean) are not looked into.
+- The page ablation is a probe-only script and workflow, not landed.
+
+### The check
+
+On `43ab193ff`. By hand: the whole core suite 8,106 pass; no listing moved; the landing check green against main at six processes (the quick tier 788 CPU seconds, 880 armed at level 3; the bytes at three tiers to one checksum). CI on the pushed head (origin/probe/loops/fold2): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green. Main's battery on the land-c93 head: `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13, test262 8 of 8, examples-perf green; the contact (48702240511) has the 29 programs answering, awfy 1.708, clbg 0.612, clbg-2 2.799.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
