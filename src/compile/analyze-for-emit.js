@@ -16,7 +16,7 @@ import { isExported } from './func-exports.js'
 import { paramAllUsesNumeric, paramNeverString } from './param-numeric.js'
 import { makeMapOverlay, mapOrOverlaySize } from './map-overlay.js'
 import {
-  analyzeBody, unboxablePtrs, inheritPtrAliases, cseSafeLoadBases,
+  analyzeBody, unboxablePtrs, inheritPtrAliases,
   boxedCaptures, reanalyzeBody,
 } from './analyze.js'
 import { inferLocals } from './infer.js'
@@ -554,16 +554,9 @@ export function analyzeFuncForEmit(func, programFacts) {
     if (p.jsstring) updateRep(p.name, { carrier: 'jsstring', val: VAL.STRING })
   }
 
-  // CSE-safe load bases — pointer locals whose memory reads `cseScalarLoad`
-  // may scalar-replace. Computed last: needs every `let`/param ptrKind in place.
-  const cseLoadBases = block
-    ? cseSafeLoadBases(body, ctx.func.locals, ctx.func.localReps)
-    : null
-
   // P1 predictor (slice 4): plan-time ptrKind inheritance for alias-init decls
-  // (the reassigned ping-pong class unboxablePtrs rejects). AFTER cseLoadBases
-  // for strict parity with the retired emit-time write, which also ran after
-  // cse planning. Emit asserts agreement under JZ_DEBUG_INVARIANTS.
+  // (the reassigned ping-pong class unboxablePtrs rejects). Emit asserts
+  // agreement under JZ_DEBUG_INVARIANTS.
   if (block) inheritPtrAliases(body, ctx.func.locals, ctx.func.boxed)
 
   // Closure-capture narrowing: a boxed var whose every write (owner body AND
@@ -622,7 +615,6 @@ export function analyzeFuncForEmit(func, programFacts) {
     fieldCaches: ctx.func.fieldCaches,
     sliceViews: ctx.func.sliceViews,
     arrayViews: ctx.func.arrayViews,
-    cseLoadBases,
     distinctParams: func.distinctParams || null,
     leanHashLocals: ctx.func.leanHashLocals,
     i32HashLocals: ctx.func.i32HashLocals,

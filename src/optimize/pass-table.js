@@ -97,7 +97,6 @@ export const PASSES = [
   P('hoistInvariantLoop.late', 'func', 'hoistInvariantLoop', {
     after: [['hoistAddrBase', 'the cell loads it stages'], ['fusedRewrite', 'idempotent, at the second maturity point']],
     takes: 'freshTypedGlobals effects', reads: 'boundsOwner' }),
-  P('cseScalarLoad', 'func', 'cseScalarLoad', { takes: 'effects' }),
   P('forwardStores', 'func', 'forwardStores', {
     after: [['hoistAddrBase', 'after the address hoists: a chained kernel\'s out-parameter results stay in the locals that staged them'], ['hoistPtrOffset', 'the same']],
     takes: 'effects', reads: 'mem', drops: 'irange presentNumRead' }),
@@ -130,7 +129,7 @@ export const PASSES = [
   P('narrowFloat32', 'func', 'narrowFloat32', { after: [['vectorizeLaneLocal', 'after the lane lift'], ['devirtFnArrays', 'and the devirtualizations, whose marks its copied nodes keep'], ['devirtSchemaReads', 'the same'], ['narrowInts', 'single-precision locals after the integer registers']], reads: 'irange presentNumRead', drops: 'loweringLinks presentNumRead', lost: 'irange presentNumRead' }),
   P('recursionUnroll', 'func', '+recursionUnroll', { after: [['narrowInts', 'its size gate reads the body as it will be emitted']] }),
   P('foldLoadCasts', 'func', 'fusedRewrite', { after: [['specializeLoops', 'the copies read hit elements bare']], drops: 'schemaSid' }),
-  P('reuseLoads', 'func', '+reuseLoads', { after: [['forwardStores', 'after every pass that places loads'], ['cseScalarLoad', 'the same'], ['specializeLoops', 'the same']], takes: 'effects', reads: 'mem', lost: 'mem', drops: 'unsigned presentNumRead wrapSafe cellI32' }),
+  P('reuseLoads', 'func', '+reuseLoads', { after: [['forwardStores', 'after every pass that places loads'], ['specializeLoops', 'the same']], takes: 'effects', reads: 'mem', lost: 'mem', drops: 'unsigned presentNumRead wrapSafe cellI32' }),
   P('narrowByteLoads', 'func', '+reuseLoads', { after: [['reuseLoads', 'a part of a word read alone, the narrow load of it']] }),
   P('propagateConstants', 'func', 'propagateConstants', {
     after: [['forwardStores', 'the temporaries its forwarded loads read'], ['specializeLoops', 'each copy\'s own'], ['narrowInts', 'the constants of the integer registers']] }),

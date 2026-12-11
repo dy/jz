@@ -21,7 +21,7 @@ import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTAN
 import {
   boolConvertToSelect, foldV128Memargs, inlinePtrOffsetFastPass, fusedRewrite, lowerToInt32Tails, refoldMemargs, foldLoadCasts, holdWordNumbers,
 } from './peephole.js'
-import { hoistInvariantPtrOffset, splitLoopPrivateScratch, hoistInvariantLoop, narrowLoopBound, cseScalarLoad } from './licm.js'
+import { hoistInvariantPtrOffset, splitLoopPrivateScratch, hoistInvariantLoop, narrowLoopBound } from './licm.js'
 import { promoteGlobals, settledGlobal } from './globals.js'
 import { promoteCells } from './cells.js'
 import { unswitchTypedParamLoop, unswitchStringRepLoop } from './unswitch.js'
@@ -55,7 +55,6 @@ export const RUN = [
   ['boolConvertToSelect', (fn) => boolConvertToSelect(fn)],
   ['hoistAddrBase', (fn) => numberValues(fn, SUBSCRIPT)],
   ['hoistInvariantLoop.late', (fn, cfg, facts) => hoistInvariantLoop(fn, facts)],
-  ['cseScalarLoad', (fn, cfg, facts) => cseScalarLoad(fn, facts.effects)],
   // a chained kernel's out-parameter results stay in the locals that staged them, and the stores the chain overwrites go
   ['forwardStores', (fn, cfg, facts) => forwardStores(fn, facts.effects)],
   // (a loop's every-round stores to a slot it never reads, stored as it leaves)
@@ -172,7 +171,6 @@ export function optimizeFunc(fn, cfg, facts = {}) {
       cfg.narrowLoopBound === false &&
       cfg.fusedRewrite === false &&
       cfg.hoistAddrBase === false &&
-      cfg.cseScalarLoad === false &&
       cfg.unswitchStringRepLoop === false &&
       cfg.propagateLocals === false &&
       cfg.promoteGlobals === false &&

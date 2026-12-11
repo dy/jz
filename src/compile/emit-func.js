@@ -123,8 +123,6 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   const block = installedPlan.block
   // Derive WAT-node metadata before call-site seeding mutates the active rep
   // map. This preserves the published analysis snapshot's exact semantics.
-  const plannedCseLoadBases = installedPlan.cseLoadBases?.size
-    ? new Set([...installedPlan.cseLoadBases].map(n => `$${n}`)) : null
   const plannedDistinctParams = installedPlan.distinctParams?.size
     ? new Set([...installedPlan.distinctParams].map(n => `$${n}`)) : null
   let plannedStableHeaderNames = null
@@ -180,9 +178,8 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   planNumericShadows(body, sig.params)
 
   const fn = ['func', `$${name}`]
-  // Stamp the emit-side CSE, alias, and stable-header facts captured from the
+  // Stamp the emit-side alias and stable-header facts captured from the
   // detached install snapshot above. Watr ignores these non-index expandos.
-  if (plannedCseLoadBases) fn.cseLoadBases = plannedCseLoadBases
   if (plannedDistinctParams) fn.distinctParams = plannedDistinctParams
   // (a parameter that holds a typed array's pointer: the vectorizer's reading of its bases)
   fn.arrayParams = new Set(sig.params.filter(p => p.ptrKind === VAL.TYPED).map(p => dollar(p.name)))

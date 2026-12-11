@@ -679,7 +679,7 @@ test('invariant: FunctionPlan transfers collections once and keeps projections d
     block: false,
     locals: new Map([['w', wideRep], ['n', 5], ['nil', null]]),
     boxed: new Map(), capturedNames: new Set(), cellTypes: new Set(['w']),
-    flatObjects: new Map(), sliceViews: new Set(), cseLoadBases: new Set(),
+    flatObjects: new Map(), sliceViews: new Set(),
     distinctParams: null, leanHashLocals: new Set(), i32HashLocals: new Set(),
     leanHashDomains: new Map(),
     typedElem: makeMapOverlay(new Map([['t', 'Float64Array']]), new Map()),

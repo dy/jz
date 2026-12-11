@@ -325,7 +325,7 @@ test('FunctionPlan transfers analysis collections through one opaque, linear han
   const facts = {
     block: true,
     locals: new Map([['x', 'f64']]), boxed: new Map(), capturedNames: new Set(), cellTypes: new Set(),
-    flatObjects: new Map(), sliceViews: new Set(), cseLoadBases: new Set(), distinctParams: null,
+    flatObjects: new Map(), sliceViews: new Set(), distinctParams: null,
     leanHashLocals: new Set(), i32HashLocals: new Set(), leanHashDomains: new Map(),
     localReps: new Map([['x', { val: 1 }]]), typedElem: new Map([['buf', 'Float64Array']]), typedLen: new Map([['buf', 4]]),
   }

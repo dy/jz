@@ -782,12 +782,13 @@ test('fixed global typed cells cache across loops but reachable mutation fails c
   is(reassigned.f(2), 16, 'reachable global pointer reassignment prevents stale caching')
 })
 
-// cseScalarLoad: sibling if-arms are EXCLUSIVE paths — a CSE anchor minted in
-// the then-arm must not serve loads in the else-arm (the $__cs local is unset
-// on that path; the 2026-07-18 re-audit's class). Float fields keep the union
-// carrier off so the reads stay f64 slot loads the pass targets; the record
-// stream starts on the ELSE arm so wasm zero-init cannot mask the leak.
-test('cseScalarLoad: no cross-arm anchor reuse (values exact at O2+)', () => {
+// Sibling if-arms are EXCLUSIVE paths: a load shared in the then-arm must not
+// serve loads in the else-arm (its local is unset on that path; the 2026-07-18
+// re-audit's class, found in a pass since removed and held for every pass that
+// shares loads). Float fields keep the union carrier off so the reads stay f64
+// slot loads; the record stream starts on the ELSE arm so wasm zero-init cannot
+// mask the leak.
+test('shared loads: none reused across exclusive arms (values exact at O2+)', () => {
   const src = `
 export let main = () => {
   const rows = []

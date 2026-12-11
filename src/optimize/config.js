@@ -32,7 +32,7 @@
  * representation:
  *   - THIS layer owns every pass that needs jz semantics — NaN-box layout
  *     (fusedRewrite's rebox folds, hoistPtrType), emit-side proofs stamped on
- *     func nodes (cseScalarLoad's cseLoadBases whitelist), loop shapes as emit
+ *     func nodes (distinctParams), loop shapes as emit
  *     produces them (narrowLoopBound, hoistInvariantLoop, vectorizeLaneLocal),
  *     and ctx-derived module facts (hoistGlobalPtrOffset's typed-global set).
  *   - watr/optimize owns generic structural rewrites — const folding,
