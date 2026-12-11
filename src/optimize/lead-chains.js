@@ -134,8 +134,10 @@ const schedule = (run, fresh, types) => {
   stmts = renamed
   const n = stmts.length
   // dependences: a value's reads after its write, the last write of a name after the
-  // reads of the value it replaces, and memory in order around every store
-  const defOf = new Map(), preds = stmts.map(() => new Set())
+  // reads of the value it replaces, and memory in order around every store. `uses` holds
+  // those a value runs along (a local's read, a load after a store): the others keep an order
+  // and carry nothing, and a statement only they tie to a link waits on nothing the link computes
+  const defOf = new Map(), preds = stmts.map(() => new Set()), uses = stmts.map(() => new Set())
   const liveReads = new Map()   // name → statements reading its incoming value
   let lastStore = -1
   const loads = []
@@ -145,7 +147,7 @@ const schedule = (run, fresh, types) => {
     let isLoad = false
     walk(rhs, (c) => {
       if (c[0] === 'local.get') {
-        if (defOf.has(c[1])) preds[i].add(defOf.get(c[1]))
+        if (defOf.has(c[1])) { preds[i].add(defOf.get(c[1])); uses[i].add(defOf.get(c[1])) }
         else { let l = liveReads.get(c[1]); if (!l) liveReads.set(c[1], l = []); l.push(i) }
       } else if (LOAD.test(c[0])) isLoad = true
     })
@@ -153,7 +155,7 @@ const schedule = (run, fresh, types) => {
       if (lastStore >= 0) preds[i].add(lastStore)
       for (const l of loads) preds[i].add(l)
       lastStore = i
-    } else if (isLoad && lastStore >= 0) preds[i].add(lastStore)
+    } else if (isLoad && lastStore >= 0) { preds[i].add(lastStore); uses[i].add(lastStore) }
     if (isLoad) loads.push(i)
     if (s[0] === 'local.set') {
       for (const r of liveReads.get(s[1]) ?? []) if (r !== i) preds[i].add(r)
@@ -176,11 +178,13 @@ const schedule = (run, fresh, types) => {
   }
   if (spine.length < MIN_LINKS) return null
   const link = new Map(spine.map((s, k) => [s, k]))
-  // what a link needs before it: the first link each statement leads to
+  // what a link needs before it: the first link each statement's value leads to (a load ahead of
+  // the run's closing store is in order with it and feeds it nothing: the state updates of sections
+  // whose coefficients are read from memory hang off their outputs as those of literals do)
   const need = new Array(n).fill(Infinity)
   for (let k = spine.length - 1; k >= 0; k--) {
-    const stack = [...preds[spine[k]]]
-    while (stack.length) { const p = stack.pop(); if (link.has(p) || need[p] <= k) continue; need[p] = k; stack.push(...preds[p]) }
+    const stack = [...uses[spine[k]]]
+    while (stack.length) { const p = stack.pop(); if (link.has(p) || need[p] <= k) continue; need[p] = k; stack.push(...uses[p]) }
   }
   // the work hanging off the spine: the last link it reads (edges run forward, so preds come first)
   const stage = new Array(n).fill(-1)

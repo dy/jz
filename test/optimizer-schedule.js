@@ -640,6 +640,28 @@ test('leadChains: a cascade computes its output chain ahead of the state updates
   kept(body.map(s => s[0] === 'local.set' && /^\$z\d[ab]$/.test(s[1]) ? ['local.set', s[1], g('$x')] : s), 'copies hanging off the chain stay')
   kept([...body.slice(0, 4), ['local.set', '$x', ['call', '$g']], ...body.slice(4)], 'a call keeps the run')
 
+  // the coefficients read from memory, as a library keeps them (an array of records): a load is in
+  // order with the store that closes the run and feeds it nothing, so the updates hang as they did
+  const K = 4096
+  let at = 0
+  const coefs = []
+  const read = (n) => !Array.isArray(n) ? n : n[0] === 'f64.const' ? (coefs.push(n[1]), ['f64.load', ['i32.const', K + 8 * at++]]) : n.map(read)
+  const loaded = fn(body.map(read))
+  const led = leadChains(['module', JSON.parse(JSON.stringify(loaded))])[1]
+  const ledStmts = led.find(n => Array.isArray(n) && n[0] === 'loop').slice(2, -1)
+  const ledUpdate = ledStmts.findIndex(s => s[0] === 'local.set' && /^\$z\d[ab]$/.test(s[1]))
+  ok(ledStmts.slice(0, ledUpdate).filter(isOut).length >= 4, `loaded coefficients: four outputs lead the first update (${ledStmts.slice(0, ledUpdate).filter(isOut).length})`)
+  const execK = (f) => {
+    const m = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', ['memory', '$m', ['export', '"m"'], 1], [...f.slice(0, 2), ['export', '"f"'], ...f.slice(2)]])))
+    const mem = new Float64Array(m.exports.m.buffer, 0, 256)
+    for (let i = 0; i < 256; i++) mem[i] = Math.sin(i * 0.37)
+    new Float64Array(m.exports.m.buffer, K, coefs.length).set(coefs)
+    m.exports.f(0, 2040)
+    return [...mem.slice(0, 256)]
+  }
+  is(execK(led), execK(loaded), 'loaded coefficients: same samples out')
+  is(execK(loaded), exec(before), 'loaded coefficients: the samples of the literal form')
+
   // second-order sections in direct form II transposed, the library idiom: state and
   // coefficients in locals, the signal filtered in place
   const src = `const run = (data) => {
@@ -670,6 +692,39 @@ test('leadChains: a cascade computes its output chain ahead of the state updates
   const fresh2 = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'local' && typeof n[1] === 'string' && /\$l\d+$/.test(n[1]))
   ok(fresh2('speed') >= 4, `the sections' outputs lead (${fresh2('speed')} fresh locals)`)
   is(fresh2({ level: 'speed', leadChains: false }), 0, 'leadChains: false keeps the sections as written')
+})
+
+test('leadChains: sections whose coefficients are read from memory lead as those of literals do', () => {
+  const sec = (j, x, y) => `const ${y} = k[${j * 5}] * ${x} + z[${j * 2}]; z[${j * 2}] = k[${j * 5 + 1}] * ${x} - k[${j * 5 + 3}] * ${y} + z[${j * 2 + 1}]; z[${j * 2 + 1}] = k[${j * 5 + 2}] * ${x} - k[${j * 5 + 4}] * ${y}`
+  const src = `const k = new Float64Array(30), z = new Float64Array(12)
+    const run = (data) => {
+      for (let i = 0; i < data.length; i++) {
+        const x = data[i]
+        ${sec(0, 'x', 'ya')}
+        ${sec(1, 'ya', 'yb')}
+        ${sec(2, 'yb', 'yc')}
+        ${sec(3, 'yc', 'yd')}
+        ${sec(4, 'yd', 'ye')}
+        ${sec(5, 'ye', 'yf')}
+        data[i] = yf
+      }
+      return data
+    }
+    export let f = (n) => {
+      for (let i = 0; i < 30; i++) k[i] = (i % 5 > 2 ? -0.3 : 0.1) + i * 0.004
+      const d = new Float64Array(n)
+      for (let i = 0; i < n; i++) d[i] = Math.sin(i * 0.37)
+      run(d); run(d)
+      let h = 0
+      for (let i = 0; i < n; i++) h = (h + d[i] * 1e9) | 0
+      return h
+    }`
+  const want = oracle(src).f(500)
+  for (const optimize of ownedLevels('speed', { level: 'speed', leadChains: false }, 2)) is(run(src, { optimize }).f(500), want, JSON.stringify(optimize))
+  if (onKernel()) return
+  const fresh = (optimize) => count(parseWat(compile(src, { wat: true, optimize })), n => n[0] === 'local' && typeof n[1] === 'string' && /\$l\d+$/.test(n[1]))
+  ok(fresh('speed') >= 4, `the sections' outputs lead (${fresh('speed')} fresh locals)`)
+  is(fresh({ level: 'speed', leadChains: false }), 0, 'leadChains: false keeps the sections as written')
 })
 
 test('leadChains: a value a statement writes inside itself is read after it', () => {
