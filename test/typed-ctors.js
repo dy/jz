@@ -115,6 +115,28 @@ const tried = (f) => { try { return f() } catch (e) { return e.name } }
   ['a DataView in range', `() => tried(() => { const v = new DataView(new ArrayBuffer(8), 2, 4); v.setUint8(0, 7); return v.byteLength * 100 + v.byteOffset * 10 + v.getUint8(0) })`],
 ]))
 
+// new T(buffer) views the buffer whole: a RangeError where its byte length is off T's element
+// grid, unless the buffer is resizable, whose view tracks its length (ECMA-262 23.2.5.1.3,
+// steps 8 and 9.a.i). An owned array's buffer is a whole number of its elements.
+test('typed constructors: a buffer viewed whole fills the element grid', () => {
+  agreeAll(`const whole = (s) => new Int32Array(s)
+const tried = (f) => { try { return f() } catch (e) { return e.name } }
+`, [
+    ['a buffer off the grid', `() => tried(() => new Int16Array(new ArrayBuffer(7)).length)`],
+    ['a buffer on the grid', `() => tried(() => { const v = new Int16Array(new ArrayBuffer(8)); v[3] = 5; return v.length * 10 + v[3] })`],
+    ['an array\'s buffer, by wider elements', `() => tried(() => new Float32Array(new Int16Array(3).buffer).length)`],
+    ['an array\'s buffer, by narrower elements', `() => tried(() => new Float32Array(new Float64Array(3).buffer).length)`],
+    ['a view\'s buffer, off the grid', `() => tried(() => { const v = new Uint8Array(new ArrayBuffer(7), 1, 2); return new Int16Array(v.buffer).length })`],
+    ['a kind the run decides', `() => tried(() => whole(new ArrayBuffer(8)).length * 100 + whole([1, 2, 3]).length * 10 + whole(2).length)`],
+    ['a kind the run decides, off the grid', `() => tried(() => whole(new ArrayBuffer(6)).length)`],
+  ])
+  agreeAll(`const tried = (f) => { try { return f() } catch (e) { return e.name } }
+`, [
+    ['a resizable buffer off the grid', `() => tried(() => { const b = new ArrayBuffer(7, { maxByteLength: 16 }); const v = new Int16Array(b); b.resize(10); return v.length })`],
+    ['a fixed buffer off the grid, where buffers resize', `() => tried(() => new Int16Array(new ArrayBuffer(7)).length)`],
+  ])
+})
+
 // A constructor reached as a value is jz:typed's function (src/std/typed.js), which takes the
 // arguments as the constructor does: a buffer is viewed from its offset for its length, either
 // undefined, and any other source copied, its offset and length unused.

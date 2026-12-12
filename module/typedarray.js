@@ -170,6 +170,7 @@ export default (ctx) => {
     __subarray: ['__ptr_aux', '__ptr_offset', '__typed_shift', '__typed_data', '__len', '__mkptr', '__alloc', '__clamp_idx'],
     __typed_slice_rt: ['__ptr_aux', '__typed_shift', '__typed_data', '__len', '__mkptr', '__alloc_hdr_n', '__clamp_idx'],
     __ta_as_view: ['__ptr_aux', '__ptr_offset', '__alloc', '__mkptr'],
+    __ta_whole: () => [thrower('lengthAlign')],
     __ta_view: () => ['__ptr_offset', '__alloc', '__mkptr', thrower('offsetBounds'),
       ...(ctx.runtime.views & 1 ? [thrower('offsetAlign'), thrower('lengthAlign')] : []), ...(ctx.runtime.views & 2 ? [thrower('lengthBounds')] : [])],
     __byte_length: () => ['__ptr_type', '__ptr_offset', '__ptr_aux', ...(rz() ? ['__view_bytes', '__dv_bytes'] : [])],
@@ -474,10 +475,18 @@ export default (ctx) => {
   }
   // `x.buffer` of an owned typed array shares x's data offset: read it from
   // x directly (an unboxed typed binding is its offset) instead of boxing a
-  // BUFFER pointer and chasing forwarding it can never carry.
-  const ownedBufferBase = (buf) => Array.isArray(buf) && buf[0] === '.' && buf[2] === 'buffer'
-    && (c => c?.startsWith('new.') && !c.endsWith('.view') && TYPED_ELEM_CODE[c.slice(4)] != null)(plannedTypedStorageCtor(ctx, buf[1]))
-    ? ptrOffsetIR(emit(buf[1]), VAL.TYPED) : null
+  // BUFFER pointer and chasing forwarding it can never carry. (`ownedElem`: x's
+  // element code, its buffer's bytes a whole number of x's elements; else null.)
+  const ownedElem = (buf) => Array.isArray(buf) && buf[0] === '.' && buf[2] === 'buffer'
+    ? (c => c?.startsWith('new.') && !c.endsWith('.view') ? TYPED_ELEM_CODE[c.slice(4)] ?? null : null)(plannedTypedStorageCtor(ctx, buf[1])) : null
+  const ownedBufferBase = (buf) => ownedElem(buf) != null ? ptrOffsetIR(emit(buf[1]), VAL.TYPED) : null
+  // A buffer viewed whole, `new T(buf)`: a RangeError where its byte length is off T's
+  // element grid (23.2.5.1.3 InitializeTypedArrayFromArrayBuffer, step 9.a.i), unless it is
+  // resizable, whose view tracks its length (step 8). `grid`: T's element bytes less one, 0
+  // where nothing is to test (an element of a byte, or an owned array's buffer whose elements
+  // are no narrower than T's); `root`, the buffer's data offset, which the test gives back.
+  const wholeGrid = (buf, stride) => stride > 1 && !(ownedElem(buf) != null && STRIDE[ownedElem(buf)] >= stride) ? stride - 1 : 0
+  const onGrid = (grid, root) => grid ? (inc('__ta_whole'), ['call', '$__ta_whole', root, ['i32.const', grid]]) : root
   // Such a view (or a guard's, plan/guard-views.js), in range by construction: its 16-byte
   // descriptor [byteLen:i32][dataOff:i32][parentOff:i32][track] written in place behind a
   // TYPED pointer of aux `aux` (an element code | 8, or a DataView's). Reads and writes
@@ -644,7 +653,7 @@ export default (ctx) => {
           typedLenGuard(len, shift),
           numAlloc.init,
           numAlloc.ptr]
-        const viewIR = viewArm ? viewArm(src) : mkPtrIR(PTR.TYPED, aux, ['call', '$__ptr_offset', srcBits])
+        const viewIR = viewArm ? viewArm(src) : mkPtrIR(PTR.TYPED, aux, onGrid(shift ? (1 << shift) - 1 : 0, ['call', '$__ptr_offset', srcBits]))
         // A Set or a Map lands in a fresh array first (the collection
         // module's normalizer), and the array copy takes it from there: the
         // arm exists where the argument's own kind names one or some binding
@@ -733,7 +742,8 @@ export default (ctx) => {
       // computes elemCount for this view's elemType.
       if (srcType === VAL.BUFFER) {
         setLinkDemand('typedView')  // zero-copy reinterpret aliases the source — SLP must not pack across it
-        return mkPtrIR(PTR.TYPED, aux, ownedBufferBase(lenExpr) ?? ['call', '$__ptr_offset', ['i64.reinterpret_f64', asF64(emit(lenExpr))]])
+        const grid = wholeGrid(lenExpr, stride)  // (read before the nested emit, like the view's stride)
+        return mkPtrIR(PTR.TYPED, aux, onGrid(grid, ownedBufferBase(lenExpr) ?? ['call', '$__ptr_offset', ['i64.reinterpret_f64', asF64(emit(lenExpr))]]))
       }
       // A Set or a Map iterates, any other object is an array-like (23.2.5.1
       // steps 6-8); both land in a fresh array the copy takes from there.
@@ -783,6 +793,14 @@ export default (ctx) => {
           (f64.ge (local.get $n) (f64.const 2147483640)))
       (then (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.ARRAY_BUFFER_LENGTH)}))) (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.ARRAY_BUFFER_LENGTH)}))))
     (i32.trunc_f64_s (local.get $n)))`
+
+  // new TypedArray(buffer), the buffer viewed whole (`onGrid`): its data offset, past the test
+  // of its byte length against the element grid (`$mask`, the element's bytes less one).
+  ctx.core.stdlib['__ta_whole'] = () => `(func $__ta_whole (param $root i32) (param $mask i32) (result i32)
+    (if (i32.and (i32.load (i32.sub (local.get $root) (i32.const 8))) (local.get $mask))
+      (then ${rz() ? `(if (i64.ne (i64.load (i32.sub (local.get $root) (i32.const 16))) (i64.const ${RESIZABLE_MARK}))
+        (then ${throwWat('lengthAlign')}))` : throwWat('lengthAlign')}))
+    (local.get $root))`
 
   // new TypedArray(buffer, byteOffset[, length]) and new DataView(buffer[, byteOffset[,
   // byteLength]]): the view of `buffer` from byteOffset, to its end where the length is
