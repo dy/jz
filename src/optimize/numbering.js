@@ -363,15 +363,20 @@ const memory = (fn, bodyStart, fx) => {
   const fresh = () => { let n = `$__fj${next++}`; while (names.has(n)) n = `$__fj${next++}`; names.add(n); added.push(['local', n, 'f64']); return n }
   // the region the walk is in (an arm), what it may change in place; the locals each region wrote
   let region = 0, regions = 0, seq = 0, wroteHere = new Set()
-  let known = slots(0), pending = slots(0), defs = new Map(), defsOwner = 0
+  // (the definitions, a chain of links: a region's own writes over those of the regions around it,
+  // a lookup walking at most the depth of the arms; an arm's first write starts a link of its own,
+  // so a chain saved before it never changes, and past the join the region writes its own again)
+  let known = slots(0), pending = slots(0), defs = { m: new Map(), up: null }, defsOwner = 0
   const stores = []
   const ownKnown = () => known.owner === region ? known : (known = sCopy(known, region))
   const ownPending = () => pending.owner === region ? pending : (pending = sCopy(pending, region))
-  const define = (name, e) => {
-    if (defsOwner !== region) { defs = new Map(defs); defsOwner = region }
-    defs.set(name, { e, at: seq++ })
+  const defIn = (chain, name) => { for (let d = chain; d; d = d.up) { const v = d.m.get(name); if (v !== undefined) return v } }
+  const put = (name, d) => {
+    if (defsOwner !== region) { defs = { m: new Map(), up: defs }; defsOwner = region }
+    defs.m.set(name, d)
     wroteHere.add(name)
   }
+  const define = (name, e) => put(name, { e, at: seq++ })
   // (a global as of `at`: its value since the last write before, which a definition read keeps
   // whatever the global holds when its local is read; `any`, the writes of every global: a call
   // that may set one, the walk's stops)
@@ -387,7 +392,7 @@ const memory = (fn, bodyStart, fx) => {
   const lookAt = (at) => (n) => {
     if (n[0] === 'global.get') { const v = Math.max(lastBefore(written.get(n[1]), at), lastBefore(any, at)); return v < 0 ? undefined : `l:g:${n[1]}@${v}` }
     if (n[0] !== 'local.get') return undefined
-    const d = defs.get(n[1])
+    const d = defIn(defs, n[1])
     if (d === undefined) return undefined
     if (d.at >= at) return null
     return { e: d.e, look: lookAt(d.at), token: `l:${n[1]}@${d.at}` }
@@ -434,19 +439,19 @@ const memory = (fn, bodyStart, fx) => {
     e.value = ['local.get', v]
   }
   return {
-    save: () => ({ known, pending, defs, wrote: wroteHere, region }),
+    save: () => ({ known, pending, defs, owner: defsOwner, wrote: wroteHere, region }),
     arm: (b) => { known = b.known; pending = b.pending; defs = b.defs; defsOwner = -1; region = ++regions; wroteHere = new Set() },
     meet: (a, b, before) => {
-      region = before.region; wroteHere = before.wrote; defs = before.defs; defsOwner = -1
+      region = before.region; wroteHere = before.wrote; defs = before.defs; defsOwner = before.owner
       if (!a || !b) {
         const x = a || b
         if (!x) { known = slots(region); pending = slots(region); return }
         known = x.known; pending = x.pending
-        for (const name of x.wrote) { const d = x.defs.get(name); if (d !== defs.get(name)) { if (defsOwner !== region) { defs = new Map(defs); defsOwner = region } defs.set(name, d); wroteHere.add(name) } }
+        for (const name of x.wrote) { const d = defIn(x.defs, name); if (d !== defIn(defs, name)) put(name, d) }
         return
       }
       for (const name of new Set([...a.wrote, ...b.wrote])) {
-        const da = a.defs.get(name), db = b.defs.get(name)
+        const da = defIn(a.defs, name), db = defIn(b.defs, name)
         if (da !== db) define(name, null)
       }
       if (a.known === b.known) known = a.known
