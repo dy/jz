@@ -9253,6 +9253,26 @@ By hand: the core leg 8,125 of 8,125, the populations of reentry, effects, memor
 
 CI on the pushed branch (origin/probe/loops/pr1 at `ce53f280c`): `test` 33 of 34 jobs green, `claims` red by its standing cause; self-compile 13 of 13; test262 8 of 8; examples-perf green. Its self-compile was red twice on the way: optimize/address.js and optimize/int-range.js importing each other, and `for (const g of a.length > N ? b : a)`, which the compiler's parser refuses.
 
+## The land-c100 landing: subscript 10.8.8 (2026-12-12)
+
+One commit, the integrator's, on `903ca8eee` (the lane's record on the land-c99 head): `ff6474dca`. The pin moves from subscript 10.8.6 to 10.8.8, which the owner published that day.
+
+### What the release holds for jz
+
+- **A for-of head's source is an assignment expression** (10.8.8, feature/loop.js): `of` parsed its right side at a comparison's precedence, so a comparison, a conditional or a logical operator after it ended the head early. `for (const g of n > 2 ? a : b)` was refused, "const declaration requires an initializer". Found by the self-compile gate on land-c99's own source (optimize/keep-locations.js), which was rewritten around it. test/iteration.js holds the form at three levels.
+- 10.8.7: spread in call arguments and of any iterable.
+- Not in it: `for (k in a > b …)` has the same hole in the parser's `in`.
+
+### Found, and shelved, between the two landings
+
+A branch (kb1, local) extended land-c99's pass with a test of two array pointers and a second copy of the loop, on the premise that a class, a record and an exported function holding their filter's state in typed arrays kept nothing. The premise was false: the check behind it read the largest storing loop of each program, which is the as-written copy the plan's own pass leaves beside its held one (compile/loop-cells.js, behind `__typed_apart`). Against main the branch ran biquad 1.04 to 1.08 times slower on two EPYCs and failed four tests of test/loop-cells.js. Not landed. The rule taken from it: before a pass is extended for a shape, every loop copy of the shape's program is listed, with each neighbouring pass off in turn.
+
+### The check
+
+By hand, over the tag's source before it was published: the core leg 8,126 pass, the self gate 89 of 89, test262's language tests 4,184 pass (the count before). The landing check against `903ca8eee` at six jobs: every functional leg passed and no case of the corpus moved a byte; it read red on two CPU budgets by one part in a hundred (the armed quick tier 1,022 CPU s of 1,008, the byte leg 1,494 of 1,480) with an agent's work on the machine.
+
+CI on the pushed branch (origin/probe/loops/sp1), which installs the package from the registry by the lock's integrity: self-compile 13 of 13, test262 8 of 8; `test` 32 of 34 at first, `claims` by its standing cause and the level-0 generated job on one row of test/limits.js (`const declarations`: CPU t(10,000) / t(2,500) = 6.0 where the bar is 6 and the file's own band for the row 4.1 to 5.1). Run again, that job passed: 33 of 34. The row under each parser, a fresh process a measurement on an M4 Max, five and five twice over: 2.1 to 2.8 under 10.8.6, 2.0 to 2.8 under 10.8.8. The runner's, not the parser's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

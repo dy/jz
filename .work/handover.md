@@ -2532,3 +2532,12 @@ b4dbde1e2 pr1      optimize/keep-locations.js, address.js wordOf64, plan/literal
           pr2      PROBE ONLY (origin/probe/x/pr2): the second figure at eight. Deleted.
           sub-of   a worktree of subscript, branch of-source (dff23a1 on 10.8.7): a for-of head's source. LOCAL, the owner's to push.
 ```
+
+## Branches of the land-c100 landing (2026-12-12)
+
+```
+ff6474dca sp1      package.json and package-lock.json to subscript 10.8.8; test/iteration.js. Pushed as origin/probe/loops/sp1.
+                   Deleted with its worktree.
+73f86b3c4 kb1      local, SHELVED: keep-locations with a pointer test and a second copy (see the record). Not to land.
+          bt1      local (origin/probe/x/bt1): bench/_loops/bits.mjs; an agent on the emitter's alias marks.
+```
