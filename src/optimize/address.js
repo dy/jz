@@ -284,10 +284,6 @@ export const byCounter = (n, iv, writes, defs = null) => {
 }
 const STEP = 'iv:'
 
-// The register arithmetic a resolved subtree is made of: no load (memory may change between the
-// accesses a pass compares), no call.
-const REGISTER = new Set(['i32.add', 'i32.sub', 'i32.mul', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.and', 'i32.or', 'i32.xor', 'i32.wrap_i64', 'i32.const',
-  'i64.and', 'i64.or', 'i64.shl', 'i64.shr_u', 'i64.const', 'i64.reinterpret_f64', 'i64.extend_i32_u', 'f64.const'])
 const lowMasked = (n) => {
   if (!isArr(n) || n[0] !== 'i32.wrap_i64' || n.length !== 2 || !isArr(n[1]) || n[1][0] !== 'i64.and' || n[1].length !== 3) return false
   const m = constBits(n[1][2])
@@ -315,7 +311,9 @@ export const resolve = (n, look = null, depth = 0) => {
     return (r.e && resolve(r.e, r.look, depth + 1)) ?? named(r.token)
   }
   if (lowMasked(n)) return resolve(['i32.wrap_i64', n[1][1]], look, depth)
-  if (!REGISTER.has(op)) return null
+  // (a sum's adds and its atoms' register arithmetic: no load, which memory may change between
+  // the accesses a pass compares, no call)
+  if (!PURE.has(op) && op !== 'i32.add' && op !== 'i32.sub' && op !== 'i32.const') return null
   const out = [op]
   for (let i = 1; i < n.length; i++) {
     if (!isArr(n[i])) { out.push(n[i]); continue }
@@ -500,10 +498,7 @@ const pointerIn = (arrayParams, writes, params) => {
     if (n[0] === 'select') return value(n[1]) && value(n[2])
     if (n[0] === 'call') return POINTER_CALLS.has(n[1])
     if (n[0] === 'if') return n.slice(1).filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')).every(arm => arm.length === 2 && value(arm[1]))
-    if (n[0] !== 'i32.wrap_i64') return false
-    const low = isArr(n[1]) && n[1][0] === 'i64.and' && isArr(n[1][2]) && n[1][2][0] === 'i64.const' && BigInt(n[1][2][1]) === 0xFFFFFFFFn
-    const v = low ? n[1][1] : n[1]
-    return isArr(v) && v[0] === 'i64.reinterpret_f64'
+    return unbox(n) != null
   }
   const local = name => {
     if (known.has(name)) return known.get(name)
