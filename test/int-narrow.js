@@ -1028,7 +1028,11 @@ test('int-narrow: a wide integer read only for its low word is that word', () =>
   for (const n of [0, 1, 2, 5, 1023]) agree(srcBuilt, 'main', [n])
   shapes(src, text => {
     is(count(text, 'i64.mul'), 0, 'the offset multiplies in a word')
-    const base = (k) => text.match(new RegExp(`\\(i32\\.load\\s*\\(i32\\.add\\s*\\(local\\.get (\\$[^\\s()]+)\\)\\s*\\(i32\\.const ${k}\\)`))?.[1]
+    // (the speed tier's: the loop's jump pointer, optimize/jump-pointers.js, is the fields' one
+    // base; the copy of `p` before the loop is written out, its reads at offsets of their own)
+    if (belowOpt(3)) return
+    const loop = text.slice(text.indexOf('(loop', text.indexOf('(func $main')))
+    const base = (k) => loop.match(new RegExp(`\\(i32\\.load\\s*\\(i32\\.add\\s*\\(local\\.get (\\$[^\\s()]+)\\)\\s*\\(i32\\.const ${k}\\)`))?.[1]
     ok(base(4) != null && base(4) === base(8), `the fields read off one base (${base(4)}, ${base(8)})`)
   })
   // The low word of each operation, a wide literal's included; a read of the
