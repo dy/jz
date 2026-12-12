@@ -164,47 +164,64 @@ const atom = (key, node) => ({ k: 0, terms: new Map([[key, { scale: 1, node }]])
  * The sum an i32 subtree computes, `{ k, terms }` (terms: an atom's key → { scale, node }),
  * read with `look`; null where a load, a call or a local the reader cannot say stands in it.
  */
-export const linear = (n, look = null, depth = 0) => {
-  if (!isArr(n) || depth > 24) return null
+export const linear = (n, look = null, depth = 0) => read(n, look, depth, false)
+/**
+ * The sum an i32 subtree computes at one point of the program, as linear reads it but whole:
+ * what linear cannot open (a load, a call, a division, a local the reader cannot say) is an
+ * atom of its own form, equal to the same form read at that point. Two such sums compare two
+ * indices evaluated together (a test of two addresses where a loop opens), never two accesses
+ * memory may change between.
+ */
+export const index = (n, look = null) => read(n, look, 0, true)
+// (an operand's form, a tee written as the read of its local: one value whichever carries it)
+const form = (n) => !isArr(n) ? n : n[0] === 'local.tee' && n.length === 3 ? ['local.get', n[1]] : n.map(form)
+const opaque = (n) => atom('o:' + nodeKey(form(n)), n)
+
+const read = (n, look, depth, whole) => {
+  if (!isArr(n)) return null
+  if (depth > 24) return whole ? opaque(n) : null
   const op = n[0]
   if (op === 'i32.const') return { k: Number(n[1]) | 0, terms: new Map() }
-  if (op === 'local.tee') return typeof n[1] === 'string' ? linear(n[2], look, depth + 1) : null
+  if (op === 'local.tee') return typeof n[1] === 'string' ? read(n[2], look, depth + 1, whole) : null
   if (op === 'local.get' || op === 'global.get') {
     if (typeof n[1] !== 'string') return null
     const r = look ? look(n) : undefined
-    if (r === null) return null
+    if (r === null) return whole ? opaque(n) : null
     if (r === undefined) return atom((op === 'local.get' ? 'l:' : 'g:') + n[1], n)
     if (typeof r === 'string') return atom(r, n)
     if (r.sum) return { k: r.sum.k, terms: new Map(r.sum.terms) }
-    return linear(r.e, r.look, depth + 1) ?? (r.token ? atom(r.token, n) : null)
+    return read(r.e, r.look, depth + 1, whole) ?? (r.token ? atom(r.token, n) : null)
   }
-  if (op === 'i32.add' && n.length === 3) {
-    const a = linear(n[1], look, depth + 1), b = a && linear(n[2], look, depth + 1)
-    return b && sum(a, b)
-  }
-  if (op === 'i32.sub' && n.length === 3) {
-    const a = linear(n[1], look, depth + 1), b = a && linear(n[2], look, depth + 1)
-    return b && sum(a, b, -1)
+  if ((op === 'i32.add' || op === 'i32.sub') && n.length === 3) {
+    const a = read(n[1], look, depth + 1, whole), b = a && read(n[2], look, depth + 1, whole)
+    return b && sum(a, b, op === 'i32.add' ? 1 : -1)
   }
   if ((op === 'i32.shl' || op === 'i32.mul') && n.length === 3) {
     const c = constOf(n[2]), d = op === 'i32.mul' && Number.isNaN(c) ? constOf(n[1]) : NaN
     const by = !Number.isNaN(c) ? (op === 'i32.shl' ? 1 << (c & 31) : c) : d
-    if (!Number.isNaN(by)) { const x = linear(Number.isNaN(c) ? n[2] : n[1], look, depth + 1); return x && scaled(x, by) }
+    if (!Number.isNaN(by)) { const x = read(Number.isNaN(c) ? n[2] : n[1], look, depth + 1, whole); return x && scaled(x, by) }
   }
-  // (a box made of a word and read back is that word)
+  // (a box made of a word and read back is that word; the low word of an i64 sum, the sum of
+  // the low words)
   const word = wordOf64(n)
-  if (word) return linear(word, look, depth + 1)
+  if (word) return read(word, look, depth + 1, whole)
+  const wide = op === 'i32.wrap_i64' && n.length === 2 && isArr(n[1]) && n[1].length === 3 ? n[1] : null
+  if (wide && (wide[0] === 'i64.add' || wide[0] === 'i64.sub')) {
+    const a = read(['i32.wrap_i64', wide[1]], look, depth + 1, whole), b = a && read(['i32.wrap_i64', wide[2]], look, depth + 1, whole)
+    return b && sum(a, b, wide[0] === 'i64.add' ? 1 : -1)
+  }
+  if (op === 'i32.wrap_i64' && constBits(n[1]) != null) return { k: Number(BigInt.asIntN(32, constBits(n[1]))), terms: new Map() }
   // a box's pointer: the box's own atom, read through what the reader knows of it (`p:`, of
   // the box's f64; `q:`, of bits held as an i64, which may be no box: never a header)
   const box = unbox(n), bits = box ? null : bitsOf(n)
   if (box || bits) {
     const x = box || bits
-    const r = isArr(x) && (x[0] === 'local.get' || x[0] === 'global.get') ? linear(x, look, depth + 1) : null
+    const r = isArr(x) && (x[0] === 'local.get' || x[0] === 'global.get') ? read(x, look, depth + 1, false) : null
     const one = r && r.k === 0 && r.terms.size === 1 && [...r.terms.values()][0].scale === 1 ? [...r.terms.keys()][0] : null
-    return one ? atom((box ? 'p:' : 'q:') + one, n) : null
+    return one ? atom((box ? 'p:' : 'q:') + one, n) : whole ? opaque(n) : null
   }
   const number = NUMBER.test(op)
-  if (!number && !PURE.has(op)) return null
+  if (!number && !PURE.has(op)) return whole ? opaque(n) : null
   // an operation of no add: one atom, keyed by what its operands are (a number of operands no
   // one can say is an atom of its own, equal to no other)
   const parts = [op]
@@ -212,17 +229,42 @@ export const linear = (n, look = null, depth = 0) => {
     const c = n[i]
     if (!isArr(c)) { parts.push(String(c)); continue }
     if (c[0].endsWith('.const')) { parts.push(nodeKey(c)); continue }
-    const x = linear(c, look, depth + 1)
+    const x = read(c, look, depth + 1, whole)
     if (!x) return number ? atom('n:#' + fresh++, n) : null
     parts.push(keyOf(x))
   }
   return atom((number ? 'n:(' : '(') + parts.join(' ') + ')', n)
 }
+/** `a − b`, two sums. */
+export const difference = (a, b) => sum(a, b, -1)
 
 /** A sum's terms, written in one order: the key two equal sums share (the constant apart). */
 export const termsKey = (lin) => [...lin.terms].map(([key, t]) => t.scale + '*' + key).sort().join('+')
 /** The whole sum's key, its constant included. */
 export const keyOf = (lin) => termsKey(lin) + '#' + lin.k
+
+/**
+ * What `n` computes as a loop's counter `iv` moves: `{ c, k, key }`, c the counter's scale, k
+ * the constant, key the other terms' (termsKey), each of which holds over the loop. A local of
+ * `defs` (an index temporary, an address tee) is the value it is defined to; any other local of
+ * `writes` (those the loop writes) the reader cannot say. Null where `n` reads one, a load or a
+ * call, or reads the counter other than as a term of its sum (`i & 7`).
+ */
+export const byCounter = (n, iv, writes, defs = null) => {
+  const look = (x) => x[0] !== 'local.get' ? undefined : x[1] === iv ? STEP
+    : defs?.has(x[1]) ? { e: defs.get(x[1]), look } : writes.has(x[1]) ? null : undefined
+  const lin = linear(n, look)
+  if (!lin) return null
+  let c = 0
+  const rest = { k: lin.k, terms: new Map() }
+  for (const [key, t] of lin.terms) {
+    if (key === STEP) c = t.scale
+    else if (key.includes(STEP) || key.includes('n:#')) return null
+    else rest.terms.set(key, t)
+  }
+  return { c, k: lin.k, key: termsKey(rest) }
+}
+const STEP = 'iv:'
 
 /**
  * An access through `look` (or the subtree `pre` resolves its address to, read as it

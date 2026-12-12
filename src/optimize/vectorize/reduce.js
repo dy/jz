@@ -1,5 +1,6 @@
 import { cloneNode, walkAst } from '../../ast.js'
-import { _offsetLocalStride, addressTees, affineAddr, constNum, hasSideEffect, indexDefs, isI32Const, isLocalGet, matchLaneAddr, matchStrideAddr, affineIvCoeff } from './addr-model.js'
+import { _offsetLocalStride, addressTees, constNum, hasSideEffect, indexDefs, isI32Const, isLocalGet, matchLaneAddr, matchStrideAddr } from './addr-model.js'
+import { byCounter } from '../address.js'
 import { isProfitable, liftWeight } from './cost-model.js'
 import { matchCanonBlock, matchCanonSelect, matchIntMinMaxReduce, normTee } from './idioms.js'
 import { CONVERT_LANES, LANE_INFO, LOAD_OPS, MINMAX_CVT, MINMAX_WIDEN, NARROW_LANES, PPC_CALL2, REDUCE_CANON, REDUCE_OP_LOOKUP, STORE_OPS, WIDEN_LOADS } from './lane-tables.js'
@@ -662,11 +663,11 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
   // carried in the loop's order, the higher lane first, scaffold.js simdLoop)
   const order = bl.dir === -1 ? [1, 0] : [0, 1]
   // An index the body defines once from the counter (`const j = i`) is computed at the lanes'
-  // first pass and read by their addresses (addr-model.js indexDefs, affineIvCoeff).
+  // first pass and read by their addresses (addr-model.js indexDefs, optimize/address.js byCounter).
   // An address tee (`(local.tee $a (i32.add o i))` at one read of `px[o + i]`, `$a` at the next:
   // addressTees) stands for its value in the addresses after it, as an index temporary does.
   const defs = indexDefs(body, fnLocals, bl.outsideReads)
-  const addrDefs = new Map([...defs, ...addressTees(body, fnLocals)]), ivCoeff = affineIvCoeff(incVar, writes, addrDefs)
+  const addrDefs = new Map([...defs, ...addressTees(body, fnLocals)]), ivCoeff = n => byCounter(n, incVar, writes, addrDefs)?.c ?? null
   const offTees = new Map(), addrTees = new Map()
 
   // Every body stmt must be `(local.set $x EXPR)`. An accumulator reads its own target
@@ -705,12 +706,12 @@ export function tryReduceBitExact(bl, fnLocals, freshIdRef) {
   const newLocalDecls = []
   const fresh = () => { const n = `$__mr${freshIdRef.next++}`; newLocalDecls.push(['local', n, 'v128']); return n }
   // A field of a record of k elements (`pts[2 * (o + i) + 1]`, k = 2..8): its address moves 8k
-  // bytes a pass (addr-model.js affineAddr), so its lane 1 is what the next pass reads, 8k bytes
+  // bytes a pass (optimize/address.js byCounter), so its lane 1 is what the next pass reads, 8k bytes
   // on. Where the loop reads every field of a record of two, three or four, the two records are
   // k vectors loaded once and each field a shuffle of two of them (`blocks`); any other field
   // is a gather, a load for each lane, its address computed once. Either reads only what the
   // two scalar passes read.
-  const affine = affineAddr(incVar, writes, addrDefs)
+  const affine = n => byCounter(n, incVar, writes, addrDefs)
   const offsetOf = (e) => { for (let i = 1; i < e.length - 1; i++) if (typeof e[i] === 'string' && e[i].startsWith('offset=')) return +e[i].slice(7); return 0 }
   const forms = new Map()        // load → its form
   const fieldSites = new Map()   // `c|key` → [{ e, C, s, tee }]
@@ -982,7 +983,8 @@ function plainReduce(rhs, accName) {
 //
 // Generalizes `tryReduceReassoc`'s shape-specific address proof (`matchLaneAddr`'s literal
 // post-lowering WAT-pattern list) to the affine-in-IV proof `tryGeneralMap` uses for maps:
-// `affineIvCoeff` + `matchStrideAddr`. The lane stride is passed to `matchAddr` explicitly:
+// the counter's scale in an index's sum (optimize/address.js `byCounter`) + `matchStrideAddr`.
+// The lane stride is passed to `matchAddr` explicitly:
 // the accumulator fixes the lane type before any load is scanned.
 //
 // Preconditions (design brief): single scalar accumulator, ONE recognized associative-
@@ -1078,7 +1080,7 @@ export function tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc = false) {
   if (accType !== reduceEntry.laneType) return null
 
   // (an address tee stands for its value: `px[o + i]` then `py[o + i]`, addr-model.js addressTees)
-  const ivCoeff = affineIvCoeff(incVar, writes, addressTees(body, fnLocals))
+  const tees = addressTees(body, fnLocals), ivCoeff = n => byCounter(n, incVar, writes, tees)?.c ?? null
   const offTees = new Map(), addrTees = new Map()
   const matchAddr = (addr, expectStride) => matchStrideAddr(addr, expectStride, writes, offTees, addrTees, ivCoeff)
 

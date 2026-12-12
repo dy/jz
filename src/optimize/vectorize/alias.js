@@ -1,51 +1,31 @@
 import { cloneNode, nodeKey, walkAst } from '../../ast.js'
 import { constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess, readStep } from './addr-model.js'
 import { normTee } from './idioms.js'
+import { difference, index } from '../address.js'
 import { isArr } from './node-utils.js'
 import { shut, stripLoops, strips } from './scaffold.js'
 
 // ---- Distances between two sites ----
 //
 // Every index here is affine in the counters, so the distance between two sites is one form
-// for the whole loop: the difference of their linear forms, where a counter cancels. A
-// constant distance is decided by the order a strip runs the two sites in; any other is
-// tested where the strip opens (gateStrips below).
+// for the whole loop: the difference of their sums (optimize/address.js index), where a counter
+// cancels. A constant distance is decided by the order a strip runs the two sites in; any other
+// is tested where the strip opens (gateStrips below).
 
-/** The i32 index `n` as a constant plus integer multiples of opaque terms (a local, a global,
- *  or a subexpression the form does not decompose), terms keyed by structure. An index
- *  temporary (`defs`) or a tee stands for its value. Arithmetic is modulo 2^32, like the
- *  index itself, so a difference of forms is exact whatever either side wraps to. */
-export function linearIndex(n, defs) {
-  let k = 0
-  const terms = new Map()
-  const add = (x, m) => {
-    if (isI32Const(x)) { k = (k + Math.imul(m, constNum(x))) | 0; return }
-    if (isLocalGet(x) && defs?.has(x[1])) return add(defs.get(x[1]), m)
-    if (isArr(x) && x[0] === 'local.tee' && x.length === 3) return add(x[2], m)
-    if (isArr(x) && (x[0] === 'i32.add' || x[0] === 'i32.sub') && x.length === 3) {
-      add(x[1], m); add(x[2], x[0] === 'i32.add' ? m : -m); return
-    }
-    if (isArr(x) && x[0] === 'i32.mul' && x.length === 3 && isI32Const(x[2])) return add(x[1], Math.imul(m, constNum(x[2])))
-    if (isArr(x) && x[0] === 'i32.mul' && x.length === 3 && isI32Const(x[1])) return add(x[2], Math.imul(m, constNum(x[1])))
-    if (isArr(x) && x[0] === 'i32.shl' && x.length === 3 && isI32Const(x[2])) return add(x[1], Math.imul(m, 1 << (constNum(x[2]) & 31)))
-    const key = nodeKey(normTee(x)), t = terms.get(key)
-    if (t) t.coeff = (t.coeff + m) | 0
-    else terms.set(key, { key, node: x, coeff: m | 0 })
-  }
-  add(n, 1)
-  return { k, terms }
+/** A reader that takes each local of `defs` (an index temporary, a copy) as the value it holds. */
+const through = (defs) => {
+  const look = n => n[0] === 'local.get' && defs.has(n[1]) ? { e: defs.get(n[1]), look } : undefined
+  return look
 }
+// (the order a distance's terms are written in, as one subtree whichever tee carries it)
+const formKey = n => nodeKey(normTee(n))
 
-/** `a − b` in elements, oriented so equal and opposite distances share one form. */
-function distance(a, b, defs) {
-  const A = linearIndex(a, defs), B = linearIndex(b, defs)
-  for (const t of B.terms.values()) {
-    const u = A.terms.get(t.key)
-    if (u) u.coeff = (u.coeff - t.coeff) | 0
-    else A.terms.set(t.key, { ...t, coeff: -t.coeff | 0 })
-  }
-  const terms = [...A.terms.values()].filter(t => t.coeff !== 0).sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : 0)
-  let k = (A.k - B.k) | 0
+/** `a − b` in elements, its terms `{ key, node, coeff }` in one order, oriented so equal and
+ *  opposite distances share one form. */
+function distance(a, b, look) {
+  const d = difference(index(a, look), index(b, look))
+  const terms = [...d.terms.values()].map(t => ({ key: formKey(t.node), node: t.node, coeff: t.scale })).sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : 0)
+  let k = d.k
   if (terms.length && terms[0].coeff < 0) { for (const t of terms) t.coeff = -t.coeff | 0; k = -k | 0 }
   return { k, terms }
 }
@@ -215,6 +195,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
   if (!sites.some(s => s.store)) return r
   const { defs, copies, pre, preWritten, steps, written } = addressFacts(node, loop, fnLocals)
   for (const [local, g] of globals ?? []) if (!copies.has(local) && !written.has(local)) copies.set(local, g)
+  const byDefs = through(defs), byCopies = through(copies)
   // The statements a lift runs lane by lane, in the loop's order (an outer strip's epilogue):
   // two of their sites on one base meet as the loop meets them.
   const inOrder = new Set()
@@ -295,9 +276,9 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
     s.step = s.motion === 0 ? 0 : null
     if (s.motion === 1) {
       let step = 0
-      for (const t of linearIndex(s.addr, defs).terms.values()) {
+      for (const t of index(s.addr, byDefs).terms.values()) {
         const by = isLocalGet(t.node) ? steps.get(t.node[1]) : null
-        if (by && isI32Const(by)) step += t.coeff * constNum(by)
+        if (by && isI32Const(by)) step += t.scale * constNum(by)
         else if (by || !invariant(t.node)) { step = null; break }
       }
       s.step = step
@@ -312,7 +293,7 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
     if (!st.store) continue
     for (const s of sites) {
       if (s === st) continue
-      const d = distance(s.addr, st.addr, copies)
+      const d = distance(s.addr, st.addr, byCopies)
       // One base as the recognizers read bases. A constant distance is the strip's order to
       // keep (`meets`, decided where the strip's lanes are known); any other distance is the
       // test below.

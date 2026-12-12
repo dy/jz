@@ -383,92 +383,13 @@ export function matchLaneAddr(addr, ind, addrLocals, offsetTees, allowAos, aosPi
  * (tryGeneralMap/tryGeneralStencil/tryGeneralReduce). tryStencil keeps its own
  * inline offset match: it predates the byte-lane arm below.
  *
- * `ivCoeff` is the caller's affine-in-IV solver: `affineIvCoeff` for the plain
- * map/reduce recognizers, the stencil index model's (wrap-select, float-domain
- * grid index) for the stencil ones. `offTees`/`addrTees` accumulate tee-CSE
+ * `ivCoeff` is the caller's affine-in-IV solver: the counter's scale in the index's sum
+ * (optimize/address.js byCounter) for the plain map/reduce recognizers, the stencil index
+ * model's (wrap-select, float-domain grid index) for the stencil ones. `offTees`/`addrTees` accumulate tee-CSE
  * bindings across one scan; `writes` is the loop scaffold's written-names set.
  */
 function isInvariantBase(b, writes) {
   return (isArr(b) && b[0] === 'global.get') || (isLocalGet(b) && !writes.has(b[1]))
-}
-
-/** Affine-in-IV coefficient solver, i32 domain: 0 (loop-invariant), 1 (stride-1 — the IV,
- * or it ± a loop-invariant term, nested arbitrarily deep), or null (unprovable). `defs`
- * resolves a body temporary to the value its one definition gives it (indexDefs). */
-export const affineIvCoeff = (incVar, writes, defs = null) => {
-  const coeff = (n) => {
-    if (isLocalGet(n)) return n[1] === incVar ? 1 : defs?.has(n[1]) ? coeff(defs.get(n[1])) : writes.has(n[1]) ? null : 0
-    if (isI32Const(n)) return 0
-    if (isArr(n) && n[0] === 'global.get') return 0
-    if (isArr(n) && (n[0] === 'i32.add' || n[0] === 'i32.sub') && n.length === 3) {
-      const a = coeff(n[1]), b = coeff(n[2])
-      if (a == null || b == null) return null
-      const c = n[0] === 'i32.add' ? a + b : a - b
-      return c === 0 || c === 1 ? c : null
-    }
-    if (isArr(n) && n[0] === 'i32.mul' && n.length === 3)
-      return coeff(n[1]) === 0 && coeff(n[2]) === 0 ? 0 : null
-    if (isArr(n) && n[0] === 'local.tee' && n.length === 3) return coeff(n[2])
-    return null
-  }
-  return coeff
-}
-
-/** An i32 address as an affine form in the counter, `{ c, k, key }`: the bytes it moves a pass
- *  (c), its constant (k) and its invariant leaves with their multipliers (key), over sums,
- *  differences, products by a constant and shifts by one, constants, globals, index temporaries
- *  and address tees (`defs`: indexDefs, addressTees) and locals the body does not write; null for
- *  anything else (a load, a local the body writes). `a[2 * (o + i) + 1]` over a Float64Array is
- *  c 16, k 8, key `la·1 lo·16`, however the emitter spelled it: two spellings of one address
- *  have one form. */
-export const affineAddr = (incVar, writes, defs = null) => {
-  const leaf = (x) => ({ c: 0, k: 0, t: new Map([[x, 1]]) })
-  const scale = (f, m) => {
-    if (!f) return null
-    const t = new Map()
-    for (const [x, v] of f.t) t.set(x, v * m)
-    return { c: f.c * m, k: f.k * m, t }
-  }
-  const sum = (a, b, s) => {
-    if (!a || !b) return null
-    const t = new Map(a.t)
-    for (const [x, v] of b.t) t.set(x, (t.get(x) || 0) + s * v)
-    return { c: a.c + s * b.c, k: a.k + s * b.k, t }
-  }
-  const form = (n) => {
-    if (isLocalGet(n)) return n[1] === incVar ? { c: 1, k: 0, t: new Map() } : defs?.has(n[1]) ? form(defs.get(n[1])) : writes.has(n[1]) ? null : leaf('l' + n[1])
-    if (isI32Const(n)) return { c: 0, k: constNum(n), t: new Map() }
-    if (isArr(n) && n[0] === 'global.get' && n.length === 2) return leaf('g' + n[1])
-    if (isArr(n) && n[0] === 'i32.wrap_i64' && n.length === 2) return low(n[1])
-    if (!isArr(n) || n.length !== 3) return null
-    const op = n[0]
-    if (op === 'local.tee') return form(n[2])
-    if (op === 'i32.shl') return isI32Const(n[2]) ? scale(form(n[1]), 2 ** (constNum(n[2]) & 31)) : null
-    if (op === 'i32.add') return sum(form(n[1]), form(n[2]), 1)
-    if (op === 'i32.sub') return sum(form(n[1]), form(n[2]), -1)
-    if (op === 'i32.mul') return isI32Const(n[2]) ? scale(form(n[1]), constNum(n[2])) : isI32Const(n[1]) ? scale(form(n[2]), constNum(n[1])) : null
-    return null
-  }
-  // The low word of an i64 as a form of words: that of a sum or a difference is the sum or the
-  // difference of theirs, of an extension the word extended, of an i64 local a leaf of its own,
-  // so `i32.wrap_i64(row + i64.extend_i32_s(i))` moves as `i` does (an address is a word).
-  const low = (n) => {
-    if (!isArr(n)) return null
-    const op = n[0]
-    if ((op === 'i64.extend_i32_s' || op === 'i64.extend_i32_u') && n.length === 2) return form(n[1])
-    if (op === 'i64.const' && n.length === 2) { const v = Number(n[1]); return Number.isSafeInteger(v) && Math.abs(v) < 2 ** 31 ? { c: 0, k: v, t: new Map() } : null }
-    if (isLocalGet(n)) return writes.has(n[1]) || n[1] === incVar ? null : leaf('w' + n[1])
-    if (op === 'i64.add' && n.length === 3) return sum(low(n[1]), low(n[2]), 1)
-    if (op === 'i64.sub' && n.length === 3) return sum(low(n[1]), low(n[2]), -1)
-    return null
-  }
-  return (n) => {
-    const f = form(n)
-    if (!f) return null
-    const parts = []
-    for (const [x, v] of f.t) if (v !== 0) parts.push(x + '·' + v)
-    return { c: f.c, k: f.k, key: parts.sort().join(' ') }
-  }
 }
 
 /** The body's index temporaries: an i32 local the body defines once, at its top level,

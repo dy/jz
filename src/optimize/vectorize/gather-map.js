@@ -25,7 +25,8 @@
 // (legality.js: the strips run each site for all their lanes before the next, in the body's
 // order) orders its loads against the store as it orders every lift's.
 import { cloneNode, walkAst } from '../../ast.js'
-import { affineAddr, collectWrites, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
+import { collectWrites, isI32Const, isLocalGet, laneAccess } from './addr-model.js'
+import { byCounter } from '../address.js'
 import { isProfitable, liftWeight } from './cost-model.js'
 import { CONVERT_LANES, LANE_COMPARE, LANE_INFO, LANE_PURE, LOAD_OPS, STORE_OPS } from './lane-tables.js'
 import { intPairLanes, laneWords, liftCtx, liftExprV, liftStmt, peelNarrowConv, refusedFor } from './lift.js'
@@ -59,7 +60,7 @@ export function tryGatherMap(bl, fnLocals, freshIdRef) {
   }
   const store = at < 0 ? null : body[at], kind = store && STORE[store[0]]
   if (!kind || store.length !== 3) return null
-  const place = affineAddr(incVar, writes)(store[1])
+  const place = byCounter(store[1], incVar, writes)
   let teed = false
   walkAst(store[1], { enter: n => { if (n[0] === 'local.tee') teed = true } })
   if (!place || place.c !== kind[1] || teed) return null
@@ -73,7 +74,7 @@ export function tryGatherMap(bl, fnLocals, freshIdRef) {
   const invariant = n => opsIn(n, c => c[0] === 'local.get' ? !variant(c[1]) : c[0] !== 'local.tee' && pureOp(c))
   // (a load one element along a pass, its address no tee: the pass's two elements)
   const along = n => {
-    const a = n[n.length - 1], form = isArr(a) && affineAddr(incVar, writes)(a)
+    const a = n[n.length - 1], form = isArr(a) && byCounter(a, incVar, writes)
     return !!form && form.c === BYTES[n[0]] && opsIn(a, c => c[0] !== 'local.tee')
   }
 

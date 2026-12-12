@@ -1,5 +1,5 @@
 import { nodeEqual as exprEq, cloneNode, walkAst } from '../../ast.js'
-import { _isAddressLocal, _isPixelIndexLocal, _offsetLocalStride, laneAccess, isI32Const, isLocalGet, matchConstMulIV, matchLaneAddr, matchLaneOffset, matchMirrorAddr, matchStrideAddr, affineIvCoeff, hasNestedLoopOrCall, indexDefs, addressTees } from './addr-model.js'
+import { _isAddressLocal, _isPixelIndexLocal, _offsetLocalStride, laneAccess, isI32Const, isLocalGet, matchConstMulIV, matchLaneAddr, matchLaneOffset, matchMirrorAddr, matchStrideAddr, hasNestedLoopOrCall, indexDefs, addressTees } from './addr-model.js'
 import { clearFlowRanges, tagFlowRanges } from '../int-range.js'
 import { f64Range } from '../../ir.js'
 import { isProfitable } from './cost-model.js'
@@ -7,6 +7,7 @@ import { normTee } from './idioms.js'
 import { INT_WIDEN_F32, LANE_INFO, LOAD_OPS, STORE_OPS, floatLane } from './lane-tables.js'
 import { laneStep, liftCtx, liftFail, liftStmt, peelNarrowConv, refusedFor } from './lift.js'
 import { isArr } from './node-utils.js'
+import { byCounter } from '../address.js'
 import { simdLoop, simdBound } from './scaffold.js'
 
 /**
@@ -514,7 +515,7 @@ export function tryVectorize(bl, fnLocals, freshIdRef, pureFuncMap, constLocals)
 const INDEX_OPS = new Set(['i32.add', 'i32.sub', 'i32.mul', 'i32.shl', 'i32.shr_s', 'i32.shr_u', 'i32.and', 'i32.or', 'i32.xor'])
 
 // The general map: an elementwise loop whose addresses are affine in the counter at
-// coefficient one (an affine solver, `affineIvCoeff`, not a list of shapes), over any lane
+// coefficient one (a sum's, optimize/address.js `byCounter`, not a list of shapes), over any lane
 // type. An index temporary (`const a = i + j, b = a + half`) stands for its definition
 // (addr-model.js indexDefs), and a loop ending in a run of counter steps (`j++, k += step`,
 // scaffold.js ivRun) takes its secondary counters too: an index affine in one gathers, lane L
@@ -537,12 +538,12 @@ export function tryGeneralMap(node, fnLocals, freshIdRef, bl) {
   // (`o + i` teed at `px[o + i]` and read at `py[o + i]`, addr-model.js addressTees) for its value.
   const tees = addressTees(body, fnLocals)
   const defs = new Map([...indexDefs(body, fnLocals, bl.outsideReads), ...tees])
-  const ivCoeff = affineIvCoeff(incVar, writes, defs)
+  const ivCoeff = n => byCounter(n, incVar, writes, defs)?.c ?? null
   // A secondary counter (`k += step` beside `j++`) moves by its step per iteration: an
   // index affine in it GATHERS, lane L reading the element at k + L·step. Its own solver
   // counts the exit counter as varying, so an index is affine in one counter or the other.
   const ivWrites = new Set(writes).add(incVar)
-  const ivCoeffs = ivs.map(iv => [iv, affineIvCoeff(iv.name, ivWrites, defs)])
+  const ivCoeffs = ivs.map(iv => [iv, n => byCounter(n, iv.name, ivWrites, defs)?.c ?? null])
   const gathers = new Map()   // load node → the secondary counter its lanes follow
   const gatherOf = (addr) => {
     // (a tee other than an address tee would take each lane's value: lane 0 runs an address

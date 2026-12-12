@@ -1,6 +1,7 @@
 import { nodeEqual as exprEq, nodeKey, walkAst } from '../../ast.js'
 import { collectWrites, laneAccess } from './addr-model.js'
-import { arrayPointers, linearIndex } from './alias.js'
+import { arrayPointers } from './alias.js'
+import { index } from '../address.js'
 import { accessOf, constOf, deadTees, hasOp, inertFor, localGetCounts, localReads, memarg, resolveAddr, sameBase, windowDefs, clone, TEE } from './access.js'
 import { f64Zero, forEachLocalDef, isArr, localGetName } from './node-utils.js'
 
@@ -315,12 +316,12 @@ const slpMayReadSlot = (value, u0, at, w, pointerOf) => {
   const split = (b, k) => {
     const r = resolveAddr(b, w, k)
     if (!r) return null
-    const form = linearIndex(r)
+    const form = index(r)
     let start = null
-    for (const t of form.terms.values()) if (t.coeff === 1 && isStart(t.node)) { if (start) return null; start = t }
+    for (const [key, t] of form.terms) if (t.scale === 1 && isStart(t.node)) { if (start) return null; start = key }
     if (!start) return null
-    form.terms.delete(start.key)
-    form.start = start.node
+    form.start = form.terms.get(start).node
+    form.terms.delete(start)
     return form
   }
   const S = split(u0.base, u0.at)
@@ -347,8 +348,8 @@ const slpMayReadSlot = (value, u0, at, w, pointerOf) => {
     if (L) {
       c += L.k - S.k
       const coeffs = new Map()
-      for (const t of L.terms.values()) coeffs.set(t.key, t.coeff)
-      for (const t of S.terms.values()) coeffs.set(t.key, (coeffs.get(t.key) || 0) - t.coeff)
+      for (const [key, t] of L.terms) coeffs.set(key, t.scale)
+      for (const [key, t] of S.terms) coeffs.set(key, (coeffs.get(key) || 0) - t.scale)
       for (const k of coeffs.values()) if (k) g = g ? gcd(g, Math.abs(k)) : Math.abs(k)
       g = g & -g
     }
