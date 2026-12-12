@@ -4,7 +4,7 @@
  * sense of "the same" (its relation, below); one matcher applies the rows, and a
  * pass that rewrites trees bottom-up applies a list of them where its chain of
  * tests stood: fusedRewrite's walk (WALK, and HELPERS outside the helpers' own
- * bodies), foldWrappedWords (WORDS), foldLoadCasts (LOADS).
+ * bodies), foldWrappedWords (WORDS, and LATE after watr), foldLoadCasts (LOADS).
  *
  * A row is `[name, relation, match, out, when]`:
  *   match  a tree with holes: `'?x'` any subtree (or, in a constant's immediate,
@@ -216,6 +216,9 @@ const ROWS = [
   rule('add-const-assoc-4', EXACT, ['i32.add', ['?s', ['i32.add', ['?k', ['i32.const', '?v']], '?a']], '?b'], ['i32.add', ['i32.add', '?a', '?b'], '?k'], (s, k, v, a, b) => leaves(s, v)),
   // a shift's count is taken mod 32
   rule('shl-zero', EXACT, ['i32.shl', '?x', ['i32.const', '?k']], '?x', (x, k) => (k & 31) === 0),
+  // a constant shifted is a constant: an index written as one (`e[4]`), scaled to its bytes, is the
+  // displacement the memarg fold takes into the access's offset
+  rule('shl-const', EXACT, ['i32.shl', ['i32.const', '?a'], ['i32.const', '?b']], ['i32.const', (a, b) => a << (b & 31)]),
   // two shifts left are one by the sum of their counts, each taken mod 32, while it is below 32
   rule('shl-shl', EXACT, ['i32.shl', ['i32.shl', '?x', ['i32.const', '?a']], ['i32.const', '?b']], ['i32.shl', '?x', ['i32.const', (x, a, b) => (a & 31) + (b & 31)]], (x, a, b) => (a & 31) + (b & 31) < 32),
   // a shift distributes over a sum modulo 2^32: `(x + K) << S` is `(x << S) + (K << S)`, the memarg's constant
@@ -265,15 +268,17 @@ export const TABLE = ROWS
 const named = (...names) => ROWS.filter(r => names.includes(r[0]))
 /** fusedRewrite's walk, at every node. */
 export const WALK = rulesOf(named('or-zero', 'or-zero-left', 'and-after-shr_u', 'and-after-shr_u-left', 'mul-pow2-left', 'mul-pow2',
-  'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-shl', 'shl-add', 'shl-add-left',
+  'add-shl-assoc', 'add-const-assoc', 'add-const-assoc-2', 'add-const-assoc-3', 'add-const-assoc-4', 'shl-zero', 'shl-const', 'shl-shl', 'shl-add', 'shl-add-left',
   'convert-const', 'convert-const-u', 'mul-two', 'mul-two-right', 'wrap-or-extend', 'wrap-or-extend-right', 'wrap-box-load', 'signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** The walk outside the runtime's own tag-test bodies. */
 export const HELPERS = rulesOf(named('ptr-type', 'ptr-aux', 'is-null', 'is-nullish'))
 /** foldWrappedWords, before watr and after it. */
 export const WORDS = rulesOf(named('trunc-convert', 'trunc-convert-u', 'convert-const', 'convert-const-u'))
-/** foldWrappedWords after watr alone: the ones its propagation set beside an operator (ahead of watr the fold
- *  leaves a literal spelled as the source spelled it, which watr's pool of constants counts apart from its own). */
-export const ONES = rulesOf(named('mul-one', 'mul-one-left', 'div-one'))
+/** foldWrappedWords after watr alone, over what its propagation set together: a one beside an operator (ahead
+ *  of watr the fold leaves a literal spelled as the source spelled it, which watr's pool of constants counts
+ *  apart from its own), and a load under a cast (a pointer read once, its load carried into the one read:
+ *  V8 loads a float and moves its bits where the integer load is one instruction). */
+export const LATE = rulesOf(named('mul-one', 'mul-one-left', 'div-one', 'bits-of-load', 'float-of-load', 'bits-of-float', 'wrap-load'))
 /** joinReads (optimize/byte-reads.js), after watr: the sign of a read it joined. */
 export const SIGNS = rulesOf(named('signed-halfword', 'signed-byte', 'extended-halfword', 'extended-byte'))
 /** foldLoadCasts, a cast of a value at a time. */

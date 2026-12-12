@@ -15,6 +15,7 @@ import { onKernel, levels, ownedLevels } from './_matrix.js'
 import { jz, oracle, compile, funcWat } from './util.js'
 import { TABLE, rulesOf, rewriteBy } from '../src/optimize/rules.js'
 import { refoldMemargs } from '../src/optimize/peephole.js'
+import { parse, has } from '../scripts/wat-probe.mjs'
 
 // Each program's first typed array is the module's lowest (its elements from address 16).
 const FILL = `for (let i = 0; i < 256; i++) a[i] = (i * 7 + 3) % 101`
@@ -82,6 +83,36 @@ export let run = (n) => { let s = 0; for (let i = 0; i < n - 2; i++) s += a[i] *
     const below = funcWat(compile(`const a = new Float64Array(256); ${FILL}
 export let run = () => { let s = 0; for (let i = -1; i < 253; i++) s += a[i + 3]; return s }`, { optimize, wat: true }), 'run')
     ok(/\(i32\.add\s*\(local\.get \$[^\s()]+\)\s*\(i32\.const 3\)\s*\)/.test(below), `at ${optimize}: a counter from -1 keeps its neighbour's constant in the index`)
+  }
+})
+
+// An index written as a constant is its bytes: `te[10]` of an array of sixteen numbers is offset 80
+// from the array's data, the displacement the memarg fold takes (optimize/rules.js `shl-const`). The
+// emitter scales an index by a shift, and a shift of two constants was folded by watr alone, after the
+// fold: V8 computed each such address with an add of its own. And a pointer an element holds, read
+// once, loads as a word after watr as before it (rules.js LATE): watr's propagation sets a load under
+// a cast, where V8 loads a float and moves its bits, or eight bytes to keep four.
+const ROWS16 = `class M { constructor(k) { this.e = [k, 0, 0, 0, k * 2, 1, 0, k % 5, 0, 0, 1, 0, 0, 0, 0, 1] }
+  set(a, b) { const te = this.e; te[0] = a; te[5] = b; te[10] = a * b + te[4] * te[7]; return this } }
+const ms = []
+for (let i = 0; i < 100; i++) ms.push(new M(i))
+export let run = (x) => { let s = 0; for (let i = 0; i < 100; i++) s += ms[i].set(x + i, x - i).e[10]; return s + ms[99].e[10] }`
+
+test('an element at a constant index is read at its offset, and a pointer read once loads as a word', () => {
+  const want = oracle(ROWS16).run
+  for (const optimize of new Set([...levels(0, 1, 2, 3, 'size'), 'speed'])) {
+    const run = jz(ROWS16, { optimize }).exports.run
+    for (const x of [0, 1.5, -3, 1e9]) is(run(x), want(x), `at ${JSON.stringify(optimize)}: run(${x})`)
+  }
+  if (onKernel()) return
+  const access = (n) => typeof n[0] === 'string' && /^[fi](32|64)\.(load|store)/.test(n[0])
+  const summed = (n) => { const a = n.find((x, i) => i > 0 && Array.isArray(x)); return a?.[0] === 'i32.add' && a[2]?.[0] === 'i32.const' && Number(a[2][1]) > 0 }
+  const cast = (n) => (n[0] === 'i32.wrap_i64' && n[1]?.[0] === 'i64.load') || (n[0] === 'i64.reinterpret_f64' && n[1]?.[0] === 'f64.load')
+  for (const optimize of ownedLevels(2, 3, 'size')) {
+    const run = parse(ROWS16, optimize).find(n => Array.isArray(n) && n[0] === 'func' && n[1] === '$run')
+    ok(run && !has(run, n => access(n) && summed(n)), `at ${optimize}: no constant is summed beside an access`)
+    ok(has(run, n => access(n) && n.includes('offset=80')), `at ${optimize}: te[10] is read at offset 80`)
+    ok(!has(run, cast), `at ${optimize}: no load under a cast`)
   }
 })
 
