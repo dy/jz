@@ -71,7 +71,7 @@ export const PASS_NAMES = [
   'reuseLoads',               // a load an earlier one read with no store between: its local (optimize/numbering.js)
   'propagateConstants',       // a read of a local where it holds a constant: the constant (optimize/numbering.js)
   'settledTests',             // an `if` a dominating `if` of the same test settled (optimize/settled-tests.js)
-  'forwardStores',            // straight-line store-to-load forwarding + dead-store elimination
+  'forwardStores',            // a load of bytes a store wrote: the value; a store overwritten unread goes (optimize/numbering.js)
   'staticScratch',            // a static typed array only constant indices reach: stores forward to loads of any width, unread stores go (optimize/static-scratch.js)
   'moduleScratch',            // a module array of numbers only constant indices reach is locals of each function that uses it (plan/scratch.js)
   'aliases',                  // a binding that only ever holds another binding's value is that binding; a local nothing reads is not declared (plan/alias.js)

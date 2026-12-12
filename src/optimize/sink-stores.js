@@ -40,7 +40,6 @@ import { findBodyStart } from '../ir.js'
 import { accessOf, hasOp, localGetCounts, windowLook, clone, CONTROL_OPS } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
 import { accessAt, carry, linear, memop, mayAlias, overlaps, resolve } from './address.js'
-import { copyRoots } from './forward-store.js'
 import { NO_MODULE } from './effects.js'
 
 const NONE = new Set()
@@ -234,4 +233,62 @@ function sinkLoop(fn, block, path, copies, fresh, fx) {
   loop.splice(loop.length - 1, 0, ['local.set', ran, ['i32.const', 1]])
   block.splice(2, 0, ['local.set', ran, ['i32.const', 0]])
   return ['if', ['local.get', ran], ['then', ...flush()]]
+}
+
+// Where the code at path `b` (the [node, child] steps from the function down to it) runs
+// only after statement `a` (its path) did: inside a later statement of a's list, in no
+// other arm or list. `at` holds each node's position as the scan found it: the pass
+// removes and adds statements but moves none, so the order of two it kept is the order
+// they had; a node it made has none.
+const dominates = (a, b, at) => {
+  const k = a.length - 1
+  if (b.length <= k) return false
+  for (let j = 0; j < k; j++) if (b[j][0] !== a[j][0] || b[j][1] !== a[j][1]) return false
+  if (b[k][0] !== a[k][0]) return false
+  const x = at.get(a[k][1]), y = at.get(b[k][1])
+  return x != null && y != null && y > x
+}
+
+// A local one write gives its value for good: set once, by a statement, to a copy of a
+// local set once by a statement that runs before it (or a parameter nothing writes). Read
+// where its write has run, it is that local: LICM snaps one base into a local per access
+// (`$__li1 = $__li10`, `$__li8 = $__li10`), which are then one address.
+const copyRoots = (fn, bodyStart) => {
+  const writes = new Map()
+  walkAst(fn, { enter: n => { if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') writes.set(n[1], (writes.get(n[1]) || 0) + 1) } })
+  const params = new Set()
+  for (let i = 2; i < bodyStart; i++) { const c = fn[i]; if (isArr(c) && c[0] === 'param' && typeof c[1] === 'string' && !writes.has(c[1])) params.add(c[1]) }
+  const defs = new Map()   // a local written once by a statement → { path, src }
+  const at = new Map()     // a node → its position in its parent
+  const scan = (node, path) => {
+    for (let i = 1; i < node.length; i++) {
+      const s = node[i]
+      if (!isArr(s)) continue
+      at.set(s, i)
+      const here = [...path, [node, s]]
+      if (s[0] === 'local.set' && typeof s[1] === 'string' && writes.get(s[1]) === 1) {
+        const v = isArr(s[2]) && s[2][0] === 'local.tee' ? s[2][2] : s[2]
+        defs.set(s[1], { path: here, src: isArr(v) && v[0] === 'local.get' && typeof v[1] === 'string' ? v[1] : null })
+      }
+      scan(s, here)
+    }
+  }
+  scan(fn, [])
+  const roots = new Map()
+  const rootOf = (name, seen = 0) => {
+    if (roots.has(name)) return roots.get(name)
+    const d = defs.get(name)
+    let r = null
+    if (d?.src && seen < 32) {
+      const s = defs.get(d.src)
+      if (params.has(d.src) || s && dominates(s.path, d.path, at)) r = rootOf(d.src, seen + 1) ?? d.src
+    }
+    roots.set(name, r)
+    return r
+  }
+  let any = false
+  for (const name of defs.keys()) if (rootOf(name)) any = true
+  if (!any) return null
+  // The root of a read in the list at `path`, where the local's write has run.
+  return { root: (name, path) => { const r = roots.get(name), d = defs.get(name); return r && dominates(d.path, path, at) ? r : null } }
 }

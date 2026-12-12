@@ -11,8 +11,8 @@ import parseWat from 'watr/parse'
 import { compile, funcWat, jz } from './util.js'
 import { solveEffects, HELPERS, helper } from '../src/optimize/effects.js'
 import { HEADER_STORE_FREE, headerStore } from '../src/optimize/address.js'
-import { forwardStores } from '../src/optimize/forward-store.js'
-import { numberValues, LOAD_AT } from '../src/optimize/numbering.js'
+import { numberValues, STORED, LOAD_AT } from '../src/optimize/numbering.js'
+const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
 import { forwardCheckedElements } from '../src/optimize/forward-checked.js'
 import { earlyStores } from '../src/optimize/early-stores.js'

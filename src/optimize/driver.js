@@ -13,11 +13,10 @@ import { stage, on } from './pass-table.js'
 import { recursionUnroll } from './recurse.js'
 import { dropSettledTests } from './settled-tests.js'
 import { stripDeadCanons } from './nan-canon.js'
-import { forwardStores } from './forward-store.js'
 import { sinkStores } from './sink-stores.js'
 import { earlyStores } from './early-stores.js'
 import { vectorizeLaneLocal } from './vectorize/index.js'
-import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTANT } from './numbering.js'
+import { numberValues, narrowByteLoads, TAG, OFFSET, SUBSCRIPT, LOAD_AT, CONSTANT, STORED } from './numbering.js'
 import {
   boolConvertToSelect, foldV128Memargs, inlinePtrOffsetFastPass, fusedRewrite, lowerToInt32Tails, refoldMemargs, foldLoadCasts, holdWordNumbers,
 } from './peephole.js'
@@ -57,7 +56,7 @@ export const RUN = [
   ['hoistAddrBase', (fn) => numberValues(fn, SUBSCRIPT)],
   ['hoistInvariantLoop.late', (fn, cfg, facts) => hoistInvariantLoop(fn, facts)],
   // a chained kernel's out-parameter results stay in the locals that staged them, and the stores the chain overwrites go
-  ['forwardStores', (fn, cfg, facts) => forwardStores(fn, facts.effects)],
+  ['forwardStores', (fn, cfg, facts) => numberValues(fn, STORED, facts.effects)],
   // (a loop's every-round stores to a slot it never reads, stored as it leaves)
   ['sinkStores', (fn, cfg, facts) => sinkStores(fn, facts.effects)],
   // (one ready before a computation it does not read goes first)

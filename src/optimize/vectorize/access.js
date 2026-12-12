@@ -72,17 +72,13 @@ export const localReads = (n) => {
 // A statement a value (or a load) may be evaluated across: it writes none of the value's
 // locals or any global, stores nothing, branches nowhere, and calls only what writes no
 // memory, or a throw guard (which either does nothing or ends the activation, whose
-// locals then no one reads). With the module's effects (`fx`, optimize/effects.js) a
-// call is asked of them, and a global's write is let through for the caller to settle
-// (forward-store.js forgets a slot whose address reads it); without, a helper is asked
-// of HELPERS. A store crossing it (`strict`) needs more: no load could see the store's
-// slot, no call could (a call's result a function of its operands alone), and a guard
-// that throws would leave the store made.
+// locals then no one reads); a call is asked of HELPERS (optimize/effects.js). A store
+// crossing it (`strict`) needs more: no load could see the store's slot, no call could (a
+// call's result a function of its operands alone), and a guard that throws would leave the
+// store made.
 const QUIET = new Set(['pure', 'header', 'log'])
-const quietCall = (c, strict, fx) => typeof c === 'string' && (fx
-  ? (strict ? fx.kind(c) === 'pure' : !fx.writes(c) || !fx.returns(c))
-  : (strict ? helperKind(c) === 'pure' : QUIET.has(helperKind(c)) || helperKind(c) === 'throw'))
-export const inertFor = (stmt, reads, strict = false, fx = null) => {
+const quietCall = (c, strict) => typeof c === 'string' && (strict ? helperKind(c) === 'pure' : QUIET.has(helperKind(c)) || helperKind(c) === 'throw')
+export const inertFor = (stmt, reads, strict = false) => {
   if (!isArr(stmt)) return typeof stmt === 'string'
   let ok = true
   walkAst(stmt, { enter: n => {
@@ -90,9 +86,8 @@ export const inertFor = (stmt, reads, strict = false, fx = null) => {
     const op = n[0]
     if (typeof op !== 'string') { ok = false; return false }
     if (op === 'local.set' || op === 'local.tee') { if (reads.has(n[1])) ok = false; return }
-    if (op === 'call') { if (!quietCall(n[1], strict, fx)) ok = false; return }
+    if (op === 'call') { if (!quietCall(n[1], strict)) ok = false; return }
     if (op === 'unreachable') { if (strict) ok = false; return }
-    if (op === 'global.set' && fx && !strict) return
     if (op === 'global.set' || op.includes('.store') || op.startsWith('memory.') || op.includes('.atomic.') || op.startsWith('call') || BRANCH_OPS.has(op)
         || strict && op.includes('.load')) ok = false
   } })

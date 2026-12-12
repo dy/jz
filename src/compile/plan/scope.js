@@ -602,7 +602,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
       const fn = view.classCallee(out[1][1], out[1][2])
       if (fn) return call(fn, out[1][1], args)
       // (the speed tier's, of a method of straight-line code: its splice puts the
-      // stores of one call beside the loads of the next (optimize/forward-store.js),
+      // stores of one call beside the loads of the next (optimize/numbering.js STORED),
       // and leaves the method for its class's dispatcher, a body no typed call binds;
       // a method of a loop is its loop's work, and keeps the call)
       const fnt = ctx.transform.optimize?.inlineFns && view.classCallee(out[1][1], out[1][2], true)

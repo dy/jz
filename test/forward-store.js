@@ -1,5 +1,5 @@
-// Store-to-load forwarding and dead-store elimination in straight-line code
-// (src/optimize/forward-store.js): a kernel that chains calls through an out
+// Store-to-load forwarding and dead-store elimination (src/optimize/numbering.js
+// STORED, the pass table's forwardStores): a kernel that chains calls through an out
 // parameter keeps its intermediate results in the locals that staged them, and the
 // stores the chain overwrites go. What could alias, call, branch or loop between a
 // store and a load keeps the memory round trip.
@@ -7,7 +7,8 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { agree, funcWat, wat } from './util.js'
-import { forwardStores } from '../src/optimize/forward-store.js'
+import { numberValues, STORED } from '../src/optimize/numbering.js'
+const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 import parseWat from 'watr/parse'
 import { walk } from '../scripts/wat-probe.mjs'
 
@@ -93,11 +94,20 @@ test('store forwarding: a slot both arms of an if store is read from the local t
     ['local.set', '$r', g('$__fj0')]), 'the first store is dead, the reload reads the joined local')
   const kept = (body, why) => { const before = JSON.stringify(fn(...body)); const h = fn(...JSON.parse(JSON.stringify(body))); forwardStores(h); is(JSON.stringify(h), before, why) }
   kept([st(g('$x')), ['if', g('$c'), ['then', st(g('$y'))]], load()], 'one arm stores: the slot holds either value')
-  const read = fn(st(g('$x')), ['if', g('$c'), ['then', load(), st(g('$y'))], ['else', st(g('$y'))]], load())
+  // (a word of it read in an arm is a read of its bytes; a load of the slot, the value it stored)
+  const word = ['drop', ['i32.load', g('$o')]]
+  const read = fn(st(g('$x')), ['if', g('$c'), ['then', word, st(g('$y'))], ['else', st(g('$y'))]], load())
   forwardStores(read)
   is(read[8], st(g('$x')), 'an arm reads the first store: it stays')
   is(read.at(-1), ['local.set', '$r', g('$__fj0')], 'and the reload past the if still reads the joined local')
-  kept([st(g('$x')), ['if', g('$c'), ['then', ['call', '$h'], st(g('$y'))], ['else', st(g('$y'))]], load()], 'an arm calls')
+  const taken = fn(st(g('$x')), ['if', g('$c'), ['then', load(), st(g('$y'))], ['else', st(g('$y'))]], load())
+  forwardStores(taken)
+  is(taken[8][2][1], ['local.set', '$r', g('$x')], 'an arm\'s load of the slot takes the value stored')
+  ok(!taken.slice(8).some(s => JSON.stringify(s) === JSON.stringify(st(g('$x')))), 'and the store no load reads goes')
+  // (a call that may write memory after an arm's store: the slot holds what the call left)
+  const calls = fn(st(g('$x')), ['if', g('$c'), ['then', st(g('$y')), ['call', '$h']], ['else', st(g('$y'))]], load())
+  forwardStores(calls)
+  is(calls.at(-1), load(), 'an arm calls past its store: the reload stays')
   // another slot of another name the arms store: its pending store stays, the value forgotten
   const other = fn(st(g('$x'), 8), ['if', g('$c'), ['then', ['f64.store', g('$p'), g('$y')]], ['else', ['f64.store', g('$p'), g('$x')]]], ['local.set', '$r', ['f64.load', 'offset=8', g('$o')]])
   forwardStores(other)

@@ -6,8 +6,8 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { addressOf, linear, keyOf, mayAlias, markCount, carry, headerStore, byCounter, index, difference, resolve } from '../src/optimize/address.js'
-import { forwardStores } from '../src/optimize/forward-store.js'
-import { numberValues, LOAD_AT, SUBSCRIPT } from '../src/optimize/numbering.js'
+import { numberValues, STORED, LOAD_AT, SUBSCRIPT } from '../src/optimize/numbering.js'
+const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
 const hoistAddrBase = (fn) => numberValues(fn, SUBSCRIPT)
 import { rewriteBy, LOADS } from '../src/optimize/rules.js'
