@@ -1264,6 +1264,15 @@ export const controlFlowOps = {
               : ['i64.mul', i64c(g.a), g.a >= 0 ? entryIR() : ['local.get', `$${maxIv}`]], g.slots, true)
             if (loC) lo = ['i64.add', lo, i64c(loC)]
             conjs.push(['i64.ge_s', lo, i64c(0)])
+            // One invariant word beside the counter, `x[c + a·k + d]`: the conjunct is c's least
+            // value, k·c ≥ −(a·start + least d), which the fast arm reads as a refinement of c.
+            // There the sum without d is no less than zero where some access of the group has
+            // d ≤ 0, and d goes to the access's offset (emit/dispatch.js markRest).
+            const t = g.slots.length === 1 && g.a >= 0 && staticLo ? g.slots[0] : null
+            if (t && t.k > 0 && !t.wrap && typeof t.e === 'string' && t.kind === 'i32' && t.e !== levels.topExtent?.iv) {
+              const least = Math.ceil(-(g.a * vs.startC + loC) / t.k) + 0, held = freeRefs.get(t.e)
+              if (!(held?.rlo >= least)) freeRefs.set(t.e, { ...held, rlo: least })
+            }
           }
           // induction cursors (`k += step` in a comma step): value at iteration t is
           // entry + slope*t, t ∈ [0, maxIv - ivEntry] — monotone either direction, so

@@ -51,6 +51,10 @@ export let run = (n) => { let s = 0; for (let i = -6; i < n - 6; i++) s += a[i +
   'a start the caller gives': `const a = new Float64Array(256); ${FILL}
 const sum = (lo, n) => { let s = 0; for (let i = lo; i < lo + n; i++) s += a[i + 12]; return s }
 export let run = (n) => sum(-12, n)`,
+  // (the guard proves the cursor's start at least -5 alone: the fast arm keeps the constants)
+  'a cursor stepped by a block from a start below zero': `const a = new Float64Array(256); ${FILL}
+const dot = (n, o) => { let s = 0, ix = o; for (let i = 0; i < n; i += 4) { s += a[ix + 5] * a[ix + 6] - a[ix + 7] + a[ix + 8]; ix += 4 } return s }
+export let run = (n) => dot(n - (n % 4) - 8, -5)`,
 }
 
 test('an index constant stays beside a counter that runs below zero', () => {
@@ -78,6 +82,41 @@ export let run = (n) => { let s = 0; for (let i = 0; i < n - 2; i++) s += a[i] *
     const below = funcWat(compile(`const a = new Float64Array(256); ${FILL}
 export let run = () => { let s = 0; for (let i = -1; i < 253; i++) s += a[i + 3]; return s }`, { optimize, wat: true }), 'run')
     ok(/\(i32\.add\s*\(local\.get \$[^\s()]+\)\s*\(i32\.const 3\)\s*\)/.test(below), `at ${optimize}: a counter from -1 keeps its neighbour's constant in the index`)
+  }
+})
+
+// A cursor stepped by a block from a start the caller gives (stdlib's ddot): the plan writes it
+// `c + 5·k` (compile/plan/counted-loops.js), and the versioned loop's guard tests each array's
+// least index at least zero, `c ≥ 0`. The fast arm reads that as c's least value
+// (compile/emit/control-flow.js), so the rest of `x[ix + 3]` is at least zero there and its 3
+// is the access's offset, one address for the five reads.
+const BLOCK = `const a = new Float64Array(256), b = new Float64Array(256)
+for (let i = 0; i < 256; i++) { a[i] = (i * 7 + 3) % 101; b[i] = (i * 5 + 1) % 37 }
+const dot = (n, x, y, ox, oy) => {
+  let s = 0, ix = ox, iy = oy
+  const m = n % 5
+  for (let i = 0; i < m; i++) { s += x[ix] * y[iy]; ix += 1; iy += 1 }
+  for (let i = m; i < n; i += 5) {
+    s += x[ix] * y[iy] + x[ix + 1] * y[iy + 1] + x[ix + 2] * y[iy + 2] + x[ix + 3] * y[iy + 3] + x[ix + 4] * y[iy + 4]
+    ix += 5
+    iy += 5
+  }
+  return s
+}
+export let run = (n, o) => dot(n, a, b, o, o + 3)`
+
+test('a cursor stepped by a block reads its neighbours at offsets where the guard proves it at least zero', () => {
+  const want = oracle(BLOCK).run, exact = { level: 'speed', relaxedFloat: false }
+  for (const optimize of [...new Set([...levels(0, 1, 2, 3, 'size'), 'speed']), exact]) {
+    const got = jz(BLOCK, { optimize }).exports.run
+    for (const [n, o] of [[0, 0], [7, 0], [13, 240], [100, 50], [200, 3], [250, 0]])
+      is(got(n, o), want(n, o), `at ${JSON.stringify(optimize)}: run(${n}, ${o})`)
+  }
+  if (onKernel()) return
+  for (const optimize of [2, exact]) {
+    const text = funcWat(compile(BLOCK, { optimize, wat: true }), 'dot')
+    ok(!/\(f64\.load\s*\(i32\.add\s*\(local\.get \$[^\s()]+\)\s*\(i32\.const (8|16|24|32)\)\s*\)\s*\)/.test(text), `at ${JSON.stringify(optimize)}: no neighbour is read past a sum of its constant`)
+    ok((text.match(/f64\.load offset=32 /g) || []).length >= 2, `at ${JSON.stringify(optimize)}: the fifth neighbours are read at an offset`)
   }
 })
 
