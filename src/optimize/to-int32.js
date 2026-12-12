@@ -43,6 +43,7 @@
 // checks (bytebeat 1521 → 1370 µs; a 5e7-iteration micro 294 ns against 446).
 
 import { intRanges } from './int-range.js'
+import { liveSeq } from './liveness.js'
 
 const isArr = Array.isArray
 const isInf = n => isArr(n) && n[0] === 'f64.const' && (n[1] === Infinity || /^\+?inf$/i.test(String(n[1])))
@@ -64,9 +65,9 @@ const isRead = n => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.tee')
 // each rounding's image under negation: -floor(x) is ceil(-x), and the sum subtracts it
 const MIRROR = { 'f64.trunc': 'f64.trunc', 'f64.nearest': 'f64.nearest', 'f64.floor': 'f64.ceil', 'f64.ceil': 'f64.floor' }
 // Whether x stays in its register past a rounding of it: a read of a local, or a
-// write of one something else reads. (`s.read`: the locals so read, guardToInt32; `s.dies`:
-// the writes no other read sees, diesIn.)
-const outlives = (x, s) => isRead(x) && (x[0] === 'local.get' || s.read.has(x[1]) && !s.dies.has(x) || isRead(x[2]))
+// write of one live past the conversion (`s.live`: what is live past the conversion
+// that rounds a tee, guardToInt32), or of a read.
+const outlives = (x, s) => isRead(x) && (x[0] === 'local.get' || !!s.live(x)?.has(x[1]) || isRead(x[2]))
 // `op` of x plus 1.5·2^52: that of x's negation subtracted where x outlives the rounding
 const rounded = (op, x, s, add = MAGIC()) => outlives(x, s) ? ['f64.sub', add, [MIRROR[op], ['f64.neg', x]]] : ['f64.add', [op, x], add]
 // the sum for x (`whole`: x is an integer already, its own truncation)
@@ -125,7 +126,7 @@ const lower = (n, s) => {
     const x = wide.of[1] = lower(wide.of[1], s)
     if (inside(v, -NEAR, NEAR)) return added(x, wide.w, s, v.int)
     const t = isArr(x) && (x[0] === 'local.get' || x[0] === 'local.tee') ? x[1] : s.temp()
-    const get = () => ['local.get', t], first = isArr(x) && x[0] === 'local.get' ? x : ['local.tee', t, x[0] === 'local.tee' ? x[2] : x]
+    const get = () => ['local.get', t], first = isArr(x) && (x[0] === 'local.get' || x[0] === 'local.tee') ? x : ['local.tee', t, x]
     const b = s.temp('i64')
     return ['if', ['result', wide.w], inNear(b, first, s, v?.int), ['then', nearWord(b, wide.w)],
       ['else', wide.w === 'i32' ? ['i32.wrap_i64', ['i64.trunc_sat_f64_s', get()]] : ['i64.trunc_sat_f64_s', get()]]]
@@ -220,39 +221,19 @@ const exactKeys = fn => {
 // Whether `n` holds a conversion the lowering rewrites.
 const converts = (n, add) => isArr(n) && (exactForm(n) != null || (add && (wideOf(n) != null || (SAT.has(n[0]) && n.length === 2) || isSum(n))) || n.some(c => converts(c, add)))
 
-// The locals read outside a conversion of a tee of their own, into `read`.
-const readsOf = (n, read) => {
-  if (!isArr(n)) return
-  const tee = exactForm(n)?.x ?? wideOf(n)?.of[1]
-  if (tee?.[0] === 'local.tee') return readsOf(tee[2], read)
-  if (n[0] === 'local.get') read.add(n[1])
-  for (const c of n) readsOf(c, read)
+// The tee each conversion the add lowers rounds, by the outermost conversion that reads it
+// (an exact form reads its tee's local in its own test): its value outlives the rounding
+// where the local is live past that conversion (optimize/liveness.js). Read flow-blind, a
+// local watr gave two values whose lives do not meet is read past each.
+const teeOf = (n) => {
+  const x = exactForm(n)?.x ?? wideOf(n)?.of[1] ?? (SAT.has(n[0]) && n.length === 2 ? n[1] : isSum(n) ? n[1][1] : null)
+  return isArr(x) && x[0] === 'local.tee' ? x : null
 }
-
-// A number a conversion tees into the local its statement then sets, the value reading the
-// local nowhere else and leaving the statement by no branch (nor, in a function with a
-// handler, by a call): the set overwrites it before anything past the statement reads the
-// local, so a read elsewhere reads another value (watr gives two values one local where
-// their lives do not meet). Each such tee, into `dies`.
-const LEAVES = /^(?:br|br_if|br_table|return|return_call\w*|throw|throw_ref|rethrow|delegate)$/
-const leaves = (n, calls) => isArr(n) && (typeof n[0] === 'string' && (LEAVES.test(n[0]) || calls && n[0].startsWith('call'))) || isArr(n) && n.some(c => leaves(c, calls))
-const hasHandler = (n) => isArr(n) && (n[0] === 'try' || n[0] === 'try_table' || n.some(hasHandler))
-// (the tee a conversion rounds, or null)
-const teeOf = (n) => { const x = exactForm(n)?.x ?? wideOf(n)?.of[1] ?? (isSum(n) ? n[1][1] : null); return isArr(x) && x[0] === 'local.tee' ? x : null }
-const teesOf = (n, name, dies) => {
+const teesOf = (n, forms) => {
   if (!isArr(n)) return
   const x = teeOf(n)
-  if (x && (name == null || x[1] === name)) dies.add(name == null ? x[1] : x)
-  for (const c of n) teesOf(c, name, dies)
-}
-const diesIn = (n, dies, calls, teed) => {
-  if (!isArr(n)) return
-  if (n[0] === 'local.set' && n.length === 3 && teed.has(n[1]) && !leaves(n[2], calls)) {
-    const r = new Set()
-    readsOf(n[2], r)
-    if (!r.has(n[1])) teesOf(n[2], n[1], dies)
-  }
-  for (const c of n) diesIn(c, dies, calls, teed)
+  if (x && !forms.has(x)) forms.set(x, n)
+  for (const c of n) teesOf(c, forms)
 }
 
 /** Guard each exact ToInt32 of `module`'s functions with the 32-bit path (`add`:
@@ -271,10 +252,13 @@ export function guardToInt32(module, add = false) {
     if (add) exactKeys(node)
     const decls = []
     const temp = (type = 'f64') => { const name = `$__w64_${k++}`; decls.push(['local', name, type]); return name }
-    const read = new Set(), dies = new WeakSet(), teed = new Set(), handlers = hasHandler(node)
-    for (let i = at; i < node.length; i++) { readsOf(node[i], read); teesOf(node[i], null, teed) }
-    if (teed.size) for (let i = at; i < node.length; i++) diesIn(node[i], dies, handlers, teed)
-    const s = { add, temp, read, dies, at: x => av?.get(x) ?? null }
+    const forms = new Map(), past = new Map()
+    if (add) for (let i = at; i < node.length; i++) teesOf(node[i], forms)
+    if (forms.size) {
+      for (const f of forms.values()) past.set(f, null)
+      liveSeq(['func', ...node.slice(at)], new Set(), new Map(), new Map(), past)
+    }
+    const s = { add, temp, live: x => past.get(forms.get(x)), at: x => av?.get(x) ?? null }
     for (let i = at; i < node.length; i++) node[i] = lower(node[i], s)
     node.splice(at, 0, ...decls)
   }

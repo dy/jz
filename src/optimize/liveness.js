@@ -17,7 +17,7 @@
  *
  * `at` receives the live set before each loop the caller asked about, and
  * past each block it asked about; `past`, where given, the live set past each
- * node it asks about (a statement, an operand, a loop).
+ * node it asks about (a statement, a loop, an operand of any operator).
  *
  * @module optimize/liveness
  */
@@ -28,6 +28,7 @@ const union = (a, b) => { for (const x of b) a.add(x); return a }
 
 const liveIn = (n, out, env, at, past, keep) => {
   if (!Array.isArray(n)) return out
+  if (past?.has(n)) past.set(n, out)
   const op = n[0]
   if (op === 'local.get') { if (out.has(n[1])) return out; return union(new Set(out), [n[1]]) }
   if (op === 'local.set' || op === 'local.tee') { const live = new Set(out); if (!keep.has(n[1])) live.delete(n[1]); return liveIn(n[2], live, env, at, past, keep) }
@@ -53,7 +54,6 @@ const liveIn = (n, out, env, at, past, keep) => {
       live = union(new Set(live), next)
     }
     if (at.has(n)) at.set(n, live)
-    if (past?.has(n)) past.set(n, out)
     return live
   }
   if (op === 'try_table') {
@@ -85,9 +85,6 @@ const liveIn = (n, out, env, at, past, keep) => {
  *  handlers around read, live at every point). */
 export const liveSeq = (n, out, env, at, past = null, keep = NONE) => {
   let live = out
-  for (let i = n.length - 1; i >= 1; i--) if (Array.isArray(n[i]) && !HEAD.has(n[i][0])) {
-    if (past?.has(n[i])) past.set(n[i], live)
-    live = liveIn(n[i], live, env, at, past, keep)
-  }
+  for (let i = n.length - 1; i >= 1; i--) if (Array.isArray(n[i]) && !HEAD.has(n[i][0])) live = liveIn(n[i], live, env, at, past, keep)
   return live
 }
