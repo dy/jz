@@ -9273,6 +9273,41 @@ By hand, over the tag's source before it was published: the core leg 8,126 pass,
 
 CI on the pushed branch (origin/probe/loops/sp1), which installs the package from the registry by the lock's integrity: self-compile 13 of 13, test262 8 of 8; `test` 32 of 34 at first, `claims` by its standing cause and the level-0 generated job on one row of test/limits.js (`const declarations`: CPU t(10,000) / t(2,500) = 6.0 where the bar is 6 and the file's own band for the row 4.1 to 5.1). Run again, that job passed: 33 of 34. The row under each parser, a fresh process a measurement on an M4 Max, five and five twice over: 2.1 to 2.8 under 10.8.6, 2.0 to 2.8 under 10.8.8. The runner's, not the parser's.
 
+## The land-c101 landing: a typed array's and a DataView's constructor take their sources as ECMA-262 does (2026-12-12)
+
+Three commits, the integrator's, on `c78133a8f` (the lane's record on the land-c100 head): `00494fd80`, `34c56202c`, `9acdd8cd7`. The first's subject names a state the second changed: `__ta_view` no longer tests its source's kind, the DataView constructor does, in its emitter, where the kind is not known.
+
+### What was found
+
+An agent's work on the emitter's alias marks (bt1, shelved) noted that `new T(x, offset, length)` tests neither x's kind nor the view's range, and that `new DataView(x)` does not test x a buffer. Measured against Node over 23 direct forms, each at levels false, 1, true, 'size' and 'speed', 15 disagreed on main at every level: `new Float64Array([1, 2, 3], 0, 2)` viewed the array's cells where JavaScript copies the array, its offset and length unused; `new Float64Array({ x: 1, y: 2 }, 0, 2)` wrote the object's field; `new DataView([1, 2])` viewed an array (a TypeError); a length past the buffer's end read past it and an offset off the element grid was taken (RangeErrors, ECMA-262 23.2.5.1.3 InitializeTypedArrayFromArrayBuffer, 25.3.2.1 DataView). Through jz:typed's functions, the constructors reached as values, 7 of 17 forms disagreed.
+
+### What landed
+
+- **One view of a buffer for both constructors**, `__ta_view` (module/typedarray.js): ToIndex of the offset, its grid, the view to the buffer's end or ToIndex of the length and its bound. It is generated with only the tests the program's views can fail (`ctx.runtime.views`: 1 an element wider than a byte, 2 a length given).
+- **Any other source is copied** as the one-argument form copies it, its offset and length evaluated and unused, and viewed whole (`__ta_as_view`): the plan types every three-argument construction a view (typed-provenance.js typedElemCtor).
+- **A view in range by construction is written in place** (`viewInPlace`), with no test: a typed array's own bytes (`ownBytes`: `x.buffer, x.byteOffset` and a length of `x.length`, `x.length * k`, `x.byteLength / w`, `x.byteLength >> s`, or for a DataView `x.byteLength` or none, where x's offset is on the view's grid), a guard's view, which plan/guard-views.js marks `own`, and `new DataView(buf)` of a known buffer. The declarator hands a constructor the plan's marks as one initializer (`ctx.func.declInit`, `noFill` and `own`), and clones carry `own`.
+- **jz:typed** (src/std/typed.js) constructs `new T(a, b, c)` where `a` is a buffer and `new T(a)` otherwise: one run-time choice of source where it had three, and `new (k ? Int16Array : Uint8Array)(buf, undefined, 2)` views two elements where it viewed the whole buffer.
+- test/typed-ctors.js: two tests against Node at five levels, 24 rows and 9.
+- **PENDING_CASES** (test/bench-claims.js): stdlib-exp, setops, arraynumeric and arraydowngrade leave, each having led every class it is contested in at the reference run of `903ca8eee` (bench.yml 48980586986); bench/README.md's figures rewritten by scripts/bench-readme.mjs and the Perry section's closing sentence (arraydowngrade on an EPYC 7763: deno 1.18×, bun 1.43×, Node 1.98× JZ's time, read from that run's dataset).
+
+### What it gives and costs
+
+- Over the 23 direct forms, none disagrees with Node at any level; over the 17 through jz:typed, one (below).
+- Bytes, 22 of 278 builds (cases and examples at the size and speed tiers): decode-wav speed −4,097 and size −1,662, pcmconvert speed −1,946 and size +363, decode-alac and decode-tta size +815 each, decode-dsd size +872 and speed −71, decode-qoa size +889 and speed +334, watr +309 and +368, the three.js cases +29 to +174 at speed, stdlib-dists +1. No example moved.
+- **x64** (bench-probe 49012852741, AMD EPYC 9V74, seven paired rounds against `c78133a8f`), the ten cases whose speed bytes moved: decode-wav 1.007 of its time (rounds 0.989 to 1.041), decode-dsd 1.001, stdlib-dists 1.002, decode-qoa, pcmconvert, threecull and threescene 1.000, watr, threeanim and threegeom 0.999. None moves past the rounds' spread.
+
+### Left open
+
+- `new T(buffer)`, one argument, of a buffer whose byte length is off T's grid took the length's floor where JavaScript throws a RangeError (23.2.5.1.3 step 9.a.i). Fixed on the next branch.
+- An object array-like of a kind the run decides is sized as a primitive, so it reads empty; the static path copies one (`Array.from`), and the run-time arm is not linked for its eleven kilobytes (module/typedarray.js runtimeSource). On main it read wrong too.
+- The bench harness's `new Uint32Array(channels[c].buffer, channels[c].byteOffset, channels[c].length)`, where the size tier does not know `channels[c]`'s kind, takes the general path: decode-tta's and decode-alac's +815 bytes.
+
+### The check
+
+By hand: the core leg 8,128 pass (8,126 before, and test/typed-ctors.js's two), exit 0. The landing check against `c78133a8f` at six jobs, GREEN, 11.2 of 15 minutes: no listing moved; lint, the audit, the quick tier at the default level and armed at level 3; typed-ctors.js under the sweep of levels and under WASI; the corpus's bytes, 12 of 105 cases moved, none no longer compiling. Every CPU budget held.
+
+CI on the pushed branch (origin/probe/x/tc1): test262 49012849800 passed (4,184, the count before), self-compile 49012849843 passed every job (the kernel, the bootstrap, the recursive check and the ten slices of the hosted suite).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

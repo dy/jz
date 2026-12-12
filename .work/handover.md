@@ -2541,3 +2541,19 @@ ff6474dca sp1      package.json and package-lock.json to subscript 10.8.8; test/
 73f86b3c4 kb1      local, SHELVED: keep-locations with a pointer test and a second copy (see the record). Not to land.
           bt1      local (origin/probe/x/bt1): bench/_loops/bits.mjs; an agent on the emitter's alias marks.
 ```
+
+## Branches of the land-c101 landing (2026-12-12)
+
+```
+9acdd8cd7 tc1      module/typedarray.js, src/std/typed.js, plan/guard-views.js, the declarator's `declInit`,
+                   test/typed-ctors.js; PENDING_CASES and bench/README.md. Pushed as origin/probe/x/tc1.
+                   Deleted with its worktree.
+00e7a65fa s4       S4's first part, an agent's, rebased on tc1: one address model (optimize/address.js).
+                   Reviewed; pushed as origin/probe/x/s4. Next.
+f7eb24ffc c102     `new T(buffer)` off the grid a RangeError; a guard's least index a refinement of the fast
+                   arm (stdlib-ddot's offsets). Pushed as origin/probe/x/c102. After s4.
+          s4b      local: S4's second part, forwarding and guard facts as uses of numbering.js (an agent's,
+                   on s4).
+          c103     local: a constant shifted is a constant (an element at a constant index reads at an
+                   offset), and a load under a cast after watr is the integer load.
+```
