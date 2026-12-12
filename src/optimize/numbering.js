@@ -126,7 +126,7 @@ export const CONSTANT = { site: () => null, reads: true }
 // overwritten unread goes (`forwardStores`; the walk's memory, below). A kernel that chains
 // calls through an out-parameter (`quat.multiply(out, a, b); quat.normalize(out, out)`) stores
 // every result and reloads it a few statements on; a JIT keeps those values in registers.
-export const STORED = { site: () => null, memory: true }
+export const STORED = { site: () => null, stores: true }
 const CONST = new Set(['i32.const', 'i64.const', 'f32.const', 'f64.const'])
 const isConst = (n) => isArr(n) && n.length === 2 && CONST.has(n[0])
 // (one constant at two writes: -0 is not 0, and a NaN, whose payload `===` does not see, is none)
@@ -146,7 +146,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   if (!isArr(fn) || fn[0] !== 'func') return false
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return false
-  const mem = kind.memory ? memory(fn, bodyStart, fx) : null
+  const mem = kind.stores ? memory(fn, bodyStart, fx) : null
   const refs = buildRefcount(fn)
   const consts = kind.consts ? constLocals(fn, bodyStart) : null
   // state: open runs by key, copies (a local → the local it holds the value of) and, asked, constants
