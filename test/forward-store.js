@@ -8,9 +8,10 @@ import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { agree, funcWat, wat } from './util.js'
 import { numberValues, STORED } from '../src/optimize/numbering.js'
-const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 import parseWat from 'watr/parse'
 import { walk } from '../scripts/wat-probe.mjs'
+
+const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 
 test('store forwarding: expressions without forwarding candidates take linear traversal work', () => {
   const visits = depth => {
@@ -104,6 +105,11 @@ test('store forwarding: a slot both arms of an if store is read from the local t
   forwardStores(taken)
   is(taken[8][2][1], ['local.set', '$r', g('$x')], 'an arm\'s load of the slot takes the value stored')
   ok(!taken.slice(8).some(s => JSON.stringify(s) === JSON.stringify(st(g('$x')))), 'and the store no load reads goes')
+  // (a call that may read and write memory before an arm's store: the first store is read, the slot holds the arm's)
+  const called = fn(st(g('$x')), ['if', g('$c'), ['then', ['call', '$h'], st(g('$y'))], ['else', st(g('$y'))]], load())
+  forwardStores(called)
+  is(called[8], st(g('$x')), 'an arm calls before its store: the first store stays')
+  is(called.at(-1), ['local.set', '$r', g('$__fj0')], 'and the reload past the if reads the joined local')
   // (a call that may write memory after an arm's store: the slot holds what the call left)
   const calls = fn(st(g('$x')), ['if', g('$c'), ['then', st(g('$y')), ['call', '$h']], ['else', st(g('$y'))]], load())
   forwardStores(calls)
