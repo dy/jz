@@ -25,10 +25,10 @@
 import { walkAst } from '../ast.js'
 import { findBodyStart } from '../ir.js'
 import { NO_MODULE } from './effects.js'
-import { accessOf, deadTees, hasOp, inertFor, localGetCounts, resolveAddr, CONTROL_OPS, clone } from './vectorize/access.js'
+import { accessOf, deadTees, hasOp, inertFor, localGetCounts, windowLook, CONTROL_OPS, clone } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 import { isArr } from './vectorize/node-utils.js'
-import { addressOf, mayAlias } from './address.js'
+import { addressOf, mayAlias, resolve } from './address.js'
 import { CALLS } from './op-sets.js'
 
 const NONE = new Set()
@@ -168,7 +168,7 @@ export const copyRoots = (fn, bodyStart) => {
 }
 
 // One statement list, top to bottom. `defs` gives every local the list writes an
-// identity per definition (resolveAddr's tokens); `entries` maps a slot to what last
+// identity per definition (access.js windowLook's tokens); `entries` maps a slot to what last
 // put a value in a local for it — a store, or a load into a local (`x = a[0]`): the
 // value to forward and the statement's index. `pending` holds the stores no load has
 // read since: a later store to the slot finds its predecessor dead. A store through
@@ -188,7 +188,7 @@ const forwardIn = (list, from, counts, copies, path, fresh, fx) => {
   const entries = slots(), pending = slots()
   const dead = []
   // An access at statement `at`: its address as the window resolves it, one sum (optimize/address.js).
-  const accAt = (n, at, win = w) => addressOf(n, null, a => resolveAddr(a, win, at))
+  const accAt = (n, at, win = w) => addressOf(n, null, a => resolve(a, windowLook(win, at)))
   // A global the statement sets (`g`, or any a call may): every slot whose address reads it
   // (its key names it), as the store left it or not.
   const setGlobal = (g) => { for (const t of [entries, pending]) for (const k of [...t.m.keys()]) if (k.includes(g ? 'g:' + g : 'g:')) sDel(t, k) }

@@ -7,7 +7,8 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onWasi, ownedLevels } from './_matrix.js'
 import { jz, jzWat, compile, oracle } from './util.js'
-import { sameBase, windowDefs } from '../src/optimize/vectorize/access.js'
+import { windowDefs, windowLook } from '../src/optimize/vectorize/access.js'
+import { keyOf, linear } from '../src/optimize/address.js'
 
 // The arrays stay in memory: a module array only constant indices reach would be
 // locals of the kernel (plan/scratch.js), with no store left to pack.
@@ -223,10 +224,11 @@ test('slp: field pairs through a staged receiver (a parameter that may be absent
 // p.y += p.vy`), the pair of stores one v128 store.
 test('slp: a record\'s field read and field store address one base in either spelling', () => {
   const bits = ['i64.reinterpret_f64', ['local.get', '$p']], w = windowDefs([], 0, -1)
+  const sameBase = (x, atX, y, atY) => keyOf(linear(x, windowLook(w, atX))) === keyOf(linear(y, windowLook(w, atY)))
   const read = ['i32.wrap_i64', bits], store = ['i32.wrap_i64', ['i64.and', bits, ['i64.const', 4294967295]]]
-  ok(sameBase(read, 0, store, 1, w), 'the low word, masked or not')
-  ok(sameBase(store, 0, ['i32.wrap_i64', ['i64.and', bits, ['i64.const', -1]]], 1, w), 'any mask whose low word is all ones')
-  ok(!sameBase(read, 0, ['i32.wrap_i64', ['i64.and', bits, ['i64.const', '0xFFFFFFFE']]], 1, w), 'a mask that clears a low bit is another address')
+  ok(sameBase(read, 0, store, 1), 'the low word, masked or not')
+  ok(sameBase(store, 0, ['i32.wrap_i64', ['i64.and', bits, ['i64.const', -1]]], 1), 'any mask whose low word is all ones')
+  ok(!sameBase(read, 0, ['i32.wrap_i64', ['i64.and', bits, ['i64.const', '0xFFFFFFFE']]], 1), 'a mask that clears a low bit is another address')
   const src = `const N = 256
 const ps = []
 for (let i = 0; i < N; i++) ps.push({ x: i * 0.5, y: i + 1, vx: i % 7 - 3, vy: i % 5 * 0.25 })

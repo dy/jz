@@ -3,7 +3,7 @@
 // assume beyond the scalar loop it runs beside. A reduction's strips read bases and a bound
 // its block stages ahead of the loop (vectorize/reduce.js, the preamble cloned ahead of them
 // and run again by the loop as written); a pair of field stores packs where the two spellings
-// of a record's address are one base (vectorize/access.js resolveAddr). The rows: every form a
+// of a record's address are one base (optimize/address.js, read through vectorize/access.js windowLook). The rows: every form a
 // plain array is made in, at every holder, its loops to a trip count given at run time and to
 // its length; an element no Number (a string, an object, undefined, null, a boolean, a BigInt),
 // a hole, a read at or past the length; an array grown or replaced inside the loop or by a call

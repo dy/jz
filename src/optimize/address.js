@@ -7,8 +7,16 @@
  * the value it carries, an `i32.sub` an add of the negated term. An atom is what the sum
  * cannot open: a local, a global, a box's pointer (`i32.wrap_i64` of the box's bits,
  * masked or not, which is the box's own atom), or an operation of no add over atoms of
- * its own. The terms are kept by the atom's key, so two addresses that are equal compare
- * equal whatever the order of their adds or the tee and the copy that carry them.
+ * its own. The low word of an i64 is read as a word: of a sum or a difference, the sum or
+ * the difference of the low words; masked to its low word, the low word itself. The terms
+ * are kept by the atom's key, so two addresses that are equal compare equal whatever the
+ * order of their adds or the tee and the copy that carry them.
+ *
+ * Three more readings of the same sum: `index` reads it whole, what it cannot open (a load,
+ * a call) an atom of its own form, for two indices evaluated at one point (a test where a
+ * loop opens); `byCounter` reads it along a loop's counter, the counter's scale and the
+ * terms that hold over the loop; `resolve` writes out the subtree a reader reads, its
+ * definitions in place, for a pass that writes the address elsewhere.
  *
  * A reader knows its locals: `look(node)` answers a `local.get` or a `global.get` with
  *   undefined   the name stands as itself
@@ -26,6 +34,12 @@
  * type, which jz never writes a header with (HEADER_STORE_FREE);
  * buffers a reader proved apart (a root each, `r:…`, of `distinct`); two constant
  * addresses by their bytes. Anything else may touch anything.
+ *
+ * Where a function's buffers start (`roots`), read off its writes in one walk with the
+ * compile's facts (`fn.distinctParams`, `fn.arrayParams`, the module bindings holding
+ * buffers of their own, the globals no code writes after start): the roots proved distinct
+ * allocations, the one root an address is computed from, whether a local holds an
+ * allocation's start, and the locals that copy a settled global.
  *
  * @module optimize/address
  */
@@ -221,6 +235,9 @@ const read = (n, look, depth, whole) => {
     const one = r && r.k === 0 && r.terms.size === 1 && [...r.terms.values()][0].scale === 1 ? [...r.terms.keys()][0] : null
     return one ? atom((box ? 'p:' : 'q:') + one, n) : whole ? opaque(n) : null
   }
+  // (the low word of an i64 masked to its low word is the low word of the i64: a field read
+  // unboxes a record's pointer without the mask its store spells, and both name one base)
+  if (lowMasked(n)) return read(['i32.wrap_i64', n[1][1]], look, depth + 1, whole)
   const number = NUMBER.test(op)
   if (!number && !PURE.has(op)) return whole ? opaque(n) : null
   // an operation of no add: one atom, keyed by what its operands are (a number of operands no
@@ -266,6 +283,48 @@ export const byCounter = (n, iv, writes, defs = null) => {
   return { c, k: lin.k, key: termsKey(rest) }
 }
 const STEP = 'iv:'
+
+// The register arithmetic a resolved subtree is made of: no load (memory may change between the
+// accesses a pass compares), no call.
+const REGISTER = new Set(['i32.add', 'i32.sub', 'i32.mul', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.and', 'i32.or', 'i32.xor', 'i32.wrap_i64', 'i32.const',
+  'i64.and', 'i64.or', 'i64.shl', 'i64.shr_u', 'i64.const', 'i64.reinterpret_f64', 'i64.extend_i32_u', 'f64.const'])
+const lowMasked = (n) => {
+  if (!isArr(n) || n[0] !== 'i32.wrap_i64' || n.length !== 2 || !isArr(n[1]) || n[1][0] !== 'i64.and' || n[1].length !== 3) return false
+  const m = constBits(n[1][2])
+  return m != null && (m & LOW) === LOW
+}
+/**
+ * The subtree `n` computes as `look` reads it, for a pass that writes the address elsewhere (a
+ * store sunk past its loop) or reads it as written: a local the reader defines stands as its
+ * definition, read with the definition's reader; one it reads as an atom `l:$y` as
+ * `(local.get $y)` (a token `l:$x@k`, a definition of no register arithmetic, as the local
+ * `$x@k`, which linear reads back as that token); a tee as its value; the low word of an i64
+ * masked to its low word as the i64's. Null where the reader cannot say a local, or where
+ * anything but register arithmetic stands in it.
+ */
+export const resolve = (n, look = null, depth = 0) => {
+  if (!isArr(n) || depth > 16) return null
+  const op = n[0]
+  if (op === 'local.tee') return typeof n[1] === 'string' ? resolve(n[2], look, depth) : null
+  if (op === 'local.get' || op === 'global.get') {
+    if (typeof n[1] !== 'string') return null
+    const r = look ? look(n) : undefined
+    if (r === undefined) return n
+    const named = (s) => typeof s === 'string' && s.startsWith('l:') ? ['local.get', s.slice(2)] : null
+    if (r === null || typeof r === 'string' || r.sum) return named(r)
+    return (r.e && resolve(r.e, r.look, depth + 1)) ?? named(r.token)
+  }
+  if (lowMasked(n)) return resolve(['i32.wrap_i64', n[1][1]], look, depth)
+  if (!REGISTER.has(op)) return null
+  const out = [op]
+  for (let i = 1; i < n.length; i++) {
+    if (!isArr(n[i])) { out.push(n[i]); continue }
+    const r = resolve(n[i], look, depth)
+    if (!r) return null
+    out.push(r)
+  }
+  return out
+}
 
 /**
  * An access through `look` (or the subtree `pre` resolves its address to, read as it

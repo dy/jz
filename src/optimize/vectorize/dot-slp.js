@@ -1,7 +1,7 @@
 import { nodeEqual as exprEq, nodeKey, walkAst } from '../../ast.js'
 import { collectWrites, laneAccess } from './addr-model.js'
-import { index, roots } from '../address.js'
-import { accessOf, constOf, deadTees, hasOp, inertFor, localGetCounts, localReads, memarg, resolveAddr, sameBase, windowDefs, clone, TEE } from './access.js'
+import { index, keyOf, linear, resolve, roots } from '../address.js'
+import { accessOf, constOf, deadTees, hasOp, inertFor, localGetCounts, localReads, memarg, windowDefs, windowLook, clone, TEE } from './access.js'
 import { f64Zero, forEachLocalDef, isArr, localGetName } from './node-utils.js'
 
 const matchF64MulLocals = n => {
@@ -293,6 +293,13 @@ const slpSplatSafe = (n) => {
   return !unsafe
 }
 
+// Whether two accesses' bases, at statements `atX` and `atY` of the window `w`, are one sum
+// (optimize/address.js linear, read through what the window defines).
+const oneBase = (x, atX, y, atY, w) => {
+  const a = linear(x, windowLook(w, atX)), b = a && linear(y, windowLook(w, atY))
+  return !!b && keyOf(a) === keyOf(b)
+}
+
 // Whether `value`, evaluated at statement `at` of the window `w`, may load a byte the low
 // store `u0` writes, through any name (obligation 2). Each address is an allocation's start
 // (`pointerOf`, or a global array) plus an index: two starts are one array or two disjoint
@@ -306,14 +313,14 @@ const slpSplatSafe = (n) => {
 const LOAD_WIDTH = { 'f64.load': 8, 'i64.load': 8, 'f32.load': 4, 'i32.load': 4 }
 // (the bytes past the pointer an allocation returns: module/core.js __alloc_hdr, __alloc_hdr_n)
 const allocBytes = e => e[1] === '$__alloc_hdr' ? constOf(e[3]) * 8 : e[1] === '$__alloc_hdr_n' ? constOf(e[3]) * constOf(e[4]) : NaN
-// a local of a resolved address (access.js resolveAddr) as [name, the statement of its window
+// a local of a resolved address (optimize/address.js resolve) as [name, the statement of its window
 // definition, or -1 for a value from before the window]
 const defSite = n => { const [name, at] = String(n[1]).split('@'); return [name, at === undefined ? -1 : Number(at)] }
 const slpMayReadSlot = (value, u0, at, w, pointerOf) => {
   const isStart = n => isArr(n) && (n[0] === 'global.get' || n[0] === 'local.get' && pointerOf(String(n[1]).split('@')[0]))
   // the address `b` at statement `k` as { start, form }, its start's term dropped from the form
   const split = (b, k) => {
-    const r = resolveAddr(b, w, k)
+    const r = resolve(b, windowLook(w, k))
     if (!r) return null
     const form = index(r)
     let start = null
@@ -339,8 +346,8 @@ const slpMayReadSlot = (value, u0, at, w, pointerOf) => {
     if (hit || !isArr(n)) return false
     if (typeof n[0] !== 'string' || !n[0].includes('.load')) return
     const a = accessOf(n), width = LOAD_WIDTH[n[0]] ?? (/8/.test(n[0]) ? 1 : /16/.test(n[0]) ? 2 : /32/.test(n[0]) ? 4 : 16)
-    if (fresh >= 0) { const r = resolveAddr(a.base, w, at); if (r && before(r)) return false }
-    const L = !sameBase(a.base, at, u0.base, u0.at, w) && split(a.base, at)
+    if (fresh >= 0) { const r = resolve(a.base, windowLook(w, at)); if (r && before(r)) return false }
+    const L = !oneBase(a.base, at, u0.base, u0.at, w) && split(a.base, at)
     if (L === null || L && !S) { hit = true; return false }
     // the load's bytes less the store's: c plus a multiple of g (g a power of two, as 2^32 is)
     let c = a.off - u0.off, g = 0
@@ -382,7 +389,7 @@ const slpFieldPairs = (fn) => {
       if (!x || x.off < 0) continue
       for (let k = j + 1; k < list.length && k - j <= SLP_WINDOW; k++) {
         const y = loadDef(list[k])
-        if (y && y.off - x.off === 8 && sameBase(x.base, j, y.base, k, windowDefs(list, Math.max(1, j - SLP_WINDOW), k))) {
+        if (y && y.off - x.off === 8 && oneBase(x.base, j, y.base, k, windowDefs(list, Math.max(1, j - SLP_WINDOW), k))) {
           // The v128 reads through the second scalar's base: its tee, or a copy of a tee-free expression.
           const base = y.base[0] === 'local.tee' ? ['local.get', y.base[1]] : hasOp(y.base, TEE) ? null : clone(y.base)
           if (base) pairs.set(x.name + '\0' + y.name, { off: x.off, base, x: list[j], y: list[k], list })
@@ -441,7 +448,7 @@ const slpPackF64x2 = (lo, hi, sp, ownLo, ownHi) => {
   if (lo[0] === 'f64.load' && hi[0] === 'f64.load') {
     const a = accessOf(lo), b = accessOf(hi)
     // The high address dissolves into the pack: a tee there must define a local nothing reads.
-    if (a.off < 0 || b.off - a.off !== 8 || !deadTees(b.addr, sp.getCounts) || !sameBase(a.base, 0, b.base, 1, windowDefs([lo, hi], 0, 1))) return null
+    if (a.off < 0 || b.off - a.off !== 8 || !deadTees(b.addr, sp.getCounts) || !oneBase(a.base, 0, b.base, 1, windowDefs([lo, hi], 0, 1))) return null
     return memarg('v128.load', a.off, a.base)
   }
   const x = localGetName(lo), y = localGetName(hi)
@@ -522,7 +529,7 @@ const slpStorePairsIn = (node, sp) => {
     const u1 = k < node.length ? slpUnitAt(node, k, sp.getCounts) : null
     if (!u1 || u1.off - u0.off !== 8 || u1.def >= 0 && u1.def <= i || !deadTees(u1.addr, sp.getCounts)) continue
     const lo = u0.def >= 0 ? u0.def : i
-    if (!sameBase(u0.base, i, u1.base, k, windowDefs(node, Math.max(1, lo - SLP_WINDOW), k))) continue
+    if (!oneBase(u0.base, i, u1.base, k, windowDefs(node, Math.max(1, lo - SLP_WINDOW), k))) continue
     // Between the stores: the high value moves up, the high store moves up to the low one;
     // the high refill moves up too — before the low address, past the high value.
     const reads = new Set([...localReads(u0.value), ...localReads(u1.value)])

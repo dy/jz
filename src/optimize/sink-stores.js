@@ -37,9 +37,9 @@
  */
 import { walkAst } from '../ast.js'
 import { findBodyStart } from '../ir.js'
-import { accessOf, hasOp, localGetCounts, resolveAddr, clone, CONTROL_OPS } from './vectorize/access.js'
+import { accessOf, hasOp, localGetCounts, windowLook, clone, CONTROL_OPS } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
-import { accessAt, carry, linear, memop, mayAlias, overlaps } from './address.js'
+import { accessAt, carry, linear, memop, mayAlias, overlaps, resolve } from './address.js'
 import { copyRoots } from './forward-store.js'
 import { NO_MODULE } from './effects.js'
 
@@ -110,7 +110,7 @@ function sinkLoop(fn, block, path, copies, fresh, fx) {
   // loop writes, as one sum (optimize/address.js); `base` its resolved subtree, `off` the memarg's
   // with the constants it adds, which the sunk store is written back to.
   const accOf = (n, win, at) => {
-    const a = accessOf(n), r = resolveAddr(a.base, win, at)
+    const a = accessOf(n), r = resolve(a.base, windowLook(win, at))
     let fixed = !!r
     if (r) walkAst(r, { enter: x => { if (x[0] === 'local.get' && (x[1].includes('@') || writes.has(x[1]))) fixed = false } })
     const acc = accessAt({ ...memop(n), off: a.off }, fixed ? linear(r) : null, n.mem)

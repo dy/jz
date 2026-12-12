@@ -2,11 +2,10 @@
 // forwarding): what an access reads or writes as `base ⊕ off`, resolved over the
 // locals a window of statements defines, and which statements a value may be
 // evaluated across.
-import { nodeEqual as exprEq, walkAst } from '../../ast.js'
+import { walkAst } from '../../ast.js'
 import { isArr } from './node-utils.js'
 import { helperKind } from '../effects.js'
 import { memop, constOf } from '../address.js'
-import { constBits } from '../int-range.js'
 
 // An access as `base ⊕ off`: the memarg (optimize/address.js memop) plus every constant the
 // address adds. `base` is the remaining address subtree, kept as emitted (its tee included)
@@ -51,48 +50,18 @@ export const windowDefs = (stmts, from, to) => {
   }
   return { defs, writes }
 }
-// Pure register arithmetic an address is made of. No load: memory may change between
-// the two accesses compared.
-export const ADDR_OPS = new Set(['i32.add', 'i32.sub', 'i32.mul', 'i32.shl', 'i32.shr_u', 'i32.shr_s', 'i32.and', 'i32.or', 'i32.xor', 'i32.wrap_i64', 'i32.const',
-  'i64.and', 'i64.or', 'i64.shl', 'i64.shr_u', 'i64.const', 'i64.reinterpret_f64', 'i64.extend_i32_u', 'f64.const'])
-// An i64 constant whose low 32 bits are all ones: a mask a wrap to i32 makes idle.
-const lowWord = (c) => { const b = constBits(c); return b != null && (b & 0xFFFFFFFFn) === 0xFFFFFFFFn }
-// What an address subtree computes at statement `at` of the window, over locals the
-// window never writes: a tee dissolves into its body, a local the window defined
-// EARLIER into its definition, and a definition that is no register arithmetic (an
-// allocation call, or an opaque `{ e: null }` write) stands as the local at that
-// definition, `name@at` — one identity per definition; a global the window never sets
-// stands as itself. null when a load, a call or a local written in the window stands
-// in the way — the value could differ between the two accesses.
-export const resolveAddr = (n, w, at, depth = 0) => {
-  if (!isArr(n) || depth > 16) return null
-  const op = n[0]
-  if (op === 'local.tee' || op === 'local.get') {
-    if (typeof n[1] !== 'string') return null
-    const d = w.defs.get(n[1])
-    // (a local the window never writes stands as itself, or as the local its one write copied: `w.root`)
-    if (op === 'local.get' && d === undefined) return w.writes.has(n[1]) ? null : (r => r ? ['local.get', r] : n)(w.root?.(n[1]))
-    if (!d || op === 'local.get' && d.at >= at || op === 'local.tee' && d.e !== n[2]) return null
-    return (d.e && resolveAddr(d.e, w, d.at, depth + 1)) ?? ['local.get', `${n[1]}@${d.at}`]
-  }
-  if (op === 'global.get') return typeof n[1] === 'string' && !w.writes.has('global:' + n[1]) ? n : null
-  // (the low word of x masked to its low 32 bits is the low word of x: a field read unboxes a
-  // record's pointer without the mask its store spells, and both name one base)
-  if (op === 'i32.wrap_i64' && n.length === 2 && isArr(n[1]) && n[1][0] === 'i64.and' && n[1].length === 3 && lowWord(n[1][2])) return resolveAddr(['i32.wrap_i64', n[1][1]], w, at, depth)
-  if (!ADDR_OPS.has(op)) return null
-  const out = [op]
-  for (let i = 1; i < n.length; i++) {
-    if (!isArr(n[i])) { out.push(n[i]); continue }
-    const r = resolveAddr(n[i], w, at, depth)
-    if (!r) return null
-    out.push(r)
-  }
-  return out
-}
-// The two accesses, at statements `atX` and `atY` of the window, address the same base.
-export const sameBase = (x, atX, y, atY, w) => {
-  const a = resolveAddr(x, w, atX), b = a && resolveAddr(y, w, atY)
-  return !!b && exprEq(a, b)
+// A reader of statement `at` of the window `w` (optimize/address.js `look`): a local the window
+// defined EARLIER is its definition there, read as of that statement, or where the definition is
+// no register arithmetic (an allocation call, an opaque `{ e: null }` write) the token
+// `l:name@k`, one identity per definition; a local the window never writes stands as itself, or
+// as the local its one write copied (`w.root`); a global the window never sets as itself. Any
+// other the reader cannot say: its value could differ between the two accesses compared.
+export const windowLook = (w, at) => (n) => {
+  if (n[0] === 'global.get') return w.writes.has('global:' + n[1]) ? null : undefined
+  const d = w.defs.get(n[1])
+  if (d === undefined) { if (w.writes.has(n[1])) return null; const r = w.root?.(n[1]); return r ? 'l:' + r : undefined }
+  if (!d || d.at >= at) return null
+  return { e: d.e, look: windowLook(w, d.at), token: `l:${n[1]}@${d.at}` }
 }
 // The locals a value reads.
 export const localReads = (n) => {
