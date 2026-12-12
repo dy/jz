@@ -188,7 +188,7 @@ JZ leads both wasm ports on eight of the nine color-space kernels, stdlib-ddot,
 fftplan, provenance and gainclass, ties stdlib-exp, and trails on munsell, the three.js
 and pmndrs/math cases and @stdlib's erf, pow and gamma. These are gaps to close, not
 claims: the wasm class's gates (`test/bench.js`, `test/bench-claims.js`) report each one
-red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->stdlib-exp, fabrik, stringify, jsontransform, mapstr, mapint, mapobj, setops, async, jsonroundtrip, arraynumeric and arraydowngrade<!-- /fig --> as
+red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapstr, mapint, mapobj, async and jsonroundtrip<!-- /fig --> as
 `PENDING_CASES`). The table predates the pass rule (above): it timed each lane's
 first pass, where two port rows ran V8's baseline code for their timed loop, since V8
 replaces a wasm function's code only between calls: in direct runs, Rust → wasm on hsl
@@ -634,7 +634,7 @@ counts so a fast path that stops firing reds CI machine-independently, while
 | `jz-w2c` | JZ Wasm translated by wabt `wasm2c`, then clang `-O3`; built with `--no-tail-call` as described above |
 | `jz-w2c2` | JZ wasm translated by `w2c2` (turbolent/w2c2), then clang `-O3` — a second translator on the same wasm input, CI-smoke only; unsupported SIMD and multi-value cases record build failures. Set `W2C2_DIR`/`W2C2_BIN` if not built at `../w2c2` next to this repo |
 | `wat` | hand-written WAT baseline when a case provides `run-wat.mjs` |
-| `porf-native` | Porffor's release binary (`curl -fsSL https://porffor.dev/install.sh \| sh`, <!-- fig:porffor-release -->alpha 19 (`0c135ce`, 2026-10-21)<!-- /fig -->; a git checkout of the same line or `PORF_BIN` otherwise), compiled through its C backend: `porf native <case>-porf-flat.js -o <bin>`. The lane measures the standalone native artifact. Its flat source uses Porffor's high-resolution `performance`; the generic shell shim would be shadowed by alpha 3's global-var lowering and fall back to millisecond `Date.now`. The engine-style `porf <file>` mode includes compilation in the measurement and produces no artifact, so it has no lane. |
+| `porf-native` | Porffor's release binary (`curl -fsSL https://porffor.dev/install.sh \| sh`, <!-- fig:porffor-release -->alpha 25 (`c9af40c`, 2026-11-17)<!-- /fig -->; a git checkout of the same line or `PORF_BIN` otherwise), compiled through its C backend: `porf native <case>-porf-flat.js -o <bin>`. The lane measures the standalone native artifact. Its flat source uses Porffor's high-resolution `performance`; the generic shell shim would be shadowed by alpha 3's global-var lowering and fall back to millisecond `Date.now`. The engine-style `porf <file>` mode includes compilation in the measurement and produces no artifact, so it has no lane. |
 | `scriptc` | [scriptc](https://github.com/vercel-labs/scriptc) 0.4.14: JS/TS compiled through the TypeScript checker and LLVM to a native executable with its static runtime, no embedded engine. `scriptc build <case>-native-flat.js -o <bin>` uses default release optimization and native `performance.now()`. No annotations are added, so untyped values compile to its dynamic tier (native code that checks types at run time). Set `SCRIPTC_BIN` to override. |
 | `tslang` | [TypeScriptCompiler](https://github.com/ASDAlexander77/TypeScriptCompiler) pre-alpha133: LLVM/MLIR native output with its default library and Boehm GC. The unchanged flattened JS is saved as `.ts`; a C `clock_gettime(CLOCK_MONOTONIC)` binding supplies `performance.now()`. `tslang --emit=exe --opt --opt_level=3 --relocation-model=pic --obj=tslang-clock.o <case>.ts -o <bin>`. Set `TSLANG_BIN` to override. |
 | `perry` | [Perry](https://perryts.com/): JS/TS compiled through LLVM to a native executable with its runtime and GC. `perry compile <case>-native-flat.js -o <bin> --fp-contract off`, then run the binary. Uses the unchanged JS kernels, native `performance.now()`, default optimization and host CPU tuning; no type annotations, fast-math, or V8 fallback. Set `PERRY_BIN` to override. |
@@ -740,7 +740,7 @@ claim, and the chart leaves it out as it leaves out the other native ports
 (native Rust, Zig and Go, and Tov), while the bench page shows it per case and
 in the corpus.
 
-Install Bend from its <!-- fig:bend-release -->[v2.0.39 release](https://github.com/bendlang/bend/releases/tag/v2.0.39)<!-- /fig -->
+Install Bend from its <!-- fig:bend-release -->[v2.0.40 release](https://github.com/bendlang/bend/releases/tag/v2.0.40)<!-- /fig -->
 (CI checks the Linux archive's SHA-256, which GitHub publishes beside it) and
 put `bend/bin/bend` on PATH or set `BEND_BIN`. It reads its Base library from
 the archive's `bend2/`, so it runs where it unpacks, and its builds need clang
@@ -1610,7 +1610,11 @@ bounds and a hole test, where every engine speculates on the small integers it h
 seen. `--why` adds that the mutation keeps its memory (`kept on a call that runs an
 escape: grows arr`): a store `arr[i] =` under a constant bound, not `arr.length`, may
 lengthen the array. Go's boxed `[]any` makes its row the slowest, 332 ms a run on wasm.
-All three are listed in `PENDING_CASES` (`test/bench-claims.js`) until JZ leads.
+These tables are the Apple M4 run of 2026-11-03. At the reference run of 903ca8eee
+(`bench.yml` 48980586986) `arraynumeric` and `arraydowngrade` led every class they are
+contested in (`arraydowngrade` on an EPYC 7763: deno 1.18×, bun 1.43×, Node 1.98× JZ's
+time) and left `PENDING_CASES` (`test/bench-claims.js`); `jsonroundtrip`, which trailed
+bun and the jsc shell there, stays in it until JZ leads.
 
 ### watr — WAT-to-wasm compiler on small corpus
 

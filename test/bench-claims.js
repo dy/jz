@@ -429,42 +429,26 @@ test('claims: JZ does not lose to pinned Porffor native by case or geomean', () 
 // Cases the claims do not yet cover: a library's own code or a workload class added to
 // the corpus that jz does not lead on every runner yet (AGENTS.md's "tracked as todo in
 // the gate until jz takes the lead — never silently accepted"):
-// - stdlib-exp led V8, bun and JSC on every runner sampled (Neoverse-N2, EPYC
-//   7763/9V45/9V74, Xeon 8370C/8573C) and every engine on an Apple M4, and trailed deno
-//   2.9.8 on x64 (1.20-1.61×). deno 2.9.8 embeds V8 15.0, node 24 V8 13.6, and runs the
-//   kernel's JavaScript 1.65-2.2× faster on arm64 (Neoverse-N2, 29.2 ms against 48.2)
-//   as on x64: the newer engine's gain, not the ISA's, with no work skipped (each of
-//   the 2^20 results is stored to a Float64Array the checksum reads). jz's own gap: its
-//   loop ran as V8's baseline code, since V8 replaces code between calls only and the
-//   void export's boundary wrapper hid the once-entered function from loopPasses
-//   (split-funcs.js); optimized, it runs 0.49× that time on an M4 (5.8 ms against
-//   11.7).
 // - fabrik runs ~70 µs a round, so its verdict is V8's tier-up race: the rounds
 //   of one process read 0.50-1.69× its own base build, and 9 of 22 probe runs saw
 //   V8 or deno ahead; the latest CI reference (EPYC 7763) reads jz 146 µs, V8
 //   1.339× and deno 1.197× faster. Kept as functions of their own, `forward` and
 //   `backward` compile in 1 ms each and still land after the last round. Leading
 //   here takes baseline code faster than V8's optimized JavaScript.
-// - stringify, jsontransform, mapstr, mapint, mapobj, setops and async, the JSON, Map
-//   and Set, and async workloads added on 2026-11-03: jz trailed the V8-family engines
-//   on all seven, the Rust and AssemblyScript wasm ports on the four Map and Set cases,
+// - stringify, jsontransform, mapstr, mapint, mapobj and async, the JSON, Map and async
+//   workloads added on 2026-11-03 (with setops, promoted at the reference run of
+//   903ca8eee): jz trailed the V8-family engines on all seven, the Rust and
+//   AssemblyScript wasm ports on the four Map and Set cases,
 //   and Porffor on async (an Apple M4, loaded: mapstr 1.97× Node, async 2.99× Node and
 //   1.51× Porffor after its job-queue rework); their work is in progress.
-// - jsonroundtrip, arraynumeric and arraydowngrade, Perry's benchmark suite
-//   (PerryTS/perry benchmarks/suite) added on 2026-11-03, paired on an Apple M4 at
-//   load 10 to 14: jsonroundtrip leads node (0.66×), deno, bun and every wasm port
-//   and trails the jsc shell (1.08×); arraynumeric leads every engine (node 0.64×,
-//   jsc 0.88×) and trails C → wasm (1.11×), its increment storing each sum through a
-//   NaN-canonicalizing select where clang's loop loads, adds and stores;
-//   arraydowngrade trails every engine (node 5.4×, deno 6.5×, bun and jsc 6.1×) and
-//   the C, Rust and AssemblyScript wasm ports (1.53×, 3.77×, 2.27×): its `arr[i] + 1`
-//   over slots of number, object and string is the dynamic add in a loop that may
-//   allocate, so each element also pays the in-loop collector's heap and iterator
-//   tests, a forwarding check of the array's header, a bounds and a hole test.
+// - jsonroundtrip, of Perry's benchmark suite (PerryTS/perry benchmarks/suite) added on
+//   2026-11-03, paired on an Apple M4 at load 10 to 14: it leads node (0.66×), deno, bun
+//   and every wasm port and trails the jsc shell (1.08×). Its neighbours arraynumeric and
+//   arraydowngrade, with stdlib-exp and setops, left this set at the reference run of
+//   903ca8eee (bench.yml 48980586986), leading every class they are contested in.
 // Excluded from the band test, the Porffor floor and the corpus-coverage
 // test until the todo below flips; a case leaves this set the commit it leads.
-const PENDING_CASES = new Set(['stdlib-exp', 'fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'setops', 'async',
-  'jsonroundtrip', 'arraynumeric', 'arraydowngrade'])
+const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'async', 'jsonroundtrip'])
 
 // A claimed case answers for jz with a timed, parity-valid row: a failed, wrong or
 // missing JZ row leaves no ratio, and the claims then held without it. Only a case
