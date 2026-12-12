@@ -2557,3 +2557,17 @@ f7eb24ffc c102     `new T(buffer)` off the grid a RangeError; a guard's least in
           c103     local: a constant shifted is a constant (an element at a constant index reads at an
                    offset), and a load under a cast after watr is the integer load.
 ```
+
+## Branches of the land-s4a landing (2026-12-12)
+
+```
+5e08713a5 s4       S4's first part, an agent's: optimize/address.js index, difference, byCounter, resolve,
+                   roots; the vectorizer's, licm's and the window readers deleted or reading it.
+                   Pushed as origin/probe/x/s4. Deleted with its worktree.
+0492d7376 c102     `new T(buffer)` off the grid a RangeError; a guard's least index a refinement of the fast
+                   arm (stdlib-ddot's offsets); a view's errors codes again. Pushed (f7eb24ffc) as
+                   origin/probe/x/c102. Next.
+dc18f113e c103     a constant shifted is a constant (an element at a constant index reads at an offset), and
+                   a load under a cast after watr is the integer load. Pushed as origin/probe/x/c103.
+          s4b      local: S4's second part, forwarding and guard facts as uses of numbering.js (an agent's).
+```

@@ -9308,6 +9308,41 @@ By hand: the core leg 8,128 pass (8,126 before, and test/typed-ctors.js's two), 
 
 CI on the pushed branch (origin/probe/x/tc1): test262 49012849800 passed (4,184, the count before), self-compile 49012849843 passed every job (the kernel, the bootstrap, the recursive check and the ten slices of the hosted suite).
 
+## The land-s4a landing: one address model, structure step S4's first part (2026-12-12)
+
+Five commits, an agent's, on `917f392d9` (the land-c101 head and the held-out lane's records): `717ba80db`, `7fdd6abc4`, `37c7c1846`, `87ff071dc`, `b9fc95b02` (`11efd986e` to `00e7a65fa` before the rebases), and the listing rewrite, the integrator's, `5e08713a5`.
+
+### What was found
+
+S4 asks for one numbering and memory-version walk of which forwarding, load reuse and the motion of loads are clients. Its first condition is one reading of an address. There were six: the vectorizer's alias gate read a sum (`linearIndex`, `distance`) and the roots of a function (`arrayPointers`, `globalCopies`, `POINTER_CALLS`, vectorize/alias.js); its recognizers read a counter's scale (`affineIvCoeff`, `affineAddr`, vectorize/addr-model.js); a window of statements read a base and an offset (`resolveAddr`, `sameBase`, `ADDR_OPS`, `lowWord`, vectorize/access.js); licm read distinct bases and parameters (`distinctBases`, `buildBaseParamOf`, `NUMERIC_INDEX`). Each answered a question optimize/address.js's `linear` answers, each with its own holes.
+
+### What landed
+
+- **address.js reads an address for every pass**: `index` (an index whole, for two indices evaluated at one point), `difference` (of two sums), `byCounter` (a counter's scale), `resolve` (the sum written out where a pass writes it elsewhere), `roots` (one walk of a function's writes: the roots proved distinct, the one root of an address, whether a local holds an allocation's start, the copies of a settled global), and the low word of an i64 sum as the sum of the low words. The vectorizer's gate and recognizers, the SLP packer, licm, keep-locations, the store forwarder and the store sinker ask it. Eleven of the readers above are deleted; alias.js's `distance` is now `difference` of two `index` readings put in one order, and `POINTER_CALLS` and `NUMERIC_INDEX` move into `roots`. `PURE_LICM_OPS` moves to op-sets.js.
+- **A window of statements is a reader of address.js** (`windowLook` answers its `look` for a window's definitions): two bases are one where their sums are.
+- **A float's load is no number of its own form.** NUMBER took `f32.load` and `f64.load` for float arithmetic, so two loads of one address read as one atom whatever was stored between them, and `byCounter` would have read an index through a float load as holding over a loop. A float load now stands in a sum as any load does.
+- test/address.js pins `byCounter`, `index`, `difference`, `resolve` and the float load; test/simd.js and test/slp.js ask `roots`, `linear` and `windowLook` where they named deleted functions.
+
+### What it gives and costs
+
+- src: 370 lines in, 395 out (address.js +224, licm.js −94, alias.js −77, addr-model.js −79, access.js −31).
+- Bytes, 1 of 278 builds: example/pendulum at speed 46,497 → 46,471. Its record copy's two addresses, `p + (s << 5)` and `p + ((s << 2) << 3)`, are one sum, so the packer moves fields 0 and 1, and 2 and 3, as two v128 pairs; the same pixels. Its time, one figure a runner (examples-perf 49014707867 on the probe, 49017319261 on main): 43.86 ms and 43.32 on Linux x64, 78.31 and 78.37 on Linux arm64, 48.49 and 48.48 on macOS.
+- test/data-forms.js's step kernel vectorizes through a method, an inherited method, two overriding ones, `each` and a vector's links. At speed `each` and the vector's links run 3,136 ops where they ran 7,424 without SIMD, the two overriding forms 19,712 and 24,576 where they ran 21,760 and 28,672; no form runs more ops than before. The listing lists the inline and function forms 768 ops past `each`. Its commit message says every larger gap is that 768: so but for the two overriding forms at speed, which are now measured against the vectorized forms.
+
+### Left open
+
+- Readers of addresses that remain their own: `matchStrideAddr`, `matchStrideOffset` and `isInvariantBase` (vectorize), the stencil recognizer's model, guards.js's linear reading, forward-store's `copyRoots`, early-stores' `lookAt`, licm's `isPtrBaseDecode`.
+- Two readings of a root: the tree walk and the sum's root disagree on 15,450 addresses of the corpus (the agent's count); one of them is to go.
+- S4's second part: forwarding and guard facts as uses of numbering.js (forward-store.js, forward-checked.js).
+
+### The check
+
+The agent's, on its tree before the rebases: the quick tier, the core leg 8,127 pass, the quick tier armed at level 3, the populations, the self-compile gate 89 of 89. By hand, on `32754b25b` (the tree before its rebase onto the held-out lane's records): the listings rewritten first, data-forms.json and README's count of its short cells moved (the rewrite above), no other; the landing check against `5ae3eed99` at six jobs, every leg passing: lint, the audit, the quick tier at the default level and armed at level 3, the touched files under the sweep of levels and under WASI, the corpus's bytes, 0 of 105 cases moved at either tier. It printed red on two CPU budgets, quick armed at level 3 1,075 of 1,008 CPU seconds and bench-bytes 1,759 of 1,480, at a load of 6 rising to 17 with an agent's suites on the machine; eight cases' compiles timed in turn on main and on this tree, at a load of 15 to 23: 188 and 157 CPU seconds on main, 154 and 153 here.
+
+CI on the pushed branch (origin/probe/x/s4, `00e7a65fa`, the same compiler source): `test` 32 of 34 jobs green, `claims` red by its standing cause and one slice of the generated suite red on the data-forms listing the rewrite above answers (four cells, the inline and function forms 768 ops past the new best); test262 49014709092 passed (4,184, the count before); self-compile 49014709028 passed every job; examples-perf 49014707867 as above.
+
+The lane after land-c101 (contact 49017323553 at `5ae3eed99`; jz's time over V8's, the contact before in brackets): Are We Fast Yet 1.654 over 14 (1.679); the first set 0.617 (0.614), the second 2.812 (2.801).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
