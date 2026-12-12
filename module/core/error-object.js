@@ -80,6 +80,13 @@ export function throwCodeWat(ctx, name, code) {
     (throw $__jz_err (f64.const ${bits})))`
 }
 
+/** The shared thrower of one error code (throwCodeWat), registered on first use. */
+export function throwCodeName(ctx, code) {
+  const name = `__throw_${code}`
+  if (!ctx.core.stdlib[name]) ctx.core.stdlib[name] = () => throwCodeWat(ctx, name, code)
+  return name
+}
+
 /** The shared thrower of one constant error, registered on first use: every
  *  site calls it, and the allocation, the stores and the two literals live
  *  once (watr's 230 `[...x]` sites each carried their own `not iterable`). */

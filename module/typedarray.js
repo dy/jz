@@ -37,7 +37,7 @@ import { withRefinements } from '../src/compile/flow-types.js'
 import { isNullable } from '../src/summary/kind.js'
 import { activeBoundsAssumption, activeBoundsFrame } from '../src/type/canonical-bounds.js'
 import { frameNode } from '../src/function.js'
-import { requireReceiverWat, throwHelperName } from './core/error-object.js'
+import { requireReceiverWat, throwCodeName } from './core/error-object.js'
 import { captureCallback, makeCallback, callbackElem, idxArg, arrArg, sortComparator } from './array/callback.js'
 import { runsInPlace } from '../src/compile/in-place.js'
 import { typedStoreHeadWat } from './array.js'
@@ -121,23 +121,25 @@ const staticStoragePtr = (aux, byteLen, slot) => {
 }
 
 
-// The errors of a view a buffer cannot hold and of a resizable buffer, each
-// thrown by one shared helper (module/core/error-object.js throwHelperName).
+// The errors of a view a buffer cannot hold and of a resizable buffer: codes, each
+// thrown by one shared helper that allocates nothing (module/core/error-object.js
+// throwCodeName), a catch materializing the Error (the program then holds no Error
+// object a generic read must answer, and a fixed-memory export keeps its proof).
 const VIEW_ERRORS = {
-  offsetBounds: ['RangeError', 'Start offset is outside the bounds of the buffer'],
-  offsetAlign: ['RangeError', 'start offset of a typed array should be a multiple of its element size'],
-  lengthAlign: ['RangeError', 'byte length of a typed array should be a multiple of its element size'],
-  lengthBounds: ['RangeError', 'Length is outside the bounds of the buffer'],
-  notBuffer: ['TypeError', 'First argument to DataView constructor must be an ArrayBuffer'],
-  maxLength: ['RangeError', 'Invalid array buffer max length'],
-  resizeLength: ['RangeError', 'ArrayBuffer.prototype.resize: Invalid length parameter'],
-  notResizable: ['TypeError', 'Method ArrayBuffer.prototype.resize called on incompatible receiver'],
-  viewOut: ['TypeError', 'DataView is out of bounds of its ArrayBuffer'],
-  arrayOut: ['TypeError', 'Cannot perform a %TypedArray%.prototype method on an out-of-bounds view'],
+  offsetBounds: ERR.TYPED_OFFSET_BOUNDS,
+  offsetAlign: ERR.TYPED_OFFSET_ALIGN,
+  lengthAlign: ERR.TYPED_LENGTH_ALIGN,
+  lengthBounds: ERR.TYPED_LENGTH_BOUNDS,
+  notBuffer: ERR.DATAVIEW_NOT_BUFFER,
+  maxLength: ERR.BUFFER_MAX_LENGTH,
+  resizeLength: ERR.BUFFER_RESIZE_LENGTH,
+  notResizable: ERR.BUFFER_NOT_RESIZABLE,
+  viewOut: ERR.VIEW_OUT_OF_BOUNDS,
+  arrayOut: ERR.TYPED_OUT_OF_BOUNDS,
 }
 
 export default (ctx) => {
-  const thrower = (key) => throwHelperName(ctx, ...VIEW_ERRORS[key])
+  const thrower = (key) => throwCodeName(ctx, VIEW_ERRORS[key])
   const throwWat = (key) => `(call $${thrower(key)}) (unreachable)`
   // The program makes a resizable buffer (prepare's `new ArrayBuffer(n, options)`):
   // views bound themselves by their buffer (`$__view_bytes`); a program that

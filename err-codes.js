@@ -66,6 +66,10 @@ export const ERR = {
   PROPERTY_NULLISH: 129,       // a property or element read or store of null/undefined (the runtime's generic accessors)
   TO_PRIMITIVE_METHOD: 130,    // ToPrimitive: a [Symbol.toPrimitive] neither undefined, null nor callable
   NOT_CALLABLE: 131,           // a call of a value that is not a function
+  BUFFER_NOT_RESIZABLE: 132,   // ArrayBuffer.prototype.resize on a fixed-length buffer
+  VIEW_OUT_OF_BOUNDS: 133,     // a DataView whose resizable buffer shrank below it
+  DATAVIEW_NOT_BUFFER: 134,    // new DataView(x): x is not an ArrayBuffer
+  TYPED_OUT_OF_BOUNDS: 135,    // a typed array method on a view whose resizable buffer shrank below it
 
   // ── 2xx RangeError-class ─────────────────────────────────────────────────
   ARRAY_WITH_INDEX: 200,       // Array.prototype.with — index out of range
@@ -86,6 +90,12 @@ export const ERR = {
   HEAP_EXHAUSTED: 215,         // an allocation the linear memory cannot grow to hold (its maximum, wasm32 or the engine's limit)
   ARRAY_LENGTH: 216,           // ArraySetLength: ToUint32(value) differs from ToNumber(value)
   FS_RANGE: 217,               // fs.readSync/writeSync: offset or length outside the buffer
+  BUFFER_MAX_LENGTH: 218,      // new ArrayBuffer(n, { maxByteLength }): n past it, or it unrepresentable
+  BUFFER_RESIZE_LENGTH: 219,   // ArrayBuffer.prototype.resize: length past maxByteLength
+  TYPED_OFFSET_ALIGN: 220,     // new TypedArray(buffer, byteOffset): offset not a multiple of the element size
+  TYPED_LENGTH_ALIGN: 221,     // new TypedArray(buffer): fixed byte length not a multiple of the element size
+  TYPED_OFFSET_BOUNDS: 222,    // new TypedArray(buffer, byteOffset) or new DataView(buffer, byteOffset): offset past the buffer's end
+  TYPED_LENGTH_BOUNDS: 223,    // new TypedArray(buffer, byteOffset, length) or new DataView(…, byteLength): the view past the buffer's end
 
   // ── 3xx SyntaxError/URIError-class ───────────────────────────────────────
   JSON_PARSE_SYNTAX: 300,      // JSON.parse — malformed input
@@ -133,6 +143,10 @@ export const ERR_INFO = {
   [ERR.PROPERTY_NULLISH]: { name: 'TypeError', message: 'Cannot read properties of undefined' },
   [ERR.TO_PRIMITIVE_METHOD]: { name: 'TypeError', message: 'Symbol.toPrimitive is not a function' },
   [ERR.NOT_CALLABLE]: { name: 'TypeError', message: 'is not a function' },
+  [ERR.BUFFER_NOT_RESIZABLE]: { name: 'TypeError', message: 'Method ArrayBuffer.prototype.resize called on incompatible receiver' },
+  [ERR.VIEW_OUT_OF_BOUNDS]: { name: 'TypeError', message: 'DataView is out of bounds of its ArrayBuffer' },
+  [ERR.DATAVIEW_NOT_BUFFER]: { name: 'TypeError', message: 'First argument to DataView constructor must be an ArrayBuffer' },
+  [ERR.TYPED_OUT_OF_BOUNDS]: { name: 'TypeError', message: 'Cannot perform a %TypedArray%.prototype method on an out-of-bounds view' },
   [ERR.ACCESSOR_DESCRIPTOR]: { name: 'TypeError', message: 'Accessor descriptors are declared on classes; Object.defineProperty defines data properties' },
   [ERR.SYMBOL_TO_NUMBER]: { name: 'TypeError', message: 'Cannot convert a Symbol value to a number' },
   [ERR.BIGINT_TO_NUMBER]: { name: 'TypeError', message: 'Cannot convert a BigInt value to a number' },
@@ -170,6 +184,12 @@ export const ERR_INFO = {
   [ERR.HEAP_EXHAUSTED]: { name: 'RangeError', message: 'Out of memory: the heap cannot grow' },
   [ERR.ARRAY_LENGTH]: { name: 'RangeError', message: 'Invalid array length' },
   [ERR.FS_RANGE]: { name: 'RangeError', message: 'The value of "offset" or "length" is out of range' },
+  [ERR.BUFFER_MAX_LENGTH]: { name: 'RangeError', message: 'Invalid array buffer max length' },
+  [ERR.BUFFER_RESIZE_LENGTH]: { name: 'RangeError', message: 'ArrayBuffer.prototype.resize: Invalid length parameter' },
+  [ERR.TYPED_OFFSET_ALIGN]: { name: 'RangeError', message: 'start offset of a typed array should be a multiple of its element size' },
+  [ERR.TYPED_LENGTH_ALIGN]: { name: 'RangeError', message: 'byte length of a typed array should be a multiple of its element size' },
+  [ERR.TYPED_OFFSET_BOUNDS]: { name: 'RangeError', message: 'Start offset is outside the bounds of the buffer' },
+  [ERR.TYPED_LENGTH_BOUNDS]: { name: 'RangeError', message: 'Length is outside the bounds of the buffer' },
 
   [ERR.JSON_PARSE_SYNTAX]: { name: 'SyntaxError', message: 'Unexpected token in JSON' },
   [ERR.BIGINT_PARSE_DIGIT]: { name: 'SyntaxError', message: 'Cannot convert string to a BigInt' },
