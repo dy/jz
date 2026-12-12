@@ -2584,3 +2584,15 @@ e9eb761b3 c103     a constant shifted is a constant (an element at a constant in
           s4b      local, on main: S4's second part, store forwarding a use of numbering.js's walk
                    (forward-store.js deleted), an agent's three commits; forward-checked.js not begun.
 ```
+
+## Branches of the land-c103 landing (2026-12-12)
+
+```
+35d360b3b c103     a constant shifted is a constant (an element at a constant index reads at an offset), a
+                   load under a cast after watr the integer load; int-narrow's one-base check at the speed
+                   tier. Pushed as origin/probe/x/c103 and origin/probe/x/c103b. Deleted with its worktree.
+          s4b      local, on f5b6bcd81: S4's second part, store forwarding a use of numbering.js's walk
+                   (forward-store.js deleted), an agent's three commits and the integrator's three. Next.
+          s4c      local, on s4b's head: S4's third part, load reuse a reader of the walk's memory
+                   section; an agent's, at work.
+```

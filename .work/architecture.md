@@ -9378,6 +9378,39 @@ CI on the pushed branch (origin/probe/x/c102b at `42bed64b0`): the battery (4902
 
 The held-out lane at the land-s4a head (contact 49023997513 at `f5b6bcd81`, an Intel Xeon 6975P-C): no program's build moved (0 of 29); jz's time over V8's awfy 1.657 over 14, clbg 0.610 over 9, clbg-2 2.804 over 6 (1.654, 0.617 and 2.812 at `5ae3eed99`).
 
+## The land-c103 landing: an element at a constant index reads at its offset, and a load under a cast is the integer load (2026-12-12)
+
+Three commits, the integrator's, on `7ddbbcbba` (the land-c102 head with the held-out lane's record of its contact): `0921148f5`, the change (`dc18f113e` on c102's head before its rebases); `d4c1b8897`, int-narrow's one-base check; `35d360b3b`, the data-forms listing.
+
+### What was found
+
+threescene trails rustc's wasm in V8 (phase 11). Counted by operator class over one run (scripts/work.mjs `--classes`), jz paid 1,525M operators, rustc's wasm 1,321M and clang's 1,284M. jz's integer arithmetic was the lesser (130M to their 245M and 256M); its excess was in representation moves (266M to their 0.2M) and 64-bit loads (193M to 135M and 140M). Two shapes of it were the compiler's, not the program's:
+
+- **An index written as a constant kept its constant beside the access.** `te[4]` of a Float64Array reaches the access as `(i32.shl (i32.const 4) (i32.const 3))` added to the data's pointer: the fused walk folds a constant into the memarg (`foldMemarg`, the NO_WRAP relation) when the sum ends in `i32.const`, but nothing folded a shift of two constants before it, and watr folded it to 32 after the walk. The access kept `(i32.add p (i32.const 32))`, which V8 cannot put in its addressing mode (a 32-bit add wraps) and so adds before each access; wasm2c and clang fold it: jz's wasm through wasm2c ran threescene in 3,683 µs, rustc's wasm in V8 3,838 µs, jz's in V8 4,419 µs (an AMD EPYC 7763).
+- **watr sets a pointer read once under a cast**: its propagation carries the load into its one read, `(i64.reinterpret_f64 (f64.load …))` or `(i32.wrap_i64 (i64.load …))`. V8 loads a float and moves its bits where the integer load is one instruction. foldWrappedWords had the rows (`bits-of-load`, `wrap-load`), but ran them before watr only.
+
+### What landed
+
+- **`shl-const`** (optimize/rules.js, EXACT, in the walk): a constant shifted is the constant. The sum reaches the memarg fold whole and the access reads at its offset.
+- **`LATE`** (rules.js): the rows foldWrappedWords runs after watr alone, the load-under-cast rows with the multiplications by one that were there alone (`ONES` before).
+- test/address-offsets.js: a row of sixteen elements read and written at constant indices (three.js's `Matrix4.elements` shape) answers what Node answers at every level, and from level 2 no access sums a constant, one reads at offset 80 and no load sits under a cast. It fails with either change taken out.
+- test/int-narrow.js's one-base check of an interpreter's fields reads the loop, at the speed tier. The self-compile's hosted suite, which compiles at level 2 (test/_env.js), failed it on the first push (49020347710): at level 2 the check had matched the copy written out before the loop, whose reads this landing folds into offsets, while the jump pointer that makes the loop's fields one base is a speed-tier pass (optimize/jump-pointers.js). No native leg compiles at level 2: a shape asserted there is seen by the hosted suite alone.
+- test/data-forms.json: the record kernel's renewal in its box and tuple forms reads its fields at offsets, 1,542 ops fewer at speed (102,299 and 110,010), so the forms they lead are listed that much further from them; the tuple's sum at level 2 is 512 ops nearer.
+
+### What it gives and costs
+
+- threescene's `$run` at speed: the 47 loads and 16 stores that added a constant read at their offsets, the four float loads under a cast and the one wrapped word load are integer loads. Over the run: integer arithmetic 130M → 52M, representation moves 266M → 245M, 64-bit loads 193M → 182M (10M are 32-bit loads now), 1,525M paid operators → 1,426M; rustc's wasm pays 1,321M, the rest of the gap in representation moves (scripts/work.mjs).
+- Bytes: 237 of 278 builds move; the speed tier 2,119 bytes smaller over 105 cases, the size tier 2,040, the examples 1,772. Larger: fabrik +930 at speed (one more loop specialized, `$loop817.f1`), stdlib-gamma +24, spectra +9, polytri +5.
+- Timed on x64 against c102's head (`0492d7376`; bench-probe in six runs over the 105 cases whose speed build moves, 7 paired rounds each, jz's time over the base's): quatmul 0.925 (37 µs where 40, a Xeon 6973P-C), particle 0.981, json 0.973 (its rounds 0.608 to 1.347); threescene 1.057 (rounds 1.052 to 1.275) and aos 1.021 (1.000 to 1.266), both on an AMD EPYC 9V74; every other case within 2%. threescene and aos again on three more machines: threescene 0.992 on a Xeon 6973P-C, 0.998 on an AMD EPYC 9V45, 0.970 on an AMD EPYC 7763; aos 1.000, 0.996 and 1.000. threescene's run differs from the base's by the folds above alone, fewer instructions; why the EPYC 9V74 ran it slower is not known (it may be the code's layout on that core: not measured). examples-perf 49020408474 against main's 49017319261, on Linux arm64, whose JavaScript times agree within 3%: jz's 0.93 (dwa) to 1.05 (times-table, 1.23 ms → 1.29); on Linux x64 and macOS the two runs' JavaScript times differ by up to half, no comparison.
+
+### The check
+
+Earlier, on `dc18f113e`: test/address-offsets.js 6 pass, failing with each change taken out; rules, optimizer-word-numbers, optimizer-words and wat-invariants 200 pass. By hand, on `bb04118c6` (the tree before its rebase onto the held-out lane's records): the listings rewritten first, data-forms.json moved (above), no other. The landing check against `f80a9babc` at six jobs, every leg passing within its CPU budget at a load of 4 to 6: lint, the audit, the quick tier at the default level and armed at level 3, the touched files under the sweep of levels and under WASI, the corpus's bytes, 105 of 105 cases moved (the size tier 2,690,057 → 2,688,017, the speed tier 5,965,335 → 5,963,216), none no longer compiling, 57 cases against AssemblyScript's size, none past its band.
+
+CI on origin/probe/x/c103 (`dc18f113e`): test262 passed (49020347614), the self-compile failed in its hosted suite (49020347710, above); on origin/probe/x/c103b (`e9eb761b3`, the listing not yet rewritten): test262 passed (49030009198), the self-compile passed (49030009216), its hosted suite's int-narrow among them; the battery cancelled.
+
+The held-out lane at the land-c102 head (contact 49030894300 at `f80a9babc`, an Intel Xeon 6975P): 2 of 29 builds moved, the spectralnorm ports node-3 and node-5, 658 bytes smaller each (16,050 → 15,392 and 16,094 → 15,436: a view's errors are codes), their times as before; jz's time over V8's awfy 1.688 over 14, clbg 0.613 over 9, clbg-2 2.805 over 6 (1.657, 0.610 and 2.804 at `f5b6bcd81`). jz's times are within 3% of the contact before on every program; awfy's geomean moved with V8's times (storage 56.1 ms → 46.6, deltablue 27.6 → 24.7).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
