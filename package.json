@@ -102,7 +102,7 @@
   "author": "Dmitry Iv",
   "license": "MIT",
   "dependencies": {
-    "subscript": "10.8.6",
+    "subscript": "10.8.8",
     "watr": "5.13.9"
   },
   "keywords": [

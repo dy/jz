@@ -62,6 +62,28 @@ test('for-of reads the live array length through direct and helper mutations', (
   }
 })
 
+// The source of a for-of is an assignment expression whole: a comparison, a conditional, a logical
+// operator after `of` belong to it (subscript 10.8.8; before it `for (const g of n > 2 ? a : b)` was
+// refused, "const declaration requires an initializer").
+test('for-of takes a conditional, a comparison or a logical operator as its source', () => {
+  const src = `
+    export function f(n) {
+      const a = [1, 2, 3, 4], b = [10, 20]
+      let s = 0
+      for (const g of n > 2 ? a.slice(0, 2) : a) s += g
+      for (const g of n > 3 && n < 9 ? b : a) s += g * 100
+      for (let g of (n & 1) === 0 || n > 6 ? b : a) { g += 1; s += g * 10000 }
+      let t
+      for (t of n < 2 ? b : a) s += t * 1000000
+      return s
+    }`
+  const want = oracle(src).f
+  for (const optimize of levels(0, 2, 'speed')) {
+    const f = run(src, { optimize }).f
+    for (const n of [0, 1, 2, 3, 4, 7, 9]) is(f(n), want(n), `O${optimize} f(${n})`)
+  }
+})
+
 test('for-of captures its source once while observing holes and later element writes', () => {
   const src = `
     export function f(mode) {
