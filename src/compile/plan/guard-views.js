@@ -103,7 +103,11 @@ const bindViews = (list, at, fn) => {
     if (!uses) continue
     const to = `${T}gv${freshId(ctx)}_${name}`
     for (let s = from; s < list.length; s++) storageUses(list[s], name, to, fn.view)
-    list.splice(from, 0, ['const', ['=', to, ['()', `new.${ctor}`, [',', ['.', name, 'buffer'], ['.', name, 'byteOffset'], ['.', name, 'length']]]]])
+    // (`own`: the guard proves `name` a `ctor`, so the view is its own bytes, in range by
+    // construction: module/typedarray.js builds it in place, with no test of its range)
+    const view = ['()', `new.${ctor}`, [',', ['.', name, 'buffer'], ['.', name, 'byteOffset'], ['.', name, 'length']]]
+    view.own = true
+    list.splice(from, 0, ['const', ['=', to, view]])
     bound++
   }
   return bound

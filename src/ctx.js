@@ -734,6 +734,7 @@ export function reset(proto, globals, bridge) {
     strPoolInit: false,    // __strBase declared once on first pooled literal
     strPoolDedup: new Map(),  // str → offset in strPool
     throws: false,
+    views: 0,           // what the program's views ask of `$__ta_view` (module/typedarray.js): 1 an element wider than a byte, 2 a length
     userThrows: false,  // user wrote `throw`/`try`/`catch`/`finally` — keep runtime declared
     thrown: false,      // a reachable `throw` of the program was emitted: its value may reach the host
                         // even when all throws are dead-code-eliminated (JS-side ABI contract).

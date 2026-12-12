@@ -66,7 +66,7 @@ export function createActiveFunction({
     logDepth: 0,         // compacting loops around it, each the escape log's scope (emit/control-flow.js logScope)
     releases: null,      // each release of its loops by the local its floor is kept in (emit/control-flow.js iterationRelease)
     logScopes: null,     // each compacting loop's scope of the log by the local its base is kept in (emit/control-flow.js logScope)
-    noFill: false,       // the declarator being emitted is a read buffer (plan/read-buffers.js): its constructor skips the zero fill
+    declInit: null,      // the initializer a declarator emits next (emit/dispatch.js): a typed constructor takes the plan's marks off it, `noFill` (plan/read-buffers.js) and `own` (plan/guard-views.js)
     arrowBinding: null,  // the binding whose initializer, an arrow, is emitted next: closure.make's `self`
     finallyStack: null,
     pendingLabel: null,

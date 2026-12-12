@@ -42,6 +42,8 @@ function carryNotes(node, out, renamed) {
   if (node.noProto) out.noProto = true
   // a read buffer's constructor (plan/read-buffers.js): a copy reads what its source read
   if (node.noFill) out.noFill = true
+  // a guard's view of a typed array it proves (plan/guard-views.js): its own bytes
+  if (node.own) out.own = true
   if (node.lo != null) out.lo = node.lo
   if (node.hi != null) out.hi = node.hi
   if (node.bound != null) out.bound = renamed(node.bound)

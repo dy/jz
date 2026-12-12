@@ -170,7 +170,8 @@ export default (ctx) => {
     __subarray: ['__ptr_aux', '__ptr_offset', '__typed_shift', '__typed_data', '__len', '__mkptr', '__alloc', '__clamp_idx'],
     __typed_slice_rt: ['__ptr_aux', '__typed_shift', '__typed_data', '__len', '__mkptr', '__alloc_hdr_n', '__clamp_idx'],
     __ta_as_view: ['__ptr_aux', '__ptr_offset', '__alloc', '__mkptr'],
-    __ta_view: () => ['__ptr_type', '__ptr_offset', '__alloc', '__mkptr', thrower('notBuffer'), thrower('offsetBounds'), thrower('offsetAlign'), thrower('lengthAlign'), thrower('lengthBounds')],
+    __ta_view: () => ['__ptr_offset', '__alloc', '__mkptr', thrower('offsetBounds'),
+      ...(ctx.runtime.views & 1 ? [thrower('offsetAlign'), thrower('lengthAlign')] : []), ...(ctx.runtime.views & 2 ? [thrower('lengthBounds')] : [])],
     __byte_length: () => ['__ptr_type', '__ptr_offset', '__ptr_aux', ...(rz() ? ['__view_bytes', '__dv_bytes'] : [])],
     __dv_bytes: () => ['__view_out', '__view_bytes', thrower('viewOut')],
     __view_offset: ['__view_out'],
@@ -446,8 +447,10 @@ export default (ctx) => {
   // bytes where its n elements of T take no more of them than x has: n is `x.length` or
   // `x.length * k` (k elements of T to one of x's, the reinterpretation idiom:
   // bench/_lib/benchlib.js checksumF64, plan/guard-views.js) or `x.byteLength / w`
-  // (`>> s`, `>>> s`) with w no narrower than T's elements. x is read thrice, one value
-  // where it is a name or an element of an array at a name or a literal.
+  // (`>> s`, `>>> s`) with w no narrower than T's elements, or, for T of a byte (a
+  // DataView's idiom), `x.byteLength` or no length, to the buffer's end. x's offset is on
+  // T's grid where x's elements are no narrower than T's. x is read thrice, one value where
+  // it is a name or an element of an array at a name or a literal.
   const sameRead = (x) => typeof x === 'string' || Array.isArray(x) && x[0] === '[]' && x.length === 3 && typeof x[1] === 'string' &&
     lookupValType(x[1]) === VAL.ARRAY && (typeof x[2] === 'string' || Array.isArray(x[2]) && x[2][0] == null)
   const literal = (n) => Array.isArray(n) && n[0] == null && n.length === 2 && Number.isInteger(n[1]) && n[1] > 0 ? n[1] : 0
@@ -460,13 +463,51 @@ export default (ctx) => {
     const named = (n, prop) => nodeKey(member(n, prop)) === key, w = STRIDE[r.et]
     const op = Array.isArray(len) && len.length === 3 ? len[0] : null, a = op && len[1], b = op && len[2]
     // (the bytes of x one element of the view stands for)
-    const per = named(len, 'length') ? w
+    const per = len == null || named(len, 'byteLength') ? 1
+      : named(len, 'length') ? w
       : op === '*' && named(a, 'length') && literal(b) ? w / literal(b)
       : op === '*' && named(b, 'length') && literal(a) ? w / literal(a)
       : op === '/' && named(a, 'byteLength') ? literal(b)
       : (op === '>>' || op === '>>>') && named(a, 'byteLength') && literal(b) && literal(b) < 31 ? 1 << literal(b)
       : 0
-    return per >= stride
+    return per >= stride && w >= stride
+  }
+  // `x.buffer` of an owned typed array shares x's data offset: read it from
+  // x directly (an unboxed typed binding is its offset) instead of boxing a
+  // BUFFER pointer and chasing forwarding it can never carry.
+  const ownedBufferBase = (buf) => Array.isArray(buf) && buf[0] === '.' && buf[2] === 'buffer'
+    && (c => c?.startsWith('new.') && !c.endsWith('.view') && TYPED_ELEM_CODE[c.slice(4)] != null)(plannedTypedStorageCtor(ctx, buf[1]))
+    ? ptrOffsetIR(emit(buf[1]), VAL.TYPED) : null
+  // Such a view (or a guard's, plan/guard-views.js), in range by construction: its 16-byte
+  // descriptor [byteLen:i32][dataOff:i32][parentOff:i32][track] written in place behind a
+  // TYPED pointer of aux `aux` (an element code | 8, or a DataView's). Reads and writes
+  // alias the parent, .buffer reconstructs the root BUFFER, .byteOffset = dataOff - parentOff.
+  // Without a length (a DataView's alone) it runs to the buffer's end, whose byte length
+  // the buffer's header holds, from `off` or 0, and a resizable buffer's view tracks it.
+  const viewInPlace = (buf, off, len, stride, aux) => {
+    setLinkDemand('typedView')  // subview aliases the parent buffer — SLP must not assume disjoint bases
+    const src = temp('tvs'), parentOff = tempI32('tvp'), byteLen = tempI32('tvb'), dst = tempI32('tvd')
+    const at = len == null ? tempI32('tvo') : null
+    // (the pieces of this view's own kind, built before the nested emits below: a sibling
+    // constructor they recurse into, `new Int32Array(buf, 0, new Float64Array(3).length)`,
+    // must not change them, .work/archive/todo.md §TYPED-INDEX / §KERNEL LEG ZERO FAILS)
+    const strideConst = ['i32.const', stride], tagIR = mkPtrIR(PTR.TYPED, aux, ['local.get', `$${dst}`])
+    const bytes = (n) => stride === 1 ? n : ['i32.mul', n, strideConst]
+    const ownedBase = ownedBufferBase(buf)
+    return typed(['block', ['result', 'f64'],
+      ...(ownedBase ? [['local.set', `$${parentOff}`, ownedBase]] : [
+        ['local.set', `$${src}`, asF64(emit(buf))],
+        ['local.set', `$${parentOff}`, ptrOffsetIR(['local.get', `$${src}`], typeof buf === 'string' ? lookupValType(buf) : valTypeOf(buf))]]),
+      ...(at ? [['local.set', `$${at}`, off == null ? ['i32.const', 0] : asI32(emit(off))],
+        ['local.set', `$${byteLen}`, ['i32.sub', ['i32.load', ['i32.sub', ['local.get', `$${parentOff}`], ['i32.const', 8]]], ['local.get', `$${at}`]]]]
+        : [['local.set', `$${byteLen}`, bytes(asI32(emit(len)))]]),
+      ['local.set', `$${dst}`, ['call', '$__alloc', ['i32.const', 16]]],
+      ['i32.store', ['local.get', `$${dst}`], ['local.get', `$${byteLen}`]],
+      ['i32.store', ['i32.add', ['local.get', `$${dst}`], ['i32.const', 4]],
+        ['i32.add', ['local.get', `$${parentOff}`], at ? ['local.get', `$${at}`] : asI32(emit(off))]],
+      ['i32.store', ['i32.add', ['local.get', `$${dst}`], ['i32.const', 8]], ['local.get', `$${parentOff}`]],
+      ...(rz() ? [['i32.store', 'offset=12', ['local.get', `$${dst}`], ['i32.const', at ? VIEW_TRACKS : 0]]] : []),
+      tagIR], 'f64')
   }
   // An offset or a length as the number `__ta_view` takes it (its ToIndex is the helper's):
   // ToNumber in place. The full conversion links the string formatting chain, so it serves a
@@ -488,9 +529,11 @@ export default (ctx) => {
     const aux = typedAux(name)
     const stride = STRIDE[elemType]
     ctx.core.emit[`new.${name}`] = (lenExpr, offsetExpr, lenExpr2) => {
-      // the declarator's read-buffer mark, taken before any nested emit can see it
-      const fill = !ctx.func.noFill
-      ctx.func.noFill = false
+      // the declarator's marks on this construction, taken before any nested emit can see
+      // them: a read buffer's (no zero fill) and a guard's view's (its source's own bytes)
+      const decl = ctx.func.declInit
+      ctx.func.declInit = null
+      const fill = decl?.noFill !== true, own = decl?.own === true
       setLinkDemand('typedarray')
       if (name === 'Float16Array') setLinkDemand('f16')
       if (name === 'Uint8ClampedArray') setLinkDemand('clamped')
@@ -499,51 +542,12 @@ export default (ctx) => {
       const elem = { et: elemType, name, isBigInt: name === 'BigInt64Array' || name === 'BigUint64Array',
         isF16: name === 'Float16Array', isClamped: name === 'Uint8ClampedArray' }
       const srcType = typeof lenExpr === 'string' ? lookupValType(lenExpr) : valTypeOf(lenExpr)
-      // `x.buffer` of an owned typed array shares x's data offset: read it from
-      // x directly (an unboxed typed binding is its offset) instead of boxing a
-      // BUFFER pointer and chasing forwarding it can never carry.
-      const ownedBufferBase = (buf) => Array.isArray(buf) && buf[0] === '.' && buf[2] === 'buffer'
-        && (c => c?.startsWith('new.') && !c.endsWith('.view') && TYPED_ELEM_CODE[c.slice(4)] != null)(plannedTypedStorageCtor(ctx, buf[1]))
-        ? ptrOffsetIR(emit(buf[1]), VAL.TYPED) : null
-      // A view of a typed array's own bytes (`ownBytes`): in range by construction, its
-      // 16-byte descriptor [byteLen:i32][dataOff:i32][parentOff:i32][pad] written in place
-      // behind a TYPED pointer of aux elemType|8. Reads and writes alias the parent,
-      // .buffer reconstructs the root BUFFER, .byteOffset = dataOff - parentOff. Any
-      // other (source, offset, length) is the general form below.
-      if (offsetExpr != null && lenExpr2 != null && ownBytes(lenExpr, offsetExpr, lenExpr2, stride)) {
-        setLinkDemand('typedView')  // subview aliases the parent buffer — SLP must not assume disjoint bases
-        const src = temp('tvs')
-        const parentOff = tempI32('tvp')
-        const byteLen = tempI32('tvb')
-        const dst = tempI32('tvd')
-        // Eager IR pieces from this closure's OWN captures (stride, name) — built
-        // BEFORE the nested emit(lenExpr2)/emit(offsetExpr) calls below, which can
-        // recurse into a SIBLING `new.${name2}` closure instance (composing typed-
-        // array/subview constructors, e.g. `new Int32Array(buf, 0, new
-        // Float64Array(3).length)`): self-compile closure-capture-after-nested-emit
-        // class (.work/archive/todo.md §TYPED-INDEX / §KERNEL LEG ZERO FAILS) —
-        // a captured `stride`/`name` re-read after a nested emit can
-        // observe the OTHER iteration's values once this file is kernel-compiled.
-        // Eager construction pins this closure's own kind (byte-neutral natively).
-        const strideConst = ['i32.const', stride]
-        const tagIR = mkPtrIR(PTR.TYPED, typedAux(name, true), ['local.get', `$${dst}`])
-        const ownedBase = ownedBufferBase(lenExpr)
-        return typed(['block', ['result', 'f64'],
-          ...(ownedBase ? [['local.set', `$${parentOff}`, ownedBase]] : [
-            ['local.set', `$${src}`, asF64(emit(lenExpr))],
-            ['local.set', `$${parentOff}`, ptrOffsetIR(['local.get', `$${src}`], srcType)]]),
-          ['local.set', `$${byteLen}`, ['i32.mul', asI32(emit(lenExpr2)), strideConst]],
-          ['local.set', `$${dst}`, ['call', '$__alloc', ['i32.const', 16]]],
-          ['i32.store', ['local.get', `$${dst}`], ['local.get', `$${byteLen}`]],
-          ['i32.store',
-            ['i32.add', ['local.get', `$${dst}`], ['i32.const', 4]],
-            ['i32.add', ['local.get', `$${parentOff}`], asI32(emit(offsetExpr))]],
-          ['i32.store',
-            ['i32.add', ['local.get', `$${dst}`], ['i32.const', 8]],
-            ['local.get', `$${parentOff}`]],
-          ...(rz() ? [['i32.store', 'offset=12', ['local.get', `$${dst}`], ['i32.const', 0]]] : []),
-          tagIR], 'f64')
-      }
+      // A view of a typed array's own bytes (`ownBytes`, or a guard's view, `own`) is built
+      // in place (`viewInPlace`); any other (source, offset, length) is the general form below.
+      // (The view's stride and aux are read from this closure's captures before any nested
+      // emit: a sibling constructor's would otherwise show once this file is kernel-compiled.)
+      if (offsetExpr != null && lenExpr2 != null && (own || ownBytes(lenExpr, offsetExpr, lenExpr2, stride)))
+        return viewInPlace(lenExpr, offsetExpr, lenExpr2, stride, typedAux(name, true))
       // TypedArray(typedArray) COPIES into fresh storage with element conversion —
       // spec: only (buffer[, off, len]) constructs a view. A source of the same
       // byte layout (sameBytes) is one memory.copy; a source of another static
@@ -694,6 +698,7 @@ export default (ctx) => {
         inc('__ta_view')
         const viewAux = typedAux(name, true), shiftConst = ['i32.const', SHIFT[elemType]]
         const at = temp('tvo'), n = lenExpr2 != null ? temp('tvn') : null
+        ctx.runtime.views |= (SHIFT[elemType] ? 1 : 0) | (n ? 2 : 0)
         const offsetKind = valTypeOf(offsetExpr), lengthKind = n && valTypeOf(lenExpr2)
         const viewArm = (s) => typed(['call', '$__ta_view', ['i64.reinterpret_f64', ['local.get', `$${s}`]],
           indexArg(at, offsetKind), n ? lengthArg(n, lengthKind) : undefExpr(), shiftConst, ['i32.const', viewAux]], 'f64')
@@ -782,31 +787,34 @@ export default (ctx) => {
   // new TypedArray(buffer, byteOffset[, length]) and new DataView(buffer[, byteOffset[,
   // byteLength]]): the view of `buffer` from byteOffset, to its end where the length is
   // undefined, else for that many elements (InitializeTypedArrayFromArrayBuffer, the
-  // DataView constructor). A TypeError for a source that is no buffer, then ToIndex the
-  // offset and a RangeError for an offset off the element grid; then, to the end, a
+  // DataView constructor; its caller has the buffer). ToIndex the offset and a RangeError
+  // for an offset off the element grid; then, to the end, a
   // RangeError for a buffer byte length off it or an offset past the end; for a length,
   // ToIndex it and a RangeError where the view's bytes run past the buffer's. `$shift`
   // is the element's (0 for a DataView), `$aux` the view's own (element code | view).
-  ctx.core.stdlib['__ta_view'] = () => `(func $__ta_view (param $buf i64) (param $o f64) (param $n f64) (param $shift i32) (param $aux i32) (result f64)
+  // The tests are those the program's views can fail (`ctx.runtime.views`): the grid's
+  // where an element is wider than a byte, the length's where a call gives one.
+  ctx.core.stdlib['__ta_view'] = () => {
+    const grid = ctx.runtime.views & 1, sized = ctx.runtime.views & 2
+    const toEnd = `${rz() ? `;; a resizable buffer's view tracks its length, which need not fill the element grid
+        (local.set $track (i64.eq (i64.load (i32.sub (local.get $root) (i32.const 16))) (i64.const ${RESIZABLE_MARK})))
+        ${grid ? `(if (i32.and (i32.eqz (local.get $track)) (i32.ne (i32.and (local.get $len) (local.get $mask)) (i32.const 0)))
+          (then ${throwWat('lengthAlign')}))` : ''}` : grid ? `(if (i32.and (local.get $len) (local.get $mask)) (then ${throwWat('lengthAlign')}))` : ''}
+        (if (i32.gt_u (local.get $off) (local.get $len)) (then ${throwWat('offsetBounds')}))
+        (local.set $bytes (i32.sub (local.get $len) (local.get $off)))`
+    return `(func $__ta_view (param $buf i64) (param $o f64) (param $n f64) (param $shift i32) (param $aux i32) (result f64)
     (local $off i32) (local $mask i32) (local $root i32) (local $len i32) (local $desc i32) (local $track i32) (local $bytes i32)
-    (if (i32.ne (call $__ptr_type (local.get $buf)) (i32.const ${PTR.BUFFER})) (then ${throwWat('notBuffer')}))
     (if (f64.ne (local.get $o) (local.get $o)) (then (local.set $o (f64.const 0))))
     (local.set $o (f64.trunc (local.get $o)))
     (if (i32.or (f64.lt (local.get $o) (f64.const 0)) (f64.ge (local.get $o) (f64.const 2147483640)))
       (then ${throwWat('offsetBounds')}))
     (local.set $off (i32.trunc_f64_u (local.get $o)))
     (local.set $mask (i32.sub (i32.shl (i32.const 1) (local.get $shift)) (i32.const 1)))
-    (if (i32.and (local.get $off) (local.get $mask)) (then ${throwWat('offsetAlign')}))
+    ${grid ? `(if (i32.and (local.get $off) (local.get $mask)) (then ${throwWat('offsetAlign')}))` : ''}
     (local.set $root (call $__ptr_offset (local.get $buf)))
     (local.set $len (i32.load (i32.sub (local.get $root) (i32.const 8))))
-    (if (i64.eq (i64.reinterpret_f64 (local.get $n)) (i64.const ${UNDEF_NAN}))
-      (then
-        ${rz() ? `;; a resizable buffer's view tracks its length, which need not fill the element grid
-        (local.set $track (i64.eq (i64.load (i32.sub (local.get $root) (i32.const 16))) (i64.const ${RESIZABLE_MARK})))
-        (if (i32.and (i32.eqz (local.get $track)) (i32.ne (i32.and (local.get $len) (local.get $mask)) (i32.const 0)))
-          (then ${throwWat('lengthAlign')}))` : `(if (i32.and (local.get $len) (local.get $mask)) (then ${throwWat('lengthAlign')}))`}
-        (if (i32.gt_u (local.get $off) (local.get $len)) (then ${throwWat('offsetBounds')}))
-        (local.set $bytes (i32.sub (local.get $len) (local.get $off))))
+    ${sized ? `(if (i64.eq (i64.reinterpret_f64 (local.get $n)) (i64.const ${UNDEF_NAN}))
+      (then ${toEnd})
       (else
         (if (f64.ne (local.get $n) (local.get $n)) (then (local.set $n (f64.const 0))))
         (local.set $n (f64.trunc (local.get $n)))
@@ -814,13 +822,14 @@ export default (ctx) => {
               (f64.gt (f64.add (f64.convert_i32_u (local.get $off)) (f64.mul (local.get $n) (f64.convert_i32_u (i32.add (local.get $mask) (i32.const 1)))))
                 (f64.convert_i32_u (local.get $len))))
           (then ${throwWat('lengthBounds')}))
-        (local.set $bytes (i32.shl (i32.trunc_f64_u (local.get $n)) (local.get $shift)))))
+        (local.set $bytes (i32.shl (i32.trunc_f64_u (local.get $n)) (local.get $shift)))))` : toEnd}
     (local.set $desc (call $__alloc (i32.const 16)))
     (i32.store (local.get $desc) (local.get $bytes))
     (i32.store offset=4 (local.get $desc) (i32.add (local.get $root) (local.get $off)))
     (i32.store offset=8 (local.get $desc) (local.get $root))
     ${rz() ? '(i32.store offset=12 (local.get $desc) (local.get $track))' : ''}
     (call $__mkptr (i32.const ${PTR.TYPED}) (local.get $aux) (local.get $desc)))`
+  }
 
   // new ArrayBuffer(n) → allocate n bytes, return as BUFFER pointer.
   // Length is ToNumber-coerced (ToIndex) so a Symbol length raises a TypeError;
@@ -948,21 +957,35 @@ export default (ctx) => {
   // new DataView(buffer, byteOffset?, byteLength?) — a first-class view object,
   // represented exactly like a typed-array subview: a 16-byte descriptor
   // [byteLen:i32][dataOff:i32][parentOff:i32][track] behind a TYPED|view pointer,
-  // made by `__ta_view` at an element of one byte (the TypeError of a source that
-  // is no buffer, the RangeErrors of an offset or a length past its end). Because the
+  // made by `__ta_view` at an element of one byte (the RangeErrors of an offset or a
+  // length past its end), after the TypeError of a source that is no buffer, or in place
+  // over a typed array's own bytes (`viewInPlace`). Because the
   // view extent lives in the descriptor, .byteLength/.byteOffset/.buffer and the
   // get/set bounds checks all read it at runtime — correct regardless of how the
   // receiver variable was assigned, and ArrayBuffer.isView(dv) is true.
   ctx.core.emit['new.DataView'] = (bufExpr, offExpr, lenExpr) => {
     setLinkDemand('typedarray')
     setLinkDemand('typedView')
+    // (in range by construction: a buffer whole, `new DataView(buf)`, or a typed array's own
+    // bytes, `new DataView(x.buffer, x.byteOffset[, x.byteLength])`)
+    if (offExpr == null ? lenExpr == null && valTypeOf(bufExpr) === VAL.BUFFER : ownBytes(bufExpr, offExpr, lenExpr, 1))
+      return viewInPlace(bufExpr, offExpr, lenExpr, 1, DATA_VIEW_AUX)
     ctx.runtime.throws = true
     inc('__ta_view')
     const src = temp('dvs'), at = offExpr != null ? temp('dvo') : null, n = lenExpr != null ? temp('dvn') : null
+    if (n) ctx.runtime.views |= 2
+    const bits = ['i64.reinterpret_f64', ['local.get', `$${src}`]]
+    let kindTest = []
+    if (valTypeOf(bufExpr) !== VAL.BUFFER) {
+      const fail = thrower('notBuffer')
+      inc(fail, '__ptr_type')
+      kindTest = [['if', ['i32.ne', ['call', '$__ptr_type', bits], ['i32.const', PTR.BUFFER]], ['then', ['call', `$${fail}`], ['unreachable']]]]
+    }
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${src}`, asF64(emit(bufExpr))],
       ...(at ? [['local.set', `$${at}`, asF64(emit(offExpr))]] : []),
       ...(n ? [['local.set', `$${n}`, asF64(emit(lenExpr))]] : []),
+      ...kindTest,
       ['call', '$__ta_view', ['i64.reinterpret_f64', ['local.get', `$${src}`]],
         at ? indexArg(at, valTypeOf(offExpr)) : ['f64.const', 0],
         n ? lengthArg(n, valTypeOf(lenExpr)) : undefExpr(),

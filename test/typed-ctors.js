@@ -104,11 +104,33 @@ const tried = (f) => { try { return f() } catch (e) { return e.name } }
   ['a kind the run decides', `() => tried(() => { const v = mk(new ArrayBuffer(16), 2); const w = mk([1, 2, 3]); return v.length * 1000 + v.byteOffset * 100 + w.length * 10 + w[2] })`],
   ['a kind the run decides, past the end', `() => tried(() => mk(new ArrayBuffer(16), 4).length)`],
   ['a view of a view\'s bytes', `() => tried(() => { const x = new Float64Array(8); const y = x.subarray(2, 6); const v = new Uint32Array(y.buffer, y.byteOffset, y.length * 2); v[0] = 1; return v.length * 100 + v.byteOffset })`],
+  ['a view of a narrower array\'s bytes, off the grid', `() => tried(() => { const x = new Uint8Array(new ArrayBuffer(16), 1, 8); return new Float32Array(x.buffer, x.byteOffset, x.byteLength / 4).length })`],
+  ['a DataView of an array\'s own bytes', `() => tried(() => { const x = new Uint16Array(new ArrayBuffer(16), 2, 4); x[1] = 513; const v = new DataView(x.buffer, x.byteOffset, x.byteLength); return v.byteLength * 1000 + v.byteOffset * 100 + v.getUint8(3) })`],
+  ['a DataView from an array\'s offset to the end', `() => tried(() => { const x = new Uint16Array(new ArrayBuffer(16), 2, 4); x[0] = 7; const v = new DataView(x.buffer, x.byteOffset); return v.byteLength * 1000 + v.byteOffset * 100 + v.getUint8(0) })`],
+  ['a DataView of a buffer whole', `() => tried(() => { const x = new Uint8Array(12); x[11] = 3; const v = new DataView(x.buffer); return v.byteLength * 100 + v.getUint8(11) })`],
   ['a DataView of an array', `() => tried(() => new DataView([1, 2]).byteLength)`],
   ['a DataView of an object', `() => tried(() => new DataView({ a: 1 }).byteLength)`],
   ['a DataView past the end', `() => tried(() => new DataView(new ArrayBuffer(8), 9).byteLength)`],
   ['a DataView\'s length past the end', `() => tried(() => new DataView(new ArrayBuffer(8), 4, 8).byteLength)`],
   ['a DataView in range', `() => tried(() => { const v = new DataView(new ArrayBuffer(8), 2, 4); v.setUint8(0, 7); return v.byteLength * 100 + v.byteOffset * 10 + v.getUint8(0) })`],
+]))
+
+// A constructor reached as a value is jz:typed's function (src/std/typed.js), which takes the
+// arguments as the constructor does: a buffer is viewed from its offset for its length, either
+// undefined, and any other source copied, its offset and length unused.
+test('typed constructors: a constructor reached as a value takes the arguments as the constructor does', () => agreeAll(
+  `const pick = (k) => k === 1 ? Int16Array : k === 2 ? Float32Array : Uint8Array
+const tried = (f) => { try { const v = f(); return v.length + ':' + v.byteOffset + ':' + Array.from(v).join('/') } catch (e) { return e.name } }
+`, [
+  ['a size', `() => tried(() => new (pick(1))(3))`],
+  ['an array, the numbers unused', `() => tried(() => new (pick(1))([1, 2, 3], 1, 1))`],
+  ['a typed array, the numbers unused', `() => tried(() => new (pick(2))(new Int8Array([5, -6, 7]), 1, 1))`],
+  ['a buffer', `() => tried(() => new (pick(1))(new ArrayBuffer(8)))`],
+  ['a buffer from an offset', `() => tried(() => new (pick(1))(new ArrayBuffer(8), 2))`],
+  ['a buffer, an undefined offset and a length', `() => tried(() => new (pick(1))(new ArrayBuffer(8), undefined, 2))`],
+  ['a buffer, a length past the end', `() => tried(() => new (pick(2))(new ArrayBuffer(8), 4, 2))`],
+  ['a buffer off the grid', `() => tried(() => new (pick(1))(new ArrayBuffer(7)))`],
+  ['a DataView, no buffer', `() => tried(() => new (pick(1))(new DataView(new ArrayBuffer(8)), 0, 2))`],
 ]))
 
 // what each element's evaluation and conversion logs

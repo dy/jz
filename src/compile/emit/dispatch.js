@@ -1117,12 +1117,12 @@ export function emitDecl(...inits) {
       if (Array.isArray(init) && init[0] === '[' && builderCapacity(name) != null)
         val = numericConstruction(init, ctx.core.emit['[capacity'](name, init.slice(1), init))
       else {
-        // a read buffer (plan/read-buffers.js): its constructor, entered first, takes no zero fill
-        ctx.func.noFill = Array.isArray(init) && init.noFill === true
+        // the plan's marks on a constructor, which is entered first (`declInit`, compile/active-function.js)
+        ctx.func.declInit = Array.isArray(init) ? init : null
         // (an arrow that names its own binding reads the closure it runs as, compile/analyze-scans.js)
         ctx.func.arrowBinding = Array.isArray(init) && init[0] === '=>' ? name : null
         val = tagged && hasAmbiguousBoolMerge(init) ? emitIdentitySafe(init) : emit(init)
-        ctx.func.noFill = false
+        ctx.func.declInit = null
       }
     }
     val = applyBindingWriteAction(val, init, name, representationBindingWriteAction(ctx, name, init))
