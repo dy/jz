@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `new T(buffer)` of a fixed buffer whose byte length is not a whole number of T's elements is a RangeError, as in JavaScript (`new Int16Array(new ArrayBuffer(7))` had three elements); a resizable buffer's view tracks its length.
+- A loop stepping a cursor by a block from a start the caller gives reads the block's neighbours at offsets of one address: stdlib-ddot at JavaScript's floats takes 0.83 of rustc's wasm's time (a Xeon 6975P-C).
+- The errors of a typed array's view and of a resizable buffer are error codes: nothing is allocated where they are thrown and the program holds no Error object for them (decode-wav 654 bytes smaller at speed).
 - `new T(source, offset, length)` and `new DataView(source, …)` take their sources as JavaScript does: a buffer is viewed within its bytes, an offset off the element grid or a length past the end is a RangeError, any other source is copied (`new Float64Array([1, 2, 3], 0, 2)` viewed the array's cells), and a DataView of anything but a buffer is a TypeError.
 - subscript 10.8.8: `for (const x of a > b ? c : d)` compiles (a for-of source is an assignment expression).
 - A loop keeps in locals the fixed memory it loads and stores (optimize/keep-locations.js): a one-section filter with its state in an array runs 2.80 ns a sample where 5.68 (EPYC 7763).

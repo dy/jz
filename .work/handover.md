@@ -2571,3 +2571,16 @@ dc18f113e c103     a constant shifted is a constant (an element at a constant in
                    a load under a cast after watr is the integer load. Pushed as origin/probe/x/c103.
           s4b      local: S4's second part, forwarding and guard facts as uses of numbering.js (an agent's).
 ```
+
+## Branches of the land-c102 landing (2026-12-12)
+
+```
+be332a133 c102     `new T(buffer)` off the grid a RangeError; a guard's least index a refinement of the fast
+                   arm (stdlib-ddot's offsets); a view's errors codes again. Pushed as origin/probe/x/c102
+                   (before the fix) and origin/probe/x/c102b. Deleted with its worktree.
+e9eb761b3 c103     a constant shifted is a constant (an element at a constant index reads at an offset), and
+                   a load under a cast after watr is the integer load; int-narrow's one-base check at the
+                   speed tier. On c102's head. Pushed as origin/probe/x/c103 and origin/probe/x/c103b. Next.
+          s4b      local, on main: S4's second part, store forwarding a use of numbering.js's walk
+                   (forward-store.js deleted), an agent's three commits; forward-checked.js not begun.
+```
