@@ -80,6 +80,37 @@ const agreeAll = (pre, rows) => {
     rows.forEach(([label], i) => is(got[`c${i}`](), want[`c${i}`](), `${label}, optimize ${optimize}`))
   }
 }
+// new T(source, byteOffset, length) views a buffer within its bytes, a RangeError past them or
+// off the element grid (ECMA-262 23.2.5.1.3), and copies any other source as the one-argument
+// form does, the two numbers unused; new DataView(source, …) takes a buffer alone, a TypeError
+// otherwise, and a RangeError past its end (25.3.2.1). A source of a kind the run decides is
+// told apart there.
+test('typed constructors: a view tests its source and its range', () => agreeAll(
+  `const mk = (b, n) => new Float32Array(b, 4, n)
+const tried = (f) => { try { return f() } catch (e) { return e.name } }
+`, [
+  ['in range', `() => tried(() => { const v = new Float64Array(new ArrayBuffer(32), 8, 2); v[1] = 5; return v.length * 100 + v.byteOffset + v[1] })`],
+  ['a length past the end', `() => tried(() => new Float64Array(new ArrayBuffer(32), 8, 4).length)`],
+  ['an offset off the grid', `() => tried(() => new Float64Array(new ArrayBuffer(32), 4, 1).length)`],
+  ['an offset past the end', `() => tried(() => new Float64Array(new ArrayBuffer(8), 64, 1).length)`],
+  ['an undefined length, to the end', `() => tried(() => new Float64Array(new ArrayBuffer(32), 8, undefined).length)`],
+  ['a negative length', `() => tried(() => new Float64Array(new ArrayBuffer(32), 8, -1).length)`],
+  ['an undefined offset', `() => tried(() => { const v = new Float64Array(new ArrayBuffer(32), undefined, 2); return v.length * 100 + v.byteOffset })`],
+  ['a length a string', `() => tried(() => { const v = new Uint8Array(new ArrayBuffer(32), 2, '3'); return v.length * 100 + v.byteOffset })`],
+  ['an array, copied', `() => tried(() => { const a = [1, 2, 3]; const v = new Float64Array(a, 0, 2); v[0] = 9; return v.length * 100 + a[0] * 10 + v[0] + v.byteOffset })`],
+  ['an object, an array-like', `() => tried(() => { const o = { x: 1, y: 2 }; const v = new Float64Array(o, 0, 2); v[0] = 205; return v.length * 100 + o.x })`],
+  ['a typed array, copied', `() => tried(() => { const t = new Int32Array([5, 6]); const v = new Float64Array(t, 1, 1); v[0] = 7; return v.length * 100 + t[0] * 10 + v[1] + v.buffer.byteLength })`],
+  ['a number, a length', `() => tried(() => new Float64Array(3, 1, 1).length)`],
+  ['a kind the run decides', `() => tried(() => { const v = mk(new ArrayBuffer(16), 2); const w = mk([1, 2, 3]); return v.length * 1000 + v.byteOffset * 100 + w.length * 10 + w[2] })`],
+  ['a kind the run decides, past the end', `() => tried(() => mk(new ArrayBuffer(16), 4).length)`],
+  ['a view of a view\'s bytes', `() => tried(() => { const x = new Float64Array(8); const y = x.subarray(2, 6); const v = new Uint32Array(y.buffer, y.byteOffset, y.length * 2); v[0] = 1; return v.length * 100 + v.byteOffset })`],
+  ['a DataView of an array', `() => tried(() => new DataView([1, 2]).byteLength)`],
+  ['a DataView of an object', `() => tried(() => new DataView({ a: 1 }).byteLength)`],
+  ['a DataView past the end', `() => tried(() => new DataView(new ArrayBuffer(8), 9).byteLength)`],
+  ['a DataView\'s length past the end', `() => tried(() => new DataView(new ArrayBuffer(8), 4, 8).byteLength)`],
+  ['a DataView in range', `() => tried(() => { const v = new DataView(new ArrayBuffer(8), 2, 4); v.setUint8(0, 7); return v.byteLength * 100 + v.byteOffset * 10 + v.getUint8(0) })`],
+]))
+
 // what each element's evaluation and conversion logs
 const LOGGED = `let log = ''
 const o = (t, v) => { log += t; return { valueOf() { log += t.toUpperCase(); return v } } }
