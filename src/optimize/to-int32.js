@@ -64,8 +64,9 @@ const isRead = n => isArr(n) && (n[0] === 'local.get' || n[0] === 'local.tee')
 // each rounding's image under negation: -floor(x) is ceil(-x), and the sum subtracts it
 const MIRROR = { 'f64.trunc': 'f64.trunc', 'f64.nearest': 'f64.nearest', 'f64.floor': 'f64.ceil', 'f64.ceil': 'f64.floor' }
 // Whether x stays in its register past a rounding of it: a read of a local, or a
-// write of one something else reads. (`s.read`: the locals so read, guardToInt32.)
-const outlives = (x, s) => isRead(x) && (x[0] === 'local.get' || s.read.has(x[1]) || isRead(x[2]))
+// write of one something else reads. (`s.read`: the locals so read, guardToInt32; `s.dies`:
+// the writes no other read sees, diesIn.)
+const outlives = (x, s) => isRead(x) && (x[0] === 'local.get' || s.read.has(x[1]) && !s.dies.has(x) || isRead(x[2]))
 // `op` of x plus 1.5·2^52: that of x's negation subtracted where x outlives the rounding
 const rounded = (op, x, s, add = MAGIC()) => outlives(x, s) ? ['f64.sub', add, [MIRROR[op], ['f64.neg', x]]] : ['f64.add', [op, x], add]
 // the sum for x (`whole`: x is an integer already, its own truncation)
@@ -228,6 +229,32 @@ const readsOf = (n, read) => {
   for (const c of n) readsOf(c, read)
 }
 
+// A number a conversion tees into the local its statement then sets, the value reading the
+// local nowhere else and leaving the statement by no branch (nor, in a function with a
+// handler, by a call): the set overwrites it before anything past the statement reads the
+// local, so a read elsewhere reads another value (watr gives two values one local where
+// their lives do not meet). Each such tee, into `dies`.
+const LEAVES = /^(?:br|br_if|br_table|return|return_call\w*|throw|throw_ref|rethrow|delegate)$/
+const leaves = (n, calls) => isArr(n) && (typeof n[0] === 'string' && (LEAVES.test(n[0]) || calls && n[0].startsWith('call'))) || isArr(n) && n.some(c => leaves(c, calls))
+const hasHandler = (n) => isArr(n) && (n[0] === 'try' || n[0] === 'try_table' || n.some(hasHandler))
+// (the tee a conversion rounds, or null)
+const teeOf = (n) => { const x = exactForm(n)?.x ?? wideOf(n)?.of[1] ?? (isSum(n) ? n[1][1] : null); return isArr(x) && x[0] === 'local.tee' ? x : null }
+const teesOf = (n, name, dies) => {
+  if (!isArr(n)) return
+  const x = teeOf(n)
+  if (x && (name == null || x[1] === name)) dies.add(name == null ? x[1] : x)
+  for (const c of n) teesOf(c, name, dies)
+}
+const diesIn = (n, dies, calls, teed) => {
+  if (!isArr(n)) return
+  if (n[0] === 'local.set' && n.length === 3 && teed.has(n[1]) && !leaves(n[2], calls)) {
+    const r = new Set()
+    readsOf(n[2], r)
+    if (!r.has(n[1])) teesOf(n[2], n[1], dies)
+  }
+  for (const c of n) diesIn(c, dies, calls, teed)
+}
+
 /** Guard each exact ToInt32 of `module`'s functions with the 32-bit path (`add`:
  *  the conversion-free one, which also answers each element key's test), and
  *  take the add with no test wherever the function's intervals bound the number. */
@@ -244,9 +271,10 @@ export function guardToInt32(module, add = false) {
     if (add) exactKeys(node)
     const decls = []
     const temp = (type = 'f64') => { const name = `$__w64_${k++}`; decls.push(['local', name, type]); return name }
-    const read = new Set()
-    for (let i = at; i < node.length; i++) readsOf(node[i], read)
-    const s = { add, temp, read, at: x => av?.get(x) ?? null }
+    const read = new Set(), dies = new WeakSet(), teed = new Set(), handlers = hasHandler(node)
+    for (let i = at; i < node.length; i++) { readsOf(node[i], read); teesOf(node[i], null, teed) }
+    if (teed.size) for (let i = at; i < node.length; i++) diesIn(node[i], dies, handlers, teed)
+    const s = { add, temp, read, dies, at: x => av?.get(x) ?? null }
     for (let i = at; i < node.length; i++) node[i] = lower(node[i], s)
     node.splice(at, 0, ...decls)
   }
