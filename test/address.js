@@ -5,7 +5,7 @@
 // ask the one answer: a store forgets what it may overwrite and no more.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { addressOf, linear, keyOf, mayAlias, markCount, carry, headerStore } from '../src/optimize/address.js'
+import { addressOf, linear, keyOf, mayAlias, markCount, carry, headerStore, byCounter, index, difference, resolve } from '../src/optimize/address.js'
 import { forwardStores } from '../src/optimize/forward-store.js'
 import { numberValues, LOAD_AT, SUBSCRIPT } from '../src/optimize/numbering.js'
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
@@ -25,6 +25,26 @@ test('address: one sum whatever the order of the adds, the tee and the copy', ()
   is(addressOf(['f64.load', g('$q')], copy).key, addressOf(['f64.load', g('$p')]).key, 'a copy reads as what it copies')
   is(keyOf(linear(['i32.sub', ['i32.add', g('$x'), k(12)], k(4)])), keyOf(linear(['i32.add', k(8), g('$x')])), 'a subtraction of a constant')
   ok(linear(['i32.add', g('$p'), ['i32.load', g('$q')]]) === null, 'a load is no part of a sum')
+  const n = ['i32.add', g('$p'), ['i32.trunc_sat_f64_s', ['f64.load', g('$q')]]]
+  ok(keyOf(linear(n)) !== keyOf(linear(n)), 'nor a float load: a number made of one is a number of its own, equal to no other')
+})
+
+test('address: a sum along a loop\'s counter, read whole, written out', () => {
+  const writes = new Set(['$i', '$t'])
+  const f = byCounter(['i32.add', g('$p'), shl(['i32.add', g('$i'), g('$o')], 3)], '$i', writes)
+  is([f.c, f.k, f.key], [8, 0, '1*l:$p+8*l:$o'], 'the counter\'s scale, the terms that hold over the loop')
+  is(byCounter(['i32.add', g('$p'), g('$t')], '$i', writes, new Map([['$t', shl(g('$i'), 2)]])).c, 4, 'an index temporary as its definition')
+  ok(byCounter(['i32.add', g('$p'), g('$t')], '$i', writes) === null, 'any other local the loop writes is no term')
+  ok(byCounter(['i32.add', g('$p'), ['i32.and', g('$i'), k(7)]], '$i', writes) === null, 'nor the counter other than as a term')
+  ok(byCounter(['i32.add', g('$i'), ['i32.trunc_sat_f64_s', ['f64.load', g('$q')]]], '$i', writes) === null, 'nor a load, which the loop may store to')
+  const wide = ['i32.wrap_i64', ['i64.add', g('$row'), ['i64.extend_i32_s', g('$i')]]]
+  is(byCounter(wide, '$i', writes).c, 1, 'the low word of an i64 sum, the sum of the low words')
+  const L = ['i32.add', g('$p'), ['i32.load', g('$q')]]
+  const d = difference(index(['i32.add', L, k(8)]), index(L))
+  is([d.k, d.terms.size], [8, 0], 'read whole, a load is an atom of its own form')
+  const look = (n) => n[0] === 'local.get' && n[1] === '$a' ? { e: ['i32.add', g('$p'), k(16)], look: null } : n[1] === '$w' ? null : undefined
+  is(resolve(['i32.add', g('$a'), g('$i')], look), ['i32.add', ['i32.add', g('$p'), k(16)], g('$i')], 'written out, a definition in place')
+  ok(resolve(['i32.add', g('$w'), g('$i')], look) === null && resolve(['i32.load', g('$p')]) === null, 'none where the reader cannot say a local, or memory stands in it')
 })
 
 test('address: what two accesses may touch', () => {

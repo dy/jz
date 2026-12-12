@@ -156,7 +156,8 @@ const PURE = new Set(['i32.and', 'i32.or', 'i32.xor', 'i32.shr_u', 'i32.shr_s', 
   'i64.and', 'i64.or', 'i64.shl', 'i64.shr_u', 'i64.reinterpret_f64', 'i64.extend_i32_u', 'i64.const', 'f64.const'])
 // The operations whose answer is a number no buffer is: a float's arithmetic, a truncation, a
 // test (an index, an answer). An atom of one is `n:`, no root, whatever it was computed from.
-const NUMBER = /^(?:(?:i32|i64)\.trunc(?:_sat)?_f(?:32|64)_[su]|[if](?:32|64)\.(?:eqz?|ne|[lg][te](?:_[su])?)|i32\.(?:clz|ctz|popcnt)|f(?:32|64)\.(?!reinterpret)\w+)$/
+// (Never a float's load: it reads memory, which a store may change between two reads of it.)
+const NUMBER = /^(?:(?:i32|i64)\.trunc(?:_sat)?_f(?:32|64)_[su]|[if](?:32|64)\.(?:eqz?|ne|[lg][te](?:_[su])?)|i32\.(?:clz|ctz|popcnt)|f(?:32|64)\.(?!reinterpret|load)\w+)$/
 let fresh = 0
 
 const add = (into, key, scale, node) => {
