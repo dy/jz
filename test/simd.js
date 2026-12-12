@@ -9,7 +9,8 @@ import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { vectorizeLaneLocal } from '../src/optimize/vectorize/index.js'
 import { simdBound, stripBlock, matchBlockLoop } from '../src/optimize/vectorize/scaffold.js'
-import { gateStrips, globalCopies, arrayPointers } from '../src/optimize/vectorize/alias.js'
+import { gateStrips } from '../src/optimize/vectorize/alias.js'
+import { roots } from '../src/optimize/address.js'
 import { solveEffects } from '../src/optimize/effects.js'
 import { settledGlobal } from '../src/optimize/globals.js'
 import { matchOuterPixelLoop } from '../src/optimize/vectorize/outer-scaffold.js'
@@ -5702,7 +5703,7 @@ test('SIMD two names for one array - a parameter every call hands one array is a
   const fn = Object.assign(['func', '$f', ['param', '$a', 'i32'], ['param', '$b', 'i32'], ['param', '$c', 'i32'], ['param', '$n', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'],
     ['local.set', '$a', ptr()], ['local.set', '$p', ['local.get', '$a']], ['local.set', '$q', ptr()],
     ['local.set', '$c', ['i32.add', ['local.get', '$c'], ['i32.const', 8]]], ['local.set', '$n', ptr()]], { arrayParams: new Set(['$a', '$b', '$c']) })
-  const pointer = arrayPointers(fn)
+  const pointer = roots(fn).pointer
   ok(pointer('$a'), 'an array\'s parameter written with a pointer')
   ok(pointer('$b'), 'one never written')
   ok(pointer('$p') && pointer('$q'), 'a local every write of which decodes one, a copy of such a parameter among them')
@@ -5819,8 +5820,8 @@ test('SIMD two names for one array - the copies of a settled global, and what se
     ['local.set', '$a', ['global.get', '$x']], ['local.set', '$b', ['global.get', '$x']], ['local.set', '$b', ['global.get', '$y']],
     ['local.set', '$c', ['global.get', '$x']], ['local.set', '$c', ['i32.const', 0]], ['local.set', '$p', ['global.get', '$x']],
     ['drop', ['local.tee', '$d', ['global.get', '$x']]], ['local.set', '$d', ['global.get', '$x']]]
-  is([...globalCopies(fn, () => true)].map(([l, g]) => l + '=' + g[1]).join(), '$a=$x,$d=$x', 'every write the one global, never a parameter')
-  is(globalCopies(fn, (g) => g !== '$x').size, 0, 'nor a global that may be written')
+  is([...roots(fn, null, () => true).copies].map(([l, g]) => l + '=' + g[1]).join(), '$a=$x,$d=$x', 'every write the one global, never a parameter')
+  is(roots(fn, null, (g) => g !== '$x').copies.size, 0, 'nor a global that may be written')
   const fx = solveEffects([['func', '$__start', ['global.set', '$x', ['i32.const', 16]]], ['func', '$f', ['global.set', '$y', ['i32.const', 1]]]])
   ok(!fx.setAfterStart('$x') && fx.setAfterStart('$y'), 'the start function\'s writes are before every other')
   const globals = new Map([['x', { mut: true }], ['y', { mut: true }], ['z', { mut: false }], ['h', { mut: true, export: '__h' }]])
@@ -5837,9 +5838,9 @@ test('SIMD two names for one array - a settled global is no constant in the func
   const settledIn = (funcs) => { const effects = solveEffects(funcs); return (g) => settledGlobal(g, { effects, globals, exports: {} }) }
   const settled = settledIn([start, other])
   ok(settled('$G'), 'set by start alone: settled once start has run')
-  is(globalCopies(start, settled).size, 0, 'start\'s copy taken before its own set is none')
-  is(globalCopies(plain, settledIn([plain])).get('$c')?.[1], '$G', 'a start that never sets it copies it')
-  is(globalCopies(other, settled).get('$c')?.[1], '$G', 'another function copies a global only start writes')
+  is(roots(start, null, settled).copies.size, 0, 'start\'s copy taken before its own set is none')
+  is(roots(plain, null, settledIn([plain])).copies.get('$c')?.[1], '$G', 'a start that never sets it copies it')
+  is(roots(other, null, settled).copies.get('$c')?.[1], '$G', 'another function copies a global only start writes')
 })
 
 test('SIMD map over a plain array of Numbers - the hop hoisted ahead of the loop runs ahead of the strip too, bit-exact', () => {

@@ -16,8 +16,8 @@ import { findBodyStart, writtenLocals, buildRefcount, nextLocalId } from '../ir.
 import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
-import { trapsOp } from './op-sets.js'
-import { HEADER_STORE_FREE, carry } from './address.js'
+import { trapsOp, PURE_LICM_OPS } from './op-sets.js'
+import { HEADER_STORE_FREE, carry, roots } from './address.js'
 
 /**
  * Hoist `(call $__ptr_offset (local.get $X))` to a function-entry snapshot
@@ -168,99 +168,7 @@ const isPtrBaseDecode = (n) =>
   Array.isArray(n[1][1]) && n[1][1][0] === 'i64.reinterpret_f64' && n[1][1].length === 2 &&
   Array.isArray(n[1][1][1]) && (n[1][1][1][0] === 'local.get' || n[1][1][1][0] === 'global.get')
 
-const PURE_LICM_OPS = new Set([
-  'f64.add', 'f64.sub', 'f64.mul', 'f64.div', 'f64.neg', 'f64.abs', 'f64.sqrt',
-  'f64.min', 'f64.max', 'f64.ceil', 'f64.floor', 'f64.trunc', 'f64.nearest', 'f64.copysign',
-  'f32.add', 'f32.sub', 'f32.mul', 'f32.div', 'f32.neg', 'f32.abs', 'f32.sqrt',
-  'f32.min', 'f32.max', 'f32.ceil', 'f32.floor', 'f32.trunc', 'f32.nearest', 'f32.copysign',
-  'i32.add', 'i32.sub', 'i32.mul', 'i32.and', 'i32.or', 'i32.xor',
-  'i32.shl', 'i32.shr_s', 'i32.shr_u', 'i32.rotl', 'i32.rotr', 'i32.clz', 'i32.ctz', 'i32.popcnt', 'i32.eqz',
-  'i64.add', 'i64.sub', 'i64.mul', 'i64.and', 'i64.or', 'i64.xor',
-  'i64.shl', 'i64.shr_s', 'i64.shr_u', 'i64.rotl', 'i64.rotr', 'i64.eqz',
-  'f64.eq', 'f64.ne', 'f64.lt', 'f64.gt', 'f64.le', 'f64.ge',
-  'f32.eq', 'f32.ne', 'f32.lt', 'f32.gt', 'f32.le', 'f32.ge',
-  'i32.eq', 'i32.ne', 'i32.lt_s', 'i32.lt_u', 'i32.gt_s', 'i32.gt_u', 'i32.le_s', 'i32.le_u', 'i32.ge_s', 'i32.ge_u',
-  'i64.eq', 'i64.ne', 'i64.lt_s', 'i64.lt_u', 'i64.gt_s', 'i64.gt_u', 'i64.le_s', 'i64.le_u', 'i64.ge_s', 'i64.ge_u',
-  'f64.convert_i32_s', 'f64.convert_i32_u', 'f64.convert_i64_s', 'f64.convert_i64_u',
-  'i32.trunc_sat_f64_s', 'i32.trunc_sat_f64_u', 'i64.trunc_sat_f64_s', 'i64.trunc_sat_f64_u',
-  'i32.wrap_i64', 'i64.extend_i32_s', 'i64.extend_i32_u',
-  'f64.reinterpret_i64', 'i64.reinterpret_f64', 'f32.reinterpret_i32', 'i32.reinterpret_f32',
-  'f64.promote_f32', 'f32.demote_f64', 'select',
-])
-
-const NUMERIC_INDEX = /^(i32|i64)\.trunc(_sat)?_f64_[su]$/, TEST_OP = /^[if](32|64)\.(eqz?|ne|[lg][te](_[su])?)$/
-// The buffers a function's addresses are proven pairwise distinct among: its
-// typed-array parameters every caller passes fresh (plan/literals.js
-// analyzeParamDistinctness) and the module bindings that only hold buffers of
-// their own (analyzeFreshTypedGlobals, `freshGlobals`), keyed `global $name`.
-export const distinctBases = (fn, freshGlobals) => {
-  const params = fn.distinctParams || null
-  if (!freshGlobals) return params
-  // (asked a name at a time: the list of a program's arrays is no fact of a function that names none of them)
-  return { has: (base) => !!params && params.has(base) || base.startsWith('global ') && freshGlobals.has(base.slice(7)) }
-}
-
-// Resolve an address to one parameter through pure arithmetic and single-def
-// locals. Closed numeric recurrences (constants and their own prior value only)
-// contribute no buffer root. Other multi-def locals, loads, calls and globals
-// have unknown origins and block alias-based motion.
-export function buildBaseParamOf(fn, bodyStart, distinctParams, freshGlobals) {
-  if (!distinctParams) return () => null
-  const paramNames = new Set()
-  for (let i = 2; i < bodyStart; i++)
-    if (Array.isArray(fn[i]) && fn[i][0] === 'param' && typeof fn[i][1] === 'string') paramNames.add(fn[i][1])
-  const definitions = new Map()
-  const recordDef = n => {
-    if (n[0] !== 'local.set' && n[0] !== 'local.tee') return
-    let values = definitions.get(n[1])
-    if (!values) definitions.set(n[1], values = [])
-    values.push(n[2])
-  }
-  for (let i = bodyStart; i < fn.length; i++) walkAst(fn[i], { enter: recordDef })
-  const scalarRecurrence = (n, name) => {
-    if (!Array.isArray(n)) return true
-    if (n[0].endsWith('.const')) return true
-    if (n[0] === 'local.get') return n[1] === name
-    if (!PURE_LICM_OPS.has(n[0])) return false
-    for (let i = 1; i < n.length; i++) if (!scalarRecurrence(n[i], name)) return false
-    return true
-  }
-  return addr => {
-    const found = new Set(), seen = new Set()
-    let bad = false
-    const visit = (n, parent) => {
-      if (bad || !Array.isArray(n)) return
-      const op = n[0]
-      if (op.endsWith('.const')) return
-      // A number, an answer or a number's integer (an element index): no buffer
-      // root is one, whatever it was computed from. A root reaches an address
-      // as a word, or as the bits of the box that holds it (`i64.reinterpret_f64`).
-      if (freshGlobals && (NUMERIC_INDEX.test(op) || TEST_OP.test(op) || (op.startsWith('f64.') && parent !== 'i64.reinterpret_f64'))) return
-      if (op === 'local.get') {
-        const name = n[1]
-        if (paramNames.has(name)) { found.add(name); return }
-        const values = definitions.get(name)
-        if (!values || values.every(v => scalarRecurrence(v, name))) return
-        // A parameter assignment mixed with a literal address can alias a
-        // different buffer. Never turn that union into one parameter root.
-        if (values.length !== 1 || seen.has(name)) { bad = true; return }
-        seen.add(name)
-        visit(values[0], parent)
-        seen.delete(name)
-        return
-      }
-      // a module binding that holds only buffers of its own (its root, by its name in the distinct set)
-      if (op === 'global.get') { if (freshGlobals?.has(n[1])) found.add(`global ${n[1]}`); else bad = true; return }
-      // An emitted conversion may stage its operand in a value block. Trace
-      // every statement's origins as well as the result; this does not make
-      // those statements pure or permit a load/call to supply an offset.
-      if (op !== 'block' && op !== 'result' && op !== 'local.set' && op !== 'local.tee' && !PURE_LICM_OPS.has(op)) { bad = true; return }
-      for (let i = 1; i < n.length; i++) visit(n[i], op)
-    }
-    visit(addr, null)
-    return !bad && found.size === 1 ? [...found][0] : null
-  }
-}
+const TEST_OP = /^[if](32|64)\.(eqz?|ne|[lg][te](_[su])?)$/
 
 // Per-loop invariance/purity analysis — the single proven predicate both LICM passes share.
 // Scans the loop into an effect summary (locals/globals it writes, cells/buffers it stores to,
@@ -657,8 +565,7 @@ export function splitLoopPrivateScratch(fn, { freshTypedGlobals = null, effects 
   // survives into this 'post' pass) — lets pureGiven prove a read-only input-array load distinct
   // from the loop's output store, the SOUND replacement for the old address-local-disjointness
   // heuristic (which assumed two loads/stores in different locals never alias — false in general).
-  const distinctParams = distinctBases(fn, freshTypedGlobals)
-  const baseParamOf = buildBaseParamOf(fn, bodyStart, distinctParams, freshTypedGlobals)
+  const { distinct: distinctParams, rootOf: baseParamOf } = roots(fn, freshTypedGlobals)
 
   const hasV128 = (n) => {
     let f = false
@@ -1030,8 +937,7 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
 export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_MODULE } = {}, everyLoop = false) {
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
-  const distinctParams = distinctBases(fn, freshTypedGlobals)
-  const baseParamOf = buildBaseParamOf(fn, bodyStart, distinctParams, freshTypedGlobals)
+  const { distinct: distinctParams, rootOf: baseParamOf } = roots(fn, freshTypedGlobals)
   const stableHeaderNames = fn.stableHeaderNames || null
   const presentArrays = fn.presentArrays || null
   let defs = presentArrays || stableHeaderNames ? singleDefs(fn, bodyStart) : null

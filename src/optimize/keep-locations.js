@@ -41,9 +41,9 @@
  *  - No overlap: every other access of the loop is disjoint from it. One sum but its
  *    constant: by the bytes; marks that cannot meet (src/ir/mem-alias.js); two roots
  *    the program proves distinct allocations, each access inside its own (optimize/
- *    licm.js: `distinctBases`, typed-array parameters every caller passes fresh and
- *    module bindings holding buffers of their own; `buildBaseParamOf`, a root through
- *    pure arithmetic and single-def locals), a local the loop steps by a literal read as
+ *    address.js `roots`: typed-array parameters every caller passes fresh and module
+ *    bindings holding buffers of their own, a root through pure arithmetic and locals
+ *    written once), a local the loop steps by a literal read as
  *    the root every other write of it shares (a counter its literal writes start, no
  *    root: a number); a field of an object of its own
  *    layout (a mark `f…`) against an element of such a typed array, an object's slots
@@ -65,9 +65,8 @@
  * @module optimize/keep-locations
  */
 import { findBodyStart, nextLocalId, buildRefcount } from '../ir.js'
-import { memop, linear, accessAt, mayAlias, carry } from './address.js'
+import { memop, linear, accessAt, mayAlias, carry, roots } from './address.js'
 import { quiet, quietScalar, LISTS } from './op-sets.js'
-import { distinctBases, buildBaseParamOf } from './licm.js'
 import { CARRIED_ALL, CARRIED_FIRST } from '../compile/fp-registers.js'
 
 const isArr = Array.isArray
@@ -92,13 +91,13 @@ const isWrite = (n) => (n[0] === 'local.set' || n[0] === 'local.tee') && typeof 
 export function keepLocations(fn, { freshTypedGlobals = null, shared = false } = {}) {
   if (shared || !isArr(fn) || fn[0] !== 'func' || !some(fn, n => n[0] === 'loop')) return
   const bodyStart = findBodyStart(fn)
-  const distinct = distinctBases(fn, freshTypedGlobals)
+  const { distinct, rootOf: rootIn } = roots(fn, freshTypedGlobals)
   const decls = []
   let id = nextLocalId(fn, 'kp'), blocks = 0
   const types = new Map()
   for (let i = 2; i < bodyStart; i++) if (isArr(fn[i]) && (fn[i][0] === 'local' || fn[i][0] === 'param') && typeof fn[i][1] === 'string') types.set(fn[i][1], fn[i][2])
   const ctx = {
-    fn, distinct, types, rootOf: buildBaseParamOf(fn, bodyStart, distinct, freshTypedGlobals), refs: buildRefcount(fn), stepped: new Map(),
+    fn, distinct, types, rootOf: rootIn, refs: buildRefcount(fn), stepped: new Map(),
     fresh: (t) => { const name = `$__kp${id++}`; decls.push(['local', name, t]); return name },
     label: () => `$__kpb${blocks++}`,
   }
@@ -264,7 +263,7 @@ function apart(s, o, loop, ctx) {
   return own(ro) && field(s) || own(rs) && field(o)
 }
 
-// The root of a site's address (licm.js buildBaseParamOf), a pointer the loop steps by a literal
+// The root of a site's address (optimize/address.js roots), a pointer the loop steps by a literal
 // read as the root its other writes share.
 function rootOf(s, loop, ctx) {
   if (s.root === undefined) s.root = rootOfExpr(s.m.addr, loop, ctx, new Set())

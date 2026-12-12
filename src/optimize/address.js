@@ -29,8 +29,9 @@
  *
  * @module optimize/address
  */
-import { nodeKey } from '../ast.js'
+import { nodeKey, walkAst } from '../ast.js'
 import { LAYOUT } from '../../layout.js'
+import { PURE_LICM_OPS } from './op-sets.js'
 
 const isArr = Array.isArray
 const MEMOP = /^(i32|i64|f32|f64|v128)\.(load|store)(8|16|32)?(_[su])?$/
@@ -339,4 +340,130 @@ export const mayAlias = (a, b, distinct = null) => {
   if (a.header && b.store && HEADER_STORE_FREE.has(b.op) || b.header && a.store && HEADER_STORE_FREE.has(a.op)) return false
   if (distinct && a.root && b.root && a.root !== b.root && distinct.has(a.root) && distinct.has(b.root)) return false
   return true
+}
+
+// ---- Where a function's buffers start ----
+
+/**
+ * Where `fn`'s buffers start, read off its writes as they stand when asked (one walk), with the
+ * facts of the compile: `fn.distinctParams` (typed-array parameters every caller passes fresh,
+ * plan/literals.js), `fn.arrayParams` (parameters every caller hands an array), `fresh` (the
+ * module bindings that hold only buffers of their own, by name) and `settled` (whether no code
+ * writes a global after start, optimize/globals.js settledGlobal):
+ *   distinct      the roots proved pairwise distinct allocations, `has(root)`: a parameter of
+ *                 `fn.distinctParams`, a binding of `fresh` as `global $g`; null for none
+ *   rootOf(addr)  the one root an address subtree is computed from (a parameter, a binding of
+ *                 `fresh`) through pure arithmetic and locals written once, or null: where
+ *                 `distinct` is, or a local written more than once, a load, a call or another
+ *                 global stands in it. A constant adds no root, nor does a local only constants
+ *                 and its own value write (a counter), nor, with `fresh`, a float, a test or a
+ *                 float's integer (an element index): a root reaches an address as a word, or
+ *                 as the bits of the box that holds it
+ *   pointer(name) whether local `name` holds an allocation's start: a parameter of
+ *                 `fn.arrayParams` every write of which is one too, or another local every
+ *                 write of which decodes a box's pointer, is the allocator's answer or a
+ *                 pointer's own offset, or copies such a local; never an offset from one, nor a
+ *                 parameter that arrives as anything else
+ *   copies        the locals every write of which copies one settled global `fn` never sets,
+ *                 each to that `global.get`: the local holds the global's value wherever it is
+ *                 read. A function that sets the global (the start function) may copy it
+ *                 before its own set and read the copy after, a stale one; the globals are
+ *                 constants where the assembly declares them with theirs
+ *                 (wat/assemble/start-fn.js hoistConstGlobalInits)
+ */
+export const roots = (fn, fresh = null, settled = null) => {
+  const writes = new Map(), params = new Set(), sets = new Set()
+  walkAst(fn, { enter: n => {
+    if (n[0] === 'param' && typeof n[1] === 'string') params.add(n[1])
+    else if (n[0] === 'global.set' && typeof n[1] === 'string') sets.add(n[1])
+    else if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') (writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])).push(n[2])
+  } })
+  const own = fn.distinctParams || null
+  // (asked a name at a time: the list of a program's arrays is no fact of a function that names none of them)
+  const distinct = !fresh ? own : { has: (base) => !!own && own.has(base) || base.startsWith('global ') && fresh.has(base.slice(7)) }
+  return {
+    distinct,
+    rootOf: distinct ? rootIn(writes, params, fresh) : () => null,
+    pointer: pointerIn(fn.arrayParams, writes, params),
+    copies: settled ? copiesIn(writes, params, sets, settled) : new Map(),
+  }
+}
+
+const NUMERIC_INDEX = /^(i32|i64)\.trunc(_sat)?_f64_[su]$/, TEST_OP = /^[if](32|64)\.(eqz?|ne|[lg][te](_[su])?)$/
+const rootIn = (writes, params, fresh) => {
+  // (a local only constants and its own prior value write: a number)
+  const recurrence = (n, name) => {
+    if (!isArr(n)) return true
+    if (n[0].endsWith('.const')) return true
+    if (n[0] === 'local.get') return n[1] === name
+    if (!PURE_LICM_OPS.has(n[0])) return false
+    for (let i = 1; i < n.length; i++) if (!recurrence(n[i], name)) return false
+    return true
+  }
+  return addr => {
+    const found = new Set(), seen = new Set()
+    let bad = false
+    const visit = (n, parent) => {
+      if (bad || !isArr(n)) return
+      const op = n[0]
+      if (op.endsWith('.const')) return
+      if (fresh && (NUMERIC_INDEX.test(op) || TEST_OP.test(op) || (op.startsWith('f64.') && parent !== 'i64.reinterpret_f64'))) return
+      if (op === 'local.get') {
+        const name = n[1]
+        if (params.has(name)) { found.add(name); return }
+        const values = writes.get(name)
+        if (!values || values.every(v => recurrence(v, name))) return
+        // (a parameter written in one place and a literal address in another may be either buffer)
+        if (values.length !== 1 || seen.has(name)) { bad = true; return }
+        seen.add(name)
+        visit(values[0], parent)
+        seen.delete(name)
+        return
+      }
+      if (op === 'global.get') { if (fresh?.has(n[1])) found.add(`global ${n[1]}`); else bad = true; return }
+      // (a conversion the emitter stages in a value block: every statement's origins, as the result's)
+      if (op !== 'block' && op !== 'result' && op !== 'local.set' && op !== 'local.tee' && !PURE_LICM_OPS.has(op)) { bad = true; return }
+      for (let i = 1; i < n.length; i++) visit(n[i], op)
+    }
+    visit(addr, null)
+    return !bad && found.size === 1 ? [...found][0] : null
+  }
+}
+
+// (an allocation's payload is where its pointer points: module/core.js __alloc_hdr)
+const POINTER_CALLS = new Set(['$__ptr_offset', '$__ptr_offset_fwd', '$__alloc_hdr', '$__alloc_hdr_n'])
+const pointerIn = (arrayParams, writes, params) => {
+  const known = new Map()
+  const value = n => {
+    if (!isArr(n)) return false
+    if (n[0] === 'local.get') return local(n[1])
+    if (n[0] === 'local.tee') return value(n[2])
+    if (n[0] === 'select') return value(n[1]) && value(n[2])
+    if (n[0] === 'call') return POINTER_CALLS.has(n[1])
+    if (n[0] === 'if') return n.slice(1).filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')).every(arm => arm.length === 2 && value(arm[1]))
+    if (n[0] !== 'i32.wrap_i64') return false
+    const low = isArr(n[1]) && n[1][0] === 'i64.and' && isArr(n[1][2]) && n[1][2][0] === 'i64.const' && BigInt(n[1][2][1]) === 0xFFFFFFFFn
+    const v = low ? n[1][1] : n[1]
+    return isArr(v) && v[0] === 'i64.reinterpret_f64'
+  }
+  const local = name => {
+    if (known.has(name)) return known.get(name)
+    known.set(name, false)   // (a cycle of copies proves nothing)
+    const w = writes.get(name)
+    const is = arrayParams?.has(name) ? !w || w.every(value) : !params.has(name) && !!w && w.every(value)
+    known.set(name, is)
+    return is
+  }
+  return local
+}
+
+const copiesIn = (writes, params, sets, settled) => {
+  const out = new Map()
+  for (const [local, values] of writes) {
+    if (params.has(local)) continue
+    let g
+    for (const v of values) { const h = isArr(v) && v[0] === 'global.get' && typeof v[1] === 'string' ? v[1] : null; g = g === undefined || g === h ? h : null }
+    if (g && !sets.has(g) && settled(g)) out.set(local, ['global.get', g])
+  }
+  return out
 }

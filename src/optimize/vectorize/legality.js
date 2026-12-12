@@ -45,7 +45,7 @@ import { shut, strips } from './scaffold.js'
 
 /** The lift `r` of the scalar block `node` when it holds, else null. `liveAfter`: the
  *  locals the continuation reads (index.js, the exact scan); `env`: the function's
- *  `fnLocals`, `distinct` parameters and `pointerOf()` (alias.js arrayPointers). */
+ *  `fnLocals`, `distinct` parameters and `pointerOf()` (optimize/address.js roots). */
 export function legal(r, node, liveAfter, env) {
   if (!r || !localsHold(r, node, liveAfter) || !countsSigned(r, node)) return null
   return gateStrips(r, node, env.fnLocals, env.distinct, env.pointerOf(), env.globals?.())

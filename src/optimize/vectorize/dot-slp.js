@@ -1,7 +1,6 @@
 import { nodeEqual as exprEq, nodeKey, walkAst } from '../../ast.js'
 import { collectWrites, laneAccess } from './addr-model.js'
-import { arrayPointers } from './alias.js'
-import { index } from '../address.js'
+import { index, roots } from '../address.js'
 import { accessOf, constOf, deadTees, hasOp, inertFor, localGetCounts, localReads, memarg, resolveAddr, sameBase, windowDefs, clone, TEE } from './access.js'
 import { f64Zero, forEachLocalDef, isArr, localGetName } from './node-utils.js'
 
@@ -602,7 +601,7 @@ export function slpPairsIn(fn, fnLocals, freshIdRef, newLocalDeclsAll, relaxedFm
     const stored = new Set()
     walkAst(fn, { enter: n => { if (n[0] === 'f64.store') { const v = localGetName(n[n.length - 1]); if (v) stored.add(v) } } })
     fuseCanonStaging(fn, stored)
-    const sp = { fnLocals, freshIdRef, newLocalDecls: newLocalDeclsAll, getCounts: localGetCounts(fn), pairs: slpFieldPairs(fn), touched: [], pendingLocals: [], pointerOf: arrayPointers(fn) }
+    const sp = { fnLocals, freshIdRef, newLocalDecls: newLocalDeclsAll, getCounts: localGetCounts(fn), pairs: slpFieldPairs(fn), touched: [], pendingLocals: [], pointerOf: roots(fn).pointer }
     slpStorePairsIn(fn, sp)
     slpPlaceFieldPairs(fn, sp)
   }

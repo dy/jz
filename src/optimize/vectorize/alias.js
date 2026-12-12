@@ -120,64 +120,6 @@ function addressFacts(node, loop, fnLocals) {
   return { defs, copies, pre, preWritten: new Set(preCount.keys()), steps, written: new Set(count.keys()) }
 }
 
-/** Whether a local holds the pointer of an array: a parameter known for one, or a local, every
- *  write of which decodes one (a parameter every call hands one array made at a fixed address
- *  is written with that pointer). Never an offset from one (`base + off`), nor an index, nor a
- *  parameter that arrives as anything else. */
-export function arrayPointers(fn) {
-  const writes = new Map(), params = fn.arrayParams, arrives = new Set()
-  walkAst(fn, { enter: n => {
-    if (n[0] === 'param' && typeof n[1] === 'string') arrives.add(n[1])
-    if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') (writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])).push(n[2])
-  } })
-  const known = new Map()
-  const value = n => {
-    if (!isArr(n)) return false
-    if (isLocalGet(n)) return local(n[1])
-    if (n[0] === 'local.tee') return value(n[2])
-    if (n[0] === 'select') return value(n[1]) && value(n[2])
-    if (n[0] === 'call') return POINTER_CALLS.has(n[1])
-    if (n[0] === 'if') return n.slice(1).filter(c => isArr(c) && (c[0] === 'then' || c[0] === 'else')).every(arm => arm.length === 2 && value(arm[1]))
-    if (n[0] !== 'i32.wrap_i64') return false
-    const low = isArr(n[1]) && n[1][0] === 'i64.and' && isArr(n[1][2]) && n[1][2][0] === 'i64.const' && BigInt(n[1][2][1]) === 0xFFFFFFFFn
-    const v = low ? n[1][1] : n[1]
-    return isArr(v) && v[0] === 'i64.reinterpret_f64'
-  }
-  const local = name => {
-    if (known.has(name)) return known.get(name)
-    known.set(name, false)   // (a cycle of copies proves nothing)
-    const w = writes.get(name)
-    const is = params?.has(name) ? !w || w.every(value) : !arrives.has(name) && !!w && w.every(value)
-    known.set(name, is)
-    return is
-  }
-  return local
-}
-// (an allocation's payload is where its pointer points: module/core.js __alloc_hdr)
-const POINTER_CALLS = new Set(['$__ptr_offset', '$__ptr_offset_fwd', '$__alloc_hdr', '$__alloc_hdr_n'])
-
-/** The locals every write of which copies one global no code writes after start (`settled`,
- *  optimize/globals.js settledGlobal) that `fn` itself never sets, each to that `global.get`:
- *  the local holds the global's value wherever it is read, so a reader of an address reads the
- *  global through it. A function that sets the global (the start function, the one that may set
- *  a settled one) may copy it before its own set and read the copy after, a stale one. A test of
- *  two such bases (gateStrips) then reads the globals, which are constants where the assembly
- *  declares them with theirs (wat/assemble/start-fn.js hoistConstGlobalInits); a copy of one is
- *  a local the optimizer keeps where its address is no small literal. */
-export function globalCopies(fn, settled) {
-  const of = new Map(), sets = new Set(), out = new Map()
-  if (!settled) return out
-  walkAst(fn, { enter: n => {
-    if (n[0] === 'param' && typeof n[1] === 'string') of.set(n[1], null)
-    if (n[0] === 'global.set' && typeof n[1] === 'string') sets.add(n[1])
-    if ((n[0] !== 'local.set' && n[0] !== 'local.tee') || typeof n[1] !== 'string') return
-    const v = n[2], g = n.length === 3 && isArr(v) && v[0] === 'global.get' && typeof v[1] === 'string' ? v[1] : null
-    of.set(n[1], !of.has(n[1]) || of.get(n[1]) === g ? g : null)
-  } })
-  for (const [local, g] of of) if (g && !sets.has(g) && settled(g)) out.set(local, ['global.get', g])
-  return out
-}
-
 /** The test `D = 0 or |D| ≥ span`. */
 const apart = (d, span) => {
   const D = distanceExpr(d)
@@ -187,7 +129,7 @@ const apart = (d, span) => {
 
 /** Close the strips of the lift `r` of `node` behind the test its stores need: the lift, or
  *  null when some pair cannot be tested and the loop stays scalar. `distinct`: the parameters
- *  proven separate allocations. `globals`: the copies of settled globals (globalCopies). */
+ *  proven separate allocations. `globals`: the copies of settled globals (optimize/address.js roots). */
 export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
   const { wrapper } = r
   const loop = node.find(c => isArr(c) && c[0] === 'loop')

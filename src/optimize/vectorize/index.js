@@ -65,7 +65,7 @@ import { tryPerPixelColor } from './per-pixel-color.js'
 import { tryRampMap } from './ramp.js'
 import { tryPrefilter } from './prefilter.js'
 import { tryGeneralReduce, tryReduceBitExact, tryReduceReassoc } from './reduce.js'
-import { arrayPointers, globalCopies } from './alias.js'
+import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
@@ -179,7 +179,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       fnLocals.set(d[1], d[2])
     }
   }
-  const env = { fnLocals, distinct: distinctParams, pointerOf: () => pointerOf ??= arrayPointers(fn), globals: () => globals ??= globalCopies(fn, settled) }
+  const env = { fnLocals, distinct: distinctParams, pointerOf: () => pointerOf ??= roots(fn).pointer, globals: () => globals ??= roots(fn, null, settled).copies }
 
   // Loop-invariant constant locals — hoistConstantPool's `$…_pg` pool (`set $L (f64.const C)`,
   // written exactly once). name → numeric value, used to resolve a constant `pow` exponent that
