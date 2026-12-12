@@ -540,13 +540,6 @@
  "webaudio/~closure13": {
   "ext_invoke?": 1
  },
- "webaudio/AudioNode.disconnect.s1": {
-  "dyn_get_any?": 2,
-  "dyn_get_any_t_h?": 2,
-  "to_num?": 2,
-  "typed_get_idx?": 4,
-  "typed_idx_tagged?": 2
- },
  "webaudio/AudioScheduledSourceNode._tick.s0": {
   "arr_prop?": 1,
   "to_str?": 2,
