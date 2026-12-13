@@ -2617,3 +2617,13 @@ e9eb761b3 c103     a constant shifted is a constant (an element at a constant in
           s4c      local, on s4b's head before its rebase (`396cf9a0a`): S4's third part, load reuse a
                    reader of the walk's memory section; an agent's, at work.
 ```
+
+## Branches of the land-s4c landing (2026-12-13)
+
+```
+de5a78480 s4c      load reuse a reader of numbering.js's memory (one table of slots), the locals a node writes
+                   one walk (ir/control.js localsWritten). Pushed as origin/probe/x/s4c. Deleted with its
+                   worktree.
+          s4d      local, on s4c's head before its rebase (`546f5db21`): S4's fourth part, guard facts in the
+                   walk and forward-checked.js its client; an agent's, at work.
+```
