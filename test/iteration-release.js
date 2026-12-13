@@ -153,7 +153,9 @@ test('iteration release: a store through a receiver the site keeps names the rec
       for (let r = 0; r < n; r++) { const p = new Port(8); const q = r > 1e9 ? { buf: null } : p; tick(q, 4096); cs += q.buf.chans[1].length }
       return cs }`
   agree(src, [1, 7, 30])
-  const wat = compile(src, { optimize: 'speed', wat: true })
+  // (read as emitted: the helper has a zero of its own, for a value of no address, and the
+  // optimizer after may splice it into `f`)
+  const wat = compile(src, { optimize: { level: 'speed', watr: false }, wat: true })
   const f = funcWat(wat, 'f')
   ok(/call \$__esc_(val|elem)/.test(f) && !/global\.set \$__esc\s*\(i32\.const 0\)/.test(f), 'the store lowers the flag to its receiver, not to zero')
   const grown = grownBy(src)
