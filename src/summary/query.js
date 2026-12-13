@@ -858,6 +858,10 @@ export function summaryQueries(facts, internal = false) {
         const k = kindOfExpr(node), e = elemOf(k)
         return tagOf(k) === K.ARRAY && (e & TAGS) !== 0 && (e & (NULL_BITS | bitOf(K.NUMBER) | bitOf(K.BIGINT))) === 0
       },
+      // The one schema of the array's records, a hole, an undefined or a null
+      // element aside (a field store through one of those throws): the slot
+      // censuses' receiver of an element read (program-facts/shared.js).
+      heldElemSidOf: name => { const k = readKind(name); if (tagOf(k) !== K.ARRAY || paramOf(k) === UNKNOWN) return null; const e = core(elemOf(k)); return tagOf(e) === K.OBJECT && publicSid(e) !== UNKNOWN ? publicSid(e) : null },
       arrayElemSidOf: name => { const k = readKind(name); if (tagOf(k) !== K.ARRAY || paramOf(k) === UNKNOWN) return null; const e = elemOf(k); return tagOf(e) === K.OBJECT && !isNullable(e) && publicSid(e) !== UNKNOWN ? publicSid(e) : null },
       /** The name's value is read as a string somewhere it flows: through a copy, a call, a sum. */
       // The count a typed array binding of one definition holds for its life (index.js typedShapeOf).

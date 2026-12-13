@@ -552,6 +552,43 @@ export let main = () => { const f = new Foo(); corrupt(f, 'count', 'oops'); retu
   for (const optimize of LEVELS) is(run(keyed, { optimize }).main(), 'oops!', `O${optimize}: the keyed store reaches the slot`)
 })
 
+// An array a program fills a slot at a time (`new Array(n)`, whose holes the
+// summary cannot rule out) holds one layout's records: a record read from it
+// writes that layout's slots (`const ch = chans[c]; ch.k--`, bench/decode-tta's
+// channels), and a hole's read throws at the store instead of writing anything.
+test('slot-hazards: stores through an element of an array of one layout\'s records are the census\'s own', () => {
+  const src = `const make = () => ({ k: 10, s: 0 })
+export let f = (n, m) => {
+  const chans = new Array(m)
+  for (let c = m - 1; c >= 0; c--) chans[c] = make()
+  let t = 0
+  for (let i = 0; i < n; i++) {
+    const ch = chans[i % m]
+    if (ch.k > 0 && i % 5 < 2) ch.k--
+    else if (i % 7 > 4) ch.k++
+    ch.s = (ch.s + i) | 0
+    t = t + (ch.s >> ch.k) | 0
+  }
+  return t + chans[0].s
+}`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'speed')) for (const [n, m] of [[0, 1], [30, 2], [500, 3]]) is(run(src, { optimize }).f(n, m), js.f(n, m), `${optimize}: f(${n}, ${m})`)
+  const [k, s] = slotLevels(src, 'k,s')
+  ok(k >= 1, 'the stepped slot is integral')
+  is(s, 2, 'the `| 0` slot is an int32')
+  // what such a record stores is observed, not lost: a fraction, an integer past a word, a hole's throw
+  const wide = `const make = () => ({ x: 1 })
+export let f = (v, m, at) => { const a = new Array(m); for (let i = m - 1; i >= 0; i--) a[i] = make(); const o = a[at]; o.x = v; return o.x << 1 }`
+  const wjs = oracle(wide)
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const { f } = run(wide, { optimize })
+    for (const v of [3, 1.5, 2 ** 32 + 3, -0.5]) is(f(v, 2, 1), wjs.f(v, 2, 1), `${optimize}: ${v} stored through a record`)
+    let threw = false
+    try { f(1, 2, 2) } catch { threw = true }
+    ok(threw, `${optimize}: a hole's store throws`)
+  }
+})
+
 // A literal's field initialized from a typed read the summary proves hits (an
 // index a fixed length holds, a view of literal ends sized off its array)
 // holds that element: integral, as every later store keeps it.
