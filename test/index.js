@@ -158,6 +158,7 @@ const TESTS = [
   'buffer-alias',
   'unswitch-loops',
   'reciprocal-loops',
+  'loop-versions',
   'single-compare',
   'record-lanes',
   'nullable-arrays',

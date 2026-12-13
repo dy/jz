@@ -13,21 +13,16 @@
  * it, the loop never writing it. A loop nested in another comes first, on a
  * name the outer loop may declare or write: a callee's loop its caller's loop
  * inlined (a converter called per round) tests the callee's flag inside the
- * round. A loop with a closure, a label or a suspension in it is left alone,
- * and one too large to copy twice.
+ * round. The walk, the loops it admits and the copies are plan/versions.js's,
+ * a copy of at most 800 nodes.
  *
  * @module compile/plan/unswitch-loops
  */
 import { ctx } from '../../ctx.js'
-import { T, some, walkAst } from '../../ast.js'
-import { freshId } from '../../ir.js'
-import { cloneWithSubst } from '../../type.js'
-import { collectBindings, mutatesAny, nodeSize } from './common.js'
-import { SOURCE_FULL, kernelLoop } from '../../growth.js'
-import { frameNode } from '../../function.js'
-import { closureCensus } from '../loop-model.js'
+import { walkAst } from '../../ast.js'
+import { mutatesAny } from './common.js'
+import { copyLoop, versionLoops } from './versions.js'
 
-const LOOPS = new Set(['for', 'while'])
 const TESTS = new Set(['if', '?:', '?'])
 const MAX_SIZE = 800
 
@@ -54,47 +49,21 @@ const fold = (node, name, truth) => {
   }
 }
 
-export const unswitchLoops = () => {
-  if (ctx.transform.optimize?.unswitchLoops === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    // what a closure of the function names, it reads or writes where the copies cannot see
-    const captured = closureCensus(frameNode(func)).mentioned
-    const locals = new Set((func.sig?.params ?? []).map(p => p.name))
-    collectBindings(func.body, locals)
-    const loops = []
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (LOOPS.has(node[0]) && parent) loops.push([node, parent, idx])
-    } })
-    // a function past its growth budget versions its kernel loops alone (src/growth.js)
-    let size = nodeSize(func.body)
-    // innermost first: a loop nested in another (a callee's loop its caller's loop
-    // inlined) tests a name the outer loop declares, which the inner one never writes
-    for (const [loop, parent, idx] of loops.reverse()) {
-      if (size > SOURCE_FULL && !kernelLoop(loop)) continue
-      if (parent[idx] !== loop || nodeSize(loop) > MAX_SIZE) continue
-      if (some(loop, n => n[0] === '=>' || n[0] === 'label' || n[0] === 'yield' || n[0] === 'await')) continue
-      const inner = new Set()
-      collectBindings(loop, inner)
-      let name = null
-      walkAst(loop, { enter: (n) => {
-        if (name != null || n[0] === '=>') return false
-        const t = TESTS.has(n[0]) ? tested(n[1]) : null
-        if (t && locals.has(t.name) && !inner.has(t.name) && !captured.has(t.name) && !ctx.funcs.names.has(t.name) && !mutatesAny(loop, new Set([t.name]))) name = t.name
-      } })
-      if (name == null) continue
-      const copy = (truth) => {
-        const own = new Map([...inner].map(n => [n, `${n}${T}sw${freshId(ctx)}`]))
-        const out = cloneWithSubst(loop, new Map(), own)
-        fold(out, name, truth)
-        return out
-      }
-      parent[idx] = ['if', name, ['{}', [';', copy(true)]], ['{}', [';', copy(false)]]]
-      size += nodeSize(loop)
-      changed = true
-    }
+/** The loop's answers to the first name it tests and never writes (plan/versions.js): a copy for each. */
+const unswitch = (loop, at) => {
+  let name = null
+  walkAst(loop, { enter: (n) => {
+    if (name != null || n[0] === '=>') return false
+    const t = TESTS.has(n[0]) ? tested(n[1]) : null
+    if (t && at.locals.has(t.name) && !at.inner.has(t.name) && !at.captured.has(t.name) && !ctx.funcs.names.has(t.name) && !mutatesAny(loop, new Set([t.name]))) name = t.name
+  } })
+  if (name == null) return null
+  const copy = (truth) => {
+    const out = copyLoop(loop, 'sw', at.inner)
+    fold(out, name, truth)
+    return out
   }
-  return changed
+  return { arms: [[name, [copy(true)]], [null, [copy(false)]]] }
 }
+
+export const unswitchLoops = () => ctx.transform.optimize?.unswitchLoops !== false && versionLoops(unswitch, MAX_SIZE)
