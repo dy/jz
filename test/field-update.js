@@ -117,3 +117,36 @@ test('field update: a NaN\'s payload summed into a Number slot reads as a Number
     }
   }
 })
+
+// The temp answers for the receiver's presence too. A receiver that is missing when the update runs
+// throws a TypeError before anything is read or written (ES GetValue): through the temp the store
+// wrote where the missing value's bits pointed (`ps[i + 2].x += a` answered), a typed array's trapped.
+const MISSING_RECEIVERS = {
+  'an object out of a list, past its end': `const ps = [{ x: 1 }, { x: 2 }]
+export let init = (n) => n
+export let f = (i, a) => { ps[i + 2].x += a; return 1 }`,
+  'a typed array out of a list, past its end': `const chans = [new Float64Array(4), new Float64Array(4)]
+export let init = (n) => n
+export let f = (i, a) => { chans[i + 2][0] += a; return 1 }`,
+  'an increment of an object out of a list': `const ps = [{ x: 1 }, { x: 2 }]
+export let init = (n) => n
+export let f = (i, a) => { ps[i + 2].x++; return 1 }`,
+  'a typed array global not yet assigned, the key a product': `let ink, W = 4
+export let init = (n) => { ink = new Float32Array(n); return n }
+export let f = (i, a) => { ink[i * W + 1] += a; return ink[i * W + 1] }`,
+  'an object global not yet assigned': `let p
+export let init = (n) => { p = { x: n, y: 1 }; return n }
+export let f = (i, a) => { p.x += a; return p.x }`,
+}
+const attempt = (m) => {
+  const once = () => { try { return 'answers ' + m.f(0, 1.5) } catch (e) { return 'throws ' + (e instanceof TypeError ? 'TypeError' : e?.constructor?.name) } }
+  const before = once()
+  m.init(8)
+  return before + ', then ' + once()
+}
+
+test('field update: a receiver missing when the update runs throws a TypeError', () => {
+  for (const [name, src] of Object.entries(MISSING_RECEIVERS)) {
+    for (const optimize of levels(0, 2, 3, 'speed')) is(attempt(run(src, { optimize })), attempt(oracle(src)), `${name} at ${optimize}`)
+  }
+})
