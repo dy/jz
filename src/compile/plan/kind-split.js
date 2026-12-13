@@ -15,25 +15,20 @@
  * nowhere in it, whose kind holds a typed array among other kinds (or a typed
  * array of an element kind it does not know); the class, the one typed array
  * constructor their writes name (a `new Float32Array(…)`, an arm of a
- * conditional of one). A loop with a closure, a label or a suspension in it
- * is left alone, and one too large to copy twice.
+ * conditional of one). The walk, the loops it admits and the copies are
+ * plan/versions.js's (outer first, each closure's body too), a copy of at
+ * most 4000 nodes.
  *
  * @module compile/plan/kind-split
  */
 import { ctx } from '../../ctx.js'
 import { T, ASSIGN_OPS, TYPEOF, extractParams, isReassigned, some, typeofPredicate, walkAst } from '../../ast.js'
 import { freshId } from '../../ir.js'
-import { cloneWithSubst } from '../../type.js'
-import { collectBindings, nodeSize } from './common.js'
-import { SOURCE_FULL, kernelLoop } from '../../growth.js'
+import { collectBindings } from './common.js'
 import { K, core, hasTag, isNullable, tagOf, typedAux, UNKNOWN } from '../../summary/kind.js'
-import { invalidateBodies } from '../analyze.js'
-import { invalidateProgramFactsCache } from '../program-facts.js'
-import { frameNode } from '../../function.js'
-import { closureCensus } from '../loop-model.js'
 import { jsstringShaped } from '../narrow/jsstring-carrier.js'
+import { CLOSURES, NEST, copyLoop, versionLoops } from './versions.js'
 
-const LOOPS = new Set(['for', 'while'])
 const MAX_SIZE = 4000, MAX_CTORS = 3, MAX_ARMS = 4
 
 /** The names `node` reads elements (`x[i]`) or a length (`x.length`) of. */
@@ -241,132 +236,109 @@ const sources = (e, cx, seen) => {
   return [[view, e]]
 }
 
-/** Split the loops of one body: a function's, or a closure's with its own view
- *  (`frame`, the body beside the parameter defaults that run before it). */
-const splitBody = (func, body, view, params, rest, programFacts, frame, strings) => {
-  // what a closure of the frame names, it reads or writes where the copy cannot see
-  const captured = closureCensus(frame).mentioned
-  const locals = new Set(params)
-  collectBindings(body, locals)
-  // every loop, outer first: a nest is copied whole under one test
-  const loops = []
-  walkAst(body, { enter: (node, parent, idx) => {
-    if (node[0] === '=>') return false
-    if (LOOPS.has(node[0]) && parent) loops.push([node, parent, idx])
-  } })
-  const done = new Set()
-  let rewrote = false, sites = null, lengths = null, carried = null
-  // a body past its growth budget versions its kernel loops alone (src/growth.js)
-  let size = nodeSize(body)
-  for (const [loop, parent, idx] of loops) {
-    if (size > SOURCE_FULL && !kernelLoop(loop)) continue
-    if (done.has(loop) || parent[idx] !== loop || nodeSize(loop) > MAX_SIZE) continue
-    if (some(loop, n => n[0] === '=>' || n[0] === 'label' || n[0] === 'yield' || n[0] === 'await')) continue
-    // (a loop under a label is the one its `continue` names: the test would stand there in its place)
-    if (parent[0] === 'label') continue
-    // a `for`'s own declarations (`for (let x = ch[c], i = 0; …)`) go before the test where it reads one
-    // of them (`x instanceof Float32Array`), the copy and the loop sharing them
-    const init = loop[0] === 'for' && loop.length === 5 && Array.isArray(loop[1]) && (loop[1][0] === 'let' || loop[1][0] === 'const') ? loop[1] : null
-    const bare = init ? ['for', null, loop[2], loop[3], loop[4]] : loop
-    const own = new Set(), inner = new Set()
-    if (init) collectBindings(init, own)
-    collectBindings(bare, inner)
-    const writes = writtenIn(bare)
-    // a name of several kinds, a typed array among them, and the constructors its values name:
-    // one each, or up to three for one of the names (a Float32Array a caller passes, a Float64Array another
-    // does) where the loop only reads that name's elements: a loop storing into it is versioned by
-    // width after emission (optimize/unswitch.js), one copy per width instead of one per constructor
-    const storedInto = (n) => some(bare, m => ASSIGN_OPS.has(m[0]) && Array.isArray(m[1]) && m[1][0] === '[]' && m[1][1] === n)
-    const split = [], several = []
-    for (const n of strings ? [] : receivers(bare)) {
-      if (!(locals.has(n) || own.has(n)) || inner.has(n) || writes.has(n) || captured.has(n) || ctx.funcs.names.has(n)) continue
-      const k = view.kindOf(n)
-      if (k == null || !hasTag(k, K.TYPED) || (tagOf(core(k)) === K.TYPED && typedAux(k) !== UNKNOWN)) continue
-      const ctors = new Set()
-      sites ??= programFacts?.callSites.filter(cs => cs.callee === func.name && !cs.synthetic && func.body === body) ?? []
-      ctorsOf(n, { view, params, rest, sites, func, body, programFacts }, ctors)
-      if (ctors.size === 1) split.push([n, [...ctors][0]])
-      else if (ctors.size > 1 && ctors.size <= MAX_CTORS) several.push([n, ctors])
-    }
-    // A name the loop reads units of (`s.charCodeAt(i)`, `s[i] === ' '`) whose kind holds a string among
-    // others: a copy where it is one, over a fresh name of a string's kind, whose form, data and length are
-    // then decoded once (abi/string.js) and whose units are read as codes (plan/unit-codes.js). Where a
-    // test before the loop already proves it, the copy alone.
-    let proven = true
-    for (const n of strings ? new Set([...unitReaders(bare), ...textReaders(loop)]) : []) {
-      if (!(locals.has(n) || own.has(n)) || inner.has(n) || writes.has(n) || captured.has(n) || ctx.funcs.names.has(n) || isReassigned(frame, n)) continue
-      const k = view.kindOf(n)
-      if (k == null || !hasTag(k, K.STRING) || (tagOf(k) === K.STRING && !isNullable(k))) continue
-      // (an export's parameter read by length and unit alone crosses as the host's string, uncopied: narrow/jsstring-carrier.js)
-      if (func.body === body && params.includes(n) && ((carried ??= new Map()).get(n) ?? carried.set(n, jsstringShaped(func, n)).get(n))) continue
-      split.push([n, STRING])
-      if (reachedAsString(body, loop, n, false) !== true) proven = false
-    }
-    if (!split.some(([, c]) => c === STRING) || split.some(([, c]) => c !== STRING) || several.length) proven = false
-    // The names of several constructors run a copy for each choice of theirs
-    // (channels of either width beside a parameter's buffer of either: a copy
-    // the vectorizer lifts for each pairing, one width or two) up to MAX_ARMS
-    // copies, those of one constructor first; past that, a copy for each
-    // constructor they all may hold, a mix of them the loop, each store versioned
-    // by width after emission (optimize/unswitch.js). Where they share none, a
-    // copy per constructor of one name the loop only reads.
-    const choices = several.reduce((acc, [n, cs]) => acc.flatMap(a => [...cs].map(c => [...a, [n, c]])), [[]])
-    const common = several.length ? [...several[0][1]].filter(c => several.every(([, cs]) => cs.has(c))) : []
-    const reader = several.find(([n]) => !storedInto(n))
-    const multi = common.length ? null : reader ? [reader[0], [...reader[1]]] : null
-    if (!split.length && !multi && !common.length) continue
-    const widths = arm => new Set(arm.map(([, c]) => c)).size
-    // a copy per constructor, each under its own test beside the others'; the loop last
-    const arms = several.length && choices.length <= MAX_ARMS ? choices.sort((a, b) => widths(a) - widths(b)).map(a => [...split, ...a])
-      : common.length ? common.map(c => [...split, ...several.map(([n]) => [n, c])])
-      : multi ? multi[1].map(c => [...split, [multi[0], c]]) : [split]
-    // (a head declaring none of the names tested stays each copy's own: `for (let i = 0; i < frames; i++)`
-    // keeps the counter and the trips a later pass reads off the head, where `for (; i < frames; …)` has none)
-    const hoist = init != null && arms.some(arm => arm.some(([n]) => own.has(n)))
-    const whole = hoist ? bare : loop, renamed = hoist ? inner : new Set([...inner, ...own])
-    let choice = ['{}', [';', whole]]
-    for (const arm of arms.reverse()) {
-      const fresh = new Map([...arm.map(([n]) => n), ...renamed].map(n => [n, `${n}${T}k${freshId(ctx)}`]))
-      // A length of a name the arm holds as a string, declared before the loop (`const n = s.length`) and
-      // read in it, is the fresh name's in the copy: the same number, and a string's length there.
-      const lens = []
-      for (const [n, of] of arm.some(([, c]) => c === STRING) ? (lengths ??= lengthNames(body)) : []) {
-        if (!arm.some(([m, c]) => m === of && c === STRING) || fresh.has(n) || !names(whole, n) || isReassigned(frame, n)) continue
-        fresh.set(n, `${n}${T}k${freshId(ctx)}`)
-        lens.push(['=', fresh.get(n), ['.', fresh.get(of), 'length']])
-      }
-      const copy = cloneWithSubst(whole, new Map(), fresh)
-      const test = arm.map(([n, c]) => c === STRING ? stringTest(n) : ['instanceof', n, c]).reduce((a, b) => ['&&', a, b])
-      const held = ['{}', [';', ['const', ...arm.map(([n]) => ['=', fresh.get(n), n]), ...lens], copy]]
-      choice = proven ? held : ['if', test, held, choice]
-    }
-    parent[idx] = hoist ? ['{}', [';', init, choice]] : choice
-    size += nodeSize(whole) * arms.length
-    walkAst(loop, { enter: (n) => { if (LOOPS.has(n[0])) done.add(n) } })
-    rewrote = true
+// What the sweep reads, set where it is called: the program's facts and which copies it makes.
+let facts = null, strings = false
+
+/** What `split` reads of one body once: its view, parameters and call sites, the lengths it declares. */
+const bodyOf = (at) => {
+  const f = at.func, closure = at.scope
+  const params = closure ? extractParams(closure[1]).filter(p => typeof p === 'string') : (f.sig?.params ?? []).map(p => p.name)
+  return { view: ctx.summary?.at(closure ? closure[1] : f.sig), params, rest: closure ? null : f.rest, programFacts: closure ? null : facts, sites: null, lengths: null, carried: null }
+}
+
+/** The copies of a loop for the kinds the names it reads may hold (plan/versions.js): a body's loops, a
+ *  function's or a closure's with its own view (`at.frame`, the body beside the parameter defaults that
+ *  run before it), outer first: a nest is copied whole under one test. */
+const split = (loop, at) => {
+  const m = at.memo ??= bodyOf(at)
+  const { view, params, rest, programFacts } = m, { func, body, frame, locals, captured } = at
+  if (!view) return null
+  // a `for`'s own declarations (`for (let x = ch[c], i = 0; …)`) go before the test where it reads one
+  // of them (`x instanceof Float32Array`), the copy and the loop sharing them
+  const init = loop[0] === 'for' && loop.length === 5 && Array.isArray(loop[1]) && (loop[1][0] === 'let' || loop[1][0] === 'const') ? loop[1] : null
+  const bare = init ? ['for', null, loop[2], loop[3], loop[4]] : loop
+  const own = new Set(), inner = new Set()
+  if (init) collectBindings(init, own)
+  collectBindings(bare, inner)
+  const writes = writtenIn(bare)
+  // a name of several kinds, a typed array among them, and the constructors its values name:
+  // one each, or up to three for one of the names (a Float32Array a caller passes, a Float64Array another
+  // does) where the loop only reads that name's elements: a loop storing into it is versioned by
+  // width after emission (optimize/unswitch.js), one copy per width instead of one per constructor
+  const storedInto = (n) => some(bare, x => ASSIGN_OPS.has(x[0]) && Array.isArray(x[1]) && x[1][0] === '[]' && x[1][1] === n)
+  const split = [], several = []
+  for (const n of strings ? [] : receivers(bare)) {
+    if (!(locals.has(n) || own.has(n)) || inner.has(n) || writes.has(n) || captured.has(n) || ctx.funcs.names.has(n)) continue
+    const k = view.kindOf(n)
+    if (k == null || !hasTag(k, K.TYPED) || (tagOf(core(k)) === K.TYPED && typedAux(k) !== UNKNOWN)) continue
+    const ctors = new Set()
+    m.sites ??= programFacts?.callSites.filter(cs => cs.callee === func.name && !cs.synthetic && func.body === body) ?? []
+    ctorsOf(n, { view, params, rest, sites: m.sites, func, body, programFacts }, ctors)
+    if (ctors.size === 1) split.push([n, [...ctors][0]])
+    else if (ctors.size > 1 && ctors.size <= MAX_CTORS) several.push([n, ctors])
   }
-  return rewrote
+  // A name the loop reads units of (`s.charCodeAt(i)`, `s[i] === ' '`) whose kind holds a string among
+  // others: a copy where it is one, over a fresh name of a string's kind, whose form, data and length are
+  // then decoded once (abi/string.js) and whose units are read as codes (plan/unit-codes.js). Where a
+  // test before the loop already proves it, the copy alone.
+  let proven = true
+  for (const n of strings ? new Set([...unitReaders(bare), ...textReaders(loop)]) : []) {
+    if (!(locals.has(n) || own.has(n)) || inner.has(n) || writes.has(n) || captured.has(n) || ctx.funcs.names.has(n) || isReassigned(frame, n)) continue
+    const k = view.kindOf(n)
+    if (k == null || !hasTag(k, K.STRING) || (tagOf(k) === K.STRING && !isNullable(k))) continue
+    // (an export's parameter read by length and unit alone crosses as the host's string, uncopied: narrow/jsstring-carrier.js)
+    if (func.body === body && params.includes(n) && ((m.carried ??= new Map()).get(n) ?? m.carried.set(n, jsstringShaped(func, n)).get(n))) continue
+    split.push([n, STRING])
+    if (reachedAsString(body, loop, n, false) !== true) proven = false
+  }
+  if (!split.some(([, c]) => c === STRING) || split.some(([, c]) => c !== STRING) || several.length) proven = false
+  // The names of several constructors run a copy for each choice of theirs
+  // (channels of either width beside a parameter's buffer of either: a copy
+  // the vectorizer lifts for each pairing, one width or two) up to MAX_ARMS
+  // copies, those of one constructor first; past that, a copy for each
+  // constructor they all may hold, a mix of them the loop, each store versioned
+  // by width after emission (optimize/unswitch.js). Where they share none, a
+  // copy per constructor of one name the loop only reads.
+  const choices = several.reduce((acc, [n, cs]) => acc.flatMap(a => [...cs].map(c => [...a, [n, c]])), [[]])
+  const common = several.length ? [...several[0][1]].filter(c => several.every(([, cs]) => cs.has(c))) : []
+  const reader = several.find(([n]) => !storedInto(n))
+  const multi = common.length ? null : reader ? [reader[0], [...reader[1]]] : null
+  if (!split.length && !multi && !common.length) return null
+  const widths = arm => new Set(arm.map(([, c]) => c)).size
+  // a copy per constructor, each under its own test beside the others'; the loop last
+  const arms = several.length && choices.length <= MAX_ARMS ? choices.sort((a, b) => widths(a) - widths(b)).map(a => [...split, ...a])
+    : common.length ? common.map(c => [...split, ...several.map(([n]) => [n, c])])
+    : multi ? multi[1].map(c => [...split, [multi[0], c]]) : [split]
+  // (a head declaring none of the names tested stays each copy's own: `for (let i = 0; i < frames; i++)`
+  // keeps the counter and the trips a later pass reads off the head, where `for (; i < frames; …)` has none)
+  const hoist = init != null && arms.some(arm => arm.some(([n]) => own.has(n)))
+  const whole = hoist ? bare : loop
+  const out = []
+  for (const arm of arms) {
+    const fresh = new Map(arm.map(([n]) => [n, `${n}${T}k${freshId(ctx)}`]))
+    // A length of a name the arm holds as a string, declared before the loop (`const n = s.length`) and
+    // read in it, is the fresh name's in the copy: the same number, and a string's length there.
+    const lens = []
+    for (const [n, of] of arm.some(([, c]) => c === STRING) ? (m.lengths ??= lengthNames(body)) : []) {
+      if (!arm.some(([x, c]) => x === of && c === STRING) || fresh.has(n) || !names(whole, n) || isReassigned(frame, n)) continue
+      fresh.set(n, `${n}${T}k${freshId(ctx)}`)
+      lens.push(['=', fresh.get(n), ['.', fresh.get(of), 'length']])
+    }
+    const copy = copyLoop(whole, 'k', hoist ? inner : at.inner, fresh)
+    const test = arm.map(([n, c]) => c === STRING ? stringTest(n) : ['instanceof', n, c]).reduce((a, b) => ['&&', a, b])
+    out.push([proven ? null : test, [['const', ...arm.map(([n]) => ['=', fresh.get(n), n]), ...lens], copy]])
+  }
+  // (the loop as written runs without its head, which runs ahead of the tests)
+  if (hoist) loop[1] = null
+  return { arms: out, before: hoist ? [init] : null }
 }
 
 /** `strings`: the copies for a name that holds a string (ahead of the loop forms, which read the scan
  *  the copy leaves); otherwise those for one that holds a typed array. */
-export const splitLoopKinds = (programFacts, strings = false) => {
+export const splitLoopKinds = (programFacts, units = false) => {
   if (ctx.transform.optimize?.splitLoopKinds === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const view = ctx.summary?.at(func.sig)
-    if (!view) continue
-    let rewrote = splitBody(func, func.body, view, (func.sig?.params ?? []).map(p => p.name), func.rest, programFacts, frameNode(func), strings)
-    // a closure's loops, in its own body with its own view
-    walkAst(func.body, { enter: (n) => {
-      if (n[0] !== '=>') return
-      const cv = ctx.summary.at(n[1])
-      const ps = extractParams(n[1]).filter(p => typeof p === 'string')
-      if (cv && splitBody(func, n[2], cv, ps, null, null, [';', n[1], n[2]], strings)) rewrote = true
-    } })
-    // rewritten in place: the facts cached for the body describe what it was
-    if (rewrote) { invalidateProgramFactsCache(func.body); invalidateBodies([func.body]); changed = true }
-  }
+  facts = programFacts; strings = units
+  const changed = versionLoops(split, MAX_SIZE, NEST | CLOSURES)
+  facts = null
   return changed
 }
