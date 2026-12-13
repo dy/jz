@@ -18,7 +18,7 @@
  * @module array
  */
 
-import { throwCodeIR, numberCarrierIR, numberNanIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, cloneIR } from '../src/ir.js'
+import { throwCodeIR, numberCarrierIR, canonicalNumberIR, numberNanIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, cloneIR } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -1657,10 +1657,17 @@ export default (ctx) => {
         // a loop that writes no header hoists each as an invariant of its own
         // (optimize/licm.js), where a temp shared between them would keep the
         // length load inside; watr's value numbering merges what stays.
-        const load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${idxI32}`]), arr), hit = value(load)
+        const load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${idxI32}`]), arr)
         // (the numbers every element is, where the summary bounds them: Numbers alone, no hole)
         const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
+        // An array that keeps raw Numbers (compile/numeric-arrays.js) holds a NaN of any
+        // bits, as a Float64Array does: beside the miss's undefined it is the one NaN
+        // (ir/sentinels.js canonicalNumberIR). A boxed array's were normalized as stored.
+        // (a hull holds no NaN: numHullOf)
+        let hit = value(load)
         numHullOf(hit, nums ?? elemHull(arr, false), nums ? null : load)
+        const raw = !(nums && !nums.nan) && !hit.numHull && numericArrayExpr(arr)
+        if (raw) hit = canonicalNumberIR(typed(hit, 'f64'))
         const rd = typed(['if', ['result', 'f64'],
           ['i32.lt_u',
             ['local.tee', `$${idxI32}`, index],
@@ -1683,7 +1690,7 @@ export default (ctx) => {
           rd.checkedNumRead = true
         // The summary's numbers of every element (Numbers alone, finite, never NaN)
         // prove the same, and the hit arm canonical: no NaN to take to the canonical one.
-        if (nums) { rd.checkedNumRead = true; rd.numberArmsCanonical = true }
+        if (nums || raw) { rd.checkedNumRead = true; rd.numberArmsCanonical = true }
         return holeNumberRead(rd, holeNumber)
       }
       const index = useRuntimeKeyDispatch && !keyIsNum ? null : vi(), baseTmp = temp()

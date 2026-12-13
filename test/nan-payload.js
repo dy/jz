@@ -22,6 +22,7 @@ const SOURCES = {
   // A read that may miss joins its Number to undefined there (ir/sentinels.js canonicalNumberIR).
   'a float64 element that may miss': ['', 'f[i >> 3]'],
   'a float32 element that may miss': ['', 'g32[i >> 3]'],
+  'a numeric array element that may miss': ['', 'na[(i >> 3) + 1]'],
   'an element at': ['', 'f.at(i >> 3)'],
   'an element of an open receiver': ['const rcv = rs[i >> 3];', 'rcv[0]'],
 }
@@ -133,20 +134,22 @@ for (const [name, src] of Object.entries(SUMS)) test(`nan payload: a sum ${name}
 
 // A loop over raw storage whose bound is a module's binding: its reads may miss where it is
 // written, and a version of the loop inside the bounds (compile/plan, optimize/specialize.js)
-// reads them as present Numbers, whose NaN may spell a box. Every NaN quiet, each tag in its
-// payload.
+// reads them as present Numbers, whose NaN may spell a box. A sum whose operand's canon
+// optimize/nan-canon.js drops goes into an array of raw Numbers (compile/numeric-arrays.js):
+// that array's read is raw storage too. Every NaN quiet, each tag in its payload.
 const LOOPS = `const u = new Uint32Array(32), f = new Float32Array(u.buffer), w = new Uint32Array(64), d = new Float64Array(w.buffer)
 let N = 0
 for (let k = 0; k < 16; k++) { u[N] = (0x7fc00000 | (k << 18)) >>> 0; w[2 * N] = k; w[2 * N + 1] = (0x7ff80000 | (k << 15)) >>> 0; N++ }
 export let types = () => { let c = 0; for (let i = 0; i < N; i++) if (typeof f[i] === 'number' && typeof d[i] === 'number') c++; return c }
 export let names = () => { let s = ''; for (let i = 0; i < N; i++) s += typeof f[i] + typeof d[i]; return s }
 export let missing = () => { let c = 0; for (let i = 0; i < N; i++) if (f[i] === undefined || d[i] == null || f[i] === f[i] || (d[i] ?? 0) === 0) c++; return c }
+export let pushed = () => { const a = []; let s = 0; for (let i = 0; i < N; i++) { const v = f[i], x = d[i]; s += v + x; a.push(v + 1, x * 2) } let c = 0; for (let i = 0; i < a.length; i++) if (typeof a[i] === 'number' && a[i] !== undefined && String(a[i]) === 'NaN') c++; return c + (s !== s ? 0.5 : 0) }
 export let at = (i) => typeof f[i] + typeof d[i] + String(f[i] === undefined) + String(d[i] !== d[i]) + String(d[i])`
 
 test('nan payload: a loop\'s element, present or missing, is a Number or undefined', () => {
   for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
     const host = oracle(LOOPS), m = run(LOOPS, { optimize })
-    for (const name of ['types', 'names', 'missing']) is(m[name](), host[name](), `${name} at ${optimize}`)
+    for (const name of ['types', 'names', 'missing', 'pushed']) is(m[name](), host[name](), `${name} at ${optimize}`)
     for (const i of [0, 3, 15, 16, -1, 1.5]) for (const name of ['at']) is(m[name](i), host[name](i), `${name}(${i}) at ${optimize}`)
   }
 })
