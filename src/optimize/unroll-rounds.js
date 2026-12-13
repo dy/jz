@@ -92,9 +92,9 @@ const reads = (n, k) => some(n, m => m[0] === 'local.get' && m[1] === k)
 // (the literals this pass writes are numbers, as the loop's own are: the inspection that bounds a
 // function's work by its loops reads no spelled immediate, compile/func-inspect.js)
 /** Trip `tag` of a round: `n` with each read of a stepped local a constant further (`ahead`: local →
- *  its distance), each access `at` holds read off its pointer at the trip's offset, and each label
- *  a block declares named afresh. */
-const copyOf = (n, ahead, tag, taken, at, names = new Map()) => {
+ *  its distance), each access `at` holds read off its pointer at the trip's offset, each label
+ *  a block declares named afresh, and a tee of `unread` (a local no trip of a round reads) its value. */
+const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
   const declare = (m) => {
     if (!isArr(m)) return
     if (LABELLED.has(m[0]) && typeof m[1] === 'string' && m[1][0] === '$' && !names.has(m[1])) {
@@ -110,6 +110,7 @@ const copyOf = (n, ahead, tag, taken, at, names = new Map()) => {
   const copy = (m) => {
     if (!isArr(m)) return m
     if (far(m)) return ['i32.add', ['local.get', m[1]], ['i32.const', far(m)]]
+    if (m[0] === 'local.tee' && m[1] === unread) return copy(m[2])
     const site = at.get(m)
     if (site) {
       const offset = site.at + tag * site.c, memargs = m.slice(1, site.a).filter(x => !x.startsWith('offset='))
@@ -369,11 +370,15 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
     if (body.some((o, j) => j !== i && writes(o, s[1])) || body.some((o, j) => j > i && reads(o, s[1]))) continue
     steps.set(s[1], [d, i])
   }
-  // the counter's step: the test's own, or the body's
-  let s
+  // the counter's step: the test's own (the step it tees, or the copy of it the trip took), or the body's
+  let s, unread = null
   if (t.tee) {
-    s = stepBy(k, t.tee)
+    const st = r.step
+    s = st && typeof st.at === 'string' && st.type === 'i32' && !st.swapped ? st.by : null
     if (s == null || body.some(o => writes(o, k))) return null
+    // (a copy the test alone reads: a round runs no test, the loop after the rounds writes it before its own,
+    // and where it is live past the loop each trip of a round writes it as the trip written did)
+    if (st.at === 'copy' && !outside(st.via) && !body.some(o => reads(o, st.via))) unread = st.via
   } else {
     if (!steps.has(k)) return null
     s = steps.get(k)[0]
@@ -410,7 +415,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
       const ahead = new Map()
       for (const [name, d] of stride) ahead.set(name, j * d)
       work.forEach((st, i) => {
-        const c = copyOf(st, ahead, j, taken, at), site = stores.hold ? at.get(st) : null
+        const c = copyOf(st, ahead, j, taken, at, unread), site = stores.hold ? at.get(st) : null
         if (!site || !memop(st).store) return copies.push(c)
         const value = c[c.length - 1], key = i + ' ' + (j - h)
         if (!(isArr(value) && value.length === 2 && typeof value[0] === 'string' && value[0].endsWith('.const'))) {

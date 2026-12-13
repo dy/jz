@@ -791,6 +791,10 @@ test('unrollRounds: a loop in rounds answers as the loop written', () => {
     'a block in the body': [fn(['loop', '$l', ['block', '$x', sum(byte(g('$p')))], step('$p', 3), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'a pointer stepped twice': [fn(['loop', '$l', sum(byte(g('$p'))), step('$p', 1), step('$p', 2), tee('i32.lt_s', 1)]), 1, 'i32.lt_s', null],
     'two pointers and a store': [fn(['loop', '$l', ['i32.store8', g('$q'), ['i32.add', byte(g('$p')), g('$k')]], sum(byte(['i32.add', g('$q'), c(0)])), step('$p', 5), step('$q', 1), tee('i32.lt_u', 2)]), 2, 'i32.lt_u', null],
+    // the step in a copy the trip took, the test teeing the counter back from it: read past the loop, by the test alone, down
+    'the step in a copy read past the loop': [fn(['loop', '$l', sum(['i32.xor', ['local.tee', '$p', ['i32.add', g('$k'), c(1)]], byte(masked('$k'))]), ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', g('$p')], g('$n')]]]), 1, 'i32.lt_s', null],
+    'the step in a copy the test alone reads': [fn(['loop', '$l', sum(['i32.xor', ['local.tee', '$q', ['i32.add', g('$k'), c(1)]], byte(masked('$k'))]), ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', g('$q')], g('$n')]]]), 1, 'i32.lt_s', null],
+    'a copy stepped down by three': [fn(['loop', '$l', sum(['i32.xor', ['local.tee', '$q', ['i32.sub', g('$k'), c(3)]], byte(masked('$k'))]), ['br_if', '$l', ['i32.gt_s', ['local.tee', '$k', g('$q')], g('$n')]]]), -3, 'i32.gt_s', null],
   }
   const WORDS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 100, 1000, -1, -2, -5, -1000, 2147483647, 2147483646, 2147483640, -2147483648, -2147483647, -2147483640]
   // the trips the loop as written makes, as the words wrap (null past 3,000)
@@ -947,6 +951,49 @@ test('unrollRounds: which loops it leaves', () => {
   ok(JSON.stringify(one).includes('"offset=3"'), 'the fourth copy reads its pointer three steps on, in the memarg')
   const blocks = unrollRounds(fn(['loop', '$l', ['block', '$x', work], step('$p', 1), tee()]))
   is(new Set(JSON.stringify(blocks).match(/\$x_r\d+/g)).size, 4, 'each copy names its block afresh')
+})
+
+// The step a trip shares with its test through a copy (`(local.tee $c (i32.add (local.get $k) (i32.const 1)))`
+// in the work, `(local.tee $k (local.get $c))` in the test: what an optimizer's shared subexpression leaves of
+// `a[i] = i + 1`), read as the counter's step (addr-model.js readLoop). A round runs no test: a copy the test
+// alone reads is written by no trip of a round, one the work or the code past the loop reads by each.
+test('unrollRounds: a step the test tees back from a copy', () => {
+  const g = n => ['local.get', n], c = v => ['i32.const', String(v)], set = (n, v) => ['local.set', n, v], add = (a, b) => ['i32.add', a, b]
+  const sum = (v) => set('$s', add(['i32.mul', g('$s'), c(31)], v))
+  const next = () => add(g('$k'), c(1)), copy = () => ['local.tee', '$c', next()]
+  const back = (from = g('$c'), n = g('$n')) => ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', from], n]]
+  const fn = (out, ...body) => ['module', ['memory', ['export', '"m"'], 1],
+    ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$s', 'i32'], ['local', '$c', 'i32'], ['local', '$d', 'i32'],
+      set('$c', c(77)), ...body, out]]
+  const tail = add(['i32.mul', g('$s'), c(7)], g('$k'))
+  const FORMS = {
+    // [the module, the copy's tees a round runs (null: no rounds)]
+    'a copy the test alone reads': [fn(tail, ['loop', '$l', sum(copy()), back()]), 0],
+    'a copy in a stored value': [fn(tail, ['loop', '$l', ['i32.store8', add(c(4096), g('$k')), copy()], sum(['i32.load8_u', add(c(4095), g('$k'))]), back()]), 0],
+    'a copy the work reads too': [fn(tail, ['loop', '$l', sum(copy()), sum(['i32.xor', g('$c'), g('$s')]), back()]), 4],
+    'a copy the work reads ahead of its write': [fn(tail, ['loop', '$l', sum(g('$c')), sum(copy()), back()]), 4],
+    'a copy read past the loop': [fn(add(tail, g('$c')), ['loop', '$l', sum(copy()), back()]), 4],
+    'a copy inside an address': [fn(tail, ['loop', '$l', sum(['i32.load8_u', add(c(4096), copy())]), back()]), 0],
+    'a copy inside an address, read past the loop': [fn(add(tail, g('$c')), ['loop', '$l', sum(['i32.load8_u', add(c(4096), copy())]), back()]), 4],
+    'a copy a statement sets': [fn(tail, ['loop', '$l', sum(g('$k')), set('$c', next()), back()]), 0],
+    'a copy written twice': [fn(tail, ['loop', '$l', sum(copy()), sum(copy()), back()]), null],
+    'a copy written in a block': [fn(tail, ['loop', '$l', ['block', '$x', sum(copy())], back()]), null],
+    'a copy the test writes too': [fn(tail, ['loop', '$l', sum(copy()), back(g('$c'), ['local.tee', '$c', g('$n')])]), null],
+    'a copy that is no step': [fn(tail, ['loop', '$l', sum(['local.tee', '$c', add(['i32.shl', g('$k'), c(1)], c(1))]), back()]), null],
+    'a copy of another local\'s step': [fn(tail, ['loop', '$l', sum(['local.tee', '$c', add(g('$d'), c(1))]), set('$d', add(g('$d'), c(1))), back()]), null],
+    'a counter the work writes too': [fn(tail, ['loop', '$l', sum(copy()), set('$k', add(g('$k'), c(0))), back()]), null],
+  }
+  const inst = (m) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports; return (k, n) => { const bytes = new Uint8Array(e.m.buffer); for (let i = 0; i < 65536; i++) bytes[i] = (i * 37 + 11) & 255; return [e.f(k, n), bytes.reduce((h, b) => (h * 33 + b) | 0, 5)].join() } }
+  for (const [name, [mod, tees]] of Object.entries(FORMS)) {
+    const written = inst(structuredClone(mod)), rounds = structuredClone(mod)
+    unrollRounds(rounds)
+    const text = JSON.stringify(rounds), a = text.indexOf('["loop","$__round')
+    is(a >= 0, tees != null, `${name}: ${tees != null ? 'in rounds' : 'as written'}`)
+    if (tees != null) is(text.slice(a, text.indexOf('["loop","$l"', a)).split('"local.tee","$c"').length - 1, tees, `${name}: the copy's tees in a round`)
+    const f = inst(rounds)
+    for (const k of [0, 1, 2, 3, 5, 8, 100]) for (const n of [0, 1, 4, 5, 6, 7, 8, 9, 12, 64, 101, 400])
+      is(f(k, n), written(k, n), `${name}: from ${k} to ${n}`)
+  }
 })
 
 // A loop tested at its top (the form a strip of lanes keeps) in rounds: against the loop as written

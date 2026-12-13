@@ -99,10 +99,25 @@ export function readExit(stmt, label) {
   return { counter: t.counter, op: t.op, rel: t.rel, signed: t.signed, type: t.type, shift: t.shift, bound: t.bound }
 }
 
+// The step a bottom test tees back from a copy, `(local.tee $i (local.get $c))` (stepVia over the trip's
+// statements before the test, `at` 'copy'): the counter written by the test alone, the copy by the trip alone.
+const copiedStep = (loop, at, test) => {
+  const body = loop.slice(2, at), step = stepVia(body, test.counter, test.tee[1])
+  if (!step) return null
+  const inBody = new Set(), inTest = new Set()
+  for (const s of body) collectWrites(s, inBody)
+  collectWrites(loop[at], inTest)
+  if (inBody.has(test.counter) || inTest.has(step.via)) return null
+  step.at = 'copy'
+  return step
+}
+
 /** A loop's counted test, read off its WAT alone: { label, form, out, at, test, step }, or null. `form`
  *  'top': `(br_if OUT C)` first and `(br L)` last; 'bottom': `(br_if L C)` last. `at` the test's index,
  *  `test` C (readTest, the counter on `side`), `step` the counter's: the tee C reads (stepOf, `at`
- *  'test') or a statement of the loop's list (readStep, `at` its index; the last of several). */
+ *  'test'), the copy of it a bottom test tees back (stepVia, `at` 'copy', `via` the copy: the trip
+ *  before the test writes the counter nowhere, the test the copy nowhere) or a statement of the
+ *  loop's list (readStep, `at` its index; the last of several). */
 export function readLoop(loop, side = null) {
   const label = isArr(loop) && loop[0] === 'loop' && typeof loop[1] === 'string' && loop[1][0] === '$' ? loop[1] : null
   if (!label) return null
@@ -114,7 +129,8 @@ export function readLoop(loop, side = null) {
   if (!test) return null
   let step = test.tee ? stepOf(test.counter, test.tee) : null
   if (step) step.at = 'test'
-  else for (let i = 2; i < loop.length; i++) { const s = readStep(loop[i]); if (s && s.name === test.counter) { s.at = i; step = s } }
+  else if (!top && isLocalGet(test.tee)) step = copiedStep(loop, at, test)
+  if (!step) for (let i = 2; i < loop.length; i++) { const s = readStep(loop[i]); if (s && s.name === test.counter) { s.at = i; step = s } }
   return { label, form: top ? 'top' : 'bottom', out: top ? first[1] : null, at, test, step }
 }
 
@@ -128,23 +144,31 @@ export function matchIncN(stmt) {
   return s && s.op === 'i32.add' && s.by != null ? { name: s.name, c: s.by } : null
 }
 
-/** Whether `body` writes `copy` once an iteration, and only as `iv + 1`: the step of a
- *  counter CSE folded into a body tee, read back as `iv = copy`. The one write must run on
- *  every pass, outside any arm, block or loop (`let y = x + 1; if (c) y = x + 2; x = y` is
- *  no unit step). */
-export function stepsByOneVia(body, iv, copy) {
-  let writes = 0, plain = 0
+/** The step of `iv` that `body` leaves in `copy`, where it writes `copy` once an iteration and as
+ *  that step (stepOf, `via` the copy): the step of a counter CSE folded into a body tee, read back
+ *  as `iv = copy`. The one write must run on every pass, outside any arm, block or loop (`let y =
+ *  x + 1; if (c) y = x + 2; x = y` is no step). */
+export function stepVia(body, iv, copy) {
+  let writes = 0, step = null
   const visit = (n, sure) => {
     if (!isArr(n)) return
     if ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === copy) {
       writes++
-      if (sure && isArr(n[2]) && n[2][0] === 'i32.add' && isLocalGet(n[2][1], iv) && constNum(n[2][2]) === 1) plain++
+      if (sure) step = stepOf(iv, n[2])
     }
     const inner = sure && n[0] !== 'then' && n[0] !== 'else' && n[0] !== 'block' && n[0] !== 'loop'
     for (let i = 1; i < n.length; i++) visit(n[i], inner)
   }
   for (const s of body) visit(s, true)
-  return writes === 1 && plain === 1
+  if (writes !== 1 || !step) return null
+  step.via = copy
+  return step
+}
+
+/** Whether that step is the unit one, `iv + 1`. */
+export function stepsByOneVia(body, iv, copy) {
+  const s = stepVia(body, iv, copy)
+  return !!s && s.op === 'i32.add' && !s.swapped && s.by === 1
 }
 
 /**
