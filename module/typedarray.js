@@ -31,6 +31,7 @@ import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, 
 import { ctx as ctxRef, err, inc, PTR, LAYOUT, HEAP, registerGetter, setLinkDemand, getFactStore } from '../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
+import { runsOnce } from '../src/compile/flow-state.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo, plannedTypedPayloadInfo } from '../src/compile/typed-storage-plan.js'
 import { copyReceiverFacts, isSideEffectFree } from '../src/compile/emit/shared.js'
 import { withRefinements } from '../src/compile/flow-types.js'
@@ -97,7 +98,7 @@ const MAX_TYPED_BYTES = 0x7FFFFFF8
 const typedLenGuard = (lenLocal, shift) =>
   ['if', ['i32.ge_u', ['local.get', `$${lenLocal}`], ['i32.const', MAX_TYPED_BYTES >>> shift]], ['then', ['unreachable']]]
 const staticStorageLen = (ctx, lenExpr) => {
-  if (!ctx.func.atModuleScope || ctx.memory.shared || ctx.func.stack.some(f => f.loop)) return null
+  if (!runsOnce() || ctx.memory.shared) return null
   return nonNegIntLiteral(lenExpr)
 }
 const staticStoragePtr = (aux, byteLen, slot) => {

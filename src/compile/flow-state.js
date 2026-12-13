@@ -15,6 +15,11 @@ export function withControlFrame(value, fn) {
   finally { stack.pop() }
 }
 
+/** Whether what is emitted now runs at most once an instance: at module scope, under no
+ *  loop and in no inlined callback (its frame `repeats`: it runs once a round). Only such
+ *  code may lay a fresh value down as static data, one instance for every evaluation. */
+export const runsOnce = () => ctx.func.atModuleScope && !ctx.func.stack.some(f => f.loop || f.repeats)
+
 export function withValueOverlay(value, fn) {
   const frame = ctx.func, previous = frame.localValTypesOverlay
   frame.localValTypesOverlay = value

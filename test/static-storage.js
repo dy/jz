@@ -82,6 +82,26 @@ test('static storage: a module-level loop constructs distinct arrays', () => {
   is(exports.f(), 0)
 })
 
+test('static storage: a literal a module-level loop or callback runs is a fresh array each round', () => {
+  // A literal runs once a round in an inlined callback as in a loop: one data segment for
+  // every round made every element one array (Array.from of tables, a map of rows).
+  const src = `const t = Array.from({ length: 2 }, () => new Float32Array(4))
+    const u = [1, 2].map(() => [0])
+    const v = []; for (const x of [1, 2]) v.push([0, 1])
+    const w = []; [1, 2].forEach(() => w.push([0]))
+    const r = Array.from({ length: 2 }, () => { const a = [0]; return a })
+    export let f = () => {
+      t[0][0] = 1; u[0][0] = 2; v[0][0] = 3; w[0][0] = 4; r[0][0] = 5
+      let same = 0
+      if (t[0] === t[1]) same += 1; if (u[0] === u[1]) same += 2; if (v[0] === v[1]) same += 4
+      if (w[0] === w[1]) same += 8; if (r[0] === r[1]) same += 16
+      return same * 100000 + t[1][0] + u[1][0] * 10 + v[1][0] * 100 + w[1][0] * 1000 + r[1][0] * 10000
+    }`
+  const want = new Function(src.replace(/export /g, '') + '; return f')()()
+  is(want, 0)
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(jz(src, { optimize }).exports.f(), want, `optimize ${optimize}`)
+})
+
 test('static storage: a rewritten typed global drops its declaration facts', () => {
   const { exports } = jz(`let cur = new Float64Array(4)
     export let grow = () => { cur = new Float64Array(8); return cur.length }

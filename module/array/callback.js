@@ -233,10 +233,12 @@ export function makeCallback(fn, argReps, elem = null, thisArg) {
           }
           let effects = [], result
           try {
-            // (a frame on the control stack: the statements run once a round, as a loop body's do)
-            if (run.length) effects = withControlFrame({ brk: null }, () => emitVoid(['{}', [';', ...run.map(s => substExpr(s, mapping))]]))
-            const v = value == null ? [null, undefined] : substExpr(value, mapping)
-            result = produce ? produce(v) : value == null ? [] : emitVoid(v)
+            // (a frame on the control stack: the body, its value too, runs once a round, as a loop body's does)
+            withControlFrame({ brk: null, repeats: true }, () => {
+              if (run.length) effects = emitVoid(['{}', [';', ...run.map(s => substExpr(s, mapping))]])
+              const v = value == null ? [null, undefined] : substExpr(value, mapping)
+              result = produce ? produce(v) : value == null ? [] : emitVoid(v)
+            })
           } finally {
             for (const t of held.reverse()) view.unalias(t)
             for (const [t, was] of overlaid.reverse()) { if (was === undefined) ctx.func.localValTypesOverlay.delete(t); else ctx.func.localValTypesOverlay.set(t, was) }

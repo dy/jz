@@ -42,6 +42,7 @@ import { DATA_VIEW_FLAG, nanPrefixHex, ATOM, atomNanHex, numTypedElemWat, ptrIsW
 
 const NAN_BITS = nanPrefixHex()
 import { withRefinements } from '../src/compile/flow-types.js'
+import { runsOnce } from '../src/compile/flow-state.js'
 import { rangeHere } from '../src/compile/emit/i32-bounds.js'
 import { REP_EDGE_REJECT, representationProgramHasBigint, representationStorageWriteAction } from '../src/compile/representation-plan.js'
 import { plannedTypedStorageCtor } from '../src/compile/typed-storage-plan.js'
@@ -912,11 +913,12 @@ export default (ctx) => {
       // Raw f64 bits embedded directly — a constant array becomes a const pointer with no
       // alloc and no per-element store. A static array aliases ONE shared data-segment
       // region, so this is sound only when no caller expects a fresh instance per
-      // evaluation: at module scope the literal runs exactly once. A function-local
-      // literal (which would leak in-place mutations across calls — a latent bug the old
-      // len≥4 gate also had) allocs fresh instead. Module scope lifts the size floor too,
-      // so `const x = [1, 2, 3]` is a data segment, not an alloc.
-      if (ctx.func.atModuleScope && len >= 1 && !ctx.memory.shared) {
+      // evaluation: where the literal runs exactly once (runsOnce: module scope, under
+      // no loop and in no inlined callback, `Array.from({ length: n }, () => [0])` making
+      // n arrays). A function-local literal (which would leak in-place mutations across
+      // calls — a latent bug the old len≥4 gate also had) allocs fresh instead. Module
+      // scope lifts the size floor too, so `const x = [1, 2, 3]` is a data segment, not an alloc.
+      if (runsOnce() && len >= 1 && !ctx.memory.shared) {
         // asF64 folds i32.const → f64.const literally, so int-literal arrays also qualify.
         // storedValue: a bool literal folds to its TRUE/FALSE atom const — still
         // static-extractable, and the element keeps boolean identity in the segment.
