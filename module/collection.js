@@ -3712,13 +3712,13 @@ function arrEntriesFromTemp(t) {
 }
 
 // TypedArray.prototype.entries() → dense Array of [index, element] pairs, reading each
-// element width/kind-aware via __typed_get_idx (the plain arrEntriesFromTemp uses a raw
+// element width/kind-aware via __typed_get_idx, in its closure-argument form (the plain arrEntriesFromTemp uses a raw
 // f64.load, wrong for non-f64 typed arrays). Guarded on __typed_get_idx being registered:
 // it only is when the typedarray module is loaded, which is exactly when a PTR.TYPED
 // value can exist — so when absent, this branch is dead and falls back to the receiver.
 function arrEntriesFromTempTyped(t) {
   if (!ctx.core.stdlib['__typed_get_idx']) return ['local.get', `$${t}`]
-  inc('__len', '__typed_get_idx', '__alloc_hdr')
+  inc('__len', '__typed_get_idx', '__typed_elem_arg', '__alloc_hdr')
   const n = tempI32('aetn'), i = tempI32('aeti'), pair = tempI32('aetp')
   const out = allocPtr({ type: PTR.ARRAY, len: ['local.get', `$${n}`], tag: 'aet' })
   const P = () => ['i64.reinterpret_f64', ['local.get', `$${t}`]]
@@ -3728,8 +3728,9 @@ function arrEntriesFromTempTyped(t) {
     ...walk(i, ['local.get', `$${n}`], [
       ['local.set', `$${pair}`, ['call', '$__alloc_hdr', ['i32.const', 2], ['i32.const', 2]]],
       ['f64.store', ['local.get', `$${pair}`], ['f64.convert_i32_s', ['local.get', `$${i}`]]],
+      // (the element in a pair's slot: a BigInt boxed, a NaN the one NaN)
       ['f64.store', ['i32.add', ['local.get', `$${pair}`], ['i32.const', 8]],
-        ['call', '$__typed_get_idx', P(), ['local.get', `$${i}`]]],
+        ['call', '$__typed_elem_arg', P(), ['call', '$__typed_get_idx', P(), ['local.get', `$${i}`]]]],
       elemStore(out.local, i, mkPtrIR(PTR.ARRAY, 0, ['local.get', `$${pair}`]))]),
     out.ptr]
 }

@@ -735,6 +735,8 @@ test('bigint tag: a BigInt into a generic slot is boxed once', () => {
     storeAt: `export function p(b, i) { b[i] = b[i] + 1n }\nexport let f = () => { ${mk}; p(b, 0); p(b, 1); return b[0] * 10n + b[1] }`,
     sum: `export function p(b, n) { let s = 0n; for (let i = 0; i < n; i++) s = s + b[i]; return s }\nexport let f = () => { ${mk}; return p(b, 2) }`,
     counted: `export function p(b) { for (let i = 0; i < 2; i++) b[i] = b[i] * 3n; return b[0] + b[1] }\nexport let f = () => p(new BigInt64Array([2n, 7n]))`,
+    // (a pair of entries() is a generic slot: the element in it is a BigInt, not its bits)
+    entries: `export let f = () => { ${mk}; let s = ''; for (const [i, x] of b.entries()) s += typeof x + x; return s }`,
   }
   for (const [name, src] of Object.entries(rows)) {
     const want = oracle(src).f()
