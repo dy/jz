@@ -42,7 +42,13 @@
  *   keeps what it reads of the body once.
  * - The form: the statement above in the loop's place, every arm and the loop
  *   as written a block of its own. A loop as written in a statement list is
- *   one every later pass reaches as it reaches any loop.
+ *   one every later pass reaches as it reaches any loop. With `BARE` the loop
+ *   as written stands alone as the last `else`, the form reciprocal-loops and
+ *   loop-divmod built before this driver: the code emitted for the two forms
+ *   differs after the plan (upfirdn's speed build grows 2325 bytes where
+ *   loop-divmod's loop as written is braced, dithering's 2964 where the unit
+ *   walks' is bare), by a cause not yet found, so each provider keeps the form
+ *   it had until it is.
  * - The bookkeeping: a function it rewrote has its body facts and its program
  *   facts' cache dropped (the summary is the sweep's to take again, where
  *   the copies' kinds are new: plan/index.js).
@@ -71,8 +77,9 @@ import { closureCensus } from '../loop-model.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 
-/** `versionLoops`'s ways: outermost first, a copied nest not visited again; each closure's body too. */
-export const NEST = 1, CLOSURES = 2
+/** `versionLoops`'s ways: outermost first, a copied nest not visited again; each closure's body too;
+ *  the loop as written bare, not braced. */
+export const NEST = 1, CLOSURES = 2, BARE = 4
 
 const LOOPS = new Set(['for', 'while'])
 
@@ -96,9 +103,9 @@ export const coldLoops = (loop) => walkAst(loop, { enter: (n) => {
 } })
 
 /** The statement that stands where `loop` stood: the arms in order, the loop as written last unless an arm of no test ends them. */
-const guarded = (answer, loop) => {
+const guarded = (answer, loop, bare) => {
   const { arms, before } = answer
-  let out = ['{}', [';', loop]]
+  let out = bare ? loop : ['{}', [';', loop]]
   for (let k = arms.length - 1; k >= 0; k--) {
     const held = ['{}', [';', ...arms[k][1]]]
     out = arms[k][0] == null ? held : ['if', arms[k][0], held, out]
@@ -131,7 +138,7 @@ const versionBody = (provide, max, ways, func, body, frame, params, scope) => {
     collectBindings(loop, at.inner)
     const answer = provide(loop, at)
     if (!answer) continue
-    parent[idx] = guarded(answer, loop)
+    parent[idx] = guarded(answer, loop, ways & BARE)
     // (the copies, and the loop as written where an arm's test may fail, in the place of one loop)
     size += own * (answer.arms.length - (answer.arms[answer.arms.length - 1][0] == null ? 1 : 0))
     if (done) walkAst(loop, { enter: (n) => { if (LOOPS.has(n[0])) done.add(n) } })

@@ -1,10 +1,11 @@
 // One driver for the plan's loop versions (plan/versions.js): the walk, the
 // loops it admits, the copy and the form a version takes are one for every
-// pass that copies a loop under a test.
+// pass that copies a loop under a test. A loop is versioned wherever it
+// stands: alone in an `if`'s arm, braced or not, as among other statements.
 import test from 'tst'
-import { is } from 'tst/assert.js'
-import { levels } from './_matrix.js'
-import { oracle, run } from './util.js'
+import { is, ok } from 'tst/assert.js'
+import { levels, onKernel } from './_matrix.js'
+import { funcWat, oracle, run, wat } from './util.js'
 
 // A loop under a label is the one its `continue` names: no test can stand in its place.
 // (unswitch-loops copied it, the label then on an `if`, and the speed tier failed to compile.)
@@ -24,5 +25,50 @@ test('loop versions: a loop under a label is left as written, the loops in it ve
   for (const optimize of levels(0, 2, 3, 'speed')) {
     const m = run(labeled, { optimize })
     for (const [n, flag] of [[5, 1], [5, 0], [0, 1], [9, true]]) is(m.f(n, flag), host.f(n, flag), `f(${n}, ${flag}) at ${optimize}`)
+  }
+})
+
+// a division by a name the loop never writes: the reciprocal's copy (plan/reciprocal-loops.js)
+const spell = (arm) => `export let f = (t, max) => { if (max > 0) ${arm}; return t[0] + t[t.length - 1] }`
+const FORMS = {
+  alone: spell('for (let i = 0; i < t.length; i++) t[i] /= max'),
+  braced: spell('{ for (let i = 0; i < t.length; i++) t[i] /= max }'),
+  listed: spell('{ let k = 1; for (let i = 0; i < t.length; i += k) t[i] /= max }'),
+}
+const DIVISORS = [4, 1024, 3, 0.5, -2, 0, NaN]
+const show = (xs) => Array.from(xs, x => Object.is(x, -0) ? '-0' : String(x)).join()
+
+test('loop versions: a loop alone in an arm answers as the host does, every spelling', () => {
+  for (const [form, src] of Object.entries(FORMS)) {
+    const host = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'speed')) {
+      const m = run(src, { optimize })
+      for (const w of DIVISORS) {
+        const a = new Float64Array([1, -0, 3.5, 1e308, -7]), b = new Float64Array(a)
+        is(show([m.f(a, w)]), show([host.f(b, w)]), `${form} by ${w} at ${optimize}`)
+        is(show(a), show(b), `${form}'s samples by ${w} at ${optimize}`)
+      }
+    }
+  }
+})
+
+// The loops of `f`, each with its divisions and products.
+const loops = (text) => {
+  const f = funcWat(text, 'f'), out = []
+  for (let at = f.indexOf('(loop'); at >= 0; at = f.indexOf('(loop', at + 1)) {
+    let depth = 0, end = at
+    do { const c = f[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth && end < f.length)
+    const body = f.slice(at, end)
+    out.push({ div: (body.match(/f64(x2)?\.div/g) || []).length, mul: (body.match(/f64(x2)?\.mul/g) || []).length })
+  }
+  return out
+}
+
+test('loop versions: a loop alone in an arm takes the copy a loop among statements takes', () => {
+  if (onKernel()) return
+  for (const [form, src] of Object.entries(FORMS)) {
+    const on = loops(wat(src, { optimize: 'speed' }))
+    ok(on.some(l => l.div === 0 && l.mul > 0), `${form}: a copy multiplies by the reciprocal and divides nowhere`)
+    ok(on.some(l => l.div > 0), `${form}: the loop as written divides, for the other divisors`)
   }
 })

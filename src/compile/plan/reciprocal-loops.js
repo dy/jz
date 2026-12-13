@@ -25,11 +25,10 @@
  * quotient made an integer (`(e / w) | 0`, `Math.floor(e / w)`) is an
  * integer division of words, or a seed of the counters loop-divmod.js steps.
  * A division in a nested loop belongs to that loop (versioned first, the walk
- * being post-order). Only a kernel loop is copied, one calling nothing but
- * Math (src/growth.js): a loop that calls spends its passes in the callees.
- * A loop with a closure in it, a loop another version left as written
- * (cold) and one too large to copy are left alone, as the loop-copying
- * passes leave them.
+ * being innermost first). Only a kernel loop is copied, one calling nothing
+ * but Math (src/growth.js): a loop that calls spends its passes in the
+ * callees. The walk, the loops it admits and the copies are plan/versions.js's,
+ * a copy of at most 800 nodes.
  *
  * A plan pass after the divisions by an invariant the counter's dividend
  * steps (loop-divmod.js): those are counters by then, the rest divide.
@@ -37,15 +36,11 @@
  * @module compile/plan/reciprocal-loops
  */
 import { ctx } from '../../ctx.js'
-import { T, some, numberGuard, walkAst } from '../../ast.js'
-import { frameNode } from '../../function.js'
+import { T, numberGuard, walkAst } from '../../ast.js'
 import { freshId } from '../../ir.js'
-import { cloneWithSubst } from '../../type.js'
-import { collectBindings, nodeSize } from './common.js'
-import { normalizeLoop, rewriteBlocks, closureMutatedVars, loopHazards } from '../loop-model.js'
-import { invalidateBodies } from '../analyze.js'
-import { invalidateProgramFactsCache } from '../program-facts.js'
+import { normalizeLoop, closureMutatedVars, loopHazards } from '../loop-model.js'
 import { kernelLoop } from '../../growth.js'
+import { BARE, copyLoop, versionLoops } from './versions.js'
 
 const MAX_SIZE = 800   // nodes a copy duplicates at most (plan/unswitch-loops.js's budget)
 const LOOPS = new Set(['for', 'while', 'do'])
@@ -68,49 +63,31 @@ const ownDivisions = (body, divisor, visit) => walkAst(body, { enter: (n, parent
   if (n[0] === '/' && n.length === 3 && typeof n[2] === 'string' && divisor(n[2]) && !intQuotient(parent)) visit(n)
 } })
 
-function tryVersion(stmt, M) {
+/** The loop's divisions by names it never writes (plan/versions.js): a copy multiplying by their reciprocals. */
+function reciprocals(stmt, at) {
   const L = normalizeLoop(stmt)
-  if (!L || stmt.cold || nodeSize(stmt) > MAX_SIZE) return null
   // (a loop that calls spends its passes in the callees: a kernel loop's alone is the divider's pace)
-  if (!kernelLoop(stmt)) return null
-  if (some(stmt, n => n[0] === '=>' || n[0] === 'yield' || n[0] === 'await')) return null
+  if (!L || !kernelLoop(stmt)) return null
   // what the loop declares holds a value of one pass (or of the loop's own init)
-  const inner = new Set()
-  collectBindings(stmt, inner)
-  const hz = loopHazards(M.cm, [';', L.body, L.cond ?? lit(0), ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
-  const divisor = (n) => M.locals.has(n) && !inner.has(n) && !ctx.funcs.names.has(n) && !hz.mutated(n)
+  const cm = at.memo ??= closureMutatedVars(at.frame)
+  const hz = loopHazards(cm, [';', L.body, L.cond ?? lit(0), ...(L.step ? [L.step] : []), ...(L.init ? [L.init] : [])])
+  const divisor = (n) => at.locals.has(n) && !at.inner.has(n) && !ctx.funcs.names.has(n) && !hz.mutated(n)
   const ws = []
   ownDivisions(L.body, divisor, (n) => { if (!ws.includes(n[2])) ws.push(n[2]) })
   if (L.cond) ownDivisions(L.cond, divisor, (n) => { if (!ws.includes(n[2])) ws.push(n[2]) })
   if (!ws.length) return null
 
-  // the copy: its declarations under names of its own, each division a product by the reciprocal
+  // the copy: each division a product by the reciprocal
   const id = freshId(ctx)
   const rcp = new Map(ws.map((w, k) => [w, `${T}rcp${id}_${k}`]))
-  const fast = cloneWithSubst(stmt, new Map(), new Map([...inner].map(n => [n, `${n}${T}rc${id}`])))
+  const fast = copyLoop(stmt, 'rc', at.inner)
   const fl = normalizeLoop(fast)
   const rewrite = (n) => { n[0] = n[0] === '/' ? '*' : '*='; n[2] = rcp.get(n[2]) }
   ownDivisions(fl.body, (n) => rcp.has(n), rewrite)
   if (fl.cond) ownDivisions(fl.cond, (n) => rcp.has(n), rewrite)
   const decl = ['const', ...ws.map(w => ['=', rcp.get(w), ['/', lit(1), w]])]
-  return [['if', and(ws.map(pow2)), ['{}', [';', decl, fast]], stmt]]
+  return { arms: [[and(ws.map(pow2)), [decl, fast]]] }
 }
 
 /** Version the loops of every function body (a plan pass: the summary reads the copies' fresh names). */
-export function reciprocalLoopDivisors() {
-  if (ctx.transform.optimize?.reciprocalDivisors === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const locals = new Set((func.sig?.params ?? []).map(p => p.name))
-    collectBindings(func.body, locals)
-    const M = { locals, cm: closureMutatedVars(frameNode(func)) }
-    const body = rewriteBlocks(func.body, stmt => tryVersion(stmt, M))
-    if (body === func.body) continue
-    invalidateProgramFactsCache(func.body)
-    invalidateBodies([func.body])
-    func.body = body
-    changed = true
-  }
-  return changed
-}
+export const reciprocalLoopDivisors = () => ctx.transform.optimize?.reciprocalDivisors !== false && versionLoops(reciprocals, MAX_SIZE, BARE)
