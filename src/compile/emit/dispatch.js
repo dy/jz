@@ -2223,6 +2223,8 @@ function holderFlag(target, kind, held = null) {
     return !isGlobal(target) ? null : reachOn() ? ROOT : flagToZero()
   }
   if (target == null || kind === SITE.ZERO) return flagToZero()
+  // (a binding held as its fields' locals, compile/analyze/body-facts.js: the store writes a local)
+  if (typeof target === 'string' && ctx.func.flatObjects?.has(target)) return null
   const fn = kind === SITE.ELEM ? '__esc_elem' : '__esc_val'
   inc(fn)
   const value = asF64(emit(target))

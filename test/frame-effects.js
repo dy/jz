@@ -129,6 +129,35 @@ export const m = (k) => { const box = { c: kept.c }; delete box.c[k]; return Obj
   }
 })
 
+// A store's site names its receiver, and one held as its fields' locals (a literal, a tuple call's
+// result, where nothing else names it) has no such name: the store writes a local and there is
+// no flag to lower. The module was refused ("'a' is not in scope") where the value stored could
+// be a pointer: a bare parameter below the level that proves it a Number.
+test('frame effects: a store into a binding held as its fields\' locals lowers no flag', () => {
+  const src = `const mka = () => [1, 2, 3, 4]
+const mko = () => ({ p: 1, q: 2 })
+const id = (v) => v
+export const st1 = (x) => { const a = mka(); a[0] = x; return 7 }
+export const st2 = (x) => { const a = mka(); a[0] = x; return a[0] + a[1] }
+export const st3 = (x) => { const a = [1, 2, 3, 4]; a[0] = x; return a[0] + a[3] }
+export const st4 = (x) => { const o = { p: 1, q: 2 }; o.p = x; return o.p + o.q }
+export const st5 = (x) => { const o = mko(); o.p = x; return o.p + o.q }
+export const st6 = (x) => { const o = { p: 1, q: 2 }; o['q'] = x; return o.p + o.q }
+export const st7 = (x) => { const a = mka(); a[1] = id(x); return a[1] }
+export const st8 = (x) => { const a = mka(); const y = [x, x]; a[2] = y; return a[2][1] + a[0] }
+export const st9 = (x) => { const o = { p: 1, q: 2 }; const y = { r: x }; o.p = y; return o.p.r + o.q }
+export const st10 = (x) => { const a = [1, 2, 3, 4]; let s = 0; for (let i = 0; i < 3; i++) { a[1] = x; s += a[1] + i } return s }
+export const st11 = (x) => { const a = mka(); a[0] = a[1] = x; return a[0] + a[1] }
+export const st12 = (x) => { const a = mka(); a[3] ??= x; a[0] ||= x; return a[3] + a[0] }
+export const st13 = (x) => { const a = mka(); a[0] += x; a[1]++; return a[0] + a[1] }
+export const st14 = (x) => { const o = { p: null, q: 2 }; o.p = [x]; return o.p[0] + o.q }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3)) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](3), want[name](3), `${name} at O${optimize}`)
+  }
+})
+
 test('frame effects: optional mutations retain grown collection storage', () => {
   for (const [init, method, args, size, read] of [
     ['new Set()', 'add', 'k', 'size', 'has(k)'],
