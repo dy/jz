@@ -8,7 +8,7 @@
  * (over any operands, or over Numbers and booleans, whose kinds the reader proves), which Math
  * calls are pure, and whether an expression runs no code at all.
  */
-import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS } from './ast.js'
+import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, callArgs } from './ast.js'
 import { ctx } from './ctx.js'
 import { COMPOUND_NUMERIC_OPS } from './kind-traits.js'
 import { K, tagOf, tagsOf, hasTag, bitOf, NUMBER_OPS } from './summary/kind.js'
@@ -103,6 +103,8 @@ export function runsConversion(view, node, beforeEmit = false) {
   if (!isArr(node) || (beforeEmit ? ctx.transform.userConversions === false : !ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number))) return false
   const op = node[0]
   if (CONVERTING_OPS.has(op)) { for (let i = 1; i < node.length; i++) if (!primitiveKind(view, node[i])) return true; return false }
+  // (a call of Math's converts each argument to a Number)
+  if (op === '()' && pureMath(node[1])) return callArgs(node).some(a => !primitiveKind(view, a))
   if ((op === '[]' || op === '?.[]') && node.length === 3) return !primitiveKind(view, node[2])   // ToPropertyKey
   if (op === 'delete') return node.length === 3 ? !primitiveKind(view, node[2])
     : node[1]?.[0] === '[]' && !primitiveKind(view, node[1][2])

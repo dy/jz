@@ -25,7 +25,7 @@ import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew
 import { emitArrayViewDef } from '../array-view.js'
 import { privateStringBuilder } from '../analyze-scans.js'
 import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
-import { isSideEffectFree } from './shared.js'
+import { isSideEffectFree, writesNothing } from './shared.js'
 import { stripCanon } from './arithmetic.js'
 import {
   addBoundedFaithful, addFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subRangeFitsI32,
@@ -43,6 +43,9 @@ const implicitEffect = (n, view) => {
   return false
 }
 const effectful = (n) => Array.isArray(n) && (!isSideEffectFree(n) || implicitEffect(n, ctx.summary?.at(ctx.func.current)))
+// An effect that may write what a reference beside it reads, its receiver's binding or a name of its key:
+// a call of Math's pure functions is none (`out[i] += Math.sin(ph)`, a key the plan wrote with `Math.imul`).
+const disturbs = (n) => Array.isArray(n) && (!writesNothing(n) || implicitEffect(n, ctx.summary?.at(ctx.func.current)))
 const NUMBER_KEY_OPS = new Set(['+', '-', '*', '/', '%', 'u+', 'u-', '~', '|', '&', '^', '<<', '>>', '>>>'])
 // These expressions cannot call user code or observe memory. Their private
 // operands keep the same values across the RHS, so saving the key adds no work.
@@ -146,20 +149,22 @@ function stagedReference(name, update = true, rhs) {
     if (!key && view) { view.alias(h, node, false); held.push(h) }
     return h
   }
-  // A key with an effect may reassign the receiver's binding: the receiver is
-  // taken first, whatever it is.
   const keyKind = name[0] === '[]' ? valTypeOf(name[2]) : null
   const coercingKey = update && name[0] === '[]' && (keyKind == null ||
     ![VAL.NUMBER, VAL.STRING, VAL.BOOL, VAL.BIGINT].includes(keyKind))
-  const rhsEffect = effectful(rhs) || !update && runsConversion(ctx.summary?.at(ctx.func.current), ['=', name, rhs], true)
-  const keyEffect = name[0] === '[]' && (coercingKey || effectful(name[2]) || rhsEffect)
+  const rhsEffect = disturbs(rhs) || !update && runsConversion(ctx.summary?.at(ctx.func.current), ['=', name, rhs], true)
+  // A key with an effect may reassign the receiver's binding: the receiver is
+  // taken first, whatever it is. A key with a call in it is held for the call's
+  // cost, whatever the call.
+  const keyDisturbs = name[0] === '[]' && (coercingKey || disturbs(name[2]))
+  const keyHeld = name[0] === '[]' && (keyDisturbs || rhsEffect || effectful(name[2]))
   // Read-modify-write uses the same container for GetValue and PutValue.
   // Even a syntactically plain field can invoke a host getter at runtime.
   // (the staging's own emits leave the write's expectation as they found it: the
   // store reads it next, and `(t[i++] = 1) > 0` takes the assignment's value)
   const expect = ctx.func._expect
-  const recv = stage(name[1], 'ref', keyEffect || rhsEffect || update && Array.isArray(name[1]))
-  const key = keyEffect ? stage(name[2], 'key', coercingKey || rhsEffect, coercingKey) : name[2]
+  const recv = stage(name[1], 'ref', keyDisturbs || rhsEffect || update && Array.isArray(name[1]))
+  const key = keyHeld ? stage(name[2], 'key', coercingKey || rhsEffect, coercingKey) : name[2]
   ctx.func._expect = expect
   if (writeback) (ctx.func.externalFieldRefs ??= new Map()).set(recv, writeback)
   return pre.length ? { ref: [name[0], recv, key], pre, held } : null

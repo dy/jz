@@ -150,3 +150,98 @@ test('field update: a receiver missing when the update runs throws a TypeError',
     for (const optimize of levels(0, 2, 3, 'speed')) is(attempt(run(src, { optimize })), attempt(oracle(src)), `${name} at ${optimize}`)
   }
 })
+
+// A loop is run as copies (the integral one, the one where a name holds a typed array): in each, a
+// module array not yet assigned is tested where the loop reaches it. The copy that runs where it is
+// missing read a staged receiver as present, and trapped out of bounds at the speed tier.
+const LOOPS = {
+  'an update a loop inlines, its key a product': `let ink, W = 0, H = 0
+export let dims = (w, h) => { W = w; H = h; return w }
+export let resize = (w, h) => { W = w; H = h; ink = new Float32Array(w * h); return w }
+const plot = (px, py, a) => { const ix = Math.floor(px), iy = Math.floor(py); if (ix >= 0 && ix < W && iy >= 0 && iy < H) ink[iy * W + ix] += a }
+export let f = (n, a) => { for (let i = 0; i < n; i++) plot(i * 0.5, i * 0.25, a); return 1 }
+export let sum = () => { let s = 0; for (let i = 0; i < ink.length; i++) s += ink[i]; return s }`,
+  'an update under a bound': `let ink, W = 0
+export let dims = (w, h) => { W = w; return w }
+export let resize = (w, h) => { W = w; ink = new Float32Array(w * h); return w }
+export let f = (n, a) => { for (let i = 0; i < n; i++) if (i < W) ink[i] += a; return 1 }
+export let sum = () => { let s = 0; for (let i = 0; i < ink.length; i++) s += ink[i]; return s }`,
+  'an array that starts as null': `let ink = null, W = 0
+export let dims = (w, h) => { W = w; return w }
+export let resize = (w, h) => { W = w; ink = new Float32Array(w * h); return w }
+export let f = (n, a) => { for (let i = 0; i < n; i++) if (i < W) ink[i] += a; return 1 }
+export let sum = () => { let s = 0; for (let i = 0; i < ink.length; i++) s += ink[i]; return s }`,
+  'two arrays, one read by the other\'s update': `let ink, out, W = 0
+export let dims = (w, h) => { W = w; return w }
+export let resize = (w, h) => { W = w; ink = new Float32Array(w * h); out = new Float32Array(w * h); return w }
+export let f = (n, a) => { for (let i = 0; i < n; i++) if (i < W) { ink[i] += a; out[i] -= ink[i] * 0.5 } return 1 }
+export let sum = () => { let s = 0; for (let i = 0; i < ink.length; i++) s += ink[i] + out[i]; return s }`,
+  'a store of a Math call\'s value': `let peak, W = 0
+const a = new Float64Array(64)
+export let dims = (w, h) => { W = w; for (let i = 0; i < 64; i++) a[i] = (i * 37 % 19) - 9; return w }
+export let resize = (w, h) => { W = w; peak = new Float64Array(w * h); return w }
+export let f = (n, g) => { for (let i = 0; i < n; i++) if (i < W) peak[i] = Math.max(peak[i], Math.abs(a[i]) * g); return 1 }
+export let sum = () => { let s = 0; for (let i = 0; i < peak.length; i++) s += peak[i]; return s }`,
+}
+const drive = (m) => {
+  const out = []
+  const step = (fn) => { try { out.push(String(fn())) } catch (e) { out.push(e instanceof TypeError ? 'TypeError' : e?.constructor?.name ?? 'thrown') } }
+  step(() => m.f(8, 1)); step(() => m.dims(4, 4)); step(() => m.f(8, 1)); step(() => m.resize(4, 4)); step(() => m.f(8, 1.5)); step(() => m.sum())
+  return out.join(', ')
+}
+
+test('field update: a loop\'s write through a module array not yet assigned throws a TypeError', () => {
+  for (const [name, src] of Object.entries(LOOPS)) {
+    const want = drive(oracle(src))
+    for (const optimize of levels(0, 2, true, 'speed')) is(drive(run(src, { optimize })), want, `${name} at ${optimize}`)
+  }
+})
+
+// A call of Math's pure functions writes nothing, so a reference beside one keeps its receiver's
+// name and what is proved of it (compile/emit/assignment.js stagedReference); its argument is
+// converted to a Number though, and an object's valueOf may replace the receiver: the reference
+// is then taken before the call, as the host takes it.
+const MATH_BESIDE = {
+  'a key: floor of an object whose valueOf replaces the receiver': `let a = [1, 2, 3]
+const keep = a, b = [10, 20, 30]
+const o = { valueOf() { a = b; return 1 } }
+export let f = () => { a[Math.floor(o)] += 5; return keep.join() + '|' + b.join() }`,
+  'a right side: abs of such an object': `let a = [1, 2, 3]
+const keep = a, b = [10, 20, 30]
+const o = { valueOf() { a = b; return 1 } }
+export let f = () => { a[1] += Math.abs(o); return keep.join() + '|' + b.join() }`,
+  'a plain store: max of such an object': `let a = [1, 2, 3]
+const keep = a, b = [10, 20, 30]
+const o = { valueOf() { a = b; return 7 } }
+export let f = () => { a[1] = Math.max(o, 2); return keep.join() + '|' + b.join() }`,
+  'a typed array, the right side replacing it': `let a = new Float64Array([1, 2, 3])
+const keep = a, b = new Float64Array([10, 20, 30])
+const o = { valueOf() { a = b; return 1 } }
+export let f = () => { a[1] += Math.abs(o); return keep.join() + '|' + b.join() }`,
+  'a typed array, a valueOf changing a name of the key': `let a = new Float64Array([1, 2, 3]), k = 0
+const o = { valueOf() { k = 2; return 1 } }
+export let f = () => { a[k] += Math.abs(o); a[Math.floor(o) + k] += 100; return a.join() + '|' + k }`,
+  'a field, the right side replacing the object': `let p = { x: 1 }
+const keep = p, q = { x: 10 }
+const o = { valueOf() { p = q; return 1 } }
+export let f = () => { p.x += Math.abs(o); return keep.x + '|' + q.x }`,
+}
+
+test('field update: a Math call that converts an object leaves the reference as it was taken', () => {
+  for (const [name, src] of Object.entries(MATH_BESIDE)) {
+    const want = oracle(src).f()
+    for (const optimize of levels(0, 2, 3, 'speed')) is(run(src, { optimize }).f(), want, `${name} at ${optimize}`)
+  }
+})
+
+test('field update: a store of a Math call\'s value keeps its receiver\'s name, and the loop its lanes', () => {
+  if (onKernel()) return
+  const src = `let peak
+const a = new Float64Array(64)
+export let reset = (n) => { peak = new Float64Array(n); for (let i = 0; i < 64; i++) a[i] = (i * 37 % 19) - 9; return n }
+export let f = (n) => { for (let i = 0; i < n; i++) peak[i] = Math.max(peak[i], Math.abs(a[i])); return peak[n - 1] }`
+  ok(count(funcWat(wat(src, { optimize: 'speed' }), 'f'), /f64x2\./g) > 0, 'the loop runs two lanes at a time')
+  const host = oracle(src), m = run(src, { optimize: 'speed' })
+  host.reset(48); m.reset(48)
+  for (const n of [1, 7, 16, 33, 48]) is(m.f(n), host.f(n), `the first ${n}`)
+})

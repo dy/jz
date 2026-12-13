@@ -7,6 +7,7 @@
 import { MUTATE_OPS, REFS_THROUGH_ARROWS, some, walkAst } from '../../ast.js'
 import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
+import { pureMath } from '../../evaluation-effects.js'
 import { dataDependentFlag, hasExpensiveOp, isPureIR, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType, repOf } from '../../reps.js'
@@ -166,12 +167,16 @@ export const foldOperandPure = (n) => typeof n === 'string' || !Array.isArray(n)
 // No writes, calls, closures or explicit throw. Loads, member reads and arithmetic
 // may still trap, so this does not prove an expression safe to speculate.
 const SIDE_EFFECT_OPS = new Set([...MUTATE_OPS, '()', '=>', 'throw', 'new', 'await', 'yield'])
-export const isSideEffectFree = (n) => {
+const effectFree = (n, math) => {
   if (!Array.isArray(n)) return true
-  if (typeof n[0] === 'string' && SIDE_EFFECT_OPS.has(n[0])) return false
-  for (let i = 1; i < n.length; i++) if (!isSideEffectFree(n[i])) return false
+  if (typeof n[0] === 'string' && SIDE_EFFECT_OPS.has(n[0]) && !(math && n[0] === '()' && pureMath(n[1]))) return false
+  for (let i = 1; i < n.length; i++) if (!effectFree(n[i], math)) return false
   return true
 }
+export const isSideEffectFree = (n) => effectFree(n, false)
+// The same, a call of Math's pure functions let through: its value costs a call to repeat, and
+// evaluating it writes nothing (the conversions of its arguments are evaluation-effects.js runsConversion's).
+export const writesNothing = (n) => effectFree(n, true)
 
 // The remainder of a non-negative word by a positive runtime word `m`: a dividend
 // below m is its own remainder, one below 2m its difference with m, and only
