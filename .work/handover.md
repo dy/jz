@@ -2647,3 +2647,14 @@ d83b60e28 s4d      guard facts in the walk (numbering.js CHECKED), forward-check
 ```
 
 Next: the motion of loads (forward-hops.js, licm.js's loads) as clients of the walk, S4's last part; then S5.
+
+## Branches of the land-s4e landing (2026-12-13)
+
+```
+4ccbe1fe6 s4e      the walk's memory across a loop (numbering.js loopWrites, the head), licm on its model,
+                   the offset snapshot's fix; the examples timed from their bytes (bench-pages.mjs, from
+                   the branch pages). Pushed as origin/probe/x/s4e. Deleted with its worktree, and pages.
+```
+
+Next: S5, one versioning driver with one budget, its first part the plan's loop copies under one driver;
+forward-hops.js stays S4's open item.

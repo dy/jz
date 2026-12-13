@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- At the size tier an array parameter's elements are read from where the array is after any call that may move an array: one the call was not handed kept the place it had at entry (`h(g, n)` reading `x[1]` past a `grow()` that pushed into `g` read the block the pushes left behind).
+- A loop keeps what no write in it may reach: a load in the loop of bytes loaded or stored before it reads that value, and the motion of loads out of a loop asks the same model (optimize/licm.js): a header read leaves a loop of float stores, decode-dsd's and decode-qoa's speed builds 24 and 26 bytes smaller.
 - A value a guarded arm stored or loaded is read again without a load under any later test of the same value, a pointer's forward-hop guard as well as an element's bound check: counting object keys in a Map with `get` then `set` runs two ops fewer a key.
 - Every runtime error whose message is fixed is an error code, nothing allocated where it is thrown (toFixed's digits, an invalid array length, a value not iterable, a nullish destructuring, instanceof's checks), and a catch decodes only the codes the program still raises: threecull's speed build is 947 bytes smaller.
 - A load of bytes a store wrote takes the stored value across an `if`, a block and a branch, and a store overwritten unread across them goes: threecull runs 5.25 ms where it ran 5.94 (a Xeon Platinum 8370C).
