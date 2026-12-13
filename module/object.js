@@ -34,6 +34,7 @@ import { isGlobal } from '../src/ir/vars.js'
 import { durableObjSnapNode, hasDurableReset } from './collection/durable.js'
 import { RECORD_HI } from './collection/record.js'
 import { recordsOn } from '../src/compile/array-records.js'
+import { runsOnce } from '../src/compile/flow-state.js'
 
 // An array's record (collection/record.js) enumerates as the dictionary of its
 // properties, made for the walk and dropped after it: `props` an i64 local.
@@ -203,25 +204,21 @@ export default (ctx) => {
     // must land at its named slot `schema.indexOf(name)` — a positional `slot = i`
     // store would scatter values into the wrong (or another field's) slots.
     const slotOf = schemaId === litId && schema.every((n, i) => n === names[i]) ? (i => i) : (i => schema.indexOf(names[i]))
-    // SOUNDNESS GATE: a static literal is ONE shared instance — every evaluation
-    // returns the same pointer. That is only faithful when the object is never
-    // mutated: `let mk = () => ({n:0,m:0}); mk().n++` must not bleed into the
-    // next mk(). writtenProps (program-facts) holds every property name ever
-    // written through ANY receiver — including expression receivers like
-    // `map.get(k).n++` that no alias analysis could attribute — so a literal
-    // whose schema intersects it allocates per-evaluation instead.
-    // Nor may one gain a key: a store of a new key on one instance
-    // (`a = mk(); a.extra = 5`) would show on every evaluation of the literal.
+    // SOUNDNESS GATE: a static literal is one instance, so it stands where the literal
+    // runs once (runsOnce: module scope, under no loop and in no inlined callback). One a
+    // function or a loop evaluates again is a new object each time: `mk() === mk()` is
+    // false, and a Set holds both.
+    // The segment is data nothing writes. writtenProps (program-facts) holds every
+    // property name ever written through ANY receiver (expression receivers like
+    // `map.get(k).n++`, which no alias analysis could attribute, with them), so a
+    // literal whose schema intersects it allocates instead.
+    // Nor may one gain a key (`a.extra = 5`).
     const neverWritten = names.every(n => !ctx.module.writtenProps?.has(n)) && !ctx.summary?.grownSchema?.(schemaId)
-    // `!shadow`: a computed-key write on the target (`o[k]=v`) mutates the object —
-    // a shared static instance would leak call N's writes into call N+1, so a
-    // literal a computed key can reach allocates fresh per evaluation (the
-    // runtime path below).
-    // A class instance (brand) is never one shared static instance: each `new` is its own identity.
-    // A host-visible literal inside a callable needs fresh storage. Top-level
-    // initialization outside loops runs once and can still use static data.
+    // `!shadow`: a computed-key write on the target (`o[k]=v`) mutates the object, so a
+    // literal a computed key can reach allocates (the runtime path below).
+    // A class instance (brand) is never static data: each `new` is its own identity.
     let emitted
-    if ((!ctx.summary?.hostSchema(schemaId) || (ctx.func.atModuleScope && !ctx.func.stack.length)) && !ctx.types.anyDelete && neverWritten && !shadow && !brand && values.length >= 2 && values.length === schema.length && !ctx.memory.shared) {
+    if (runsOnce() && !ctx.types.anyDelete && neverWritten && !shadow && !brand && values.length >= 2 && values.length === schema.length && !ctx.memory.shared) {
       // Static and runtime construction share the field storage contract:
       // a dynamically readable BigInt cannot become a static raw slot.
       emitted = values.map((v, i) => storedFieldValue(v, schemaId, names[i]))

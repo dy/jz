@@ -10,7 +10,7 @@ import { instantiate } from '../interop.js'
 import { onKernel, levels } from './_matrix.js'
 import parse from 'watr/parse'
 import { walkAst } from '../src/ast.js'
-import { jz, compile } from './util.js'
+import { jz, compile, oracle } from './util.js'
 
 const DSP = `const a = new Float64Array(64); const b = new Float64Array(64)
 export let f = (x) => {
@@ -100,6 +100,41 @@ test('static storage: a literal a module-level loop or callback runs is a fresh 
   const want = new Function(src.replace(/export /g, '') + '; return f')()()
   is(want, 0)
   for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(jz(src, { optimize }).exports.f(), want, `optimize ${optimize}`)
+})
+
+test('static storage: a record literal a function, a loop or a callback runs again is a new record each time', () => {
+  // One data segment for every evaluation made each evaluation the same record: equal to the last,
+  // one key of a Set or a Map, found by includes. Reference: ECMA-262, Object Initializer,
+  // Runtime Semantics: Evaluation (OrdinaryObjectCreate at each evaluation), and IsStrictlyEqual
+  // (two objects are equal where they are the same object); every answer is Node's.
+  const src = `const mk = () => ({ a: 0, b: 1 })
+    const mkn = () => ({ p: { q: 1, r: 2 }, s: 3 })
+    const mks = () => ({ s: 'x', t: 'y' })
+    export const same = () => mk() === mk()
+    export const differ = () => mk() !== mk()
+    export const loose = () => mk() == mk()
+    export const isSame = () => Object.is(mk(), mk())
+    export const inSet = (n) => { const s = new Set(); for (let i = 0; i < n; i++) s.add(mk()); return s.size }
+    export const inMap = (n) => { const m = new Map(); for (let i = 0; i < n; i++) m.set({ a: 0, b: 1 }, i); return m.size }
+    export const found = () => { const a = [mk(), mk()]; return a.indexOf(a[1]) + (a.includes(mk()) ? 10 : 0) }
+    export const nested = () => { const a = mkn(), b = mkn(); return (a === b ? 1 : 0) + (a.p === b.p ? 2 : 0) }
+    export const strs = () => mks() === mks()
+    export const inLoop = (n) => { const out = []; for (let i = 0; i < n; i++) out.push({ a: 0, b: 1 }); return (out[0] === out[1] ? 1 : 0) + (out[1] === out[2] ? 2 : 0) }
+    export const viaMap = () => { const out = [1, 2, 3].map(() => ({ a: 0, b: 1 })); return out[0] === out[2] }
+    export const self = () => { const a = mk(); return a === a }
+    export const reads = () => { const a = mk(), b = mk(); return a.a + b.b + mkn().p.r + mkn().s }
+    const top = [0, 1, 2].map(() => ({ a: 0, b: 1 }))
+    export const topSame = () => top[0] === top[1]
+    const once = { a: 0, b: 1 }
+    export const onceSame = () => once === once
+    const lp = []
+    for (let i = 0; i < 3; i++) lp.push({ a: 0, b: 1 })
+    export const lpSame = () => (lp[0] === lp[1] ? 1 : 0) + (lp[1] === lp[2] ? 2 : 0)`
+  const want = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](3), want[name](3), `${name} at ${optimize}`)
+  }
 })
 
 test('static storage: a rewritten typed global drops its declaration facts', () => {
