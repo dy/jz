@@ -3,7 +3,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, levels } from './_matrix.js'
-import { run, oracle, jz, compile } from './util.js'
+import { run, oracle, jz, compile, funcWat } from './util.js'
 import { parse, loopCount } from '../scripts/wat-probe.mjs'
 import { findFunc, preWatr } from './_optimizer.js'
 
@@ -325,4 +325,38 @@ test('string bounds: a callee cannot change the receiver or a captured index und
       for(const input of ['', 'a', 'a', 'xyz', '', 'z'])is(f(input),want(input),`O${level}, ${JSON.stringify(input)}: ${body}`)
     }
   }
+})
+
+test('an element of an array of typed arrays of one count bounds a read at a byte', () => {
+  // bench/decode-dsd's first stage: a byte indexes each of a channel's Float32Array tables.
+  // Every element made at 256 (summary elemShapes), the byte's hull is inside; one of
+  // another count, stored, pushed, spliced, filled or keyed in, keeps the read's test.
+  const prog = (make, after = '') => `const buf = new Uint8Array(64)
+const tables = ${make}
+${after}
+export let fill = () => { for (let i = 0; i < 64; i++) buf[i] = (i * 37 + 11) & 255
+  for (let t = 0; t < tables.length; t++) for (let j = 0; j < tables[t].length; j++) tables[t][j] = t + j / 256 }
+export let sum = () => { let s = 0
+  for (let k = 0; k < 64; k++) for (let i = 0; i < tables.length; i++) s += tables[i][buf[k]]
+  return s }`
+  const ONE = 'Array.from({ length: 3 }, () => new Float32Array(256))'
+  const cases = {
+    one: prog(ONE),
+    varying: prog('Array.from({ length: 3 }, (_, i) => new Float32Array(200 + i * 28))'),
+    stored: prog(ONE, 'tables[1] = new Float32Array(100)'),
+    pushed: prog(ONE, 'tables.push(new Float32Array(8))'),
+    spliced: prog(ONE, 'tables.splice(1, 1, new Float32Array(9))'),
+    literal: prog('[new Float32Array(256), new Float32Array(16)]'),
+    filled: prog(ONE, 'tables.fill(new Float32Array(4), 2)'),
+    keyed: prog(ONE, "tables['2'] = new Float32Array(3)"),
+    missing: prog(ONE, 'tables[1] = undefined'),
+  }
+  const result = (m) => { try { m.fill(); return String(m.sum()) } catch (e) { return 'throws ' + e.constructor.name } }
+  for (const [name, src] of Object.entries(cases)) {
+    const want = result(oracle(src))
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) is(result(run(src, { optimize })), want, `${name} at ${optimize}`)
+  }
+  const tests = (src) => (funcWat(compile(src, { optimize: 'size', wat: true }), 'sum').match(/i32\.lt_u/g) || []).length
+  is(tests(cases.one), 0, 'no read tests its index')
+  is(tests(cases.stored), 1, 'a table of another count keeps the test')
 })

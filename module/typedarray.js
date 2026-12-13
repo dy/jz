@@ -24,7 +24,7 @@ import { strHashLiteral, durableLenLogIR } from './collection.js'
 import { hasDurableReset } from './collection/durable.js'
 import { valTypeOf } from '../src/kind.js'
 import { K, TAGS, NULL_BITS, NUMBER, STRING, BIGINT, hasTag, tagOf, tagsOf, bitOf, typedElemKind } from '../src/summary/kind.js'
-import { typedIdxProven, typedIdxWhole, idxKey, exprType } from '../src/type.js'
+import { typedIdxProven, typedIdxWhole, heldElemLen, idxKey, exprType } from '../src/type.js'
 import { constIntExpr, intExprRange } from '../src/static.js'
 import { VAL, lookupValType, repOf, intCertainOf } from '../src/reps.js'
 import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS } from '../layout.js'
@@ -2458,7 +2458,7 @@ export default (ctx) => {
     // until an all-writers length lattice proves otherwise, never substitute
     // its declaration length into a guard.
     if (ctx.scope?.globals?.get(arr)?.mut && !ctx.func.locals?.has(arr)) return null
-    return ctx.func.typedLen?.get(arr) ?? ctx.scope?.globalTypedLen?.get(arr) ?? null
+    return ctx.func.typedLen?.get(arr) ?? ctx.scope?.globalTypedLen?.get(arr) ?? heldElemLen(arr)
   }
   const leanLen = (arr, et, isView) => {
     const staticLen = staticTypedLen(arr)

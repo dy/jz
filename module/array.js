@@ -1054,7 +1054,7 @@ export default (ctx) => {
         if (typedCtor) (ctx.func.localTypedElemsOverlay ||= new Map()).set(h, typedCtor)
       }
       const setup = direct ? [] : [['local.set', `$${h}`, source]]
-      let key = idx
+      let key = idx, keyHull = null
       if (nullable) {
         // GetV evaluates the key before rejecting the receiver, but converts
         // an object key only after that check. Keep the captured receiver and
@@ -1062,11 +1062,14 @@ export default (ctx) => {
         // or a literal computes nothing and stays in place (an i32 counter
         // then indexes as i32).
         if (!(typeof idx === 'string' || (Array.isArray(idx) && (idx[0] == null || idx[0] === 'str')))) {
-          key = temp('key')
+          // (a key of one hull of array indices, a byte a table is indexed by, keeps it in a word: the read's range proof sees it)
+          const hull = (r => r && r[0] >= 0 && r[1] <= 0x7fffffff ? r : null)(intExprRange(idx))
+          key = hull ? tempI32('key') : temp('key')
           const keyType = valTypeOf(idx)
           const presentNumber = isPresentNumber(ctx, idx)
-          setup.push(['local.set', `$${key}`, storedValue(idx)])
-          if (keyType) ctx.func.localValTypesOverlay.set(key, presentNumber ? NUMBER : keyType)
+          setup.push(['local.set', `$${key}`, hull ? asI32(emit(idx)) : storedValue(idx)])
+          if (hull) keyHull = new Map([[key, { val: VAL.NUMBER, rlo: hull[0], rhi: hull[1] }]])
+          else if (keyType) ctx.func.localValTypesOverlay.set(key, presentNumber ? NUMBER : keyType)
         }
         // A name a statement of this block already checked is present (dispatch.js
         // emitBlockBody); the block emitter holds a name checked here present past it.
@@ -1085,9 +1088,9 @@ export default (ctx) => {
       if (!direct) scope?.alias(h, arr, true)
       let result
       try {
-        result = direct
+        result = withRefinements(keyHull, key, () => direct
           ? withRefinements(new Map([[arr, { val: directArray ? VAL.ARRAY : VAL.TYPED, notNullish: true }]]), key, () => ctx.core.emit['[]'](arr, key, directArray ? node : null))
-          : ctx.core.emit['[]'](h, key, node)
+          : ctx.core.emit['[]'](h, key, node))
       } finally { if (!direct) scope?.unalias(h) }
       // (a word the read through the name answers stays one: an element of a dense array of words)
       const word = directArray && result?.type === 'i32'

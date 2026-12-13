@@ -105,6 +105,14 @@ export function typedIdxWhole(recv, idx, node = null) {
   return node != null && node[1] === recv && node[2] === idx && ip.has(node) || ip.has(idxKey(recv, idx))
 }
 
+/** The count of the typed array the emission temp `recv` holds where it holds an element of an
+ *  array whose every typed element has one count (`tables[i]`, past the read's own check:
+ *  module/array.js; summary elemTypedLenOf), else null. */
+export function heldElemLen(recv) {
+  const view = ctx.summary?.at(ctx.func.current), e = view?.heldExpr?.(recv)
+  return Array.isArray(e) && e[0] === '[]' && e.length === 3 ? view.elemTypedLenOf(e[1]) : null
+}
+
 /** `recv[idx]` provably within [0, recv.length) for a typed receiver — the gate the
  *  checked `.typed:[]` forms and the identity folds share. Proof classes:
  *  1. the canonical-loop structural pair (inBoundsArrIdx);
@@ -139,7 +147,7 @@ export function typedIdxProven(recv, idx, node = null) {
   const ip = intervalProvenIdx(ctx)
   if (ownNode && ip.has(node) || ip.has(idxKey(recv, idx))) return true
   const len = ctx.func.typedLen?.get(recv) ?? ctx.scope?.globalTypedLen?.get(recv)
-    ?? ctx.func.localReps?.get(recv)?.arrayLen ?? repOfGlobal(recv)?.arrayLen
+    ?? ctx.func.localReps?.get(recv)?.arrayLen ?? repOfGlobal(recv)?.arrayLen ?? heldElemLen(recv)
   if (len == null) return false
   // 7. refined-range proof: an i32-typed index whose closed hull (branch-local
   //    compare refinements ∩ ranged decl reps ∩ const chains) fits [0, len).

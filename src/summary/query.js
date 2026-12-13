@@ -23,7 +23,7 @@ const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'pr
 
 export function summaryQueries(facts, internal = false) {
   const { kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, joinedCalls,
-    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, elemNums, tuples, lens, stores, built, grown, short, unknown, builtLens, presentReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
+    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, presentReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
     schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, dynamicProps, builtinOwnProps, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored } = facts
   // The solver owns union-find compression; querying a root never writes it.
@@ -348,6 +348,14 @@ export function summaryQueries(facts, internal = false) {
       const only = present ? hasTag(elems[c], K.NUMBER) && (elems[c] & TAGS & ~(bitOf(K.NUMBER) | NULL_BITS)) === 0 : elems[c] === NUMBER
       return only && r && Number.isFinite(r.lo) ? r : null
     }
+    // The count of every typed array an element of the array `node` is (index.js `elemShapes`):
+    // a missing or nullish element is no array, and a read through it throws.
+    const elemTypedLenOf = (node) => {
+      const k = kindOfExpr(node)
+      if (tagOf(core(k)) !== K.ARRAY || paramOf(k) === UNKNOWN) return null
+      const c = cell(paramOf(k)), s = elemShapes?.[c]
+      return tagOf(core(elems[c])) === K.TYPED && s !== undefined && s.len >= 0 ? s.len : null
+    }
     const spreadSourceKind = (e, site) => canon(spreadSources.get(site) ?? kindOfExpr(e))
     // Only an unseen object literal needs a captured name builder. Keeping it
     // here avoids a closure environment on every ordinary expression query.
@@ -645,6 +653,9 @@ export function summaryQueries(facts, internal = false) {
         aliases.set(name, { e: null, present: false, key, prev: aliases.get(name) })
         return true
       },
+      elemTypedLenOf,
+      /** The expression the emission temp `name` holds (`alias`), else null. */
+      heldExpr: (name) => aliases.get(name)?.e ?? null,
       // (an alias nests: a temp an inner callback reads as its parameter reads as before once that callback is emitted)
       unalias: (name) => { const a = aliases.get(name); if (a?.prev) aliases.set(name, a.prev); else aliases.delete(name) },
       /** The name is present on the path being emitted (a guard proved it): its reads drop the nullish part. */

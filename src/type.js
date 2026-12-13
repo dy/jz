@@ -60,6 +60,6 @@ export {
 export { exprType, isUnsignedI32Expr, wholeKey, wholeOrMissKey } from './type/expr-type.js'
 export { cloneWithSubst } from './type/clone.js'
 export {
-  typedStaticLen, typedIdxProven, typedIdxWhole, SLOT_OPS, isCondExpr,
+  typedStaticLen, typedIdxProven, typedIdxWhole, heldElemLen, SLOT_OPS, isCondExpr,
 } from './type/loop-versioning.js'
 export { versionableTypedNest } from './type/loop-versioning-nest.js'
