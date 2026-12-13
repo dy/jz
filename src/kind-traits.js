@@ -19,6 +19,12 @@ export const COMPOUND_NUMERIC_OPS = new Set([
   '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>=', '>>>=',
 ])
 
+// Heap kinds whose ToPrimitive (default hint) is a string: an operand of one makes `+` a
+// concatenation. A kind that may carry a user's conversion method (CONVERTING_KINDS) joins them
+// where none may run (compile/emit/arithmetic.js stringishOperand).
+export const STRINGISH_KINDS = new Set([VAL.ARRAY, VAL.TYPED, VAL.MAP, VAL.SET, VAL.HASH, VAL.DATE, VAL.CLOSURE, VAL.BUFFER, VAL.REGEX])
+export const CONVERTING_KINDS = new Set([VAL.OBJECT, VAL.HASH, VAL.DATE])
+
 const STRING_METHODS = new Set([
   'toUpperCase', 'toLowerCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd',
   'repeat', 'padStart', 'padEnd', 'replace', 'replaceAll', 'charAt', 'substring',

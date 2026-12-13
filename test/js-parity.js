@@ -93,6 +93,17 @@ test('parity: ToPrimitive on + with heap operands', () => {
     ['string + true', '() => "a" + true'],
     ['null + 1', '() => null + 1'],
   ])
+  // a sum of heap values is a string where it is an operand in its turn: joined, measured, converted
+  for (const optimize of levels(0, 2, 'speed')) parity([
+    ['([] + []) + 1', '() => ([] + []) + 1'],
+    ['([1] + [2]) + 3', '() => ([1] + [2]) + 3'],
+    ['([1] + [2]) * 2', '() => ([1] + [2]) * 2'],
+    ['([7] + [8]) - 1', '() => ([7] + [8]) - 1'],
+    ['(typed + array) + 4', '() => (new Uint8Array([1, 2]) + [3]) + 4'],
+    ['a sum and its length', '() => { const s = [4] + [5]; return s + s.length }'],
+    ['(map + set).length', '() => (new Map() + new Set()).length'],
+    ['typeof ([1] + 2)', '() => typeof ([1] + 2)'],
+  ], { optimize })
   const fn = 'const g = (a, b) => a + b; export let f = (k) => k === 0 ? g([1], [2]) : k === 1 ? g([1], 1) : k === 2 ? g({ a: 1 }, "") : k === 3 ? g("a", true) : k === 4 ? g(true, 2) : g(null, 1)'
   for (const k of [0, 1, 2, 3, 4, 5]) agree(fn, 'f', [k])
   agree('class V { constructor(x) { this.x = x } valueOf() { return this.x * 2 } } export let f = () => new V(3) + 1', 'f')

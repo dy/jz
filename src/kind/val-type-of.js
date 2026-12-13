@@ -23,7 +23,7 @@ import { ctx, registerResetHook } from '../ctx.js'
 import { VAL, lookupValType, repOf, mayBeUndefined } from '../reps.js'
 import { intLiteralValue, staticIndexKey, typedCtorRawOf } from '../static.js'
 import {
-  BOOL_OPS, NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS, COMPOUND_NUMERIC_OPS,
+  BOOL_OPS, NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS, COMPOUND_NUMERIC_OPS, STRINGISH_KINDS, CONVERTING_KINDS,
   calleeValType, methodValType, propValType, typedCtorElemValType,
 } from '../kind-traits.js'
 import { summaryTypedCtor, typedStorageCtorFromContext } from '../typed-context.js'
@@ -557,7 +557,10 @@ VT['+'] = (args) => {
     return ta === VAL.STRING && !stringMayMiss(args[0]) || tb === VAL.STRING && !stringMayMiss(args[1]) ? VAL.STRING : null
   // Object coercion can produce a string, number or BigInt. Consumers such
   // as String() must inspect the result rather than assume a numeric carrier.
-  if (ta === VAL.OBJECT || tb === VAL.OBJECT) return null
+  if (CONVERTING_KINDS.has(ta) || CONVERTING_KINDS.has(tb)) return null
+  // Any other heap value joins as text, whatever stands beside it: an array, a typed array, a
+  // Map, a function (`[] + []` is '', `[1] + 2` is '12').
+  if (STRINGISH_KINDS.has(ta) || STRINGISH_KINDS.has(tb)) return VAL.STRING
   // Beside a BigInt, a side that may be a string joins it as text: the sum is
   // the run's to decide, the emitter's generic one (compile/emit/bigint.js joinsBigint).
   if (ta === VAL.BIGINT && tb === VAL.BIGINT) return VAL.BIGINT

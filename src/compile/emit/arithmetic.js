@@ -9,6 +9,7 @@ import { asF64, asI32, asI64, block64, coerceAtomsToNum, coerceNullishToNum, def
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
 import { censusMaybeUndefined, censusMaybeUndefinedKind, isPresentNumber, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
+import { STRINGISH_KINDS, CONVERTING_KINDS } from '../../kind-traits.js'
 import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
 import { NUMBER as NUMBER_NUMS, nrBinary, nrPoint, nrReals } from '../../summary/num-range.js'
 import { K, core, hasTag, tagsOf, tagOf, paramOf, UNKNOWN, typedAux, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
@@ -328,9 +329,6 @@ const mayBeString = (node) => {
   return hasTag(k, K.STRING) || tagsOf(k) === 0
 }
 
-// Heap kinds whose ToPrimitive (default hint) is a string: an operand of one
-// makes `+` a concatenation. OBJECT joins them unless a user primitive-conversion method may run.
-const STRINGISH_KINDS = new Set([VAL.ARRAY, VAL.TYPED, VAL.MAP, VAL.SET, VAL.HASH, VAL.DATE, VAL.CLOSURE, VAL.BUFFER, VAL.REGEX])
 // Whether an OBJECT operand may reach a user conversion method: its schema slot or class
 // method, or its getter, or a dynamic write the program makes somewhere. Only possible when
 // the ToPrimitive prelude exists (compile/emit/to-primitive.js).
@@ -343,9 +341,9 @@ const objectMayPrimitiveMethod = (node) => {
   return TO_PRIMITIVE_METHODS.some(name => [name, name + ACCESSOR_GET].some(slot =>
     ctx.schema.list[sid]?.includes(slot) || methods?.has(slot)) || ctx.summary.memberMayBeOwn(name))
 }
-const stringishOperand = (vt, n) => vt != null && ((vt === VAL.OBJECT || vt === VAL.HASH || vt === VAL.DATE)
-  ? !objectMayPrimitiveMethod(n) : STRINGISH_KINDS.has(vt))
-const dynamicObjectOperand = (vt, n) => (vt === VAL.OBJECT || vt === VAL.HASH || vt === VAL.DATE) && objectMayPrimitiveMethod(n)
+// (kind-traits.js STRINGISH_KINDS: the heap kinds that join as text)
+const stringishOperand = (vt, n) => vt != null && (CONVERTING_KINDS.has(vt) ? !objectMayPrimitiveMethod(n) : STRINGISH_KINDS.has(vt))
+const dynamicObjectOperand = (vt, n) => CONVERTING_KINDS.has(vt) && objectMayPrimitiveMethod(n)
 
 // Whether `node` may evaluate to a missing value: a binding the summary lets be
 // absent or nullish, or an expression whose kind carries either.
