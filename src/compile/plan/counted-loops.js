@@ -46,7 +46,8 @@ import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
 import { includeModule } from '../../autoload.js'
 import { cloneWithSubst } from '../../type.js'
-import { optimizing, nodeSize, collectBindings, landing } from './common.js'
+import { optimizing, nodeSize, landing } from './common.js'
+import { copyLoop, versionLoops } from './versions.js'
 import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { bindingNumbers } from '../../type/interval-proof.js'
 import { K, NUMBER, core, tagOf } from '../../summary/kind.js'
@@ -195,30 +196,27 @@ const walkTest = (test, body) => {
  * scan a cellular automaton runs left and right on alternate rows keeps its
  * cursor, and the index of every cell, in words.
  */
-function unitWalk(node, parent, idx, locals, captured) {
+function unitWalk(node, at) {
+  if (node[0] !== 'while' || node.length !== 3) return null
   const [, test, body] = node
   const w = walkTest(test, body)
-  if (!w) return false
+  if (!w) return null
   const { x, e, by, sign } = w
-  const stable = (n) => typeof n === 'string' && locals.has(n) && !captured.has(n) && !ctx.funcs.names.has(n)
-  if (!stable(x) || !(isInt(e) || stable(e) && !writes(body, e))) return false
-  if (typeof by === 'string' && (!stable(by) || by === e || writes(body, by))) return false
-  // (a jump to a label outside leaves the copy; a closure may write what the guard read)
-  if (some(body, n => n[0] === '=>' || n[0] === 'label' || n[0] === 'yield' || n[0] === 'await' ||
-    (n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string')) return false
+  const stable = (n) => typeof n === 'string' && at.locals.has(n) && !at.captured.has(n) && !ctx.funcs.names.has(n)
+  if (!stable(x) || !(isInt(e) || stable(e) && !writes(body, e))) return null
+  if (typeof by === 'string' && (!stable(by) || by === e || writes(body, by))) return null
+  // (a jump to a label outside leaves the copy)
+  if (some(body, n => (n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string')) return null
   // (a cursor read as a key, or through a name that is: the copy's words pay there)
-  if (!some(body, n => n[0] === '[]' && n.length === 3)) return false
+  if (!some(body, n => n[0] === '[]' && n.length === 3)) return null
   const ways = typeof by === 'string' ? [1, -1] : [by]
   // under the test the cursor and the end are integers, Numbers by the first conjuncts
   const ints = [numberGuard(x), ['===', x, call('math.floor', x)]]
   if (!isInt(e)) ints.push(numberGuard(e), ['===', e, call('math.floor', e)])
   includeModule('math')
-  const inner = new Set()
-  collectBindings(body, inner)
   const copy = (k) => {
     // the copy's own declarations, fresh; the step a literal, written downward as a subtraction
-    const own = new Map([...inner].map(n => [n, `${n}${T}uw${freshId(ctx)}`]))
-    const out = cloneWithSubst(body, new Map(), own)
+    const out = copyLoop(node, 'uw', at.inner)[2]
     // (a step by the name, `x += dx` or `x = x - dx`, is the unit step, `++x` or `--x`, in the
     // one loop form (src/normalize.js): the value it leaves the same; a literal step stays as written)
     const step = (n) => {
@@ -229,40 +227,15 @@ function unitWalk(node, parent, idx, locals, captured) {
     }
     return ['while', [k > 0 ? '<' : '>', x, cloneNode(e)], step(out)]
   }
-  let out = node
   // (the name's value `v`, the cursor's way `v · sign`)
-  for (const v of ways.reverse()) {
+  return { arms: ways.map(v => {
     const k = v * sign
     const conj = [...(typeof by === 'string' ? [['===', by, lit(v)]] : []), ...ints.map(cloneNode), [k > 0 ? '<=' : '>=', x, cloneNode(e)]]
-    out = ['if', conj.reduce((l, r) => ['&&', l, r]), ['{}', [';', copy(k)]], ['{}', [';', out]]]
-  }
-  parent[idx] = out
-  return true
+    return [conj.reduce((l, r) => ['&&', l, r]), [copy(k)]]
+  }) }
 }
 
-export const unitWalks = () => {
-  const cfg = ctx.transform.optimize
-  if (!cfg || !cfg.countedLoops) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const captured = closureCensus(frameNode(func)).mentioned
-    const locals = new Set((func.sig?.params ?? []).map(p => p.name))
-    collectBindings(func.body, locals)
-    const loops = []
-    walkAst(func.body, { enter: (node, parent, idx) => {
-      if (node[0] === '=>') return false
-      if (node[0] === 'while' && node.length === 3 && parent && parent[0] !== 'label') loops.push([node, parent, idx])
-    } })
-    let size = nodeSize(func.body)
-    for (const [node, parent, idx] of loops.reverse()) {
-      if (size > SOURCE_FULL && !kernelLoop(node)) continue
-      if (parent[idx] !== node || nodeSize(node) > MAX_WALK) continue
-      if (unitWalk(node, parent, idx, locals, captured)) { size += 2 * nodeSize(node); changed = true }
-    }
-  }
-  return changed
-}
+export const unitWalks = () => !!ctx.transform.optimize?.countedLoops && versionLoops(unitWalk, MAX_WALK)
 
 // ── counted loops ───────────────────────────────────────────────────────────
 
