@@ -44,11 +44,10 @@
  *   as written a block of its own. A loop as written in a statement list is
  *   one every later pass reaches as it reaches any loop. With `BARE` the loop
  *   as written stands alone as the last `else`, the form reciprocal-loops and
- *   loop-divmod built before this driver: the code emitted for the two forms
- *   differs after the plan (upfirdn's speed build grows 2325 bytes where
- *   loop-divmod's loop as written is braced, dithering's 2964 where the unit
- *   walks' is bare), by a cause not yet found, so each provider keeps the form
- *   it had until it is.
+ *   loop-divmod built before this driver. The two forms still compile apart
+ *   after the plan (braced, these two move pcmconvert's builds, 2555 bytes at
+ *   speed and 19 at size; bare, the unit walks' dithering grows 2964), by a
+ *   cause not yet traced, so each provider keeps the form it had until it is.
  * - The bookkeeping: a function it rewrote has its body facts and its program
  *   facts' cache dropped (the summary is the sweep's to take again, where
  *   the copies' kinds are new: plan/index.js).

@@ -278,6 +278,8 @@ export const unrollRecurrences = () => sweepFuncs(pairRecurrence)
 const hasBreak = (n) => some(n, node => node[0] === 'break')
 function tryUnrollScalarChain(stmt, cm) {
   const DBG = typeof process !== 'undefined' && process.env?.JZ_DBG_USC
+  // (a loop a version left as written runs cold: no pair of it)
+  if (!isArr(stmt) || stmt.cold) return null
   const L = normalizeLoop(stmt)
   if (!L || L.kind !== 'for') { if (DBG && isArr(stmt) && (stmt[0] === 'for' || stmt[0] === 'while')) console.error('[usc] not-for', stmt[0]); return null }
   // a single-statement body arrives bare (`for (…) c = …`) — normalize to a list

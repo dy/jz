@@ -28,6 +28,31 @@ test('loop versions: a loop under a label is left as written, the loops in it ve
   }
 })
 
+// A loop a version left as written runs cold, where the version's test failed: the passes
+// after the plan leave it as written. (The scalar-chain pair, compile/loop-recurrence.js,
+// rewrote integral-loops' loop as written and took its mark off; the emitter then versioned
+// it as a hot loop, one loop more in f.)
+const CHAINS = {
+  xor: `export let f = (t, n) => { let c = 0; for (let i = 0; i < n; i++) c = t[(c ^ i) & 255]; return c }`,
+  crc: `export let f = (t, n) => { let c = 0; for (let i = 0; i < n; i++) c = t[(c + t[i]) & 255] ^ (c >>> 8); return c }`,
+}
+const loopsOf = (text) => (funcWat(text, 'f').match(/\(loop/g) || []).length
+
+test('loop versions: a loop a version left as written is not paired after the plan', () => {
+  for (const [name, src] of Object.entries(CHAINS)) {
+    const host = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'speed')) {
+      const m = run(src, { optimize })
+      for (const n of [0, 1, 7, 256, 1000]) {
+        const t = new Int32Array(256).map((_, k) => (k * 2654435761) | 0)
+        is(m.f(t, n), host.f(new Int32Array(t), n), `${name}: f(t, ${n}) at ${optimize}`)
+      }
+    }
+    if (onKernel()) continue
+    is(loopsOf(wat(src, { optimize: 'speed' })), loopsOf(wat(src, { optimize: { level: 'speed', unrollScalarChain: false } })), `${name}: the loop as written stays one loop`)
+  }
+})
+
 // a division by a name the loop never writes: the reciprocal's copy (plan/reciprocal-loops.js)
 const spell = (arm) => `export let f = (t, max) => { if (max > 0) ${arm}; return t[0] + t[t.length - 1] }`
 const FORMS = {
