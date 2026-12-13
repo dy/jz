@@ -84,12 +84,19 @@ const subscriptSite = (n, root, consts, parent, steps) => {
   return { key: keyOf(lin), deps: [...deps].map(root) }
 }
 const GATHERED = { gathered: true }
-// (the locals `n` writes)
-const writesIn = (n, out = new Set()) => {
-  if (!isArr(n)) return out
-  if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') out.add(n[1])
-  for (let i = 1; i < n.length; i++) writesIn(n[i], out)
+// (the locals `n` writes, each block's, loop's, if's and handler's kept in `memo`: a nest of them is walked once; a
+// local a join sets behind the walk (STORED's) is one no read before the set names)
+const NEST = new Set(['block', 'loop', 'if', 'try', 'try_table'])
+const writesIn = (n, memo) => {
+  let out = memo.get(n)
+  if (!out) { memo.set(n, out = new Set()); for (let i = 1; i < n.length; i++) writesTo(n[i], memo, out) }
   return out
+}
+const writesTo = (n, memo, out) => {
+  if (!isArr(n)) return
+  if (NEST.has(n[0])) { for (const w of writesIn(n, memo)) out.add(w); return }
+  if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') out.add(n[1])
+  for (let i = 1; i < n.length; i++) writesTo(n[i], memo, out)
 }
 // The kinds of value, as the uses ask: `site(node, root)` names a node { key, deps, load? } or null.
 // the tag bits of a box, which never change for a given box, named by the local that holds the box
@@ -145,8 +152,8 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   const consts = kind.consts ? constLocals(fn, bodyStart) : null
   let shared = 0, did = false
   // the loops the walk is in, each with the locals it writes once asked
-  const loops = []
-  const steps = (atom) => { const l = loops[loops.length - 1]; return !!l && atom.startsWith('l:') && (l.writes ??= writesIn(l.node)).has(atom.slice(2)) }
+  const loops = [], memo = new WeakMap(), writes = (n) => writesIn(n, memo)
+  const steps = (atom) => { const l = loops[loops.length - 1]; return !!l && atom.startsWith('l:') && (l.writes ??= writes(l.node)).has(atom.slice(2)) }
   const meet = (a, b, same) => { if (!a || !b) return new Map(a ?? b ?? []); const m = new Map(); for (const [k, v] of a) { const w = b.get(k); if (w !== undefined && (same ? same(v, w) : w === v)) m.set(k, v) } return m }
   const clear = () => { open = new Map(); alias = new Map(); if (held) held = new Map() }
   const wrote = (name) => {
@@ -196,19 +203,19 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       open = meet(ends[0][0], ends[1][0]); alias = meet(ends[0][1], ends[1][1])
       if (held) held = meet(ends[0][2], ends[1][2], sameConst)
       mem?.meet(ends[0][3], ends[1][3], beforeMem)
-      if (leftTo(n)) { clear(); mem?.clear(writesIn(n)) }
+      if (leftTo(n)) { clear(); mem?.clear(writes(n)) }
       return
     }
     if (op === 'block') {
       for (let i = 1; i < n.length; i++) walk(n[i], n, i)
       // (a branch to the block's end may come from before a run's first site)
-      if (leftTo(n)) { clear(); mem?.clear(writesIn(n)) }
+      if (leftTo(n)) { clear(); mem?.clear(writes(n)) }
       return
     }
     if (op === 'loop' || op === 'try' || op === 'try_table' || typeof op === 'string' && op.startsWith('catch') || op === 'delegate') {
-      const loop = op === 'loop' ? { node: n, writes: held || mem ? writesIn(n) : null } : null
+      const loop = op === 'loop' ? { node: n, writes: held || mem ? writes(n) : null } : null
       const kept = loop && held ? [...held].filter(e => !loop.writes.has(e[0])) : null
-      const changed = mem && (loop ? loop.writes : writesIn(n))
+      const changed = mem && (loop ? loop.writes : writes(n))
       clear(); mem?.clear(changed)
       if (kept) held = new Map(kept)
       if (loop) loops.push(loop)
@@ -290,7 +297,15 @@ const slotOf = (a, op) => a.key == null ? null : `${a.key}|${a.at}|${op}`
 // (a branch out of straight code: what is pending may be read where it goes)
 const OUT = new Set(['br', 'br_if', 'br_table', 'return', 'throw', 'throw_ref', 'rethrow'])
 // (what may write any memory: every slot is forgotten and every pending store read)
-const ANY = /^(?:call_indirect|call_ref|return_call(?:_indirect|_ref)?|memory\.(?:copy|fill|init|grow)|.*\.atomic\..*)$/
+const ANY = new Set(['call_indirect', 'call_ref', 'return_call', 'return_call_indirect', 'return_call_ref', 'memory.copy', 'memory.fill', 'memory.init', 'memory.grow'])
+// (what an op is to the walk's memory, by its name, asked once a name)
+const MEM_OPS = new Map()
+const memOp = (op) => {
+  let k = MEM_OPS.get(op)
+  if (k === undefined) MEM_OPS.set(op, k = ANY.has(op) || op.includes('.atomic.') ? 'any' : op.includes('.load') ? 'load' : STORE.test(op) ? 'store' :
+    op.includes('.store') ? 'lane' : op === 'call' || op === 'global.set' ? op : OUT.has(op) ? 'out' : '')
+  return k
+}
 
 // A table of slots, found by what a write ends. A store ends, of the slots on its own sum,
 // those its bytes overlap, found by their offsets; of every other, those mayAlias says it
@@ -497,14 +512,15 @@ const memory = (fn, bodyStart, fx, root, runs) => {
       }
     },
     op: (n, parent, idx, shared) => {
-      const op = n[0]
-      if (ANY.test(op)) { if (!op.startsWith('memory.')) setGlobal(null); return forgetAll() }
-      if (op.includes('.load')) return load(n, parent, idx, shared)
-      if (STORE.test(op)) return store(n, parent, shared)
-      if (op.includes('.store')) return forgetAll()
-      if (op === 'call') return call(n[1])
-      if (op === 'global.set') return setGlobal(n[1])
-      if (OUT.has(op)) readAll()
+      const k = memOp(n[0])
+      if (!k) return
+      if (k === 'any') { if (!n[0].startsWith('memory.')) setGlobal(null); return forgetAll() }
+      if (k === 'load') return load(n, parent, idx, shared)
+      if (k === 'store') return store(n, parent, shared)
+      if (k === 'lane') return forgetAll()
+      if (k === 'call') return call(n[1])
+      if (k === 'global.set') return setGlobal(n[1])
+      readAll()
     },
     // the function's end reads what is pending; a store overwritten and never read goes, whole, or
     // leaving its operands' tees behind where something reads them
