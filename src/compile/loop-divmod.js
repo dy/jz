@@ -27,20 +27,16 @@
 //
 // The copy runs under an entry guard: a positive int32 divisor, int32 dividend
 // operands (none -0), a dividend that stays an int32 over the counter's range.
-// Other inputs run the loop as written, marked cold. A loop with a closure or
-// a `continue` in it is left alone, as is one whose counter, divisor or operands
-// the loop (or any closure of the function) writes. A plan pass ahead of the
-// integral copies: they read the copy's counters, the summary its fresh names.
+// Other inputs run the loop as written, marked cold. A loop with a `continue` in
+// it is left alone, as is one whose counter, divisor or operands the loop (or any
+// closure of the function) writes. The walk, the loops it admits and the copy's
+// names are plan/versions.js's, a copy of at most 800 nodes. A plan pass ahead of
+// the integral copies: they read the copy's counters, the summary its fresh names.
 
-import { litN, loopLitVal, normalizeLoop, rewriteBlocks, freshLoopId, soleUnitInc, unitIncVar, loopHazards, closureMutatedVars } from './loop-model.js'
+import { litN, loopLitVal, normalizeLoop, freshLoopId, soleUnitInc, unitIncVar, loopHazards, closureMutatedVars } from './loop-model.js'
 import { T, some, numberGuard, walkAst, nodeEqual } from '../ast.js'
 import { ctx } from '../ctx.js'
-import { frameNode } from '../function.js'
-import { freshId } from '../ir.js'
-import { cloneWithSubst } from '../type.js'
-import { collectBindings, nodeSize } from './plan/common.js'
-import { invalidateBodies } from './analyze.js'
-import { invalidateProgramFactsCache } from './program-facts.js'
+import { BARE, coldLoops, copyLoop, versionLoops } from './plan/versions.js'
 import { includeModule } from '../autoload.js'
 import { NUMBER_OPERATORS, opsBut } from '../evaluation-effects.js'
 
@@ -228,11 +224,10 @@ function initNames(init) {
   return out
 }
 
-function tryReduce(stmt, cm) {
+function reduce(stmt, at) {
   const L = normalizeLoop(stmt)
-  // (a loop too large to copy twice keeps its divisions, as the loop-copying passes leave it)
-  if (!L || nodeSize(stmt) > MAX_SIZE) return null
-  const M = loopModel(L, cm)
+  if (!L) return null
+  const M = loopModel(L, at.memo ??= closureMutatedVars(at.frame))
   if (!M) return null
   // The guard runs before the loop: a name a `for` init declares or assigns reads there as its
   // initializer where that is a literal or a name from outside the init, else not at all.
@@ -313,28 +308,10 @@ function tryReduce(stmt, cm) {
   // (a `for` keeps its header as written, the form its counter's range is read from:
   // the seeds go before it, from the counter's entry value, the steps end its body)
   const b = afterInc.length ? [';', ...body.slice(1, M.ivIdx + 1), ...afterInc, ...body.slice(M.ivIdx + 1)] : steps.length ? [...body, ...steps] : body
-  let fast = [';', ...(seeds.length ? [['let', ...seeds]] : []), ...(stride ?? [L.kind === 'while' ? ['while', L.cond, b] : ['for', L.init, L.cond, L.step, b]])]
-  const own = new Set()
-  collectBindings(fast, own)
-  fast = cloneWithSubst(fast, new Map(), new Map([...own].map(n => [n, `${n}${T}dm${freshId(ctx)}`])))
-  // (the loop as written runs for the values the guard rejects: cold, with every loop in it)
-  walkAst(stmt, { enter: (n) => { if (n[0] === '=>') return false; if (n[0] === 'for' || n[0] === 'while' || n[0] === 'do') { n.cold = true; const b = n[n[0] === 'for' ? 4 : n[0] === 'while' ? 2 : 1]; if (Array.isArray(b)) b.cold = true } } })
-  return [['if', and(tests), ['{}', fast], stmt]]
+  const fast = [';', ...(seeds.length ? [['let', ...seeds]] : []), ...(stride ?? [L.kind === 'while' ? ['while', L.cond, b] : ['for', L.init, L.cond, L.step, b]])]
+  coldLoops(stmt)
+  return { arms: [[and(tests), copyLoop(fast, 'dm').slice(1)]] }
 }
 
 /** Strength-reduce the loops of every function body (a plan pass: the summary reads the copies' fresh names). */
-export function strengthReduceLoopDivMod() {
-  if (ctx.transform.optimize?.loopIVDivMod === false) return false
-  let changed = false
-  for (const func of ctx.funcs.list) {
-    if (func.raw || !func.body) continue
-    const cm = closureMutatedVars(frameNode(func))
-    const body = rewriteBlocks(func.body, stmt => tryReduce(stmt, cm))
-    if (body === func.body) continue
-    invalidateProgramFactsCache(func.body)
-    invalidateBodies([func.body])
-    func.body = body
-    changed = true
-  }
-  return changed
-}
+export const strengthReduceLoopDivMod = () => ctx.transform.optimize?.loopIVDivMod !== false && versionLoops(reduce, MAX_SIZE, BARE)
