@@ -2,7 +2,7 @@
 // loop (optimize/typed-decode.js): its float accesses load and store directly,
 // every other answer stays the runtime helper's.
 import test from 'tst'
-import { ok } from 'tst/assert.js'
+import { ok, is } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { funcWat, oracle, wat, jz } from './util.js'
 
@@ -115,4 +115,13 @@ test('typed decode: the loop holds a direct access beside each helper call', () 
   const body = funcWat(text, 'f$exp', 'f')
   ok(/\$__utd\d+/.test(body), 'receivers decoded into locals')
   ok(/f32\.store/.test(body) && /f64\.store/.test(body), 'a store of each float width')
+})
+
+test('typed decode: a direct load only arithmetic reads takes no canon', () => {
+  if (belowOpt(3)) return
+  // (a load gives the one NaN for any NaN where its value leaves, as the helper does,
+  // test/nan-payload.js; a product reads every NaN alike)
+  const canons = (optimize) => (funcWat(wat(pan, { optimize }), 'f$exp', 'f')
+    .match(/\(f64\.ne\s*\(local\.get (\$[^\s)]+)\)\s*\(local\.get \1\)\)/g) || []).length
+  is(canons(3), canons({ level: 3, typedDecode: false }), 'the canons the helper calls leave, no more')
 })

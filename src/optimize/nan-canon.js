@@ -173,7 +173,9 @@ const firstLocalAt = (fn) => {
   return fn.length
 }
 
-export function stripDeadCanons(fn) {
+/** Drop the dead canons and miss tests of `fn`; with `among`, only those canons of
+ *  that set, a later pass's own (optimize/typed-decode.js). */
+export function stripDeadCanons(fn, among = null) {
   if (!isArr(fn) || fn[0] !== 'func') return false
   const reads = new Map()     // local → the sinks of its reads
   const readSites = new Map() // local → its reads: { sink, parent, idx, loops }
@@ -342,7 +344,7 @@ export function stripDeadCanons(fn) {
     return f
   }
   for (const [node, sinks] of canons) {
-    if (sinks.every(dead) || sinks.includes('escape')) continue
+    if (among && !among.has(node) || sinks.every(dead) || sinks.includes('escape')) continue
     const around = canonLoops.get(node)
     if (around.some(l => !l.length)) continue
     const reach = new Set(sinks.filter(s => s !== 'ok')), stack = [...reach]
@@ -404,14 +406,14 @@ export function stripDeadCanons(fn) {
     for (let i = 1; i < n.length; i++) n[i] = replace(n[i])
     // (null converts to 0, a Number of its own: a comparison reads it apart from a NaN, so its
     // test is dead only where the value is held a Number)
-    if (misses.has(n) && (!missOf(n).zero && misses.get(n).every(unseen) || heldThere(n))) { changed = true; return missValue(n) }
+    if (!among && misses.has(n) && (!missOf(n).zero && misses.get(n).every(unseen) || heldThere(n))) { changed = true; return missValue(n) }
     const sinks = canons.get(n)
-    if (sinks == null || !(sunk.has(n) || sinks.every(dead))) return n
+    if (sinks == null || among && !among.has(n) || !(sunk.has(n) || sinks.every(dead))) return n
     changed = true
     return canonValue(n)
   }
   for (let i = 1; i < fn.length; i++) fn[i] = replace(fn[i])
-  if (!changed) return false
+  if (!changed || among) return changed
   // The emitter's sum lands in a temp the canon reads into its accumulator
   // (`num = acc + p; acc = canon(num)`): with the canon gone the temp is a copy,
   // read once, which the lifts would not see through. The value lands directly:

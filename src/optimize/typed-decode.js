@@ -24,6 +24,10 @@
  * A store of a value the emitter typed a number canonicalizes a missing element
  * it read to NaN, as the helper does; a value of open kind takes the direct
  * store when it is a number (`v == v`), else the helper and its ToNumber.
+ * A direct load answers the one NaN for any NaN it reads, as the helper does: a
+ * Float32Array's NaN promotes with the top of its payload, which may spell a
+ * box. The canon a load's consumers do not need goes as nan-canon drops one
+ * (a joined or printed element keeps it, a sum's operand does not).
  *
  * Runs after the loop unswitch and the vectorizer: a small loop of one output
  * receiver is versioned whole there (and lifted to SIMD); this pass takes the
@@ -33,6 +37,7 @@
  * @module optimize/typed-decode
  */
 import { findBodyStart, nextLocalId, cloneIR, localsWritten } from '../ir.js'
+import { stripDeadCanons } from './nan-canon.js'
 import { PTR, encodePtrHi, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 
 const isArr = Array.isArray
@@ -80,6 +85,13 @@ export function hoistTypedDecode(fn) {
   const F32 = TYPED_ELEM_CODE.Float32Array
   // The helper calls a rewritten access keeps for its other arm: an inner loop leaves them.
   const kept = new Set()
+  // The canons of the direct loads
+  const canons = new Set()
+  const canon = (value) => {
+    const t = fresh('f64'), c = ['block', ['result', 'f64'], ['local.set', t, value], ['select', ['f64.const', 'nan'], get(t), ['f64.ne', get(t), get(t)]]]
+    canons.add(c)
+    return c
+  }
 
   const decode = r => {
     const bits = () => r.boxed ? ['i64.reinterpret_f64', get(r.name)] : get(r.name)
@@ -147,7 +159,7 @@ export function hoistTypedDecode(fn) {
       if (kind === 'read') {
         const call = ['call', n[1], n[2], ix()]
         kept.add(call)
-        const read = ['if', ['result', 'f64'], d.within(ix()), ['then', d.load(ix)], ['else', call]]
+        const read = ['if', ['result', 'f64'], d.within(ix()), ['then', canon(d.load(ix))], ['else', call]]
         return pre.length ? ['block', ['result', 'f64'], ...pre, read] : read
       }
       const v = fresh('f64'), open = domainOf(n[5]) === DOMAIN_OPEN
@@ -180,4 +192,5 @@ export function hoistTypedDecode(fn) {
   }
   walk(fn)
   if (locals.length) fn.splice(start, 0, ...locals)
+  if (canons.size) stripDeadCanons(fn, canons)
 }
