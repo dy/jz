@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An array or typed-array literal in module code that runs more than once (a loop, a callback of `Array.from` or `map`) is a new one each time: `Array.from({ length: 3 }, () => [0, 0, 0, 0])` made one array three times.
+- An arrow called where it is written reads a loop's or a block's binding at module level, and a variable another closure changes while it runs: `for (let i = 0; i < 3; i++) s += (() => i)()` summed 9 or 0, `(() => { inc(); return n })()` answered the old `n`.
+- An arrow called where it is written may read a `var`, a local class and `this`.
+- A read `tables[i][j]` of an array of typed arrays of one length tests no bound where `j` fits it.
+- A loop reads what it does not change once, past a test that throws.
+- A record read from an array filled slot by slot keeps its integer fields integers.
 - A sum beside an array, a typed array, a Map, a Set, a function, a buffer or a regular expression is a string: `([1] + [2]) + 3` answered NaN.
 - A getter a derived class defines under a name its base class stores answers as it is written: `d.get() + 1` answered NaN at the default level and at speed.
 - A NaN whose bits spell a box (a typed array's element, a DataView's read, a call's result) is a NaN in `+` beside a value of any kind and in a string conversion: it was concatenated, formatted and stored as the box.

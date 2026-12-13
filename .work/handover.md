@@ -2691,3 +2691,32 @@ a6e07df54 n1       the decoders against the JavaScript engines, an agent's, hand
 Next: n1's landing; then the tail's order (slot sharing and the conversions' lowering after the
 passes that read values), with which `missingOf` comes back; the bench gate under an hour; ulam,
 lenia and the floatbeat Celesta Dreams against V8 on x64.
+
+## Branches of the land-n1 landing (2026-12-13)
+
+```
+b4445d30b n1       the decoders' table reads (element shapes, the canon rule, still loads past a
+                   thrower, the census's receivers), a literal a module loop or callback runs
+                   fresh each round, an arrow run in place reading a module block's binding and a
+                   capture written while it runs. An agent's six commits and the integrator's
+                   four. Pushed as origin/probe/x/n1. Deleted with its worktree after the landing.
+          nan1     an agent's, from n1's head, running (brief T/msg/brief-nan1.md): a NaN read from
+                   raw storage never reads as a box. Hand-back to S/nan1/handback.txt.
+```
+
+Next: nan1's hand-back, the integrator's own programs against it, its landing. Then the bench
+gate under an hour (T/msg/brief-gate.md); the two wrong answers of T/adv/ident.js (a fresh
+record's identity, a module the engine rejects at size); the tail's order (S8, not ruled) with
+which `missingOf` comes back.
+
+What is left of the decoders (the n1 agent's ranked list, by its counts of executed operations):
+decode-alac's `dynDecomp`, 40% of the case, a record field (`st.p`) read and written each round
+and kept in no local across the loop; alac's `unpcBlock$spec`, 55%, per-row overhead of 43 and 40
+operations against 59 a four taps; decode-dsd's four remaining bounds tests a first-stage round,
+13% (a length known by a captured name: `x & (len - 1)`, `i < n` against `Array.from({ length: n })`);
+decode-tta's exponent-test ToInt32s, 12% of `decodeFrame` (a closure's f64 result, `++`/`--` on a
+census field never bounded, a typed array of constants read in the census).
+
+The integrator's adversarial harness is T/adv/ (`node adv.mjs <group.mjs> <tree>...`, a fresh host
+module a level; groups g-shapes.mjs and g-rest.mjs): run it on a branch that touches the summary's
+element facts, nan-canon, still-loads or the lift.
