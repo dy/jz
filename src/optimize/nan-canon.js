@@ -25,11 +25,15 @@
 //
 // That test is NaN for NaN: a value flows through it, and its compare reads no
 // more of the bits than whether they are a NaN. A value whose every path ends in
-// a comparison, a saturating truncation or a drop, through arithmetic, which
-// carries a NaN on, has no payload anyone reads, so its test is its value: the
-// distance a culling or an intersection test compares (`n·c + d < -r` over fields
-// a reader may leave undefined). Arithmetic is no end here: it hands the box's
-// bits on to its result, and the test stays wherever a result may leave.
+// a comparison, a saturating truncation, a canon or a drop, through arithmetic,
+// which carries a NaN on, has no payload anyone reads, so its test is its value:
+// the distance a culling or an intersection test compares (`n·c + d < -r` over
+// fields a reader may leave undefined), and a sum whose canon past its loop makes
+// every NaN the one NaN, the box's among them (bench/decode-dsd's table reads: a
+// Float32Array element, whose NaN a promotion may give the box's bits, two a round,
+// 30 of the case's 414 million instructions). Arithmetic is no end here: it hands
+// the box's bits on to its result, and the test stays wherever a result may leave
+// uncanonicalized.
 //
 // A canon in a loop whose value lands in locals only arithmetic reads there, read
 // past the loop by what needs the one NaN, runs once, at those reads. A local that
@@ -108,6 +112,10 @@ const isCanonSelect = (s, t) => {
   return isArr(ne) && ne[0] === 'f64.ne' && isGet(ne[1], t) && isGet(ne[2], t)
 }
 
+/** Whether `w`, a write in `n`, is the write of a canon's temp: the value it writes is what the canon normalizes. */
+const canonOperand = (w, n) => isArr(w) && (w[0] === 'local.set' || w[0] === 'local.tee') && isArr(n) &&
+  (n[0] === 'block' ? n[2] === w && canonValue(n) != null : n[0] === 'select' && n[2] === w && isCanonSelect(n, null))
+
 /** Where the value of `chain[i]` goes: 'ok' (a propagating consumer, or dropped), a local's name, or 'escape'.
  *  `blind`: 'ok' only where no NaN's bits matter, arithmetic carrying the value on.
  *  A miss test (`miss`: its compares and its temps' writes) passes the value through. */
@@ -122,6 +130,8 @@ const sinkOf = (chain, i, miss, blind = false) => {
     if (parent[idx + 1] === 'drop' && (op === 'block' || op === 'loop' || op === 'then' || op === 'else' || op === 'func')) return 'ok'
     // (on from the test itself, the write's parent)
     if (miss.sets.has(parent)) { k--; continue }
+    // (a canon's operand: the canon makes every NaN the one NaN, a box's bits among them)
+    if (blind && k > 1 && canonOperand(parent, chain[k - 2].node)) return 'ok'
     if (op === 'local.set' || op === 'local.tee') return typeof parent[1] === 'string' ? parent[1] : 'escape'
     if (THROUGH.has(op)) continue
     if (op === 'select' && (idx === 1 || idx === 2)) continue

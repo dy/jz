@@ -243,7 +243,7 @@ test('nanCanon: a store to single precision keeps its canon, a box\'s bits survi
 // through a sum and a local: stripped; a sum that leaves keeps it, the bits exact.
 const missDist = (tail) => `(module (memory (export "memory") 1)
   (func $f (export "f") (param $p i32) (result f64)
-    (local $t f64) (local $u f64) (local $d f64)
+    (local $t f64) (local $u f64) (local $d f64) (local $c f64)
     (local.set $u (f64.load offset=8 (local.get $p)))
     (local.set $d (f64.add
       (f64.mul (block (result f64) (local.set $t (f64.load (local.get $p)))
@@ -261,6 +261,8 @@ test('nanCanon: an undefined test only a comparison reads is its value, one whos
     ['compared', '(f64.convert_i32_s (f64.lt (local.get $d) (f64.const 0)))', 0],
     ['stored', '(f64.store offset=16 (local.get $p) (local.get $d)) (f64.const 0)', 2],
     ['returned', '(local.get $d)', 2],
+    // (a canon makes every NaN the one NaN, the box's among them: the sum stored canonical needs no test)
+    ['canonicalized', '(f64.store offset=16 (local.get $p) (block (result f64) (local.set $c (local.get $d)) (select (f64.const nan) (local.get $c) (f64.ne (local.get $c) (local.get $c))))) (f64.const 0)', 0],
   ]) {
     const src = missDist(tail), tree = parseWat(src), fn = findFunc(tree, '$f')
     stripDeadCanons(fn)
@@ -303,6 +305,50 @@ test('nanCanon: a culling test compares its fields\' dot product without their u
   const tests = (opt) => (funcWat(compile(CULL_SRC, { optimize: opt, wat: true }), 'cull').match(/i64\.const 0x7FF8000200000000/g) || []).length
   ok(tests({ level: 'speed', nanCanon: false }) > 0, 'the fields convert in the loop without the pass')
   is(tests({ level: 'speed' }), 0, 'and convert nothing with it')
+})
+
+// A sum of Float32Array reads at indices no proof bounds (bench/decode-dsd's first stage: a byte
+// indexes each of a closure's tables): a read past a table's end is undefined, NaN in the sum, and a
+// word whose widening is the undefined box's bits is a NaN too. The sum's canon past the loop makes
+// every NaN the one NaN, so no read in the loop converts its own.
+const TABLES_SRC = `const make = (len, C) => {
+    const tables = Array.from({ length: C }, () => new Float32Array(len)), buf = new Uint8Array(64)
+    let pos = 0
+    return { tables,
+      fill(k) { for (let t = 0; t < C; t++) for (let j = 0; j < len; j++) tables[t][j] = t * len + j
+        for (let i = 0; i < 64; i++) buf[i] = (i * k) & 255; pos = 0 },
+      push(byte) { buf[pos] = byte; let s = 0
+        for (let i = 0; i < C; i++) { const a = buf[pos - i & 63], b = buf[pos + i & 63]; s += tables[i][a] + tables[i][b] }
+        pos = pos + 1 & 63; return s } } }
+  const full = make(256, 12), short = make(200, 12)
+  export let fill = (k, which) => (which ? short : full).fill(k)
+  export let word = (t, j, w) => { new Uint32Array(full.tables[t].buffer)[j] = w }
+  export let push = (byte, which) => (which ? short : full).push(byte)
+  export let run = (n, k, which) => { const ch = which ? short : full; ch.fill(k); let s = 0; for (let i = 0; i < n; i++) s += ch.push(i & 255); return s }`
+test('nanCanon: a sum of table reads that may miss converts none of them, its canon past the loop', () => {
+  const host = oracle(TABLES_SRC)
+  for (const optimize of levels(2, 3, 'speed')) {
+    const m = run(TABLES_SRC, { optimize })
+    const both = (label, f) => { const a = f(m), b = f(host); ok(Object.is(a, b), `${optimize} ${label}: ${a} vs ${b}`) }
+    for (const which of [0, 1]) for (const [n, k] of [[0, 1], [5, 3], [70, 1], [70, 7]]) both(`run(${n}, ${k}, ${which})`, e => e.run(n, k, which))
+    for (const w of [0x7FC00010, 0x7FC00000, 0xFFC00000, 0x3F800000]) {
+      both(`fill ${w.toString(16)}`, e => { e.fill(5, 0); e.word(3, 40, w); return 0 })
+      for (const byte of [40, 41, 200, 255]) both(`push(${byte}) over ${w.toString(16)}`, e => e.push(byte, 0))
+    }
+    for (const byte of [10, 220]) both(`short push(${byte})`, e => { e.fill(1, 1); return e.push(byte, 1) })
+  }
+  if (onKernel()) return
+  // (a miss's conversion: the one NaN where the read's bits are the undefined box; runtime helpers apart)
+  const conversions = (opt) => {
+    let n = 0
+    for (const node of parseWat(compile(TABLES_SRC, { optimize: { poolFloats: false, ...opt }, wat: true }))) {
+      if (!Array.isArray(node) || node[0] !== 'func' || String(node[1]).startsWith('$__')) continue
+      walk(node, x => { if (x[0] === 'select' && x[1]?.[0] === 'f64.const' && x[1][1] === 'nan' && x[3]?.[0] === 'i64.eq' && x[3][2]?.[1] === '0x7FF8000200000000') n++ })
+    }
+    return n
+  }
+  ok(conversions({ level: 'speed', nanCanon: false }) > 0, 'the reads convert without the pass')
+  is(conversions({ level: 'speed' }), 0, 'and none with it')
 })
 
 test('stripCanon sees through a hoisted-call temp (hoistNestedCalls single-def binding)', () => {
