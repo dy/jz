@@ -290,19 +290,20 @@ test('loop cells: a store under a test, a break, a read value, a while, a call a
   }
 })
 
-// a function's innermost loops (each a paren-matched `(loop …)` holding no other)
-const loopsOf = (w) => {
+// each paren-matched form of `w` that opens with `head`
+const forms = (w, head) => {
   const out = []
   let i = 0
-  while ((i = w.indexOf('(loop ', i)) >= 0) {
+  while ((i = w.indexOf(head, i)) >= 0) {
     let d = 0, j = i
     for (; j < w.length; j++) { if (w[j] === '(') d++; else if (w[j] === ')' && --d === 0) break }
-    const text = w.slice(i, j + 1)
-    if (text.indexOf('(loop ', 1) < 0) out.push(text)
-    i += 6
+    out.push(w.slice(i, j + 1))
+    i += head.length
   }
   return out
 }
+// a function's innermost loops (each a `(loop …)` holding no other)
+const loopsOf = (w) => forms(w, '(loop ').filter(l => l.indexOf('(loop ', 1) < 0)
 const count = (w, re) => (w.match(re) || []).length
 
 test('loop cells: the held copy of the predictor\'s loop loads and stores no state', () => {
@@ -386,8 +387,11 @@ test('loop cells: which loops hold their cells', () => {
   is(holds(wide(13, 'Float32Array')), false, 'thirteen single floats')
   const both = (floats, words) => `const f = (st, ix, out, n) => { for (let i = 0; i < n; i++) { ${Array.from({ length: floats }, (_, k) => `st[${k}] += ${k + 0.5}`).join('; ')}; ${Array.from({ length: words }, (_, k) => `ix[${k}] += ${k + 1}`).join('; ')}; out[i] = st[0] + ix[0] } }
     export let run = (n) => { const st = new Float64Array(${floats}), ix = new Int32Array(${words}), out = new Float64Array(n); f(st, ix, out, n); return st[${floats - 1}] + ix[${words - 1}] + (n ? out[n - 1] : 0) }`
-  // (pre-watr: the stores a round of each loop makes into the two states, the output's aside)
-  const stateStores = (src, optimize) => loopsOf(compile(src, { optimize: { ...optimize, watr: false }, wat: true })).filter(l => l.includes('(f64.store')).map(l => [count(l, /\(f64\.store/g) - 1, count(l, /\(i32\.store/g)].join())
+  // (pre-watr: the elements a round of each loop stores into the two states, the output's aside; a vector store is
+  // its lanes, f64x2 two Numbers and i32x4 four words: the packer pairs a run of stores at constant indices)
+  const lanes = (l, shape, k) => k * forms(l, '(v128.store').filter(s => s.includes(`(${shape}.`)).length
+  const stateStores = (src, optimize) => loopsOf(compile(src, { optimize: { ...optimize, watr: false }, wat: true })).filter(l => l.includes('(f64.store'))
+    .map(l => [count(l, /\(f64\.store/g) - 1 + lanes(l, 'f64x2', 2), count(l, /\(i32\.store/g) + lanes(l, 'i32x4', 4)].join())
   ok(stateStores(both(12, 16), { level: 'speed' }).filter(s => s === '0,0').length > stateStores(both(12, 16), CELLS_OFF).filter(s => s === '0,0').length, 'twelve Numbers beside sixteen words: a copy stores neither state')
   ok(stateStores(both(13, 16), { level: 'speed' }).includes('13,0'), 'thirteen Numbers beside sixteen words: the words are held, the Numbers stored a round')
   ok(stateStores(both(12, 17), { level: 'speed' }).includes('0,17'), 'twelve Numbers beside seventeen words: the Numbers are held, the words stored a round')

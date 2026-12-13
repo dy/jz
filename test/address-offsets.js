@@ -116,6 +116,26 @@ test('an element at a constant index is read at its offset, and a pointer read o
   }
 })
 
+// A state's elements updated at constant indices are offsets of one base, so the packer takes two
+// neighbours as one f64x2 (optimize/vectorize, its SLP), as it does a record's fields. While a shift
+// of two constants stayed unfolded (rules.js `shl-const`), each address was a sum of its own and no
+// two were neighbours.
+const STATE4 = `const f = (st, out, n) => { for (let i = 0; i < n; i++) { st[0] += 0.5; st[1] += 1.5; st[2] += 2.5; st[3] += 3.5; out[i] = st[0] + st[3] } }
+export let run = (n) => { const st = new Float64Array(4), out = new Float64Array(n); f(st, out, n); return st[2] + (n ? out[n - 1] : 0) }`
+
+test('a state\'s updates at constant indices pack in pairs at speed', () => {
+  const want = oracle(STATE4).run
+  for (const optimize of new Set([...levels(0, 1, 2, 3, 'size'), 'speed'])) {
+    const run = jz(STATE4, { optimize }).exports.run
+    for (const n of [0, 1, 7, 100]) is(run(n), want(n), `at ${JSON.stringify(optimize)}: run(${n})`)
+  }
+  if (onKernel()) return
+  for (const optimize of ownedLevels(3)) {
+    const text = compile(STATE4, { optimize, wat: true })
+    ok((text.match(/\(f64x2\.add/g) || []).length >= 2, `at ${optimize}: the four updates are two f64x2 adds`)
+  }
+})
+
 // A cursor stepped by a block from a start the caller gives (stdlib's ddot): the plan writes it
 // `c + 5·k` (compile/plan/counted-loops.js), and the versioned loop's guard tests each array's
 // least index at least zero, `c ≥ 0`. The fast arm reads that as c's least value
