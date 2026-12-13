@@ -273,6 +273,24 @@ test('nanCanon: an undefined test only a comparison reads is its value, one whos
   }
 })
 
+// A typed element that may miss, normalized where it is read (module/typedarray.js), then
+// converted to a Number (ir/coerce.js toNumF64): the test's answer is exactly a Number, which a
+// generic slot normalizes where it joins one, so the canon the test takes guards nothing
+// (bench/upfirdn's resample stores such a read to a Float64Array).
+test('nanCanon: a canon an undefined test takes as ToNumber\'s operand is its value', () => {
+  const src = `(module (memory 1)
+  (func $f (param $p i32) (result f64) (local $t f64) (local $c f64)
+    (f64.store offset=16 (local.get $p) (block (result f64)
+      (local.set $t (block (result f64) (local.set $c (f64.load (local.get $p)))
+        (select (f64.const nan) (local.get $c) (f64.ne (local.get $c) (local.get $c)))))
+      (select (f64.const nan) (local.get $t) (i64.eq (i64.reinterpret_f64 (local.get $t)) (i64.const 0x7FF8000200000000)))))
+    (f64.const 0)))`
+  const fn = findFunc(parseWat(src), '$f'), count = (op) => { let n = 0; walk(fn, x => { if (x[0] === op) n++ }); return n }
+  stripDeadCanons(fn)
+  is(count('f64.ne'), 0, 'the canon is gone')
+  is(count('i64.eq'), 1, 'the undefined test stays: its value is stored')
+})
+
 // Frustum culling (three.js Frustum.intersectsSphere over Plane.distanceToPoint):
 // fields a typed read may leave undefined, a dot product compared with a radius.
 const CULL_SRC = `class V3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z }

@@ -118,11 +118,14 @@ const canonOperand = (w, n) => isArr(w) && (w[0] === 'local.set' || w[0] === 'lo
 
 /** Where the value of `chain[i]` goes: 'ok' (a propagating consumer, or dropped), a local's name, or 'escape'.
  *  `blind`: 'ok' only where no NaN's bits matter, arithmetic carrying the value on.
- *  A miss test (`miss`: its compares and its temps' writes) passes the value through. */
+ *  A miss test (`miss`: its compares and its temps' writes) passes the value through where
+ *  bits are asked of it (`blind`); a canon's value it takes is ToNumber's operand, the test's
+ *  answer exactly a Number. */
 const sinkOf = (chain, i, miss, blind = false) => {
   for (let k = i; k > 0; k--) {
     const node = chain[k].node, idx = chain[k].idx, parent = chain[k - 1].node, op = parent[0]
     if (miss.tests.has(parent)) return 'ok'
+    if (!blind && (miss.values.has(node) || miss.sets.has(parent))) return 'ok'
     if (blind ? BLIND.has(op) : PROPAGATES.has(op)) return 'ok'
     if (blind && CARRIES.has(op)) continue
     if (op === 'drop') return 'ok'
@@ -179,7 +182,7 @@ export function stripDeadCanons(fn) {
   const blindReads = new Map()  // local → the sinks of its reads where only a NaN's bits would matter
   const misses = new Map()      // miss test → those sinks of its positions
   const missLoops = new Map()   // miss test → the innermost loop around it
-  const miss = { tests: new Set(), sets: new Set(), inner: new Set() }
+  const miss = { tests: new Set(), sets: new Set(), values: new Set(), inner: new Set() }
   const chain = [], loops = []
   // the walk's order, each sequence's end in it, each local's writes, each loop's place, and
   // the first thing a pass does to each local: its write's index in the loop, or null
@@ -196,6 +199,7 @@ export function stripDeadCanons(fn) {
     if (m) {
       miss.tests.add(m.test)
       if (m.set) miss.sets.add(m.set)
+      else miss.values.add(m.value)
       if (op === 'block') miss.inner.add(node[3])
       if (parent) { const s = sinkOf(chain, chain.length - 1, miss, true); const l = misses.get(node); if (l) l.push(s); else misses.set(node, [s]) }
       if (loops.length) missLoops.set(node, loops[loops.length - 1])
