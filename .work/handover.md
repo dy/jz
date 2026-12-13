@@ -2671,3 +2671,23 @@ b72bcedbb s5a      one driver for the plan's loop versions (compile/plan/version
 Next: phase 11's numerics by general mechanisms (the audio decoders against the JavaScript engines
 first, then threescene against rust-wasm); S5's second part after: the integral copies a provider,
 `BARE` traced to its cause, the providers' answers composed for a loop.
+
+## Branches of the land-fa1 landing (2026-12-13)
+
+```
+7dc55880e fa2      a Number's own addition and string conversion (NaN payloads normalized where a
+                   Number enters the runtime), a compound update's receiver the summary's alias, a
+                   reference beside a pure Math call kept by name, a sum beside a heap value a
+                   string, a getter's name no slot's, the loop reader's copied step. fa1's commits
+                   but `missingOf` (one test a compound update), which waits for the tail's order.
+                   Pushed as origin/probe/x/fa2. Deleted with its worktree, and fa1 with its own.
+a6e07df54 n1       the decoders against the JavaScript engines, an agent's, handed back on
+                   eaf435df9 and not yet landed: element shapes, the canon rule, still loads past
+                   a thrower, the census's receivers, a literal a module loop runs fresh each
+                   round (a wrong answer of main). Its x64 timing, compile time and landing check
+                   are the integrator's, next.
+```
+
+Next: n1's landing; then the tail's order (slot sharing and the conversions' lowering after the
+passes that read values), with which `missingOf` comes back; the bench gate under an hour; ulam,
+lenia and the floatbeat Celesta Dreams against V8 on x64.

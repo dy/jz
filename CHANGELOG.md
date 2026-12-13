@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A sum beside an array, a typed array, a Map, a Set, a function, a buffer or a regular expression is a string: `([1] + [2]) + 3` answered NaN.
+- A getter a derived class defines under a name its base class stores answers as it is written: `d.get() + 1` answered NaN at the default level and at speed.
+- A NaN whose bits spell a box (a typed array's element, a DataView's read, a call's result) is a NaN in `+` beside a value of any kind and in a string conversion: it was concatenated, formatted and stored as the box.
+- A compound update through a missing receiver throws a TypeError: `ps[i + 2].x += a` wrote and answered, a typed array's `chans[i + 2][0] += a` trapped.
+- A store whose right side or key calls a pure Math function keeps what is proved of its array: `peak[i] = Math.max(peak[i], Math.abs(a[i]))` runs two lanes at a time.
+- A loop whose test takes its counter back from a copy of the step runs in rounds.
 - A loop under a label whose body tests a flag the loop never writes compiles at the default level and at speed: `outer: for (…) { for (…) { if (j > i) continue outer; s += flag ? i * j : i + j } }` failed with "continue label 'outer' is not in scope".
 - The plan's copies of a loop under a test (a flag unswitched, a divisor's reciprocal, a unit walk, a division's counters, a name's kinds) are made by one driver (compile/plan/versions.js): a division by a name the loop never writes takes its copy where the loop stands alone as an `if`'s arm, and a loop a version left as written is no longer paired and versioned again as a hot one.
 - At the size tier an array parameter's elements are read from where the array is after any call that may move an array: one the call was not handed kept the place it had at entry (`h(g, n)` reading `x[1]` past a `grow()` that pushed into `g` read the block the pushes left behind).

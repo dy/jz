@@ -9675,6 +9675,64 @@ The land-s4e landing's lane: main's battery at `ea15096d5` (49094456611) passed 
 
 Measured beside this landing, main at `a018eb44e` on x64 (bench-probe, seven paired rounds, jz's time over the rival's), what phase 11 still owes: threescene 1.184 of rust-wasm and 1.062 of clang's wasm on an EPYC 9V74 (49108048556), 1.350 and 1.277 on a Xeon 6975P-C (49108050915, jz's rounds at three levels from process to process); munsell 0.835 of clang's fast-math wasm on the first, 1.130 on the second; decode-tta 1.181 of V8, 1.103 of bun, 1.140 of JavaScriptCore, decode-alac 1.007, 1.286, 1.295, decode-dsd 1.012, 1.296, 1.269, webaudio 1.106 of JavaScriptCore, jessie 1.166 (49108053597, an EPYC 9V74); decode-qoa (0.775 of V8) and decode-wav (0.524) lead every engine. threescene's gap is not its memory: at a tenth and a hundredth of the nodes with the same work (a probe-only copy of the case) the ratios stand, 1.11, 1.13, 1.12 of rust-wasm on an EPYC 7763 (49109624003), 1.10, 1.09, 1.09 on an EPYC 9V45 (49109619588).
 
+## The land-fa1 landing: a Number's own addition and string conversion, three wrong answers of main, the loop reader's copied step (2026-12-13)
+
+Fourteen commits, the integrator's, on `850bfad9b`: `1875fa1ff`, `94cfaf6bd`, `f1042b037`, `18e57bdad`, `1d489a47e`, `df6948cb2`, `608a3a395`, `729a20b86`, `b75d179f0`, `e4cd23528`, `dd9c42464`, `de906d99c`, `ae2d390e7`, `7dc55880e`. Phase 11's validity work under the numerics: every fact "this is a Number" the emitter trusts is now read by code that formats and adds the value as a Number, so a wrong one shows as a wrong answer.
+
+### What was found
+
+- **A NaN read as raw bits may spell a box.** A typed array's element, a data view's read, a call's result and an exact Number slot hand the emitter 64 bits it calls a Number. Beside a value of open kind the runtime's `+` took those bits as they lay, and a Number's string conversion went to the runtime's dispatch on the bits: a NaN whose payload spells a box was concatenated, formatted and stored as that box.
+- **A compound update of a field staged its receiver in a temp the summary did not know.** The slot read through the temp took a test for a missing value the plain read has none of; and where the receiver was missing, `ps[i + 2].x += a` wrote through it and answered, and a typed array's `chans[i + 2][0] += a` trapped.
+- **A call on the right side or in the key of a store staged the receiver and the key.** `out[i] += Math.sin(ph)` and `peak[i] = Math.max(peak[i], Math.abs(a[i]))` lost what was proved of `out` and `peak` (the bound, the lanes) to a temp, though a pure Math call writes nothing.
+- **Two facts "this is a Number" were wrong on main**, and the Number's own conversion made them visible:
+  - `VT['+']` called a sum a Number where neither side was a string or an object: `([1] + [2]) + 3` added a string's box as a number. Of 9 such sums at 6 levels, main agrees with Node on 18 of 54, this head on all.
+  - A field's value type was its slot's for a receiver whose class answers the name through a getter: `d.get() + 1`, the getter a derived class's over a name its base stores, answered NaN at levels 2, 3 and speed.
+- **The loop reader did not read a step the test tees back from a copy.** watr's shared subexpression leaves `a[i] = i + 1` as a tee of `i + 1` in the store's value and `(local.tee $i (local.get $c))` in the test: such a loop ran no rounds.
+
+### What landed
+
+- **`toStrI64` formats a Number that is there with the Number formatter, and `knownSide`/`numberCarrierIR` normalize a known Number beside an open value** (`94cfaf6bd`); `String()` takes the same one conversion (`18e57bdad`). test/nan-payload.js runs every source of raw bits into every consumer, against the host.
+- **The temp a compound update stages its receiver in is the summary's alias of the receiver's expression** (`1875fa1ff`, `f1042b037`): the slot reads as the receiver's, and the receiver's presence is the summary's. An exact Number slot takes the stored value as it comes where the layout is read or written by a computed key too: each generic reader of such a slot normalizes what it reads.
+- **A reference beside a call of Math's pure functions keeps its receiver's name** (`df6948cb2`): the call writes nothing (`writesNothing`), its arguments' conversion may (`runsConversion`: an object's `valueOf` may replace the receiver, and the reference is then taken first, as the host takes it).
+- **A temp carries a NaN's payload where the expression it holds may** (`608a3a395`, summary/query.js `heldBy`): a key of integers held for its call is no longer normalized at each use.
+- **`STRINGISH_KINDS` and `CONVERTING_KINDS` are one table** (kind-traits.js, `e4cd23528`), the emitter's and `VT['+']`'s: a sum beside an array, a typed array, a Map, a Set, a function, a buffer or a regular expression is a string; beside an OBJECT, a HASH or a DATE it is left to the run.
+- **`fieldKind` answers no slot for a name a class of the layout answers through a getter** (summary/query.js, `dd9c42464`): `fieldVal`, `fieldTypedCtor` and `fieldSid` read it.
+- **`readLoop` reads a step the bottom test tees back from the trip's copy** (addr-model.js `stepVia`, `copiedStep`, `step.at === 'copy'`; `b75d179f0`), and `unrollRounds` writes that copy in no trip where the test alone reads it. `stepsByOneVia` is `stepVia` with a step of one.
+- Three tests read a function as emitted (`{ level: 'speed', watr: false }`): watr's inlining puts the runtime's number formatter beside a kernel, its divisions, loops and stores with it (`729a20b86`, `de906d99c`, `ae2d390e7`).
+
+### What it gives and costs
+
+- Of 278 builds (the bench at size and speed, the examples at speed) 53 moved: 15 bench cases, 23 examples. The bench: size 2,681,603 to 2,682,163 bytes (+560), speed 5,957,252 to 5,955,903 (-1,349). The largest: watr's speed build -1,960, threecull's -859 (88 `select`s that normalized a NaN before an exact slot's store are gone from `cull` and `raycast`; their loads, stores, tests, loops, calls and lanes count the same), webaudio's +829, jessie's +468 (the normalization where a Number enters the runtime's `+`).
+- Five listing cells run fewer operations: `seq/{push,index,newArray,fill,spread}@late/fill` at speed, 12,296 to 10,632 in the first two (the fill loop in rounds; without the reader's change they are main's).
+- x64 (bench-probe 49138356205, Intel Xeon 6975P-C, 7 paired rounds, jz here over jz at `850bfad9b`): async 1.000, decode-dsd 1.000, decode-tta 0.998, decode-wav 1.000, fabrik 1.043 (24 µs against 23, the clock's microsecond), jessie 1.002, jsontransform 0.998, movavg 1.000, stdlib-special 1.000, stringify 1.002, threecull 1.010, threegeom 1.000, threescene 0.991, watr 1.002, webaudio 0.999. A second probe of the three.js cases (49143434444, Xeon 6973P-C, 9 rounds): threecull 1.011, threescene 0.998, threegeom 0.995. threecull's 1% on both machines, its kernels 88 `select`s lighter and nothing added, is not understood.
+- The examples (Apple M4 Max, `examples/bench-pages.mjs`, 5 pairs, jz's ms a frame here over main's, the median pair): geomean 1.002 over 22 pages, from voronoi 0.987 and wireworld 0.990 to pendulum 1.009 and dithering 1.010 (0.878 to 1.185 across its pairs); dwa read 1.046 in the five pairs and 0.995 in eleven taken alone.
+
+### Held back
+
+- **One test a compound update** (`e28fa3551` of the first branch, `missingOf`: the store's test for a missing receiver the read's, so that settled-tests drops it). It is right in itself: its test pinned one receiver test in each copy of `ink[i] += a`'s loop. It also took `pour` of test/typed-store.js from 14,132 characters of WAT to 17,917 and from one element load to two, by three weaknesses of the tail it met at once (the first measured: with `coalesceLocals` off the later reads keep the short conversion; the other two read off the code and the WAT):
+  - `coalesceLocals` runs before `guardToInt32`, and to-int32's wide-key rule reads a local flow-blind: a key's word put in a slot another value holds keeps the exact conversion (the exponent test) at every later read;
+  - CHECKED (numbering.js) reads no bound and no conjunct through a local that holds a test, which is what watr leaves of the store's test once the read's stands unbroken before it;
+  - the store's key, its own test gone, has no wide local, and its exact conversion has another number than the reads' keys.
+  It comes back with the structure step below.
+
+### Left open
+
+- **The tail's order (a structure step, new):** slot sharing and the conversions' lowering come after the passes that read values. `forwardChecked` numbers values before `guardToInt32` gives one key two spellings; `coalesceLocals` runs last, over the temps the tail adds too (`$__w64_N`, `$__fw`, the rounds' copies; whether nbody's locals past 127 are the same cause is not checked). Or to-int32's keys per web, with float32.js's `reachingWrites` shared.
+- An audit of every "this is a Number" fact `toStrI64` and `knownSide` now trust: two were wrong on main.
+- watr's inlining splices `__ftoa` and `__esc_elem` into hot functions at the speed tier.
+- ring-laps and split-funcs do not take the reader's 'copy' step; the rounds leave `(i32.add (i32.add k 2) 1)` unfolded.
+- The integrator's frame check read the wall clock through the page (magnet's idle launch): `tree differs from base` there was the clock. The page's clock is now the frame's.
+
+### The check
+
+- The first branch was called ready before the whole core had run on it. It was red in five tests: three of them the two wrong facts above and a probe, one a probe, one the element load above. The whole core now runs as soon as a branch's commits exist.
+- The whole core at `ae2d390e7`: 8,169 tests pass. The landing check at `7dc55880e`, green in 11.8 minutes: listings (none moved), lint, the audit, the quick tier at the default level and at level 3 armed, the 9 touched test files under the sweep and under WASI, the bench's bytes (105 cases, each run at three tiers to one checksum).
+- Each new test fails with its fix out: test/js-parity.js's eight sums, test/class-members.js's getter row, test/optimizer-unroll.js's two copied-step forms.
+- The 22 moved examples the frame check drives: each of 240 frames equal to main's, bit for bit. game-of-life, which drives itself: its board equal to main's at 10 points of 200 steps.
+- The probe branch's battery at `7dc55880e`: test (49138340964) red in `claims` alone, the reference dataset's age; self-compile (49138340872), test262 (49138341048) and examples-perf (49138340933) passed.
+
+The land-s5a landing's lane: main's battery at `eaf435df9` (49116708090) failed `claims` alone, on the reference dataset's age and the cases it lacks; the self-compile (49116708086) passed on its second attempt, a runner lost in the first; test262 (49116708011), examples-perf (49116708180) and the site's deploy (49116708158) passed. The bench gate (49116708140, 2 hours 41 minutes) failed one assertion of 439, the Porffor evidence's age (alpha 13 where alpha 25 is asked); its informational timings on that runner have ulam at 0.89 of V8's speed, lenia at 0.92 and the floatbeat Celesta Dreams at 1.15 of V8's time. The held-out lane at the land-s5a head (contact 49116706779): none of 29 programs' builds moved; jz's time over V8's awfy 1.661 over 14, clbg 0.612 over 9, clbg-2 2.799 over 6 (1.675, 0.609 and 2.794 at the land-s4e head). The lane is run again at this head.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
@@ -9802,7 +9860,9 @@ Measured beside this landing, main at `a018eb44e` on x64 (bench-probe, seven pai
   loop's counter; S3 one WAT interval engine, or the emitter's facts carried; S4 one numbering and memory-version
   walk with guard facts; S5 one versioning driver with one budget; S6 a general SLP and the kernel-family lowerings
   retired; S7 the boundary with watr decided (CONTRIBUTING.md says generic passes go into watr, this plan that
-  watr stays generic and facts live in jz) and the duplicates removed from one side. V a validity gate: generated
+  watr stays generic and facts live in jz) and the duplicates removed from one side. S8 (proposed 2026-12-13, the
+  land-fa1 record; not ruled) the tail's order: slot sharing and the conversions' lowering after the passes that
+  read values, so that no pass reads a local two values share or a key spelled two ways. V a validity gate: generated
   programs under the stress switches against Node, the memory method's invariants as one list. M, a work ratchet of
   executed operators a case against the best wasm rival's, is WITHDRAWN (2026-12-10): fitted to x64 medians the
   counts explain time with an R² of 0.71 and a median error of 32%, loads and stores carry no separable time, and
