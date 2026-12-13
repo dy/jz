@@ -126,8 +126,8 @@ export let main = () => {
 test('slot-hazards: an increment of a slot keeps it integral', () => {
   const src = `const c = { i: 0, n: 7, buf: new Float64Array(7) }
 export let run = (reps) => { let s = 0; for (let r = 0; r < reps; r++) { s += c.buf[c.i]; c.buf[c.i] = r * 0.5; if (++c.i >= c.n) c.i = 0 } return s + c.i++ }`
-  const js = oracle(src)
-  for (const optimize of LEVELS) is(run(src, { optimize }).run(40), js.run(40), `O${optimize}`)
+  // (the module keeps its counter and its buffer between calls: a host module of its own a level)
+  for (const optimize of LEVELS) is(run(src, { optimize }).run(40), oracle(src).run(40), `O${optimize}`)
   compileInProcess(src, { optimize: 2 })
   const sid = ctx.schema.list.findIndex(l => l.join() === 'i,n,buf')
   ok(ctx.schema.slotIntLevels.get(sid)?.[0] >= 1, 'the counter slot is integral')
