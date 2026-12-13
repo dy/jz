@@ -31,7 +31,7 @@
 // fields a reader may leave undefined), and a sum whose canon past its loop makes
 // every NaN the one NaN, the box's among them (bench/decode-dsd's table reads: a
 // Float32Array element, whose NaN a promotion may give the box's bits, two a round,
-// 30 of the case's 414 million instructions). Arithmetic is no end here: it hands
+// 30 million of the case's 414 million instructions). Arithmetic is no end here: it hands
 // the box's bits on to its result, and the test stays wherever a result may leave
 // uncanonicalized.
 //
