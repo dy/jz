@@ -144,13 +144,38 @@ export let types = () => { let c = 0; for (let i = 0; i < N; i++) if (typeof f[i
 export let names = () => { let s = ''; for (let i = 0; i < N; i++) s += typeof f[i] + typeof d[i]; return s }
 export let missing = () => { let c = 0; for (let i = 0; i < N; i++) if (f[i] === undefined || d[i] == null || f[i] === f[i] || (d[i] ?? 0) === 0) c++; return c }
 export let pushed = () => { const a = []; let s = 0; for (let i = 0; i < N; i++) { const v = f[i], x = d[i]; s += v + x; a.push(v + 1, x * 2) } let c = 0; for (let i = 0; i < a.length; i++) if (typeof a[i] === 'number' && a[i] !== undefined && String(a[i]) === 'NaN') c++; return c + (s !== s ? 0.5 : 0) }
-export let at = (i) => typeof f[i] + typeof d[i] + String(f[i] === undefined) + String(d[i] !== d[i]) + String(d[i])`
+export let at = (i) => typeof f[i] + typeof d[i] + String(f[i] === undefined) + String(d[i] !== d[i]) + String(d[i])
+export let found = (i) => { const x = f.find((v, j) => j === i), y = d.findLast((v, j) => j === i); return typeof x + typeof y + String(x) + String(y) + String(y === undefined) }`
 
 test('nan payload: a loop\'s element, present or missing, is a Number or undefined', () => {
   for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
     const host = oracle(LOOPS), m = run(LOOPS, { optimize })
     for (const name of ['types', 'names', 'missing', 'pushed']) is(m[name](), host[name](), `${name} at ${optimize}`)
-    for (const i of [0, 3, 15, 16, -1, 1.5]) for (const name of ['at']) is(m[name](i), host[name](i), `${name}(${i}) at ${optimize}`)
+    for (const i of [0, 3, 15, 16, -1, 1.5]) for (const name of ['at', 'found']) is(m[name](i), host[name](i), `${name}(${i}) at ${optimize}`)
+  }
+})
+
+// A typed element handed on: to a callback's parameter, a pair of entries(), a comparator, a
+// joined string. Each takes it a Number with the one NaN: the runtime read of a receiver of open
+// kind (module/typedarray.js __typed_get_idx) and a static kind's element a callback takes
+// (staticElemArg).
+const HANDED = `const u = new Uint32Array(16), f = new Float32Array(u.buffer), w = new Uint32Array(32), d = new Float64Array(w.buffer)
+for (let k = 0; k < 16; k++) { u[k] = (0x7fc00000 | (k << 18)) >>> 0; w[2 * k + 1] = (0x7ff80000 | (k << 15)) >>> 0 }
+const rs = [f, d, new Int8Array(2)]
+const t = (v) => typeof v + (v === undefined) + (v == null) + (v !== v) + ','
+const nan = (v) => typeof v === 'number' && v !== undefined && v !== v
+export let each = (i) => { let s = ''; rs[i].forEach(v => { s += t(v) }); return s }
+export let summed = (i) => rs[i].reduce((a, x) => a + (typeof x === 'number' ? 1 : 0), 0)
+export let sorted = (i) => { let ok = true; rs[i].slice().sort((a, b) => { ok = ok && nan(a) && nan(b); return 0 }); return ok }
+export let sortedStatic = () => { let ok = true; f.slice().sort((a, b) => { ok = ok && nan(a) && nan(b); return 0 }); d.slice().sort((a, b) => { ok = ok && nan(a); return 0 }); return ok }
+export let mapped = () => { const m = f.map(v => v), n = d.filter(v => typeof v === 'number'); return t(m[3]) + t(m[9]) + n.length }
+export let pairs = () => { let s = ''; for (const [i, x] of d.entries()) s += t(x); for (const [i, x] of f.entries()) s += t(x); return s }`
+
+test('nan payload: a typed element handed on is a Number', () => {
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const host = oracle(HANDED), m = run(HANDED, { optimize })
+    for (const name of ['sortedStatic', 'mapped', 'pairs']) is(m[name](), host[name](), `${name} at ${optimize}`)
+    for (const i of [0, 1]) for (const name of ['each', 'summed', 'sorted']) is(m[name](i), host[name](i), `${name}(${i}) at ${optimize}`)
   }
 })
 

@@ -2030,9 +2030,11 @@ export default (ctx) => {
   // Element-width/-kind-aware read: arr[i] → f64, the read mirror of __typed_set_idx.
   // Integers convert by signedness (et&1 ⇒ unsigned); BigInt returns the raw i64 bits
   // reinterpreted as f64 so a get→set roundtrip is bit-exact (set_idx stores the bits
-  // back unchanged). Used by the in-place algorithms below for random-access reads.
+  // back unchanged); a float's NaN is the one NaN, its payload may spell a box that
+  // set_idx would take for a BigInt and a callback for its kind (ir/sentinels.js
+  // canonicalNumberIR). Used by the in-place algorithms below for random-access reads.
   ctx.core.stdlib['__typed_get_idx'] = () => `(func $__typed_get_idx (param $ptr i64) (param $i i32) (result f64)
-    (local $off i32) (local $aux i32) (local $et i32)
+    (local $off i32) (local $aux i32) (local $et i32) (local $fv f64)
     (local.set $aux (call $__ptr_aux (local.get $ptr)))
     (local.set $off (i32.wrap_i64 (local.get $ptr)))
     (if (i32.and (local.get $aux) (i32.const 8))
@@ -2041,9 +2043,9 @@ export default (ctx) => {
     (if (result f64) (i32.and (local.get $aux) (i32.const ${TYPED_ELEM_BIGINT_FLAG}))
       (then (f64.reinterpret_i64 (i64.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 3))))))
       (else (if (result f64) (i32.eq (local.get $et) (i32.const 7))
-        (then (f64.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 3)))))
+        (then (select (f64.const nan) (local.tee $fv (f64.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 3))))) (f64.ne (local.get $fv) (local.get $fv))))
         (else (if (result f64) (i32.eq (local.get $et) (i32.const 6))
-          (then (f64.promote_f32 (f32.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 2))))))
+          (then (select (f64.const nan) (local.tee $fv (f64.promote_f32 (f32.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 2)))))) (f64.ne (local.get $fv) (local.get $fv))))
           (else (if (result f64) (i32.ge_u (local.get $et) (i32.const 4))
             (then (if (result f64) (i32.and (local.get $et) (i32.const 1))
               (then (f64.convert_i32_u (i32.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 2))))))
@@ -3300,7 +3302,7 @@ export default (ctx) => {
           // typed iteration emitters. Reduce alone uses the wider four-slot ABI.
           // The result crosses the closure ABI as any value; the typed store
           // coerces it (ToNumber: a boolean stores 1 or 0, not its atom).
-          ['local.set', `$${tmr}`, asF64(callback.call(itemArgs(callback, loadElem(), i, va)))],
+          ['local.set', `$${tmr}`, asF64(callback.call(itemArgs(callback, staticElemArg(r, loadElem()), i, va)))],
           storeElem(asF64(ctx.core.stdlib['__to_num'] ? toNumF64(null, vr) : coerceAtomsToNum(vr)))]),
         dst.ptr], 'f64')
     }
@@ -3405,6 +3407,11 @@ export default (ctx) => {
       (then (return (call $__box_bigint (local.get $v)))))
     (local.get $v))`
   const typedElemArg = (ptr64, v) => typed(['call', '$__typed_elem_arg', ptr64, v], 'f64')
+  // The same of a static element kind: a float element a callback or a found
+  // value takes is a Number with the one NaN, its payload may spell a box the
+  // body would read as one; a body that only computes with it leaves the canon
+  // to nan-canon (ir/sentinels.js canonicalNumberIR).
+  const staticElemArg = (r, v) => !r.isBigInt && r.et >= 6 ? canonicalNumberIR(v) : v
 
   // === Shared typed iteration core ===
   //
@@ -3445,12 +3452,13 @@ export default (ctx) => {
         const off = ['i32.add', ['local.get', `$${ptr}`], ['i32.shl', ['local.get', `$${i}`], ['i32.const', SHIFT[et]]]]
         return typed(elemLoadIR(r, off), 'f64')
       }
+      const argOf = v => staticElemArg(r, v)
       const setup = [
         ['local.set', `$${arrLoc}`, asF64(va)],
         ['local.set', `$${ptr}`, typedDataAddr(arrValue, isView)],
         ['local.set', `$${len}`, known != null ? ['i32.const', known] : typedLen(arrValue, et, isView)],
         ...walk(i, known != null ? ['i32.const', known] : ['local.get', `$${len}`],
-          visit(known, loadElem, i, len, ptr, exit, arrValue, v => v), { reverse, id })]
+          visit(known, loadElem, i, len, ptr, exit, arrValue, argOf), { reverse, id })]
       return { setup, ptr, len, i, exit, et, isView, loadElem }
     }
     // Dynamic fallback: concrete element kind (or BigInt-ness) isn't provable
@@ -3683,6 +3691,9 @@ export default (ctx) => {
   const findCommon = (arr, fn, returnIndex, reverse, thisArg) => {
     const cbLoc = temp('tfc'), result = temp('tfr'), foundIdx = tempI32('tfi')
     const callback = typedCallback(arr, fn, cbLoc, thisArg)
+    // (the element found beside undefined: a float's NaN the one NaN, as an index read's)
+    const r = returnIndex ? null : resolveElem(arr)
+    const found = (v) => r ? staticElemArg(r, v) : v
     // (no static element kind: a hit also marks its index, for the boxed recipe below)
     let elemArg = null
     const loop = typedLoop(arr, (load, i, _len, ptr, exit, receiver, argOf) => {
@@ -3693,7 +3704,7 @@ export default (ctx) => {
         ['if', truthyIR(callback.call(itemArgs(callback, argOf(typed(['local.get', `$${itemLoc}`], 'f64')), i, receiver))),
           ['then',
             ...(returnIndex || elemArg ? [['local.set', `$${foundIdx}`, ['local.get', `$${i}`]]] : []),
-            ...(returnIndex ? [] : [['local.set', `$${result}`, typed(['local.get', `$${itemLoc}`], 'f64')]]),
+            ...(returnIndex ? [] : [['local.set', `$${result}`, found(typed(['local.get', `$${itemLoc}`], 'f64'))]]),
             ['br', exit]]]
       ]
     }, reverse)
@@ -3814,7 +3825,7 @@ export default (ctx) => {
     const dst = allocPtr({ type: PTR.TYPED, aux: typedAux(r.name || ET_NAME[et]),
       len: ['i32.shl', ['local.get', `$${maxLen}`], ['i32.const', SHIFT[et]]],
       stride: 1, tag: 'tfd' })
-    const passes = truthyIR(callback.call(itemArgs(callback, loadAt(srcPtr, srci), srci, typed(['local.get', `$${arrLoc}`], 'f64'))))
+    const passes = truthyIR(callback.call(itemArgs(callback, staticElemArg(r, loadAt(srcPtr, srci)), srci, typed(['local.get', `$${arrLoc}`], 'f64'))))
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${arrLoc}`, asF64(emit(arr))],
       callback.setup, callback.check,
