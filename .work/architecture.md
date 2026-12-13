@@ -9508,6 +9508,41 @@ CI on origin/probe/x/s4c (`546f5db21`): the battery (49052980673) passed 33 of i
 
 The rebase onto `98ed2aa19` brought the held-out lane's records alone. The held-out lane at the land-s4b head (contact 49051829276, an Intel Xeon 6975P): all three sets measured, and all 29 builds moved against `f80a9babc`, the last contact that measured the Are We Fast Yet set. jz's time over V8's awfy 1.650 over 14 (1.688 at `f80a9babc`), clbg 0.613 over 9, clbg-2 2.787 over 6 (0.611 and 2.790 at `71e707136`). awfy's storage runs 42.7 ms where it ran 48.0; the set's other moves are V8's times (deltablue's 24.7 ms then 26.7, jz's 42.4 then 42.7). The lane is run again at this head.
 
+## The land-errcodes landing: every constant runtime error a code, and a catch decoder of what survives (2026-12-13)
+
+Two commits on `4062d36c5` (the land-s4c head with the held-out lane's records of its contact): `1a3c5732f` (the codes and the decoder's prune) and `ab511a16e` (the ratchet's listing); `3d3c93cc9` and `84431b28f` on `d8fc60515` before the rebase.
+
+### What was found
+
+A runtime error whose class and message the compile knows whole was thrown two ways. Most were codes (err-codes.js): a thrower shared by the code's sites stores the code's bits and throws them, allocating nothing; a catch makes the Error (`__catch_error`), the host decodes the code (interop.js). Thirteen kinds of site built their Error at the throw instead, each message a thrower of its own (`__throw_<Class>_<message>`: an allocation, two stores, two string literals): toFixed's, toExponential's and toPrecision's digits, an invalid array length (`new Array(n)` and a length store), a BigInt division by zero, a value not iterable (a spread, a for-of), a nullish destructuring, instanceof's two (a right side not callable, a function with no prototype), a Symbol made a string, structuredClone with no value, a method's receiver, and the symbol space exhausted. 13 bench cases kept such a thrower in their speed build.
+
+And the catch decoder's arms are chosen when the runtime is pulled (wat/assemble/stdlib-pull.js catchErrorArms), by the codes the program then raises; the module's passes may since prove a raise dead, and its arm stayed, naming a message nothing throws. main's threecull kept six (an iteration of a nullish value, an Error's object message, the four range checks of a typed array's view), with their strings.
+
+### What landed
+
+- **Every constant runtime error is a code.** Twelve codes (136 to 142, 224 to 228), each with its class and message, the messages as they were; `throwCodeIR` (ir/sentinels.js) is a site's call of its code's thrower, `ctx.core.throwCode` the thrower's name for the helpers written as text. The one thrower left that builds its Error is a getter-only property's store, whose message names the property.
+- **The catch decoder keeps the arm of a code a surviving function raises** (link/throw-runtime.js `pruneCatchArms`, after the treeshake): the arm's message and name are then named by nothing and go at the tail (optimize/watr-tail.js stripDeadLateData), and a class no arm makes leaves the decoder's named uses, so the error-class and schema sections list what survives. The literal's readings sit beside its spelling (err-codes.js `errorCodeOf`, `errorCodesIn`; `errorClass`, the class a name brands as).
+- Tests: errors.js throws ten of the kinds, at eleven sites, at the leg's levels, against Node (the class alone where V8's message names the value), and asks that no thrower builds an Error (main's build of the same source holds eleven); tape.js asks the prune directly (the arm of a code nothing raises goes, the first arm's set of the code stays, the class no arm makes leaves the named uses), and fails with the prune off; the not-iterable test names the code's thrower; pass-table.js reads link's step count off the table.
+
+### What it gives and costs
+
+- Bytes against `d8fc60515`, each build hashed as the bench and the examples compile it: 38 of 278 moved, all smaller. The bench's 105 cases 5,826 bytes fewer at the size tier (2,687,525 to 2,681,699) and 6,176 at speed (5,959,414 to 5,953,238), 18 cases at both; the most at speed threecull's 947, threescene's 720, threeanim's 713, stdlib-dists' 608; the examples nbody and buddhabrot 24 and 257 at speed.
+- Time, on x64 (bench-probe, jz against the base at `4062d36c5` and V8, seven paired rounds; runs 49067983545, 49067985535, 49067987208): the 18 cases whose speed build moved, paired medians of jz over the base between 0.996 and 1.009 (decode-wav's 1.009 over a round range of 0.988 to 1.053, threegeom's 1.008, every other within 0.4%). The examples nbody and buddhabrot, timed in turn on this machine (six pairs, examples/bench-pages.mjs): 1.0565 and 1.0555 ms a frame (main, this tree), 7.257 and 7.255.
+- src 88 lines longer (138 in, 50 out): err-codes.js's twelve codes and their entries 24, the literal's readings and the class a name brands as 14, the prune 39.
+- Compile time: six cases' compiles (watr, webaudio, threecull, stdlib-dists, decode-alac, jessie) timed in turn on main and on this tree at a load near 9 (an agent's suite beside): 194.27 and 191.66 CPU seconds on main, 193.73 and 196.29 here; no difference the load lets show.
+
+### Left open
+
+- The getter-only store's Error is built at the throw: its message names the property, which a code does not carry.
+- `({}) instanceof 5`: V8 says the right side "is not an object", jz "is not callable", one code for the two checks (as before).
+- An out-of-memory arm the decoder's own allocation keeps: in a program that raises no other code and allocates nowhere else, the arm and the allocator stay.
+
+### The check
+
+The landing check (`JZ_TEST_JOBS=6 npm run test:landing -- --base=main`): green in 13.1 of 15 minutes at a load of 5 to 8, the listings unmoved past the ratchet's commit, the bench's bytes as above (57 cases against AssemblyScript's size, none past a band). The whole core (`JZ_TEST_JOBS=6 npm test`, seed 2874219030): 8,137 pass, 2 skip, 588,443 assertions. The probe branch's battery (49067979657) passed 33 of 34 jobs and failed `claims` alone, as main's does (the reference dataset lacks 35 cases and predates the compiler); its self-compile (49067979659), test262 (49067979710) and examples-perf (49067979697) passed.
+
+The rebase onto `4062d36c5` brought the held-out lane's records alone. The held-out lane at the land-s4c head (contact 49058448201, an Intel Xeon 6975P): no build of the 29 moved; jz's time over V8's awfy 1.637 over 14, clbg 0.608 over 9, clbg-2 2.785 over 6 (1.650, 0.613 and 2.787 at `4a5edbdd7`), the moves V8's (awfy-havlak's V8 86.6 ms then 92.0, awfy-storage's 56.0 then 51.1). main's battery at `d8fc60515` (49058447132) passed 33 of 34 jobs and failed `claims` alone; the self-compile, test262 and examples-perf passed. The lane is run again at this head.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

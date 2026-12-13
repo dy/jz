@@ -2627,3 +2627,13 @@ de5a78480 s4c      load reuse a reader of numbering.js's memory (one table of sl
           s4d      local, on s4c's head before its rebase (`546f5db21`): S4's fourth part, guard facts in the
                    walk and forward-checked.js its client; an agent's, at work.
 ```
+
+## Branches of the land-errcodes landing (2026-12-13)
+
+```
+ab511a16e errcodes every constant runtime error a code (ir/sentinels.js throwCodeIR), the catch decoder's arms
+                   kept to the codes a surviving function raises (link/throw-runtime.js pruneCatchArms).
+                   Pushed as origin/probe/x/errcodes. Deleted with its worktree.
+          s4d      local, rebased on `4062d36c5` (`308d2360e`): S4's fourth part, guard facts in the walk
+                   (numbering.js CHECKED) and forward-checked.js deleted; handed back by its agent, in review.
+```

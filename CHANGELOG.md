@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Every runtime error whose message is fixed is an error code, nothing allocated where it is thrown (toFixed's digits, an invalid array length, a value not iterable, a nullish destructuring, instanceof's checks), and a catch decodes only the codes the program still raises: threecull's speed build is 947 bytes smaller.
 - A load of bytes a store wrote takes the stored value across an `if`, a block and a branch, and a store overwritten unread across them goes: threecull runs 5.25 ms where it ran 5.94 (a Xeon Platinum 8370C).
 - A typed array's elements updated at constant indices pack into vector pairs at speed: `st[0] += a; st[1] += b` is one f64x2 add.
 - An element at a constant index is read at its offset (`e[4]` of a Float64Array at offset 32 of its data), and a pointer watr reads once under a cast is the integer load: quatmul runs 37 µs where it ran 40 (a Xeon 6973P-C).
