@@ -15,6 +15,19 @@
  * test still run where it may trap or write. A tee of the choice or of an arm
  * into a local nothing reads after it (src/optimize/liveness.js) goes.
  *
+ * So is a checked read of a signed integer element, the choice between the word
+ * converted and NaN (a missing element), tested against an integral literal
+ * (`foldCheckedCompares`, the step of the checked forwarding: optimize/numbering.js
+ * CHECKED):
+ *
+ *   (f64.ge (if (result f64) c (then (f64.convert_i32_s x)) (else nan)) 4)
+ *     →  (if (result i32) c (then (i32.ge_s x 4)) (else 0))
+ *
+ * The conversion is exact and the literal an integer in the word's range, so the
+ * words compare as the Numbers do; NaN fails every ordered test and passes `ne`.
+ * A read a block yields after its statements (a receiver's guard) is compared
+ * inside the block. EXACT in optimize/rules.js's terms, checked in test/rules.js.
+ *
  * @module optimize/tested-choices
  */
 import { liveSeq } from './liveness.js'
@@ -82,6 +95,44 @@ export function foldTestedChoices(ast) {
         : ya === 1 ? ['i32.ne', cond, ['i32.const', 0]] : ['i32.eqz', cond]
     }
   }
+  return ast
+}
+
+const WORD_TEST = { 'f64.lt': 'i32.lt_s', 'f64.le': 'i32.le_s', 'f64.gt': 'i32.gt_s', 'f64.ge': 'i32.ge_s', 'f64.eq': 'i32.eq', 'f64.ne': 'i32.ne' }
+const MIRROR = { 'i32.lt_s': 'i32.gt_s', 'i32.le_s': 'i32.ge_s', 'i32.gt_s': 'i32.lt_s', 'i32.ge_s': 'i32.le_s' }
+const nanLiteral = (n) => isArr(n) && n[0] === 'f64.const' && (typeof n[1] === 'string' ? /^[-+]?nan/.test(n[1]) : Number.isNaN(n[1]))
+// (an f64 literal of an integer a word holds, -0 apart: its value, else null)
+const wordLiteral = (n) => {
+  if (!isArr(n) || n[0] !== 'f64.const') return null
+  const v = typeof n[1] === 'number' ? n[1] : Number(n[1])
+  return Number.isInteger(v) && v >= -2147483648 && v <= 2147483647 && !Object.is(v, -0) ? v : null
+}
+// The checked read `r` (or the block yielding it last) with its converted word tested by `op` against `k`, or null.
+const wordTest = (r, op, k, ne) => {
+  if (!isArr(r) || !isArr(r[1]) || r[1][0] !== 'result' || r[1][1] !== 'f64') return null
+  if (r[0] === 'block' && r.length >= 3) { const last = wordTest(r[r.length - 1], op, k, ne); return last && ['block', ['result', 'i32'], ...r.slice(2, -1), last] }
+  if (r[0] !== 'if' || r.length !== 5) return null
+  const then = r[3], els = r[4]
+  if (!isArr(then) || then[0] !== 'then' || then.length !== 2 || !isArr(els) || els[0] !== 'else' || els.length !== 2 || !nanLiteral(els[1])) return null
+  const conv = then[1]
+  if (!isArr(conv) || conv[0] !== 'f64.convert_i32_s' || conv.length !== 2) return null
+  return ['if', ['result', 'i32'], r[2], ['then', [op, conv[1], ['i32.const', k]]], ['else', ['i32.const', ne ? 1 : 0]]]
+}
+/** Fold every comparison of a checked signed integer element read with an integral literal in `ast` (a module) into words. */
+export function foldCheckedCompares(ast) {
+  const walk = (n) => {
+    for (let i = 1; i < n.length; i++) {
+      const c = n[i]
+      if (!isArr(c)) continue
+      walk(c)
+      const w = WORD_TEST[c[0]]
+      if (!w || c.length !== 3) continue
+      const k = wordLiteral(c[2]), j = k == null ? wordLiteral(c[1]) : null
+      const f = k != null ? wordTest(c[1], w, k, c[0] === 'f64.ne') : j != null ? wordTest(c[2], MIRROR[w] ?? w, j, c[0] === 'f64.ne') : null
+      if (f) n[i] = f
+    }
+  }
+  if (isArr(ast)) for (const fn of ast) if (isArr(fn) && fn[0] === 'func') walk(fn)
   return ast
 }
 

@@ -23,6 +23,8 @@ import { foldShiftRemainder } from '../src/optimize/shift-remainder.js'
 import { unsignedDivision } from '../src/optimize/unsigned-div.js'
 import { selectBits } from '../src/optimize/select-bits.js'
 import { selectArms } from '../src/optimize/select-arms.js'
+import { foldCheckedCompares } from '../src/optimize/tested-choices.js'
+import { numberValues, CHECKED } from '../src/optimize/numbering.js'
 import { narrowFloat32 } from '../src/optimize/float32.js'
 import { stripDeadCanons } from '../src/optimize/nan-canon.js'
 import { ownedLevels, onKernel } from './_matrix.js'
@@ -681,6 +683,38 @@ for (const add of [false, true]) {
   code('a division of non-negative words as unsigned (unsignedDivision)', EXACT, unsignedDivision, ['i32', 'i32'], 'i32', table(a => {
     for (const op of ['i32.div_s', 'i32.rem_s']) for (const [xn, X] of xs) for (const [dn, D] of ds) a(`${xn} ${op} ${dn}`, [op, X, D])
   }), { module: true })
+  // a checked signed word (or NaN, the element missing) against an integral literal, each side, alone and yielded by a
+  // block; a literal of no integer, -0, one past the word and an unsigned word's conversion stay floats
+  const read = (conv = 'f64.convert_i32_s') => ['if', ['result', 'f64'], g(0), ['then', [conv, g(1)]], ['else', f('nan')]]
+  code('a checked word tested against an integral literal (foldCheckedCompares)', EXACT, foldCheckedCompares, ['i32', 'i32'], 'i32', table(a => {
+    for (const op of ['lt', 'le', 'gt', 'ge', 'eq', 'ne']) for (const k of [0, 4, -1, 7, 2147483647, -2147483648, 0.5, -0, 2147483648, NaN]) {
+      a(`${op} read ${k}`, [`f64.${op}`, read(), f(k)]); a(`${op} ${k} read`, [`f64.${op}`, f(k), read()])
+      a(`${op} block ${k}`, [`f64.${op}`, ['block', ['result', 'f64'], ['nop'], read()], f(k)])
+    }
+    a('unsigned', ['f64.ge', read('f64.convert_i32_u'), f(4)])
+  }), { module: true })
+  // the walk's guard facts (optimize/numbering.js CHECKED): what a then arm loaded or stored, read again in an arm of the
+  // same test (or a conjunction holding it); not past a store that may reach it, a write of what the test reads, a block a
+  // branch leaves before the arm, another test or an else arm, nor a load whose address writes a local. The bodies a fact
+  // cannot reach are left as they are
+  const T = ['i32.lt_s', g(0), c(5)], A = g(2), B = g(3), t = ['local.get', '$t'], set = (v) => ['local.set', '$t', v]
+  const first = ['if', T, ['then', set(['i32.load', A])]], again = (test = T) => ['if', test, ['then', set(['i32.add', t, ['i32.load', A]])]]
+  const body = (...s) => ['block', ['result', 'i32'], set(c(0)), ...s, t]
+  code('a load under a test that held before (numberValues CHECKED)', EXACT, (fn) => numberValues(fn, CHECKED), ['i32', 'i32', 'addr', 'addr'], 'i32', [
+    ['again', body(first, again())],
+    ['a conjunction', body(first, again(['i32.and', g(1), T]))],
+    ['the arm\'s store', body(['if', T, ['then', ['i32.store', A, g(1)]]], again())],
+    ['a float store', body(['if', T, ['then', ['f64.store', A, ['f64.convert_i32_s', g(1)]]]], ['if', T, ['then', set(['i32.trunc_sat_f64_s', ['f64.load', A]])]])],
+    ['nested in the arm', body(['if', T, ['then', ['if', g(1), ['then', ['nop']]], set(['i32.load', A])]], again())],
+    ['a block of no store between', body(first, ['block', '$b', ['br_if', '$b', g(1)], ['local.set', '$u', c(3)]], again())],
+    ['a store between', body(first, ['i32.store', B, c(9)], again())],
+    ['the test written between', body(first, ['local.set', '$x0', ['i32.add', g(0), c(1)]], again())],
+    ['a branch past the arm', body(['block', '$b', ['br_if', '$b', g(1)], first], again())],
+    ['another test', body(first, again(['i32.lt_s', g(0), c(6)]))],
+    ['the else arm', body(['if', T, ['then', ['nop']], ['else', set(['i32.load', A])]], again())],
+    ['an arm of an inner test', body(['if', T, ['then', ['if', g(1), ['then', set(['i32.load', A])]]]], again())],
+    ['an address that writes a local', body(first, ['if', T, ['then', set(['i32.add', t, ['i32.load', ['local.tee', '$u', A]]])]], set(['i32.add', t, ['local.get', '$u']]))],
+  ], { locals: [['local', '$t', 'i32'], ['local', '$u', 'i32']] })
 }
 // select-bits and select-arms (after watr): a float select as an integer one, two arms as one tree over selects
 {

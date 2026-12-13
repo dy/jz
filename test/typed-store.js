@@ -186,7 +186,7 @@ test('typed store: a clamped byte rounds half to even inside [0, 255], inline', 
 })
 
 // A checked element read after a checked store of that element reads the stored word, and one
-// after a checked read of it the read word (optimize/forward-checked.js): `grid[i] += k; if
+// after a checked read of it the read word (optimize/numbering.js CHECKED): `grid[i] += k; if
 // (grid[i] >= 4)` loads `grid[i]` once, `grid[i] >= 4 ? grid[i] >> 2 : …` too. An index the check
 // fails reads undefined either way; the stored word is ToInt32's, wrapped, never the sum.
 const reread = `let grid, cells
@@ -223,6 +223,38 @@ test('typed store: a checked read after a checked store of its element reads the
   // a load under the guard leaves its word for the loads under it
   const peek = fn(compile(reread, { optimize: 'speed', wat: true }), 'peek')
   is((peek.match(/\(i32\.load\s*\(i32\.add/g) || []).length, 1, 'one element load: the loads under the guard take its word')
+})
+
+// An element under its bound check, as any value under one test: a store's value and a read's are
+// read again where the same test holds, on the same memory (optimize/numbering.js CHECKED); not
+// where the test may not have run (an arm of another test, a block a branch leaves before it) nor
+// past a write. `twice` loads no element: its reads take what the store stored.
+const guarded = `let a
+export const resize = (n) => { a = new Int32Array(n); return n }
+export const twice = (i, k) => { a[i] = k; let r = 0; if (a[i] >= 4) r += 1; if (a[i] === 7) r += 2; return r }
+export const reads = (i) => { let r = 0; if (a[i] > 2) r += 1; if (a[i] < 9) r += 2; return r }
+export const skip = (i, k, c) => { if (c > 0) a[i] = k; return a[i] > 3 ? 1 : 0 }
+export const early = (i, k, c) => { b: { if (c > 0) break b; a[i] = k } return a[i] > 3 ? 1 : 0 }
+export const peek = (i, c) => { let r = 0; b: { if (c > 0) break b; if (a[i] > 3) r = 1 } a[0] = r; return r + (a[i] > 3 ? 2 : 0) }
+export const after = (i, j, k) => { let r = 0; if (a[i] > 3) r = 1; a[j] = k; return r + (a[i] > 3 ? 2 : 0) }`
+test('typed store: an element under its bound check reads what the check\'s store or first read left, where it ran', () => {
+  const calls = []
+  for (const i of [0, 1, 3, 4, -1, 1.5, NaN]) for (const k of [2.5, -0, NaN, 7, 4, 2 ** 31 + 3]) calls.push(['twice', i, k], ['reads', i], ['skip', i, k, 1], ['skip', i, k, -1], ['early', i, k, 1], ['early', i, k, -1], ['peek', i, 1], ['peek', i, -1], ['after', i, 1, k], ['after', i, i, k])
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+    const host = oracle(`${guarded}\nresize(4)`), mod = jz(`${guarded}\nresize(4)`, { optimize }).exports
+    for (const [name, ...args] of calls) {
+      const want = host[name](...args), got = mod[name](...args)
+      ok(Object.is(want, got), `guarded: ${name}(${args.join(',')}) at ${optimize}: ${String(got)} for ${String(want)}`)
+    }
+  }
+  const wat = compile(guarded, { optimize: 'speed', wat: true })
+  // (an element's load addresses `base + (i << 2)`; a header's, `base - 8`)
+  const loads = (name) => (fn(wat, name).match(/\(i32\.load\s*\(i32\.add/g) || []).length
+  is(loads('twice'), 0, 'the reads after the store take its value')
+  is(loads('reads'), 1, 'the second read takes the first\'s value')
+  is(loads('after'), 2, 'a store between: the second read loads')
+  for (const name of ['skip', 'early']) is(loads(name), 1, `${name}: the store may not have run, the read loads`)
+  is(loads('peek'), 2, 'a read in a block a branch leaves before it: the read after the block loads')
 })
 
 // A word a load took in an arm is known only where that arm ran: the read in the

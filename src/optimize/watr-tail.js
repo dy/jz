@@ -43,7 +43,7 @@ import { hoistStillLoads } from './still-loads.js'
 import { pairTests } from './pair-tests.js'
 import { shortAnds } from './short-ands.js'
 import { relaxExtremes } from './relaxed-extremes.js'
-import { foldTestedChoices } from './tested-choices.js'
+import { foldTestedChoices, foldCheckedCompares } from './tested-choices.js'
 import { carryStores } from './carry-stores.js'
 import { pointerExits } from './pointer-exits.js'
 import { jumpPointers } from './jump-pointers.js'
@@ -53,7 +53,7 @@ import { leadChains } from './lead-chains.js'
 import { issueOrder } from './issue-order.js'
 import { splitFuncs, loopPasses } from './split-funcs.js'
 import { inlineTiny } from './inline-tiny.js'
-import { forwardCheckedElements } from './forward-checked.js'
+import { numberValues, CHECKED } from './numbering.js'
 import { joinReads } from './byte-reads.js'
 import { stage, on } from './pass-table.js'
 import { optimizes } from './config.js'
@@ -784,7 +784,9 @@ export const TAIL = [
   ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],
   // (two statements over adjacent Numbers, as the optimizer leaves them: one over two lanes)
   ['packPairs', (t, cfg, x) => { if (!x.noSimd) t.time('packPairs', () => packPairs(t.m)) }],
-  ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => forwardCheckedElements(t.m, t.effects(x))) }],
+  // (an element load under a guard takes the word a store or a load under that guard left: the walk's guard facts;
+  // then a checked word's test against an integral literal compares words)
+  ['forwardChecked', (t, cfg, x) => { t.time('forwardChecked', () => { const fx = t.effects(x); for (const fn of t.m) numberValues(fn, CHECKED, fx); foldCheckedCompares(t.m) }) }],
   ['stripDeadLateData', (t, cfg, x) => { stripDeadLateData(t.m, x.lazyDataSpans, x.staticDataSpan, x.dataRecords) }],
   ['unrollTrips', (t) => { t.time('unrollTrips', () => unrollTrips(t.m)) }],
   ['ringLaps', (t) => { t.time('ringLaps', () => ringLaps(t.m)) }],

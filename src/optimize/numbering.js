@@ -19,6 +19,11 @@
  * store pending on one way stays pending past the join; one both arms overwrote stays
  * overwritten.
  *
+ * What one arm alone leaves holds past the join under that arm's guard (CHECKED): the walk
+ * numbers every pure expression by its op and its operands' numbers, so a later `if` whose test
+ * computes the same value is known to run its then arm only where the earlier one ran, and a
+ * load there reads what the earlier arm stored or loaded (the guard facts, below).
+ *
  * Whether to keep a value in a local is apart from whether two are one: a run of two sites or
  * more holds it in a local the first site tees (a lone site is pure cost); a load is read from
  * the local only by sites at the first's depth or above it (a load in an arm the first is
@@ -35,14 +40,16 @@
  *
  * The uses, each a kind of value asked by a step of the table where its pass stood: TAG
  * (`hoistPtrType`), OFFSET (`hoistPtrOffset`), SUBSCRIPT (`hoistAddrBase`), STORED
- * (`forwardStores`), LOAD_AT (`reuseLoads`), CONSTANT (`propagateConstants`)
- * (optimize/pass-table.js; no record keyed by a step's name, its header says why).
+ * (`forwardStores`), LOAD_AT (`reuseLoads`), CONSTANT (`propagateConstants`), CHECKED
+ * (`forwardChecked`, after watr) (optimize/pass-table.js; no record keyed by a step's name, its
+ * header says why).
  *
  * @module optimize/numbering
  */
 import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten } from '../ir.js'
 import { NO_MODULE } from './effects.js'
-import { HEADER_STORE_FREE, addressOf, keyOf, linear, memop, mayAlias } from './address.js'
+import { constText } from '../ast.js'
+import { HEADER_STORE_FREE, addressOf, carry, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
 import { accessOf, clone, deadTees, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 
@@ -108,6 +115,10 @@ export const CONSTANT = { site: () => null, reads: true }
 // calls through an out-parameter (`quat.multiply(out, a, b); quat.normalize(out, out)`) stores
 // every result and reloads it a few statements on; a JIT keeps those values in registers.
 export const STORED = { site: () => null, stores: true }
+// what a guarded arm left in the bytes it read or wrote: a load in an arm of the same guard, later, reads
+// the value (the walk's guard facts, below). After watr, where a checked read is an `if` of its bound test
+// (before it, a `select` of a clamped index): `grid[i] += k; if (grid[i] >= 4)` loads `grid[i]` once.
+export const CHECKED = { site: () => null, guards: true }
 const CONST = new Set(['i32.const', 'i64.const', 'f32.const', 'f64.const'])
 const isConst = (n) => isArr(n) && n.length === 2 && CONST.has(n[0])
 // (one constant at two writes: -0 is not 0, and a NaN, whose payload `===` does not see, is none)
@@ -121,8 +132,8 @@ const boxCall = (n, callee, root) => {
 const look = (root) => (x) => x[0] === 'local.get' && root(x[1]) !== x[1] ? 'l:' + root(x[1]) : undefined
 
 /** Number `fn`'s values of `kind` (TAG, OFFSET, SUBSCRIPT, LOAD_AT) and read each run of two sites or more from one local,
- *  or (CONSTANT) read each local where it holds a constant as the constant, or (STORED) forward what stores left;
- *  `fx` the module's effects. */
+ *  or (CONSTANT) read each local where it holds a constant as the constant, or (STORED) forward what stores left, or
+ *  (CHECKED) what guarded arms left; `fx` the module's effects. */
 export function numberValues(fn, kind, fx = NO_MODULE) {
   if (!isArr(fn) || fn[0] !== 'func') return false
   const bodyStart = findBodyStart(fn)
@@ -133,7 +144,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   const root = (name) => alias.get(name) ?? name
   const runs = new Map()   // key → its runs: [{ sites, deps, moves }] (LOAD_AT's the walk's memory keeps)
   // (STORED's memory normalizes the body first: the counts below are of what the walk sees)
-  const mem = kind.stores || kind.loads ? memory(fn, bodyStart, fx, root, kind.loads && runs) : null
+  const mem = kind.stores || kind.loads || kind.guards ? memory(fn, bodyStart, fx, root, kind, kind.loads ? runs : null) : null
   const refs = buildRefcount(fn)
   const consts = kind.consts ? constLocals(fn, bodyStart) : null
   let shared = 0, did = false
@@ -177,26 +188,39 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
     if (op === 'if') {
       let i = 1
       while (i < n.length && (!isArr(n[i]) || n[i][0] === 'result' || n[i][0] === 'param' || n[i][0] === 'type')) i++
+      const ci = i
       for (; i < n.length && !(isArr(n[i]) && (n[i][0] === 'then' || n[i][0] === 'else')); i++) walk(n[i], n, i)
       const before = open, beforeAlias = alias, beforeHeld = held, beforeMem = mem?.save()
+      // (CHECKED: the guard's numbers, held in the then arm)
+      const guard = mem?.guard(n[ci]) ?? null
       const ends = []
       for (const arm of ['then', 'else']) {
         const a = n.find((c, j) => j > 0 && isArr(c) && c[0] === arm)
         open = new Map(before); alias = new Map(beforeAlias); if (held) held = new Map(beforeHeld)
         mem?.arm(beforeMem)
+        const g = arm === 'then' ? guard : null
+        if (g) mem.enter(g)
         if (a) for (let j = 1; j < a.length; j++) walk(a[j], a, j)
-        ends.push(a && never(a[a.length - 1]) ? [null, null, null, null] : [open, alias, held, mem?.save()])
+        if (g) mem.leave(g)
+        const done = !(a && never(a[a.length - 1]))
+        if (g && done) mem.ran(g)
+        ends.push(done ? [open, alias, held, mem?.save()] : [null, null, null, null])
       }
       open = meet(ends[0][0], ends[1][0]); alias = meet(ends[0][1], ends[1][1])
       if (held) held = meet(ends[0][2], ends[1][2], sameConst)
       mem?.meet(ends[0][3], ends[1][3], beforeMem)
+      if (guard) mem.promote(guard)
       if (leftTo(n)) { clear(); mem?.clear(writes(n)) }
+      else mem?.choice(n, ci)
       return
     }
     if (op === 'block') {
+      // (CHECKED: a labeled block's start, what its end keeps where no way through it wrote memory)
+      const b = mem?.open(n)
       for (let i = 1; i < n.length; i++) walk(n[i], n, i)
       // (a branch to the block's end may come from before a run's first site)
-      if (leftTo(n)) { clear(); mem?.clear(writes(n)) }
+      if (leftTo(n)) { clear(); mem?.clear(writes(n), b) }
+      else if (b) mem.shut(b)
       return
     }
     if (op === 'loop' || op === 'try' || op === 'try_table' || typeof op === 'string' && op.startsWith('catch') || op === 'delegate') {
@@ -227,7 +251,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
     if (op === 'call' ? fx.header(n[1]) : MOVES.test(op) && !HEADER_STORE_FREE.has(op)) for (const [k, r] of [...open]) if (r.moves) open.delete(k)
   }
   for (let i = bodyStart; i < fn.length; i++) walk(fn[i], fn, i)
-  if (kind.stores) return mem.end()
+  if (kind.stores || kind.guards) return mem.end()
   if (held) return did
   // the runs of two sites or more, one local a name
   let id = null
@@ -248,7 +272,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   return locals.length > 0
 }
 
-// ---- The walk's memory (STORED, LOAD_AT) ----
+// ---- The walk's memory (STORED, LOAD_AT, CHECKED) ----
 //
 // A local is named by its definition where the walk saw it run: read at an access, it is
 // what the definition computes, read as of the definition (optimize/address.js `linear`),
@@ -278,9 +302,38 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
 // would be a slot alike (its type's literal a leaf, its type a join's local); STORED keeps to
 // the f64 out-parameters it was made for. A narrow store reads back extended, another value.
 //
+// CHECKED numbers every pure expression as the walk evaluates it, by its op and its operands'
+// numbers (`vns`): a local by its definition (the number of the value the definition stored,
+// or its version where that is no pure value), a global by its last write, a load by the slot it
+// read (the number of the value a store left there, or one of its own for the first load of the
+// bytes, which later loads of them share while the slot holds), a constant by its text, an `if`
+// that picks between two pure values by its test and theirs. Two expressions of one number
+// compute one value where each runs. Its slots hold that number and the access that put it
+// there, a store of its full width or a load. Then the guard facts:
+//   - An `if` whose test has a number holds it in its then arm, with its conjuncts' where an
+//     `i32.and` joins two (`(a & b) != 0` holds each of a and b too).
+//   - What the then arm put in a slot and holds at its end is kept past the `if` under the test's
+//     number (`slot|#g`): where the test holds the arm ran. An arm that never completes keeps
+//     nothing; a fact an arm's own `if` left is no fact of the arm (it held under that test).
+//   - A load in a then arm whose test or a conjunct of it has a fact's number reads that fact's
+//     value: the local the store's value or the first load is teed into (`$__fw`). A load whose
+//     address writes a local stays a load: the write would go with it.
+//   - A fact ends as a slot does: a write that may reach its bytes, each stop. A write of a local
+//     the test reads ends it too: a later test reading the local names its new definition, of
+//     another number unless it stores the same value.
+//   - A store of `base + (i << k)` in a then arm of `i <u (load(base - 8) >> k)` (or a wide index
+//     under its word's bound) writes no more than 2^k bytes inside the length the header gives:
+//     the header's slot holds, so the test read again has the number it had.
+//
 const isLeaf = v => isArr(v) && (v[0] === 'local.get' && typeof v[1] === 'string' || v[0] === 'f64.const')
 const LOAD = /^(i32|i64|f32|f64)\.load(8_[su]|16_[su]|32_[su])?$/
 const slotOf = (a, op) => a.key == null ? null : `${a.key}|${a.at}|${op}`
+// (the integer operations whose operands commute)
+const SWAPS = new Set(['i32.add', 'i32.mul', 'i32.and', 'i32.or', 'i32.xor', 'i32.eq', 'i32.ne', 'i64.add', 'i64.mul', 'i64.and', 'i64.or', 'i64.xor', 'i64.eq', 'i64.ne'])
+// (the load a full-width store's bytes read back as)
+const FULL = { 'i32.store': 'i32.load', 'i64.store': 'i64.load', 'f32.store': 'f32.load', 'f64.store': 'f64.load' }
+// (an op whose value is a function of its operands' alone: a register operation, no access, call or control)
+const pure = (op) => op === 'select' || op.includes('.') && !op.startsWith('memory.') && !op.startsWith('table.') && !op.startsWith('local.') && !op.startsWith('global.')
 // (a branch out of straight code: what is pending may be read where it goes)
 const OUT = new Set(['br', 'br_if', 'br_table', 'return', 'throw', 'throw_ref', 'rethrow'])
 // (what may write any memory: every slot is forgotten and every pending store read)
@@ -345,14 +398,22 @@ const sForget = (t, acc, keep = null) => {
   return out
 }
 
-// (`runs`: LOAD_AT's, a load's place → its runs; STORED's walk keeps none)
-const memory = (fn, bodyStart, fx, root, runs) => {
-  if (!runs) normalizeTransparentBlocks(fn)
-  const counts = runs ? null : localGetCounts(fn)
+// (`runs`: LOAD_AT's, a load's place → its runs; STORED's and CHECKED's walks keep none)
+const memory = (fn, bodyStart, fx, root, kind, runs) => {
+  const stored = !!kind.stores
+  if (stored) normalizeTransparentBlocks(fn)
+  const counts = stored ? localGetCounts(fn) : null
   const names = new Set(), added = []
   for (let i = 2; i < bodyStart; i++) if (isArr(fn[i]) && typeof fn[i][1] === 'string') names.add(fn[i][1])
   let next = 0
-  const fresh = () => { let n = `$__fj${next++}`; while (names.has(n)) n = `$__fj${next++}`; names.add(n); added.push(['local', n, 'f64']); return n }
+  const fresh = (p, type) => { let n = p + next++; while (names.has(n)) n = p + next++; names.add(n); added.push(['local', n, type]); return n }
+  // (CHECKED: each node's number as last evaluated, the shapes numbered, a header load's slot, the then arms the walk
+  // is in, and the entries the region put in the table)
+  const vns = kind.guards ? new WeakMap() : null, shapes = new Map(), loadSlot = new WeakMap(), arms = []
+  // (and the memory and the global writes it has seen)
+  let created = [], uniq = 0, mw = 0, gw = 0
+  const intern = (s) => { let v = shapes.get(s); if (v === undefined) shapes.set(s, v = '#' + shapes.size); return v }
+  const vn = (x) => isArr(x) ? vns.get(x) : undefined
   // the region the walk is in (an arm), what it may change in place, and its depth of arms; the locals each region wrote
   let region = 0, regions = 0, depth = 0, seq = 0, wroteHere = new Set()
   // (the definitions, a chain of links: a region's own writes over those of the regions around it,
@@ -368,7 +429,7 @@ const memory = (fn, bodyStart, fx, root, runs) => {
     defs.m.set(name, d)
     wroteHere.add(name)
   }
-  const define = (name, e) => put(name, { e, at: seq++ })
+  const define = (name, e, vn) => put(name, { e, at: seq++, vn })
   // (a global as of `at`: its value since the last write before, which a definition read keeps
   // whatever the global holds when its local is read; `any`, the writes of every global: a call
   // that may set one, the walk's stops)
@@ -379,7 +440,7 @@ const memory = (fn, bodyStart, fx, root, runs) => {
     while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] < at) lo = m + 1; else hi = m }
     return lo ? list[lo - 1] : -1
   }
-  const setGlobal = (g) => { if (g) { let w = written.get(g); if (!w) written.set(g, w = []); w.push(seq++) } else any.push(seq++) }
+  const setGlobal = (g) => { gw++; if (g) { let w = written.get(g); if (!w) written.set(g, w = []); w.push(seq++) } else any.push(seq++) }
   // (a local as of definition `at`: windowLook's reading, the walk's definitions its window)
   const lookAt = (at) => (n) => {
     if (n[0] === 'global.get') { const v = Math.max(lastBefore(written.get(n[1]), at), lastBefore(any, at)); return v < 0 ? undefined : `l:g:${n[1]}@${v}` }
@@ -391,12 +452,96 @@ const memory = (fn, bodyStart, fx, root, runs) => {
   }
   const now = lookAt(Infinity)
   const accOf = (n) => addressOf(n, now)
+  // (CHECKED's numbers: a local's at entry is its own, a global's as of its last write)
+  const defVn = (name) => { const d = defIn(defs, name); return d === undefined ? 'l:' + name : (d.vn ??= `l:${name}@${d.at}`) }
+  const number = (n) => {
+    const op = n[0]
+    let v = null
+    if (op === 'local.get') v = defVn(n[1])
+    else if (op === 'global.get') v = now(n) ?? 'g:' + n[1]
+    else if (op.endsWith('.const')) v = intern(constText(n))
+    else if (pure(op)) {
+      v = op
+      for (let i = 1; i < n.length && v != null; i++) { const c = n[i], x = isArr(c) ? vns.get(c) : String(c); v = x == null ? null : v + ' ' + x }
+      // (an integer operation of two operands either way round: one number)
+      if (v != null && n.length === 3 && SWAPS.has(op)) { const a = vn(n[1]), b = vn(n[2]); if (a > b) v = op + ' ' + b + ' ' + a }
+      if (v != null) v = intern(v)
+    }
+    if (v == null) vns.delete(n); else vns.set(n, v)
+  }
+  const fill = (slot, e) => { sSet(ownKnown(), slot, e); if (e.src) created.push([slot, e]) }
+  // a load or a store a fact's value is taken from tees it into a local of its own, once
+  const take = (s) => {
+    if (!s.w) {
+      s.w = fresh('$__fw', s.type)
+      const n = s.node
+      if (s.at >= 0) n[s.at] = ['local.tee', s.w, n[s.at]]
+      else { const load = carry(n, n.slice()); n.length = 0; n.push('local.tee', s.w, load) }
+    }
+    return ['local.get', s.w]
+  }
+  // (a slot by its address's number and its offset: two addresses of one value, whatever locals carry it)
+  const vslot = (m, op) => { const a = vn(m.addr); return a == null ? null : `${a}|${m.off}|${op}` }
+  // (the fact a test of an arm the walk is in holds for `slot`)
+  const fact = (slot) => {
+    for (let i = arms.length - 1; i >= 0; i--) for (const g of arms[i].keys) { const f = known.m.get(slot + '|' + g); if (f) return f }
+    return null
+  }
+  const guarded = (n, parent, idx, shared) => {
+    const acc = accOf(n), slot = vslot(acc, n[0])
+    if (!slot) { vns.set(n, '@' + uniq++); return }
+    // (a load whose address writes a local stays: the write would go with it)
+    const f = shared || !arms.length ? null : fact(slot)
+    if (f && !localsWritten(n).size) {
+      const w = take(f.src)
+      parent[idx] = w
+      vns.set(w, f.vn)
+      return
+    }
+    let e = known.m.get(slot)
+    if (!e) fill(slot, e = { acc, vn: '@' + uniq++, src: shared ? null : { node: n, at: -1, w: null, type: n[0].slice(0, n[0].indexOf('.')) } })
+    vns.set(n, e.vn)
+    loadSlot.set(n, slot)
+  }
+  // `i <u (load(H) >> k)`, a wide index's `w <u extend(load(H) >> k)`: the index's number, H's, k and the header's slot
+  const bound = (b) => {
+    if (!isArr(b) || b.length !== 3 || b[0] !== 'i32.lt_u' && b[0] !== 'i64.lt_u') return null
+    let len = b[2]
+    if (b[0] === 'i64.lt_u') len = isArr(len) && len[0] === 'i64.extend_i32_u' && len.length === 2 ? len[1] : null
+    if (!isArr(len) || len[0] !== 'i32.shr_u' || len.length !== 3) return null
+    const h = len[1], k = wordOf(len[2]), i = vn(b[1])
+    if (k == null || k < 0 || k > 3 || i == null || !isArr(h) || h[0] !== 'i32.load' || h.length !== 2 || !loadSlot.has(h)) return null
+    return { idx: b[0] === 'i64.lt_u' ? shapes.get('i32.wrap_i64 ' + i) : i, hdr: vn(h[1]), k, slot: loadSlot.get(h) }
+  }
+  // (the header slot a store inside the length an enclosing test bounds leaves as it was)
+  const kept = (n) => {
+    const m = memop(n), a = m.addr
+    if (!arms.length || m.off || !isArr(a) || a[0] !== 'i32.add' || a.length !== 3) return null
+    for (let j = 1; j <= 2; j++) {
+      const sh = a[3 - j], base = vn(a[j])
+      if (!isArr(sh) || sh[0] !== 'i32.shl' || sh.length !== 3 || base == null) continue
+      const k = wordOf(sh[2]), i = vn(sh[1]), hdr = shapes.get('i32.sub ' + base + ' ' + shapes.get('i32.const 8'))
+      if (k == null || i == null || hdr == null || m.bytes > 1 << k) continue
+      for (const g of arms) { const b = g.bound; if (b && b.k === k && b.idx === i && b.hdr === hdr) return b.slot }
+    }
+    return null
+  }
+  const guardedStore = (n, shared) => {
+    const acc = accOf(n)
+    mw++
+    if (known.m.size) sForget(ownKnown(), acc, kept(n))
+    const lop = FULL[n[0]], slot = lop && !shared ? vslot(acc, lop) : null
+    if (!slot) return
+    const at = memop(n).ai + 1
+    fill(slot, { acc, vn: vn(n[at]) ?? '@' + uniq++, src: { node: n, at, w: null, type: lop.slice(0, 3) } })
+  }
   const read = (e) => { e.read = true }
   const readAll = () => { if (!pending.m.size) return; for (const e of pending.m.values()) read(e); pending = slots(region) }
-  const forgetAll = () => { if (known.m.size) known = slots(region); readAll() }
+  const forgetAll = () => { mw++; if (known.m.size) known = slots(region); readAll() }
   let last = null, lastAcc = null
   const load = (n, parent, idx, shared) => {
     if (runs) return reuse(n, parent, idx, shared)
+    if (vns) return guarded(n, parent, idx, shared)
     const acc = accOf(n), slot = !shared && slotOf(acc, n[0])
     if (slot) {
       const e = known.m.get(slot)
@@ -436,24 +581,25 @@ const memory = (fn, bodyStart, fx, root, runs) => {
     sSet(ownKnown(), slot, { value: rec.value, acc, rec })
     sSet(ownPending(), slot, rec)
   }
+  // (a call that never returns writes nothing the code after it sees)
   const call = (c) => {
-    if (fx.setsAny(c)) setGlobal(null)
+    if (fx.setsAny(c) && fx.returns(c)) setGlobal(null)
     const k = fx.kind(c)
     if (fx.writes(c) && fx.returns(c) || runs && k !== 'pure') return forgetAll()
     if (!fx.returns(c) || fx.throws(c) || k !== 'pure' && k !== 'header') readAll()
   }
   // A load reads a slot both arms stored: each arm sets one local right after its store
   const join = (e) => {
-    const v = fresh()
+    const v = fresh('$__fj', 'f64')
     for (const r of e.join) r.parent.splice(r.parent.indexOf(r.node) + 1, 0, ['local.set', v, clone(r.value)])
     e.join = null
     e.value = ['local.get', v]
   }
   return {
-    save: () => ({ known, pending, defs, owner: defsOwner, wrote: wroteHere, region, depth }),
-    arm: (b) => { known = b.known; pending = b.pending; defs = b.defs; defsOwner = -1; region = ++regions; depth = b.depth + 1; wroteHere = new Set() },
+    save: () => ({ known, pending, defs, owner: defsOwner, wrote: wroteHere, region, depth, created }),
+    arm: (b) => { known = b.known; pending = b.pending; defs = b.defs; defsOwner = -1; region = ++regions; depth = b.depth + 1; wroteHere = new Set(); created = [] },
     meet: (a, b, before) => {
-      region = before.region; depth = before.depth; wroteHere = before.wrote; defs = before.defs; defsOwner = before.owner
+      region = before.region; depth = before.depth; wroteHere = before.wrote; defs = before.defs; defsOwner = before.owner; created = before.created
       if (!a || !b) {
         const x = a || b
         if (!x) { known = slots(region); pending = slots(region); return }
@@ -486,12 +632,22 @@ const memory = (fn, bodyStart, fx, root, runs) => {
         }
       }
     },
-    // where the walk stops following: every slot forgotten, every pending store read, each local `changed` a version of its own
-    clear: (changed) => { forgetAll(); setGlobal(null); for (const name of changed) define(name, null) },
+    // where the walk stops following: every slot forgotten, every pending store read, each local `changed` a version of its own;
+    // past a block (CHECKED, `open`) that wrote no memory on any way through it, the slots held at its start, and the globals
+    // where it wrote none: no entry of CHECKED's reads a local, and what the block added may come from no way that left it
+    clear: (changed, b) => {
+      if (!b) { forgetAll(); setGlobal(null) }
+      else { region = b.region; if (mw === b.mw) known = b.known; else forgetAll(); if (gw !== b.gw) setGlobal(null) }
+      for (const name of changed) define(name, null)
+    },
+    // (a labeled block opens a region of its own, so the table at its start is kept as it was; `shut` returns to the one around it)
+    open: (n) => { if (!vns || typeof n[1] !== 'string') return null; const b = { known, region, mw, gw }; region = ++regions; return b },
+    shut: (b) => { region = b.region },
     wrote: (n, shared) => {
       const name = n[1]
       if (known.reads.has(name)) for (const k of [...known.reads.get(name)]) sDel(ownKnown(), k)
-      define(name, shared ? null : n[2])
+      define(name, shared ? null : n[2], vns && !shared ? vn(n[2]) : undefined)
+      if (vns && n[0] === 'local.tee') vns.set(n, defVn(name))
       // a load into a local: a later load of its bytes reads the local (`last` is STORED's alone)
       if (n[0] === 'local.set' && !shared && n[2] === last && last[0] === 'f64.load') {
         const slot = slotOf(lastAcc, 'f64.load')
@@ -500,14 +656,38 @@ const memory = (fn, bodyStart, fx, root, runs) => {
     },
     op: (n, parent, idx, shared) => {
       const k = memOp(n[0])
-      if (!k) return
+      if (!k) { if (vns) number(n); return }
       if (k === 'any') { if (!n[0].startsWith('memory.')) setGlobal(null); return forgetAll() }
       if (k === 'load') return load(n, parent, idx, shared)
-      if (k === 'store') return store(n, parent, shared)
+      if (k === 'store') return vns ? guardedStore(n, shared) : store(n, parent, shared)
       if (k === 'lane') return forgetAll()
       if (k === 'call') return call(n[1])
       if (k === 'global.set') return setGlobal(n[1])
       readAll()
+    },
+    // (CHECKED) an if's test: its numbers and the bound it reads, held in its then arm (`enter`, `leave`), and what
+    // the arm put in the table and holds at its end (`ran`), a fact past the join (`promote`); an if of a pure test
+    // and two pure values is a value (`choice`)
+    guard: (c) => {
+      const g = vns && vn(c)
+      if (g == null) return null
+      const keys = [g], and = c[0] === 'i32.and' && c.length === 3
+      if (and) for (let j = 2; j >= 1; j--) { const k = vn(c[j]); if (k != null) keys.push(k) }
+      return { g, keys, bound: bound(c) ?? (and ? bound(c[2]) ?? bound(c[1]) : null), ran: null }
+    },
+    enter: (g) => { arms.push(g) },
+    leave: () => { arms.pop() },
+    ran: (g) => { const out = []; for (const [slot, e] of created) if (known.m.get(slot) === e) out.push([slot, e]); g.ran = out },
+    promote: (g) => {
+      if (g.ran) for (const [slot, e] of g.ran) sSet(ownKnown(), slot + '|' + g.g, { acc: e.acc, vn: e.vn, src: e.src })
+      g.ran = null
+    },
+    choice: (n, c) => {
+      if (!vns) return
+      const t = n[c + 1], e = n[c + 2]
+      const ok = n.length === c + 3 && isArr(n[1]) && n[1][0] === 'result' && isArr(t) && t[0] === 'then' && t.length === 2 && isArr(e) && e[0] === 'else' && e.length === 2
+      const x = ok ? vn(n[c]) : null, y = ok ? vn(t[1]) : null, z = ok ? vn(e[1]) : null
+      if (x == null || y == null || z == null) vns.delete(n); else vns.set(n, intern(`if ${x} ${y} ${z}`))
     },
     // the function's end reads what is pending; a store overwritten and never read goes, whole, or
     // leaving its operands' tees behind where something reads them

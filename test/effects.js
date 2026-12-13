@@ -11,10 +11,9 @@ import parseWat from 'watr/parse'
 import { compile, funcWat, jz } from './util.js'
 import { solveEffects, HELPERS, helper } from '../src/optimize/effects.js'
 import { HEADER_STORE_FREE, headerStore } from '../src/optimize/address.js'
-import { numberValues, STORED, LOAD_AT } from '../src/optimize/numbering.js'
+import { numberValues, STORED, LOAD_AT, CHECKED } from '../src/optimize/numbering.js'
 const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
-import { forwardCheckedElements } from '../src/optimize/forward-checked.js'
 import { earlyStores } from '../src/optimize/early-stores.js'
 import { promoteGlobals } from '../src/optimize/globals.js'
 import { ownedLevels } from './_matrix.js'
@@ -111,7 +110,7 @@ test('effects: a wide store writes no header word (HEADER_STORE_FREE)', () => {
 
 test('effects: no file of src/optimize closes over the call graph for itself', () => {
   // (a fixpoint over what each function calls, kept by its name: the six closures it replaced,
-  // in globals.js, forward-hops.js, forward-checked.js, licm.js and static-scratch.js, read so)
+  // in globals.js, forward-hops.js, forward-checked.js (deleted), licm.js and static-scratch.js, read so)
   const files = []
   const walk = (dir) => { for (const f of readdirSync(dir, { withFileTypes: true })) f.isDirectory() ? walk(join(dir, f.name)) : f.name.endsWith('.js') && files.push(join(dir, f.name)) }
   walk(join(ROOT, 'src/optimize'))
@@ -167,8 +166,7 @@ test('effects: a global\'s write leaves the memory a load named (forwardChecked)
     ['then', ['f64.convert_i32_s', ['i32.load', ['i32.add', ['local.get', '$b'], ['i32.shl', ['local.get', '$i'], ['i32.const', 2]]]]]], ['else', ['f64.const', 'nan']]]
   const f = ['func', '$f', ['param', '$b', 'i32'], ['param', '$i', 'i32'], ['param', '$w', 'i32'], ['result', 'f64'],
     store, ['global.set', '$n', ['i32.const', 1]], load()]
-  const m = ['module', f]
-  forwardCheckedElements(m, solveEffects([f]))
+  numberValues(f, CHECKED, solveEffects([f]))
   ok(JSON.stringify(f).includes('$__fw'), 'the load takes the word the store left')
 })
 
