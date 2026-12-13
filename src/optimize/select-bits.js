@@ -46,6 +46,7 @@
  */
 
 import { FLOAT_TESTS, TESTS } from './op-sets.js'
+import { localsWritten } from '../ir.js'
 
 const isArr = Array.isArray
 const BITS = { f64: ['i64', 'i64.reinterpret_f64', 'f64.reinterpret_i64'], f32: ['i32', 'i32.reinterpret_f32', 'f32.reinterpret_i32'] }
@@ -79,16 +80,10 @@ const decidedByData = (c, fixed = isConst) => {
   return FLOAT_TESTS.has(c[0]) && c.length === 3 && !fixed(c[1]) && !fixed(c[2]) && !sameRead(c[1], c[2]) && !sameRead(c[2], c[1])
 }
 
-// the locals `n` writes
-const writes = (n, set = new Set()) => {
-  if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') set.add(n[1])
-  for (let i = 1; i < n.length; i++) if (isArr(n[i])) writes(n[i], set)
-  return set
-}
 // the locals a loop writes, its nested loops included
 const writtenIn = (loop, memo) => {
   let set = memo.get(loop)
-  if (!set) memo.set(loop, set = writes(loop))
+  if (!set) memo.set(loop, set = localsWritten(loop))
   return set
 }
 
@@ -108,7 +103,7 @@ const pseudoMinMax = (a, b, c, t) => {
   const first = c[1][1] === x && c[2][1] === y ? 'a' : c[1][1] === y && c[2][1] === x ? 'b' : null
   if (!first) return null
   // (the test reads a's value after b ran)
-  if (writes(b).has(x) || !(a[0] === 'local.get' || b[0] === 'local.get' && !writes(a).has(y))) return null
+  if (localsWritten(b).has(x) || !(a[0] === 'local.get' || b[0] === 'local.get' && !localsWritten(a).has(y))) return null
   // `a < b` (`b > a`): the smaller wins
   const min = (op === 'lt') === (first === 'a')
   const [splat, pmin, pmax, lane] = PSEUDO[t]
@@ -196,7 +191,7 @@ const wordMinimums = (fn, locals) => {
     for (let i = k - 1; i >= 1; i--) {
       const s = list[i]
       if (isArr(s) && s[0] === 'local.set' && s[1] === x) return s[2]
-      if (isArr(s) && (writes(s).has(x) || BRANCHES_IN(s))) return a
+      if (isArr(s) && (localsWritten(s).has(x) || BRANCHES_IN(s))) return a
     }
     return a
   }

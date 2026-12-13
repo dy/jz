@@ -36,7 +36,7 @@
  * @module optimize/sink-stores
  */
 import { walkAst } from '../ast.js'
-import { findBodyStart } from '../ir.js'
+import { findBodyStart, localsWritten } from '../ir.js'
 import { accessOf, hasOp, localGetCounts, windowLook, clone, CONTROL_OPS } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
 import { accessAt, carry, linear, memop, mayAlias, overlaps, resolve } from './address.js'
@@ -191,7 +191,7 @@ function sinkLoop(fn, block, path, copies, fresh, fx) {
   // a value only its store reads, of arithmetic over locals the rest of the round and
   // the statements up to the last guard leave as they were: computed where it is stored
   const counts = localGetCounts(fn)
-  const writesIn = (from, to) => { const ws = new Set(); for (let j = from; j <= to && j < end; j++) walkAst(loop[j], { enter: n => { if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') ws.add(n[1]) } }); return ws }
+  const writesIn = (from, to) => { const ws = new Set(); for (let j = from; j <= to && j < end; j++) localsWritten(loop[j], ws); return ws }
   const sunk = new Map()   // slot → { def index, expr }
   for (const c of kept) {
     if (c.sts.length !== 1 || c.sts[0].arm) continue

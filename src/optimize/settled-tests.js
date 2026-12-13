@@ -11,7 +11,7 @@
 // handler's catch clause among them (src/ir/control.js leavesTo): a block it
 // leaves to is entered from wherever its body throws.
 import { constText } from '../ast.js'
-import { leavesTo } from '../ir.js'
+import { leavesTo, localsWritten } from '../ir.js'
 
 const isArr = Array.isArray
 const PURE = /^(?:i32|i64|f64)\.(?:const|eq|ne|eqz|and|or|lt_[su]|le_[su]|gt_[su]|ge_[su]|lt|le|gt|ge|wrap_i64|reinterpret_[fi]\d\d)$/
@@ -20,12 +20,6 @@ const TRY = new Set(['try', 'try_table'])
 // (each map is copied at every branch: bounded, the walk stays linear)
 const MAX_FACTS = 64
 
-const writesOf = (n, out = new Set()) => {
-  if (!isArr(n)) return out
-  if (n[0] === 'local.set' || n[0] === 'local.tee') out.add(n[1])
-  for (let i = 1; i < n.length; i++) writesOf(n[i], out)
-  return out
-}
 // Control never runs past the arm's or the block's last statement.
 const leaves = n => {
   if (!isArr(n)) return false
@@ -103,7 +97,7 @@ function walk(n, s) {
     walk(yes, a)
     if (leaves(yes)) {
       // (a part that reads a local the test itself writes says nothing past it)
-      const written = writesOf(cond)
+      const written = localsWritten(cond)
       for (const v of parts) if (v && ![...v.reads].some(r => written.has(r)) && (s.failed.size < MAX_FACTS || s.failed.has(v.key))) s.failed.set(v.key, v.reads)
     }
     if (no) walk(no, s)
@@ -113,7 +107,7 @@ function walk(n, s) {
     return
   }
   if (op === 'loop' || TRY.has(op)) {
-    for (const name of writesOf(n)) killName(s, name)
+    for (const name of localsWritten(n)) killName(s, name)
     const inner = copy(s)
     if (op === 'loop') walkAll(n, 1, inner)
     else for (let i = 1; i < n.length; i++) walk(n[i], copy(s))
@@ -122,7 +116,7 @@ function walk(n, s) {
   if (op === 'block' && typeof n[1] === 'string' && leavesTo(n, n[1])) {
     const entry = copy(s)
     walkAll(n, 1, s)
-    for (const name of writesOf(n)) killName(entry, name)
+    for (const name of localsWritten(n)) killName(entry, name)
     s.failed = entry.failed; s.holds = entry.holds
     return
   }

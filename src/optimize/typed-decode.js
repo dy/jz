@@ -32,7 +32,7 @@
  *
  * @module optimize/typed-decode
  */
-import { findBodyStart, nextLocalId, cloneIR } from '../ir.js'
+import { findBodyStart, nextLocalId, cloneIR, localsWritten } from '../ir.js'
 import { PTR, encodePtrHi, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 
 const isArr = Array.isArray
@@ -61,13 +61,6 @@ const accessOf = n => {
     return d === DOMAIN_NUMBER || d === DOMAIN_OPEN ? 'store' : null
   }
   return null
-}
-
-const writesIn = (n, out = new Set()) => {
-  if (!isArr(n)) return out
-  if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') out.add(n[1])
-  for (let i = 1; i < n.length; i++) writesIn(n[i], out)
-  return out
 }
 
 /** Decode each loop's stable typed receivers once and inline their float accesses. */
@@ -127,7 +120,7 @@ export function hoistTypedDecode(fn) {
   }
 
   const rewriteLoop = (loop) => {
-    const writes = writesIn(loop)
+    const writes = localsWritten(loop)
     const decoded = new Map()
     const setup = []
     const stable = call => {

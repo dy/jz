@@ -9,7 +9,7 @@
  */
 import { LAYOUT } from '../../layout.js'
 import { VAL } from '../reps.js'
-import { findBodyStart, cloneIR } from '../ir.js'
+import { findBodyStart, cloneIR, localsWritten } from '../ir.js'
 import { walkAst } from '../ast.js'
 import { linear, memop, keyOf } from './address.js'
 import { readExit, readStep } from './vectorize/addr-model.js'
@@ -417,10 +417,6 @@ export function guardMaskedVectorSuffix(fn, fx) {
     walkAst(n, { enter: x => { if (x[0] === 'local.get' && typeof x[1] === 'string') out.add(x[1]) } })
     return out
   }
-  const writes = (n, out = new Set()) => {
-    walkAst(n, { enter: x => { if ((x[0] === 'local.set' || x[0] === 'local.tee') && typeof x[1] === 'string') out.add(x[1]) } })
-    return out
-  }
   const nodeCount = n => { let c = 0; walkAst(n, { enter: () => { c++ } }); return c }
   const safeRegion = region => {
     const defs = new Set(), refs = []
@@ -456,17 +452,17 @@ export function guardMaskedVectorSuffix(fn, fx) {
       if (!Array.isArray(mask) || !/^f(?:32x4|64x2)\./.test(mask[0]) || !/(?:eq|ne|lt|le|gt|ge)$/.test(mask[0])) continue
       // The guard evaluates the mask once before the original bitselect. A tee
       // in the comparison would therefore write twice on the true path.
-      if (writes(mask).size) continue
+      if (localsWritten(mask).size) continue
       const maskReads = reads(mask)
       let boundary = -1
       for (let i = 2; i < end; i++) {
-        const ws = writes(loop[i])
+        const ws = localsWritten(loop[i])
         for (const name of maskReads) if (ws.has(name)) boundary = i
       }
       if (boundary < 2 || boundary + 1 >= end) continue
       const start = boundary + 1, region = loop.slice(start, end + 1)
       if (nodeCount(region) < 300 || !safeRegion(region)) continue
-      const regionWrites = new Set(); for (const n of region) writes(n, regionWrites)
+      const regionWrites = new Set(); for (const n of region) localsWritten(n, regionWrites)
       // A suffix write observed before `start` is loop-carried into the next
       // iteration. Skipping it would leave stale state even if no same-iteration
       // use follows the bitselect.

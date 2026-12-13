@@ -12,7 +12,7 @@
  * @module optimize/licm
  */
 import { LAYOUT, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
-import { findBodyStart, writtenLocals, buildRefcount, nextLocalId } from '../ir.js'
+import { findBodyStart, writtenLocals, localsWritten, buildRefcount, nextLocalId } from '../ir.js'
 import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
@@ -651,9 +651,7 @@ export function splitLoopPrivateScratch(fn, { freshTypedGlobals = null, effects 
     // The locals a def writes inside its value (a canon's scratch), when no other statement of
     // the loop names them: bound to the def, they move with it.
     const privateInternalWrites = (def) => {
-      const bound = new Set(), writes = new Set()
-      const gather = n => { if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') writes.add(n[1]) }
-      walkAst(def, { enter: gather })
+      const bound = new Set(), writes = localsWritten(def)
       for (const name of writes) {
         if (countName(loop, name) !== countName(def, name)) return null
         bound.add(name)
@@ -1143,11 +1141,7 @@ export function narrowLoopBound(fn) {
       if (Array.isArray(loopNode[i])) processNode(loopNode[i], loopNode, i)
 
     // Locals written anywhere in this loop (incl. nested) — bound invariance.
-    const written = new Set()
-    const recordWrite = n => {
-      if (Array.isArray(n) && (n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') written.add(n[1])
-    }
-    for (let i = 1; i < loopNode.length; i++) walkAst(loopNode[i], { enter: recordWrite })
+    const written = localsWritten(loopNode)
 
     const sites = []
     const collect = (node, parent) => {

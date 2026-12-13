@@ -79,6 +79,7 @@
  * @module optimize/loop-compact
  */
 import { T as MARK } from '../ast.js'
+import { localsWritten } from '../ir.js'
 import { liveSeq } from './liveness.js'
 import { scalarOp } from './op-sets.js'
 
@@ -89,7 +90,6 @@ const clone = (n) => Array.isArray(n) ? n.map(clone) : n
 // memory and arithmetic over them (op-sets.js scalarOp), the memory's size, a null test; no write
 // of a local (`while (--n)` tees what it reads), call, store or branch.
 const repeatable = (n) => !Array.isArray(n) || (scalarOp(n[0]) || n[0] === 'memory.size' || n[0] === 'ref.is_null') && n.every((c, i) => i === 0 || repeatable(c))
-const setsIn = (n, into) => { if (!Array.isArray(n)) return into; if (n[0] === 'local.set' || n[0] === 'local.tee') into.add(n[1]); for (let i = 1; i < n.length; i++) setsIn(n[i], into); return into }
 // an expression of locals and constants alone, none of them in `set`
 const localsOnly = (n, set) => !Array.isArray(n) || (n[0] === 'local.get' ? !set.has(n[1]) : !/^(global\.get|memory\.size)$|\.load/.test(n[0]) && n.every((c, i) => i === 0 || localsOnly(c, set)))
 const branchesTo = (n, label) => Array.isArray(n) && ((n[0] === 'br' || n[0] === 'br_if') && n[1] === label || n[0] === 'br_table' && n.includes(label) || n.some(c => branchesTo(c, label)))
@@ -104,7 +104,7 @@ const leavingTest = (loop) => {
   if (!t || t.length !== 3 || t[1] === loop[1] || !repeatable(t[2])) return null
   if (at === 2) return t[2]
   const set = new Set()
-  for (let i = 2; i < at; i++) { if (branchesTo(loop[i], loop[1])) return null; setsIn(loop[i], set) }
+  for (let i = 2; i < at; i++) { if (branchesTo(loop[i], loop[1])) return null; localsWritten(loop[i], set) }
   return localsOnly(t[2], set) ? t[2] : null
 }
 /** A compaction pays off once the kept memory holds the slack (`SLACK`,
@@ -301,7 +301,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
           // which never moves), or the loop has no end walk.
           const { block: brk, test } = breakOf.get(loopNode) ?? {}
           const past = brk && liveAt.get(brk)
-          const sets = past && setsIn(loopNode, new Set())
+          const sets = past && localsWritten(loopNode)
           const ends = past && [...past].every(x => top.has(x) || !sets.has(x))
           if (ends) {
             locals.push(['local', ended, 'i32'])

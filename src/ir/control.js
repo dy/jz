@@ -138,6 +138,23 @@ export function leftLabels(node, out = new Set()) {
   return out
 }
 
+const NESTS = new Set(['block', 'loop', 'if', 'try', 'try_table'])
+/** The locals `n` writes, a set or a tee anywhere in it, added to `out`. With `memo` (a WeakMap)
+ *  the set of each block, loop, if and handler inside `n` is kept: asked of nest after nest, a
+ *  body is walked once. */
+export function localsWritten(n, out = new Set(), memo) {
+  if (!Array.isArray(n)) return out
+  if (n[0] === 'local.set' || n[0] === 'local.tee') out.add(n[1])
+  for (let i = 1; i < n.length; i++) {
+    const c = n[i]
+    if (!memo || !Array.isArray(c) || !NESTS.has(c[0])) { localsWritten(c, out, memo); continue }
+    let s = memo.get(c)
+    if (!s) memo.set(c, s = localsWritten(c, new Set(), memo))
+    for (const w of s) out.add(w)
+  }
+  return out
+}
+
 /** The locals a `(func …)` writes, a static parameter's entry write aside: its
  *  first statement setting it, the address every call passes (compile/emit-func.js). */
 export function writtenLocals(fn) {

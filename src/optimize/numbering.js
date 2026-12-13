@@ -40,7 +40,7 @@
  *
  * @module optimize/numbering
  */
-import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels } from '../ir.js'
+import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { HEADER_STORE_FREE, addressOf, keyOf, linear, memop, mayAlias } from './address.js'
 import { accessOf, clone, deadTees, localGetCounts } from './vectorize/access.js'
@@ -84,20 +84,6 @@ const subscriptSite = (n, root, consts, parent, steps) => {
   return { key: keyOf(lin), deps: [...deps].map(root) }
 }
 const GATHERED = { gathered: true }
-// (the locals `n` writes, each block's, loop's, if's and handler's kept in `memo`: a nest of them is walked once; a
-// local a join sets behind the walk (STORED's) is one no read before the set names)
-const NEST = new Set(['block', 'loop', 'if', 'try', 'try_table'])
-const writesIn = (n, memo) => {
-  let out = memo.get(n)
-  if (!out) { memo.set(n, out = new Set()); for (let i = 1; i < n.length; i++) writesTo(n[i], memo, out) }
-  return out
-}
-const writesTo = (n, memo, out) => {
-  if (!isArr(n)) return
-  if (NEST.has(n[0])) { for (const w of writesIn(n, memo)) out.add(w); return }
-  if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') out.add(n[1])
-  for (let i = 1; i < n.length; i++) writesTo(n[i], memo, out)
-}
 // The kinds of value, as the uses ask: `site(node, root)` names a node { key, deps, load? } or null.
 // the tag bits of a box, which never change for a given box, named by the local that holds the box
 // and not the one it copies: a tag shared through a copy took three.js's animation case a tenth
@@ -151,8 +137,9 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   const refs = buildRefcount(fn)
   const consts = kind.consts ? constLocals(fn, bodyStart) : null
   let shared = 0, did = false
-  // the loops the walk is in, each with the locals it writes once asked
-  const loops = [], memo = new WeakMap(), writes = (n) => writesIn(n, memo)
+  // the loops the walk is in, each with the locals it writes once asked; a nest's are kept, so a nest inside one asked
+  // is walked once (a local a join sets behind the walk, STORED's, is one no read before the set names)
+  const loops = [], memo = new WeakMap(), writes = (n) => memo.get(n) ?? memo.set(n, localsWritten(n, new Set(), memo)).get(n)
   const steps = (atom) => { const l = loops[loops.length - 1]; return !!l && atom.startsWith('l:') && (l.writes ??= writes(l.node)).has(atom.slice(2)) }
   const meet = (a, b, same) => { if (!a || !b) return new Map(a ?? b ?? []); const m = new Map(); for (const [k, v] of a) { const w = b.get(k); if (w !== undefined && (same ? same(v, w) : w === v)) m.set(k, v) } return m }
   const clear = () => { open = new Map(); alias = new Map(); if (held) held = new Map() }
