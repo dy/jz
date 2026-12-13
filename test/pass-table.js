@@ -50,8 +50,9 @@ test('pass table: a step out of its order fails the check', () => {
 test('pass table: a stage runs its steps, one runner each, in the table\'s order', () => {
   const run = () => {}, ids = PASSES.filter(e => e.at === 'link').map(e => e.id), list = ids.map(id => [id, run])
   is(stage('link', list).map(e => e.id), ids, 'the stage\'s entries, in order')
-  throws(() => stage('link', list.slice(0, -1)), /step 11 is 'renameLocals' in the table and 'none' among the runners/, 'a step with no runner')
-  throws(() => stage('link', [...list, ['later', run]]), /step 12 is 'none' in the table and 'later' among the runners/, 'a runner with no step')
+  const last = ids.length - 1
+  throws(() => stage('link', list.slice(0, -1)), new RegExp(`step ${last} is '${ids[last]}' in the table and 'none' among the runners`), 'a step with no runner')
+  throws(() => stage('link', [...list, ['later', run]]), new RegExp(`step ${last + 1} is 'none' in the table and 'later' among the runners`), 'a runner with no step')
   throws(() => stage('link', [list[1], list[0], ...list.slice(2)]), /step 0 is 'bodies' in the table and 'reduceThrowHelpers' among the runners/, 'two runners out of the table\'s order')
 })
 

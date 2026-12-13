@@ -14,6 +14,10 @@
  *  the old __errcls__ small-int slot this array used to index) — kept stable
  *  anyway since it's also the emit/instanceof-fold iteration order. */
 export const ERR_CLASS_NAMES = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError']
+/** The class an error named `name` brands as: a name outside the modeled classes (btoa's
+ *  InvalidCharacterError) brands as Error, so `instanceof Error` holds as on the host, while
+ *  the stored name keeps the real one the host also reports. */
+export const errorClass = (name) => ERR_CLASS_NAMES.includes(name) ? name : 'Error'
 
 /** Physical schema every jz Error-class instance is allocated with — two
  *  perfectly ordinary, perfectly enumerable slots. All 7 classes share this
@@ -70,6 +74,13 @@ export const ERR = {
   VIEW_OUT_OF_BOUNDS: 133,     // a DataView whose resizable buffer shrank below it
   DATAVIEW_NOT_BUFFER: 134,    // new DataView(x): x is not an ArrayBuffer
   TYPED_OUT_OF_BOUNDS: 135,    // a typed array method on a view whose resizable buffer shrank below it
+  NOT_ITERABLE: 136,           // a spread, for-of or destructuring of a value with no iterator
+  DESTRUCTURE_NULLISH: 137,    // an object pattern over null/undefined
+  METHOD_RECEIVER: 138,        // a native method called on a receiver not of its brand
+  INSTANCEOF_CALLABLE: 139,    // `x instanceof y`: y is not callable
+  INSTANCEOF_PROTOTYPE: 140,   // `x instanceof f`: f's prototype is not an object
+  CLONE_NO_VALUE: 141,         // structuredClone() with no argument
+  SYMBOL_TO_STRING: 142,       // ToString(Symbol)
 
   // ── 2xx RangeError-class ─────────────────────────────────────────────────
   ARRAY_WITH_INDEX: 200,       // Array.prototype.with — index out of range
@@ -96,6 +107,11 @@ export const ERR = {
   TYPED_LENGTH_ALIGN: 221,     // new TypedArray(buffer): fixed byte length not a multiple of the element size
   TYPED_OFFSET_BOUNDS: 222,    // new TypedArray(buffer, byteOffset) or new DataView(buffer, byteOffset): offset past the buffer's end
   TYPED_LENGTH_BOUNDS: 223,    // new TypedArray(buffer, byteOffset, length) or new DataView(…, byteLength): the view past the buffer's end
+  BIGINT_DIVIDE_ZERO: 224,     // a BigInt / or % by 0n
+  TO_FIXED_DIGITS: 225,        // Number.prototype.toFixed — digits outside [0, 100]
+  TO_EXPONENTIAL_DIGITS: 226,  // Number.prototype.toExponential — digits outside [0, 100]
+  TO_PRECISION_DIGITS: 227,    // Number.prototype.toPrecision — precision outside [1, 100]
+  SYMBOL_EXHAUSTED: 228,       // Symbol() past the identity space
 
   // ── 3xx SyntaxError/URIError-class ───────────────────────────────────────
   JSON_PARSE_SYNTAX: 300,      // JSON.parse — malformed input
@@ -183,6 +199,18 @@ export const ERR_INFO = {
   [ERR.TYPED_SET_OFFSET]: { name: 'RangeError', message: 'offset is out of bounds' },
   [ERR.HEAP_EXHAUSTED]: { name: 'RangeError', message: 'Out of memory: the heap cannot grow' },
   [ERR.ARRAY_LENGTH]: { name: 'RangeError', message: 'Invalid array length' },
+  [ERR.NOT_ITERABLE]: { name: 'TypeError', message: 'value is not iterable' },
+  [ERR.DESTRUCTURE_NULLISH]: { name: 'TypeError', message: 'Cannot destructure null or undefined' },
+  [ERR.METHOD_RECEIVER]: { name: 'TypeError', message: 'incompatible method receiver' },
+  [ERR.INSTANCEOF_CALLABLE]: { name: 'TypeError', message: "Right-hand side of 'instanceof' is not callable" },
+  [ERR.INSTANCEOF_PROTOTYPE]: { name: 'TypeError', message: "Function has non-object prototype 'undefined' in instanceof check" },
+  [ERR.CLONE_NO_VALUE]: { name: 'TypeError', message: 'structuredClone requires a value' },
+  [ERR.SYMBOL_TO_STRING]: { name: 'TypeError', message: 'Cannot convert a Symbol value to a string' },
+  [ERR.BIGINT_DIVIDE_ZERO]: { name: 'RangeError', message: 'Division by zero' },
+  [ERR.TO_FIXED_DIGITS]: { name: 'RangeError', message: 'toFixed() digits argument must be between 0 and 100' },
+  [ERR.TO_EXPONENTIAL_DIGITS]: { name: 'RangeError', message: 'toExponential() argument must be between 0 and 100' },
+  [ERR.TO_PRECISION_DIGITS]: { name: 'RangeError', message: 'toPrecision() argument must be between 1 and 100' },
+  [ERR.SYMBOL_EXHAUSTED]: { name: 'RangeError', message: 'Symbol identity space exhausted' },
   [ERR.FS_RANGE]: { name: 'RangeError', message: 'The value of "offset" or "length" is out of range' },
   [ERR.BUFFER_MAX_LENGTH]: { name: 'RangeError', message: 'Invalid array buffer max length' },
   [ERR.BUFFER_RESIZE_LENGTH]: { name: 'RangeError', message: 'ArrayBuffer.prototype.resize: Invalid length parameter' },
@@ -221,3 +249,13 @@ export const ERR_INFO = {
  */
 export const ERROR_CODE_HI = 0x7ff80003
 export const errorCodeLiteral = code => 'nan:0x80003' + code.toString(16).padStart(8, '0')
+/** The code an f64 literal spells (errorCodeLiteral), -1 for any other literal. */
+export const errorCodeOf = (t) => {
+  const code = t.length === 19 && t.startsWith('nan:0x80003') ? parseInt(t.slice(11), 16) : -1
+  return code >= 0 ? code : -1
+}
+/** The codes a WAT text raises, added to `into`. */
+export const errorCodesIn = (t, into) => {
+  for (const lit of t.match(/nan:0x80003[0-9a-f]{8}/g) || []) into.add(errorCodeOf(lit))
+  return into
+}

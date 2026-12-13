@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { ERROR_CODE_HI, ERR_CLASS_NAMES, ERR_INFO } from '../../err-codes.js'
+import { ERROR_CODE_HI, ERR_INFO, errorClass } from '../../err-codes.js'
 import { ctx, inc, PTR, LAYOUT } from '../ctx.js'
 import { VAL, lookupValType } from '../reps.js'
 import { valTypeOf, payloadFree as sourcePayloadFree } from '../kind.js'
@@ -418,10 +418,7 @@ export const isNull = (f64expr) => matchF64Bits(f64expr,
   bits => constI32(bits === NULL_NAN),
   (e) => typed(['i64.eq', ['i64.reinterpret_f64', e], ['i64.const', NULL_NAN]], 'i32'))
 
-// A name outside the modeled classes (btoa's InvalidCharacterError) still
-// brands as Error, so `instanceof Error` holds as it does on the host,
-// while the stored name keeps the real one the host also reports.
-const errorClassSid = name => ctx.schema.errorSid(ERR_CLASS_NAMES.includes(name) ? name : 'Error')
+const errorClassSid = name => ctx.schema.errorSid(errorClass(name))
 const CATCH_ERROR_PASS = '(func $__catch_error (param $v f64) (result f64) (local.get $v))'
 
 /** Catch is the only Wasm boundary where coded transport becomes observable.
@@ -438,13 +435,6 @@ export function materializeErrorIR(value) {
   }
   inc('__catch_error', '__alloc_hdr', '__mkptr')
   return typed(['call', '$__catch_error', value], 'f64')
-}
-
-/** The error codes `text` raises, added to `into`: every code crosses as the
- *  f64 literal errorCodeLiteral spells. */
-export const errorCodesIn = (text, into) => {
-  for (const lit of text.match(/nan:0x80003[0-9a-f]{8}/g) || []) into.add(parseInt(lit.slice(11), 16))
-  return into
 }
 
 /** `__catch_error` with an arm for each code of `codes`: the Error of the
@@ -472,8 +462,18 @@ export function catchErrorFunc(codes) {
       (call $__mkptr (i32.const ${PTR.OBJECT}) (local.get $sid) (local.get $p)))`
 }
 
-/** Throw a schema-branded Error using the ordinary constructor and transport.
- * A numeric code cannot distinguish runtime errors from user-thrown numbers.
+/** Throw runtime error `code` (err-codes.js) by its shared thrower: the site is a call, the
+ *  throw allocates nothing, and a catch or the host makes the Error of the code's class and
+ *  message (catchErrorFunc above, interop's decodeThrown). */
+export function throwCodeIR(code) {
+  ctx.runtime.throws = true
+  const helper = ctx.core.throwCode(code)
+  inc(helper)
+  return typed(['block', ['result', 'f64'], ['call', '$' + helper], ['unreachable']], 'f64')
+}
+
+/** Throw a schema-branded Error whose message the compile writes (a property's name in it),
+ *  by the ordinary constructor and transport; a constant error is a code (throwCodeIR).
  * Call the registered intrinsic directly: a source binding may shadow its name.
  * Strings and the constructor's allocation runtime are demand-linked. */
 export function throwErrorIR(className, message) {

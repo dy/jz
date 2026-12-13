@@ -1123,7 +1123,7 @@ export default (ctx) => {
   const symbolsMade = () => ctx.features.symbols
   const symbolToStringThrow = () => {
     ctx.runtime.throws = true
-    return ctx.core.throwHelper('TypeError', 'Cannot convert a Symbol value to a string')
+    return ctx.core.throwCode(ERR.SYMBOL_TO_STRING)
   }
 
   // Coerce value to string: numbers → __ftoa, nullish → static strings,

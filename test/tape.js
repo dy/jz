@@ -10,7 +10,8 @@ import encodeWat from 'watr/compile'
 import { T, NONE, resetTape, fromWat, toWat, verify, walk, intern, node, str, push, replace, reserve } from '../src/ir/tape.js'
 import { treeshake } from '../src/link/treeshake.js'
 import { orderFuncs } from '../src/link/order.js'
-import { pruneUnusedThrowRuntime } from '../src/link/throw-runtime.js'
+import { pruneUnusedThrowRuntime, pruneCatchArms } from '../src/link/throw-runtime.js'
+import { ERR, errorCodeLiteral } from '../err-codes.js'
 import { stripLocalRenameSuffixes } from '../src/link/rename-locals.js'
 import { schemaSections } from '../src/link/sections.js'
 import { arenaRewind } from '../src/optimize/arena-rewind.js'
@@ -239,6 +240,28 @@ test('link: the throw runtime goes when nothing can catch; a catch anywhere keep
   const handed = ['module', m[1], ['export', '"__jz_err"', ['tag', '$__jz_err']], ...m.slice(2)]
   const [trap] = onTape(handed, root => pruneUnusedThrowRuntime(root, { throws: true, userThrows: true, noEhAbort: true, rawAbi: false }))
   ok(same(trap, ['module', ['func', '$f', ['global.set', '$__jz_last_err_bits', ['i64.const', 7]], ['unreachable']]]), 'a user throw asked to trap: the tag and its export go')
+})
+
+test('link: the catch decoder keeps the arm of a code a surviving function raises', () => {
+  // The arms are chosen at the pull (catchErrorArms); a raise the passes proved dead since
+  // leaves its arm naming a message nothing throws (threecull's six). The first arm's test
+  // sets the code the next arms read: it stays a set.
+  const read = ['i32.wrap_i64', ['i64.reinterpret_f64', ['local.get', '$v']]]
+  const arm = (code, sid, first) => ['if', ['i32.eq', first ? ['local.tee', '$code', read] : ['local.get', '$code'], ['i32.const', String(code)]],
+    ['then', ['local.set', '$sid', ['i32.const', String(sid)]], ['br', '$found']]]
+  const decoder = (...arms) => ['func', '$__catch_error', ['param', '$v', 'f64'], ['result', 'f64'], ['local', '$code', 'i32'], ['local', '$sid', 'i32'],
+    ['block', '$found', ...arms, ['return', ['local.get', '$v']]], ['f64.convert_i32_s', ['local.get', '$sid']]]
+  const raise = (code) => ['func', `$__throw_${code}`, ['throw', '$__jz_err', ['f64.const', errorCodeLiteral(code)]]]
+  const TYPE = ERR.NOT_ITERABLE, RANGE = ERR.ARRAY_LENGTH, GONE = ERR.TYPED_OFFSET_ALIGN
+  const facts = { errorSids: [[3, 'TypeError'], [4, 'RangeError']],
+    namedUses: [{ sid: 3, funcName: '__catch_error' }, { sid: 4, funcName: '__catch_error' }, { sid: 3, funcName: '__throw_x' }] }
+  const [out] = onTape(['module', decoder(arm(TYPE, 3, true), arm(RANGE, 4), arm(GONE, 4)), raise(RANGE)], root => pruneCatchArms(root, facts))
+  ok(same(out[1], decoder(['local.set', '$code', read], arm(RANGE, 4))), 'the arms of the codes nothing raises go, the first one\'s set of the code stays')
+  is(facts.namedUses.map(u => `${u.funcName}:${u.sid}`).join(' '), '__catch_error:4 __throw_x:3',
+    'the class no arm makes leaves the decoder\'s named uses; another function\'s stays')
+  const all = decoder(arm(TYPE, 3, true), arm(RANGE, 4))
+  const [kept] = onTape(['module', all, raise(TYPE), raise(RANGE)], root => pruneCatchArms(root, { errorSids: facts.errorSids, namedUses: [] }))
+  ok(same(kept[1], all), 'every code raised: the decoder stays as it was')
 })
 
 test('link: scope suffixes strip when the bare name is unambiguous in its function', () => {

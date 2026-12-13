@@ -22,7 +22,7 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, isPlanTaggedBigint, throwTypeErrorIR, throwErrorIR, valueTruthyIR, numberNanIR, numberCarrierIR } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, isPlanTaggedBigint, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR } from '../src/ir.js'
 import { emit, emitReference, emitIdentitySafe, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf, shapeOf, hasAmbiguousBoolMerge } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey } from '../src/ast.js'
@@ -42,7 +42,7 @@ import { hasDurableReset } from './collection/durable.js'
 import { ordUsedAddrWat } from './collection/ordered.js'
 import { eqIdentityChain } from '../layout-kinds.js'
 import { registerF16 } from './core/f16.js'
-import { registerErrorClasses, throwCodeWat, requireReceiverWat, throwHelperName } from './core/error-object.js'
+import { registerErrorClasses, throwCodeWat, throwCodeName, requireReceiverWat, throwHelperName } from './core/error-object.js'
 import { registerDurableLog } from './core/durable-log.js'
 import { symbolFork } from './symbol.js'
 import { registerReach, registerIterRelease, reachOn, belowLog, REACH_DEPS } from './core/reach.js'
@@ -2851,6 +2851,7 @@ export default (ctx) => {
   ctx.core.stdlib['__throw_property_nullish'] = () => throwCodeWat(ctx, '__throw_property_nullish', ERR.PROPERTY_NULLISH)
   ctx.core.stdlib['__throw_not_callable'] = () => throwCodeWat(ctx, '__throw_not_callable', ERR.NOT_CALLABLE)
   ctx.core.throwHelper = (className, message) => throwHelperName(ctx, className, message)
+  ctx.core.throwCode = (code) => throwCodeName(ctx, code)
 
   const rawLengthPropArm = () => lengthNeedsDynArm()
     ? `(f64.reinterpret_i64 (call $${ctx.linkDemand.external ? '__dyn_get_any_t_h' : '__dyn_get_expr_t_h'} (local.get $v) (i64.const ${LENGTH_SSO_I64}) (local.get $t) (i32.const ${strHashLiteral('length')})))`
@@ -3064,8 +3065,8 @@ export default (ctx) => {
   // their fallback reads data without recursively selecting a method value.
   ctx.core.emit['__data_prop'] = (obj, prop) => emitPropAccess(emit(obj), obj, prop[1])
   // A native brand guard is demanded by emitted wrappers, not source throws.
-  ctx.core.emit.__throw_method_receiver = () => throwErrorIR('TypeError', 'incompatible method receiver')
-  ctx.core.emit.__destructure_nullish = () => throwErrorIR('TypeError', 'Cannot destructure null or undefined')
+  ctx.core.emit.__throw_method_receiver = () => throwCodeIR(ERR.METHOD_RECEIVER)
+  ctx.core.emit.__destructure_nullish = () => throwCodeIR(ERR.DESTRUCTURE_NULLISH)
 
   ctx.core.emit['__data_key'] = (obj, key) => {
     if (ctx.transform.targetProfile.envImports && hasExternalIngress()) setLinkDemand('external')

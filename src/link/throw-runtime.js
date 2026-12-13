@@ -14,9 +14,12 @@
  * ABI (`alloc: false`) no decoder can read it, so its store becomes a `drop`
  * of the operand.
  *
+ * The catch decoder keeps the arm of a code a surviving function raises.
+ *
  * @module link/throw-runtime
  */
-import { T, NONE, OP_STR, intern, text, walk, node, push, replace, remove } from '../ir/tape.js'
+import { T, NONE, OP_STR, OP_NUM, intern, text, walk, node, push, replace, remove } from '../ir/tape.js'
+import { ERR_INFO, errorCodeOf, errorClass } from '../../err-codes.js'
 
 /** Whether a surviving function can catch: a `try_table`, `catch` or `catch_all`. */
 const catches = (root) => {
@@ -44,6 +47,42 @@ export function reduceThrowHelpers(root, { throws, userThrows, noEhAbort, rawAbi
     }
     push(f, node(intern('unreachable')))
   }
+}
+
+/**
+ * The catch decoder (ir/sentinels.js catchErrorFunc) has an arm for each code the
+ * program raised when the runtime was pulled (wat/assemble/stdlib-pull.js
+ * catchErrorArms); the passes since may have proved a raise dead. After the
+ * treeshake an arm goes when no other surviving function raises its code: its
+ * message and name are then named by nothing (optimize/watr-tail.js
+ * stripDeadLateData), and a class no arm makes leaves the sections
+ * (link/sections.js). An arm whose test sets the code the next arms read keeps the set.
+ */
+export function pruneCatchArms(root, facts) {
+  const FUNC = intern('func'), F64 = intern('f64.const'), IF = intern('if'), EQ = intern('i32.eq'), I32 = intern('i32.const')
+  const GET = intern('local.get'), TEE = intern('local.tee'), SET = intern('local.set')
+  let decoder = NONE
+  const raised = new Set()
+  for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
+    if (T.op[f] !== FUNC) continue
+    if (text(T.a[f]) === '$__catch_error') { decoder = f; continue }
+    walk(f, (id) => { if (T.op[id] === F64) { const code = errorCodeOf(text(T.a[id]) ?? ''); if (code >= 0) raised.add(code) } })
+  }
+  if (decoder === NONE) return
+  const made = new Set()   // the classes of the arms kept
+  walk(decoder, (id, parent) => {
+    if (T.op[id] !== IF) return
+    const test = T.a[id], code = T.a[test], lit = code === NONE ? NONE : T.next[code]
+    if (T.op[test] !== EQ || (T.op[code] !== GET && T.op[code] !== TEE) || text(T.a[code]) !== '$code' || lit === NONE || T.op[lit] !== I32) return
+    const n = T.op[T.a[lit]] === OP_NUM ? T.imm[T.a[lit]] : +text(T.a[lit])
+    if (!ERR_INFO[n]) return
+    if (raised.has(n)) { made.add(errorClass(ERR_INFO[n].name)); return false }
+    if (T.op[code] === TEE) { T.op[code] = SET; replace(parent, id, code) }
+    else remove(parent, id)
+    return false
+  })
+  const classOf = new Map(facts.errorSids)
+  facts.namedUses = facts.namedUses.filter(u => u.funcName !== '__catch_error' || made.has(classOf.get(u.sid)))
 }
 
 export function pruneUnusedThrowRuntime(root, { throws, userThrows, noEhAbort, rawAbi }) {

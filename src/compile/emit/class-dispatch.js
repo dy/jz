@@ -19,7 +19,7 @@ import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction } from '../../function.js'
 import { memberUses } from '../../member-uses.js'
 import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, argList } from '../../ast.js'
-import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwErrorIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
+import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -30,6 +30,7 @@ import { emit, storedValue } from '../../bridge.js'
 import { dataLen } from '../../static-data.js'
 import print from 'watr/print'
 import { isPresentArrayElement } from './shared.js'
+import { ERR } from '../../../err-codes.js'
 
 const BIND = CLASS_T + 'bind'
 const isAccessorSlot = (name) => name.endsWith(ACCESSOR_GET) || name.endsWith(ACCESSOR_SET)
@@ -316,7 +317,7 @@ export function valueInstanceof(val, ctor) {
   inc('__closure_instanceof', '__ptr_type', '__ptr_aux')
   let test = ['if', ['result', 'i32'], boxedPtrTypeEq(['local.get', `$${c}`], PTR.CLOSURE),
     ['then', ['call', '$__closure_instanceof', bits(v), bits(c)]],
-    ['else', ['block', ['result', 'i32'], ['drop', throwErrorIR('TypeError', "Right-hand side of 'instanceof' is not callable")], ['i32.const', 0]]]]
+    ['else', ['block', ['result', 'i32'], ['drop', throwCodeIR(ERR.INSTANCEOF_CALLABLE)], ['i32.const', 0]]]]
   if (ctx.transform.targetProfile.envImports) {
     setLinkDemand('external')
     inc('__ext_instanceof')
@@ -380,7 +381,7 @@ const closureInstanceof = () => {
         (else (i32.const 0)))`
       } else if (method || (top ? ctx.funcs.noProto.has(fn) : ctx.closure.noProto?.has(idx))) {
         ctx.runtime.throws = true
-        noProto ??= ctx.core.throwHelper('TypeError', "Function has non-object prototype 'undefined' in instanceof check")
+        noProto ??= ctx.core.throwCode(ERR.INSTANCEOF_PROTOTYPE)
         deps.add('__is_object').add(noProto)
         test = `(if (result i32) (call $__is_object (local.get $v)) (then (call $${noProto}) (unreachable)) (else (i32.const 0)))`
       }

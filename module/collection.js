@@ -20,7 +20,7 @@
 
 import print from 'watr/print'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
-import { ptrOffsetIR, staticArrayPtr, throwErrorIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr } from '../src/ir.js'
+import { ptrOffsetIR, staticArrayPtr, throwCodeIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr } from '../src/ir.js'
 import { emit, deps, call, general, storedValue, withIgnoredArgs } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { NUMBER, K as KIND, hasTag, tagOf, core } from '../src/summary/kind.js'
@@ -1461,7 +1461,7 @@ export default (ctx) => {
 
   // structuredClone(value[, options]) — options.transfer ignored (see above).
   ctx.core.emit['structuredClone'] = (val, ...ignored) => {
-    if (val === undefined) return throwErrorIR('TypeError', 'structuredClone requires a value')
+    if (val === undefined) return throwCodeIR(ERR.CLONE_NO_VALUE)
     ctx.module.include('object')
     includeCopyKeys()
     inc('__sclone')
@@ -3567,14 +3567,14 @@ export default (ctx) => {
     // A host iterable is iterated by its protocol: the host's view of it pulls
     // one value per step, as the loop reads its length (interop `__ext_iter`);
     // a spread takes all of them at once, an array of the module.
-    const notIterable = throwErrorIR('TypeError', 'value is not iterable')
+    const notIterable = throwCodeIR(ERR.NOT_ITERABLE)
     const host = mayHoldHostValue(view?.kindOfExpr(proof))
     if (host) { setLinkDemand('external'); inc('__ext_iter') }
     const other = host ? ['if', ['result', 'f64'], ['i32.eq', ptrType(), ['i32.const', PTR.EXTERNAL]],
       ['then', ['f64.reinterpret_i64', ['call', '$__ext_iter', ['i64.reinterpret_f64', ['local.get', `$${t}`]], ['i32.const', all ? 1 : 0]]]], ['else', notIterable]] : notIterable
     return typed(['block', ['result', 'f64'], bind, missing,
       ['if', ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]],
-        ['then', ['drop', throwErrorIR('TypeError', 'value is not iterable')]]],
+        ['then', ['drop', throwCodeIR(ERR.NOT_ITERABLE)]]],
       ['if', ['result', 'f64'], ['i32.eq', ptrType(), ['i32.const', PTR.SET]],
         ['then', collKeysFromTemp(t, SET_ENTRY, 8, true)],
         ['else', ['if', ['result', 'f64'], ['i32.eq', ptrType(), ['i32.const', PTR.MAP]],

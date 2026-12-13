@@ -16,7 +16,8 @@ import { ctx, inc, resolveIncludes, err, declGlobal } from '../../ctx.js'
 import { walkAst, some } from '../../ast.js'
 import { dataAlign, dataPush, dataLen, strPoolLen } from '../../static-data.js'
 import { MEM_OPS, findBodyStart } from '../../ir.js'
-import { catchErrorFunc, errorCodesIn } from '../../ir/sentinels.js'
+import { catchErrorFunc } from '../../ir/sentinels.js'
+import { errorCodeOf, errorCodesIn } from '../../../err-codes.js'
 import { DYN_CACHE_EMPTY } from '../../../layout.js'
 import { installHelperCounters, instrumentHelperCounter } from '../../helper-counters.js'
 import { ROOT_LOG_BYTES } from '../../../module/core/reach.js'
@@ -170,10 +171,12 @@ function collapseTwins(sec) {
  *  the code the program runs can raise, its own functions' and the helpers they
  *  reach, the decoder aside. Its arms allocate, which may reach a helper raising
  *  one more code (the allocator's out-of-memory): the codes grow to a fixpoint.
- *  Before the shared string pool is finalized: the arms intern their messages. */
+ *  Before the shared string pool is finalized: the arms intern their messages.
+ *  An arm whose raise the passes then prove dead goes at link (link/throw-runtime.js
+ *  pruneCatchArms). */
 function catchErrorArms(sec) {
   const own = new Set()
-  const scanIR = (node) => { for (const x of node) if (typeof x === 'string' && x.startsWith('nan:')) errorCodesIn(x, own) }
+  const scanIR = (node) => { for (const x of node) { const code = typeof x === 'string' ? errorCodeOf(x) : -1; if (code >= 0) own.add(code) } }
   for (const fn of sec.funcs) walkAst(fn, { enter: scanIR })
   for (const fn of sec.start) walkAst(fn, { enter: scanIR })
   // (the code it reaches by itself is the same each round: the decoder is the stdlib's)

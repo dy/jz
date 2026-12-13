@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwErrorIR, isNullish, numberNanIR } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi } from '../layout.js'
 import { emit, storedValue, bool, deps, reg } from '../src/bridge.js'
 import { isReassigned, isUndefinedLiteral } from '../src/ast.js'
@@ -2403,19 +2403,19 @@ export default (ctx) => {
   // ToIntegerOrInfinity of a digits argument, or the default when absent.
   const digitsArg = (d, dflt) => d == null || isUndefinedLiteral(d) ? ['i32.const', dflt]
     : ['i32.trunc_sat_f64_s', asF64(toNumF64(d, emit(d)))]
-  const rangeCheck = (f, msg, onlyFinite) => ['if',
+  const rangeCheck = (f, code, onlyFinite) => ['if',
     onlyFinite
       ? ['i32.and', ['i32.gt_u', ['local.get', `$${f}`], ['i32.const', 100]],
           ['f64.lt', ['f64.abs', ['local.get', onlyFinite]], ['f64.const', 'inf']]]
       : ['i32.gt_u', ['local.get', `$${f}`], ['i32.const', 100]],
-    ['then', ['drop', throwErrorIR('RangeError', msg)]]]
+    ['then', ['drop', throwCodeIR(code)]]]
   // toFixed checks its digits before the receiver's finiteness; the other two after (21.1.3.x).
   reg('.number:toFixed', ['__fmt_fixed'], (n, d) => {
     const v = temp('tfv'), f = tempI32('tff')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${v}`, asF64(emit(n))],
       ['local.set', `$${f}`, digitsArg(d, 0)],
-      rangeCheck(f, 'toFixed() digits argument must be between 0 and 100', null),
+      rangeCheck(f, ERR.TO_FIXED_DIGITS, null),
       ['call', '$__fmt_fixed', ['local.get', `$${v}`], ['local.get', `$${f}`]]], 'f64')
   })
   reg('.number:toExponential', ['__fmt_exp'], (n, d) => {
@@ -2424,7 +2424,7 @@ export default (ctx) => {
       ['local.set', `$${v}`, asF64(emit(n))],
       ['local.set', `$${f}`, digitsArg(d, -1)],
       ['if', ['i32.ne', ['local.get', `$${f}`], ['i32.const', -1]],
-        ['then', rangeCheck(f, 'toExponential() argument must be between 0 and 100', `$${v}`)]],
+        ['then', rangeCheck(f, ERR.TO_EXPONENTIAL_DIGITS, `$${v}`)]],
       ['call', '$__fmt_exp', ['local.get', `$${v}`], ['local.get', `$${f}`]]], 'f64')
   })
   reg('.number:toPrecision', ['__fmt_prec', '__ftoa'], (n, p) => {
@@ -2436,7 +2436,7 @@ export default (ctx) => {
       ['local.set', `$${f}`, digitsArg(p, 0)],
       ['if', ['i32.and', ['i32.gt_u', ['i32.sub', ['local.get', `$${f}`], ['i32.const', 1]], ['i32.const', 99]],
           ['f64.lt', ['f64.abs', ['local.get', `$${v}`]], ['f64.const', 'inf']]],
-        ['then', ['drop', throwErrorIR('RangeError', 'toPrecision() argument must be between 1 and 100')]]],
+        ['then', ['drop', throwCodeIR(ERR.TO_PRECISION_DIGITS)]]],
       ['call', '$__fmt_prec', ['local.get', `$${v}`], ['local.get', `$${f}`]]], 'f64')
   })
 

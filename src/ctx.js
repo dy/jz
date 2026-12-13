@@ -422,6 +422,8 @@ export function reset(proto, globals, bridge) {
     stdlibDeps: {},   // populated per-module at init time
     throwHelper: null, // (className, message) → the name of the shared thrower of that
                        // constant error (module/core/error-object.js); sentinels' throwErrorIR
+    throwCode: null,   // (code) → the name of the shared thrower of runtime error `code`
+                       // (err-codes.js, module/core/error-object.js throwCodeName); sentinels' throwCodeIR
     includes: new Set(),
     extImports: new Set(),  // __ext_* helpers actually emitted as env imports —
                             // pullStdlib() removes them from `includes` after wiring,

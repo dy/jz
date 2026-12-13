@@ -5,6 +5,7 @@ import { onWasi, onKernel, levels, ownedLevels } from './_matrix.js'
 import { run, cases, oracle, jz, compile } from './util.js'
 import { instantiate } from '../interop.js'
 import { nestingOf } from '../src/parse.js'
+import { ERR } from '../err-codes.js'
 
 
 const throws = (code, match, msg, opts) => {
@@ -1313,15 +1314,15 @@ test('runtime Array errors: callback pipelines preserve typed catches and siblin
 test('runtime throws: a constant error is thrown by one shared helper, every site a call', () => {
   // watr's 230 `[...x]` sites each carried the allocation, two stores and two
   // literals of `value is not iterable` (bench size backstop); a constant error
-  // has one thrower, as the nullish-property and not-callable throws do.
+  // is a code with one thrower, as the nullish-property and not-callable throws are.
   const src = `
     export const a = (v) => [...v].length
     export const b = (v) => { let n = 0; for (const x of v) n += x; return n }
     export const c = (v, w) => [...v, ...w].length`
   for (const optimize of ownedLevels(0, 2, { level: 'size' })) {
     const wat = compile(src, { optimize, wat: true })
-    const defs = (wat.match(/\(func \$__throw_TypeError_value_is_not_iterable\b/g) || []).length
-    const calls = (wat.match(/\(call \$__throw_TypeError_value_is_not_iterable\)/g) || []).length
+    const defs = (wat.match(new RegExp(`\\(func \\$__throw_${ERR.NOT_ITERABLE}\\b`, 'g')) || []).length
+    const calls = (wat.match(new RegExp(`\\(call \\$__throw_${ERR.NOT_ITERABLE}\\)`, 'g')) || []).length
     is(defs, 1, `${JSON.stringify(optimize)}: one thrower`)
     ok(calls >= 3, `${JSON.stringify(optimize)}: every site calls it (${calls})`)
     const { exports } = instantiate(compile(src, { optimize }))
@@ -1332,6 +1333,36 @@ test('runtime throws: a constant error is thrown by one shared helper, every sit
       try { exports[f](5, [1]) } catch (e) { caught = e }
       ok(caught instanceof TypeError && caught.message === 'value is not iterable', `${JSON.stringify(optimize)}: ${f}(5) throws the branded TypeError (${caught?.message})`)
     }
+  }
+})
+
+test('runtime throws: every constant runtime error is a code, its Error made where it is caught', () => {
+  // A thrower that builds its Error allocates and holds two literals; a code's is a store
+  // and a throw (err-codes.js), the class and message made by the catch (or the host).
+  // Where V8's message names the value, the class alone is compared.
+  const src = `
+    const arrow = () => 1, plain = { a: 1 }
+    const caught = (f) => { try { return f() } catch (e) { return [e.name, e.message] } }
+    const named = (f) => { try { return f() } catch (e) { return e.name } }
+    export const fixed = (d) => caught(() => (1.5).toFixed(d))
+    export const exp = (d) => caught(() => (1.5).toExponential(d))
+    export const prec = (d) => caught(() => (1.5).toPrecision(d))
+    export const array = (n) => caught(() => new Array(n).length)
+    export const length = (n) => caught(() => { const a = [1, 2]; a.length = n; return a.length })
+    export const divide = (n) => caught(() => String(10n / BigInt(n)))
+    export const symbol = () => caught(() => '' + Symbol('s'))
+    export const callable = () => caught(() => ({}) instanceof plain)
+    export const proto = () => caught(() => ({}) instanceof arrow)
+    export const spread = (v) => named(() => [...v].length)
+    export const destructure = (v) => named(() => { const { a } = v; return a })`
+  const js = oracle(src)
+  for (const optimize of ownedLevels(0, 2, { level: 'size' })) {
+    const wat = compile(src, { optimize, wat: true })
+    is((wat.match(/\(func \$__throw_[A-Za-z]*Error_\w*/g) || []).join(' '), '', `${JSON.stringify(optimize)}: no thrower builds an Error`)
+    const { exports: w } = instantiate(compile(src, { optimize }))
+    for (const [f, args] of [['fixed', [101]], ['exp', [101]], ['prec', [0]], ['array', [-1]], ['length', [-1]], ['divide', [0]], ['symbol', []],
+      ['callable', []], ['proto', []], ['spread', [5]], ['destructure', [null]], ['fixed', [2]], ['divide', [3]], ['spread', [[1, 2]]]])
+      is(w[f](...args), js[f](...args), `${JSON.stringify(optimize)}: ${f}(${args.map(a => JSON.stringify(a)).join(', ')})`)
   }
 })
 

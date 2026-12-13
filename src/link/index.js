@@ -3,8 +3,9 @@
  * whole-module passes run, and the module comes back as WAT arrays for
  * watr. Bodies first: the fold and loop rotation, then the arena rewind.
  * Then the module's shape: dead functions and globals go (treeshake), the
- * custom sections the interop layer reads describe what survived, the
- * throw runtime goes when nothing can catch. Then the
+ * catch decoder keeps the arms of the codes that survive, the custom
+ * sections the interop layer reads describe what survived, the throw
+ * runtime goes when nothing can catch. Then the
  * encoding: locals order by use when watr does not follow to order them,
  * functions by call count, local names lose their scope suffixes.
  *
@@ -19,7 +20,7 @@ import { DBG_INVARIANTS } from '../debug.js'
 import { resetTape, fromWat, toWat, verify, T, NONE, intern, text, remove } from '../ir/tape.js'
 import { treeshake } from './treeshake.js'
 import { schemaSections, releaseSection } from './sections.js'
-import { pruneUnusedThrowRuntime, reduceThrowHelpers } from './throw-runtime.js'
+import { pruneUnusedThrowRuntime, reduceThrowHelpers, pruneCatchArms } from './throw-runtime.js'
 import { orderFuncs } from './order.js'
 import { stripLocalRenameSuffixes } from './rename-locals.js'
 import { funcs } from '../optimize/fn.js'
@@ -81,6 +82,7 @@ export const LINK = [
   // Which exports keep memory per call: the advisory reads the verdict itself.
   ['adviseKept', (root, cfg, facts, st) => facts.adviseKept?.(st.arena)],
   ['treeshake', (root, cfg, facts, st) => { st.callCount = st.phase(() => treeshake(root, { removeDead: !cfg || cfg.treeshake !== false, userFuncs: facts.userFuncs, userGlobals: facts.userGlobals })) }],
+  ['pruneCatchArms', (root, cfg, facts, st) => st.phase(() => pruneCatchArms(root, facts))],
   ['schemaSections', (root, cfg, facts, st) => st.phase(() => schemaSections(root, facts))],
   ['releaseSection', (root, cfg, facts, st) => {
     const arena = st.arena

@@ -32,7 +32,7 @@ import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
   usesDynProps, needsDynShadow, mkPtrIR, undefExpr,
-  freshId, boxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, capturedCellSave, cellSnap, cloneIR,
+  freshId, boxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { REP_EDGE_REJECT, representationStorageWriteAction } from './representation-plan.js'
@@ -1155,7 +1155,7 @@ const lengthWord = (v, val) => {
   const t = tempI32('alw'), n = ['local.get', `$${t}`], range = intExprRange(val)
   return {
     setup: [['local.set', `$${t}`, v[1]]], n,
-    check: range && range[0] >= 0 ? [] : [['if', ['i32.lt_s', n, ['i32.const', 0]], ['then', ['drop', throwErrorIR('RangeError', 'Invalid array length')]]]],
+    check: range && range[0] >= 0 ? [] : [['if', ['i32.lt_s', n, ['i32.const', 0]], ['then', ['drop', throwCodeIR(ERR.ARRAY_LENGTH)]]]],
     value: typed(['f64.convert_i32_s', n], 'f64'),
   }
 }

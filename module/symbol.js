@@ -30,7 +30,7 @@
  */
 
 import print from 'watr/print'
-import { mkPtrIR, typed, asF64, asI64, temp, throwErrorIR, undefExpr, UNDEF_NAN } from '../src/ir.js'
+import { mkPtrIR, typed, asF64, asI64, temp, throwCodeIR, undefExpr, UNDEF_NAN } from '../src/ir.js'
 import { ctx as compileCtx, err, inc, PTR, declGlobal } from '../src/ctx.js'
 import { emit, storedValue, withIgnoredArgs, wat, deps } from '../src/bridge.js'
 import { primitiveKind } from '../src/evaluation-effects.js'
@@ -39,6 +39,7 @@ import { copyReceiverFacts } from '../src/compile/emit/shared.js'
 import { hostValueIngress } from '../src/compile/func-exports.js'
 import { dataLen } from '../src/static-data.js'
 import { atomNanHex, SYMBOL_MIN, symbolCountMax, symbolSlotBits } from '../layout.js'
+import { ERR } from '../err-codes.js'
 
 // fix/wrong-values-3: exported — module/json.js's __json_omit needs this
 // exact threshold to tell a genuine user Symbol apart from a canonical
@@ -123,7 +124,7 @@ export default (ctx) => {
         else {
           inc('__to_key', '__is_symbol')
           description.push(['if', ['call', '$__is_symbol', ['call', '$__to_key', asI64(storedValue(value))]],
-            ['then', ['drop', throwErrorIR('TypeError', 'Cannot convert a Symbol value to a string')]]])
+            ['then', ['drop', throwCodeIR(ERR.SYMBOL_TO_STRING)]]])
         }
       }
       return typed(['block', ['result', 'f64'], ...description, ['call', '$__sym_make', ['i64.const', slot]]], 'f64')
@@ -134,7 +135,7 @@ export default (ctx) => {
   // program's slots are all known: their count fixes the layout.
   const exhausted = () => {
     ctx.runtime.throws = true
-    return ctx.core.throwHelper('RangeError', 'Symbol identity space exhausted')
+    return ctx.core.throwCode(ERR.SYMBOL_EXHAUSTED)
   }
   deps({ __sym_make: () => [exhausted()], __sym_string: ['__sym_described', '__str_concat'],
     __sym_described: () => hostValueIngress() ? ['__ext_sym_desc'] : [] })

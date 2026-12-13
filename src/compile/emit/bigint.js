@@ -9,7 +9,7 @@ import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { isReassigned } from '../../ast.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, boxBigInt, coerceNullishToNum, deferBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, temp, tempI32, tempI64, throwErrorIR, toNumF64, typed,
+  asF64, asI64, boxBigInt, coerceNullishToNum, deferBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
 } from '../../ir.js'
 import { censusMaybeUndefined, censusMaybeUndefinedKind, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -586,7 +586,7 @@ export function bigIntDivIR(op, av, right) {
     ['local.set', `$${a}`, av],
     ['local.set', `$${b}`, bv],
     ['if', ['i64.eqz', getB], ['then',
-      ['drop', throwErrorIR('RangeError', 'Division by zero')]]],
+      ['drop', throwCodeIR(ERR.BIGINT_DIVIDE_ZERO)]]],
     op === '/'
       ? ['if', ['result', 'i64'], ['i64.eq', getB, ['i64.const', -1]],
         ['then', ['i64.sub', ['i64.const', 0], getA]],
