@@ -3598,6 +3598,8 @@ export default (ctx) => {
     // then reads as "number" even on the branch that's really `false`/`true`.
     // emitIdentitySafe re-emits the merge with that arm boxed to its atom first.
     const av = hasAmbiguousBoolMerge(a) ? emitIdentitySafe(a) : emit(a)
+    // (a read the emitter proved present is a Number, whatever bits its NaN spells)
+    if (av.presentNumRead) return typed(['block', ['result', 'f64'], ['drop', asF64(av)], asF64(emit(['str', 'number']))], 'f64')
     // A host value: the host answers whether it can call it (interop `__ext_callable`).
     if (!ctx.runtime.typeofHost && mayHoldHostValue(ctx.summary?.at(ctx.func.current).kindOfExpr(a))) { ctx.runtime.typeofHost = true; setLinkDemand('external'); inc('__ext_callable') }
     return typed(['call', '$__typeof', asI64(av)], 'f64')

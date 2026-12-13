@@ -92,7 +92,9 @@ function emitTypeofCmp(a, b, cmpOp) {
   // Raw Boolean/BigInt carriers can look like Numbers or any pointer tag.
   // Their proven semantic kind decides ALL typeof comparisons, not just the
   // matching one. Keep the already-emitted operand's effects in every fold.
-  if (!ambiguous && ctx.summary?.at(ctx.func.current).kindOfExpr(typeofExpr) === NUMBER)
+  // (a read the emitter proved present is a Number where the summary's kind joins
+  // its miss: a loop's version inside the bounds; its NaN may spell any bits)
+  if (!ambiguous && (va.presentNumRead || ctx.summary?.at(ctx.func.current).kindOfExpr(typeofExpr) === NUMBER))
     return foldConst((code === TYPEOF.number) === eq ? 1 : 0)
   if (vt === VAL.BOOL || vt === VAL.BIGINT) {
     const typeCode = vt === VAL.BOOL ? TYPEOF.boolean : TYPEOF.bigint

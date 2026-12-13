@@ -131,6 +131,26 @@ for (const [name, src] of Object.entries(SUMS)) test(`nan payload: a sum ${name}
   }
 })
 
+// A loop over raw storage whose bound is a module's binding: its reads may miss where it is
+// written, and a version of the loop inside the bounds (compile/plan, optimize/specialize.js)
+// reads them as present Numbers, whose NaN may spell a box. Every NaN quiet, each tag in its
+// payload.
+const LOOPS = `const u = new Uint32Array(32), f = new Float32Array(u.buffer), w = new Uint32Array(64), d = new Float64Array(w.buffer)
+let N = 0
+for (let k = 0; k < 16; k++) { u[N] = (0x7fc00000 | (k << 18)) >>> 0; w[2 * N] = k; w[2 * N + 1] = (0x7ff80000 | (k << 15)) >>> 0; N++ }
+export let types = () => { let c = 0; for (let i = 0; i < N; i++) if (typeof f[i] === 'number' && typeof d[i] === 'number') c++; return c }
+export let names = () => { let s = ''; for (let i = 0; i < N; i++) s += typeof f[i] + typeof d[i]; return s }
+export let missing = () => { let c = 0; for (let i = 0; i < N; i++) if (f[i] === undefined || d[i] == null || f[i] === f[i] || (d[i] ?? 0) === 0) c++; return c }
+export let at = (i) => typeof f[i] + typeof d[i] + String(f[i] === undefined) + String(d[i] !== d[i]) + String(d[i])`
+
+test('nan payload: a loop\'s element, present or missing, is a Number or undefined', () => {
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const host = oracle(LOOPS), m = run(LOOPS, { optimize })
+    for (const name of ['types', 'names', 'missing']) is(m[name](), host[name](), `${name} at ${optimize}`)
+    for (const i of [0, 3, 15, 16, -1, 1.5]) for (const name of ['at']) is(m[name](i), host[name](i), `${name}(${i}) at ${optimize}`)
+  }
+})
+
 // A temp is what the expression it holds is (summary/query.js alias): a key of integers held for
 // its call carries no payload, and enters the store as the same key under a name does.
 test('nan payload: a held key that carries none is taken as it is', () => {
