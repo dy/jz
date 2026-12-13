@@ -2658,3 +2658,16 @@ Next: the motion of loads (forward-hops.js, licm.js's loads) as clients of the w
 
 Next: S5, one versioning driver with one budget, its first part the plan's loop copies under one driver;
 forward-hops.js stays S4's open item.
+
+## Branches of the land-s5a landing (2026-12-13)
+
+```
+b72bcedbb s5a      one driver for the plan's loop versions (compile/plan/versions.js), its providers
+                   unswitch-loops, reciprocal-loops, the unit walks, loop-divmod and kind-split; the
+                   scalar-chain pair leaves a cold loop alone. Pushed as origin/probe/x/s5a. Deleted
+                   with its worktree.
+```
+
+Next: phase 11's numerics by general mechanisms (the audio decoders against the JavaScript engines
+first, then threescene against rust-wasm); S5's second part after: the integral copies a provider,
+`BARE` traced to its cause, the providers' answers composed for a loop.

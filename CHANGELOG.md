@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A loop under a label whose body tests a flag the loop never writes compiles at the default level and at speed: `outer: for (…) { for (…) { if (j > i) continue outer; s += flag ? i * j : i + j } }` failed with "continue label 'outer' is not in scope".
+- The plan's copies of a loop under a test (a flag unswitched, a divisor's reciprocal, a unit walk, a division's counters, a name's kinds) are made by one driver (compile/plan/versions.js): a division by a name the loop never writes takes its copy where the loop stands alone as an `if`'s arm, and a loop a version left as written is no longer paired and versioned again as a hot one.
 - At the size tier an array parameter's elements are read from where the array is after any call that may move an array: one the call was not handed kept the place it had at entry (`h(g, n)` reading `x[1]` past a `grow()` that pushed into `g` read the block the pushes left behind).
 - A loop keeps what no write in it may reach: a load in the loop of bytes loaded or stored before it reads that value, and the motion of loads out of a loop asks the same model (optimize/licm.js): a header read leaves a loop of float stores, decode-dsd's and decode-qoa's speed builds 24 and 26 bytes smaller.
 - A value a guarded arm stored or loaded is read again without a load under any later test of the same value, a pointer's forward-hop guard as well as an element's bound check: counting object keys in a Map with `get` then `set` runs two ops fewer a key.
