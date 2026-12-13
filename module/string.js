@@ -23,9 +23,9 @@
 
 import print from 'watr/print'
 import { T } from '../src/ast.js'
-import { typed, boxedPtrTypeEq, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, MAX_CLOSURE_ARITY, numberNanIR } from '../src/ir.js'
+import { typed, boxedPtrTypeEq, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, MAX_CLOSURE_ARITY, numberNanIR } from '../src/ir.js'
 import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
-import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined, isPresentNumber } from '../src/kind.js'
+import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
 import { VAL } from '../src/reps.js'
 import { ctx, inc, PTR, LAYOUT, err, declGlobal } from '../src/ctx.js'
@@ -2323,15 +2323,8 @@ export default (ctx) => {
     return typed(['call', '$__codepoint_at', asI64(emit(str)), posIndex(idx)], 'f64')
   })
 
-  const stringOf = (value) => {
-    const v = argIR(value)
-    // A numeric element kind alone does not prove an indexed value exists.
-    if (!hasAmbiguousBoolMerge(value) && isPresentNumber(ctx, value)) {
-      inc('__ftoa')
-      return typed(['call', '$__ftoa', asF64(v), ['i32.const', 0], ['i32.const', 0]], 'f64')
-    }
-    return typed(['f64.reinterpret_i64', toStrI64(value, v)], 'f64')
-  }
+  // (a Number that is there goes to the Number formatter: ir/coerce.js toStrI64)
+  const stringOf = (value) => fromI64(toStrI64(value, argIR(value)))
   // `String(symbol)` is its descriptive string, where ToString throws (ECMA-262 22.1.1.1 step 2a).
   bind('String', (value) => value === undefined ? emit(['str', ''])
     : symbolFork(value, stringOf) ?? stringOf(value))
