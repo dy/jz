@@ -2607,3 +2607,13 @@ e9eb761b3 c103     a constant shifted is a constant (an element at a constant in
           s4c      local, on s4b's head before its rebase (`396cf9a0a`): S4's third part, load reuse a
                    reader of the walk's memory section; an agent's, at work.
 ```
+
+## Branches of the land-s4b landing (2026-12-13)
+
+```
+68415e06f s4b      store forwarding a use of numbering.js's walk (forward-store.js deleted), to-int32's
+                   question liveness, a region's definitions a chain of links, the silent-cliffs listing.
+                   Pushed as origin/probe/x/s4b and origin/probe/x/s4b2, both deleted with its worktree.
+          s4c      local, on s4b's head before its rebase (`396cf9a0a`): S4's third part, load reuse a
+                   reader of the walk's memory section; an agent's, at work.
+```
