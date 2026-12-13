@@ -18,12 +18,19 @@
  * `let f = (x) => …; f(v)`), so a captured/returned `v128` is typed `v128` from the
  * single call site — and `inlineOnce` then folds the single-caller body back in, so
  * there's no residual call. Capture is BY VALUE, which is exact for a synchronous
- * immediate invocation (the value at the call instant == what the closure would read);
- * the one divergence — a capture MUTATED inside the body, which a closure writes back
- * through its cell — is the bail below.
+ * immediate invocation of a binding nothing writes while the call runs (the value at
+ * the call instant == what the closure would read). A function of the binding's frame
+ * that assigns it is what may: the IIFE itself, whose write a closure makes through
+ * its cell, or another the IIFE runs (`(() => { inc(); return n })()`); such a capture
+ * is the bail below.
+ *
+ * A capture is a binding of an enclosing function, or of a block or a loop of the
+ * module (`for (let i = 0; …) t.push((() => i * 2)())`): the lifted function is a
+ * module function, and of the module's bindings it reads only the top-level ones.
  *
  * Bails (leaving the closure path untouched) on: non-plain params (rest / default /
- * destructured), or a body that assigns any captured variable. Everything else folds.
+ * destructured), a capture a function of its frame assigns, or a body that names
+ * `this`. Everything else folds.
  *
  * @module prepare/lift-iife
  */
@@ -104,13 +111,12 @@ const plainParamNames = (arrow) => {
   return out
 }
 
-// Names a function binds: its plain params + every let/const name in its body, NOT
+// Names a function binds: its plain params + every let/const/var name in its body, NOT
 // descending into nested arrows (their locals are their own). Over-approximating
 // within a frame is safe — a free ident only resolves to one of these if it's
 // actually in scope at the reference. Used to scope captures to enclosing LOCALS
-// (module-level names stay global refs in the lifted body, never captured).
-function functionLocals(paramNodes, body) {
-  const names = new Set()
+// (the module's top-level names stay global refs in the lifted body, never captured).
+function functionLocals(paramNodes, body, names = new Set()) {
   for (const p of paramNodes) {
     const c = classifyParam(p)
     if (typeof c[PARAM_NAME] === 'string') names.add(c[PARAM_NAME])
@@ -118,10 +124,46 @@ function functionLocals(paramNodes, body) {
   }
   walkAst(body, { enter: n => {
     if (n[0] === '=>') return false
-    if (n[0] === 'function') { if (typeof n[1] === 'string') names.add(n[1]); return false }
-    if (n[0] === 'let' || n[0] === 'const') for (const d of n.slice(1)) collectParamName(d, names)
+    if (n[0] === 'function' || n[0] === 'class') { if (typeof n[1] === 'string') names.add(n[1]); return false }
+    if (n[0] === 'let' || n[0] === 'const' || n[0] === 'var') for (const d of n.slice(1)) collectParamName(d, names)
   } })
   return names
+}
+
+// Whether `body`, an arrow's, names the receiver of the function it is written in:
+// a module function has none (a property spelled `this` counts, and only keeps a closure).
+const readsThis = (body) => {
+  let found = body === 'this'
+  walkAst(body, { enter: n => { if (found || n[0] === 'function' || n[0] === 'function*' || n[0] === 'class') return false; if (n.includes('this', 1)) found = true } })
+  return found
+}
+
+// Names the module's blocks and loops bind: every declaration of a top-level
+// statement that is no declaration itself (`for (let i …)`, `{ const k = … }`).
+// A top-level declaration is a module binding, which a module function reads.
+const DECLS = new Set(['let', 'const', 'var', 'function', 'function*', 'class'])
+function moduleBlockNames(ast) {
+  const names = new Set()
+  for (let st of Array.isArray(ast) && ast[0] === ';' ? ast.slice(1) : [ast]) {
+    if (Array.isArray(st) && st[0] === 'export') st = st[1]
+    if (Array.isArray(st) && !DECLS.has(st[0])) functionLocals([], st, names)
+  }
+  return names
+}
+
+// A frame of bindings: a function's, or the module's blocks' and loops'; `up` the
+// frame around it. `node` is what binds them, whose nested functions may assign one.
+const frame = (names, node, up) => ({ names, node, up, written: null })
+const frameOf = (f, name) => { while (f && !f.names.has(name)) f = f.up; return f }
+const FUNCS = new Set(['=>', 'function', 'function*', 'get', 'set'])
+// The names of a frame that a function nested in it assigns (by name: one that
+// shadows the name counts, which only keeps a closure a closure).
+function writtenIn(f) {
+  if (f.written) return f.written
+  const out = f.written = new Set()
+  const scan = (n) => walkAst(n, { enter: m => { if (FUNCS.has(m[0])) { findMutations(m, f.names, out); return false } } })
+  for (let i = 1; i < f.node.length; i++) if (Array.isArray(f.node[i])) scan(f.node[i])
+  return out
 }
 
 export function liftIIFEs(ast) {
@@ -134,25 +176,27 @@ export function liftIIFEs(ast) {
   // source-locations survive the transform.
   const copyMeta = (to, from) => { for (const k of Object.keys(from)) if (isNaN(+k)) to[k] = from[k]; return to }
 
-  // `locals` = union of every enclosing FUNCTION frame's bound names. The transform
-  // is post-order (inner IIFEs fold first) so an outer lift sees already-direct inner
-  // calls; scope tracking is top-down so each IIFE sees the right enclosing locals.
+  // `locals` = the frame of the bindings in scope: an enclosing function's, the module's
+  // blocks' at the root. The transform is post-order (inner IIFEs fold first) so an
+  // outer lift sees already-direct inner calls; scope tracking is top-down so each IIFE
+  // sees the right enclosing locals.
   // Identity-preserving: a node with no lifted descendant is returned unchanged.
   const visit = (node, locals) => {
     if (!Array.isArray(node)) return node
 
     if (node[0] === 'catch') {
-      const inner = new Set(locals)
-      collectParamName(node[1], inner)
+      // (the handler's parameter is a binding of the frame the clause is in)
+      const names = new Set(locals.names)
+      collectParamName(node[1], names)
+      const inner = frame(names, locals.node, locals.up)
       const handler = visit(node[2], inner)
       return handler === node[2] ? node : copyMeta(['catch', node[1], handler], node)
     }
 
     // Both source function forms establish a frame before jzify runs.
     if (node[0] === '=>' || node[0] === 'function') {
-      const inner = new Set(locals)
       const p = node[0] === 'function' ? 2 : 1
-      for (const n of functionLocals(extractParams(node[p]), node[p + 1])) inner.add(n)
+      const inner = frame(functionLocals(extractParams(node[p]), node[p + 1]), node, locals)
       let changed = false
       const out = node.map((c, i) => { if (i === 0) return c; const v = visit(c, inner); if (v !== c) changed = true; return v })
       return changed ? copyMeta(out, node) : node
@@ -173,12 +217,13 @@ export function liftIIFEs(ast) {
     if (callArgs.some(a => Array.isArray(a) && a[0] === '...')) return base   // bail: spread into a fixed-arity direct call
 
     const body = arrow[2]
-    const captures = []
-    findFreeVars(body, new Set(paramNames), captures, locals)
+    if (readsThis(body)) return base                    // bail: the enclosing function's receiver
+    const captures = [], scope = new Set()
+    for (let f = locals; f; f = f.up) for (const n of f.names) scope.add(n)
+    findFreeVars(body, new Set(paramNames), captures, scope)
 
-    const mutated = new Set()
-    findMutations(body, new Set(captures), mutated)
-    if (mutated.size) return base                       // bail: a captured var is written
+    // bail: a function of the capture's frame writes it, this one or one it may run
+    if (captures.some(c => { const f = frameOf(locals, c); return !f || writtenIn(f).has(c) })) return base
 
     // Lift: `(…params, …captures) => body`, hoisted to module top; call passes captures.
     const name = `${T}lift${uid++}`
@@ -186,7 +231,7 @@ export function liftIIFEs(ast) {
     return copyMeta(['()', name, commaList([...callArgs, ...captures])], base)
   }
 
-  const result = visit(ast, new Set())
+  const result = visit(ast, frame(moduleBlockNames(ast), ast, null))
   if (!lifted.length) return result
 
   // Prepend the lifted decls to the module body (`[';', …stmts]`).

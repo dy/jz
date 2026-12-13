@@ -1543,6 +1543,48 @@ test('IIFE lift: a name that reads no binding is no capture', () => {
   }
 })
 
+// The lifted function is a module function: of the module's bindings it reads the
+// top-level ones alone. A loop's or a block's binding at module level was read as a
+// global of its name (`for (let i = 0; i < 3; i++) s += (() => i)()` summed 9 under a
+// loop before it, the i that loop left, and 0 from level 2); a `var` and a class of a
+// function were no bindings of it ("'x' is not in scope", "B is not defined"), a body
+// naming `this` had no receiver ("`this` not supported"); and a capture another closure
+// writes while the IIFE runs was read as it stood at the call
+// (`(() => { inc(); return n })()` answered 0).
+test('IIFE lift: a block binding of the module, a var, a class, this, a capture written while it runs', () => {
+  const cases = {
+    module: `const b = []
+      for (let i = 0; i < 3; i++) b.push((() => i)())
+      let s = 0
+      for (let i = 0; i < 3; i++) s += (() => i * 2)()
+      const t = []
+      { let k = 7; t.push((() => k)()); k = 8; t.push((() => k)()) }
+      { let k = 1; t.push((() => k)()) }
+      for (const k of [4, 5]) t.push((() => [k])()[0])
+      export let loop = () => b.join() + '|' + s
+      export let block = () => t.join()`,
+    written: `export let called = () => { let n = 0; const inc = () => { n++ }; return (() => { inc(); return n })() }
+      export let order = () => { let n = 1; const inc = () => ++n; return (() => n * 10 + inc() + n * 100)() }
+      export let getter = () => { let n = 0; const o = { get v() { n++; return 1 } }; return (() => o.v + n)() }
+      export let passed = () => { let n = 0; const inc = () => { n++ }; return ((f) => { f(); return n })(inc) }
+      export let each = () => { let n = 0; const xs = [1, 2, 3]; return (() => { xs.forEach(x => { n += x }); return n })() }`,
+    declared: `function vf() { var x = 5; return (() => x + 1)() }
+      export let varOf = () => vf()
+      export let classOf = () => { class B { k() { return 7 } } return (() => new B().k())() }`,
+    receiver: `class A { constructor() { this.x = 3 } m() { return (() => this.x * 2)() } }
+      export let method = () => new A().m()`,
+  }
+  for (const [name, src] of Object.entries(cases)) {
+    const host = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+      const m = jz(src, { optimize }).exports
+      for (const k of Object.keys(host)) is(m[k](), host[k](), `${name}: ${k} at ${optimize}`)
+    }
+  }
+  // (a capture nothing writes still lifts: no closure call)
+  if (!onKernel() && !belowOpt(2)) ok(!/call_indirect/.test(wat('export let f = (a) => { let n = a; const g = () => n + 1; return (() => n * 2.0)() + g() }')), 'a capture only read lifts')
+})
+
 // A module binding made by a factory run once (gl-matrix's `export const rotationTo =
 // (() => { const tmp = create(); …; return (out, a, b) => { … } })()`) held a closure:
 // every call rode the closure ABI with boxed arguments, and the arrow's parameters, and
