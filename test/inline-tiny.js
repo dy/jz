@@ -53,7 +53,7 @@ export let main = (n) => {
   const all = []
   for (let i = 0; i < n; i++) all.push(make('k' + (i % 5), i))
   let s = 0
-  for (const o of all) s += o.v[1] - o.v[0] + o.k.length
+  for (const o of all) s += o.v[1] - o.v[0] + o.k.length + o.v.join().length
   return s
 }
 `

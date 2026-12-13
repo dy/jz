@@ -97,11 +97,11 @@ test('skipLatches: scans agree with the host with and without the copies', () =>
       is(wasm(seed, mode), native(seed, mode), `${JSON.stringify(optimize)}: mode ${mode}, seed ${seed}`)
   }
   if (onKernel()) return
-  // the most branches back to one loop's head in `run`: the latch, and each copy's
+  // the most branches back to one head among the loops `run` writes (a formatter spliced into it has loops of its own): the latch, and each copy's
   const backs = (optimize) => {
     let most = 0
     walk(parseWat(funcWat(compile(SCANS, { optimize, wat: true }), 'run')), n => {
-      if (n[0] !== 'loop' || typeof n[1] !== 'string') return
+      if (n[0] !== 'loop' || typeof n[1] !== 'string' || !/loop\d+$/.test(n[1])) return
       let b = 0
       walk(n, m => { if ((m[0] === 'br' || m[0] === 'br_if') && m[1] === n[1]) b++ })
       if (b > most) most = b
