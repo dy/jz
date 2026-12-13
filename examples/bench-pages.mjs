@@ -7,25 +7,22 @@
 // own (tours, auto-perturbs) run as they do on the site. A page that draws only
 // what a visitor changes names that change, `visit(engine, t, demo)` in its
 // config, and it runs before every frame: an untouched frame there is no work.
+// Each engine is timed in a process of its own that loads the page's module or
+// the jz bytes and compiles nothing, as a visitor's tab does: a compile in the
+// timed process moves where V8 places the module's code, and the frame time with
+// it (dithering's bytes ran 3.0 ms a frame after an in-process compile, 3.3 alone).
 //
 //   node examples/bench-pages.mjs [name…] [--opt='{"pass":false}']
 //
 // Exits non-zero unless jz is strictly faster than JS on every page: the
 // site's toggle promises a gain, not a replacement. `--opt` overrides passes of
 // the site's tier, to weigh one on the same machine.
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
-import { compileInternal } from '../src/compiler.js'
-import jzify from '../jzify/index.js'
-
-// The internal entry: `--opt=` may name a pass beside the public optimize keys.
-const compile = (code, opts) => compileInternal(code, opts, jzify)
+import { tmpdir } from 'node:os'
 import { instantiate } from '../interop.js'
-import { resolveModuleGraph } from '../src/resolve.js'
-import { OPT } from './build.mjs'
-import { examples } from './examples.js'
 
 const dir = fileURLToPath(new URL('.', import.meta.url))
 const BOX = { w: 1280, h: 720 }
@@ -83,15 +80,7 @@ const pageConfig = async (name) => {
 }
 
 const args = process.argv.slice(2)
-const over = args.find(a => a.startsWith('--opt='))
-const optimize = over ? { level: OPT.optimize, ...JSON.parse(over.slice(6)) } : OPT.optimize
-
-// The jz build the site ships for this page.
-const jzEngine = (name, wasm) => {
-  const file = join(dir, name, `${wasm || name}.js`)
-  const { code, modules } = resolveModuleGraph(file)
-  return instantiate(compile(code, { ...OPT, optimize, modules })).exports
-}
+const arg = (k) => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3)
 
 // Both engines run the same frames: the JS run sets the plan (how many frames
 // warm, how many a batch holds) and the jz run follows it, so a faster engine
@@ -120,6 +109,46 @@ const timeFrames = (engine, { config, demo }, [W, H], plan = null) => {
   return { ms: samples.sort((a, b) => a - b)[3], plan: { warm, per } }
 }
 
+// One timed run: `--time=<page>` (the jz bytes `--wasm=<file>`, the JS run's
+// `--plan=<json>`) writes its result to `--out=<file>`.
+const timed = arg('time')
+if (timed) {
+  let out
+  try {
+    const page = await pageConfig(timed), wasm = arg('wasm')
+    const engine = wasm ? instantiate(readFileSync(wasm)).exports : { ...await import(pathToFileURL(join(dir, timed, `${timed}.js`)).href) }
+    out = timeFrames(engine, page, sizeOf(page.config.size), JSON.parse(arg('plan') ?? 'null'))
+  } catch (e) { out = { error: e.message } }
+  writeFileSync(arg('out'), JSON.stringify(out))
+  process.exit()
+}
+
+// The internal entry: `--opt=` may name a pass beside the public optimize keys.
+const { compileInternal } = await import('../src/compiler.js')
+const { default: jzify } = await import('../jzify/index.js')
+const { resolveModuleGraph } = await import('../src/resolve.js')
+const { OPT } = await import('./build.mjs')
+const { examples } = await import('./examples.js')
+const over = arg('opt')
+const optimize = over ? { level: OPT.optimize, ...JSON.parse(over) } : OPT.optimize
+
+// The jz build the site ships for this page, as a file of bytes.
+const tmp = mkdtempSync(join(tmpdir(), 'jz-pages-'))
+const jzBytes = (name, wasm) => {
+  const { code, modules } = resolveModuleGraph(join(dir, name, `${wasm || name}.js`))
+  const file = join(tmp, `${name}.wasm`)
+  writeFileSync(file, compileInternal(code, { ...OPT, optimize, modules }, jzify))
+  return file
+}
+const time = (name, ...flags) => {
+  const out = join(tmp, 'run.json')
+  rmSync(out, { force: true })
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url), `--time=${name}`, `--out=${out}`, ...flags], { stdio: 'ignore' })
+  const r = JSON.parse(readFileSync(out, 'utf8'))
+  if (r.error) throw Error(r.error)
+  return r
+}
+
 const only = args.filter(a => !a.startsWith('--'))
 const rows = []
 console.log('page                 size        JS ms/frame  jz ms/frame  speedup')
@@ -134,9 +163,9 @@ for (const { name } of examples) {
   try {
     // a page whose build prepares sources (vendored modules) runs it first, as the site's build does
     if (existsSync(join(dir, name, 'build.mjs'))) execFileSync(process.execPath, [join(dir, name, 'build.mjs')], { cwd: join(dir, name), stdio: 'ignore' })
-    const js = await import(pathToFileURL(join(dir, name, `${name}.js`)).href)
-    const jsR = timeFrames({ ...js }, await pageConfig(name), size), jsT = jsR.ms
-    const jzT = timeFrames(jzEngine(name, page.config.wasm), await pageConfig(name), size, jsR.plan).ms
+    const wasm = jzBytes(name, page.config.wasm)
+    const jsR = time(name), jsT = jsR.ms
+    const jzT = time(name, `--wasm=${wasm}`, `--plan=${JSON.stringify(jsR.plan)}`).ms
     const sp = jsT / jzT
     rows.push({ name, sp })
     console.log(`${(sp > 1 ? '  ' : '✗ ') + name.padEnd(18)} ${(size[0] + '×' + size[1]).padEnd(11)} ${jsT.toFixed(3).padStart(11)} ${jzT.toFixed(3).padStart(12)}    ${sp.toFixed(2)}×`)
@@ -145,6 +174,8 @@ for (const { name } of examples) {
     console.log(`✗ ${name.padEnd(18)} error: ${e.message.slice(0, 80)}`)
   }
 }
+rmSync(tmp, { recursive: true, force: true })
+if (!rows.length) { console.error('✗ no page timed'); process.exit(1) }
 const slow = rows.filter(r => !(r.sp > 1))
 const gm = Math.exp(rows.reduce((s, r) => s + Math.log(Math.max(r.sp, 1e-3)), 0) / rows.length)
 console.log('─'.repeat(70))

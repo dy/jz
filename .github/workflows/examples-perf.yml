@@ -3,7 +3,8 @@ name: examples-perf
 # (examples/bench-pages.mjs), on x64 and arm64: Linux x64, Linux arm64 and
 # Apple-silicon macOS. A conversion or a branch costs differently across these
 # targets, so a lowering is weighed on all three before it ships. JS and jz run
-# the same frames in one process: shared-runner noise moves both sides.
+# the same frames back to back, each in a process of its own that compiles
+# nothing: shared-runner noise moves both sides.
 # Informational until every page wins on every target, then a gate.
 on:
   workflow_dispatch:
