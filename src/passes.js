@@ -207,7 +207,7 @@ export const TUNING_KEYS = [
   'guardExtremes',            // a loop's running minimum or maximum is taken after the loop where the round's test says it changes (optimize/extreme-guards.js, speed tier)
   'relaxExtremes',            // a round's lane minima and maxima take the relaxed operators, tested once where the engine's are not IEEE's (optimize/relaxed-extremes.js, speed tier)
   'joinExitTests',            // a loop of a few passes leaving at its first hit is written out, its tests joined (compile/plan/exit-tests.js, speed tier)
-  'stillLoads',               // a loop that writes no memory and calls nothing reads its invariant loads once before it (optimize/still-loads.js, speed tier)
+  'stillLoads',               // a loop that writes no memory and calls nothing that returns reads its invariant loads once before it (optimize/still-loads.js, speed tier)
   'pairTests',                // tests of one shape joined by | or & run two to a vector (optimize/pair-tests.js, speed tier)
   'shortAnds',                // an `and` of two tests whose second grew float tests in the forwarding runs it where the first holds (optimize/short-ands.js, speed tier)
   'testedChoices',            // a test of a choice between literals against a literal is the choice between its answers (optimize/tested-choices.js, speed tier)

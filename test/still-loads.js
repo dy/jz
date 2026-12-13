@@ -1,10 +1,10 @@
-// A loop that writes no memory and calls nothing reads its invariant loads once
+// A loop that writes no memory and calls nothing that returns reads its invariant loads once
 // before it (src/optimize/still-loads.js): the work every round runs before
 // anything can leave it, where its addresses hold still.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
-import { oracle, jz } from './util.js'
+import { oracle, jz, compile } from './util.js'
 import { hoistStillLoads } from '../src/optimize/still-loads.js'
 
 const g = (n) => ['local.get', n], k = (v) => ['i32.const', v]
@@ -47,6 +47,29 @@ test('stillLoads: a loop that stores or calls, a load after a branch and a local
     ['loop', '$L', ['local.set', '$q', g('$__still0')], ['local.set', '$q', ['i32.add', g('$q'), k(1)]], ['local.set', '$s', ['f64.load', g('$q')]], latch]], 'a local written twice')
 })
 
+test('stillLoads: the guard a round tests first reads ahead, and its reads past the guard read the local', () => {
+  const len = ['i32.load', g('$p')], guard = ['br_if', '$X', ['i32.ge_u', g('$i'), len]]
+  const out = one(['block', '$X', ['loop', '$L', guard, ['local.set', '$s', ['f64.convert_i32_u', len]], latch]])
+  is(out.slice(8), [['block', '$X',
+    ['local.set', '$__still0', len],
+    ['loop', '$L', ['br_if', '$X', ['i32.ge_u', g('$i'), g('$__still0')]], ['local.set', '$s', ['f64.convert_i32_u', g('$__still0')]], latch],
+  ]], 'the guard\'s load runs every round before the guard leaves: it goes ahead, and its repeat reads it')
+  const test = one(['block', '$X', ['loop', '$L', ['if', ['i32.eqz', len], ['then', ['br', '$X']]], latch]])
+  is(test[8][2], ['local.set', '$__still0', ['i32.eqz', len]], 'an if\'s test runs before its arms, the work over its load with it')
+})
+
+test('stillLoads: a call a trap follows returns to no round, and leaves the loop its reads', () => {
+  const read = ['f64.load', g('$p')], thrower = ['if', g('$q'), ['then', ['call', '$throw'], ['unreachable']]]
+  const out = one(['loop', '$L', ['local.set', '$s', ['f64.add', g('$s'), read]], thrower, latch])
+  is(out.slice(8), [['local.set', '$__still0', read], ['loop', '$L', ['local.set', '$s', ['f64.add', g('$s'), g('$__still0')]], thrower, latch]], 'a thrower\'s call')
+  const dropped = ['if', g('$q'), ['then', ['call', '$throw'], ['drop', ['unreachable']]]]
+  is(one(['loop', '$L', ['local.set', '$s', ['f64.add', g('$s'), read]], dropped, latch])[8], ['local.set', '$__still0', read], 'a trap its value drops')
+  const kept = (body, why) => { const m = ['module', fn(body)], before = JSON.parse(JSON.stringify(m)); is(hoistStillLoads(m), before, why) }
+  kept(['loop', '$L', ['local.set', '$s', ['f64.add', g('$s'), read]], ['if', g('$q'), ['then', ['call', '$throw', ['f64.store', g('$p'), g('$s')]], ['unreachable']]], latch], 'its operands store')
+  kept(['loop', '$L', ['local.set', '$s', ['f64.add', g('$s'), read]], ['if', g('$q'), ['then', ['call', '$g'], ['br', '$L']]], latch], 'a call that returns')
+  kept(['loop', '$L', ['local.set', '$s', ['f64.add', g('$s'), read]], ['if', g('$q'), ['then', ['call', '$g'], ['drop', ['i32.add', ['call', '$h'], ['unreachable']]]]], latch], 'a call whose trap waits on another call')
+})
+
 // Fields of records a read-only loop reads through pointers, beside one it writes.
 const FIELDS = `
 class P { constructor(a, b) { this.a = a; this.b = b } }
@@ -65,5 +88,41 @@ test('stillLoads: reads moved ahead of a loop answer what the loop read, with an
   for (const optimize of [...levels(0, 2, 3, 'size'), { level: 'speed', stillLoads: false }]) {
     const wasm = jz(FIELDS, { optimize }).exports.run
     for (const n of [0, 1, 5]) for (const kk of [0, 1, 2]) is(wasm(n, kk), native(n, kk), `${JSON.stringify(optimize)}: ${n} rounds, record ${kk}`)
+  }
+})
+
+// Tables of a ring a closure reads, each read guarded: a guard on the ring's length first, a
+// test for a row that may be missing, a read that may miss (bench/decode-dsd's push).
+const RING = `
+const rows = [new Float32Array([1, 2, 3, 4]), new Float32Array([5, 6, 7, 8]), new Float32Array([9, 10, 11, 12])]
+const make = (m) => {
+  const buf = new Uint8Array(4)
+  let pos = 0
+  return (byte, n) => {
+    buf[pos] = byte
+    let s = 0
+    for (let i = 0; i < n; i++) {
+      const a = buf[pos - i & m], b = buf[pos + i & 3]
+      s += rows[i][a] + rows[i][b]
+    }
+    pos = pos + 1 & 3
+    return s
+  }
+}
+export let run = (n, m) => {
+  const push = make(m)
+  let s = 0
+  for (let k = 0; k < 6; k++) s += push(k * 3 & 7, n)
+  return s
+}`
+
+test('stillLoads: a ring\'s guarded reads answer what they read, with and without the pass', () => {
+  const held = (stillLoads) => (compile(RING, { wat: true, optimize: { level: 'speed', stillLoads } }).match(/local\.set \$__still/g) || []).length
+  ok(held(true) > 0, 'the cursor and the ring\'s length read ahead of the loop over the rows')
+  is(held(false), 0, 'and none without the pass')
+  const native = oracle(RING).run
+  for (const optimize of [...levels(0, 2, 3, 'size', 'speed'), { level: 'speed', stillLoads: false }]) {
+    const wasm = jz(RING, { optimize }).exports.run
+    for (const n of [0, 1, 3]) for (const m of [3, 7]) is(wasm(n, m), native(n, m), `${JSON.stringify(optimize)}: ${n} rows, mask ${m}`)
   }
 })

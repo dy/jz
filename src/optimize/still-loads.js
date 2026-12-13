@@ -1,7 +1,7 @@
 /**
- * A loop that writes no memory and calls nothing reads the same value from an
- * address it does not change: such a read, and the work over reads alone, runs
- * once before the loop (speed tier, before watr).
+ * A loop that writes no memory and calls nothing that returns reads the same
+ * value from an address it does not change: such a read, and the work over
+ * reads alone, runs once before the loop (speed tier, before watr).
  *
  * The planes of a frustum read for every sphere it culls, spliced into the loop
  * over the spheres and written out pass by pass (plan/exit-tests.js): `planes[k]`,
@@ -15,9 +15,14 @@
  * What moves is what every round runs before anything can leave it: the
  * statements of the loop's body from its start, up to the first that may branch
  * at all or end the round (its latch among them), and the expressions inside
- * them that no arm skips. The first round runs the same work, so a load that
- * traps traps there too, and running it ahead of the loop runs no read the loop
- * would not have. A value is invariant where it reads only literals, globals
+ * them that no arm skips, and of that first statement what runs before it can
+ * branch: an `if`'s test, a `br_if`'s operands, an operator's operands up to the
+ * first that may (bench/decode-dsd's push tests its ring's length first, the
+ * cursor and the length both loads, before anything leaves). The first round
+ * runs the same work, so a load that traps traps there too, and running it ahead
+ * of the loop runs no read the loop would not have. The same read past that
+ * point, on the rounds that reach it, reads what the moved one read: the moved
+ * one's local stands for it. A value is invariant where it reads only literals, globals
  * (nothing in the loop sets one), locals the loop writes nowhere, and locals the
  * loop writes once, at a place every round runs, with an invariant value, before
  * any read of them in the round. An invariant expression holding a load moves
@@ -25,7 +30,8 @@
  * a write of a value without a load moves only ahead of a read that moves and
  * needs it (watr's LICM moves the rest, and the pass leaves it that work). A loop
  * with a call, a store, a memory or table operation that writes, a global's write
- * or a handler keeps its reads.
+ * or a handler keeps its reads; a call a trap follows (`__throw_property_nullish`
+ * in a missing row's arm) returns to no round, so it keeps none.
  *
  * @module optimize/still-loads
  */
@@ -43,22 +49,36 @@ const NUMBERS = new Set(['i32', 'i64', 'f32', 'f64'])
 const TESTS = new Set(['eq', 'ne', 'lt', 'gt', 'le', 'ge', 'lt_s', 'lt_u', 'gt_s', 'gt_u', 'le_s', 'le_u', 'ge_s', 'ge_u', 'eqz'])
 
 const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
+// the index of an `if`'s test, past its label and type
+const testAt = (e) => { let t = label(e) ? 2 : 1; while (isArr(e[t]) && (e[t][0] === 'result' || e[t][0] === 'type' || e[t][0] === 'param')) t++; return t }
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const isLoad = (op) => typeof op === 'string' && op.includes('.load') && !op.includes('.atomic.')
 const branches = (n) => some(n, m => BRANCHES.has(m[0]))
+const same = (a, b) => a === b || isArr(a) && isArr(b) && a.length === b.length && a.every((c, i) => same(c, b[i]))
+// whether `x` traps before anything else it does: `unreachable`, or an operator whose first operand does
+const traps = (x) => isArr(x) && (x[0] === 'unreachable' || !LABELLED.has(x[0]) && traps(x.find((c, i) => i > 0 && isArr(c))))
+// whether `n` writes memory, calls, sets a global or handles a throw; a call a trap follows (a
+// thrower's) returns to no round, so what it writes no round reads: its operands alone count
+const opaque = (n) => {
+  if (!isArr(n)) return false
+  if (typeof n[0] === 'string' && (isMemWrite(n[0]) || OPAQUE.has(n[0]))) return true
+  for (let i = 1; i < n.length; i++) {
+    const c = n[i]
+    if (!isArr(c)) continue
+    if (c[0] === 'call' && traps(n[i + 1])) { for (let j = 2; j < c.length; j++) if (opaque(c[j])) return true }
+    else if (opaque(c)) return true
+  }
+  return false
+}
 
 /** Move the invariant reads of `loop` before it: the statements it puts there, or null. */
 function stillLoop(loop, fresh) {
   // (nothing in the loop writes memory, calls, sets a global or handles a throw)
-  if (some(loop, n => typeof n[0] === 'string' && (isMemWrite(n[0]) || OPAQUE.has(n[0])))) return null
+  if (opaque(loop)) return null
   const start = label(loop) ? 2 : 1
   if (loop.slice(start).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))) return null
   const writes = new Map()
   some(loop, n => { if (WRITES.has(n[0]) && typeof n[1] === 'string') writes.set(n[1], (writes.get(n[1]) ?? 0) + 1); return false })
-  // the statements every round runs before anything can branch
-  let end = start
-  while (end < loop.length && isArr(loop[end]) && !branches(loop[end])) end++
-  if (end === start) return null
   // a write of an invariant value with no load, which watr's LICM moves as well, is pending: it
   // moves only ahead of a read the pass moves (`need`)
   const inv = new Set(), read = new Set(), out = [], pending = new Map(), held = new Set()
@@ -119,22 +139,44 @@ function stillLoop(loop, fresh) {
     if (op === 'local.get') { if (typeof e[1] === 'string') read.add(e[1]); return }
     if (WRITES.has(op) && (typeof e[1] !== 'string' || e.length !== 3)) return
     if (take(e, parent, i)) return
-    // (an arm runs on some rounds: the test alone; a block, branch-free as the statement holding it, all of it; a loop none)
-    if (op === 'if') { let t = label(e) ? 2 : 1; while (isArr(e[t]) && (e[t][0] === 'result' || e[t][0] === 'type' || e[t][0] === 'param')) t++; visit(e[t], e, t); return }
-    if (LABELLED.has(op)) { if (op === 'block') for (let k = label(e) ? 2 : 1; k < e.length; k++) visit(e[k], e, k); return }
+    // (an arm runs on some rounds: the test alone, the arms' reads noted, so no write they read early
+    // moves; a block, branch-free as the statement holding it, all of it; a loop none, its reads noted)
+    if (op === 'if') { const t = testAt(e); visit(e[t], e, t); for (let k = t + 1; k < e.length; k++) noteReads(e[k]); return }
+    if (LABELLED.has(op)) { if (op === 'block') for (let k = label(e) ? 2 : 1; k < e.length; k++) visit(e[k], e, k); else noteReads(e); return }
     for (let k = 1; k < e.length; k++) visit(e[k], e, k)
     // (what its operands moved out may leave the rest invariant)
     take(e, parent, i)
   }
-  for (let k = start; k < end; k++) visit(loop[k], loop, k)
+  // the work every round runs before anything can branch, in the order it runs: the statements
+  // that cannot, then what of the first that may runs before it can (an `if`'s test, a `br_if`'s
+  // operands, the operands of an operator up to the one that may); false where it may
+  const lead = (e, parent, i) => {
+    if (!isArr(e)) return true
+    if (!branches(e)) { visit(e, parent, i); return true }
+    if (e[0] === 'if') { const t = testAt(e); lead(e[t], e, t); return false }
+    if (LABELLED.has(e[0]) && e[0] !== 'block') return false
+    for (let k = 1; k < e.length; k++) if (!lead(e[k], e, k)) return false
+    return false
+  }
+  for (let k = start; k < loop.length && lead(loop[k], loop, k); k++);
   if (!out.length) return null
   // (a write moved out of a statement list or a value block leaves the statements around it)
   const prune = (n) => { if (!isArr(n)) return; for (let k = n.length - 1; k >= 1; k--) { if (n[k] === null) n.splice(k, 1); else prune(n[k]) } }
   prune(loop)
+  // (the same reads the loop repeats past them, on rounds that get there, read what the moved ones
+  // read: their locals stand for them, inner reads first)
+  const vals = out.filter(w => holdsLoad(w[2]))
+  const swap = (e) => {
+    if (!isArr(e)) return e
+    for (let k = 1; k < e.length; k++) e[k] = swap(e[k])
+    for (const w of vals) if (w[2][0] === e[0] && same(w[2], e)) return ['local.get', w[1]]
+    return e
+  }
+  for (let k = start; k < loop.length; k++) loop[k] = swap(loop[k])
   return out
 }
 
-/** Move the invariant reads of every function's loops that write no memory and call nothing ahead of them. */
+/** Move the invariant reads of every function's loops that write no memory and call nothing that returns ahead of them. */
 export function hoistStillLoads(ast) {
   if (!isArr(ast)) return ast
   for (const fn of ast) {
