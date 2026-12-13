@@ -9782,6 +9782,42 @@ Ten commits on `291c51e65`, main `1eb247652` under the contact's record. Six are
 - **A NaN read from a float typed array or a raw numeric array still reads as a box where its bits are inspected**: `typeof f[i]`, `f[i] === undefined`, `f[i] == null`, `f[i] ?? 5`, `f[i] !== f[i]` on a read that may miss (levels 0, 1 and size; `typeof` at every level), a pushed sum of such a read with `numericArrays` and `nanCanon` both on (levels 2 and up), and with a parameter as the index `'' + f[i]` follows the forged pointer (memory access out of bounds). land-fa1 closed `+` and the string conversion of a known Number only. 656 payloads, T/adv/g-rest.mjs `nan32`, `nan64`. An agent has it (brief `brief-nan1`, branch `nan1`).
 - **`const mk = () => ({ a: 0, b: 1 }); mk() === mk()` is true at levels 0, 1 and size** where the program holds nothing else (the agent's find, reproduced); and `const mka = () => [1, 2, 3, 4]` with `const a = mka(), b = mka(); a[0] = 5; return b[0]` emits a module the engine rejects at size ("expected 1 elements on the stack for fallthru, found 7"). Both on main. T/adv/ident.js.
 
+## The land-id1 landing: a record literal new each time it runs, a store into a binding held as locals (2026-12-13)
+
+Three commits on `36bc2722d` (main `63811418e` under its contact's record), the integrator's: `259cca9e3`, `cd836056b`, `367c833be` (a test's correction). Both defects came out of T/adv/ident.js, the two wrong answers the land-n1 record left open; a third, watr's, waits on a release of watr and is not in this landing.
+
+### What was found
+
+- **A record literal of constants was one static segment wherever it stood** (module/object.js): a function, a loop or a callback that ran it again handed out the same record. Nothing wrote it (the gate asked that), so only its identity showed: `mk() === mk()` true, a Set of three holding one, `includes` finding a record never put in. Main agrees with Node on 51 answers of 96 (S/id1/recid.js: sixteen exports at six levels): wrong at levels 0, 1 and size in a function, and at every level in a `map` callback (`[0, 1, 2].map(() => ({ a: 0, b: 1 }))`, in a function and at module level). Levels 2 and 3 were right for a function called twice by inlining alone, each call site its own segment.
+- **A store into a binding held as its fields' locals was refused where the value could be a pointer**: `const a = mka(); a[0] = x` answered "'a' is not in scope" at levels 0 and 1 (at size with two such bindings), `x` a bare parameter no level below 2 proves a Number. The store's site lowers the escape flag to its receiver (compile/emit/dispatch.js `holderFlag`), which read the receiver by name; a literal or a tuple call's result nothing else names is locals (`ctx.func.flatObjects`) and has no name to read. The delete test/frame-effects.js already holds was the same class.
+- **watr's vacuum drops a pair of drops** (watr 5.13.9, both rules there since v4.6.6): a pure node before a `drop` goes with it, and a bare `(drop)`, which pops its operand, counted as a pure node. The results of a tuple call nobody reads are dead sets, which propagate turns into drops: two side by side vanish, and the function returns another result or does not validate. `const [a, b, c] = f(i)` reading `a` alone is the program. T/adv/g-tuple.mjs (48 programs, each subset of a call's results read, by pattern, position and field): main agrees on 4,414 answers of 5,106 and 18 modules do not validate, at levels 1, 2, 3, size and speed; over watr's fix 5,760 of 5,760.
+
+### What landed
+
+- **A static record stands where its literal runs once** (`259cca9e3`): the gate's first clause is `runsOnce()`, as an array's and a typed array's are since land-n1; the clause it replaces (a schema the host never sees, or module scope under no frame) is gone. The other clauses stay: the segment is data nothing writes.
+- **`holderFlag` answers no flag for a receiver held as locals** (`cd836056b`): the store writes a local of the frame, as an assignment to one does.
+- **test/allocation.js** (`367c833be`): the dynamic-call test wrote its second record as a literal in the function that picks one, and counted on the segment: 32 bytes a call at level 1 with the rule. Both records are the module's now; what the test asks (a dynamic call passes its arguments inline) is as it was.
+
+### What it gives and costs
+
+- recid.js 96 of 96; S/id1/flat.js (sixteen stores into held bindings, six levels) 80 of 96 against main's 48, the size level's 16 watr's; S/id1/idkinds.js 90 of 108, the 18 a function's identity, which README documents ("A function that captures nothing that varies is one value").
+- 3 builds of 278 move: pcmconvert speed −73 and size +268 (`range`'s default record, a segment at each site it was inlined), sosfilter speed +258 (its eight coefficient records, constants once the design loop is unrolled, are built at run time: eight static records in main's module, none now).
+- x64, bench-probe 49167629489 (Xeon 6975P-C, 7 rounds, base `63811418e`): sosfilter 1.002 of the base's time (0.404 of V8's), pcmconvert 1.000 (0.210).
+- A function that returns a record of constants allocates it each call, as it does any other record.
+
+### The check
+
+- Every check ran before the rebase over the contact's record, which moves `bench/heldout.json` alone (the ids then `3a713fade`, `3181bdd55`, `3d8a778d7`). The whole core 8,179 pass. The landing check green, 14.5 of 15 minutes, listings none moved, three touched test files (static-storage, allocation, frame-effects); bench bytes 2 cases of 105 moved, size 2,672,374 to 2,672,642, speed 5,938,852 to 5,939,037.
+- A new test each fails with its fix taken out: test/static-storage.js "a record literal a function, a loop or a callback runs again is a new record each time" (first assertion "same"), test/frame-effects.js "a store into a binding held as its fields' locals lowers no flag" (the module refused).
+- The probe branch's battery at `3d8a778d7`: test 49167630258 red in `claims` alone (33 jobs of 34 green), self-compile 49167630281, test262 49167630205 and examples-perf 49167630330 green; bench cancelled.
+- land-n1's contact (49163529589 against 49144817644): 29 of 29 answer, 10 builds moved, jz over V8 awfy 1.671 over 14 (1.659), clbg 0.610 over 9 (0.610), clbg-2 2.786 over 6 (2.796).
+- Main's battery at `63811418e`: test 49163530660 red in `claims` alone (33 jobs of 34), self-compile 49163530765, test262 49163530814, examples-perf 49163530824 and pages 49163530796 green; bench 49163530816 still running at this landing (the gate takes about three hours; read when it ends).
+
+### Found and not fixed
+
+- **watr's vacuum**, above: fixed on watr's branch `vacuum-flat-drop` (`9c5c65d`, one clause: the node before the drop has to carry its operands, `takesStack`; its test fails without it; watr's suites pass, 385, 388 and 45). In watr's own sweep (S/id1/w4.mjs: every subset of a multi-value call's results read, each pass alone and all but one) 19,588 of 26,160 agree before and 26,160 after. jz takes it by a pin once watr 5.13.10 is published: branch `vac1` holds the test (test/multi-return.js), and frame-effects' new test widens to size and speed with it.
+- The frame-effects test runs levels 0 to 3 for that reason.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

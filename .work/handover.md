@@ -2720,3 +2720,35 @@ census field never bounded, a typed array of constants read in the census).
 The integrator's adversarial harness is T/adv/ (`node adv.mjs <group.mjs> <tree>...`, a fresh host
 module a level; groups g-shapes.mjs and g-rest.mjs): run it on a branch that touches the summary's
 element facts, nan-canon, still-loads or the lift.
+
+## Branches of the land-id1 landing (2026-12-13)
+
+```
+367c833be id1      a record literal a function, a loop or a callback runs again is a new record
+                   (module/object.js: static where runsOnce()), a store into a binding held as its
+                   fields' locals lowers no flag (dispatch.js holderFlag), and the allocation test
+                   that counted on the segment. Pushed as origin/probe/x/id1. Deleted with its
+                   worktree after the landing.
+          vac1     on main, uncommitted: test/multi-return.js "results of a tuple call that go
+                   unread, two side by side, keep their places". Its worktree's node_modules/watr
+                   links the watr worktree below. WAITS on watr 5.13.10 on npm: then package.json
+                   and the lock (integrity from `npm view watr@5.13.10 dist.integrity
+                   --prefer-online`), frame-effects' flat-store test widened to size and speed,
+                   the corpus's bytes over the pin, the landing check.
+9c5c65d   watr     branch vacuum-flat-drop of /Users/div/projects/watr, worktree
+                   /Users/div/projects/jz/.claude/worktrees/watr-vac: vacuum keeps a drop that
+                   follows a node popping its operand. For the owner to merge and publish.
+5323534cd nan1     an agent's eight commits, rebased on main: a NaN read from raw storage never
+                   reads as a box (the canon at the join: a read that may miss, an element handed
+                   on, the runtime readers, a speed build's inline read). Pushed as
+                   origin/probe/x/nan1; its x64 timings 49168116044, 49168118831, 49168121592.
+```
+
+Next: nan1's timings read, its core on the rebased head, listings, bytes, the landing check, its
+landing. Then vac1 when watr is published; the bench gate under an hour (T/msg/brief-gate.md); the
+tail's order (S8, not ruled).
+
+T/adv gained g-tuple.mjs (a call's results, each subset read) and g-nan2.mjs (NaNs spelling each
+box through iteration, spread, patterns, keys, joins, the host boundary, arithmetic carried into a
+generic slot): run g-tuple on a change to tuple returns or to watr, g-nan2 with g-rest on a change
+to a typed read, a numeric array or nan-canon.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An object literal a function, a loop or a callback evaluates again is a new object each time: `const mk = () => ({ a: 0, b: 1 }); mk() === mk()` answered true, and a Set of three such records held one.
+- A store into a local array or record nothing else names compiles where the value may be an object: `const a = pair(); a[0] = x` was rejected with "'a' is not in scope" below the default level.
 - An array or typed-array literal in module code that runs more than once (a loop, a callback of `Array.from` or `map`) is a new one each time: `Array.from({ length: 3 }, () => [0, 0, 0, 0])` made one array three times.
 - An arrow called where it is written reads a loop's or a block's binding at module level, and a variable another closure changes while it runs: `for (let i = 0; i < 3; i++) s += (() => i)()` summed 9 or 0, `(() => { inc(); return n })()` answered the old `n`.
 - An arrow called where it is written may read a `var`, a local class and `this`.
