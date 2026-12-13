@@ -425,8 +425,10 @@ test('allocation: closed destructuring records are reused', () => {
 
 test('allocation: a dynamic method call passes its arguments inline', () => {
   // `pick` returns one of two shapes: the receiver's slot is read at runtime and the closure called through the dynamic path.
+  // (both records are the module's: a literal `pick` ran would be a new record each call)
   zero(measure(`const o = { add: (a, b) => a + b, id: (x) => x, n: 1 }
-const pick = (k) => k ? o : { add: (a, b) => a * b, id: (x) => x }
+const p = { add: (a, b) => a * b, id: (x) => x }
+const pick = (k) => k ? o : p
 const run = (i) => pick(i & 1).add(i, 2) + pick(1 - (i & 1)).id(i)`), 'a dynamic method call')
 })
 
