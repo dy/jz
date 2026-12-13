@@ -19,6 +19,11 @@ const SOURCES = {
   'a negation': ['', '(-f[0])'],
   'a local': ['const t = f[0];', 't'],
   'a parameter': null,   // the consumer's own, called through a table
+  // A read that may miss joins its Number to undefined there (ir/sentinels.js canonicalNumberIR).
+  'a float64 element that may miss': ['', 'f[i >> 3]'],
+  'a float32 element that may miss': ['', 'g32[i >> 3]'],
+  'an element at': ['', 'f.at(i >> 3)'],
+  'an element of an open receiver': ['const rcv = rs[i >> 3];', 'rcv[0]'],
 }
 const CONSUMERS = {
   sumOpen: 'String(box[i] + X)',
@@ -30,6 +35,7 @@ const CONSUMERS = {
   concatMethods: "'a'.concat(X) + (X).toString() + (X).toFixed(1) + [X, 'b'].join('-')",
   stringify: 'JSON.stringify([X]) + JSON.stringify({ a: X }) + JSON.stringify(X)',
   typeofTruth: 'typeof X + String(X ?? 5) + String(X || 7) + String(!X) + String(X ? 1 : 2) + String(Boolean(X))',
+  missing: 'String(X === undefined) + String(X !== undefined) + String(X == null) + String(X != null) + String(X !== X) + String(X === X)',
   sameValue: 'String(Object.is(X, NaN)) + String(isNaN(X)) + String(Number.isNaN(X)) + String(Object.is(X, box[i])) + String(Object.is(X, undefined))',
   includes: 'String([1, 2].includes(X)) + String([NaN, 1].includes(X)) + String(box.includes(X)) + String(box.indexOf(X)) + String([X].includes(NaN)) + String([X, "a"].includes(undefined)) + String([X, "a"].indexOf(undefined))',
   setMap: '{ const s = new Set(); s.add(X); const m = new Map(); m.set(X, 4); return String(s.has(NaN)) + String(s.has(undefined)) + String(m.get(NaN)) + String(m.get(undefined)) + String(s.size) + String(m.has(X)) }',
@@ -59,7 +65,7 @@ const CONSUMERS = {
 const head = `const f = new Float64Array(2), u = new Uint32Array(f.buffer), g32 = new Float32Array(2), u32 = new Uint32Array(g32.buffer), dv = new DataView(f.buffer)
 class P { constructor(x, y) { this.x = x; this.y = y } }
 class N { constructor(x) { this.x = x } }
-const box = [undefined, 'a', 1, null, true], pn = new N(0), na = [1.5, 2.5, 3.5]
+const box = [undefined, 'a', 1, null, true], pn = new N(0), na = [1.5, 2.5, 3.5], rs = [f, g32]
 const raw = () => f[0]
 export let set = (hi, lo) => { u[1] = hi; u[0] = lo; u32[0] = (hi & 0x80000000) | 0x7F800000 | ((hi & 0xFFFFF) << 3); pn.x = f[0]; na[1] = f[0]; return 0 }
 `

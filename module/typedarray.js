@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { strHashLiteral, durableLenLogIR } from './collection.js'
@@ -59,7 +59,8 @@ const indexInRange = (wide, index, len) => wide
 const missingElementRead = (bigint, receiver, index) => {
   const rd = typed(['block', ['result', 'f64'], ['drop', receiver], ['drop', index], undefExpr()], 'f64')
   rd.indexValid = ['i32.const', 0]
-  if (!bigint) rd.checkedNumRead = true
+  // (no Number arm: nothing to normalize)
+  if (!bigint) rd.checkedNumRead = rd.numberArmsCanonical = true
   return rd
 }
 
@@ -2615,6 +2616,11 @@ export default (ctx) => {
     const integral = exprType(i, ctx.func.locals) === 'i32' || (typeof i === 'string' && intCertainOf(i)) || intExprRange(i) != null
     const proven = typedIdxProven(arr, i, node) || (integral && key != null && ctx.types.rmwBounds?.has(key))
     const loadOf = (off) => elemLoadIR(r, off)
+    // A read that may miss joins its Number to the miss's undefined: there a NaN of
+    // any bits is the one NaN (ir/sentinels.js canonicalNumberIR; an integer's
+    // conversion carries none). A BigInt's hit is its box, made apart.
+    const hitOf = (load) => isBigInt ? load : canonicalNumberIR(typed(load, 'f64'))
+    const checked = (rd) => { if (!isBigInt) { rd.checkedNumRead = true; rd.numberArmsCanonical = true } return rd }
     if (!proven) {
       const recvKind = typeof arr === 'string' ? ctx.summary?.at(ctx.func.current).kindOfExpr(arr) : null
       const presentName = recvKind != null && tagOf(recvKind) === K.TYPED && !isNullable(recvKind)
@@ -2657,9 +2663,8 @@ export default (ctx) => {
           const condition = innerIdx.indexWide && innerIdx.indexValid ? ['i32.and', valid, innerIdx.indexValid] : valid
           const makeRead = value => typed(['if', ['result', 'f64'], condition,
             ['then', value], ['else', undefExpr()]], 'f64')
-          const rd = makeRead(loadIR)
-          if (!isBigInt) rd.checkedNumRead = true
-          else deferBigintBox(rd, () => makeRead(boxBigInt(asI64(typed(loadIR, 'f64')))))
+          const rd = checked(makeRead(hitOf(loadIR)))
+          if (isBigInt) deferBigintBox(rd, () => makeRead(boxBigInt(asI64(typed(loadIR, 'f64')))))
           return rd
         }
         const tin = tempI32('tbn'), innerIdx = idx(i, false, true), innerValid = innerIdx.indexValid
@@ -2672,12 +2677,11 @@ export default (ctx) => {
           ['local.set', `$${tin}`, condition],
           ['if', ['result', 'f64'], ['local.get', `$${tin}`], ['then', value], ['else', undefExpr()]],
         ], 'f64')
-        const rd = makeRead(loadIR)
+        const rd = checked(makeRead(hitOf(loadIR)))
         rd.indexValid = ['local.get', `$${tin}`]
         // number|undefined with the undefined confined to a CONST arm — a numeric
         // consumer (toNumF64) folds ToNumber into that arm statically
-        if (!isBigInt) rd.checkedNumRead = true
-        else deferBigintBox(rd, () => makeRead(boxBigInt(asI64(typed(loadIR, 'f64')))))
+        if (isBigInt) deferBigintBox(rd, () => makeRead(boxBigInt(asI64(typed(loadIR, 'f64')))))
         return rd
       }
       // BRANCHLESS checked read: `select(load(in ? idx : 0), undefined, in)`. The
@@ -2710,11 +2714,10 @@ export default (ctx) => {
         ['local.set', `$${ti}`, innerIdx],
         ['local.set', `$${tin}`, innerValid ? ['i32.and', innerValid, ownValid] : ownValid],
       ]
-      const rd = typed(['block', ['result', 'f64'], ...setup,
-        ['select', loadIR, undefExpr(), ['local.get', `$${tin}`]]], 'f64')
+      const rd = checked(typed(['block', ['result', 'f64'], ...setup,
+        ['select', hitOf(loadIR), undefExpr(), ['local.get', `$${tin}`]]], 'f64'))
       if (ctx.types.indexConsumer) rd.indexValid = ['local.get', `$${tin}`]
-      if (!isBigInt) rd.checkedNumRead = true
-      else deferBigintBox(rd, () => typed(['block', ['result', 'f64'], ...setup,
+      if (isBigInt) deferBigintBox(rd, () => typed(['block', ['result', 'f64'], ...setup,
         ['if', ['result', 'f64'], ['local.get', `$${tin}`],
           ['then', boxBigInt(asI64(typed(loadIR, 'f64')))], ['else', undefExpr()]]], 'f64'))
       return rd
@@ -2745,7 +2748,7 @@ export default (ctx) => {
         ? [(et & 1) ? 'f64.convert_i32_u' : 'f64.convert_i32_s', ['block', ['result', 'i32'], ...post.pre, [LOAD[et], off]]]
         : ['block', ['result', 'f64'], ...post.pre, loadIR])
       : indexPre ? ['block', ['result', 'f64'], indexPre,
-          ['if', ['result', 'f64'], indexValid, ['then', loadIR], ['else', undefExpr()]]]
+          ['if', ['result', 'f64'], indexValid, ['then', hitOf(loadIR)], ['else', undefExpr()]]]
       : loadIR
     if (isBigInt) {
       const rd = typed(value, 'f64')
@@ -2758,7 +2761,7 @@ export default (ctx) => {
     // predicates (isNumArm: `+` dispatch numSide, ?:/?? canon) skip box guards.
     // A proven read is also present: the binding it initializes holds a Number.
     const t = typed(value, 'f64')
-    if (indexValid) t.checkedNumRead = true
+    if (indexValid) checked(t)
     else { t.valKind = VAL.NUMBER; t.presentNumRead = true }
     return t
   }
@@ -2788,8 +2791,9 @@ export default (ctx) => {
         ['local.set', `$${len}`, ['call', '$__len', ['i64.reinterpret_f64', asF64(va)]]],
         ...relIdxSetup,
       ]
+      // (the element beside undefined: its NaN the one NaN, as an index read's)
       const rd = typed(['block', ['result', 'f64'], ...setup,
-        ['if', ['result', 'f64'], oob, ['then', undefExpr()], ['else', loadIR]]], 'f64')
+        ['if', ['result', 'f64'], oob, ['then', undefExpr()], ['else', r.isBigInt ? loadIR : canonicalNumberIR(typed(loadIR, 'f64'))]]], 'f64')
       // Keep the proven-present hot path raw. A tagged consumer can invoke the
       // branch-aware recipe, which boxes only the successful BigInt arm.
       if (r.isBigInt) deferBigintBox(rd, () => typed(['block', ['result', 'f64'], ...setup,

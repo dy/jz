@@ -114,6 +114,9 @@ export const arrCellWat = (load) => numericArraysOn() ? `(call $__arr_cell (loca
 // behind any forwarding, and a numeric typed array's, each by its own load. A
 // missing index, a BigInt element or any other receiver falls through to the
 // helper's tail. Reads `$ptr $i`; locals `$off $aux $et $s`.
+// A float element read for a generic value (an open receiver's): its NaN the one NaN,
+// no box's bits (ir/sentinels.js canonicalNumberIR). `$fv` an f64 local of the reader.
+const canonElemWat = (x) => `(select (f64.const nan) (local.tee $fv ${x}) (f64.ne (local.get $fv) (local.get $fv)))`
 const elemReadHeadWat = () => {
   const load = (x) => `(if (result i32) (i32.eq (local.get $s) (i32.const 2))
               (then (i32.load (local.get $off)))
@@ -126,9 +129,9 @@ const elemReadHeadWat = () => {
         (if (i32.lt_u (local.get $i) (i32.load (i32.sub (local.get $off) (i32.const 8))))
           (then (return ${arrCellWat('(f64.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 3))))')})))))
     ${numTypedElemWat(`(return (if (result f64) (i32.ge_u (local.get $et) (i32.const 6))
-              (then (if (result f64) (i32.and (local.get $et) (i32.const 1))
+              (then ${canonElemWat(`(if (result f64) (i32.and (local.get $et) (i32.const 1))
                 (then (f64.load (local.get $off)))
-                (else (f64.promote_f32 (f32.load (local.get $off))))))
+                (else (f64.promote_f32 (f32.load (local.get $off)))))`)})
               (else (if (result f64) (i32.and (local.get $et) (i32.const 1))
                 (then (f64.convert_i32_u ${load('u')}))
                 (else (f64.convert_i32_s ${load('s')}))))))`, ctx.features.resizable)}`
@@ -532,7 +535,7 @@ export default (ctx) => {
     // Hot (~37M calls in watr self-compile). `__typed_idx_tail` is the whole read.
     if (leanRuntime()) return typedIdxBody('__typed_idx')
     return `(func $__typed_idx (param $ptr i64) (param $i i32) (result f64)
-    (local $off i32) (local $aux i32) (local $et i32) (local $s i32)
+    (local $off i32) (local $aux i32) (local $et i32) (local $s i32) (local $fv f64)
     ${elemReadHeadWat()}
     (call $__typed_idx_tail (local.get $ptr) (local.get $i)))`
   }
@@ -540,7 +543,7 @@ export default (ctx) => {
   ctx.core.stdlib['__typed_idx_tail'] = () => typedIdxBody('__typed_idx_tail')
   const typedIdxBody = (name) => {
     return `(func $${name} (param $ptr i64) (param $i i32) (result f64)
-    (local $t i32) (local $off i32) (local $et i32) (local $aux i32)
+    (local $t i32) (local $off i32) (local $et i32) (local $aux i32) (local $fv f64)
     (local.set $t (i32.wrap_i64 (i64.and (i64.shr_u (local.get $ptr) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))
     (local.set $off (i32.wrap_i64 (i64.and (local.get $ptr) (i64.const ${LAYOUT.OFFSET_MASK}))))
     ;; ARRAY fast path: follow forwarding inline, bounds-check against header len, f64.load — no $__len call.
@@ -563,9 +566,9 @@ export default (ctx) => {
       (then (local.set $off (i32.load (i32.add (local.get $off) (i32.const 4))))))` : ''}
     (local.set $et (i32.and (local.get $aux) (i32.const 7)))
     (if (result f64) (i32.ge_u (local.get $et) (i32.const 6))
-      (then (if (result f64) (i32.eq (local.get $et) (i32.const 7))
+      (then ${canonElemWat(`(if (result f64) (i32.eq (local.get $et) (i32.const 7))
         (then (f64.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 3)))))
-        (else (f64.promote_f32 (f32.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 2))))))))
+        (else (f64.promote_f32 (f32.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 2)))))))`)})
       (else (if (result f64) (i32.ge_u (local.get $et) (i32.const 4))
         (then (if (result f64) (i32.and (local.get $et) (i32.const 1))
           (then (f64.convert_i32_u (i32.load (i32.add (local.get $off) (i32.shl (local.get $i) (i32.const 2))))))
@@ -591,7 +594,7 @@ export default (ctx) => {
   // The head is the plain read's (elemReadHeadWat): a BigInt element is not a
   // numeric typed array's, so its box is the tail's.
   ctx.core.stdlib['__typed_idx_tagged'] = () => leanRuntime() ? typedIdxTaggedBody('__typed_idx_tagged') : `(func $__typed_idx_tagged (param $ptr i64) (param $i i32) (result f64)
-    (local $off i32) (local $aux i32) (local $et i32) (local $s i32)
+    (local $off i32) (local $aux i32) (local $et i32) (local $s i32) (local $fv f64)
     ${elemReadHeadWat()}
     (call $__typed_idx_tagged_tail (local.get $ptr) (local.get $i)))`
   ctx.core.stdlib['__typed_idx_tagged_tail'] = () => typedIdxTaggedBody('__typed_idx_tagged_tail')

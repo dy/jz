@@ -23,7 +23,7 @@ import { typed } from './tag.js'
 import { temp, tempI32, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
 import { isPlanTaggedBigint, isPlanRawBigint, materializeDeferredBigint, readI64 } from './bigint.js'
-import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR } from './sentinels.js'
+import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
 import { PURE_F64_OPS, isLit, isNumericIR } from './classify.js'
 
 /** Object coercion uses the same prepared OrdinaryToPrimitive functions as
@@ -294,18 +294,21 @@ export function toNumF64(node, v, word = false) {
   if (v.checkedNumRead && Array.isArray(v)) {
     const foldArm = (n) => Array.isArray(n) && n[0] === 'f64.const' && n[1] === `nan:${UNDEF_NAN}`
       ? ['f64.const', 'nan'] : n
+    // (the hit normalized beside undefined is exactly a Number here, its NaN of any
+    // bits: the step is taken back, sentinels.js canonicalNumberIR)
+    const hitArm = (n) => numberOfCanonIR(n) ?? n
     // (a word conversion takes the miss's undefined to 0 as it would NaN: the read
     // stays checked, its hit arm converted alone, ir/numeric.js i32CheckedRead)
     if (word) return v
     if (v[0] === 'if')   // (if (result f64) cond (then load) (else UNDEF))
-      return typed(v.map(c => Array.isArray(c) && c[0] === 'else' && c.length === 2
-        ? ['else', foldArm(c[1])] : c), 'f64')
+      return typed(v.map(c => Array.isArray(c) && c[0] === 'else' && c.length === 2 ? ['else', foldArm(c[1])]
+        : Array.isArray(c) && c[0] === 'then' && c.length === 2 ? ['then', hitArm(c[1])] : c), 'f64')
     if (v[0] === 'block') {   // (block (result f64) …sets (select load UNDEF in))
       const tail = v[v.length - 1]
       if (tail?.checkedNumRead)
         return typed([...v.slice(0, -1), toNumF64(node, tail)], 'f64')
       if (Array.isArray(tail) && tail[0] === 'select')
-        return typed([...v.slice(0, -1), ['select', tail[1], foldArm(tail[2]), tail[3]]], 'f64')
+        return typed([...v.slice(0, -1), ['select', hitArm(tail[1]), foldArm(tail[2]), tail[3]]], 'f64')
     }
   }
   // Number|absent needs only undefined→NaN, including values carried through

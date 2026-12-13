@@ -109,7 +109,21 @@ const payloadFree = (v) => Array.isArray(v) && (v.numberCanonical ||
     payloadFree(v[3][v[3].length - 1]) && payloadFree(v[4][v[4].length - 1]))
 
 /** A Number entering a generic value slot cannot retain pointer-looking NaN
- *  bits. Uniform numeric computation and typed storage do not use this edge. */
+ *  bits. Uniform numeric computation and typed storage do not use this edge.
+ *
+ *  The invariant this keeps: an f64 whose static kind is exactly Number may hold
+ *  a NaN of any bits (raw storage holds them: a float typed array's element, a
+ *  numeric array's, a data view's); an f64 of any other kind is a box or a
+ *  Number with the one NaN. So a Number is normalized where it joins another
+ *  kind: a generic slot it enters (numberCarrierIR, at the store), a read of
+ *  raw storage that may miss (module/typedarray.js, module/array.js), whose hit
+ *  is the Number beside the miss's undefined, and a typed element handed on to a
+ *  callback, a comparator or a pair (module/typedarray.js staticElemArg,
+ *  __typed_get_idx; a speed build's inline read, optimize/typed-decode.js).
+ *  ToNumber of a read that may miss is
+ *  exactly a Number again and takes the step back (numberOfCanonIR, ir/coerce.js
+ *  toNumF64); a step whose value only arithmetic, comparisons or truncations
+ *  read is dropped by optimize/nan-canon.js. */
 export function canonicalNumberIR(value) {
   if (value.type === 'i32' || value.type === 'v128' || payloadFree(value)) return value
   const name = temp('cn'), get = ['local.get', `$${name}`]
@@ -118,6 +132,10 @@ export function canonicalNumberIR(value) {
   out.numberCanonical = true
   return out
 }
+
+/** The value a canonicalNumberIR step normalizes, or null for any other IR. */
+export const numberOfCanonIR = (v) => Array.isArray(v) && v.numberCanonical && v[0] === 'block' && v.length === 4 &&
+  v[2]?.[0] === 'local.set' && v[3]?.[0] === 'select' && v[3][3]?.[0] === 'f64.ne' ? v[2][2] : null
 
 /** Preserve a checked read's undefined arm while normalizing its Number arm. */
 export function numberCarrierIR(node, value) {
