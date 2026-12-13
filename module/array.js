@@ -1062,8 +1062,9 @@ export default (ctx) => {
         // or a literal computes nothing and stays in place (an i32 counter
         // then indexes as i32).
         if (!(typeof idx === 'string' || (Array.isArray(idx) && (idx[0] == null || idx[0] === 'str')))) {
-          // (a key of one hull of array indices, a byte a table is indexed by, keeps it in a word: the read's range proof sees it)
-          const hull = (r => r && r[0] >= 0 && r[1] <= 0x7fffffff ? r : null)(intExprRange(idx))
+          // (a key of one hull of array indices, a byte a table is indexed by, keeps it in a word: the read's range proof
+          // sees it; a name read directly keeps the key its own path takes)
+          const hull = direct ? null : (r => r && r[0] >= 0 && r[1] <= 0x7fffffff ? r : null)(intExprRange(idx))
           key = hull ? tempI32('key') : temp('key')
           const keyType = valTypeOf(idx)
           const presentNumber = isPresentNumber(ctx, idx)

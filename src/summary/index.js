@@ -5492,6 +5492,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (!funcByName.has(e[1])) return null
     seen ??= new Set()   // return arms share one conservative traversal, as aliases do
+    // (a call the traversal is already inside, a recursion's own, adds no size: unknown)
+    const call = '()' + e[1]
+    if (seen.has(call)) return null
+    seen.add(call)
     let shape = null
     for (const r of returnsOfFn(e[1])) { const s = r == null ? null : typedShapeOf(e[1], r, seen); if (s === null || (shape !== null && (s.len !== shape.len || s.bytes !== shape.bytes))) return null; shape = s }
     return shape
