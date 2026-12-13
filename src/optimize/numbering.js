@@ -17,7 +17,11 @@
  * they hold on both ways, and where each arm last stored them with a local or a literal, the
  * one value a local each arm sets beside its store holds, made where a load first reads it. A
  * store pending on one way stays pending past the join; one both arms overwrote stays
- * overwritten.
+ * overwritten. A loop's head, reached from before the loop and from the end of every round,
+ * keeps the bytes no write of the loop may reach, wherever in the round the write stands (its
+ * stores by `mayAlias`, its calls by the module's effects): a load in the loop of bytes read or
+ * stored before it reads that value, as CONSTANT keeps what holds of a local the loop never
+ * writes. A store pending as the loop starts or as a round ends is read: the next round may.
  *
  * What one arm alone leaves holds past the join under that arm's guard (CHECKED): the walk
  * numbers every pure expression by its op and its operands' numbers, so a later `if` whose test
@@ -227,7 +231,8 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       const loop = op === 'loop' ? { node: n, writes: held || mem ? writes(n) : null } : null
       const kept = loop && held ? [...held].filter(e => !loop.writes.has(e[0])) : null
       const changed = mem && (loop ? loop.writes : writes(n))
-      clear(); mem?.clear(changed)
+      clear()
+      if (loop) mem?.head(n, changed); else mem?.clear(changed)
       if (kept) held = new Map(kept)
       if (loop) loops.push(loop)
       for (let i = 1; i < n.length; i++) walk(n[i], n, i)
@@ -288,8 +293,11 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
 // local a load of them filled (STORED), or a run of loads (LOAD_AT). A store ends every slot it
 // may reach (mayAlias); a local's write, every value that reads it; a call that may write
 // memory, a bulk or atomic operation, an indirect or tail call, a lane's store and each stop of
-// the walk (a loop, a handler, a block a branch reaches: it no longer follows the bytes), every
-// slot; any call but a pure one, every run: a block's forward hop reads its word by its shape
+// the walk (a loop's end, a handler, a block a branch reaches: it no longer follows the bytes),
+// every slot. A loop's head ends what any of those in the loop would (`reach`: its stores read
+// as the head reads them, each local the loop writes a version of its own, so a store at an
+// address the round changes may reach any slot but those its kind and marks keep it from); any
+// call but a pure one, every run: a block's forward hop reads its word by its shape
 // (optimize/forward-hops.js), which a load read from a local would hide (arraydowngrade ran 4.4
 // times slower). A load at a local's address (a tee's too) starts a run of its slot, a later one
 // at a local no tee writes is a site of it.
@@ -345,6 +353,52 @@ const memOp = (op) => {
   if (k === undefined) MEM_OPS.set(op, k = ANY.has(op) || op.includes('.atomic.') ? 'any' : op.includes('.load') ? 'load' : STORE.test(op) ? 'store' :
     op.includes('.store') ? 'lane' : op === 'call' || op === 'global.set' ? op : OUT.has(op) ? 'out' : '')
   return k
+}
+
+/**
+ * What `loop` may write, read as the walk reads each op (its `op` and `call`), for the walk's head and for the
+ * motion of a load out of the loop (optimize/licm.js): its stores, for a reader to ask `mayAlias` of each as it
+ * reads their addresses; whether an op or a call of it may write any memory (`all`: a call that may write and
+ * comes back, a bulk, atomic or lane's operation, an indirect or tail call), a header word (`header`: of those, all
+ * but a call that writes payloads alone, effects.js `header`) or a global (`globals`). A call that never comes back
+ * writes what the round sees only where a handler in the loop catches what it throws (`thrown`, held until the
+ * loop's own is known: a nest's call may be caught by a handler around the nest). `cut`: LOAD_AT's stop, any call
+ * but a pure one, counts as a write of all memory. A nest's own is found once, kept in `memo`.
+ */
+const WRITES = () => ({ all: false, header: false, globals: false })
+export const loopWrites = (loop, fx, memo = null, cut = false) => {
+  let r = memo?.get(loop)
+  if (r) return r
+  r = { stores: [], all: false, header: false, globals: false, catches: false, thrown: null }
+  const scan = (c) => {
+    if (!isArr(c)) return
+    if (c !== loop && c[0] === 'loop' && memo) {
+      const q = loopWrites(c, fx, memo, cut)
+      r.all ||= q.all; r.header ||= q.header; r.globals ||= q.globals; r.catches ||= q.catches
+      if (q.thrown) { const t = r.thrown ??= WRITES(); t.all ||= q.thrown.all; t.header ||= q.thrown.header; t.globals ||= q.thrown.globals }
+      for (const s of q.stores) r.stores.push(s)
+      return
+    }
+    for (let i = 1; i < c.length; i++) scan(c[i])
+    const op = c[0], k = typeof op === 'string' ? memOp(op) : ''
+    if (k === 'any') { r.all = r.header = true; if (!op.startsWith('memory.')) r.globals = true }
+    else if (k === 'lane') r.all = r.header = true
+    else if (k === 'store') r.stores.push(c)
+    else if (k === 'global.set') r.globals = true
+    else if (op === 'try' || op === 'try_table') r.catches = true
+    else if (k === 'call') {
+      const t = fx.returns(c[1]) ? r : (r.thrown ??= WRITES())
+      if (fx.setsAny(c[1])) t.globals = true
+      if (fx.writes(c[1])) t.all = true
+      if (fx.header(c[1])) t.header = true
+      if (cut && fx.kind(c[1]) !== 'pure') r.all = r.header = true
+    }
+  }
+  scan(loop)
+  const t = r.catches ? r.thrown : null
+  if (t) { r.all ||= t.all; r.header ||= t.header; r.globals ||= t.globals }
+  memo?.set(loop, r)
+  return r
 }
 
 // A table of slots, found by what a write ends. A store ends, of the slots on its own sum,
@@ -588,6 +642,9 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     if (fx.writes(c) && fx.returns(c) || runs && k !== 'pure') return forgetAll()
     if (!fx.returns(c) || fx.throws(c) || k !== 'pure' && k !== 'header') readAll()
   }
+  // (a nest's writes, found once)
+  const reached = new WeakMap()
+  const reach = (loop) => loopWrites(loop, fx, reached, !!runs)
   // A load reads a slot both arms stored: each arm sets one local right after its store
   const join = (e) => {
     const v = fresh('$__fj', 'f64')
@@ -639,6 +696,19 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
       if (!b) { forgetAll(); setGlobal(null) }
       else { region = b.region; if (mw === b.mw) known = b.known; else forgetAll(); if (gw !== b.gw) setGlobal(null) }
       for (const name of changed) define(name, null)
+    },
+    // a loop's head, reached from before the loop and from the end of each round: each local the loop writes a version
+    // of its own, every global where the loop may write one, every pending store read (a later round may read it), and
+    // a slot kept where no write in the loop may reach it (`reach`), its value a local the loop never writes
+    head: (n, changed) => {
+      readAll()
+      const r = reach(n)
+      if (r.globals) setGlobal(null)
+      for (const name of changed) define(name, null)
+      if (r.all) return forgetAll()
+      if (!known.m.size) return
+      for (const name of changed) if (known.reads.has(name)) for (const k of [...known.reads.get(name)]) sDel(ownKnown(), k)
+      for (const s of r.stores) if (known.m.size) sForget(ownKnown(), accOf(s))
     },
     // (a labeled block opens a region of its own, so the table at its start is kept as it was; `shut` returns to the one around it)
     open: (n) => { if (!vns || typeof n[1] !== 'string') return null; const b = { known, region, mw, gw }; region = ++regions; return b },

@@ -11,6 +11,7 @@ const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
 const hoistAddrBase = (fn) => numberValues(fn, SUBSCRIPT)
 import { rewriteBy, LOADS } from '../src/optimize/rules.js'
+import { solveEffects } from '../src/optimize/index.js'
 
 const g = (n) => ['local.get', n], k = (v) => ['i32.const', v]
 const shl = (x, s) => ['i32.shl', x, k(s)]
@@ -135,6 +136,46 @@ test('address: reuseLoads names a load by its bytes and its op', () => {
   const text = JSON.stringify(ops), count = (op) => text.split(`"${op}"`).length - 1
   is([count('i32.load'), count('i32.load8_u'), count('i32.load8_s')], [1, 1, 1], 'a byte of it read with another op, or another sign, is a value of its own')
   ok(text.includes('"local.tee","$__rl0",["i32.load"'), 'the word tees the local')
+})
+
+// A loop's head is reached from before the loop and from the end of each round: the walk's memory keeps there
+// every slot no write of the loop may reach, wherever in its round the write stands, so a load in the loop of
+// bytes read or stored before it reads that value; a write past the load, which the next round's load meets,
+// ends the slot as one before it does.
+test('address: a loop keeps the slots no write in it may reach', () => {
+  const fn = (...body) => ['func', '$f', ['param', '$a', 'i32'], ['param', '$q', 'i32'], ['local', '$i', 'i32'], ['local', '$s', 'f64'], ...body]
+  const loop = (...body) => ['block', '$out', ['loop', '$l', ['br_if', '$out', ['i32.ge_s', g('$i'), k(9)]],
+    ...body, ['local.set', '$i', ['i32.add', g('$i'), k(1)]], ['br', '$l']]]
+  const sum = (x) => ['local.set', '$s', ['f64.add', g('$s'), x]]
+  const reads = (...mid) => {
+    const f = fn(sum(['f64.load', g('$a')]), loop(sum(['f64.load', g('$a')]), ...mid))
+    reuseLoads(f)
+    return JSON.stringify(f).split('"f64.load"').length - 1
+  }
+  is(reads(), 1, 'a load in the loop reads the local the load before it filled')
+  is(reads(['f64.store', 'offset=8', g('$a'), g('$s')]), 1, 'past a store of other bytes')
+  is(reads(['f64.store', g('$a'), g('$s')]), 2, 'a store of its bytes later in the round ends it')
+  is(reads(['f64.store', g('$q'), g('$s')]), 2, 'and a store through another name')
+  is(reads(['local.set', '$a', g('$q')]), 2, 'a loop that writes the address reads another slot')
+  is(reads(['call', '$g']), 2, 'a call that may write memory ends it')
+  const stored = (...mid) => {
+    const f = fn(['f64.store', g('$a'), ['f64.const', 1.5]], loop(sum(['f64.load', g('$a')]), ...mid))
+    forwardStores(f)
+    return JSON.stringify(f).includes('"f64.load"')
+  }
+  ok(!stored(), 'a store before the loop: the load in it reads the value')
+  ok(stored(['f64.store', g('$a'), g('$s')]), 'a store of the bytes later in the round: it loads')
+  ok(stored(['f64.store', g('$q'), g('$s')]), 'a store through another name: it loads')
+  // a call that never comes back writes what the next round reads where a handler in the loop catches it
+  const fail = ['func', '$fail', ['param', '$p', 'i32'], ['f64.store', g('$p'), ['f64.const', 2]], ['throw', '$e']]
+  const thrown = (handled) => {
+    const call = ['call', '$fail', g('$a')]
+    const f = fn(['f64.store', g('$a'), ['f64.const', 1.5]], loop(sum(['f64.load', g('$a')]), handled ? ['block', '$c', ['try_table', ['catch_all', '$c'], call]] : call))
+    forwardStores(f, solveEffects([f, fail]))
+    return JSON.stringify(f).includes('"f64.load"')
+  }
+  ok(thrown(true), 'a store before the loop, a throwing call that writes it caught in the loop: it loads')
+  ok(!thrown(false), 'uncaught in the loop, the call leaves it: the load reads the value')
 })
 
 test('address: a rebuilt access keeps its region', () => {

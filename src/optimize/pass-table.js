@@ -86,7 +86,7 @@ export const PASSES = [
   P('narrowLoopBound', 'func', 'narrowLoopBound', { why: 'the snapped i32 bound is a hoistable subtree for the LICM after it', drops: 'irange' }),
   P('hoistInvariantLoop', 'func', 'hoistInvariantLoop', {
     after: [['narrowLoopBound', 'the snapped bound is a hard-op subtree an outer loop lifts']],
-    takes: 'freshTypedGlobals effects', reads: 'boundsOwner', why: 'the raw ToInt32, offset and arithmetic shapes, before the fused walk', drops: 'schemaSid irange provenWord' }),
+    takes: 'freshTypedGlobals effects', reads: 'boundsOwner mem', why: 'the raw ToInt32, offset and arithmetic shapes, before the fused walk', drops: 'schemaSid irange provenWord' }),
   P('fusedRewrite', 'func', 'fusedRewrite', {
     after: [['hoistPtrType', 'its locals in their final form'], ['hoistInvariantLoop', 'the raw shapes it folds are hoisted first']],
     takes: 'hasBigint loweringLinks', reads: 'loweringLinks rest0', drops: 'schemaSid irange unsigned' }),
@@ -96,7 +96,7 @@ export const PASSES = [
   P('hoistAddrBase', 'func', 'hoistAddrBase', { drops: 'irange' }),
   P('hoistInvariantLoop.late', 'func', 'hoistInvariantLoop', {
     after: [['hoistAddrBase', 'the cell loads it stages'], ['fusedRewrite', 'idempotent, at the second maturity point']],
-    takes: 'freshTypedGlobals effects', reads: 'boundsOwner' }),
+    takes: 'freshTypedGlobals effects', reads: 'boundsOwner mem' }),
   P('forwardStores', 'func', 'forwardStores', {
     after: [['hoistAddrBase', 'after the address hoists: a chained kernel\'s out-parameter results stay in the locals that staged them'], ['hoistPtrOffset', 'the same']],
     takes: 'effects', reads: 'mem', drops: 'irange presentNumRead' }),
@@ -143,11 +143,11 @@ export const PASSES = [
   // the integer pass its locals. Plain arithmetic moves out of the loops after them.
   P('splitLoopPrivateScratch', 'func', '+splitScratch hoistInvariantLoop', {
     after: [['specializeLoops', 'its copies read the loop as written'], ['narrowInts', 'the versions take the narrowed types']],
-    takes: 'freshTypedGlobals effects', drops: 'schemaSid loweringLinks irange unsigned presentNumRead wrapSafe iterRelease elemKey dvProp wordOf checkedTwin cold checkedNumRead provenWord boundsSnapshot dvObject boundsOwner' }),
+    takes: 'freshTypedGlobals effects', reads: 'mem', lost: 'mem', drops: 'schemaSid loweringLinks irange unsigned presentNumRead wrapSafe iterRelease elemKey dvProp wordOf checkedTwin cold checkedNumRead provenWord boundsSnapshot dvObject boundsOwner' }),
   P('hoistInvariantLoop.post', 'func', 'hoistInvariantLoop', {
     after: [['vectorizeLaneLocal', 'plain arithmetic out of every loop, once the lifts have read it in place'], ['specializeLoops', 'its copies speculate on the values a loop reads'],
       ['wideAccumulator', 'its accumulator reads the loop as written'], ['splitLoopPrivateScratch', 'its moved invariants ride the LICM once more']],
-    takes: 'freshTypedGlobals effects', reads: 'boundsOwner', lost: 'boundsOwner', drops: 'schemaSid irange provenWord' }),
+    takes: 'freshTypedGlobals effects', reads: 'boundsOwner mem', lost: 'boundsOwner mem', drops: 'schemaSid irange provenWord' }),
   P('inlinePtrOffsetFast', 'func', '+inlinePtrOffsetFast', {
     last: true, why: 'the helper call is the form every pass above reasons about (LICM hoists it, unswitch and devirt recognize it); its inline fast path is lowering' }),
   // -- module, after the function walk ----------------------------------------------------------------

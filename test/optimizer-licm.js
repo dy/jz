@@ -13,7 +13,7 @@ import { onKernel, levels, ownedLevels } from './_matrix.js'
 import { solveEffects } from '../src/optimize/index.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
-import { hoistInvariantLoop } from '../src/optimize/licm.js'
+import { hoistInvariantLoop, hoistInvariantPtrOffset } from '../src/optimize/licm.js'
 import { numberValues, SUBSCRIPT, TAG } from '../src/optimize/numbering.js'
 import { run, oracle, jz, compile, funcWat } from './util.js'
 import { parse, loopCount, count, walk } from '../scripts/wat-probe.mjs'
@@ -168,6 +168,82 @@ test('LICM effects: every memory writer blocks mutable helper reads', () => {
     const after = run()
     for (const n of [0, 1, 2]) is(after(n), before(n), writer + ': n=' + n)
   }
+})
+
+// The motion asks the walk's model what a loop writes (optimize/numbering.js loopWrites): a store
+// reaches an access where `mayAlias` says it may, so a helper that reads header words alone stays
+// invariant in a loop whose stores are wide, which never write a header (optimize/address.js
+// HEADER_STORE_FREE), wherever they write: decode-dsd's and decode-qoa's closures read a box's
+// offset once, ahead of a loop of element stores. A word's store may write a header: it stays.
+test('LICM effects: a header reader in a loop of wide stores is invariant', () => {
+  for (const [store, inside] of [['(f64.store (local.get $q) (local.get $s))', 0], ['(i64.store (local.get $q) (i64.const 0))', 0], ['(i32.store (local.get $q) (i32.const 0))', 1]]) {
+    const ast = parseWat(`(module (memory 1)
+      (func $__ptr_offset (param i64) (result i32) (i32.load (i32.sub (i32.wrap_i64 (local.get 0)) (i32.const 4))))
+      (func $f (export "f") (param $x f64) (param $q i32) (param $n i32) (result f64) (local $i i32) (local $s f64)
+        (block $exit (loop $loop
+          (br_if $exit (i32.ge_u (local.get $i) (local.get $n)))
+          (local.set $s (f64.add (local.get $s) (f64.load (call $__ptr_offset (i64.reinterpret_f64 (local.get $x))))))
+          ${store}
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $loop)))
+        (local.get $s)))`)
+    const fn = findFunc(ast, '$f')
+    hoistInvariantLoop(fn, { effects: solveEffects(ast.filter(n => Array.isArray(n) && n[0] === 'func')) })
+    is(loopCount(fn, n => n[0] === 'call' && n[1] === '$__ptr_offset'), inside, store)
+  }
+})
+
+// A call that never returns leaves the loop, unless a handler in the loop catches what it throws: then
+// what it wrote is what the next round reads (optimize/numbering.js loopWrites, `thrown`)
+test('LICM effects: a caught call that never returns writes the next round', () => {
+  for (const [call, inside] of [['(call $fail (local.get $q))', 0], ['(block $c (try_table (catch_all $c) (call $fail (local.get $q))))', 1]]) {
+    const ast = parseWat(`(module (memory 1) (tag $e) (global $k (mut f64) (f64.const 1))
+      (func $__ptr_offset (param i64) (result i32) (i32.load (i32.sub (i32.wrap_i64 (local.get 0)) (i32.const 4))))
+      (func $fail (param $p i32) (i32.store (local.get $p) (i32.const 0)) (global.set $k (f64.const 2)) (throw $e))
+      (func $f (export "f") (param $x f64) (param $q i32) (param $n i32) (result f64) (local $i i32) (local $s f64) (local $t i32)
+        (block $exit (loop $loop
+          (br_if $exit (i32.ge_u (local.get $i) (local.get $n)))
+          (local.set $s (f64.add (local.get $s) (f64.load (call $__ptr_offset (i64.reinterpret_f64 (local.get $x))))))
+          (local.set $t (i32.add (local.get $t) (i32.trunc_sat_f64_s (global.get $k))))
+          ${call}
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $loop)))
+        (f64.add (local.get $s) (f64.convert_i32_s (local.get $t)))))`)
+    const fn = findFunc(ast, '$f')
+    hoistInvariantLoop(fn, { effects: solveEffects(ast.filter(n => Array.isArray(n) && n[0] === 'func')) })
+    is(loopCount(fn, n => n[0] === 'call' && n[1] === '$__ptr_offset'), inside, `a header reader, ${call}`)
+    is(loopCount(fn, n => n[0] === 'global.get' && n[1] === '$k'), inside, `a global, ${call}`)
+  }
+})
+
+// A parameter's offset is its block's until a call may move a block, whatever the call is handed: a
+// global may hold the array the parameter is (the entry snapshot of the offset read past `grow()`,
+// which it was not handed, so at the size tier `x[1]` read 2 from the block the pushes left behind).
+test('LICM effects: a parameter\'s offset is read again past a call that may move its block', () => {
+  const src = `let g = [1, 2, 3]
+    const grow = () => { for (let i = 0; i < 100; i++) g.push(i); g[1] = 99 }
+    const h = (x, n) => { const s = x[0]; if (n > 0) grow(); return s + x[1] * 1000 + x[2] }
+    export let f = (n) => h(g, n) + h(g, 0)`
+  const want = oracle(src).f(1)
+  for (const optimize of levels(0, 2, 3, 'speed', 'size')) is(jz(src, { optimize }).exports.f(1), want, `f(1) at ${optimize}`)
+  // the entry's snapshot serves the reads ahead of the first op that may move a block, and none in a loop
+  // that may move one, its next round past the move
+  const off = '(call $__ptr_offset (i64.reinterpret_f64 (local.get $x)))', read = `(local.set $s (f64.add (local.get $s) (f64.load ${off})))`
+  const served = (body) => {
+    const ast = parseWat(`(module (memory 1)
+      (func $__ptr_offset (param i64) (result i32) (i32.load (i32.sub (i32.wrap_i64 (local.get 0)) (i32.const 4))))
+      (func $grow (i32.store (i32.const 0) (i32.const 1)))
+      (func $f (export "f") (param $x f64) (param $n i32) (result f64) (local $i i32) (local $s f64) ${body} (local.get $s)))`)
+    const fn = findFunc(ast, '$f')
+    hoistInvariantPtrOffset(fn, solveEffects(ast.filter(n => Array.isArray(n) && n[0] === 'func')))
+    return count(fn, n => n[0] === 'local.get' && n[1].startsWith('$__po'))
+  }
+  is(served(`${read} ${read} (call $grow) ${read}`), 2, 'two reads ahead of the move')
+  is(served(`${read} (call $grow) ${read} ${read}`), 0, 'one read ahead of it: no snapshot')
+  is(served(`${read} ${read} (block $out (loop $l (br_if $out (i32.ge_u (local.get $i) (local.get $n))) ${read} (call $grow)
+    (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))`), 2, 'a loop that moves a block: not its read')
+  is(served(`${read} (block $out (loop $l (br_if $out (i32.ge_u (local.get $i) (local.get $n))) ${read}
+    (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l))) (call $grow) ${read}`), 2, 'a loop that moves none: its read')
 })
 
 test('LICM effects: an unknown store target blocks a distinct-base load', () => {

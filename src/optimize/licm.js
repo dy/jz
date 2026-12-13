@@ -17,18 +17,24 @@ import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
 import { trapsOp, PURE_LICM_OPS } from './op-sets.js'
-import { HEADER_STORE_FREE, carry, roots } from './address.js'
+import { addressOf, carry, mayAlias, memop, roots } from './address.js'
+import { loopWrites } from './numbering.js'
 
 /**
  * Hoist `(call $__ptr_offset (local.get $X))` to a function-entry snapshot
- * when X is an f64-NaN-boxed parameter that's never reassigned and only ever
- * passed to calls that move no block. Aos-style hot loops read `rows[i]` once per
- * iteration; without this, V8 keeps re-extracting the offset each time.
+ * when X is an f64-NaN-boxed parameter that's never reassigned, for the reads
+ * no op that may move a block precedes. Aos-style hot loops read `rows[i]` once
+ * per iteration; without this, V8 keeps re-extracting the offset each time.
  *
- * Safety: __ptr_offset on an Array follows the realloc-forwarding chain. Once
- * a function commits to "this param won't realloc inside me", caching is
- * sound for the duration: a callee that may write a header (`fx.header`) may
- * move X's block, and invalidates hoisting.
+ * Safety: __ptr_offset on an Array follows the realloc-forwarding chain, which
+ * a block's move extends; a block moves only inside a call that may write a
+ * header (`fx.header`) or an indirect one, whatever that call is handed: a
+ * global, or any value the callee reaches, may hold the array X is. (A call
+ * that was not handed X once kept the snapshot: `h(g)` read `x[1]` stale past
+ * a `grow()` that pushed into `g`.) Ahead of the first such call in the text,
+ * and in no loop that makes one, X's offset is the one it had at entry: the
+ * walk's reading of a block's moves (optimize/numbering.js OFFSET), the motion
+ * to the entry its own.
  */
 // The calls the vectorizer's loop scaffold lets a hoisted preamble make
 // (vectorize/scaffold.js, its own file: a list it reads, not an effect of a call).
@@ -50,6 +56,10 @@ export function hoistInvariantPtrOffset(fn, fx = NO_MODULE) {
 
   const sites = new Map()
   const unsafe = new Set()
+  // (past the first op that may move a block, in the order of the text, a site reads the offset
+  // itself: a loop that may move one moves it before its first round's sites, for the round after)
+  let moves = false
+  const nests = new WeakMap()
 
   const inspect = (node, parent, pi) => {
     if (!Array.isArray(node)) return
@@ -60,6 +70,8 @@ export function hoistInvariantPtrOffset(fn, fx = NO_MODULE) {
       return
     }
 
+    if (op === 'loop') { if (!moves && loopWrites(node, fx, nests).header) moves = true; return }
+
     if (op === 'call') {
       const callee = node[1]
       if (callee === '$__ptr_offset' && node.length === 3) {
@@ -67,30 +79,18 @@ export function hoistInvariantPtrOffset(fn, fx = NO_MODULE) {
         // Post-i64 migration: arg may be (i64.reinterpret_f64 (local.get X)).
         const inner = (Array.isArray(a) && a[0] === 'i64.reinterpret_f64' && a.length === 2) ? a[1] : a
         if (Array.isArray(inner) && inner[0] === 'local.get' && typeof inner[1] === 'string' && params.has(inner[1])) {
+          if (moves) return false
           let arr = sites.get(inner[1])
           if (!arr) { arr = []; sites.set(inner[1], arr) }
           arr.push({ parent, idx: pi })
           return false
         }
       }
-      const isSafe = !fx.header(callee)
-      for (let i = 2; i < node.length; i++) {
-        const arg = node[i]
-        const inner = (Array.isArray(arg) && arg[0] === 'i64.reinterpret_f64' && arg.length === 2) ? arg[1] : arg
-        if (Array.isArray(inner) && inner[0] === 'local.get' && typeof inner[1] === 'string' && params.has(inner[1])) {
-          if (!isSafe) unsafe.add(inner[1])
-        }
-      }
+      if (fx.header(callee)) moves = true
       return
     }
 
-    if (op === 'call_indirect' || op === 'call_ref') {
-      for (let i = 1; i < node.length; i++) {
-        const arg = node[i]
-        if (Array.isArray(arg) && arg[0] === 'local.get' && typeof arg[1] === 'string' && params.has(arg[1])) unsafe.add(arg[1])
-      }
-      return
-    }
+    if (op === 'call_indirect' || op === 'call_ref' || op === 'return_call_indirect' || op === 'return_call_ref') moves = true
   }
 
   for (let i = bodyStart; i < fn.length; i++) walkAst(fn[i], { enter: inspect })
@@ -169,15 +169,21 @@ const isPtrBaseDecode = (n) =>
   Array.isArray(n[1][1][1]) && (n[1][1][1][0] === 'local.get' || n[1][1][1][0] === 'global.get')
 
 const TEST_OP = /^[if](32|64)\.(eqz?|ne|[lg][te](_[su])?)$/
+// (the roots an access of the loop's is read with are distinct ones alone: a cell, a buffer a distinct parameter roots)
+const ROOTS = { has: () => true }
 
 // Per-loop invariance/purity analysis — the single proven predicate both LICM passes share.
-// Scans the loop into an effect summary (locals/globals it writes, cells/buffers it stores to,
-// the calls it makes and what they may write, direct stores, v128 ops), then closes
-// `pureGiven(node, bound)` over it: true iff `node` is side-effect-free AND loop-invariant,
+// Scans the loop into an effect summary (locals/globals it writes, the calls it makes, v128
+// ops) and asks what it writes to memory of the walk's model (optimize/numbering.js
+// loopWrites: its stores, read with `mayAlias`, and its calls by the module's effects), then
+// closes `pureGiven(node, bound)` over it: true iff `node` is side-effect-free AND loop-invariant,
 // given that the locals in `bound` are private to the candidate (a `local.get` of a bound
 // local reads the in-subtree teed invariant; a free `local.get` must be unwritten by the
-// loop). Memory leaves are admitted only under the summary: a `$__cell_`/distinct-param load
-// iff no aliasing store and no call that writes memory; a helper call by what it reads.
+// loop). A load is invariant where its address is and no write of the loop may reach its
+// bytes (`reaches`); it moves ahead of the loop only where reading it there cannot trap,
+// the one rule of each admission below (a cell, a present or stable header word, a word the
+// loop's opening test reads, a view's descriptor, a fixed or scoped single, a buffer a
+// distinct parameter roots); a helper call by what it reads.
 // The read of a binding that holds a present array (compile/emit-func.js
 // `presentArrays`, a stable-header name too), bare or under the box coercions:
 // a header word at a fixed distance from it is a valid address in every
@@ -332,10 +338,12 @@ const CONTROL = new Set(['if', 'block', 'loop', 'br', 'br_if', 'br_table', 'retu
 function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_MODULE, allowPrivateSets = false, stableHeaderNames = null, presentArrays = null, presentTyped = null, defs = null, views = null, fixedLoad = null, scopedLoad = null }) {
   const presentNames = presentArrays || stableHeaderNames
     ? new Set([...(presentArrays ?? []), ...(stableHeaderNames ?? [])]) : null
-  const locals = new Set(), globals = new Set(), storedCells = new Set(), storedBases = new Set()
+  const locals = new Set(), globals = new Set()
+  // What the loop writes to memory, as the walk reads it (optimize/numbering.js `loopWrites`)
+  const written = loopWrites(loopNode, fx)
   // the calls the loop makes that come back, but for those whose result is a function of their operands
   const calls = []
-  let indirect = false, hasDirectStore = false, hasUnknownStore = false, hasHeaderStore = false, hasV128 = false
+  let indirect = false, hasV128 = false
   const recordEffect = node => {
     if (!Array.isArray(node)) return
     const op = node[0]
@@ -344,26 +352,33 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
     if (op.startsWith('v128.') || /^[if]\d+x\d+\./.test(op)) hasV128 = true
     if (op === 'local.set' || op === 'local.tee') { if (typeof node[1] === 'string') locals.add(node[1]) }
     else if (op === 'global.set') { if (typeof node[1] === 'string') globals.add(node[1]) }
-    // (one that never returns leaves the loop for good: what it does reaches no later iteration)
-    else if (op === 'call') { if (fx.returns(node[1]) && fx.kind(node[1]) !== 'pure') calls.push(node[1]) }
+    // (one that never returns leaves the loop for good, what it does reaching no later iteration, unless
+    // a handler in the loop catches what it throws)
+    else if (op === 'call') { if ((written.catches || fx.returns(node[1])) && fx.kind(node[1]) !== 'pure') calls.push(node[1]) }
     else if (op === 'call_ref' || op === 'call_indirect') indirect = true
-    if (isMemWrite(op)) {
-      hasDirectStore = true
-      if (!HEADER_STORE_FREE.has(op)) hasHeaderStore = true
-      let ai = 1
-      while (ai < node.length && !Array.isArray(node[ai])) ai++
-      const a = node[ai]
-      const cell = Array.isArray(a) && a[0] === 'local.get' && typeof a[1] === 'string' && a[1].startsWith(CELL_PREFIX)
-      if (cell) storedCells.add(a[1])
-      const base = distinctParams && baseParamOf(a)
-      // Bulk/atomic effects need a barrier even when their first operand has
-      // a known base: unlike a scalar store, that does not bound their effects.
-      if (!op.includes('.store') || op.includes('.atomic.')) hasUnknownStore = true
-      else if (base && distinctParams.has(base)) storedBases.add(base)
-      else if (!cell) hasUnknownStore = true
-    }
   }
   for (let i = 1; i < loopNode.length; i++) walkAst(loopNode[i], { enter: recordEffect })
+  // An access is read where the loop is: a local the loop writes is no part of a sum, a cell (`$cell_x`,
+  // its variable's own) and a buffer a distinct parameter roots are roots of their own, apart from each
+  // other and from every other root.
+  const look = (x) => x[0] === 'local.get' && locals.has(x[1]) ? null : undefined
+  const rootOf = (a) => {
+    if (Array.isArray(a) && a[0] === 'local.get' && typeof a[1] === 'string' && a[1].startsWith(CELL_PREFIX)) return 'r:' + a[1]
+    const base = distinctParams && baseParamOf(a)
+    return base && distinctParams.has(base) ? 'r:' + base : null
+  }
+  // (a load's access, its address `a` where a hoist left it in a local; a header word's, whatever its address reads)
+  const access = (node, a = memop(node).addr, header = false) => {
+    const acc = addressOf(node, look)
+    acc.root = rootOf(a)
+    if (header) acc.header = true
+    return acc
+  }
+  let stores = null
+  const reaches = (acc) => (acc.header ? written.header : written.all) ||
+    (stores ??= written.stores.map(s => access(s))).some(s => mayAlias(acc, s, ROOTS))
+  // (a header word of no address the reader can say: what a helper reads of its operands)
+  const HEADER = { op: 'i32.load', store: false, bytes: 4, key: null, at: 0, mem: null, root: null, header: true }
   // the operands of the test the loop opens with (`(loop $l (br_if $out TEST) …)`): every entry
   // computes them, so one read ahead of the loop is the test's own first read
   const entry = new Set()
@@ -372,9 +387,6 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
     const operands = (n) => { if (!Array.isArray(n) || CONTROL.has(n[0])) return; entry.add(n); for (let i = 1; i < n.length; i++) operands(n[i]) }
     operands(opening[2])
   }
-  // what the loop's calls may do: write memory a program value reaches, write a header word
-  const callWrites = indirect || calls.some(c => fx.writes(c)), callHeader = indirect || calls.some(c => fx.header(c))
-
   const pureGiven = (node, bound) => {
     if (!Array.isArray(node)) return true   // bare operand string/number
     const op = node[0]
@@ -410,12 +422,6 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
       const addr = node[node.length - 1]
       const held = Array.isArray(addr) && addr[0] === 'local.get' ? defs?.get(addr[1]) : null
       const a = held != null && held !== MULTI && Array.isArray(held) && held[0] === 'i32.sub' && pureGiven(addr, bound) ? held : addr
-      // A fixed, addressable cell needs no alias relation when the loop cannot
-      // write memory or call anything. With writes, use the separate distinct
-      // buffer proof below, just as the double-precision lane does.
-      if (op === 'f32.load' && !callWrites && !hasDirectStore && pureGiven(addr, bound)) return true
-      if (Array.isArray(a) && a[0] === 'local.get' && typeof a[1] === 'string' && a[1].startsWith(CELL_PREFIX)
-        && !callWrites && !hasUnknownStore && !storedCells.has(a[1]) && (bound.has(a[1]) || !locals.has(a[1]))) return true
       // Length-HEADER load: `i32.load(i32.sub(local.get $X, i32.const 8))` where $X is a
       // proven stable-header pointer (stableHeaderNames — VAL.TYPED or ARRAY neverGrown, see
       // the compile/index.js stamp). Unlike the cell/distinctParam admissions, this needs NO
@@ -427,29 +433,26 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
           stableBase(a[1], stableHeaderNames, presentTyped) &&
           Array.isArray(a[2]) && a[2][0] === 'i32.const' && Number(a[2][1]) === 8 &&
           pureGiven(node[1], bound)) return true
-      // An array's length word the emitter marked (`h`, ir/mem-alias.js), read in the test
-      // the loop opens with, in a loop that writes no header and calls nothing that could:
-      // whatever is known of the array, the test's first read is the one taken ahead.
-      if (op === 'i32.load' && node.mem === 'h' && entry.has(node) && !hasHeaderStore && !callHeader && pureGiven(node[1], bound)) return true
-      // Any header word (the forwarding tag at -4, the length at -8) of an
-      // invariant address, in a loop that writes no header (HEADER_STORE_FREE)
-      // and calls nothing that could: the element stores of the kernel it
-      // guards cannot move it. This is the read-side of `arr[i]` on a module
-      // array in a loop that writes another (`quat.multiply(out, a[i], b[i])`).
-      if (op === 'i32.load' && !hasHeaderStore && !callHeader && Array.isArray(a) && a[0] === 'i32.sub' && a.length === 3 &&
-          Array.isArray(a[2]) && a[2][0] === 'i32.const' && (Number(a[2][1]) === 8 || Number(a[2][1]) === 4) &&
-          presentPtr(a[1], presentNames, defs) && pureGiven(node[1], bound)) return true
-      // Alias-analysis LICM: a load from a typed-array param PROVEN distinct from every buffer
-      // this loop writes (base ∉ storedBases) is loop-invariant when its address is invariant —
-      // even across the loop's stores, because they can't alias it. This is what lets rust/clang
-      // hoist read-only input arrays out of a write loop (raytrace's spheres vs the framebuffer).
-      // `pureGiven(a, bound)` proves the address itself invariant (base param unwritten + invariant
-      // offset); the calls guard rules out callee memory mutation.
-      if (distinctParams && !callWrites && !hasUnknownStore) {
-        const base = baseParamOf(a)
-        if (base && distinctParams.has(base) && !storedBases.has(base) && pureGiven(a, bound)) return true
-      }
-      return false
+      // Every other load moves where no write of the loop may reach its bytes (`reaches`) and it is
+      // one of these, which a read ahead of a loop that runs no round cannot make trap:
+      //   - a fixed or scoped single (`fixedLoad`, `scopedLoad`: inside a live allocation);
+      //   - a cell's value (`$cell_x`, its variable's own);
+      //   - an array's length word the emitter marked (`h`, ir/mem-alias.js), read in the test the
+      //     loop opens with: whatever is known of the array, the test's first read is the one taken
+      //     ahead;
+      //   - any header word (the forwarding tag at -4, the length at -8) of a present array: the
+      //     element stores of the kernel it guards cannot move it (the read-side of `arr[i]` on a
+      //     module array in a loop that writes another, `quat.multiply(out, a[i], b[i])`);
+      //   - an element of a buffer a distinct parameter roots, which no buffer the loop writes is
+      //     (rust and clang hoist read-only input arrays out of a write loop alike: raytrace's
+      //     spheres against the framebuffer).
+      const cell = Array.isArray(a) && a[0] === 'local.get' && typeof a[1] === 'string' && a[1].startsWith(CELL_PREFIX)
+      const word = op === 'i32.load' && (node.mem === 'h' && entry.has(node) || Array.isArray(a) && a[0] === 'i32.sub' && a.length === 3 &&
+          Array.isArray(a[2]) && a[2][0] === 'i32.const' && (Number(a[2][1]) === 8 || Number(a[2][1]) === 4) && presentPtr(a[1], presentNames, defs))
+      const base = op !== 'f32.load' && !cell && !word && distinctParams ? baseParamOf(a) : null
+      const rooted = !!base && distinctParams.has(base)
+      if (op !== 'f32.load' && !cell && !word && !rooted) return false
+      return pureGiven(rooted ? a : addr, bound) && !reaches(access(node, a, word))
     }
     if (op === 'call') {
       // What the call reads (optimize/effects.js HELPERS: none of them writes or traps).
@@ -461,8 +464,7 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
       // may run no round.)
       const kind = fx.kind(node[1]), args = () => node.slice(2).every(c => pureGiven(c, bound))
       if (kind === 'pure') return args()
-      if (kind === 'header' && node.slice(2).every(c => presentPtr(c, presentNames, defs))) return !callHeader && !hasHeaderStore && args()
-      if (kind === 'header') return !callHeader && !hasUnknownStore && args()
+      if (kind === 'header') return !reaches(HEADER) && args()
       return false
     }
     // A value-producing block with private scratch sets is pure when every
