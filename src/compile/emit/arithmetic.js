@@ -5,7 +5,7 @@
  */
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
-import { asF64, asI32, asI64, block64, coerceAtomsToNum, coerceNullishToNum, deferBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
+import { asF64, asI32, asI64, block64, coerceAtomsToNum, coerceNullishToNum, deferBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
 import { censusMaybeUndefined, censusMaybeUndefinedKind, isPresentNumber, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
@@ -414,6 +414,11 @@ const stringOrNumericPrimitive = (node) => {
 }
 
 
+// A side of known kind beside one of open kind enters the runtime's `+` as it is, a Number with its
+// NaN normalized: the concatenation and the helper read a box off the bits, and the sum, a value
+// of open kind, is stored as it comes (kind/payload.js).
+const knownSide = (vt, n) => asF64(vt === VAL.NUMBER ? numberCarrierIR(n, emit(n)) : emit(n))
+
 // Unknown addition shares one coercion path. The numeric guard keeps ordinary
 // numbers inline; the helper owns ToPrimitive, string precedence and BigInts.
 // Its sum is a value of any kind, a box where it is a BigInt (`v + 1n`, `v` of
@@ -515,7 +520,7 @@ export const arithmeticOps = {
       // inherited tag, a Date its time.
       // A BOOL operand renders "true"/"false" rather than its 0/1 carrier.
       const strOperand = (vt, n) => vt === VAL.OBJECT || STRINGISH_KINDS.has(vt) ? typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
-        : vt === VAL.BOOL ? emitBoolStr(n) : asF64(emit(n))
+        : vt === VAL.BOOL ? emitBoolStr(n) : knownSide(vt, n)
       // Coercion-free sides are already strings: a known STRING is raw; OBJECT/BOOL
       // were stringified by `strOperand`. An unknown side still needs ToString, but
       // we can apply it *once* (explicit `__to_str` via `strI64`) and join with
@@ -651,14 +656,14 @@ export const arithmeticOps = {
       if (eA) {
         const commutes = (isSideEffectFree(a) && isSideEffectFree(b)) || (Array.isArray(b) && b[0] == null)
           || (typeof b === 'string' && !isGlobal(b) && !ctx.func.boxed?.has(b) && !some(a, n => MUTATE_OPS.has(n[0]) && n[1] === b))
-        if (commutes) return block64(['local.set', `$${tB}`, asF64(emit(b))], ['if', ['result', 'f64'], checkA, ['then', concat], ['else', add]])
+        if (commutes) return block64(['local.set', `$${tB}`, knownSide(vtB, b)], ['if', ['result', 'f64'], checkA, ['then', concat], ['else', add]])
         return block64(
           ['local.set', `$${tA}`, eA],
-          ['local.set', `$${tB}`, asF64(emit(b))],
+          ['local.set', `$${tB}`, knownSide(vtB, b)],
           ['if', ['result', 'f64'], ['call', '$__is_str_key', ['i64.reinterpret_f64', ['local.get', `$${tA}`]]], ['then', concat], ['else', add]])
       }
       return block64(
-        ['local.set', `$${tA}`, asF64(emit(a))],
+        ['local.set', `$${tA}`, knownSide(vtA, a)],
         ['if', ['result', 'f64'], checkB, ['then', concat], ['else', add]])
     }
     const va = emit(a), vb = emit(b), _f = foldConst(va, vb, (a, b) => a + b)

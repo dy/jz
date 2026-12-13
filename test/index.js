@@ -160,6 +160,7 @@ const TESTS = [
   'reciprocal-loops',
   'loop-versions',
   'field-update',
+  'nan-payload',
   'single-compare',
   'record-lanes',
   'nullable-arrays',

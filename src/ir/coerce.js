@@ -14,7 +14,7 @@ import { ctx, inc, PTR, LAYOUT, OPTF } from '../ctx.js'
 import { ERR_CLASS_NAMES, ERR, errorCodeLiteral } from '../../err-codes.js'
 import { ptrBits, i64Hex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../layout.js'
 import { VAL, repOf, numericStorage, mayBeUndefined, intCertainOf } from '../reps.js'
-import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, boolTagged, mixedBoolKind, payloadFree } from '../kind.js'
+import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenied, boolTagged, mixedBoolKind, payloadFree, hasAmbiguousBoolMerge, isPresentNumber } from '../kind.js'
 import { intExprRange } from '../static.js'
 import { K, bitOf, hasTag, tagOf, NULL_BITS, TAGS, NUMBER_OPS } from '../summary/kind.js'
 import { COMPOUND_NUMERIC_OPS } from '../kind-traits.js'
@@ -23,7 +23,7 @@ import { typed } from './tag.js'
 import { temp, tempI32, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
 import { isPlanTaggedBigint, isPlanRawBigint, materializeDeferredBigint, readI64 } from './bigint.js'
-import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish } from './sentinels.js'
+import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR } from './sentinels.js'
 import { PURE_F64_OPS, isLit, isNumericIR } from './classify.js'
 
 /** Object coercion uses the same prepared OrdinaryToPrimitive functions as
@@ -580,6 +580,13 @@ export function toStrI64(node, v) {
     inc('__to_str')
     return typed(['call', '$__to_str', asI64(nullableBoolBoxIR(v))], 'i64')
   }
+  // A Number that is there is formatted as one: $__to_str reads a box off its bits, and a NaN's
+  // payload may spell one (kind/payload.js). A word keeps its own formatter (coerceRest).
+  if (vt === VAL.NUMBER && v.type !== 'i32' && !hasAmbiguousBoolMerge(node) && isPresentNumber(ctx, node)) {
+    ctx.module.include('string')
+    inc('__ftoa')
+    return typed(['i64.reinterpret_f64', ['call', '$__ftoa', asF64(v), ['i32.const', 0], ['i32.const', 0]]], 'i64')
+  }
   // A statically-proven BigInt may deliberately use the raw i64 carrier.
   // Generic __to_str cannot infer that carrier from its f64 interpretation
   // (7n looks like the finite subnormal 3.5e-323), so format the mathematical
@@ -701,8 +708,8 @@ function coerceRest(node, v, vt, nullable = false) {
   // boxed BigInt's payload (a tagged local, an array element, a closure
   // result). Unboxing here would hand it the raw i64 as a subnormal Number.
   // A proven BigInt never reaches this point: toStrI64's own arms above
-  // format it.
-  return typed(['call', '$__to_str', asI64(v)], 'i64')
+  // format it. A Number that may be missing enters with its Number normalized.
+  return typed(['call', '$__to_str', asI64(vt === VAL.NUMBER ? numberCarrierIR(node, v) : v)], 'i64')
 }
 
 /** Spec's Error.prototype.toString (20.5.3.4) for a proven Error-schema object,
