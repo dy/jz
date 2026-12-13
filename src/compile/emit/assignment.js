@@ -57,8 +57,9 @@ function stableNumberKey(node, rhs) {
 }
 function stagedReference(name, update = true, rhs) {
   if (!Array.isArray(name) || (name[0] !== '.' && name[0] !== '[]')) return null
-  const pre = []
+  const pre = [], held = []
   let writeback = null
+  const view = ctx.summary?.at(ctx.func.current)
   const stage = (node, tag, always = false, key = false) => {
     // Primitive literals keep the same value across all operand effects.
     if (Array.isArray(node) && (node[0] == null || node[0] === 'str')) return node
@@ -139,6 +140,10 @@ function stagedReference(name, update = true, rhs) {
       pre.push(['if', ['call', '$__is_object', bits], ['then',
         ['local.set', `$${h}`, ['f64.reinterpret_i64', ['call', '$__to_key', bits]]]]])
     }
+    // The temp holds the value of `node`: the summary answers for it what it answers for the
+    // expression (summary/query.js alias), a field's slot read through it as through the receiver.
+    // A key is converted where it is staged, and is no longer what its expression reads.
+    if (!key && view) { view.alias(h, node, false); held.push(h) }
     return h
   }
   // A key with an effect may reassign the receiver's binding: the receiver is
@@ -157,7 +162,7 @@ function stagedReference(name, update = true, rhs) {
   const key = keyEffect ? stage(name[2], 'key', coercingKey || rhsEffect, coercingKey) : name[2]
   ctx.func._expect = expect
   if (writeback) (ctx.func.externalFieldRefs ??= new Map()).set(recv, writeback)
-  return pre.length ? { ref: [name[0], recv, key], pre } : null
+  return pre.length ? { ref: [name[0], recv, key], pre, held } : null
 }
 const afterStaging = (pre, out) => out?.type ? typed(['block', ['result', out.type], ...pre, out], out.type) : ['block', ...pre, ...(out ? [out] : [])]
 export const putReference = (ref, value, source = ref) => ref[0] === '[]'
@@ -165,7 +170,10 @@ export const putReference = (ref, value, source = ref) => ref[0] === '[]'
 // The write through a staged reference, after the staging's own statements.
 const staged = (name, update, rhs, write) => {
   const s = stagedReference(name, update, rhs)
-  return s ? afterStaging(s.pre, write(s.ref)) : null
+  if (!s) return null
+  // (a temp's name recurs across the bodies a scope covers: its alias ends with the write)
+  try { return afterStaging(s.pre, write(s.ref)) }
+  finally { const view = ctx.summary?.at(ctx.func.current); for (const h of s.held) view?.unalias(h) }
 }
 /** Lower a compound member write through its staged reference: `build` receives the reference to read and write. */
 export function throughReference(name, rhs, build) {

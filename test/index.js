@@ -159,6 +159,7 @@ const TESTS = [
   'unswitch-loops',
   'reciprocal-loops',
   'loop-versions',
+  'field-update',
   'single-compare',
   'record-lanes',
   'nullable-arrays',

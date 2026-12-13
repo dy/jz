@@ -82,14 +82,18 @@ export const flatStoredValue = (name, key, node) => {
 
 // Schema storage owns the host decoder's raw-carrier evidence as well as boxing.
 export const storedFieldValue = (node, sid, prop, boxed = ctx.schema.slotBigintBoxedBySid(sid, prop)) => {
-  if (ctx.summary?.hostSchema(sid)) boxed = true
+  const host = ctx.summary?.hostSchema(sid)
+  // An exact Number slot takes its value as it comes, a NaN's payload with it: each generic reader
+  // of the slot normalizes what it reads (module/schema.js schemaValueIR, __schema_value). The
+  // host's decoder reads a slot as it lies, so a layout the host sees takes the wide carrier.
+  if (!host && ctx.summary?.fieldKind(sid, prop) === NUMBER) return storedValueNarrow(node)
+  if (host) boxed = true
   if (sid != null && !boxed && valTypeOf(node) === VAL.BIGINT) {
     let slots = ctx.schema.slotRawBigint.get(sid)
     if (!slots) ctx.schema.slotRawBigint.set(sid, slots = new Set())
     slots.add(ctx.schema.list[sid].indexOf(prop))
   }
-  const value = (boxed ? storedValue : storedValueNarrow)(node)
-  return ctx.summary?.fieldKind(sid, prop) === NUMBER ? value : asF64(numberCarrierIR(node, value))
+  return asF64(numberCarrierIR(node, (boxed ? storedValue : storedValueNarrow)(node)))
 }
 
 // Non-boxing twin of storedValue: for positions guarded by a static-kind-
