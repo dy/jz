@@ -2637,3 +2637,13 @@ ab511a16e errcodes every constant runtime error a code (ir/sentinels.js throwCod
           s4d      local, rebased on `4062d36c5` (`308d2360e`): S4's fourth part, guard facts in the walk
                    (numbering.js CHECKED) and forward-checked.js deleted; handed back by its agent, in review.
 ```
+
+## Branches of the land-s4d landing (2026-12-13)
+
+```
+d83b60e28 s4d      guard facts in the walk (numbering.js CHECKED), forward-checked.js deleted, its word
+                   comparison in tested-choices.js; the data-form listing. Pushed as origin/probe/x/s4d.
+                   Deleted with its worktree.
+```
+
+Next: the motion of loads (forward-hops.js, licm.js's loads) as clients of the walk, S4's last part; then S5.
