@@ -979,7 +979,11 @@ export function summaryQueries(facts, internal = false) {
     const row = storage[layout] ??= new Array(values.length).fill(K.NONE)
     for (let i = 0; i < values.length; i++) row[i] = pub(join(row[i], pub(values[i])))
   }
-  const fieldKind = (sid, prop) => storage[sid]?.[schemas[sid]?.indexOf(prop)] ?? K.NONE
+  // What a read of `prop` takes from the slot of a value of schema `sid`. Under a name its class answers
+  // through a getter the read is no slot's: the instance's slot where a store put one, else what the getter
+  // answers (kindOfExpr's member rule), and the slot's kind alone says neither.
+  const getterAt = (sid, prop) => { const g = getterOf(prop); return methods.get(sid)?.has(g) === true || methods.get(layouts[sid])?.has(g) === true }
+  const fieldKind = (sid, prop) => getterAt(sid, prop) ? K.NONE : storage[sid]?.[schemas[sid]?.indexOf(prop)] ?? K.NONE
   let arrowOfClosure = null
   const arrowsById = () => { const a = []; for (const [node, id] of closures) a[id] = node; return a }
   let deletableLayouts = null

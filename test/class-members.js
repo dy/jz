@@ -146,6 +146,10 @@ test('class members: an accessor runs under a name the class also assigns to', (
     ['a derived class\'s getter under a name its base reads', `class P { constructor() { this.v = [0, 0, 0, 0] } put(i) { this.at = i } get() { return this.at } }
       class D extends P { get at() { this.v[9] = 7; return 'd' } set at(i) { this.v[0] = i } }
       export const run = (k) => { const p = new P(), d = new D(); p.put(3); d.put(k + 5); const x = p.get(), y = d.get(); return '' + x + y + d.v.length + (d.v[9] === 7 ? 'y' : 'n') + d.v[0] }`],
+    // (what the base's method answers for the derived receiver is the getter's string, added to as one)
+    ['a derived class\'s getter under a name its base reads, its answer added to', `class P { constructor() { this.v = [0, 0, 0, 0] } put(i) { this.at = i } get() { return this.at } }
+      class D extends P { get at() { this.v[9] = 7; return 'd' } set at(i) { this.v[0] = i } }
+      export const run = (k) => { const p = new P(), d = new D(); p.put(3); d.put(k + 5); const y = d.get(); return (y + 1) + '|' + (p.get() + 1) + '|' + typeof y }`],
     ['a getter that counts its reads, through a receiver of two classes', `class A { constructor() { this.n = 0 } get at() { this.n += 1; return this.n } set at(i) { this.n = i } go() { this.at = 10; return 0 } }
       class B { constructor() { this.n = 0 } get at() { this.n += 2; return this.n } set at(i) { this.n = i } }\n${pick}
       export const run = (k) => { const a = new A(), o = pick(k); a.go(); o.at = 20; const x = o.at + o.at; return x * 100 + o.n }`],
