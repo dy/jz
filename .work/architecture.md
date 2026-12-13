@@ -9411,6 +9411,27 @@ CI on origin/probe/x/c103 (`dc18f113e`): test262 passed (49020347614), the self-
 
 The held-out lane at the land-c102 head (contact 49030894300 at `f80a9babc`, an Intel Xeon 6975P): 2 of 29 builds moved, the spectralnorm ports node-3 and node-5, 658 bytes smaller each (16,050 → 15,392 and 16,094 → 15,436: a view's errors are codes), their times as before; jz's time over V8's awfy 1.688 over 14, clbg 0.613 over 9, clbg-2 2.805 over 6 (1.657, 0.610 and 2.804 at `f5b6bcd81`). jz's times are within 3% of the contact before on every program; awfy's geomean moved with V8's times (storage 56.1 ms → 46.6, deltablue 27.6 → 24.7).
 
+## The land-c104 landing: the battery's red on land-c103 put right (2026-12-13)
+
+One commit, the integrator's, on `d2711f749` (the land-c103 head with the held-out lane's record of its contact): `46bb79d6b` (`c52770e75` on `ef0584efa`).
+
+### What was found
+
+I was wrong to land c103 without the whole core. Its probe's battery was cancelled for a listing not yet rewritten, and the landing check runs the quick tier and the touched files alone. Main's battery on `ef0584efa` (49039520945) failed one assertion on four legs (the default's slice 4 of 5, level 0, level 3's slice 1 of 4, WASI's slice 1 of 4): test/loop-cells.js, "thirteen Numbers beside sixteen words: the words are held, the Numbers stored a round". With a constant index folded into its access's offset, a state's updates at constant indices are offsets of one base, and the SLP packer pairs them: of the thirteen `st[k] += c`, six f64x2 stores and one f64 store a round. The test counted `f64.store` alone and read one Number stored. The state is stored a round as before; the stores are pairs.
+
+### What landed
+
+- test/loop-cells.js counts a vector store as its lanes, an f64x2 store two Numbers and an i32x4 store four words.
+- test/address-offsets.js pins the pairs: four updates of a Float64Array at constant indices answer what Node answers at every level, and at speed are two f64x2 adds. At level 3 it fails on the land-s4a tree (`f5b6bcd81`, before the fold).
+
+### The check
+
+loop-cells 13 pass and address-offsets 7 pass on each of the four legs (the default, level 0, level 3, WASI). The landing check against `ef0584efa` at six jobs, every leg passing within its CPU budget at a load of 6 to 7: the listings rewritten first, none moved; lint, the audit, the quick tier at the default level and armed at level 3, the two touched files under the sweep of levels and under WASI, the corpus's bytes, 0 of 105 cases moved.
+
+The held-out lane at the land-c103 head (contact 49039520212, an Intel Xeon 6975P): the Are We Fast Yet set was not measured, none of its six draws on the pinned CPU (an Intel Xeon 6975P-C), and the record job failed for it after recording the other two sets. All 15 builds of those moved; jz's time over V8's clbg 0.608 over 9, clbg-2 2.783 over 6 (0.613 and 2.805 at `f80a9babc`); clbg's nbody port node-5 runs 29.8 ms where it ran 31.7, binarytrees 41.7 where 43.7. The lane is run again at this head.
+
+A probe's battery is not cancelled for a change of the compiler, and the whole core runs before a landing.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

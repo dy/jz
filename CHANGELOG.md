@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A typed array's elements updated at constant indices pack into vector pairs at speed: `st[0] += a; st[1] += b` is one f64x2 add.
 - An element at a constant index is read at its offset (`e[4]` of a Float64Array at offset 32 of its data), and a pointer watr reads once under a cast is the integer load: quatmul runs 37 µs where it ran 40 (a Xeon 6973P-C).
 - `new T(buffer)` of a fixed buffer whose byte length is not a whole number of T's elements is a RangeError, as in JavaScript (`new Int16Array(new ArrayBuffer(7))` had three elements); a resizable buffer's view tracks its length.
 - A loop stepping a cursor by a block from a start the caller gives reads the block's neighbours at offsets of one address: stdlib-ddot at JavaScript's floats takes 0.83 of rustc's wasm's time (a Xeon 6975P-C).

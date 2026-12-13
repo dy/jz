@@ -2596,3 +2596,14 @@ e9eb761b3 c103     a constant shifted is a constant (an element at a constant in
           s4c      local, on s4b's head: S4's third part, load reuse a reader of the walk's memory
                    section; an agent's, at work.
 ```
+
+## Branches of the land-c104 landing (2026-12-13)
+
+```
+46bb79d6b c104     loop-cells counts a vector store as its lanes; the pairs pinned in address-offsets.
+                   Local only. Deleted with its worktree.
+          s4b      local, on ef0584efa: S4's second part, store forwarding a use of numbering.js's walk,
+                   its listing rewritten and its landing check run; to rebase on this head. Next.
+          s4c      local, on s4b's head before its rebase (`396cf9a0a`): S4's third part, load reuse a
+                   reader of the walk's memory section; an agent's, at work.
+```
