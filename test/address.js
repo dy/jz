@@ -116,6 +116,27 @@ test('address: reuseLoads reads a load through a copy, and past a store of other
   ok(!reuseLoads(r), 'a copy of a local written since is the old value')
 })
 
+// A load is a slot of the numbering's memory: its bytes, by the address's sum and start, and its op.
+test('address: reuseLoads names a load by its bytes and its op', () => {
+  const fn = (...body) => ['func', '$f', ['param', '$a', 'i32'], ['local', '$b', 'i32'], ['result', 'f64'], ...body]
+  const b8 = ['local.set', '$b', ['i32.add', g('$a'), k(8)]]
+  const f = fn(b8, ['f64.add', ['f64.load', 'offset=8', g('$a')], ['f64.load', g('$b')]])
+  ok(reuseLoads(f), 'a local that holds the sum reads the load at the sum\'s constant offset')
+  is(f[f.length - 1][2], ['local.get', '$__rl0'], 'through $b')
+  const s = fn(b8, ['f64.add', ['f64.load', g('$a')], ['block', ['result', 'f64'], ['f64.store', g('$b'), ['f64.const', 1]], ['f64.load', g('$a')]]])
+  ok(reuseLoads(s), 'a store through $b writes the bytes past the slot')
+  const t = fn(b8, ['f64.add', ['f64.load', 'offset=8', g('$a')], ['block', ['result', 'f64'], ['f64.store', g('$b'), ['f64.const', 1]], ['f64.load', 'offset=8', g('$a')]]])
+  ok(!reuseLoads(t), 'and ends the slot it writes')
+  const lane = fn(['f64.add', ['f64.load', g('$a')], ['block', ['result', 'f64'], ['v128.store8_lane', '0', g('$a'), ['v128.const', 'i64x2', '0', '0']], ['f64.load', g('$a')]]])
+  ok(!reuseLoads(lane), 'a lane\'s store ends what it may write')
+  const ops = ['func', '$f', ['param', '$a', 'i32'], ['result', 'i32'],
+    ['i32.add', ['i32.add', ['i32.load', g('$a')], ['i32.load8_u', g('$a')]], ['i32.add', ['i32.load', g('$a')], ['i32.load8_s', g('$a')]]]]
+  ok(reuseLoads(ops), 'the word read twice')
+  const text = JSON.stringify(ops), count = (op) => text.split(`"${op}"`).length - 1
+  is([count('i32.load'), count('i32.load8_u'), count('i32.load8_s')], [1, 1, 1], 'a byte of it read with another op, or another sign, is a value of its own')
+  ok(text.includes('"local.tee","$__rl0",["i32.load"'), 'the word tees the local')
+})
+
 test('address: a rebuilt access keeps its region', () => {
   const load = ['f64.load', g('$p')]
   load.mem = 'e3'

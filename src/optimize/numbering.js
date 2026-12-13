@@ -3,18 +3,16 @@
  * one computed reads the earlier's local.
  *
  * A value is named by what it is: a tag of a box (`$__ptr_type X`), a typed subscript's
- * address (`base + idx << k`, as one sum: optimize/address.js), a load (its op, its offset and
- * the local its address is, a copy as the local it copies). The walk goes in the order the
- * code runs and keeps, for each name, the run of sites since the value was last made: a write
- * of a local the value reads ends it, as does, for a load, a store that may reach its bytes
- * (optimize/address.js mayAlias), a call that is no function of its operands alone
- * (optimize/effects.js) and every bulk or atomic memory operation. What holds past a join is
- * what holds on each way into it: both arms of an `if` (an arm that never completes adds
- * nothing), a block's end and every branch to it, nothing at a loop's head or past it, nothing
- * past a handler. A node several parents hold runs at each: none is a site.
+ * address (`base + idx << k`, as one sum: optimize/address.js), a copy of a local as the local
+ * it copies. The walk goes in the order the code runs and keeps, for each name, the run of
+ * sites since the value was last made: a write of a local the value reads ends it. What holds
+ * past a join is what holds on each way into it: both arms of an `if` (an arm that never
+ * completes adds nothing), a block's end and every branch to it, nothing at a loop's head or
+ * past it, nothing past a handler. A node several parents hold runs at each: none is a site.
  *
- * Memory is a value too (STORED): the bytes a store writes hold the value it wrote until a
- * write that may reach them, and a later load of them reads the value; a store overwritten on
+ * Memory is a value too (the walk's memory, below): the bytes a store writes or a load reads
+ * hold that value until a write that may reach them. A later load of them reads the value a
+ * store wrote (STORED), or is a site of the first load's run (LOAD_AT); a store overwritten on
  * every way from it before any read that may reach it goes. Past an `if` the bytes hold what
  * they hold on both ways, and where each arm last stored them with a local or a literal, the
  * one value a local each arm sets beside its store holds, made where a load first reads it. A
@@ -37,7 +35,7 @@
  *
  * The uses, each a kind of value asked by a step of the table where its pass stood: TAG
  * (`hoistPtrType`), OFFSET (`hoistPtrOffset`), SUBSCRIPT (`hoistAddrBase`), STORED
- * (`forwardStores`), LOAD (`reuseLoads`), CONSTANT (`propagateConstants`)
+ * (`forwardStores`), LOAD_AT (`reuseLoads`), CONSTANT (`propagateConstants`)
  * (optimize/pass-table.js; no record keyed by a step's name, its header says why).
  *
  * @module optimize/numbering
@@ -50,10 +48,7 @@ import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 
 const isArr = Array.isArray
 const get = (n) => isArr(n) && n[0] === 'local.get' && typeof n[1] === 'string'
-const LOAD = /^(i32|i64|f32|f64)\.load(8_[su]|16_[su]|32_[su])?$/
 const STORE = /^(i32|i64|f32|f64|v128)\.store(8|16|32)?$/
-// what may change memory, or run code that does, but a store: it forgets every load
-const CLOBBER = /^(call_indirect|call_ref|return_call|return_call_indirect|return_call_ref|memory\.(copy|fill|init|grow)|.*\.atomic\..*)$/
 // what may move a block: a store of a header word (a payload store never writes one), a bulk
 // memory operation, an indirect or tail call
 const MOVES = /^(?:[if](?:32|64)\.(?:store|atomic)|v128\.store|memory\.(?:grow|copy|fill|init)|call_indirect|call_ref|return_call)/
@@ -96,14 +91,6 @@ const writesIn = (n, out = new Set()) => {
   for (let i = 1; i < n.length; i++) writesIn(n[i], out)
   return out
 }
-// (a load at a local, a copy of a local read as the local)
-const loadSite = (n, root) => {
-  if (!LOAD.test(n[0])) return null
-  const m = memop(n), a = m.addr
-  if (n.length !== m.ai + 1 || !isArr(a) || (a[0] !== 'local.get' && a[0] !== 'local.tee') || typeof a[1] !== 'string') return null
-  const r = root(a[1])
-  return { key: n[0] + ' ' + m.off + ' ' + r, deps: [r], load: addressOf(n, look(root), tee), first: a[0] === 'local.tee' }
-}
 // The kinds of value, as the uses ask: `site(node, root)` names a node { key, deps, load? } or null.
 // the tag bits of a box, which never change for a given box, named by the local that holds the box
 // and not the one it copies: a tag shared through a copy took three.js's animation case a tenth
@@ -113,7 +100,8 @@ const own = (name) => name
 // an array's live storage through its forward word, which moves where a block may (`MOVES`, a call `fx.header`)
 export const OFFSET = { prefix: 'po', type: () => 'i32', site: (n, root) => { const s = boxCall(n, '$__ptr_offset', root); if (s) s.moves = true; return s } }
 export const SUBSCRIPT = { prefix: 'ab', type: () => 'i32', consts: true, site: subscriptSite }
-export const LOAD_AT = { prefix: 'rl', type: (n) => n[0].slice(0, 3), shallow: true, site: loadSite }
+// the bytes a load read, while nothing may have written them since: a slot of the walk's memory (below)
+export const LOAD_AT = { prefix: 'rl', type: (n) => n[0].slice(0, 3), site: () => null, loads: true }
 // a read of a local where the walk knows the constant it holds: the constant, for the folds after it.
 // The emitter's value of an assignment and forwardStores leave one in a temporary (`te[3] = 0`
 // stored, then read back); watr propagates a constant no wider than the read, and from a write at
@@ -138,23 +126,24 @@ const boxCall = (n, callee, root) => {
   return get(x) ? { key: root(x[1]), deps: [root(x[1])] } : null
 }
 const look = (root) => (x) => x[0] === 'local.get' && root(x[1]) !== x[1] ? 'l:' + root(x[1]) : undefined
-const tee = (a) => isArr(a) && a[0] === 'local.tee' ? ['local.get', a[1]] : a
 
 /** Number `fn`'s values of `kind` (TAG, OFFSET, SUBSCRIPT, LOAD_AT) and read each run of two sites or more from one local,
- *  or (CONSTANT) read each local where it holds a constant as the constant; `fx` the module's effects. */
+ *  or (CONSTANT) read each local where it holds a constant as the constant, or (STORED) forward what stores left;
+ *  `fx` the module's effects. */
 export function numberValues(fn, kind, fx = NO_MODULE) {
   if (!isArr(fn) || fn[0] !== 'func') return false
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return false
-  const mem = kind.stores ? memory(fn, bodyStart, fx) : null
-  const refs = buildRefcount(fn)
-  const consts = kind.consts ? constLocals(fn, bodyStart) : null
   // state: open runs by key, copies (a local → the local it holds the value of) and, asked, constants
   // (a local → the constant it holds)
   let open = new Map(), alias = new Map(), held = kind.reads ? new Map() : null
   const root = (name) => alias.get(name) ?? name
-  const runs = new Map()   // key → its runs: [{ parent, idx, tee }]
-  let shared = 0, depth = 0, did = false
+  const runs = new Map()   // key → its runs: [{ sites, deps, moves }] (LOAD_AT's the walk's memory keeps)
+  // (STORED's memory normalizes the body first: the counts below are of what the walk sees)
+  const mem = kind.stores || kind.loads ? memory(fn, bodyStart, fx, root, kind.loads && runs) : null
+  const refs = buildRefcount(fn)
+  const consts = kind.consts ? constLocals(fn, bodyStart) : null
+  let shared = 0, did = false
   // the loops the walk is in, each with the locals it writes once asked
   const loops = []
   const steps = (atom) => { const l = loops[loops.length - 1]; return !!l && atom.startsWith('l:') && (l.writes ??= writesIn(l.node)).has(atom.slice(2)) }
@@ -165,7 +154,6 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
     for (const [a, r] of [...alias]) if (a === name || r === name) alias.delete(a)
     held?.delete(name)
   }
-  const forgetLoads = (acc) => { for (const [k, r] of [...open]) if (r.load && (!acc || mayAlias(acc, r.load))) open.delete(k) }
   const walk = (n, parent, idx) => {
     if (!isArr(n)) return
     if (refs.get(n) > 1) { shared++; visit(n, parent, idx); shared-- }
@@ -179,18 +167,14 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       if (c) { parent[idx] = [c[0], c[1]]; did = true }
       return
     }
-    let s = !shared && kind.site(n, root, consts, parent, steps)
+    const s = !shared && kind.site(n, root, consts, parent, steps)
     // (a value no local holds: neither it nor a part of it is a site)
     if (s === GATHERED) return
+    // (a tag's or an address's operands are reads, no site in them)
     if (s) {
       const r = open.get(s.key)
-      if (r && !s.first && (!kind.shallow || r.depth >= depth)) { r.sites.push({ parent, idx }); return }
-      // (a load's address may tee a local; a tag's or an address's operands are reads, no site in them)
-      if (s.load) for (let i = 1; i < n.length; i++) walk(n[i], n, i)
-      if (r && kind.shallow && r.depth < depth) return
-      // (a load whose address tees a local reads it after the tee: named as the walk left it)
-      if (s.first) s = kind.site(n, root, consts)
-      const run = { sites: [{ parent, idx, node: n }], deps: s.deps, load: s.load, moves: s.moves, depth }
+      if (r) { r.sites.push({ parent, idx }); return }
+      const run = { sites: [{ parent, idx, node: n }], deps: s.deps, moves: s.moves }
       open.set(s.key, run)
       if (!runs.has(s.key)) runs.set(s.key, [])
       runs.get(s.key).push(run)
@@ -206,9 +190,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
         const a = n.find((c, j) => j > 0 && isArr(c) && c[0] === arm)
         open = new Map(before); alias = new Map(beforeAlias); if (held) held = new Map(beforeHeld)
         mem?.arm(beforeMem)
-        depth++
         if (a) for (let j = 1; j < a.length; j++) walk(a[j], a, j)
-        depth--
         ends.push(a && never(a[a.length - 1]) ? [null, null, null, null] : [open, alias, held, mem?.save()])
       }
       open = meet(ends[0][0], ends[1][0]); alias = meet(ends[0][1], ends[1][1])
@@ -247,14 +229,11 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       return
     }
     if (typeof op !== 'string') return
-    if (mem) { mem.op(n, parent, idx, shared); return }
+    if (mem) return mem.op(n, parent, idx, shared)
     if (op === 'call' ? fx.header(n[1]) : MOVES.test(op) && !HEADER_STORE_FREE.has(op)) for (const [k, r] of [...open]) if (r.moves) open.delete(k)
-    if (STORE.test(op)) { forgetLoads(addressOf(n, look(root), tee)); return }
-    if (op === 'call') { if (fx.kind(n[1]) !== 'pure') forgetLoads(null); return }
-    if (CLOBBER.test(op)) forgetLoads(null)
   }
   for (let i = bodyStart; i < fn.length; i++) walk(fn[i], fn, i)
-  if (mem) return mem.end()
+  if (kind.stores) return mem.end()
   if (held) return did
   // the runs of two sites or more, one local a name
   let id = null
@@ -275,7 +254,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
   return locals.length > 0
 }
 
-// ---- The walk's memory (STORED) ----
+// ---- The walk's memory (STORED, LOAD_AT) ----
 //
 // A local is named by its definition where the walk saw it run: read at an access, it is
 // what the definition computes, read as of the definition (optimize/address.js `linear`),
@@ -284,25 +263,34 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
 // another of a different definition) gives each local it may write a version of its own. A
 // global is named by its last write before the read (a call that may set one, and each of
 // those stops, writes every global): a local a definition copied it into keeps its value.
-// The bytes a store writes are named by their address so read (`slot`): the sum's terms
-// and the bytes' start.
+// A slot is the bytes an address so read names (the sum's terms, the bytes' start) and the load
+// that reads them back (`slotOf`): another op, width or sign reads another value.
 //
-// Two tables a slot: `known`, what the bytes hold (a store's value, a local or a literal, or
-// the local a load of them filled), and `pending`, the f64 stores no load has read since. A
-// store forgets every known slot it may reach (mayAlias); a local's write, every value that
-// reads it; a call that writes memory, every slot. A store whose slot holds a pending one
-// marks that one overwritten; a load that may read a pending store, a branch out, a call
-// that may read memory or throw, and the function's end mark it read, as does each stop of
-// the walk (a loop, a handler, a block a branch reaches: it no longer follows the bytes). A
-// store overwritten and never read goes: every way from it meets a store of its bytes
-// first, or a trap.
+// One table of slots, `known`, what each holds: a store's value (a local or a literal) or the
+// local a load of them filled (STORED), or a run of loads (LOAD_AT). A store ends every slot it
+// may reach (mayAlias); a local's write, every value that reads it; a call that may write
+// memory, a bulk or atomic operation, an indirect or tail call, a lane's store and each stop of
+// the walk (a loop, a handler, a block a branch reaches: it no longer follows the bytes), every
+// slot; any call but a pure one, every run: a block's forward hop reads its word by its shape
+// (optimize/forward-hops.js), which a load read from a local would hide (arraydowngrade ran 4.4
+// times slower). A load at a local's address (a tee's too) starts a run of its slot, a later one
+// at a local no tee writes is a site of it.
+//
+// STORED's second table, `pending`, holds the f64 stores no load has read since. A store whose
+// slot holds a pending one marks that one overwritten; a load that may read a pending store, a
+// branch out, a call that may read memory or throw, and the function's end mark it read, as
+// does each stop. A store overwritten and never read goes: every way from it meets a store of
+// its bytes first, or a trap. A full-width store of another type reads back what it stored and
+// would be a slot alike (its type's literal a leaf, its type a join's local); STORED keeps to
+// the f64 out-parameters it was made for. A narrow store reads back extended, another value.
 //
 const isLeaf = v => isArr(v) && (v[0] === 'local.get' && typeof v[1] === 'string' || v[0] === 'f64.const')
-const slotOf = (a) => a.key == null ? null : `${a.key}|${a.at}`
+const LOAD = /^(i32|i64|f32|f64)\.load(8_[su]|16_[su]|32_[su])?$/
+const slotOf = (a, op) => a.key == null ? null : `${a.key}|${a.at}|${op}`
 // (a branch out of straight code: what is pending may be read where it goes)
 const OUT = new Set(['br', 'br_if', 'br_table', 'return', 'throw', 'throw_ref', 'rethrow'])
 // (what may write any memory: every slot is forgotten and every pending store read)
-const ANY = /^(?:call_indirect|call_ref|return_call(?:_indirect|_ref)?|memory\..*|.*\.atomic\..*)$/
+const ANY = /^(?:call_indirect|call_ref|return_call(?:_indirect|_ref)?|memory\.(?:copy|fill|init|grow)|.*\.atomic\..*)$/
 
 // A table of slots, found by what a write ends. A store ends, of the slots on its own sum,
 // those its bytes overlap, found by their offsets; of every other, those mayAlias says it
@@ -325,11 +313,12 @@ const index = (t, slot, e, on) => {
   let k = t.kinds.get(kind)
   if (!k) { if (!on) return; t.kinds.set(kind, k = { probe: { ...a, key: null }, sums: new Map() }) }
   let s = k.sums.get(sum)
-  if (on) { if (!s) k.sums.set(sum, s = new Set()); s.add(slot) } else s?.delete(slot)
+  // (a sum no slot of the kind is on any more goes: a store walks the kind's sums)
+  if (on) { if (!s) k.sums.set(sum, s = new Set()); s.add(slot) } else if (s && s.delete(slot) && !s.size) k.sums.delete(sum)
   const v = e.value
   if (isArr(v) && v[0] === 'local.get') {
     let r = t.reads.get(v[1])
-    if (on) { if (!r) t.reads.set(v[1], r = new Set()); r.add(slot) } else r?.delete(slot)
+    if (on) { if (!r) t.reads.set(v[1], r = new Set()); r.add(slot) } else if (r && r.delete(slot) && !r.size) t.reads.delete(v[1])
   }
 }
 const sSet = (t, slot, e) => { const old = t.m.get(slot); if (old) index(t, slot, old, false); t.m.set(slot, e); index(t, slot, e, true) }
@@ -354,15 +343,16 @@ const sForget = (t, acc, keep = null) => {
   return out
 }
 
-const memory = (fn, bodyStart, fx) => {
-  normalizeTransparentBlocks(fn)
-  const counts = localGetCounts(fn)
+// (`runs`: LOAD_AT's, a load's place → its runs; STORED's walk keeps none)
+const memory = (fn, bodyStart, fx, root, runs) => {
+  if (!runs) normalizeTransparentBlocks(fn)
+  const counts = runs ? null : localGetCounts(fn)
   const names = new Set(), added = []
   for (let i = 2; i < bodyStart; i++) if (isArr(fn[i]) && typeof fn[i][1] === 'string') names.add(fn[i][1])
   let next = 0
   const fresh = () => { let n = `$__fj${next++}`; while (names.has(n)) n = `$__fj${next++}`; names.add(n); added.push(['local', n, 'f64']); return n }
-  // the region the walk is in (an arm), what it may change in place; the locals each region wrote
-  let region = 0, regions = 0, seq = 0, wroteHere = new Set()
+  // the region the walk is in (an arm), what it may change in place, and its depth of arms; the locals each region wrote
+  let region = 0, regions = 0, depth = 0, seq = 0, wroteHere = new Set()
   // (the definitions, a chain of links: a region's own writes over those of the regions around it,
   // a lookup walking at most the depth of the arms; an arm's first write starts a link of its own,
   // so a chain saved before it never changes, and past the join the region writes its own again)
@@ -404,8 +394,9 @@ const memory = (fn, bodyStart, fx) => {
   const forgetAll = () => { if (known.m.size) known = slots(region); readAll() }
   let last = null, lastAcc = null
   const load = (n, parent, idx, shared) => {
-    const acc = accOf(n), slot = slotOf(acc)
-    if (n[0] === 'f64.load' && !shared && slot) {
+    if (runs) return reuse(n, parent, idx, shared)
+    const acc = accOf(n), slot = !shared && slotOf(acc, n[0])
+    if (slot) {
       const e = known.m.get(slot)
       if (e && e.join) join(e)
       if (e && e.value) { parent[idx] = clone(e.value); return }
@@ -413,11 +404,29 @@ const memory = (fn, bodyStart, fx) => {
     if (pending.m.size) for (const e of sForget(ownPending(), acc)) read(e)
     last = n; lastAcc = acc
   }
+  // (LOAD_AT: a load at a local's address, the first of a run of its slot or a later site of one)
+  const reuse = (n, parent, idx, shared) => {
+    const m = memop(n), a = m.addr
+    if (shared || !LOAD.test(n[0]) || n.length !== m.ai + 1 || !isArr(a) || a[0] !== 'local.get' && a[0] !== 'local.tee' || typeof a[1] !== 'string') return
+    const acc = accOf(n), slot = slotOf(acc, n[0])
+    if (!slot) return
+    const r = known.m.get(slot)?.run
+    if (r && r.depth >= depth && a[0] === 'local.get') { r.sites.push({ parent, idx }); return }
+    if (r && r.depth < depth) return
+    const run = { sites: [{ parent, idx, node: n }], depth, slot }
+    sSet(ownKnown(), slot, { run, acc })
+    // (its local: an earlier run's of its op and offset at its local or the one it copies, unless that holds an open run)
+    const place = `${n[0]} ${m.off} ${root(a[1])}#`
+    let j = 0, list
+    while ((list = runs.get(place + j)) && list.some(o => known.m.get(o.slot)?.run === o)) j++
+    if (list) list.push(run); else runs.set(place + j, [run])
+  }
   const store = (n, parent, shared) => {
-    const acc = accOf(n), slot = slotOf(acc)
+    if (runs && !known.m.size) return
+    // (a store forwards the f64 it wrote: one of another type, or one several parents hold, is no slot of its own)
+    const acc = accOf(n), slot = !runs && !shared && n[0] === 'f64.store' ? slotOf(acc, 'f64.load') : null
     if (known.m.size) sForget(ownKnown(), acc, slot)
-    // (a store of another width than a slot's forgets what it overlaps, and is no slot of its own)
-    if (!slot || n[0] !== 'f64.store' || shared) { if (slot && known.m.has(slot)) sDel(ownKnown(), slot); return }
+    if (!slot) return
     const p = pending.m.get(slot)
     if (p) p.over = true
     const val = accessOf(n).val, rec = { node: n, parent, value: isLeaf(val) ? val : null, acc, over: false, read: false }
@@ -427,9 +436,9 @@ const memory = (fn, bodyStart, fx) => {
   }
   const call = (c) => {
     if (fx.setsAny(c)) setGlobal(null)
-    if (fx.writes(c) && fx.returns(c)) return forgetAll()
-    const kind = fx.kind(c)
-    if (!fx.returns(c) || fx.throws(c) || kind !== 'pure' && kind !== 'header') readAll()
+    const k = fx.kind(c)
+    if (fx.writes(c) && fx.returns(c) || runs && k !== 'pure') return forgetAll()
+    if (!fx.returns(c) || fx.throws(c) || k !== 'pure' && k !== 'header') readAll()
   }
   // A load reads a slot both arms stored: each arm sets one local right after its store
   const join = (e) => {
@@ -439,10 +448,10 @@ const memory = (fn, bodyStart, fx) => {
     e.value = ['local.get', v]
   }
   return {
-    save: () => ({ known, pending, defs, owner: defsOwner, wrote: wroteHere, region }),
-    arm: (b) => { known = b.known; pending = b.pending; defs = b.defs; defsOwner = -1; region = ++regions; wroteHere = new Set() },
+    save: () => ({ known, pending, defs, owner: defsOwner, wrote: wroteHere, region, depth }),
+    arm: (b) => { known = b.known; pending = b.pending; defs = b.defs; defsOwner = -1; region = ++regions; depth = b.depth + 1; wroteHere = new Set() },
     meet: (a, b, before) => {
-      region = before.region; wroteHere = before.wrote; defs = before.defs; defsOwner = before.owner
+      region = before.region; depth = before.depth; wroteHere = before.wrote; defs = before.defs; defsOwner = before.owner
       if (!a || !b) {
         const x = a || b
         if (!x) { known = slots(region); pending = slots(region); return }
@@ -481,9 +490,9 @@ const memory = (fn, bodyStart, fx) => {
       const name = n[1]
       if (known.reads.has(name)) for (const k of [...known.reads.get(name)]) sDel(ownKnown(), k)
       define(name, shared ? null : n[2])
-      // a load into a local: a later load of its bytes reads the local
+      // a load into a local: a later load of its bytes reads the local (`last` is STORED's alone)
       if (n[0] === 'local.set' && !shared && n[2] === last && last[0] === 'f64.load') {
-        const slot = slotOf(lastAcc)
+        const slot = slotOf(lastAcc, 'f64.load')
         if (slot && !known.m.has(slot)) sSet(ownKnown(), slot, { value: ['local.get', name], acc: lastAcc })
       }
     },
