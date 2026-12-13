@@ -2752,3 +2752,21 @@ T/adv gained g-tuple.mjs (a call's results, each subset read) and g-nan2.mjs (Na
 box through iteration, spread, patterns, keys, joins, the host boundary, arithmetic carried into a
 generic slot): run g-tuple on a change to tuple returns or to watr, g-nan2 with g-rest on a change
 to a typed read, a numeric array or nan-canon.
+
+## Branches of the land-nan1 landing (2026-12-13)
+
+```
+cda3cfb36 nan1     a NaN out of raw storage is the one NaN where it meets another kind: the canon
+                   at the join (a read that may miss, an element handed on, the runtime readers, a
+                   speed build's inline read), nan-canon's rule for the cost. An agent's eight
+                   commits. Pushed as origin/probe/x/nan1. Deleted with its worktree after the
+                   landing.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: the adversarial groups as generated populations (branch pop1 on this landing: nan-bits,
+identity, element-receivers, row-shapes; the tuple group with vac1). N2, three.js's scene kernel
+against rust-wasm and c-wasm, no exception covers it (T/msg/brief-n2.md). vac1 when watr is
+published. The bench gate under an hour (T/msg/brief-gate.md). The canon on the escaping arm (the
+helper's canon and the inline one in webaudio's ticks). The tail's order (S8, not ruled).

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A NaN read from a `Float32Array`, a `Float64Array` or an array of numbers is a NaN whatever its bits: `f[i] === undefined`, `typeof f[i]`, `f[i] ?? d`, `f.at(i)`, a callback's argument, `find`'s result, `entries()`, `join` and a spread read some NaNs as `undefined`, an object or a BigInt.
+- `entries()` of a `BigInt64Array` or a `BigUint64Array` pairs each index with the BigInt.
 - An object literal a function, a loop or a callback evaluates again is a new object each time: `const mk = () => ({ a: 0, b: 1 }); mk() === mk()` answered true, and a Set of three such records held one.
 - A store into a local array or record nothing else names compiles where the value may be an object: `const a = pair(); a[0] = x` was rejected with "'a' is not in scope" below the default level.
 - An array or typed-array literal in module code that runs more than once (a loop, a callback of `Array.from` or `map`) is a new one each time: `Array.from({ length: 3 }, () => [0, 0, 0, 0])` made one array three times.
