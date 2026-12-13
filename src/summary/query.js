@@ -626,6 +626,8 @@ export function summaryQueries(facts, internal = false) {
       // names recur across the closure bodies this scope covers, so an alias
       // never outlives its use.
       alias: (name, e, present = true) => { aliases.set(name, { e, present, key: -1, prev: aliases.get(name) }) },
+      // (the expression a temp holds, for a rule read off the expression itself: kind/payload.js)
+      heldBy: (name) => aliases.get(name)?.e ?? null,
       // An emission temp holding parameter `p` of the closure with parameter
       // node `params` (an inlined callback's argument): it reads as that
       // binding. False, and no alias, where no call the solve walked bound it.

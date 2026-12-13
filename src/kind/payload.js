@@ -29,7 +29,8 @@ const WORD = new Set(['&', '|', '^', '<<', '>>', '>>>', '~', '<', '<=', '>', '>=
 const MATH = new Set(['math.sqrt', 'math.abs', 'math.floor', 'math.ceil', 'math.trunc', 'math.min', 'math.max'])
 
 const free = (n, names) => {
-  if (typeof n === 'string') return names.has(n)
+  // (an emission temp is what the expression it holds is: summary/query.js alias)
+  if (typeof n === 'string') { if (names.has(n)) return true; const e = ctx.summary?.at(ctx.func.current).heldBy(n); return e != null && free(e, names) }
   if (!Array.isArray(n)) return typeof n === 'number'
   const op = n[0]
   if (op == null || WORD.has(op)) return true

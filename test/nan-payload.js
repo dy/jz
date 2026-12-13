@@ -4,8 +4,8 @@
 // consumer answers a Number as the host does. Every source into every consumer, against the host.
 import test from 'tst'
 import { is } from 'tst/assert.js'
-import { levels } from './_matrix.js'
-import { oracle, run } from './util.js'
+import { levels, onKernel } from './_matrix.js'
+import { funcWat, oracle, run, wat } from './util.js'
 
 // X is the Number, set by `set(hi, lo)` to the NaN of those bits; `box[i]` is a value of open kind.
 const SOURCES = {
@@ -45,6 +45,8 @@ const CONSUMERS = {
   openFieldSum: "{ const p = ps[0]; p.x = 1; p.x += X; ps[1].x = 's'; ps[1].x += X; const k = 'x'; return typeof p.x + typeof p[k] + String(p.x) + JSON.stringify(p) + String(ps[1].x) }",
   keyedStore: "{ const o = {}, k = 'k' + i; o[k] = X; return typeof o[k] + String(o[k]) + JSON.stringify(o) }",
   key: "{ const o = {}; o[X] = 1; const q = ['s', 't']; return Object.keys(o)[0] + String(q[X]) + String('abc'[X]) + String('abc'.charAt(X)) + 'abc'.slice(X) + String('abc'.indexOf('c', X)) }",
+  // (a key with a call in it is held in a temp for the update: compile/emit/assignment.js stagedReference)
+  keyHeld: "{ const o = { NaN: 1, undefined: 2, null: 3 }, q = [5, 6]; o[Math.abs(X)]++; o[Math.abs(X)] += 10; q[Math.abs(X)] += 1; return JSON.stringify(o) + q.join() + String(q[Math.abs(X)]) }",
   capture: '{ let v = box[i]; const get = () => v; v = X; const fs = [get]; return typeof fs[0]() + String(fs[0]()) }',
   arithmetic: "{ const o = [X * 2, -X, X - 1, X / 3, Math.max(X, 1), Math.abs(X), X % 2, +X, X ** 2, Math.sqrt(X), Math.round(X), X | 0, X >>> 0, Math.sign(X), Number(X), parseFloat(X), Math.min(X, 2), Math.hypot(X, 1), 's']; let s = ''; for (let j = 0; j < o.length - 1; j++) s += typeof o[j] + String(o[j]); return s }",
   compare: "{ let r = ''; switch (X) { case undefined: r = 'u'; break; case null: r = 'n'; break; default: r = 'd' } return r + String(X < 1) + String(X >= box[i]) + String(box[i] > X) }",
@@ -121,4 +123,13 @@ for (const [name, src] of Object.entries(SUMS)) test(`nan payload: a sum ${name}
     }
     is(got, want, `at ${optimize}`)
   }
+})
+
+// A temp is what the expression it holds is (summary/query.js alias): a key of integers held for
+// its call carries no payload, and enters the store as the same key under a name does.
+test('nan payload: a held key that carries none is taken as it is', () => {
+  if (onKernel()) return
+  const f = (update) => funcWat(wat(`export let f = (a, n) => { for (let i = 0; i < n; i++) { ${update} } return a[0] }`, { optimize: false }), 'f', 'f$exp')
+  const normalized = (text) => (text.match(/f64\.ne/g) || []).length
+  is(normalized(f('a[Math.floor(i * 0.5)] += 1')), normalized(f('const k = Math.floor(i * 0.5); a[k] += 1')), 'no normalization the named key has none of')
 })
