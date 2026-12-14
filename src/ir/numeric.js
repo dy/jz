@@ -257,6 +257,26 @@ export const maskBound = (x) => {
   return 2 ** 31
 }
 
+// A bound on a word's distance from zero, its sign either way: all the ring below asks
+// of a leaf. A signed shift by k lies within 2^(31-k), a negation within its operand's
+// bound; an `or`, `xor` or `and` of words within [-2^k, 2^k), which agree in every bit
+// from k up, lies there too (`-(n & 1) | 1` is -1 or 1). The ring's alone: a tight
+// `maskBound` also says the value is not negative, which the `*` operator's admission
+// reads (emit/i32-bounds.js), and a word read unsigned keeps maskBound's.
+const wordMag = (x) => {
+  if (!Array.isArray(x)) return 2 ** 31
+  const op = x[0]
+  if (op === 'i32.const' && typeof x[1] === 'number') return Math.abs(x[1])
+  if (op === 'i32.shr_s' && x[2]?.[0] === 'i32.const' && typeof x[2][1] === 'number') return 2 ** (31 - (x[2][1] & 31))
+  if (op === 'i32.sub' && x[1]?.[0] === 'i32.const' && x[1][1] === 0) return wordMag(x[2])
+  if (op === 'i32.or' || op === 'i32.xor' || op === 'i32.and') {
+    const m = Math.max(wordMag(x[1]), wordMag(x[2]))
+    const p = m < 2 ** 31 ? 2 ** (32 - Math.clz32(m)) : 2 ** 31
+    return Math.min(p, maskBound(x))
+  }
+  return maskBound(x)
+}
+
 /**
  * Narrow an f64 arithmetic tree under ToInt32 — the general int-accumulator path.
  *
@@ -287,7 +307,7 @@ export const narrowI32 = (x, isRoot) => {
   // typed local destination), where wraparound is provably harmless —
   // unlike `mulFitsI32`, which guards a value that may escape as a
   // plain f64 number with no further truncation to absorb the wrap.
-  if (x.type === 'i32') return { node: x, maxAbs: maskBound(x), faithful: true }
+  if (x.type === 'i32') return { node: x, maxAbs: x.unsigned ? maskBound(x) : wordMag(x), faithful: true }
   // An element load the summary bounds to the integers of one signed word, never missing
   // (module/array.js numHullOf): a leaf by its truncation, of the hull's own magnitude.
   // `s += a[i]` under ToInt32 then adds words, where the sum's own truncation is a
@@ -312,7 +332,7 @@ export const narrowI32 = (x, isRoot) => {
     // 2^31, so _u is not faithful.
     return {
       node: Array.isArray(x[1]) ? typed(x[1], 'i32') : x[1],
-      maxAbs: op === 'f64.convert_i32_s' ? maskBound(x[1]) : 2 ** 32,
+      maxAbs: op === 'f64.convert_i32_s' ? wordMag(x[1]) : 2 ** 32,
       faithful: op === 'f64.convert_i32_s',
     }
   if (op === 'f64.const' && typeof x[1] === 'number' && Number.isInteger(x[1]) && Math.abs(x[1]) < 2 ** 52)

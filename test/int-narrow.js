@@ -134,6 +134,82 @@ test('int-range: a sum is NaN only of two opposite infinities, a difference of t
   is(read('(f64.mul (local.get $x) (f64.const 0.5))'), true, 'an infinity times zero, the product left as it was')
 })
 
+// A sign as a word, `-(n & 1) | 1` (decode-alac's residual): an `or` with a word that may
+// be negative is negative where either is, and then no lower than it; two words within
+// [-2^k, 2^k) agree in every bit from k up, so their `xor` stays there. The walk's
+// interval against every pair of operand values, then the product the sign bounds:
+// stored to a typed array, a word multiply, whether the sign is a local (the walk's,
+// optimize/int-range.js) or formed in place (the ring's leaf, ir/numeric.js wordMag),
+// and a loop of it lifts to words; returned as a Number, its -0 kept.
+test('int-range: an or or xor of words that may be negative', () => {
+  const span = ([lo, hi]) => `(i32.add (i32.const ${lo}) (i32.rem_u (local.get $x) (i32.const ${hi - lo + 1})))`
+  const read = (op, a, b) => {
+    const fn = parseWat(`(module (func $f (param $x i32) (result f64) (f64.convert_i32_s (${op} ${a} ${b}))))`)[1]
+    const v = intRanges(fn, 4)?.av.get(fn[4][1])
+    return v ? [v.lo, v.hi] : null
+  }
+  is(read('i32.or', '(i32.sub (i32.const 0) (i32.and (local.get $x) (i32.const 1)))', '(i32.const 1)'), [-1, 1], 'a sign as a word is -1 or 1')
+  const spans = [[-8, -1], [-5, 6], [-1, 0], [0, 7], [1, 1], [-3, -3], [2, 9], [-16, 15], [-2147483648, -2147483630], [2147483630, 2147483647]]
+  for (const op of ['i32.or', 'i32.xor']) for (const a of spans) for (const b of spans) {
+    const r = read(op, span(a), span(b))
+    let lo = Infinity, hi = -Infinity
+    for (let x = a[0]; x <= a[1]; x++) for (let y = b[0]; y <= b[1]; y++) {
+      const v = op === 'i32.or' ? x | y : x ^ y
+      if (v < lo) lo = v
+      if (v > hi) hi = v
+    }
+    ok(r && r[0] <= lo && hi <= r[1], `${op} of [${a}] and [${b}]: [${lo}, ${hi}] within [${r}]`)
+  }
+  const src = `export let f = (n) => {
+    const a = new Int32Array(n), pc = new Int32Array(n)
+    for (let i = 0; i < n; i++) a[i] = i * 7 - 50
+    for (let i = 0; i < n; i++) {
+      let nd = a[i] + (i & 3)
+      let mult = -(nd & 1) | 1
+      pc[i] = (nd + 1 >> 1) * mult
+    }
+    let s = 0
+    for (let i = 0; i < n; i++) s = s * 31 + pc[i] | 0
+    return s
+  }
+  export let g = (x) => (x + 1 >> 1) * (-(x & 1) | 1)`
+  for (const optimize of ownedLevels(false, true, 2, 3, 'size')) {
+    const built = jzWat(src, { optimize })
+    for (const n of [0, 1, 7, 1000]) agree(built, 'f', [n])
+    for (const x of [-1, 0, 1, 2, -2, 2147483647, -2147483648]) {
+      const g = built.fresh().exports.g
+      ok(Object.is(g(x), (x + 1 >> 1) * (-(x & 1) | 1)), `g(${x}): the product a Number reads keeps its zero's sign`)
+    }
+    if (optimize !== false) {
+      const f = built.wat.match(/\(func \$f[\s\S]*?(?=\n {2}\(func|\n {2}\(export|$)/)[0]
+      ok(/i32\.mul/.test(f) && !/f64\.convert_i32_s\s*\(i32\.or/.test(f), 'the stored product is a word multiply')
+    }
+  }
+  const ring = `const w = new Int32Array(64), out = new Int32Array(64)
+  export let v = (s) => {
+    for (let i = 0; i < 64; i++) w[i] = (i << 26) ^ s
+    for (let i = 0; i < 64; i++) { const n = w[i]; out[i] = (n + 1 >> 1) * (-(n & 1) | 1) }
+    let h = 0
+    for (let i = 0; i < 64; i++) h = h * 31 + out[i] | 0
+    return h
+  }
+  export let h = (x, y) => ((x + 1 >> 1) * (-(y & 1) | 1)) | 0
+  export let k = (x, y) => ((x >> 20) * ((x & 7) ^ -(y & 3))) | 0
+  export let m = (x, y) => ((x >> 1) * ((x | y) >> 29)) | 0`
+  const X = [0, 1, -1, 2, -2, 7, -7, 1023, -1024, 2147483647, -2147483648, 1 << 30, -(1 << 30), 123456789, -987654321, 0.5, NaN]
+  for (const optimize of ownedLevels(false, true, 2, 3, 'size')) {
+    const built = jzWat(ring, { optimize }), want = oracle(ring), got = built.fresh().exports
+    for (const s of [0, 1, -1, 7, 2147483647, -2147483648, 65537]) is(got.v(s), want.v(s), `v(${s})`)
+    for (const name of ['h', 'k', 'm']) {
+      let same = true
+      for (const x of X) for (const y of X) same &&= Object.is(got[name](x, y), want[name](x, y))
+      ok(same, `${name} agrees with Node on every pair`)
+    }
+    const fn = name => built.wat.match(new RegExp(`\\(func \\$${name}[\\s\\S]*?(?=\\n {2}\\(func|\\n {2}\\(export|$)`))[0]
+    ok(!/f64x?2?\.mul/.test(fn('v')) && !/f64\.mul/.test(fn('h')), 'a sign formed in place multiplies as a word, in a loop and alone')
+  }
+})
+
 test('int-narrow: a Number names no memory a call made, where the store asks', () => {
   // (the speculated copy of a loop knows the element a Number: its sum is one, and the store asks nothing)
   const src = `(module

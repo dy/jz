@@ -1249,8 +1249,17 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
         return a && b && a.lo >= 0 && b.lo > 0 ? ofNum(nrBinary('%', numOf(a, true), numOf(b, true)), true) ?? I32 : I32
       }
       case 'i32.div_u': return a && b && a.lo >= 0 && b.lo > 0 ? val(Math.floor(a.lo / b.hi), Math.floor(a.hi / b.lo)) : I32
-      // (of words neither negative, the bits either sets: below the next power of two)
-      case 'i32.or': case 'i32.xor': return a && b && a.lo >= 0 && b.lo >= 0 && a.hi <= I32.hi && b.hi <= I32.hi ? val(op === 'i32.or' ? Math.max(a.lo, b.lo) : 0, setBits(Math.max(a.hi, b.hi))) : I32
+      // (of words neither negative, the bits either sets: below the next power of two. Of
+      // words either may be negative, an `or` is negative where either is, and then no
+      // lower than it; two words within [-2^k, 2^k) agree in every bit from k up, so
+      // their `xor` lies there too: `-(n & 1) | 1` is -1 or 1)
+      case 'i32.or': case 'i32.xor': {
+        if (!a || !b || a.lo < I32.lo || b.lo < I32.lo || a.hi > I32.hi || b.hi > I32.hi) return I32
+        if (a.lo >= 0 && b.lo >= 0) return val(op === 'i32.or' ? Math.max(a.lo, b.lo) : 0, setBits(Math.max(a.hi, b.hi)))
+        if (op === 'i32.or') return val(Math.min(a.lo, b.lo), a.hi < 0 || b.hi < 0 ? -1 : setBits(Math.max(a.hi, b.hi)))
+        const m = setBits(Math.max(-1 - Math.min(a.lo, b.lo), a.hi, b.hi))
+        return val(-m - 1, m)
+      }
       case 'i64.eqz': case 'f32.eq': case 'f32.ne': case 'f32.lt': case 'f32.le': case 'f32.gt': case 'f32.ge': return BOOL
       case 'i32.div_s': case 'i64.div_s': {
         const k = numConst(y), v = a ?? (op === 'i32.div_s' ? I32 : null)
