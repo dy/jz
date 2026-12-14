@@ -1343,9 +1343,16 @@ const inlineHot = (programFacts, ast) => {
     // literal is bound to then scalarizes where it never escapes
     // (plan/literals.js): three's `const v = new Vector3()` before a loop.
     const factory = madeLiteral(func)
-    // A function a value names stays for the value. At the speed tier its body
-    // still is what a direct call of it runs (`modf( x )` beside `modf.assign =
-    // assign`, the library's form of a second entry).
+    // A function a value names stays for the value: a splice of it is a body
+    // more, where an internal function's last splice takes its body away. The
+    // module's calls of it by name went to a copy of its own ahead of here where
+    // the level trades bytes for speed (narrow/param-abi.js splitHostWorld), an
+    // internal function spliced as one; the calls left are of one whose
+    // parameters it knows as Numbers, the calls a function the value's world
+    // alone reaches makes, and every call at a level that keeps one body (the
+    // level off, the size tier). At the speed tier its body still is what a
+    // direct call of it runs (`modf( x )` beside `modf.assign = assign`, the
+    // library's form of a second entry).
     if (programFacts.addressTakenNames.has(func.name) && !soleCallerExport && !factory && !speedTier) continue
     const paramNames = new Set((func.sig?.params || []).map(p => p.name))
     if (paramNames.size && some(func.body, n => {

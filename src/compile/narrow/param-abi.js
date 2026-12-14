@@ -462,10 +462,10 @@ function mintKindVariants(func, slots, paramReps, callSites) {
  *  join the census, where a helper fed both kinds splits in turn. */
 const MAX_LIST_KINDS = 4
 
-// What an open function's copy can stand for: a body of its own, written in the source, whose
-// calls name it. Not one with a rest parameter (its calls pack an array the host's arity sets),
-// a raw one, or one whose result the summary models or answers at the call: the name is what
-// those facts are keyed by.
+// What a copy of a function by its calls can stand for: a body written in the source, whose calls
+// name it. Not one with a rest parameter (its calls pack their arguments; specializeFixedRestCalls
+// makes its copies, one a count), a raw one, or one whose result the summary models or answers at
+// the call: the name is what those facts are keyed by.
 const copyable = (f) => !!f.body && !f.raw && !f.rest && !hasModeledResult(f.name) && !answeredAtCall(f.name)
 
 export function splitByListKinds(programFacts) {
@@ -521,37 +521,27 @@ export function splitByListKinds(programFacts) {
   return split
 }
 
-/** An open function the module also calls by name is two functions: the open one, and the
- *  module's own copy. A function is open where callers nobody lists reach it (func-exports.js
- *  isOpen): the host, through an export; any code, through its value (`keep = [f]`, `{ f }`,
- *  `xs.map(f)`). One body served both, so the unlisted callers' arguments, which may be
- *  anything, were every caller's: `fib(n - 1)` passed a number to a parameter that had to take
- *  a string, a kernel a second export calls had no typed slot, an object a caller made was of
- *  any kind in `step(p, dt)`, and each call by name ran the path the open door needs. The
- *  calls by name, which are all listed, go to a copy (`<name>$own`, its calls of itself too);
- *  nothing calls the open function by name after, so the open door's contracts are its own,
- *  and the copy is typed by the module's calls alone. The open function keeps the name the
- *  export and the value hold: its identity (`f === keep[0]`), the members a namespace reads
- *  through that name, and a value of itself its body takes (`xs.map(f)` inside `f`, the
- *  copy's too, names the open one).
- *  Split where that tells something: a parameter the body uses as an array, or one every call
- *  by name hands a typed array or an object, or a number where the body's own uses do not
- *  already make it one. Not a function with a rest parameter, a raw one, or one whose result
- *  is modeled or answered at its call (`copyable`). Every level splits, the level off and the
- *  size tier among them: the export's contracts are what the host may hand it, which must not
- *  turn on the level, and a held function's copy is the body its calls by name had before it
- *  was held, which no level trades away.
- *  The two doors split at two points (`held`). A held function's calls go to its copy ahead of
- *  the inliners, which then decide them as any internal function's: the bar they keep for a
- *  held function (plan/inline.js, a body the value keeps) is the open one's. An export's go
- *  after the inliners, which decide its calls by the export's own rule (its one caller
- *  spliced; a kernel several call kept whole), and splice into its body the helpers it calls
- *  before the copy copies them (before, the copy's calls of them were sites more, and each
- *  stayed a call). A function both held and exported goes with the export. */
-export function splitHostEntries(programFacts, held = false) {
+/** An export the module also calls is two functions: the host's, and the module's own copy.
+ *  One body served both, so the host's arguments, which may be anything, were every caller's:
+ *  `fib(n - 1)` passed a number to a parameter that had to take a string, a kernel a second
+ *  export calls had no typed slot, and each inside call ran the path the host's needs. The
+ *  module's calls go to a copy (`<name>$own`, its calls of itself too); nothing inside the
+ *  module calls the export after, so the boundary's contracts are its own, and the copy is
+ *  typed by the module's calls alone. Split where that tells something: a parameter the body
+ *  uses as an array, or one every inside call hands a typed array, or a number where the
+ *  body's own uses do not already make it one. Not one with a rest parameter. Every level
+ *  splits, the level off and the size tier among them: the export's contracts are what the
+ *  host may hand it, which must not turn on the level.
+ *  A function taken as a value is open too (func-exports.js isOpen), its callers as unlisted
+ *  as the host, but it is not split here, nor is an export the program also takes as a value:
+ *  what a value's callers hand it is no contract a boundary settles, the open body takes it
+ *  as it comes at every level, and the copy its calls by name go to decides only what those
+ *  calls cost. That copy is the worlds' (`splitHostWorld`), ahead of the inliners, made where
+ *  the level trades bytes for speed. */
+export function splitHostEntries(programFacts) {
   // (the plan asks this of the facts as first collected: the names taken as values, no index of the program
   // yet, so no call the census makes up for a table of functions, which names no site to send elsewhere)
-  const { callSites, paramReps } = programFacts, taken = programFacts.addressTakenNames
+  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
   const sitesOf = new Map()
   for (const cs of callSites) {
     const list = sitesOf.get(cs.callee)
@@ -559,21 +549,15 @@ export function splitHostEntries(programFacts, held = false) {
   }
   let split = false
   for (const func of ctx.funcs.list.slice()) {
-    if (!isOpen(func, taken) || held && isExported(func) || !copyable(func) || !func.sig.params.length) continue
+    if (!isExported(func) || func.raw || !func.body || func.rest || addressTaken?.has(func.name) || !func.sig.params.length) continue
     const sites = sitesOf.get(func.name)
     if (!sites) continue
     const names = func.sig.params.map(q => q.name), body = frameNode(func), own = ctx.summary.at(func.sig)
     // (a parameter the body's own uses make a number is one at the boundary already: the host's
     // value is converted there, and the module's calls tell nothing more)
-    // (the calls of other functions, where there are any: the function's calls of itself are the copy's after,
-    // handing on what the copy is handed, which the open body's view reads as anything: `depth(t.l)`)
-    const outside = sites.filter(cs => cs.callerFunc !== func), asked = outside.length ? outside : sites
-    const kindAt = (cs, k) => cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
-    const given = (k, tag) => asked.every(cs => { const kind = kindAt(cs, k); return kind != null && tagOf(kind) === tag && !isNullable(kind) })
-    // (an object may be missing: a test of it decides, and a read past the test is of its layout)
+    const given = (k, tag) => sites.every(cs => { const kind = ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k]); return kind != null && tagOf(kind) === tag && !isNullable(kind) })
     const told = func.sig.params.some((p, k) => p.type === 'f64' && func.defaults?.[p.name] == null && (
       paramArrayLike(body, p.name, new Set(), names, func.sig) != null || given(k, K.TYPED) ||
-      asked.every(cs => { const kind = kindAt(cs, k); return kind != null && tagOf(core(kind)) === K.OBJECT }) ||
       given(k, K.NUMBER) && !own.numericDemand(p.name) && !paramAllUsesNumeric(body, p.name)))
     if (!told) continue
     // the module's calls go to the copy, the copy's calls of the function among them
@@ -592,19 +576,28 @@ export function splitHostEntries(programFacts, held = false) {
  *  module's own code calls those functions too, one body held the join of both: a helper the
  *  export hands the host's array and a second export hands an array of numbers read each
  *  element behind a test of what it holds, in the module's calls as in the host's, and the two
- *  arrays were one cell to the summary from then on. A function both worlds reach is two. Of a
- *  root, the module's calls go to a copy (`<name>$own`) and the host keeps the name; of any
- *  other function, the calls of the host's world go to a copy (`<name>$host`) and the module
- *  keeps the original. The host's world is the roots, the functions they alone reach and the
- *  `$host` copies; a call there of a root stays a call of the root, which takes anything
- *  (splitHostEntries, after the inliners, sends it to a copy where the root's contract asks).
+ *  arrays were one cell to the summary from then on, and a held `step(p, dt)` read an object
+ *  its caller made as a value of any kind. A function both worlds reach is two. Of a root, the
+ *  module's calls go to a copy (`<name>$own`) and the open door keeps the name: the export's,
+ *  and the value's, with its identity (`f === keep[0]`), the members a namespace reads through
+ *  that name, and a value of itself a body takes (`xs.map(f)` inside `f`, the copy's too, names
+ *  the open one). A copy splits neither a member nor `this`: a member is read through the name, or
+ *  is a module global already (flattenFuncNamespaces, ahead of here), and no function a name
+ *  holds reads `this` (prepare refuses it outside a method; a method of an object literal is a
+ *  closure, no name's). Of any other function, the calls of the host's world go to a copy
+ *  (`<name>$host`) and the module keeps the original. The host's world is the roots, the
+ *  functions they alone reach and the `$host` copies; a call there of a root stays a call of
+ *  the root, which takes anything (splitHostEntries, after the inliners, sends an export's to
+ *  a copy where its contract asks).
  *  The module's functions are then called by the module alone, each the function the program
  *  would have with no host: ahead of the inliners, which count a function's sites, and a copy
  *  stands where its function does, so the passes that walk the functions in order meet a
  *  world's as the source wrote them.
  *  What the two worlds still share is the module's state: a scratch array both write holds
  *  what the host's world stores there.
- *  A copy more is bytes, made where the level trades them for speed (`splitHostWorld`). */
+ *  A copy more is bytes, made where the level trades them for speed (`splitHostWorld`): at the
+ *  size tier a held function's copy was its body twice where the open body already reads its
+ *  arguments as anything (three's Quaternion.slerpFlat, 2,886 bytes of threeanim's 65,974). */
 export function splitHostWorld(programFacts) {
   const { callSites, paramReps } = programFacts, taken = programFacts.addressTakenNames
   // A root: an open function with a parameter its body reads that the summary holds no Number. Not one

@@ -787,10 +787,12 @@ test('call boundary: the helpers an export shares with the module are the module
 // A function held as a value that the module also calls by name is open, as an export is
 // (func-exports.js isOpen): callers nobody lists reach it through the value. One body served
 // both, so `step(p, 0.01)` read an object its caller made as a value of any kind, twelve times
-// slower, and what `check(o)` returned was of no kind to the code that called it by name. The
-// calls by name go to a copy of its own ahead of the inliners (narrow/param-abi.js
-// splitHostEntries, `held`), which no value names: typed by those calls, and spliced or kept by
-// the inliners as any internal function is. The value keeps the open function.
+// slower, and what `check(o)` returned was of no kind to the code that called it by name. It is
+// a root of the worlds' split (narrow/param-abi.js splitHostWorld): the module's calls go to a
+// copy of its own ahead of the inliners, which no value names, typed by those calls and spliced
+// or kept by the inliners as any internal function is; the value keeps the open function. A copy
+// is bytes, made where the level trades them for speed: the level off, level 1 and the size tier
+// keep one body.
 const DYN = /call \$__(dyn_|to_num|add_slow|str_concat|ext_|is_str_key)\w*/
 const heldKernels = {
   'an object its caller made': [`const step = (p, dt) => { p.x += p.vx * dt; if (p.x > 1 || p.x < 0) p.vx = -p.vx; return p.x }
@@ -807,10 +809,11 @@ export const f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += fib(i % 12
 export const keep = [check]
 export const f = (x) => { const o = check(x > 0 ? { g: x } : null); return (o.g ?? 1) + 1 }`, 'check', [2]],
 }
+const copies = (optimize) => optimize !== 0 && optimize !== 1 && optimize !== 'size'
 test('call boundary: a function held as a value, called by name, is called as a typed copy of its own', () => {
   for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) for (const [label, [src, name, args]] of Object.entries(heldKernels)) {
     is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${label}, ${optimize}`)
-    if (optimize === 0 || optimize === 1) continue
+    if (!copies(optimize)) continue
     // the caller, and each function of the program it calls, reads nothing as a value of any kind
     const wat = compile(src, { wat: true, optimize }), seen = new Set(), todo = ['f']
     while (todo.length) {
@@ -821,6 +824,26 @@ test('call boundary: a function held as a value, called by name, is called as a 
     ok(!seen.has(name), `${label}, ${optimize}: the call by name is no call of the held ${name}`)
     // (ahead of the inliners: a copy that tells the caller what it returns is spliced where an internal function is)
     if (name === 'check') ok(!seen.has('check$own'), `${label}, ${optimize}: the copy is spliced into its caller`)
+  }
+  // A constructor that calls a held `check(o)`: the copy is the constructor's to splice before what it
+  // stores is weighed, so the barriers on its stores and the frames its callers hand on are the unheld
+  // program's. (With one body, what `check` returned was of no kind: a barrier on each store, a frame
+  // handed on at each call, 77 functions where 15.)
+  const cls = `const check = (o) => o == null ? {} : o
+export const keep = [check]
+class Node { constructor(ctx, n) { this.ctx = ctx; this.n = n } tick() { return this.n } }
+class Gain extends Node {
+  constructor(ctx, o) { o = check(o); super(ctx, 1); this.g = o.g ?? 1; this.buf = new Float32Array(8) }
+  tick() { let s = super.tick(); for (let i = 0; i < 8; i++) { this.buf[i] = i * this.g; s += this.buf[i] }; return s }
+}
+export let f = () => new Gain({ sr: 44100 }, { g: 0.5 }).tick()
+export let g = () => new Gain({ sr: 48000 }).tick()`
+  const bare = cls.replace('export const keep = [check]\n', ''), held = /\(func \$(__durable_obj_snap|__esc_val|__frame_give|__frame_outer)\b/g
+  const machinery = (src, optimize) => [...String(compile(src, { wat: true, optimize })).matchAll(held)].map(m => m[1]).sort().join(' ')
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const got = jz(cls, { optimize }).exports, want = oracle(cls)
+    is([got.f(), got.g()], [want.f(), want.g()], `a constructor that calls a held check, ${optimize}`)
+    if (copies(optimize)) is(machinery(cls, optimize), machinery(bare, optimize), `a constructor that calls a held check, ${optimize}: what it stores is kept as where nothing holds check`)
   }
 })
 
@@ -873,10 +896,10 @@ export const run = (n) => o.get({ v: n }) + o.get({ v: 1 }) + keep[0].call({ x: 
 }
 test('call boundary: a held function\'s value is the open function, whatever calls it', () => {
   for (const [label, [src, name, calls]] of Object.entries(heldPrograms)) {
-    // (each program's calls by name reach a copy: the level off splices nothing, so the copy stands as made.
-    // A method of an object literal is a closure, no function a name holds, and `this` outside a method is
-    // refused: no copy of a named function reads it)
-    if (name) ok(compile(src, { wat: true, optimize: 0 }).includes(`(func $${name}$own`), `${label}: the calls by name go to a copy`)
+    // (each program's calls by name reach a copy, which stands as made with nothing spliced. A method of an
+    // object literal is a closure, no function a name holds, and `this` outside a method is refused: no copy
+    // of a named function reads it)
+    if (name) ok(new RegExp(`\\(func \\$${name}\\$(own|host)\\b`).test(compile(src, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } })), `${label}: the calls by name go to a copy`)
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
       const got = jz(src, { optimize }).exports, want = oracle(src)
       for (const [fn, ...args] of calls) is(got[fn](...args), want[fn](...args), `${label}, ${optimize}: ${fn}(${args.join(', ')})`)
