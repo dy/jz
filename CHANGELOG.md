@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A value read from an array at a constant index is read where it is used, past stores to other constant indices of the same array: three.js's `multiplyMatrices` over ten thousand matrices takes 0.91 to 0.94 of the time on x64.
+- `(i & m) === v ? a : list[i - 1]` reads `list[i - 1]` without a bounds test: a test of a counter's bit field bounds the counter on each arm.
 - A hole of an array (an elision, a count left unfilled, an index past the end) reads `undefined` wherever the read lands: a field read or a store through it throws as in JS, a Boolean array's hole is no `false`, a Number array's is no `NaN`, and `Number.isNaN` of it is `false`.
 - A function that returns an array literal with a hole returns the hole: `forEach`, `map`, `indexOf` and `for…in` pass it by.
 - `for (k in expr)` enumerates nothing where `expr` gives `null` or `undefined`, whatever the expression (a member, a call, an element, an assignment): it threw.

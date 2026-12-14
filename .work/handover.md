@@ -2795,3 +2795,25 @@ population when watr is published. The bench gate under an hour (T/msg/brief-gat
 what this landing left: an arm the summary holds dead is not emitted, and what follows a throw is
 cut; a spread and a rest of a value of two shapes with an accessor; for-in's null as its key
 list's own rule. The canon on the escaping arm. The tail's order (S8, not ruled).
+
+## Branches of the land-n2 landing (2026-12-14)
+
+```
+de08be191 n2       a load read by several statements is read just ahead of the first, past stores a
+                   literal element index keeps apart; a test of a counter's bit field bounds the
+                   counter on each arm. An agent's two commits. Pushed as origin/probe/x/n2.
+                   Deleted with its worktree after the landing.
+          n3       an agent's, on this landing (brief T/msg/brief-n3.md): stdlib-gamma, stdlib-pow
+                   and fabrik against c-wasm and rust-wasm on x64 (1.17, 1.13 and 1.10 to 1.14 on
+                   the Xeon 8573C at 62aaf700a).
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: n3's hand-back. The wasm class on x64 as the weekly dataset and two probes read it at
+62aaf700a: polytri (an open exception), mapobj, mapint and dict against c-wasm and zig-wasm (the
+hash maps), threescene on two Xeons (object layout bytes), stdlib-gamma, stdlib-pow, fabrik (n3).
+Then what land-pop1 left: an arm the summary holds dead is not emitted, and what follows a throw
+is cut; a spread and a rest of a value of two shapes with an accessor; for-in's null as its key
+list's own rule; README's "No holes". vac1 and the tuple population when watr is published. The
+bench gate under an hour (T/msg/brief-gate.md). The tail's order (S8, not ruled).

@@ -9917,6 +9917,47 @@ Ten commits on `4d7f59401` (land-nan1's `28e8b5a84` under its contact's record a
 - **README's "No holes" is stale**: it says an elision and a write past the end fill the gap with `undefined` that `1 in a`, `Object.keys` and `forEach` see. Main holds holes: 131 answers of 20 forms (a literal, a store past the end, a length written, `new Array(n)`, `delete`, a copy, a sort, a run-time key under `in` and `Object.hasOwn`) agree with Node at every level. test/key-population.js leaves `in` of an array with a hole out citing that line. The line goes when that population holds the form.
 - The new population files are weighed by their bytes until `--costs` times them.
 
+## The land-n2 landing: a load read where it is used, past stores a literal index keeps apart; a bit field's test bounds its counter (2026-12-14)
+
+Two commits on `4cf5a6812` (land-pop1's `62aaf700a` under its contact's record), an agent's (Opus 5.5, brief `brief-n2`, 2 h 42 m), read whole by the integrator, rebased, and hashed and timed again by the integrator: `aeefe87b8`, `de08be191`. The case is `threescene` (three.js's `Matrix4.compose` and `multiplyMatrices` over ten thousand instances), which trailed rust-wasm and c-wasm on every machine and which no exception covers.
+
+### What was found
+
+- **Where the time went** (the agent's table, each cause a hand-edited WAT pair timed in alternating processes): three.js reads all sixteen elements of each operand, then writes the result, and jz kept that order: every operand element read early and held across the whole product, spilled. Worth 0.906 of the time on the M4 by hand, 0.864 on the EPYC 9V74, 0.986 on the Xeon 6975P-C. The parent's bounds test and the loop's slow copy: 0.982 by hand on the M4. The pooled float constants (a `global.get` each): 0.983 on the M4, not done, not measured on x64. The parent's nullish test: nothing.
+- **What the brief had wrong** (the integrator's): main's hot loop had no missing-value test and no NaN canonicalization; the load order is no 1 to 2.5% on x64 but up to 13.6%; and "not a cache effect" is false on Intel at the case's ten thousand nodes.
+- **The Intel term is bytes per node.** On the Xeons, once the working set is past L2, frame time follows the bytes a node takes: with 64 unused bytes left after every allocation (an experiment on the probe branch alone) threescene takes 1.67 times main's time on the 6975P-C and 1.37 to 1.38 on the 8573C, 1.02 to 1.04 on the EPYC 7763 and 9V45. jz touches about 520 bytes a node (five objects and two arrays, a 16-byte header each, two elements pointers), Rust about 336.
+
+### What landed
+
+- **A load that several statements read is read just ahead of the first** (`aeefe87b8`, optimize/early-stores.js `sink`), in every function, once the move crosses a store, and never between two stores of adjacent slots. What lets it cross: an element load or store at a literal index of a plain array is marked `e<cell>@<k>` (ir/mem-alias.js `markElem`, `literalIndex`; module/array.js and compile/emit-assign.js pass the index), and two different literal indices of one cell do not meet (optimize/address.js `marksMeet`; the numbering's per-kind probe asks it). No run-time test of distinctness: the same index of one cell still meets, and an index that is no literal meets every one.
+- **A test of a counter's bit field bounds the counter on each arm** (`de08be191`, compile/flow-types.js `refineBitField`): for `(x & M) === V` over a signed word whose hull holds at most 65,536 values, each arm takes the least and the greatest value of the hull that comes out so. `(i & 7) === 0 ? root : list[i - 1]` reads `list[i - 1]` with `i` at 1 or more: no bounds test, no slow copy of the loop.
+
+### What it gives and costs
+
+- 3 builds of 278 move (the integrator's hash against main; the agent's list agrees): threescene speed −1,321 (125,478 to 124,157: −40 the load's place, −1,281 the bit field's rule), size −18; threecull speed −32. No example build moves.
+- x64, the integrator's bench-probes of 7 rounds at `a56b5783e` (`de08be191` after the rebase below) against `62aaf700a`, threescene: 49221369006 (EPYC 7763) 0.918 of main's time, jz over rust-wasm 0.994, over c-wasm 0.879; 49221378637 (Xeon Platinum 8573C) 0.910, 1.062, 0.996; 49221388534 (EPYC 9V45) 0.940, 0.997, 0.967. threecull in the same runs: 1.000, 0.997, 0.999 of main's time. Against V8: threescene 0.434, 0.577, 0.420.
+- The agent's runs (its report, before the rebase, at `15f012829` against `28e8b5a84`): EPYC 7763 0.918 to 0.920 (rust 0.989 to 0.991), 9V74 0.879 to 0.880 (0.967 to 0.973), 9V45 0.942 to 0.952 (0.989 to 1.002), Xeon 6975P-C 0.984 (1.205), 6973P-C 0.997 (1.206); the M4 0.894 (0.950, c 0.958). So within the tie on AMD, the 8573C and the M4, leading on most; past it on the Xeon 6975P-C and 6973P-C, by what the bytes a node takes cost there.
+- **The bit field's rule alone costs threescene on Zen 3**: three probes of the integrator's at `a56b5783e` against `eeaba9183` (`aeefe87b8` after the rebase), all on the EPYC 7763 (49224295395, 49224305112, 49224314970): 1.029, 1.028, 1.030 of the time without it, every round between 1.022 and 1.038. The agent's: 1.025 to 1.032 there, 1.018 on the 9V74, 1.002 on the 9V45, 0.991 on the Xeon 6973P-C, 0.988 on the 8573C; and on the rule's own kernel (bench/_loops/product.mjs, a chain of products) 0.81 on the 6975P-C, 0.98 on the 9V74 and 9V45. The two modules' loops hold the same operators less one compare and its branch, the load of `world[i]` ahead of the parent's choice: the cause is not known. The rule stands for what it proves; threescene with it leads rust-wasm on that machine by under 1%, where 3 to 4% without.
+
+### The check
+
+- Every check below ran before the rebase over land-pop1's contact (three commits that move bench/heldout.json alone), on the commits as they were: `eeaba9183` is `aeefe87b8` here and `a56b5783e` is `de08be191`, the head landed.
+- The whole core on `a56b5783e`: 8,201 tests, 8,201 pass. Listings: none moved.
+- The landing check on `a56b5783e` against main `62aaf700a`: green, 16.8 minutes (1,006 s of wall, 4,490 CPU s; the owner's quarter of an hour is a target): lint, the file audit, the quick tier at the default level and at level 3 armed, the touched files (fixed-length, mem-alias) under the sweep of levels and under WASI, bench bytes 2 of 105 cases moved, size 2,669,710 to 2,669,692, speed 5,935,840 to 5,934,487.
+- The integrator's own program against the marks (T/adv/alias-literal-index.js, 14 exports: a product whose elements are all read and then stored, with the result one operand, the other, or both; a chain; transposes, rotations and swaps by literal index): 98 of 98 answers Node's at seven levels, at `a56b5783e`. Read of the diff: marks only on plain arrays, the same literal index of one cell meets, every carry site keeps the address it had.
+- The agent's report, not the integrator's runs: the IR test and the pin of test/mem-alias.js fail with either half of the first commit out, the pin of test/fixed-length.js with the rule's call out (8 rows, three of which must keep their test); the quick tier at level 3 armed 1,277; `test:three` 7 pass; `test:self` 89 of 89; compile time over nine cases in four alternating rounds 154.0 s against main's 154.25 (taken under load).
+- The probe branch's battery at `a56b5783e`: test 49221370081 red in `claims` alone (33 of 34 jobs: the reference dataset's age, as main), self-compile 49221370114, test262 49221370065 and examples-perf 49221370091 green; its bench gate cancelled.
+- land-pop1's contact: run 49221235323 against land-nan1's 49181161103: 29 of 29 programs ok, one build moved (awfy's bounce, 18,224 to 17,930 bytes); jz's time over V8's, awfy 1.672 over 14 (was 1.670), clbg 0.610 over 9 (0.609), clbg-2 2.795 over 6 (2.788).
+- Main's battery at `62aaf700a`: test 49221236760 red in `claims` alone (33 of 34 jobs), self-compile 49221236816, test262 49221236683, examples-perf 49221236735 and pages 49221236723 green. The push bench gate 49221236640 had not ended when this was written.
+
+### Found and not fixed
+
+- **Object layout bytes**, the whole of the Intel term above, for any program that streams many small objects or fixed-length arrays over a working set past L2: a header-free object for a layout nothing deletes from or adds to, a fixed-length array held in its owner's fields, a constant field held by the layout. Where it would live: the object and array ABI (layout.js, `__alloc_hdr`). A prediction from the padding's slope, not a measurement: about 144 of 520 bytes a node, most of the 1.13 to 1.21.
+- The bit field's rule on Zen 3 and Zen 4, above: 2 to 3% of threescene, cause unknown.
+- The pooled float constants on x64 (0.983 on the M4); a canonicalized load (a select of a tee) is not sunk; neither measured on x64.
+- On the Xeon 6975P-C the process times of one build fall in two modes (about 3,590 and 3,790 µs), under `--single-threaded` too: where the instances fall in a working set past L2, or code alignment; not proven.
+- munsell against c-wasm-fast (1.130 on the Xeon 6975P-C) was not started.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
