@@ -10,7 +10,7 @@
  * @module prepare/state
  */
 
-import { ctx, registerResetHook } from '../ctx.js'
+import { ctx, modOf, registerResetHook } from '../ctx.js'
 import { TIMER_NAMES, HOST_GLOBALS, CTORS } from '../autoload.js'
 import { STD_GLOBALS } from '../std/index.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
@@ -263,6 +263,15 @@ export const hostGlobalName = (name) => typeof name === 'string' && !!ctx.transf
  *  or the namespace whose module it names (`math` is Math). */
 export const builtinGlobalOf = key => GLOBAL_TYPEOF[key] ? key
   : Object.keys(GLOBALS).find(n => GLOBALS[n] === key && GLOBAL_TYPEOF[n] === 'object') ?? null
+
+/** The name a scope key holds: a module's key (ctx.js modKey) the builtin its module serves
+ *  (`@math` → Math; null for a module no builtin names), any other key itself. */
+export const heldName = key => { const mod = modOf(key); return mod == null ? key : builtinGlobalOf(mod) }
+
+/** Why a builtin jz resolves at compile time is no value. */
+export const builtinValueMessage = (name, namespace = GLOBAL_TYPEOF[name] === 'object') => namespace
+  ? `'${name}' as a value is not supported: jz resolves a builtin namespace at compile time and holds no object for it; call or read its members in place`
+  : `'${name}' as a value is not supported: jz resolves a builtin function or constructor where it is called and holds no function object for it; wrap the call in an arrow`
 
 // --- Builtin-namespace member aliasing --------------------------------------
 // `let/const name = NS.member` (`let sin = Math.sin`) and destructuring

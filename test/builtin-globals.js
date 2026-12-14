@@ -7,6 +7,7 @@ import test from 'tst'
 import { is, throws } from 'tst/assert.js'
 import { levels, onWasi } from './_matrix.js'
 import { oracle, jz } from './util.js'
+import { STDLIB, hasModule } from '../src/autoload.js'
 
 const agree = (cases, sweep = levels(0, 2, 3)) => {
   for (const [name, src, ...args] of cases) for (const optimize of sweep)
@@ -94,6 +95,21 @@ test('builtin globals: a binding of a builtin\'s own name still shadows it besid
   ['a held parseInt', `const P = parseInt\nexport let f = (s) => P(s, 8)`, '17'],
 ], SWEEP))
 
+// A module's key is `@math` (src/ctx.js modKey), a spelling no binding has: an object
+// of the program named as any module, its destructure and its members are the object's,
+// and an alias of a namespace is the namespace beside a binding of its module's name.
+const MODULE_NAMES = [...STDLIB, 'Number', 'Array', 'Object', 'Map', 'Symbol', 'JSON', 'Date', 'BigInt', 'Error',
+  'TextEncoder', 'TextDecoder', 'Atomics', 'performance', 'f32x4', 'i32x4', 'f64x2', 'v128'].filter(hasModule)
+
+test('builtin globals: an object named as a module is the object, destructured too', () => agree(
+  MODULE_NAMES.map(m => [`object ${m}`, `const ${m} = { sqrt: 5, PI: 2 }\nconst { sqrt } = ${m}\nexport let f = (x) => [${m}.sqrt, sqrt, ${m}.PI + x].join('|')`, 1]), SWEEP))
+
+test('builtin globals: a namespace alias is the namespace beside a binding of its module\'s name', () => agree([
+  ['an alias of Math beside a function math', `const M = Math\nfunction math(x) { return -x * x }\nexport let f = (x) => [M.sqrt(x), M.max(x, 2), M.PI, math(x)].join('|')`, 16],
+  ['an alias of JSON beside an object json', `const J = JSON\nconst json = { stringify: 1 }\nexport let f = (x) => [J.stringify([x]), json.stringify].join('|')`, 16],
+  ['a destructure of Math beside a variable math', `const { sqrt, max } = Math\nlet math = 3\nexport let f = (x) => [sqrt(x), max(x, math)].join('|')`, 16],
+], SWEEP))
+
 test('builtin globals: a held callable alias calls the builtin', () => agree([
   ['local parseInt', `export let f = () => { const P = parseInt; return P('12') }`],
   ['module parseInt', `const P = parseInt; export let f = () => P('12', 8)`],
@@ -120,6 +136,10 @@ test('builtin globals: unsupported value uses are rejected naming it', () => {
     ['Math', `let g = (m) => m.sqrt(9)\nexport let f = () => g(Math)`],
     ['Math', `export let f = () => [Math].length`],
     ['Math', `export let f = () => { const M = Math; return [M].length }`],
+    // a binding spelled as the namespace's module is another binding
+    ['Math', `let math = [1, 2, 3]\nlet g = (m) => m.sqrt(9)\nexport let f = () => g(Math) + math.length`],
+    ['Math', `const math = { sqrt: (x) => x }\nexport let f = () => [Math].length + math.sqrt(1)`],
+    ['JSON', `let json = 1\nlet g = (j) => j.stringify(1)\nexport let f = () => g(JSON) + json`],
     ['JSON', `export let f = () => JSON === JSON`],
     ['console', `export let f = () => [console].length`],
     ['Map', `let g = (c) => new c()\nexport let f = () => g(Map)`],

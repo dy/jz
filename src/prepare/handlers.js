@@ -21,7 +21,7 @@
  */
 
 import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
-import { addSource, ctx, declGlobal, emitArity, err, here, holds, scopeKey, setFeature, warn } from '../ctx.js'
+import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
 import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, ACCESSOR_GET, ACCESSOR_SET, accessorOf, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, refsName, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
@@ -45,7 +45,7 @@ import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, fol
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
 import { bindingNames, blockDeclNames, bodyCapturesName, collectLoopDeclNames, declareGlobal, inlineArrayLen, isDeclared, markLoopLocal, mintForScope, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope, withLoopLocalNames } from './scope.js'
-import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, loopLocalNames, mutatedArrayNames, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, hostGlobalName } from './state.js'
+import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, loopLocalNames, mutatedArrayNames, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
 
 
 // Avoid materializing `node.slice(1)` at every recursive dispatch. Nearly all
@@ -258,7 +258,7 @@ function prepNode(node) {
       // (or a leaked private name). Reject with intent, not "not in scope".
       if (node[0] === '#') err(`private name '${node}' not supported — jz has no class-based private fields (no #field declarations, no #field in obj brand checks); use a plain property with a naming convention instead, e.g. this._${node.slice(1)}`)
       // Block locals shadow module imports/globals, even when the local keeps the same name.
-      if (scopes.length && isDeclared(node)) return sourceBuiltin(resolveScope(node))
+      if (scopes.length && isDeclared(node)) return sourceBuiltin(keyValue(resolveScope(node), node))
       // A user top-level binding (`let Math = …`) shadows a same-named builtin
       // namespace seeded into the scope chain (`Math → math`). Resolve to the
       // user global, not the builtin. (Mangled globals drop their original name
@@ -284,8 +284,9 @@ function prepNode(node) {
       // A function of the target named bare (`parseInt`, `isNaN`) is that function, not the
       // module that serves it (the chain seeds the module for the call's sake).
       if (!shadowsBuiltin(node) && namesTargetFn(node)) return node
-      // Cross-module import: mangled name (e.g. __util_js$clone)
-      if (resolved && resolved !== node) return resolved
+      // Cross-module import: mangled name (e.g. __util_js$clone); a namespace alias, the
+      // builtin it holds. A builtin's own seed leaves the name as written (below).
+      if (bound != null && bound !== node) return keyValue(bound, node)
       // A name nothing of the program declares: the host's global of that name
       if (!resolved && hostFree(node)) return hostGlobalNode(node)
       // a name the module may declare further on, read as a variable here: a declaration
@@ -463,15 +464,9 @@ const handlers = {
       // `({sqrt, abs} = Math)` — see namespaceMemberAssigns. Checked ahead of the
       // generic runtime-destructure path below, which has no way to read a
       // property off a namespace that isn't a real heap object.
-      if (lhs[0] === '{}' && typeof rhs === 'string' && !shadowsBuiltin(rhs)) {
-        const mod = scopeKey(rhs)
-        // `mod !== rhs` excludes an identity self-map (an ordinary host-import
-        // alias or un-renamed binding resolves to its OWN name) — see the same
-        // guard's rationale in the '.' handler and prepDecl's namespace-value alias.
-        if (mod && mod !== rhs && !mod.includes('.') && hasModule(mod)) {
-          const assigns = namespaceMemberAssigns(lhs, rhs)
-          if (assigns) return prep([';', ...assigns])
-        }
+      if (lhs[0] === '{}' && namespaceNamed(rhs)) {
+        const assigns = namespaceMemberAssigns(lhs, rhs)
+        if (assigns) return prep([';', ...assigns])
       }
 
       const normed = typeof rhs === 'string' ? prep(rhs) : rhs
@@ -793,8 +788,8 @@ const handlers = {
         ctx.scope.chain[alias || name] = key
       }
 
-      if (typeof remaining === 'string') { ctx.scope.chain[remaining] = mod; return null }
-      if (Array.isArray(remaining) && remaining[0] === 'as' && remaining[1] === '*') { ctx.scope.chain[remaining[2]] = mod; return null }
+      if (typeof remaining === 'string') { ctx.scope.chain[remaining] = modKey(mod); return null }
+      if (Array.isArray(remaining) && remaining[0] === 'as' && remaining[1] === '*') { ctx.scope.chain[remaining[2]] = modKey(mod); return null }
 
       if (Array.isArray(remaining) && remaining[0] === '{}') {
         const inner = remaining[1]
@@ -1768,8 +1763,9 @@ const handlers = {
       return node
     }
 
-    const mod = scopeKey(name)
-    if (typeof name === 'string' && mod && mod !== name && hasModule(mod)) includeModule(mod)
+    // (another module than the constructor's own, `TypeError`'s Error, comes in here)
+    const mod = modOf(scopeKey(name))
+    if (mod && mod !== name && hasModule(mod)) includeModule(mod)
     // Unknown or shadowed constructor: route through normal call preparation so
     // host-import ABI boxing and local resolution are preserved. jzify already
     // strips `new` from known safe constructors.
@@ -1891,8 +1887,8 @@ function builtinGlobalNamed(x) {
   const local = scopes.length && isDeclared(x)
   if (!local && (ctx.scope.userGlobals?.has?.(x) || ctx.module.namespaces?.[x])) return null
   if (!local && ctx.scope.chain[x] == null && GLOBAL_TYPEOF[x]) return shadowsBuiltin(x) ? null : x
-  const key = local ? resolveScope(x) : scopeKey(x)
-  return typeof key === 'string' && key !== x && hasModule(key) ? builtinGlobalOf(key) : null
+  const mod = modOf(local ? resolveScope(x) : scopeKey(x))
+  return mod && hasModule(mod) ? builtinGlobalOf(mod) : null
 }
 // Constant fold typeof for builtin globals and their members (e.g. Math.exp). prep(x) resolves Math.exp → 'math.exp'.
 const staticTypeofString = (x) => staticTypeofNamed(x) ?? preparedTypeof(x, prep(x))
@@ -2287,11 +2283,32 @@ const namesTargetFn = (name) => {
   return emitArity(ctx.core.emit[name], name) > 0
 }
 
+/** The builtin namespace a bare name stands for (`Math`, `Number`, `M` after `const M =
+ *  Math`), or null: for a binding of the program, which no module's key ever is, and for a
+ *  builtin function (`parseInt`, whose seed names the module serving it too). */
+const namespaceNamed = (name) => {
+  if (typeof name !== 'string' || shadowsBuiltin(name)) return null
+  if (ctx.scope.chain[name] == null && !(scopes.length && isDeclared(name)) && (BUILTIN_FNS.has(name) || namesTargetFn(name))) return null
+  return namespaceModOf(name)
+}
+
+/** What a name holding scope key `key` reads as: the key, or for a module's key the builtin
+ *  its module serves (`const M = Math`: `M` reads as `Math`, which jz holds no value of). A
+ *  module no builtin names (`import * as n from 'number'`) stands as no value at all. */
+const keyValue = (key, name) => {
+  const held = heldName(key)
+  if (held == null) err(builtinValueMessage(name, true))
+  return held
+}
+
+/** The key an alias of the builtin `name` holds: its seed (`Number` → @Number), else the name. */
+const aliasKey = (name) => ctx.scope.root[name] ?? name
+
 // Constructor identity survives a constant alias even where a callable use
 // lowers to a conversion arrow. Ordinary locals keep their own binding.
 const primitiveCtorOf = name => {
   if (typeof name !== 'string') return null
-  const held = scopes.length && isDeclared(name) ? resolveScope(name) : ctx.scope.chain[name]
+  const held = heldName(scopes.length && isDeclared(name) ? resolveScope(name) : ctx.scope.chain[name])
   const ctor = PRIMITIVE_CTORS.has(held) ? held : PRIMITIVE_CTORS.has(name) ? name : null
   return ctor && !shadowsBuiltin(name) ? ctor : null
 }
@@ -2302,7 +2319,7 @@ const primitiveCtorOf = name => {
 const isTargetFnRecv = (obj) => {
   if (typeof obj === 'string') {
     if (shadowsBuiltin(obj)) return false
-    const held = scopes.length && isDeclared(obj) ? resolveScope(obj) : scopeKey(obj)
+    const held = heldName(scopes.length && isDeclared(obj) ? resolveScope(obj) : scopeKey(obj))
     return NS_CTORS.has(obj) || namesTargetFn(obj) || held !== obj && namesTargetFn(held)
   }
   if (!Array.isArray(obj) || obj[0] !== '.' || typeof obj[1] !== 'string' || typeof obj[2] !== 'string' || shadowsBuiltin(obj[1])) return false
@@ -2394,14 +2411,10 @@ function preRegisterBuiltinAliases(stmts) {
       if (Array.isArray(i) && i[0] === '=' && typeof i[1] === 'string' && Array.isArray(i[2]) && (i[2][0] === '=>' || i[2][0] === 'function')) blockFuncs.add(i[1])
   }
   const namesFunc = (name) => typeof name === 'string' && (hasFunc(name) || blockFuncs.has(name))
-  // Bare identifier `name` names an as-yet-unshadowed builtin module — null
+  // Bare identifier `name` names an as-yet-unshadowed builtin namespace — null
   // when `name` is shadowed (by this block, an outer scope, a function, or a
-  // user global) or simply isn't a known module name.
-  const builtinModOf = (name) => {
-    if (typeof name !== 'string' || blockDeclared.has(name) || shadowsBuiltin(name)) return null
-    const mod = scopeKey(name)
-    return mod && !mod.includes('.') && hasModule(mod) ? mod : null
-  }
+  // user global) or names no namespace.
+  const builtinModOf = (name) => blockDeclared.has(name) ? null : namespaceNamed(name)
   for (const stmt of stmts) {
     if (!Array.isArray(stmt) || (stmt[0] !== 'let' && stmt[0] !== 'const')) continue
     for (const i of stmt.slice(1)) {
@@ -2422,14 +2435,14 @@ function preRegisterBuiltinAliases(stmts) {
         const fn = typeof init === 'string' ? (namesFunc(init) ? init : namesFunc(ctx.scope.chain[init]) ? ctx.scope.chain[init] : null) : null
         if (fn) ctx.scope.chain[name] = fn
         const primitive = !(blockDeclared.has(init) && PRIMITIVE_CTORS.has(init)) && primitiveCtorOf(init)
-        if (!fn && primitive) registerBuiltinAlias(name, primitive)
+        if (!fn && primitive) registerBuiltinAlias(name, aliasKey(primitive))
         // A builtin namespace bound to a name (`const N = Number`, stdlib's
         // number/ctor) is the namespace: `N.NEGATIVE_INFINITY`, `new N(1)`; a
         // constant bound to a builtin alias (`const fl = floor` after
         // `const floor = Math.floor`, esbuild's `var main_default = floor`) is
         // that alias.
         const mod = fn ? null : builtinModOf(init)
-        if (mod) ctx.scope.chain[name] = mod
+        if (mod) ctx.scope.chain[name] = modKey(mod)
         const key = fn || mod || typeof init !== 'string' ? null : ctx.scope.chain[init]
         if (typeof key === 'string' && key.includes('.') && ctx.core.emit[key] != null) registerBuiltinAlias(name, key)
       }
@@ -2500,7 +2513,7 @@ function prepDecl(op, ...inits) {
     }
     let [, name, init] = i
     const primitive = op === 'const' && typeof name === 'string' && primitiveCtorOf(init)
-    if (primitive && !bindingWritten(name) && registerBuiltinAlias(name, primitive)) continue
+    if (primitive && !bindingWritten(name) && registerBuiltinAlias(name, aliasKey(primitive))) continue
     const staticStr = op === 'const' ? staticStringExpr(init) : null
     const staticArr = op === 'const' ? staticStringArrayValues(init) : null
     // A binding of a function literal holds a function in the literal's own
@@ -2509,6 +2522,42 @@ function prepDecl(op, ...inits) {
     if (typeof name === 'string' && Array.isArray(init) && init[0] === '=>') {
       const top = scopes[scopes.length - 1], key = !top ? name : top.has(name) ? top.get(name) : null
       if (key != null) funcValueNames[funcValueNames.length - 1]?.add(key)
+    }
+    // A name bound to a builtin namespace (`const M = Math`, `const N = M`) holds the
+    // namespace's key in place of storage: there is no runtime namespace object to box,
+    // and `M.sqrt` then resolves through the scope (namespaceModOf) as `Math.sqrt` does.
+    // registerBuiltinAlias scope-routes: the chain at module level, the block scope inside
+    // functions. A destructure of one (`const { sin, PI } = Math`) aliases each member.
+    const ns = namespaceNamed(init)
+    if (ns && typeof name === 'string') {
+      if (op === 'const' && bindingWritten(name)) err(`Assignment to constant '${name}' (TypeError in JS)`)
+      if (registerBuiltinAlias(name, modKey(ns))) continue
+    }
+    const aliases = ns && isDestructPattern(name) ? namespaceMemberAliases(name, ns) : null
+    if (aliases) {
+      // A written target needs storage: declare each member on its own, and
+      // the plain declaration settles alias or variable per name.
+      if (aliases.some(([target]) => bindingWritten(target))) {
+        const split = prepDecl(op, ...aliases.map(([target, key]) =>
+          ['=', target, ['.', init, key.slice(key.indexOf('.') + 1)]]))
+        if (split) rest.push(...split.slice(1))
+        continue
+      }
+      for (const [target, key] of aliases) {
+        if (registerBuiltinAlias(target, key)) continue
+        // Exported CONSTANT member (export let { PI } = Math): real storage,
+        // mirroring the normal decl path's depth-0 prefix/chain wiring; the
+        // init assignment rides `rest` into module init like any destructure.
+        declareGlobal(target)
+        let declName = target
+        if (prepState.depth === 0 && ctx.module.currentPrefix) {
+          declName = `${ctx.module.currentPrefix}$${target}`
+          ctx.scope.chain[target] = declName
+        }
+        rest.push(['=', declName, key])
+        recordGlobalRep(declName, key)
+      }
+      continue
     }
     const normed = prep(init)
 
@@ -2536,34 +2585,6 @@ function prepDecl(op, ...inits) {
         if (name in ctx.funcs.exports) ctx.funcs.exports[name] = normed
         registerFnAlias(name, normed); continue
       }
-      // `const M = Math` at module top level — a bare reference to a whole
-      // builtin namespace (no member, no dot). Same reasoning as above: there's
-      // no runtime namespace object to box, so alias `name` straight to the
-      // module name in `scope.chain` instead of declaring a real global — the
-      // existing `mod = ctx.scope.chain[obj]` check in the '.' handler (the
-      // SAME table `Math` itself resolves through) then resolves `M.sqrt`
-      // exactly like a direct `Math.sqrt` reference would, with no further
-      // changes needed there.
-      // Any depth: registerBuiltinAlias scope-routes (chain at module level, the
-      // block-scoped `scopes` stack inside functions), and the consumers — the
-      // '.' handler and resolveCallee's `.`-callee branch — resolve the receiver
-      // through the function scope FIRST (namespaceModOf below). The genuine-
-      // alias-vs-ordinary-local ambiguity is settled by the discriminator here,
-      // not at the read site: only an RHS that RESOLVED to a module name
-      // registers (an ordinary local named 'json'/'fn' never does — its RHS is
-      // a value expression, and a user shadow of the namespace makes prep
-      // resolve the RHS through the shadow instead). `normed !== name` guards
-      // the identity-self-map false positive (e.g. a cross-module host-import
-      // alias that happens to be named after a module).
-      // `!shadowsBuiltin(init)`: the RHS must be the NAMESPACE ITSELF, not a
-      // declared VALUE binding that merely resolves to a module-shaped name —
-      // `let object = {…}; let alias = object` chains normed==='object'
-      // (identity self-map through the shadow path) and must stay a value copy.
-      if (typeof normed === 'string' && normed !== name && hasModule(normed)
-          && typeof init === 'string' && !shadowsBuiltin(init)) {
-        if (op === 'const' && bindingWritten(name)) err(`Assignment to constant '${name}' (TypeError in JS)`)
-        registerBuiltinAlias(name, normed); continue
-      }
       // `const P = parseInt`, a function of the target named bare, through any names
       // (`const Q = P`): the name is that function, as an alias of a member is.
       if (typeof normed === 'string' && normed !== name && typeof init === 'string' && !shadowsBuiltin(init)
@@ -2571,38 +2592,6 @@ function prepDecl(op, ...inits) {
     }
 
     if (isDestructPattern(name)) {
-      // `let/const {a, b: c} = NS` where NS resolved (above) to a known builtin
-      // module — alias each key directly (see namespaceMemberAliases) instead
-      // of running the generic runtime object-destructure below, which has no
-      // way to read a property off a namespace that isn't a real heap object.
-      if (typeof normed === 'string' && hasModule(normed)) {
-        const aliases = namespaceMemberAliases(name, normed)
-        if (aliases) {
-          // A written target needs storage: declare each member on its own, and
-          // the plain declaration settles alias or variable per name.
-          if (aliases.some(([target]) => bindingWritten(target))) {
-            const split = prepDecl(op, ...aliases.map(([target, key]) =>
-              ['=', target, ['.', init, key.slice(key.indexOf('.') + 1)]]))
-            if (split) rest.push(...split.slice(1))
-            continue
-          }
-          for (const [target, key] of aliases) {
-            if (registerBuiltinAlias(target, key)) continue
-            // Exported CONSTANT member (export let { PI } = Math): real storage,
-            // mirroring the normal decl path's depth-0 prefix/chain wiring; the
-            // init assignment rides `rest` into module init like any destructure.
-            declareGlobal(target)
-            let declName = target
-            if (prepState.depth === 0 && ctx.module.currentPrefix) {
-              declName = `${ctx.module.currentPrefix}$${target}`
-              ctx.scope.chain[target] = declName
-            }
-            rest.push(['=', declName, key])
-            recordGlobalRep(declName, key)
-          }
-          continue
-        }
-      }
       // Register each binding both as a module global (depth 0) and in the
       // current arrow's local scope (depth ≠ 0). Without the local registration
       // the name is invisible to `isUnresolvableBareIdent`, so a later
@@ -2973,7 +2962,7 @@ function resolveCallee(callee, args) {
     const bound = local ? null : ctx.scope.chain[callee], resolved = local ? null : scopeKey(callee)
     if (local) {
       includeForCallableValue()
-      return sourceBuiltin(resolveScope(callee))
+      return sourceBuiltin(keyValue(resolveScope(callee), callee))
     }
     if (resolved?.includes('.')) return sourceBuiltin(resolved)
     if (bound && hasFunc(bound)) return bound
@@ -2981,7 +2970,8 @@ function resolveCallee(callee, args) {
     // (`var Sym = Symbol; var ctor = Sym; ctor('a')`, `var P = parseInt`): the call the
     // target names. A seed (`RangeError` → `Error`, the module that serves it) is the
     // target's own, called as written.
-    if (bound && bound !== callee && namesTargetFn(bound)) return bound
+    const held = bound && heldName(bound)
+    if (held && held !== callee && namesTargetFn(held)) return held
     // Chain-resolved VALUE GLOBAL — a default-imported factory product
     // (`export default make(...)` → module global `__dep$default`;
     // `import thing …; thing(x)` must closure-call that global, not fall
@@ -2990,12 +2980,17 @@ function resolveCallee(callee, args) {
       includeForCallableValue()
       return bound
     }
-    if (resolved && !resolved.includes('.')) {
-      if (hasModule(resolved) && !ctx.module.imports.some(i => i[3]?.[1] === `$${resolved}`)) includeModule(resolved)
+    // the module that serves a builtin (`parseFloat` → number) or that a name holds: brought in
+    const mod = modOf(resolved)
+    if (mod) {
+      if (hasModule(mod)) includeModule(mod)
+      return callee
+    }
+    if (resolved) {
       // (an alias the declaration scan bound to a function its own statement has not lifted
       // yet, `const g = () => …; const A = g` called in a function declared beside them: the
       // name is called as a variable here, an early read as below)
-      if (resolved !== callee && !hasModule(resolved)) { ctx.scope.early.add(callee); if (prepState.depth > 0) includeForCallableValue() }
+      if (resolved !== callee) { ctx.scope.early.add(callee); if (prepState.depth > 0) includeForCallableValue() }
       return callee
     }
     // the host's global function, called with no receiver

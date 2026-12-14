@@ -1395,6 +1395,27 @@ export const f = (s, x) => [g(s, x), parseFloat(s), parseInt(s), number, Math.sq
   }
 })
 
+// A module's key is `@math` (src/ctx.js modKey), a spelling no binding has: in a bundled
+// module an alias of Math beside a function `math` is Math, an object named as a module
+// destructures as the object, and so does its import.
+test('imports: an alias of Math beside a function math is Math, in a bundled module too', async () => {
+  const dep = `const number = { sqrt: 5 }
+const { sqrt } = number
+const M = Math
+function math(x) { return -x * x }
+export const g = (x) => [sqrt, number.sqrt, M.sqrt(x), M.PI, math(x)].join('|')
+export { number }`
+  const src = `import { g, number } from './dep.js'
+const { sqrt } = number
+const J = JSON
+export const f = (x) => [g(x), sqrt, J.stringify([x])].join('|')`
+  const reference = await nodeModule(src, { './dep.js': dep })
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const { f } = jz(src, { optimize, modules: { './dep.js': dep } }).exports
+    is(f(16), reference.f(16), `O${optimize}`)
+  }
+})
+
 // A module's scope is its own over the builtins (ES module scopes do not nest). Without
 // jzify an import statement brings its module in as it comes, so the module imported
 // second was prepared under the entry's import of `parseInt` and called it.

@@ -8,7 +8,7 @@
 
 import { VAL } from '../reps.js'
 import { STD_SOURCES } from '../std/index.js'
-import { ctx, err, scopeKey } from '../ctx.js'
+import { ctx, err, modOf, scopeKey } from '../ctx.js'
 import { isFuncRef } from '../ir.js'
 import { TIMER_NAMES, hasModule, includeForNamedCall, includeModule } from '../autoload.js'
 import { observeNodeFacts } from '../compile/program-facts.js'
@@ -308,8 +308,8 @@ export const INTRINSIC_CALLEES = new Set([
 // block scope; resolveScope surfaces it) ahead of the module-level chain.
 export function namespaceModOf(obj) {
   if (typeof obj !== 'string') return null
-  const key = scopes.length && isDeclared(obj) ? resolveScope(obj) : scopeKey(obj)
-  return typeof key === 'string' && !key.includes('.') && hasModule(key) ? key : null
+  const mod = modOf(scopes.length && isDeclared(obj) ? resolveScope(obj) : scopeKey(obj))
+  return mod && hasModule(mod) ? mod : null
 }
 
 /** Self-compile: pre-parsed module AST for a specifier, or undefined. Linear scan over

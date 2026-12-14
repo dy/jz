@@ -6,8 +6,8 @@
  * @module prepare/closure-lift
  */
 
-import { ctx } from '../ctx.js'
-import { hasModule, isNamedCallee } from '../autoload.js'
+import { ctx, modOf } from '../ctx.js'
+import { isNamedCallee } from '../autoload.js'
 import { REJECT_IDENTS } from '../op-policy.js'
 import { isDeclared, resolveScope } from './scope.js'
 import { CONSTANTS, F64_CONSTANTS, GLOBAL_TYPEOF, builtinMemberKey, funcLocalNames, funcValueNames, scopes } from './state.js'
@@ -25,14 +25,14 @@ export const hasFunc = name => ctx.funcs.names.has(name)
 // declared name to its local value. Mirrors the guard in
 // `foldNamespaceIntrospection`.
 // …EXCEPT a namespace alias (`const M = Math` at any depth): registerBuiltinAlias
-// maps the name to the MODULE ITSELF in the block scope — that's the namespace,
-// not a shadow of it. An ordinary local can never carry that resolution (only the
-// hasModule-gated alias branch writes module names into scope maps).
+// maps the name to the MODULE'S KEY in the block scope — that's the namespace,
+// not a shadow of it. An ordinary local can never carry that resolution (no
+// local's name is spelled as a module's key, ctx.js modKey).
 const isNamespaceAliasScoped = name => {
   if (!scopes.length || !isDeclared(name)) return false
   const key = resolveScope(name)
-  return typeof key === 'string' && key !== name &&
-    (hasModule(key) || GLOBAL_TYPEOF[key] === 'function' || isNamedCallee(key) || !!builtinMemberKey(key))
+  return modOf(key) != null || typeof key === 'string' && key !== name &&
+    (GLOBAL_TYPEOF[key] === 'function' || isNamedCallee(key) || !!builtinMemberKey(key))
 }
 export const shadowsBuiltin = name => typeof name === 'string' &&
   ((scopes.length && isDeclared(name) && !isNamespaceAliasScoped(name)) || hasFunc(name) || hasFunc(ctx.scope.chain[name]) ||

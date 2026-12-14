@@ -150,10 +150,23 @@ export function registerResetHook(fn) { RESET_HOOKS.push(fn) }
 export const derive = (parent) => Object.assign(Object.create(null), parent)
 
 /** What a bare `name` denotes at module scope: the module's own binding (`ctx.scope.chain`),
- *  else the module that serves the builtin of that name (`ctx.scope.root`, `Math` → math).
- *  A site that asks what the program bound `name` to reads `ctx.scope.chain` alone: a seed
- *  names a module, and the program may declare a name spelled as one (`let number`). */
+ *  else the module that serves the builtin of that name (`ctx.scope.root`, `Math` → @math).
+ *  A site that asks what the program bound `name` to reads `ctx.scope.chain` alone. */
 export const scopeKey = name => ctx.scope.chain[name] ?? ctx.scope.root[name]
+
+/** A scope table's value is a binding of the program (a name, maybe mangled), a builtin's
+ *  member (`math.sqrt`) or a module. A module's key is its name behind `@`, which no
+ *  identifier spells, so a binding the program names as a module (`const math = {…}`) is
+ *  never taken for it: `modKey` writes one, `modOf` reads the module back (null for any
+ *  other key). */
+export const modKey = mod => '@' + mod
+export const modOf = key => typeof key === 'string' && key.startsWith('@') ? key.slice(1) : null
+/** The root scope over `globals` (builtin name → the module that serves it). */
+const rootScope = globals => {
+  const root = Object.create(null)
+  for (const name of Object.keys(globals)) root[name] = modKey(globals[name])
+  return root
+}
 
 /** Include stdlib names for emission. */
 export const inc = (...names) => names.forEach(n => ctx.core.includes.add(n))
@@ -531,9 +544,9 @@ export function reset(proto, globals, bridge) {
     // the module being prepared: the key each of its top-level names is bound to (an import,
     // an alias, a mangled declaration), never a builtin's seed
     chain: Object.create(null),
-    // each builtin's name seeded with the module that serves it (`parseFloat` → number), the
-    // same for every module and written by none (ES module scopes do not nest): `scopeKey`
-    root: globals,
+    // each builtin's name seeded with the key of the module that serves it (`parseFloat` →
+    // @number), the same for every module and written by none (ES module scopes do not nest)
+    root: rootScope(globals),
     globals: new Map(), // name → { type, mut, init, export } records (see declGlobal)
     userGlobals: new Set(),
     // the names a body read before the module declared them (prepare: a hoisted function's
