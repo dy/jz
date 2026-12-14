@@ -4,7 +4,10 @@
 // 16 (x64) or 32 (an Apple M4) spills them; the elements of two literal indices of one array never meet, so each
 // row's four reads go just ahead of its stores (optimize/early-stores.js). The result is a third matrix, or the
 // first factor (`m.mul(m, r)`, r a rotation, so the round's values stay where they were), or a product whose
-// factor's elements were stored the statement before (compose, then multiply: twelve of them forwarded).
+// factor's elements were stored the statement before (compose, then multiply: twelve of them forwarded), or a
+// chain whose every eighth link starts from a root (`(i & 7) === 0 ? p : out[i - 1]`, the scene graph's parent:
+// the arm that reads `out[i - 1]` has `i` at 1 or more, so the read is tested against no length and the loop
+// needs no copy for one past it, src/compile/flow-types.js refineBitField).
 const at = (r, c) => c * 4 + r
 let mul = 'mul(a, b) { const ae = a.e, be = b.e, te = this.e\n'
 for (const m of ['a', 'b']) for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) mul += `const ${m}${r}${c} = ${m}e[${at(r, c)}]\n`
@@ -32,6 +35,7 @@ export let init = () => {
   kernels: {
     'into a third matrix': 'let t = 0; for (let i = 0; i < N; i++) t += out[i].mul(p, ms[i]).e[13]; return t',
     'into the first factor': 'let t = 0; for (let i = 0; i < N; i++) t += ms[i].mul(ms[i], r).e[12]; return t',
+    'a chain from a root each eighth': 'let t = 0; for (let i = 0; i < N; i++) t += out[i].mul((i & 7) === 0 ? p : out[i - 1], ms[i]).e[13]; return t',
     'of a factor just composed': 'let t = 0; for (let i = 0; i < N; i++) t += out[i].mul(p, ms[i].compose(i, 1, 2, 1.5)).e[14]; return t',
   },
 }

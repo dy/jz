@@ -862,6 +862,36 @@ const bytes = new Uint8Array([3, 200, 5, 250, 1, 9, 100, 2])
   }
 })
 
+// A test of a counter's bit field, `(i & 7) === 0`, leaves the counter on each arm the least and the
+// greatest values of its hull that come out so: bench/threescene's `(i & 7) === 0 ? root : world[i - 1]`
+// reads `world[i - 1]` with `i` at 1 or more, inside the array, and its loop needs no copy for a
+// read past it. A counter from below zero, a field whose arm reaches past the count and a counter
+// written on the arm keep their reads tested.
+test('fixed length: an arm of a test of a counter\'s bit field reads inside the array', () => {
+  const head = `${U}
+const N = 64
+const a = [], w = []
+for (let i = 0; i < N; i++) { a.push(i * 0.5 - 3); w.push({ x: i }) }
+const root = { x: -1 }
+`
+  // [name, body, tested at speed]
+  const rows = [
+    ['the arm that fails', `let s = 0; for (let i = 0; i < N; i++) s += (i & 7) === 0 ? 1 : a[i - 1]; return s`, false],
+    ['the arm that holds', `let s = 0; for (let i = 0; i < N; i++) s += (i & 7) !== 0 ? a[i - 1] : 1; return s`, false],
+    ['a record read through the arm', `let s = 0; for (let i = 0; i < N; i++) { const p = (i & 7) === 0 ? root : w[i - 1]; s += p.x } return s`, false],
+    ['past a test that skips the round', `let s = 0; for (let i = 0; i < N; i++) { if ((i & 3) === 0) continue; s += a[i - 1] } return s`, false],
+    ['a field of the low bits held', `let s = 0; for (let i = 0; i < N; i++) s += (i & 7) === 1 ? a[i - 1] : 0; return s`, false],
+    ['from below zero', `let s = 0; for (let i = -9; i < N; i++) s += (i & 7) !== 0 ? u(a[i - 1]) : 1; return s`, true],
+    ['an arm reaching past the count', `let s = 0; for (let i = 0; i <= N + 9; i++) s += (i & 7) === 1 ? u(a[i + 6]) : 0; return s`, true],
+    ['a counter written on the arm', `let s = 0; for (let i = 0; i < N; i++) { let j = i; if ((j & 7) !== 0) { j -= 8; s += u(a[j - 1]) } } return s`, true],
+  ]
+  for (const [name, body, tested] of rows) {
+    const src = `${head}export const f = () => { ${body} }`
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) agree(src, 'f', [], { optimize }, `${name} at ${optimize}`)
+    if (!belowOpt(2)) is(/i32\.(?:lt|ge)_u/.test(funcWat(wat(src, { optimize: 'speed' }), 'f')), tested, `${name}: ${tested ? 'tested' : 'no test'} at speed`)
+  }
+})
+
 // An array method's loop walks an array inside the length it was built to as it walks one of
 // fixed length (module/array/callback.js hoistArrayValue): no test of the index against the
 // length at each element, no storage resolved again, so a fold of its elements is the loop

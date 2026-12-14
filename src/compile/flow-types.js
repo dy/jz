@@ -120,6 +120,7 @@ export function extractRefinements(cond, out, sense = true) {
     const positiveEq = (op === '==' || op === '===') ? sense : !sense
     if (positiveEq) refineIntegerDiscriminant(cond[1], cond[2], out)
     else excludeIntegerDiscriminant(cond[1], cond[2], out)
+    refineBitField(cond[1], cond[2], out, positiveEq)
     // `x != null` on its arm, `x == null` off it: x is neither undefined nor null
     const missing = !positiveEq && (op === '==' || op === '!=') ? missingOf(cond) : null
     if (missing) mergeRefinement(out, missing, { notNullish: true })
@@ -392,6 +393,24 @@ function refineIntCompareRange(op, a, b, out, sense) {
   boundBy(b, a, !below, -d, names, out)
 }
 const signedWord = (e) => typeof e === 'string' && ctx.func.locals?.get(e) === 'i32' && lookupValType(e) === VAL.NUMBER && !repOf(e)?.unsigned
+
+/** `(x & M) === V` on the arm where it holds (`eq`) or fails: the signed word `x` takes the least and
+ *  the greatest values of its hull that come out so, at most 65,536 of them enumerated. A counter's
+ *  `(i & 7) === 0 ? root : list[i - 1]` reads `list[i - 1]` with `i` at 1 or more, in bounds. */
+function refineBitField(a, b, out, eq) {
+  let and = a, v = constIntExpr(b)
+  if (v == null) { and = b; v = constIntExpr(a) }
+  if (v == null || !Array.isArray(and) || and[0] !== '&' || and.length !== 3) return
+  const m = constIntExpr(and[2]) ?? constIntExpr(and[1]), x = typeof and[1] === 'string' ? and[1] : typeof and[2] === 'string' ? and[2] : null
+  if (m == null || m < 0 || !signedWord(x)) return
+  const hull = intExprRange(x), held = out.get(x)
+  if (!hull) return
+  const lo = Math.max(hull[0], held?.rlo ?? -Infinity), hi = Math.min(hull[1], held?.rhi ?? Infinity)
+  if (!(hi - lo <= 65536)) return
+  let least = null, most = null
+  for (let k = lo; k <= hi; k++) if (((k & m) === v) === eq) { if (least == null) least = k; most = k }
+  if (least != null) mergeRefinement(out, x, { rlo: least, rhi: most })
+}
 // `name` is no more (`upper`) or no less than `other + d`: by the constant `other` is, or by the end of its hull
 function boundBy(name, other, upper, d, names, out) {
   if (typeof name !== 'string') return
