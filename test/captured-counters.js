@@ -49,10 +49,11 @@ test('captured counters: a scanner position its closures advance under a length 
   agreeAll(SCAN, [0, 1, 7, 40])
 })
 
+// (`commit` splices into `level`, plan/inline.js: its count `n`, a Number, is stored there too)
 test('captured counters: the position cell keeps its word in the scanner', () => {
   const wat = compile(SCAN, { optimize: 3, wat: true }).replace(/\ue000/g, '')
   const scanner = wat.split(/\n(?=  \(func )/).find(p => /\(func \$closure\d+\b/.test(p) && /i32\.load16_u/.test(p)) ?? ''
-  ok(scanner && !/f64\.store/.test(scanner), 'no Number store in the scanning closure: its cells are words')
+  ok(/i32\.store\s*\(local\.get \$i\)/.test(scanner) && !/f64\.store\s*\(local\.get \$i\)/.test(scanner), 'the scanning closure stores the position as a word')
 })
 
 // Scanners shaped like the one above, small: each step of `i` runs under a test

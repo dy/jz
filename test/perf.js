@@ -2105,7 +2105,11 @@ const parserFixture = `export let f = (s) => {
 // (compile/active-function.js publishLoopRewinds: the local is a root by the table index
 // emission minted for it), so the scan loop compacts what it keeps as a loop of any other
 // function does, and the module links the kernel: 16336 -> 22207.
-golden('closure-heavy parser', parserFixture, 22207)
+// `peek` splices into `next` and `next` into the loop (plan/inline.js spliceLambdas):
+// no closure is left, and `s[i]` on the unknown `s`, read in f itself, links the
+// tagged typed-array index and the BigInt compare beside the string's: 23229 (as
+// measured at 3b77af761) -> 24744, the scan about 7 times faster on an M4.
+golden('closure-heavy parser', parserFixture, 24744)
 test('closure-heavy parser: behavior behind the size pin', () => {
   const { f } = jz(parserFixture).exports
   for (const [input, expected] of [['', 0], ['0', 0], ['123', 123], ['x12-y3', 123], ['😀१२3', 3]])
