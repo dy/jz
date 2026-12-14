@@ -72,6 +72,10 @@ const size = n => isArr(n) ? 1 + n.reduce((s, c) => s + size(c), 0) : 0
 // around it, and the integer pass weighs it so (int-narrow.js).
 const once = (to, from) => Object.assign(['local.set', to, Object.assign(['local.get', from], { cold: true })], { cold: true })
 const ASSUMED = LIMIT / 2   // the magnitude an assumed integer is tested for
+// The test that a number is the one its conversion gives back, bit for bit: no fraction, no NaN, no -0, nothing past the conversion's ends.
+const exact = (name, slow, to, back) => ['br_if', slow, ['i64.ne', ['i64.reinterpret_f64', [back, [to, ['local.get', name]]]], ['i64.reinterpret_f64', ['local.get', name]]]]
+const writtenIn = (n, name) => isArr(n) && ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === name || n.some(c => writtenIn(c, name)))
+const WORDS = [[-2147483648, 2147483647, 'i32.trunc_sat_f64_s', 'f64.convert_i32_s'], [0, 4294967295, 'i32.trunc_sat_f64_u', 'f64.convert_i32_u']]
 const SMALL = 12, PLAIN = 32, LARGE = 24000
 
 const STORE = /\.store|^memory\.|^table\.|^atomic|^global\.set$/
@@ -749,12 +753,9 @@ export function specializeLoops(fn, left = null) {
     const get = name => ['local.get', name]
     const entry = [], guardList = []
     for (const name of assumed) {
-      const tests = [
-        ['br_if', slow, ['i64.ne', ['i64.reinterpret_f64', ['f64.convert_i64_s', ['i64.trunc_sat_f64_s', get(name)]]], ['i64.reinterpret_f64', get(name)]]],
-        ['br_if', slow, ['f64.gt', ['f64.abs', get(name)], ['f64.const', ASSUMED]]],
-      ]
+      const tests = [exact(name, slow, 'i64.trunc_sat_f64_s', 'f64.convert_i64_s'), ['br_if', slow, ['f64.gt', ['f64.abs', get(name)], ['f64.const', ASSUMED]]]]
       entry.push(...tests)
-      guardList.push({ name, own: own.get(name), tests })
+      guardList.push({ name, own: own.get(name), tests, slow })
     }
     const facts = new Map(assumed.map(name => [name, { lo: -ASSUMED, hi: ASSUMED, int: true, nz: false, nan: false }]))
     const enter = [], leave = [], exit = []
@@ -861,11 +862,41 @@ export function specializeLoops(fn, left = null) {
         }
         if (back) plan = last = integerPlan(fn, assume, everyLoop())
       }
+      // A local the copy writes only with words (`w = (w + K) | 0`, a generator's state, a checksum; `h = … >>> 0`,
+      // a hash; `a = (a + x) % 65521`, a sum under a modulus) or from another such local (`x = y; y = t`, states
+      // handed round) is a word from its first round on whatever it entered as. As an integer of any size it
+      // is none at the loop's head, and no integer register holds it; assumed a word of that sign, it is one
+      // there too. The writes' intervals are the plan's, each assumed integer an integer in them.
+      if (plan) {
+        let tighter = false
+        for (const b of built) {
+          const wide = new Map(b.guards.filter(g => !plan.N.has(g.own)).map(g => [g.own, g])), writes = new Map()
+          const census = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3 && wide.has(n[1])) (writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])).push(n[2]); n.forEach(census) }
+          census(b.fastLoop)
+          for (const [lo, hi, to, back] of WORDS) {
+            const words = new Set([...writes.keys()].filter(x => !wide.get(x).word))
+            const made = v => { if (v[0] === 'local.get' && wide.has(v[1])) return words.has(v[1]); const i = plan.at(v); return !!i && i.int && !i.nan && i.lo >= lo && i.hi <= hi }
+            for (let left = true; left;) { left = false; for (const x of words) if (!writes.get(x).every(made)) { words.delete(x); left = true } }
+            for (const x of words) {
+              const g = wide.get(x), test = exact(g.name, g.slow, to, back)
+              b.entry.splice(b.entry.indexOf(g.tests[0]), g.tests.length, test)
+              g.tests = [test]
+              g.word = true
+              assume.get(b.fast).set(g.name, { lo, hi, int: true, nz: false, nan: false })
+              tighter = true
+            }
+          }
+        }
+        if (tighter) plan = last = integerPlan(fn, assume, everyLoop())
+      }
       kept = []
       for (const b of built) {
         if (!plan) { undo(b); continue }
         let gain = b.reads
         for (const name of b.own) if (plan.N.has(name)) gain += Math.max(0, plan.score(name))
+        // (an assumed integer the loop writes, in an integer register: its conversions stood on the path one
+        // round hands the next, where each round waits for them, whatever their count)
+        if (b.guards.some(g => plan.N.has(g.own) && writtenIn(b.fastLoop, g.own))) gain += PLAIN
         // (a loop inside a copy costs its own size alone: the copy around it is
         // there; a copy that tests no read is worth its size for more)
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }

@@ -616,3 +616,54 @@ export function f(n) {
   shapes(built, w => ok(copies(w) === 0, 'the loops have their one form'))
   for (const n of [0, 1, 2, 3, 4, 8, 64, 100]) agree(built, 'f', [n])
 })
+
+// A word the loop carries (a generator's state, a hash, a checksum) is one from its
+// first round on, whatever it entered as: the copy assumes a word of its sign, where
+// an integer of any size would be none at the loop's head, and is kept for the path
+// one round hands the next, whatever the count of its conversions.
+// (each stays under 2^63 through the kernels' products: README, "Bitwise operands under 2^63")
+const WORD_SEEDS = [0, 1, 7, -5, 2147483647, -2147483648, 2147483648, 4294967295, 4294967296, 0.5, -0.5, -0, NaN, Infinity, -Infinity, 2 ** 40 + 0.25, -(2 ** 40), 2 ** 33, 1234567.75]
+const truncations = (text) => {
+  let n = 0
+  const inCopy = (x, copy) => {
+    if (!Array.isArray(x)) return
+    if (copy && /trunc_sat_f64/.test(x[0])) n++
+    x.forEach(c => inCopy(c, copy || x[0] === 'loop' && /\.f\d+$/.test(x[1])))
+  }
+  inCopy(parseWat(text), false)
+  return n
+}
+test('specialize: a word the loop carries from an entry of any kind', () => {
+  const kernels = {
+    // a sum under `| 0`: an adder's chain
+    sum: 'let s = b; for (let i = 0; i < n; i++) { s = (s + (i ^ (i >>> 3))) | 0 } return s',
+    // a Weyl sequence through a mixer, its draws tested as floats
+    draws: 'let w = b, c = 0; for (let i = 0; i < n; i++) { w = (w + 0x9E3779B9) | 0; const h = Math.imul(w ^ w >>> 16, 0x21f0aaad), u = (h >>> 16) / 65536, v = (h & 0xffff) / 65536; if (u * u + v * v < 1) c++ } return c',
+    // a generator feeding a float sum
+    noise: 'let w = b, s = 0; for (let i = 0; i < n; i++) { w = (w * 1664525 + 1013904223) | 0; s += w / 2147483648 } return s',
+    // two states handed round
+    pair: 'let x = b, y = b + 1, s = 0; for (let i = 0; i < n; i++) { const t = (x + y) | 0; x = y; y = t; s += t & 7 } return s',
+    // a state only bit operators write, stored as a number
+    stored: 'const o = new Float64Array(16); let s = b; for (let i = 0; i < n; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; o[i & 15] = s } return o[7] + o[8]',
+    // unsigned states
+    fnv: 'let h = b; for (let i = 0; i < n; i++) { h = Math.imul(h ^ (i & 255), 16777619) >>> 0 } return h',
+    djb: 'let h = b; for (let i = 0; i < n; i++) { h = (h * 33 + (i & 255)) >>> 0 } return h',
+  }
+  for (const [name, body] of Object.entries(kernels)) {
+    const built = jzWat(`export function f(n, b) { ${body} }`)
+    shapes(built, w => {
+      ok(copies(w) >= 1, `${name}: the loop has its copy`)
+      is(truncations(w), 0, `${name}: the copy converts no float to a word`)
+    })
+    for (const b of WORD_SEEDS) for (const n of [0, 1, 2, 500]) agree(built, 'f', [n, b])
+  }
+})
+
+test('specialize: a state written as a word of either sign is no word', () => {
+  const built = jzWat(`export function f(n, b) {
+  let h = b, s = 0
+  for (let i = 0; i < n; i++) { h = (i & 1) ? (h + 7) | 0 : (h * 3) >>> 0; s += h }
+  return s
+}`)
+  for (const b of WORD_SEEDS) for (const n of [0, 1, 2, 500]) agree(built, 'f', [n, b])
+})
