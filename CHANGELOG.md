@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A top-level binding named as a module that serves a builtin (`number`, `math`, `web`) is the program's own: `let number = 5` beside `parseFloat(x)` was "not a function". The program's own `Math`, `Number` or `parseFloat` is read as its own in constant folding and at every level.
+- `x.toString(radix)` of a non-integer writes the digits V8 writes.
+- A Number method on a NaN whose kind the compiler does not know answers "NaN": `x.toFixed(2)` answered undefined.
+- `parseFloat('Infinity')` is Infinity, whatever follows the word.
+- `new Date(NaN).toISOString()` throws a RangeError and `toUTCString()` reads "Invalid Date": both answered the empty string.
+- `const { MAX_VALUE, isInteger } = Number` reads the members, and a `let` holding a builtin's constant through a second name compiles when a function declared beside it reads it.
 - A function a bundled module keeps as a value (in an array, an object, an argument, a property) is called through that value with the arguments it is given: its parameters were narrowed to the calls by name, and `list[i](0.25)` answered as `g(0)` at levels 0, 1 and `size`.
 - `'ab'.repeat(-1)`, `repeat(Infinity)`, a pad or a repeat past a string's length, and `new Float32Array(n)` of a negative or unaddressable length throw a RangeError a `catch` sees: they made a broken string or trapped.
 - `BigInt.prototype.toString(radix)` and `Number.prototype.toString(radix)` refuse a radix outside 2 to 36, whatever its size; `toExponential(-1)` is refused.

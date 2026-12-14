@@ -2961,3 +2961,54 @@ The harnesses added in T/adv: mod/sigs.mjs (two trees' functions for one program
 (functions and bytes at seven levels), mod/wat1.mjs, advs.mjs (a bench case's advisories), num/dt1.js
 (an invalid date), num/ec1.js (what a catch reads off a coded error), hy/k1.js (objects named as
 modules), dsp/delay1.js (a delay line alone).
+
+## Branches of the land-nf1 landing (2026-12-14)
+
+```
+a45c628a6 nf1      the landed head: ten commits. A Number method on a NaN of unknown kind; toString(radix)
+                   after V8's algorithm; parseFloat's Infinity and -0; an invalid date's toISOString and
+                   toUTCString; a module's scope holds its own bindings alone; a module's key is spelled
+                   `@math`; the program's own Math in constant folding; the program's own function named as
+                   a builtin; a name read ahead of its declaration keeps its storage; the sweeps of names in
+                   test/builtin-names.js, outside the quick tier. Deleted with its
+                   worktree and its probe branch, and nh1 (the agent's four, on nf1) with it.
+          bl1      one agent's branch on `0939558b7` (`e94737a31`, `d3fda6be9`), brief T/msg/brief-bl1.md: a
+                   derived class's link to its base is an edge between two property tables, read by every
+                   census, and takes no address. Its report: r2 and r2s 18 functions and 5,371 bytes at
+                   level 2 (99 and 28,349), 3,182 bytes at size (19,323); its kernels T/adv/mod/bl1, bl1s,
+                   bl1x, bx1, bl1r. The diff read in part; nothing of it rerun by the integrator.
+5f96b9afa nf2      on nf1's ninth commit: toExponential() at a power of two. The brief T/msg/brief-nf2.md
+                   (a string read as a number is the nearest double) is written and not launched.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next, in order: verify `bl1` (the rest of the diff; whether `linkedResolve` ever answers false,
+since no kernel of the agent's needs it; T/adv/mod/cnt.mjs on r2 and r2s; its soundness kernels;
+each test with its fix out; the hash against the landed builds; the whole core; the landing check;
+test:self; an x64 probe of the cases whose speed bytes move) and land it. One agent on
+T/msg/brief-nf2.md meanwhile (rebase `nf2` onto main first). Then the builtin callee's spelling
+against the entry's function names (below), the join of an int and a boolean (T/msg/brief-b1.md),
+decode-alac's integer state (S/n4x/handback.md), the wasm class on x64 (fabrik, mapobj, mapint,
+dict, polytri). The reference run is owed for 1.1.0, and it is what turns the bench gate green:
+its one failing assertion on main is the committed Porffor evidence (alpha 13 where CI pins 25).
+
+The rule this landing added to the integrator's: the corpus hash and the whole core run on a
+branch as soon as its commits exist, an agent's included, before any of them is called good. The
+hash found six bench cases refused on a head where every focused test and probe passed.
+
+Not decided: a builtin's callee in the prepared tree is its bare name, and the entry module's
+top-level functions keep theirs, so a dependency's `parseFloat(s)` calls the entry's own
+`const parseFloat` (on main too), and an own `function Number` answers null at levels 0 and 1.
+Either a builtin's callee gets a spelling no program function has (as a module's key now has), or
+the entry's functions named as a builtin are mangled as a sub-module's are.
+
+Not written: the scan ahead of a block's declarations (`preRegisterBuiltinAliases`) and the
+declaration itself (`prepDecl`) each decide which names are aliases. One decision read by both
+would remove the class of the regression; today a disagreement is sound and costs a global.
+
+The harnesses added in T/adv: hy/tr2.mjs (aliases read ahead of their declarations, against Node),
+hy/own.mjs (the program's own Math and parseFloat at seven levels), hy/names/sweep.sh (the agent's
+44 programs over the module names), num/fmtsweep.mjs (a number's text forms and the texts read
+back, over random doubles), num/half.mjs (exact halves between doubles written out), num/expn.mjs
+(toExponential() at every power of two).
