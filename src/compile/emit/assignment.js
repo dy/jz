@@ -25,7 +25,7 @@ import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew
 import { emitArrayViewDef } from '../array-view.js'
 import { privateStringBuilder } from '../analyze-scans.js'
 import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
-import { isSideEffectFree, writesNothing } from './shared.js'
+import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
 import { stripCanon } from './arithmetic.js'
 import {
   addBoundedFaithful, addFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subRangeFitsI32,
@@ -328,7 +328,7 @@ export const assignmentOps = {
     if (objectLiteral) ctx.schema.targetStack.push({ name, active: true })
     // (a literal the binding's function then builds takes the build's room, as a declared builder's does: dispatch.js)
     const reserved = Array.isArray(val) && val[0] === '[' && builderCapacity(name) != null
-    try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
+    try { ev = reserved ? numericConstruction(val, ctx.core.emit['[capacity'](name, val.slice(1), val)) : withInitializerScope(selfAccum ? name : null, wrapsOf(name, val), () => tagged && hasAmbiguousBoolMerge(val) ? emitIdentitySafe(val) : emit(val)) }
     finally { if (objectLiteral) ctx.schema.targetStack.pop() }
     const repAction = representationBindingWriteAction(ctx, name, val)
     ev = applyBindingWriteAction(ev, val, name, repAction)

@@ -203,3 +203,23 @@ export const belowDivisorRem = (op, pa, pb) => {
 // product or anything else in it ranges over its quotients, and divides.
 export const sumOfNames = (e) => typeof e === 'string' || Array.isArray(e) && (e[0] == null && typeof e[1] === 'number' ||
   e[0] === '()' && e.length === 2 && sumOfNames(e[1]) || (e[0] === '+' || e[0] === '-') && e.length === 3 && sumOfNames(e[1]) && sumOfNames(e[2]))
+
+// The dividends of the remainders a value written to `name` wraps it by: `ph = (ph + inc) % 1`, and both of
+// `ph = ((ph + inc) % 1 + 1) % 1`, the remainder that is never negative. What a remainder left is below its
+// divisor, so the next dividend is as near it as the step is small. The value's sums, differences and
+// remainders are walked down to the name; a product, a call or an element ends the walk.
+const adds = (e, name, out) => {
+  if (e === name) return true
+  if (!Array.isArray(e)) return false
+  if (e[0] === '()' && e.length === 2) return adds(e[1], name, out)
+  if ((e[0] === '+' || e[0] === '-') && e.length === 3) { const l = adds(e[1], name, out), r = adds(e[2], name, out); return l || r }
+  if (e[0] !== '%' || e.length !== 3 || !adds(e[1], name, out)) return false
+  out.push(e[1])
+  return true
+}
+export const wrapsOf = (name, val) => {
+  if (typeof name !== 'string' || !Array.isArray(val) || val[0] !== '%' && val[0] !== '+' && val[0] !== '-' && val[0] !== '()') return null
+  const out = []
+  adds(val, name, out)
+  return out.length ? out : null
+}

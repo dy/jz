@@ -945,8 +945,24 @@ export const arithmeticOps = {
     // value's sign: exact for every Number (the two share an exponent, or the value is below one; past
     // 2^52 the truncation is the value; an infinity less itself is the NaN `%` answers), so it takes no
     // division and no test of magnitude. The size tier keeps its one call.
+    // A remainder written back to a name its dividend adds (`ph = (ph + inc) % 1`, an oscillator's phase; a
+    // table's `pos = (pos + step) % 4096`: emit/shared.js wrapsOf) is a wrap, its dividend as near the divisor
+    // as a word's is (belowDivisorRem): below it the dividend is its own remainder, below twice it one
+    // subtraction away, exact since |b| <= |a| < 2|b| (a negative's taken of its magnitude and negated, so
+    // `-4 % 4` is -0; the sign is a test too: its copy is the dearest step of the three on arm64). The
+    // compares predict, and the path the phase carries from one round to the next is then its sum alone,
+    // where the division, or a truncation and the sign's copy, stood on it. Past them the remainder's own
+    // form answers, a NaN and an infinity with it. A remainder of anything else (`v % 1` of what the data
+    // holds) keeps that form: no branch to miss.
+    const nearDivisor = (t, m, far) => typed(['if', ['result', 'f64'], ['f64.lt', ['f64.abs', t], ['f64.const', m]],
+      ['then', t],
+      ['else', ['if', ['result', 'f64'], ['f64.lt', ['f64.abs', t], ['f64.const', 2 * m]],
+        ['then', ['if', ['result', 'f64'], ['f64.lt', t, ['f64.const', 0]], ['then', ['f64.neg', ['f64.sub', ['f64.neg', t], ['f64.const', m]]]], ['else', ['f64.sub', t, ['f64.const', m]]]]],
+        ['else', far]]]], 'f64')
+    const near = !!ctx.func._wrap?.includes(a) && !ctx.transform.optimize?.leanRuntime
     if (isLit(vb) && Math.abs(litVal(vb)) === 1 && !ctx.transform.optimize?.leanRuntime) {
       const fa = toNumF64(a, va), frac = t => typed(['f64.copysign', ['f64.sub', t, ['f64.trunc', t]], t], 'f64')
+      if (near) return withTemp(fa, t => nearDivisor(['local.get', `$${t}`], 1, frac(['local.get', `$${t}`])), 'rem')
       return isPureIR(fa) ? frac(fa) : withTemp(fa, t => frac(['local.get', `$${t}`]), 'rem')
     }
     // Fast path: a positive integer literal divisor → inline a - trunc(a/b) * b,
@@ -960,10 +976,12 @@ export const arithmeticOps = {
     if (isLit(vb) && litVal(vb) > 0 && Number.isInteger(litVal(vb)) && litVal(vb) < 2 ** 53) {
       const fa = toNumF64(a, va), fb = toNumF64(b, vb)
       const rem = ta => typed(['f64.copysign', ['f64.sub', ta, ['f64.mul', ['f64.trunc', ['f64.div', ta, fb]], fb]], ta], 'f64')
-      if (magnitude != null && magnitude < 2 ** 53) return isPureIR(fa) ? rem(fa) : withTemp(fa, t => rem(['local.get', `$${t}`]), 'rem')
+      if (magnitude != null && magnitude < 2 ** 53) return near ? withTemp(fa, t => nearDivisor(['local.get', `$${t}`], litVal(vb), rem(['local.get', `$${t}`])), 'rem')
+        : isPureIR(fa) ? rem(fa) : withTemp(fa, t => rem(['local.get', `$${t}`]), 'rem')
       if (ctx.transform.optimize?.leanRuntime) return f64rem(fa, fb)
-      return withTemp(fa, t => typed(['if', ['result', 'f64'], ['f64.lt', ['f64.abs', ['local.get', `$${t}`]], ['f64.const', 2 ** 53]],
-        ['then', rem(['local.get', `$${t}`])], ['else', f64rem(['local.get', `$${t}`], fb)]], 'f64'), 'rem')
+      const tested = t => typed(['if', ['result', 'f64'], ['f64.lt', ['f64.abs', ['local.get', `$${t}`]], ['f64.const', 2 ** 53]],
+        ['then', rem(['local.get', `$${t}`])], ['else', f64rem(['local.get', `$${t}`], fb)]], 'f64')
+      return withTemp(fa, t => near ? nearDivisor(['local.get', `$${t}`], litVal(vb), tested(t)) : tested(t), 'rem')
     }
     return f64rem(toNumF64(a, va), toNumF64(b, vb))
   },

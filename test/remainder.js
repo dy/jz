@@ -436,3 +436,51 @@ test('remainder: a Number a loop carries through a remainder by a constant is a 
   const off = funcWat(wat(src, { optimize: { level: 2, watr: false, intDivLower: false } }), 'ring')
   ok(/\(i32\.rem_u/.test(off), 'intDivLower: false keeps the remainder')
 })
+
+// A remainder written back to a name its dividend adds (`ph = (ph + inc) % 1`, an oscillator's phase;
+// `pos = (pos + step) % 4096`, a table's) is a wrap: what the remainder left is below the divisor, so
+// the next dividend is as near it as the step is small, and two compares the predictor holds answer
+// it, the dividend itself or one subtraction (emit/shared.js wrapsOf, emit/arithmetic.js '%'). The
+// division, or the truncation and the sign's copy, stood on the path the phase carries from round to
+// round: 12.7 and 20.9 ms for 2.4 million rounds on an Apple M4 Max where Node ran 10.4, and 2.0 and 1.8
+// as compares. A remainder of what the data holds keeps its form: no branch to miss, and its lanes.
+const WRAPS = {
+  phase: 'ph = (ph + inc) % 1',
+  table: 'ph = (ph + inc) % 4096',
+  odd: 'ph = (inc + ph - 0) % 441',
+  stepped: 'ph += inc; ph = ph % 1',
+  never: 'ph = ((ph + inc) % 1 + 1) % 1',
+  moved: 'ph = (ph + inc * (1 + 0.5 * x[i & 7])) % 1',
+  back: 'ph = (inc - ph) % 3',
+}
+const NO_WRAPS = {
+  data: 'const v = x[i & 7] * inc; ph += v % 1',
+  scaled: 'ph = (ph * 3 + inc) % 1',
+  kept: 'const next = (x[i & 7] + inc) % 1; ph = next',
+}
+const WRAP = /\(if\s+\(result f64\)\s+\(f64\.lt\s+\(f64\.abs/g
+test('remainder: a remainder written back to a name its dividend adds is two compares', () => {
+  const bodies = { ...WRAPS, ...NO_WRAPS }
+  const src = Object.entries(bodies).map(([name, body]) => `export let ${name} = (ph, inc, n) => {
+    const x = new Float64Array(8); for (let i = 0; i < 8; i++) x[i] = i / 4 - 1
+    let s = 0; for (let i = 0; i < n; i++) { ${body}; s += ph } return n < 3 ? ph : s + ph }`).join('\n')
+  const host = oracle(src)
+  const cases = [[0, 0.013], [0.5, 0.75], [-0.25, -0.3], [0, 37.25], [3, 440.5], [0, 9000.5], [30000.5, 0.25], [-1, 0], [-4096, 0], [-441, 0], [1, 0], [4096, -8192],
+    [-0, -0], [0, -0], [NaN, 1], [1, NaN], [1, Infinity], [-Infinity, 1], [2 ** 60, 1], [-(2 ** 60), 0.5], [0, 2 ** 53], [5e-324, 0], [0.9999999999999999, 1.1102230246251565e-16],
+    [4095.999999999999, 4096], [-4095.999999999999, -4096], [8191.999999999999, 0], [8192, 0], [-8192, 0], [881.5, 0], [882, 0], [1.9999999999999998, 0], [2, 0], [-2, 0]]
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = run(src, { optimize })
+    for (const name of Object.keys(bodies)) for (const [ph, inc] of cases) for (const n of [1, 2, 3, 700]) {
+      const got = m[name](ph, inc, n), want = host[name](ph, inc, n)
+      ok(Object.is(got, want), `${name}(${Object.is(ph, -0) ? '-0' : ph}, ${Object.is(inc, -0) ? '-0' : inc}, ${n}) at ${optimize}: ${Object.is(got, -0) ? '-0' : got}, the host ${Object.is(want, -0) ? '-0' : want}`)
+    }
+  }
+  if (belowOpt(2)) return
+  for (const optimize of levels(2, 3, 'speed')) {
+    const text = wat(src, { optimize })
+    // (a loop bounded by a parameter is written twice, for a counter that is a word and one that is not)
+    for (const name of Object.keys(WRAPS)) ok((funcWat(text, name).match(WRAP) || []).length >= (name === 'never' ? 4 : 2), `${name}: the compares at ${optimize}`)
+    for (const name of Object.keys(NO_WRAPS)) is((funcWat(text, name).match(WRAP) || []).length, 0, `${name}: no compare at ${optimize}`)
+  }
+  is((funcWat(wat(src, { optimize: 'size' }), 'phase').match(WRAP) || []).length, 0, 'the size tier keeps its one path')
+})

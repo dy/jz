@@ -93,10 +93,12 @@ export function withPendingLabel(value, fn) {
   finally { frame.pendingLabel = previous }
 }
 
-/** A binding initializer's self-accumulating concat target. */
-export function withInitializerScope(selfAccumConcat, fn) {
-  const frame = ctx.func, previous = frame._selfAccumConcat
+/** What an assignment tells its value: its self-accumulating concat target, and the dividends of the
+ *  remainders it writes back to a name those dividends add (emit/shared.js wrapsOf). */
+export function withInitializerScope(selfAccumConcat, wrap, fn) {
+  const frame = ctx.func, previous = frame._selfAccumConcat, wrapped = frame._wrap
   frame._selfAccumConcat = selfAccumConcat
+  frame._wrap = wrap
   try { return fn() }
-  finally { frame._selfAccumConcat = previous }
+  finally { frame._selfAccumConcat = previous; frame._wrap = wrapped }
 }

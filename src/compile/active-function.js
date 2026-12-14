@@ -111,6 +111,7 @@ export function createActiveFunction({
     _expect: null,
     _schemaSpecSlow: false,
     _selfAccumConcat: null,
+    _wrap: null,
   }
 }
 
@@ -144,7 +145,7 @@ export function declareLocal(ctx, name, type) {
  *  fields), refinements, prediction state (p1Predicted), try/finally state
  *  (inTry/finallyStack), emission flags (repsFrozen/boxedResult/
  *  mixedAtomReturn plus the expression-dispatch scopes _expect/
- *  _selfAccumConcat/_schemaSpecSlow), and the typedElem/typedLen/lenBoundOf
+ *  _selfAccumConcat/_schemaSpecSlow/_wrap), and the typedElem/typedLen/lenBoundOf
  *  facts owned directly by the record. Adding state to ActiveFunction
  *  requires deciding and pinning its inactive value here rather than
  *  silently widening the gap between this predicate and a true "record
@@ -180,7 +181,7 @@ export function isInactiveFunction(ctx) {
     frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
     frame.probeHoist === null && frame.lenHoist === null && frame.hoistTempDefs === null &&
     frame._expect === null &&
-    frame._schemaSpecSlow === false && frame._selfAccumConcat === null
+    frame._schemaSpecSlow === false && frame._selfAccumConcat === null && frame._wrap === null
 }
 
 /** Hand the frame's rewound loop labels to the module pass (optimize/loop-rewind.js)
