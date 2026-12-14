@@ -1010,3 +1010,42 @@ test('spread: a source that is only ever undefined or null copies no key', () =>
   }
   ok(loops.length && loops.every(l => !/call \$__(is_str_key|add_slow|dyn_set)/.test(l)), 'the stride adds as a number')
 })
+
+// A spread copies its source's own enumerable properties into a plain object
+// (ECMA-262 13.2.5.5 PropertyDefinitionEvaluation, `...AssignmentExpression`:
+// OrdinaryObjectCreate(%Object.prototype%), then 7.3.26 CopyDataProperties, a
+// [[Get]] of each key in turn): a getter's value under its name, read once; no
+// private name; nothing of the class the source is an instance of. An object
+// rest is the same copy (8.6.2 RestBindingInitialization).
+test('spread: the copy of an instance, or of a value one layout of which has an accessor, is a plain object', () => {
+  const src = `let k = 0
+    const st = { i: 0, k: 'x' }
+    const o1 = { x: 1, y: 2 }
+    const g1 = { get x() { k++; return 11 }, y: 3 }
+    class P { #h = 4; x = 1; get v() { return this.#h } m() { return 7 } }
+    class Q { x = 3; z = 5; m() { return 8 } }
+    class R extends Q { w = 6; get g() { return 9 } }
+    const pickG = () => st.i ? o1 : g1
+    const pickP = () => st.i ? o1 : new P()
+    const pickQ = () => st.i ? o1 : new Q()
+    const pickR = () => st.i ? new Q() : new R()
+    const show = (c) => Object.keys(c).join() + '|' + typeof c.x + '|' + c.x + '|' + c[st.k] + '|' + JSON.stringify(c)
+    const both = (f) => { st.i = 0; const a = f(); st.i = 1; const b = f(); st.i = 0; return a + ' ' + b }
+    export const getter = () => both(() => { k = 0; const c = { ...pickG() }; const twice = c.x + c.x; return show(c) + '|' + twice + '|' + k })
+    export const stored = () => both(() => { k = 0; const c = { ...pickG() }; c.x = 5; c.q = 1; return show(c) + '|' + k + '|' + g1.y })
+    export const rest = () => both(() => { k = 0; const { ...r } = pickG(); r.x += 1; return show(r) + '|' + k })
+    export const restBut = () => both(() => { k = 0; const { y, ...r } = pickG(); return show(r) + '|' + y + '|' + k })
+    export const again = () => both(() => { k = 0; const c = { ...{ ...pickG() } }; return show(c) + '|' + k })
+    export const priv = () => both(() => { const c = { ...pickP() }; return show(c) + (c instanceof P) + '|' + typeof c.v + '|' + typeof c.m + '|' + ('m' in c) })
+    export const inst = () => both(() => { const c = { ...pickQ() }; return show(c) + (c instanceof Q) + '|' + typeof c.m + '|' + ('m' in c) + '|' + (c.constructor === Q) })
+    export const sub = () => both(() => { const c = { ...pickR() }; return show(c) + (c instanceof Q) + (c instanceof R) + '|' + typeof c.m + '|' + typeof c.g + '|' + c.w })
+    export const lone = () => { const c = { ...new Q() }, d = { ...new P() }; return show(c) + (c instanceof Q) + typeof c.m + show(d) + (d instanceof P) + typeof d.v + typeof d.m }
+    export const through = () => { const f = (o) => { const c = { ...o }; return show(c) + typeof c.m + (c instanceof Q) }; return f(new Q()) + f(o1) }
+    export const each = () => { const a = [new Q(), o1, new P(), g1]; let s = ''; for (const o of a) { const c = { ...o }; s += show(c) + typeof c.m } return s }
+    export const self = () => { class W { a = 1; copy() { return { ...this } } }; const c = new W().copy(); return show(c) + typeof c.copy }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(js)) is(got[name](), js[name](), `${name} at ${JSON.stringify(optimize)}`)
+  }
+})

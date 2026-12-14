@@ -25,7 +25,7 @@ export function summaryQueries(facts, internal = false) {
   const { kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, joinedCalls,
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, presentReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
     schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, dynamicProps, builtinOwnProps, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
-    sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored } = facts
+    sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored, recast } = facts
   // The solver owns union-find compression; querying a root never writes it.
   const cell = id => { while (cellUp[id] !== id) id = cellUp[id]; return id }
   const MIXABLE_TAGS = bitOf(K.HASH) | bitOf(K.OBJECT) | bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | bitOf(K.TYPED)
@@ -357,6 +357,13 @@ export function summaryQueries(facts, internal = false) {
       return tagOf(core(elems[c])) === K.TYPED && s !== undefined && s.len >= 0 ? s.len : null
     }
     const spreadSourceKind = (e, site) => canon(spreadSources.get(site) ?? kindOfExpr(e))
+    // A literal's lone source whose copy is a clone of its representation
+    // (module/object.js `__obj_clone`): surely a dictionary, or an object no
+    // layout of which a spread recasts (index.js `recast`; a lost layout may be
+    // any). A copy of any other is built of what the source enumerates, as the
+    // solve types it (`dynamicLiteral`).
+    const clones = k => !isNullable(k) && (tagOf(k) === K.HASH || tagOf(k) === K.OBJECT &&
+      !(paramOf(k) === UNKNOWN ? recast.size > 0 : shapesOf(paramOf(k)).some(sid => recast.has(layouts[sid]))))
     // Only an unseen object literal needs a captured name builder. Keeping it
     // here avoids a closure environment on every ordinary expression query.
     const literalKindOf = n => {
@@ -403,7 +410,7 @@ export function summaryQueries(facts, internal = false) {
       if (op === '{}' && n.length === 2 && n[1]?.[0] === '...' && !spreadExclusions(n[1])) {
         const source = spreadSourceKind(n[1][1], n[1]), t = tagOf(source)
         if (t === K.NONE) return K.NONE
-        if (!isNullable(source) && (t === K.OBJECT || t === K.HASH)) return source
+        if (clones(source)) return source
       }
       // A construction site owns its cell (the solver's cellOf): an array literal, a `new Map`, an
       // array constructor, `JSON.parse`, and the array methods that build a fresh array.
@@ -667,7 +674,8 @@ export function summaryQueries(facts, internal = false) {
       sidOf: name => { const k = readKind(name); return tagOf(k) === K.OBJECT && !isNullable(k) && publicSid(k) !== UNKNOWN ? publicSid(k) : null },
       // The one layout an object expression's value has when it is not missing; null when unknown or open.
       targetSidOfExpr: e => { const k = core(kindOfExpr(e)), sid = publicSid(k); return tagOf(k) === K.OBJECT && sid !== UNKNOWN && !shapesOf(paramOf(k)).some(site => openSchemas.has(site)) ? sid : null },
-      spreadValOfExpr: (e, site) => valOf(spreadSourceKind(e, site)),
+      // The representation a literal's lone source hands its copy (`clones`), or null.
+      spreadCloneOfExpr: (e, site) => { const k = spreadSourceKind(e, site); return clones(k) ? valOf(k) : null },
       emptySpreadOfExpr: (e, site) => emptySpreadKind(spreadSourceKind(e, site)),
       // A literal merging a source (`merged`: not its lone, exclusion-free copy)
       // reads a lost layout's keys at run time, as the solve types it (dynamicLiteral).

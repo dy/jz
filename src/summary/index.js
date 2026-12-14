@@ -223,6 +223,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   if (onOpen) onOpen = (...open) => opens.push(open)
   // Layouts determine storage; construction sites determine aliasing. Keep
   // separate slot facts for unrelated objects with identical property names.
+  const hiddenOf = hidden?.size ? schemas.map(props => hidden.get(props)) : null   // by layout: the registry keys its lists, which the copy below leaves
   schemas = schemas.map(props => props.slice())
   const layoutCount = schemas.length, layouts = schemas.map((_, sid) => sid)
   const sites = new Map(), objectKinds = new Map(), sitesByLayout = new Map()
@@ -4044,7 +4045,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // A layout's own properties as a spread copies them: an object literal's
   // accessor is the one data key it defines, its value the getter's, and a
   // hidden slot is none (ast.js layoutView).
-  const viewOf = (sid) => layoutView(schemas[sid], accessors, hidden?.get(schemas[sid]))
+  const viewOf = (sid) => layoutView(schemas[sid], accessors, hiddenOf?.[layouts[sid]])
+  // The layouts a spread recasts, its copy no clone of the slots: one with a
+  // view, and a class's, whose copy is a plain object of the instance's fields.
+  const recast = new Set()
+  for (let sid = 0; sid < layoutCount; sid++) if (viewOf(sid) || brandOf(sid)) recast.add(sid)
   const ownEntries = (sid) => {
     escapeMixedOf(sid)   // its values leave through a copy the reads above do not guard
     // Flat key/kind pairs keep the complete value snapshot without allocating
@@ -4102,18 +4107,21 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       for (const sid of shapesInCell(c)) readDeep(kind(K.OBJECT, sid), seen)
     }
   }
-  const viewed = (source) => tagOf(source) === K.OBJECT && paramOf(source) !== UNKNOWN &&
-    shapesOf(paramOf(source)).some(sid => viewOf(sid))
+  // A lone source the copy of which is no clone of its representation: an
+  // object one layout of which a spread recasts, any such layout where the
+  // source's is lost.
+  const recasts = (source) => tagOf(source) === K.OBJECT &&
+    (paramOf(source) === UNKNOWN ? recast.size > 0 : shapesOf(paramOf(source)).some(sid => recast.has(layouts[sid])))
   /** A literal with a spread or a computed key, walked by its sources. */
   const dynamicLiteral = (n) => {
     // The single-source lowering clones its runtime representation. A clone
     // may share conservative content facts without sharing runtime storage;
-    // a source with an accessor copies its values instead (below).
+    // a source a spread recasts copies what it enumerates instead (below).
     if (n.length === 2 && n[1]?.[0] === '...' && !spreadExclusions(n[1])) {
       const source = spreadSource(n[1]), t = tagOf(source)
       copyFields(source)
       if (t === K.NONE) return K.NONE
-      if (!emptySpreadKind(source) && !viewed(source)) return !isNullable(source) && (t === K.OBJECT || t === K.HASH) ? source : cellOf(n, K.HASH, ANY)
+      if (!emptySpreadKind(source) && !recasts(source)) return !isNullable(source) && (t === K.OBJECT || t === K.HASH) ? source : cellOf(n, K.HASH, ANY)
     }
     const writes = [], names = [], init = definite.get(n)
     let brand = null, dynamic = false, pending = false, wildKind = K.NONE
@@ -6473,7 +6481,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     numeric, strung, computed, asked, elemsOf, dynamicProps, strayProps, propArrays, builtinOwnProps, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     mapKeys, heldKeys, absentStored,
-    held,
+    held, recast,
     boolKeys, storeBits, paramKeys, fnAssigned,
     contracts: null,   // the result contracts, built at the freeze below
     throws: null,      // the statements every walk of the last round found throwing (missingReads), at the freeze below

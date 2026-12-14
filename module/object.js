@@ -1260,29 +1260,18 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
   // OBJECT below.
   const allNames = mergeSpreadNames(props)
   const allKnown = allNames != null
-  // Single unknown spread `{ ...src }` → shallow-clone src at runtime, preserving
-  // its type (OBJECT→OBJECT, HASH→HASH). Aliasing src (the old shortcut) leaked
-  // every later write to the result back into the source — a real correctness bug
-  // (jz's own narrow.js had to hand-route around it). __obj_clone keys off the
-  // box's runtime schemaId, so it copies static-segment sources too; the schema
-  // table it reads must exist, so declare + force it (assemble.js).
+  // A lone source of unknown names, `{ ...src }`, is cloned at run time where
+  // the summary holds it a dictionary, or an object no layout of which a spread
+  // recasts (summary/query.js `clones`): the copy keeps the representation, and
+  // `__obj_clone` reads the layout off the box, so the layout table must exist.
+  // Any other source is enumerated into a dictionary: a primitive, a nullish
+  // one (an empty object), a layout with a view (a getter's value, no hidden
+  // slot), a class's instance (its fields, nothing of the class).
   if (!allKnown && props.length === 1 && Array.isArray(props[0]) && props[0][0] === '...' && !spreadExclusions(props[0])) {
-    const sourceKind = ctx.summary?.at(ctx.func.current).spreadValOfExpr(props[0][1], props[0])
-    // Clone preserves primitive values; spread must instead enumerate them
-    // into a new object, including an empty object for nullish sources.
-    if (sourceKind !== VAL.OBJECT && sourceKind !== VAL.HASH) return emitDynamicSpread(props)
+    if (ctx.summary?.at(ctx.func.current).spreadCloneOfExpr(props[0][1], props[0]) == null) return emitDynamicSpread(props)
     inc('__obj_clone')
     if (!ctx.scope.globals.has('__schema_tbl')) declGlobal('__schema_tbl', 'i32')
-    if (!enumViewsOn()) return typed(['call', '$__obj_clone', asF64(emit(props[0][1]))], 'f64')
-    // a layout with a view copies what it enumerates (collection.js __view_data):
-    // an accessor's value, no hidden slot
-    inc('__view_has', '__view_data')
-    ctx.runtime.schemaTblConsumed = true
-    const src = temp('scs')
-    return typed(['block', ['result', 'f64'], ['local.set', `$${src}`, asF64(emit(props[0][1]))],
-      ['if', ['result', 'f64'], ['call', '$__view_has', ['i64.reinterpret_f64', ['local.get', `$${src}`]]],
-        ['then', ['f64.reinterpret_i64', ['call', '$__view_data', ['i64.reinterpret_f64', ['local.get', `$${src}`]]]]],
-        ['else', ['call', '$__obj_clone', ['local.get', `$${src}`]]]]], 'f64')
+    return typed(['call', '$__obj_clone', asF64(emit(props[0][1]))], 'f64')
   }
   if (!allKnown) {
     if (ctx.transform.literalAccessorNames?.size && props.some(p => Array.isArray(p) && p[0] === ':' && accessorOf(p[1], ctx.transform.literalAccessorNames)))

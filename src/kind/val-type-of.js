@@ -99,14 +99,11 @@ VT['{}'] = (args) => {
   // silently misdispatch (fixed-slot / array index) and return undefined —
   // the bug this fixes.
   if (!spreadMergeResolves(args)) {
-    // A single object/dictionary source can keep its cloned representation.
-    // Other sources enumerate into a dictionary; a typed source never makes
-    // the new ordinary object a typed array.
-    if (args.length === 1 && args[0]?.[0] === '...' && !spreadExclusions(args[0])) {
-      const source = ctx.summary?.at(ctx.func.current).spreadValOfExpr(args[0][1], args[0]) ?? valTypeOf(args[0][1])
-      if (source === VAL.OBJECT || source === VAL.HASH) return source
-    }
-    return VAL.HASH
+    // A lone source's copy keeps the representation the emitter clones
+    // (module/object.js emitObjectSpread). Any other source enumerates into a
+    // dictionary; a typed source never makes the new ordinary object a typed array.
+    const lone = args.length === 1 && args[0]?.[0] === '...' && !spreadExclusions(args[0])
+    return (lone ? ctx.summary?.at(ctx.func.current).spreadCloneOfExpr(args[0][1], args[0]) : null) ?? VAL.HASH
   }
   return null
 }

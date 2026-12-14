@@ -3,21 +3,22 @@
 // picks, a parameter, a field of such an element, an element under a key of two kinds, and the
 // literal itself) and used each way a property is used: read by name, by a computed key, by a
 // pattern, optionally, through a call; stored, updated, stored under a computed key; enumerated
-// by Object.keys, values, entries and assign, by JSON.stringify, a for-in, `in`. The getter
-// stores a string into a module binding that held a Number and the setter an array into
-// another: each module runs the use, then tells what the two bindings hold (`k + 1`, typeof,
-// Array.isArray), against Node. A getter runs for a [[Get]] of its name wherever the read is
-// written and a setter for a [[Set]] (ECMA-262 10.1.8.1 OrdinaryGetWithOwnDescriptor step 7,
-// 10.1.9.2 OrdinarySetWithOwnDescriptor step 7), enumeration reading each key in turn
-// (7.3.23 EnumerableOwnProperties, 25.5.2.5 SerializeJSONObject).
+// by Object.keys, values, entries and assign, by JSON.stringify, a for-in, `in`; copied by a
+// spread and by an object rest. The getter stores a string into a module binding that held a
+// Number and the setter an array into another: each module runs the use, then tells what the
+// two bindings hold (`k + 1`, typeof, Array.isArray), against Node. A getter runs for a [[Get]]
+// of its name wherever the read is written and a setter for a [[Set]] (ECMA-262 10.1.8.1
+// OrdinaryGetWithOwnDescriptor step 7, 10.1.9.2 OrdinarySetWithOwnDescriptor step 7),
+// enumeration and a copy reading each key in turn (7.3.23 EnumerableOwnProperties, 25.5.2.5
+// SerializeJSONObject, 7.3.26 CopyDataProperties).
 //
 // A compiler that does not see the accessor run where no call names it holds the bindings for
 // what they were declared with: `k + 1` added as Numbers over a string's bits, a `keep.v` read
 // of a binding taken for never set. On the tree before the fixes this population came with
-// (main 28e8b5a84), 192 of its 1,344 answers differed.
-//
-// Left out, open: a spread or an object rest of a value of two shapes, one with an accessor,
-// copies no getter's value (`({ ...pick() }).x` reads NaN or undefined for the getter's 1).
+// (main 28e8b5a84), 192 of its 1,344 answers differed. The six copies of a value of several
+// shapes (a spread and a rest of the picked, the parameter and the keyed receiver) came with a
+// later one: at main 15ab04a8a 39 of their 42 runs differed, the copy a dictionary where the
+// reads took it for the source's layout.
 import test from 'tst'
 import { levels } from './_matrix.js'
 import { modules, sampled } from './_population.js'
@@ -41,11 +42,8 @@ const USES = {
   json: R => `JSON.stringify(${R})`, forIn: R => `(() => { const o = ${R}; let s = 0; for (const key in o) s += o[key]; return s })()`,
   spread: R => `({ ...${R} }).x`, rest: R => `(() => { const { ...r } = ${R}; return r.x })()`,
 }
-const COPIES = new Set(['spread', 'rest']), SEVERAL = new Set(['picked', 'parameter', 'keyed'])
-
 const all = []
 for (const [recv, [decl, R]] of Object.entries(RECV)) for (const [use, form] of Object.entries(USES)) {
-  if (COPIES.has(use) && SEVERAL.has(recv)) continue
   all.push({ name: `${use} through ${recv}`, src: `let k = 0, w = 0
 const st = { i: 0, k: 'x' }
 ${decl}
