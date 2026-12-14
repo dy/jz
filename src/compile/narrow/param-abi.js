@@ -14,7 +14,7 @@ import { bindingFlows, flowNumbers, WORD_VALUE } from '../../type/interval-proof
 import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
 import { PTR_ABI_KINDS } from './caller-ctx.js'
-import { isExported, isProgramExport } from '../func-exports.js'
+import { isExported, isProgramExport, isOpen } from '../func-exports.js'
 import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, paramArrayWritten, isListLit } from '../param-numeric.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
@@ -461,6 +461,13 @@ function mintKindVariants(func, slots, paramReps, callSites) {
  *  test. A copy calls what its original calls, from its own body: those calls
  *  join the census, where a helper fed both kinds splits in turn. */
 const MAX_LIST_KINDS = 4
+
+// What an open function's copy can stand for: a body of its own, written in the source, whose
+// calls name it. Not one with a rest parameter (its calls pack an array the host's arity sets),
+// a raw one, or one whose result the summary models or answers at the call: the name is what
+// those facts are keyed by.
+const copyable = (f) => !!f.body && !f.raw && !f.rest && !hasModeledResult(f.name) && !answeredAtCall(f.name)
+
 export function splitByListKinds(programFacts) {
   const { callSites, paramReps } = programFacts, addressTaken = programFacts.programIndex.addressTaken
   const sitesOf = new Map()
@@ -514,22 +521,37 @@ export function splitByListKinds(programFacts) {
   return split
 }
 
-/** An export the module also calls is two functions: the host's, and the module's own copy.
- *  One body served both, so the host's arguments, which may be anything, were every caller's:
- *  `fib(n - 1)` passed a number to a parameter that had to take a string, a kernel a second
- *  export calls had no typed slot, and each inside call ran the path the host's needs. The
- *  module's calls go to a copy (`<name>$own`, its calls of itself too); nothing inside the
- *  module calls the export after, so the boundary's contracts are its own, and the copy is
- *  typed by the module's calls alone. Split where that tells something: a parameter the body
- *  uses as an array, or one every inside call hands a typed array, or a number where the
- *  body's own uses do not already make it one. A function taken as a value keeps its one
- *  body (its callers are not all known), as does one with a rest parameter. Every level
- *  splits, the level off and the size tier among them: the export's contracts are what the
- *  host may hand it, which must not turn on the level. */
-export function splitHostEntries(programFacts) {
+/** An open function the module also calls by name is two functions: the open one, and the
+ *  module's own copy. A function is open where callers nobody lists reach it (func-exports.js
+ *  isOpen): the host, through an export; any code, through its value (`keep = [f]`, `{ f }`,
+ *  `xs.map(f)`). One body served both, so the unlisted callers' arguments, which may be
+ *  anything, were every caller's: `fib(n - 1)` passed a number to a parameter that had to take
+ *  a string, a kernel a second export calls had no typed slot, an object a caller made was of
+ *  any kind in `step(p, dt)`, and each call by name ran the path the open door needs. The
+ *  calls by name, which are all listed, go to a copy (`<name>$own`, its calls of itself too);
+ *  nothing calls the open function by name after, so the open door's contracts are its own,
+ *  and the copy is typed by the module's calls alone. The open function keeps the name the
+ *  export and the value hold: its identity (`f === keep[0]`), the members a namespace reads
+ *  through that name, and a value of itself its body takes (`xs.map(f)` inside `f`, the
+ *  copy's too, names the open one).
+ *  Split where that tells something: a parameter the body uses as an array, or one every call
+ *  by name hands a typed array or an object, or a number where the body's own uses do not
+ *  already make it one. Not a function with a rest parameter, a raw one, or one whose result
+ *  is modeled or answered at its call (`copyable`). Every level splits, the level off and the
+ *  size tier among them: the export's contracts are what the host may hand it, which must not
+ *  turn on the level, and a held function's copy is the body its calls by name had before it
+ *  was held, which no level trades away.
+ *  The two doors split at two points (`held`). A held function's calls go to its copy ahead of
+ *  the inliners, which then decide them as any internal function's: the bar they keep for a
+ *  held function (plan/inline.js, a body the value keeps) is the open one's. An export's go
+ *  after the inliners, which decide its calls by the export's own rule (its one caller
+ *  spliced; a kernel several call kept whole), and splice into its body the helpers it calls
+ *  before the copy copies them (before, the copy's calls of them were sites more, and each
+ *  stayed a call). A function both held and exported goes with the export. */
+export function splitHostEntries(programFacts, held = false) {
   // (the plan asks this of the facts as first collected: the names taken as values, no index of the program
   // yet, so no call the census makes up for a table of functions, which names no site to send elsewhere)
-  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
+  const { callSites, paramReps } = programFacts, taken = programFacts.addressTakenNames
   const sitesOf = new Map()
   for (const cs of callSites) {
     const list = sitesOf.get(cs.callee)
@@ -537,15 +559,21 @@ export function splitHostEntries(programFacts) {
   }
   let split = false
   for (const func of ctx.funcs.list.slice()) {
-    if (!isExported(func) || func.raw || !func.body || func.rest || addressTaken?.has(func.name) || !func.sig.params.length) continue
+    if (!isOpen(func, taken) || held && isExported(func) || !copyable(func) || !func.sig.params.length) continue
     const sites = sitesOf.get(func.name)
     if (!sites) continue
     const names = func.sig.params.map(q => q.name), body = frameNode(func), own = ctx.summary.at(func.sig)
     // (a parameter the body's own uses make a number is one at the boundary already: the host's
     // value is converted there, and the module's calls tell nothing more)
-    const given = (k, tag) => sites.every(cs => { const kind = ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k]); return kind != null && tagOf(kind) === tag && !isNullable(kind) })
+    // (the calls of other functions, where there are any: the function's calls of itself are the copy's after,
+    // handing on what the copy is handed, which the open body's view reads as anything: `depth(t.l)`)
+    const outside = sites.filter(cs => cs.callerFunc !== func), asked = outside.length ? outside : sites
+    const kindAt = (cs, k) => cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
+    const given = (k, tag) => asked.every(cs => { const kind = kindAt(cs, k); return kind != null && tagOf(kind) === tag && !isNullable(kind) })
+    // (an object may be missing: a test of it decides, and a read past the test is of its layout)
     const told = func.sig.params.some((p, k) => p.type === 'f64' && func.defaults?.[p.name] == null && (
       paramArrayLike(body, p.name, new Set(), names, func.sig) != null || given(k, K.TYPED) ||
+      asked.every(cs => { const kind = kindAt(cs, k); return kind != null && tagOf(core(kind)) === K.OBJECT }) ||
       given(k, K.NUMBER) && !own.numericDemand(p.name) && !paramAllUsesNumeric(body, p.name)))
     if (!told) continue
     // the module's calls go to the copy, the copy's calls of the function among them
@@ -557,8 +585,10 @@ export function splitHostEntries(programFacts) {
   return split
 }
 
-/** The host's world and the module's. An exported function the host may hand a value of
- *  unknown kind (a root) runs on it, and so does every function it calls with it. Where the
+/** The host's world and the module's. An open function (func-exports.js isOpen: an export, or
+ *  a function taken as a value) whose unlisted callers may hand it a value of unknown kind (a
+ *  root) runs on it, and so does every function it calls with it: "the host" is whoever stands
+ *  behind the open door, the host through an export, any code through a value. Where the
  *  module's own code calls those functions too, one body held the join of both: a helper the
  *  export hands the host's array and a second export hands an array of numbers read each
  *  element behind a test of what it holds, in the module's calls as in the host's, and the two
@@ -576,17 +606,16 @@ export function splitHostEntries(programFacts) {
  *  what the host's world stores there.
  *  A copy more is bytes, made where the level trades them for speed (`splitHostWorld`). */
 export function splitHostWorld(programFacts) {
-  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
-  const copyable = (f) => !!f.body && !f.raw && !f.rest && !hasModeledResult(f.name) && !answeredAtCall(f.name)
-  // A root: an export of the program's own (the runtime's contract with the host is the runtime's,
-  // whatever it takes) with a parameter its body reads that the summary holds no Number. One taken
-  // as a value is called by callers nothing lists, of either world: it keeps its one body.
-  const roots = new Set(), open = new Map()   // (`open`: a root's parameters of no known kind, the host's to say, by position)
+  const { callSites, paramReps } = programFacts, taken = programFacts.addressTakenNames
+  // A root: an open function with a parameter its body reads that the summary holds no Number. Not one
+  // open only as an export of the runtime's contract with the host (`__jz_…`, a std module's): what that
+  // takes is the runtime's, settled by the host's conversion, whatever it is.
+  const roots = new Set(), unknown = new Map()   // (`unknown`: a root's parameters of no known kind, its callers' to say, by position)
   for (const f of ctx.funcs.list) {
-    if (!isProgramExport(f) || !copyable(f) || addressTaken?.has(f.name)) continue
+    if (!isOpen(f, taken) || !isProgramExport(f) && !taken?.has(f.name) || !copyable(f)) continue
     const view = ctx.summary.at(f.sig), frame = frameNode(f), kindOf = (p) => refsName(frame, p.name, REFS_IN_EXPR) ? tagOf(view.kindOfExpr(p.name)) : K.NUMBER
     if (f.sig.params.some(p => kindOf(p) !== K.NUMBER)) roots.add(f.name)
-    open.set(f.name, f.sig.params.map((p, k) => kindOf(p) === K.ANY ? k : -1).filter(k => k >= 0))
+    unknown.set(f.name, f.sig.params.map((p, k) => kindOf(p) === K.ANY ? k : -1).filter(k => k >= 0))
   }
   if (!roots.size) return false
   // who calls whom ('' the module's own code), and the calls of each function
@@ -598,11 +627,11 @@ export function splitHostWorld(programFacts) {
     while (todo.length) { const name = todo.pop(); if (!seen.has(name)) { seen.add(name); todo.push(...callees.get(name) ?? []) } }
     return seen
   }
-  // The module's world starts at its own code, at the exports that are no roots and at a function
-  // taken as a value. (One a table alone reaches is neither world's by this count: it keeps its one
-  // body, and the calls it makes.)
+  // The module's world starts at its own code and at the open functions that are no roots. (One a
+  // table alone reaches is neither world's by this count: the census makes up its calls, which name
+  // no site to send elsewhere; it keeps its one body, and the calls it makes.)
   const starts = ['']
-  for (const f of ctx.funcs.list) if (!roots.has(f.name) && (isExported(f) || addressTaken?.has(f.name))) starts.push(f.name)
+  for (const f of ctx.funcs.list) if (!roots.has(f.name) && isOpen(f, taken)) starts.push(f.name)
   const hosts = reach([...roots]), ours = reach(starts)
   for (const name of starts) ours.add(name)
   const hostBody = (f) => f != null && (roots.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
@@ -625,8 +654,8 @@ export function splitHostWorld(programFacts) {
   // of any kind. A root told nothing, a constructor handed the count its caller was handed, is one function.)
   const told = (name) => {
     const f = ctx.funcs.map.get(name), frame = frameNode(f), names = f.sig.params.map(q => q.name)
-    if (open.get(name).some(k => paramArrayLike(frame, names[k], new Set(), names, f.sig) != null)) return true
-    return (sitesOf.get(name) ?? []).some(cs => hostBody(cs.callerFunc) && open.get(name).some(k => {
+    if (unknown.get(name).some(k => paramArrayLike(frame, names[k], new Set(), names, f.sig) != null)) return true
+    return (sitesOf.get(name) ?? []).some(cs => hostBody(cs.callerFunc) && unknown.get(name).some(k => {
       const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
       return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
     }))
@@ -662,7 +691,7 @@ export function splitHostWorld(programFacts) {
  *  where the level trades them for speed (`splitArrayKinds`). */
 const MAX_ARRAY_KINDS = 4
 export function splitArrayKinds(programFacts) {
-  const { callSites, paramReps } = programFacts, addressTaken = programFacts.addressTakenNames
+  const { callSites, paramReps } = programFacts, taken = programFacts.addressTakenNames
   const sitesOf = new Map(), callsOf = new Map()
   const listed = (map, key, v) => { const l = map.get(key); if (l) l.push(v); else map.set(key, [v]) }
   const census = (cs) => { listed(sitesOf, cs.callee, cs); if (cs.callerFunc) listed(callsOf, cs.callerFunc, cs) }
@@ -680,11 +709,10 @@ export function splitArrayKinds(programFacts) {
   // (a function that makes closures keeps its one body: a copy's closures are other closures, and a field
   // that held one, called directly, would hold one of two and call through the table)
   const makes = (f) => { let any = false; walkAst(f.body, { enter: (n) => { if (n[0] === '=>') any = true; if (any) return false } }); return any }
-  const copyable = (f) => !!f.body && !f.raw && !f.rest && !isExported(f) && !addressTaken?.has(f.name) && !hasModeledResult(f.name) && !answeredAtCall(f.name) && !makes(f)
   let split = false
   for (const todo = ctx.funcs.list.slice(); todo.length;) {
     const func = todo.shift(), sites = sitesOf.get(func.name)
-    if (!copyable(func) || !sites || sites.length < 2 || sites.some(cs => cs.synthetic)) continue
+    if (!copyable(func) || isOpen(func, taken) || makes(func) || !sites || sites.length < 2 || sites.some(cs => cs.synthetic)) continue
     // the parameters whose calls name two kinds or more, each with its kind by call
     const ks = [], byParam = []
     func.sig.params.forEach((p, k) => {

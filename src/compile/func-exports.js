@@ -54,6 +54,11 @@ export const isProgramExport = f => {
   return false
 }
 
+/** Whether callers nobody lists reach `f`: the host through an export, any code through its
+ *  value (`keep = [f]`, `{ f }`, `xs.map(f)`; `taken` the names the program takes as values,
+ *  programFacts.addressTakenNames). Its calls by name are all listed all the same. */
+export const isOpen = (f, taken) => isExported(f) || taken?.has(f.name) === true
+
 /** Whether the host may call `f` with values of its own: an export with a
  *  boxed parameter, other than a std contract export the host calls with
  *  primitives only (std/index.js STD_PRIMITIVE_EXPORTS). */

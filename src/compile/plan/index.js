@@ -200,6 +200,10 @@ export default function plan(ast, profiler, summarize) {
   // replacement (`scalarize*`) and array promotion gate on `optimizing()`: off only
   // under a fully-disabled optimizer, on for every enabled preset (incl. the
   // `optimize:{sourceInline:false}` heap-elision-test form, which is level-2 based).
+  // A function held as a value that the module also calls by name: the calls go to a copy of its own,
+  // which no value names (narrow/param-abi.js splitHostEntries), ahead of every pass that bars a held
+  // function and of the inliners, which then decide the calls as any internal function's.
+  if (sweep('splitHeldEntries', () => splitHostEntries(facts(), true))) ctx.summary = summarize()
   // Ahead of the splices: a function that reads `arguments` is one of a fixed count at each site.
   sweep('specializeFixedRestCalls', () => specializeFixedRestCalls(facts()))
   // A name that stands for another reads it: a parameter called through a local of
