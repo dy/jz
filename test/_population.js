@@ -83,3 +83,36 @@ export function population(label, all, { configs, own = [], chunk = Infinity }) 
   }
   is(true, true, `${label}: ${progs.length}${progs.length < all.length ? ` of ${all.length}` : ''} programs, ${checks} checks, ${configs.length} configurations`)
 }
+
+// One export called without arguments, as a string (a throw by its constructor's name).
+const answer = (fn) => { try { return norm(fn()) } catch (e) { return `throws ${e?.constructor?.name ?? typeof e}` } }
+
+/**
+ * Every module of `all` (its sample, under JZ_TEST_SAMPLE), each `{ name, src }`: its exports
+ *  called without arguments in the order written, at each of `configs`, against Node. The
+ *  exports of a module share its state, so Node evaluates the text anew a configuration and
+ *  both sides make the same calls in the same order. One assertion: what the population ran,
+ *  or how many of its answers differ (a module refused differs in each of its exports) and
+ *  the first of them.
+ */
+export function modules(label, all, { configs }) {
+  const progs = sample(all, label)
+  const shown = []
+  let checks = 0, differ = 0
+  for (const p of progs) {
+    const names = Object.keys(oracle(p.src))
+    for (const optimize of configs) {
+      const at = `${p.name} at ${JSON.stringify(optimize)}`
+      const want = oracle(p.src)
+      checks += names.length
+      let got
+      try { got = jz(p.src, { optimize }).exports } catch (e) { differ += names.length; shown.push(`${at}: refused, ${String(e?.message).slice(0, 120)}`); continue }
+      for (const k of names) {
+        const r = answer(got[k]), w = answer(want[k])
+        if (r !== w) { differ++; shown.push(`${k} of ${at}: ${r} for ${w}`) }
+      }
+    }
+  }
+  const ran = `${label}: ${progs.length}${progs.length < all.length ? ` of ${all.length}` : ''} modules, ${checks} checks, ${configs.length} configurations`
+  is(differ ? `${differ} of ${checks} answers differ: ${shown.slice(0, 8).join('; ')}` : ran, ran, ran)
+}
