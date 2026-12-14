@@ -138,7 +138,7 @@ const armTail = (v, tag) => { const a = v.find(c => Array.isArray(c) && c[0] ===
  *  loaded each (`a[i] > m ? a[i] : m` over an index in range is two numbers).
  *  A binding that is an arm answers by what it holds: one that normalizes on
  *  write, or that a guard or its definition holds present, is a number. */
-const mayMissValue = (node, v, byKind = true) => {
+export const mayMissValue = (node, v, byKind = true) => {
   // A canonicalized Number (sentinels.js canonicalNumberIR) holds no box.
   if (!Array.isArray(v) || v.numberCanonical) return false
   if (Array.isArray(node) && OWN_RESULT_OPS.has(node[0])) return false

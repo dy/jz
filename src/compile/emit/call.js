@@ -31,6 +31,11 @@ import { emitMethodCall } from './method-dispatch.js'
 // which `ctx.funcs.names` also holds but which has no body and may legitimately
 // share a name with a built-in emitter (e.g. an imported `parseInt`).
 const isUserFunc = name => !!ctx.funcs.map.get(name)?.body
+/** An argument a closure's body may take for a Number that is there (the parameter lattices
+ *  below): its kind is a Number's, and the summary does not hold it a Number or nothing. A read
+ *  that may miss (an element past the end, a hole, a key a Map lacks) has its elements' kind and
+ *  is undefined where it misses. */
+const numericArg = (arg) => valTypeOf(arg) === VAL.NUMBER && !isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(arg) ?? 0)
 
 // Whether a function may grow the array its parameter `k` holds: a push, unshift or
 // splice of the name, a store to its length or to an element, or the name passed where a
@@ -336,7 +341,7 @@ function tryDirectClosureCall(callee, parsed) {
   const tc = (ctx.closure.paramTypedCtors ||= new Map())
   let tcRow = tc.get(bodyName); if (!tcRow) tc.set(bodyName, tcRow = [])
   for (let i = 0; i < n; i++) {
-    const numeric = valTypeOf(parsed.normal[i]) === VAL.NUMBER
+    const numeric = numericArg(parsed.normal[i])
     row[i] = row[i] === undefined ? numeric : (row[i] && numeric)
     const arg = parsed.normal[i]
     const ctor = valTypeOf(arg) === VAL.TYPED ? plannedTypedStorageCtor(ctx, arg) : null
@@ -412,7 +417,7 @@ function recordClosureTableCallSite(arrName, argNodes) {
   if (!e) evid.set(arrName, e = { numRow: [], tcRow: [], minArgc: undefined })
   for (let i = 0; i < n; i++) {
     const arg = argNodes ? argNodes[i] : null
-    const numeric = arg != null && valTypeOf(arg) === VAL.NUMBER
+    const numeric = arg != null && numericArg(arg)
     e.numRow[i] = e.numRow[i] === undefined ? numeric : (e.numRow[i] && numeric)
     const ctor = arg != null && valTypeOf(arg) === VAL.TYPED ? plannedTypedStorageCtor(ctx, arg) : null
     e.tcRow[i] = e.tcRow[i] === undefined ? ctor : (e.tcRow[i] !== ctor ? null : e.tcRow[i])

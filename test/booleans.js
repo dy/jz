@@ -661,3 +661,59 @@ test('bool identity: a boolean result reaches an array as itself, through a call
     }
   }
 })
+
+// A read of an array of Booleans past its end, or at a hole of it, is undefined, and stays
+// undefined in whatever takes it: a push, a literal's element, a field, a Map's value or key, a
+// Set, an argument, a result, a store, `??`, JSON, and as the receiver of a method, where it
+// throws (ECMA-262 10.4.2 an Array's own elements are its index keys: a key it lacks reads
+// undefined, 10.1.8.1 OrdinaryGet; 13.3.2.1 a missing receiver is a TypeError). The elements'
+// kind is a fact of the elements; the read took it for its own, and a Boolean's carrier is made
+// by truthiness, where undefined is `false` (kind/val-type-of.js VT['[]']: a Boolean read that
+// may miss has no kind). A BigInt and a Number beside it ride along.
+const MISSING_BOOL = `
+  const g = [true, false]
+  const h = [true, , false]
+  const o = { a: true }
+  const id = (x) => x
+  let k = 5
+  export const push = () => { const a = []; a.push(g[k]); return String(a[0]) }
+  export const pushH = () => { const a = []; for (let i = 0; i < h.length; i++) a.push(h[i]); return a.map(x => String(x)).join() }
+  export const lit = () => { const a = [g[k], g[0]]; return String(a[0]) }
+  export const obj = () => { const r = { v: g[k] }; return String(r.v) }
+  export const objH = () => { let s = ''; for (let i = 0; i < h.length; i++) { const r = { v: h[i] }; s += String(r.v) } return s }
+  export const map = () => { const m = new Map(); m.set('a', g[k]); return String(m.get('a')) }
+  export const mapKey = () => { const m = new Map(); m.set(g[k], 1); return String(m.has(undefined)) + String(m.has(false)) }
+  export const set = () => { const m = new Set(); m.add(g[k]); return String(m.has(undefined)) + String(m.has(false)) }
+  export const arg = () => String(id(g[k]))
+  export const ret = () => { const f = () => g[k]; return String(f()) }
+  export const recv = () => { try { return g[k].toString() } catch (e) { return 'threw' } }
+  export const recvV = () => { try { return String(g[k].valueOf()) } catch (e) { return 'threw' } }
+  export const store = () => { const a = [true]; a[0] = g[k]; return String(a[0]) }
+  export const field = () => { const r = { v: true }; r.v = g[k]; return String(r.v) }
+  export const tern = () => String(k > 2 ? g[k] : true)
+  export const nullish = () => String(g[k] ?? 'none')
+  export const eq = () => g[k] === undefined
+  export const eqF = () => g[k] === false
+  export const str = () => \`\${g[k]}\`
+  export const plus = () => '' + g[k]
+  export const json = () => JSON.stringify([g[k]])
+  export const spread = () => { const a = [...h]; return String(a[1]) }
+  export const dyn = () => { const r = {}; r['x' + k] = g[k]; return String(r['x5']) }
+  export const cb = () => h.map(x => x).length
+  export const closure = () => { const v = g[k]; const f = () => v; return String(f()) }
+  export const letv = () => { let v = true; v = g[k]; return String(v) }
+  export const glob = () => { gv = g[k]; return String(gv) }
+  let gv = true
+  export const optF = () => { const f = (b = true) => b; return String(f(g[k])) }
+  export const destr = () => { const [a, b, c] = g; return String(c) }
+  export const fieldO = () => { const r = { v: o.b }; return String(r.v) }`
+
+test('bool identity: a Boolean element\'s read that may miss is undefined wherever it lands', () => {
+  for (const src of [MISSING_BOOL, MISSING_BOOL.replace('[true, false]', '[1n, 2n]').replace('[true, , false]', '[1n, , 2n]'), MISSING_BOOL.replace('[true, false]', '[1.5, 0]').replace('[true, , false]', '[1.5, , 0]')]) {
+    const host = oracle(src)
+    for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+      const wasm = run(src, { optimize })
+      for (const name of Object.keys(host)) is(wasm[name](), host[name](), `${name}() at ${JSON.stringify(optimize)}`)
+    }
+  }
+})

@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR, mayMissValue } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi } from '../layout.js'
 import { emit, storedValue, bool, deps, reg } from '../src/bridge.js'
 import { isReassigned, isUndefinedLiteral } from '../src/ast.js'
@@ -1692,7 +1692,9 @@ export default (ctx) => {
     const v = asF64(emit(x))
     const t = temp('t')
     const raw = typed(['f64.ne', ['local.tee', `$${t}`, v], ['local.get', `$${t}`]], 'i32')
-    if (vt === VAL.NUMBER && !censusMaybeUndefined(x)) return raw
+    // (a Number's kind is of a value that is there: one that may be missing, an element past
+    // the end or a missing value stored, is no NaN, ir/coerce.js mayMissValue)
+    if (vt === VAL.NUMBER && !censusMaybeUndefined(x) && !mayMissValue(x, v)) return raw
     const kind = ctx.summary?.at(ctx.func.current).kindOfExpr(x)
     // A numeric union with absence cannot contain a string/object box. Keep
     // that proof instead of mistaking a numeric NaN payload for a heap tag.

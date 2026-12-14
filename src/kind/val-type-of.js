@@ -333,13 +333,18 @@ VT['[]'] = (args, read) => {
   // the program summary's element cell (every store in the program joined),
   // stamped by analyzeValTypes on a local, emitFunc's preseed on a parameter,
   // moduleGlobalKinds on a module array (a numeric/uniform table).
+  // The fact is of the elements, and a read may give none (an index past the end, a hole).
+  // A Number or a pointer keeps its kind beside that: undefined passes through its paths
+  // as itself. A Boolean does not: its carrier is made by truthiness, where undefined
+  // is `false` (summary/kind.js valBesidePresence), so such a read has no kind.
   if (typeof args[0] === 'string') {
-    const elemVt = ctx.func.localReps?.get(args[0])?.arrayElemValType
-    if (elemVt) return elemVt
-    if (!ctx.func.localReps?.has(args[0])) {
-      const gElem = ctx.scope.globalReps?.get(args[0])?.arrayElemValType
-      if (gElem) return gElem
+    const elemVt = ctx.func.localReps?.get(args[0])?.arrayElemValType ??
+      (ctx.func.localReps?.has(args[0]) ? null : ctx.scope.globalReps?.get(args[0])?.arrayElemValType)
+    if (elemVt === VAL.BOOL) {
+      const k = ctx.summary?.at(ctx.func.current).kindOfExpr(read)
+      return k != null && (kindInBounds(ctx, read, k) & NULL_BITS) !== 0 ? null : elemVt
     }
+    if (elemVt) return elemVt
   }
   // INVARIANT: NO dict-mode receiver fold here: dictValueKindOf
   // (kind/dict-census.js) is an internal helper for censusMaybeUndefinedKind
@@ -773,7 +778,10 @@ export function isPresentNumber(ctx, key, scope = ctx.func.current) {
   if (Array.isArray(key) && valTypeOf(key) === VAL.NUMBER) {
     const op = key[0]
     if (op === 'nan' || op === '+' || NUMERIC_UNARY_OPS.has(op) || NUMERIC_BINARY_OPS.includes(op)) return true
-    if (op === '[]' && typedIndexKnown(ctx, key[1], key[2])) return true
+    // (an index inside the length reads a typed array's Number; a plain array's cell there may
+    // hold a hole or a missing value that was stored, which the kind of its cells names)
+    if (op === '[]' && typedIndexKnown(ctx, key[1], key[2]) && (valTypeOf(key[1]) === VAL.TYPED ||
+        ((ctx.summary?.at(scope).elemKindOf(key[1]) ?? NULL_BITS) & NULL_BITS) === 0)) return true
   }
   if (typeof key === 'string') {
     const rep = repOf(key)
