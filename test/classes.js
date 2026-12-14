@@ -1529,7 +1529,12 @@ test('class: a throw from an accessor of a class in a function is caught around 
 // the base's table is read through a value exactly where a class linked to it is
 // (analyze/func-namespaces.js linkedBase, escapeOverLinks). Each kernel reads a base's static
 // through a derived class with an argument no call by name passes; the calls by name pass small
-// integers, so a parameter narrowed to them shows. The oracle is the one-module text.
+// integers, so a parameter narrowed to them shows. N15 to N19 store through the derived class
+// by a compound assignment: the store is the class's own (10.1.9.2 OrdinarySetWithOwnDescriptor,
+// a data property found up the chain is created on the receiver) and the base's value stays.
+// N20's class stores its own member in a function called later: the call ahead of it reads the
+// base's off the tables, so the base's member keeps its address (program-index.js linkedResolve).
+// The oracle is the one-module text.
 const LINKED_BASES = [
   ['N0 { static check(o) { return o * 2 + 1 } constructor(n) { this.n = n } }', 'class G0 extends N0 { constructor(n) { super(N0.check(n)) } }\nexport const f = (x) => new G0(x).n + G0.check(x) + N0.check(1) + N0.check(2)', [0.25]],
   ['N1 { static check(o) { return o * 2 + 1 } }', 'class G1 extends N1 {}\nclass O1 { static check(o) { return o - 1 } }\nexport const f = (pick, x) => { const C = pick ? G1 : O1; return C.check(x) + N1.check(1) + N1.check(2) }', [true, 0.25]],
@@ -1543,6 +1548,12 @@ const LINKED_BASES = [
   ['N11 { static check(o) { return o * 2 + 1 } }', 'class G11 extends N11 { static check(o) { return o * 3 } }\nexport const f = (x) => { const C = x > 0 ? G11 : N11; return G11.check(x) + C.check(x) + N11.check(1) + N11.check(2) }', [0.25]],
   ['N13 { static check(o) { return o * 2 + 1 } }', 'class G13 extends N13 {}\nexport const f = (x) => { const g = G13.check; return g(x) + (G13.check === N13.check ? 1 : 2) + N13.check(1) + N13.check(2) }', [0.25]],
   ['N14 { static k = 5; static check(o) { return o * 2 + 1 } }', 'class G14 extends N14 {}\nexport const f = (x) => { const a = G14.k; G14.k = x; return a + G14.k + N14.k + G14.check(x) + N14.check(1) }', [0.25]],
+  ['N15 { static k = 1; static check(o) { return o * 2 + 1 } }', 'class G15 extends N15 {}\nexport const f = (x) => { G15.k += x; N15.k += 10; return [N15.k, G15.k, G15.check(x), N15.check(1)].join() }', [0.25]],
+  ['N16 { static k = 0; static check(o) { return o * 2 + 1 } }', 'class G16 extends N16 {}\nexport const f = (x) => { G16.k ||= x; return [N16.k, G16.k, G16.check(x), N16.check(1)].join() }', [0.25]],
+  ['N17 { static k = null; static check(o) { return o * 2 + 1 } }', 'class G17 extends N17 {}\nexport const f = (x) => { G17.k ??= x; return [N17.k, G17.k, G17.check(x), N17.check(1)].join() }', [0.25]],
+  ['N18 { static k = 2; static check(o) { return o * 2 + 1 } }', 'class M18 extends N18 {}\nclass G18 extends M18 {}\nexport const f = (x) => { G18.k += x; M18.k -= 1; return [N18.k, M18.k, G18.k, G18.check(x)].join() }', [0.25]],
+  ['N19 { static k = 2; static check(o) { return o * 2 + 1 } }', 'class G19 extends N19 { static bump(x) { this.k += x; return this.k } }\nexport const f = (x) => [G19.bump(x), N19.k, G19.k, N19.check(x)].join()', [0.25]],
+  ['N20 { static check(o) { return o * 2 + 1 } }', 'class G20 extends N20 {}\nconst swap = () => { G20.check = (o) => -o }\nexport const f = (x) => { const before = G20.check(x); swap(); return [before, G20.check(x), N20.check(x), N20.check(2)].join() }', [0.25]],
 ]
 test('classes: a base\'s static read through a derived class is called with the call\'s own arguments, in one module and two', () => {
   const show = (v) => JSON.stringify(v)

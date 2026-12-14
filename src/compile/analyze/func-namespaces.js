@@ -6,7 +6,7 @@
  *
  * @module compile/analyze/func-namespaces
  */
-import { isFuncRef, STATIC_BASE, ACCESSOR_GET, ACCESSOR_SET } from '../../ast.js'
+import { isFuncRef, MUTATE_OPS, STATIC_BASE, ACCESSOR_GET, ACCESSOR_SET } from '../../ast.js'
 import { ctx, err } from '../../ctx.js'
 
 /**
@@ -110,8 +110,9 @@ export const liftedPropOf = (fn, prop) => {
  * deliberately not trying to prove higher-order callback safety yet).
  *
  * Returns `Map<funcName, { disq, rebound, props:Set, valRead:Set,
- * writes:Map<prop,[{rhs,atInit}]>, base, inherited:Set }>` — `valRead` is the
- * subset of props read as a value (not merely called); `base` the class's
+ * writes:Map<prop,[{rhs,atInit}]>, stored:Set, base, inherited:Set }>` — `valRead` is the
+ * subset of props read as a value (not merely called); `stored` the names a store of any
+ * form reaches (`=`, a compound assignment), `writes` the `=` stores alone; `base` the class's
  * linked base, `inherited` the names it reads through the link (`linkTables`). `flattenFuncNamespaces` (plan.js) turns it
  * into the rewrite. A name carrying `disq` escapes / is reassigned / is
  * computed-indexed: its table stays; `rebound` (the name itself reassigned)
@@ -124,7 +125,7 @@ export function analyzeFuncNamespaces(ast) {
   const ns = new Map()
   const rec = (name) => {
     let r = ns.get(name)
-    if (!r) ns.set(name, r = { disq: false, rebound: false, props: new Set(), valRead: new Set(), writes: new Map(), base: null, inherited: null })
+    if (!r) ns.set(name, r = { disq: false, rebound: false, props: new Set(), valRead: new Set(), writes: new Map(), stored: new Set(), base: null, inherited: null })
     return r
   }
   // `['.'|'?.', f, P]` member where f is a known function and P a string key.
@@ -173,7 +174,7 @@ export function analyzeFuncNamespaces(ast) {
         // name nor a value use of the base: resolved below, over every link.
         const base = linkedBase(node, funcNames)
         if (base) { rec(m[1]).base = base; rec(base); return }
-        const r = rec(m[1]); r.props.add(m[2])
+        const r = rec(m[1]); r.props.add(m[2]); r.stored.add(m[2])
         // a link to a base no census names: the runtime walks the class's table
         if (m[2] === STATIC_BASE) r.disq = true
         let w = r.writes.get(m[2]); if (!w) r.writes.set(m[2], w = [])
@@ -202,6 +203,10 @@ export function analyzeFuncNamespaces(ast) {
       for (let i = 2; i < node.length; i++) visit(node[i], false)
       return
     }
+
+    // A compound assignment or an increment of `f.PROP` reaches f's own table as `=`
+    // does: a name f stores (`stored`), read below as the value it also is.
+    if (MUTATE_OPS.has(op)) { const t = memberOf(node[1]); if (t) rec(t[1]).stored.add(t[2]) }
 
     // `f.PROP` / `f?.PROP` as a plain value (read) — not the callee of a call
     // (those are handled by the `()`/`?.()` branch above). A value-read means
@@ -240,7 +245,7 @@ const KEY_READS = new Set(['hasOwnProperty', 'propertyIsEnumerable'])
 // a function's own names, a class's distinct from its base's
 const FUNCTION_OWN = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
 const isAccessor = (p) => p.endsWith(ACCESSOR_GET) || p.endsWith(ACCESSOR_SET)
-const holds = (r, p) => r.writes.has(p) || r.writes.has(p + ACCESSOR_GET) || r.writes.has(p + ACCESSOR_SET)
+const holds = (r, p) => r.stored.has(p) || r.stored.has(p + ACCESSOR_GET) || r.stored.has(p + ACCESSOR_SET)
 
 /** The links between the namespaces' tables (`linkedBase`), each class's
  *  `base`. A name a class reads and holds no store of is its base's, read
@@ -255,9 +260,9 @@ function linkTables(ns) {
   for (const [f, r] of ns) if (r.base) links.set(f, r.base)
   if (!links.size) return
   for (const r of ns.values()) if (r.base) {
-    if ([...r.props].some(p => FUNCTION_OWN.has(p)) || [...r.writes.keys()].some(isAccessor)) r.disq = true
+    if ([...r.props].some(p => FUNCTION_OWN.has(p)) || [...r.stored].some(isAccessor)) r.disq = true
     for (let b = ns.get(r.base), depth = 0; b && !r.disq && depth < 64; b = b.base ? ns.get(b.base) : null, depth++)
-      if ([...r.writes.keys()].some(p => holds(b, p)) || [...b.writes.keys()].some(isAccessor)) r.disq = true
+      if ([...r.stored].some(p => holds(b, p)) || [...b.stored].some(isAccessor)) r.disq = true
   }
   for (let grew = true; grew;) {
     grew = false
