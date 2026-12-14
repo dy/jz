@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A local helper that only the closures beside it call is written into each of them, and a record of local functions only called through (`br.read(k)`) is the functions: a bit reader made by a factory costs no call. The TTA decoder runs ahead of V8, Bun and JavaScriptCore on x64.
+- A sign made from a bit (`-(n & 1) | 1`) is known to be -1 or 1: the product it scales is an integer multiply.
+- `new C()` through a value (`const mk = (C) => new C()`, `new this()` in a static, a class kept in a Map) runs the constructor's parameter defaults where the same class is also constructed by name with arguments: the field read NaN.
+- A class declared in a function overrides a getter or a setter of a module-level base: the base's answered in its place.
+- A `try` catches what a getter or a setter of a class declared in a function throws.
 - A function's member read by a computed key (`const m = N[k]`, `N[k]?.(v)`, `N[k].call(…)`) takes the arguments its caller gives: it was called with those of its calls by name.
 - Two class hierarchies with statics in one module compile; so does a namespace indexed only by a function nothing calls.
 - `o.v = x` through an object literal's setter leaves `JSON.stringify`, `Object.values` and `Object.entries` reading the getter.

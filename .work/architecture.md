@@ -10120,6 +10120,67 @@ Two commits on `66edd261c` (land-mrg1's `23fb8cc41` under its contact's record),
 - Checked and documented, no defect: an extracted class method keeps its instance, an inherited static is another function than the base's, `getOwnPropertyDescriptor` reports data descriptors (README, "Class methods stay bound", "Data descriptors only"); a string handed to an export that never uses the parameter as one is a number ("Numeric export parameters").
 - From land-mrg1's record, unchanged: the join of an int and a boolean (brief T/msg/brief-b1.md, not started); the summary's two more spellings of a spread literal's decision; prepare's name registry.
 
+## The land-n4 landing: a reader's helpers splice into its closures, and a class in a function answers through its own members (2026-12-14)
+
+Ten commits on `855644155` (land-ns1 and its contact's two records). Eight are the n4 agent's (brief T/msg/brief-n4.md, hand-back S/n4x/handback.md), cherry-picked from its branch without its temporary bench cases and their reverts: the tree is the agent's on every file it touched. Two are the integrator's, found by the sweep of classes against Node while the agent worked. Phase 11 (decode-tta against the JITs) and the foundation under Phase 12 (classes).
+
+### What landed: the agent's (plan/inline.js, optimize/int-range.js, ir/numeric.js)
+
+- **A local helper that only the closures beside it call splices into each of them**, round by round up to four (`inlineLocalLambdas`, `spliceLambdas`): a bit reader's `fill` into `bit` and `read`, those into `unary`. A nested arrow may call the candidate where its parameters and bindings shadow no name the helper mentions (`onlyCalledNotReferenced`, `mentionedNames`).
+- **A candidate call in a `while` test lifts to the head of the pass** (`hoistNestedCalls`): `while (bit()) c++` is `while (true) { const h = bit(); if (!h) break; c++ }`, where a `continue` still runs the test.
+- **A record of local lambdas only called through is the lambdas** (`callThroughRecords`): `const br = { unary, read }`, every later mention a call `br.unary()`, the record never written, the lambdas declared before it and never written.
+- **A lambda splices with returns before its last** (lowered, `spliceBody`), **with a loop that breaks or continues at its one site** (at more sites it stays a call: stdlib-gamma's `sweep` copied into two loops timed 0.8% slower on Granite Rapids, the agent's runs 49269641509 and 49276301331), **and in an expression where it has one site**.
+- **The one candidate call among a statement's declarators splices as a lone declarator does** (`let br = makeBits(buf), t = 0`).
+- **A helper that cannot splice holds back none of its callers**: the mention check and the return lowering run before the callers of a candidate are dropped.
+- **An `or`, `xor` or `and` of words either of which may be negative keeps a bound** (int-range.js; numeric.js `wordMag`, the ring's leaf under ToInt32): `-(n & 1) | 1` is -1 or 1, and the product it scales, stored to a typed array or under `| 0`, is an `i32.mul`. The integrator checked the three bounds by hand: an `or` is no lower than its lower operand and negative where either always is; two words within [-2^k, 2^k) agree in every bit from k up, so their `xor`, `or` and `and` lie there.
+- Pins: test/optimizer-inline.js (the reader spliced whole, 14 programs against Node at six levels; a caller of a helper that cannot splice; a breaking loop at one site and at two), test/int-narrow.js (the interval of `-(x & 1) | 1`, 100 pairs of operand spans, two kernels), bench/_loops/sign.mjs. Four tests the splice moved were restated: captured-counters (the position cell read by name), twin-locals (its closure kept in an array), the silent-cliffs listing (34 rows renamed, each row's calls the same), and the perf golden of the closure-heavy parser at level 2, 22,207 to 24,744 bytes (no closure left; the agent's M4 timing of its scan, 0.53 ms against 4.06).
+
+### What landed: the integrator's
+
+- **A class called through a value is walked under the join of its calls** (`3afaa96ec`, summary/index.js `valueCallee`). The summary walks a class's factory in the contexts of its calls by name (`factoryContextFor`); a call through a value (`const mk = (C) => new C()`, `new this(...a)` in a static, a class held in a Map) binds the factory's own keys, which the walk read only for an escaped factory. Beside a `new Clip(4)` by name, `mk(Clip).g` was NaN for 1 where the base's `constructor(g = 1)` has the default: its check was dropped. At every level.
+- **An accessor a class in a function installs on its base's instance is the instance's own property** (`d003fe33f`). A class declared in a function over a class of the module keeps its accessors on the instance (`self.name__get = …`, jzify/classes.js `recordAccessor`). The base's accessor answered in its place: `class T extends Proc { get name() { return 'trem' } }` read `'proc'`, a getter and setter pair threw a TypeError, at every level. Three statements now say one thing:
+  - the summary: a store of a half's slot is a store of an own property of the name (`ownStored`), so the read's kind is no longer the base getter's alone;
+  - the class dispatch (emit/class-dispatch.js `ownKeys`): the probe for an own property asks the data key and each half's slot the summary admits a store of, for an accessor, a method call and a method read alike; the dispatchers' `__own` the same three keys where a derived class installs the name;
+  - the effects (evaluation-effects.js `runsAccessor`): a read or a store of such a name runs a closure the instance holds. `canThrow` saw no call there, and a throw from the accessor escaped the `try` around it: on main too, with no base accessor (`class T extends P { get z() { throw … } }`, `try { t.z } catch` did not catch).
+- Tests: three in test/classes.js, each over six levels against Node (ECMA-262 10.2.11, 13.3.5.1.1; 10.1.8.1, 10.1.9.2, 15.4.5; 14.15.3), each failing with its fix out.
+
+### What it gives and costs
+
+- The integrator's two x64 probes of the landed bytes (bench-probe.yml, seven paired rounds, base `e4d01e5b3`), medians of jz against its base, v8, bun and jsc. On an AMD EPYC 9V45 (Zen 5, run 49303693195): decode-tta 0.726, 0.893, 0.835, 0.821; decode-alac 0.986, 0.999, 1.252, 1.276; decode-dsd 1.001, 0.833, 1.117, 1.103; watr 0.984, 1.118, 1.594, 1.320; webaudio 1.000, 0.631, 1.000, 1.060. On an Intel Xeon Platinum 8370C (Ice Lake, run 49303699960): decode-tta 0.862, 0.872, 0.854, 0.850; decode-alac 0.981, 1.000, 1.242, 1.224; decode-dsd 0.997, 0.818, 1.026, 0.996; watr 0.994, 0.984, 1.674, 1.464; webaudio 0.996, 0.618, 0.983, 1.137. No case whose speed bytes moved is slower than its base; decode-tta leads the three JITs on both machines.
+
+- The agent's figures, 15 x64 runs on Zen 3, Zen 4, Zen 5, Granite Rapids and Emerald Rapids (the table is in S/n4x/handback.md): decode-tta's medians jz/v8 0.816 to 0.912, jz/bun 0.763 to 0.872, jz/jsc 0.767 to 0.877, where the base trailed all three on every machine (1.017 to 1.243); decode-alac at v8's time (0.979 to 1.014) and 17 to 30 per cent behind bun and jsc.
+- Where decode-alac's time is, by the agent's respellings on x64: outside the LPC predictor, in `dynDecomp`'s adaptive Golomb decode. Its counters, bit cursor and mean written as words by hand gave 6.2% on Zen 3 and 3.8% on Granite Rapids; the sign's product, which landed, is 1.6 to 2.2% of the case on Intel and 0.7 to 0.8% on Zen 4.
+- Bytes, the integrator's hash of the landed head against main: 10 of 278 builds moved. decode-tta: speed 161,799 to 185,331 bytes (+23,532), size -511. decode-alac: speed +1,139, size -4. watr: speed +687, size +503. webaudio: speed +152. decode-dsd: speed the same length. The examples hydrogen and plasma: speed +89 and +295. Against the agent's final builds 0 of 278 moved, so its x64 timings are of these bytes.
+- Compile time (the agent's, on a loaded M4, four alternated rounds): decode-tta 6.0 to 8.1 CPU s (+35%), most of it specializeLoops copying the spliced sample loop; the nine cases together +2.8%, inside the noise of the cases whose builds did not move (8% either way).
+- Against Node at seven levels, main then the head, the integrator's: a class through a value beside a `new` by name (T/adv/g1/exp.mjs) 27 of 63, then 63 of 63; a plugin registry over modules (T/adv/mod/p2) 24 of 35, then 31 of 35 (the four left are below, found and not fixed); a plugin graph of processors over typed arrays (T/adv/mod/p3) 42 of 49, then 49 of 49; the accessor overrides (T/adv/acc/h1.js, h2.js, h9.js under T/adv/num/weach.mjs) 7 of 56, 14 of 70, 14 of 35, then all; the throwing accessors under `try` (T/adv/acc/h8.js) 0 of 35, then 35 of 35. Main there is `e4d01e5b3`, the head `a18552f34`.
+
+### The check
+
+On `a18552f34`, the ten commits on main `e4d01e5b3`. The landed head `b80591eb3` is the same ten rebased over the contact's two records, which change bench/heldout.json alone (`git diff a18552f34 b80591eb3` names no other file):
+
+- The whole core (`JZ_TEST_JOBS=6 npm test`): 8,219 tests, 8,219 pass, 2 skip.
+- The landing check (`npm run test:landing -- --base=main`): green, 13.5 minutes, every leg inside its budget (listings none moved; lint; audit; quick 756 CPU s; quick-invariants 976; the six touched files under the sweep and under WASI; bench bytes 5 of 105 cases moved, size -12 bytes over the corpus, speed +25,510).
+- `npm run test:self`: 89 of 89.
+- The agent's CI on its own head `803cda878` (the same tree on the files it touched): test 49291971204 33 of 34 jobs, `claims` red as on main; test262 and self-compile green.
+
+Read since the last record:
+
+- **land-ns1's contact** (run 49297781072 at `e4d01e5b3`, against 49272520660): failed for want of a machine, not of a program: none of clbg's six draws was the pinned Intel Xeon 6975P-C (the last an AMD EPYC 7763), so clbg is not measured. The two sets it measured: 20 of 20 programs ok, 0 moved; awfy 1.627 of V8 (was 1.657), clbg-2 2.792 (was 2.780).
+- **Main's battery at `e4d01e5b3`**: test 49297782204 33 of 34 jobs, `claims` alone red (the reference dataset's age); self-compile 49297782262, test262 49297782167, examples-perf 49297782101 and pages 49297782082 green; the bench gate 49297782037 still running.
+- **The bench gate at `3b77af761`** (49258907988): red on one test, the Porffor evidence's age (alpha 13 of 2026-09-30, alpha 25 required), after 3 hours 34 minutes on its runner (11:07Z to 14:42Z). The gate under an hour is owed (brief T/msg/brief-gate.md): the owner's bar is one hour for any run. 49272522814 (at `23fb8cc41`) was cancelled by the next push.
+
+### Found and not fixed
+
+- **A function a bundled module's own statements hold as a value is not address-taken** (an element `[g]`, an argument `register(fn)`, a function's property read by a key from the importing module): its parameters are narrowed to the calls by name, and a call through the value is truncated or answered with the constant those calls pass. Levels 0, 1 and `size`; the plugin registry's four (T/adv/mod/p2 `b1`, `b2`; kernels T/adv/mod/q2, q3). Fixed on branch `ns2` (program-facts/walk-facts.js `initCallSites`), the next landing.
+- **`'ab'.repeat(n)` of a negative count or Infinity is a string of length -2**, of 2^32 the empty string, where JS has a RangeError (22.1.3.19): the count was a word before it was tested. **`new Float32Array(n)` of a negative length or Infinity traps**, where JS has a RangeError a program catches. Both fixed on `ns2`.
+- **decode-alac against bun and jsc.** What is left of `dynDecomp`'s integer state: the cursor `o` stepped beside the loop's counter (`pc[o++]`: version it with the counter, plan/integral-loops.js), the bit cursor `st.p` (scalar-replaced only after versionIntegralLoops runs), the mean `mb += x - (mb * pb >> 9)` (an int-range bound on the recurrence). The agent's estimate with all of it: 0.95 to 0.97 of v8, 1.18 to 1.21 of bun. The rest of the gap is not attributed: an x64 profile of `dynDecomp` is the next step.
+- **decode-tta's speed build grew 23.5 KB and its compile a third.** specializeLoops copies the spliced sample loop three times; whether the copies pay on x64 is not measured (optimize/specialize.js `budget`).
+- **A lambda of several returns spliced into a loop executes the lowered returns' flag sets** (stdlib-gamma, +0.9% of executed operators on the M4): the splice at two sites is held back, not made free.
+- **hydrogen and plasma, the two examples whose speed builds moved, were not timed against the base on x64**; their 240 frames equal the base's (the agent's `exdiff`).
+- **decode-dsd against bun on AMD, and deno:** not started; bench-probe.yml installs no deno.
+- **A class in a function that declares a setter alone, over a getter inherited from another class in a function, reads the inherited getter** (JS: undefined; T/adv/acc/h3.js `c1`, 35 of 42 on the head). Over a class of the module the read is undefined, as JS has it.
+- From land-ns1's record, unchanged: `Function.length` with a pattern parameter or `arguments`; `hasOwnProperty` on a function used as a namespace; a base class's statics' boxed signature; the join of an int and a boolean (brief T/msg/brief-b1.md, next).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

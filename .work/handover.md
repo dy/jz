@@ -2899,3 +2899,28 @@ the Porffor evidence are red on their age in every battery.
 The sweep that found these runs whole modules against Node at seven levels: T/adv/num/weach.mjs
 (every export of one module), T/adv/mod/mrun.mjs (a `main.js` with its sibling modules), T/adv/each.mjs
 (each export a module of its own, which hides a defect that needs two callers in one module).
+
+## Branches of the land-n4 landing (2026-12-14)
+
+```
+b80591eb3 n4b      the landed head: the n4 agent's eight commits (a helper splices into the closures beside
+                   it, a record of lambdas only called through is the lambdas, a while test's call lifts,
+                   a sign from a bit keeps its bound) over the integrator's two (a class called through a
+                   value is walked under the join of its calls; an accessor a class in a function installs
+                   is the instance's own). Deleted with its worktree, as g1 and n4 and their probe branches.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: branch `ns2`, the integrator's (a function a bundled module holds as a value has its address
+taken; `repeat` tests its count; a typed array of a length no array has is a RangeError), then one
+agent on the join of an int and a boolean (brief T/msg/brief-b1.md). Then decode-alac's
+integer state (the cursor stepped beside a loop's counter, a cursor in a record field, a mean kept
+by a shift recurrence: the n4 hand-back's ranked list, S/n4x/handback.md), then the wasm class on
+x64: fabrik (1.10 to 1.24 of c-wasm), mapobj, mapint and dict (the hash maps), polytri (an open
+exception). A reference run is owed for 1.1.0: `claims` and the Porffor evidence are red on their
+age in every battery, and decode-tta stays in `CLAIM_UNMET` until one shows it ahead.
+
+The class sweep's harnesses are in T/adv: g1/exp.mjs (a class through a value), mod/p2 and mod/p3
+(a plugin registry, a plugin graph of processors) under mod/mrun.mjs, acc/h1.js to h9.js (accessors of a
+class in a function) under num/weach.mjs.
