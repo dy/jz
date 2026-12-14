@@ -176,9 +176,9 @@ const indexed = {
 
 test('static arrays: a module array of Numbers only indexed answers what the host answers', () => {
   for (const [name, [src, rows]] of Object.entries(indexed)) {
-    const host = oracle(src)
     for (const optimize of levels(0, 2, 3, 'speed')) {
-      const m = run(src, { optimize })
+      // a fresh host beside each fresh module: the calls write the array
+      const m = run(src, { optimize }), host = oracle(src)
       if (m.g) is(m.g(40), host.g(40), `${name}: kept at ${optimize}`)
       for (const args of rows) for (const fn of ['f', 'at']) if (host[fn]) ok(Object.is(m[fn](...args), host[fn](...args)), `${name} at ${optimize}: ${fn}(${args.join(', ')})`)
     }
