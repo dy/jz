@@ -74,7 +74,8 @@ const once = (to, from) => Object.assign(['local.set', to, Object.assign(['local
 const ASSUMED = LIMIT / 2   // the magnitude an assumed integer is tested for
 // The test that a number is the one its conversion gives back, bit for bit: no fraction, no NaN, no -0, nothing past the conversion's ends.
 const exact = (name, slow, to, back) => ['br_if', slow, ['i64.ne', ['i64.reinterpret_f64', [back, [to, ['local.get', name]]]], ['i64.reinterpret_f64', ['local.get', name]]]]
-const writtenIn = (n, name) => isArr(n) && ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === name || n.some(c => writtenIn(c, name)))
+// Whether `n` writes `name` what an integer was converted to: the loop as written holds it a float between two conversions.
+const convertedIn = (n, name) => isArr(n) && ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === name && isArr(n[2]) && typeof n[2][0] === 'string' && n[2][0].startsWith('f64.convert_i') || n.some(c => convertedIn(c, name)))
 const WORDS = [[-2147483648, 2147483647, 'i32.trunc_sat_f64_s', 'f64.convert_i32_s'], [0, 4294967295, 'i32.trunc_sat_f64_u', 'f64.convert_i32_u']]
 const SMALL = 12, PLAIN = 32, LARGE = 24000
 
@@ -894,9 +895,10 @@ export function specializeLoops(fn, left = null) {
         if (!plan) { undo(b); continue }
         let gain = b.reads
         for (const name of b.own) if (plan.N.has(name)) gain += Math.max(0, plan.score(name))
-        // (an assumed integer the loop writes, in an integer register: its conversions stood on the path one
-        // round hands the next, where each round waits for them, whatever their count)
-        if (b.guards.some(g => plan.N.has(g.own) && writtenIn(b.fastLoop, g.own))) gain += PLAIN
+        // (an assumed integer the loop writes an integer's conversion to, in an integer register: the conversions
+        // stood on the path one round hands the next, where each round waits for them, whatever their count. A
+        // counter stepped as a float waits for its sum alone, and is weighed by its uses.)
+        if (b.guards.some(g => plan.N.has(g.own) && convertedIn(b.fastLoop, g.own))) gain += PLAIN
         // (a loop inside a copy costs its own size alone: the copy around it is
         // there; a copy that tests no read is worth its size for more)
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }
