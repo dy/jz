@@ -1556,8 +1556,9 @@ const handlers = {
       // source must enumerate the empty set. A static null (`[null,null]`) / undefined (`[]`)
       // skips Object.keys entirely; a bare identifier is guarded by a runtime `== null` test
       // (evaluated twice — side-effect-free — keeping Object.keys' *direct* receiver so its
-      // static key schema still resolves); object/array literals and other expressions, which
-      // are never nullish or carry no static schema to lose, stay direct.
+      // static key schema still resolves); an object or array literal, never nullish, stays
+      // direct; any other expression (`o.rows`, `f()`) is evaluated once into a name of the
+      // loop's own and guarded as a name is.
       // A nullish literal node is `[<nullish-op>, value]` with both slots nullish: `null` is
       // `[null, null]`, `undefined` is `[null]` (empty value slot). A numeric/string literal
       // `[null, v]` has a non-nullish value slot, so `src[1] == null` discriminates them.
@@ -1569,12 +1570,15 @@ const handlers = {
       // Sound only because for-in reads ks[i]/ks.length and never mutates (unlike
       // user Object.keys, which permits in-place `.sort()`/`.reverse()`).
       includeMods('core', 'object', 'string')
+      const literal = Array.isArray(src) && (src[0] === '{}' || src[0] === '[]' && src.length === 2)
+      const held = nullish || literal || typeof src === 'string' ? null : `${T}fis${freshPrepareId()}`, recv = held ?? src
       const keysExpr = nullish ? ['[]', null]
-        : typeof src === 'string'
-          ? ['?', ['==', src, [null, null]], ['[]', null], ['()', '__keys_ro', src]]
+        : typeof recv === 'string'
+          ? ['?', ['==', recv, [null, null]], ['[]', null], ['()', '__keys_ro', recv]]
           : ['()', '__keys_ro', src]
       const ks = `${T}fik${freshPrepareId()}`, ix = `${T}fii${freshPrepareId()}`, lenV = `${T}fil${freshPrepareId()}`
       const decls = ['let',
+        ...(held ? [['=', held, src]] : []),
         ['=', ks, keysExpr],
         ['=', ix, [, 0]],
         ['=', lenV, ['|', ['.', ks, 'length'], [, 0]]]]

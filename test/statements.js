@@ -859,6 +859,38 @@ test('for...in: null/undefined source is a no-op (no throw)', () => {
   is(run('export let f = () => { let o = {a: 1, b: 2}; let n = 0; for (let k in o) n++; return n }').f(), 2)
 })
 
+// The source of a for-in is any expression, and one that gives null or undefined enumerates
+// nothing (ECMA-262 14.7.5.6 ForIn/OfHeadEvaluation, the enumerate arm: "If exprValue is either
+// undefined or null, return a break completion"). A name was guarded; a member, a call and an
+// element went to the key list as they were, and it threw for a nullish one.
+const FOR_IN_NULLISH = `const o = { values: null, u: undefined, rows: { a: 1, b: 2 }, list: [5, 6, 7], s: 'xy' }
+  const st = { n: 0 }
+  const mk = (k) => k ? { p: 1, q: 2 } : null
+  const und = () => undefined
+  export const nul = () => { let s = ''; for (const k in o.values) s += k; return s }
+  export const un = () => { let s = ''; for (const k in o.u) s += k; return s }
+  export const rows = () => { let s = ''; for (const k in o.rows) s += k; return s }
+  export const list = () => { let s = ''; for (const k in o.list) s += k; return s }
+  export const str = () => { let s = ''; for (const k in o.s) s += k; return s }
+  export const callNull = () => { let s = ''; for (const k in mk(0)) s += k; return s }
+  export const callObj = () => { let s = ''; for (const k in mk(1)) s += k; return s }
+  export const callUnd = () => { let s = ''; for (const k in und()) s += k; return s }
+  export const once = () => { st.n = 0; const f = () => { st.n++; return { a: 1, b: 2, c: 3 } }; let s = ''; for (const k in f()) s += k; return s + st.n }
+  export const elem = () => { const a = [{ x: 1 }, , null, { y: 2 }]; let s = ''; for (let i = 0; i < a.length; i++) for (const k in a[i]) s += k; return s }
+  export const tern = () => { let s = ''; for (const k in (st.n > 100 ? { z: 1 } : null)) s += k; return s }
+  export const brk = () => { let s = ''; for (const k in o.rows) { s += k; break } return s }
+  export const nested = () => { let s = ''; for (const k in o.rows) for (const j in o.values) s += k + j; return s + 'x' }
+  export const assignForm = () => { let k = 'none', s = ''; for (k in o.values) s += k; return s + k }
+  export const opt = () => { let s = ''; for (const k in o.values?.x) s += k; return s }`
+
+test('for...in: a member, a call or an element that gives null or undefined enumerates nothing', () => {
+  const host = oracle(FOR_IN_NULLISH)
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+    const wasm = run(FOR_IN_NULLISH, { optimize })
+    for (const f of Object.keys(host)) is(wasm[f](), host[f](), `${f}() at ${JSON.stringify(optimize)}`)
+  }
+})
+
 test('for...in: comma/sequence Expression in the head RHS', () => {
   // The for-in head RHS is an Expression, so a comma sequence is legal: evaluate left-to-right
   // for side effects, iterate the LAST value. (test262 for-in/head-{decl,expr}-expr.)
