@@ -51,7 +51,7 @@ export default (ctx) => {
     'math.rem_pio2': [],
     'math.exp': [],
     'math.expm1': ['math.exp'],
-    'math.log2': ['math.log'],
+    'math.log2': [],
     'math.log1p': ['math.log'],
     'math.pow': crPow ? ['math.pow_core'] : [],
     'math.pow_b': ['math.pow'],
@@ -855,7 +855,10 @@ export default (ctx) => {
     (local.set $c (f64.ge (local.get $m) (f64.const ${Math.SQRT2})))
     (local.set $m (select (f64.mul (local.get $m) (f64.const 0.5)) (local.get $m) (local.get $c)))
     (local.set $k (i32.add (local.get $k) (local.get $c)))`
-  wat('math.log', `(func $math.log (param $x f64) (result f64)
+  // log and log2 from the one reduction: log_b(x) = k·log_b(2) + log(m)/ln(b). For b = 2 the
+  // first term is k itself, so a power of two (m = 1, s = 0) answers its exponent exactly,
+  // where log(x)/ln(2) rounded twice (log2(2^29) was 29.000000000000004).
+  const logOf = (name, kTerm, ofMantissa) => `(func $${name} (param $x f64) (result f64)
     (local $bits i64) (local $k i32) (local $m f64) (local $s f64) (local $z f64) (local $c i32)${logEntry}
     ;; s = (m−1)/(m+1)  (|s| ≤ 3−2√2 ≈ 0.172); log(m) = 2s·(1 + z·G(z)), z = s², G a degree-3
     ;; minimax in z (Remez, equioscillation 5.8e-10). One short Horner replaces fdlibm's 7-term
@@ -863,11 +866,10 @@ export default (ctx) => {
     (local.set $s (f64.div (f64.sub (local.get $m) (f64.const 1.0)) (f64.add (local.get $m) (f64.const 1.0))))
     (local.set $z (f64.mul (local.get $s) (local.get $s)))
     (f64.add
-      (f64.mul (f64.convert_i32_s (local.get $k)) (f64.const ${Math.LN2}))
-      (f64.mul (f64.mul (f64.const 2.0) (local.get $s)) ${horner(LOG_C, '$z')})))`)
-
-  wat('math.log2', `(func $math.log2 (param $x f64) (result f64)
-    (f64.div (call $math.log (local.get $x)) (f64.const ${Math.LN2})))`)
+      ${kTerm}
+      ${ofMantissa(`(f64.mul (f64.mul (f64.const 2.0) (local.get $s)) ${horner(LOG_C, '$z')})`)}))`
+  wat('math.log', logOf('math.log', `(f64.mul (f64.convert_i32_s (local.get $k)) (f64.const ${Math.LN2}))`, lm => lm))
+  wat('math.log2', logOf('math.log2', `(f64.convert_i32_s (local.get $k))`, lm => `(f64.mul ${lm} (f64.const ${Math.LOG2E}))`))
 
   // log10 via fdlibm's two-term decomposition: log10(x) = k*log10(2) + log10(m).
   // A plain log(x)/ln(10) double-rounds (rounding of log itself, then of the

@@ -145,7 +145,9 @@ function expm1(x) {
   return exp(x) - 1
 }
 
-function log(x) {
+// log and log2 from the one reduction (module/math.js logOf): x = m·2^k, then k's term and
+// the mantissa's logarithm, in base 2 the exponent itself and the logarithm over ln 2.
+function logOf(x, base2) {
   if (Number.isNaN(x)) return x
   if (x <= 0) return x === 0 ? -Infinity : NaN
   if (x === Infinity) return x
@@ -157,10 +159,11 @@ function log(x) {
   if (m >= 1.4142135623730951) { m = m * 0.5; k += 1 }
   const s = (m - 1) / (m + 1)
   const z = s * s
-  return k * Math.LN2 + 2 * s * horner(LOG_C, z)
+  const lm = 2 * s * horner(LOG_C, z)
+  return base2 ? k + lm * Math.LOG2E : k * Math.LN2 + lm
 }
-
-function log2_(x) { return log(x) / Math.LN2 }
+function log(x) { return logOf(x, false) }
+function log2_(x) { return logOf(x, true) }
 
 function log10_(x) {
   if (Number.isNaN(x)) return x

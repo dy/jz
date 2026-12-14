@@ -226,3 +226,28 @@ export let t = (x) => Math.tan(x)`, { optimize: { level: 2, noSimd: true } })
   ok(worst.c[0] <= 1.5, `cos: ${worst.c[0]} ulp at ${worst.c[1]}`)
   ok(worst.t[0] <= 3.5, `tan: ${worst.t[0]} ulp at ${worst.t[1]}`)
 })
+
+// Math.log2 of a power of two is its exponent, every one of the 2,098 a double holds: the
+// answer V8's fdlibm port gives (src/base/ieee754.cc log2: k + log2(m), the exponent carried
+// whole) and the one programs test by (`Number.isInteger(Math.log2(n))`, a transform's stage
+// count). ECMA-262 21.3.2.23 leaves the function implementation-approximated; the kernel
+// divided log(x) by ln 2 and rounded twice, 352 exponents off by an ulp (29 and 31 among
+// them). The host's own answers are the reference, asserted here as well.
+test('Math.log2: a power of two answers its exponent, scalar, lanes and folded', () => {
+  const ks = Float64Array.from({ length: 2098 }, (_, i) => i - 1074), xs = ks.map(k => 2 ** k)
+  for (let i = 0; i < ks.length; i++) if (Math.log2(xs[i]) !== ks[i]) return ok(false, `the host's Math.log2(2 ** ${ks[i]}) is ${Math.log2(xs[i])}`)
+  for (const [name, m] of [['scalar', scalar], ['lanes', lanes]]) {
+    const o = apply(m, 'log2', xs)
+    let bad = 0, first = ''
+    for (let i = 0; i < ks.length; i++) if (!Object.is(o[i], ks[i])) { if (!bad++) first = `2 ** ${ks[i]}: ${o[i]}` }
+    is(bad, 0, `${name}: ${bad} of ${ks.length} exponents inexact${bad ? ', the first ' + first : ''}`)
+  }
+  let bad = 0
+  for (let i = 0; i < ks.length; i++) if (!Object.is(MATH_KERNEL['math.log2'](xs[i]), ks[i])) bad++
+  is(bad, 0, `the constant folder: ${bad} of ${ks.length} exponents inexact`)
+  // and the integers between stay within the bound of the function
+  const ints = Float64Array.from({ length: 4096 }, (_, i) => i + 1), o = apply(scalar, 'log2', ints)
+  let worst = 0
+  for (let i = 0; i < ints.length; i++) worst = Math.max(worst, ulpDiff(o[i], Math.log2(ints[i])))
+  ok(worst <= 2, `the integers to 4096: worst ${worst} ulp of the host`)
+})
