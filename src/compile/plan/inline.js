@@ -797,10 +797,13 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
   // nothing, and the copies only add size: fft binds its sine and cosine
   // polynomials once per stage, and splicing them grew the module 5% for no
   // time at all. A lone declarator keeps the policy every other statement
-  // shape has and splices wherever its callee qualifies.
+  // shape has and splices wherever its callee qualifies, and so does a statement's
+  // one call of a candidate among its declarators (`let br = makeBits(bytes), raw =
+  // new Int32Array(channels)`, `let unary = br.unary(), depth, k`): no copy beside it.
   if (stmt[0] === 'let' || stmt[0] === 'const') {
     const splice = []
     let any = false
+    const lone = stmt.filter((d, i) => i && Array.isArray(d) && d[0] === '=' && Array.isArray(d[2]) && d[2][0] === '()' && typeof d[2][1] === 'string' && candidates.has(d[2][1])).length === 1
     for (let d = 1; d < stmt.length; d++) {
       const decl = stmt[d]
       if (Array.isArray(decl) && decl[0] === '=' && typeof decl[1] === 'string' && isCandidateCall(decl[2], candidates, hot)) {
@@ -812,7 +815,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
           // literal has no alias to escape into and scalar replacement sees it,
           // wherever the name is bound (`const a = new Vector3(), b = new Vector3()`).
           const own = typeof shape.value === 'string' && shape.prefix.some(st => stmtDeclName(st) === shape.value)
-          if (stmt.length === 2 || hot || own) {
+          if (stmt.length === 2 || hot || own || lone) {
             if (own) splice.push(...shape.prefix.map(st => substIdents(st, new Map([[shape.value, decl[1]]]))))
             else splice.push(...shape.prefix, [stmt[0], ['=', decl[1], shape.value]])
             any = true
@@ -1762,11 +1765,12 @@ const removeStmts = (body, set) => {
 }
 
 // Lambda body must be a guaranteed-return shape inlinedBody can splice: ≤1
-// `return` (trailing, if a block), no throw/break/continue, no param mutation,
-// no nested lambda.
-export const inlinableLambdaBody = (abody, params) => {
+// `return` (trailing, if a block), no throw, no param mutation, no nested
+// lambda, and no break/continue unless `jumps`: one targets a loop or switch of
+// the body and moves with it.
+export const inlinableLambdaBody = (abody, params, jumps = false) => {
   if (some(abody, n => n[0] === '=>')) return false
-  if (some(abody, n => n[0] === 'throw' || n[0] === 'break' || n[0] === 'continue')) return false
+  if (some(abody, n => n[0] === 'throw' || (!jumps && (n[0] === 'break' || n[0] === 'continue')))) return false
   let returns = 0
   some(abody, n => { if (n[0] === 'return') returns++; return false })
   if (returns > 1) return false
@@ -1783,7 +1787,81 @@ export const inlinableLambdaBody = (abody, params) => {
 // hoisted to a temp declaration first, which then splices (inlineLocalLambdasInBody).
 export const hoistableLambdaBody = (abody) => isBlockBody(abody) && !some(abody, n => LOOP_OPS.has(n[0])) && nodeSize(abody) <= 48
 
+// A record of the body's lambdas (`let br = { unary, read }`: a factory's value,
+// the factory spliced into its caller) that the body only calls through
+// (`br.unary()`) is the lambdas: each call is its lambda's, called directly, and
+// the record goes. Held to what keeps the call the same call: the record and
+// the lambdas are bindings nothing writes, made before the record, whose bodies
+// read no `this`; every mention of the record, in a statement after it, is a
+// call of a key it has. Returns whether a record went.
+const callThroughRecords = (getBody, setBody) => {
+  const stmts = bodyStmtList(getBody())
+  const decl = (s) => Array.isArray(s) && (s[0] === 'const' || s[0] === 'let') && s.length === 2 &&
+    Array.isArray(s[1]) && s[1][0] === '=' && typeof s[1][1] === 'string' ? s[1] : null
+  // (the declaration's own `=` is no write: its initializer may be one)
+  const written = (name, own) => stmts.some(s => mutatesAny(s === own ? s[1][2] : s, new Set([name]), REFS_THROUGH_ARROWS))
+  const lambdas = new Map()
+  stmts.forEach((s, i) => {
+    const d = decl(s)
+    if (d && Array.isArray(d[2]) && d[2][0] === '=>' && !some(d[2], n => n[0] === 'this') && !written(d[1], s)) lambdas.set(d[1], i)
+  })
+  if (!lambdas.size) return false
+  const gone = new Set()
+  stmts.forEach((s, i) => {
+    const d = decl(s), rec = d?.[2]
+    if (!Array.isArray(rec) || rec[0] !== '{}' || rec.length < 2) return
+    const keys = new Map()
+    for (const p of rec.slice(1)) {
+      if (!Array.isArray(p) || p[0] !== ':' || typeof p[1] !== 'string' || p[1] === '__proto__' || keys.has(p[1])) return
+      if (typeof p[2] !== 'string' || !(lambdas.get(p[2]) < i)) return
+      keys.set(p[1], p[2])
+    }
+    const name = d[1]
+    if (written(name, s)) return
+    const calls = []
+    const through = (n) => {
+      if (n === name) return false
+      if (!Array.isArray(n) || n[0] === 'str') return true
+      if (n[0] === '=>') {
+        const own = new Set(extractParams(n[1]).filter(p => typeof p === 'string'))
+        collectBindings(n[2], own)
+        return !own.has(name) ? through(n[2]) && !refsName(n[1], name, REFS_IN_EXPR) : !refsName(n, name, REFS_IN_EXPR)
+      }
+      if (n[0] === '()' && Array.isArray(n[1]) && n[1][0] === '.' && n[1][1] === name) {
+        if (!keys.has(n[1][2])) return false
+        calls.push(n)
+        for (let j = 2; j < n.length; j++) if (!through(n[j])) return false
+        return true
+      }
+      if (n[0] === '.' || n[0] === '?.') return through(n[1])
+      if (n[0] === ':') return through(n[2])
+      for (let j = 1; j < n.length; j++) if (!through(n[j])) return false
+      return true
+    }
+    if (stmts.slice(0, i).some(x => refsName(x, name, REFS_IN_EXPR)) || !stmts.slice(i + 1).every(through)) return
+    for (const c of calls) c[1] = keys.get(c[1][2])
+    gone.add(s)
+  })
+  if (!gone.size) return false
+  setBody(removeStmts(getBody(), gone) ?? [';'])
+  return true
+}
+
+// The body a candidate splices: its own, or with each return but a trailing one
+// lowered (`if (!k) return 0; …; return v`: lowerReturns), or null.
+const spliceBody = (arrow, params) => {
+  if (inlinableLambdaBody(arrow[2], params, true)) return arrow[2]
+  if (!isBlockBody(arrow[2]) || some(arrow[2], n => n[0] === '=>' || n[0] === 'throw') || mutatesAny(arrow[2], new Set(params))) return null
+  const f = { body: arrow[2] }
+  return lowerReturns(f) && inlinableLambdaBody(f.body, params, true) ? f.body : null
+}
+
 const inlineLocalLambdasInBody = (getBody, setBody, func) => {
+  const records = callThroughRecords(getBody, setBody)
+  return spliceLambdas(getBody, setBody, func) || records
+}
+
+const spliceLambdas = (getBody, setBody, func) => {
   const body = getBody()
   const stmts = bodyStmtList(body)
   if (stmts.length < 2) return false
@@ -1791,6 +1869,7 @@ const inlineLocalLambdasInBody = (getBody, setBody, func) => {
   // Collect `const f = ARROW` / `let f = ARROW` (single-decl), all-plain params,
   // inlinable body. A `let` is admitted on the same terms: the mention check
   // below rejects any write to the name, so a surviving `let` is a const.
+  // A body with returns before its last is a candidate whose returns lower below.
   const decls = new Map()
   for (const stmt of stmts) {
     if (!Array.isArray(stmt) || (stmt[0] !== 'const' && stmt[0] !== 'let') || stmt.length !== 2) continue
@@ -1800,8 +1879,9 @@ const inlineLocalLambdasInBody = (getBody, setBody, func) => {
     if (!Array.isArray(arrow) || arrow[0] !== '=>') continue
     const params = extractParams(arrow[1])
     if (!params.every(p => typeof p === 'string')) continue
-    if (!inlinableLambdaBody(arrow[2], params)) continue
-    decls.set(d[1], { stmt, arrow, params })
+    const plain = inlinableLambdaBody(arrow[2], params, true)
+    if (!plain && !(isBlockBody(arrow[2]) && strayReturns({ body: arrow[2] }) > 0)) continue
+    decls.set(d[1], { stmt, arrow, params, body: plain ? arrow[2] : null })
   }
   if (!decls.size) return false
 
@@ -1818,24 +1898,28 @@ const inlineLocalLambdasInBody = (getBody, setBody, func) => {
   for (const [name, info] of [...decls]) {
     const names = mentionedNames(info.arrow, new Set([name]))
     if (!stmts.every(s => s === info.stmt || onlyCalledNotReferenced(s, name, names))) decls.delete(name)
+    else if (!info.body && !(info.body = spliceBody(info.arrow, info.params))) decls.delete(name)
   }
   if (!decls.size) return false
 
-  const asFunc = info => ({ sig: { params: info.params.map(name => ({ name })), scope: info.arrow[1] }, body: info.arrow[2] })
+  const asFunc = info => ({ sig: { params: info.params.map(name => ({ name })), scope: info.arrow[1] }, body: info.body })
   // A small loop-free block body (`const rnd = () => { s ^= …; return s >>> 0 }`)
   // is reached in expression position by hoisting the call to a temp decl
   // first — the closure it would otherwise become (env cell, boxed capture,
-  // f64 return) costs more than the spliced body at every site. Kept only
+  // f64 return) costs more than the spliced body at every site. So is a body of
+  // any size called once (a bit reader's `read(k)` in an arm of `k ? … : u`):
+  // its one copy is all the splice makes. Kept only
   // when EVERY site folds: a surviving site would leave the closure alive
   // beside the copies, so the pass reruns without that candidate.
-  const hoistable = (info) => hoistableLambdaBody(info.arrow[2])
+  const hoistable = (name, info) => hoistableLambdaBody(info.body) ||
+    (isBlockBody(info.body) && stmts.reduce((c, s) => s === info.stmt ? c : c + mentionCount(s, name), 0) === 1)
   for (;;) {
     const stmtCands = new Map(), exprCands = new Map(), bodies = new Map()
     for (const [name, info] of decls) {
       const func = asFunc(info)
-      const candidates = isBlockBody(info.arrow[2]) ? stmtCands : exprCands
+      const candidates = isBlockBody(info.body) ? stmtCands : exprCands
       candidates.set(name, func)
-      if (hoistable(info)) bodies.set(name, func)
+      if (hoistable(name, info)) bodies.set(name, func)
     }
     const spliceIn = (b, expr) => {
       let next = b, changed = false

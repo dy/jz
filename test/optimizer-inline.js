@@ -891,15 +891,19 @@ test('an argument a spliced loop body reads is bound once before the loop, so it
   }
 })
 
-// A helper only the closures beside it call is no closure of its own: the bit reader
-// of a decoder (decode-tta's makeBits) refills its cache in `fill`, which `bit` and
-// `read` call, and `unary` counts `bit()`s in a loop's test. Each was a closure, and
-// each call one through the uniform ABI (an env, padded arguments, an f64 result):
-// on x64 the calls were a sixth of the decoder's time. A round splices `fill` into
-// `bit` and `read`, the next splices `bit` into `unary`'s test, and two closures
-// are left, the two the reader hands out.
-test('a helper only its sibling closures call splices into each, round by round', () => {
-  const reader = (decl, body = '', out = 'unary, read', call = '') => `
+// A bit reader is no closure at all: the reader of a decoder (decode-tta's makeBits)
+// refills its cache in `fill`, which `bit` and `read` call, `unary` counts `bit()`s in
+// a loop's test, and the decoder calls `br.unary()` and `br.read(k)` on the record the
+// factory returns. Each was a closure, each call one through the uniform ABI (an env,
+// padded arguments, an f64 result) and each of `pos`, `cache` and `n` a cell in memory:
+// on x64 the calls of `fill` and `bit` alone were a sixth of the decoder's time. The
+// factory splices into its caller (the one candidate call among the declarators of a
+// statement), the calls through the record are the lambdas' own, and the lambdas
+// splice round by round, a helper into the closures that call it: `fill`, then `bit`
+// (into `unary`'s loop test) and `read` (returns lowered, hoisted out of an expression
+// as the one site it has), then `unary` (a loop that breaks).
+test('a bit reader splices whole: its helpers into its closures, the closures through the record into the loop', () => {
+  const reader = (decl, body = '', out = 'unary, read', call = '', use = '') => `
     function makeBits(buf) {
       let pos = 0, cache = 0, n = 0;
       ${decl}
@@ -919,14 +923,16 @@ test('a helper only its sibling closures call splices into each, round by round'
     export let f = (len, m, k) => {
       const buf = new Uint8Array(len)
       for (let i = 0; i < len; i++) buf[i] = (i * 37 + 11) & 255
-      const br = makeBits(buf)
-      let t = 0
+      let br = makeBits(buf), t = 0
+      ${use}
       for (let i = 0; i < m; i++) t = (t * 31 + br.unary() + br.read(i % 3 ? k : i & 15)${call}) % 1000003
       return t
     }`
   const FILL = 'function fill() { cache = (cache | buf[pos++] << n) >>> 0; n += 8; }'
   const progs = {
     'a bit reader': reader(FILL),
+    'a loop test that calls the helper, with a continue': reader(FILL,
+      'let c = 0; while (bit()) { c++; if (c & 1) continue; c += 2 } while (n < 12 && bit()) c += 3; return c;'),
     // the cases the splice must leave as written, or carry right
     'a helper also handed out': reader(FILL, '', 'unary, read, fill', ' + (i % 7 ? 0 : (br.fill(), 1))'),
     'a helper replaced': reader('let fill = () => { cache = (cache | buf[pos++] << n) >>> 0; n += 8; }; function swap() { fill = () => { n += 8 } }',
@@ -935,8 +941,11 @@ test('a helper only its sibling closures call splices into each, round by round'
       '', 'unary, read, skip', ' + br.skip(i & 3)'),
     'a helper called with fewer arguments': reader(FILL + ' function adv(d) { pos += d === undefined ? 1 : d } function hop(i) { if (i & 1) adv(); else adv(2); return pos }',
       '', 'unary, read, hop', ' + br.hop(i)'),
-    'a loop test that calls the helper, with a continue': reader(FILL,
-      'let c = 0; while (bit()) { c++; if (c & 1) continue; c += 2 } while (n < 12 && bit()) c += 3; return c;'),
+    'a record method called with fewer arguments': reader(FILL, '', 'unary, read', ' + br.read()'),
+    'a record kept in an array': reader(FILL, '', 'unary, read', ' + all[0].unary()', 'const all = [br]'),
+    'a record read by a computed key': reader(FILL, '', 'unary, read', ' + br[i & 1 ? "unary" : "read"](3)'),
+    'a record method replaced': reader(FILL, '', 'unary, read', '', 'if (k === 7) br.unary = () => 5'),
+    'a record copied by a spread': reader(FILL, '', 'unary, read', ' + copy.unary()', 'const copy = { ...br }'),
   }
   // a fraction, NaN, -0, a negative, the widest shift and a whole 32-bit mask
   const ks = [0, 1, 7, 2.5, NaN, -0, -1, 31, 32]
@@ -948,8 +957,9 @@ test('a helper only its sibling closures call splices into each, round by round'
     }
   }
   if (onKernel()) return
-  const closures = (src, optimize) => (compile(src, { optimize, wat: true }).match(/\(func \$(?!__)\S*closure\d/g) || []).length
-  is(closures(progs['a bit reader'], 'speed'), 2, 'fill and bit are spliced: unary and read are the closures left')
-  is(closures(progs['a bit reader'], 2), 2, 'and at level 2')
-  is(closures(progs['a loop test that calls the helper, with a continue'], 'speed'), 2, 'a test with a continue in its loop splices too')
+  const funcs = (src, optimize) => (compile(src, { optimize, wat: true }).match(/\(func \$(?!__)\S+/g) || []).filter(f => !/\$exp$/.test(f))
+  for (const optimize of ['speed', 2]) {
+    is(funcs(progs['a bit reader'], optimize), ['(func $f'], `${optimize}: the reader is f's own code, no closure and no factory left`)
+    is(funcs(progs['a loop test that calls the helper, with a continue'], optimize), ['(func $f'], `${optimize}: a test with a continue in its loop splices too`)
+  }
 })
