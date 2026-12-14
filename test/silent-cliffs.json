@@ -540,6 +540,9 @@
  "webaudio/AudioNode.disconnect.s1": {
   "dyn_get_any?": 2,
   "dyn_get_any_t_h?": 2,
+  "dyn_get_expr?": 2,
+  "ext_invoke?": 2,
+  "ext_method?": 2,
   "to_num?": 2,
   "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
@@ -548,6 +551,14 @@
   "arr_prop?": 1,
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 2
+ },
+ "webaudio/BaseAudioContext._renderQuantum.s0": {
+  "dyn_get_any?": 1,
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 1,
+  "ext_method?": 1,
+  "to_num?": 1,
+  "typed_idx_tagged?": 1
  },
  "webaudio/BaseAudioContext._renderQuantum.s1": {
   "dyn_get_any?": 2,
@@ -614,14 +625,22 @@
  "webaudio/OfflineAudioContext._continueRendering.s6": {
   "typed_idx_tagged?": 1
  },
- "webaudio/OfflineAudioContext._continueRendering.s16": {
+ "webaudio/OfflineAudioContext._continueRendering.s11": {
   "dyn_get_any?": 1,
   "to_num?": 1,
   "typed_idx_tagged?": 1
  },
+ "webaudio/OfflineAudioContext._continueRendering.s16": {
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 1
+ },
+ "webaudio/OfflineAudioContext._continueRendering.s21": {
+  "dyn_get_expr?": 1,
+  "ext_invoke?": 1,
+  "ext_method?": 1
+ },
  "webaudio/OfflineAudioContext._continueRendering.s22": {
   "dyn_get_any?": 1,
-  "dyn_get_any_t_h?": 2,
   "typed_idx_tagged?": 1
  },
  "webaudio/AudioNode.disconnect.s0$s1": {
@@ -683,7 +702,6 @@
   "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s6$s0": {
-  "dyn_get_any_t_h?": 2,
   "dyn_get_expr?": 1
  },
  "webaudio/DelayNode._tick.s0$s0$s0": {
@@ -693,11 +711,9 @@
   "dyn_set?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s0$s0$s0": {
-  "dyn_get_any_t_h?": 2,
   "dyn_get_expr?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s1$s0$s0": {
-  "dyn_get_any_t_h?": 2,
   "dyn_get_expr?": 1
  }
 }
