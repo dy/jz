@@ -702,11 +702,16 @@ export default (ctx) => {
     ;; length): x − trunc(x/y)·y is exact. The quotient's rounding error is below
     ;; x·2^-53/y < 1/y, the least distance from x/y to an integer it is not, so
     ;; trunc takes the true quotient's, and the product and difference are integers
-    ;; below 2^53.
-    (if (i32.and (f64.lt (local.get $x) (f64.const 9007199254740992))
+    ;; below 2^53. From 2^53 up to 2^64 (a generator's (s * A + C) % M in numbers,
+    ;; its product past what a number holds whole): the remainder of the two as
+    ;; integers, a number as every remainder of two numbers is (a multiple of the
+    ;; divisor's last place, below the divisor).
+    (if (i32.and (f64.lt (local.get $x) (f64.const 18446744073709551616))
           (i32.and (f64.eq (f64.trunc (local.get $x)) (local.get $x)) (f64.eq (f64.trunc (local.get $y)) (local.get $y))))
       (then (return (f64.copysign
-        (f64.sub (local.get $x) (f64.mul (f64.trunc (f64.div (local.get $x) (local.get $y))) (local.get $y)))
+        (if (result f64) (f64.lt (local.get $x) (f64.const 9007199254740992))
+          (then (f64.sub (local.get $x) (f64.mul (f64.trunc (f64.div (local.get $x) (local.get $y))) (local.get $y))))
+          (else (f64.convert_i64_u (i64.rem_u (i64.trunc_sat_f64_u (local.get $x)) (i64.trunc_sat_f64_u (local.get $y))))))
         (local.get $a)))))
     ${remDivide})`
 
