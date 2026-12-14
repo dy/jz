@@ -6,8 +6,32 @@
  *
  * @module compile/analyze/func-namespaces
  */
-import { isFuncRef, STATIC_BASE } from '../../ast.js'
+import { isFuncRef, STATIC_BASE, ACCESSOR_GET, ACCESSOR_SET } from '../../ast.js'
 import { ctx, err } from '../../ctx.js'
+
+/**
+ * A derived class's link to its base (jzify/classes.js STATIC_BASE): the
+ * store `D.\x01base = B`, D and B functions of the module. It joins two
+ * property tables: a name D holds no store of is read from B's (the runtime's
+ * lookup on a miss, module/collection.js: by name, by key, `in`), and B is
+ * never called through it. So the store is no value use of B, and B's table
+ * is read through a value exactly where D's is: an escape of D's table is
+ * one of B's, up the chain (`escapeOverLinks`). The base, or null for any
+ * other node.
+ */
+export const linkedBase = (node, funcNames = ctx.funcs.names) =>
+  Array.isArray(node) && node[0] === '=' && Array.isArray(node[1]) && node[1][0] === '.' && node[1][2] === STATIC_BASE &&
+  isFuncRef(node[1][1], funcNames) && isFuncRef(node[2], funcNames) ? node[2] : null
+
+/** The names whose tables escape (`escapes`), with every base a class among
+ *  them links to, up the chain (`links`: class → base). */
+export const escapeOverLinks = (escapes, links) => {
+  for (let grew = links.size > 0; grew;) {
+    grew = false
+    for (const [d, b] of links) if (escapes.has(d) && !escapes.has(b)) { escapes.add(b); grew = true }
+  }
+  return escapes
+}
 
 /**
  * The one named function a function's own property holds for good, or null:
@@ -78,8 +102,9 @@ export const liftedPropOf = (fn, prop) => {
  * deliberately not trying to prove higher-order callback safety yet).
  *
  * Returns `Map<funcName, { disq, rebound, props:Set, valRead:Set,
- * writes:Map<prop,[{rhs,atInit}]> }>` — `valRead` is the subset of props read
- * as a value (not merely called). `flattenFuncNamespaces` (plan.js) turns it
+ * writes:Map<prop,[{rhs,atInit}]>, base, inherited:Set }>` — `valRead` is the
+ * subset of props read as a value (not merely called); `base` the class's
+ * linked base, `inherited` the names it reads through the link (`linkTables`). `flattenFuncNamespaces` (plan.js) turns it
  * into the rewrite. A name carrying `disq` escapes / is reassigned / is
  * computed-indexed: its table stays; `rebound` (the name itself reassigned)
  * means even a call of a property may reach another function's.
@@ -91,7 +116,7 @@ export function analyzeFuncNamespaces(ast) {
   const ns = new Map()
   const rec = (name) => {
     let r = ns.get(name)
-    if (!r) ns.set(name, r = { disq: false, rebound: false, props: new Set(), valRead: new Set(), writes: new Map() })
+    if (!r) ns.set(name, r = { disq: false, rebound: false, props: new Set(), valRead: new Set(), writes: new Map(), base: null, inherited: null })
     return r
   }
   // `['.'|'?.', f, P]` member where f is a known function and P a string key.
@@ -136,9 +161,12 @@ export function analyzeFuncNamespaces(ast) {
     if (op === '=') {
       const m = memberOf(node[1])
       if (m) {
+        // A derived class's link to its base (`linkedBase`) is no store of a
+        // name nor a value use of the base: resolved below, over every link.
+        const base = linkedBase(node, funcNames)
+        if (base) { rec(m[1]).base = base; rec(base); return }
         const r = rec(m[1]); r.props.add(m[2])
-        // a derived class's base (jzify/classes.js): a name the class does not
-        // hold reads the base's table, which the runtime walks: both keep theirs
+        // a link to a base no census names: the runtime walks the class's table
         if (m[2] === STATIC_BASE) r.disq = true
         let w = r.writes.get(m[2]); if (!w) r.writes.set(m[2], w = [])
         w.push({ rhs: node[2], atInit })
@@ -156,10 +184,12 @@ export function analyzeFuncNamespaces(ast) {
     // callee only the invoked function VALUE, never f's property table, so
     // neither shape disqualifies. `prep()` keeps `?.()` a distinct op from
     // `()` (same flattened-args shape — see prepare/index.js's `'?.()'`
-    // handler). Mirror both call forms here.
+    // handler). Mirror both call forms here. `f.hasOwnProperty(k)` and
+    // `f.propertyIsEnumerable(k)` read the table by a key: it stays.
     if (op === '()' || op === '?.()') {
       const m = memberOf(node[1])
-      if (m) rec(m[1]).props.add(m[2])
+      if (m && KEY_READS.has(m[2])) rec(m[1]).disq = true
+      else if (m) rec(m[1]).props.add(m[2])
       else if (!isFuncRef(node[1], funcNames)) visit(node[1], false)  // bare f(...)/f?.(...) ok
       for (let i = 2; i < node.length; i++) visit(node[i], false)
       return
@@ -194,6 +224,45 @@ export function analyzeFuncNamespaces(ast) {
   // inside init code still disqualifies.
   for (const mi of ctx.module.moduleInits || []) visitTop(mi)
   for (const fn of ctx.funcs.list) if (fn.body && !fn.raw) visit(fn.body, false)
-
+  linkTables(ns)
   return ns
+}
+
+const KEY_READS = new Set(['hasOwnProperty', 'propertyIsEnumerable'])
+// a function's own names, a class's distinct from its base's
+const FUNCTION_OWN = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
+const isAccessor = (p) => p.endsWith(ACCESSOR_GET) || p.endsWith(ACCESSOR_SET)
+const holds = (r, p) => r.writes.has(p) || r.writes.has(p + ACCESSOR_GET) || r.writes.has(p + ACCESSOR_SET)
+
+/** The links between the namespaces' tables (`linkedBase`), each class's
+ *  `base`. A name a class reads and holds no store of is its base's, read
+ *  through the link: a read of the base's, as a call or a value, up the
+ *  chain. A class keeps its table, and with it the link, where the table is
+ *  read through a value, where a name it stores is one a base holds (a read
+ *  before the store finds the base's), where it reads a function's own name,
+ *  and where its chain holds an accessor; a base keeps its table where a
+ *  class linked to it does (`escapeOverLinks`). */
+function linkTables(ns) {
+  const links = new Map()
+  for (const [f, r] of ns) if (r.base) links.set(f, r.base)
+  if (!links.size) return
+  for (const r of ns.values()) if (r.base) {
+    if ([...r.props].some(p => FUNCTION_OWN.has(p)) || [...r.writes.keys()].some(isAccessor)) r.disq = true
+    for (let b = ns.get(r.base), depth = 0; b && !r.disq && depth < 64; b = b.base ? ns.get(b.base) : null, depth++)
+      if ([...r.writes.keys()].some(p => holds(b, p)) || [...b.writes.keys()].some(isAccessor)) r.disq = true
+  }
+  for (let grew = true; grew;) {
+    grew = false
+    for (const [f, base] of links) {
+      const r = ns.get(f), b = ns.get(base)
+      for (const p of r.props) if (!holds(r, p)) {
+        if (!b.props.has(p)) { b.props.add(p); grew = true }
+        if (r.valRead.has(p) && !b.valRead.has(p)) { b.valRead.add(p); grew = true }
+      }
+    }
+  }
+  for (const r of ns.values()) if (r.base) r.inherited = new Set([...r.props].filter(p => !holds(r, p)))
+  const kept = new Set()
+  for (const [f, r] of ns) if (r.disq) kept.add(f)
+  for (const f of escapeOverLinks(kept, links)) ns.get(f).disq = true
 }

@@ -386,13 +386,21 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
   // the whole is a test). Only its truth is read then, the same of its function
   // as of 1, undefined before the store either way.
   const roots = [ast, ...(ctx.module.moduleInits || []), ...ctx.funcs.list.flatMap(fn => fn.body && !fn.raw ? frameRoots(fn) : [])]
+  // The namespace a read of `obj.prop` reads: a derived class's base's for a
+  // name it holds no store of (analyze/func-namespaces.js linkTables), up the
+  // chain, past a class that keeps its table only where `kept` (its table, read
+  // through a value, may come to hold the name).
+  const holderOf = (obj, prop, kept = false) => {
+    for (let r = ns.get(obj), depth = 0; r?.base && r.inherited.has(prop) && (kept || !r.disq) && depth < 64; r = ns.get(obj), depth++) obj = r.base
+    return obj
+  }
   const testedOnly = (f, prop) => {
     let only = true
     const walk = (n, test) => {
       if (!only || !Array.isArray(n) || n[0] === 'str') return
       const op = n[0]
-      if ((op === '.' || op === '?.') && n[1] === f && n[2] === prop) { if (!test) only = false; return }
-      if ((op === '()' || op === '?.()') && n.length > 2 && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.') && n[1][1] === f && n[1][2] === prop) { for (let i = 2; i < n.length; i++) walk(n[i], false); return }   // a call
+      if ((op === '.' || op === '?.') && n[2] === prop && holderOf(n[1], prop, true) === f) { if (!test) only = false; return }
+      if ((op === '()' || op === '?.()') && n.length > 2 && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.') && n[1][2] === prop && holderOf(n[1][1], prop, true) === f) { for (let i = 2; i < n.length; i++) walk(n[i], false); return }   // a call
       if (MUTATE_OPS.has(op) && Array.isArray(n[1]) && n[1][1] === f && n[1][2] === prop) { walk(n[2], false); return }   // a store
       if (op === 'if' || op === 'while') { walk(n[1], true); for (let i = 2; i < n.length; i++) walk(n[i], false); return }
       if (op === 'for') { walk(n[1], false); walk(n[2], true); walk(n[3], false); walk(n[4], false); return }
@@ -431,7 +439,17 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
     if (info.disq && info.rebound) continue
     let decide
     const plan = (prop, d) => { if (!decide) flat.set(f, decide = new Map()); decide.set(prop, d) }
+    // A derived class whose table no value reads (analyze/func-namespaces.js
+    // linkTables): a name it holds no store of is its base's, read there, and
+    // the link, which nothing follows, is dropped.
+    if (info.base && !info.disq) plan(STATIC_BASE, { drop: true })
     for (const prop of info.props) {
+      // (a class that keeps its table calls its base's as it calls its own: directly, where the summary vouches)
+      if (info.base && info.inherited.has(prop)) {
+        const held = info.disq ? liftedPropOf(f, prop) : null
+        if (held) plan(prop, { direct: held, drop: false })
+        continue
+      }
       const multi = ctx.funcs.multiProp.has(`${f}.${prop}`)
       const w = info.writes.get(prop)
       // Single top-level write of the lifted `$f$prop` (the `f.prop = arrow`
@@ -494,12 +512,13 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
     const op = node[0]
     // `f.p(…)` and `f.p?.(…)` alike: the property holds a function for good
     if ((op === '()' || op === '?.()') && Array.isArray(node[1]) && node[1][0] === '.') {
-      const d = decisionFor(node[1][1], node[1][2])
+      const d = decisionFor(holderOf(node[1][1], node[1][2]), node[1][2])
       if (d?.direct) return withLoc(['()', d.direct, ...node.slice(2).map(a => rewrite(a))], node)
     }
     if (op === '.' || op === '?.') {
-      const d = decisionFor(node[1], node[2])
+      const obj = holderOf(node[1], node[2]), d = decisionFor(obj, node[2])
       if (d?.global) return d.global  // drop-decisions leave reads/calls alone
+      if (obj !== node[1]) return withLoc([op, obj, node[2]], node)
     }
     if (op === '=' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
       const d = decisionFor(node[1][1], node[1][2])

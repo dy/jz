@@ -4,7 +4,7 @@ import { isExported } from './func-exports.js'
 import { classMemberTargets, classFunctionsOf } from './emit/class-dispatch.js'
 import { usesIn } from '../member-uses.js'
 import { frameRoots } from '../function.js'
-import { propFunctionOf } from './analyze/func-namespaces.js'
+import { propFunctionOf, linkedBase, escapeOverLinks } from './analyze/func-namespaces.js'
 
 // ProgramIndex member-target family (.work/archive/v1-architecture-campaign.md finish-order item 1).
 // This is the canonical, frozen, same-module resolver for a `.`-member call's
@@ -160,13 +160,16 @@ function collectShadowedNames(ast, moduleInits, funcsList) {
  *  would be — losing that context at the ternary boundary would call a
  *  namespace member's own encoder function an escape merely for being
  *  reached through a runtime-selected branch instead of a fixed name. */
-function collectValueEscapes(ast, moduleInits, funcsList) {
-  const out = new Set()
+function collectValueEscapes(ast, moduleInits, funcsList, links) {
+  const out = new Set(), keyed = new Set()
   const walk = (node, safe = false) => {
     if (typeof node === 'string') { if (!safe) out.add(node); return }
     if (!Array.isArray(node)) return
     const op = node[0]
     if (op === 'import' || op === 'export') return
+    // a derived class's link to its base (analyze/func-namespaces.js linkedBase): neither escapes by it
+    const base = linkedBase(node)
+    if (base) { links.set(node[1][1], base); return }
     if (op === '.' || op === '?.') { walk(node[1], true); return } // receiver reads without exposing it; prop name is never a value
     if (op === '()') { // the callee position is safe; every other slot is an ordinary value position
       // A computed read standing as the callee reads its receiver the same way: the
@@ -175,7 +178,10 @@ function collectValueEscapes(ast, moduleInits, funcsList) {
       // `f[k].call(…)`) it hands a member out as a value no census names, and its receiver
       // escapes with it, through the walk of every operand below.
       const callee = node[1]
-      if (Array.isArray(callee) && callee[0] === '[]') { walk(callee[1], true); for (let i = 2; i < callee.length; i++) walk(callee[i], false) }
+      if (Array.isArray(callee) && callee[0] === '[]') {
+        if (typeof callee[1] === 'string') keyed.add(callee[1])
+        walk(callee[1], true); for (let i = 2; i < callee.length; i++) walk(callee[i], false)
+      }
       else walk(callee, true)
       for (let i = 2; i < node.length; i++) walk(node[i], false)
       return
@@ -192,6 +198,11 @@ function collectValueEscapes(ast, moduleInits, funcsList) {
   walk(ast)
   if (moduleInits) for (const init of moduleInits) walk(init)
   for (const func of funcsList) if (func.body) walk(func.body)
+  // A base's table is read through a value where a class linked to it is, and
+  // by a key where it is: a computed call names the class's own members alone.
+  const bases = new Set()
+  for (const [d, b] of links) if (out.has(d) || keyed.has(d)) bases.add(b)
+  for (const name of escapeOverLinks(bases, links)) out.add(name)
   return out
 }
 
@@ -848,8 +859,9 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   // ever called directly by name anywhere counts as "escaped"). Computed
   // lazily, once, only if a function-base lookup actually needs it.
   let valueEscapes = null
+  const tableLinks = new Map()
   const safeFuncBase = name => {
-    valueEscapes ??= collectValueEscapes(ast, ctx.module.moduleInits, ctx.funcs.list)
+    valueEscapes ??= collectValueEscapes(ast, ctx.module.moduleInits, ctx.funcs.list, tableLinks)
     return !shadowed.has(name) && !rebound.has(name) && !(dynWriteVars && dynWriteVars.has(name)) && !valueEscapes.has(name)
   }
 
@@ -929,6 +941,14 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   // by base: each still the value its base's table holds where the store stands.
   const heldMembers = new Map()
   const holdMember = (base, name) => { const held = heldMembers.get(base); if (held) held.push(name); else heldMembers.set(base, [name]) }
+  // Whether every call of `base.prop` through a class linked to it, up the
+  // chain, resolves as a call by name does: a read through the class's table
+  // the summary cannot name hands the base's member arguments no call shows.
+  const linkedResolve = (base, prop) => {
+    if (!safeFuncBase(base)) return false
+    for (const [d, b] of tableLinks) if (b === base && (resolveMemberSourceId(d, prop) < 0 || !linkedResolve(d, prop))) return false
+    return true
+  }
   if (enrichCallSites) enrichCallSites(Object.freeze({
     sourceFunctionCount: sourceFunctions.length,
     sourceFunctionById,
@@ -936,6 +956,7 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
     resolveMemberSourceId,
     resolveComputedSourceIds,
     holdMember,
+    linkedResolve,
   }))
 
   const count = graphFunctions.length
@@ -947,11 +968,11 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   // consumed here once and its key retired, so no later stage sees a second
   // call-site table.
   const memberEdgeCallers = [], memberEdgeTargets = [], memberRootIds = []
-  // A call of a class's static that resolves to no function reads the class's
-  // property table through its value: a class linked to its base (jzify/
-  // classes.js STATIC_BASE), which keeps its table, is then reached itself,
-  // and with it the members the table holds whose address the census released
-  // (`T.hasOwnProperty(k)` finds each, its store standing).
+  // A call of a function's property that resolves to no function reads the
+  // function's property table through its value: a class linked to its base
+  // (jzify/classes.js STATIC_BASE), or a function holding members whose
+  // address the census released, is then reached itself, and with it those
+  // members (`T.hasOwnProperty(k)` finds each, its store standing).
   const linked = new Set()
   for (const e of ctx.transform?.classes?.values() ?? []) if (e.linked) linked.add(e.factory)
   const reachFrom = (site, targetId) => {
@@ -964,7 +985,7 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   }
   for (const site of programFacts.memberCallSites || []) {
     let sourceId = site.callee != null ? sourceIdOf(site.callee) : resolveMemberSourceId(site.objName, site.prop)
-    const throughTable = sourceId < 0 && site.callee == null && linked.has(site.objName)
+    const throughTable = sourceId < 0 && site.callee == null && (linked.has(site.objName) || heldMembers.has(site.objName))
     if (throughTable) sourceId = sourceIdOf(site.objName)
     if (sourceId < 0) continue
     reachFrom(site, graphObjectIds.get(sourceFunctionById(sourceId)) ?? -1)
@@ -1241,7 +1262,7 @@ export function releaseLiftedAddressTakenNames(ctx, programFacts, programIndex) 
     const base = name.slice(0, cut), prop = name.slice(cut + 1)
     if (!ctx.funcs.names.has(base)) continue
     const sourceId = programIndex.resolveMemberSourceId(base, prop)
-    if (programIndex.sourceFunctionById(sourceId)?.name === name) release.push(base, name)
+    if (programIndex.sourceFunctionById(sourceId)?.name === name && programIndex.linkedResolve(base, prop)) release.push(base, name)
   }
   for (let i = 0; i < release.length; i += 2) {
     addressTakenNames.delete(release[i + 1])

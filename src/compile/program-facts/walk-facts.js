@@ -14,6 +14,7 @@ import { nullishArm } from '../../kind.js'
 import { staticObjectProps } from '../../static.js'
 import { analyzeSchemaSlotIntCertain } from './slot-int-census.js'
 import { ARR_RESIZE_METHODS } from './shared.js'
+import { linkedBase } from '../analyze/func-namespaces.js'
 
 // MUTATE_OPS (ast.js) is the property-write op set: any write op whose first
 // arg is a `.`/`?.` member node feeds `writtenProps` (any prop name ever
@@ -488,8 +489,11 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
       if (op === '=' && node.length >= 3) {
         // RHS may be a bare function reference (`store[0] = pick3`) — record it as a
         // value use so resolveClosureWidth sizes the closure ABI to its arity. Matches
-        // the func-ref handling in the call/let/general cases below.
-        if (isFuncRef(node[2], ctx.funcs.names)) acc.addressTakenNames.add(node[2])
+        // the func-ref handling in the call/let/general cases below. A derived
+        // class's link to its base joins two tables and calls nothing
+        // (`linkedBase`): the base is reached, its address untaken.
+        if (linkedBase(node)) acc.memberCallSites.push({ callee: node[2], callerFunc: caller ?? null })
+        else if (isFuncRef(node[2], ctx.funcs.names)) acc.addressTakenNames.add(node[2])
         else walkFacts(node[2], true, arrow, caller)
         // The target's own slot is written, not read (a bare name is a
         // reassignment, `ns.p` a namespace slot: propMap above), but what the
@@ -581,12 +585,13 @@ export function collectProgramFacts(ast) {
     // so its address is taken as the main walk takes it (a lifted member's is
     // released under the member proof: releaseLiftedAddressTakenNames). A call's
     // callee slot is the site above and a member receiver is a namespace, not a
-    // value; a member's name, a key and a literal's text name no binding.
+    // value; a member's name, a key and a literal's text name no binding; a
+    // derived class's link to its base reaches the base alone (`linkedBase`).
     if (node[0] != null && node[0] !== 'str') for (let i = 1; i < node.length; i++) {
       if (!isFuncRef(node[i], ctx.funcs.names) || NAME_SLOTS[node[0]]?.includes(i)) continue
       if (i === 1 && (isCallOp || node[0] === '.' || node[0] === '?.')) continue
       f.memberCallSites.push({ callee: node[i], callerFunc: null })
-      addressTakenNames.add(node[i])
+      if (i !== 2 || !linkedBase(node)) addressTakenNames.add(node[i])
     }
     if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) initCalleeMembers.add(node[1])
     // a store into a linked class at module scope roots the class (walkFacts above)

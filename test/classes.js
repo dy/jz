@@ -1521,3 +1521,64 @@ test('class: a throw from an accessor of a class in a function is caught around 
     for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
   }
 })
+
+// A derived class's link to its base (jzify/classes.js STATIC_BASE) joins two property tables: a
+// name the class does not hold is its base's (ECMA-262 10.1.8.1 OrdinaryGet through the class's
+// [[Prototype]]), and the base is never called through it. The store took the base's address,
+// which cost a hierarchy nothing holds as a value its narrowing, its inlining and its tables;
+// the base's table is read through a value exactly where a class linked to it is
+// (analyze/func-namespaces.js linkedBase, escapeOverLinks). Each kernel reads a base's static
+// through a derived class with an argument no call by name passes; the calls by name pass small
+// integers, so a parameter narrowed to them shows. The oracle is the one-module text.
+const LINKED_BASES = [
+  ['N0 { static check(o) { return o * 2 + 1 } constructor(n) { this.n = n } }', 'class G0 extends N0 { constructor(n) { super(N0.check(n)) } }\nexport const f = (x) => new G0(x).n + G0.check(x) + N0.check(1) + N0.check(2)', [0.25]],
+  ['N1 { static check(o) { return o * 2 + 1 } }', 'class G1 extends N1 {}\nclass O1 { static check(o) { return o - 1 } }\nexport const f = (pick, x) => { const C = pick ? G1 : O1; return C.check(x) + N1.check(1) + N1.check(2) }', [true, 0.25]],
+  ['N2 { static check(o) { return o * 2 + 1 } }', 'class G2 extends N2 {}\nconst use = (K, x) => K.check(x)\nexport const f = (x) => use(G2, x) + N2.check(1) + N2.check(2)', [0.25]],
+  ['N3 { static check(o) { return o * 2 + 1 } static other(o) { return o + 100 } }', 'class G3 extends N3 {}\nexport const f = (k, x) => G3[k](x) + N3.check(1) + N3.check(2) + N3.other(3)', ['check', 0.25]],
+  ['N4 { static check(o) { return o * 2 + 1 } }', 'class G4 extends N4 {}\nexport const f = (k, x) => (k in G4 ? 10 : 20) + (\'check\' in G4 ? 1 : 2) + N4.check(1) + N4.check(2) + G4.check(x)', ['check', 0.25]],
+  ['N5 { static check(o) { return o * 2 + 1 } }', 'class G5 extends N5 { static own(o) { return o } }\nexport const f = (k, x) => (G5.hasOwnProperty(k) ? 1 : 2) + (G5.hasOwnProperty(\'check\') ? 10 : 20) + (N5.hasOwnProperty(\'check\') ? 100 : 200) + N5.check(1) + N5.check(2) + G5.check(x)', ['own', 0.25]],
+  ['N6 { static check(o) { return o * 2 + 1 } }', 'class G6 extends N6 {}\nclass H6 extends N6 {}\nexport const f = (x) => { let s = 0; for (const C of [G6, H6]) s += C.check(x); return s + N6.check(1) + N6.check(2) }', [0.25]],
+  ['N7 { static check(o) { return o * 2 + 1 } }', 'class M7 extends N7 { static mid(o) { return o + 1 } }\nclass G7 extends M7 {}\nexport const f = (x) => { const C = x > 0 ? G7 : M7; return C.check(x) + G7.mid(2) + G7.check(x) + N7.check(1) + N7.check(2) }', [0.25]],
+  ['N9 { static make() { return new this() } constructor() { this.v = 7 } static check(o) { return o * 2 + 1 } }', 'class G9 extends N9 { constructor() { super(); this.v = 9 } }\nexport const f = (x) => { const C = x > 0 ? G9 : N9; return G9.make().v + C.make().v + N9.make().v + G9.check(x) + N9.check(1) + N9.check(2) }', [0.25]],
+  ['N11 { static check(o) { return o * 2 + 1 } }', 'class G11 extends N11 { static check(o) { return o * 3 } }\nexport const f = (x) => { const C = x > 0 ? G11 : N11; return G11.check(x) + C.check(x) + N11.check(1) + N11.check(2) }', [0.25]],
+  ['N13 { static check(o) { return o * 2 + 1 } }', 'class G13 extends N13 {}\nexport const f = (x) => { const g = G13.check; return g(x) + (G13.check === N13.check ? 1 : 2) + N13.check(1) + N13.check(2) }', [0.25]],
+  ['N14 { static k = 5; static check(o) { return o * 2 + 1 } }', 'class G14 extends N14 {}\nexport const f = (x) => { const a = G14.k; G14.k = x; return a + G14.k + N14.k + G14.check(x) + N14.check(1) }', [0.25]],
+]
+test('classes: a base\'s static read through a derived class is called with the call\'s own arguments, in one module and two', () => {
+  const show = (v) => JSON.stringify(v)
+  for (const [base, rest, args] of LINKED_BASES) {
+    const name = base.slice(0, base.indexOf(' ')), one = `class ${base}\n${rest}`
+    const want = show(oracle(one).f(...args))
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+      is(show(jz(one, { optimize }).exports.f(...args)), want, `${name} one module O${optimize}`)
+      is(show(jz(`import { ${name} } from './base.js'\n${rest}`, { optimize, modules: { './base.js': `export class ${base}` } }).exports.f(...args)), want, `${name} two modules O${optimize}`)
+    }
+  }
+})
+
+// A hierarchy nothing holds as a value (T/adv/mod/r2s, r2): every static a direct call, the link
+// dropped with the tables nothing reads, in one module as in two. Main before the change: 99
+// functions at level 2 and 94 at size, both spellings.
+test('classes: a hierarchy nothing holds as a value keeps no table, in one module and two', () => {
+  const node = `class Node {
+  static check(o) { return o == null ? {} : o }
+  constructor(ctx, n) { this.ctx = ctx; this.n = n }
+  tick() { return this.n }
+}`
+  const gain = `class Gain extends Node {
+  constructor(ctx, o) { o = Node.check(o); super(ctx, 1); this.g = o.g ?? 1; this.buf = new Float32Array(8) }
+  tick() { let s = super.tick(); for (let i = 0; i < 8; i++) { this.buf[i] = i * this.g; s += this.buf[i] }; return s }
+}`
+  const main = `export let f = () => new Gain({ sr: 44100 }, { g: 0.5 }).tick()\nexport let g = () => new Gain({ sr: 48000 }).tick()`
+  const spellings = [
+    ['one module', `${node}\n${gain}\n${main}`, {}],
+    ['two modules', `import Gain from './gain.js'\n${main}`, { './node.js': `export default ${node}`, './gain.js': `import Node from './node.js'\n${gain}\nexport default Gain` }],
+  ]
+  const funcs = (wat) => wat.split('\n  (func ').length - 1
+  for (const [name, src, modules] of spellings) for (const optimize of [{ level: 2 }, 'size']) {
+    const { f, g } = jz(src, { optimize, modules }).exports
+    is([f(), g()], [15, 29], `${name} ${JSON.stringify(optimize)}`)
+    const n = funcs(String(compileWat(src, { optimize, modules, wat: true })))
+    ok(n <= 20, `${name} ${JSON.stringify(optimize)}: ${n} functions`)
+  }
+})
