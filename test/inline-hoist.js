@@ -36,3 +36,36 @@ test('inline hoist: a call in a later declarator still splices at speed', () => 
   for (const name of ['and', 'arg', 'module'])
     ok(!/call \$f\b/.test(wat(F + CASES[name], { optimize: 'speed' })), `${name}: no call to f`)
 })
+
+// A conditional read for its truth alone (an `if`'s test, an operand of `!`, through `&&`,
+// `||` and a `?:`'s test) holds a boolean where it moves: `sx && isOdd(y)` held as its value
+// is a Number or a boolean, a union whose truth reads a box; held as `!!sx`, then `!!isOdd(y)`,
+// it is an i32. The stdlib pow shape: `sx` a sign bit, `isOdd` of two returns.
+const PARITY = `function isInteger(x) { return Math.floor(x) === x }
+function isEven(x) { return isInteger(x / 2) }
+function isOdd(x) {
+  if (x > 0) return isEven(x - 1)
+  return isEven(x + 1)
+}
+export let and = (h, y) => { let sx = h >>> 31 | 0; if (sx && isOdd(y)) sx = -1; else sx = 1; return sx * y }
+export let or = (h, y) => { const sx = h >>> 31 | 0; return (sx || isOdd(y)) ? 1 : 2 }
+export let not = (h, y) => { const sx = h >>> 31 | 0; if (!(sx && isEven(y))) return 3; return 4 }
+export let tern = (h, y) => { const sx = h >>> 31 | 0; if (sx ? isOdd(y) : isEven(y)) return 5; return 6 }
+export let value = (h, y) => { const sx = h >>> 31 | 0; const v = sx && isOdd(y); return v }`
+const HS = [0, 1, -1, 2 ** 31, 2 ** 32 - 1, NaN, 5e-324, -0]
+const YS = [3, 4, -3, -4, 2.5, NaN, Infinity, -Infinity, -0, 5e-324, 2 ** 31, 2 ** 32 - 1]
+
+for (const optimize of levels(0, 2, 'speed'))
+  test(`inline hoist: a conditional in a test holds a boolean at ${optimize}`, () => {
+    const want = oracle(PARITY), got = run(PARITY, { optimize })
+    for (const name of ['and', 'or', 'not', 'tern', 'value'])
+      for (const h of HS) for (const y of YS) ok(Object.is(got[name](h, y), want[name](h, y)), `${name}(${h}, ${y}) at ${optimize}`)
+  })
+
+test('inline hoist: a conditional in a test reads no box at speed', () => {
+  const text = wat(PARITY, { optimize: 'speed' })
+  for (const name of ['and', 'or', 'not', 'tern']) {
+    const at = text.indexOf(`(func $${name}`), body = text.slice(at, text.indexOf('\n  (func', at + 1))
+    ok(at >= 0 && !/0x7FF80004|0x7FF80005|0x7FF80002|i64\.const 0x7FF8000000000000/.test(body), `${name}: its temporary's truth tests no box`)
+  }
+})

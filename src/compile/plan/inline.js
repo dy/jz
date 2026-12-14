@@ -1040,16 +1040,20 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
   // a call this pass would lift, in a position the expression may not reach
   const holdsLift = (n) => Array.isArray(n) && n[0] !== '=>' && n[0] !== 'str' &&
     ((n[0] === '()' && typeof n[1] === 'string' && lifts(n[1])) || n.some((c, i) => i > 0 && holdsLift(c)))
-  const hExpr = (n, pre, cond, eff) => {
+  // `truth`: the expression is read for its truth alone (a test, an operand of `!`, and
+  // through `&&`, `||` and a `?:`'s test from one), so a short-circuit it hoists holds a
+  // boolean. Held as the value, `a && f(x)` in a test is a Number or a boolean: a union
+  // whose truth reads a box (`if (sx && isOdd(y))`, a Number `sx`).
+  const hExpr = (n, pre, cond, eff, truth = false) => {
     if (typeof n === 'string') { eff.reads.add(n); return n }
     if (!Array.isArray(n) || n[0] === '=>') return n
     const shared = rewritten.get(n)
     if (shared !== undefined) return shared
-    const out = hNode(n, pre, cond, eff)
+    const out = hNode(n, pre, cond, eff, truth)
     rewritten.set(n, out)
     return out
   }
-  const hNode = (n, pre, cond, eff) => {
+  const hNode = (n, pre, cond, eff, truth) => {
     if (!cond && n[0] === '()' && typeof n[1] === 'string' && lifts(n[1]) && !keepsDispatch(n) && moves(eff, e => unitCommutes(n, e))) {
       const argEffects = effState()
       const call = [n[0], n[1], ...n.slice(2).map(a => hExpr(a, pre, false, argEffects))]
@@ -1072,16 +1076,17 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
     if (SHORT_CIRCUIT.has(n[0])) {
       if (!cond && n[0] !== '??' && n.length === (n[0] === '?:' ? 4 : 3) && n.slice(2).some(holdsLift) && moves(eff, e => commutes(null, e, n))) {
         const tmp = `${T}inl${freshId(ctx)}_c`
-        const test = hExpr(n[1], pre, false, effState())
-        const arm = (e) => seq(hStmt(['=', tmp, e]))
+        const test = hExpr(n[1], pre, false, effState(), truth || n[0] === '?:')
+        const held = (e) => truth ? ['!', ['!', e]] : e
+        const arm = (e) => seq(hStmt(['=', tmp, held(e)]))
         if (n[0] === '?:') pre.push(['let', tmp], ['if', test, arm(n[2]), arm(n[3])])
-        else pre.push(['let', ['=', tmp, test]], ['if', n[0] === '&&' ? tmp : ['!', tmp], arm(n[2])])
+        else pre.push(['let', ['=', tmp, held(test)]], ['if', n[0] === '&&' ? tmp : ['!', tmp], arm(n[2])])
         changed = true
         return tmp
       }
-      return [n[0], hExpr(n[1], pre, cond, eff), ...n.slice(2).map(c => hExpr(c, pre, true, eff))]
+      return [n[0], hExpr(n[1], pre, cond, eff, truth || n[0] === '?:'), ...n.slice(2).map(c => hExpr(c, pre, true, eff))]
     }
-    const out = [n[0], ...n.slice(1).map(c => hExpr(c, pre, cond, eff))]
+    const out = [n[0], ...n.slice(1).map(c => hExpr(c, pre, cond, eff, n[0] === '!'))]
     if (n[0] === '()' && !pureSIMDCall(n) || implicitEffect(n)) eff.seen = true
     else if (MUTATE_OPS.has(n[0])) note(eff, typeof n[1] === 'string' ? new Set([n[1]]) : true)
     else if (n[0] === '.' || n[0] === '[]') eff.mem = true  // a read left in place sees the value before a later callee's store
@@ -1101,7 +1106,7 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
       // The test is the statement's first evaluation, so a decl before the
       // `if` is its place; an `else if` test hoists into the else arm.
       case 'if': {
-        const pre = []; const test = hExpr(s[1], pre, false, effState())
+        const pre = []; const test = hExpr(s[1], pre, false, effState(), true)
         return [...pre, s.length > 3 ? ['if', test, seq(hStmt(s[2])), seq(hStmt(s[3]))] : ['if', test, seq(hStmt(s[2]))]]
       }
       case 'for': { const i = forLoopBodyIndex(s); return [withForLoopBody(s, hLoopBody(s[i]))] }
@@ -1126,7 +1131,7 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
         if (s.length < 2 || directCall(s[1])) return [s]
         const pre = []
         if (tuple && s[1][0] === '?:' && s[1].slice(2).some(holdsLift)) {
-          const test = hExpr(s[1][1], pre, false, effState())
+          const test = hExpr(s[1][1], pre, false, effState(), true)
           changed = true
           return [...pre, ['if', test, seq(hStmt(['return', s[1][2]])), seq(hStmt(['return', s[1][3]]))]]
         }
