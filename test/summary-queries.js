@@ -1549,8 +1549,10 @@ test('summary reads: numeric unknown keys invoke numeric getters and expose thei
     brandOf: () => null, imports: new Map(), exported: () => false, accessors: new Set(['0', 'name']) })
   is(summary.escaped.has('numeric'), true, 'the numeric getter may run through the unknown receiver')
   is(summary.escaped.has('leaf'), true, 'its returned closure reaches an unknown caller')
-  is(summary.escaped.has('named'), false, 'a numeric key cannot invoke a named getter')
-  is(summary.escaped.has('setter'), false, 'reading the numeric property does not invoke its setter')
+  // an accessor of a shape the summary lost runs where no call names it (a read, a store, an
+  // enumeration through any receiver): it escapes with the shape, whatever this read's key
+  is(summary.escaped.has('named'), true, 'a lost shape\'s named getter escapes with the shape')
+  is(summary.escaped.has('setter'), true, 'and so does its setter')
   const broad = ['var', ['=', 'read', ['[]', 'outside', 'key']]]
   for (const input of [[';', broad, ast], [';', ast, broad]]) {
     const joined = summarize(input, { funcs, schemas: [['0__get', 'name__get', '0__set']],

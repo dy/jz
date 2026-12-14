@@ -391,3 +391,34 @@ test('property copies recheck host descriptors without reading skipped getters',
     }
   }
 })
+
+// An accessor runs where no call names it, and what it stores is stored: the summary holds a
+// binding for what every store gave it, the stores of a getter or a setter among them. Each
+// program runs a use of the property, then tells what the bindings hold. The whole matrix of
+// receivers and uses is test/accessor-reach-population.js; these are one per rule of the summary:
+// an accessor of a shape it lost escapes with the shape (loseShape), each shape of several hands
+// its own values to Object.values and Object.entries, a computed key and a deep reader read a
+// getter's answer (keyRead).
+const REACH = (decl, use) => `let k = 0, w = 0
+  const st = { i: 0, k: 'x' }
+  ${decl}
+  export const run = () => ${use}
+  export const seen = () => String(k + 1) + typeof k + (Array.isArray(w) ? 'arr' + w[0] : String(w + 1))`
+const ACC = '{ get x() { k = "ab"; return 1 }, set x(v) { w = [v] } }'
+test('literal accessors: a getter and a setter run where no call names them, and their stores are seen', () => {
+  const cases = [
+    ['a read through an element of two shapes', `const a = [${ACC}, { x: 2 }]`, 'a[st.i].x'],
+    ['a read of another kind than the name holds in the other shape', `const a = [{ get x() { k = "ab"; return 's' } }, { x: 2 }]`, 'a[st.i].x + 1'],
+    ['a read through an element under a key of two kinds', `const a = [${ACC}, { x: 2 }]\n  const idx = [0, 'length']`, 'a[idx[st.i]].x'],
+    ['a store through an element under a key of two kinds', `const a = [${ACC}, { x: 2 }]\n  const idx = [0, 'length']`, '(() => { a[idx[st.i]].x = 5; return 1 })()'],
+    ['Object.assign from an element under a key of two kinds', `const a = [${ACC}, { x: 2 }]\n  const idx = [0, 'length']`, 'Object.assign({}, a[idx[st.i]]).x'],
+    ['Object.values of one of two a call picks', `const o1 = ${ACC}, o2 = { x: 2 }\n  const pick = () => st.i ? o2 : o1`, 'Object.values(pick()).length'],
+    ['Object.entries of an element of two shapes', `const a = [${ACC}, { x: 2 }]`, 'Object.entries(a[st.i]).length'],
+    ['a for-in reading each key', `const o1 = ${ACC}`, '(() => { let s = 0; for (const key in o1) s += o1[key]; return s })()'],
+    ['JSON.stringify', `const o1 = ${ACC}`, 'JSON.stringify(o1)'],
+  ]
+  for (const [name, decl, use] of cases) for (const optimize of levels(0, 2, 3, 'speed')) {
+    const src = REACH(decl, use), got = jz(src, { optimize }).exports, want = oracle(src)
+    is(String(got.run()) + ' ' + got.seen(), String(want.run()) + ' ' + want.seen(), `${name} at ${JSON.stringify(optimize)}`)
+  }
+})

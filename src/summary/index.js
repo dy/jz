@@ -644,8 +644,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // A store under every name, or by code the summary cannot see, leaves it.
   const isPrivate = (prop) => prop.charCodeAt(0) === 35
   const raiseAllSlots = (sid, k) => { openSchema(sid); const a = slots(sid), props = schemas[sid]; for (let i = 0; i < a.length; i++) if (!isPrivate(props[i])) raiseSlot(sid, i, k) }
-  /** The join of the slots a computed key can read: every one but the private names. */
-  const keyedSlots = (sid) => { let k = K.NONE; const a = slots(sid), props = schemas[sid]; for (let i = 0; i < a.length; i++) if (!isPrivate(props[i])) k = merge(k, a[i]); return k }
+  /** What a reader of slot `i`'s key gets: the slot's value, or under a getter a literal
+   *  defines (`{ get x() {…} }`, the slot `x__get`) what the getter answers, which runs for it. */
+  const keyRead = (sid, i) => { const p = schemas[sid][i]; return typeof p === 'string' && p.endsWith(ACCESSOR_GET) ? member('.', kind(K.OBJECT, sid), p.slice(0, -ACCESSOR_GET.length)) : slots(sid)[i] }
+  /** The join of what a computed key can read of a shape: every key but the private names. */
+  const keyedSlots = (sid) => { let k = K.NONE; const props = schemas[sid]; for (let i = 0; i < props.length; i++) if (!isPrivate(props[i])) k = merge(k, keyRead(sid, i)); return k }
   const poisonSchema = (sid) => raiseAllSlots(sid, ANY)
   // A store through a receiver of unknown shape reaches an object only after
   // the summary lost that object's schema: at a join (`opaqueSchemas`) or to
@@ -2096,8 +2099,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // value of the name (`lostObjectRead`), so a store through that value
   // reaches the summary; a name that read cannot answer precisely (a foreign
   // object may hold it, a class member or a dynamic store bears it) hides the
-  // stores, and its value escapes with the shape.
-  const lostReadPrecise = (prop) => !(!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || membersByName.has(prop) || membersByName.has(getterOf(prop)))
+  // stores, and its value escapes with the shape. So does an accessor a
+  // literal defines (`{ get x() {…} }`, the slots `x__get` and `x__set`) and
+  // what its name holds in another shape: a read, a store or an enumeration
+  // through a receiver of lost shape runs it where no call names it.
+  const accessorName = (prop) => typeof prop === 'string' && (prop.endsWith(ACCESSOR_GET) || prop.endsWith(ACCESSOR_SET))
+  const lostReadPrecise = (prop) => !(!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || membersByName.has(prop) || membersByName.has(getterOf(prop)) ||
+    accessorName(prop) || byProp.has(getterOf(prop)) || byProp.has(setterOf(prop)))
   const loseShape = (sid) => {
     if (opaqueSchemas.has(sid)) return
     if (onLose) onLose(layouts[sid], losing ?? 'escaped', current, site)
@@ -4081,7 +4089,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (tagOf(k) === K.OBJECT && paramOf(k) !== UNKNOWN) {
       for (const sid of shapesOf(paramOf(k))) {
         deepRead.add(sid)
-        for (const v of slots(sid)) readDeep(v, seen)
+        for (let i = 0; i < schemas[sid].length; i++) readDeep(keyRead(sid, i), seen)
         for (const v of sideProps.get(sid)?.values() ?? []) readDeep(v, seen)
         readDeep(sideWild.get(sid) ?? K.NONE, seen)
       }
@@ -4614,10 +4622,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           // field storage without losing the source's precise shape.
           copyFields(source)
           if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) value = K.NONE
-          else if (sidOf(source) !== UNKNOWN && !openSchemas.has(sidOf(source))) {
+          else if (t === K.OBJECT && paramOf(source) !== UNKNOWN) {
+            // Each shape the source may be of hands over its own values, and a getter
+            // among them runs. A shape that takes keys at run time hands over more.
+            let open = false
             value = K.NONE
-            const entries = ownEntries(sidOf(source))
-            for (let i = 1; i < entries.length; i += 2) value = merge(value, entries[i])
+            for (const sid of shapesOf(paramOf(source))) {
+              if (openSchemas.has(sid)) open = true
+              const entries = ownEntries(sid)
+              for (let i = 1; i < entries.length; i += 2) value = merge(value, entries[i])
+            }
+            if (open) { value = ANY; escapeLostFields() }
           } else if (t === K.HASH) value = elemOf(source)
           else if (t === K.ARRAY) value = merge(elemOf(source), anyPropOf(source))
           else if (hasTag(source, K.OBJECT)) {
@@ -6918,14 +6933,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const seen = new Set()
     for (const key of declared.get(MODULE)?.values() ?? []) retain(kinds[key] ?? K.NONE, seen)
     for (const id of hostClosures) for (const key of captures.get(id) ?? []) retain(kinds[key] ?? K.NONE, seen)
-    if (lostFieldsRead) for (const prop of byProp.keys()) {
-      let name = prop
-      if (!(lostFieldsRead & 2) && accessors?.size && prop.endsWith(ACCESSOR_GET)) {
-        const base = prop.slice(0, -ACCESSOR_GET.length)
-        if (accessors.has(base)) name = base
-      }
-      if (lostFieldsRead & 2 || canonicalNumeric(name)) escapeLostReads(prop)
-    }
+    // (an accessor's slot escaped with its shape, loseShape: only data slots are left to a read)
+    if (lostFieldsRead) for (const prop of byProp.keys()) if (lostFieldsRead & 2 || canonicalNumeric(prop)) escapeLostReads(prop)
     settleArgs()
     if (numsDeferred && !numsStrict && (!changed || !intervalsMoved)) { numsStrict = true; changed = true; for (const id of deferredCells) raiseNums(cell(id), null) }
     return changed
