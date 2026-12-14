@@ -4,6 +4,7 @@
  */
 
 import { VAL } from './reps.js'
+import { ctx } from './ctx.js'
 import { ACCESSOR_GET } from './ast.js'
 import { TYPED_ELEM_CODE } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
@@ -129,6 +130,9 @@ export const ATOMICS_VALUE_OPS = new Set(['Atomics.load', 'Atomics.store', 'Atom
  *  constructors and `T.from`, `math.*`), or null: the program summary and the expression
  *  oracle below share it. */
 export function builtinCalleeVal(callee) {
+  // a function of the program named as a builtin (`const parseFloat = …` in the entry, whose
+  // names stay unmangled) is called by that name too: its own contract answers, not the table
+  if (ctx.funcs.names?.has(callee)) return null
   if (callee in CALLEE_VAL) return CALLEE_VAL[callee]
   if (callee.startsWith('new.')) return VAL.TYPED
   // `Int32Array.from(...)`/`Float64Array.from(...)` etc (module/typedarray.js
