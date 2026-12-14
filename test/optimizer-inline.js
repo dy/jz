@@ -903,7 +903,7 @@ test('an argument a spliced loop body reads is bound once before the loop, so it
 // (into `unary`'s loop test) and `read` (returns lowered, hoisted out of an expression
 // as the one site it has), then `unary` (a loop that breaks).
 test('a bit reader splices whole: its helpers into its closures, the closures through the record into the loop', () => {
-  const reader = (decl, body = '', out = 'unary, read', call = '', use = '') => `
+  const reader = (decl, body = '', out = 'unary, read', call = '', use = '', pre = '') => `${pre}
     function makeBits(buf) {
       let pos = 0, cache = 0, n = 0;
       ${decl}
@@ -946,6 +946,10 @@ test('a bit reader splices whole: its helpers into its closures, the closures th
     'a record read by a computed key': reader(FILL, '', 'unary, read', ' + br[i & 1 ? "unary" : "read"](3)'),
     'a record method replaced': reader(FILL, '', 'unary, read', '', 'if (k === 7) br.unary = () => 5'),
     'a record copied by a spread': reader(FILL, '', 'unary, read', ' + copy.unary()', 'const copy = { ...br }'),
+    'a record assigned onto': reader(FILL, '', 'unary, read', '', 'if (k === 7) Object.assign(br, { unary: () => 2 })'),
+    'a record handed to a callee that stores a string': reader(FILL, '', 'unary, read', ' + keep(br)', '',
+      "let kept = ''\n    const keep = (r) => { kept = 'reader ' + typeof r.unary; return kept.length }"),
+    'a record tested for a key': reader(FILL, '', 'unary, read', " + ('read' in br ? 1 : 0)"),
   }
   // a fraction, NaN, -0, a negative, the widest shift and a whole 32-bit mask
   const ks = [0, 1, 7, 2.5, NaN, -0, -1, 31, 32]
