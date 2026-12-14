@@ -1442,3 +1442,28 @@ test('classes: a constructor that returns gives the instance, or the object it n
     ok(/its constructor returns a value that may be an object/.test(why(PICK + C(bodies['a value only the run knows: an object or a number']) + `\nexport let t = (n) => new C(n).foo`)), 'a return that may name an object: closures, and the advisory says so')
   }
 })
+
+// A constructor's parameter takes its default when the argument is undefined
+// (ECMA-262 10.2.11 FunctionDeclarationInstantiation, 8.6.3 IteratorBindingInitialization of
+// a SingleNameBinding), whichever expression names the constructor `new` runs (13.3.5.1.1
+// EvaluateNew): the class's name, a binding holding it, `this` in a static, an element of a
+// collection. A class constructed by name with every argument and through a value with none
+// is one constructor called both ways.
+test('class: a constructor reached through a value beside a `new` by name runs its defaults', () => {
+  const BASE = `class Node { constructor(g = 1) { this.g = g } }\nclass Clip extends Node { }\nconst h = (x) => new Clip(4).g + x\n`
+  const cases = {
+    'a parameter holding the class': BASE + `const mk = (C) => new C()\nexport let t = () => [mk(Clip).g, h(1)].join()`,
+    'a binding holding the class': BASE + `const C = [Clip][0]\nexport let t = () => [new C().g, h(1)].join()`,
+    '`this` in an inherited static': `class Node { static make(...a) { return new this(...a) } constructor(g = 1) { this.g = g } }\nclass Clip extends Node { }\nconst h = (x) => new Clip(4).g + x\nexport let t = () => [Clip.make().g, Clip.make(7).g, h(1)].join()`,
+    'a value of a Map': BASE + `const reg = new Map([['clip', Clip]])\nexport let t = () => { const C = reg.get('clip'); return [new C().g, h(1)].join() }`,
+    'a callback over an array of classes': BASE + `export let t = () => [[Clip, Clip].map(C => new C().g).join(), h(1)].join()`,
+    'an explicit super call': `class Node { constructor(g = 1) { this.g = g } }\nclass Clip extends Node { constructor(g) { super(g) } }\nconst h = (x) => new Clip(4).g + x\nconst mk = (C) => new C()\nexport let t = () => [mk(Clip).g, h(1)].join()`,
+    'a default reading an earlier parameter': `class Clip { constructor(g = 1, k = g * 2) { this.g = g; this.k = k } }\nconst h = (x) => new Clip(4, 5).k + x\nconst mk = (C, ...a) => new C(...a)\nexport let t = () => [mk(Clip).g, mk(Clip).k, mk(Clip, 3).k, h(1)].join()`,
+    'a field read by a derived field': `class Node { w = 2; constructor(g = 1) { this.g = g * this.w } }\nclass Clip extends Node { z = this.g + 1 }\nconst h = (x) => new Clip(4).z + x\nconst C = [Clip][0]\nexport let t = () => [new C().z, h(1)].join()`,
+    'the value first, the name after': `class Node { constructor(g = 1) { this.g = g } }\nclass Clip extends Node { }\nconst mk = (C) => new C()\nexport let t = () => [mk(Clip).g, new Clip(4).g, mk(Clip).g].join()`,
+  }
+  for (const [name, src] of Object.entries(cases)) {
+    const want = oracle(src).t()
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(src, { optimize }).exports.t(), want, `${name} O${optimize}`)
+  }
+})

@@ -3128,7 +3128,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (node) siteResults.set(node, full)
     return r
   }
-  const bindClosure = (param, base, n) => { for (const id of membersOf(param)) bind(id, callableParams(id), base, n, callableDefaults(id)) }
+  // A call through a value binds the callee's own keys. A class's factory or initializer the
+  // walk runs in the contexts of its calls by name (`initContexts`) runs under the join as well
+  // then: walked in those contexts alone, its body would never see these arguments.
+  const valueCallee = (id) => { if (typeof id === 'string' && initContexts.has(id)) joinContexts(id) }
+  const bindClosure = (param, base, n) => { for (const id of membersOf(param)) { valueCallee(id); bind(id, callableParams(id), base, n, callableDefaults(id)) } }
   /** Call a closure or each member of a closure set; the result is the join of theirs. */
   // `args`: the call's argument list where it aligns with the parameters (the
   // call node's own), null where it does not (`.call`, `.apply`, a callback).
@@ -3139,6 +3143,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const prev = receivers.get(id) ?? K.NONE, next = merge(prev, recv)
         if (prev !== next) { receivers.set(id, next); changed = true }
       }
+      valueCallee(id)
       bind(id, callableParams(id), base, n, callableDefaults(id), null, args)
       r = merge(r, resultAt(id, base, n, node))
     }
