@@ -2,7 +2,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { instantiate, aux } from '../interop.js'
-import { run, cases, oracle, jz, compile } from './util.js'
+import { run, cases, oracle, jz, compile, halfDecimals, expForm, sigDigits, ulpsApart } from './util.js'
 import { levels } from './_matrix.js'
 
 // JSON.stringify
@@ -798,5 +798,30 @@ test('JSON.stringify: numbers, strings and index keys agree with V8', () => {
   for (const a of keys) for (const b of keys) {
     const o = {}; o[a] = 1; o[b] = 2; o['1234567'] = 3; o.z = 4
     is(order(a, b, '1234567'), Object.keys(o).join() + JSON.stringify(o), `keys ${a} ${b}`)
+  }
+})
+
+// A JSON number is the Number its text reads as (ECMA-262 25.5.1 JSON.parse: the text is
+// parsed as a JavaScript literal; 7.1.4.1 RoundMVResult): the nearest double to a number of 19
+// significant digits or fewer, and within one ulp of it past them (test/number.js has the
+// reason). __jp_num_full shares the decimal kernel with Number.
+test('JSON.parse: the nearest double to a number of 19 digits, within one ulp past them', () => {
+  const src = `export let jp = (s) => JSON.parse(s)
+    export let jpa = (s) => JSON.parse('[' + s + ',' + s + ']')[1]`
+  const host = oracle(src), strs = ['9007199254740995.0', '6.5538342648508815e+15', '4503599627370497.5', '18446744073709557759']
+  for (const h of halfDecimals()) {
+    const int = !h.includes('.')
+    strs.push(h, '-' + h, expForm(h), (int ? h + '.' : h) + '0'.repeat(30) + '1')
+    if (int) strs.push(h + '.0')
+  }
+  for (const optimize of levels(0, 2, 'size')) {
+    const mod = jz(src, { optimize }).exports
+    let off = 0, first = ''
+    for (const s of strs) for (const k of ['jp', 'jpa']) {
+      const want = host[k](s), got = mod[k](s)
+      if (!(sigDigits(s) <= 19 ? Object.is(got, want) : ulpsApart(got, want) <= 1) && !off++)
+        first = `${k}(${s.length > 48 ? s.slice(0, 32) + '…(' + s.length + ')' : s}): ${got}, Node ${want}`
+    }
+    is(off, 0, `${strs.length * 2} numbers beside the halves O${optimize}${first && ': ' + first}`)
   }
 })

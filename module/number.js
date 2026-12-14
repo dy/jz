@@ -30,7 +30,7 @@ import { errorCodeLiteral, ERR } from '../err-codes.js'
 // Number, parseFloat and JSON.parse share decimal accumulation and rounding.
 // Each caller supplies its grammar checks and input position.
 // Required locals (every consumer declares them):
-//   $v i64 · $i $len $c $dot $seen $sigDigits $decExp $dropped $round
+//   $v i64 · $i $len $c $dot $seen $sigDigits $decExp $round
 //   $exp $expNeg $expDigits $sbase i32 · $mant i64 · $result f64
 
 // In-bounds byte read for a confirmed string `$v`. `__char_at` is ~95 WASM
@@ -108,8 +108,13 @@ const infinityAt = (k, miss) => `(local.set ${k} (i32.const 0))
                 (local.set ${k} (i32.add (local.get ${k}) (i32.const 1)))
                 (br $infl))))`
 
-// 18-significant-digit significand → $mant; $decExp tracks the base-10 exponent
-// of dropped/fractional digits; $round defers a single round-up.
+// The first 19 significant digits → $mant; $decExp is the base-10 exponent of $mant's
+// last digit. The digit after them rounds them ($round: 0 none, 1 down, 2 up) and the rest
+// are dropped: a decimal of 19 digits or fewer is read whole, a longer one as its first 19
+// rounded by the 20th, within one ulp of the nearest double (7.1.4.1 RoundMVResult lets a
+// literal past 20 significant digits be rounded at the 20th; a u64 holds 19, and the
+// comparison in big integers that reads every digit cost each program that converts a
+// string 860 bytes at the size tier).
 export const DEC_SIGNIFICAND = `
     (block $numDone (loop $numLoop
       (br_if $numDone (i32.ge_s (local.get $i) (local.get $len)))
@@ -130,16 +135,9 @@ export const DEC_SIGNIFICAND = `
           (if (local.get $dot) (then (local.set $decExp (i32.sub (local.get $decExp) (i32.const 1)))))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br $numLoop)))
-      ;; Accumulate the significand in an i64, UNSIGNED-exact to 19 decimal
-      ;; digits (2^64-1 ≈ 1.8e19): the first 18 always fit; the 19th joins only
-      ;; when mant*10+9 cannot overflow (mant ≤ (2^64-1-9)/10). Rounding by
-      ;; increment only ever applies from the 20th digit on — pre-rounding the
-      ;; 19th double-rounded 19-digit literals (parseFloat('1152921504606847359')
-      ;; came out 2 ulp off; the EL consumer is unsigned throughout).
-      (if (i32.or
-            (i32.lt_s (local.get $sigDigits) (i32.const 18))
-            (i32.and (i32.eq (local.get $sigDigits) (i32.const 18))
-                     (i64.le_u (local.get $mant) (i64.const 1844674407370955160))))
+      ;; Accumulate the significand in a u64: 19 digits and $mant + 1 fit it
+      ;; (10^19 < 2^64). A digit past them is the tail's: no rounding here.
+      (if (i32.lt_s (local.get $sigDigits) (i32.const 19))
         (then
           (local.set $mant
             (i64.add
@@ -148,9 +146,8 @@ export const DEC_SIGNIFICAND = `
           (local.set $sigDigits (i32.add (local.get $sigDigits) (i32.const 1)))
           (if (local.get $dot) (then (local.set $decExp (i32.sub (local.get $decExp) (i32.const 1))))))
         (else
-          (if (i32.eqz (local.get $dropped))
-            (then (if (i32.ge_s (local.get $c) (i32.const 5)) (then (local.set $round (i32.const 1))))))
-          (local.set $dropped (i32.const 1))
+          (if (i32.eqz (local.get $round))
+            (then (local.set $round (i32.add (i32.const 1) (i32.ge_s (local.get $c) (i32.const 5))))))
           (if (i32.eqz (local.get $dot)) (then (local.set $decExp (i32.add (local.get $decExp) (i32.const 1)))))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $numLoop)))`
@@ -191,54 +188,29 @@ export const sciExponent = (tail) => `
           (then (local.set $exp (i32.add (local.get $len) (i32.const 400)))))
         ${tail}))`
 
-// Apply the accumulated base-10 exponent to $result via __pow10.
-// Used as fallback when EL cannot determine a unique rounding.
-// Deep exponents split in two steps so the intermediate stays finite/normal:
-// 10^324 overflows f64 (__pow10 → Infinity) and x/Infinity flushed every
-// |exp10| > 308 literal to 0 — including min-normal 2.2250738585072014e-308
-// (17 mantissa digits → decExp −324) and the 5e-324 min subnormal. Dividing
-// by 10^(|e|−308) FIRST keeps the intermediate normal; the final /10^308
-// rounds once into the (sub)normal target. Symmetric split on overflow-side
-// exponents (mant digits can drag decExp past +308 while the value is finite).
-const POW10_SCALE = `
-    (if (i32.gt_s (local.get $decExp) (i32.const 0))
-      (then
-        (if (i32.gt_s (local.get $decExp) (i32.const 308))
-          (then
-            (local.set $result (f64.mul (local.get $result) (call $__pow10 (i32.sub (local.get $decExp) (i32.const 308)))))
-            (local.set $result (f64.mul (local.get $result) (call $__pow10 (i32.const 308)))))
-          (else (local.set $result (f64.mul (local.get $result) (call $__pow10 (local.get $decExp))))))))
-    (if (i32.lt_s (local.get $decExp) (i32.const 0))
-      (then
-        (if (i32.lt_s (local.get $decExp) (i32.const -308))
-          (then
-            (local.set $result (f64.div (local.get $result) (call $__pow10 (i32.sub (i32.const -308) (local.get $decExp)))))
-            (local.set $result (f64.div (local.get $result) (call $__pow10 (i32.const 308)))))
-          (else (local.set $result (f64.div (local.get $result) (call $__pow10 (i32.sub (i32.const 0) (local.get $decExp)))))))))`
-
-// Eisel-Lemire correctly-rounded decimal-to-f64.
-// Keeps $mant as i64 until after
-// sciExponent finalizes $decExp, then calls $__dec_to_f64 with both.
-// Falls back to f64.convert_i64_u + POW10_SCALE when EL returns NaN (ambiguous).
+// The nearest double to the significand read by DEC_SIGNIFICAND, rounded by the digit
+// after it, and its exponent.
 // The caller handles sign INSIDE this fragment (so the final return is the signed result).
 export const EL_SCALE = `
     (if (i32.eqz (local.get $seen)) (then (return (f64.const nan))))
-    (if (local.get $round) (then (local.set $mant (i64.add (local.get $mant) (i64.const 1)))))
-    (local.set $result (call $__dec_to_f64 (local.get $mant) (local.get $decExp)))
-    (if (f64.ne (local.get $result) (local.get $result))
-      (then
-        (local.set $result (f64.convert_i64_u (local.get $mant)))
-        ${POW10_SCALE}))
+    (local.set $result (call $__dec_to_f64
+      (i64.add (local.get $mant) (i64.extend_i32_u (i32.shr_u (local.get $round) (i32.const 1))))
+      (local.get $decExp)))
     (if (local.get $neg) (then (local.set $result (f64.neg (local.get $result)))))`
 
-// $__dec_to_f64: Eisel-Lemire correctly-rounded f64 from (mant × 10^exp10).
-// Returns NaN (as sentinel) for ambiguous cases — caller falls back to POW10_SCALE.
-// Shares the formatter's power-of-five generator. Three correction bits per exponent
-// restore the full 128-bit normalized power of ten (exp10 = -342..308).
+// $__dec_to_f64: the nearest double to mant × 10^exp10, ties to even, for every mant and
+// exp10 (Eisel-Lemire). Shares the formatter's power-of-five generator. Three correction
+// bits per exponent restore the full 128-bit normalized power of ten (exp10 = -342..308).
 //
-// Algorithm: normalize mant to 64 bits, multiply by 128-bit table entry to get 128-bit
-// product (prodHi:prodLo), extract 52-bit IEEE mantissa with correct rounding.
-// Handles subnormals, overflow to Infinity, and early-exit for 0/trivial ranges.
+// Algorithm: normalize mant to 64 bits, multiply by 128-bit table entry to get the
+// 192-bit product (prodHi:prodLo:p2lo), round its top bits to the double's significand.
+// The entry is exact for 0 <= exp10 <= 55 (5^55 < 2^128), so a product on the half between
+// two doubles is a tie there. Elsewhere it is the power's first 128 bits, the rest cut, and
+// the product stands under the value by less than one unit of prodLo: a tie below one is
+// taken first, as an integer (a half is odd·2^k, so 5^-exp10 divides mant), and no other
+// value of a 64-bit significand stands that near a half (Mushtak and Lemire, "Fast number
+// parsing without fallback", 2023; the sweeps of test/number.js agree, and this table was
+// not proved against it).
 const DEC_TO_F64_WAT = `(func $__dec_to_f64
     (param $mant i64) (param $exp10 i32)
     (result f64)
@@ -253,12 +225,7 @@ const DEC_TO_F64_WAT = `(func $__dec_to_f64
     (local $lz i32)
     (local $log2floor i32)
     (local $exp2 i32) (local $biased i32)
-    (local $roundShift i32)
-    (local $roundBit i64)
-    (local $sticky i64)
-    (local $mant52 i64)
-    (local $subnShift i32) (local $totalShift i32)
-    (local $snRound i64) (local $snSticky i64) (local $snMant i64)
+    (local $sh i32) (local $half i64) (local $low i64) (local $kept i64) (local $below i64)
     ;; An integral significand needs only the correctly rounded Wasm conversion.
     (if (i32.eqz (local.get $exp10)) (then (return (f64.convert_i64_u (local.get $mant)))))
     ;; Zero check
@@ -274,15 +241,27 @@ const DEC_TO_F64_WAT = `(func $__dec_to_f64
         (if (local.get $inv)
           (then (return (f64.div (f64.convert_i64_u (local.get $mant)) (local.get $scale)))))
         (return (f64.mul (f64.convert_i64_u (local.get $mant)) (local.get $scale)))))
+    ;; 5^-exp10 divides mant (5^27 < 2^64): the value is the quotient times 2^exp10, an
+    ;; integer's conversion, rounded once to even, and a power of two. Every tie below one.
+    (if (i32.le_u (i32.add (local.get $exp10) (i32.const 27)) (i32.const 26))
+      (then
+        (local.set $w (local.get $mant))
+        (local.set $sh (local.get $exp10))
+        (block $whole (loop $fives
+          (br_if $whole (i64.ne (i64.rem_u (local.get $w) (i64.const 5)) (i64.const 0)))
+          (local.set $w (i64.div_u (local.get $w) (i64.const 5)))
+          (br_if $fives (local.tee $sh (i32.add (local.get $sh) (i32.const 1))))
+          (return (f64.mul (f64.convert_i64_u (local.get $w))
+            (f64.reinterpret_i64 (i64.shl (i64.extend_i32_u (i32.add (local.get $exp10) (i32.const 1023))) (i64.const 52)))))))))
     ;; Compute bit length of mant (1..64) by normalizing to 64 bits via clz
     ;; mBits = 64 - clz64(mant)
     (local.set $mBits (i32.sub (i32.const 64) (i32.wrap_i64 (i64.clz (local.get $mant)))))
     ;; Normalize mant to 64-bit: w = mant << (64 - mBits)
     (local.set $w (i64.shl (local.get $mant) (i64.extend_i32_u (i32.sub (i32.const 64) (local.get $mBits)))))
-    ;; Keep every finite/subnormal decimal exponent; out-of-range falls back.
-    (if (i32.or (i32.lt_s (local.get $exp10) (i32.const -342))
-                (i32.gt_s (local.get $exp10) (i32.const 308)))
-      (then (return (f64.const nan))))
+    ;; Past the table: 1 <= mant < 2^64 < 10^20, so 10^-343 scales it below half the least
+    ;; subnormal (2^-1075 > 2.47e-324) and 10^309 past the largest double.
+    (if (i32.lt_s (local.get $exp10) (i32.const -342)) (then (return (f64.const 0))))
+    (if (i32.gt_s (local.get $exp10) (i32.const 308)) (then (return (f64.const inf))))
     (local.set $inv (i32.lt_s (local.get $exp10) (i32.const 0)))
     (call $__ryu_pow5
       (select (i32.sub (i32.const 0) (local.get $exp10)) (local.get $exp10) (local.get $inv))
@@ -322,87 +301,29 @@ const DEC_TO_F64_WAT = `(func $__dec_to_f64
     (local.set $biased (i32.add (local.get $exp2) (i32.const 1023)))
     ;; Overflow → Infinity
     (if (i32.ge_s (local.get $biased) (i32.const 2047)) (then (return (f64.const inf))))
-    ;; ─── Subnormal path (biased ≤ 0) ────────────────────────────────────────────
+    ;; $sh bits of prodHi lie below the kept significand: 11 - lz for a normal result, and
+    ;; one more for each binade below the least normal (the subnormal's fixed exponent).
+    (local.set $sh (i32.sub (i32.const 11) (local.get $lz)))
     (if (i32.le_s (local.get $biased) (i32.const 0))
       (then
-        ;; total_shift = 11 - lz + (1 - biased) = 12 - lz - biased
-        (local.set $totalShift (i32.sub (i32.sub (i32.const 12) (local.get $lz)) (local.get $biased)))
-        ;; If totalShift >= 64: prodHi >> totalShift == 0 in BigInt, but here:
-        ;; For totalShift in [64..127]: snMant = (prodHi >> (totalShift-64)) >> 64... = 0
-        ;; We just use BigInt-style: clamp to 0 if >=64 (prodHi is 64-bit)
-        (if (i32.ge_u (local.get $totalShift) (i32.const 64))
-          (then
-            ;; All mantissa bits are 0; only rounding could give min subnormal.
-            ;; round bit: at position (totalShift-1) of prodHi → always 0 for totalShift>=65
-            ;; For totalShift==64: round bit = bit 63 of prodHi = MSB
-            (if (i32.eq (local.get $totalShift) (i32.const 64))
-              (then
-                (local.set $snRound (i64.shr_u (local.get $prodHi) (i64.const 63)))
-                (local.set $snSticky (i64.or (local.get $prodLo) (local.get $p2lo)))
-                ;; Return min-subnormal if snRound=1 AND snSticky!=0 (boolean AND, not bitwise)
-                (if (i32.and
-                  (i32.wrap_i64 (local.get $snRound))
-                  (i64.ne (local.get $snSticky) (i64.const 0)))
-                  (then (return (f64.reinterpret_i64 (i64.const 1)))))
-              ))
-            (return (f64.const 0))))
-        ;; totalShift in [1..63]: extract directly from prodHi
-        (local.set $snMant (i64.and
-          (i64.shr_u (local.get $prodHi) (i64.extend_i32_u (local.get $totalShift)))
-          (i64.const 0x000FFFFFFFFFFFFF)))
-        (local.set $snRound
-          (i64.and (i64.shr_u (local.get $prodHi)
-            (i64.extend_i32_u (i32.sub (local.get $totalShift) (i32.const 1))))
-            (i64.const 1)))
-        (local.set $snSticky (i64.or
-          (i64.and (local.get $prodHi)
-            (i64.sub (i64.shl (i64.const 1) (i64.extend_i32_u (i32.sub (local.get $totalShift) (i32.const 1))))
-                     (i64.const 1)))
-          (i64.or (local.get $prodLo) (local.get $p2lo))))
-        ;; Round: snMant++ if roundBit && (sticky > 0 || snMant is odd)
-        (if (i64.ne (i64.and (local.get $snRound)
-              (i64.or (i64.extend_i32_u (i64.ne (local.get $snSticky) (i64.const 0)))
-                      (i64.and (local.get $snMant) (i64.const 1))))
-             (i64.const 0))
-          (then (local.set $snMant (i64.add (local.get $snMant) (i64.const 1)))))
-        ;; Overflow of subnormal mantissa → minimum normal (biased=1, mant=0)
-        (if (i64.ge_u (local.get $snMant) (i64.const 0x0010000000000000))
-          (then (return (f64.reinterpret_i64 (i64.const 0x0010000000000000)))))
-        (return (f64.reinterpret_i64 (local.get $snMant)))))
-    ;; ─── Normal path ─────────────────────────────────────────────────────────────
-    ;; roundShift = 10 - lz  (bit position of round bit in prodHi)
-    (local.set $roundShift (i32.sub (i32.const 10) (local.get $lz)))
-    (local.set $roundBit (i64.and
-      (i64.shr_u (local.get $prodHi) (i64.extend_i32_u (local.get $roundShift)))
-      (i64.const 1)))
-    ;; sticky = bits below roundBit in prodHi, plus all of prodLo and p2lo
-    (local.set $sticky (i64.or
-      (i64.and (local.get $prodHi)
-        (i64.sub (i64.shl (i64.const 1) (i64.extend_i32_u (local.get $roundShift)))
-                 (i64.const 1)))
-      (i64.or (local.get $prodLo) (local.get $p2lo))))
-    ;; mant52 = (prodHi >> (11 - lz)) & MASK52
-    (local.set $mant52 (i64.and
-      (i64.shr_u (local.get $prodHi) (i64.extend_i32_u (i32.sub (i32.const 11) (local.get $lz))))
-      (i64.const 0x000FFFFFFFFFFFFF)))
-    ;; Round: mant52++ if roundBit && (sticky > 0 || mant52 is odd)
-    (if (i64.ne (i64.and (local.get $roundBit)
-          (i64.or (i64.extend_i32_u (i64.ne (local.get $sticky) (i64.const 0)))
-                  (i64.and (local.get $mant52) (i64.const 1))))
-         (i64.const 0))
-      (then (local.set $mant52 (i64.add (local.get $mant52) (i64.const 1)))))
-    ;; Mantissa overflow: carry into exponent
-    (if (i64.ge_u (local.get $mant52) (i64.const 0x0010000000000000))
-      (then
-        (local.set $mant52 (i64.const 0))
-        (local.set $biased (i32.add (local.get $biased) (i32.const 1)))))
-    ;; Final overflow check after rounding
-    (if (i32.ge_s (local.get $biased) (i32.const 2047)) (then (return (f64.const inf))))
-    ;; Assemble IEEE 754 bits: biased_exp << 52 | mant52
-    (f64.reinterpret_i64
-      (i64.or
-        (i64.shl (i64.extend_i32_u (local.get $biased)) (i64.const 52))
-        (local.get $mant52))))`
+        (local.set $sh (i32.sub (i32.add (local.get $sh) (i32.const 1)) (local.get $biased)))
+        (local.set $biased (i32.const 1))))
+    ;; Past 64 the value is at most half the least subnormal: 0 (a tie goes to even).
+    (if (i32.gt_s (local.get $sh) (i32.const 64)) (then (return (f64.const 0))))
+    (local.set $half (i64.shl (i64.const 1) (i64.extend_i32_u (i32.sub (local.get $sh) (i32.const 1)))))
+    (local.set $low (i64.and (local.get $prodHi) (i64.sub (i64.shl (local.get $half) (i64.const 1)) (i64.const 1))))
+    (local.set $kept (i64.shr_u (i64.shr_u (local.get $prodHi) (i64.extend_i32_u (i32.sub (local.get $sh) (i32.const 1)))) (i64.const 1)))
+    ;; The double below the value, as bits: the subnormal's exponent field is 0, a normal
+    ;; significand's leading bit carries into the field.
+    (local.set $below (i64.add (i64.shl (i64.extend_i32_u (i32.sub (local.get $biased) (i32.const 1))) (i64.const 52)) (local.get $kept)))
+    ;; Round to nearest; a carry out of the significand lands in the exponent field, and
+    ;; past the largest double on Infinity's bits. On the half an exact entry is a tie, to
+    ;; even; a cut one (exp10 < 0 or > 55, one unsigned test) leaves the value above it.
+    (f64.reinterpret_i64 (i64.add (local.get $below) (i64.extend_i32_u
+      (i32.or (i64.gt_u (local.get $low) (local.get $half))
+        (i32.and (i64.eq (local.get $low) (local.get $half))
+          (i32.or (i32.gt_u (local.get $exp10) (i32.const 55))
+            (i64.ne (i64.or (i64.or (local.get $prodLo) (local.get $p2lo)) (i64.and (local.get $kept) (i64.const 1))) (i64.const 0)))))))))`
 
 export default (ctx) => {
   // The size tier renders a digit a step inside __itoa, as it always has, and a
@@ -427,6 +348,7 @@ export default (ctx) => {
     __ryu_mulshift3: ['__umul128'],
     __ryu_pow5: ['__umul128'],
     __dec_to_f64: ['__ryu_pow5', '__umul128', '__pow10'],
+    __radix_int: ['__char_at'],
     __ryu_mulshift: ['__umul128'],
     __ryu_mulhi: [],
     __umul128: ['__ryu_mulhi'],
@@ -438,7 +360,7 @@ export default (ctx) => {
     __ilen: lean ? ['__udigits'] : [],
     __radix_str: ['__mkstr_scratch'],
     __num_radix: ['__ftoa', '__mkstr_scratch'],
-    __to_num: ['__char_at', '__str_length', '__pow10', '__dec_to_f64', '__to_str', '__skipws', '__ptr_aux', '__is_object', '__to_prim_num'],
+    __to_num: ['__char_at', '__str_length', '__dec_to_f64', '__radix_int', '__to_str', '__skipws', '__ptr_aux', '__is_object', '__to_prim_num'],
     __number: ['__to_prim_num', '__to_num', '__ptr_type', '__ptr_offset', '__ptr_aux'],
     __skipws: ['__char_at', '__strws'],
     __str_to_bigint: ['__char_at', '__str_length'],
@@ -447,8 +369,8 @@ export default (ctx) => {
     __bigint_eq_num: [],
     __bigint_eq_str: ['__str_to_bigint'],
     __bigint_eq: ['__bigint_eq_num', '__bigint_eq_str', '__ptr_type', '__ptr_offset', '__is_object', '__to_prim_dflt'],
-    __parseInt: ['__char_at', '__str_length', '__skipws', '__to_str'],
-    __parseFloat: ['__char_at', '__str_length', '__pow10', '__dec_to_f64', '__to_str', '__skipws'],
+    __parseInt: ['__char_at', '__str_length', '__skipws', '__to_str', '__radix_int'],
+    __parseFloat: ['__char_at', '__str_length', '__dec_to_f64', '__to_str', '__skipws'],
   })
 
 
@@ -1840,10 +1762,56 @@ export default (ctx) => {
       ['f64.le', ['f64.abs', ['local.get', `$${t}`]], ['f64.const', 9007199254740991]]], 'i32')
   }
 
+  // The digits of v from i in a radix 2..36 (ECMA-262 7.1.4.1 for Number's 0x/0o/0b, 19.2.5
+  // for parseInt): the integer they spell, and the index after them. A u64 takes the first
+  // digits, and its conversion is the nearest double. Past 2^64 a power of two keeps the
+  // u64 and a sticky bit for the digits after it, so the double is still rounded once;
+  // another radix goes on in f64, a rounding a digit, an approximation 19.2.5 allows at
+  // the radixes other than 10 and at 10 past the 20th digit (between 2^64 and 10^20 a
+  // decimal is one rounding off).
+  ctx.core.stdlib['__radix_int'] = `(func $__radix_int (param $v i64) (param $i i32) (param $len i32) (param $radix i32) (result f64 i32)
+    (local $sbase i32) (local $c i32) (local $d i32) (local $k i32) (local $exp i32) (local $more i32) (local $past i32)
+    (local $acc i64) (local $lim i64) (local $f f64)
+    ${SBASE_INIT}
+    ;; acc·radix + d fits a u64 for every digit d while acc <= (2^64 - radix) / radix
+    (local.set $lim (i64.div_u (i64.sub (i64.const 0) (i64.extend_i32_u (local.get $radix))) (i64.extend_i32_u (local.get $radix))))
+    (if (i32.eqz (i32.and (local.get $radix) (i32.sub (local.get $radix) (i32.const 1))))
+      (then (local.set $k (i32.ctz (local.get $radix)))))
+    (block $done (loop $lp
+      (br_if $done (i32.ge_s (local.get $i) (local.get $len)))
+      (local.set $c ${chAt('(local.get $i)')})
+      ;; 0-9, then a-z or A-Z as 10..35, else 99
+      (local.set $d (i32.sub (local.get $c) (i32.const 48)))
+      (if (i32.gt_u (local.get $d) (i32.const 9))
+        (then (local.set $d (select
+          (i32.add (local.tee $d (i32.sub (i32.or (local.get $c) (i32.const 32)) (i32.const 97))) (i32.const 10))
+          (i32.const 99)
+          (i32.lt_u (local.get $d) (i32.const 26))))))
+      (br_if $done (i32.ge_u (local.get $d) (local.get $radix)))
+      (if (i64.le_u (local.get $acc) (local.get $lim))
+        (then (local.set $acc (i64.add (i64.mul (local.get $acc) (i64.extend_i32_u (local.get $radix))) (i64.extend_i32_u (local.get $d)))))
+        (else
+          (if (i32.eqz (local.get $past))
+            (then (local.set $past (i32.const 1)) (local.set $f (f64.convert_i64_u (local.get $acc)))))
+          (local.set $exp (i32.add (local.get $exp) (local.get $k)))
+          (local.set $more (i32.or (local.get $more) (local.get $d)))
+          (local.set $f (f64.add (f64.mul (local.get $f) (f64.convert_i32_u (local.get $radix))) (f64.convert_i32_u (local.get $d))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $lp)))
+    (if (i32.eqz (local.get $past)) (then (return (f64.convert_i64_u (local.get $acc)) (local.get $i))))
+    ;; a power of two: acc >= 2^59 holds the rounding bit; the sticky bit below it, and the scale exact
+    (if (local.get $k)
+      (then
+        (local.set $f (f64.convert_i64_u (i64.or (local.get $acc) (i64.extend_i32_u (i32.ne (local.get $more) (i32.const 0))))))
+        (local.set $exp (i32.add (local.get $exp) (i32.const 1023)))
+        (return (if (result f64) (i32.ge_s (local.get $exp) (i32.const 2047))
+            (then (f64.const inf))
+            (else (f64.mul (local.get $f) (f64.reinterpret_i64 (i64.shl (i64.extend_i32_u (local.get $exp)) (i64.const 52))))))
+          (local.get $i))))
+    (local.get $f) (local.get $i))`
+
   ctx.core.stdlib['__parseInt'] = `(func $__parseInt (param $str i64) (param $radix i32) (result f64)
-    (local $off i32) (local $len i32) (local $i i32) (local $c i32) (local $neg i32)
-    (local $digit i32) (local $seen i32) (local $f f64)
-    (local $acc i64) (local $rad i64) (local $ovf i32) (local $exp i32) (local $sticky i32) (local $k i32) (local $e i32)
+    (local $len i32) (local $i i32) (local $c i32) (local $neg i32) (local $f f64)
     ;; Invalid radix (nonzero and outside 2..36 after ToInt32) → NaN regardless of input.
     (if (i32.and (i32.ne (local.get $radix) (i32.const 0))
       (i32.or (i32.lt_s (local.get $radix) (i32.const 2)) (i32.gt_s (local.get $radix) (i32.const 36))))
@@ -1865,7 +1833,6 @@ export default (ctx) => {
     ;; If NaN-boxed but not a string → return NaN
     (if (i32.ne (call $__ptr_type (local.get $str)) (i32.const 4))
       (then (return (f64.const nan))))
-    (local.set $off (call $__ptr_offset (local.get $str)))
     (local.set $len (call $__str_length (local.get $str)))
     ;; Skip StrWhiteSpace (UTF-16 units: NBSP, LS/PS, Zs — not just ASCII).
     (local.set $i (call $__skipws (local.get $str) (i32.const 0) (local.get $len)))
@@ -1884,60 +1851,11 @@ export default (ctx) => {
             (i32.eq (call $__char_at (local.get $str) (i32.add (local.get $i) (i32.const 1))) (i32.const 88))))))
       (then (local.set $radix (i32.const 16)) (local.set $i (i32.add (local.get $i) (i32.const 2)))))
     (if (i32.eqz (local.get $radix)) (then (local.set $radix (i32.const 10))))
-    ;; Power-of-two radix → exact bit width per digit (lets the >2^64 path round once).
-    (if (i32.eqz (i32.and (local.get $radix) (i32.sub (local.get $radix) (i32.const 1))))
-      (then (local.set $k (i32.ctz (local.get $radix)))))
-    (local.set $rad (i64.extend_i32_u (local.get $radix)))
-    ;; Parse digits — accumulate EXACTLY in u64 (round-once via convert at the end, matching JS for
-    ;; any value < 2^64). On u64 overflow, freeze the high bits and track the dropped magnitude
-    ;; (exp) + a sticky bit so the final round-to-f64 still matches round-once for power-of-two radix.
-    (block $done (loop $lp
-      (br_if $done (i32.ge_s (local.get $i) (local.get $len)))
-      (local.set $c (call $__char_at (local.get $str) (local.get $i)))
-      ;; Digit value
-      (local.set $digit (i32.const -1))
-      (if (i32.and (i32.ge_s (local.get $c) (i32.const 48)) (i32.le_s (local.get $c) (i32.const 57)))
-        (then (local.set $digit (i32.sub (local.get $c) (i32.const 48)))))
-      (if (i32.and (i32.ge_s (local.get $c) (i32.const 97)) (i32.le_s (local.get $c) (i32.const 122)))
-        (then (local.set $digit (i32.sub (local.get $c) (i32.const 87)))))
-      (if (i32.and (i32.ge_s (local.get $c) (i32.const 65)) (i32.le_s (local.get $c) (i32.const 90)))
-        (then (local.set $digit (i32.sub (local.get $c) (i32.const 55)))))
-      (br_if $done (i32.or (i32.lt_s (local.get $digit) (i32.const 0)) (i32.ge_s (local.get $digit) (local.get $radix))))
-      (local.set $seen (i32.const 1))
-      (if (i32.eqz (local.get $ovf))
-        (then
-          ;; acc*radix + digit, exact while it stays within unsigned 64-bit
-          (if (i64.le_u (local.get $acc) (i64.div_u (i64.sub (i64.const -1) (i64.extend_i32_u (local.get $digit))) (local.get $rad)))
-            (then (local.set $acc (i64.add (i64.mul (local.get $acc) (local.get $rad)) (i64.extend_i32_u (local.get $digit)))))
-            (else
-              (local.set $ovf (i32.const 1))
-              ;; non-power-of-two radix: continue round-each in f64 from the exact seed (keeps magnitude)
-              (if (i32.eqz (local.get $k)) (then (local.set $f (f64.convert_i64_u (local.get $acc)))))))))
-      (if (local.get $ovf)
-        (then
-          (if (local.get $k)
-            (then  ;; power-of-two: this digit and all later ones sit below the frozen high bits
-              (local.set $exp (i32.add (local.get $exp) (local.get $k)))
-              (if (local.get $digit) (then (local.set $sticky (i32.const 1)))))
-            (else  ;; other radix: round-each f64 — ≤1 ULP past 2^53, but only for >2^64 values
-              (local.set $f (f64.add (f64.mul (local.get $f) (f64.convert_i32_u (local.get $radix))) (f64.convert_i32_u (local.get $digit))))))))
-      (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br $lp)))
+    (call $__radix_int (local.get $str) (local.get $i) (local.get $len) (local.get $radix))
+    (local.set $c)
+    (local.set $f)
     ;; No digits consumed → NaN
-    (if (i32.eqz (local.get $seen)) (then (return (f64.const nan))))
-    ;; Produce the f64. No overflow → exact round-once convert. Overflow+power-of-two → round the
-    ;; frozen high bits (sticky-injected to break ties correctly) and scale by 2^exp. Overflow on
-    ;; another radix → $f already holds the round-each result.
-    (if (i32.eqz (local.get $ovf))
-      (then (local.set $f (f64.convert_i64_u (local.get $acc))))
-      (else (if (local.get $k)
-        (then
-          (if (local.get $sticky) (then (local.set $acc (i64.or (local.get $acc) (i64.const 1)))))
-          (local.set $f (f64.convert_i64_u (local.get $acc)))
-          (local.set $e (i32.add (local.get $exp) (i32.const 1023)))
-          (if (i32.ge_s (local.get $e) (i32.const 2047))
-            (then (local.set $f (f64.const inf)))
-            (else (local.set $f (f64.mul (local.get $f) (f64.reinterpret_i64 (i64.shl (i64.extend_i32_u (local.get $e)) (i64.const 52)))))))))))
+    (if (i32.eq (local.get $c) (local.get $i)) (then (return (f64.const nan))))
     (if (result f64) (local.get $neg) (then (f64.neg (local.get $f))) (else (local.get $f))))`
 
   // __strws(c: i32) → i32 — ECMA StrWhiteSpace predicate. Covers TAB..CR, SP,
@@ -1988,7 +1906,7 @@ export default (ctx) => {
   ctx.core.stdlib['__to_num'] = () => `(func $__to_num (param $v i64) (result f64)
     (local $t i32) (local $len i32) (local $i i32) (local $c i32) (local $neg i32)
     (local $seen i32) (local $exp i32) (local $expNeg i32) (local $expDigits i32)
-    (local $dot i32) (local $sigDigits i32) (local $decExp i32) (local $dropped i32) (local $round i32)
+    (local $dot i32) (local $sigDigits i32) (local $decExp i32) (local $round i32)
     (local $radix i32) (local $digit i32) (local $sbase i32)
     (local $result f64) (local $f f64) (local $mant i64)
     ;; An object's primitive by the number hint, which shares own lookup and
@@ -2062,28 +1980,12 @@ export default (ctx) => {
           (then (local.set $radix (i32.const 2))))))
     (if (local.get $radix)
       (then
-        (local.set $i (i32.add (local.get $i) (i32.const 2)))
-        (block $ndDone (loop $ndLoop
-          (br_if $ndDone (i32.ge_s (local.get $i) (local.get $len)))
-          (local.set $c ${chAt('(local.get $i)')})
-          ;; Decode digit; 99 sentinel for any non-[0-9a-fA-F] char so the
-          ;; unsigned ">= radix" test rejects it and any out-of-base digit.
-          (local.set $digit
-            (if (result i32) (i32.and (i32.ge_s (local.get $c) (i32.const 48)) (i32.le_s (local.get $c) (i32.const 57)))
-              (then (i32.sub (local.get $c) (i32.const 48)))
-              (else (if (result i32) (i32.and (i32.ge_s (local.get $c) (i32.const 97)) (i32.le_s (local.get $c) (i32.const 102)))
-                (then (i32.sub (local.get $c) (i32.const 87)))
-                (else (if (result i32) (i32.and (i32.ge_s (local.get $c) (i32.const 65)) (i32.le_s (local.get $c) (i32.const 70)))
-                  (then (i32.sub (local.get $c) (i32.const 55)))
-                  (else (i32.const 99))))))))
-          (br_if $ndDone (i32.ge_u (local.get $digit) (local.get $radix)))
-          (local.set $result (f64.add (f64.mul (local.get $result) (f64.convert_i32_s (local.get $radix))) (f64.convert_i32_s (local.get $digit))))
-          (local.set $seen (i32.const 1))
-          (local.set $i (i32.add (local.get $i) (i32.const 1)))
-          (br $ndLoop)))
+        (call $__radix_int (local.get $v) (i32.add (local.get $i) (i32.const 2)) (local.get $len) (local.get $radix))
+        (local.set $c)
+        (local.set $result)
         ;; No digits, or trailing non-whitespace ("0b1.0", "0xg") → NaN.
-        (if (i32.eqz (local.get $seen)) (then (return (f64.const nan))))
-        (local.set $i (call $__skipws (local.get $v) (local.get $i) (local.get $len)))
+        (if (i32.eq (local.get $c) (i32.add (local.get $i) (i32.const 2))) (then (return (f64.const nan))))
+        (local.set $i (call $__skipws (local.get $v) (local.get $c) (local.get $len)))
         (if (i32.lt_s (local.get $i) (local.get $len)) (then (return (f64.const nan))))
         (return (local.get $result))))
     ;; Sign (StrDecimalLiteral only).
@@ -2101,8 +2003,8 @@ export default (ctx) => {
           (br_if $infBad (i32.lt_s (local.get $i) (local.get $len)))
           (return (if (result f64) (local.get $neg) (then (f64.const -inf)) (else (f64.const inf)))))
         (return (f64.const nan))))
-    ;; Decimal significand. Keep 18 significant decimal digits, track the
-    ;; base-10 exponent for skipped digits, and round once before pow10 scaling.
+    ;; Decimal significand: its first 19 significant digits, the exponent of
+    ;; the last of them, and where the digits past them stand.
     ${DEC_SIGNIFICAND}
     ;; Scientific notation. 'e'/'E' commits to an ExponentPart — at least one
     ;; digit must follow ("1e", "5e+" are NaN).
@@ -2113,7 +2015,7 @@ export default (ctx) => {
     ;; Reject trailing non-whitespace ("5px", numeric separators "1_0", …).
     (local.set $i (call $__skipws (local.get $v) (local.get $i) (local.get $len)))
     (if (i32.lt_s (local.get $i) (local.get $len)) (then (return (f64.const nan))))
-    ;; Eisel-Lemire exact rounding; fallback to __pow10 for ambiguous cases.
+    ;; The nearest double, whatever the digits' count.
     ${EL_SCALE}
     (local.get $result))`
 
@@ -2315,7 +2217,7 @@ export default (ctx) => {
   ctx.core.stdlib['__parseFloat'] = `(func $__parseFloat (param $v i64) (result f64)
     (local $t i32) (local $len i32) (local $i i32) (local $c i32) (local $neg i32)
     (local $seen i32) (local $exp i32) (local $expNeg i32) (local $expDigits i32)
-    (local $dot i32) (local $sigDigits i32) (local $decExp i32) (local $dropped i32) (local $round i32)
+    (local $dot i32) (local $sigDigits i32) (local $decExp i32) (local $round i32)
     (local $result f64) (local $f f64) (local $mant i64) (local $sbase i32)
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
     ;; A Number parses back from its own string: itself, and -0 the 0 that "0" spells.
@@ -2348,8 +2250,8 @@ export default (ctx) => {
           ${infinityAt('$exp', '$infBad')}
           (return (select (f64.const -inf) (f64.const inf) (local.get $neg))))
         (return (f64.const nan))))
-    ;; Decimal significand. Keep 18 significant decimal digits, track the
-    ;; base-10 exponent for skipped digits, and round once before pow10 scaling.
+    ;; Decimal significand: its first 19 significant digits, the exponent of
+    ;; the last of them, and where the digits past them stand.
     ${DEC_SIGNIFICAND}
     ;; Scientific notation.
     ${sciExponent(`(if (local.get $expDigits)
@@ -2357,7 +2259,7 @@ export default (ctx) => {
             (if (local.get $expNeg)
               (then (local.set $decExp (i32.sub (local.get $decExp) (local.get $exp))))
               (else (local.set $decExp (i32.add (local.get $decExp) (local.get $exp)))))))`)}
-    ;; Eisel-Lemire exact rounding; fallback to __pow10 for ambiguous cases.
+    ;; The nearest double, whatever the digits' count.
     ${EL_SCALE}
     (local.get $result))`
 

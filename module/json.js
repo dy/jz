@@ -250,7 +250,7 @@ export default (ctx) => {
     __jp_str: ['__sso_char', '__char_at', '__str_length', '__hex4', '__ishex', '__sso_norm', '__mkptr'],
     __hex4: ['__hex1'],
     __jp_num: ['__jp_num_full'],
-    __jp_num_full: ['__pow10', '__dec_to_f64', '__char_at'],
+    __jp_num_full: ['__dec_to_f64', '__char_at'],
     __jp_obj: () => ['__jp_str', '__jp_schema_get', '__alloc', '__alloc_hdr', '__mkptr', '__str_eq', '__jp_key_idx', ...(lean ? [] : ['__jp_layout_hit']), '__str_length'],
     __jp_layout_hit: ['__str_length'],
     __jp_schema_get: ['__alloc', '__alloc_hdr', '__mkptr', '__str_eq', '__str_hash', '__jp_schema_limit'],
@@ -1260,7 +1260,7 @@ export default (ctx) => {
   ctx.core.stdlib['__jp_num_full'] = `(func $__jp_num_full (result f64)
     (local $v i64) (local $sbase i32) (local $i i32) (local $len i32) (local $start i32)
     (local $c i32) (local $neg i32) (local $seen i32) (local $dot i32)
-    (local $sigDigits i32) (local $decExp i32) (local $dropped i32) (local $round i32)
+    (local $sigDigits i32) (local $decExp i32) (local $round i32)
     (local $exp i32) (local $expNeg i32) (local $expDigits i32)
     (local $mant i64) (local $result f64)
     (local.set $sbase (global.get $__jpstr))

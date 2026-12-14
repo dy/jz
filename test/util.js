@@ -100,6 +100,48 @@ export function ulpDiff(a, b) {
   return Number(oa > ob ? oa - ob : ob - oa)
 }
 
+/** Decimals beside the halves between doubles, every digit written: the half
+ *  (2M + 1)·2^(E-1) between M·2^E and the next double, and one unit below and above it in
+ *  its last digit, as integers past 2^53 up to the half above the largest double (Infinity's),
+ *  as fractions below one, and among the subnormals down to 2^-1075 (between 0 and the least).
+ *  A half's decimal ends in 5: a binary fraction terminates in decimal. The halves of 2^50 to
+ *  2^54 have 19 significant digits or fewer; the rest are longer. */
+export function halfDecimals() {
+  const plain = (m, e) => {
+    if (e >= 0) return (m << BigInt(e)).toString()
+    const t = (m * 5n ** BigInt(-e)).toString().padStart(1 - e, '0')
+    return t.slice(0, e) + '.' + t.slice(e)
+  }
+  const unit = (s, d) => {
+    const f = s.includes('.') ? s.length - s.indexOf('.') - 1 : 0
+    const t = (BigInt(s.replace('.', '')) + d).toString().padStart(f + 1, '0')
+    return f ? t.slice(0, -f) + '.' + t.slice(-f) : t
+  }
+  const out = [], add = (M, E) => { const h = plain(2n * M + 1n, E - 1); out.push(unit(h, -1n), h, unit(h, 1n)) }
+  for (const p of [50, 51, 52, 53, 54, 64, 80, 200, 1000, 1023, 0, -1, -20, -100, -1022])
+    for (const M of [1n << 52n, (1n << 52n) + 1n, (1n << 52n) + 0x5a5a5a5a5a5an, (1n << 53n) - 1n]) add(M, p - 52)
+  for (const M of [0n, 1n, 0x5a5a5a5a5n, (1n << 52n) - 1n]) add(M, -1074)
+  return out
+}
+
+/** The significant digits of a decimal literal's text. */
+export const sigDigits = (s) => s.replace(/^[-+]/, '').replace(/e.*$/i, '').replace('.', '').replace(/^0+/, '').length
+
+/** How many doubles apart a and b stand (0: the same double; Infinity for a NaN). */
+export const ulpsApart = (a, b) => {
+  if (Number.isNaN(a) || Number.isNaN(b)) return Infinity
+  const f = new Float64Array(1), u = new BigInt64Array(f.buffer)
+  const ord = (x) => { f[0] = x; return u[0] < 0n ? -(u[0] & 0x7fffffffffffffffn) : u[0] }
+  const d = ord(a) - ord(b)
+  return Number(d < 0n ? -d : d)
+}
+
+/** A plain decimal in exponent form, d.ddd…e±n. */
+export const expForm = (s) => {
+  const [i, f = ''] = s.split('.'), all = i + f, d = all.replace(/^0+/, '')
+  return d[0] + '.' + (d.slice(1) || '0') + 'e' + (i.length - 1 - (all.length - d.length))
+}
+
 /** Compile to WAT text. */
 export const wat = (code, opts = {}) => compile(code, { ...opts, wat: true })
 

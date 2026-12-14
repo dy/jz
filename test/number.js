@@ -3,7 +3,7 @@
 // String-method tests (charAt/charCodeAt/at/search/match) live in strings.js.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { run, cases, wat, funcWat, oracle, jz, compile } from './util.js'
+import { run, cases, wat, funcWat, oracle, jz, compile, halfDecimals, expForm, sigDigits, ulpsApart } from './util.js'
 import { levels, onWasi, onKernel, ownedLevels } from './_matrix.js'
 import encodeWat from 'watr/compile'
 import { numberNanIR, truthyIR } from '../src/ir/sentinels.js'
@@ -427,11 +427,7 @@ test('Number: unary + / Number() correctly-rounded hard cases (EL carry fix)', (
   is(run(`export let f = () => +"9007199254740992"`).f(), 9007199254740992) // 2^53 exact
   is(run(`export let f = () => +"1.23456789012345678e-40"`).f(), 1.23456789012345678e-40)
   is(run(`export let f = () => +"6.022140857e23"`).f(), 6.022140857e23)
-  // f64-EXTREME exponents (|10^e| > 10^65 — denormals / near-MAX) intentionally fall
-  // back to POW10_SCALE (the EL table is trimmed for size, see module/number.js).
-  // No real-world literal reaches them; Number.MIN_VALUE / Number.MAX_VALUE are still
-  // exact (emitted as f64.const, not parsed). The mul64 carry fix is exercised by the
-  // 2505210838544172e-23 case above (exp10 -23, inside the table).
+  // The mul64 carry fix is exercised by the 2505210838544172e-23 case above.
 })
 
 // parseInt/parseFloat spec edges (test262 builtins gate, 2026-07-10)
@@ -955,5 +951,84 @@ test('toExponential(): the fewest digits that read back, at every power of two',
     is(off, 0, `every power of two and the doubles beside it O${optimize}${first && ': ' + first}`)
     for (const x of [0, -0, 1, 1.5, 123456789, 0.1, 1 / 3, 1e21, 5e-324, 1.7976931348623157e308, NaN, Infinity, -Infinity])
       is(f(x), x.toExponential(), `${x} O${optimize}`)
+  }
+})
+
+// A decimal string of 19 significant digits or fewer reads as its mathematical value rounded
+// once to the nearest double, ties to even (ECMA-262 7.1.4.1 StringToNumber, RoundMVResult;
+// parseFloat 19.2.4). A longer one is rounded at its 20th digit first and reads within one ulp
+// of the nearest: RoundMVResult lets a literal past 20 significant digits be rounded at the
+// 20th (a u64 holds 19), and the owner's rule (2026-11-15) takes a deviation that saves bytes:
+// the comparison in big integers that reads every digit cost each program that converts a
+// string 860 bytes at the size tier. A decimal the fast path could not place used to go on to
+// f64 multiplies: "9007199254740995.0" was 9007199254740994 and "6.5538342648508815e+15"
+// 6553834264850881, ties both, 17 digits.
+test('Number, +, parseFloat: the nearest double to a decimal of 19 digits, within one ulp past them', () => {
+  const src = `export let num = (s) => Number(s)
+    export let pos = (s) => +s
+    export let pf = (s) => parseFloat(s)`
+  const host = oracle(src), strs = ['9007199254740995.0', '6.5538342648508815e+15', '4503599627370497.5', '2251799813685248.75', '18446744073709557759']
+  for (const h of halfDecimals()) {
+    const int = !h.includes('.')
+    strs.push(h, '-' + h, expForm(h), (int ? h + '.' : h) + '0'.repeat(30) + '1')
+    if (int) strs.push(h + '.0')
+  }
+  for (const optimize of levels(0, 2, 'size')) {
+    const mod = jz(src, { optimize }).exports
+    let off = 0, short = 0, n = 0, first = ''
+    for (const s of strs) for (const k of ['num', 'pos', 'pf']) {
+      n++
+      const whole = sigDigits(s) <= 19, want = host[k](s), got = mod[k](s)
+      if (whole) short++
+      if (!(whole ? Object.is(got, want) : ulpsApart(got, want) <= 1) && !off++)
+        first = `${k}(${s.length > 48 ? s.slice(0, 32) + '…(' + s.length + ')' : s}): ${got}, Node ${want}`
+    }
+    ok(short > 300, `${short} of the decimals have 19 digits or fewer`)
+    is(off, 0, `${n} decimals beside the halves O${optimize}${first && ': ' + first}`)
+  }
+})
+
+// The digits of an integer in a radix read as the nearest double to the integer they spell,
+// ties to even, while the integer fits 64 bits, at every radix; past 64 bits a power of two
+// is still rounded once (the u64 and a sticky bit for the digits after it), and another radix
+// goes on in f64, a rounding a digit. A NonDecimalIntegerLiteral is its mathematical value
+// rounded once (ECMA-262 7.1.4.1 StringToNumber, RoundMVResult), and so is parseInt at the
+// powers of two (19.2.5); at another radix 19.2.5 lets mathInt be an implementation-
+// approximated integer, and at 10 past the 20th digit. The oracle is Number(BigInt) of the
+// digits' integer (21.1.1.1: the Number value for it, 6.1.6.1 roundTiesToEven); Node's own
+// parseInt is none at 3, 7 and 36, where V8 approximates too. Number("0x…") used to round at
+// each digit from the first: "0x324011267255697400" was 926953717051010000000, not
+// 926953717051010200000.
+test('Number("0x…", "0o…", "0b…") and parseInt: the nearest double to 64 bits, and past them at a power of two', () => {
+  const src = `export let num = (s) => Number(s)
+    export let pi = (s, r) => parseInt(s, r)`
+  const top = (1n << 1024n) - (1n << 970n), exact = [['num', ['0x324011267255697400'], Number(0x324011267255697400n)]], near = []
+  const vals = [top - 1n, top, top + 1n, (1n << 1024n) - 1n, 1n << 1024n, (1n << 1100n) + 1n, (1n << 64n) - 1n, 1n << 64n, (1n << 64n) + 1n]
+  for (const p of [54, 55, 60, 63, 64, 65, 70, 100, 300, 1023]) for (const M of [1n << 52n, (1n << 52n) + 0x5a5a5a5a5a5an, (1n << 53n) - 1n]) {
+    const h = (2n * M + 1n) << BigInt(p - 53)
+    vals.push(h - 1n, h, h + 1n)
+  }
+  for (const v of vals) {
+    const hex = v.toString(16), want = Number(v)
+    exact.push(['num', ['0x' + hex], want], ['num', ['0X' + hex.toUpperCase()], want], ['num', ['0o' + v.toString(8)], want], ['num', ['0b' + v.toString(2)], want],
+      ['pi', ['0x' + hex], want], ['pi', ['-0x' + hex, 16], -want])
+    for (const r of [2, 3, 4, 7, 8, 10, 16, 32, 36])
+      (v < 1n << 64n || !(r & (r - 1)) ? exact : near).push(['pi', [v.toString(r), r], want], ['pi', [v.toString(r).toUpperCase(), r], want])
+  }
+  const show = (k, a, got, want) => `${k}(${a.map(x => JSON.stringify(x).slice(0, 40)).join(', ')}): ${got}, Number(BigInt) ${want}`
+  for (const optimize of levels(0, 2, 'size')) {
+    const mod = jz(src, { optimize }).exports
+    let off = 0, first = ''
+    for (const [k, a, want] of exact) {
+      const got = mod[k](...a)
+      if (!Object.is(got, want) && !off++) first = show(k, a, got, want)
+    }
+    is(off, 0, `${exact.length} integers to 64 bits and at the powers of two O${optimize}${first && ': ' + first}`)
+    // a rounding a digit: half an ulp each at most, the digits past the u64 at most 700 here
+    for (const [k, a, want] of near) {
+      const got = mod[k](...a)
+      if (!(ulpsApart(got, want) <= 350) && !off++) first = show(k, a, got, want)
+    }
+    is(off, 0, `${near.length} integers past 64 bits at 3, 7, 10 and 36 O${optimize}${first && ': ' + first}`)
   }
 })
