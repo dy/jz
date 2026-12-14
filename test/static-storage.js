@@ -207,9 +207,13 @@ test('static storage: larger than the cap or dynamic in length still allocates',
 test('static storage: byte counts cannot wrap into the static-placement cap', () => {
   // These counts shift to a negative size, zero, or eight bytes in i32
   // arithmetic. All exceed JZ's allocation ceiling and must reach its runtime
-  // size guard, without requesting a huge backing store during the test.
+  // size guard, without requesting a huge backing store during the test: the
+  // RangeError of a length no memory holds (module/typedarray.js TYPED_LENGTH),
+  // which the host reads off the failed initialization.
   for (const length of [268435456, 536870912, 536870913]) for (const optimize of levels(0, 2, 3, 'size')) {
     const wasm = compile(`const a=new Float64Array(${length}); export function read(i){return a[i]}`, { optimize })
-    throws(() => instantiate(wasm), /unreachable/i, `${optimize}: reject ${length} elements during initialization`)
+    let err = null
+    try { instantiate(wasm) } catch (e) { err = e }
+    ok(err instanceof RangeError && /Invalid typed array length/.test(err.message), `${optimize}: reject ${length} elements during initialization (${err})`)
   }
 })
