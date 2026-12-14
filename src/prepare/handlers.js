@@ -373,19 +373,13 @@ function assignedLiteral(list) {
   return copyLoc(list[0], items.length ? ['{}', [',', ...items]] : ['{}'])
 }
 
-// A lone parenthesized comma-expression argument — `f((a, b, c))` — is ONE
-// argument whose value is the last comma operand. The parser keeps it wrapped
-// (`['()', [',', …]]`); prep would strip the grouping, leaving a bare comma
-// that emit can no longer tell apart from an arg list and splats into N args.
-// With ≥2 args an outer arg-list comma already nests it — only the sole-arg
-// case loses the distinction. Re-nest it under a 1-element arg-list comma.
-function renestSoleCommaArg(args) {
-  if (args.length === 1 && Array.isArray(args[0]) && args[0][0] === '()' && args[0].length === 2) {
-    const core = ungroup(args[0])
-    if (Array.isArray(core) && core[0] === ',') return [[',', args[0]]]
-  }
-  return args
-}
+// One argument whose prepared form is a sequence is ONE argument, its value the last
+// operand: `f((a, b))`, whose grouping prep strips; `f(g.call(mk(), x))`, the receiver
+// run first; `f([a, b] = r)`, a destructuring's steps. Bare, emit cannot tell it from an
+// argument list and splats it into N arguments, so it stays a group of one (ast.js
+// argList). With ≥2 arguments the list's own comma already nests it.
+const isSeq = (n) => Array.isArray(n) && n[0] === ','
+const prepSole = (a) => { const p = prep(a); return isSeq(p) && !isSeq(a) ? [',', p] : p }
 
 // `(c ? f : g)(args)` as `c ? f(args) : g(args)`, for a choice (grouped, nested)
 // whose every leaf is a name and arguments that are names or literals, so the copy
@@ -1210,9 +1204,8 @@ const handlers = {
     // `Object.assign` of literals onto a literal written at the call makes one object: that literal.
     const assigned = callee === 'Object.assign' ? assignedLiteral(handlerArgs(args)) : null
     if (assigned) return prep(assigned)
-    args = renestSoleCommaArg(args)
 
-    const preppedArgs = args.filter(a => a != null).map(prep)
+    const preppedArgs = args.filter(a => a != null).map(args.length === 1 ? prepSole : prep)
     for (const a of preppedArgs) {
       if (typeof a === 'string' && hasFunc(a)) {
         includeForCallableValue(); break
@@ -1753,7 +1746,7 @@ const handlers = {
     // Wrap multi-arg ctor arg lists back into a single comma-group — the '()' op
     // expects callArgs as a single element (possibly comma-grouped).
     const wrapArgs = (args) => args.length === 0 ? [null]
-      : args.length === 1 ? renestSoleCommaArg(args).map(prep)
+      : args.length === 1 ? args.map(prepSole)
       : [[',', ...args.map(prep)]]
     if (builtinCtor && includeForRuntimeCtor(name)) {
       const node = ['()', `new.${name}`, ...wrapArgs(ctorArgs)]
