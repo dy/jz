@@ -2924,3 +2924,40 @@ age in every battery, and decode-tta stays in `CLAIM_UNMET` until one shows it a
 The class sweep's harnesses are in T/adv: g1/exp.mjs (a class through a value), mod/p2 and mod/p3
 (a plugin registry, a plugin graph of processors) under mod/mrun.mjs, acc/h1.js to h9.js (accessors of a
 class in a function) under num/weach.mjs.
+
+## Branches of the land-ns2 landing (2026-12-14)
+
+```
+522c0589b ns2      the landed head: a function a bundled module holds as a value has its address taken; a
+                   count, a length and a radix are tested before they are words (RangeErrors where a length
+                   of -2, a trap or wrong digits stood); Math.log2 of a power of two is its exponent; six
+                   tests that pinned the trap restated. Deleted with its worktree and its probe branch.
+1b42b6128 nf1      next: eight commits on the landed head. The integrator's four (a Number method on a NaN of
+                   unknown kind; toString(radix) after V8's algorithm; parseFloat's Infinity and -0; an invalid
+                   date's toISOString and toUTCString) and the nh1 agent's four, cherry-picked (a module's scope
+                   holds its own bindings alone; a module's key is spelled `@math`; the program's own Math in
+                   constant folding; the program's own function named as a builtin). Briefs T/msg/brief-nh1.md,
+                   brief-nh2.md. Focused files pass (227 tests); the whole core, the hash, the landing check
+                   and test:self are not run on it yet.
+          nh1      the agent's branch on `5fefbfeff`, its four commits now on nf1: delete after nf1 lands.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next, in order: land `nf1`. Then one agent on the base link (a derived class's link to its base
+is an edge between two property tables, not a taken address: T/adv/mod/r2 and r2s are the kernels,
+28,349 bytes and 99 functions at level 2 where 20,623 and 66 are sound for a hierarchy nothing holds
+as a value; write the brief from the land-ns2 record). Then the join of an int and a boolean
+(T/msg/brief-b1.md), decode-alac's integer state (S/n4x/handback.md), the wasm class on x64 (fabrik,
+mapobj, mapint, dict, polytri). A reference run is owed for 1.1.0.
+
+Not decided, the nh1 agent's last finding: a builtin's callee in the prepared tree is its bare name,
+and the entry module's top-level functions keep theirs, so a dependency's `parseFloat(s)` calls the
+entry's own `const parseFloat` (on main too), and an own `function Number` answers null at levels 0
+and 1. Either a builtin's callee gets a spelling no program function has (as a module's key now has),
+or the entry's functions named as a builtin are mangled as a sub-module's are.
+
+The harnesses added in T/adv: mod/sigs.mjs (two trees' functions for one program), mod/cnt.mjs
+(functions and bytes at seven levels), mod/wat1.mjs, advs.mjs (a bench case's advisories), num/dt1.js
+(an invalid date), num/ec1.js (what a catch reads off a coded error), hy/k1.js (objects named as
+modules), dsp/delay1.js (a delay line alone).

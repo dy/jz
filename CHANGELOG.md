@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A function a bundled module keeps as a value (in an array, an object, an argument, a property) is called through that value with the arguments it is given: its parameters were narrowed to the calls by name, and `list[i](0.25)` answered as `g(0)` at levels 0, 1 and `size`.
+- `'ab'.repeat(-1)`, `repeat(Infinity)`, a pad or a repeat past a string's length, and `new Float32Array(n)` of a negative or unaddressable length throw a RangeError a `catch` sees: they made a broken string or trapped.
+- `BigInt.prototype.toString(radix)` and `Number.prototype.toString(radix)` refuse a radix outside 2 to 36, whatever its size; `toExponential(-1)` is refused.
+- `Math.log2` of a power of two is its exponent, exactly: `Math.log2(2 ** 29)` was 29.000000000000004.
 - A local helper that only the closures beside it call is written into each of them, and a record of local functions only called through (`br.read(k)`) is the functions: a bit reader made by a factory costs no call. The TTA decoder runs ahead of V8, Bun and JavaScriptCore on x64.
 - A sign made from a bit (`-(n & 1) | 1`) is known to be -1 or 1: the product it scales is an integer multiply.
 - `new C()` through a value (`const mk = (C) => new C()`, `new this()` in a static, a class kept in a Map) runs the constructor's parameter defaults where the same class is also constructed by name with arguments: the field read NaN.
