@@ -12,8 +12,9 @@
  * where the step is one. A branch the predictor gets right leaves the step alone on
  * that path. A table read by a phase stepped by 37 and wrapped at 1,024 ran 0.76 ns
  * an element as a select and 0.35 as a branch on an Apple M4, a delay line's cursor
- * under the ternary 0.76 and 0.51; an oscillator's phase, a triangle and a bounce,
- * 2.5 to 6 times Node's time as selects, ran in Node's time or less as branches.
+ * under the ternary 0.76 and 0.51; an oscillator's phase, a triangle and a bounce ran
+ * 2.8, 2 and 3.8 times Node's time as selects on an Apple M4 Max, 0.9, 0.85 and 0.6 as
+ * branches (bench/_loops/steps.mjs holds them).
  *
  * Which test a predictor gets right: one the loop's own steps decide, and not its
  * data. A local of a loop is REGULAR when each write of it in the loop is
