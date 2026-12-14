@@ -188,7 +188,7 @@ const LEVEL_PRESETS = Object.freeze({
 
     inlineToNum: false,      // unknown conversions share __to_num; the per-site number fast path trades bytes for speed
     boolConvertToSelect: false,  // adds a const + op per site — speed-only latency trade
-    branchWraps: false,       // a test and a set where a select stood, two bytes a site: speed-for-size
+    branchWraps: false,       // a branch where a select stood, three bytes a site in place of a value: speed-for-size
     inlinePtrOffsetFast: false,  // ~15 ops/site vs. one call — speed-only trade
     unswitchStringRepLoop: false, // duplicates the scan loop for SSO/heap — speed-only
     speculateSchemaBranches: false, // duplicates the dynamic fallback body — speed-only tagged-union PIC

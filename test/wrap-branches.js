@@ -37,13 +37,24 @@ test('branchWraps: a select that wraps a local stepped by a constant is a test o
     'another place than zero': fn(set('$p', ['select', k(4), tee('$t'), ['i32.eq', g('$t'), k(12)]])),
     'a step by a local the loop leaves alone': fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.add', g('$p'), g('$m')]], ['i32.ge_s', g('$t'), k(1024)]])),
     'a step by a local, the bound another the loop leaves alone': fn(set('$p', ['select', ['i32.sub', ['local.tee', '$p', ['i32.add', g('$p'), g('$m')]], g('$p0')], g('$p'), ['i32.ge_s', g('$p'), g('$p0')]])),
+    'a bound on the left of a test of order': fn(set('$p', ['select', k(0), tee('$t'), ['i32.lt_s', k(16), g('$t')]])),
+    'a wrap that is no sum of the step': fn(set('$p', ['select', ['i32.mul', tee('$t'), k(3)], g('$t'), ['i32.eq', g('$t'), k(16)]])),
+    'a bound that is the loop\'s counter': fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.add', g('$p'), g('$m')]], ['i32.ge_s', g('$t'), g('$i')]])),
+    'a bound that is no constant or local': fn(set('$p', ['select', k(0), tee('$t'), ['i32.eq', g('$t'), ['i32.add', g('$m'), k(1)]]])),
+    // (the temporary steps itself, and keeps its write though nothing else reads it)
+    'a temporary its own step reads': fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.add', g('$t'), k(1)]], ['i32.eq', g('$t'), k(16)]])),
+  }
+  // (and what the loop's own steps decide that is no wrap of the local stepped: a branch, the same answers)
+  const decided = {
+    'a clamp of a local the loop only clamps': fn(set('$p', ['select', k(255), g('$p'), ['i32.gt_s', g('$p'), k(255)]])),
+    'a select into another local than the one stepped': fn(set('$s', ['select', k(0), tee('$t'), ['i32.eq', g('$t'), k(16)]])),
   }
   const grid = []
   for (const n of [0, 1, 5, 16, 17, 33, 100]) for (const m of [1, 2, 7, 16, 0, -3]) for (const p0 of [0, 1, m - 1, m, m + 3, 6, 15, -1, 63, 2147483647]) grid.push([n, m, p0])
-  for (const [why, f] of Object.entries(shapes)) {
+  for (const [why, f] of [...Object.entries(shapes), ...Object.entries(decided)]) {
     const before = JSON.stringify(f), after = one(JSON.parse(before)), text = JSON.stringify(after)
     ok(text !== before && !text.includes('"select"'), `${why}: no select`)
-    ok(/\["if",\["i32\.[a-z_]+",\["local\.tee","\$p"/.test(text), `${why}: a test of the step, teed into the local`)
+    if (why in shapes) ok(/\["if",\["i32\.[a-z_]+",(\["i32\.const",\d+\],)?\["local\.tee","\$p"/.test(text), `${why}: a test of the step, teed into the local`)
     let bad = 0
     const rewritten = exported(after), written = exported(JSON.parse(before))
     for (const args of grid) if (!Object.is(rewritten(...args), written(...args))) bad++
@@ -55,10 +66,9 @@ test('branchWraps: a select that wraps a local stepped by a constant is a test o
 
   // (the copy is taken first: the pass writes into the tree it is handed)
   const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
-  kept(fn(set('$p', ['select', k(255), g('$p'), ['i32.gt_s', g('$p'), k(255)]])), 'a clamp, no step in it, stays a select')
-  // (a step by an amount the loop moves is data: `$s` is written every pass, `$i` is the loop's counter)
+  // (a step by an amount the loop moves from data or from itself: `$s` is multiplied into itself every pass)
   kept(fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.add', g('$p'), g('$s')]], ['i32.ge_s', g('$t'), k(1024)]])), 'a step by a local the loop writes stays')
-  kept(fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.add', g('$p'), g('$m')]], ['i32.ge_s', g('$t'), g('$i')]])), 'a step by a local against a bound the loop writes stays')
+  kept(fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.add', g('$p'), g('$m')]], ['i32.ge_s', g('$t'), g('$s')]])), 'a step by a local against a bound the loop writes stays')
   kept(fn(set('$p', ['select', ['i32.sub', ['local.tee', '$p', ['i32.add', g('$p'), g('$m')]], g('$s')], g('$p'), ['i32.ge_s', g('$p'), k(1024)]])), 'a step by a local taken back by an amount the loop writes stays')
   // (outside a loop nothing is handed round: the select stays)
   const flat = ['func', '$f', ['param', '$m', 'i32'], ['result', 'i32'], ['local', '$p', 'i32'], ['local', '$t', 'i32'],
@@ -74,12 +84,9 @@ test('branchWraps: a select that wraps a local stepped by a constant is a test o
   // (a select evaluates both of its operands every pass: one that may trap is not put under a test)
   kept(fn(set('$p', ['select', ['i32.load', k(0)], tee('$t'), ['i32.eq', g('$t'), k(16)]])), 'a wrap that reads memory stays')
   kept(fn(set('$p', ['select', ['i32.div_u', g('$m'), g('$n')], tee('$t'), ['i32.eq', g('$t'), k(16)]])), 'a wrap that divides stays')
-  kept(fn(set('$p', ['select', k(0), tee('$t'), ['i32.lt_s', k(16), g('$t')]])), 'a bound on the left of a test of order stays')
-  kept(fn(set('$p', ['select', ['i32.mul', tee('$t'), k(3)], g('$t'), ['i32.eq', g('$t'), k(16)]])), 'a wrap that is no sum of the step stays')
-  kept(fn(set('$p', ['select', k(0), tee('$t'), ['i32.eq', g('$t'), ['i32.add', g('$m'), k(1)]]])), 'a bound that is no constant or local stays')
-  kept(fn(set('$p', ['select', k(0), tee('$t'), ['i32.eq', g('$t'), g('$t')]])), 'a bound that is the step stays')
-  kept(fn(set('$s', ['select', k(0), tee('$t'), ['i32.eq', g('$t'), k(16)]])), 'a select into another local than the one stepped stays')
   kept(fn(set('$p', ['select', k(0), ['local.tee', '$t', ['i32.and', g('$p'), k(1)]], ['i32.eq', g('$t'), k(16)]])), 'a recurrence that is no step stays')
+  // (a test that writes the local the arm reads ahead of it: the arm would read the test's write)
+  kept(fn(set('$p', ['select', ['i32.sub', g('$p'), k(16)], g('$p'), ['i32.ge_s', ['local.tee', '$p', ['i32.add', g('$p'), k(1)]], k(16)]])), 'an arm that reads what the test writes stays')
 })
 
 test('branchWraps: a phase stepped by an amount its loop leaves alone is a test of the step', () => {
@@ -106,6 +113,10 @@ test('branchWraps: a phase stepped by an amount its loop leaves alone is a test 
     'a bound that is a global the loop leaves alone': mod(set('$p', ['select', ['f64.sub', add('$p', g('$d')), G('$moved')], g('$p'), ['f64.ge', g('$p'), G('$moved')]])),
     'a step that is a constant global, a call in the loop': mod(set('$p', ['select', ['f64.sub', add('$p', G('$one')), g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$lim')]]), [['call', '$bump']]),
     'stepping down, the bound added below zero': mod(set('$p', ['select', ['f64.add', ['local.tee', '$p', ['f64.sub', g('$p'), g('$d')]], g('$lim')], g('$p'), ['f64.lt', g('$p'), ['f64.const', 0]]])),
+    'a wrap that is no sum of the step': mod(set('$p', ['select', ['f64.mul', add('$p', g('$d')), g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$lim')]])),
+    'an equality of floats': mod(set('$p', ['select', ['f64.sub', add('$p', g('$d')), g('$lim')], g('$p'), ['f64.eq', g('$p'), g('$lim')]])),
+    // (the select under a tee inside the next statement, as watr folds the set into its one use)
+    'the phase read in the next statement': mod(set('$s', ['f64.add', g('$s'), ['local.tee', '$p', ['select', ['f64.sub', add('$p', g('$d')), g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$lim')]]]])),
   }
   // (a NaN fails every test: where the select keeps the step under its test, the branch wraps where the test fails)
   const grid = []
@@ -113,7 +124,7 @@ test('branchWraps: a phase stepped by an amount its loop leaves alone is a test 
   for (const [why, m] of Object.entries(shapes)) {
     const before = JSON.stringify(m), after = branchWraps(copy(m)), text = JSON.stringify(after)
     ok(text !== before && !text.includes('"select"'), `${why}: no select`)
-    ok(/\["if",\[("i32\.eqz",\[)?"f64\.[a-z]+",\["local\.tee","\$p"/.test(text), `${why}: a test of the step, teed into the local`)
+    ok(/\["if",(\["result","f64"\],)?\[("i32\.eqz",\[)?"f64\.[a-z]+",\["local\.tee","\$p"/.test(text), `${why}: a test of the step, teed into the local`)
     const rewritten = instance(after), written = instance(copy(m))
     let bad = 0
     for (const args of grid) if (!Object.is(rewritten(...args), written(...args))) bad++
@@ -125,8 +136,10 @@ test('branchWraps: a phase stepped by an amount its loop leaves alone is a test 
   kept(mod(set('$p', ['select', ['f64.sub', add('$p', g('$d')), g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$s')]])), 'a bound the loop writes stays')
   kept(mod(set('$p', ['select', ['f64.sub', add('$p', g('$d')), G('$moved')], g('$p'), ['f64.ge', g('$p'), G('$moved')]]), [['global.set', '$moved', g('$s')]]), 'a bound that is a global the loop sets stays')
   kept(mod(set('$p', ['select', ['f64.sub', add('$p', g('$d')), G('$moved')], g('$p'), ['f64.ge', g('$p'), G('$moved')]]), [['call', '$bump']]), 'a bound that is a global, a call in the loop, stays')
-  kept(mod(set('$p', ['select', ['f64.mul', add('$p', g('$d')), g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$lim')]])), 'a wrap that is no sum of the step stays')
-  kept(mod(set('$p', ['select', ['f64.sub', add('$p', g('$d')), g('$lim')], g('$p'), ['f64.eq', g('$p'), g('$lim')]])), 'an equality of floats stays')
+  // (a phase multiplied into itself: its tests are the data's)
+  kept(mod(set('$p', ['select', ['f64.sub', ['local.tee', '$p', ['f64.add', ['f64.mul', g('$p'), g('$d')], g('$lim')]], g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$lim')]])), 'a local multiplied into itself stays')
+  // (a step whose amount reads the local itself: a growth, no step)
+  kept(mod(set('$p', ['select', ['f64.sub', add('$p', ['f64.mul', g('$p'), g('$d')]), g('$lim')], g('$p'), ['f64.ge', g('$p'), g('$lim')]])), 'a step by an amount of the local itself stays')
 })
 
 // The programs: a table read by a stepped phase, a delay line under the conditional, at every level against Node;
@@ -169,12 +182,13 @@ test('branchWraps: a phase and a ring wrap by a branch at levels 2 and speed', (
 
 test('branchWraps: a fold of a value the loop reads an element at is a test, a clamp and a least stay selects', () => {
   const g = (n) => ['local.get', n], k = (v) => ['i32.const', v], set = (x, v) => ['local.set', x, v]
-  // f(n, w, x): n reads of a table of w words at x + (i * 5 % 9 - 4), the index folded by `fold`
+  // f(n, w, x): n reads of a table of w words at x + (t[i & 63] % 9 - 4), an offset the data holds (the table's own
+  // words), the index folded by `fold`. (An offset the loop's own steps make, `i * 5 % 9`, is regular: its tests are branches.)
   const fn = (fold, read = ['i32.load', ['i32.shl', g('$v'), k(2)]]) => ['func', '$f', ['param', '$n', 'i32'], ['param', '$w', 'i32'], ['param', '$x', 'i32'], ['result', 'i32'],
     ['local', '$i', 'i32'], ['local', '$v', 'i32'], ['local', '$s', 'i32'], ['local', '$m', 'i32'],
     ['block', '$B', ['br_if', '$B', ['i32.ge_s', g('$i'), g('$n')]],
       ['loop', '$L',
-        set('$v', ['i32.add', g('$x'), ['i32.sub', ['i32.rem_u', ['i32.mul', g('$i'), k(5)], k(9)], k(4)]]),
+        set('$v', ['i32.add', g('$x'), ['i32.sub', ['i32.rem_u', ['i32.load', ['i32.shl', ['i32.and', g('$i'), k(63)], k(2)]], k(9)], k(4)]]),
         ...fold,
         set('$s', ['i32.add', ['i32.mul', g('$s'), k(31)], read]),
         ['br_if', '$L', ['i32.lt_s', ['local.tee', '$i', ['i32.add', g('$i'), k(1)]], g('$n')]]]],
@@ -236,4 +250,53 @@ test('branchWraps: a neighbourhood on a torus folds by branches at speed', () =>
   ok(!folded(body('speed', 'torus')), 'the torus folds by branches at speed')
   ok(folded(body({ level: 'speed', branchWraps: false }, 'torus')), 'branchWraps: false keeps the selects')
   ok(/\(select/.test(body('speed', 'border')), 'a border\'s clamp keeps its selects')
+})
+
+// The property, on programs: a test a loop's own steps decide (a phase under its spellings, two phases, a triangle,
+// a bounce, a counter's reset) is a branch at the levels that optimize for time; a test of data (a clamp of what
+// the data adds, a least of the data, a checksum's bit, an LCG's sign, a bound the loop reads from data) keeps
+// its select. Each against Node at every level: a wrap on the first pass, never a wrap, NaN steps and bounds, a
+// negative step.
+test('branchWraps: a test the loop\'s own steps decide is a branch, a test of data keeps its select', () => {
+  const src = `const d = new Float64Array(16), q = new Int32Array(16)
+    export const fill = () => { for (let i = 0; i < 16; i++) { d[i] = ((i * 7) % 13) - 6; q[i] = (i * 40503) % 977 - 400 } }
+    export function phase(n, dph, lim, p0) { let ph = p0, s = 0; for (let i = 0; i < n; i++) { ph += dph; if (ph >= lim) ph -= lim; s += ph } return s + ph }
+    export function ternary(n, dph, lim, p0) { let ph = p0, s = 0; for (let i = 0; i < n; i++) { ph = ph + dph >= lim ? ph + dph - lim : ph + dph; s += ph } return s + ph }
+    export function ahead(n, dph, lim, p0) { let ph = p0, s = 0; for (let i = 0; i < n; i++) { s += ph * 0.5; ph += dph; if (ph >= lim) ph -= lim } return s + ph }
+    export function down(n, dph, p0) { let ph = p0, s = 0; for (let i = 0; i < n; i++) { ph -= dph; if (ph < 0) ph += 1; s += ph } return s + ph }
+    export function two(n, a, b) { let p = 0, r = 0.5, s = 0; for (let i = 0; i < n; i++) { p += a; if (p >= 1) p -= 1; r += b; if (r >= 1) r -= 1; s += p * r } return s + p + r }
+    export function tri(n, step, x0) { let x = x0, dx = step, s = 0; for (let i = 0; i < n; i++) { x += dx; if (x > 1) dx = -dx; else if (x < -1) dx = -dx; s += x } return s + x }
+    export function bounce(n, vx0, vy0) { let x = 0.1, y = 0.2, vx = vx0, vy = vy0, s = 0; for (let i = 0; i < n; i++) { x += vx * 0.01; y += vy * 0.01; if (x > 1 || x < 0) vx = -vx; if (y > 1 || y < 0) vy = -vy; s += x + y } return s }
+    export function counter(n, m) { let c = 0, s = 0; for (let i = 0; i < n; i++) { c++; if (c === m) c = 0; s += c } return s + c }
+    export function clamp(n) { let x = 0, s = 0; for (let i = 0; i < n; i++) { x += d[i & 15]; if (x > 20) x = 20; s += x } return s }
+    export function least(n) { let m = 1 << 30, s = 0; for (let i = 0; i < n; i++) { const v = q[i & 15]; if (v < m) m = v; s += m & 255 } return s }
+    export function crc(n) { let c = n | 0, s = 0; for (let i = 0; i < 64; i++) { c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; s = (s + (c & 255)) | 0 } return s }
+    export function lcg(n) { let seed = 7, x = 0.5, s = 0; for (let i = 0; i < n; i++) { seed = (seed * 1103515245 + 12345) | 0; if (seed < 0) x = -x; s += x } return s }
+    export function bound(n, dph) { let ph = 0, lim = 1, s = 0; for (let i = 0; i < n; i++) { ph += dph; if (ph >= lim) ph -= lim; lim = 0.75 + d[i & 15] * 0.01; s += ph } return s }`
+  const ns = [0, 1, 7, 300]
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const m = run(src, { optimize }), want = oracle(src)
+    m.fill(); want.fill()
+    const same = (name, ...args) => is(m[name](...args), want[name](...args), `${name}(${args.join(', ')}) at ${optimize}`)
+    // (a step past the bound, wraps from the first pass on; a step of naught or down, never a wrap; an entry past the bound)
+    for (const n of ns) for (const dph of [0.0137, 0.37, 1.5, 0, -0.25, NaN]) {
+      for (const lim of [1, 0.5, -1, NaN]) for (const p0 of [0, 0.999, 5, NaN]) { same('phase', n, dph, lim, p0); same('ternary', n, dph, lim, p0); same('ahead', n, dph, lim, p0) }
+      for (const p0 of [0.5, 0.001, -3, NaN]) same('down', n, dph, p0)
+      same('two', n, dph, 0.0071); same('bound', n, dph)
+    }
+    for (const n of ns) for (const step of [0.0137, 0.5, 3, -0.2, 0, NaN]) for (const x0 of [0, 1.5, -2, NaN]) same('tri', n, step, x0)
+    for (const n of ns) for (const v of [0.3, -0.7, 150, 0, NaN]) { same('bounce', n, v, 0.7); same('bounce', n, 0.3, v) }
+    for (const n of ns) { for (const k of [1, 2, 7, 100, 0, -1]) same('counter', n, k); same('clamp', n); same('least', n); same('crc', n); same('lcg', n) }
+  }
+  if (belowOpt(2) || onWasi()) return
+  const body = (wat, name) => { const at = wat.indexOf(`(func $${name}`), end = wat.indexOf('\n  (func ', at + 5); return wat.slice(at, end < 0 ? undefined : end) }
+  for (const optimize of [2, 'speed']) {
+    const wat = String(compile(src, { wat: true, optimize: optimize === 2 ? true : optimize }))
+    for (const name of ['phase', 'ternary', 'ahead', 'down', 'two', 'tri', 'bounce', 'counter']) ok(!body(wat, name).includes('(select'), `${name} at ${optimize}: no select`)
+    for (const name of ['clamp', 'least', 'crc', 'lcg', 'bound']) ok(body(wat, name).includes('(select'), `${name} at ${optimize}: its select`)
+  }
+  const off = String(compile(src, { wat: true, optimize: { level: 'speed', branchWraps: false } }))
+  for (const name of ['phase', 'tri', 'bounce', 'counter']) ok(body(off, name).includes('(select'), `${name} with the pass off: the select`)
+  const size = String(compile(src, { wat: true, optimize: 'size' }))
+  ok(body(size, 'phase').includes('(select'), 'the size tier keeps the phase\'s select')
 })
