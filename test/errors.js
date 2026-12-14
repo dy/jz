@@ -3,6 +3,7 @@ import { is, ok } from 'tst/assert.js'
 import { askerOf } from '../src/compiler.js'
 import { onWasi, onKernel, levels, ownedLevels } from './_matrix.js'
 import { run, cases, oracle, jz, compile } from './util.js'
+import watrCompile from 'watr/compile'
 import { instantiate } from '../interop.js'
 import { nestingOf } from '../src/parse.js'
 import { ERR } from '../err-codes.js'
@@ -601,19 +602,15 @@ test('host decode: trap-lowered radix throw resolves to a real RangeError', () =
   ok(!('thrown' in error), 'no private code rides on it')
 })
 
-test('host decode: a genuine unmarked trap still surfaces as RuntimeError', () => {
-  // padStart's string-length guard (module/string.js) is a real, deterministic,
-  // unmarked `unreachable` that allocates nothing first: no throw site precedes
-  // it, so __jz_last_err_bits stays 0 and decodeThrown must rethrow it
-  // undecoded. The function branches through Number(v) first so the module
-  // still carries the last-err marker (pulled by __to_num) — this pins the
-  // "marker present but zero" branch, not just the "no marker at all" one.
-  const src = `export let f=(v)=>{
-    if (typeof v === 'number') return 'a'.padStart(v).length
-    return Number(v)
-  }`
+// No program reaches a trap the marker does not name: the last were a pad's and a typed
+// array's length (RangeErrors now, test/strings.js, test/typed-length.js). The decoder
+// still meets one where the engine raises it, so the module here is written by hand: the
+// marker exported and zero, a function that traps.
+test('host decode: a trap the marker does not name still surfaces as RuntimeError', () => {
+  const bare = watrCompile(`(module (global (export "__jz_last_err_bits") (mut i64) (i64.const 0))
+    (func (export "f") (param f64) (result f64) (unreachable)))`)
   let error
-  try { jz(src).exports.f(2 ** 31) }
+  try { instantiate(bare).exports.f(1) }
   catch (e) { error = e }
   ok(error instanceof WebAssembly.RuntimeError, `expected an undecoded RuntimeError, got ${error?.constructor?.name}`)
 })
@@ -715,55 +712,39 @@ test('a length taken from other data is tested where it comes in', () => {
 test('host decode: a decoded escape does not leave a stale marker for the next trap', () => {
   // A real userThrows escape (WebAssembly.Exception path) writes the SAME marker
   // global a trap-lowered throw does — decodeThrown must consume it there too, or
-  // a later genuine trap on the SAME instance reads the stale nonzero value and
-  // misdecodes as the earlier, already-handled error. The later trap is
-  // padStart's unmarked string-length guard (the pin above). The in-wasm
-  // catch/finally marker consume (src/compile/emit.js 'catch'/'finally') is
-  // exercised by the audit-#8 P1-1 repro in this file's catch/finally section.
+  // a later trap on the SAME instance reads the stale nonzero value and
+  // misdecodes as the earlier, already-handled error. What the later trap would
+  // read is the marker, so the marker is read. The in-wasm catch/finally marker
+  // consume (src/compile/emit/statements.js) is the audit-#8 P1-1 pin below.
   const src = `export let f = (mode) => {
     if (mode === 1) throw 300
-    return 'a'.padStart(2 ** 31).length
+    return 'a'.padStart(4).length
   }`
   const inst = jz(src)
   let first
   try { inst.exports.f(1) } catch (e) { first = e }
   is(first, 300, 'a user-thrown code remains a number')
-  let second
-  try { inst.exports.f(0) } catch (e) { second = e }
-  ok(second instanceof WebAssembly.RuntimeError, `expected the later trap undecoded, got ${second?.constructor?.name}`)
-  ok(!(second instanceof SyntaxError), 'the stale marker from the first decode must not leak into the second')
+  is(inst.instance.exports.__jz_last_err_bits.value, 0n, 'the decode consumed the marker')
+  is(inst.exports.f(0), 4, 'and the instance answers the next call')
 })
 
 // audit-#8 P1-1 (2026-08-03): a JSON error CAUGHT INSIDE wasm (a `try`/`catch`
 // the module fully handles — never rethrows, never escapes to the host) used to
-// leave $__jz_last_err_bits pointing at the handled error's code. A LATER
-// genuine trap (unrelated to $__jz_err — here, an oversized Float64Array
-// allocation) then misdecoded at the host boundary as the STALE handled error
-// instead of a plain RuntimeError. No `maxMemory` option needed (unlike the
-// pins above) — this repro runs on BOTH legs, native and kernel.
-test('host decode (audit-#8 P1-1): a JSON error caught IN-WASM does not stale-poison a later genuine trap — same call', () => {
-  const src = `export let f = (n) => {
-    try { JSON.parse('{bad json') } catch (e) {}
-    let a = new Float64Array(n)
-    return a.length
-  }`
-  let error
-  try { jz(src).exports.f(2 ** 34) } catch (e) { error = e }
-  ok(error instanceof WebAssembly.RuntimeError, `expected RuntimeError, got ${error?.constructor?.name}`)
-  ok(!(error instanceof SyntaxError), 'the in-wasm-caught SyntaxError must not leak into the later trap')
-})
-
-test('host decode (audit-#8 P1-1): a JSON error caught IN-WASM does not stale-poison a later genuine trap — later call, same instance', () => {
+// leave $__jz_last_err_bits pointing at the handled error's code. A LATER trap
+// unrelated to $__jz_err then misdecoded at the host boundary as the STALE handled
+// error instead of a plain RuntimeError. The marker is read where the trap would
+// read it: after the catch, in the call that ran it. This runs on BOTH legs,
+// native and kernel.
+test('host decode (audit-#8 P1-1): a JSON error caught IN-WASM leaves no marker for a later trap', () => {
   const src = `
-    export let catchIt = () => { try { JSON.parse('{bad json') } catch (e) {} ; return 1 }
-    export let boom = (n) => { let a = new Float64Array(n); return a.length }
+    export let f = (n) => { try { JSON.parse('{bad json') } catch (e) {} ; return n + 1 }
+    export let g = (n) => { try { JSON.parse('{bad json') } catch (e) { return e instanceof SyntaxError ? n : -1 } finally { n++ } }
   `
-  const { exports } = jz(src)
-  is(exports.catchIt(), 1, 'first call: the in-wasm catch runs and returns normally (nothing escapes)')
-  let error
-  try { exports.boom(2 ** 34) } catch (e) { error = e }
-  ok(error instanceof WebAssembly.RuntimeError, `expected RuntimeError, got ${error?.constructor?.name}`)
-  ok(!(error instanceof SyntaxError), 'the earlier in-wasm-caught SyntaxError must not leak into this later trap')
+  const inst = jz(src), marker = inst.instance.exports.__jz_last_err_bits
+  is(inst.exports.f(1), 2, 'the in-wasm catch runs and the call returns normally (nothing escapes)')
+  is(marker.value, 0n, 'the catch consumed the marker of the error it handled')
+  is(inst.exports.g(5), 5, 'a catch that reads its error, under a finally')
+  is(marker.value, 0n, 'and consumed its marker too')
 })
 
 // Error wrapping — unknown identifier errors must read as jz wording, not

@@ -999,19 +999,20 @@ test('summary: a numeric-compatible parameter arrives as a number (README.md#exp
   compileInProcess(src); is(ctx.scope.globalValTypes.get('W'), 'number')
   if (OPT_LEVEL === 2) ok(!/__to_str|__str_concat/.test(compile(src, { wat: true })), 'no string machinery')
   const m = jz(src); m.exports.resize(3, 4); is(m.exports.area(), 12)
-  // A typed array's size: ToIndex of a number; a negative or heap-sized count traps, on both the
-  // boxed path (a parameter read only there copies an array) and the numeric one.
+  // A typed array's size: ToIndex of a number; a negative or heap-sized count is a RangeError
+  // (23.2.5.1.1 AllocateTypedArray, 25.1.3.1 CreateByteDataBlock), on both the boxed path
+  // (a parameter read only there copies an array) and the numeric one.
   const m2 = jz(`export let f = (n) => { let a = new Float64Array(n); return a.length }`)
   is(m2.exports.f(4), 4); is(m2.exports.f(2.5), 2, 'ToIndex truncates'); is(m2.exports.f(NaN), 0)
   let err; try { m2.exports.f(-1) } catch (e) { err = e }
-  ok(err instanceof WebAssembly.RuntimeError, 'a negative size traps (JS: a RangeError)')
+  ok(err instanceof RangeError, 'a negative size is a RangeError')
   err = null; try { m2.exports.f(2 ** 34) } catch (e) { err = e }
-  ok(err instanceof WebAssembly.RuntimeError, 'a size past the heap traps (JS: a RangeError)')
+  ok(err instanceof RangeError, 'a size past the heap is a RangeError')
   is(m2.exports.f(new Uint8Array([1, 2, 3])), 3, 'an array copies')
   const m3 = jz(`export let f = (n) => { let a = new Float64Array(n * 1); return a.length }`)
   is(m3.exports.f(2.5), 2)
   err = null; try { m3.exports.f(2 ** 29) } catch (e) { err = e }
-  ok(err instanceof WebAssembly.RuntimeError, 'the numeric path traps too (before: a wrapped byte count, length 0)')
+  ok(err instanceof RangeError, 'the numeric path too (before: a wrapped byte count, length 0)')
 })
 
 test('summary: a parameter read before its reassignment has its incoming kind', () => {
