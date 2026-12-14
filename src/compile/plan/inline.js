@@ -1110,7 +1110,19 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
         return [...pre, s.length > 3 ? ['if', test, seq(hStmt(s[2])), seq(hStmt(s[3]))] : ['if', test, seq(hStmt(s[2]))]]
       }
       case 'for': { const i = forLoopBodyIndex(s); return [withForLoopBody(s, hLoopBody(s[i]))] }
-      case 'while': return [['while', s[1], hLoopBody(s[2])]]
+      // A `while` test is the first evaluation of each pass: what it lifts goes at the
+      // head of the pass, the test after it an exit (`while (bit()) c++` is
+      // `while (true) { const h = bit(); if (!h) break; c++ }`), where a `continue`
+      // still runs the test next.
+      case 'while': {
+        const was = inLoop; inLoop = innermost(s[2]); deep++
+        const pre = [], test = holdsLift(s[1]) ? hExpr(s[1], pre, false, effState(), true) : s[1]
+        deep--; inLoop = was
+        const body = hLoopBody(s[2])
+        if (!pre.length) return [['while', s[1], body]]
+        const rest = Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
+        return [['while', [null, true], ['{}', [';', ...pre, ['if', ['!', test], ['break']], ...rest]]]]
+      }
       case 'let': case 'const': {
         if (s.length === 2 && Array.isArray(s[1]) && s[1][0] === '=' && typeof s[1][1] === 'string' && !directCall(s[1][2])) {
           const pre = []; const rhs = hExpr(s[1][2], pre, false, effState())
@@ -1701,22 +1713,37 @@ const inlineHot = (programFacts, ast) => {
 
 // True iff every textual reference to `name` in `node` is the callee of a
 // `name(...)` call (i.e. the binding never escapes — never read as a value,
-// reassigned, captured by a nested lambda, or shadowed).
-const onlyCalledNotReferenced = (node, name) => {
+// reassigned, or shadowed). A nested lambda may call it too where it binds
+// none of `names`, what the lambda's body mentions: a call there reads the
+// bindings the body does, by capture (a bit reader's `fill`, called by `bit`).
+const onlyCalledNotReferenced = (node, name, names) => {
   if (typeof node === 'string') return node !== name
   if (!Array.isArray(node)) return true
   const op = node[0]
   if (op === 'str') return true
-  // A nested lambda touching `name` at all (capture or shadowing param) → bail.
-  if (op === '=>') return !refsName(node[1], name, REFS_IN_EXPR) && !refsName(node[2], name, REFS_IN_EXPR)
+  if (op === '=>') {
+    if (!refsName(node, name, REFS_IN_EXPR)) return true
+    const params = extractParams(node[1])
+    if (!params.every(p => typeof p === 'string') || params.some(p => names.has(p))) return false
+    const own = new Set()
+    collectBindings(node[2], own)
+    for (const b of own) if (names.has(b)) return false
+    return onlyCalledNotReferenced(node[2], name, names)
+  }
   if (op === '()' && node[1] === name) {
-    for (let i = 2; i < node.length; i++) if (!onlyCalledNotReferenced(node[i], name)) return false
+    for (let i = 2; i < node.length; i++) if (!onlyCalledNotReferenced(node[i], name, names)) return false
     return true
   }
-  if (op === '.' || op === '?.') return onlyCalledNotReferenced(node[1], name)
-  if (op === ':') return onlyCalledNotReferenced(node[2], name)
-  for (let i = 1; i < node.length; i++) if (!onlyCalledNotReferenced(node[i], name)) return false
+  if (op === '.' || op === '?.') return onlyCalledNotReferenced(node[1], name, names)
+  if (op === ':') return onlyCalledNotReferenced(node[2], name, names)
+  for (let i = 1; i < node.length; i++) if (!onlyCalledNotReferenced(node[i], name, names)) return false
   return true
+}
+// every name `n` mentions, the candidate's own and its parameters too
+const mentionedNames = (n, out = new Set()) => {
+  if (typeof n === 'string') out.add(n)
+  else if (Array.isArray(n) && n[0] !== 'str') for (let i = 1; i < n.length; i++) mentionedNames(n[i], out)
+  return out
 }
 
 const bodyStmtList = body =>
@@ -1756,7 +1783,7 @@ export const inlinableLambdaBody = (abody, params) => {
 // hoisted to a temp declaration first, which then splices (inlineLocalLambdasInBody).
 export const hoistableLambdaBody = (abody) => isBlockBody(abody) && !some(abody, n => LOOP_OPS.has(n[0])) && nodeSize(abody) <= 48
 
-const inlineLocalLambdasInBody = (getBody, setBody) => {
+const inlineLocalLambdasInBody = (getBody, setBody, func) => {
   const body = getBody()
   const stmts = bodyStmtList(body)
   if (stmts.length < 2) return false
@@ -1778,9 +1805,9 @@ const inlineLocalLambdasInBody = (getBody, setBody) => {
   }
   if (!decls.size) return false
 
-  // Drop any candidate whose body references another (or its own) candidate —
-  // single-level inlining can't resolve such chains, and a still-referenced
-  // candidate's decl can't be removed.
+  // Drop any candidate whose body references another (or its own) candidate:
+  // a round splices the helpers that call none, and the next round takes the
+  // callers they leave (inlineLocalLambdas), while a cycle stays as written.
   for (let changed = true; changed;) {
     changed = false
     for (const [name, info] of decls) {
@@ -1789,7 +1816,8 @@ const inlineLocalLambdasInBody = (getBody, setBody) => {
   }
   // Every other reference to the name must be a `name(...)` call.
   for (const [name, info] of [...decls]) {
-    if (!stmts.every(s => s === info.stmt || onlyCalledNotReferenced(s, name))) decls.delete(name)
+    const names = mentionedNames(info.arrow, new Set([name]))
+    if (!stmts.every(s => s === info.stmt || onlyCalledNotReferenced(s, name, names))) decls.delete(name)
   }
   if (!decls.size) return false
 
@@ -1809,14 +1837,33 @@ const inlineLocalLambdasInBody = (getBody, setBody) => {
       candidates.set(name, func)
       if (hoistable(info)) bodies.set(name, func)
     }
-    let out = body, didChange = false
-    if (bodies.size) {
-      const h = hoistNestedCalls(out, bodies)
-      if (h.changed) { out = h.node; didChange = true }
+    const spliceIn = (b, expr) => {
+      let next = b, changed = false
+      if (!expr && bodies.size) { const h = hoistNestedCalls(next, bodies); if (h.changed) { next = h.node; changed = true } }
+      if (!expr && stmtCands.size) { const r = inlineInStmt(next, stmtCands); if (r) { next = r.node; changed = true } }
+      if (exprCands.size) { const e = inlineInExpr(next, exprCands); if (e !== next) { next = e; changed = true } }
+      return changed ? next : null
     }
-    if (stmtCands.size) { const r = inlineInStmt(out, stmtCands); if (r) { out = r.node; didChange = true } }
-    if (exprCands.size) { const next = inlineInExpr(out, exprCands); if (next !== out) { out = next; didChange = true } }
-    if (!didChange) return false
+    // A closure the body makes is a caller of its own, innermost first: its body
+    // splices in place (the literal keeps its identity and its parameter node,
+    // which name its scope), and is put back where the pass reruns.
+    const names = [...decls.keys()], undo = []
+    walkAst(body, { exit: n => {
+      if (n[0] !== '=>' || n[2] == null || !names.some(c => refsName(n[2], c, REFS_IN_EXPR))) return
+      const view = callerView, stable = callerStable, was = inClosure
+      callerView = ctx.summary?.at(n[1]) ?? null
+      callerStable = func ? closureStable(n, func) : null
+      inClosure = true
+      let next = spliceIn(n[2], !isBlockBody(n[2]))
+      inClosure = was; callerView = view; callerStable = stable
+      if (next == null) return
+      if (!isBlockBody(n[2]) && some(next, x => x[0] === 'let' || x[0] === 'const')) next = block([['return', next]])
+      undo.push([n, n[2]])
+      n[2] = next
+    } })
+    const own = spliceIn(body, false)
+    let out = own ?? body
+    if (!own && !undo.length) return false
 
     // Remove decls of candidates that are now fully consumed; a hoisted
     // candidate that survives is withdrawn and the body rebuilt without it.
@@ -1827,7 +1874,11 @@ const inlineLocalLambdasInBody = (getBody, setBody) => {
       if (!newStmts.some(s => s !== info.stmt && refsName(s, name, REFS_IN_EXPR))) dead.add(info.stmt)
       else if (bodies.has(name)) { decls.delete(name); retry = true }
     }
-    if (retry) { if (!decls.size) return false; continue }
+    if (retry) {
+      for (const [n, b] of undo) n[2] = b
+      if (!decls.size) return false
+      continue
+    }
     if (dead.size) out = removeStmts(out, dead) ?? [';']
     setBody(out)
     return true
@@ -1850,21 +1901,23 @@ const lambdaDecl = (s) => Array.isArray(s) && (s[0] === 'const' || s[0] === 'let
 // A lambda declared in a list of its own (a loop's body, an arm: where a spliced
 // call left it) is local to that list where nothing outside it mentions the
 // name: the same splice, the list as the body.
-const inlineLambdasInLists = (node, root) => {
+const inlineLambdasInLists = (node, root, func) => {
   if (!Array.isArray(node) || node[0] === '=>' || node[0] === 'str') return false
   let changed = false
   for (let i = 1; i < node.length; i++) {
     const c = node[i]
     if (!Array.isArray(c)) continue
-    if (inlineLambdasInLists(c, root)) changed = true
+    if (inlineLambdasInLists(c, root, func)) changed = true
     if (c[0] !== ';') continue
     const names = c.map(lambdaDecl).filter(n => n != null)
     if (!names.length || !names.every(name => mentionCount(c, name) === mentionCount(root, name))) continue
-    if (inlineLocalLambdasInBody(() => node[i], b => { node[i] = Array.isArray(b) && b[0] === ';' ? b : [';', b] })) changed = true
+    if (inlineLocalLambdasInBody(() => node[i], b => { node[i] = Array.isArray(b) && b[0] === ';' ? b : [';', b] }, func)) changed = true
   }
   return changed
 }
 
+// (a chain of helpers each calling the next: as deep as a bit reader's fill, bit, unary)
+const LAMBDA_ROUNDS = 4
 export const inlineLocalLambdas = () => {
   // `optimize: { sourceInline: false }` asks for no source-level inlining at
   // all: the closure form stays (the tests of closure lowering read it).
@@ -1876,9 +1929,14 @@ export const inlineLocalLambdas = () => {
     for (const func of ctx.funcs.list) {
       if (!func.body || func.raw) continue
       callerView = ctx.summary?.at(func.sig) ?? null
-      callerStable = stableNames(func)
-      if (inlineLocalLambdasInBody(() => func.body, b => { func.body = b })) changed = true
-      if (Array.isArray(func.body) && func.body[0] === '{}' && Array.isArray(func.body[1]) && inlineLambdasInLists(func.body[1], func.body)) changed = true
+      // A round splices the helpers that call no other: a helper's caller among
+      // them (`bit`, which calls `fill`) is one the next round takes.
+      for (let round = 0; round < LAMBDA_ROUNDS; round++) {
+        callerStable = stableNames(func)
+        if (!inlineLocalLambdasInBody(() => func.body, b => { func.body = b }, func)) break
+        changed = true
+      }
+      if (Array.isArray(func.body) && func.body[0] === '{}' && Array.isArray(func.body[1]) && inlineLambdasInLists(func.body[1], func.body, func)) changed = true
     }
   } finally { releaseRun() }
   return changed
