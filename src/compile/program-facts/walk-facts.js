@@ -553,13 +553,12 @@ export function collectProgramFacts(ast) {
   // only here, and without these sites the param lattice settles callees
   // blind — _i64Arith.r never proved BIGINT, _i64Hex16's radix-toString
   // misformatted raw i64 bits (the speed-tier lab throw), and
-  // the later reachability filter culled both as dead code. Collect ONLY '()' sites
+  // the later reachability filter culled both as dead code. Collect the '()' sites
   // (callerFunc = null — module scope; narrow's callerCtx already carries a
   // null entry and ProgramIndex keeps null-caller sites and marks
-  // their callees live). Everything else stays on the reduced initFacts
-  // path: a full walkFactsRoot here would re-register schemas and promote
-  // init-stored func REFS into addressTakenNames, a program-wide dispatch behavior
-  // change this census repair must not smuggle in.
+  // their callees live) and the function references an init holds as values
+  // (below). Everything else stays on the reduced initFacts path: a full
+  // walkFactsRoot here would re-register schemas.
   const initCalleeMembers = new WeakSet()
   let linked = null
   const initCallSites = (node) => walkAst(node, { enter: node => {
@@ -577,14 +576,17 @@ export function collectProgramFacts(ast) {
     // A function reference in any value position of a module-init statement
     // (`const asi = parse.asi = fn`, `make(double, square)`, `{ parse, compile
     // }`, `[a, b]`) is live through that binding, argument, or literal, so the
-    // target is a reachability root. Roots only: the reduced init census keeps
-    // such refs out of addressTakenNames on purpose (see above), and this must
-    // not change dispatch or coverage. A call's callee slot is the site above
-    // and a member receiver is a namespace, not a value; everything else roots.
-    for (let i = 1; i < node.length; i++) {
-      if (!isFuncRef(node[i], ctx.funcs.names)) continue
+    // target is a reachability root, and a value: whatever reads the binding,
+    // the parameter or the slot calls it with arguments no call by name shows,
+    // so its address is taken as the main walk takes it (a lifted member's is
+    // released under the member proof: releaseLiftedAddressTakenNames). A call's
+    // callee slot is the site above and a member receiver is a namespace, not a
+    // value; a member's name, a key and a literal's text name no binding.
+    if (node[0] != null && node[0] !== 'str') for (let i = 1; i < node.length; i++) {
+      if (!isFuncRef(node[i], ctx.funcs.names) || NAME_SLOTS[node[0]]?.includes(i)) continue
       if (i === 1 && (isCallOp || node[0] === '.' || node[0] === '?.')) continue
       f.memberCallSites.push({ callee: node[i], callerFunc: null })
+      addressTakenNames.add(node[i])
     }
     if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) initCalleeMembers.add(node[1])
     // a store into a linked class at module scope roots the class (walkFacts above)

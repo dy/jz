@@ -3,7 +3,7 @@ import test from 'tst'
 import { is, ok, throws, almost } from 'tst/assert.js'
 import { onWasi, adaptI64, levels, belowOpt, ownedLevels } from './_matrix.js'
 import { instantiate } from '../interop.js'
-import { jz, compile } from './util.js'
+import { jz, compile, oracle } from './util.js'
 
 test('module renaming preserves AST operators that share a binding name', () => {
   const modules = { m: `
@@ -1331,5 +1331,42 @@ test('imports: two specifiers that spell one prefix are two modules', () => {
       is(jz(main(a, b), { optimize, modules: { [a]: 'export const v = () => 1', [b]: 'export const v = () => 2' } }).exports.f(), 12, `${a} and ${b}, O${optimize}`)
       is(jz(main(a, b), { optimize, modules: { [a]: 'let n = 1; export const v = () => n', [b]: 'let n = 2; export const v = () => n' } }).exports.f(), 12, `${a} and ${b} with a binding each, O${optimize}`)
     }
+  }
+})
+
+// A function is called with the arguments of the call (ECMA-262 13.3.6.2 EvaluateCall,
+// 10.2.1 [[Call]]), whichever way its value reached the callee position. A reference a
+// bundled module's own statements hold as a value (an element, an argument, a stored
+// property, a function's own property read by a computed key) was a root and nothing more:
+// its parameters were narrowed to what the calls by name pass, an integer for `g(1)`, and
+// a call through the value was truncated to it, or answered with the constant every call
+// by name passes (program-facts/walk-facts.js initCallSites). The oracle is the same
+// statements in one module, which Node runs.
+test('imports: a function a module holds as a value is called with the call\'s own arguments', () => {
+  const show = (v) => JSON.stringify(v)
+  const cases = [
+    ['an element', 'list, direct', `const g = (a) => a + 1\nexport const list = [g]\nexport const direct = () => g(1) + g(2)`,
+      `export const f = (i) => [direct(), list[i](0.25)]`, 0],
+    ['an argument', 'handlers, direct', `const u = (a) => a * 10\nexport const handlers = {}\nconst reg = (fn) => { handlers.r = fn }\nreg(u)\nexport const direct = () => u(1) + u(2)`,
+      `export const f = () => [direct(), handlers.r(0.25)]`],
+    ['a stored property', 'handlers, direct', `const h = (a) => a - 1\nexport const handlers = {}\nhandlers.h = h\nexport const direct = () => h(4) + h(5)`,
+      `export const f = (k) => [direct(), handlers[k](0.25)]`, 'h'],
+    ['a literal\'s entry', 'tbl, direct', `const g = (a) => a * 2\nexport const tbl = { g }\nexport const direct = () => g(2) + g(3)`,
+      `export const f = (k) => [direct(), tbl[k](0.25)]`, 'g'],
+    ['a function\'s property read by a key', 'N', `export function N(x) { return x }\nN.inc = (a) => a + 1\nN.dbl = (a) => a * 2`,
+      `export const f = (k) => { const m = N[k]; return [N.inc(1), N.dbl(2), m(0.25), N[k](0.75), [0.5].map(N[k])[0]] }`, 'dbl'],
+    ['a function\'s property read by a constant key', 'N', `export function N(x) { return x }\nN.inc = (a) => a + 1\nN.dbl = (a) => a * 2`,
+      `export const f = () => { const k = 'dbl', m = N[k], n = N.inc; return [N.inc(1), N.dbl(2), m(0.25), n(0.5)] }`],
+    ['an arrow\'s property through a second name', 'M', `export const M = (x) => x\nM.half = (a) => a / 2`,
+      `export const f = (k) => { const o = M, m = M[k]; return [M.half(8), o[k](0.25), m(0.5)] }`, 'half'],
+    ['registered by one module, run by another', 'call, direct', `import { register, run } from './r.js'\nconst inc = (a) => a + 1\nregister('inc', inc)\nexport const direct = () => inc(1) + inc(2)\nexport const call = (k, x) => run(k, x)`,
+      `export const f = (k) => [direct(), call(k, 0.5)]`, 'inc'],
+  ]
+  const r = `export const handlers = {}\nexport const register = (name, fn) => { handlers[name] = fn }\nexport const run = (name, x) => handlers[name](x)`
+  const plain = (src) => src.replace(/^import .*\n/gm, '').replace(/^export (?=const|function)/gm, '')
+  for (const [name, names, m, body, ...args] of cases) {
+    const one = `${m.includes('./r.js') ? plain(r) + '\n' : ''}${plain(m)}\n${body}`
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size'))
+      is(show(jz(`import { ${names} } from './m.js'\n${body}`, { optimize, modules: { './m.js': m, './r.js': r } }).exports.f(...args)), show(oracle(one).f(...args)), `${name} O${optimize}`)
   }
 })
