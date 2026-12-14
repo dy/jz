@@ -48,6 +48,7 @@ const TESTS = [
   'unknown-sum',
   'unnamed-receivers',
   'builtin-globals',
+  'builtin-names',
   'json',
   'date',
   'wasi',
