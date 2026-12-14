@@ -931,3 +931,29 @@ test('parseFloat: Infinity is a decimal literal, whatever follows it', () => {
       is(mod.given(x), host.given(x), `parseFloat of the argument ${JSON.stringify(x)} (${typeof x}) O${optimize}`)
   }
 })
+
+// toExponential() with no digits writes the fewest of which some decimal reads back as x,
+// the nearest such (21.1.3.2 step 10.b), the digits ToString writes. At a power of two the
+// double above stands twice as far as the one below, and the nearest decimal of that many
+// digits may miss x where the next reads back: 2^132 was 5.4445178707350154e+39, a digit
+// more than 5.444517870735016e+39.
+test('toExponential(): the fewest digits that read back, at every power of two', () => {
+  const src = `export let f = (x) => x.toExponential()`
+  const bits = new BigUint64Array(1), f64 = new Float64Array(bits.buffer)
+  for (const optimize of levels(0, 2, 'size')) {
+    const f = jz(src, { optimize }).exports.f
+    let off = 0, first = ''
+    for (let e = -1074; e <= 1023; e++) {
+      f64[0] = 2 ** e
+      const b = bits[0]
+      for (const d of [-1n, 0n, 1n]) {
+        if (b + d <= 0n) continue
+        bits[0] = b + d
+        for (const x of [f64[0], -f64[0]]) if (f(x) !== x.toExponential()) { off++; first ||= `${x}: ${f(x)}, V8 ${x.toExponential()}` }
+      }
+    }
+    is(off, 0, `every power of two and the doubles beside it O${optimize}${first && ': ' + first}`)
+    for (const x of [0, -0, 1, 1.5, 123456789, 0.1, 1 / 3, 1e21, 5e-324, 1.7976931348623157e308, NaN, Infinity, -Infinity])
+      is(f(x), x.toExponential(), `${x} O${optimize}`)
+  }
+})

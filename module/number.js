@@ -1054,7 +1054,8 @@ export default (ctx) => {
       (local.set $p (i32.add (local.get $p) (i32.shl (i32.sub (local.get $f) (local.get $zeros)) (i32.const 1))))))
     (call $__mkstr (local.get $out) (i32.shr_u (i32.sub (local.get $p) (local.get $out)) (i32.const 1))))`
   // Number.prototype.toExponential (21.1.3.2): f fraction digits, or f = -1 for
-  // as many digits as needed (the fewest that read back as x).
+  // as many digits as needed (step 10.b: the fewest of which some decimal reads back as
+  // x, the nearest such; the digits ToString writes).
   ctx.core.stdlib['__fmt_exp'] = `(func $__fmt_exp (param $x f64) (param $f i32) (result f64)
     (local $dig i32) (local $out i32) (local $len i32) (local $p i32) (local $E i32) (local $ax f64) (local $pc i32) (local $mant i64) (local $i i32)
     (if (f64.ne (local.get $x) (local.get $x)) (then (return (call $__ftoa (local.get $x) (i32.const 0) (i32.const 0)))))
@@ -1086,6 +1087,21 @@ export default (ctx) => {
                 (local.set $i (i32.add (local.get $i) (i32.const 1)))
                 (br $ml)))
               (br_if $sd (f64.eq (call $__dec_to_f64 (local.get $mant) (i32.sub (local.get $E) (i32.sub (local.get $pc) (i32.const 1)))) (local.get $ax)))
+              ;; The decimal above the nearest: a power of two stands twice as far from the double
+              ;; above it as from the one below, so there the nearest decimal of pc digits may
+              ;; miss x where the next one reads back (2^132 is 5.444517870735016e+39, and
+              ;; ...015 is the nearer). All nines never get here: 10^(E+1) is one digit.
+              (if (f64.eq (call $__dec_to_f64 (i64.add (local.get $mant) (i64.const 1)) (i32.sub (local.get $E) (i32.sub (local.get $pc) (i32.const 1)))) (local.get $ax))
+                (then
+                  (local.set $mant (i64.add (local.get $mant) (i64.const 1)))
+                  (local.set $i (local.get $pc))
+                  (loop $wl
+                    (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+                    (i32.store16 (i32.add (local.get $dig) (i32.shl (local.get $i) (i32.const 1)))
+                      (i32.add (i32.const 48) (i32.wrap_i64 (i64.rem_u (local.get $mant) (i64.const 10)))))
+                    (local.set $mant (i64.div_u (local.get $mant) (i64.const 10)))
+                    (br_if $wl (local.get $i)))
+                  (br $sd)))
               (br_if $sd (i32.ge_s (local.get $pc) (i32.const 17)))
               (local.set $pc (i32.add (local.get $pc) (i32.const 1)))
               (br $sl)))
