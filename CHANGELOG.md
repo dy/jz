@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A hole of an array (an elision, a count left unfilled, an index past the end) reads `undefined` wherever the read lands: a field read or a store through it throws as in JS, a Boolean array's hole is no `false`, a Number array's is no `NaN`, and `Number.isNaN` of it is `false`.
+- A function that returns an array literal with a hole returns the hole: `forEach`, `map`, `indexOf` and `for…in` pass it by.
+- `for (k in expr)` enumerates nothing where `expr` gives `null` or `undefined`, whatever the expression (a member, a call, an element, an assignment): it threw.
+- A getter or a setter of an object literal runs through any receiver (an element of mixed objects, a parameter, a computed key, `Object.values`, `JSON.stringify`), and later code reads what it stored.
 - A NaN read from a `Float32Array`, a `Float64Array` or an array of numbers is a NaN whatever its bits: `f[i] === undefined`, `typeof f[i]`, `f[i] ?? d`, `f.at(i)`, a callback's argument, `find`'s result, `entries()`, `join` and a spread read some NaNs as `undefined`, an object or a BigInt.
 - `entries()` of a `BigInt64Array` or a `BigUint64Array` pairs each index with the BigInt.
 - An object literal a function, a loop or a callback evaluates again is a new object each time: `const mk = () => ({ a: 0, b: 1 }); mk() === mk()` answered true, and a Set of three such records held one.

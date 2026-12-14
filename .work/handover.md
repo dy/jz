@@ -2770,3 +2770,28 @@ identity, element-receivers, row-shapes; the tuple group with vac1). N2, three.j
 against rust-wasm and c-wasm, no exception covers it (T/msg/brief-n2.md). vac1 when watr is
 published. The bench gate under an hour (T/msg/brief-gate.md). The canon on the escaping arm (the
 helper's canon and the inline one in webaudio's ticks). The tail's order (S8, not ruled).
+
+## Branches of the land-pop1 landing (2026-12-14)
+
+```
+3902fea2c pop1     the adversarial programs as five populations of the generated suite (nan-bits,
+                   identity, element-receivers, row-shapes, accessor-reach) and the defects they
+                   met: a cell that holds nothing as a receiver, a returned literal's elision, a
+                   read that may miss taken for its array's kind, a for-in over a null source that
+                   is no name, a literal's accessor through a receiver of no one shape. The
+                   integrator's ten commits. Pushed as origin/probe/x/pop1. Deleted with its
+                   worktree after the landing.
+15f012829 n2       an agent's two commits on 28e8b5a84 (a load read by several statements read
+                   ahead of the first past stores a literal index keeps apart; a bit-field test
+                   bounds its counter), read whole and judged sound by the integrator, not yet
+                   rebased, hashed or timed by the integrator. origin/probe/x/n2.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: N2 (rebase on this landing, the integrator's hash, core, x64 timing of threescene and
+threecull against the base and against rust-wasm and c-wasm, the landing check). vac1 and the tuple
+population when watr is published. The bench gate under an hour (T/msg/brief-gate.md). Then, by
+what this landing left: an arm the summary holds dead is not emitted, and what follows a throw is
+cut; a spread and a rest of a value of two shapes with an accessor; for-in's null as its key
+list's own rule. The canon on the escaping arm. The tail's order (S8, not ruled).
