@@ -140,10 +140,17 @@ const jzBytes = (name, wasm) => {
   writeFileSync(file, compileInternal(code, { ...OPT, optimize, modules }, jzify))
   return file
 }
+// A run has five minutes (a page's two take seconds): one that hangs is that page's error,
+// named by its engine, and the pages after it are still timed.
+const LIMIT = 5 * 60_000
+const run = (file, args, what, opts) => {
+  try { execFileSync(process.execPath, [file, ...args], { stdio: 'ignore', timeout: LIMIT, killSignal: 'SIGKILL', ...opts }) }
+  catch (e) { throw e.code === 'ETIMEDOUT' ? Error(`${what} past ${LIMIT / 60_000} minutes`) : e }
+}
 const time = (name, ...flags) => {
   const out = join(tmp, 'run.json')
   rmSync(out, { force: true })
-  execFileSync(process.execPath, [fileURLToPath(import.meta.url), `--time=${name}`, `--out=${out}`, ...flags], { stdio: 'ignore' })
+  run(fileURLToPath(import.meta.url), [`--time=${name}`, `--out=${out}`, ...flags], flags.length ? 'the jz run' : 'the JS run')
   const r = JSON.parse(readFileSync(out, 'utf8'))
   if (r.error) throw Error(r.error)
   return r
@@ -162,7 +169,7 @@ for (const { name } of examples) {
   const size = sizeOf(page.config.size)
   try {
     // a page whose build prepares sources (vendored modules) runs it first, as the site's build does
-    if (existsSync(join(dir, name, 'build.mjs'))) execFileSync(process.execPath, [join(dir, name, 'build.mjs')], { cwd: join(dir, name), stdio: 'ignore' })
+    if (existsSync(join(dir, name, 'build.mjs'))) run(join(dir, name, 'build.mjs'), [], 'the build', { cwd: join(dir, name) })
     const wasm = jzBytes(name, page.config.wasm)
     const jsR = time(name), jsT = jsR.ms
     const jzT = time(name, `--wasm=${wasm}`, `--plan=${JSON.stringify(jsR.plan)}`).ms
