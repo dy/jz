@@ -1,6 +1,6 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { batch, jz, compile } from './util.js'
+import { batch, jz, compile, oracle } from './util.js'
 import { onWasi, levels } from './_matrix.js'
 
 const run = code => jz(code).exports.f()
@@ -426,14 +426,12 @@ test('Date UTC setters: NaN propagation', () => {
 })
 
 test('Date toISOString', () => {
-  const [r0, r1, r2] = runMany([
+  const [r0, r1] = runMany([
     'export let f = () => { let d = new Date(Date.UTC(2025, 0, 15, 10, 30, 45, 123)); return d.toISOString() }',
     'export let f = () => { let d = new Date(0); return d.toISOString() }',
-    'export let f = () => { let d = new Date(NaN); return d.toISOString() }',
   ])
   same(r0, '2025-01-15T10:30:45.123Z')
   same(r1, '1970-01-01T00:00:00.000Z')
-  same(r2, '')
 })
 
 test('Date toUTCString', () => {
@@ -444,7 +442,7 @@ test('Date toUTCString', () => {
   ])
   same(r0, 'Wed, 15 Jan 2025 10:30:45 GMT')
   same(r1, 'Thu, 01 Jan 1970 00:00:00 GMT')
-  same(r2, '')
+  same(r2, 'Invalid Date')
 })
 
 test('Date toUTCString: leap year', () => {
@@ -493,4 +491,25 @@ test('Date toDateString / toTimeString', () => {
   same(r5, '10:30:45 GMT+0000 (Coordinated Universal Time)')
   same(r6, '00:00:00 GMT+0000 (Coordinated Universal Time)')
   same(r7, 'Invalid Date')
+})
+
+// A time value that is no time (NaN, an infinity, a millisecond past +-8.64e15: 21.4.1.31
+// TimeClip) has no ISO string: toISOString throws a RangeError (21.4.4.36 step 4), which a
+// catch sees; toJSON answers null for it (21.4.4.37), JSON.stringify writes null, and
+// toUTCString and toString answer "Invalid Date" (21.4.4.43, 21.4.4.41). Against Node.
+test('Date: an invalid time value throws from toISOString and reads "Invalid Date" elsewhere', () => {
+  const src = `const show = (f) => { try { return String(f()) } catch (e) { return e.name + ': ' + e.message + ' ' + (e instanceof RangeError) } }
+    export let iso = (x) => show(() => new Date(x).toISOString())
+    export let json = (x) => show(() => new Date(x).toJSON())
+    export let str = (x) => show(() => JSON.stringify({ d: new Date(x) }))
+    export let utc = (x) => show(() => new Date(x).toUTCString())
+    export let text = (x) => show(() => { const d = new Date(x); return d.getTime() === d.getTime() ? 'a time' : String(d) })
+    export let caught = (x) => { let n = 0; for (let i = 0; i < 3; i++) { try { new Date(i === 1 ? x : 0).toISOString(); n += 1 } catch (e) { n += e instanceof RangeError ? 10 : 100 } } return n }`
+  const host = oracle(src)
+  const values = [NaN, Infinity, -Infinity, 8640000000000001, -8640000000000001, 8640000000000000, -8640000000000000, 0, 1e12, -1, -62198755200000]
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const x of values) for (const name of ['iso', 'json', 'str', 'utc', 'text', 'caught'])
+      is(mod[name](x), host[name](x), `${name}(${x}) O${optimize}`)
+  }
 })

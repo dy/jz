@@ -14,6 +14,8 @@ import { typed, asF64, toNumF64, allocPtr, temp, NULL_WAT } from '../src/ir.js'
 import { emit, deps } from '../src/bridge.js'
 import { inc, PTR } from '../src/ctx.js'
 import { VAL } from '../src/reps.js'
+import { ERR } from '../err-codes.js'
+import { throwCodeName } from './core/error-object.js'
 
 const MS_PER_DAY = 86400000
 const MAX_TIME = 8640000000000000
@@ -52,8 +54,8 @@ export default (ctx) => {
     __date_write2: [],
     __date_write3: [],
     __date_write4: [],
-    __date_to_iso_string: ['__mkstr', '__alloc', '__date_year_from_time', '__date_month_from_time', '__date_date_from_time', '__date_hour_from_time', '__date_min_from_time', '__date_sec_from_time', '__date_ms_from_time', '__date_write2', '__date_write3', '__date_write4'],
-    __date_to_utc_string: ['__mkstr', '__alloc', '__itoa', '__date_wd_name', '__date_mon_name', '__date_weekday', '__date_date_from_time', '__date_month_from_time', '__date_year_from_time', '__date_hour_from_time', '__date_min_from_time', '__date_sec_from_time', '__date_write2', '__date_write4'],
+    __date_to_iso_string: [throwCodeName(ctx, ERR.DATE_INVALID_TIME), '__mkstr', '__alloc', '__date_year_from_time', '__date_month_from_time', '__date_date_from_time', '__date_hour_from_time', '__date_min_from_time', '__date_sec_from_time', '__date_ms_from_time', '__date_write2', '__date_write3', '__date_write4'],
+    __date_to_utc_string: ['__mkstr', '__alloc', '__itoa', '__date_invalid_string', '__date_wd_name', '__date_mon_name', '__date_weekday', '__date_date_from_time', '__date_month_from_time', '__date_year_from_time', '__date_hour_from_time', '__date_min_from_time', '__date_sec_from_time', '__date_write2', '__date_write4'],
     __date_wd_name: [],
     __date_mon_name: [],
     __date_invalid_string: ['__alloc', '__mkstr'],
@@ -433,7 +435,7 @@ export default (ctx) => {
 
   ctx.core.stdlib['__date_to_iso_string'] = `(func $__date_to_iso_string (param $t f64) (result f64)
     (local $buf i32) (local $p i32) (local $year f64) (local $yv i32)
-    (if (f64.ne (local.get $t) (local.get $t)) (then (return (call $__mkstr (i32.const 0) (i32.const 0)))))
+    (if (f64.ne (local.get $t) (local.get $t)) (then (call $${throwCodeName(ctx, ERR.DATE_INVALID_TIME)}) (unreachable)))
     (local.set $buf (call $__alloc (i32.const 80)))
     (local.set $p (local.get $buf))
     (local.set $year (call $__date_year_from_time (local.get $t)))
@@ -496,7 +498,7 @@ export default (ctx) => {
 
   ctx.core.stdlib['__date_to_utc_string'] = `(func $__date_to_utc_string (param $t f64) (result f64)
     (local $buf i32) (local $p i32) (local $year f64) (local $yv i32) (local $nd i32)
-    (if (f64.ne (local.get $t) (local.get $t)) (then (return (call $__mkstr (i32.const 0) (i32.const 0)))))
+    (if (f64.ne (local.get $t) (local.get $t)) (then (return (call $__date_invalid_string))))
     (local.set $buf (call $__alloc (i32.const 96)))
     (local.set $p (local.get $buf))
     (call $__date_wd_name (local.get $p) (i32.trunc_sat_f64_s (call $__date_weekday (local.get $t))))
