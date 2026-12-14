@@ -75,11 +75,14 @@ import { propFunctionOf } from './analyze/func-namespaces.js'
 // other whole-program consumers; it is simply the wrong question for THIS
 // file's narrower one. `collectValueEscapes` below answers the question
 // this file actually needs for a function-declaration receiver: does the
-// name ever appear anywhere OTHER than a call's own callee or a `.`/`?.`/
-// `[]` receiver — the two positions that read it without ever copying it
-// into a second binding a write could later reach through. If not, every
-// occurrence in the whole program is accounted for, and a `.`-property read
-// off it is exactly as safe to resolve as the object-literal case.
+// name ever appear anywhere OTHER than a call's own callee or a `.`/`?.`
+// receiver — the two positions that read it without ever copying it
+// into a second binding a write could later reach through — or the receiver
+// of a computed call (`f[k](…)`), whose targets the computed-call census
+// names. If not, every occurrence in the whole program is accounted for, and
+// a `.`-property read off it is exactly as safe to resolve as the
+// object-literal case. A computed read that is no call's callee hands a
+// member out as a value: its receiver escapes.
 //
 // A function receiver's property is not resolved off that census, though:
 // it sees top-level writes alone, never a store from a function body,
@@ -138,7 +141,8 @@ function collectShadowedNames(ast, moduleInits, funcsList) {
 }
 
 /** Whole-program set of names that appear anywhere OTHER than a call's own
- *  callee slot or a `.`/`?.`/`[]` receiver slot — see this file's header for
+ *  callee slot, a `.`/`?.` receiver slot or the receiver of a computed read
+ *  that is itself a call's callee (`f[k](…)`) — see this file's header for
  *  why `programFacts.nameEscapes` (which marks a call's callee too) is the
  *  wrong instrument for a function-declaration receiver specifically. Walks
  *  everywhere `collectShadowedNames` does (module top level, moduleInits,
@@ -164,8 +168,15 @@ function collectValueEscapes(ast, moduleInits, funcsList) {
     const op = node[0]
     if (op === 'import' || op === 'export') return
     if (op === '.' || op === '?.') { walk(node[1], true); return } // receiver reads without exposing it; prop name is never a value
-    if (op === '()' || op === '[]') { // callee / index-receiver position is safe; every other slot is an ordinary value position
-      walk(node[1], true)
+    if (op === '()') { // the callee position is safe; every other slot is an ordinary value position
+      // A computed read standing as the callee reads its receiver the same way: the
+      // computed-call census (`resolveComputedSourceIds`) names the table's members as the
+      // call's targets. Anywhere else (`const m = f[k]`, `typeof f[k]`, `f[k]?.(…)`,
+      // `f[k].call(…)`) it hands a member out as a value no census names, and its receiver
+      // escapes with it, through the walk of every operand below.
+      const callee = node[1]
+      if (Array.isArray(callee) && callee[0] === '[]') { walk(callee[1], true); for (let i = 2; i < callee.length; i++) walk(callee[i], false) }
+      else walk(callee, true)
       for (let i = 2; i < node.length; i++) walk(node[i], false)
       return
     }
@@ -914,12 +925,17 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   const graphFunctionById = id => Number.isInteger(id) && id >= 0 && id < graphFunctions.length ? graphFunctions[id] : null
   const graphFunctionIdOfName = name => graphNameIds.get(name) ?? -1
 
+  // The lifted members the address census releases (`releaseLiftedAddressTakenNames`),
+  // by base: each still the value its base's table holds where the store stands.
+  const heldMembers = new Map()
+  const holdMember = (base, name) => { const held = heldMembers.get(base); if (held) held.push(name); else heldMembers.set(base, [name]) }
   if (enrichCallSites) enrichCallSites(Object.freeze({
     sourceFunctionCount: sourceFunctions.length,
     sourceFunctionById,
     sourceIdOf,
     resolveMemberSourceId,
     resolveComputedSourceIds,
+    holdMember,
   }))
 
   const count = graphFunctions.length
@@ -933,20 +949,26 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   const memberEdgeCallers = [], memberEdgeTargets = [], memberRootIds = []
   // A call of a class's static that resolves to no function reads the class's
   // property table through its value: a class linked to its base (jzify/
-  // classes.js STATIC_BASE), which keeps its table, is then reached itself.
+  // classes.js STATIC_BASE), which keeps its table, is then reached itself,
+  // and with it the members the table holds whose address the census released
+  // (`T.hasOwnProperty(k)` finds each, its store standing).
   const linked = new Set()
   for (const e of ctx.transform?.classes?.values() ?? []) if (e.linked) linked.add(e.factory)
-  for (const site of programFacts.memberCallSites || []) {
-    let sourceId = site.callee != null ? sourceIdOf(site.callee) : resolveMemberSourceId(site.objName, site.prop)
-    if (sourceId < 0 && site.callee == null && linked.has(site.objName)) sourceId = sourceIdOf(site.objName)
-    if (sourceId < 0) continue
-    const targetId = graphObjectIds.get(sourceFunctionById(sourceId)) ?? -1
-    if (targetId < 0) continue
-    if (site.callerFunc == null) { memberRootIds.push(targetId); continue }
+  const reachFrom = (site, targetId) => {
+    if (targetId < 0) return
+    if (site.callerFunc == null) { memberRootIds.push(targetId); return }
     const callerId = graphObjectIds.get(site.callerFunc) ?? graphNameIds.get(site.callerFunc.name) ?? -1
     if (callerId < 0) throw new Error(`ProgramIndex has no function ID for member caller '${site.callerFunc.name}'`)
     memberEdgeCallers.push(callerId)
     memberEdgeTargets.push(targetId)
+  }
+  for (const site of programFacts.memberCallSites || []) {
+    let sourceId = site.callee != null ? sourceIdOf(site.callee) : resolveMemberSourceId(site.objName, site.prop)
+    const throughTable = sourceId < 0 && site.callee == null && linked.has(site.objName)
+    if (throughTable) sourceId = sourceIdOf(site.objName)
+    if (sourceId < 0) continue
+    reachFrom(site, graphObjectIds.get(sourceFunctionById(sourceId)) ?? -1)
+    if (throughTable) for (const name of heldMembers.get(site.objName) ?? []) reachFrom(site, graphNameIds.get(name) ?? -1)
   }
   const retiredMemberSitesKey = 'memberCallSites'
   delete programFacts[retiredMemberSitesKey]
@@ -1198,7 +1220,11 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
  * name cannot occur in user source. When `resolveMemberSourceId` independently
  * proves the same `(fn, prop)` target under its escape, shadow, reassignment,
  * and write conditions, the defining write is fully covered by direct member
- * dispatch and is not a genuine indirect root.
+ * dispatch and is not a genuine indirect root. Where the store stands (the
+ * base keeps its table), the released member is handed back to the index
+ * (`holdMember`): a read of the table through the base's value reaches it, and
+ * the store of a member nothing reaches is dropped (plan/scope.js
+ * `dropUnreachedStores`), so no store names a function the module lacks.
  *
  * This does not release an ordinary object-literal member that references an
  * existing function. Such a function may have unrelated value uses. Only the
@@ -1215,7 +1241,10 @@ export function releaseLiftedAddressTakenNames(ctx, programFacts, programIndex) 
     const base = name.slice(0, cut), prop = name.slice(cut + 1)
     if (!ctx.funcs.names.has(base)) continue
     const sourceId = programIndex.resolveMemberSourceId(base, prop)
-    if (programIndex.sourceFunctionById(sourceId)?.name === name) release.push(name)
+    if (programIndex.sourceFunctionById(sourceId)?.name === name) release.push(base, name)
   }
-  for (const name of release) addressTakenNames.delete(name)
+  for (let i = 0; i < release.length; i += 2) {
+    addressTakenNames.delete(release[i + 1])
+    programIndex.holdMember(release[i], release[i + 1])
+  }
 }

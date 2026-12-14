@@ -170,3 +170,61 @@ test('function properties: a flattened `{}` written by key is the dictionary its
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f()), want, `${name} at ${optimize}`)
   }
 })
+
+// A member the program reads by a computed key is a value: `f[k]` is the property's value
+// (ECMA-262 13.3.3 EvaluatePropertyAccessWithExpressionKey, 10.1.8 [[Get]]), which the reader may
+// call with anything (20.2.3.3 Function.prototype.call, 23.1.3.21 Array.prototype.map). Only a
+// computed read that is itself a call's callee names its targets to the call census; any other
+// left the member's address untaken, so its parameters were what its calls by name pass: `m(0.75)`
+// answered `dbl(2)` at level 0, 1, 2 and size, and the module named a function it lacked at the
+// default, 3 and speed.
+test('function properties: a member read by a computed key takes what its reader calls it with', () => {
+  const ns = `const N = (x) => x\nN.inc = (a) => a + 1\nN.dbl = (a) => a * 2\nlet byName = () => N.inc(1) + N.dbl(2)\n`
+  const cls = `class S { static f() { return 1 } }\nclass T extends S { static g(a) { return a + 1 } static h(a, b) { return a * 2 + b } }\nlet byName = () => T.g(1) + T.h(2, 3)\n`
+  const cases = {
+    'held in a binding': [ns + `export let f = (k, v) => { const m = N[k]; return [byName(), m(v)] }`, 'dbl', 0.75],
+    'an optional call': [ns + `export let f = (k, v) => [byName(), N[k]?.(v)]`, 'dbl', 0.75],
+    'through call': [ns + `export let f = (k, v) => [byName(), N[k].call(null, v)]`, 'dbl', 0.75],
+    'a callback': [ns + `export let f = (k, v) => [byName(), [v].map(N[k])[0]]`, 'dbl', 0.75],
+    'a choice': [ns + `export let f = (k, v) => [byName(), (N[k] || N.inc)(v)]`, 'dbl', 0.75],
+    'returned': [ns + `export let f = (k, v) => { const pick = () => N[k]; return [byName(), pick()(v)] }`, 'dbl', 0.75],
+    'typeof': [ns + `export let f = (k) => [byName(), typeof N[k], N[k] === undefined]`, 'inc'],
+    'a function declaration': [`function P(x) { return x }\nP.inc = function (a) { return a + 1 }\nP.dbl = function (a) { return a * 2 }\nlet byName = () => P.inc(1) + P.dbl(2)\nexport let f = (k, v) => { const m = P[k]; return [byName(), m(v)] }`, 'dbl', 0.75],
+    'a static of a derived class': [cls + `export let f = (k, v) => { const m = T[k]; return [byName(), m(v, 0.5)] }`, 'h', 1.25],
+    'a static tested': [cls + `export let f = (k) => [byName(), T[k] ? 1 : 0, typeof T[k]]`, 'g'],
+  }
+  for (const [name, [src, ...args]] of Object.entries(cases)) {
+    const want = show(oracle(src).f(...args))
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f(...args)), want, `${name} at ${optimize}`)
+  }
+})
+
+// The store that defines a member (`f.prop = f$prop`) stands where the function keeps its table: a
+// derived class's (its base's link, jzify/classes.js STATIC_BASE), a namespace a computed call or a
+// choice of receivers reads. The call census released the member's address, and where no call
+// reached it the function was no part of the module while its store still made its value: the
+// module named a function it lacked (`'T$g' is not a known function`) wherever some other function
+// was held as a value. A static method is the class's own property (ECMA-262 15.7.14
+// ClassDefinitionEvaluation, 20.1.3.2 Object.prototype.hasOwnProperty), whoever calls it.
+test('function properties: a member nothing calls is no function its store names', () => {
+  const held = `const id = (x) => x\nlet viaId = () => { const g = id; return g(3) }\n`
+  const cases = {
+    'a static of a derived class': [`class S { static f() { return 1 } }\nclass T extends S { static g() { return 2 } }\n` + held + `export let f = () => viaId()`],
+    'a static that reads super': [`class S { static f() { return 1 } }\nclass T extends S { static f() { return super.f() + 1 } }\n` + held + `export let f = () => viaId()`],
+    'an inherited static, two hierarchies': [`class A { static make(v) { return new this(v) } constructor(x) { this.x = x } }
+      class B extends A { static make(v) { const o = super.make(v); o.y = -1; return o } }
+      class C extends B { }
+      class P { static mk(v) { return new P(v) } static twice(v) { return this.mk(v * 2) } constructor(x) { this.x = x } }
+      class Q extends P { }
+      class R extends Q { static mk(v) { return new R(v + 1) } }
+      export let f = () => { const c = C.make(4); return [new C(3).x, c.x, c.y, c instanceof C, P.twice(2).x, Q.twice(2).x, R.twice(2).x, R.twice(2) instanceof R] }`],
+    'a namespace only a function nothing calls indexes': [`const N = (x) => x\nN.inc = (a) => a + 1\nN.dbl = (a) => a * 2\nconst unused = (k, v) => N[k](v)\n` + held + `export let f = () => viaId()`],
+    'a namespace only a function nothing calls picks': [`const N = (x) => x\nN.inc = (a) => a + 1\nconst M = (x) => x\nM.inc = (a) => a + 10\nconst unused = (c, v) => (c ? N : M).inc(v)\n` + held + `export let f = () => viaId()`],
+    'a namespace a computed call reads': [`const N = (x) => x\nN.inc = (a) => a + 1\nN.dbl = (a) => a * 2\n` + held + `export let f = (k, v) => [viaId(), N[k](v)]`, 'dbl', 0.75],
+    'an own static the class is asked for': [`class S { static f() { return 1 } }\nclass T extends S { static g() { return 2 } static h() { return 9 } }\n` + held + `export let f = (k) => [viaId(), T.hasOwnProperty(k), T.hasOwnProperty('f'), T.h()]`, 'g'],
+  }
+  for (const [name, [src, ...args]] of Object.entries(cases)) {
+    const want = show(oracle(src).f(...args))
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f(...args)), want, `${name} at ${optimize}`)
+  }
+})

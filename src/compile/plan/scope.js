@@ -1298,13 +1298,19 @@ export const dropUnreadGlobals = (ast, programFacts) => {
 }
 
 /**
- * A derived class's link to its base (jzify/classes.js STATIC_BASE) serves
- * reads through the class alone: a class the call graph never reaches, which
- * nothing reads, stores into or hands out, keeps no link, whose store would
- * make its value for nothing.
+ * The stores into a function's own properties that hold nothing a running
+ * program reads, dropped once the graph is frozen. A derived class's link to
+ * its base (jzify/classes.js STATIC_BASE) serves reads through the class
+ * alone: a class the call graph never reaches, which nothing reads, stores
+ * into or hands out, keeps no link, whose store would make its value for
+ * nothing. And the store that defines a lifted member (`f.prop = f$prop`,
+ * kept where the function keeps its table) holds a function the graph does
+ * not reach only where no code that runs reads the slot: a read by the
+ * member's name, a computed call, and a value that hands the table out each
+ * reach the member or take its address (program-index.js). The store would
+ * name a function that is no part of the module.
  */
-export const dropUnreachedStaticLinks = (ast, programFacts) => {
-  if (!ctx.linkDemand.staticBase) return false
+export const dropUnreachedStores = (ast, programFacts) => {
   const { reachableForLowering } = programFacts.programIndex
   let changed = false
   const visit = (n) => {
@@ -1312,8 +1318,10 @@ export const dropUnreachedStaticLinks = (ast, programFacts) => {
     for (let i = 1; i < n.length; i++) {
       const s = n[i]
       if (Array.isArray(s) && s[0] === ';') { visit(s); continue }
-      if (!Array.isArray(s) || s[0] !== '=' || !Array.isArray(s[1]) || s[1][0] !== '.' || s[1][2] !== STATIC_BASE) continue
-      const f = typeof s[1][1] === 'string' ? ctx.funcs.map.get(s[1][1]) : null
+      if (!Array.isArray(s) || s[0] !== '=' || !Array.isArray(s[1]) || s[1][0] !== '.' || typeof s[1][1] !== 'string') continue
+      const base = s[1][1], prop = s[1][2]
+      const f = prop === STATIC_BASE ? ctx.funcs.map.get(base)
+        : ctx.funcs.names.has(base) && s[2] === `${base}$${prop}` ? ctx.funcs.map.get(s[2]) : null
       if (f && !reachableForLowering(f)) { n[i] = [';']; changed = true }
     }
   }
