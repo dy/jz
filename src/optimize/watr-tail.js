@@ -23,6 +23,7 @@ import { mathKernel } from './effects.js'
 import { guardToInt32 } from './to-int32.js'
 import { guardTables } from './guard-tables.js'
 import { poolFloatConstants } from './pool-floats.js'
+import { orderGlobals } from './order-globals.js'
 import { selectBits } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
@@ -833,6 +834,7 @@ export const TAIL = [
   ['packRawLanes', (t, cfg, x) => { if (!x.noSimd) t.time('packRawLanes', () => packRawLanes(t.m)) }],
   // (a round's lane extremes relaxed, tested once, the engine asked once a call)
   ['relaxExtremes', (t, cfg, x) => { if (!x.noSimd) t.time('relaxExtremes', () => relaxExtremes(t.m)) }],
+  ['orderGlobals', (t) => { t.time('orderGlobals', () => orderGlobals(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],
 ]
 const TAIL_STEPS = stage('tail', TAIL)

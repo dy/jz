@@ -18,6 +18,7 @@ import { issueOrder } from '../src/optimize/issue-order.js'
 import { hoistVectorConsts } from '../src/optimize/vectorize/hoist-consts.js'
 import { packRawLanes } from '../src/optimize/vectorize/pack-raw.js'
 import { constBases } from '../src/optimize/const-bases.js'
+import { orderGlobals } from '../src/optimize/order-globals.js'
 import { promoteCells } from '../src/optimize/cells.js'
 import { funcWat, run, oracle, compile } from './util.js'
 import { parse, count, walk } from '../scripts/wat-probe.mjs'
@@ -1150,4 +1151,44 @@ test('promoteCells: a cell is a local only where its address goes nowhere', () =
   ok(!JSON.stringify(f).includes('$__alloc') && !JSON.stringify(f).includes('f64.load'), 'the cell is gone')
   const run2 = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(tree))).exports.f
   for (const [p, n] of [[1.5, 0], [1.5, 1], [-0.25, 7], [1e300, 3], [NaN, 2]]) is(run2(p, n), before(p, n), `f(${p}, ${n})`)
+})
+
+// A global's index is one byte below 128 and two from there (LEB128, WebAssembly 1.0 §5.2.2 and
+// §5.4.3): a module of more globals than that reads the most used at one byte.
+test('orderGlobals: past 128 globals the most used stand first, each behind what its initializer reads', () => {
+  const g = (i) => '$g' + i, get = (i) => ['global.get', g(i)], add = (a, b) => ['f64.add', a, b]
+  // ['module', import $h, $g0 … $g<n-1>, func]: $g<i> stands at [2 + i]
+  const mod = (n, body) => ['module', ['import', '"m"', '"h"', ['global', '$h', 'f64']],
+    ...Array.from({ length: n }, (_, i) => ['global', g(i), 'f64', ['f64.const', i]]), ['func', '$f', ['result', 'f64'], body]]
+  const names = (m) => m.filter(n => Array.isArray(n) && n[0] === 'global').map(n => n[1])
+  const body = (last) => add(add(get(last), get(last)), add(add(get(last), get(last - 1)), add(get(last - 1), get(7))))
+  is(names(orderGlobals(mod(127, body(126)))).join(), names(mod(127, body(126))).join(), '128 globals with the import: every index a byte, left as written')
+  const m = orderGlobals(mod(200, body(199)))
+  is(names(m).slice(0, 4).join(), '$g199,$g198,$g7,$g0', 'three uses, two, one, then the unused as they stood')
+  is(names(m).length, 200, 'every global once')
+  is(m[1][0], 'import', 'the imported global keeps its place')
+  const dep = mod(200, body(199))
+  dep[2 + 199][3] = ['global.get', g(150)]
+  is(names(orderGlobals(dep)).slice(0, 3).join(), '$g150,$g199,$g198', 'a global its initializer reads stands ahead of it')
+  const byNumber = mod(200, add(body(199), ['global.get', 3]))
+  is(names(orderGlobals(byNumber)).join(), names(mod(200, body(199))).join(), 'a global named by number: left as written')
+
+  // a program of 140 module variables, the last read most: Node's answer at every level
+  const N = 140, vars = Array.from({ length: N }, (_, i) => 'v' + i)
+  const src = `${vars.map((v, i) => `let ${v} = ${i} + 0.5`).join('\n')}
+  export let f = (x) => {
+    ${vars.map((v, i) => `${v} += x * ${i % 7}`).join('; ')}
+    let s = 0
+    for (let k = 0; k < 4; k++) { ${vars[N - 1]} += ${vars[N - 2]} * 0.25; s += ${vars[N - 1]} - v3 }
+    return s + ${vars.join(' + ')}
+  }`
+  const host = oracle(src).f, want = [0.5, -3, 1e9].map(x => host(x))
+  for (const optimize of ownedLevels(0, 1, 2, 'size', 'speed')) {
+    const f = run(src, { optimize }).f
+    ;[0.5, -3, 1e9].forEach((x, i) => is(f(x), want[i], `O${optimize} f(${x})`))
+  }
+  if (onKernel()) return
+  const wat = parseWat(compile(src, { wat: true, optimize: 2 }))
+  const defined = wat.filter(n => Array.isArray(n) && n[0] === 'global').map(n => n[1])
+  ok(defined.length > 128 && defined.indexOf('$' + vars[N - 1]) < 8, `the variable read most is among the first of ${defined.length} (at ${defined.indexOf('$' + vars[N - 1])})`)
 })
