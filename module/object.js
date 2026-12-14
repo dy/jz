@@ -502,17 +502,13 @@ export default (ctx) => {
   // schema bare-var — arrays/strings/HASH/dyn-props/expressions — delegates to
   // Object.keys (evaluates the receiver, full runtime enumeration).
   ctx.core.emit['__keys_ro'] = (obj) => {
-    // `for (k in name = src)` assigns once, before its keys are listed (ES
-    // ForIn/OfHeadEvaluation); the receiver is the assigned value, whose
-    // layout the summary reads off the assignment expression.
-    const assigned = Array.isArray(obj) && obj[0] === '=' && typeof obj[1] === 'string'
-    const closed = typeof obj === 'string' || assigned ? closedLayoutOf(obj) : null
+    // The receiver is a name or a literal: prepare holds any other source in a
+    // name of the loop's own (src/prepare/handlers.js), which the summary
+    // reads as what it was given.
+    const closed = typeof obj === 'string' ? closedLayoutOf(obj) : null
     if (closed) {
       const slots = enumKeys(closed).map(name => extractF64Bits(asF64(emit(['str', name]))))
-      if (slots.every(b => b !== null)) {
-        const pool = staticArrayPtr(slots)
-        return assigned ? typed(['block', ['result', 'f64'], ['drop', asF64(emit(obj))], pool], 'f64') : pool
-      }
+      if (slots.every(b => b !== null)) return staticArrayPtr(slots)
     }
     // Pool only when the receiver's enumerable key set is provably the static
     // schema: a bare var with NO computed-key writes (`o[k]=v`) and no literal

@@ -861,8 +861,8 @@ test('for...in: null/undefined source is a no-op (no throw)', () => {
 
 // The source of a for-in is any expression, and one that gives null or undefined enumerates
 // nothing (ECMA-262 14.7.5.6 ForIn/OfHeadEvaluation, the enumerate arm: "If exprValue is either
-// undefined or null, return a break completion"). A name was guarded; a member, a call and an
-// element went to the key list as they were, and it threw for a nullish one.
+// undefined or null, return a break completion"). A name was guarded; a member, a call, an
+// element and an assignment went to the key list as they were, and it threw for a nullish one.
 const FOR_IN_NULLISH = `const o = { values: null, u: undefined, rows: { a: 1, b: 2 }, list: [5, 6, 7], s: 'xy' }
   const st = { n: 0 }
   const mk = (k) => k ? { p: 1, q: 2 } : null
@@ -881,7 +881,11 @@ const FOR_IN_NULLISH = `const o = { values: null, u: undefined, rows: { a: 1, b:
   export const brk = () => { let s = ''; for (const k in o.rows) { s += k; break } return s }
   export const nested = () => { let s = ''; for (const k in o.rows) for (const j in o.values) s += k + j; return s + 'x' }
   export const assignForm = () => { let k = 'none', s = ''; for (k in o.values) s += k; return s + k }
-  export const opt = () => { let s = ''; for (const k in o.values?.x) s += k; return s }`
+  export const opt = () => { let s = ''; for (const k in o.values?.x) s += k; return s }
+  export const held = () => { let s = '', h, k; for (k in h = o.values) s += k; return s + String(h) }
+  export const heldRows = () => { let s = '', h, k; for (k in h = o.rows) s += k + h[k]; return s }
+  export const heldUnd = () => { let s = '', h = 1, k; for (k in h = undefined) s += k; return s + typeof h }
+  export const heldCall = () => { let s = '', h, k; for (k in h = mk(0)) s += k; for (k in h = mk(1)) s += k + h[k]; return s }`
 
 test('for...in: a member, a call or an element that gives null or undefined enumerates nothing', () => {
   const host = oracle(FOR_IN_NULLISH)

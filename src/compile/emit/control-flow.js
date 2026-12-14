@@ -430,8 +430,12 @@ const censusKeysOf = (src) => {
 function unrollForIn(init, cond, step, body) {
   if (ctx.types.anyDelete) return null
   if (!Array.isArray(init) || init[0] !== 'let' || !Array.isArray(init[1]) || init[1][0] !== '=') return null
-  const ksVar = init[1][1]
-  const src = keysRoSrc(init[1][2])
+  // A source that is no name is held in a name of the loop's own, ahead of
+  // the keys (`let held = src, ks = held == null ? [] : __keys_ro(held)`,
+  // src/prepare/handlers.js): the layout is read off what the name holds.
+  const at = Array.isArray(init[2]) && init[2][0] === '=' && keysRoSrc(init[2][2]) === init[1][1] ? 2 : 1
+  const ksVar = init[at][1]
+  const src = at === 2 ? init[1][2] : keysRoSrc(init[1][2])
   // `for (k in name = o)`: the assignment runs once, before enumeration, and
   // the body reads the alias.
   const assigned = Array.isArray(src) && src[0] === '=' && typeof src[1] === 'string' ? src : null
@@ -487,7 +491,7 @@ function unrollForIn(init, cond, step, body) {
   // An open layout's tail: the pooled loop over the keys added at run time,
   // inside the copies' break block so a `break` in a copy leaves it too.
   const tail = open
-    ? emitVoid(['for', ['let', ['=', ksVar, ['()', '__keys_dyn', recv]], ...init.slice(2)], cond, step, body])
+    ? emitVoid(['for', ['let', ['=', ksVar, ['()', '__keys_dyn', recv]], ...init.slice(at + 1)], cond, step, body])
     : []
   if (hasOwnBreakOrContinue(realBody)) out.push(['block', brk, ...copies, ...tail])
   else { for (const copy of copies) out.push(...copy.slice(2)); out.push(...tail) }
