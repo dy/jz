@@ -967,3 +967,37 @@ test('a bit reader splices whole: its helpers into its closures, the closures th
     is(funcs(progs['a loop test that calls the helper, with a continue'], optimize), ['(func $f'], `${optimize}: a test with a continue in its loop splices too`)
   }
 })
+
+// A helper that cannot splice (a return inside its loop beside a parameter it writes)
+// holds back none of its callers: `g` splices into the loops as if `chk(i) + cnt` were
+// written there, where a caller dropped for calling a candidate that later fails stays
+// a closure, its environment made at every call of f.
+test('a caller of a helper that cannot splice splices as if its calls were written in', () => {
+  const prog = (g, a, b) => `export let f = (n, lim) => {
+    let cnt = 0, acc = 0
+    const chk = (k) => {
+      cnt++
+      if (k < 0) return 0
+      k += cnt
+      for (let j = 0; j < k; j++) { if (j > lim) return j; acc = (acc * 31 + j) % 1009 }
+      for (let j = 0; j < 3; j++) { acc = (acc ^ (k << j)) % 4093; if (acc > lim * 7) return acc }
+      acc += k % 17; acc -= cnt % 5; acc = acc * 3 % 8191
+      return k * lim + acc
+    }
+    ${g}
+    let s = 0
+    for (let i = 0; i < n; i++) s += ${a}
+    for (let i = 0; i < n; i += 2) s += ${b}
+    return s + chk(n) + cnt
+  }`
+  const called = prog('const g = (k) => chk(k) + cnt', 'g(i)', 'g(i + 1)')
+  const written = prog('', 'chk(i) + cnt', 'chk(i + 1) + cnt')
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const host = oracle(called), m = run(called, { optimize })
+    for (const [n, lim] of [[0, 5], [9, 4], [40, 30], [200, 1e3], [7, -1]])
+      is(m.f(n, lim), host.f(n, lim), `${optimize}: f(${n}, ${lim})`)
+  }
+  if (onKernel()) return
+  for (const optimize of ['speed', 'size', 2])
+    is([...compile(called, { optimize })], [...compile(written, { optimize })], `${optimize}: the bytes of the calls written in`)
+})

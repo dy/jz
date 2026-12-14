@@ -797,9 +797,10 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
   // nothing, and the copies only add size: fft binds its sine and cosine
   // polynomials once per stage, and splicing them grew the module 5% for no
   // time at all. A lone declarator keeps the policy every other statement
-  // shape has and splices wherever its callee qualifies, and so does a statement's
-  // one call of a candidate among its declarators (`let br = makeBits(bytes), raw =
-  // new Int32Array(channels)`, `let unary = br.unary(), depth, k`): no copy beside it.
+  // shape has and splices wherever its callee qualifies, and so does the one call
+  // of a candidate among a statement's declarators (`let br = makeBits(bytes), raw =
+  // new Int32Array(channels)`, `let hu = read(bb, 8), modeU = hu >> 4`): it is the
+  // lone declarator's splice, the declarators around it statements of their own.
   if (stmt[0] === 'let' || stmt[0] === 'const') {
     const splice = []
     let any = false
@@ -1885,20 +1886,21 @@ const spliceLambdas = (getBody, setBody, func) => {
   }
   if (!decls.size) return false
 
-  // Drop any candidate whose body references another (or its own) candidate:
-  // a round splices the helpers that call none, and the next round takes the
-  // callers they leave (inlineLocalLambdas), while a cycle stays as written.
-  for (let changed = true; changed;) {
-    changed = false
-    for (const [name, info] of decls) {
-      if ([...decls.keys()].some(c => refsName(info.arrow[2], c, REFS_IN_EXPR))) { decls.delete(name); changed = true }
-    }
-  }
   // Every other reference to the name must be a `name(...)` call.
   for (const [name, info] of [...decls]) {
     const names = mentionedNames(info.arrow, new Set([name]))
     if (!stmts.every(s => s === info.stmt || onlyCalledNotReferenced(s, name, names))) decls.delete(name)
     else if (!info.body && !(info.body = spliceBody(info.arrow, info.params))) decls.delete(name)
+  }
+  // Drop any candidate whose body references another (or its own) candidate:
+  // a round splices the helpers that call none, and the next round takes the
+  // callers they leave (inlineLocalLambdas), while a cycle stays as written.
+  // (After the check above: a helper that cannot splice holds back no caller.)
+  for (let changed = true; changed;) {
+    changed = false
+    for (const [name, info] of decls) {
+      if ([...decls.keys()].some(c => refsName(info.arrow[2], c, REFS_IN_EXPR))) { decls.delete(name); changed = true }
+    }
   }
   if (!decls.size) return false
 
