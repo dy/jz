@@ -1077,3 +1077,22 @@ test('spread: a literal that merges a source of a lost layout holds what the sou
     for (const name of Object.keys(js)) if (name !== 'leak' && name !== 'leakP') is(got[name](), js[name](), `${name} at ${JSON.stringify(optimize)}`)
   }
 })
+
+// OrdinaryHasOwnProperty (ECMA-262 10.1.5, through 20.1.2.13 Object.hasOwn and
+// 20.1.3.2 hasOwnProperty) asks the object the literal built: a key a spread
+// copied is its own, one a guarded group left out is not, and the literal's
+// values are evaluated once.
+test('spread: an own-key test of a literal with a spread counts the keys it copied', () => {
+  const src = `const st = { i: 0, k: 'x' }
+    const o = { x: 1, y: 2 }
+    export const copied = () => Object.hasOwn({ a: 0, ...o }, 'x') + '|' + Object.hasOwn({ a: 0, ...o }, 'a') + '|' + Object.hasOwn({ a: 0, ...o }, 'q')
+    export const method = () => ({ a: 0, ...o }).hasOwnProperty('y') + '|' + ({ ...o }).hasOwnProperty('x') + '|' + ({ ...o }).hasOwnProperty('a')
+    export const guarded = () => Object.hasOwn({ a: 0, ...(st.i && { b: 1 }) }, 'b') + '|' + Object.hasOwn({ a: 0, ...(!st.i && { b: 1 }) }, 'b')
+    export const once = () => { let n = 0; const r = Object.hasOwn({ a: n++, ...o }, 'x'); return r + '|' + n }
+    export const plain = () => Object.hasOwn({ a: 0, b: 1 }, 'b') + '|' + Object.hasOwn({ a: 0 }, 'b') + '|' + Object.hasOwn({ [st.k]: 1 }, 'x')`
+  const js = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (const name of Object.keys(js)) is(got[name](), js[name](), `${name} at ${JSON.stringify(optimize)}`)
+  }
+})

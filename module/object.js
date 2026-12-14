@@ -549,7 +549,8 @@ export default (ctx) => {
   ctx.core.emit['.hasOwnProperty'] = (obj, key) => {
     const litKey = Array.isArray(key) && key[0] === 'str' ? String(key[1]) : null
     if (litKey != null) {
-      if (Array.isArray(obj) && obj[0] === '{}') {
+      // a literal's own named keys; a spread's are its source's (the probe below)
+      if (Array.isArray(obj) && obj[0] === '{}' && !literalProps(obj).some(p => Array.isArray(p) && p[0] === '...')) {
         const has = enumKeys(literalProps(obj).filter(p => Array.isArray(p) && p[0] === ':').map(p => p[1])).some(k => String(k) === litKey)
         return typed(['block', ['result', 'i32'],
           ['drop', asF64(emit(obj))],
