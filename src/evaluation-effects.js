@@ -48,14 +48,20 @@ export function runsNothing(view, n, beforeEmit = false) {
   return true
 }
 
-/** Whether evaluating `node` itself may run an object literal's getter or
- *  setter, in a program whose lowered code builds one (module/schema.js
- *  viewsOn): a member read or store of an accessor's name, a computed key, or
- *  a spread, over a receiver the summary does not prove holds no object. */
+/** Whether evaluating `node` itself may run a getter or a setter an object
+ *  holds: an object literal's, in a program whose lowered code builds one
+ *  (module/schema.js viewsOn), by a member read or store of an accessor's name,
+ *  a computed key, or a spread, over a receiver the summary does not prove
+ *  holds no object; or one a derived class installed on its instance, by a
+ *  read or store of its name on a receiver not proven a primitive. */
 export function runsAccessor(view, node, beforeEmit = false) {
-  // Source planning precedes settleViews; its accessor census is already complete.
-  if (!isArr(node) || !(beforeEmit ? ctx.transform.literalAccessorNames?.size : ctx.schema.views)) return false
+  if (!isArr(node)) return false
   const op = node[0]
+  // An accessor a derived class installs on its base's instance (jzify/classes.js recordAccessor) is a
+  // closure the instance holds, called by a read or a store of its name whether or not any literal has one.
+  if ((op === '.' || op === '?.') && ctx.transform.dynamicAccessorNames?.has(node[2]) && !primitiveKind(view, node[1])) return true
+  // Source planning precedes settleViews; its accessor census is already complete.
+  if (!(beforeEmit ? ctx.transform.literalAccessorNames?.size : ctx.schema.views)) return false
   if (op === '.' || op === '?.') return ctx.transform.literalAccessorNames.has(node[2]) && mayHoldObject(view, node[1])
   if (op === '[]' || op === '?.[]') return node.length === 3 && mayHoldObject(view, node[1])
   if (op === '{}') return node.some((p, i) => i > 0 && isArr(p) && (p[0] === '...' ? mayHoldObject(view, p[1])

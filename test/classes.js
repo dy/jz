@@ -1467,3 +1467,57 @@ test('class: a constructor reached through a value beside a `new` by name runs i
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(src, { optimize }).exports.t(), want, `${name} O${optimize}`)
   }
 })
+
+// An accessor a class declares is a property of its prototype, and a read or a store reaches
+// the nearest one on the receiver's chain (ECMA-262 10.1.8.1 OrdinaryGetWithOwnProperty,
+// 10.1.9.2 OrdinarySetWithOwnDescriptor): a class declared in a function, extending a class
+// of the module, answers through its own getter and setter before the base's. A half it
+// declares alone is the whole property: the other half is undefined (15.4.5
+// MethodDefinitionEvaluation defines the accessor with that half alone).
+test('class: an accessor of a class in a function overrides its module-scope base\'s', () => {
+  const BASE = `class Proc { constructor(sr = 48000) { this.sr = sr; this._w = 1 } get name() { return 'proc' } get v() { return 'pv' } set v(x) { this._w = x } get w() { return this._w } kind() { return 'p' } get len() { return 3 } }
+    class Top extends Proc { get name() { return 'top' } }
+    class Plain { constructor() { this.q = 2 } }
+    class Wo { set v(x) { this.k = x } }
+    const rd = (o) => o.v, wr = (o, x) => { o.v = x; return o.w }
+    const withName = (B, n) => class extends B { get name() { return n } }\n`
+  const src = BASE + `export let getter = () => { class T extends Proc { get name() { return 'trem' } kind() { return 't' } } const t = new T(); return [t.name, t.kind(), t.w, new Proc().name] }
+    export let anotherKind = () => { class T extends Proc { get v() { return 7 } } const t = new T(); return [t.v + 1, typeof t.v, new Proc().v + 1] }
+    export let unnamedReceiver = () => { class T extends Proc { get name() { return 'trem' } get v() { return 7 } } const xs = [new T(), new Proc(), new Top(), { name: 'lit', v: 1 }]; let s = ''; for (const x of xs) s += x.name + ':' + x.v + ';'; return s }
+    export let setterAlone = () => { class T extends Proc { set v(x) { this._w = x * 10 } } const t = new T(), p = new Proc(); t.v = 2; p.v = 2; return [t.w, p.w, typeof t.v, typeof p.v] }
+    export let getterAlone = () => { class T extends Wo { get v() { return 'b' } } const t = new T(); let r = 'ok'; try { t.v = 3 } catch (e) { r = e instanceof TypeError } return [t.v, t.k, r] }
+    export let throughParameter = () => { class T extends Proc { get v() { return this._w * 2 } set v(x) { this._w = x + 1 } } const t = new T(), p = new Proc(); return [wr(t, 4), rd(t), wr(p, 4), rd(p)] }
+    export let noBaseAccessor = () => { class T extends Plain { get name() { return 'tp' } get twice() { return this.q * 2 } } const t = new T(); return [t.name, t.twice, new Plain().name] }
+    export let chain = () => { class A extends Proc { get name() { return 'a' } } class B extends Proc { } class C extends A { get name() { return 'c' + super.kind() } } return [new A().name, new B().name, new C().name, new Top().name] }
+    export let compound = () => { class T extends Proc { get v() { return this._w } set v(x) { this._w = x } } const t = new T(); t.v += 2; t.v *= 3; t.v++; return [t.v, t.w] }
+    export let reads = () => { class T extends Proc { get name() { return 'trem' } get len() { return 9 } } const t = new T(), { name, len } = t; const u = [t, null][1]; return [name, len, 'name' in t, t?.name, u?.name, t.name.length, t.name.toUpperCase()] }
+    export let mixin = () => { const X = withName(Proc, 'x'), Y = withName(Top, 'y'); return [new X().name, new Y().name, new X(1).sr, new Proc().name] }
+    export let methodByGetter = () => { class T extends Proc { get kind() { return () => 'k' } } const t = new T(), xs = [new T(), new Proc()]; return [t.kind(), typeof t.kind, new Proc().kind(), xs.map(x => x.kind()).join()] }
+    export let getterByMethod = () => { class T extends Proc { name() { return 'm' } } const t = new T(); return [t.name(), typeof t.name, new Proc().name] }`
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
+  }
+})
+
+// A getter or a setter that throws completes its read or its store abruptly, and the `try`
+// around it catches what it threw (ECMA-262 14.15.3 TryStatement evaluation, 7.3.2 Get,
+// 7.3.4 Set): the accessor of a class in a function is a closure its instance holds, which
+// the read and the store call with no call written in the source.
+test('class: a throw from an accessor of a class in a function is caught around its read or store', () => {
+  const src = `class Wo { set v(x) { this.k = x } get z() { return 1 } }
+    class P { constructor() { this.q = 1 } }
+    const rd = (o) => { try { return o.z } catch (e) { return 'caught ' + e.message } }
+    const wr = (o) => { try { o.s = 1; return 'stored' } catch (e) { return 'caught ' + e.message } }
+    export let storeToGetterOnly = () => { class T extends Wo { get v() { return 'b' } } const t = new T(); let r = 'ok'; try { t.v = 3 } catch (e) { r = e instanceof TypeError } return [t.v, t.k, r] }
+    export let setterOverNone = () => { class T extends P { set s(x) { throw new RangeError('as') } } const t = new T(); let r = 'ok'; try { t.s = 3 } catch (e) { r = e.message } return r }
+    export let setterOverSetter = () => { class T extends Wo { set v(x) { throw new RangeError('av') } } const t = new T(); let r = 'ok'; try { t.v = 3 } catch (e) { r = e.message } return r }
+    export let getterOverGetter = () => { class T extends Wo { get z() { throw new RangeError('az') } } const t = new T(); let r = 'ok'; try { r = t.z } catch (e) { r = e.message } return [r, new Wo().z] }
+    export let getterOverNone = () => { class T extends P { get z() { throw new RangeError('az') } } const t = new T(); let r = 'ok'; try { r = t.z } catch (e) { r = e.message } return r }
+    export let throughParameter = () => { class T extends P { get z() { throw new RangeError('gz') } set s(x) { throw new RangeError('ss') } } return [rd(new T()), wr(new T()), rd(new Wo()), wr(new P())] }
+    export let finallyRuns = () => { class T extends P { get z() { throw new RangeError('fz') } } const t = new T(), log = []; try { try { log.push(t.z) } finally { log.push('finally') } } catch (e) { log.push(e.message) } return log }`
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) is(got[name](), want[name](), `${name} O${optimize}`)
+  }
+})

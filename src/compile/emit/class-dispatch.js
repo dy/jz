@@ -89,6 +89,10 @@ const ownSlot = (entries, name) => {
   return i >= 0 && entries.every(e => at(e) === i) ? i : -1
 }
 const local = (name) => typed(['local.get', `$${name}`], 'f64')
+/** The keys an own property `prop` may be stored under: the name, a data property's, then the slot
+ *  of each half of an accessor the summary admits a store of (a derived class's, installed on its
+ *  base's instance: jzify/classes.js recordAccessor). */
+const ownKeys = (prop) => [prop, ...[prop + ACCESSOR_GET, prop + ACCESSOR_SET].filter(k => ctx.summary.memberMayBeOwn(k))]
 
 // Whether the object in local `t` holds no property outside its layout: an
 // object of this round keeps those in its properties word (module/collection.js
@@ -159,7 +163,8 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
         ['if', ['result', 'f64'], isUndef(local(v)), ['then', asF64(build(fn, t))], ['else', asF64(own(v, t))]]]
     }
     inc('__dyn_get_expr', '__ptr_type')
-    const probe = isUndef(['f64.reinterpret_i64', ['call', '$__dyn_get_expr', ['i64.reinterpret_f64', ['local.get', `$${t}`]], asI64(emit(['str', name]))]])
+    const absent = (key) => isUndef(['f64.reinterpret_i64', ['call', '$__dyn_get_expr', ['i64.reinterpret_f64', ['local.get', `$${t}`]], asI64(emit(['str', key]))]])
+    const probe = ownKeys(name).map(absent).reduce((a, b) => ['i32.and', a, b])
     // Where none of the receiver's layouts holds the name, an own property of
     // it is one outside the layout: none there, the member is the class's
     // without the probe's lookup.
@@ -455,17 +460,22 @@ export function synthesizeClassDispatchers() {
   // `arm(e)`: the access through class e's member, null where e has none
   const define = (name, arity, arm, fallback, prop) => {
     if (byName.has(name)) return
+    // (an accessor a derived class installs on the instance, jzify/classes.js recordAccessor, is an
+    // own property of the name too, under the slot of each half)
+    const own1 = (key, brand) => brand ? ['__own', R, ['str', key], brand] : ['__own', R, ['str', key]]
+    const owns = (brand) => ctx.transform.dynamicAccessorNames?.has(prop)
+      ? ['||', ['||', own1(prop, brand), own1(prop + ACCESSOR_GET, brand)], own1(prop + ACCESSOR_SET, brand)] : own1(prop, brand)
     // each class's own property of the name first, by its layout, an instance owning one taking the
     // access as it is, as a receiver of no class does: one copy of it, after the tests (the size tier
     // asks the generic lookup once, before the tests: one probe, not one a class)
     const arms = entries.filter(e => arm(e) != null)
     let stmts
-    if (ctx.transform.optimize?.leanRuntime) stmts = [['if', ['__own', R, ['str', prop]], ['return', fallback]],
+    if (ctx.transform.optimize?.leanRuntime) stmts = [['if', owns(), ['return', fallback]],
       ...arms.map(e => ['if', ['instanceof', R, e.brand], ['return', arm(e)]]), ['return', fallback]]
     else {
       let chain = null
       for (let i = arms.length - 1; i >= 0; i--) {
-        const e = arms[i], own = ['if', ['!', ['__own', R, ['str', prop], e.brand]], ['return', arm(e)]]
+        const e = arms[i], own = ['if', ['!', owns(e.brand)], ['return', arm(e)]]
         chain = chain ? ['if', ['instanceof', R, e.brand], own, chain] : ['if', ['instanceof', R, e.brand], own]
       }
       stmts = [...(chain ? [chain] : []), ['return', fallback]]

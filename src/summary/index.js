@@ -2158,6 +2158,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // computed-key store, or a store by code the summary cannot see, does not
   // reach a class member (the class contract, jzify/classes.js).
   const dynamicProps = new Set()
+  // An accessor a derived class installs on its base's instance is stored under its half's slot
+  // (`self.x__get = …`, jzify/classes.js recordAccessor): an own property `x` all the same.
+  const ownStored = (prop) => { dynamicProps.add(prop); if (accessorName(prop)) dynamicProps.add(prop.slice(0, -ACCESSOR_GET.length)) }
   // Names stored by a literal key on an array whose cell the summary does not
   // follow (a receiver of several kinds narrowed by a test, `Array.isArray(n)
   // && (n.loc = at)`): such arrays share one record layout of those names
@@ -3035,14 +3038,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       raiseProp(recv, prop, v)
       for (const sid of shapesInCell(c)) storeMember(sid, prop, v, lit)
       if (cellLostObject.has(c)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b; poisonProp(prop, v) }
-      dynamicProps.add(prop)
+      ownStored(prop)
     }
     // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
     else if (t === K.ARRAY) { if (prop === 'length') { openLen(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
     else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
     else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) raiseClosureProp(recv, prop, v)
     else if (builtinReceiverTag(t)) escape(v)
-    else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); dynamicProps.add(prop); escape(v) }
+    else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); ownStored(prop); escape(v) }
   }
   const callableParams = id => typeof id === 'string' ? paramNamesOf(funcByName.get(id)) : closureParams[id]
   const callableDefaults = id => typeof id === 'string' ? funcByName.get(id).defaults : closureDefaults[id]
@@ -4740,7 +4743,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       else if (tagOf(s) !== K.NONE) escape(v)
       sp = b
     }
-    else if (!setter) { openSchema(sid); dynamicProps.add(prop); raiseSide(sid, prop, v) }
+    else if (!setter) { openSchema(sid); ownStored(prop); raiseSide(sid, prop, v) }
     // The class's setter runs where the instance holds no property of the name. A slot under the
     // name does not say it holds one: the class assigns to the name through `this` (jzify's field),
     // which calls the setter, its own or a derived class's.
