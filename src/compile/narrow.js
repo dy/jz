@@ -27,5 +27,5 @@ export { applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHost
 export { applyJsstringBoundaryCarrierStandalone, adviseJsstringCarrier } from './narrow/jsstring-carrier.js'
 export { seedResultKinds, seedVariantResultKinds } from './narrow/results.js'
 export { strictBoundaryTypeCheck } from './narrow/strict-boundary.js'
-export { specializeBimorphicTyped, specializeValKindDichotomy, specializeUnionCursorParams, speculateTypedParams } from './narrow/specialize.js'
+export { specializeBimorphicTyped, specializeValKindDichotomy, confirmFedSites, specializeUnionCursorParams, speculateTypedParams } from './narrow/specialize.js'
 export { refineDynKeys } from './narrow/dyn-keys.js'

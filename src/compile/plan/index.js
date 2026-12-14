@@ -36,7 +36,7 @@ import {
 } from '../program-facts.js'
 import { buildProgramIndex, releaseLiftedAddressTakenNames } from '../program-index.js'
 import narrowSignatures, {
-  specializeBimorphicTyped, specializeValKindDichotomy, speculateTypedParams, refineDynKeys,
+  specializeBimorphicTyped, specializeValKindDichotomy, confirmFedSites, speculateTypedParams, refineDynKeys,
   applyJsstringBoundaryCarrierStandalone, seedResultKinds, seedVariantResultKinds, seedVariantParamKinds,
   strictBoundaryTypeCheck, applyExportTypedArrayAbi, splitByListKinds, splitHostEntries, splitHostWorld, splitArrayKinds,
 } from '../narrow.js'
@@ -480,8 +480,10 @@ export default function plan(ast, profiler, summarize) {
     // A copy calls what its origin calls with stronger facts: the summary of the program with the copies
     // reads their results and what they pass, and the rule applied again splits those callees (twice at most).
     if (optimizing() && ctx.transform.optimize?.valKindClones !== false) t('specializeValKindDichotomy', () => {
-      for (let round = 0, made = specializeValKindDichotomy(programFacts); made.length; round++) {
+      for (let round = 0, made = specializeValKindDichotomy(programFacts); made.length || made.fed?.length; round++) {
         ctx.summary = summarize()
+        // a site that took a copy on trust, its argument fed by its own result, keeps it where this summary proves it
+        while (made.fed && confirmFedSites(made.fed)) ctx.summary = summarize()
         // each copy and the function it left keep the facts this summary gives their sites
         seedVariantParamKinds(programFacts.paramReps, programFacts.programIndex.addressTaken, [...made, ...made.map(c => ctx.funcs.map.get(c.factsOf))])
         seedVariantResultKinds(made)

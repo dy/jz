@@ -2418,6 +2418,46 @@ test('presence split: the sites a loop reaches with Numbers call a copy that tes
   ok(tests(funcWat(wat, 'scale')) > 0, 'the original keeps them')
 })
 
+// A site whose own result feeds its argument, `z = scale(z, e)` in a loop, proves no
+// presence before the copy exists: z joins the site's result, and the original's result
+// is maybe undefined (its cold caller passes a hole). The site takes the copy on trust and
+// keeps it where the summary with the copy proves the argument a present Number
+// (narrow/specialize.js fedSites, confirmFedSites); a site whose argument may start
+// undefined goes back. Starting values: stored NaNs spelling the boxes of undefined, true,
+// false and a negative tag, NaN, the infinities, -0, a subnormal, 2^31, 2^32-1.
+test('presence split: a site its own result feeds calls the copy, kept where the copy proves it', () => {
+  const src = `const T = []
+    const u = new Uint32Array(32), F = new Float64Array(u.buffer)
+    const scale = (f, e) => {
+      if (e === 0 || f === 0 || f !== f) return f
+      return f * 2 ** e + (f < 0 ? -1 : 1)
+    }
+    export let init = () => {
+      for (let i = 0; i < 16; i++) T.push(i / 4)
+      const hi = [0x7ff80002, 0x7ff80005, 0x7ff80004, 0xfff80001]
+      for (let k = 0; k < 4; k++) u[2 * k + 1] = hi[k]
+      F[4] = NaN; F[5] = Infinity; F[6] = -Infinity; F[7] = -0; F[8] = 5e-324; F[9] = 2 ** 31; F[10] = 2 ** 32 - 1; F[11] = 1.5
+    }
+    export let hot = (k, n) => { let z = F[k & 15]; for (let i = 0; i < n; i++) z = scale(z, (i & 3) - 1); return z }
+    export let maybe = (c, n) => { let z; if (c) z = 1.5; for (let i = 0; i < n; i++) z = scale(z, i & 1); return z }
+    export let cold = (i) => scale(T[i & 31], 3)`
+  const want = oracle(src)
+  want.init()
+  for (const optimize of [2, 'speed']) {
+    const { exports } = jz(src, { optimize })
+    exports.init()
+    for (let k = 0; k < 16; k++) for (const n of [0, 1, 5, 23]) ok(Object.is(exports.hot(k, n), want.hot(k, n)), `hot(${k}, ${n}) at ${optimize}`)
+    for (const c of [0, 1]) for (const n of [0, 1, 2, 7]) ok(Object.is(exports.maybe(c, n), want.maybe(c, n)), `maybe(${c}, ${n}) at ${optimize}`)
+    for (const i of [0, 5, 15, 16, 31]) is(exports.cold(i), want.cold(i), `cold(${i}) at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const wat = compile(src, { optimize: { level: 2, sourceInline: false, watr: false }, wat: true })
+  const callees = (name) => [...funcWat(wat, name).matchAll(/call \$(scale[\w$]*)/g)].map(m => m[1])
+  ok(callees('hot').length && callees('hot').every(c => c === 'scale$present'), 'the fed site calls the copy')
+  ok(callees('maybe').length && !callees('maybe').includes('scale$present'), 'a fed site whose argument may start undefined keeps a copy that tests it')
+  ok(callees('cold').includes('scale'), 'the cold site keeps the original')
+})
+
 test('a parameter the body writes: every write must preserve signed width', () => {
   // A cursor threaded through a helper may outgrow its array.
   for (const bounded of [false, true]) {

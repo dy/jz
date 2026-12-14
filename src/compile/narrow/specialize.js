@@ -16,6 +16,7 @@ import {
 import { typedElemCtor } from '../../type.js'
 import { typedElemAux } from '../../../layout.js'
 import { VAL } from '../../reps.js'
+import { valBesidePresence } from '../../summary/kind.js'
 import { joinKinds } from '../../param-reps.js'
 import { materializeVariant, twinNodes } from '../variant.js'
 import { nodeSize } from '../../growth.js'
@@ -97,14 +98,65 @@ const kindSplit = (sites, k) => {
  *  a site that proves it, none at any other (the original's). Only a Number: a
  *  record's or an array's facts beside presence (its schema, its constructor) are
  *  seeded where the join is present (narrow/index.js seedParamKinds), and a pin
- *  here would leave them unseeded. */
-const presenceSplit = (r, sites, k, reached) => {
+ *  here would leave them unseeded.
+ *  A site whose call's result is stored back into the name it passes (`z = ldexp(z, n)`,
+ *  `fed`) takes the copy on trust: what the name may hold joins what the original
+ *  returns, a value the original's other sites may leave undefined, so it proves
+ *  presence only once it calls the copy. `trusted` collects those sites; the summary
+ *  of the program with the copies decides them (confirmFedSites). */
+const presenceSplit = (r, sites, k, reached, fed, trusted) => {
   if (ctx.transform.optimize?.presenceClones === false) return null
   if ((r.val ?? r.presentVal) !== VAL.NUMBER || !(r.mayBeUndefined || r.nullable)) return null
   // (the summary is asked of every site only where a site a loop runs proves it: each ask reads a scope's kinds)
   const proves = (site) => k < site.argList.length && sitePresent(site, k) && siteVal(site, k) === VAL.NUMBER
-  if (!sites.some(site => reached(site) && proves(site))) return null
-  return sites.map(site => proves(site) ? VAL.NUMBER : null)
+  const takes = (site) => proves(site) ||
+    (fed(site, k) && valBesidePresence(siteView(site).kindOfExpr(site.argList[k])) === VAL.NUMBER && (trusted.add(site), true))
+  if (!sites.some(site => reached(site) && takes(site))) return null
+  return sites.map(site => takes(site) ? VAL.NUMBER : null)
+}
+
+/** Whether a site's call is the value assigned to the name it passes at `k`
+ *  (`z = f(z, n)`): its result feeds its own argument. The assignments of each
+ *  caller are read once (`fedBy`: call node → the name its value is assigned). */
+const fedSites = () => {
+  const byCaller = new Map()
+  return (site, k) => {
+    const name = site.argList[k], caller = site.callerFunc
+    if (typeof name !== 'string' || !caller?.body || site.synthetic) return false
+    let fedBy = byCaller.get(caller)
+    if (!fedBy) {
+      byCaller.set(caller, fedBy = new Map())
+      const stack = [caller.body]
+      while (stack.length) {
+        const n = stack.pop()
+        if (!Array.isArray(n)) continue
+        if (n[0] === '=' && typeof n[1] === 'string' && Array.isArray(n[2]) && n[2][0] === '()') fedBy.set(n[2], n[1])
+        for (let i = 1; i < n.length; i++) stack.push(n[i])
+      }
+    }
+    return fedBy.get(site.node) === name
+  }
+}
+
+/** The sites a presence copy took on trust (presenceSplit's `fed`), each given back
+ *  to its original where the summary of the program with the copies does not prove
+ *  every pinned argument it passes a present Number. A site called the copy only
+ *  where that summary's join, which reads the copy's result where the name is fed,
+ *  proves it: by induction over the site's calls, the name then holds a present
+ *  Number at each. Whether any went back: the summary is then stale, and a site
+ *  given back may unprove another, so the caller asks again until none goes back. */
+export function confirmFedSites(trusted) {
+  let back = false
+  for (const t of trusted) {
+    if (t.back) continue
+    let ok = true
+    for (const k of t.ks) if (!(sitePresent(t.site, k) && siteVal(t.site, k) === VAL.NUMBER)) ok = false
+    if (ok) continue
+    t.site.node[1] = t.origin.name
+    t.site.callee = t.origin.name
+    t.back = back = true
+  }
+  return back
 }
 
 // A presence copy is a callee's body made again for its hot sites: bounded as the
@@ -328,8 +380,10 @@ export function specializeValKindDichotomy(programFacts, again = false) {
     const list = sitesByCallee.get(cs.callee)
     if (list) list.push(cs); else sitesByCallee.set(cs.callee, [cs])
   }
-  const reached = loopReach(callSites)
+  const reached = loopReach(callSites), fed = fedSites()
+  // the copies made, and (`fed`) the sites given one on trust, for confirmFedSites
   const made = []
+  made.fed = []
 
   const originals = ctx.funcs.list.slice()
   for (const func of originals) {
@@ -345,6 +399,7 @@ export function specializeValKindDichotomy(programFacts, again = false) {
     // combination across all of them: one copy per position would fight over
     // the same sites' `node[1]`, each rewrite discarding an earlier one's.
     const pins = []            // { k, present, facts }: facts parallel to `sites`
+    const trusted = new Set()  // sites a presence position takes on trust (presenceSplit)
     let uses, size
     for (let k = 0; k < func.sig.params.length; k++) {
       const r = reps.get(k)
@@ -354,7 +409,7 @@ export function specializeValKindDichotomy(programFacts, again = false) {
       if (func.defaults?.[p.name] != null) continue
       const present = r.val !== null
       const facts = !present ? (again ? null : kindSplit(sites, k))
-        : func.factsOf || (size ??= nodeSize(func.body)) > PRESENCE_BODY ? null : presenceSplit(r, sites, k, reached)
+        : func.factsOf || (size ??= nodeSize(func.body)) > PRESENCE_BODY ? null : presenceSplit(r, sites, k, reached, fed, trusted)
       if (!facts) continue
       // Forwarding to unchanged user callees consumes the same ABI in either
       // body. A copy buys nothing there. Builtins, receiver operations, returns
@@ -390,6 +445,7 @@ export function specializeValKindDichotomy(programFacts, again = false) {
         factOverrides: kept.map((pin, pi) => ({ k: pin.k, patch: pin.present ? pinPresent(facts[pi]) : pinKind(facts[pi]) })),
         eligibleSites, fallback: func,
       })
+      if (!kinds.length) for (const site of eligibleSites) if (trusted.has(site)) made.fed.push({ site, origin: func, ks: kept.map(pin => pin.k) })
       // (sites moved to a copy the summary already holds: the program changed under the same functions)
       if (reused) { getFactStore().revision++; continue }
       clone.factsOf = func.name
