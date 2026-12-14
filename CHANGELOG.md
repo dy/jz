@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A call whose result feeds its own argument (`z = ldexp(z, n)`) runs the callee's copy that tests no argument for presence.
+- `if (a && f(x))` with `f` inlined tests a boolean, not a boxed value.
+- A module array of Number constants the program only indexes is read at a constant address.
 - `{ ...v }` and `const { ...r } = v` copy a getter's value where `v` is one of several shapes, one with an accessor: the copy read NaN or undefined.
 - A spread's copy of a class instance is a plain object of its fields: no `instanceof` the class, none of its methods, getters or private names.
 - A value read from an array at a constant index is read where it is used, past stores to other constant indices of the same array: three.js's `multiplyMatrices` over ten thousand matrices takes 0.91 to 0.94 of the time on x64.

@@ -9997,6 +9997,54 @@ One commit on `d5a86bdcf` (land-n2's `15ab04a8a` under its contact's record), th
 - A class declared inside a function has no `instanceof` (a compile error that says so), so its copies were checked by their keys and methods alone.
 - module/object.js `mergeSpreadNames` and `spreadSourceSchema` repeat kind/shape.js `spreadMergeResolves` and `spreadSchema` (the comment there: to keep the kind module free of a cycle). Two statements of which literal resolves to a layout.
 
+## The land-n3 landing: three rules for numeric code, from stdlib's special functions (2026-12-14)
+
+Five commits on `629dc5d40` (land-spr1's `99265527c` under its contact's record), an agent's (brief T/msg/brief-n3.md: stdlib-gamma, stdlib-pow and fabrik against c-wasm and rust-wasm on x64), reviewed and rebased by the integrator: `afa05970a`, `ae4af60f0`, `b3d6c91af`, `88de7ffee` and the listing `735ae2538`. 15 files, 395 lines in, 26 out.
+
+### What landed
+
+- **A presence copy takes a site whose result feeds its own argument** (`afa05970a`, src/compile/narrow/specialize.js `presenceSplit`, `fedSites`, `confirmFedSites`; the re-summarize loop of src/compile/plan/index.js). `z = ldexp(z, n)` was left on the callee's general body, the one that tests each argument for presence: the site's argument is present only if the copy's own result is, and the split asked before it knew. The copy is now made for such a site and kept where the summary taken with the copy in place proves the argument present; where it does not, the site goes back.
+- **A conditional the inliner moves out of a test holds a boolean** (`ae4af60f0`, src/compile/plan/inline.js `hExpr`, `hNode`: a `truth` flag). `if (sx && isOdd(y))` with `isOdd` inlined hoisted the call's value into a temporary typed as any value, boxed and tested as a box. In a position read only for its truth the hoisted value is `!!e`.
+- **A module array of Numbers the program only indexes is its static address** (`b3d6c91af`, src/optimize/static-scratch.js `foldStaticArrays`, pass-table `staticArrays`). A table of constants (`const P = [c0, c1, ...]`, a polynomial's coefficients) read by index alone, never stored into, passed, grown or compared, has one address for the program's life: each read loads at a constant, and the binding's write and its root line go.
+
+### What it gives and costs
+
+- On x64, the head before the rebase (`b51f1d4c6`) against main `99265527c`, 7 paired rounds, jz's time over the base's and over the rivals' (the integrator's runs):
+
+  | case | Xeon 6975P-C (49251377413): base, c-wasm, rust-wasm | EPYC 9V74 (49251382036) | EPYC 7763 (49251389626) |
+  |---|---|---|---|
+  | stdlib-gamma | 0.914, 1.061, 1.056 | 0.963, 0.947, 0.938 | 0.961, 0.961, 0.979 |
+  | stdlib-pow | 0.930, 1.050, 1.043 | 0.943, 1.008, 1.005 | 0.953, 1.000, 1.019 |
+  | fabrik | 0.958, 1.095, 1.095 | 1.000, 1.200, 1.200 | 1.000, 1.241, 1.241 |
+  | stdlib-dists | 0.989 | 0.989 | 0.978 |
+  | stdlib-special | 0.976 | 0.959 | 0.960 |
+
+  stdlib-gamma and stdlib-pow are inside the tie (8%) on all three and gamma leads on the two AMD machines; at land-pop1 gamma read 1.170 and pow 1.130 of c-wasm on a Xeon 8573C, a machine none of these runs drew. **fabrik is not closed**: 1.095 on the Xeon, 1.20 and 1.24 on AMD, where its rounds are 5 and 6 µs on a 1 µs clock.
+- The other cases whose speed bytes moved, on an EPYC 7763 (49251393811) against the base: async 1.003, decode-tta 1.004, jsontransform 1.005, polytri 0.997, stringify 0.998, synth 0.996, webaudio 1.008, worley 0.999.
+- The agent's own runs (its figures, 14 probes at its head, AMD machines only): gamma 0.946 to 0.964 of c-wasm, pow 0.992 to 1.012, fabrik 1.15 to 1.24.
+- Bytes (hash of 278 builds against main `99265527c`): 18 moved, all down but three by a few bytes: stdlib-special at speed 496,225 to 494,010, stdlib-gamma 59,692 to 59,088, stdlib-dists 464,647 to 464,145, stdlib-pow 9,532 to 9,218, fabrik 50,959 to 50,692; polytri +2, webaudio +4, the pathtracer example +4.
+- The data-forms listing: the `dot` kernel's module-literal form is 32 operators shorter at the speed tier, so its 54 other forms are listed 32 short of it (493 cells short of their kernel's best became 546). They are targets: the same table by index is a static address only where the array is a module literal.
+- Compile time: the agent's four alternating rounds over nine cases on a loaded machine, totals 159.7 to 172.6 s on both trees: no difference past the rounds' spread.
+
+### The check
+
+- The integrator read the diff whole. Probes against Node at seven levels on the head: static arrays indexed, stored, pushed, aliased, of mixed elements, under allocation (S/n3r/sa.js) 70 of 70; conditionals moved out of tests (S/n3r/truth.js) 73 of 77 on the head and on main alike (the four are the join of an int and a boolean below, not this change).
+- The whole core on `b51f1d4c6`: 8,207 tests, 8,207 pass. The pathtracer example: 240 frames equal to main's and to JavaScript's.
+- The landing check on `735ae2538` against main `629dc5d40`: green, 11.0 minutes (660 s of wall, 3,870 CPU s): the listings (none moved after `735ae2538`), lint, the file audit, the quick tier at the default level and at level 3 armed, the touched files (static-scratch, inference, inline-hoist) under the sweep and under WASI, bench bytes 13 of 105 cases moved (size -100, speed -4,200).
+- The agent's checks at its heads (its figures): `npm run test:self` 89 of 89, the quick tier at level 3 armed, the checksums of 17 moved builds equal to Node's.
+- land-spr1's contact: run 49246477152 against land-n2's 49230628406: 29 of 29 programs ok, no build moved; jz's time over V8's, awfy 1.684 over 14 (was 1.648), clbg 0.611 over 9 (0.612), clbg-2 2.803 over 6 (2.788).
+- Main's battery at `99265527c`: test 49246478687 red in `claims` alone (the reference dataset's age), self-compile 49246478577, test262 49246478522, examples-perf 49246478645 and pages 49246478620 green. The push bench gate 49221236640 (at `62aaf700a`) ended red in one test of 320: the committed Porffor evidence is of alpha 13 and the gate asks alpha 25, which a reference run refreshes. The gates 49230628897 and 49246478504 had not ended when this was written.
+
+### Found and not fixed
+
+- **fabrik** against c-wasm and rust-wasm. The agent's account of what is left, unmeasured on x64 as whole terms: address arithmetic `((i + k) << 3) + base` where C has constant offsets, the `+2^52` truncation of an integer field (`joint.type`), loop-carried locals; on AMD its restore loop, where `bestSolution` is never proven hole-free (`length = n; fill(0)` is not modelled).
+- stdlib-gamma and stdlib-pow on the Xeon 8573C were not re-timed (the runner did not draw one).
+- The fast-math lane (`c-wasm-fast` against jz at `'speed'`: gamma 1.42 to 1.51, pow 1.41 to 1.61, nbody 1.19 to 1.31) was the brief's second task and was not started.
+- The inliner's memo of rewritten nodes ignores the truth flag: sound while prepare shares only member references between a test and a value position.
+- `foldStaticArrays` proves its case on the WAT, as static-scratch.js does; the summary's `held` fact is where the same proof would be a fact others read.
+- **A join of an int and a boolean is used as a Number where its Boolean shows** (on main, every level): `((a | 0) || (b | 0) > 2) + ';'` prints `1;` for `true;`. The join's kind is NUMBER on purpose (kind/val-type-of.js `VT['?:']`, `logicalVT`) and each consumer that observes identity has to ask `hasAmbiguousBoolMerge`; string `+`, a method on the join, `Number.isInteger`, `Number.isFinite`, `includes` and `indexOf` do not (S/boolj/d1.js: 182 of 259). The sound form is the other polarity: an honest kind, the raw carrier asked for by the numeric operators.
+- **A literal that merges a source of a lost layout** (`{ a: 0, ...o }` with `o` handed out by an export) reads `c.x` as 0: prepare claims the literal a layout by name (prepare/schema.js `objLiteralSid`) where the summary holds it a dictionary. And `Object.hasOwn({ a: 0, ...o }, 'x')` folds to false on the literal's named keys. Both fixed on branch `mrg1`, next to land.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2837,3 +2837,23 @@ Xeons (object layout bytes), stdlib-gamma, stdlib-pow, fabrik (n3). Then what la
 the summary holds dead is not emitted, and what follows a throw is cut; for-in's null as its key
 list's own rule; README's "No holes". vac1 and the tuple population when watr is published. The
 bench gate under an hour (T/msg/brief-gate.md). The tail's order (S8, not ruled).
+
+## Branches of the land-n3 landing (2026-12-14)
+
+```
+735ae2538 n3       an agent's five commits (brief T/msg/brief-n3.md): a presence copy for a site fed by
+                   its own result, a boolean for a conditional the inliner moves out of a test, a static
+                   address for a module array of Numbers only indexed. Pushed as origin/probe/x/n3.
+                   Deleted with its worktree after the landing.
+          mrg1     the integrator's, on main: a literal that merges a source of a lost layout, and the
+                   own-key fold on a literal with a spread. Probes at 70 of 70 and 56 of 56; not landed.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: mrg1. Then one agent on the decoders against the JITs (brief T/msg/brief-n4.md: decode-tta at
+1.235 of V8 and decode-alac at 1.29 of JSC on an EPYC 9V45). The join of an int and a boolean (every
+level, S/boolj/d1.js) wants the kind made honest, a change across the numeric operators: an agent's
+brief after that. Then the wasm class on x64: fabrik (1.10 to 1.24 of c-wasm), mapobj, mapint and dict
+(the hash maps), polytri (an open exception). A reference run is owed for 1.1.0: `claims` and the
+Porffor evidence are red on their age in every battery.
