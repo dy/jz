@@ -24,7 +24,7 @@ export function objLiteralSid(prhs) {
     if (p?.[0] === ':' && typeof p[1] === 'string') {
       if (isBrand(p[1])) brand = p[1]; else add(p[1])
     } else if (p?.[0] === '...') {
-      const sid = typeof p[1] === 'string' ? ctx.schema.idOf(p[1]) : objLiteralSid(p[1])
+      const sid = typeof p[1] === 'string' ? null : objLiteralSid(p[1])
       const props = sid == null ? null : ctx.schema.list[sid]
       // an object rest skips its pattern's keys; a computed one is known at run time only
       const skip = spreadExclusions(p)

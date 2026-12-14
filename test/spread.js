@@ -1049,3 +1049,31 @@ test('spread: the copy of an instance, or of a value one layout of which has an 
     for (const name of Object.keys(js)) is(got[name](), js[name](), `${name} at ${JSON.stringify(optimize)}`)
   }
 })
+
+// CopyDataProperties (ECMA-262 7.3.26) reads the source's own keys when the
+// literal is evaluated (13.2.5.5 PropertyDefinitionEvaluation). A source whose
+// layout the program loses (an export hands it out, a computed key stores into
+// it, a key is deleted) has them at run time only: the literal is a dictionary
+// to its builder and to every reader of the binding alike.
+test('spread: a literal that merges a source of a lost layout holds what the source has', () => {
+  const src = `const st = { i: 0, k: 'x' }
+    const o = { x: 1, y: 2 }
+    const p = { x: 3, y: 4, z: 5 }
+    const bag = [o, p]
+    export const leak = () => o
+    export const leakP = () => p
+    const show = (c) => Object.keys(c).join() + '|' + typeof c.x + '|' + c.x + '|' + c[st.k] + '|' + c.a + '|' + JSON.stringify(c)
+    export const merged = () => { const c = { a: 0, ...o }; return show(c) + c.x }
+    export const mergedAfter = () => { const c = { ...o, a: 0 }; return show(c) + c.y }
+    export const two = () => { const c = { ...o, ...p }; return show(c) + c.z }
+    export const lone = () => { const c = { ...o }; c.q = 1; return show(c) + o.q }
+    export const grown = () => { o.w = 9; const c = { a: 0, ...o }; const r = show(c) + c.w; const kw = 'w'; delete o[kw]; return r }
+    export const deleted = () => { const kz = st.i ? 'q' : 'z'; delete p[kz]; const c = { a: 0, ...p }; return show(c) + c.z }
+    export const keyed = () => { o[st.k] = 7; const c = { a: 1, ...o }; o.x = 1; return show(c) }
+    export const bagged = () => { let s = ''; for (const b of bag) { const c = { a: 2, ...b }; s += show(c) + c.y } return s }`
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    // a fresh host module a level: the exports change the sources they share
+    const js = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(js)) if (name !== 'leak' && name !== 'leakP') is(got[name](), js[name](), `${name} at ${JSON.stringify(optimize)}`)
+  }
+})
