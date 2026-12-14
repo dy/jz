@@ -21,13 +21,35 @@
  * A load read once, by a later statement, is first read there (as watr's
  * propagation would, but past a store its address provably misses): a store
  * raised between a load and its use would keep the load a statement of its
- * own, a register held across the store.
+ * own, a register held across the store. A load read by several later statements
+ * is read just ahead of the first of them, in every function:
+ *
+ *   (local.set $a11 (f64.load (local.get $ae)))            ;; ae[0], ae[4], ae[8], ae[12]: row 1
+ *   (local.set $a21 (f64.load offset=8 (local.get $ae)))   ;; ae[1], …: row 2
+ *   …                                                      ;; all sixteen, then
+ *   (f64.store (local.get $te) (… $a11 … $a12 …))          ;; te[0], te[4], te[8], te[12]
+ *   (f64.store offset=8 (local.get $te) (… $a21 …))        ;; te[1], …
+ *     →
+ *   (local.set $a11 …) … (f64.store (local.get $te) …) …   ;; row 1's four reads, row 1's stores
+ *   (local.set $a21 …) … (f64.store offset=8 …) …          ;; then row 2's
+ *
+ * three.js's `multiplyMatrices` reads the sixteen elements of each operand before it
+ * writes any of the result's, as it must where the result is an operand; the stores
+ * of the first rows then wait with sixteen floats held, twelve more where the other
+ * operand's were forwarded from the stores that made them (bench/threescene's
+ * compose): 28 live floats, where an Apple M4 has 32 registers for them (V8 spilled
+ * four) and x64 16. Read where each row is written, the first operand holds four. The
+ * elements of two literal indices of one cell's arrays never overlap, whether the arrays
+ * are one or two (src/ir/mem-alias.js), so row 2's reads miss row 1's stores.
+ * Hand-written that way, threescene ran 0.906x its time on an Apple M4 (seven paired
+ * rounds).
  *
  * Statements cross only where nothing observes the order: no branch, call,
  * trap or global write, none of the locals one reads written by the other,
  * and memory accesses that provably miss each other (optimize/address.js
- * mayAlias): one sum with disjoint bytes, or bases rooted at parameters the plan
- * proves distinct buffers (`distinctParams`). A store goes just ahead of the topmost
+ * mayAlias): one sum with disjoint bytes, the emitter's marks, or bases rooted at
+ * parameters the plan proves distinct buffers (`distinctParams`), which a store's
+ * move needs. A store goes just ahead of the topmost
  * statement it may cross that holds a chain of at least LATENCY cycles of work.
  *
  * @module optimize/early-stores
@@ -100,6 +122,31 @@ const accAt = (n, at, ctx) => addressOf(n, lookAt(ctx, at))
 /** Whether two accesses miss each other: one sum over disjoint bytes, or roots the plan proves apart. */
 const misses = (a, b, ctx) => !mayAlias(a, b, ctx.roots)
 
+/** Whether statements `a` (at `ka`) and `b` (at `kb`) store Numbers into adjacent slots: one sum, eight bytes apart. */
+const pairStores = (a, ka, b, kb, ctx) => {
+  if (!isArr(a) || !isArr(b) || a[0] !== 'f64.store' || b[0] !== 'f64.store') return false
+  const x = accAt(a, ka, ctx), y = accAt(b, kb, ctx)
+  return !!x && !!y && x.key != null && x.key === y.key && Math.abs(x.at - y.at) === 8
+}
+
+// A store and the sets just before it of the locals only it reads (its value, its base): one
+// statement once the optimizer folds them in. `unitStart`: where the store at `e`'s begins;
+// `storeAfter`: the store whose unit holds statement `k` (k itself, or a set of one), or -1.
+const onlyFor = (p, st, counts) => {
+  if (!isArr(p) || p[0] !== 'local.set' || p.length !== 3 || typeof p[1] !== 'string' || counts.get(p[1]) !== 1) return false
+  let reads = false
+  walk(st, (c) => { if (c[0] === 'local.get' && c[1] === p[1]) reads = true })
+  return reads
+}
+const unitStart = (list, e, counts) => { let k = e; while (k > 0 && onlyFor(list[k - 1], list[e], counts)) k--; return k }
+const storeAfter = (list, k, counts) => {
+  for (let e = k; e < list.length; e++) {
+    if (isArr(list[e]) && list[e][0] === 'f64.store') return unitStart(list, e, counts) <= k ? e : -1
+    if (!isArr(list[e]) || list[e][0] !== 'local.set') return -1
+  }
+  return -1
+}
+
 /** Arithmetic of locals and constants: nothing it does could not move with it. */
 const pure = (n) => {
   if (!isArr(n) || typeof n[0] !== 'string') return false
@@ -110,20 +157,25 @@ const pure = (n) => {
   return true
 }
 
-/** Read each load set into a local read once, by a later statement of `list`, where it is read. */
+/** Read each load set into a local read once, by a later statement of `list`, where it is read;
+ *  one read by several, just ahead of the first of them where it passes a store on the way.
+ *  (Outside a function of distinct parameters, a load read once moves past a store too, or
+ *  stays for watr's propagation.) */
 const sink = (ctx) => {
   const { list, from, counts, fx } = ctx
   for (let i = from; i < list.length; i++) {
     const s = list[i]
-    if (!isArr(s) || s[0] !== 'local.set' || s.length !== 3 || typeof s[1] !== 'string' || counts.get(s[1]) !== 1) continue
+    if (!isArr(s) || s[0] !== 'local.set' || s.length !== 3 || typeof s[1] !== 'string' || !(counts.get(s[1]) >= 1)) continue
     const load = s[2]
     if (!isArr(load) || !LOAD.test(load[0])) continue
-    const x = s[1], mine = accAt(load, i, ctx), deps = new Set(), globals = new Set()
+    const x = s[1], mine = accAt(load, i, ctx), deps = new Set(), globals = new Set(), many = counts.get(x) > 1
     let plain = true
-    walk(mine.addr, (c) => { if (fixed(c[0]) || writes(c) || LOAD.test(c[0])) plain = false; else if (c[0] === 'local.get') deps.add(c[1]); else if (c[0] === 'global.get') globals.add(c[1]) })
+    // (a tee of a local nothing reads, the base an element read keeps for a call through it, moves with it)
+    walk(mine.addr, (c) => { if (fixed(c[0]) || writes(c) && !(c[0] === 'local.tee' && !counts.get(c[1])) || LOAD.test(c[0])) plain = false; else if (c[0] === 'local.get') deps.add(c[1]); else if (c[0] === 'global.get') globals.add(c[1]) })
     if (!plain) continue
     // the statement reading x, past statements that leave the load's value alone
-    let at = -1
+    let at = -1, crossed = 0
+    const storesAt = []
     for (let k = i + 1; k < list.length && at < 0; k++) {
       const p = list[k]
       let reads = false, ok = isArr(p)
@@ -134,15 +186,38 @@ const sink = (ctx) => {
         else if (STORE.test(c[0])) stores.push(c)
       })
       if (reads) {
-        // read there before anything the statement stores, outside any branch of it
-        if (ok && (stores.length === 0 || stores.length === 1 && stores[0] === p)) at = k
+        // read once: there, before anything the statement stores, outside any branch of it;
+        // read again: just ahead of the statement, which nothing between writes
+        if (many || ok && (stores.length === 0 || stores.length === 1 && stores[0] === p)) at = k
         break
       }
       if (!ok) break
       for (const c of stores) if (!misses(mine, accAt(c, k, ctx), ctx)) ok = false
       if (!ok) break
+      crossed += stores.length
+      storesAt[k] = stores.length
     }
-    if (at < 0) continue
+    if (at < 0 || !crossed && (many || !ctx.distinct.size)) continue
+    if (many) {
+      // never between two stores of adjacent slots, one statement over two lanes to the pair
+      // pass (optimize/pack-pairs.js) once each takes its value: a kernel that reads its
+      // operands first, gl-matrix's `multiply(out, a, b)`, keeps them read where its pairs pack
+      let to = at
+      for (let e = storeAfter(list, to, counts); e > 0;) {
+        to = unitStart(list, e, counts)
+        const e2 = to - 1
+        if (e2 <= i || !pairStores(list[e2], e2, list[e], e, ctx)) break
+        e = e2
+      }
+      let past = 0
+      for (let k = i + 1; k < to; k++) past += storesAt[k] ?? 0
+      if (!past) continue
+      // (a moved read has only reads moved after it between it and its reader: it moves once)
+      list.splice(i, 1)
+      list.splice(to - 1, 0, s)
+      i--
+      continue
+    }
     walk(list[at], (c) => { for (let j = 1; j < c.length; j++) if (isArr(c[j]) && c[j][0] === 'local.get' && c[j][1] === x) c[j] = load })
     counts.set(x, 0)
     list.splice(i, 1)
@@ -199,12 +274,12 @@ const raise = (ctx) => {
   }
 }
 
-/** Raise the stores of function `fn` (a func node) where they may go earlier, asking `fx` (the
- *  module's effects) what a call does. */
+/** Read the loads of function `fn` (a func node) where they are read and, where the plan proves its
+ *  parameters distinct, raise its stores where they may go earlier, asking `fx` (the module's
+ *  effects) what a call does. */
 export function earlyStores(fn, fx = NO_MODULE) {
   if (!isArr(fn) || fn[0] !== 'func') return
-  const distinct = fn.distinctParams
-  if (!distinct?.size) return
+  const distinct = fn.distinctParams?.size ? fn.distinctParams : new Set()
   const counts = new Map()
   walk(fn, (c) => { if (c[0] === 'local.get' && typeof c[1] === 'string') counts.set(c[1], (counts.get(c[1]) || 0) + 1) })
   const lists = []
@@ -221,7 +296,6 @@ export function earlyStores(fn, fx = NO_MODULE) {
   for (const [list, from] of lists) {
     const ctx = { list, from, distinct, roots, counts, fx }
     sink(ctx)
-    raise(ctx)
+    if (distinct.size) raise(ctx)
   }
-
 }

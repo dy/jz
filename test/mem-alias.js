@@ -13,6 +13,7 @@ import { numberValues, STORED, LOAD_AT } from '../src/optimize/numbering.js'
 const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
 import { hoistInvariantLoop } from '../src/optimize/licm.js'
+import { earlyStores } from '../src/optimize/early-stores.js'
 import parseWat from 'watr/parse'
 import { walk } from '../scripts/wat-probe.mjs'
 
@@ -28,6 +29,11 @@ test('alias: the marks', () => {
   ok(!mayAlias('f0:3', 'f0:4'), 'a slot of two layouts')
   ok(mayAlias('f0:3,4', 'f0:4,7'), 'a slot of a layout both may have')
   ok(mayAlias(undefined, 'e1') && mayAlias('f0:3', undefined), 'an unmarked access may reach anything')
+  // elements of two literal indices of one cell: one array's two cells, or two arrays'
+  ok(!mayAlias('e1@0', 'e1@4'), 'two literal indices of one cell')
+  ok(mayAlias('e1@4', 'e1@4'), 'one literal index of one cell')
+  ok(mayAlias('e1', 'e1@4') && mayAlias('e1@4', 'e1'), 'an index the emitter could not name may be any')
+  ok(!mayAlias('e1@0', 'e2@0') && !mayAlias('e1@0', 'f0:3'), 'two cells, an object')
 })
 
 // A method writes an object's elements, the next one reads them back through another name
@@ -211,3 +217,80 @@ test('alias: a tree of constants stays where it folds, out of a loop\'s hoists',
   ok(!/"local\.set","\$__li\d+",\["i32\.(shl|const)"/.test(JSON.stringify(fn)), 'the constant stays in the address')
 })
 
+
+test('alias: a load read by several statements is read just ahead of the first, past stores its literal index keeps apart', () => {
+  // ae[1] (offset 8) read by two statements after a store to te[0]; the store's mark decides
+  const body = `(local.set $x (f64.load offset=8 (local.get $a))) (f64.store (local.get $b) (f64.const 1))
+    (f64.store offset=16 (local.get $b) (f64.mul (local.get $x) (f64.const 2))) (f64.add (local.get $x) (local.get $x))`
+  for (const [store, moved] of [['e1@0', true], ['e2', true], ['e1@1', false], ['e1', false], [undefined, false]]) {
+    const fn = FN(body), [ld] = nodes(fn, 'f64.load'), [st, st2] = nodes(fn, 'f64.store')
+    ld.mem = 'e1@1'
+    st2.mem = 'e1@2'
+    if (store) st.mem = store
+    earlyStores(fn)
+    const at = (n) => fn.findIndex(s => s === n || JSON.stringify(s).includes(JSON.stringify(n)))
+    is(at(ld) > at(st), moved, `a store marked ${store ?? 'nothing'} ${moved ? 'lets the read past' : 'keeps it ahead'}`)
+    ok(at(ld) < at(st2), 'the read stays ahead of its first reader')
+  }
+})
+
+// three's multiplyMatrices with the result one of the factors, or sharing a factor's
+// elements: each row's reads, moved down to the row's stores, must still read the
+// factor before the row writes over it. (Every case answers what Node answers.)
+const MULS = `class M {
+  constructor() { this.e = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  ${MUL4}
+}
+const nan = new Float64Array(new BigUint64Array([0x7FF8000200000000n, 0x7FFC000100000010n]).buffer)
+const make = (k) => { const m = new M(); for (let j = 0; j < 16; j++) m.e[j] = ((k * 16 + j) * 7 % 11) - 5 + j / 8; return m }
+const sum = (m) => { let s = 0; for (let j = 0; j < 16; j++) s = s * 3 + m.e[j]; return s }
+export let f = (c) => {
+  const a = make(1), b = make(2), d = make(3)
+  if (c === 0) a.mul(a, b)
+  else if (c === 1) a.mul(b, a)
+  else if (c === 2) a.mul(a, a)
+  else if (c === 3) { d.e = a.e; d.mul(a, b) }
+  else if (c === 4) { d.e = b.e; a.mul(d, b); d.mul(d, a) }
+  else if (c === 5) { a.e[5] = nan[0]; b.e[2] = nan[1]; d.mul(a, b); return sum(d) + (d.e[0] === d.e[0] ? 1 : 0) }
+  else if (c === 6) { const ms = [a, b]; ms[1].mul(ms[c - 6], ms[0]) }
+  else if (c === 7) { const ms = [a]; d.mul(ms[1], b) }
+  else d.mul(a, b)
+  return sum(a) + 3 * sum(b) + 5 * sum(d)
+}
+export let g = (n) => {
+  const ms = []
+  for (let i = 0; i < 8; i++) ms.push(make(i))
+  let s = 0
+  for (let k = 0; k < n; k++) for (let i = 1; i < 8; i++) { ms[i].mul((i & 3) === 0 ? ms[0] : ms[i - 1], ms[(i * 5) & 7]); s += ms[i].e[(i + k) & 15] / 64 }
+  return s
+}
+// elements the host made: an array of no cell the program knows
+export let k = (arr) => { const a = new M(), d = make(4); a.e = arr; a.mul(a, d); d.mul(a, a); return sum(a) + 3 * sum(d) }
+`
+// (the product alone, of matrices whose elements are numbers the summary bounds: no NaN of any bits to canonicalize)
+const MULH = `class M {
+  constructor() { this.e = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  ${MUL4}
+}
+const make = (k) => { const m = new M(); for (let j = 0; j < 16; j++) m.e[j] = (k * 16 + j) % 11 - 5; return m }
+export let h = (i) => { const p = make(i), q = make(i + 1), r = make(i + 2); r.mul(p, q); return r.e[0] + r.e[5] + r.e[10] * 3 + r.e[15] * 7 }`
+
+test('alias: a product read row by row answers what Node answers when the result is a factor', () => {
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    for (let c = 0; c <= 8; c++) {
+      if (c === 7) { let t = 0; try { run(MULS, { optimize }).f(7) } catch (e) { t = e instanceof TypeError ? 1 : 2 } is(t, 1, `a missing factor throws at ${optimize}`); continue }
+      agree(MULS, 'f', [c], { optimize }, `case ${c} at ${optimize}`)
+    }
+    agree(MULS, 'g', [5], { optimize }, `the chain at ${optimize}`)
+    const host = () => Array.from({ length: 16 }, (_, j) => j % 5 - 2 + j / 4)
+    is(run(MULS, { optimize }).k(host()), oracle(MULS).k(host()), `a host's array at ${optimize}`)
+  }
+  // the straight product at the speed tier: the reads of rows 2 to 4 come after the stores of
+  // the rows before them, twelve reads more between the function's stores than without the pass
+  const between = (t) => { const s = t.indexOf('f64.store'), e = t.lastIndexOf('f64.store'); return (t.slice(s, e).match(/f64\.load/g) || []).length }
+  if (!belowOpt(3)) {
+    for (let i = 0; i < 3; i++) agree(MULH, 'h', [i], { optimize: 'speed' }, `the product of ${i}`)
+    const on = funcWat(wat(MULH, { optimize: 'speed' }), 'h'), off = funcWat(wat(MULH, { optimize: { level: 'speed', earlyStores: false } }), 'h')
+    ok(between(on) >= between(off) + 12, `the reads of rows 2 to 4 follow the stores before them (${between(on)} reads between the stores, ${between(off)} without the pass)`)
+  }
+})

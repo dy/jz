@@ -8,7 +8,11 @@
  *     (the class of the constructions a value may come from: src/summary). Arrays of
  *     two cells are two allocations, so their elements never overlap: an array of
  *     Numbers and an array of the objects that hold it, two arrays of Numbers made at
- *     two literals.
+ *     two literals. `e<cell>@<k>`: element `k`, a literal index. Two arrays of one cell
+ *     are one array or two allocations, each element an eight-byte cell of its own array
+ *     (src/abi/array.js taggedLinear), so elements of two literal indices never overlap
+ *     either: `te[0] = …` leaves `ae[4]` alone whether `te` is `ae` or not (three.js's
+ *     `multiplyMatrices(a, b)`, which `this.multiplyMatrices(this, m)` calls in place).
  *   - `f<slot>:<sid,…>`: field `slot` of an object of one of the layouts `sid,…`. An
  *     object keeps one layout and its fields keep their slots for its life, so two
  *     fields share bytes only at one slot of one object: the same slot, and a layout
@@ -33,13 +37,22 @@ import { ctx } from '../ctx.js'
 
 const isArr = Array.isArray
 
-/** Mark `node`, an element load or store, with the cell of the array `arr` reads; returns `node`. */
-export const markElem = (node, arr) => {
+/** Mark `node`, an element load or store, with the cell of the array `arr` reads and, where
+ *  `at` (the index the carrier's address took: a JS integer or an IR node) is a literal, the
+ *  element's index; returns `node`. */
+export const markElem = (node, arr, at = null) => {
   if (!isArr(node) || arr == null) return node
   let cell = null
   try { cell = ctx.summary?.at?.(ctx.func.current)?.arrayCellOf(arr) } catch { cell = null }
-  if (cell != null) node.mem = 'e' + cell
+  if (cell == null) return node
+  const k = literalIndex(at)
+  node.mem = 'e' + cell + (k == null ? '' : '@' + k)
   return node
+}
+// (an index that is a literal: a JS integer, or `(i32.const k)`; k at or past 0)
+const literalIndex = (at) => {
+  const v = typeof at === 'number' ? at : isArr(at) && at[0] === 'i32.const' && at.length === 2 ? Number(at[1]) : NaN
+  return Number.isInteger(v) && v >= 0 && v <= 0x7fffffff ? v : null
 }
 
 /** Mark `node`, the load of an array's length word; returns `node`. */

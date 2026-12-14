@@ -1370,10 +1370,10 @@ export default (ctx) => {
         ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', receiver]]],
         ['if', ['i32.eq', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 4]]], ['i32.const', -1]],
           ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
-        inBounds ? arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr), holeFree)
+        inBounds ? arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)
         : ['if', ['result', 'f64'],
           ['i32.lt_u', ['local.get', `$${ix}`], ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]],
-          ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr), holeFree)],
+          ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)],
           ['else', undefExpr()]]]
       return ['block', ['result', 'f64'],
         ['local.set', `$${ix}`, index],
@@ -1385,7 +1385,7 @@ export default (ctx) => {
               ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
             ['if', ['result', 'f64'],
               ['i32.lt_u', ['local.get', `$${ix}`], ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]],
-              ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr), holeFree)],
+              ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)],
               ['else', undefExpr()]]],
           ['else', slow(['local.get', `$${ix}`])]]]
     }
@@ -1622,7 +1622,7 @@ export default (ctx) => {
         const index = vi(), baseI32 = tempI32('ab')
         const load = markElem(ctx.abi.array.ops.load(
           ['local.tee', `$${baseI32}`, arrBase()],
-          index), arr)
+          index), arr, index)
         const rd = typed(value(load), 'f64')
         // The local holding the key, for a call through the element: a table
         // whose elements never change dispatches on it (optimize/devirt.js).
@@ -1657,7 +1657,7 @@ export default (ctx) => {
         // a loop that writes no header hoists each as an invariant of its own
         // (optimize/licm.js), where a temp shared between them would keep the
         // length load inside; watr's value numbering merges what stays.
-        const load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${idxI32}`]), arr)
+        const load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${idxI32}`]), arr, index)
         // (the numbers every element is, where the summary bounds them: Numbers alone, no hole)
         const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
         // An array that keeps raw Numbers (compile/numeric-arrays.js) holds a NaN of any

@@ -225,7 +225,7 @@ function storeFixedElement(arr, index, valueExpr, nullable) {
     ...(recv ? [['local.set', `$${recv}`, asF64(emit(arr))], ['if', isNullish(ptr), ['then', ['drop', throwTypeErrorIR()]]]] : pin ? [['local.set', `$${pin}`, asF64(emit(arr))]] : []),
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', ptr], ['i64.const', LAYOUT.OFFSET_MASK]]]],
     ...saved,
-    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr),
+    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr, index),
     ['local.get', `$${t}`]])
 }
 
@@ -239,12 +239,12 @@ function storeFilledElement(arr, index, valueExpr) {
   // (an array made at its built length, numeric-arrays.js builtCount: the cell's store alone)
   if (builtCount(arr) != null) return withTemp(valueExpr, t => [
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(arr))], ['i64.const', LAYOUT.OFFSET_MASK]]]],
-    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr),
+    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], index, ['local.get', `$${t}`]), arr, index),
     ['local.get', `$${t}`]])
   return withTemp(valueExpr, t => [
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(arr))], ['i64.const', LAYOUT.OFFSET_MASK]]]],
     ['local.set', `$${at}`, index],
-    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], ['local.get', `$${at}`], ['local.get', `$${t}`]), arr),
+    markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], ['local.get', `$${at}`], ['local.get', `$${t}`]), arr, index),
     ['if', ['i32.ge_u', ['local.get', `$${at}`], ['i32.load', len]],
       ['then', ['i32.store', len, ['i32.add', ['local.get', `$${at}`], ['i32.const', 1]]]]],
     ['local.get', `$${t}`]])

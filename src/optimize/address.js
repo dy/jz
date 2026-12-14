@@ -384,7 +384,12 @@ const layoutsOf = (m) => m.slice(m.indexOf(':') + 1).split(',')
 export const marksMeet = (a, b) => {
   if (a == null || b == null) return true
   if (a[0] !== b[0]) return false
-  if (a[0] === 'e') return a === b
+  if (a[0] === 'e') {
+    // (one cell; two literal indices meet only as one: elements of one array or of two allocations)
+    const ka = a.indexOf('@'), kb = b.indexOf('@')
+    if ((ka < 0 ? a : a.slice(0, ka)) !== (kb < 0 ? b : b.slice(0, kb))) return false
+    return ka < 0 || kb < 0 || a === b
+  }
   if (a.slice(0, a.indexOf(':')) !== b.slice(0, b.indexOf(':'))) return false
   const lb = new Set(layoutsOf(b))
   return layoutsOf(a).some(s => lb.has(s))
