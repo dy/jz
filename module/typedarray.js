@@ -35,7 +35,7 @@ import { runsOnce } from '../src/compile/flow-state.js'
 import { plannedTypedStorageCtor, plannedTypedStorageInfo, plannedTypedPayloadInfo } from '../src/compile/typed-storage-plan.js'
 import { copyReceiverFacts, isSideEffectFree } from '../src/compile/emit/shared.js'
 import { withRefinements } from '../src/compile/flow-types.js'
-import { isNullable } from '../src/summary/kind.js'
+import { isNullable, receiverMayMiss } from '../src/summary/kind.js'
 import { activeBoundsAssumption, activeBoundsFrame } from '../src/type/canonical-bounds.js'
 import { frameNode } from '../src/function.js'
 import { requireReceiverWat, throwCodeName } from './core/error-object.js'
@@ -2856,7 +2856,7 @@ export default (ctx) => {
     if (r == null) return null
     const { et, isView, isBigInt } = r
     const proven = typedIdxProven(arr, i, node)
-    const nullable = !known || isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(arr)) &&
+    const nullable = !known || receiverMayMiss(ctx.summary?.at(ctx.func.current).kindOfExpr(arr)) &&
       !(typeof arr === 'string' && (repOf(arr)?.ptrKind != null || ctx.func.refinements?.get(arr)?.val != null || activeBoundsAssumption(ctx, arr, i)))
     const nestedIndex = Array.isArray(i) && i[0] === '[]'
     const pre = []

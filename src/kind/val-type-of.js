@@ -31,7 +31,7 @@ import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
-import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagsOf } from '../summary/kind.js'
+import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagsOf, onlyMissing } from '../summary/kind.js'
 import { shapeOf, jsonConstString, spreadMergeResolves } from './shape.js'
 import { spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
@@ -300,8 +300,12 @@ VT['[]'] = (args, read) => {
   }
   // (asked of the read itself: a read the summary's walk found inside its array is known
   // by its node, and reads an element whatever number-named properties the array holds)
-  const settled = ctx.summary?.at(ctx.func.current).valOfExpr(read)
+  const view = ctx.summary?.at(ctx.func.current)
+  const settled = view?.valOfExpr(read)
   if (settled != null) return settled
+  // A read the summary finds nothing at (a position its literal left empty, an index past a
+  // fixed length) is undefined: the facts below are of the array's elements, and it reads none.
+  if (view && onlyMissing(view.kindOfExpr(read) ?? 0)) return null
   // Indexed read on a known typed-array receiver, a name or an expression,
   // follows its concrete ctor. If the ctor itself is open (runtime-polymorphic
   // Number vs BigInt storage), retain an unknown kind and let the tagged

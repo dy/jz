@@ -41,6 +41,11 @@ export const tagOf = k => { const m = k & TAGS_NOT_NULL; return m === 0 ? (k & b
 export const paramOf = k => k & UNKNOWN
 /** One non-nullish tag beside presence. ANY itself does not prove a payload. */
 export const isNullable = k => (k & NULL_BITS) !== 0 && (k & TAGS_NOT_NULL) !== 0 && tagOf(k) !== K.ANY
+/** No value at all: what the kind describes is missing wherever it is read (a position its
+ *  literal left empty, an index past a fixed length, `undefined` itself). */
+export const onlyMissing = k => (k & NULL_BITS) !== 0 && (k & TAGS_NOT_NULL) === 0
+/** A receiver of this kind may be missing where it is used: nullable, or missing for sure. */
+export const receiverMayMiss = k => isNullable(k) || onlyMissing(k)
 export const tagsOf = k => k & TAGS
 export const hasTag = (k, tag) => (k & bitOf(tag)) !== 0
 // These primitives contribute no keys to an object spread. Bottom proves nothing.

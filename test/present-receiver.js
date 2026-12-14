@@ -98,10 +98,12 @@ test('present receiver: a row a const names answers its own length, and a missin
 // nothing, and as a receiver throws the TypeError any missing receiver throws, which the program's
 // own handler catches (ECMA-262 13.3.2.1: the member's base goes through RequireObjectCoercible;
 // 13.2.4.1 ArrayAccumulation: an elision adds to the length and defines no element). The array's
-// other elements name a kind (typed arrays, arrays, strings, Maps, closures), which the summary
-// held this read to have no part in: the emitter then took the array's word for it and read the
-// missing value as one of that kind, a float out of memory at its bits, a trap no handler catches,
-// a length of 0. The summary answers such a read as any that may miss (summary/index.js, query.js).
+// other elements name a kind (typed arrays, arrays, strings, Maps, closures), and the summary holds
+// this read to be nothing at all, a kind with no value in it. The emitter asked "may it be missing
+// beside its value" (isNullable), heard no, and took the array's word for the kind: a float out of
+// memory at the missing value's bits, a trap no handler catches, a length of 0, a typed store
+// through it. Such a read has no value kind (kind/val-type-of.js VT['[]']) and is a receiver that
+// may miss (summary/kind.js receiverMayMiss: the member read, the typed element store).
 const EMPTY = `const show = (f) => { try { return String(f()) } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other' } }
   const tf = [new Float32Array(4), , new Float32Array(4)], tp = [new Float32Array(4), new Float32Array(4)]
   const ta = [[1, 2], , [3, 4]], ap = [[1, 2], [3, 4]]
@@ -124,6 +126,69 @@ test('present receiver: a position its literal left empty, an elision or an inde
   for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
     const host = oracle(EMPTY), jz = run(EMPTY, { optimize })
     for (const f of Object.keys(host)) if (f !== 'show') is(jz[f](), host[f](), `${f}() at ${JSON.stringify(optimize)}`)
+  }
+})
+
+// The same read in every other place it is used: a store, a compound store, a loop, an alias, an
+// argument, a method, a pattern, and what tells it from a value (`===`, typeof, String, `??`, JSON).
+const USES = `
+  const tf = [new Float64Array(2), , new Float64Array(2)]
+  const ta = [[1, 2], , [3, 4]]
+  const to = [{ a: 1 }, , { a: 3 }]
+  const tm = [new Map(), , new Map()]
+  const tn = [[[1]], , [[2]]]
+  const two = [new Float64Array(2), new Float64Array(2)]
+  const st = { n: 2 }
+  export const tStore = () => { tf[1][0] = 1; return 1 }
+  export const tStorePast = () => { two[2][0] = 1; return 1 }
+  export const tCompound = () => { tf[1][0] += 1; return 1 }
+  export const tIncr = () => { two[2][0]++; return 1 }
+  export const tLoop = () => { let s = 0; for (let i = 0; i < 2; i++) s += tf[1][i]; return s }
+  export const tLoopN = () => { let s = 0; for (let i = 0; i < st.n; i++) s += two[2][i]; return s }
+  export const tLoopStore = () => { for (let i = 0; i < 2; i++) tf[1][i] = i; return 1 }
+  export const tAlias = () => { const r = tf[1]; return r[0] }
+  export const tAliasPast = () => { const r = two[2]; let s = 0; for (let i = 0; i < 2; i++) s += r[i]; return s }
+  export const tAliasStore = () => { const r = two[2]; r[0] = 5; return 1 }
+  export const tMethod = () => tf[1].fill(1).length
+  export const tSet = () => { two[2].set([1, 2]); return 1 }
+  export const tSub = () => two[2].subarray(0, 1).length
+  export const tBytes = () => tf[1].byteLength
+  export const tIn = () => { let s = 0; for (const x of tf[1]) s += x; return s }
+  export const tSpread = () => [...two[2]].length
+  export const tArg = () => { const f = (r) => r[0]; return f(tf[1]) }
+  export const tArgLen = () => { const f = (r) => r.length; return f(two[2]) }
+  export const aStore = () => { ta[1][0] = 1; return 1 }
+  export const aPush = () => { ta[1].push(1); return 1 }
+  export const aLoop = () => { let s = 0; for (let i = 0; i < 2; i++) s += ta[1][i]; return s }
+  export const aAlias = () => { const r = ta[1]; return r.length }
+  export const aNested = () => tn[1][0][0]
+  export const aNestedStore = () => { tn[1][0][0] = 5; return 1 }
+  export const oStore = () => { to[1].a = 5; return 1 }
+  export const oCompound = () => { to[1].a += 5; return 1 }
+  export const oKeyed = () => to[1]['a']
+  export const oKeyedStore = () => { to[1]['a'] = 2; return 1 }
+  export const oAlias = () => { const r = to[1]; return r.a }
+  export const oDestr = () => { const { a } = to[1]; return a }
+  export const oArg = () => { const f = (r) => r.a; return f(to[1]) }
+  export const oOpt = () => String(to[1]?.a)
+  export const oIn = () => { try { return 'a' in to[1] } catch (e) { throw e } }
+  export const mSet = () => { tm[1].set(1, 2); return 1 }
+  export const mAlias = () => { const m = tm[1]; return m.size }
+  export const eq = () => tf[1] === undefined
+  export const typ = () => typeof tf[1] + typeof ta[1] + typeof to[1] + typeof two[2]
+  export const str = () => String(tf[1]) + String(two[2]) + String(to[1])
+  export const nul = () => (tf[1] ?? 'none') + (two[2] ?? 'none')
+  export const truthy = () => (tf[1] ? 1 : 0) + (to[1] ? 1 : 0)
+  export const inst = () => tf[1] instanceof Float64Array
+  export const isArr = () => Array.isArray(ta[1])
+  export const json = () => JSON.stringify([tf[1], to[1]])`
+
+test('present receiver: a position its literal left empty, stored through, aliased, passed and told from a value', () => {
+  const host = oracle(USES)
+  const answer = (f) => { try { return String(f()) } catch (e) { return e?.constructor?.name } }
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+    const wasm = run(USES, { optimize })
+    for (const f of Object.keys(host)) is(answer(wasm[f]), answer(host[f]), `${f}() at ${JSON.stringify(optimize)}`)
   }
 })
 
