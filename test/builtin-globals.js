@@ -91,6 +91,8 @@ test('builtin globals: a binding named as the module serving a builtin is the bi
 test('builtin globals: a binding of a builtin\'s own name still shadows it beside the others', () => agree([
   ['own parseInt', `let parseInt = (s) => 42\nexport let f = (s) => [parseInt(s), parseFloat(s), isNaN(s)].join('|')`, '7'],
   ['own Math', `let Math = { sqrt: (x) => -x, max: (a, b) => a * b }\nexport let f = (x) => [Math.sqrt(x), Math.max(x, 2)].join('|')`, 16],
+  ['own Math, its constant and constant calls', `let Math = { PI: 3, max: (a, b) => 'own ' + a + b, sqrt: (x) => -x }\nexport let f = (x) => [Math.PI, Math.PI * x, Math.max(3, 4), Math.max(x, 1), Math.sqrt(4)].join('|')`, 16],
+  ['own Number, its constants', `let Number = { MAX_SAFE_INTEGER: 1, EPSILON: 2 }\nexport let f = (x) => Number.MAX_SAFE_INTEGER + Number.EPSILON * x`, 3],
   ['an Error subclass', `class Error2 extends Error { constructor(m) { super(m); this.name = 'Error2' } }\nexport let f = (s) => { try { throw new Error2(s) } catch (e) { return [e instanceof Error2, e instanceof Error, e.name, e.message].join('|') } }`, 'x'],
   ['a held parseInt', `const P = parseInt\nexport let f = (s) => P(s, 8)`, '17'],
 ], SWEEP))

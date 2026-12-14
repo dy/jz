@@ -425,15 +425,12 @@ const NUMBER_CONST = {
   EPSILON: Number.EPSILON, MAX_VALUE: Number.MAX_VALUE, MIN_VALUE: Number.MIN_VALUE,
   POSITIVE_INFINITY: Infinity, NEGATIVE_INFINITY: -Infinity, NaN: NaN,
 }
-// prepare resolves `Math.X` to a bare `'math.X'` STRING (both a niladic-call target
-// `['()','math.sqrt',args]` and, for the no-arg constants, a plain value reference
-// `'math.PI'` with no wrapping `()` at all) whenever it runs through the full host
-// pipeline's jzify/autoload service wiring — `['.', 'Math', 'X']` only survives on a
-// bare prepare() call with no services injected. Recognize both shapes.
+// prepare resolves the builtin `Math.X` to its key, the bare `'math.X'` STRING (both a
+// call target `['()','math.sqrt',args]` and, for the no-arg constants, a plain value
+// reference `'math.PI'`). A `['.', 'Math', 'X']` it leaves is a member of the program's
+// own `Math` (`let Math = { PI: 3 }`), never the builtin's.
 function mathCalleeName(callee) {
-  if (Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Math' && typeof callee[2] === 'string') return callee[2]
-  if (typeof callee === 'string' && callee.startsWith('math.')) return callee.slice(5)
-  return null
+  return typeof callee === 'string' && callee.startsWith('math.') ? callee.slice(5) : null
 }
 // sqrt/abs/floor/ceil/trunc: IEEE754-mandated correctly-rounded in both JS and wasm.
 // round/sign/fround: jz's WAT is deliberately engineered to reproduce these exact host
@@ -644,8 +641,7 @@ function evalConst(node, env, state) {
     return (other && other.t === picked.t) ? picked : null
   }
   if (op === '.' || op === '?.') {
-    if (node[1] === 'Math' && typeof node[2] === 'string' && MATH_CONST[node[2]] !== undefined) return numResult(MATH_CONST[node[2]])
-    if (node[1] === 'Number' && typeof node[2] === 'string' && NUMBER_CONST[node[2]] !== undefined) return numResult(NUMBER_CONST[node[2]])
+    // (a builtin's constant is its key, `'math.PI'`, above: a member read here is the program's)
     const recv = evalConst(node[1], env, state)
     if (recv && recv.t === 'str' && node[2] === 'length') return numResult(recv.v.length)
     return null
