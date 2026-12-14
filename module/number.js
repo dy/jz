@@ -601,6 +601,8 @@ export default (ctx) => {
   ctx.core.stdlib['__radix_str'] = `(func $__radix_str (param $val i64) (param $radix i32) (result f64)
     (local $buf i32) (local $pos i32) (local $neg i32) (local $mag i64) (local $r i64)
     (local $dg i32) (local $i i32) (local $j i32) (local $tmp i32)
+    (if (i32.gt_u (i32.sub (local.get $radix) (i32.const 2)) (i32.const 34))
+      (then (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.NUMBER_RADIX)}))) (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.NUMBER_RADIX)}))))
     (local.set $buf (call $__alloc (i32.const 144)))
     (local.set $r (i64.extend_i32_s (local.get $radix)))
     (if (i64.eqz (local.get $val))
@@ -2378,6 +2380,11 @@ export default (ctx) => {
   // === Instance method emitters ===
 
   const ftoaDefault = (v) => typed(['call', '$__ftoa', v, ['i32.const', 0], ['i32.const', 0]], 'f64')
+  // A radix is ToIntegerOrInfinity of its argument, tested against [2, 36] by the kernel
+  // (21.1.3.6 step 4, 21.2.3.3 step 4): the word it is tested as saturates, where a wrapped
+  // one (2^32 + 16) passed for the radix it wrapped to.
+  const radixIR = (node, v) => ['i32.trunc_sat_f64_s', asF64(toNumF64(node, v))]
+  const radixWord = (r) => r >= 2 && r < 37 ? Math.trunc(r) : 0
   reg('.number:toString', ['__ftoa', '__num_radix'], (n, radix) => {
     const v = asF64(emit(n))
     if (radix == null) return ftoaDefault(v)
@@ -2385,11 +2392,11 @@ export default (ctx) => {
     // Constant radix folds the 10-vs-other choice at compile time; radix 10 keeps
     // __ftoa's shortest-repr (the radix loop would emit float-noise tail digits).
     if (Array.isArray(rv) && rv[0] === 'f64.const' && typeof rv[1] === 'number')
-      return rv[1] === 10 ? ftoaDefault(v) : typed(['call', '$__num_radix', v, ['i32.const', rv[1] | 0]], 'f64')
+      return rv[1] === 10 ? ftoaDefault(v) : typed(['call', '$__num_radix', v, ['i32.const', radixWord(rv[1])]], 'f64')
     const vt = temp('rv'), rt = tempI32('rr')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${vt}`, v],
-      ['local.set', `$${rt}`, asI32(rv)],
+      ['local.set', `$${rt}`, radixIR(radix, rv)],
       ['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${rt}`], ['i32.const', 10]],
         ['then', ftoaDefault(['local.get', `$${vt}`])],
         ['else', ['call', '$__num_radix', ['local.get', `$${vt}`], ['local.get', `$${rt}`]]]]], 'f64')
@@ -2400,7 +2407,7 @@ export default (ctx) => {
 
   // BigInt.prototype.toString(radix) — i64-exact, default radix 10.
   reg('.bigint:toString', ['__radix_str'], (n, radix) =>
-    typed(['call', '$__radix_str', readI64(n, emit(n)), radix == null ? ['i32.const', 10] : asI32(emit(radix))], 'f64'))
+    typed(['call', '$__radix_str', readI64(n, emit(n)), radix == null || isUndefinedLiteral(radix) ? ['i32.const', 10] : radixIR(radix, emit(radix))], 'f64'))
 
   // ToIntegerOrInfinity of a digits argument, or the default when absent.
   const digitsArg = (d, dflt) => d == null || isUndefinedLiteral(d) ? ['i32.const', dflt]
@@ -2411,6 +2418,19 @@ export default (ctx) => {
           ['f64.lt', ['f64.abs', ['local.get', onlyFinite]], ['f64.const', 'inf']]]
       : ['i32.gt_u', ['local.get', `$${f}`], ['i32.const', 100]],
     ['then', ['drop', throwCodeIR(code)]]]
+  // toExponential's digits: the kernel reads -1 as the digits the value needs, an absent or
+  // undefined argument's (21.1.3.2 step 10.b). A present one is range-tested first, so a -1
+  // of its own is the RangeError it is and never the kernel's sign.
+  const expDigits = (d, f, v) => {
+    if (d == null || isUndefinedLiteral(d)) return [['local.set', `$${f}`, ['i32.const', -1]]]
+    const check = rangeCheck(f, ERR.TO_EXPONENTIAL_DIGITS, `$${v}`)
+    if (valTypeOf(d) === VAL.NUMBER && !censusMaybeUndefined(d)) return [['local.set', `$${f}`, digitsArg(d, -1)], check]
+    const dv = temp('ted'), get = typed(['local.get', `$${dv}`], 'f64')
+    return [['local.set', `$${dv}`, storedValue(d)],
+      ['if', ['i64.eq', asI64(get), ['i64.const', UNDEF_NAN]],
+        ['then', ['local.set', `$${f}`, ['i32.const', -1]]],
+        ['else', ['local.set', `$${f}`, ['i32.trunc_sat_f64_s', asF64(toNumF64(dv, get))]], check]]]
+  }
   // toFixed checks its digits before the receiver's finiteness; the other two after (21.1.3.x).
   reg('.number:toFixed', ['__fmt_fixed'], (n, d) => {
     const v = temp('tfv'), f = tempI32('tff')
@@ -2424,9 +2444,7 @@ export default (ctx) => {
     const v = temp('tev'), f = tempI32('tef')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${v}`, asF64(emit(n))],
-      ['local.set', `$${f}`, digitsArg(d, -1)],
-      ['if', ['i32.ne', ['local.get', `$${f}`], ['i32.const', -1]],
-        ['then', rangeCheck(f, ERR.TO_EXPONENTIAL_DIGITS, `$${v}`)]],
+      ...expDigits(d, f, v),
       ['call', '$__fmt_exp', ['local.get', `$${v}`], ['local.get', `$${f}`]]], 'f64')
   })
   reg('.number:toPrecision', ['__fmt_prec', '__ftoa'], (n, p) => {

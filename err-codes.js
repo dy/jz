@@ -112,6 +112,9 @@ export const ERR = {
   TO_EXPONENTIAL_DIGITS: 226,  // Number.prototype.toExponential — digits outside [0, 100]
   TO_PRECISION_DIGITS: 227,    // Number.prototype.toPrecision — precision outside [1, 100]
   SYMBOL_EXHAUSTED: 228,       // Symbol() past the identity space
+  REPEAT_COUNT: 229,           // String.prototype.repeat: a negative count or Infinity
+  STRING_LENGTH: 230,          // a string longer than a string holds
+  TYPED_LENGTH: 231,           // new TypedArray(n): n negative, or its bytes past what the memory addresses
 
   // ── 3xx SyntaxError/URIError-class ───────────────────────────────────────
   JSON_PARSE_SYNTAX: 300,      // JSON.parse — malformed input
@@ -211,6 +214,9 @@ export const ERR_INFO = {
   [ERR.TO_EXPONENTIAL_DIGITS]: { name: 'RangeError', message: 'toExponential() argument must be between 0 and 100' },
   [ERR.TO_PRECISION_DIGITS]: { name: 'RangeError', message: 'toPrecision() argument must be between 1 and 100' },
   [ERR.SYMBOL_EXHAUSTED]: { name: 'RangeError', message: 'Symbol identity space exhausted' },
+  [ERR.REPEAT_COUNT]: { name: 'RangeError', message: 'Invalid count value' },
+  [ERR.STRING_LENGTH]: { name: 'RangeError', message: 'Invalid string length' },
+  [ERR.TYPED_LENGTH]: { name: 'RangeError', message: 'Invalid typed array length' },
   [ERR.FS_RANGE]: { name: 'RangeError', message: 'The value of "offset" or "length" is out of range' },
   [ERR.BUFFER_MAX_LENGTH]: { name: 'RangeError', message: 'Invalid array buffer max length' },
   [ERR.BUFFER_RESIZE_LENGTH]: { name: 'RangeError', message: 'ArrayBuffer.prototype.resize: Invalid length parameter' },

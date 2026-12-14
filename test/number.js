@@ -830,3 +830,29 @@ test('Number schema dispatch fast paths preserve the generic carrier contract', 
       }
   }
 })
+
+// A radix and a digit count are ToIntegerOrInfinity of their arguments, tested against their
+// ranges as the integers they are (ECMA-262 21.1.3.6 step 4, 21.2.3.3 step 4: a radix outside
+// [2, 36] is a RangeError; 21.1.3.2 step 7: fraction digits outside [0, 100] are one). The
+// radix was a word before the test: 2^32 + 16 passed for 16. A BigInt's was not tested at
+// all: 37 gave digits past `z`, 1 wrote past its buffer, 0 divided by it. toExponential read
+// a -1 of the program's as its own sign for an absent argument.
+test('Number: a radix and a digit count are tested before they are words', () => {
+  const src = `const tryIt = (f) => { try { return 'ok ' + f() } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other' } }
+    export let num = (r) => tryIt(() => (255).toString(r))
+    export let frac = (r) => tryIt(() => (-255.5).toString(r))
+    export let big = (r) => tryIt(() => (255n).toString(r))
+    export let exp = (d) => tryIt(() => (1.5).toExponential(d))
+    export let lit = () => [tryIt(() => (255).toString(4294967298)), tryIt(() => (255).toString(1)), tryIt(() => (255).toString(2.9)), tryIt(() => (255n).toString(4294967298)), tryIt(() => (255n).toString(0)), tryIt(() => (255n).toString(36)), tryIt(() => (255n).toString()), tryIt(() => (1.5).toExponential(-1)), tryIt(() => (1.5).toExponential())].join()
+    const e = (x, d) => tryIt(() => x.toExponential(d))
+    export let absent = () => [e(1.5), e(1.5, undefined), e(1.5, 0), e(1.5, 3), e(1.5, -1), e(Infinity, -1), e(NaN, 101)].join()`
+  const host = oracle(src)
+  const args = [-1, 0, 1, 2, 2.9, 10, 16, 36, 36.9, 37, NaN, 2 ** 31, 2 ** 32, 2 ** 32 + 2, 2 ** 32 + 16, 2 ** 53, Infinity, -Infinity, -(2 ** 32) + 16]
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const r of args) for (const k of ['num', 'frac', 'big']) is(mod[k](r), host[k](r), `${k}(${r}) O${optimize}`)
+    for (const d of [-1, -0.5, 0, 1, 20, 100, 100.9, 101, NaN, 2 ** 32, 2 ** 32 + 2, Infinity, -Infinity]) is(mod.exp(d), host.exp(d), `exp(${d}) O${optimize}`)
+    is(mod.lit(), host.lit(), `literal arguments O${optimize}`)
+    is(mod.absent(), host.absent(), `an absent or undefined digit count O${optimize}`)
+  }
+})

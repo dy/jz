@@ -1762,3 +1762,46 @@ test('strings: repeat counts by the Number of its argument', () => {
   const host = oracle(src)
   for (const optimize of levels(0, 1, 2, 'size')) for (const k of [0, 1, 3]) is(jz(src, { optimize }).exports.f(k), host.f(k), `O${optimize}: k = ${k}`)
 })
+
+// repeat's count is ToIntegerOrInfinity of its argument: a negative one or Infinity is a
+// RangeError (ECMA-262 22.1.3.19 step 4), a NaN is 0, a fraction truncates toward zero. The
+// count was a word before it was tested: -1 and Infinity made a string of length -2 over
+// two units of storage, 2^32 and 2^53 the empty string. A count past what any engine's
+// string holds is a RangeError here as in Node (an implementation's limit, not 22.1.3.19's).
+test('strings: repeat tests its count before the count is a word', () => {
+  const src = `const tryIt = (f) => { try { const s = f(); return s.length + ':' + s.slice(0, 6) } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other' } }
+    export let f = (n) => tryIt(() => 'ab'.repeat(n))
+    export let g = (n) => tryIt(() => ''.repeat(n))
+    export let h = (s, n) => tryIt(() => s.repeat(n))`
+  const host = oracle(src)
+  const counts = [-1, -0.5, -0, 0, 0.9, 1, 2.5, 3, NaN, Infinity, -Infinity, 2 ** 31, 2 ** 32, 2 ** 32 + 1, 2 ** 53, -(2 ** 32), 1e300]
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const n of counts) {
+      is(mod.f(n), host.f(n), `'ab'.repeat(${n}) O${optimize}`)
+      if (n !== 2 ** 31) is(mod.h('abc', n), host.h('abc', n), `a string's repeat(${n}) O${optimize}`)
+    }
+    // the empty string repeats to itself whatever the count, a RangeError apart
+    for (const n of [-1, 0, 3, 2 ** 32, 2 ** 53, Infinity]) is(mod.g(n), host.g(n), `''.repeat(${n}) O${optimize}`)
+  }
+})
+
+// padStart and padEnd build a string of the target length: one past what a string holds is a
+// RangeError (Node's "Invalid string length"; ECMA-262 22.1.3.17.1 StringPad names no limit,
+// an implementation's applies), where the kernel trapped. A target no longer than the
+// receiver, or an empty filler, returns the receiver whatever the target.
+test('strings: a pad past what a string holds is a RangeError the program catches', () => {
+  const src = `const tryIt = (f) => { try { const s = f(); return s.length + ':' + s.slice(0, 6) } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other' } }
+    export let start = (n) => tryIt(() => 'ab'.padStart(n, 'xy'))
+    export let end = (n) => tryIt(() => 'ab'.padEnd(n))
+    export let none = (n) => tryIt(() => 'ab'.padEnd(n, ''))
+    export let any = (s, n, p) => tryIt(() => s.padStart(n, p))`
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const n of [-1, 0, 1, 2, 5, 5.9, NaN, 2 ** 31, 2 ** 32, 2 ** 32 + 5, 2 ** 53, Infinity, -Infinity]) {
+      for (const k of ['start', 'end', 'none']) is(mod[k](n), host[k](n), `${k}(${n}) O${optimize}`)
+      is(mod.any('abc', n, '-'), host.any('abc', n, '-'), `any('abc', ${n}) O${optimize}`)
+    }
+  }
+})

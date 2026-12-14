@@ -169,3 +169,25 @@ test('typed length: a bus beside one of another count keeps its channels', () =>
     }
   }
 })
+
+// new T(length): the length is ToIndex of the argument (ECMA-262 23.2.5.1.1 step 6.b by way
+// of 23.2.5.1.6 AllocateTypedArray; 7.1.22): a RangeError for a negative one, for Infinity
+// and past 2^53 - 1; a NaN is 0 and a fraction truncates. The guard of the count was a trap,
+// which no `catch` of the program sees. The lengths here are those every engine answers
+// alike: a count whose bytes one memory holds and another does not is not among them.
+test('typed length: a length no array has is a RangeError the program catches', () => {
+  const src = `const tryIt = (f) => { try { return 'ok ' + f() } catch (e) { return e instanceof RangeError ? 'RangeError' : 'other' } }
+    export let f32 = (n) => tryIt(() => new Float32Array(n).length)
+    export let u8 = (n) => tryIt(() => new Uint8Array(n).length)
+    export let f64 = (n) => tryIt(() => new Float64Array(n).length)
+    export let i16 = (n) => tryIt(() => { const a = new Int16Array(n); return a.length + ':' + a.byteLength })
+    export let lit = () => [tryIt(() => new Float32Array(-1).length), tryIt(() => new Uint8Array(-3).length), tryIt(() => new Float64Array(2 ** 53).length), tryIt(() => new Float32Array(Infinity).length)].join()
+    export let after = (n) => { let a = null; try { a = new Float32Array(n) } catch (e) { a = new Float32Array(2) } a[1] = 5; return a.length + a[1] }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const n of [-1, -0.5, 0, 0.9, 3, 2.5, NaN, -(2 ** 31), -(2 ** 32) - 1, 2 ** 53, 2 ** 60, Infinity, -Infinity])
+      for (const k of ['f32', 'u8', 'f64', 'i16', 'after']) is(mod[k](n), host[k](n), `${k}(${n}) O${optimize}`)
+    is(mod.lit(), host.lit(), `literal lengths O${optimize}`)
+  }
+})

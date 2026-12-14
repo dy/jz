@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { strHashLiteral, durableLenLogIR } from './collection.js'
@@ -94,10 +94,13 @@ import { nonNegIntLiteral, int32 } from '../src/static.js'
 const STATIC_TYPED_MAX_BYTES = 65536
 // The largest element count a typed array of `shift` may have: its byte count
 // stays an i32 the allocator can add without wrapping (module/core.js __alloc).
-// An unsigned compare rejects a negative count in the same instruction.
+// An unsigned compare rejects a negative count in the same instruction. A count
+// the guard rejects is a RangeError: ToIndex's for a negative one (ECMA-262
+// 7.1.22, 23.2.5.1.1), an allocation's for bytes the memory cannot address.
 const MAX_TYPED_BYTES = 0x7FFFFFF8
+const typedLenThrow = () => ['drop', throwCodeCall(ERR.TYPED_LENGTH)]
 const typedLenGuard = (lenLocal, shift) =>
-  ['if', ['i32.ge_u', ['local.get', `$${lenLocal}`], ['i32.const', MAX_TYPED_BYTES >>> shift]], ['then', ['unreachable']]]
+  ['if', ['i32.ge_u', ['local.get', `$${lenLocal}`], ['i32.const', MAX_TYPED_BYTES >>> shift]], ['then', typedLenThrow()]]
 const staticStorageLen = (ctx, lenExpr) => {
   if (!runsOnce() || ctx.memory.shared) return null
   return nonNegIntLiteral(lenExpr)
@@ -758,8 +761,8 @@ export default (ctx) => {
       if (srcType == null && fromArrayOf.has(name)) return runtimeSource(lenExpr)
       // Normal: allocate fresh typed array (lenExpr is numeric size). Header stores byteLen.
       // The size is ToIndex: NaN is 0, a fraction truncates, and a negative or a
-      // byte count past the heap's i32 span traps (JS: a RangeError), where the
-      // shifted count would otherwise wrap into a short or corrupt allocation.
+      // byte count past the heap's i32 span is a RangeError (typedLenGuard), where
+      // the shifted count would otherwise wrap into a short or corrupt allocation.
       const shift = SHIFT[elemType]
       const staticLen = staticStorageLen(ctx, lenExpr)
       const staticBytes = staticLen == null ? null : staticLen * (2 ** shift)
@@ -774,7 +777,7 @@ export default (ctx) => {
       const known = lenIR[0] === 'i32.const' && typeof lenIR[1] === 'number' ? lenIR[1] >>> 0 : null
       return typed(['block', ['result', 'f64'],
         ['local.set', `$${lenL}`, lenIR],
-        ...(known == null ? [typedLenGuard(lenL, shift)] : known >= MAX_TYPED_BYTES >>> shift ? [['unreachable']] : []),
+        ...(known == null ? [typedLenGuard(lenL, shift)] : known >= MAX_TYPED_BYTES >>> shift ? [typedLenThrow()] : []),
         out.init,
         out.ptr], 'f64')
     }

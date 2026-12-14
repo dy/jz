@@ -32,6 +32,7 @@ import { ctx, inc, PTR, LAYOUT, err, declGlobal } from '../src/ctx.js'
 import { dataAlign, dataPush, dataLen, dataRecord, strPoolPush } from '../src/static-data.js'
 import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, STR_INTERN_BIT, STR_HCACHE_BIT, i64Hex } from '../layout.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
+import { throwCodeName } from './core/error-object.js'
 import { stringBytes, stringHash } from '../src/string-data.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { registerUri } from './string/uri.js'
@@ -54,6 +55,13 @@ const SSO_SLICE_I64 = '0x' + (LAYOUT.SSO_BIT | LAYOUT.SLICE_BIT).toString(16) + 
 // ≥0x80 falls back to a heap string. The 7-bit-uniform layout makes equal short strings
 // content-bit-equal (so `op === 'tag'` is a bare i64.eq) and never touches memory.
 const MAX_SSO = LAYOUT.MAX_SSO
+// The most units a heap string holds: its bytes (two a unit, past the length word) stay an
+// i32 the allocator adds without wrapping.
+const MAX_STR_UNITS = 0x3FFFFFF8
+// A coded error (err-codes.js) thrown from a kernel's text by its shared thrower, which the
+// kernel names among its dependencies.
+const thrower = (code) => throwCodeName(ctx, code)
+const throwWat = (code) => `(call $${thrower(code)}) (unreachable)`
 const SSO_LEN_SHIFT = 10  // length occupies aux bits 10-12 (= payload bits 42-44)
 const SSO_CHAR_MASK = '0x3ffffffffff'  // payload bits 0-41: the 6 × 7-bit char lanes
 // JS: ASCII string → { aux, offset }, or null when ineligible (too long / non-ASCII).
@@ -205,7 +213,7 @@ export default (ctx) => {
     __str_trim: ['__str_slice', '__str_length', '__char_at', '__strws'],
     __str_trimStart: ['__str_slice', '__str_length', '__char_at', '__strws'],
     __str_trimEnd: ['__str_slice', '__str_length', '__char_at', '__strws'],
-    __str_repeat: ['__str_length', '__str_copy', '__alloc', '__sso_norm'],
+    __str_repeat: () => ['__str_length', '__str_copy', '__alloc', '__sso_norm', thrower(ERR.REPEAT_COUNT), thrower(ERR.STRING_LENGTH)],
     __str_replace: ['__str_indexof', '__str_slice', '__str_concat'],
     __str_replaceall: ['__str_indexof', '__str_slice', '__str_concat', '__str_length'],
     __str_subst: ['__str_length', '__char_at', '__str_slice', '__str_concat', '__str_eq', '__len', '__ptr_offset'],
@@ -224,7 +232,7 @@ export default (ctx) => {
     __str_substr: ['__str_length', '__str_slice'],
     __str_substr_eq: ['__str_length', '__str_range_eq'],
     __str_slice_eq: ['__str_length', '__str_range_eq', '__clamp_idx'],  // body-calls __clamp_idx; declare it (self-compile auto-scan unreliable — test/self-compile-includes.js)
-    __str_pad: ['__str_length', '__str_copy', '__alloc'],
+    __str_pad: () => ['__str_length', '__str_copy', '__alloc', thrower(ERR.STRING_LENGTH)],
     __str_join: () => ['__to_str', '__str_length', '__str_copy', '__len', '__alloc', '__mkptr', '__sso_norm', '__join_elem',
       representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'],
     __join_elem: ['__is_nullish'],
@@ -1077,11 +1085,21 @@ export default (ctx) => {
 
   // Materialize source bytes once via __str_copy (handles SSO/heap), then memory.copy
   // each subsequent repetition (single bulk op vs len byte stores per copy).
-  wat('__str_repeat', `(func $__str_repeat (param $ptr i64) (param $n i32) (result f64)
-    (local $len i32) (local $total i32) (local $off i32) (local $i i32)
+  // The count is ToIntegerOrInfinity of its Number (a NaN is 0, a fraction truncates): a
+  // negative one or Infinity is a RangeError (ECMA-262 22.1.3.19 step 4), and so is a result
+  // past what a string holds, tested before the product is a word.
+  wat('__str_repeat', () => `(func $__str_repeat (param $ptr i64) (param $c f64) (result f64)
+    (local $n i32) (local $len i32) (local $total i32) (local $off i32) (local $i i32)
+    (if (f64.ne (local.get $c) (local.get $c)) (then (local.set $c (f64.const 0))))
+    (local.set $c (f64.trunc (local.get $c)))
+    (if (i32.or (f64.lt (local.get $c) (f64.const 0)) (f64.eq (local.get $c) (f64.const inf)))
+      (then ${throwWat(ERR.REPEAT_COUNT)}))
     (local.set $len (call $__str_length (local.get $ptr)))
-    (if (i32.or (i32.eqz (local.get $n)) (i32.eqz (local.get $len)))
+    (if (i32.or (f64.eq (local.get $c) (f64.const 0)) (i32.eqz (local.get $len)))
       (then (return (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${LAYOUT.SSO_BIT}) (i32.const 0)))))
+    (if (f64.gt (f64.mul (local.get $c) (f64.convert_i32_u (local.get $len))) (f64.const ${MAX_STR_UNITS}))
+      (then ${throwWat(ERR.STRING_LENGTH)}))
+    (local.set $n (i32.trunc_f64_u (local.get $c)))
     (local.set $total (i32.mul (local.get $len) (local.get $n)))
     (local.set $off (call $__alloc (i32.add (i32.const 4) (i32.shl (local.get $total) (i32.const 1)))))
     (i32.store (local.get $off) (local.get $total))
@@ -1831,7 +1849,7 @@ export default (ctx) => {
 
   // Source string copied via __str_copy (handles SSO/heap with memory.copy where possible).
   // Pad fill loops a single tile of pad bytes — hoist pad dispatch out of the byte loop.
-  wat('__str_pad', `(func $__str_pad (param $str i64) (param $target i32) (param $pad i64) (param $before i32) (result f64)
+  wat('__str_pad', () => `(func $__str_pad (param $str i64) (param $target i32) (param $pad i64) (param $before i32) (result f64)
     (local $slen i32) (local $plen i32) (local $fill i32) (local $off i32) (local $i i32)
     (local $str_off i32) (local $pad_off i32)
     (local $pbits i64) (local $poff i32) (local $psso i32) (local $sp64 i64) (local $sb i32)
@@ -1841,7 +1859,7 @@ export default (ctx) => {
     (local.set $plen (call $__str_length (local.get $pad)))
     (if (i32.eqz (local.get $plen))
       (then (return (f64.reinterpret_i64 (local.get $str)))))
-    (if (i32.gt_u (local.get $target) (i32.const 2147483640)) (then (unreachable)))
+    (if (i32.gt_u (local.get $target) (i32.const ${MAX_STR_UNITS})) (then ${throwWat(ERR.STRING_LENGTH)}))
     (local.set $fill (i32.sub (local.get $target) (local.get $slen)))
     (local.set $off (call $__alloc (i32.add (i32.const 4) (i32.shl (local.get $target) (i32.const 1)))))
     (i32.store (local.get $off) (local.get $target))
@@ -2022,7 +2040,7 @@ export default (ctx) => {
   bind('.trim', method('__str_trim',       'I'))
   bind('.trimStart', method('__str_trimStart',  'I'))
   bind('.trimEnd', method('__str_trimEnd',    'I'))
-  bind('.repeat', method('__str_repeat',     'Ii'))
+  bind('.repeat', method('__str_repeat',     'IN'))
   // Evaluate arguments before converting limit, then separator (even at limit
   // zero). Undefined separates nothing, and limits use ToUint32.
   bind('.split', (str, sep, limit) => {

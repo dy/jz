@@ -218,7 +218,7 @@ export const tag = (handler, deps) => {
   return handler
 }
 
-const cast = { I: asI64, F: asF64, i: asI32 }
+const cast = { I: asI64, F: asF64, N: asF64, i: asI32 }
 
 // 'I' is the boxed-value slot (receivers, collection keys/values) — a boolean
 // crosses it as its TRUE/FALSE atom so identity survives the container round-trip
@@ -229,12 +229,15 @@ const cast = { I: asI64, F: asF64, i: asI32 }
 // the chokepoint here. An ambiguous BOOL∪NUMBER merge (`cond && 1`) passed as
 // an 'I'-sig stdlib arg (any `call()`/`method()` registration) collapsed the
 // same way the 16 named sites did.
-// An 'i' position takes its argument's Number first (`'x'.repeat('3')` is 'xxx'):
-// a string's box is no NaN to the word conversion.
+// An 'i' position takes its argument's Number first (`'ab'.at('1')` is 'b'):
+// a string's box is no NaN to the word conversion. An 'N' position is that Number
+// whole, for a kernel that tests it before it is a word (a count: negative, past
+// a word, infinite), every NaN its zero.
 const coerce = (sig, nodes) =>
   sig.split('').map((c, i) => nodes[i] === undefined ? cast[c](undefExpr()) : c === 'I'
     ? asI64(storedValue(nodes[i]))
-    : c === 'i' ? asI32(toNumF64(nodes[i], emit(nodes[i]), true)) : cast[c](emit(nodes[i])))
+    : c === 'i' ? asI32(toNumF64(nodes[i], emit(nodes[i]), true))
+    : c === 'N' ? asF64(toNumF64(nodes[i], emit(nodes[i]), true)) : cast[c](emit(nodes[i])))
 
 const wrap = (fmt, call) => {
   if (fmt === 'i64') return typed(['f64.reinterpret_i64', call], 'f64')
@@ -262,7 +265,7 @@ export const call = (stdlib, sig, fmt = 'f64') => {
   return h
 }
 
-/** method `(recv, …args) → call($stdlib, …)`. sig: I · F · i per arg. */
+/** method `(recv, …args) → call($stdlib, …)`. sig: I · F · N · i per arg. */
 export const method = (stdlib, sig, ret = 'f64') => {
   const h = emitter([stdlib], (...nodes) => {
     const c = intrinsicCall(stdlib, sig, ret, nodes)
