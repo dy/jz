@@ -813,9 +813,11 @@ const copies = (optimize) => optimize !== 0 && optimize !== 1 && optimize !== 's
 test('call boundary: a function held as a value, called by name, is called as a typed copy of its own', () => {
   for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) for (const [label, [src, name, args]] of Object.entries(heldKernels)) {
     is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${label}, ${optimize}`)
-    if (!copies(optimize)) continue
+    const wat = compile(src, { wat: true, optimize })
+    // (at the size tier a copy was its body twice: three's held Quaternion.slerpFlat, 2,886 bytes of threeanim)
+    if (!copies(optimize)) { ok(!new RegExp(`\\(func \\$${name}\\$own\\b`).test(wat), `${label}, ${optimize}: one body, where the level keeps one`); continue }
     // the caller, and each function of the program it calls, reads nothing as a value of any kind
-    const wat = compile(src, { wat: true, optimize }), seen = new Set(), todo = ['f']
+    const seen = new Set(), todo = ['f']
     while (todo.length) {
       const fn = todo.pop(), text = funcWat(wat, fn)
       ok(!DYN.test(text), `${label}, ${optimize}: ${fn} reads no value of any kind (${text.match(DYN)?.[0]})`)
