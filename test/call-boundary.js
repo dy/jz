@@ -871,7 +871,8 @@ export const through = () => api.g({ x: 1 }) + api.g({ y: 1, x: 2 }, 4) + ':' + 
 export const keep = [depth]
 const tree = { l: { l: null, r: { l: null, r: null } }, r: null }
 export const run = () => depth(tree) + depth(tree.l)
-export const through = () => keep[0](tree) + keep[0](undefined) + keep[0]({ l: tree, r: tree, x: 1 })`, 'depth', [['run'], ['through']]],
+export const through = () => keep[0](tree) + keep[0](undefined) + keep[0]({ l: tree, r: tree, x: 1 })
+export const odd = () => keep[0]({ l: 'abc', r: 7 }) + keep[0]({ l: [1, 2], r: { l: 5, r: { l: 'x' } } }) + keep[0]('str') + keep[0]([{ l: 1 }])`, 'depth', [['run'], ['through'], ['odd']]],
   'a module variable and a member of the function itself': [`let total = 0
 function tally(o) { tally.count++; total += o.v; return total + tally.count }
 tally.count = 0
@@ -893,13 +894,21 @@ export const same = () => self({ k: 1 }) === self({ k: 2 }) && self({ k: 1 })({ 
   'a method of an object literal that reads this': [`const o = { x: 3, get(y) { return this.x + y.v } }
 export const keep = [o.get]
 export const run = (n) => o.get({ v: n }) + o.get({ v: 1 }) + keep[0].call({ x: 5 }, { v: 2 }) + keep[0].call(o, { v: n })`, null, [['run', 2]]],
+  // (its calls pack their arguments, and its copies are specializeFixedRestCalls', one a count: no copy of the worlds)
+  'a rest parameter': [`const total = (p, ...xs) => { let s = p.k; for (const x of xs) s += x * p.k; return s }
+export const keep = [total]
+export const run = (n) => total({ k: 2 }, n, 1) + total({ k: 3 }) + total({ k: 1 }, 1, 2, 3, n)
+export const through = () => keep[0]({ k: 2 }, 4) + keep[0]({ k: 1, z: 0 }, '5') + keep[0]({ k: 3 })`, null, [['run', 2], ['through']], 'total'],
 }
 test('call boundary: a held function\'s value is the open function, whatever calls it', () => {
-  for (const [label, [src, name, calls]] of Object.entries(heldPrograms)) {
+  const copy = (name) => new RegExp(`\\(func \\$${name}\\$(own|host)\\b`)
+  for (const [label, [src, name, calls, one]] of Object.entries(heldPrograms)) {
     // (each program's calls by name reach a copy, which stands as made with nothing spliced. A method of an
     // object literal is a closure, no function a name holds, and `this` outside a method is refused: no copy
     // of a named function reads it)
-    if (name) ok(new RegExp(`\\(func \\$${name}\\$(own|host)\\b`).test(compile(src, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } })), `${label}: the calls by name go to a copy`)
+    const wat = name || one ? compile(src, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } }) : ''
+    if (name) ok(copy(name).test(wat), `${label}: the calls by name go to a copy`)
+    if (one) ok(!copy(one).test(wat), `${label}: ${one} keeps one body`)
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
       const got = jz(src, { optimize }).exports, want = oracle(src)
       for (const [fn, ...args] of calls) is(got[fn](...args), want[fn](...args), `${label}, ${optimize}: ${fn}(${args.join(', ')})`)
