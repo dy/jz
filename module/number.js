@@ -66,8 +66,8 @@ const uintDigitsWat = value => `(if (result i32) (i32.lt_u ${value} (i32.const 1
       (then (i32.const 8))
       (else (select (i32.const 9) (i32.const 10) (i32.lt_u ${value} (i32.const 1000000000)))))))))`
 
-/** In-place UTF-16 reversal of buf[i..j]. __num_radix/__radix_str emit the
- *  least-significant digit first, then flip the run. Caller pre-sets `j` to the last
+/** In-place UTF-16 reversal of buf[i..j]. __radix_str emits the
+ *  least-significant digit first, then flips the run. Caller pre-sets `j` to the last
  *  index and leaves `i` at 0; `tmp` is scratch. Labels $rev/$revl are block-local. */
 const reverseUnitsWat = (buf = '$buf', i = '$i', j = '$j', tmp = '$tmp') =>
   `(block $rev (loop $revl
@@ -626,60 +626,99 @@ export default (ctx) => {
 
   // __num_radix(val: f64, radix: i32) → f64 (NaN-boxed string)
   // Number.prototype.toString(radix) for radix != 10. Non-finite values defer to
-  // __ftoa ("NaN"/"Infinity"/"-Infinity"). Integer part uses exact i64 division
-  // (magnitude bounded by jz's i64 BigInt domain); the fraction multiplies out in
-  // f64, capped at 100 digits (radix fractions are implementation-defined precision).
+  // __ftoa ("NaN"/"Infinity"/"-Infinity"). 21.1.3.6 leaves the digits to the
+  // implementation, "a generalization of Number::toString": these are V8's
+  // (DoubleToRadixCString, src/numbers/conversions.cc), so a program reads what it
+  // reads under Node. The fraction stops at the first digit that tells the value
+  // from its neighbours (delta, half the gap to the next double), rounded to even
+  // with the carry walked back; an integer part divides down in f64 while its
+  // quotient is past 2^53, a zero for each digit the double does not hold, and the
+  // rest divides exactly but for the first step of one still past 2^53.
+  //
+  // The digits grow from a point `mid` of the scratch: the integer's to the left,
+  // the fraction's to the right, each side sized by the value's binary exponent e
+  // (at most e + 1 integer digits, one for the carry, one for the sign; at most
+  // 54 - e fraction digits and the point), 118 bytes for a value under 2^53.
   //
   // Per 21.1.3.6: radix must be an integer in [2, 36] — otherwise RangeError.
   // The check sits at the canonical entry point so the const-radix fold path
   // (which still calls here for any non-10 constant) and the dynamic-radix
   // branch are validated uniformly. `(throw $__jz_err …)` is picked up by
   // ensureThrowRuntime via stdlib scan, so callers do not need to flag throws.
+  const unitAt = (at) => `(i32.add (local.get $buf) (i32.shl ${at} (i32.const 1)))`
+  const digitUnit = (dg) => `(select (i32.add ${dg} (i32.const 48)) (i32.add ${dg} (i32.const 87)) (i32.lt_s ${dg} (i32.const 10)))`
+  const pushLeft = (unit) => `(local.set $ic (i32.sub (local.get $ic) (i32.const 1)))
+          (i32.store16 ${unitAt('(local.get $ic)')} ${unit})`
+  const pushRight = (unit) => `(i32.store16 ${unitAt('(local.get $fc)')} ${unit})
+          (local.set $fc (i32.add (local.get $fc) (i32.const 1)))`
   ctx.core.stdlib['__num_radix'] = `(func $__num_radix (param $val f64) (param $radix i32) (result f64)
-    (local $buf i32) (local $pos i32) (local $neg i32) (local $iv i64) (local $r i64) (local $rf f64)
-    (local $int f64) (local $frac f64) (local $dg i32) (local $i i32) (local $j i32) (local $tmp i32) (local $fn i32)
+    (local $buf i32) (local $e i32) (local $mid i32) (local $ic i32) (local $fc i32) (local $neg i32) (local $dg i32)
+    (local $rf f64) (local $int f64) (local $frac f64) (local $delta f64) (local $q f64) (local $iv i64) (local $r i64)
     (if (i32.or (i32.lt_s (local.get $radix) (i32.const 2)) (i32.gt_s (local.get $radix) (i32.const 36)))
       (then (global.set $__jz_last_err_bits (i64.reinterpret_f64 (f64.const ${errorCodeLiteral(ERR.NUMBER_RADIX)}))) (throw $__jz_err (f64.const ${errorCodeLiteral(ERR.NUMBER_RADIX)}))))
     (if (i32.or (f64.ne (local.get $val) (local.get $val)) (f64.eq (f64.abs (local.get $val)) (f64.const inf)))
       (then (return (call $__ftoa (local.get $val) (i32.const 0) (i32.const 0)))))
-    (local.set $buf (call $__alloc (i32.const 360)))
-    (local.set $r (i64.extend_i32_s (local.get $radix)))
+    (local.set $neg (f64.lt (local.get $val) (f64.const 0)))
+    (local.set $val (f64.abs (local.get $val)))
     (local.set $rf (f64.convert_i32_s (local.get $radix)))
-    (if (f64.lt (local.get $val) (f64.const 0))
-      (then (local.set $neg (i32.const 1)) (local.set $val (f64.neg (local.get $val)))))
+    (local.set $e (i32.sub (i32.wrap_i64 (i64.shr_u (i64.reinterpret_f64 (local.get $val)) (i64.const 52))) (i32.const 1023)))
+    (local.set $mid (i32.add (select (local.get $e) (i32.const 0) (i32.gt_s (local.get $e) (i32.const 0))) (i32.const 3)))
+    (local.set $buf (call $__alloc (i32.shl
+      (i32.add (local.get $mid) (i32.add (select (i32.sub (i32.const 53) (local.get $e)) (i32.const 0) (i32.lt_s (local.get $e) (i32.const 53))) (i32.const 3)))
+      (i32.const 1))))
+    (local.set $ic (local.get $mid))
+    (local.set $fc (local.get $mid))
     (local.set $int (f64.floor (local.get $val)))
     (local.set $frac (f64.sub (local.get $val) (local.get $int)))
-    (local.set $iv (i64.trunc_sat_f64_u (local.get $int)))
-    (if (i64.eqz (local.get $iv))
-      (then (i32.store16 (local.get $buf) (i32.const 48)) (local.set $pos (i32.const 1)))
-      (else
-        (block $ib (loop $il
-          (br_if $ib (i64.eqz (local.get $iv)))
-          (local.set $dg (i32.wrap_i64 (i64.rem_u (local.get $iv) (local.get $r))))
-          (i32.store16 (i32.add (local.get $buf) (i32.shl (local.get $pos) (i32.const 1))) (select (i32.add (local.get $dg) (i32.const 48)) (i32.add (local.get $dg) (i32.const 87)) (i32.lt_s (local.get $dg) (i32.const 10))))
-          (local.set $iv (i64.div_u (local.get $iv) (local.get $r)))
-          (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
-          (br $il)))))
-    (if (local.get $neg)
-      (then (i32.store16 (i32.add (local.get $buf) (i32.shl (local.get $pos) (i32.const 1))) (i32.const 45))
-        (local.set $pos (i32.add (local.get $pos) (i32.const 1)))))
-    (local.set $j (i32.sub (local.get $pos) (i32.const 1)))
-    ${reverseUnitsWat()}
-    (if (f64.gt (local.get $frac) (f64.const 0))
+    ;; half the gap to the next double, the smallest double at least
+    (local.set $delta (f64.max (f64.reinterpret_i64 (i64.const 1))
+      (f64.mul (f64.const 0.5) (f64.sub (f64.reinterpret_i64 (i64.add (i64.reinterpret_f64 (local.get $val)) (i64.const 1))) (local.get $val)))))
+    (if (f64.ge (local.get $frac) (local.get $delta))
       (then
-        (i32.store16 (i32.add (local.get $buf) (i32.shl (local.get $pos) (i32.const 1))) (i32.const 46))
-        (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
+        ${pushRight('(i32.const 46)')}
         (block $fb (loop $fl
-          (br_if $fb (f64.le (local.get $frac) (f64.const 0)))
-          (br_if $fb (i32.ge_s (local.get $fn) (i32.const 100)))
           (local.set $frac (f64.mul (local.get $frac) (local.get $rf)))
-          (local.set $dg (i32.trunc_f64_s (f64.floor (local.get $frac))))
-          (i32.store16 (i32.add (local.get $buf) (i32.shl (local.get $pos) (i32.const 1))) (select (i32.add (local.get $dg) (i32.const 48)) (i32.add (local.get $dg) (i32.const 87)) (i32.lt_s (local.get $dg) (i32.const 10))))
-          (local.set $frac (f64.sub (local.get $frac) (f64.floor (local.get $frac))))
-          (local.set $pos (i32.add (local.get $pos) (i32.const 1)))
-          (local.set $fn (i32.add (local.get $fn) (i32.const 1)))
-          (br $fl)))))
-    (call $__mkstr_scratch (local.get $buf) (local.get $pos)))`
+          (local.set $delta (f64.mul (local.get $delta) (local.get $rf)))
+          (local.set $dg (i32.trunc_f64_s (local.get $frac)))
+          ${pushRight(digitUnit('(local.get $dg)'))}
+          (local.set $frac (f64.sub (local.get $frac) (f64.convert_i32_s (local.get $dg))))
+          (if (i32.or (f64.gt (local.get $frac) (f64.const 0.5))
+                (i32.and (f64.eq (local.get $frac) (f64.const 0.5)) (i32.and (local.get $dg) (i32.const 1))))
+            (then (if (f64.gt (f64.add (local.get $frac) (local.get $delta)) (f64.const 1))
+              (then
+                ;; round up: a digit at its top falls away and the carry moves left, into the integer at the point
+                (loop $bt
+                  (local.set $fc (i32.sub (local.get $fc) (i32.const 1)))
+                  (if (i32.eq (local.get $fc) (local.get $mid))
+                    (then (local.set $int (f64.add (local.get $int) (f64.const 1))) (br $fb)))
+                  (local.set $dg (i32.load16_u ${unitAt('(local.get $fc)')}))
+                  (local.set $dg (i32.add (select (i32.sub (local.get $dg) (i32.const 87)) (i32.sub (local.get $dg) (i32.const 48)) (i32.gt_u (local.get $dg) (i32.const 57))) (i32.const 1)))
+                  (br_if $bt (i32.ge_s (local.get $dg) (local.get $radix)))
+                  ${pushRight(digitUnit('(local.get $dg)'))}
+                  (br $fb))))))
+          (br_if $fl (f64.ge (local.get $frac) (local.get $delta)))))))
+    (block $zb (loop $zl
+      (br_if $zb (f64.lt (local.tee $q (f64.div (local.get $int) (local.get $rf))) (f64.const 9007199254740992)))
+      (local.set $int (local.get $q))
+      ${pushLeft('(i32.const 48)')}
+      (br $zl)))
+    (local.set $r (i64.extend_i32_u (local.get $radix)))
+    ;; an integer still past 2^53 gives its last digit exactly and the rest as the rounded quotient holds them
+    (if (f64.ge (local.get $int) (f64.const 9007199254740992))
+      (then
+        (local.set $dg (i32.wrap_i64 (i64.rem_u (i64.trunc_f64_u (local.get $int)) (local.get $r))))
+        ${pushLeft(digitUnit('(local.get $dg)'))}
+        (local.set $int (f64.div (f64.sub (local.get $int) (f64.convert_i32_s (local.get $dg))) (local.get $rf)))))
+    (local.set $iv (i64.trunc_f64_u (local.get $int)))
+    (loop $il
+      (local.set $dg (i32.wrap_i64 (i64.rem_u (local.get $iv) (local.get $r))))
+      ${pushLeft(digitUnit('(local.get $dg)'))}
+      (local.set $iv (i64.div_u (local.get $iv) (local.get $r)))
+      (br_if $il (i64.ne (local.get $iv) (i64.const 0))))
+    (if (local.get $neg) (then ${pushLeft('(i32.const 45)')}))
+    (local.set $fc (i32.sub (local.get $fc) (local.get $ic)))
+    (memory.copy (local.get $buf) ${unitAt('(local.get $ic)')} (i32.shl (local.get $fc) (i32.const 1)))
+    (call $__mkstr_scratch (local.get $buf) (local.get $fc)))`
 
 
   // The caller owns the complete temporary region from buf to heap top. SSO

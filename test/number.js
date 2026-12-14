@@ -876,3 +876,33 @@ test('Number: a method of Number on a NaN of unknown kind answers "NaN"', () => 
       for (const k of ['direct', 'optional', 'elements', 'found', 'made']) is(mod[k](x), host[k](x), `${k}(${what}) O${optimize}`)
   }
 })
+// Number.prototype.toString(radix) leaves its digits to the implementation, "a
+// generalization of" the shortest round-trip (21.1.3.6), and Node's are V8's
+// (DoubleToRadixStringView, src/numbers/conversions.cc): the fraction stops at the digit
+// that tells the value from its neighbours, an integer past 2^53 ends in zeros. jz wrote
+// the fraction out to 100 digits and took the integer through an i64: 1e21 in binary was
+// sixty-four ones. The reference is Node itself, over a table of edges and a seeded sweep.
+test('Number: toString(radix) writes the digits Node writes', () => {
+  const src = `export let str = (x, r) => (x * 1).toString(r)
+    export let lit = () => [(0.1).toString(3), (1e21).toString(2), (1e21).toString(7), (-255.5).toString(16), (1.7976931348623157e308).toString(36), (5e-324).toString(2).length, (0.5).toString(2), (2 ** 53).toString(3)].join('|')`
+  const host = oracle(src)
+  const edges = [0, -0, 1, 0.1, 1 / 3, Math.PI, 1e-7, 123.456, 0.5, 0.75, 255.5, 1e21, 2 ** 53, 2 ** 53 + 2, 2 ** 56 - 8, 2 ** 58 + 64, 2 ** 63, 2 ** 64, 1e22, 1e100, 1e300,
+    1.7976931348623157e308, 5e-324, 2.2250738585072014e-308, 1e15 + 0.5, 4503599627370497.5, 1 - 2 ** -53, 2 ** -20, 9007199254740993, 1.5e19, 3.0000000000000004, 0.1 + 0.2, 100 / 7, 1e-20, 123456789.125]
+  let s = 0x9E3779B9
+  const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s }
+  const bits = new Float64Array(1), words = new Uint32Array(bits.buffer)
+  const sweep = []
+  for (let i = 0; sweep.length < 1500; i++) {
+    const x = i % 3 === 0 ? (words[0] = rnd(), words[1] = rnd(), bits[0]) : i % 3 === 1 ? (rnd() % 2000001 - 1000000) / (1 + rnd() % 1000) : rnd() * 2 ** (rnd() % 40)
+    if (Number.isFinite(x)) sweep.push([x, 2 + rnd() % 35])
+  }
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    let off = 0, first = ''
+    const check = (x, r) => { const want = host.str(x, r), got = mod.str(x, r); if (got !== want && !off++) first = `(${x}).toString(${r}): ${got}, Node ${want}` }
+    for (const x of edges) for (let r = 2; r <= 36; r++) { check(x, r); check(-x, r) }
+    for (const [x, r] of sweep) check(x, r)
+    is(off, 0, `every digit string O${optimize}${first && ': ' + first}`)
+    is(mod.lit(), host.lit(), `constant receivers O${optimize}`)
+  }
+})
