@@ -3165,10 +3165,11 @@ export function defineValueExports() {
 // Multi-value threshold: ≤8 elements = tuple (multi-value return), >8 = memory array
 const MAX_MULTI = 8
 
-/** Fixed tuple arity, including conditionals whose every arm has that arity. */
+/** Fixed tuple arity, including conditionals whose every arm has that arity. A literal with an
+ *  elision is an array with a hole in it, which no lane of values carries: it has none. */
 function returnArity(value) {
   if (!Array.isArray(value)) return 1
-  if (value[0] === '[' && value.length > 2 && !value.some(e => Array.isArray(e) && e[0] === '...'))
+  if (value[0] === '[' && value.length > 2 && !value.some(e => e == null || Array.isArray(e) && e[0] === '...'))
     return value.length - 1
   if (value[0] === '?:') {
     const n = returnArity(value[2])

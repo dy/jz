@@ -488,3 +488,59 @@ test('array holes: the fill writes its slots and no byte beside them', () => {
     is(bad, 0, `${optimize}: every count from 0 to 200 at two alignments`)
   }
 })
+
+// An array literal's elision is a hole, and it stays one in the array a function returns: forEach,
+// map, filter, reduce, some, every, indexOf, lastIndexOf, flat and for-in pass it by, find,
+// findIndex, includes, join, for-of and spread read undefined there (ECMA-262 13.2.4.1 Array
+// Initializer: an Elision advances the index and defines no element; 23.1.3 Array.prototype: the
+// first group asks HasProperty of each index, the second Gets it). A function whose every return
+// is a literal of one width hands its elements back as so many values and its caller builds the
+// array of them: a value is no hole, so the elision came back `undefined` below the level that
+// inlines the function, and each of the first group visited it (prepare/handlers.js returnArity:
+// a literal with an elision has no such width).
+const RETURNED = `
+  const lit = () => [{ a: 1 }, , { a: 3 }]
+  const cnt = () => { const a = new Array(3); a[0] = { a: 1 }; a[2] = { a: 3 }; return a }
+  const nums = () => [1, , 3]
+  const numsC = () => { const a = new Array(4); a[0] = 1; a[3] = 4; return a }
+  export const mapLit = () => lit().map(r => r.a).join()
+  export const mapCnt = () => cnt().map(r => r.a).join()
+  export const forEachLit = () => { let s = 0; lit().forEach(r => { s += r.a }); return s }
+  export const forEachCnt = () => { let s = 0; cnt().forEach(r => { s += r.a }); return s }
+  export const filterLit = () => lit().filter(r => r.a > 0).length
+  export const reduceLit = () => lit().reduce((s, r) => s + r.a, 0)
+  export const someLit = () => lit().some(r => r.a === 3)
+  export const everyLit = () => lit().every(r => r.a > 0)
+  export const findLit = () => lit().find(r => r === undefined) === undefined
+  export const findIdxLit = () => lit().findIndex(r => r === undefined)
+  export const mapNums = () => nums().map(x => x * 2).join()
+  export const mapNumsC = () => numsC().map(x => x * 2).join()
+  export const forEachNums = () => { let n = 0; nums().forEach(() => { n++ }); return n }
+  export const forEachNumsC = () => { let n = 0; numsC().forEach(() => { n++ }); return n }
+  export const filterNums = () => nums().filter(() => true).length
+  export const filterNumsC = () => numsC().filter(() => true).length
+  export const reduceNums = () => nums().reduce((s, x) => s + x, 0)
+  export const reduceNumsC = () => numsC().reduce((s, x) => s + x, 0)
+  export const reduceCount = () => numsC().reduce((n) => n + 1, 0)
+  export const someNums = () => nums().some(x => x === undefined)
+  export const everyNums = () => nums().every(x => x !== undefined)
+  export const indexOfNums = () => nums().indexOf(undefined)
+  export const includesNums = () => nums().includes(undefined)
+  export const joinNums = () => nums().join('-')
+  export const findIdxNums = () => nums().findIndex(x => x === undefined)
+  export const ofNums = () => { let n = 0; for (const x of nums()) if (x === undefined) n++; return n }
+  export const spreadNums = () => [...nums()].length
+  export const mapLen = () => numsC().map(x => x).length
+  export const keysNums = () => { let s = ''; for (const k in nums()) s += k; return s }
+  export const sortNums = () => numsC().sort().join()
+  export const reverseNums = () => nums().reverse().join()
+  export const flatNums = () => [nums(), numsC()].flat().length
+  export const lastIdx = () => nums().lastIndexOf(undefined)`
+
+test('array holes: the literal a function returns keeps its elision a hole', () => {
+  const host = oracle(RETURNED)
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+    const wasm = jz(RETURNED, { optimize }).exports
+    for (const name of Object.keys(host)) is(wasm[name](), host[name](), `${name}() at ${JSON.stringify(optimize)}`)
+  }
+})
