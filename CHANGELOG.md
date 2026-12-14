@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `{ a: 0, ...o }` reads what `o` holds where `o`'s layout is lost (exported, stored by a computed key, a key deleted): a read of the copy gave 0 or another entry's bits.
+- `Object.hasOwn({ a: 0, ...o }, 'x')` counts the keys the spread copied.
 - A call whose result feeds its own argument (`z = ldexp(z, n)`) runs the callee's copy that tests no argument for presence.
 - `if (a && f(x))` with `f` inlined tests a boolean, not a boxed value.
 - A module array of Number constants the program only indexes is read at a constant address.

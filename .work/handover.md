@@ -2857,3 +2857,20 @@ level, S/boolj/d1.js) wants the kind made honest, a change across the numeric op
 brief after that. Then the wasm class on x64: fabrik (1.10 to 1.24 of c-wasm), mapobj, mapint and dict
 (the hash maps), polytri (an open exception). A reference run is owed for 1.1.0: `claims` and the
 Porffor evidence are red on their age in every battery.
+
+## Branches of the land-mrg1 landing (2026-12-14)
+
+```
+d16c1a387 mrg1     the integrator's three commits: one statement of a spread literal's source layouts,
+                   no layout from prepare for a spread of a name, the own-key fold. Deleted with its
+                   worktree after the landing.
+          n4       an agent's, on land-n3 (brief T/msg/brief-n4.md): decode-tta and decode-alac against
+                   v8, bun and jsc on x64. Not handed back when this was written.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: n4's hand-back. Then one agent on the join of an int and a boolean (brief T/msg/brief-b1.md).
+Then the wasm class on x64: fabrik (1.10 to 1.24 of c-wasm), mapobj, mapint and dict (the hash
+maps), polytri (an open exception). A reference run is owed for 1.1.0: `claims` and the Porffor
+evidence are red on their age in every battery.

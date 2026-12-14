@@ -10045,6 +10045,42 @@ Five commits on `629dc5d40` (land-spr1's `99265527c` under its contact's record)
 - **A join of an int and a boolean is used as a Number where its Boolean shows** (on main, every level): `((a | 0) || (b | 0) > 2) + ';'` prints `1;` for `true;`. The join's kind is NUMBER on purpose (kind/val-type-of.js `VT['?:']`, `logicalVT`) and each consumer that observes identity has to ask `hasAmbiguousBoolMerge`; string `+`, a method on the join, `Number.isInteger`, `Number.isFinite`, `includes` and `indexOf` do not (S/boolj/d1.js: 182 of 259). The sound form is the other polarity: an honest kind, the raw carrier asked for by the numeric operators.
 - **A literal that merges a source of a lost layout** (`{ a: 0, ...o }` with `o` handed out by an export) reads `c.x` as 0: prepare claims the literal a layout by name (prepare/schema.js `objLiteralSid`) where the summary holds it a dictionary. And `Object.hasOwn({ a: 0, ...o }, 'x')` folds to false on the literal's named keys. Both fixed on branch `mrg1`, next to land.
 
+## The land-mrg1 landing: a literal with a spread is what the summary holds it (2026-12-14)
+
+Three commits on `baf9a8750` (land-n3's `3b77af761` under its contact's record), the integrator's: `d10c1ad44`, `1548bafbb`, `d16c1a387`. They close the two wrong answers land-n3's record names and the duplication land-spr1's record names.
+
+### What was found
+
+- **Prepare claimed a layout by name.** For `const c = { a: 0, ...o }` prepare's shape census (prepare/schema.js `objLiteralSid`) resolved the source by its name's layout and bound `c` to the merged one, before any summary. Where `o` loses its layout (an export hands it out, a computed key stores into it, a key is deleted) the summary holds the literal a dictionary and the emitter builds one, but a read of `c.x` took prepare's slot: 0 for 1, or the bits of another entry (`1.6e-313`) where a key had been deleted. At levels 2 and up for most forms, at every level for a deleted key.
+- **The own-key fold counted named keys only.** `Object.hasOwn({ a: 0, ...o }, 'x')` and the method form folded against the literal's `key: value` props and answered false for a key the spread copied, at every level, lost layout or not.
+- **Two statements of one decision.** Whether a literal with spreads has a fixed layout was decided by kind/shape.js (`spreadMergeResolves`, `spreadSchema`, `conditionalSpreadGroup`) for the value type and again by module/object.js (`mergeSpreadNames`, `spreadSourceSchema`, its own `conditionalSpreadGroup`) for the emitter, "kept in lockstep by hand". They had drifted: the emitter passed `merged` (a merging literal takes no lost layout), the mirror did not. No probe of mine shows a wrong answer from that drift alone.
+
+### What landed
+
+- **Prepare claims no layout for a spread of a name** (`1548bafbb`): `objLiteralSid` still resolves a spread of a literal (`{ ...{ a: 1 }, b: 2 }`, known from the text), and leaves a named source to the summary, whose kind of the binding the plan reads.
+- **An own-key test of a literal with a spread asks the object** (`d16c1a387`): the fold stays for a literal of named keys alone; with a spread the probe runs (`in` in its own-property mode), the literal's values evaluated once.
+- **One statement** (`d10c1ad44`): kind/shape.js `spreadSourceSchemas(props)` gives the fixed layout each spread copies from, or null where the literal is a dictionary (a guarded group, an object rest skipping a computed key, a source of run-time keys, with `merged` passed). `spreadMergeResolves` is its verdict; module/object.js `mergeSpreadNames` and `emitObjectSpread`'s copy loop read the same array. module/object.js loses `spreadSourceSchema`, its `conditionalSpreadGroup`, the alias `spreadLiteralSchema` and a 33-line branch of the fixed-layout loop that no literal reached (a guarded group always took the dictionary path). 51 lines in, 142 out for the three files.
+
+### What it gives and costs
+
+- Against Node at seven levels, main `3b77af761` then the head: merging literals of lost sources through a binding (S/mrg/lost.js) 43 of 70, then 70 of 70; the minimal case (S/mrg/m4.js) 7 of 14, then 14 of 14; the literal used directly in 21 positions (S/mrg/direct.js) 112 of 140, then 140 of 140; own-key tests (S/mrg/hasown.js) 35 of 56, then 56 of 56. land-spr1's probes on the head: accessors 714 of 714, S/spr1/more.js 140 of 140, cls.js 70 of 70, cls3.js 91 of 91, many.js 28 of 28.
+- No build moves: 0 of 278, so nothing was timed. No literal of the corpus took its layout from prepare's claim alone.
+
+### The check
+
+- The checks ran on `9b10fef65`, the head before the rebase over land-n3's contact (three commits that move bench/heldout.json alone).
+- The whole core: 8,209 tests, 8,209 pass. Each of the two new tests of test/spread.js fails with its fix out (`merged at 1`; the own-key test); with `d10c1ad44` out both pass, as a refactor's should.
+- The landing check against main `3b77af761`, twice: every leg passed both times (the listings, none moved; lint; the file audit; the quick tier at the default level and at level 3 armed; test/spread.js under the sweep and under WASI; bench bytes 0 of 105 cases moved), and both printed red on one budget: the armed quick tier took 1,034 and 1,035 CPU s against 1,008 allowed, with an agent's self-compile and hash running on the machine (load 9 at the end). The same leg by hand, alternating: main 1,028 CPU s (load 7), the head 996 (load 13), main 1,055 (load 14), the head 1,122 (load 30). The cost follows the load, not the change, and the landing went ahead on that. A budget in CPU seconds cannot be read while another job runs on the machine: for the gate's brief.
+- `npm run test:self` (a compiler built afresh, real programs through the wasm-hosted compiler): 89 of 89.
+- land-n3's contact: run 49258904956 against land-spr1's 49246477152: 29 of 29 programs ok, no build moved; jz's time over V8's, awfy 1.665 over 14 (was 1.684), clbg 0.607 over 9 (0.611), clbg-2 2.783 over 6 (2.803).
+- Main's battery at `3b77af761`: test 49258907896 red in `claims` alone (the reference dataset's age), test262 49258907844, examples-perf 49258907970 and pages 49258907873 green, self-compile 49258907941 green. The push bench gate 49230628897 (at `15ab04a8a`) ended as 49221236640 did, red in one test of 320 (the Porffor evidence's age); 49246478504 (at `99265527c`) was cancelled by the next push's; 49258907988 had not ended when this was written.
+
+### Found and not fixed
+
+- **The join of an int and a boolean** (land-n3's record): brief T/msg/brief-b1.md turns the polarity round (an honest kind, the raw carrier asked for by the numeric operators). Not started.
+- The summary still spells the literal's decision twice more: the solve's `dynamicLiteral` and the query's `literalKindOf` (an unseen literal), the second without the solve's lost-layout tests. No probe of mine reaches `literalKindOf` with a lost source.
+- Prepare's name registry (`ctx.schema.vars`) is keyed by a name, not a binding, and is read before the summary's kind (module/schema.js `idOf`). This landing removes one claim it made without proof; the registry itself is S5's second part.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
