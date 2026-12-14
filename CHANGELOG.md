@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A class hierarchy nothing holds as a value compiles to direct calls: a base with a static and one derived class is 18 functions and 5,371 bytes at level 2, where it was 99 and 28,349.
+- `Number(s)`, `parseFloat(s)` and `JSON.parse(s)` read a decimal of up to 19 significant digits as the nearest double: `Number("9007199254740995.0")` was 9007199254740994. A longer one stays within one ulp.
+- `Number("0x…")`, `"0o…"` and `"0b…"` are rounded once: `Number("0x324011267255697400")` was 926953717051010000000.
+- `toExponential()` with no argument writes the shortest digits at a power of two: `(2 ** 132).toExponential()` was 5.4445178707350154e+39.
+- Programs that call `parseFloat` or `JSON.parse` are about 210 bytes smaller.
 - A top-level binding named as a module that serves a builtin (`number`, `math`, `web`) is the program's own: `let number = 5` beside `parseFloat(x)` was "not a function". The program's own `Math`, `Number` or `parseFloat` is read as its own in constant folding and at every level.
 - `x.toString(radix)` of a non-integer writes the digits V8 writes.
 - A Number method on a NaN whose kind the compiler does not know answers "NaN": `x.toFixed(2)` answered undefined.

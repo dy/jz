@@ -3012,3 +3012,61 @@ hy/own.mjs (the program's own Math and parseFloat at seven levels), hy/names/swe
 44 programs over the module names), num/fmtsweep.mjs (a number's text forms and the texts read
 back, over random doubles), num/half.mjs (exact halves between doubles written out), num/expn.mjs
 (toExponential() at every power of two).
+
+## Branches of the land-nf3 landing (2026-12-14)
+
+```
+7d5c56079 nf3      the landed head: eight commits. A derived class's link to its base as an edge between two
+                   tables (two, an agent's); a compound assignment through a derived class (the
+                   integrator's); toExponential() at a power of two; a decimal of 19 digits or fewer as
+                   the nearest double with no fallback, and Number and parseInt in one integer kernel;
+                   a README line; a run of the examples' timing has five minutes; the loop-count
+                   listing. Deleted with its worktree, and bl1 with it.
+6cb277fb9 nf2-exact  kept for the owner: every string exact at any length (a comparison in big integers
+                   for a decimal past 19 digits, a big-integer tail for an integer past 64 bits). It
+                   costs each program that converts a string about 860 bytes at the size tier; the landed
+                   kernel is within one ulp there, under the owner's rule on ulps. Not landed.
+5e22b358e rt1      on `7e21e4e07`: an agent's two commits (brief T/msg/brief-rt1.md: a test a loop's own
+                   steps decide is a branch, optimize/wrap-branches.js by a property) and the
+                   integrator's third (a pattern of bits is the data's: the agent's head turned a
+                   mixer's coin into branches, six to nine times the selects' time). Pushed as
+                   probe/x/rt1; its x64 runs were not read when this was written: loop-probe
+                   49389241599 (steps, ring, fold) and 49389305867 (the other sets), bench-probe
+                   49389247476 (the 39 cases whose speed bytes moved on the agent's head),
+                   examples-perf 49389243274, test 49389243326, self-compile 49389243121.
+                   Owed before it lands: those rows read; the whole core and the hash on
+                   `5e22b358e`; its level-2 bytes (the pass is on at level 2).
+5883a3a96 gs1      on nf3's head before the rebase: a module's globals in the order of their use past
+                   128 (optimize/order-globals.js, a tail step at every level). stdlib-special 13,074
+                   bytes smaller at speed and 10,879 at level 2, threegeom 608 and 177, jessie 283
+                   and 307. Quick tier 1,346 of 1,346. Owed: the hash against S/del/nf3.txt, the whole
+                   core, the hosted compiler's bytes, the landing check.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next, in order: read `rt1`'s x64 rows and land it or cut it back to what they bear (the largest
+numeric gap known: 2.5 to 3.8 times behind V8 on a phase, a triangle and a bounce); `gs1`; the
+agent for a function held as a value (T/msg/brief-hv1.md, written); a float chosen by data in the
+vector registers (`selectBits` is the slow form on arm64: T/adv/rec/mix.mjs `flip`, 9.9 ms at
+`'speed'` and 3.0 at level 2); a word a loop carries that enters as a parameter (mix.mjs `pi`,
+1.4 times behind Node; decode-alac's class); the number reader slower at `'speed'` than at level 2
+(T/adv/num/ptime.mjs). Then the list of the land-nf1 record: the builtin callee's spelling, the
+join of an int and a boolean (T/msg/brief-b1.md), the wasm class on x64. The reference run is
+owed for 1.1.0.
+
+For the owner to rule: the landed number reader is within one ulp past 19 digits where V8 is
+exact at any length, for 860 bytes a program (branch `nf2-exact` has the exact one).
+
+The rule this landing sharpened: the corpus hash runs on an agent's commit before a follow-up is
+asked on top of it. Here the follow-up was built on a commit the hash then questioned.
+
+The harnesses added in T/adv: mod/bl2.js, bl3.js, bl4.js (hierarchies, store forms through a
+derived class, a derived class whose table stays; run with num/nrun-fresh.mjs), num/decsweep.mjs
+(random decimals and exact halves in every binade, long strings counted apart), num/pisweep.mjs
+(parseInt at every radix against Number(BigInt)), num/long.mjs (random decimals of 20 to 40
+digits), num/bytes.mjs (the four string-to-number programs' bytes), rec/rec.mjs and knob.mjs
+(recurrences with a rare conditional update against Node, and with the select switches off),
+rec/w.mjs and v.mjs (a function held as a value), rec/mix.mjs (a counter through a mixer deciding a
+flip, a count, a value; a Weyl generator's Monte Carlo), num/ptime.mjs (the time of reading number
+text, by level, against Node). S/del/probesum.py reads a bench-probe log into one line a case.
