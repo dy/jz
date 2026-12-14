@@ -1370,3 +1370,39 @@ test('imports: a function a module holds as a value is called with the call\'s o
       is(show(jz(`import { ${names} } from './m.js'\n${body}`, { optimize, modules: { './m.js': m, './r.js': r } }).exports.f(...args)), show(oracle(one).f(...args)), `${name} O${optimize}`)
   }
 })
+
+// The program as Node evaluates it, each module a data: URL spliced in for its specifier
+// (a quote of its text would close the specifier's string).
+const nodeModule = (src, modules) => import('data:text/javascript,' + encodeURIComponent(Object.keys(modules).reduce((text, spec) =>
+  text.replaceAll(spec, 'data:text/javascript,' + encodeURIComponent(modules[spec]).replaceAll("'", '%27')), src)))
+
+// A builtin's name is seeded with the module that serves it (`parseFloat` → number,
+// `Math` → math): a bundled module's binding spelled as that module is the module's own
+// while its statements are prepared (its names are mangled only after), and an import
+// of that spelling is the import.
+test('imports: a binding named as the module serving a builtin is the binding, in a bundled module too', async () => {
+  const dep = `let number = 5
+const math = (x) => -x
+const web = { a: 2 }
+export const g = (s, x) => [parseFloat(s), parseInt(s), isNaN(s), isFinite(s), number, Math.sqrt(x), Math.max(...[x, 3]), Math.PI, math(x), web.a].join('|')
+export { number, math, web }`
+  const src = `import { g, number, math, web } from './dep.js'
+export const f = (s, x) => [g(s, x), parseFloat(s), parseInt(s), number, Math.sqrt(x), Math.max(x, 2), math(x), web.a].join('|')`
+  const reference = await nodeModule(src, { './dep.js': dep })
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const { f } = jz(src, { optimize, modules: { './dep.js': dep } }).exports
+    for (const [s, x] of [['12.5px', 16], ['x', 2.25]]) is(f(s, x), reference.f(s, x), `f(${s}, ${x}), O${optimize}`)
+  }
+})
+
+// A module's scope is its own over the builtins (ES module scopes do not nest). Without
+// jzify an import statement brings its module in as it comes, so the module imported
+// second was prepared under the entry's import of `parseInt` and called it.
+test('imports: a module does not see its importer\'s imports', async () => {
+  const { compileInternal } = await import('../src/compiler.js')
+  const modules = { './a.js': 'export const parseInt = (s) => -1', './b.js': 'export const g = (s) => parseInt(s)' }
+  const src = `import { parseInt } from './a.js'\nimport { g } from './b.js'\nexport const f = (s) => [g(s), parseInt(s)].join('|')`
+  const reference = await nodeModule(src, modules)
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size'))
+    is(instantiate(compileInternal(src, { optimize, modules })).exports.f('17'), reference.f('17'), `O${optimize}`)
+})

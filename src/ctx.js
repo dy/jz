@@ -149,6 +149,12 @@ export function registerResetHook(fn) { RESET_HOOKS.push(fn) }
  *  Mutations to the child do not affect the parent; lookups work via direct property access. */
 export const derive = (parent) => Object.assign(Object.create(null), parent)
 
+/** What a bare `name` denotes at module scope: the module's own binding (`ctx.scope.chain`),
+ *  else the module that serves the builtin of that name (`ctx.scope.root`, `Math` → math).
+ *  A site that asks what the program bound `name` to reads `ctx.scope.chain` alone: a seed
+ *  names a module, and the program may declare a name spelled as one (`let number`). */
+export const scopeKey = name => ctx.scope.chain[name] ?? ctx.scope.root[name]
+
 /** Include stdlib names for emission. */
 export const inc = (...names) => names.forEach(n => ctx.core.includes.add(n))
 
@@ -522,7 +528,12 @@ export function reset(proto, globals, bridge) {
   }
 
   ctx.scope = {
-    chain: derive(globals),
+    // the module being prepared: the key each of its top-level names is bound to (an import,
+    // an alias, a mangled declaration), never a builtin's seed
+    chain: Object.create(null),
+    // each builtin's name seeded with the module that serves it (`parseFloat` → number), the
+    // same for every module and written by none (ES module scopes do not nest): `scopeKey`
+    root: globals,
     globals: new Map(), // name → { type, mut, init, export } records (see declGlobal)
     userGlobals: new Set(),
     // the names a body read before the module declared them (prepare: a hoisted function's
@@ -548,9 +559,6 @@ export function reset(proto, globals, bridge) {
     // capture is never mistakenly cell-boxed.
     moduleLoopCaptured: new Set(),
   }
-  // The root scope: the builtins every module sees. A bundled module's scope
-  // derives from this, never from its importer's (ES module scopes do not nest).
-  ctx.scope.root = ctx.scope.chain
 
   ctx.funcs = createFunctions()
 

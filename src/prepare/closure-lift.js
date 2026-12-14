@@ -17,7 +17,9 @@ import { CONSTANTS, F64_CONSTANTS, GLOBAL_TYPEOF, builtinMemberKey, funcLocalNam
 export const hasFunc = name => ctx.funcs.names.has(name)
 // A builtin name (`Map`, `Array`, `Math`, …) is shadowed when the user bound it
 // as a local (let/const/param, via `isDeclared`), a top-level function (via
-// `hasFunc`), or a top-level let/const global (via `userGlobals`). A shadowed
+// `hasFunc`), a top-level let/const global (via `userGlobals`), or an import
+// (the module's own `scope.chain` entry: the root's seed names the module
+// serving the builtin, never a binding of the program). A shadowed
 // name must resolve to the user binding, so the constructor / named-call
 // fast-paths bail and fall through to `resolveCallee`, which already routes a
 // declared name to its local value. Mirrors the guard in

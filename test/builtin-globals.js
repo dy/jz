@@ -8,8 +8,8 @@ import { is, throws } from 'tst/assert.js'
 import { levels, onWasi } from './_matrix.js'
 import { oracle, jz } from './util.js'
 
-const agree = (cases) => {
-  for (const [name, src, ...args] of cases) for (const optimize of levels(0, 2, 3))
+const agree = (cases, sweep = levels(0, 2, 3)) => {
+  for (const [name, src, ...args] of cases) for (const optimize of sweep)
     is(jz(src, { optimize }).exports.f(...args), oracle(src).f(...args), `${name} O${optimize}`)
 }
 
@@ -53,6 +53,46 @@ test('builtin globals: a binding that takes the name is the binding', () => agre
   ['module function parseInt', `let parseInt = (s) => 42\nexport let f = () => ['1'].map(parseInt)`],
   ['typeof a module function parseInt', `let parseInt = (s) => 42\nexport let f = () => typeof parseInt`],
 ]))
+
+// A builtin's name is seeded with the module that serves it (`parseFloat` →
+// number, `Math` → math, `fetch` → web, `TypeError` → Error): a binding of the
+// program spelled as that module is the program's, and the builtin stays the
+// builtin (a call of parseFloat called the program's `number`).
+const NUMBER = `[parseFloat(s), parseInt(s), isNaN(s), isFinite(s), typeof parseFloat]`
+const MATH = `[Math.sqrt(x), Math.max(x, 2), Math.PI, Math.max(...[x, 3, 1]), Math.min(...[x, 3, 1])]`
+const FETCH = `typeof fetch('data:text/plain,jz')`
+const SWEEP = levels(0, 1, 2, 3, 'speed', 'size')
+
+test('builtin globals: a binding named as the module serving a builtin is the binding', () => {
+  agree([
+    ['variable number', `let number = 5\nexport let f = (s) => [...${NUMBER}, number].join('|')`, '12.5px'],
+    ['function number', `function number(s) { return 'n' + s }\nexport let f = (s) => [...${NUMBER}, number(s)].join('|')`, '12.5px'],
+    ['arrow number', `const number = (s) => 'n' + s\nexport let f = (s) => [...${NUMBER}, number(s)].join('|')`, '12.5px'],
+    ['class number', `class number { constructor(v) { this.v = v } }\nexport let f = (s) => [...${NUMBER}, new number(s).v].join('|')`, '12.5px'],
+    ['object number', `const number = { a: 1 }\nexport let f = (s) => [...${NUMBER}, number.a].join('|')`, '12.5px'],
+    ['variable math', `let math = 7\nexport let f = (x) => [...${MATH}, math].join('|')`, 16],
+    ['function math', `function math(x) { return -x }\nexport let f = (x) => [...${MATH}, math(x)].join('|')`, 16],
+    ['class math', `class math { constructor(v) { this.v = v } }\nexport let f = (x) => [...${MATH}, new math(x).v].join('|')`, 16],
+    ['object math', `const math = { PI: 3, sqrt: (x) => -x }\nexport let f = (x) => [...${MATH}, math.PI, math.sqrt(x)].join('|')`, 16],
+    ['an alias of parseFloat beside a function number', `const number = (s) => 'n' + s\nconst P = parseFloat\nexport let f = (s) => [P(s), number(s)].join('|')`, '12.5px'],
+    ['the program\'s parseFloat exported', `const parseFloat = (s) => 'own ' + s\nexport { parseFloat as f }`, '1'],
+    ['a binding named Error beside TypeError', `const Error = 3\nexport let f = (s) => { try { throw new TypeError(s) } catch (e) { return [e.name, e.message, Error].join('|') } }`, 'x'],
+  ], SWEEP)
+  if (onWasi()) return   // fetch is the JS host's
+  agree([
+    ['variable web', `let web = 5\nexport let f = () => [${FETCH}, web].join('|')`],
+    ['function web', `function web(s) { return 'w' + s }\nexport let f = () => [${FETCH}, web('x')].join('|')`],
+    ['class web', `class web { constructor(v) { this.v = v } }\nexport let f = () => [${FETCH}, new web('x').v].join('|')`],
+    ['object web', `const web = { a: 2 }\nexport let f = () => [${FETCH}, web.a].join('|')`],
+  ], SWEEP)
+})
+
+test('builtin globals: a binding of a builtin\'s own name still shadows it beside the others', () => agree([
+  ['own parseInt', `let parseInt = (s) => 42\nexport let f = (s) => [parseInt(s), parseFloat(s), isNaN(s)].join('|')`, '7'],
+  ['own Math', `let Math = { sqrt: (x) => -x, max: (a, b) => a * b }\nexport let f = (x) => [Math.sqrt(x), Math.max(x, 2)].join('|')`, 16],
+  ['an Error subclass', `class Error2 extends Error { constructor(m) { super(m); this.name = 'Error2' } }\nexport let f = (s) => { try { throw new Error2(s) } catch (e) { return [e instanceof Error2, e instanceof Error, e.name, e.message].join('|') } }`, 'x'],
+  ['a held parseInt', `const P = parseInt\nexport let f = (s) => P(s, 8)`, '17'],
+], SWEEP))
 
 test('builtin globals: a held callable alias calls the builtin', () => agree([
   ['local parseInt', `export let f = () => { const P = parseInt; return P('12') }`],

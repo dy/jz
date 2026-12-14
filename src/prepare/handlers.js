@@ -21,7 +21,7 @@
  */
 
 import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
-import { addSource, ctx, declGlobal, derive, emitArity, err, here, holds, setFeature, warn } from '../ctx.js'
+import { addSource, ctx, declGlobal, emitArity, err, here, holds, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
 import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, ACCESSOR_GET, ACCESSOR_SET, accessorOf, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, refsName, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
@@ -270,14 +270,14 @@ function prepNode(node) {
       // A source module's namespace as a value (`import()`'s result, an
       // `import * as ns` passed on): its namespace object (module-eval.js).
       if (ctx.module.namespaces?.[node]) return namespaceValue(ctx.module.namespaces[node])
-      const resolved = ctx.scope.chain[node]
+      const bound = ctx.scope.chain[node], resolved = scopeKey(node)
       if (resolved?.includes('.')) return sourceBuiltin(resolved)
-      // A builtin global, when the chain holds its own entry: a user function
+      // A builtin global the module binds no import or alias to: a user function
       // of its name (`let parseInt = (s) => …`) takes it; Boolean/Number as a
       // value (`.filter(Boolean)`, `.map(Number)`) is an arrow applying the
-      // conversion; any other function stays itself, not the module its entry
+      // conversion; any other function stays itself, not the module its seed
       // names.
-      if (resolved === GLOBALS[node] && GLOBAL_TYPEOF[node]) {
+      if (bound == null && GLOBAL_TYPEOF[node]) {
         if (hasFunc(node)) return node
         if (BUILTIN_FNS.has(node)) return node
       }
@@ -464,7 +464,7 @@ const handlers = {
       // generic runtime-destructure path below, which has no way to read a
       // property off a namespace that isn't a real heap object.
       if (lhs[0] === '{}' && typeof rhs === 'string' && !shadowsBuiltin(rhs)) {
-        const mod = ctx.scope.chain[rhs]
+        const mod = scopeKey(rhs)
         // `mod !== rhs` excludes an identity self-map (an ordinary host-import
         // alias or un-renamed binding resolves to its OWN name) — see the same
         // guard's rationale in the '.' handler and prepDecl's namespace-value alias.
@@ -1768,7 +1768,7 @@ const handlers = {
       return node
     }
 
-    const mod = ctx.scope.chain[name]
+    const mod = scopeKey(name)
     if (typeof name === 'string' && mod && mod !== name && hasModule(mod)) includeModule(mod)
     // Unknown or shadowed constructor: route through normal call preparation so
     // host-import ABI boxing and local resolution are preserved. jzify already
@@ -1890,8 +1890,8 @@ function builtinGlobalNamed(x) {
   if (typeof x !== 'string') return null
   const local = scopes.length && isDeclared(x)
   if (!local && (ctx.scope.userGlobals?.has?.(x) || ctx.module.namespaces?.[x])) return null
-  const key = local ? resolveScope(x) : ctx.scope.chain[x]
-  if (!local && key === GLOBALS[x] && GLOBAL_TYPEOF[x]) return shadowsBuiltin(x) ? null : x
+  if (!local && ctx.scope.chain[x] == null && GLOBAL_TYPEOF[x]) return shadowsBuiltin(x) ? null : x
+  const key = local ? resolveScope(x) : scopeKey(x)
   return typeof key === 'string' && key !== x && hasModule(key) ? builtinGlobalOf(key) : null
 }
 // Constant fold typeof for builtin globals and their members (e.g. Math.exp). prep(x) resolves Math.exp → 'math.exp'.
@@ -2302,7 +2302,7 @@ const primitiveCtorOf = name => {
 const isTargetFnRecv = (obj) => {
   if (typeof obj === 'string') {
     if (shadowsBuiltin(obj)) return false
-    const held = scopes.length && isDeclared(obj) ? resolveScope(obj) : ctx.scope.chain[obj]
+    const held = scopes.length && isDeclared(obj) ? resolveScope(obj) : scopeKey(obj)
     return NS_CTORS.has(obj) || namesTargetFn(obj) || held !== obj && namesTargetFn(held)
   }
   if (!Array.isArray(obj) || obj[0] !== '.' || typeof obj[1] !== 'string' || typeof obj[2] !== 'string' || shadowsBuiltin(obj[1])) return false
@@ -2399,7 +2399,7 @@ function preRegisterBuiltinAliases(stmts) {
   // user global) or simply isn't a known module name.
   const builtinModOf = (name) => {
     if (typeof name !== 'string' || blockDeclared.has(name) || shadowsBuiltin(name)) return null
-    const mod = ctx.scope.chain[name]
+    const mod = scopeKey(name)
     return mod && !mod.includes('.') && hasModule(mod) ? mod : null
   }
   for (const stmt of stmts) {
@@ -2969,25 +2969,26 @@ const staticMember = (obj, prop) => typeof obj === 'string' && typeof prop === '
 function resolveCallee(callee, args) {
   if (typeof callee === 'string') {
     const local = scopes.length && isDeclared(callee)
-    const resolved = local ? null : ctx.scope.chain[callee]
+    // `bound`: what the module bound the name to; `resolved` falls back to the module serving the builtin
+    const bound = local ? null : ctx.scope.chain[callee], resolved = local ? null : scopeKey(callee)
     if (local) {
       includeForCallableValue()
       return sourceBuiltin(resolveScope(callee))
     }
     if (resolved?.includes('.')) return sourceBuiltin(resolved)
-    if (resolved && hasFunc(resolved)) return resolved
+    if (bound && hasFunc(bound)) return bound
     // A function of the target held in a name the program declared, through any names
     // (`var Sym = Symbol; var ctor = Sym; ctor('a')`, `var P = parseInt`): the call the
-    // target names. A seeded name (GLOBALS: `RangeError` → `Error`, the module that
-    // serves it) is the target's own, called as written.
-    if (resolved && resolved !== callee && resolved !== GLOBALS[callee] && namesTargetFn(resolved)) return resolved
+    // target names. A seed (`RangeError` → `Error`, the module that serves it) is the
+    // target's own, called as written.
+    if (bound && bound !== callee && namesTargetFn(bound)) return bound
     // Chain-resolved VALUE GLOBAL — a default-imported factory product
     // (`export default make(...)` → module global `__dep$default`;
     // `import thing …; thing(x)` must closure-call that global, not fall
     // through to the bare unresolvable name).
-    if (resolved && (ctx.scope.globals.has(resolved) || ctx.scope.userGlobals?.has?.(resolved))) {
+    if (bound && (ctx.scope.globals.has(bound) || ctx.scope.userGlobals?.has?.(bound))) {
       includeForCallableValue()
-      return resolved
+      return bound
     }
     if (resolved && !resolved.includes('.')) {
       if (hasModule(resolved) && !ctx.module.imports.some(i => i[3]?.[1] === `$${resolved}`)) includeModule(resolved)
@@ -3314,13 +3315,13 @@ function prepareModule(specifier, source) {
   const savedStd = ctx.module.inStd
   ctx.module.inStd = savedStd || specifier.startsWith('jz:')
 
-  // A module's scope holds the builtins, its own declarations and its own
-  // imports (its namespace aliases included): derived from the root, not from
-  // the importing module, whose bindings would otherwise leak in (`import core
+  // A module's scope holds its own declarations and its own imports (its
+  // namespace aliases included), over the root's builtins: fresh, never the
+  // importing module's, whose bindings would otherwise leak in (`import core
   // from './core.js'` in one module resolved a local `const core = …` in a
   // module prepared beneath it; two `import * as u` of different modules shared
   // one alias).
-  ctx.scope.chain = derive(ctx.scope.root)
+  ctx.scope.chain = Object.create(null)
   ctx.module.namespaces = null
   ctx.funcs.exports = Object.create(null)  // name-keyed: prototype-less (see derive)
   ctx.module.currentPrefix = prefix

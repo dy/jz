@@ -177,9 +177,9 @@ export const F64_CONSTANTS = Object.assign(Object.create(null), { 'NaN': NaN, 'I
 
 // Identifier prohibitions: op-policy.js REJECT_IDENTS (prep string nodes).
 
-// Predefined globals seeded into scope.chain at ctx.reset().
-// used in ctx.core.emit[]. Dotted lookups (Math.sin) go through the '.' handler which
-// resolves via scope.chain → module 'math' → registers 'math.sin' emitter.
+// Predefined globals: the root scope (`ctx.scope.root`, set at ctx.reset()), each name
+// seeded with the module that serves it. Dotted lookups (Math.sin) go through the '.'
+// handler, which resolves via scopeKey → module 'math' → registers 'math.sin' emitter.
 // Not actually "implicit imports" — these are ambient globals that exist in every jz/JS
 // program (they do not live in any module). jzify auto-injecting imports would still
 // need a list of these names to know what to emit, so the table lives here either way.
