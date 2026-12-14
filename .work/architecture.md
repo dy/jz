@@ -10081,6 +10081,45 @@ Three commits on `baf9a8750` (land-n3's `3b77af761` under its contact's record),
 - The summary still spells the literal's decision twice more: the solve's `dynamicLiteral` and the query's `literalKindOf` (an unseen literal), the second without the solve's lost-layout tests. No probe of mine reaches `literalKindOf` with a lost source.
 - Prepare's name registry (`ctx.schema.vars`) is keyed by a name, not a binding, and is read before the summary's kind (module/schema.js `idOf`). This landing removes one claim it made without proof; the registry itself is S5's second part.
 
+## The land-ns1 landing: a member of a function is what the call census says it is (2026-12-14)
+
+Two commits on `66edd261c` (land-mrg1's `23fb8cc41` under its contact's record), the integrator's: `85ba9c58f`, `ac45e0ce8`. Found by a sweep of classes and closures against Node at seven levels while the n4 agent worked; none of it was in a record.
+
+### What was found
+
+- **A member read by a computed key was called with what its calls by name pass.** For a function used as a namespace (`N.inc = a => a + 1`, a class's static the same) the call census releases a member's address where every read of it is a call it resolves (program-index.js `releaseLiftedAddressTakenNames`), and the member's parameters are then what those calls pass. The census held the receiver of any computed read safe, but only a computed call (`N[k](v)`) names its targets: `const m = N[k]; m(0.75)` answered `dbl(2)`, 4 for 1.5, at levels 0, 1, 2 and size, and the module named a function it lacked at the default, 3 and speed. The same for `N[k]?.(v)`, `N[k].call(null, v)`, `[v].map(N[k])`, `(N[k] || N.inc)(v)`, and `typeof T[k]` on a derived class. No class is needed for it.
+- **A store named a function the module lacked.** The store that defines a member (`f.prop = f$prop`) stands where the function keeps its table: a derived class (its base's link), a namespace a computed call or a choice of receivers reads. Where the census released the member and no call reached it, the function was not lowered while the store still made its value: `'T$g' is not a known function or built-in, asked for in '$tramp_T$g'`, wherever some other function was held as a value. Two class hierarchies with statics in one module refused to compile (level 0 for one pair, 2 and up for another); so did a namespace indexed only by a function nothing calls, at every level.
+- **A store through a setter declared a data slot.** `const o = { _v: 1, get v() {…}, set v(x) {…} }; o.v = 4`: the store next to the literal declared `v` in the layout (plan/declare-written-keys.js), beside `v__get` and `v__set`. The walkers of the layout read the slot in the getter's place: `JSON.stringify(o)` gave `"v":null`, `Object.values` NaN, and a setter-only `o.v` read NaN for undefined. At every level.
+
+### What landed
+
+- **A computed read that is no call's callee escapes its receiver** (`85ba9c58f`, program-index.js `collectValueEscapes`): the receiver is then no safe base, none of its members is released, each keeps the boxed signature a value's caller needs. A computed call's receiver stays safe, its targets named by the computed-call census.
+- **The store of a member nothing reaches is dropped** (`85ba9c58f`, plan/scope.js `dropUnreachedStores`, which was `dropUnreachedStaticLinks` and still drops the link of a class nothing reaches): a read by the member's name, a computed call and a value that hands the table out each reach the member or take its address, so a released member the graph does not reach is read by no code that runs. A released member is handed back to the index (`holdMember`): an unresolved member call on a class linked to its base, which reads the class's table through its value, reaches the class's released members with it (`T.hasOwnProperty('g')` is true for a static nothing calls).
+- **A store through an accessor the literal owns declares no key** (`ac45e0ce8`): the store runs the setter (emit-assign.js `accessorStore`), as before.
+
+### What it gives and costs
+
+- Against Node at seven levels, main `23fb8cc41` then the head: a computed read held in a binding with calls by name beside it (T/adv/num/x7.js) 4 of 21, then 21 of 21; the computed-read positions (T/adv/num/ns/h.js, g.js, d.js) 32 of 42, 4 of 14, 12 of 28, then all; the two-hierarchy file (T/adv/num/f1e.js) 12 of 21, then 21 of 21; a namespace only dead code indexes (ns/m1.js) 0 of 7, then 7 of 7; the accessor stores (T/adv/num/f4c.js) 28 of 49, then 49 of 49. The class file of the sweep (T/adv/num/cls.js) compiles at every level on the head; what still differs there is refused by a message or is a documented divergence, but for the two under "Found and not fixed".
+- No build moves: 0 of 278 (the bench corpus and the examples), so nothing was timed. No program of the corpus reads a function's member by a computed key outside a call, and none keeps a store of a member nothing calls.
+
+### The check
+
+- The checks ran on `ac45e0ce8`, the head on main `66edd261c`. The probe figures above and the two hashes were read on the same two commits before the rebase over land-mrg1's contact (three commits that move bench/heldout.json alone).
+- The whole core: 8,212 tests, 8,212 pass. Each of the three new tests fails with its fix out (`held in a binding at 0`; `'T$g' is not a known function or built-in`; `JSON after the store O0`).
+- The landing check against main `66edd261c`: every leg passed (the listings, none moved; lint; the file audit; the quick tier at the default level and at level 3 armed; test/function-props.js and test/accessor-enumeration.js under the sweep and under WASI; bench bytes 0 of 105 cases moved), and it printed red on two budgets, with the n4 agent's work on the machine (load 19 at the start, 10 at the end): the armed quick tier took 1,043 CPU s against 1,008 allowed, the bench bytes 1,517 against 1,480. The same two legs by hand afterwards, main then the head: the armed quick tier 954 CPU s (load 5) and 958 (load 10); the bench bytes 858 (load 9) and 859 (load 7). The cost follows the load, not the change, and the landing went ahead on that.
+- `npm run test:self` (a compiler built afresh, real programs through the wasm-hosted compiler): 89 of 89.
+- land-mrg1's contact: run 49272520660 against land-n3's 49258904956: 29 of 29 programs ok, no build moved; jz's time over V8's, awfy 1.657 over 14 (was 1.665), clbg 0.610 over 9 (0.607), clbg-2 2.780 over 6 (2.783).
+- Main's battery at `23fb8cc41`: test 49272522959 red in `claims` alone (the reference dataset's age), self-compile 49272522876, test262 49272522892, examples-perf 49272522834 and pages 49272522888 green. The push bench gate 49258907988 (at `3b77af761`) waited an hour and a quarter for a runner and had run its bench job 2 h 17 min without ending when this was written; 49272522814 (at `23fb8cc41`) waits behind it.
+
+### Found and not fixed
+
+- **`Function.length` of a function with a pattern parameter or `arguments`.** jzify lowers a function with an object-pattern parameter, or one that reads `arguments`, to `(...args)` (jzify/arguments.js `lowerArguments`), and one with an array pattern to positional temporaries with the defaults in its body (`lowerPatterns`): `((a, { c }) => 0).length` is 0 for 2, `((a, b = 1, [c] = []) => 0).length` 3 for 1 (ECMA-262 15.1.5 ExpectedArgumentCount). The declared count is gone before the closure's length is minted (module/function.js). T/adv/num/f3.js.
+- **An Object.prototype method on a function used as a namespace.** `N.hasOwnProperty(k)` throws a TypeError at every level: the namespace dissolves into globals and the name is no property. It works on a class linked to its base.
+- **A base class's statics keep the boxed signature.** The derived class's link store (`T.__sb = S`) names the base as a value, which the census reads as an escape: only a leaf class's statics are released. Not measured.
+- **A class constructed through a value beside a `new` by name loses its constructor's default.** `const mk = (C) => new C()` beside `new Clip(4)`: `mk(Clip).g` is NaN for 1 at every level, where `constructor(g = 1)` is the base's. The summary walks a class's factory in the contexts of its calls by name; the call through a value binds the factory's own keys, which that walk never reads, so the default's check is dropped. Fixed on branch g1 (summary/index.js `valueCallee`), to land next.
+- Checked and documented, no defect: an extracted class method keeps its instance, an inherited static is another function than the base's, `getOwnPropertyDescriptor` reports data descriptors (README, "Class methods stay bound", "Data descriptors only"); a string handed to an export that never uses the parameter as one is a number ("Numeric export parameters").
+- From land-mrg1's record, unchanged: the join of an int and a boolean (brief T/msg/brief-b1.md, not started); the summary's two more spellings of a spread literal's decision; prepare's name registry.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -2874,3 +2874,28 @@ Next: n4's hand-back. Then one agent on the join of an int and a boolean (brief 
 Then the wasm class on x64: fabrik (1.10 to 1.24 of c-wasm), mapobj, mapint and dict (the hash
 maps), polytri (an open exception). A reference run is owed for 1.1.0: `claims` and the Porffor
 evidence are red on their age in every battery.
+
+## Branches of the land-ns1 landing (2026-12-14)
+
+```
+ac45e0ce8 ns1      the integrator's two commits: a member a computed read hands out has its address
+                   taken and the store of a member nothing reaches is dropped; a store through a
+                   literal's setter declares no data slot. Deleted with its worktree after the landing.
+          g1       the integrator's one commit, to land next: a class called through a value is walked
+                   under the join of its calls (summary/index.js `valueCallee`). On `66edd261c` its
+                   quick tier passed, 1,342 of 1,342, and no build moved, 0 of 278; the whole core and
+                   the landing check are owed on the rebased head.
+          n4       an agent's, on land-n3 (brief T/msg/brief-n4.md): decode-tta and decode-alac against
+                   v8, bun and jsc on x64. Not handed back when this was written.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: g1, then n4's hand-back. Then one agent on the join of an int and a boolean (brief
+T/msg/brief-b1.md). Then the wasm class on x64: fabrik (1.10 to 1.24 of c-wasm), mapobj, mapint and
+dict (the hash maps), polytri (an open exception). A reference run is owed for 1.1.0: `claims` and
+the Porffor evidence are red on their age in every battery.
+
+The sweep that found these runs whole modules against Node at seven levels: T/adv/num/weach.mjs
+(every export of one module), T/adv/mod/mrun.mjs (a `main.js` with its sibling modules), T/adv/each.mjs
+(each export a module of its own, which hides a defect that needs two callers in one module).

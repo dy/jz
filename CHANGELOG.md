@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A function's member read by a computed key (`const m = N[k]`, `N[k]?.(v)`, `N[k].call(…)`) takes the arguments its caller gives: it was called with those of its calls by name.
+- Two class hierarchies with statics in one module compile; so does a namespace indexed only by a function nothing calls.
+- `o.v = x` through an object literal's setter leaves `JSON.stringify`, `Object.values` and `Object.entries` reading the getter.
 - `{ a: 0, ...o }` reads what `o` holds where `o`'s layout is lost (exported, stored by a computed key, a key deleted): a read of the copy gave 0 or another entry's bits.
 - `Object.hasOwn({ a: 0, ...o }, 'x')` counts the keys the spread copied.
 - A call whose result feeds its own argument (`z = ldexp(z, n)`) runs the callee's copy that tests no argument for presence.
