@@ -35,6 +35,17 @@
  * data (a clamp of `x += d[i]`; a least, a most of what the data holds, `if (ins <
  * m) m = ins`). They keep their selects.
  *
+ * A regular value is a place on a line, or on a circle: sums and differences, a
+ * scale, a shift, a mask or a modulo by what the loop leaves alone, float
+ * arithmetic, tests and their `and` and `or`. Two words the loop moves mixed by any
+ * other operator (`t ^ t >>> 15`, a product of two), or one rotated or its bits
+ * counted, is a pattern of bits, and a test of it is the data's whatever steps it
+ * came from: a counter put through two rounds of a mixer (a stateless generator's
+ * draw, a hash) flips a coin. As branches a flip, a count and a choice of two values
+ * under such a draw ran 18 ms for three million passes on an Apple M4 Max where the
+ * selects ran 3.1, 2.4 and 2.0; one round, a product's bit, is a rotation's coding,
+ * which the predictor holds (0.17 of the select's time, bench/_loops/steps.mjs).
+ *
  * Then a select of a loop whose test is regular is a branch, wherever it stands
  * (`branchOf`): `(if (result t) C (then A) (else B))` in its place, and the statement
  * `(local.set $x (select A (local.get $x) C))` the one-armed `(if C (then (local.set
@@ -91,6 +102,12 @@ const tee = (n) => isArr(n) && n[0] === 'local.tee' && n.length === 3 && typeof 
 const has = (n, pred) => isArr(n) && (pred(n) || n.some(c => has(c, pred)))
 const getsIn = (n, into) => { if (!isArr(n)) return into; if (n[0] === 'local.get' && typeof n[1] === 'string') into.add(n[1]); for (let i = 1; i < n.length; i++) getsIn(n[i], into); return into }
 // a comparison of words and the one that holds where it fails (a comparison of floats has none: a NaN fails both)
+// The word operators that mix the bits of two words (any but a sum, a difference and a test), and those that turn or count one's
+const MIX = new Set(), TURNS = new Set(), LOGIC = new Set(['i32.and', 'i32.or', 'i32.xor'])
+for (const t of ['i32.', 'i64.']) {
+  for (const o of ['and', 'or', 'xor', 'mul', 'shl', 'shr_s', 'shr_u', 'rem_s', 'rem_u', 'div_s', 'div_u']) MIX.add(t + o)
+  for (const o of ['rotl', 'rotr', 'popcnt', 'clz', 'ctz']) TURNS.add(t + o)
+}
 const NOT = new Map([['i32.eq', 'i32.ne'], ['i32.ne', 'i32.eq'], ['i32.lt_s', 'i32.ge_s'], ['i32.ge_s', 'i32.lt_s'], ['i32.lt_u', 'i32.ge_u'], ['i32.ge_u', 'i32.lt_u'],
   ['i32.gt_s', 'i32.le_s'], ['i32.le_s', 'i32.gt_s'], ['i32.gt_u', 'i32.le_u'], ['i32.le_u', 'i32.gt_u']])
 
@@ -132,11 +149,18 @@ const movesOf = (e, v) => {
  * a constant (null where one is not). `w`: what the loop writes; `fixedGlobal(g)`: the loop leaves global g alone.
  */
 const regularOf = (loop, w, fixedGlobal) => {
-  // a value of registers: constants, locals, globals the loop leaves alone, the scalar operators but a load, choices of them
+  // a pattern of bits: two words the loop moves mixed (`t ^ t >>> 15`, a product of two), one turned or counted;
+  // the `and`, `or` of two tests is the tests' own
+  const truth = (n) => isArr(n) && (TESTS.has(n[0]) || LOGIC.has(n[0]) && n.length === 3 && truth(n[1]) && truth(n[2]))
+  const moved = (n) => has(n, m => (m[0] === 'local.get' || m[0] === 'local.tee') && w.locals.has(m[1]))
+  const mixes = (n) => TURNS.has(n[0]) ? moved(n[1]) : MIX.has(n[0]) && n.length === 3 && moved(n[1]) && moved(n[2]) && !truth(n)
+  // a value of registers: constants, locals, globals the loop leaves alone, the scalar operators but a load and but
+  // a pattern of bits, choices of them
   const plain = (n) => {
     if (!isArr(n)) return true
     if (n[0] === 'global.get') return fixedGlobal(n[1])
     if (n[0] === 'local.tee') return plain(n[2])
+    if (mixes(n)) return false
     const ch = n[0] === 'if' ? choiceOf(n) : null
     if (ch) return plain(ch[0]) && plain(ch[1]) && plain(ch[2])
     return scalarOp(n[0], false) && n.every((c, i) => i === 0 || plain(c))

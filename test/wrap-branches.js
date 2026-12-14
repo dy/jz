@@ -254,8 +254,9 @@ test('branchWraps: a neighbourhood on a torus folds by branches at speed', () =>
 
 // The property, on programs: a test a loop's own steps decide (a phase under its spellings, two phases, a triangle,
 // a bounce, a counter's reset) is a branch at the levels that optimize for time; a test of data (a clamp of what
-// the data adds, a least of the data, a checksum's bit, an LCG's sign, a bound the loop reads from data) keeps
-// its select. Each against Node at every level: a wrap on the first pass, never a wrap, NaN steps and bounds, a
+// the data adds, a least of the data, a checksum's bit, an LCG's sign, a bound the loop reads from data, a counter
+// put through two rounds of a mixer: a coin) keeps its select; one round, a product's bit, is a rotation's
+// coding and a branch. Each against Node at every level: a wrap on the first pass, never a wrap, NaN steps and bounds, a
 // negative step.
 test('branchWraps: a test the loop\'s own steps decide is a branch, a test of data keeps its select', () => {
   const src = `const d = new Float64Array(16), q = new Int32Array(16)
@@ -272,7 +273,10 @@ test('branchWraps: a test the loop\'s own steps decide is a branch, a test of da
     export function least(n) { let m = 1 << 30, s = 0; for (let i = 0; i < n; i++) { const v = q[i & 15]; if (v < m) m = v; s += m & 255 } return s }
     export function crc(n) { let c = n | 0, s = 0; for (let i = 0; i < 64; i++) { c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; s = (s + (c & 255)) | 0 } return s }
     export function lcg(n) { let seed = 7, x = 0.5, s = 0; for (let i = 0; i < n; i++) { seed = (seed * 1103515245 + 12345) | 0; if (seed < 0) x = -x; s += x } return s }
-    export function bound(n, dph) { let ph = 0, lim = 1, s = 0; for (let i = 0; i < n; i++) { ph += dph; if (ph >= lim) ph -= lim; lim = 0.75 + d[i & 15] * 0.01; s += ph } return s }`
+    export function bound(n, dph) { let ph = 0, lim = 1, s = 0; for (let i = 0; i < n; i++) { ph += dph; if (ph >= lim) ph -= lim; lim = 0.75 + d[i & 15] * 0.01; s += ph } return s }
+    export function mixed(n, b) { let x = 0.5, s = 0; for (let i = 0; i < n; i++) { const t = Math.imul(i + b, 0x9E3779B1), h = Math.imul(t ^ t >>> 15, 0x2c1b3c6d); if (h < 0) x = -x; s += x } return s }
+    export function drawn(n, b) { let c = 0, s = 0; for (let i = 0; i < n; i++) { const t = Math.imul(i + b, 0x9E3779B1), h = Math.imul(t ^ t >>> 15, 0x2c1b3c6d); if (h < 0) c++; s += h < 0 ? 0.5 : 1.25 } return s + c }
+    export function bit(n, b) { let x = 0.5, s = 0; for (let i = 0; i < n; i++) { if (Math.imul(i + b, 0x9E3779B1) >>> 30 & 1) x = -x; s += x } return s }`
   const ns = [0, 1, 7, 300]
   for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
     const m = run(src, { optimize }), want = oracle(src)
@@ -287,13 +291,14 @@ test('branchWraps: a test the loop\'s own steps decide is a branch, a test of da
     for (const n of ns) for (const step of [0.0137, 0.5, 3, -0.2, 0, NaN]) for (const x0 of [0, 1.5, -2, NaN]) same('tri', n, step, x0)
     for (const n of ns) for (const v of [0.3, -0.7, 150, 0, NaN]) { same('bounce', n, v, 0.7); same('bounce', n, 0.3, v) }
     for (const n of ns) { for (const k of [1, 2, 7, 100, 0, -1]) same('counter', n, k); same('clamp', n); same('least', n); same('crc', n); same('lcg', n) }
+    for (const n of ns) for (const b of [0, 1, 4096, -7, 2147483647]) { same('mixed', n, b); same('drawn', n, b); same('bit', n, b) }
   }
   if (belowOpt(2) || onWasi()) return
   const body = (wat, name) => { const at = wat.indexOf(`(func $${name}`), end = wat.indexOf('\n  (func ', at + 5); return wat.slice(at, end < 0 ? undefined : end) }
   for (const optimize of [2, 'speed']) {
     const wat = String(compile(src, { wat: true, optimize: optimize === 2 ? true : optimize }))
-    for (const name of ['phase', 'ternary', 'ahead', 'down', 'two', 'tri', 'bounce', 'counter']) ok(!body(wat, name).includes('(select'), `${name} at ${optimize}: no select`)
-    for (const name of ['clamp', 'least', 'crc', 'lcg', 'bound']) ok(body(wat, name).includes('(select'), `${name} at ${optimize}: its select`)
+    for (const name of ['phase', 'ternary', 'ahead', 'down', 'two', 'tri', 'bounce', 'counter', 'bit']) ok(!body(wat, name).includes('(select'), `${name} at ${optimize}: no select`)
+    for (const name of ['clamp', 'least', 'crc', 'lcg', 'bound', 'mixed', 'drawn']) ok(body(wat, name).includes('(select'), `${name} at ${optimize}: its select`)
   }
   const off = String(compile(src, { wat: true, optimize: { level: 'speed', branchWraps: false } }))
   for (const name of ['phase', 'tri', 'bounce', 'counter']) ok(body(off, name).includes('(select'), `${name} with the pass off: the select`)
