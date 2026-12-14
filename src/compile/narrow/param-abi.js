@@ -642,13 +642,17 @@ export function splitHostWorld(programFacts) {
   // (a root the host's world calls is one of its copies too, where the copy tells something. A parameter the
   // host may hand anything, that the body uses as an array: the root proper is then the host's call alone,
   // whose contract the boundary settles ahead of the inliners. Or such a parameter handed a value of a known
-  // kind by that call: an array the host's world made, a polygon copied out of the host's and passed to an
-  // exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s number a value
-  // of any kind. A root told nothing, a constructor handed the count its caller was handed, is one function.)
+  // kind by every call of the host's world: an array the host's world made, a polygon copied out of the host's
+  // and passed to an exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s
+  // number a value of any kind. One of those calls that hands a value of any kind is the copy's parameter
+  // too, which then tells nothing: `fib(x)` in an exported `f(x)` beside `fib(n - 1)` made a copy that read
+  // its `n` as before, 254 bytes more. A root told nothing, a constructor handed the count its caller was
+  // handed, is one function.)
   const told = (name) => {
     const f = ctx.funcs.map.get(name), frame = frameNode(f), names = f.sig.params.map(q => q.name)
     if (unknown.get(name).some(k => paramArrayLike(frame, names[k], new Set(), names, f.sig) != null)) return true
-    return (sitesOf.get(name) ?? []).some(cs => hostBody(cs.callerFunc) && unknown.get(name).some(k => {
+    const calls = (sitesOf.get(name) ?? []).filter(cs => hostBody(cs.callerFunc))
+    return calls.length > 0 && unknown.get(name).some(k => calls.every(cs => {
       const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
       return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
     }))

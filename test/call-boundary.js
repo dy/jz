@@ -899,6 +899,11 @@ export const run = (n) => o.get({ v: n }) + o.get({ v: 1 }) + keep[0].call({ x: 
 export const keep = [total]
 export const run = (n) => total({ k: 2 }, n, 1) + total({ k: 3 }) + total({ k: 1 }, 1, 2, 3, n)
 export const through = () => keep[0]({ k: 2 }, 4) + keep[0]({ k: 1, z: 0 }, '5') + keep[0]({ k: 3 })`, null, [['run', 2], ['through']], 'total'],
+  // (the host's world calls it with the host's x and with `n - 1`: a copy for those calls reads its n as the open one does)
+  'a recursion the host\'s world alone calls, one call with a value of any kind': [`const fib = (n) => n < 2 ? n : fib(n - 1) + fib(n - 2)
+export const keep = [fib]
+export const f = (x) => fib(x)
+export const through = () => keep[0](10) + keep[0]('7') + ':' + keep[0](null) + ':' + keep[0](2.5)`, null, [['f', 15], ['f', 0], ['through']], 'fib'],
 }
 test('call boundary: a held function\'s value is the open function, whatever calls it', () => {
   const copy = (name) => new RegExp(`\\(func \\$${name}\\$(own|host)\\b`)
