@@ -876,6 +876,7 @@ test('Number: a method of Number on a NaN of unknown kind answers "NaN"', () => 
       for (const k of ['direct', 'optional', 'elements', 'found', 'made']) is(mod[k](x), host[k](x), `${k}(${what}) O${optimize}`)
   }
 })
+
 // Number.prototype.toString(radix) leaves its digits to the implementation, "a
 // generalization of" the shortest round-trip (21.1.3.6), and Node's are V8's
 // (DoubleToRadixStringView, src/numbers/conversions.cc): the fraction stops at the digit
@@ -904,5 +905,29 @@ test('Number: toString(radix) writes the digits Node writes', () => {
     for (const [x, r] of sweep) check(x, r)
     is(off, 0, `every digit string O${optimize}${first && ': ' + first}`)
     is(mod.lit(), host.lit(), `constant receivers O${optimize}`)
+  }
+})
+
+// parseFloat answers the longest prefix that is a StrDecimalLiteral (19.2.4 steps 4-6), and
+// "Infinity" is one (7.1.4.1 StrUnsignedDecimalLiteral): it was NaN, as a word that is not a
+// number. A Number argument parses back from its own string, where -0 is "0" (6.1.6.1.20).
+test('parseFloat: Infinity is a decimal literal, whatever follows it', () => {
+  const strings = ['Infinity', '-Infinity', '+Infinity', 'Infinityx', 'Infinity1', '  Infinity  ', '\t-Infinity\n', 'Infinit', 'infinity', 'INFINITY', 'Inf', 'I', '-I', '+', '-', '', ' ',
+    '--Infinity', '+-Infinity', '- Infinity', 'Infinity e5', 'InfinityInfinity', '1Infinity', '.Infinity', 'NaN', '.5', '5.', '-.5e-2', '1e', '1e+', '1e+5x', '0x10', 'e5', '1.2.3', '-0', '1e400', '-1e400',
+    ' Infinity', '﻿-Infinity', '12px', '.', '-.']
+  const src = `const S = ${JSON.stringify(strings)}
+    const show = (v) => String(v) + (Object.is(v, -0) ? ' (-0)' : '')
+    export let parsed = (i) => show(parseFloat(S[i]))
+    export let coerced = (i) => show(Number(S[i]))
+    export let given = (x) => show(parseFloat(x))`
+  const host = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (let i = 0; i < strings.length; i++) {
+      is(mod.parsed(i), host.parsed(i), `parseFloat(${JSON.stringify(strings[i])}) O${optimize}`)
+      is(mod.coerced(i), host.coerced(i), `Number(${JSON.stringify(strings[i])}) O${optimize}`)
+    }
+    for (const x of [0, -0, 1.5, -1.5, 1e21, 1e-7, NaN, Infinity, -Infinity, 'Infinity', '-Infinityy', ' 12.5e1z'])
+      is(mod.given(x), host.given(x), `parseFloat of the argument ${JSON.stringify(x)} (${typeof x}) O${optimize}`)
   }
 })

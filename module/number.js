@@ -93,6 +93,21 @@ const chAtSafe = idx => `(if (result i32)
         (then ${chAt(idx)})
         (else (i32.const 0)))`
 
+// "Infinity" at $i, the one StrUnsignedDecimalLiteral that is not digits (7.1.4.1).
+// The 8 letters are packed little-endian in one i64; a mismatch or a short input
+// branches to `miss`. `k` is a scratch i32 local.
+const infinityAt = (k, miss) => `(local.set ${k} (i32.const 0))
+          (loop $infl
+            (if (i32.lt_s (local.get ${k}) (i32.const 8))
+              (then
+                (br_if ${miss} (i32.ge_s (i32.add (local.get $i) (local.get ${k})) (local.get $len)))
+                (br_if ${miss} (i32.ne
+                  ${chAt(`(i32.add (local.get $i) (local.get ${k}))`)}
+                  (i32.and (i32.wrap_i64 (i64.shr_u (i64.const 0x7974696e69666e49)
+                    (i64.extend_i32_u (i32.shl (local.get ${k}) (i32.const 3))))) (i32.const 255))))
+                (local.set ${k} (i32.add (local.get ${k}) (i32.const 1)))
+                (br $infl))))`
+
 // 18-significant-digit significand → $mant; $decExp tracks the base-10 exponent
 // of dropped/fractional digits; $round defers a single round-up.
 export const DEC_SIGNIFICAND = `
@@ -2060,23 +2075,12 @@ export default (ctx) => {
       (then (local.set $neg (i32.const 1)) (local.set $i (i32.add (local.get $i) (i32.const 1)))))
     (if (i32.eq ${chAtSafe('(local.get $i)')} (i32.const 43))
       (then (local.set $i (i32.add (local.get $i) (i32.const 1)))))
-    ;; "Infinity" — the only non-numeric token ToNumber accepts. The 8 letters
-    ;; are packed little-endian in one i64; any mismatch, short input, or
-    ;; trailing non-whitespace makes the whole string NaN.
+    ;; "Infinity" — the only non-numeric token ToNumber accepts: any mismatch,
+    ;; short input, or trailing non-whitespace makes the whole string NaN.
     (if (i32.eq ${chAtSafe('(local.get $i)')} (i32.const 73))
       (then
         (block $infBad
-          (local.set $digit (i32.const 0))
-          (loop $infl
-            (if (i32.lt_s (local.get $digit) (i32.const 8))
-              (then
-                (br_if $infBad (i32.ge_s (i32.add (local.get $i) (local.get $digit)) (local.get $len)))
-                (br_if $infBad (i32.ne
-                  ${chAt('(i32.add (local.get $i) (local.get $digit))')}
-                  (i32.and (i32.wrap_i64 (i64.shr_u (i64.const 0x7974696e69666e49)
-                    (i64.extend_i32_u (i32.shl (local.get $digit) (i32.const 3))))) (i32.const 255))))
-                (local.set $digit (i32.add (local.get $digit) (i32.const 1)))
-                (br $infl))))
+          ${infinityAt('$digit', '$infBad')}
           (local.set $i (call $__skipws (local.get $v) (i32.add (local.get $i) (i32.const 8)) (local.get $len)))
           (br_if $infBad (i32.lt_s (local.get $i) (local.get $len)))
           (return (if (result f64) (local.get $neg) (then (f64.const -inf)) (else (f64.const inf)))))
@@ -2298,7 +2302,8 @@ export default (ctx) => {
     (local $dot i32) (local $sigDigits i32) (local $decExp i32) (local $dropped i32) (local $round i32)
     (local $result f64) (local $f f64) (local $mant i64) (local $sbase i32)
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
-    (if (f64.eq (local.get $f) (local.get $f)) (then (return (local.get $f))))
+    ;; A Number parses back from its own string: itself, and -0 the 0 that "0" spells.
+    (if (f64.eq (local.get $f) (local.get $f)) (then (return (f64.add (local.get $f) (f64.const 0)))))
     (if ${print(numberNanIR(['local.get', '$f']))} (then (return (local.get $f))))
     (local.set $t (call $__ptr_type (local.get $v)))
     ;; parseFloat first applies ToString, then parses the longest decimal prefix.
@@ -2319,6 +2324,14 @@ export default (ctx) => {
       (then (local.set $neg (i32.const 1)) (local.set $i (i32.add (local.get $i) (i32.const 1)))))
     (if (i32.eq ${chAtSafe('(local.get $i)')} (i32.const 43))
       (then (local.set $i (i32.add (local.get $i) (i32.const 1)))))
+    ;; "Infinity" is a StrDecimalLiteral, and the longest prefix that is one is
+    ;; the answer (19.2.4 steps 4-6): whatever follows it is ignored.
+    (if (i32.eq ${chAtSafe('(local.get $i)')} (i32.const 73))
+      (then
+        (block $infBad
+          ${infinityAt('$exp', '$infBad')}
+          (return (select (f64.const -inf) (f64.const inf) (local.get $neg))))
+        (return (f64.const nan))))
     ;; Decimal significand. Keep 18 significant decimal digits, track the
     ;; base-10 exponent for skipped digits, and round once before pow10 scaling.
     ${DEC_SIGNIFICAND}
