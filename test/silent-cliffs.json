@@ -30,7 +30,7 @@
   "dyn_get_any_t?": 1,
   "typed_idx_tagged?": 1
  },
- "decode-tta/~closure4": {
+ "decode-tta/~closure0": {
   "arr_prop?": 2
  },
  "decode-wav/scale": {
@@ -167,25 +167,25 @@
  "watr/blocktype": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure83": {
+ "watr/~closure82": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure85": {
+ "watr/~closure84": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure87": {
+ "watr/~closure86": {
+  "typed_idx_tagged?": 1
+ },
+ "watr/~closure88": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure89": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure90": {
+ "watr/~closure91": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure92": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure96": {
+ "watr/~closure95": {
   "typed_idx_tagged?": 1
  },
  "watr/memarg": {
@@ -202,40 +202,43 @@
  "watr/numdata": {
   "typed_idx_tagged?": 3
  },
- "watr/~closure97": {
+ "watr/~closure96": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure98": {
+ "watr/~closure97": {
   "dyn_get_any?": 2,
   "dyn_get_expr_t_h?": 1,
   "typed_idx_tagged?": 2
  },
- "watr/~closure99": {
+ "watr/~closure98": {
   "dyn_get_any?": 18,
   "dyn_get_expr_t_h?": 6,
   "is_str_key?": 10,
   "typed_idx_tagged?": 24
  },
- "watr/~closure101": {
+ "watr/~closure100": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure104": {
+ "watr/~closure103": {
+  "typed_idx_tagged?": 1
+ },
+ "watr/~closure108": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure109": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure110": {
   "dyn_get_expr?": 1,
   "dyn_get_expr_t_h?": 2,
   "typed_idx_tagged?": 2,
   "typed_set_idx_tagged?": 1
  },
- "watr/~closure111": {
+ "watr/~closure110": {
   "dyn_get_expr_t_h?": 1
  },
- "watr/~closure112": {
+ "watr/~closure111": {
   "typed_idx_tagged?": 1
+ },
+ "watr/~closure130": {
+  "typed_idx_tagged?": 2
  },
  "watr/~closure131": {
   "typed_idx_tagged?": 2
@@ -265,36 +268,33 @@
   "typed_idx_tagged?": 2
  },
  "watr/~closure140": {
-  "typed_idx_tagged?": 2
+  "dyn_get_any?": 1,
+  "dyn_get_expr_t_h?": 4,
+  "typed_idx_tagged?": 6
  },
  "watr/~closure141": {
   "dyn_get_any?": 1,
   "dyn_get_expr_t_h?": 4,
-  "typed_idx_tagged?": 6
+  "typed_idx_tagged?": 7
  },
  "watr/~closure142": {
   "dyn_get_any?": 1,
   "dyn_get_expr_t_h?": 4,
-  "typed_idx_tagged?": 7
- },
- "watr/~closure143": {
-  "dyn_get_any?": 1,
-  "dyn_get_expr_t_h?": 4,
   "typed_idx_tagged?": 6
+ },
+ "watr/~closure165": {
+  "typed_idx_tagged?": 1
  },
  "watr/~closure166": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure167": {
+ "watr/~closure181": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure182": {
+ "watr/~closure183": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure184": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure185": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure30": {
@@ -304,7 +304,7 @@
   "dyn_set?": 1,
   "to_num?": 1
  },
- "watr/~closure60": {
+ "watr/~closure59": {
   "typed_idx_tagged?": 1
  },
  "watr/pushRev.s0": {
@@ -334,20 +334,20 @@
  "watr/limits.s1": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure92$s0": {
+ "watr/~closure91$s0": {
+  "typed_idx_tagged?": 2
+ },
+ "watr/~closure91$s1": {
   "typed_idx_tagged?": 2
  },
  "watr/~closure92$s1": {
-  "typed_idx_tagged?": 2
- },
- "watr/~closure93$s1": {
   "dyn_get_any?": 1,
   "typed_idx_tagged?": 1
  },
- "watr/~closure94$s0": {
+ "watr/~closure93$s0": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure94$s1": {
+ "watr/~closure93$s1": {
   "typed_idx_tagged?": 1
  },
  "watr/normalize.s1": {
@@ -380,19 +380,19 @@
  "watr/align.s4": {
   "typed_get_idx?": 2
  },
- "watr/~closure99$s0": {
+ "watr/~closure98$s0": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure99$s1": {
+ "watr/~closure98$s1": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure106$s0": {
+ "watr/~closure105$s0": {
   "typed_idx_tagged?": 2
  },
- "watr/~closure106$s1": {
+ "watr/~closure105$s1": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure106$s2": {
+ "watr/~closure105$s2": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure26$s1": {
