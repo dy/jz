@@ -422,3 +422,21 @@ test('literal accessors: a getter and a setter run where no call names them, and
     is(String(got.run()) + ' ' + got.seen(), String(want.run()) + ' ' + want.seen(), `${name} at ${JSON.stringify(optimize)}`)
   }
 })
+
+// A store through an accessor property runs its setter and defines no data property (ECMA-262
+// 10.1.9.2 OrdinarySetWithOwnDescriptor); a read of a property with a setter alone is undefined
+// (10.1.8.1 OrdinaryGet). The store next to the literal declared a data slot of the name in the
+// layout (plan/declare-written-keys.js), which the walkers read in the getter's place:
+// JSON.stringify gave `"v":null` and Object.values NaN, and a setter-only `o.v` read NaN.
+test('literal accessors: a store through a setter declares no data property', () => {
+  const pair = `{ _v: 1, get v() { return this._v + 1 }, set v(x) { this._v = x } }`
+  agree([
+    ['JSON after the store', `export const entry = () => { const o = ${pair}; o.v = 4; return JSON.stringify(o) }`],
+    ['values and entries after the store', `export const entry = () => { const o = ${pair}; o.v = 4; return Object.values(o).join() + '|' + Object.entries(o).join(';') + '|' + Object.keys(o).join() }`],
+    ['a computed read after the store', `export const entry = (k) => { const o = ${pair}; o.v = 4; return o[k] + '|' + o.v + '|' + o._v }`, ['v']],
+    ['for-in after the store', `export const entry = () => { const o = ${pair}; o.v = 4; let s = ''; for (const k in o) s += k + '=' + o[k] + ';'; return s }`],
+    ['a copy after the store', `export const entry = () => { const o = ${pair}; o.v = 4; const c = { ...o }, d = Object.assign({}, o); return c.v + '|' + d.v + '|' + Object.keys(c).join() }`],
+    ['a setter alone', `export const entry = () => { const o = { _v: 1, set v(x) { this._v = x } }; o.v = 3; return JSON.stringify(o) + '|' + Object.keys(o).join() + '|' + o.v + '|' + (o.v === undefined) }`],
+    ['a key beside the accessor is still declared', `export const entry = () => { const o = ${pair}; o.w = 2; o.v = 4; return JSON.stringify(o) + '|' + Object.keys(o).join() }`],
+  ])
+})

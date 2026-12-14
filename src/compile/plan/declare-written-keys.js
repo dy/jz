@@ -30,7 +30,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { MUTATE_OPS, isBrand, isLiteralStr, isArrayIndexKey, accessorOf, commaList, walkAst, some, extractParams, collectParamNames, refsName, REFS_IN_EXPR } from '../../ast.js'
+import { MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isBrand, isLiteralStr, isArrayIndexKey, accessorOf, commaList, walkAst, some, extractParams, collectParamNames, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { enumKeys } from '../../../module/schema.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { transitiveFrameEffects, frameReaches } from '../analyze/frame-effects.js'
@@ -250,7 +250,11 @@ export const declareWrittenKeys = (ast) => {
     if (!keys) continue
     for (const [lit, own] of d.lits) {
       const sure = definite.get(lit)
-      const missing = [...keys].filter(k => !own.includes(k) && sure?.has(k))
+      // A store through a name the literal holds an accessor of runs its setter, or throws
+      // where it holds a getter alone (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor): it
+      // defines no data property, and a slot declared for it would be what every walker of
+      // the layout reads in the getter's place.
+      const missing = [...keys].filter(k => !own.includes(k) && sure?.has(k) && !own.includes(k + ACCESSOR_GET) && !own.includes(k + ACCESSOR_SET))
       if (!missing.length) continue
       for (const k of missing) lit.push([':', k, [, undefined]])
       own.push(...missing)
