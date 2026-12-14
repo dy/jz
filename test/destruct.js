@@ -694,6 +694,30 @@ test('destruct: assignment expressions return their RHS and keep default identit
     export const f = () => JSON.stringify([defaulted(null), defaulted(undefined), defaulted(2)])`).f(), '[true,false,false]')
 })
 
+// An assignment-form pattern is its steps and its value, the steps' temporary a `let`. A
+// declaration stands among a body's locals, and an arrow's expression body has none of its
+// own: with a module's binding or a captured one as a target the body stayed an expression,
+// and `(x) => ([p, q] = [x, x + 1]).length` did not compile ("'d0' is not in scope"). An
+// expression body that declares is a block that returns it (prepare/handlers.js `declares`).
+test('destruct: an assignment-form pattern as a value in an expression body', () => {
+  const programs = {
+    'a module binding': `let p = 0, q = 0\nexport const f = (x) => ([p, q] = [x, x + 1]).length + p + q`,
+    'a captured binding': `export const f = (x) => { let p = 0, q = 0; const h = () => ([p, q] = [x, x + 1]).length; return h() + p + q }`,
+    'an object pattern': `let p = 0, q = 0\nexport const f = (x) => ({ p, q } = { p: x, q: 2 }).p + p + q`,
+    'an arm of a choice': `let p = 0, q = 0\nexport const f = (x) => x > 1 ? ([p, q] = [x, x + 1]).length + p + q : -1`,
+    'a parameter': `export const f = (x, p, q) => ([p, q] = [x, x + 1]).length + p + q`,
+    'an argument': `let p = 0, q = 0\nconst id = (r) => r\nexport const f = (x) => id([p, q] = [x, x + 1]).length + p * 10 + q`,
+    'a closure made in the body': `let p = 0\nexport const f = (x) => [1, 2, 3].map((v) => ([p] = [v + x]).length + p).join()`,
+  }
+  for (const [name, src] of Object.entries(programs)) {
+    const node = oracle(src), want = [0, 3].map(x => node.f(x)).join(';')
+    for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+      const e = jz(src, { optimize }).exports
+      is([0, 3].map(x => e.f(x)).join(';'), want, `${name} @${optimize}`)
+    }
+  }
+})
+
 test('destruct: numeric keys in object patterns are index reads', () => {
   is(run(`export let f = () => { let { 0: v, length: z } = [7, 8]; return v * 10 + z }`).f(), 72)
   is(run(`let g = ([...{ 0: v, 1: w, length: z }]) => v * 100 + w * 10 + z; export let f = () => g([7, 8])`).f(), 782)

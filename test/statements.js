@@ -1662,16 +1662,15 @@ const g = (a, k) => a * k + 1\nexport const api = { g }\nclass H { constructor(v
   const calls = [e => `id(${e})`, e => `cnt(${e})`, e => `o.m(${e})`, e => `new C(1).m(${e})`, e => `C.s(${e})`, e => `new C(${e}).r`, e => `new D(${e}).m(${e})`,
     e => `id.call(null, ${e})`, e => `Math.abs(${e})`, e => `String(${e})`, e => `arr.indexOf(${e})`, e => `id(id(${e}))`, e => `id((${e}))`, e => `cnt(${e}, 4)`, e => `cnt(4, ${e})`]
   const made = ['id.call(n(1, null), x)', 'id.apply(n(2, null), [x])', '[p, q] = [x, x + 1]', '{ p, q } = { p: x, q: 2 }', 'api.g(x, 2)', 'hs[x & 1].g(x, 3)', 'new H(x).g(x, 4)']
-  // (the made ones in a block body: a destructuring assignment as a value in an expression body does not compile yet)
-  const check = (expr, block) => {
-    const src = head + (block ? `export const f = (x) => { return done(${expr}) }` : `export const f = (x) => done(${expr})`)
+  const check = (expr) => {
+    const src = head + `export const f = (x) => done(${expr})`
     const node = oracle(src), want = [0, 2, 5].map(x => node.f(x)).join(';')
     for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
       const e = jz(src, { optimize }).exports
       is([0, 2, 5].map(x => e.f(x)).join(';'), want, `${expr} @${optimize}`)
     }
   }
-  for (const call of calls) { for (const p of parts) check(call(`(${p.join(', ')})`)); for (const e of made) check(call(e), true) }
+  for (const call of calls) { for (const p of parts) check(call(`(${p.join(', ')})`)); for (const e of made) check(call(e)) }
 })
 
 // `f?.(a, b)` of a function the program declares is the call `f(a, b)`: the function is never

@@ -381,6 +381,9 @@ function assignedLiteral(list) {
 const isSeq = (n) => Array.isArray(n) && n[0] === ','
 const prepSole = (a) => { const p = prep(a); return isSeq(p) && !isSeq(a) ? [',', p] : p }
 
+/** Whether an expression declares a binding of its own function: a `let` or a `const` outside every arrow in it. */
+const declares = (n) => Array.isArray(n) && n[0] !== '=>' && (n[0] === 'let' || n[0] === 'const' || n.some(declares))
+
 // `(c ? f : g)(args)` as `c ? f(args) : g(args)`, for a choice (grouped, nested)
 // whose every leaf is a name and arguments that are names or literals, so the copy
 // in each arm costs nothing; null otherwise.
@@ -1025,6 +1028,10 @@ const handlers = {
     // grouping that made it an expression is gone, so it is a return of it.
     if (!block && Array.isArray(preparedBody) && preparedBody[0] === '{}' && preparedBody.length === 1)
       preparedBody = ['{}', [';', ['return', ['{}']]]]
+    // An expression body that declares (a destructuring assignment's temporary, in
+    // `(x) => ([a, b] = r).length`) is a block that returns it: a declaration stands
+    // among a body's locals, and an expression body has none of its own.
+    if (!block && !isBlockBody(preparedBody) && declares(preparedBody)) preparedBody = ['{}', [';', ['return', preparedBody]]]
     if (bodyPrefix.length) {
       const prefix = bodyPrefix.filter(x => x != null)
       preparedBody = isBlockBody(preparedBody) ? ['{}', [';', ...prefix, ...(preparedBody[1]?.slice(1) ?? [])]]
