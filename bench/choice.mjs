@@ -9,7 +9,8 @@
 // the counter by a mixer, with no period a predictor could learn. The examples-perf workflow
 // prints this on each target (optimize/select-bits.js).
 //
-// Measured 2026-12-14 (run 49393772614 and an M4 Max), ns an element, select / its bits / lanes:
+// Measured 2026-12-14 (run 49393772614 and an M4 Max), ns an element, select / its bits / lanes (the mask
+// their order where the condition is one, a splat of the word elsewhere):
 //                                    Xeon 6975P-C       Neoverse (arm64)   Apple M1           Apple M4
 //   a sign a bit flips, carried      4.57  1.94  1.38   1.52  2.52  2.88   1.76  5.61  4.34   1.29  4.09  2.62
 //     held as its bits               0.84               0.86               1.98               0.79
@@ -22,7 +23,7 @@
 // but the flipped sign; on arm64 the select wins everywhere, by little where the choice feeds a sum or a
 // store and by 1.4 to 3.2 times where the next round reads it, the two transfers standing on that path.
 // No form of the three is the best on both; a carried float the loop only chooses and re-signs, held as
-// its bits, is within 12% of the best on all four.
+// its bits, is the best on three and within 13% of the select on the M1.
 //
 //   node bench/choice.mjs
 import { compile } from 'watr'
