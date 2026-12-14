@@ -20,7 +20,7 @@ import { dataAlign, dataPush, dataLen, dataRecord, pushStaticSlots } from '../sr
 import { staticArrayPtr, typed, asF64, asI64, asI32, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, temp, tempI32, tempI64, block64, ptrTypeEq, dispatchByPtrType, allocPtr, walk, needsDynShadow, mkPtrIR, extractF64Bits, slotAddr, elemStore, freshId, undefExpr, isNullish } from '../src/ir.js'
 import { emit, storedValue, storedFieldValue, withIgnoredArgs, deps } from '../src/bridge.js'
 import { NUMBER } from '../src/summary/kind.js'
-import { valTypeOf, shapeOf } from '../src/kind.js'
+import { valTypeOf, shapeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, PTR, LAYOUT, declGlobal, setLinkDemand } from '../src/ctx.js'
 import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf } from '../src/ast.js'
@@ -1150,7 +1150,7 @@ function resolveSchema(obj) {
     // ['z'] while the object's real slot layout carried S's keys too — the
     // spread's keys vanished from keys/values/entries/for-in/JSON while
     // remaining readable as properties (watr-in-kernel's normalize() cfg).
-    if (props.some(p => Array.isArray(p) && p[0] === '...')) return spreadLiteralSchema(props)
+    if (props.some(p => Array.isArray(p) && p[0] === '...')) return mergeSpreadNames(props)
     return canonicalKeyOrder(props.filter(p => Array.isArray(p) && p[0] === ':').map(p => p[1]))
   }
   // JSON-shape inferred: JSON.parse(constStr) call or `.prop`/`[i]` chain
@@ -1158,27 +1158,6 @@ function resolveSchema(obj) {
   const sh = shapeOf(obj)
   if (sh?.val === VAL.OBJECT && sh.names) return canonicalKeyOrder(sh.names)
   return null
-}
-
-// Schema of a spread SOURCE, for the OBJECT-vs-HASH decision. A function
-// parameter's runtime shape is caller-determined — its `resolveSchema` is an
-// inferred/union guess bound only by emit (analysis sees it as unknown). Trusting
-// it would (a) slot-index-copy from a layout the actual argument need not have and
-// (b) make emit build an OBJECT while analysis HASH-typed the binding, so reads
-// misdispatch. Treat params as unknown → dynamic runtime-key spread (always sound),
-// mirroring spreadSchema in src/kind.js so both phases agree. A literal that
-// merges the source (`merged`: more than its lone copy) takes no lost layout.
-function spreadSourceSchema(obj, site, merged = false) {
-  if (ctx.summary) {
-    const view = ctx.summary.at(ctx.func.current)
-    if (view.emptySpreadOfExpr(obj, site)) return []
-    const sid = view.spreadSidOfExpr(obj, site, merged)
-    return sid == null ? null : ctx.schema.list[sid]
-  }
-  if (typeof obj === 'string') {
-    if (ctx.func.current?.params?.some(p => p.name === obj)) return null
-  }
-  return resolveSchema(obj)
 }
 
 /**
@@ -1194,59 +1173,26 @@ function takeLiteralTarget() {
   return frame.name
 }
 
-// Recognizes `cond && {k: v, …}` (module/function.js bodyFn's
-// `...(restParam && { rest: restParam })` idiom, 12 independent instances in
-// that one literal) as a CONDITIONAL spread group: a spread source whose KEY
-// SET is statically known — the inner literal's own props — but whose
-// PRESENCE at any one construction depends on a runtime condition. Chained
-// guards (`a && (b && {…})`) unwrap through the right arm — the ORIGINAL
-// node is still emitted as ONE unit by the caller (short-circuit + side
-// effects run exactly once); only the key list needs unwrapping here. The
-// inner literal must carry ONLY ':' props (no nested spread — keeps the
-// runtime branch below a single present/absent copy, not a recursive
-// merge); a spread-bearing inner literal falls through to null, same as any
-// other unresolvable source (today's `emitDynamicSpread`, unchanged).
-function conditionalSpreadGroup(node) {
-  if (!Array.isArray(node) || node[0] !== '&&' || node.length !== 3) return null
-  let inner = node[2]
-  while (Array.isArray(inner) && inner[0] === '&&' && inner.length === 3) inner = inner[2]
-  if (!Array.isArray(inner) || inner[0] !== '{}') return null
-  const props = literalProps(inner)
-  if (!props.length || !props.every(p => Array.isArray(p) && p[0] === ':')) return null
-  return { keys: props.map(p => p[1]), props }
-}
-
-// Static spread-schema merge. Conditional groups deliberately return null
-// and take emitDynamicSpread's HASH path, where insertion records presence.
-function mergeSpreadNames(props) {
+// The names of a spread literal's fixed layout, in the order its props define
+// them, or null where a source's keys are known at run time only (kind/shape.js
+// spreadSourceSchemas: the statement the literal's value type reads too). What
+// emitObjectSpread builds and what resolveSchema folds keys, values, entries
+// and for-in against.
+function mergeSpreadNames(props, sources = spreadSourceSchemas(props)) {
+  if (!sources) return null
   const names = [], seen = new Set()
-  // a source's lone copy keeps its kind (`{ ...o }`); anything more merges it
-  const merged = props.length !== 1 || !Array.isArray(props[0]) || props[0][0] !== '...' || !!spreadExclusions(props[0])
+  let k = 0
   for (const p of props) {
     if (Array.isArray(p) && p[0] === '...') {
-      // Conditional presence requires HASH key insertion; fixed slots cannot
-      // distinguish absent from present-with-undefined.
-      if (conditionalSpreadGroup(p[1])) return null
-      const s = spreadSourceSchema(p[1], p, merged)
-      // an object rest skips its pattern's keys; a computed one is known at run time only
+      // an object rest skips its pattern's keys
       const skip = spreadExclusions(p)
-      if (!s || skip?.exprs.length) return null
       // a spread copies values: an accessor is the data key it defines (module/schema.js enumView)
-      for (const n of enumKeys(s)) if (!seen.has(n) && !skip?.names.includes(n)) { seen.add(n); names.push(n) }
+      for (const n of enumKeys(sources[k++])) if (!seen.has(n) && !skip?.names.includes(n)) { seen.add(n); names.push(n) }
     } else if (Array.isArray(p) && p[0] === ':' && !seen.has(p[1])) {
       seen.add(p[1]); names.push(p[1])
     }
   }
   return names
-}
-
-// Merged static schema of a spread-bearing literal, or null when any spread
-// source's key set is unknown at compile time (→ HASH result). The SINGLE
-// source of truth for emitObjectSpread (which builds the object with exactly
-// this slot layout) and resolveSchema (which keys/values/entries/for-in fold
-// against) — the two MUST agree or enumeration drops the spread's keys.
-function spreadLiteralSchema(props) {
-  return mergeSpreadNames(props)
 }
 
 // The second argument is the literal's target, already taken by the `{}`
@@ -1258,7 +1204,8 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
   // HASH (dynamic dict) — a fixed schema would silently drop the source's keys
   // it doesn't list. Only when EVERY source is known do we build the fixed-shape
   // OBJECT below.
-  const allNames = mergeSpreadNames(props)
+  const sources = spreadSourceSchemas(props)
+  const allNames = mergeSpreadNames(props, sources)
   const allKnown = allNames != null
   // A lone source of unknown names, `{ ...src }`, is cloned at run time where
   // the summary holds it a dictionary, or an object no layout of which a spread
@@ -1291,42 +1238,10 @@ function emitObjectSpread(props, _target = takeLiteralTarget()) {
   const body = [['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(schema.length)]]]]
 
   // Process props in order — later props override earlier (JS semantics)
+  let at = 0
   for (const p of props) {
     if (Array.isArray(p) && p[0] === '...') {
-      const group = conditionalSpreadGroup(p[1])
-      if (group) {
-        // `cond && {k: v, …}` — emit the ORIGINAL node once (correct
-        // short-circuit, side effects run exactly once), then branch on
-        // whether the result is a genuine OBJECT pointer. `&&` is
-        // value-preserving: a falsy `cond` surfaces AS-IS (false/null/
-        // undefined/0/…, not necessarily the `false` atom), so the sound,
-        // general presence test is the pointer's OWN tag, not a specific
-        // sentinel-bits compare. Present: copy the group's own freshly-built
-        // slots across (mirrors the ordinary known-schema copy below).
-        // Absent: every slot this group owns gets the UNDEF sentinel
-        // explicitly — each slot in `schema` is written EXACTLY once across
-        // this whole loop (mergeSpreadNames' collision bail guarantees no
-        // other prop/group also targets it), so there is no earlier value
-        // to accidentally clobber.
-        inc('__ptr_type', '__ptr_offset')
-        const gv = temp('csv'), go = tempI32('cso')
-        const present = [], absent = []
-        group.props.forEach((gp, gi) => {
-          const ti = schema.indexOf(group.keys[gi])
-          if (ti < 0) return
-          const value = ctx.abi.object.ops.load(['local.get', `$${go}`], gi)
-          present.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti,
-            ctx.summary?.fieldKind(schemaId, group.keys[gi]) === NUMBER ? value : schemaValueIR(['local.get', `$${gv}`], gi, value)))
-          absent.push(ctx.abi.object.ops.store(['local.get', `$${t}`], ti, undefExpr()))
-        })
-        body.push(
-          ['local.set', `$${gv}`, asF64(emit(p[1]))],
-          ['if', ['i32.eq', ['call', '$__ptr_type', ['i64.reinterpret_f64', ['local.get', `$${gv}`]]], ['i32.const', PTR.OBJECT]],
-            ['then', ['local.set', `$${go}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${gv}`]]]], ...present],
-            ['else', ...absent]])
-        continue
-      }
-      const sSchema = spreadSourceSchema(p[1], p), view = enumView(sSchema), skip = spreadExclusions(p)?.names
+      const sSchema = sources[at++], view = enumView(sSchema), skip = spreadExclusions(p)?.names
       if (!sSchema.length) { body.push(['drop', emit(p[1])]); continue }
       if (view) {
         // each key's value, once: an accessor through its getter (enumValue)
@@ -1432,7 +1347,7 @@ function emitDynamicSpread(props, excluded = null) {
         ['then', ['local.set', `$${sBase}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${s}`]]]], ...setKeys]])
       continue
     }
-    const sSchema = excluded ? null : spreadSourceSchema(p[1], p, true), skip = spreadExclusions(p)
+    const sSchema = excluded ? null : spreadSchema(p[1], p, true), skip = spreadExclusions(p)
     body.push(['local.set', `$${s}`, asF64(emit(p[1]))])
     if (sSchema) {
       body.push(['local.set', `$${sBase}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${s}`]]]])

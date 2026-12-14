@@ -21,7 +21,7 @@ export {
   censusMaybeUndefinedKind, BIGINT_JOINT_BINARY_OPS,
   censusMaybeUndefined,
 } from './kind/dict-census.js'
-export { shapeOf } from './kind/shape.js'
+export { shapeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from './kind/shape.js'
 export {
   hasAmbiguousBoolMerge, valTypeOf, isPresentNumber, typedNumberOrMissingKey, shapeOfObjectLiteralAst, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, stringMayMiss,
 } from './kind/val-type-of.js'

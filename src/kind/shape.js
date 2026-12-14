@@ -148,13 +148,15 @@ export function shapeOf(expr) {
   return null
 }
 
-// Recognizes `cond && {k: v, …}` — kind.js's cycle-free mirror of module/
-// object.js's identical-named function (this file must not import the
-// object stdlib module — see spreadSchema's own doc just below). Duplicated,
-// not shared; keep the two in lockstep by hand, same discipline spreadSchema
-// itself already documents for resolveSchema. Returns the inner literal's
-// key list (order preserved) or null.
-function conditionalSpreadGroup(node) {
+// Recognizes `cond && {k: v, …}` (module/function.js bodyFn's
+// `...(restParam && { rest: restParam })` idiom) as a CONDITIONAL spread
+// group: a spread source whose KEY SET is statically known, the inner
+// literal's own props, but whose PRESENCE at any one construction depends on
+// a runtime condition. Chained guards (`a && (b && {…})`) unwrap through the
+// right arm; the ORIGINAL node is still emitted as ONE unit by the caller
+// (short-circuit and side effects run exactly once). The inner literal must
+// carry ONLY ':' props. Returns the group's keys and props, or null.
+export function conditionalSpreadGroup(node) {
   if (!Array.isArray(node) || node[0] !== '&&' || node.length !== 3) return null
   let inner = node[2]
   while (Array.isArray(inner) && inner[0] === '&&' && inner.length === 3) inner = inner[2]
@@ -162,18 +164,18 @@ function conditionalSpreadGroup(node) {
   const props = inner.length === 2 && Array.isArray(inner[1]) && inner[1][0] === ','
     ? inner[1].slice(1) : inner.slice(1)
   if (!props.length || !props.every(p => Array.isArray(p) && p[0] === ':')) return null
-  return props.map(p => p[1])
+  return { keys: props.map(p => p[1]), props }
 }
 
-/** Spread source's static schema (key list) or null if unknown at compile time.
- *  Mirrors module/object.js `resolveSchema` so kind inference predicts the same
- *  OBJECT-vs-HASH decision emitObjectSpread makes (kept here to keep kind.js
- *  cycle-free — it must not import the object stdlib module). */
-function spreadSchema(obj, site) {
+/** A spread source's fixed layout (its key list), or null where its keys are
+ *  known at run time only. A literal that merges the source (`merged`: more
+ *  than its lone copy) takes no lost layout (summary/query.js spreadSidOfExpr).
+ *  Before a summary exists the answer is the names in scope, and no emitter asks. */
+export function spreadSchema(obj, site, merged = false) {
   if (ctx.summary) {
     const view = ctx.summary.at(ctx.func.current)
     if (view.emptySpreadOfExpr(obj, site)) return []
-    const sid = view.spreadSidOfExpr(obj, site)
+    const sid = view.spreadSidOfExpr(obj, site, merged)
     return sid == null ? null : ctx.schema.list[sid]
   }
   // A parameter's compile-time schema is an inferred/union guess (and is unbound
@@ -194,37 +196,29 @@ function spreadSchema(obj, site) {
   // every one of the 7 classes, so no class-name branching needed).
   if (Array.isArray(obj) && obj[0] === '()' && typeof obj[1] === 'string' && ERR_CLASS_NAMES.includes(obj[1]))
     return ERR_SCHEMA_PROPS
-  // Conditional-spread group (module/object.js conditionalSpreadGroup /
-  // mergeSpreadNames) — checked BEFORE the plain '{}' branch below, whose
-  // no-nested-spread-recursion contract stays exactly as it was for every
-  // other shape (an existing spreadSchema/resolveSchema asymmetry this
-  // doesn't touch).
-  const condKeys = conditionalSpreadGroup(obj)
-  if (condKeys) return condKeys
   if (Array.isArray(obj) && obj[0] === '{}')
     return obj.slice(1).filter(p => Array.isArray(p) && p[0] === ':').map(p => p[1])
   const sh = shapeOf(obj)
   return (sh?.val === VAL.OBJECT && sh.names) ? sh.names : null
 }
 
-// Kind.js's cycle-free mirror of module/object.js `mergeSpreadNames` — VT['{}']
-// below only needs the resolves/doesn't-resolve verdict (no consumer here
-// needs a schema id or the merged name list itself), so this returns a bool.
-// Same collision discipline: a conditional group's key touched by more than
-// one prop/source bails the WHOLE merge (→ false, HASH-typed) — MUST match
-// emitObjectSpread's own bail exactly, or analysis predicts OBJECT while
-// emit builds a HASH and reads misdispatch (the exact class of bug this
-// mirror exists to prevent — see spreadSchema's own doc above).
-export function spreadMergeResolves(props) {
+// The fixed layout each spread of a literal copies from, in the literal's
+// order, or null where one is known at run time only and the literal is a
+// dictionary: the one statement the value type (VT['{}']) and the emitter
+// (module/object.js mergeSpreadNames, emitObjectSpread) both read. A source's
+// lone copy keeps its kind (`{ ...o }`); anything more merges it. Conditional
+// presence needs the dictionary too (a fixed slot cannot tell absent from
+// present with undefined), and so does an object rest skipping a computed key.
+export function spreadSourceSchemas(props) {
+  const merged = props.length !== 1 || !Array.isArray(props[0]) || props[0][0] !== '...' || !!spreadExclusions(props[0])
+  const schemas = []
   for (const p of props) {
-    if (Array.isArray(p) && p[0] === '...') {
-      const group = conditionalSpreadGroup(p[1])
-      // Conditional presence requires the HASH representation; a fixed slot
-      // cannot distinguish absent from present-with-undefined.
-      if (group) return false
-      // an object rest skipping a computed key copies at run time (mergeSpreadNames)
-      if (!spreadSchema(p[1], p) || spreadExclusions(p)?.exprs.length) return false
-    }
+    if (!Array.isArray(p) || p[0] !== '...') continue
+    if (conditionalSpreadGroup(p[1]) || spreadExclusions(p)?.exprs.length) return null
+    const s = spreadSchema(p[1], p, merged)
+    if (!s) return null
+    schemas.push(s)
   }
-  return true
+  return schemas
 }
+export const spreadMergeResolves = (props) => spreadSourceSchemas(props) != null
