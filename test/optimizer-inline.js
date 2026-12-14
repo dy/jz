@@ -1001,3 +1001,28 @@ test('a caller of a helper that cannot splice splices as if its calls were writt
   for (const optimize of ['speed', 'size', 2])
     is([...compile(called, { optimize })], [...compile(written, { optimize })], `${optimize}: the bytes of the calls written in`)
 })
+
+// A lambda whose loop breaks splices where it has one site, the loop moved there;
+// called from two loops it stays a closure: a copy at each would gain one call
+// per run of its loop (stdlib-gamma's `sweep`, 0.8% slower on Granite Rapids so).
+test('a lambda whose loop breaks splices at its one site, and stays a call at two', () => {
+  const prog = (second) => `export let f = (n, lim) => {
+    let pos = 0, acc = 0
+    const scan = () => { for (let j = 0; j < 64; j++) { if (pos >= lim) break; acc += pos++ & 7 } }
+    for (let i = 0; i < n; i++) scan()
+    ${second}
+    return acc * 1000 + pos
+  }`
+  const one = prog(''), two = prog('for (let i = 0; i < n; i += 3) scan()')
+  for (const src of [one, two]) for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const host = oracle(src), m = run(src, { optimize })
+    for (const [n, lim] of [[0, 5], [1, 30], [3, 100], [9, 1e3], [4, -1], [2, 2.5], [2, NaN]])
+      is(m.f(n, lim), host.f(n, lim), `${src === one ? 'one' : 'two'} sites, ${optimize}: f(${n}, ${lim})`)
+  }
+  if (onKernel()) return
+  const funcs = (src, optimize) => (compile(src, { optimize, wat: true }).match(/\(func \$(?!__)\S+/g) || []).filter(f => !/\$exp$/.test(f))
+  for (const optimize of ['speed', 2]) {
+    is(funcs(one, optimize), ['(func $f'], `${optimize}: one site, the loop moves into f`)
+    ok(funcs(two, optimize).some(f => /closure/.test(f)), `${optimize}: two sites, the loop stays a closure's`)
+  }
+})

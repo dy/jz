@@ -1887,10 +1887,18 @@ const spliceLambdas = (getBody, setBody, func) => {
   if (!decls.size) return false
 
   // Every other reference to the name must be a `name(...)` call.
+  // A body whose loop breaks or continues (as written, or where a return in it
+  // lowered) splices at its one site: there the loop moves, and its exits with
+  // it; at more it is a copy at each, which gains a call per run of the loop
+  // (stdlib-gamma's `sweep`, a loop over 2^20 elements called from two loops,
+  // timed 0.8% slower on Granite Rapids spliced into both).
+  const sites = (name, info) => stmts.reduce((c, s) => s === info.stmt ? c : c + mentionCount(s, name), 0)
+  const leaves = (b) => some(b, n => n[0] === 'break' || n[0] === 'continue')
   for (const [name, info] of [...decls]) {
     const names = mentionedNames(info.arrow, new Set([name]))
     if (!stmts.every(s => s === info.stmt || onlyCalledNotReferenced(s, name, names))) decls.delete(name)
     else if (!info.body && !(info.body = spliceBody(info.arrow, info.params))) decls.delete(name)
+    else if (leaves(info.body) && sites(name, info) > 1) decls.delete(name)
   }
   // Drop any candidate whose body references another (or its own) candidate:
   // a round splices the helpers that call none, and the next round takes the
@@ -1913,8 +1921,7 @@ const spliceLambdas = (getBody, setBody, func) => {
   // its one copy is all the splice makes. Kept only
   // when EVERY site folds: a surviving site would leave the closure alive
   // beside the copies, so the pass reruns without that candidate.
-  const hoistable = (name, info) => hoistableLambdaBody(info.body) ||
-    (isBlockBody(info.body) && stmts.reduce((c, s) => s === info.stmt ? c : c + mentionCount(s, name), 0) === 1)
+  const hoistable = (name, info) => hoistableLambdaBody(info.body) || (isBlockBody(info.body) && sites(name, info) === 1)
   for (;;) {
     const stmtCands = new Map(), exprCands = new Map(), bodies = new Map()
     for (const [name, info] of decls) {
