@@ -228,3 +228,14 @@ test('function properties: a member nothing calls is no function its store names
     for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f(...args)), want, `${name} at ${optimize}`)
   }
 })
+
+// A function's own property is one `hasOwnProperty` finds (ECMA-262 20.1.3.2, 10.1.5.1
+// OrdinaryGetOwnProperty), on a function used as a namespace as on a class: the call reads the
+// table by a key, which the namespace keeps (analyze/func-namespaces.js KEY_READS). A table no
+// value reads was dissolved into globals, and the call of `N.hasOwnProperty` read one never
+// written: "is not a function".
+test('function properties: hasOwnProperty finds a namespace\'s own properties', () => {
+  const src = `const N = (x) => x\nN.a = (x) => x + 1\nclass C { static a(x) { return x + 2 } }\nexport let f = (k) => [N.hasOwnProperty(k), N.hasOwnProperty('b'), N.a(1), C.hasOwnProperty(k), C.a(1)]`
+  const want = show(oracle(src).f('a'))
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f('a')), want, `O${optimize}`)
+})

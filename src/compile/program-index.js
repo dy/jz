@@ -4,7 +4,7 @@ import { isExported } from './func-exports.js'
 import { classMemberTargets, classFunctionsOf } from './emit/class-dispatch.js'
 import { usesIn } from '../member-uses.js'
 import { frameRoots } from '../function.js'
-import { propFunctionOf, linkedBase, escapeOverLinks } from './analyze/func-namespaces.js'
+import { propFunctionOf, linkedBase, linkedClasses, escapeOverLinks } from './analyze/func-namespaces.js'
 
 // ProgramIndex member-target family (.work/archive/v1-architecture-campaign.md finish-order item 1).
 // This is the canonical, frozen, same-module resolver for a `.`-member call's
@@ -159,7 +159,12 @@ function collectShadowedNames(ast, moduleInits, funcsList) {
  *  every bit as much "the `.`-receiver of a safe read" as a bare receiver
  *  would be — losing that context at the ternary boundary would call a
  *  namespace member's own encoder function an escape merely for being
- *  reached through a runtime-selected branch instead of a fixed name. */
+ *  reached through a runtime-selected branch instead of a fixed name.
+ *
+ *  A derived class's link to its base (analyze/func-namespaces.js
+ *  `linkedBase`) is no value use of either; it is filed in `links` (class →
+ *  base), and a base escapes where a class linked to it is a value or the
+ *  receiver of a computed call, up the chain (`escapeOverLinks`). */
 function collectValueEscapes(ast, moduleInits, funcsList, links) {
   const out = new Set(), keyed = new Set()
   const walk = (node, safe = false) => {
@@ -973,8 +978,7 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   // (jzify/classes.js STATIC_BASE), or a function holding members whose
   // address the census released, is then reached itself, and with it those
   // members (`T.hasOwnProperty(k)` finds each, its store standing).
-  const linked = new Set()
-  for (const e of ctx.transform?.classes?.values() ?? []) if (e.linked) linked.add(e.factory)
+  const linked = linkedClasses()
   const reachFrom = (site, targetId) => {
     if (targetId < 0) return
     if (site.callerFunc == null) { memberRootIds.push(targetId); return }

@@ -14,7 +14,7 @@ import { nullishArm } from '../../kind.js'
 import { staticObjectProps } from '../../static.js'
 import { analyzeSchemaSlotIntCertain } from './slot-int-census.js'
 import { ARR_RESIZE_METHODS } from './shared.js'
-import { linkedBase } from '../analyze/func-namespaces.js'
+import { linkedBase, linkedClasses } from '../analyze/func-namespaces.js'
 
 // MUTATE_OPS (ast.js) is the property-write op set: any write op whose first
 // arg is a `.`/`?.` member node feeds `writtenProps` (any prop name ever
@@ -296,13 +296,6 @@ const dispatchLeaves = (node, out = []) => {
   return dispatchLeaves(node[2], out) && dispatchLeaves(node[3], out)
 }
 
-/** The factories of the classes linked to their base (jzify/classes.js
- *  STATIC_BASE): each keeps its property table, read through its value. */
-const linkedFactories = () => {
-  const out = new Set()
-  for (const e of ctx.transform.classes?.values() ?? []) if (e.linked) out.add(e.factory)
-  return out
-}
 /** Whether an assignment target is a property of a linked class, other than its link. */
 const storesIntoLinked = (target, linked) => linked.size > 0 && Array.isArray(target) && (target[0] === '.' || target[0] === '[]' || target[0] === '?.') &&
   typeof target[1] === 'string' && linked.has(target[1]) && target[2] !== STATIC_BASE
@@ -334,7 +327,7 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
     // A store into a class linked to its base (jzify/classes.js STATIC_BASE)
     // writes the property table it keeps, through the class's value: the
     // class is reached from where the store is (the link's own store aside).
-    if (MUTATE_OPS.has(op) && storesIntoLinked(node[1], linked ??= linkedFactories()))
+    if (MUTATE_OPS.has(op) && storesIntoLinked(node[1], linked ??= linkedClasses()))
       acc.memberCallSites.push({ callee: node[1][1], callerFunc: caller ?? null })
     // `f?.(x)` on a named function is the same call site as `f(x)`: the
     // callee is never nullish, so every census below treats both ops alike.
@@ -595,7 +588,7 @@ export function collectProgramFacts(ast) {
     }
     if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) initCalleeMembers.add(node[1])
     // a store into a linked class at module scope roots the class (walkFacts above)
-    if (MUTATE_OPS.has(node[0]) && storesIntoLinked(node[1], linked ??= linkedFactories())) f.memberCallSites.push({ callee: node[1][1], callerFunc: null })
+    if (MUTATE_OPS.has(node[0]) && storesIntoLinked(node[1], linked ??= linkedClasses())) f.memberCallSites.push({ callee: node[1][1], callerFunc: null })
     if ((node[0] === '.' || node[0] === '?.') && isFuncRef(node[1], ctx.funcs.names) &&
         typeof node[2] === 'string' && !initCalleeMembers.has(node))
       f.memberValueReads.push({ objName: node[1], prop: node[2] })

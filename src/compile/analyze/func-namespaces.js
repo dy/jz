@@ -23,6 +23,14 @@ export const linkedBase = (node, funcNames = ctx.funcs.names) =>
   Array.isArray(node) && node[0] === '=' && Array.isArray(node[1]) && node[1][0] === '.' && node[1][2] === STATIC_BASE &&
   isFuncRef(node[1][1], funcNames) && isFuncRef(node[2], funcNames) ? node[2] : null
 
+/** The classes jzify linked to their base (`entry.linked`), by factory: each
+ *  keeps a property table, read through its value, whose store reaches it. */
+export const linkedClasses = () => {
+  const out = new Set()
+  for (const e of ctx.transform?.classes?.values() ?? []) if (e.linked) out.add(e.factory)
+  return out
+}
+
 /** The names whose tables escape (`escapes`), with every base a class among
  *  them links to, up the chain (`links`: class → base). */
 export const escapeOverLinks = (escapes, links) => {
