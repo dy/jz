@@ -1,0 +1,78 @@
+// A float chosen by a condition the data decides (`c ? a : b` on a hash's bit, on an order
+// of two computed floats): what each way of lowering it costs on this machine. V8 lowers
+// a float `select` to `fcsel` on arm64 and to a branch around a move on x64, which the data
+// mispredicts; the same choice over the operands' bits is a conditional move between integer
+// registers, two transfers between register files away (`its bits`); over lanes (`v128.bitselect`
+// of two splats) it stays in the vector file, the mask a splat of the word or the lanes' own order.
+// Each kernel says where the choice sits: on the chain one step hands the next (a sign a bit
+// flips, a peak follower), feeding a sum, or stored. The floats and the bits are drawn from
+// the counter by a mixer, with no period a predictor could learn. The examples-perf workflow
+// prints this on each target (optimize/select-bits.js).
+//
+//   node bench/choice.mjs
+import { compile } from 'watr'
+
+const module = wat => new WebAssembly.Instance(new WebAssembly.Module(compile(wat))).exports.f
+const lane = (a, b, mask) => `(f64x2.extract_lane 0 (v128.bitselect (f64x2.splat ${a}) (f64x2.splat ${b}) ${mask}))`
+const splat = c => `(i64x2.splat (i64.sub (i64.const 0) (i64.extend_i32_u ${c})))`
+// a, b: the operands; c: the condition, a word 0 or 1; p, q: the floats it orders (`p > q`), where it is an order
+const FORMS = {
+  'select': (a, b, c) => `(select ${a} ${b} ${c})`,
+  'its bits': (a, b, c) => `(f64.reinterpret_i64 (select (i64.reinterpret_f64 ${a}) (i64.reinterpret_f64 ${b}) ${c}))`,
+  'branch': (a, b, c) => `(if (result f64) ${c} (then ${a}) (else ${b}))`,
+  'lanes (word)': (a, b, c) => lane(a, b, splat(c)),
+  'lanes (order)': (a, b, c, p, q) => p ? lane(a, b, `(f64x2.gt (f64x2.splat ${p}) (f64x2.splat ${q}))`) : null,
+}
+
+const mixed = k => `(i32.mul (i32.xor (local.tee $t (i32.mul (i32.add (local.get $i) (local.get $b)) (i32.const ${k}))) (i32.shr_u (local.get $t) (i32.const 15))) (i32.const 0x2c1b3c6d))`
+const BIT = `(i32.shr_u ${mixed('0x9E3779B1')} (i32.const 31))`
+const draw = k => `(f64.mul (f64.convert_i32_u (i32.shr_u ${mixed(k)} (i32.const 8))) (f64.const 0x1p-24))`
+const P = '(local.get $p)', Q = '(local.get $q)', X = '(local.get $x)'
+const DRAWN = `(local.set $p ${draw('0x9E3779B1')}) (local.set $q ${draw('0x85EBCA6B')})`
+const ORDER = `(f64.gt ${P} ${Q})`
+const kernel = (init, body) => `(module (memory 1)
+  (func (export "f") (param $n i32) (param $b i32) (result f64)
+    (local $i i32) (local $t i32) (local $c i32) (local $x f64) (local $s f64) (local $p f64) (local $q f64) (local $w i64)
+    ${init}
+    (loop $l ${body}
+      (br_if $l (i32.lt_s (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n))))
+    (local.get $s)))`
+const sum = v => `(local.set $s (f64.add (local.get $s) ${v}))`
+const store = v => `(f64.store (i32.shl (i32.and (local.get $i) (i32.const 8191)) (i32.const 3)) ${v}) (local.set $s (f64.load (i32.const 800)))`
+const HALF = '(local.set $x (f64.const 0.5))'
+const KERNELS = {
+  // if (bit) x = -x; s += x
+  'a sign a bit flips, carried': sel => kernel(HALF, `(local.set $c ${BIT}) (local.set $x ${sel(`(f64.neg ${X})`, X, '(local.get $c)')}) ${sum(X)}`),
+  // x = p > x ? p : x * 0.9; s += x
+  'a peak follower, carried': sel => kernel('', `(local.set $p ${draw('0x9E3779B1')}) (local.set $x ${sel(P, `(f64.mul ${X} (f64.const 0.9))`, `(f64.gt ${P} ${X})`, P, X)}) ${sum(X)}`),
+  // s += bit ? 0.5 : 1.25
+  'one of two literals by a bit, summed': sel => kernel('', `(local.set $c ${BIT}) ${sum(sel('(f64.const 0.5)', '(f64.const 1.25)', '(local.get $c)'))}`),
+  // s += p > q ? p - q : q * 0.5
+  'by an order of two floats, summed': sel => kernel('', `${DRAWN} ${sum(sel(`(f64.sub ${P} ${Q})`, `(f64.mul ${Q} (f64.const 0.5))`, ORDER, P, Q))}`),
+  // y[i] = bit ? p : q
+  'one of two floats by a bit, stored': sel => kernel('', `${DRAWN} (local.set $c ${BIT}) ${store(sel(P, Q, '(local.get $c)'))}`),
+  // y[i] = p > q ? p - q : q * 0.5
+  'by an order of two floats, stored': sel => kernel('', `${DRAWN} ${store(sel(`(f64.sub ${P} ${Q})`, `(f64.mul ${Q} (f64.const 0.5))`, ORDER, P, Q))}`),
+}
+// the flipped sign with the carried float held as its bits: the flip is an xor of the top bit
+const HELD = kernel('(local.set $w (i64.reinterpret_f64 (f64.const 0.5)))',
+  `(local.set $w (i64.xor (local.get $w) (i64.shl (i64.extend_i32_u ${BIT}) (i64.const 63)))) ${sum('(f64.reinterpret_i64 (local.get $w))')}`)
+
+const N = 1e7
+const ns = (f, seen) => {
+  seen.add(f(1 << 20, 7)); f(N, 7)
+  const t = []
+  for (let r = 0; r < 9; r++) { const a = performance.now(); f(N, 7); t.push(performance.now() - a) }
+  return (t.sort((a, b) => a - b)[4] * 1e6 / N).toFixed(2).padStart(6)
+}
+const names = Object.keys(FORMS)
+console.log(`${''.padEnd(38)}${names.map(n => n.padStart(n.length + 3)).join('')}   ns`)
+let agree = true
+for (const [name, k] of Object.entries(KERNELS)) {
+  const seen = new Set()
+  const row = names.map(n => { const wat = k((...a) => FORMS[n](...a) ?? '!'); return (wat.includes('!') ? '-'.padStart(6) : ns(module(wat), seen)).padStart(n.length + 3) })
+  console.log(`${name.padEnd(38)}${row.join('')}`)
+  if (name === 'a sign a bit flips, carried') console.log(`${'  held as its bits, the flip an xor'.padEnd(38)}${ns(module(HELD), seen).padStart(names[0].length + 3)}`)
+  if (seen.size !== 1) agree = false
+}
+if (!agree) { console.error('✗ the forms disagree'); process.exit(1) }

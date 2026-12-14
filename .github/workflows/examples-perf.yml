@@ -52,6 +52,7 @@ jobs:
           set -o pipefail
           node bench/lowering.mjs | tee lowering.log
           node bench/pixel.mjs | tee -a lowering.log
+          node bench/choice.mjs | tee -a lowering.log
       - name: pages
         continue-on-error: true
         env:
