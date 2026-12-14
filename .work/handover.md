@@ -2817,3 +2817,23 @@ Then what land-pop1 left: an arm the summary holds dead is not emitted, and what
 is cut; a spread and a rest of a value of two shapes with an accessor; for-in's null as its key
 list's own rule; README's "No holes". vac1 and the tuple population when watr is published. The
 bench gate under an hour (T/msg/brief-gate.md). The tail's order (S8, not ruled).
+
+## Branches of the land-spr1 landing (2026-12-14)
+
+```
+805adf7b4 spr1     a spread's copy of an instance, or of a value one layout of which has an accessor
+                   or a hidden slot, is a plain object of what the source enumerates. The
+                   integrator's one commit. Pushed as origin/probe/x/spr1. Deleted with its
+                   worktree after the landing.
+          n3       an agent's, on land-pop1 (brief T/msg/brief-n3.md): stdlib-gamma, stdlib-pow and
+                   fabrik against c-wasm and rust-wasm on x64. Not handed back when this was written.
+          vac1     as the land-id1 record has it: waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next: n3's hand-back. The wasm class on x64 as land-n2's record lists it: polytri (an open
+exception), mapobj, mapint and dict against c-wasm and zig-wasm (the hash maps), threescene on two
+Xeons (object layout bytes), stdlib-gamma, stdlib-pow, fabrik (n3). Then what land-pop1 left: an arm
+the summary holds dead is not emitted, and what follows a throw is cut; for-in's null as its key
+list's own rule; README's "No holes". vac1 and the tuple population when watr is published. The
+bench gate under an hour (T/msg/brief-gate.md). The tail's order (S8, not ruled).

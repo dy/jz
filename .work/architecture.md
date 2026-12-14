@@ -9958,6 +9958,45 @@ Two commits on `4cf5a6812` (land-pop1's `62aaf700a` under its contact's record),
 - On the Xeon 6975P-C the process times of one build fall in two modes (about 3,590 and 3,790 µs), under `--single-threaded` too: where the instances fall in a working set past L2, or code alignment; not proven.
 - munsell against c-wasm-fast (1.130 on the Xeon 6975P-C) was not started.
 
+## The land-spr1 landing: a spread's copy is a plain object of what its source enumerates (2026-12-14)
+
+One commit on `d5a86bdcf` (land-n2's `15ab04a8a` under its contact's record), the integrator's: `805adf7b4`. It closes the wrong answer land-pop1 left open (a spread or a rest of a value of two shapes, one with an accessor) and two more of the same root found on the way.
+
+### What was found
+
+- **Three readers answered one question apart.** For `{ ...src }` of one source of unknown names the emitter forked at run time (a layout with a view was copied into a dictionary, any other cloned), the value type and the summary's query took the copy for the source's representation, and the solve alone typed a copy of a source with a view as a dictionary. So where `src` was one of two shapes, one with a getter, the copy was a dictionary read as an object: `({ ...pick() }).x` gave NaN or undefined for the getter's 1, `Object.keys` the keys and each read undefined; the plain shape's copy was read wrong too once the other had a view.
+- **The solve never saw a hidden slot.** It asked the registry's map of hidden slots (an Error's `message` and `name`, a private name, a closure class's members) by its own copy of each name list (`schemas.map(props => props.slice())`), and the map is keyed by the list itself: every lookup missed, since `01821b344`.
+- **A copy of an instance kept the class.** `{ ...new Q() }` was an `instanceof Q` with `Q`'s methods callable and its getters readable: the copy was a clone of the layout, brand included, and the summary typed it the source's kind. With a private name the copy read a field as 0 at level 3 and at the speed tier.
+
+### What landed
+
+- **One rule, read by all three** (`805adf7b4`): a lone source's copy is a clone of its representation where the summary holds it surely a dictionary, or an object no layout of which a spread recasts. The solve names those layouts once (`recast`, summary/index.js: a layout with a view, and a class's) and hands the set to the query as data; the query's `clones` is what the literal's kind (`kindOfExpr`), the value type (kind/val-type-of.js, through `spreadCloneOfExpr`) and the emitter (module/object.js `emitObjectSpread`) read. A lost layout may be any of them, so it clones only in a program that has none. Every other source is enumerated into a dictionary by the path that was already there (`emitDynamicSpread`), a getter read once, no hidden slot, nothing of the class.
+- The emitter's run-time fork (`__view_has ? __view_data : __obj_clone`) is gone, and with it the value type's second opinion (`?? valTypeOf(source)`), which could name a representation the emitter did not build.
+- The solve's hidden slots are taken by layout before the copy (`hiddenOf`).
+
+### What it gives and costs
+
+- Against Node at seven levels, main `15ab04a8a` and the head: the accessor probe (T/adv/g-accessors.mjs) 675 of 714, then 714 of 714; copies of a getter's and a private name's source through a pick, a rest, a loop, a nested copy (S/spr1/more.js) 107 of 140, then 140 of 140; copies of instances (S/spr1/cls.js) 14 of 70, then 70 of 70; `Object.assign`, JSON, for-in, `in` and copies of instances through a parameter, an array and `this` (S/spr1/cls3.js) 70 of 91, then 91 of 91; land-pop1's own case (S/n2x/spread1.js) 8 of 28, then 28 of 28. A source of seventy shapes, one with a getter (S/spr1/many.js): 28 of 28 on both.
+- No build moves: 0 of 278 (every bench case at speed and size but the self-compile, every example, the reach shapes), so nothing was timed. No lone copy in the corpus has an object for its source.
+- A copy of a lost layout in a program with a class, an accessor or an Error is now a dictionary built key by key where it was a clone: slower to make, and right. No case of the corpus has one.
+
+### The check
+
+- The checks ran on `271de7958`, the commit before the rebase over land-n2's contact (three commits that move bench/heldout.json alone); the landing check ran on `805adf7b4`, the head landed.
+- The whole core: 8,202 tests, 8,202 pass. With the fix out, the new test of test/spread.js fails (its first cell, `getter` at level 0) and so does the population (1,428 checks over 102 modules).
+- test/spread.js and test/accessor-reach-population.js at the sweep of levels: 69 pass, 1 pass. The population's six cells left out by land-pop1 (a spread and a rest of the picked, the parameter and the keyed receiver) are in: 102 modules.
+- The landing check against main `d5a86bdcf`: green, 11.6 minutes (699 s of wall, 4,050 CPU s): the listings (none moved), lint, the file audit, the quick tier at the default level and at level 3 armed, the touched files (spread, accessor-reach-population) under the sweep and under WASI, bench bytes 0 of 105 cases moved.
+- `npm run test:self` on `805adf7b4` (a compiler built afresh, real programs through the wasm-hosted compiler): 89 of 89.
+- land-n2's contact: run 49230628406 against land-pop1's 49221235323: 29 of 29 programs ok, no build moved; jz's time over V8's, awfy 1.648 over 14 (was 1.672), clbg 0.612 over 9 (0.610), clbg-2 2.788 over 6 (2.795).
+- Main's battery at `15ab04a8a`: test 49230628758 red in `claims` alone (the reference dataset's age), self-compile 49230628762, test262 49230628796, examples-perf 49230628740 and pages 49230628769 green. The push bench gates 49221236640 (at `62aaf700a`) and 49230628897 had not ended when this was written.
+
+### Found and not fixed
+
+- The solve's `recasts` and the query's `clones` each spell the test of a shape set against `recast` (each over its own `shapesOf`): one set, two readers of two lines.
+- `Object.assign`, `structuredClone` and the other enumerations of an instance were probed only as far as S/spr1/cls3.js goes (keys, values, entries, JSON, for-in, `in`, `hasOwnProperty`, `Object.assign` into `{}`).
+- A class declared inside a function has no `instanceof` (a compile error that says so), so its copies were checked by their keys and methods alone.
+- module/object.js `mergeSpreadNames` and `spreadSourceSchema` repeat kind/shape.js `spreadMergeResolves` and `spreadSchema` (the comment there: to keep the kind module free of a cycle). Two statements of which literal resolves to a layout.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
