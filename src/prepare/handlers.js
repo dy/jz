@@ -2292,6 +2292,12 @@ const namespaceNamed = (name) => {
   return namespaceModOf(name)
 }
 
+/** The builtin module a bare name's members read from (`Math.sqrt`, `Number.MAX_VALUE`,
+ *  `M.sqrt` after `const M = Math`), or null where the program binds the name. Wider than
+ *  namespaceNamed: a function of the target (`Number`, `Object`) is the receiver of its own
+ *  members and no namespace a name can hold. */
+const memberRecvMod = (name) => typeof name === 'string' && !shadowsBuiltin(name) ? namespaceModOf(name) : null
+
 /** What a name holding scope key `key` reads as: the key, or for a module's key the builtin
  *  its module serves (`const M = Math`: `M` reads as `Math`, which jz holds no value of). A
  *  module no builtin names (`import * as n from 'number'`) stands as no value at all. */
@@ -2336,6 +2342,10 @@ const isTargetFnRecv = (obj) => {
  *  '.' handler would arm it (arity > 0), so an incidental first-class use
  *  (`let g = sin` elsewhere) still finds closure support wired up. */
 function registerBuiltinAlias(name, key) {
+  // A name read as a variable ahead of this declaration (`ctx.scope.early`: a function
+  // declared beside it, whose body is prepared first, read it before the scan could bind
+  // it) keeps its storage: the read stands, and an alias would leave it nothing to read.
+  if (prepState.depth === 0 && ctx.scope.early.has(name)) return false
   if (ctx.funcs.exports[name]) {
     // A CONSTANT member (Math.PI — an arity-0 value emitter) exported by name
     // needs real storage, not a wrapper function: `Math.max(1, …)` used to
@@ -2415,6 +2425,8 @@ function preRegisterBuiltinAliases(stmts) {
   // when `name` is shadowed (by this block, an outer scope, a function, or a
   // user global) or names no namespace.
   const builtinModOf = (name) => blockDeclared.has(name) ? null : namespaceNamed(name)
+  // The module a member of `name` reads from (`Number.EPSILON`, `{ sin } = Math`), under the same shadows.
+  const recvModOf = (name) => blockDeclared.has(name) ? null : memberRecvMod(name)
   for (const stmt of stmts) {
     if (!Array.isArray(stmt) || (stmt[0] !== 'let' && stmt[0] !== 'const')) continue
     for (const i of stmt.slice(1)) {
@@ -2447,14 +2459,14 @@ function preRegisterBuiltinAliases(stmts) {
         if (typeof key === 'string' && key.includes('.') && ctx.core.emit[key] != null) registerBuiltinAlias(name, key)
       }
       if (isDestructPattern(name) && typeof init === 'string') {
-        const mod = builtinModOf(init)
+        const mod = recvModOf(init)
         if (mod) {
           const aliases = namespaceMemberAliases(name, mod)
           if (aliases) for (const [target, key] of aliases) registerMemberAlias(target, key)
         }
       } else if (!isDestructPattern(name) && typeof name === 'string' && Array.isArray(init) &&
                  init[0] === '.' && typeof init[1] === 'string' && typeof init[2] === 'string') {
-        const mod = builtinModOf(init[1])
+        const mod = recvModOf(init[1])
         if (mod) {
           includeModule(mod)
           const key = `${mod}.${init[2]}`
@@ -2533,7 +2545,8 @@ function prepDecl(op, ...inits) {
       if (op === 'const' && bindingWritten(name)) err(`Assignment to constant '${name}' (TypeError in JS)`)
       if (registerBuiltinAlias(name, modKey(ns))) continue
     }
-    const aliases = ns && isDestructPattern(name) ? namespaceMemberAliases(name, ns) : null
+    const recv = isDestructPattern(name) ? memberRecvMod(init) : null
+    const aliases = recv ? namespaceMemberAliases(name, recv) : null
     if (aliases) {
       // A written target needs storage: declare each member on its own, and
       // the plain declaration settles alias or variable per name.

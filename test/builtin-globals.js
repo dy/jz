@@ -4,9 +4,9 @@
 // rejected naming it, and a binding that takes a builtin's name (`(Number)
 // => Number + 1`) is the binding, never the builtin.
 import test from 'tst'
-import { is, throws } from 'tst/assert.js'
+import { is, ok, throws } from 'tst/assert.js'
 import { levels, onWasi } from './_matrix.js'
-import { oracle, jz } from './util.js'
+import { compile, oracle, jz } from './util.js'
 import { STDLIB, hasModule } from '../src/autoload.js'
 
 const agree = (cases, sweep = levels(0, 2, 3)) => {
@@ -114,6 +114,27 @@ test('builtin globals: a namespace alias is the namespace beside a binding of it
   ['an alias of JSON beside an object json', `const J = JSON\nconst json = { stringify: 1 }\nexport let f = (x) => [J.stringify([x]), json.stringify].join('|')`, 16],
   ['a destructure of Math beside a variable math', `const { sqrt, max } = Math\nlet math = 3\nexport let f = (x) => [sqrt(x), max(x, math)].join('|')`, 16],
 ], SWEEP))
+
+// A function declaration stands above the module's statements, its body prepared before
+// them: the name it reads is the builtin the declaration below gives it, whether the scan
+// ahead bound it as an alias or the read left it a variable (`ctx.scope.early`).
+test('builtin globals: a name a function declaration reads holds the builtin declared below it', () => agree([
+  ['a constant of Number', `var PINF = Number.POSITIVE_INFINITY\nfunction g(x) { return x === PINF }\nexport let f = (x) => [g(x), g(1 / 0)].join('|')`, 16],
+  ['through a second name', `var PINF = Number.POSITIVE_INFINITY\nvar d = PINF\nfunction g(x) { return x === d }\nexport let f = (x) => [g(x), g(1 / 0)].join('|')`, 16],
+  ['through three names', `var EPS = Number.EPSILON\nvar e1 = EPS\nvar e2 = e1\nfunction g(x) { return x + e2 }\nexport let f = (x) => g(x)`, 1],
+  ['a function of Number through two names', `var isnan = Number.isNaN\nvar d = isnan\nfunction g(x) { return d(x) ? 1 : 0 }\nexport let f = (x) => [g(x), g(0 / 0)].join('|')`, 16],
+  ['a function of Math through two names', `var abs = Math.abs\nvar d = abs\nfunction g(x) { return d(x) }\nexport let f = (x) => g(x)`, -3],
+  ['a let through two names', `let P = Math.PI\nlet d = P\nfunction g(x) { return x * d }\nexport let f = (x) => g(x)`, 2.5],
+  ['an arrow above the declarations', `export let f = (x) => x * d\nlet P = Math.PI\nlet d = P`, 2.5],
+  ['members destructured off Number', `const { MAX_VALUE, isInteger } = Number\nexport let f = (x) => isInteger(x) ? MAX_VALUE : x`, 16],
+  ['members destructured off Number, renamed', `const { MAX_SAFE_INTEGER, isFinite: fin } = Number\nfunction g(x) { return fin(x) ? MAX_SAFE_INTEGER : -1 }\nexport let f = (x) => [g(x), g(1 / 0)].join('|')`, 16],
+], SWEEP))
+
+// The scan ahead binds each of them, so the function reads the builtin and no global holds it.
+test('builtin globals: a member of a builtin function a function declaration reads is no variable', () => {
+  const wat = compile(`var PINF = Number.POSITIVE_INFINITY\nvar d = PINF\nvar isnan = Number.isNaN\nfunction g(x) { return isnan(x) || x === d }\nexport let f = (x) => g(x) ? 1 : 0`, { wat: true, optimize: false })
+  ok(!/\(global \$/.test(wat), 'no global: ' + (wat.match(/\(global \$[\w$]+/g) || []).join(' '))
+})
 
 test('builtin globals: a held callable alias calls the builtin', () => agree([
   ['local parseInt', `export let f = () => { const P = parseInt; return P('12') }`],
