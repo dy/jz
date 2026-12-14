@@ -856,3 +856,23 @@ test('Number: a radix and a digit count are tested before they are words', () =>
     is(mod.absent(), host.absent(), `an absent or undefined digit count O${optimize}`)
   }
 })
+
+// NaN is a Number, and a method of Number takes it (21.1.3.3 toFixed step 4, 21.1.3.2
+// toExponential and 21.1.3.5 toPrecision: "If x is not finite, return Number::toString(x)").
+// A receiver the program could not kind was asked "is it a number" by `x === x`, which the
+// one number that is not itself fails: `x.toFixed(2)` of NaN read a property of a box and
+// answered undefined. Both signs of NaN: a division makes the negative one on x64.
+test('Number: a method of Number on a NaN of unknown kind answers "NaN"', () => {
+  const src = `export let direct = (x) => [x.toFixed(2), x.toExponential(1), x.toPrecision(3), x.toString(2), String(x)].join('|')
+    export let optional = (x) => [x?.toFixed(1), x?.toPrecision(2)].join('|')
+    export let elements = (x) => [3, x, 1.5].map(v => v.toFixed(1)).join('|')
+    export let found = (x) => [1, x].find(v => v !== v)?.toExponential(2)
+    export let made = (x) => { const q = [x - x, -(x - x)]; return q.map(v => (v / v).toPrecision(4)).join('|') }`
+  const host = oracle(src)
+  const negNaN = new Float64Array(new BigUint64Array([0xFFF8000000000000n]).buffer)[0]
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const [what, x] of [['NaN', NaN], ['-NaN', negNaN], ['1.5', 1.5], ['Infinity', Infinity], ['-0', -0]])
+      for (const k of ['direct', 'optional', 'elements', 'found', 'made']) is(mod[k](x), host[k](x), `${k}(${what}) O${optimize}`)
+  }
+})

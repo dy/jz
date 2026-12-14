@@ -98,6 +98,10 @@ export function numberNanIR(get) {
     ['i64.eqz', ['i64.and', bits, ['i64.const', TAG_AUX_MASK]]]]]
 }
 
+/** A Number in the generic value carrier: a value equal to itself, or the NaN
+ *  that is a number. Self-equality alone sends the number NaN with the boxes. */
+export const isNumberIR = (get) => ['i32.or', ['f64.eq', get, get], numberNanIR(get)]
+
 /** Whether an f64 expression carries no NaN payload: a canonicalized value,
  *  an integer conversion, a constant, or a choice (if, select, block) of such. */
 const payloadFree = (v) => Array.isArray(v) && (v.numberCanonical ||

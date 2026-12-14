@@ -18,7 +18,7 @@
  * @module array
  */
 
-import { throwCodeIR, numberCarrierIR, canonicalNumberIR, numberNanIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, cloneIR } from '../src/ir.js'
+import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, cloneIR } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -422,7 +422,7 @@ export default (ctx) => {
     if (len == null) return typed(sized, 'f64')
     // The kind settles at run time: a Number sizes (the number NaN included:
     // it throws), anything else is one element.
-    const single = kind == null ? ['if', ['result', 'f64'], ['i32.or', ['f64.eq', vGet, vGet], numberNanIR(vGet)], ['then', sized], ['else', asF64(emit(['[', ['__raw_local', v]]))]] : sized
+    const single = kind == null ? ['if', ['result', 'f64'], isNumberIR(vGet), ['then', sized], ['else', asF64(emit(['[', ['__raw_local', v]]))]] : sized
     return typed(['block', ['result', 'f64'], ['local.set', `$${v}`, asF64(emit(len))], single], 'f64')
   }
 

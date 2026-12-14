@@ -13,7 +13,7 @@ import { T, ACCESSOR_GET, isLeaf, isReassigned, argList } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
 import { LAYOUT, PTR, ctx, emitArity, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
 import {
-  BOXED_MUTATORS, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, cloneIR, deferBigintBox, dispatchByPtrType, freshId, isBoolAtom, isGlobal, isNullish, materializeDeferredBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, throwTypeErrorIR, typed, undefExpr, usesDynProps,
+  BOXED_MUTATORS, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, cloneIR, deferBigintBox, dispatchByPtrType, freshId, isBoolAtom, isGlobal, isNullish, isNumberIR, materializeDeferredBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, throwTypeErrorIR, typed, undefExpr, usesDynProps,
 } from '../../ir.js'
 import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { hostResultAs, methodValType } from '../../kind-traits.js'
@@ -595,6 +595,7 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod, optional }
 
 // 8b. Number-only method (toFixed/toPrecision/toExponential/toString-with-radix
 // when no string fork applies) on an untyped receiver: a runtime number check
+// (the number NaN with it: `x.toFixed(2)` of NaN is "NaN", 21.1.3.3 step 4)
 // routes to the `.number:` emitter; a NaN-boxed receiver probes the dynamic-prop
 // sidecar (a user's own `.toFixed` closure must win — ES own-property shadowing)
 // and otherwise yields `undefined`, the same result the dynamic path produced.
@@ -608,7 +609,7 @@ function tryRuntimeNumberMethod({ obj, method, parsed, vt, callMethod }) {
   if (!ctx.closure.call) return block64(
     ['local.set', `$${t}`, asF64(emit(obj))],
     ['if', ['result', 'f64'],
-      ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]],
+      isNumberIR(['local.get', `$${t}`]),
       ['then', asF64(callMethod(t, numEmitter))],
       ['else', asF64(externalMethodFallback({ obj: t, method, parsed }))]])
   // Only a genuinely mayBeUndefined receiver pays for the nullish
@@ -619,7 +620,7 @@ function tryRuntimeNumberMethod({ obj, method, parsed, vt, callMethod }) {
   return block64(
     ['local.set', `$${t}`, asF64(emit(obj))],
     ['if', ['result', 'f64'],
-      ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]],
+      isNumberIR(['local.get', `$${t}`]),
       ['then', asF64(callMethod(t, numEmitter))],
       // A genuinely nullish receiver here (e.g. `m.get('missing').toFixed(2)`,
       // a NUMBER-census absent read — no proven vt, so this fork engaged at all) has no

@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR, mayMissValue } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi } from '../layout.js'
 import { emit, storedValue, bool, deps, reg } from '../src/bridge.js'
 import { isReassigned, isUndefinedLiteral } from '../src/ast.js'
@@ -2155,7 +2155,7 @@ export default (ctx) => {
     (if (call $__is_object (local.get $v))
       (then (local.set $v (call $__to_prim_num (local.get $v)))))
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
-    (if (i32.or (f64.eq (local.get $f) (local.get $f)) ${print(numberNanIR(['local.get', '$f']))})
+    (if ${print(isNumberIR(['local.get', '$f']))}
       (then (return (call $__num_to_bigint (local.get $f)))))
     (local.set $t (call $__ptr_type (local.get $v)))
     ;; ToBigInt(bigint) is the identity (ES2024 21.2.1.1 step 2b via BigInt()'s
