@@ -443,7 +443,8 @@ test('remainder: a Number a loop carries through a remainder by a constant is a 
 // it, the dividend itself or one subtraction (emit/shared.js wrapsOf, emit/arithmetic.js '%'). The
 // division, or the truncation and the sign's copy, stood on the path the phase carries from round to
 // round: 12.7 and 20.9 ms for 2.4 million rounds on an Apple M4 Max where Node ran 10.4, and 2.0 and 1.8
-// as compares. A remainder of what the data holds keeps its form: no branch to miss, and its lanes.
+// as compares. A remainder of what the data holds keeps its form: no branch to miss, and its lanes
+// (`v % 1` over data in -3..3 ran 0.56 ms as the form and 1.07 under the compares).
 const WRAPS = {
   phase: 'ph = (ph + inc) % 1',
   table: 'ph = (ph + inc) % 4096',
@@ -455,6 +456,8 @@ const WRAPS = {
 }
 const NO_WRAPS = {
   data: 'const v = x[i & 7] * inc; ph += v % 1',
+  // (written back to its name, a name the loop's body declares: a value of its own each round)
+  fresh: 'let v = x[i & 7] * inc; if (i & 1) v = (v + 1) % 1; ph += v',
   scaled: 'ph = (ph * 3 + inc) % 1',
   kept: 'const next = (x[i & 7] + inc) % 1; ph = next',
 }
@@ -483,6 +486,8 @@ test('remainder: a remainder written back to a name its dividend adds is two com
     for (const name of Object.keys(NO_WRAPS)) is((funcWat(text, name).match(WRAP) || []).length, 0, `${name}: no compare at ${optimize}`)
   }
   is((funcWat(wat(src, { optimize: 'size' }), 'phase').match(WRAP) || []).length, 0, 'the size tier keeps its one path')
+  // (and no loop about the write carries nothing: a function's own wrap of its argument is its caller's data)
+  is((funcWat(wat('export let once = (v, k) => { if (k > 0) v = (v + k) % 1; return v }', { optimize: 2 }), 'once').match(WRAP) || []).length, 0, 'outside a loop, no compare')
 })
 
 // Integers from 2^53 up to 2^64 take the remainder of the two as integers (module/core.js `__rem_div`):

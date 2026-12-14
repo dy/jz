@@ -204,10 +204,12 @@ export const belowDivisorRem = (op, pa, pb) => {
 export const sumOfNames = (e) => typeof e === 'string' || Array.isArray(e) && (e[0] == null && typeof e[1] === 'number' ||
   e[0] === '()' && e.length === 2 && sumOfNames(e[1]) || (e[0] === '+' || e[0] === '-') && e.length === 3 && sumOfNames(e[1]) && sumOfNames(e[2]))
 
-// The dividends of the remainders a value written to `name` wraps it by: `ph = (ph + inc) % 1`, and both of
-// `ph = ((ph + inc) % 1 + 1) % 1`, the remainder that is never negative. What a remainder left is below its
-// divisor, so the next dividend is as near it as the step is small. The value's sums, differences and
-// remainders are walked down to the name; a product, a call or an element ends the walk.
+// The dividends of the remainders a value written to `name` wraps it by, round after round of a loop:
+// `ph = (ph + inc) % 1`, and both of `ph = ((ph + inc) % 1 + 1) % 1`, the remainder that is never negative.
+// What a remainder left is below its divisor, so the next dividend is as near it as the step is small. The
+// value's sums, differences and remainders are walked down to the name; a product, a call or an element
+// ends the walk. The loop carries the name: one its body declares is a value of its own each round, the
+// data's (`let v = x[i] * 3; v = v % 1`), and no loop about the write carries nothing.
 const adds = (e, name, out) => {
   if (e === name) return true
   if (!Array.isArray(e)) return false
@@ -221,5 +223,6 @@ export const wrapsOf = (name, val) => {
   if (typeof name !== 'string' || !Array.isArray(val) || val[0] !== '%' && val[0] !== '+' && val[0] !== '-' && val[0] !== '()') return null
   const out = []
   adds(val, name, out)
-  return out.length ? out : null
+  const loop = out.length ? ctx.func.stack.findLastIndex(f => f.loop) : -1
+  return loop >= 0 && !some(ctx.func.stack[loop].bodyNode, n => (n[0] === 'let' || n[0] === 'const') && n.some(d => d === name || Array.isArray(d) && d[0] === '=' && d[1] === name)) ? out : null
 }

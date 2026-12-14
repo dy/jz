@@ -16,6 +16,7 @@ export let init = () => { let s = 12345; for (let i = 0; i < N; i++) { s = (s * 
     'ph = (ph + x[i]) % 1, half its steps a wrap': 'let ph = 0, s = 0; for (let i = 0; i < N; i++) { s += ph; ph = (ph + x[i]) % 1 } return s',
     's = (s * 1103515245 + 12345) % 2147483648': 'let s = 1, t = 0; for (let i = 0; i < N; i++) { s = (s * 1103515245 + 12345) % 2147483648; t += s } return t',
     'v % 1 of the data': 'let s = 0; for (let i = 0; i < N; i++) { const v = x[i] * 3; s += v % 1 } return s',
+    'let v = x[i] * 3; if (v > 1) v = v % 1': 'let s = 0; for (let i = 0; i < N; i++) { let v = x[i] * 3; if (v > 1) v = v % 1; s += v } return s',
     'v % 4096 of the data': 'let s = 0; for (let i = 0; i < N; i++) { const v = x[i] * 9000; s += v % 4096 } return s',
   },
 }
