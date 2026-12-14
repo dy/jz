@@ -433,7 +433,9 @@ export function summaryQueries(facts, internal = false) {
         if (t === K.ARRAY && paramOf(r) !== UNKNOWN) {
           const row = tuples.get(cell(paramOf(r))), idx = n[2]
           const i = typeof idx === 'number' ? idx : Array.isArray(idx) && idx[0] == null ? idx[1] : null
-          if (row && Number.isInteger(i) && i >= 0) return row[i] ?? kind(K.ABSENT)
+          // (a position the literal left empty, an elision or an index past its last, reads nothing: the array's
+          // elements or absent, as the solver's read has it, index.js)
+          if (row && Number.isInteger(i) && i >= 0) { const at = row[i] ?? ABSENT; return at === ABSENT ? orAbsent(elemOf(r)) : at }
           // An index the fixed length holds reads an element, never past the end:
           // a literal under it, or a read the solver's walk found inside it.
           if ((Number.isInteger(i) && i >= 0 && i < fixedLen(r)) || presentReads.has(n)) return elemOf(r)

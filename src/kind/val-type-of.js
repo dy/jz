@@ -30,7 +30,7 @@ import { summaryTypedCtor, typedStorageCtorFromContext } from '../typed-context.
 import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
-import { typedIndexKnown, inBoundsArrIdx } from '../type/canonical-bounds.js'
+import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
 import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagsOf } from '../summary/kind.js'
 import { shapeOf, jsonConstString, spreadMergeResolves } from './shape.js'
 import { spreadExclusions } from '../ast.js'
@@ -535,7 +535,7 @@ VT.nan = () => VAL.NUMBER   // parse.js's self-describing `NaN` marker
  *  array, an index past its end or past a string's, a Map's miss, a field one
  *  shape lacks, a binding that holds one of these. The element or slot kind
  *  names what was stored; undefined is no string. An index the loop around it
- *  bounds reads a present element. */
+ *  bounds reads no absence but a hole's (type/canonical-bounds.js kindInBounds). */
 export const stringMayMiss = (node) => {
   if (Array.isArray(node) && node[0] === 'str') return false
   if (censusMaybeUndefined(node)) return true
@@ -543,10 +543,8 @@ export const stringMayMiss = (node) => {
     if (ctx.func.refinements?.get(node)?.notNullish) return false
     if (ctx.func.maybeNullish?.has(node) || mayBeUndefined(node)) return true
   }
-  const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(node)
-  if (k == null || (k & NULL_BITS) === 0) return false
-  return !(Array.isArray(node) && node[0] === '[]' && node.length === 3 && typeof node[1] === 'string' && typeof node[2] === 'string' &&
-    inBoundsArrIdx(ctx).has(node[1] + '\x00' + node[2]))
+  const k = kindInBounds(ctx, node, ctx.summary?.at(ctx.func.current)?.kindOfExpr(node))
+  return k != null && (k & NULL_BITS) !== 0
 }
 
 VT['+'] = (args) => {

@@ -4528,7 +4528,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (t === K.ARRAY) {
         const row = paramOf(recv) === UNKNOWN ? null : tuples.get(cell(paramOf(recv)))
         const i = typeof idx === 'number' ? idx : Array.isArray(idx) && idx[0] == null ? idx[1] : null
-        if (row && Number.isInteger(i) && i >= 0) return row[i] ?? ABSENT
+        // A position holds what the literal put there. One it left empty (an elision, an index past
+        // its last) reads nothing: as any read that may miss, the array's elements or absent, so
+        // that whoever holds the array's elements to be of a kind tests this read for the miss.
+        if (row && Number.isInteger(i) && i >= 0) { const at = row[i] ?? ABSENT; return at === ABSENT ? orAbsent(elems[cell(paramOf(recv))]) : at }
         // An index the fixed length holds reads an element, never past the end.
         const span = spanOf(idx, current, true)
         if (span && span[0] >= 0 && span[1] < fixedLen(recv)) { presentReads.add(n); noteSpan(n, recv); return elemOf(recv) }

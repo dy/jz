@@ -93,3 +93,65 @@ test('present receiver: a row a const names answers its own length, and a missin
       for (const n of [0, 1, 5]) is(jz[f](n), host[f](n), `${f}(${n}) at ${optimize}`)
   }
 })
+
+// A read of a position its literal left empty (an elision, an index past its last element) finds
+// nothing, and as a receiver throws the TypeError any missing receiver throws, which the program's
+// own handler catches (ECMA-262 13.3.2.1: the member's base goes through RequireObjectCoercible;
+// 13.2.4.1 ArrayAccumulation: an elision adds to the length and defines no element). The array's
+// other elements name a kind (typed arrays, arrays, strings, Maps, closures), which the summary
+// held this read to have no part in: the emitter then took the array's word for it and read the
+// missing value as one of that kind, a float out of memory at its bits, a trap no handler catches,
+// a length of 0. The summary answers such a read as any that may miss (summary/index.js, query.js).
+const EMPTY = `const show = (f) => { try { return String(f()) } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other' } }
+  const tf = [new Float32Array(4), , new Float32Array(4)], tp = [new Float32Array(4), new Float32Array(4)]
+  const ta = [[1, 2], , [3, 4]], ap = [[1, 2], [3, 4]]
+  const ts = ['ab', , 'cd'], sp = ['ab', 'cd']
+  const tm = [new Map([[1, 2]]), , new Map()], mp = [new Map([[1, 2]]), new Map()]
+  const tc = [() => 1, , () => 2], cp = [() => 1, () => 2]
+  const st = { one: 1, two: 2 }
+  export const typed = () => show(() => tf[1][0]) + show(() => tf[1].length) + show(() => tp[2][0]) + show(() => tp[5].length) + show(() => tf[st.one][0]) + show(() => tp[st.two].length)
+  export const typedLoop = () => show(() => { let s = 0; for (let k = 0; k < 4; k++) s += tf[1][k]; return s }) + show(() => { let s = 0; for (let k = 0; k < 4; k++) s += tp[2][k]; return s })
+  export const arr = () => show(() => ta[1][0]) + show(() => ta[1].length) + show(() => ap[2][0]) + show(() => ap[2].length)
+  export const str = () => show(() => ts[1][0]) + show(() => ts[1].length) + show(() => sp[2].length)
+  export const map = () => show(() => tm[1].size) + show(() => tm[1].get(1)) + show(() => mp[2].size)
+  export const fn = () => show(() => tc[1]()) + show(() => cp[2]())
+  export const local = () => show(() => { const r = tf[1]; return r[0] }) + show(() => { const r = tp[2]; return r.length }) + show(() => { const r = ap[2]; return r.length }) + show(() => { const r = sp[3]; return r.length })
+  export const made = () => show(() => { const l = [new Float32Array(4), , new Float32Array(4)]; return l[1][0] }) + show(() => { const l = [[1], [2]]; return l[2].length }) + show(() => { const l = ['a', 'b']; return l[2].length })
+  export const present = () => tf[0].length + tp[1].length + ta[2][1] + ap[0][0] + ts[2].length + tm[0].get(1) + tc[2]() + cp[0]()
+  export const kinds = () => typeof tf[1] + typeof tp[2] + (ta[1] === undefined) + (sp[2] == null) + (1 in tf) + tf.length + ts.join('-')`
+
+test('present receiver: a position its literal left empty, an elision or an index past its last, is a missing receiver', () => {
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+    const host = oracle(EMPTY), jz = run(EMPTY, { optimize })
+    for (const f of Object.keys(host)) if (f !== 'show') is(jz[f](), host[f](), `${f}() at ${JSON.stringify(optimize)}`)
+  }
+})
+
+// An index inside an array's length reads what the cell holds, and a cell inside the length may be
+// a hole: of a literal's elision, of a count never filled, of a length written, of a store past the
+// end. A record read there is a missing receiver. The member read took "in bounds" for "present"
+// and loaded the record's field at the hole's bits, a 0 where Node throws, and the member store
+// wrote through them (module/core.js dotRead, compile/emit-assign.js missingTest; the one rule,
+// type/canonical-bounds.js kindInBounds: in bounds is present where the cells hold no hole).
+const HOLES = `const show = (f) => { try { return String(f()) } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other' } }
+  const lit = [{ a: 1, b: 2 }, , { a: 3, b: 4 }]
+  const count = new Array(3); count[0] = { a: 1, b: 2 }; count[2] = { a: 3, b: 4 }
+  const len = [{ a: 1, b: 2 }]; len.length = 3; len[2] = { a: 3, b: 4 }
+  const past = [{ a: 1, b: 2 }]; past[2] = { a: 3, b: 4 }
+  const full = [{ a: 1, b: 2 }, { a: 5, b: 6 }, { a: 3, b: 4 }]
+  const walk = (t) => show(() => { let s = ''; for (let i = 0; i < t.length; i++) s += t[i].a; return s })
+  export const ofLit = () => show(() => { let s = ''; for (let i = 0; i < lit.length; i++) s += lit[i].a; return s })
+  export const ofCount = () => show(() => { let s = ''; for (let i = 0; i < count.length; i++) s += count[i].a; return s })
+  export const ofLen = () => show(() => { let s = 0; for (let i = 0; i < len.length; i++) s += len[i].a + len[i].b; return s })
+  export const ofPast = () => show(() => { let s = 0; for (let i = 0; i < past.length; i++) s += past[i].b; return s })
+  export const ofFull = () => show(() => { let s = ''; for (let i = 0; i < full.length; i++) s += full[i].a; return s })
+  export const handed = () => walk(lit) + walk(count) + walk(full)
+  export const guarded = () => { let s = 0; for (let i = 0; i < lit.length; i++) { const o = lit[i]; s += o ? o.a : -1 } return s }
+  export const stored = () => show(() => { for (let i = 0; i < count.length; i++) count[i].b = i; return count[0].b + count[2].b })`
+
+test('present receiver: a hole inside the length of an array of records is a missing receiver', () => {
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+    const host = oracle(HOLES), jz = run(HOLES, { optimize })
+    for (const f of Object.keys(host)) if (f !== 'show' && f !== 'walk') is(jz[f](), host[f](), `${f}() at ${JSON.stringify(optimize)}`)
+  }
+})

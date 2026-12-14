@@ -18,6 +18,8 @@ import { isReassigned, some, walkAst, hasOptionalChain, MUTATE_OPS, callArgs, re
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, constIntExpr, intExprRange, counterInit, affineIn } from '../static.js'
 import { K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
+
+const ABSENT_BIT = bitOf(K.ABSENT)
 import { runsAccessor, runsConversion, primitiveKind } from '../evaluation-effects.js'
 import { frameNode } from '../function.js'
 
@@ -438,6 +440,24 @@ export function inBoundsArrIdx(ctx) {
   cache.set(body, set)
   getFactStore().aiLitBounds.set(body, litSet)
   return set
+}
+
+/** The kind of what `recv[idx]` reads where the loop around it holds the index inside the
+ *  array's length (inBoundsArrIdx): the kind of the array's cells. Inside the length is no
+ *  promise of a value: a cell may be a hole (a literal's elision, a count left unfilled, a
+ *  length written, a store past the end), and the kind then names absence. null for a read
+ *  no such loop bounds, and for an array whose cells the summary does not hold. Every site
+ *  that takes an in-bounds read for a present one asks here. */
+export function inBoundsElemKind(ctx, node) {
+  if (!Array.isArray(node) || node[0] !== '[]' || node.length !== 3 || typeof node[1] !== 'string' || typeof node[2] !== 'string') return null
+  if (!inBoundsArrIdx(ctx).has(node[1] + '\x00' + node[2])) return null
+  return ctx.summary?.at(ctx.func.current).elemKindOf(node[1]) ?? null
+}
+/** The summary's kind `k` of a read, less the absence its place rules out: none where the loop
+ *  holds the index inside the length of an array with no hole in it. */
+export function kindInBounds(ctx, node, k) {
+  const elem = k != null && (k & ABSENT_BIT) !== 0 ? inBoundsElemKind(ctx, node) : null
+  return elem != null && (elem & ABSENT_BIT) === 0 ? k & ~ABSENT_BIT : k
 }
 
 /** Map of `"recv\x00idx"` → max literal loop bound for `recv[idx]` reads under

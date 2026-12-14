@@ -52,9 +52,9 @@ import { arrayRecordSlot } from '../src/compile/array-records.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { liftedPropOf } from '../src/compile/analyze/func-namespaces.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
-import { bitOf, hasTag, isNullable, K, NUMBER, tagOf as summaryTagOf, core as summaryCore, primitiveLacks } from '../src/summary/kind.js'
+import { hasTag, isNullable, K, NUMBER, tagOf as summaryTagOf, core as summaryCore, primitiveLacks } from '../src/summary/kind.js'
 import { unbounded, unboundedPresent } from '../src/summary/contract.js'
-import { inBoundsArrIdx } from '../src/type/canonical-bounds.js'
+import { kindInBounds } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
 import { markField, markHeader } from '../src/ir/mem-alias.js'
 
@@ -3119,17 +3119,17 @@ export default (ctx) => {
             ['then', member], ['else', ['local.get', `$${own}`]]]], 'f64')
       }
     }
-    // An element read the interval prover puts in bounds is present: absence
-    // is the one nullishness an in-range read of an array of objects carries.
+    // An element read the interval prover puts in bounds is no read past the end: of an
+    // array whose cell holds no hole, absence is the one nullishness it could have carried.
     const receiverKind = ctx.summary?.at(ctx.func.current).kindOfExpr(obj)
     // Functions carry no name (prepare rejects `.name` of a function it can
     // name): a read the summary finds on a function value (a static, a method,
     // a function's property) rejects the same way, where it read undefined.
     if (prop === 'name' && (summaryTagOf(receiverKind) === K.CLOSURE || typeof obj === 'string' && repOf(obj)?.val === VAL.CLOSURE))
       err('.name is not supported on a function value: jz has no general function-object reflection')
-    const inRange = Array.isArray(obj) && obj[0] === '[]' && typeof obj[1] === 'string' && typeof obj[2] === 'string' && inBoundsArrIdx(ctx).has(obj[1] + '\x00' + obj[2])
+    const missable = kindInBounds(ctx, obj, receiverKind)
     // A name a statement of this block already checked is present (dispatch.js emitBlockBody).
-    if (isNullable(inRange ? receiverKind & ~bitOf(K.ABSENT) : receiverKind) &&
+    if (isNullable(missable) &&
         !(typeof obj === 'string' && (repOf(obj)?.ptrKind != null || ctx.func.refinements?.get(obj)?.val != null || ctx.func.refinements?.get(obj)?.notNullish))) {
       // A dot read has no key expression between its receiver check and use.
       // Keep a plain local's identity so schema dispatch and load reuse share it.

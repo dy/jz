@@ -50,7 +50,7 @@
 export { typedElemCtor } from './typed-provenance.js'
 export {
   idxKey, isUnitIncrement, scanBoundedLoops, inBoundsCharCodeAt,
-  scanBoundedArrIdx, inBoundsArrIdx,
+  scanBoundedArrIdx, inBoundsArrIdx, inBoundsElemKind, kindInBounds,
 } from './type/canonical-bounds.js'
 export {
   MAX_SMALL_FOR_UNROLL, MAX_NESTED_FOR_UNROLL, containsNestedClosure, containsNestedLoop,

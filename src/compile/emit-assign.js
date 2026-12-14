@@ -37,7 +37,7 @@ import {
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { REP_EDGE_REJECT, representationStorageWriteAction } from './representation-plan.js'
 import { plannedTypedStorageInfo, plannedTypedPayloadInfo } from './typed-storage-plan.js'
-import { typedIdxProven, inBoundsArrIdx, wholeKey, idxKey } from '../type.js'
+import { typedIdxProven, inBoundsArrIdx, kindInBounds, wholeKey, idxKey } from '../type.js'
 import { trySlotUpdate } from './slot-update.js'
 import { durableArrSnapNode, durableObjSnapNode, hasDurableReset, madeByCall } from '../../module/collection/durable.js'
 import { demandHostReceiver } from './func-exports.js'
@@ -71,7 +71,8 @@ function storeObjectField(base, slot, value, source, sid = null, receiver = null
  *  anything is written (ES PutValue), so a receiver the summary does not prove
  *  present is tested there, by the read's rule (module/core.js dotRead): for
  *  undefined alone where absence is its one missing value, and none for an
- *  element the interval prover puts in bounds. Returns the test of the
+ *  element the interval prover puts in bounds of an array with no hole
+ *  (type/canonical-bounds.js kindInBounds). Returns the test of the
  *  receiver's value, `(v) => stmt`, or null where the receiver is present: its
  *  kind has no missing part, a test on this path proved it (refinements), or
  *  it is an unboxed pointer (`recv`, its emitted value, or the name's rep). A
@@ -85,9 +86,7 @@ function missingTest(obj, recv = null) {
     const held = ctx.func.refinements?.get(obj)
     if (held?.notNullish || held?.val != null || repOf(obj)?.ptrKind != null) return null
   }
-  let k = ctx.summary?.at(ctx.func.current).kindOfExpr(obj)
-  if (k != null && Array.isArray(obj) && obj[0] === '[]' && typeof obj[1] === 'string' && typeof obj[2] === 'string' &&
-      inBoundsArrIdx(ctx).has(obj[1] + '\x00' + obj[2])) k &= ~summaryBitOf(K.ABSENT)
+  const k = kindInBounds(ctx, obj, ctx.summary?.at(ctx.func.current).kindOfExpr(obj))
   if (k != null && ((k & SUMMARY_NULL_BITS) === 0 || unbounded(k))) return null
   // The block emitter holds a name tested here present past this statement (dispatch.js emitBlockBody).
   if (typeof obj === 'string') (ctx.func.checkedRecv ??= []).push(obj)
