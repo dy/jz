@@ -52,7 +52,7 @@ import { arrayRecordSlot } from '../src/compile/array-records.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { liftedPropOf } from '../src/compile/analyze/func-namespaces.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
-import { hasTag, isNullable, receiverMayMiss, K, NUMBER, tagOf as summaryTagOf, core as summaryCore, primitiveLacks } from '../src/summary/kind.js'
+import { hasTag, isNullable, onlyMissing, K, NUMBER, tagOf as summaryTagOf, core as summaryCore, primitiveLacks } from '../src/summary/kind.js'
 import { unbounded, unboundedPresent } from '../src/summary/contract.js'
 import { kindInBounds } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
@@ -3129,8 +3129,12 @@ export default (ctx) => {
       err('.name is not supported on a function value: jz has no general function-object reflection')
     const missable = kindInBounds(ctx, obj, receiverKind)
     // A name a statement of this block already checked is present (dispatch.js emitBlockBody).
-    if (receiverMayMiss(missable) &&
-        !(typeof obj === 'string' && (repOf(obj)?.ptrKind != null || ctx.func.refinements?.get(obj)?.val != null || ctx.func.refinements?.get(obj)?.notNullish))) {
+    const held = typeof obj === 'string' && (repOf(obj)?.ptrKind != null || ctx.func.refinements?.get(obj)?.val != null || ctx.func.refinements?.get(obj)?.notNullish)
+    // A receiver the summary finds nothing at (a position its literal left empty, a binding
+    // only ever left undefined): the read is its TypeError (ECMA-262 6.2.5.5 GetValue step 3.a,
+    // ToObject of the base, 7.1.18).
+    if (onlyMissing(missable) && !held) return typed(['block', ['result', 'f64'], ['drop', asF64(emit(obj))], throwTypeErrorIR()], 'f64')
+    if (isNullable(missable) && !held) {
       // A dot read has no key expression between its receiver check and use.
       // Keep a plain local's identity so schema dispatch and load reuse share it.
       // An element read whose one missing value is absence (`bones[i].start`)

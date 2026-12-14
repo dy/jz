@@ -102,8 +102,9 @@ test('present receiver: a row a const names answers its own length, and a missin
 // this read to be nothing at all, a kind with no value in it. The emitter asked "may it be missing
 // beside its value" (isNullable), heard no, and took the array's word for the kind: a float out of
 // memory at the missing value's bits, a trap no handler catches, a length of 0, a typed store
-// through it. Such a read has no value kind (kind/val-type-of.js VT['[]']) and is a receiver that
-// may miss (summary/kind.js receiverMayMiss: the member read, the typed element store).
+// through it. Such a read has no value kind (kind/val-type-of.js VT['[]']); a member read through
+// it is the TypeError itself (module/core.js dotRead) and the typed element store tests it
+// (summary/kind.js receiverMayMiss).
 const EMPTY = `const show = (f) => { try { return String(f()) } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other' } }
   const tf = [new Float32Array(4), , new Float32Array(4)], tp = [new Float32Array(4), new Float32Array(4)]
   const ta = [[1, 2], , [3, 4]], ap = [[1, 2], [3, 4]]
@@ -189,6 +190,55 @@ test('present receiver: a position its literal left empty, stored through, alias
   for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
     const wasm = run(USES, { optimize })
     for (const f of Object.keys(host)) is(answer(wasm[f]), answer(host[f]), `${f}() at ${JSON.stringify(optimize)}`)
+  }
+})
+
+// A receiver the program only ever leaves null or undefined (a field, a binding, an argument
+// every call passes) is nothing at all to the summary too, and the read through it is the
+// TypeError alone (ECMA-262 6.2.5.5 GetValue step 3.a, ToObject of the base, 7.1.18): no test of
+// what is known, no read behind it.
+const NEVER = `const o = { values: null, u: undefined, n: 1 }
+  const st = { on: 0 }
+  let g
+  let gn = null
+  export const fLen = () => o.values.length
+  export const fIdx = () => o.values[0]
+  export const fProp = () => o.values.x
+  export const fCall = () => o.values.push(1)
+  export const uLen = () => o.u.length
+  export const uProp = () => o.u.x
+  export const gLen = () => g.length
+  export const gProp = () => g.x
+  export const gnProp = () => gn.x
+  export const lLen = () => { let x; return x.length }
+  export const lProp = () => { let x = null; return x.a }
+  export const pLen = () => { const f = (v) => v.length; return f(null) }
+  export const pProp = () => { const f = (v) => v.a; return f(undefined) }
+  export const dead = () => { if (st.on) return o.values.length; return 7 }
+  export const deadIdx = () => { let s = 0; for (let i = 0; i < st.on; i++) s += o.values[i]; return s }
+  export const opt = () => String(o.values?.length) + String(g?.x)
+  export const store = () => { o.values.x = 1; return 1 }
+  export const storeIdx = () => { o.values[0] = 1; return 1 }
+  export const storeG = () => { g.x = 1; return 1 }
+  export const ofOp = () => { let s = 0; for (const k of o.values) s++; return s }
+  export const spread = () => [...o.values].length
+  export const told = () => String(o.values) + (o.values === null) + typeof o.u + (g ?? 'none')`
+
+test('present receiver: a receiver only ever left null or undefined throws as the host does', () => {
+  const host = oracle(NEVER)
+  const answer = (f) => { try { return String(f()) } catch (e) { return e?.constructor?.name } }
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+    const wasm = run(NEVER, { optimize })
+    for (const f of Object.keys(host)) is(answer(wasm[f]), answer(host[f]), `${f}() at ${JSON.stringify(optimize)}`)
+  }
+})
+
+test('present receiver: the read of a receiver that is never there is the throw alone', () => {
+  for (const read of ['o.values.length', 'o.values.x', 'o.u.length', 'g.x', 'gn.x']) {
+    const body = funcWat(wat(`const o = { values: null, u: undefined, n: 1 }; let g; let gn = null; export const f = () => ${read}`, { optimize: 2 }), 'f', 'f$exp')
+    const calls = [...body.matchAll(/\(call (\$[\w$.]+)/g)].map(m => m[1]).filter(c => c !== '$__start')
+    is(calls.join(), '$__throw_property_nullish', `${read} calls the throw alone`)
+    is(body.split('(if').length - 1, body.includes('$__init_done') ? 1 : 0, `${read} tests nothing: ${body}`)
   }
 })
 
