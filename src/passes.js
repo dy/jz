@@ -73,6 +73,7 @@ export const PASS_NAMES = [
   'settledTests',             // an `if` a dominating `if` of the same test settled (optimize/settled-tests.js)
   'forwardStores',            // a load of bytes a store wrote: the value; a store overwritten unread goes (optimize/numbering.js)
   'staticScratch',            // a static typed array only constant indices reach: stores forward to loads of any width, unread stores go (optimize/static-scratch.js)
+  'staticArrays',             // a binding of a static array of Numbers whose every read is a load's address: the address (optimize/static-scratch.js foldStaticArrays)
   'moduleScratch',            // a module array of numbers only constant indices reach is locals of each function that uses it (plan/scratch.js)
   'aliases',                  // a binding that only ever holds another binding's value is that binding; a local nothing reads is not declared (plan/alias.js)
   'constants',                // a binding read where it holds a literal is the literal, a test of literals its answer (plan/constants.js)

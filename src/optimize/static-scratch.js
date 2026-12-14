@@ -25,6 +25,7 @@ import { accessOf, clone } from './vectorize/access.js'
 import { isArr } from './vectorize/node-utils.js'
 import { solveEffects } from './effects.js'
 import { INDIRECT } from './op-sets.js'
+import { constBits } from './address.js'
 
 // op → [bytes, the type of the value stored or loaded, sign-extending]
 const STORES = new Map([
@@ -130,6 +131,137 @@ export function dropStaticRoots(funcs, { staticData = null, exports = null, glob
   }
   if (!statics.size) return
   for (let i = roots.length - 1; i >= findBodyStart(roots); i--) if (statics.has(rooted(roots[i]))) roots.splice(i, 1)
+}
+
+/** The address of a static plain array of Numbers a constant box names: its slots hold no
+ *  box (a Number, or the canonical NaN), so none points anywhere; -1 for any other value. */
+const staticNumberArrayAddr = (init, bytes) => {
+  if (!isArr(init) || init[0] !== 'f64.const' || typeof init[1] !== 'string' || !init[1].startsWith('nan:0x')) return -1
+  const hex = init[1].slice(6).padStart(16, '0')
+  const hi = parseInt(hex.slice(0, 8), 16), addr = parseInt(hex.slice(8), 16)
+  if (decodePtrType(hi) !== PTR.ARRAY || addr < HEADER || addr % 8) return -1
+  const len = i32At(bytes, addr - 8)
+  if (len < 0 || len !== i32At(bytes, addr - 4) || addr + len * 8 > bytes.length) return -1
+  for (let at = addr; at < addr + len * 8; at += 8) {
+    const hiw = i32At(bytes, at + 4) >>> 0
+    if ((hiw & 0x7FF00000) === 0x7FF00000 && ((hiw & 0xFFFFF) || i32At(bytes, at)) && !(hiw === 0x7FF80000 && i32At(bytes, at) === 0)) return -1
+  }
+  return addr
+}
+const LOAD = (op) => typeof op === 'string' && LOADS.has(op)
+
+/**
+ * A binding of a static plain array of Numbers that the program only indexes is the
+ * array's address. Its storage lies below the static data's end, where nothing moves;
+ * where every read of the binding is the address of a load (`f64.load (i32.add (wrap
+ * (reinterpret (global.get $BP))) k)`, an element or the header), nothing stores to the
+ * array, grows it or hands it on, and no other word names it (the box occurs once in
+ * the code, at the binding's one write in `__start`, and in no word of the data), its
+ * bytes are the data's for the module's life and its slots hold no pointer. Then each
+ * read is the constant address, and the write and the root line (module/core/compact.js
+ * `__gc_roots`, which forwards the address to itself and marks nothing) go. The read it
+ * saves: the box's reinterpret and wrap, and the global behind them, on every access.
+ * `funcs` is every function of the module, `__start` included. Facts: the static data's
+ * bytes (`staticData`), the program's exports and the module's global declarations.
+ */
+export function foldStaticArrays(funcs, { staticData = null, exports = null, globals = null } = {}) {
+  const start = funcs.find(f => isArr(f) && f[0] === 'func' && f[1] === '$__start')
+  const bytes = start ? staticData?.() : null
+  if (!bytes?.length) return
+  const roots = funcs.find(f => isArr(f) && f[0] === 'func' && f[1] === '$__gc_roots')
+  const writes = new Map()
+  for (const fn of funcs) walkAst(fn, { enter: n => {
+    if (n[0] === 'global.set' && typeof n[1] === 'string') writes.set(n[1], (writes.get(n[1]) || 0) + 1)
+  } })
+  // a root line, `(if (local.get $fwd) (then (global.set $g …)) (else …))`, writes its binding once more
+  const lineOf = new Map()
+  if (roots) for (let i = findBodyStart(roots); i < roots.length; i++) {
+    const s = roots[i], then = isArr(s) && s[0] === 'if' ? s.find(c => isArr(c) && c[0] === 'then') : null
+    const w = then?.length === 2 && isArr(then[1]) && then[1][0] === 'global.set' ? then[1][1] : null
+    if (typeof w === 'string') { lineOf.set(w, s); writes.set(w, writes.get(w) - 1) }
+  }
+  const exported = exportedNames(exports)
+  const found = new Map()   // $name → { addr, init, bits }
+  for (let i = findBodyStart(start); i < start.length; i++) {
+    const s = start[i]
+    if (!isArr(s) || s[0] !== 'global.set' || typeof s[1] !== 'string' || writes.get(s[1]) !== 1) continue
+    const name = s[1].slice(1), g = globals?.get(name)
+    if (!g || g.export || exported.has(name)) continue
+    const addr = staticNumberArrayAddr(s[2], bytes)
+    if (addr >= 0) found.set(s[1], { addr, init: s, bits: s[2][1] })
+  }
+  if (!found.size) return
+  const lines = new Set()
+  for (const name of found.keys()) if (lineOf.has(name)) lines.add(lineOf.get(name))
+  // Each read the address of a load; the box nowhere but at the write.
+  const boxes = new Map([...found].map(([name, b]) => [b.bits, name]))
+  const reads = []
+  for (const fn of funcs) {
+    // the reads of each local, with their parents, how often each is written, and the parameters
+    let indexed = false
+    const gets = new Map(), sets = new Map()
+    const index = (n, parent, grand) => {
+      if (!isArr(n)) return
+      const op = n[0]
+      if (op === 'local.get' && typeof n[1] === 'string') { let l = gets.get(n[1]); if (!l) gets.set(n[1], l = []); l.push([n, parent, grand]) }
+      else if ((op === 'local.set' || op === 'local.tee' || op === 'param') && typeof n[1] === 'string') sets.set(n[1], (sets.get(n[1]) || 0) + (op === 'param' ? 2 : 1))
+      for (let i = 1; i < n.length; i++) index(n[i], n, parent)
+    }
+    // An address: a load's, an operand of the i32.add (the minuend of the i32.sub) that is
+    // one, or (`up3` given) the value of a local written there alone whose every read is one.
+    const address = (x, up, up2, up3) => {
+      if (!isArr(up)) return false
+      if (LOAD(up[0])) return up[up.length - 1] === x
+      if (up[0] === 'i32.add' || (up[0] === 'i32.sub' && up[1] === x)) return isArr(up2) && LOAD(up2[0]) && up2[up2.length - 1] === up
+      if (up3 === undefined || (up[0] !== 'local.tee' && up[0] !== 'local.set')) return false
+      if (!indexed) { index(fn, null, null); indexed = true }
+      if (sets.get(up[1]) !== 1) return false
+      for (const [g, p, q] of gets.get(up[1]) || []) if (!address(g, p, q)) return false
+      return up[0] === 'local.set' || address(up, up2, up3)
+    }
+    // The word a box's read keeps: `wrap(reinterpret(G))`, or the same through `and 0xFFFFFFFF`.
+    const path = []
+    const visit = (n) => {
+      if (!isArr(n)) return
+      if (fn === roots && path.length === 1 && lines.has(n)) return
+      if (n[0] === 'global.get' && found.has(n[1])) {
+        const reint = path[path.length - 1], mask = path[path.length - 2]
+        const masked = isArr(mask) && mask[0] === 'i64.and' && mask[1] === reint && constBits(mask[2]) === 0xFFFFFFFFn
+        const at = path.length - (masked ? 3 : 2), wrap = path[at]
+        const ok = isArr(reint) && reint[0] === 'i64.reinterpret_f64' && isArr(wrap) && wrap[0] === 'i32.wrap_i64' && wrap[1] === (masked ? mask : reint) &&
+          address(wrap, path[at - 1], path[at - 2], path[at - 3] ?? null)
+        if (ok) reads.push({ name: n[1], up: path[at - 1], wrap })
+        else found.delete(n[1])
+        return
+      }
+      if (n[0] === 'f64.const' && boxes.has(n[1])) { const name = boxes.get(n[1]); if (found.get(name)?.init[2] !== n) found.delete(name) }
+      path.push(n)
+      for (let i = 1; i < n.length; i++) visit(n[i])
+      path.pop()
+    }
+    visit(fn)
+  }
+  // (an i64 constant of the same bits names it too, and so does a word of the data)
+  for (const [name, b] of found) {
+    const hex = b.bits.slice(6).padStart(16, '0'), want = BigInt('0x' + hex)
+    const lo = parseInt(hex.slice(8), 16) | 0, hi = parseInt(hex.slice(0, 8), 16) | 0
+    let named = false
+    for (const fn of funcs) walkAst(fn, { enter: n => { if (n[0] === 'i64.const' && constBits(n) === want) named = true } })
+    for (let at = 0; !named && at + 8 <= bytes.length; at += 4) if (i32At(bytes, at) === lo && i32At(bytes, at + 4) === hi) named = true
+    if (named) found.delete(name)
+  }
+  if (!found.size) return
+  for (const { name, up, wrap } of reads) {
+    const b = found.get(name)
+    if (!b) continue
+    const at = up.indexOf(wrap)
+    up[at] = ['i32.const', b.addr]
+  }
+  for (const [name, b] of found) {
+    start.splice(start.indexOf(b.init), 1)
+    const line = lineOf.get(name)
+    if (line) roots.splice(roots.indexOf(line), 1)
+  }
 }
 
 /** A memory access based on one of `bindings`: its bytes, or why it is none of ours. */

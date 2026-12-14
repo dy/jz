@@ -152,3 +152,47 @@ test('static scratch: an exported array keeps its stores', () => {
     }
   }
 })
+
+// A module array of Numbers the program only indexes is its address (src/optimize/static-scratch.js
+// foldStaticArrays): its literal is static data, below the end the compaction never moves, and
+// nothing stores to it, grows it or hands it on, so every read is the constant address and the
+// binding, its write at start and its root line go. Any other use keeps the binding, and every
+// program answers what the host answers. The values: the infinities, -0, a subnormal, 2^31,
+// 2^32-1, and a NaN (a literal of which is built at run time, not static data).
+// (`g` keeps what it allocates, so the module compacts and each binding has a root line)
+const KEEP = 'let kept = []\nexport let g = (n) => { kept = []; for (let i = 0; i < n; i++) kept.push([i]); return kept.length }\n'
+const STATIC = KEEP + 'const BP = [1, 1.5], DP = [Infinity, -Infinity, -0, 5e-324, 2147483648, 4294967295, 0.5849624872207641, 1.5]\n'
+const indexed = {
+  'reads in a loop and at an index the host gives': [STATIC + 'export let f = (x, k) => { let s = 0; for (let i = 0; i < 8; i++) s += BP[i & 1] * x + (DP[(i + k) & 7] > 1e300 ? 1 : DP[(i + k) & 7]); return s }\n'
+    + 'export let at = (x, i) => DP[i % 8] * x', [[1, 0], [-0, 3], [2.5, 7], [NaN, 5], [Infinity, 2], [5e-324, 1], [2147483648, 4], [4294967295, 6]]],
+  'an element written': [KEEP + 'const A = [1, 2]\nexport let f = (x, i) => { A[i & 1] = x; return A[0] + A[1] }', [[3, 0], [NaN, 1], [-0, 0]]],
+  'an array grown': [KEEP + 'const A = [1, 2]\nexport let f = (x, i) => { A.push(x); return A[A.length - 1] + A[i & 1] }', [[3, 0], [-0, 1], [Infinity, 0]]],
+  'an array handed on': [KEEP + 'const A = [1, 2]\nconst sum = (a, x) => { a[0] = x; return a[0] + a[1] }\nexport let f = (x, i) => sum(A, x) + A[i & 1]', [[3, 0], [5e-324, 1]]],
+  'an array of strings': [KEEP + 'const A = ["a", "bc"]\nexport let f = (x, i) => A[i & 1].length + x', [[3, 0], [1, 1]]],
+  'a second name': [KEEP + 'const A = [1, 2], B = A\nexport let f = (x, i) => { B[i & 1] = x; return A[0] * 3 + A[1] }', [[3, 0], [7, 1]]],
+  'an array the host reads': [KEEP + 'export const A = [1, 2]\nexport let f = (x, i) => A[i & 1] + x', [[3, 0], [2147483648, 1]]],
+  'a NaN beside them': [KEEP + 'const A = [NaN, 1]\nexport let f = (x, i) => A[i & 1] + x', [[3, 0], [4294967295, 1]]],
+}
+
+test('static arrays: a module array of Numbers only indexed answers what the host answers', () => {
+  for (const [name, [src, rows]] of Object.entries(indexed)) {
+    const host = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'speed')) {
+      const m = run(src, { optimize })
+      if (m.g) is(m.g(40), host.g(40), `${name}: kept at ${optimize}`)
+      for (const args of rows) for (const fn of ['f', 'at']) if (host[fn]) ok(Object.is(m[fn](...args), host[fn](...args)), `${name} at ${optimize}: ${fn}(${args.join(', ')})`)
+    }
+  }
+})
+
+test('static arrays: every read of a module array of Numbers only indexed is its address', () => {
+  if (belowOpt(2) || onWasi()) return
+  const [src] = indexed['reads in a loop and at an index the host gives']
+  for (const optimize of levels(2, 3, 'speed')) {
+    const text = wat(src, { optimize })
+    ok(/\(func \$__gc_roots/.test(text), `the module compacts at ${optimize}`)
+    ok(!/global\.[gs]et \$(BP|DP)\b/.test(text), `no read and no write of the bindings at ${optimize}`)
+  }
+  for (const name of ['an element written', 'an array grown', 'an array of strings', 'a second name', 'a NaN beside them'])
+    ok(/global\.get \$A\b/.test(wat(indexed[name][0], { optimize: 2 })), `${name}: the binding stays`)
+})

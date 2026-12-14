@@ -63,6 +63,7 @@ const P = (id, at, on, more) => ({ id, at, on: on || '', after: [], first: false
 export const PASSES = [
   // -- module, before the function walk ---------------------------------------------------------------
   P('dropStaticRoots', 'module', '', { takes: 'staticData exports globals' }),
+  P('staticArrays', 'module', 'staticArrays', { takes: 'staticData exports globals', why: 'reads the reads of a binding as emitted, before a pass stages them in locals' }),
   P('staticScratch', 'module', 'staticScratch', {
     after: [['dropStaticRoots', 'a binding whose root line went is written once, at its declaration']],
     takes: 'staticData shared exports globals globalTypes consts userGlobals callsNothing', why: 'reads the accesses as emitted, before a pass stages their bases in locals' }),

@@ -21,7 +21,7 @@ import { walkAst } from '../../ast.js'
 import {
   optimizeFunc, solveEffects, lazyEffects,
   hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, hasIROp, stablePtrGlobalNames,
-  specializeMkptr, scalarizeStaticScratch, dropStaticRoots, buildPureFuncMap, inlinePureFnsInFn,
+  specializeMkptr, scalarizeStaticScratch, dropStaticRoots, foldStaticArrays, buildPureFuncMap, inlinePureFnsInFn,
 } from '../../optimize/index.js'
 import { stage, on } from '../../optimize/pass-table.js'
 import { dataLen, dataBytes } from '../../static-data.js'
@@ -109,6 +109,8 @@ const GLOBAL_PTR_STEPS = stage('globalPtr', GLOBAL_PTR), GLOBAL_LOADS_STEPS = st
 export const MODULE = [
   // (a binding of static typed storage the compaction never moves is no root of it)
   ['dropStaticRoots', (sec, cfg, facts, ms) => ms.t('dropStaticRoots', () => dropStaticRoots([...sec.funcs, ...sec.stdlib, ...sec.start], facts))],
+  // (a binding of a static array of Numbers the program only indexes is the array's address)
+  ['staticArrays', (sec, cfg, facts, ms) => ms.t('staticArrays', () => foldStaticArrays([...sec.funcs, ...sec.stdlib, ...sec.start], facts))],
   ['staticScratch', (sec, cfg, facts, ms) => ms.t('staticScratch', () => scalarizeStaticScratch([...sec.funcs, ...sec.stdlib, ...sec.start], facts))],
   // (specializePtrBase and sortStrPoolByFreq deleted: byte-identical output with
   // both disabled across the bench + examples corpora AND the self-compile kernel at
