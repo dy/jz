@@ -9,27 +9,27 @@
       "entered": 608
     },
     "mixed": {
-      "total": 2234,
-      "entered": 1045
+      "total": 2246,
+      "entered": 1051
     },
     "cond": {
-      "total": 1211,
-      "entered": 581
+      "total": 1223,
+      "entered": 587
     },
     "buf": {
       "total": 32131,
       "entered": 1816
     },
     "nest": {
-      "total": 5497,
+      "total": 5530,
       "entered": 1986
     },
     "slice": {
-      "total": 238042,
-      "entered": 31901
+      "total": 238594,
+      "entered": 32021
     },
     "ring": {
-      "total": 30720,
+      "total": 30840,
       "entered": 4720
     },
     "condref": {
@@ -37,8 +37,8 @@
       "entered": 2294
     },
     "fgather": {
-      "total": 18000,
-      "entered": 5520
+      "total": 18240,
+      "entered": 5640
     }
   },
   "wasi": {
@@ -51,27 +51,27 @@
       "entered": 608
     },
     "mixed": {
-      "total": 2234,
-      "entered": 1045
+      "total": 2246,
+      "entered": 1051
     },
     "cond": {
-      "total": 1211,
-      "entered": 581
+      "total": 1223,
+      "entered": 587
     },
     "buf": {
       "total": 32131,
       "entered": 1816
     },
     "nest": {
-      "total": 5497,
+      "total": 5530,
       "entered": 1986
     },
     "slice": {
-      "total": 238026,
-      "entered": 31901
+      "total": 238578,
+      "entered": 32021
     },
     "ring": {
-      "total": 30720,
+      "total": 30840,
       "entered": 4720
     },
     "condref": {
@@ -79,8 +79,8 @@
       "entered": 2294
     },
     "fgather": {
-      "total": 18000,
-      "entered": 5520
+      "total": 18240,
+      "entered": 5640
     }
   }
 }
