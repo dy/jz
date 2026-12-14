@@ -514,7 +514,6 @@
  },
  "webaudio/main": {
   "dyn_has?": 6,
-  "dyn_set?": 6,
   "ext_has?": 6
  },
  "webaudio/firwin.lanes": {
@@ -546,6 +545,12 @@
   "to_num?": 2,
   "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
+ },
+ "webaudio/AudioInput._tick.s1": {
+  "dyn_get_expr?": 1
+ },
+ "webaudio/AudioInput._tick.s3": {
+  "to_num?": 1
  },
  "webaudio/AudioScheduledSourceNode._tick.s0": {
   "arr_prop?": 1,
@@ -597,6 +602,27 @@
  "webaudio/StereoPannerNode._tick.s1": {
   "typed_idx_tagged?": 10,
   "typed_set_idx_tagged?": 10
+ },
+ "webaudio/DelayNode._tick.s0": {
+  "dyn_get_any?": 26,
+  "dyn_get_any_t_h?": 5,
+  "dyn_set?": 3,
+  "to_num?": 30,
+  "typed_idx_tagged?": 22
+ },
+ "webaudio/DelayNode._tick.s1": {
+  "dyn_get_any?": 16,
+  "dyn_get_any_t_h?": 4,
+  "dyn_set?": 1,
+  "to_num?": 17,
+  "typed_idx_tagged?": 12
+ },
+ "webaudio/DelayNode._deferredWrite.s0": {
+  "dyn_get_any?": 6,
+  "dyn_get_any_t_h?": 1,
+  "dyn_set?": 2,
+  "to_num?": 14,
+  "typed_idx_tagged?": 6
  },
  "webaudio/makeEnumerable.s0": {
   "dyn_get_any?": 5,
@@ -651,8 +677,32 @@
   "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
  },
+ "webaudio/DelayNode._tick.s0$s0": {
+  "cmp?": 2,
+  "dyn_get_any?": 16,
+  "dyn_get_any_t_h?": 4,
+  "dyn_set?": 1,
+  "to_num?": 16,
+  "typed_idx_tagged?": 12
+ },
+ "webaudio/DelayNode._tick.s0$s1": {
+  "cmp?": 1,
+  "dyn_get_any?": 10,
+  "dyn_get_any_t_h?": 1,
+  "dyn_set?": 2,
+  "to_num?": 13,
+  "typed_idx_tagged?": 10
+ },
  "webaudio/DelayNode._tick.s0$s2": {
   "dyn_set?": 1
+ },
+ "webaudio/DelayNode._tick.s1$s0": {
+  "cmp?": 2,
+  "dyn_get_any?": 16,
+  "dyn_get_any_t_h?": 4,
+  "dyn_set?": 1,
+  "to_num?": 16,
+  "typed_idx_tagged?": 12
  },
  "webaudio/DelayNode._tick.s1$s1": {
   "dyn_set?": 1
