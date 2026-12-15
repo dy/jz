@@ -6,6 +6,11 @@ name: bench-probe
 # kept 2.5× leads on the same run — noise degrades everything, µarch picks
 # favorites). Prints paired measurements and uploads the JSON with machine metadata.
 # Diagnostic evidence only; this workflow does not update committed results.
+#
+# A hosted runner is one of several processors (an EPYC 7763, 9V74 or 9V45, a Xeon
+# 8370C, 8573C or 6975P-C in the reference run of 2026-12-15), and a case's lead can
+# turn on which. `machines` asks that many runners at once, and `cpu` names the
+# processor wanted: a runner of another ends its job before it installs anything.
 on:
   workflow_dispatch:
     inputs:
@@ -24,24 +29,61 @@ on:
       node_flags:
         description: node flag sets, ';'-separated (an empty set is the default), each run on jz's wasm and on V8's JS in alternating fresh processes after the paired rounds
         default: ''
+      machines:
+        description: runners to ask at once, each measuring on the processor it is
+        default: '1'
+      cpu:
+        description: a pattern (grep -E) the runner's processor name must match; a runner of another measures nothing
+        default: ''
 jobs:
-  probe:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      machines: ${{ steps.list.outputs.machines }}
+    steps:
+      - id: list
+        env:
+          N: ${{ inputs.machines }}
+        run: echo "machines=[$(seq -s, 1 "$N")]" >> "$GITHUB_OUTPUT"
+  probe:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.plan.outputs.machines) }}
     env:
       JZ_BENCH_BUILD_DIR: ${{ github.workspace }}/../jz-bench
     steps:
+      - name: machine
+        id: machine
+        env:
+          WANT: ${{ inputs.cpu }}
+        run: |
+          model=$(grep -m1 "model name" /proc/cpuinfo | sed 's/.*: //')
+          echo "model name	: $model"
+          nproc; free -m | head -2
+          if [ -n "$WANT" ] && ! printf '%s' "$model" | grep -Eq "$WANT"; then
+            echo "not the processor asked for ($WANT): nothing measured"
+          else
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.machine.outputs.run
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
+        if: steps.machine.outputs.run
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+        if: steps.machine.outputs.run
       - run: npm rebuild esbuild
+        if: steps.machine.outputs.run
       # The base compiler runs from its own checkout against this tree's
       # installed dependencies; both builds are timed in alternating rounds.
       - name: check out the A/B base
-        if: ${{ inputs.base != '' }}
+        if: ${{ steps.machine.outputs.run && inputs.base != '' }}
         env:
           BASE: ${{ inputs.base }}
         run: |
@@ -49,22 +91,25 @@ jobs:
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/jz-base/node_modules"
           echo "JZ_BASE_ROOT=$RUNNER_TEMP/jz-base" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
+        if: steps.machine.outputs.run
       - name: install JavaScriptCore
+        if: steps.machine.outputs.run
         run: |
           npx --yes jsvu --engines=javascriptcore --os=linux64
           echo "$HOME/.jsvu/bin" >> "$GITHUB_PATH"
       - uses: mlugg/setup-zig@v2
+        if: steps.machine.outputs.run
         with:
           version: 0.17.1
       # the bench workflow's rustc (bench.yml pins the same release)
       - run: rustup toolchain install 1.100.0 --profile minimal --target wasm32-wasip1 && rustup default 1.100.0 && rustc --version
+        if: steps.machine.outputs.run
       - run: npm install --ignore-scripts --no-save assemblyscript@~0.28.0 binaryen
+        if: steps.machine.outputs.run
       - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: machine
-        run: |
-          grep -m1 "model name" /proc/cpuinfo || true
-          nproc; free -m | head -2
+        if: steps.machine.outputs.run
       - name: probe rounds
+        if: steps.machine.outputs.run
         env:
           CASES: ${{ inputs.cases }}
           REPEATS: ${{ inputs.repeats }}
@@ -75,7 +120,7 @@ jobs:
       # The same built modules under other node flags: how much of a case's
       # ratio is the engine's tiering (--no-liftoff, --v8-pool-size) and not code.
       - name: flag rounds
-        if: ${{ inputs.node_flags != '' }}
+        if: ${{ steps.machine.outputs.run && inputs.node_flags != '' }}
         env:
           CASES: ${{ inputs.cases }}
           REPEATS: ${{ inputs.repeats }}
@@ -98,9 +143,9 @@ jobs:
           JS
           node "$RUNNER_TEMP/flags.mjs" | tee "$RUNNER_TEMP/flags.log"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.machine.outputs.run }}
         with:
-          name: bench-probe
+          name: bench-probe-${{ matrix.machine }}
           path: |
             ${{ runner.temp }}/probe.json
             ${{ runner.temp }}/flags.log
