@@ -10573,6 +10573,57 @@ Read since the last record:
 - **The remainder loop of a hand-unrolled sum** (`for (i = 0; i < n % 4; i++)`) is written in rounds of four though it runs three times at most: the range of `n % 4` is not asked. Bytes, no time.
 - From the land-6 record, unchanged: the processor-dependent claims (hwb, immutable, crc32), spmv, decode-alac against bun, webaudio and watr against jsc, the gate's `rest` part red on the Porffor evidence's age and the w2c2 smoke.
 
+## The land-8 landing: the operands of a sum written out are the lanes of one vector (2026-12-15)
+
+Seven commits on the land-7 record (`7251e40e3`), the integrator's: optimize/pack-pairs.js `packOperands`, its tests, a loop-probe set, the step's name among the timed phases and the data-forms listing.
+
+### What landed
+
+- **The operands of a sum written out over adjacent Numbers are the lanes of one vector** (optimize/pack-pairs.js `packOperands`, a tail step after the rounds under the switch `packPairs`; none at `simd: false`). A dot product unrolled by hand, `x[i] * y[i] + x[i + 1] * y[i + 1] + …`, keeps the order of its additions at JavaScript's floats, so no lane sum takes it there. Its products are independent: two by two they are one multiply of two wide reads, each product read from its lane, and the additions stay as written. Exact: the default level takes it too. rustc's build of such a loop does the same.
+- **In a loop two slots are read as one only where no store of the loop is of their kind of memory**: a store there may be any round's, and a recurrence reads the two slots its last two rounds stored a Number each (store forwarding stalls on the wide read). The rule tells kinds of memory apart, not buffers.
+- scripts/phase-marks.js names `packOperands` among the timed tail steps; test/data-forms.json is the listing as the landing check's listings leg wrote it (the inline and function sums of the sequences are lanes now, off the list).
+- test/pack-pairs.js gains two tests; test/optimizer-licm.js finds its record loop by its products, a lane each or not (the pass pairs `p.x * p.vx + p.y * p.vy`); bench/_loops/terms.mjs is the loop-probe set (seven kernels).
+
+### What is measured
+
+- **stdlib-ddot at JavaScript's floats against rust-wasm**: 0.84 on three EPYC 9V45 (49491798889; it stood at 1.26), 0.74 on three Xeon 6975P-C, 0.73 on a Xeon 8573C, 0.78 on an EPYC 9V74, 0.71 on three EPYC 7763 (49491044691); 0.83 of its own time on the M4.
+- **loop-probe terms at the default, this over main** (49491413493 to 49492873176 on the first head; 49500732930, 49500728764, 49500741873, 49500737277 on the landed one):
+
+| | dot product by fives | quotients by pairs | the other five kernels |
+|---|---|---|---|
+| EPYC 9V45 | 0.67 | 0.63 | within 1.5% |
+| EPYC 9V74 (three) | 0.79 to 0.82 | 0.66 to 0.77 | within 0.3% |
+| EPYC 7763 (two) | 0.85 to 0.89 | 0.68 | within 0.2% |
+| Xeon 6975P-C | 0.87 | 0.79 | within 0.6% |
+| Xeon 8573C | 0.88 | 0.87 | within 1.5% |
+| M4 (quiet, seven rounds) | 0.84 | 1.07 | 0.96 to 0.98 |
+
+  The division loses 7% on the M4 where it gains 13 to 37% on x64: one rule for both, the x64 gain the larger. Two fields of a record by two others (`p.x * p.vx + p.y * p.vy`, paired) is 0.997 to 1.001 on the three x64 processors it ran on.
+- **The loop rule** (branch `pp1x`, the rule out, against the pass: 49492251052 to 49492262564): a recurrence read as one vector runs 1.32 to 1.35 times its time on three Xeons and 1.22 on an EPYC 9V74; each pair's sum stored into a third array would gain 4 to 10% with the rule out (`roots` of optimize/address.js would tell the buffers apart).
+- **The corpus hash**: 1 of 278 builds moves (example waves at speed, +347 bytes; its time on the M4 is main's, 5.95 against 5.93 ms), and at JavaScript's floats (T/adv/hash/exact-keys.txt, 173 builds the 278 do not hold) 2 of 173 (stdlib-ddot +54, waves +347).
+
+### Checks (the integrator's: the core and the self gate on `f4e9c6c0e`, the landing check on `d79665dd0`, which differs from it by one test's guard)
+
+The commits are named as they landed; each check ran on its commit before the rebase onto the bot's three commits of bench/heldout.json.
+
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,260 tests pass (609,011 assertions), none fail, 2 skipped; 18 processes, `JZ_TEST_SEED=3572879685`.
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=origin/main`): green on `d79665dd0`: nine legs, 623 s of wall and 3,797 CPU seconds (10.4 of the 15 minutes); the bench corpus against `b097944bd`: 105 cases, none moved (the pass moves an example and, at JavaScript's floats, stdlib-ddot: the hash above).
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- The first run of the core on `d6f66458f` was red on one test, test/optimizer-licm.js "a loop over an array of records reads its length once, and sees it grow": it found its loops by `f64.mul` and the record loop's products are `f64x2.mul` now. The selector reads either (`e6d1c9c2c`); the file alone: 39 pass (571 assertions).
+- The second run of the checks, on `e45d1fc7b`, was red twice over: test/kernel-marks.js (a timed tail step the phase table did not name, `packOperands`) and the landing check's listings leg, which rewrote test/data-forms.json and refused the tree. Both are `f4e9c6c0e`.
+- The third, on `f4e9c6c0e`: the core and the self gate green, the landing check red on its `touched` leg alone. test/pack-pairs.js compared a hand-unrolled dot product's last bits with the host's at level 3, which reorders a sum as the speed tier does (one unit in the last place at `run(9, 0)`); only the sweep of levels runs a file at level 3 on the default leg. The guard names level 3 beside the speed tier (`d79665dd0`); the file under the sweep: 6 pass (1,488 assertions).
+- Not run: `npm run test:matrix`.
+
+Read since the last record:
+
+- **land-7's battery on main `7251e40e3`**: test 49497385514 red on `claims` alone; self-compile 49497385558, test262 49497385409, examples-perf 49497385556 and pages 49497385622 green; the bench gate 49497385490: `rest` red on the two items it was red on before (the Porffor evidence's age, the w2c2 smoke), the examples' timing printing game-of-life 0.85, ulam 0.88 and lenia 0.88 of V8 as before. The held-out lane's contact 49497389951 at `7251e40e3`: success, bench/heldout.json by the bot's three commits on main.
+
+### Found and not fixed
+
+- **The tail leaves declared locals no instruction names** (waves on main: 134 of 1,182, in the binary too): a pass that renames a tee's uses leaves the declaration. A last tail step that drops unnamed locals is the class fix. Bytes, no time.
+- optimize/pack-pairs.js and optimize/still-loads.js each keep a private `same` beside `nodeEqual` of src/ast.js.
+- From the land-7 record, unchanged: dict, the remainder loop of a hand-unrolled sum, the processor-dependent claims, spmv, decode-alac against bun, webaudio and watr against jsc, the gate's `rest` part.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

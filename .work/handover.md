@@ -3314,3 +3314,131 @@ times on a Xeon. A probe kernel must be one the rule decides: the first recurren
 weights and paired under neither build. The default level is the speed tier at JavaScript's floats
 (`resolveOptimize(true)`), so loop-probe's "default" column is the exact lane. Math.sin differs from
 V8's in the last bit (README's 50 ulp): a differential test's data comes from exact arithmetic.
+
+## Branches of the land-8 landing (2026-12-15)
+
+```
+          pp1      the landed commits: optimize/pack-pairs.js `packOperands`, test/pack-pairs.js,
+                   test/optimizer-licm.js's selector, bench/_loops/terms.mjs, the step's name in
+                   scripts/phase-marks.js, test/data-forms.json. Deleted after the landing with
+                   pp1x, probe/x/pp1 and probe/x/pp1x.
+          l9       on this record, the next landing: fifteen commits, the numerics agent's nine and
+                   hw1's five picked in that order, and a test's correction. Run on it so far: the
+                   test files its rules touch (264 pass, 17,459 assertions) and test/simd.js (321
+                   pass). Owed: the corpus hash, each moved case timed on x64 against main, the
+                   whole core, the landing check (its listings leg rewrites test/data-forms.json:
+                   commit the listing, then land), test:self.
+
+                   The numerics agent's nine (Opus 5.5; branch nx2 `0812ac46e`, brief
+                   T/msg/brief-nx2.md, hand-back T/msg/handback-nx2.md; each test fails with its
+                   rule out, by the agent's check):
+                     a float sum whose term reads at an index the data gives (`s += v[k] * x[col[k]]`,
+                       a record's `a[i * 12]`) runs in lanes at the speed tier: vectorize/reduce.js
+                       `gatherOf`, `checkedOf`, each lane loaded by `v128.load64_zero` and
+                       `load64_lane`, a checked read's indexes tested a pass at a time, the loop as
+                       written from the pass where one misses;
+                     a `for` counter tested at a literal offset (`i + 3 < n`) or stepped by more than
+                       one counts in an int32 copy (plan/integral-loops.js);
+                     an offset test against an integer bound the walk holds within 2^52 tests the
+                       counter (plan/counted-loops.js `offsetTest`: `i + lag < m`, `m = n >> 6`);
+                     a remainder a round declares and hands to the carried name
+                       (`const next = (ph + inc) % 1; ph = next`) is the wrap its write is
+                       (emit/shared.js `wrapsOf`, `handedTo`);
+                     an update of an integer element at a key with no effect (`h[(x[i] * 32) | 0]++`)
+                       reads, steps and stores the word under one guard (module/typedarray.js); by the
+                       integrator against Node: 7 kinds of element, 13 steps (fractions, a NaN, 2^31,
+                       an infinity), 4 levels, 1,092 of 1,092 agree;
+                     bench/_loops/blocks.mjs, nine DSP block loops; test/warnings.js's stride case.
+                   Its measurements (the agent's; its base `82d3afc38` carries the choice rule in
+                   the form before main's): spmv against clang -O3 -ffast-math's wasm 0.912 on a
+                   Xeon 6975P-C (49475446741; the base 1.19) and 0.874 to 0.876 on an EPYC 7763
+                   (49475740531); on the M4 a tie or 6% behind in unpaired runs. This over its base:
+                   spmv 0.766 (Xeon 6975P-C, 49485610277) and 0.85 to 0.89 (three EPYC,
+                   49485606408), decode-dsd 0.80 to 0.87; loop-probe blocks (49493904975,
+                   49494540787, 49494545193, 49483458542): modTemp 0.11 to 0.14, autocorr 0.44 to
+                   0.50, histo 0.84 to 0.96, complexMul 1.007 to 1.042 (its loop the base's but for
+                   the locals' names: not explained), the rest within 2%. On the M4 against Node at
+                   level 2, before and after: magnitude 0.94 and 0.71, histo 1.08 and 0.83, modTemp
+                   1.17 and 0.17, normalize 1.06 and 0.90, autocorr 1.13 and 0.96, reverse 1.26 and
+                   1.15. Bench cases whose bytes move by its landing check: 10 of 105.
+
+                   hw1's five (`7fb44f67d`; probe/x/hw1 holds `cfc03a9e6`):
+                     optimize/select-bits.js `laneExtremes`, a tail step ahead of the optimizer's
+                       local sharing: a lane select between the operands of its own order test is
+                       their pseudo-minimum or -maximum;
+                     a lane select with an arm of zeros is the other arm under its mask, the zero a
+                       literal or a local that holds nothing else, copies followed (`zeroLocals`);
+                     a lane maximum against +0 is the pseudo-maximum's magnitude
+                       (vectorize/lift.js `zeroMaxOperand`);
+                     optimize/relaxed-extremes.js: a lane minimum or maximum its round's test does not
+                       cover is `or(pmin(a, b), pmin(b, a))`, the maximum the two pseudo-maxima's `or`
+                       less their `xor`, in the copy for an engine whose own are not IEEE's, and a
+                       round takes no test that costs more than it saves (`pays`, `shorten`);
+                     bench/_loops/extremes.mjs, ten kernels.
+                   Measured on x64, hw1 over main, at the default and at the speed tier (loop-probe
+                   extremes 49510016585 EPYC 9V45, 49510021838 EPYC 9V74, 49510027405 Xeon 6973P-C):
+                   a rectifier 0.34 to 0.40; a clip between literals 0.52 to 0.60; the larger of two
+                   by Math.max 0.63 to 0.65 and 0.43 to 0.47; the range of three channels by
+                   Math.min and Math.max 0.98 to 1.00 and 0.54 to 0.57; the range by comparisons
+                   0.43 to 0.57; a value held between two 0.68 to 0.76; the root of a magnitude
+                   0.94 to 0.97. hwb (bench-probe 49510011550, eight runners), jz over rust-wasm:
+                   0.955 to 1.056, a tie by the 8% band on every processor measured; over main 0.93
+                   to 0.97 on six and 1.04 and 1.06 on a Xeon 6975P-C and a 6973P-C.
+
+                   One float store of the two branches' two: a Float64Array's or a Float32Array's
+                   store takes its value without a canonical-NaN step of either kind (module/
+                   typedarray.js `rawFloat`: the step of a minimum, a maximum, a root or a negation,
+                   ir/sentinels.js `uncanonIR`, which module/math.js's own copy became, and the step
+                   of a read handed on, `numberOfCanonIR`); both tests stay (test/nan-payload.js,
+                   test/optimizer-nan-canon.js).
+          hw1, nx2 the sources of l9, with probe/x/hw1 and probe/x/nx2: deleted once it lands.
+04115d2bd hd1      on `7251e40e3`, pushed as probe/x/hd1: compile/cse-load.js `pureHeads` reads on past
+                   an operator that converts nothing and into a declaration's later names. NOT to
+                   land: immutable's round goes from 7 field loads, 2 selects and 2 branches to 5
+                   loads, 4 selects and 1 branch, and runs 1.09 to 1.23 times main's time on eight
+                   x64 runners (49502344934) and 1.06 on the M4. A field held in a local turns its
+                   ternary into a select, and where the test is rarely true (a bounce) the predicted
+                   branch wins. The same run reads main's immutable against c-wasm: 1.12 on the EPYC
+                   9V74, 1.115 on the 7763, 0.94 to 0.955 on the 9V45, 0.76 on the Xeons.
+cccc22536 dx       as before (dict's experiments, for the owner's ruling).
+d67a7d2bd ps1, 82d3afc38 ch2, cr1, cs1, gate, pb1, pb2, l6   to delete; nf2-exact, vac1, watr vacuum-flat-drop as before.
+```
+
+Next, in order: l9's hash, timing and checks, then its landing; the default level's lane extremes
+(below); crc32 and spmv on the M4 by the method dict's cause was found with; decode-alac against bun,
+webaudio and watr against jsc; Phase 12's and Phase 15's open parts, S5's composition driver, S6,
+S4's forward-hops.js.
+
+What hwb's reading says. rustc and clang build hwb's minimum and maximum of three channels as
+pseudo-extremes with no check: their ports write comparisons, "no value is ever NaN". jz builds
+`Math.min` and `Math.max` as JavaScript defines them, exact at every level. On the ports' own spelling
+(bench/hwbp, a probe that never lands) jz leads rust-wasm on every processor measured; hwb itself is
+within 5.6% of it on all of them.
+
+Found by the two branches and not built. (1) The default level has no relaxed SIMD, so no engine test:
+a lane `Math.min` of two values that are no literals keeps f64x2.min there (seven instructions on
+x64). The sign of the NaN a division of zeros mints tells x64 from arm64 without relaxed SIMD: the
+default level could run the same two copies and take the pseudo-operator forms. (2) A limiter whose
+bounds are loop-invariant values (`Math.min(Math.max(x[i], lo), hi)`): one test of the bounds ahead of
+the loop (no NaN, no zero) would make it the two pseudo-operators a clip between literals is. (3) A
+running peak at the default keeps f64x2.max. (4) The numerics agent's: histo at the speed tier is 1.25
+of level 2 on the M4 (ToInt32's guarded add form against the select form, which costs x64 5 to 58%);
+reverse at level 2 is 1.15 of Node on the M4 (a pair of counters `i < j` runs as i64 with a clamp and a
+check each access: relational bounds would free it); autocorr's lanes stand behind a guard on the
+walk's hull of the bound, so the scalar copy runs at a block's length; a strided output loop's text
+doubles at the speed tier under the int32 copy (midside 1,107 lines to 2,179); the "one typed array
+per field" advice (plan/advise.js) may have no shape left that reaches it for a float sum.
+
+For the owner to rule, unchanged: dict's keys, the entries for immutable and crc32 (hwb needs none on
+this evidence), the w2c2 lane, the self-compile case untimed in the push gate, `nf2-exact`,
+`_clear()`'s undo log, watr's `vacuum-flat-drop`, S7 and S8.
+
+The rules this landing sharpened. A test that finds its subject by an operator's name finds nothing
+once a pass widens the operator: the licm test read `f64.mul` and reported "fields read: none". A
+rule placed late in the tail sees what the optimizer left (a local shared by two values, an arm that
+reads what the other writes, a constant moved to a local and copied): a rule on the text the source
+wrote goes ahead of the sharing, one on a constant follows the copies. A check run on a tree that is
+being edited is no check of either state. A test that compares a sum's last bits names every level
+that reorders it, level 3 with the speed tier: the default leg runs neither, the sweep of the touched
+files both. Two branches that meet the same cost write the same rule twice: the float store came
+from both in one night, found when the second was picked.
