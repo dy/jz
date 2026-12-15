@@ -115,7 +115,7 @@ jobs:
           REPEATS: ${{ inputs.repeats }}
           TARGETS: ${{ inputs.targets }}
         run: |
-          [ -n "$JZ_BASE_ROOT" ] && TARGETS="${TARGETS/jz,/jz,jz-base,}"
+          [ -n "$JZ_BASE_ROOT" ] && TARGETS=$(printf '%s' "$TARGETS" | sed -E 's/(^|,)jz(,|$)/\1jz,jz-base\2/')
           node bench/bench.mjs --cases="$CASES" --targets="$TARGETS" --paired="$REPEATS" --json="$RUNNER_TEMP/probe.json"
       # The same built modules under other node flags: how much of a case's
       # ratio is the engine's tiering (--no-liftoff, --v8-pool-size) and not code.
