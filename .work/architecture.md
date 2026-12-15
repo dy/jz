@@ -10396,6 +10396,56 @@ Read since the last record:
 - **wrap-branches.js**: a step through a separate temporary, a data-dependent skip of the step, and a typed select are left as they were; the pass's own time doubled with the fixpoint.
 - From the land-nf3 record, unchanged: the number reader slower at `'speed'` than at level 2 and `parseInt` ten times behind Node; a held function's open body (branch `hv1`, an agent's, not landed: its eight cases time the same on x64, 0.998 to 1.011 of its base (bench-probe 49422950199, an Intel Xeon 6975P-C), so the 25 KB it adds to webaudio and the 21 KB to watr buy nothing there; its gain is the held kernels'); the builtin callee's spelling; the join of an int and a boolean (T/msg/brief-b1.md); `.constructor`; Map and Set against c-wasm, fabrik, polytri; the bench gate past an hour (T/msg/brief-gate.md); the reference run, owed for 1.1.0; `vac1` waits on watr 5.13.10.
 
+## The land-5 landing: a function held as a value is called by name as a copy typed by those calls (2026-12-15)
+
+Nine commits on `2f7ef6aa1` (the land-4 record and the held-out lane's three records of run 49444835927). Two Opus 5.5 agents' eight commits (briefs T/msg/brief-hv1.md and brief-hv2.md) and the integrator's one, verified by the integrator on the rebased head.
+
+### What landed
+
+- **A held function is two functions, as an export is** (`597369841`, `a0d230887`, `d8ab6baa1`, `83a8b7222`, `b1d529e1c`; compile/func-exports.js `isOpen`, narrow/param-abi.js `splitHostWorld`). A function the program also takes as a value (`keep = [step]`, `{ step }`, `xs.map(step)`) is reached by callers nothing lists, so every narrowing skipped it, its calls by name included, all of which are listed: a held `step(p, dt)` read the object its caller made as a value of any kind. Its calls by name now go to a copy (`step$own`) typed by those calls, ahead of the inliners; the value keeps the name, with its identity. Where the level trades bytes for speed: the level off, level 1 and the size tier keep one body. A function with a rest parameter, a raw one and one the summary answers at its call keep one body.
+- **Only by what the calls tell** (`a45a84423`, `2b029fd79`, `452bec470`). The first agent's head made every held function with a typed parameter a root of the host's world: its open body lost the callers the summary walks, and whatever it reached was copied and read its receivers as values of no kind (webaudio's node classes, held in an array for their prototypes: 24,120 bytes at the speed tier; watr 20,704, jessie 5,378, stdlib-dists 6,324, threecull 378; none of the eight cases faster on x64, bench-probe 49422950199). Now a held function is one whose value escapes (`summary.escaped`) or a program export, with a parameter of no known kind; the copy is made where every call by name hands such a parameter a known kind (`toldAt`); the open body stays a start of the module's world; and a helper is copied for the open body (`$host`) only where that body hands it one of those parameters and the module's other calls hand it a known kind (`pass`), down what the copy calls.
+- **One name test for what the summary answers at a call** (`c38e7b74a`, the integrator's): `hasModeledResult`'s four names are among `answeredAtCall`'s, and both the split and the inliner asked both.
+
+### What is measured
+
+An Apple M4 Max, level 2 (T/adv/rec/w.mjs, v.mjs), main then the head:
+
+| program | main | head |
+|---|---|---|
+| a state object stepped by a held `step(p, dt)`, 3 million rounds | 34.2 ms, 34,111 bytes | 3.0 ms, 26,526 bytes (not held: 2.8 ms, 838 bytes) |
+| a held dot product | 19,477 bytes, 4.5 ms | 17,308 bytes, 4.6 ms |
+| a class constructor calling a held `check(o)` | 77 functions, 23,636 bytes | 20, 5,318 |
+| the same, `check` returning its argument | 75, 23,488 | 19, 5,153 |
+| a plain function calling a held `check` | 38, 12,592 | 16, 3,936 |
+| an array of functions read by index | 82, 24,348 | 63, 17,915 |
+
+At `true` and at `'speed'` the two trees give the same bytes and times on these: the inliner already spliced the body there. The corpus hash (278 builds at the size and the speed tier): none moved. The landing check's bench-bytes leg, 105 cases at three levels: none moved.
+
+### Checks (the integrator's, on `c38e7b74a` unless said)
+
+- **The corpus hash** on `452bec470` against main's: 0 of 278 moved (the commit after it changes no answer: the four names are a subset).
+- **Each test with its part out** (test/call-boundary.js, 41 tests): with the first agent's rule in place of the second's, "a held function reaching what the module calls copies nothing on its account" fails with two more; with the exclusion of answered helpers out, "a held function the summary answers at its call keeps one body" fails; with no held function, five fail; with the helper's copy (`pass`) out, "an object handed on to a helper" fails.
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,255 pass, 2 skip.
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=main`): every leg passed and the check printed red on one budget: the bench-bytes leg at 1,697 CPU seconds of 1,111, the load average 8 at its start and 12 at its end, another session's bench of the same corpus running beside it. The leg run again alone at load 6 to 9 (`node scripts/bench-bytes.mjs --base=main` under `/usr/bin/time`): 958 CPU seconds on the head, and 1,020 on main's own tree straight after. Listings none moved; quick at the default and at level 3 armed; the touched file under the sweep and under WASI. One large case compiled on both trees in turn (webaudio at speed, T/adv/casetime.mjs): 54.3 s and 52.3 s on main, 53.0 s on the head.
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- Not timed on x64: no build of the corpus moves.
+
+Read since the last record:
+
+- **The reference run on main `8a93c4b9d`** (bench 49445005568): every shard green, the claims gate red on five tests. The wasm class: hwb 1.099 (rust-wasm), dict 1.354 (rust-wasm), spmv 1.190 (c-wasm-fast), immutable 1.115 (c-wasm). The wasm class at JavaScript's floats: stdlib-ddot 1.266 (rust-wasm), hwb 1.100, dict 1.360, immutable 1.115. V8: crc32 1.148. bun/JSC: decode-alac 1.275 (bun), webaudio 1.095 (jsc). Named bands passed: watr against jsc 1.527 of a band of 1.45, jessie 1.389 of 1.2. Ties listed as targets: bezfit 1.053, stdlib-pow 1.052, resample 1.060 against jsc. This is Phase 11's list.
+- **land-4's contact** (heldout 49444835927): all three sets measured, awfy among them, and recorded (`02b914410`, `bd58fabf0`, `2f7ef6aa1`).
+- **Main's battery at `8a93c4b9d`**: test 49444829088 `claims` alone red; self-compile 49444828841, test262 49444829079, pages 49444829098, examples-perf 49444828880 green; the push's bench gate 49444829087 still running two and three quarter hours after its push.
+- **The push bench gate has not run five of its checks since 17 November** (an agent's reading of run 49391544504, branch `gate`): the Porffor evidence's age fails `test/bench.js`, and `npm run test:bench`'s chain and the workflow's later steps stop there: ecosystem-perf, bench-merge, the native-lowering test and the two smokes. Run apart on the agent's probe (49458761796), the native-lane smoke is red: `nqueens` through w2c2, "unsupported function type 10 with 3 result values". The number formatter's helpers (`$__ryu_mulshift3`, `$__ryu_pow5` and one more, module/number.js) return two and three values, and w2c2 takes no function of several results (bench/bench.mjs says so of the lane): every program that prints a float now carries them, so the jz-w2c2 lane translates no case. Reproduced on main and on `30733af52` with the local w2c2. wasm2c translates and runs it.
+
+### Found and not fixed
+
+- **A select of the operands' bits on a loop's carried path** (the speed tier, optimize/select-bits.js): a peak hold runs 3.5 times Node's time on the M4 at `'speed'` where level 2 runs 1.47, an envelope follower 2.2 where 1.18. bench/choice.mjs's carried rows used a test that holds a third of the time; with a hold's slow decay the bits lose on x64 too (1.63 ns a round by the select, 2.77 by its bits on an EPYC 9V74; 2.20 and 3.60 on a Neoverse; 2.79 and 5.38 on an M1: examples-perf 49459146357 on `probe/x/ch2`). Branch `ch2` (`134c4455c`, `f7ea341ce`) keeps the float select where the choice's value comes back to its own operands by a local the loop writes, with its test; not hashed, not timed on the corpus.
+- **Three DSP loops are slower at `'speed'` than at level 2** on the M4 (T/adv/rec/dsp.mjs, 97 loops, geomean 0.46 of Node's time): magnitude 1.32 of Node against 0.96 (the speed tier's loop keeps a float counter and makes its index by the magic-add conversion each round, where level 2 runs an `i32` counter), complexMul 1.17 against 0.67, histo 1.37 against 1.08. Behind Node at both: reverse, autocorr 1.08, gainRamp 1.04 to 1.07, the wrap through a temporary 1.21, and at level 2 normalize 1.15. T/adv/rec/bisect.mjs turns each speed-tier switch off alone. Brief T/msg/brief-nx1.md, not launched.
+- **A float store of a `Math.sqrt` result into a `Float64Array` carries a NaN canonicalization** (`select canon v (v != v)`), at both levels: whether a typed array's store needs it is not established.
+- **A held function at the size tier**: one body, so a class constructor calling a held `check(o)` is 62 functions and 14,723 bytes there where the same not held is 15 and 2,316. The copy would pay for itself in bytes where it lets the caller's kinds through; no rule decides that ahead of compiling both.
+- **The split's code is 20 KB of the hosted compiler** (the agent's figure: 40,322,322 to 40,342,294 bytes), closures the level-1 self-build never runs.
+- From the land-4 record, unchanged: the list there but its last item's held function.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

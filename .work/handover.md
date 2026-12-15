@@ -3130,3 +3130,52 @@ S/sb1/remfuzz.mjs (992,264 remainders against Node), seq.mjs, seq2.mjs, strcall.
 (a sequence as a call's one argument, from each rewrite that makes one), seq3.mjs and seq4.mjs (a
 destructuring assignment as a value); S/cw1/u.mjs (7,200 cells of carried words at every level).
 The scratch directory does not outlive the session: the probes worth keeping are the test's rows.
+
+## Branches of the land-5 landing (2026-12-15)
+
+```
+c38e7b74a hv1      the landed head: nine commits on `2f7ef6aa1`. A function held as a value is called by
+                   name as a copy typed by those calls (func-exports.js `isOpen`, narrow/param-abi.js
+                   `splitHostWorld`: `held`, `toldAt`, `valued`, `pass`), nothing else copied on its
+                   account; one name test for what the summary answers at a call. The branch and its
+                   worktree are deleted after the landing.
+f7ea341ce ch2      on `2f7ef6aa1`, the integrator's two commits: bench/choice.mjs's three carried rows
+                   (a hold of slow decay, an envelope follower, a delta modulator) and
+                   optimize/select-bits.js keeping the float select on a loop's carried path, with its
+                   test (fails with the rule out). optimizer-schedule, rules and reduce-coverage pass.
+                   Owed: the corpus hash, the cases whose speed bytes move timed on x64, the M4's
+                   rows for the header of choice.mjs on a quiet machine, the checks. The base of the
+                   next numerics work (T/msg/brief-nx1.md). probe/x/ch2 on origin.
+9120f7077 gate     on `2f7ef6aa1`, an agent's four commits, in progress (brief T/msg/brief-gate.md): the
+                   push bench gate as parts (bench/shards.mjs `gatePlan`, test/bench.js `BENCH_PART`,
+                   bench.yml), the landing check's over-budget leg run again on the base's tree
+                   (`ae5b3a292`), two documentation commits. First probe 49458761796: the rest part 13
+                   minutes, two case parts 15 minutes each, the others unread. probe/x/gate on origin.
+6cb277fb9 nf2-exact  kept for the owner, as the land-nf3 record has it.
+          vac1     waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next, in order: the gate agent's hand-back, verified and landed; the numerics brief (T/msg/brief-nx1.md)
+on `ch2`: the speed tier never behind level 2, no DSP loop behind Node; then the reference run's red
+claims, numerics first: stdlib-ddot at JavaScript's floats 1.266 of rust-wasm, spmv 1.190 of
+c-wasm-fast, hwb 1.10 of rust-wasm, crc32 1.148 of V8; then dict 1.35, immutable 1.115, decode-alac
+against bun, webaudio against jsc, watr and jessie past their bands. Then the land-4 record's list.
+
+For the owner to rule: the w2c2 lane translates no case since the number formatter returns several
+values from its helpers; retire the lane and its smoke, or give the helpers one result each (two
+stores and two loads a number printed). The self-compile case in the push gate: built at the size
+tier and not timed there (82 minutes of one job), its timing the reference run's. Unchanged: the
+number reader within one ulp past 19 digits (`nf2-exact`); whether every program keeps `_clear()`'s
+undo log; every lane's median in whole microseconds, where four cases run under 100 µs a sample.
+
+The rules this landing sharpened. An agent that waits on CI hands back each time it wakes: tell it
+at launch to wait once and report once. A bench kernel's regime is part of its claim: choice.mjs's
+carried rows drew a test that held a third of the time, and "the bits win on x64" was read off
+them for a peak hold whose test rarely holds. A check a chain of `&&` runs is a
+check the first failure removes: five of the gate's were gone for four weeks behind one known red.
+A landing check's CPU budget is read with the load beside it: another session's bench doubled one
+leg, and the leg alone, on the head and then on main, is the answer the budget asks for.
+
+The harnesses added: T/adv/rec/bisect.mjs (each speed-tier switch off alone, a dsp.mjs kernel's
+time against the tier whole); T/adv/choice2.mjs (choice.mjs with the carried rows, as on `ch2`).

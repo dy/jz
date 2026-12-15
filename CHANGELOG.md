@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A function the program also keeps as a value (in an array, an object, a callback) is called by name at full speed at the default level: a state object stepped by a held `step(p, dt)` ran 12 times slower than the same not held, and is now within a tenth of it; a constructor calling a held helper is 20 functions where it was 77.
 - A conditional update a loop's own steps decide (an oscillator's `if (ph >= 1) ph -= 1`, a triangle's turn, a bounce, a counter's reset) is a predicted branch: 0.6 to 0.9 of Node's time on an M4, where it ran 2 to 3.8 times it.
 - A phase a loop wraps by a remainder (`ph = (ph + inc) % 1`, `pos = (pos + step) % 4096`, `((ph + inc) % 1 + 1) % 1`) takes two compares: 0.84 ns a round on x64 where it took 4.6 to 9.3.
 - An integer state a loop carries from a parameter (`s = (s + K) | 0`, a hash under `>>> 0`, a generator's words) runs in an integer register: up to 18 times faster.
