@@ -256,9 +256,12 @@ test('a float array stores a minimum, a maximum, a root or a negation without it
     const out = []
     for (let i = 0; i < n; i++) {
       const v = z[i], f = w[i], r = s[i], g = q[i]
-      out.push(typeof v, v === undefined ? 'U' : v === null ? 'N' : String(v), 1 / v, typeof f, String(f), f !== f ? 1 : 0, typeof r, r === undefined ? 'U' : String(r), typeof g, String(g), 1 / g)
+      out.push(typeof v, v === undefined ? 'U' : v === null ? 'N' : String(v), 1 / v, typeof f, f === undefined ? 'U' : f === null ? 'N' : String(f), f !== f ? 1 : 0, f == null ? 'n' : 'v',
+        typeof r, r === undefined ? 'U' : String(r), typeof g, g === undefined || g === null ? 'UN' : String(g), 1 / g, w[i] === undefined ? 'U' : 'v', z[i] == null ? 'n' : 'v', (w[i] ?? 7) === 7 ? 'd' : 'v')
     }
     const any = [z[2], w[3], s[8], z[1], q[2], q[3]]
+    // (an array of either kind, read by the shared path)
+    for (let k = 0; k < 2; k++) { const t = k ? w : z; out.push(t[2] === undefined ? 'U' : 'v', t[3] === null ? 'N' : 'v', typeof t[2], String(t[4]), t[0] == null ? 'n' : 'v') }
     return out.join() + '|' + any.map(a => typeof a + ':' + a).join() + '|' + [...z].map(a => typeof a).join('') + '|' + Array.from(w).join() + '|' + s.join() + '|' + z.includes(NaN) + q.indexOf(3) + '|' + z.map(a => a === undefined ? 1 : 0).join('')
   }`
   const host = oracle(src)
