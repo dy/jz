@@ -5,11 +5,14 @@
 // each case's machine (cases[id].host) and each job's provenance (meta.shards).
 //
 //   node bench/shards.mjs plan --mode=ci|reference [--cases=a,b] [--from=<dataset>] [--budget=<s>]
+//   node bench/shards.mjs plan --mode=gate
 //   node bench/shards.mjs merge --out=<file> [--cases=a,b] <shard.json>…
 //
 // `plan` prints the shards as JSON for the workflow's matrix, sized from each case's
 // measured wall time: the dataset's own cases[].wallMs when a sharded run wrote it,
-// else bench/shard-costs.json. `merge` refuses anything but one complete measurement
+// else bench/shard-costs.json. `--mode=gate` prints the push gate's parts instead
+// (gatePlan): its case parts and the rest part, which test/bench.js runs by BENCH_PART.
+// `merge` refuses anything but one complete measurement
 // of one commit with one toolchain: a case missing, measured twice or unexpected, or
 // any shard's metadata (commit, versions, memory method) differing from the others.
 import { execFileSync } from 'node:child_process'
@@ -41,6 +44,17 @@ export const ALONE = new Set(['jz'])
 /** Estimated measurement per shard: two hours against bench.yml's 340-minute job
  *  timeout, so a runner 2.5× slower than the one the costs came from still finishes. */
 export const BUDGET_S = 7200
+/** The push gate's parts (bench.yml, test/bench.js BENCH_PART) are planned from the gate's
+ *  own costs (bench/shard-costs.json `gate`: a case's speed run, rechecks and size build) at
+ *  20 minutes a part, so a part's job with its 3 minutes of setup stays under 40 on a
+ *  runner 1.8× slower than the one the costs came from. */
+export const GATE_BUDGET_S = 1200
+/** Cases a gate part builds but does not time. The self-compile case's jz lane builds the
+ *  compiler twice, 82 minutes in run 49204627205 (shard 4), and no assertion of the gate reads
+ *  its row: no claim table names it and no wasm rival or AssemblyScript port of it exists. Its
+ *  part keeps its size build (scripts/bench-size.mjs), which fails the gate when the compiler
+ *  does not compile; the measurement runs time it. */
+export const GATE_UNTIMED = new Set(['jz'])
 
 /** Seconds per case: the dataset's wall time when a sharded run wrote it, else the seed,
  *  else the dearest known case (a new case is planned as if it were the heaviest). */
@@ -155,18 +169,67 @@ export const mergeShards = (shards, expected) => {
   return { meta, cases }
 }
 
-// ── CLI ──────────────────────────────────────────────────────────────────────
 const corpus = cases => execFileSync(process.execPath, [join(BENCH_DIR, 'bench.mjs'), '--list', ...(cases ? [`--cases=${cases}`] : [])],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim().split('\n').filter(Boolean)
 const loadJson = path => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+
+/** The push gate's case parts, as bench.yml's plan step and test/bench.js both read them: the
+ *  corpus packed by the gate's recorded costs, each case in one part, the self-compile case alone. */
+export const gatePlan = (ids = corpus(), seed = loadJson(join(BENCH_DIR, 'shard-costs.json'))?.gate) =>
+  planShards(ids, caseCosts(ids, null, seed), GATE_BUDGET_S)
+
+/** BENCH_PART read: unset, the whole gate in one process; `cases:<i>/<n>`, part i of the n
+ *  `parts` (1-based), refused when this tree plans another n; `rest`, the assertions of no case;
+ *  `corpus`, the assertions over the whole corpus, from the rows the case parts wrote. */
+export const gatePart = (spec, parts = spec?.startsWith('cases:') ? gatePlan() : []) => {
+  if (!spec) return { kind: 'all' }
+  if (spec === 'rest' || spec === 'corpus') return { kind: spec, label: spec }
+  const m = /^cases:(\d+)\/(\d+)$/.exec(spec)
+  if (!m) throw Error(`BENCH_PART=${spec}: cases:<i>/<n>, rest or corpus`)
+  const [i, n] = [+m[1], +m[2]]
+  if (n !== parts.length || i < 1 || i > n) throw Error(`BENCH_PART=${spec}: this tree plans the gate's cases in ${parts.length} parts`)
+  return { kind: 'cases', label: spec, cases: parts[i - 1].cases }
+}
+
+/** The case parts' rows (test/bench.js writes one file a part) joined for the corpus part.
+ *  Throws unless every part of `parts` left its rows, over the cases the plan gives it. A tool
+ *  counts as present when every part had it. */
+export const joinGateRows = (rows, parts) => {
+  const n = parts.length, errors = [], byPart = new Map()
+  for (const r of rows) byPart.has(r.part) ? errors.push(`rows of ${r.part} twice`) : byPart.set(r.part, r)
+  const names = parts.map((_, i) => `cases:${i + 1}/${n}`)
+  for (const [i, p] of parts.entries()) {
+    const r = byPart.get(names[i])
+    if (!r) errors.push(`no rows of ${names[i]} (${p.cases.join(' ')})`)
+    else if (canon(r.cases) !== canon(p.cases)) errors.push(`${names[i]} ran ${r.cases.join(' ')}; the plan gives it ${p.cases.join(' ')}`)
+  }
+  for (const part of byPart.keys()) if (!names.includes(part)) errors.push(`rows of ${part}, which this tree does not plan`)
+  if (errors.length) throw Error(`the gate's rows do not cover its plan:\n${errors.join('\n')}`)
+  const tools = [...new Set(rows.flatMap(r => Object.keys(r.have)))]
+  return {
+    runs: Object.assign({}, ...rows.map(r => r.runs)),
+    sizes: Object.assign({}, ...rows.map(r => r.sizes)),
+    costs: Object.assign({}, ...rows.map(r => r.costs)),
+    have: Object.fromEntries(tools.map(t => [t, rows.every(r => r.have[t] === true)])),
+  }
+}
+
+// ── CLI ──────────────────────────────────────────────────────────────────────
 
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   const [cmd, ...args] = process.argv.slice(2)
   const opt = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3)
   const files = args.filter(a => !a.startsWith('--'))
-  if (cmd === 'plan') {
+  if (cmd === 'plan' && opt('mode') === 'gate') {
+    const parts = gatePlan(), name = s => `cases:${s.index + 1}/${parts.length}`
+    for (const s of parts) console.error(`${name(s)}: ${s.cases.length} case${s.cases.length === 1 ? '' : 's'}, ~${Math.round(s.seconds / 60)} min (${s.cases.join(' ')})`)
+    console.log(JSON.stringify({ shards: [
+      ...parts.map(s => ({ kind: 'gate', index: s.index, part: name(s), cases: s.cases.join(','), minutes: Math.ceil(s.seconds / 60) })),
+      { kind: 'gate', part: 'rest' },
+    ] }))
+  } else if (cmd === 'plan') {
     const mode = MODES[opt('mode')]
-    if (!mode) throw Error(`plan: --mode=${Object.keys(MODES).join('|')}`)
+    if (!mode) throw Error(`plan: --mode=gate|${Object.keys(MODES).join('|')}`)
     const ids = corpus(opt('cases'))
     const dataset = loadJson(resolve(opt('from') ?? join(BENCH_DIR, mode.file)))
     const seed = loadJson(join(BENCH_DIR, 'shard-costs.json'))?.[opt('mode')]
@@ -185,7 +248,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
     const hosts = [...new Set(merged.meta.shards.map(s => s.host?.cpu))]
     console.log(`merged ${Object.keys(merged.cases).length} cases from ${merged.meta.shards.length} shards at ${merged.meta.commit} on ${hosts.join(', ')} → ${opt('out')}`)
   } else {
-    console.error('usage: shards.mjs plan --mode=ci|reference [--cases=] [--from=] [--budget=] | merge --out=<file> [--cases=] <shard.json>…')
+    console.error('usage: shards.mjs plan --mode=gate|ci|reference [--cases=] [--from=] [--budget=] | merge --out=<file> [--cases=] <shard.json>…')
     process.exit(2)
   }
 }

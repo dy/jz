@@ -9,6 +9,11 @@ name: bench
 # okTiming). A gate publishes nothing: one runner cannot re-measure every lane of
 # every case within the 6-hour job limit, and rows from another machine would
 # break the case's same-machine ratios.
+#   The gate runs as parts (bench/shards.mjs plan --mode=gate, test/bench.js
+# BENCH_PART), each a job of under an hour: case parts, the corpus cut by the
+# gate's recorded costs, each running every check of its cases on one machine;
+# the rest part, the checks of no case; then the corpus job, the corpus-wide
+# assertions over the rows every case part left.
 #
 # Measurement (schedule, workflow_dispatch): every lane of every case, the corpus
 # split by case across jobs sized from measured wall times (bench/shards.mjs plan),
@@ -81,12 +86,10 @@ jobs:
       MEASURE: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
-        if: env.MEASURE == 'true'
       # Every shard runs the same engine builds, a rerun shard hours later included:
       # each build the merge compares that would otherwise float is resolved once
       # here and pinned there.
       - uses: actions/setup-node@v4
-        if: env.MEASURE == 'true'
         with:
           node-version: '24'
       - uses: denoland/setup-deno@v2
@@ -104,8 +107,7 @@ jobs:
           # jsvu's own source of the latest Linux JavaScriptCore build
           echo "jsc=$(curl -fsSL https://webkitgtk.org/jsc-built-products/x86_64/release/LAST-IS | grep -o '^[0-9]*')" >> "$GITHUB_OUTPUT"
           echo "asc=$(npm view 'assemblyscript@~0.28.0' version --json | node -e 'console.log([].concat(JSON.parse(require("fs").readFileSync(0, "utf8"))).at(-1))')" >> "$GITHUB_OUTPUT"
-      - if: env.MEASURE == 'true'
-        run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts
       - id: plan
         shell: bash
         env:
@@ -113,27 +115,27 @@ jobs:
           REFERENCE: ${{ inputs.reference }}
           CASES: ${{ inputs.cases }}
         run: |
-          if [ "$MEASURE" != true ]; then
-            echo 'mode=gate' >> "$GITHUB_OUTPUT"
-            echo 'matrix=[{"kind":"gate","name":"bench"}]' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          mode=ci; [ "$EVENT" = workflow_dispatch ] && [ "$REFERENCE" = true ] && mode=reference
+          mode=gate
+          if [ "$MEASURE" = true ]; then mode=ci; [ "$EVENT" = workflow_dispatch ] && [ "$REFERENCE" = true ] && mode=reference; fi
           node bench/shards.mjs plan --mode=$mode ${CASES:+--cases=$CASES} > "$RUNNER_TEMP/plan.json"
           node --input-type=module - "$mode" "$RUNNER_TEMP/plan.json" <<'JS' >> "$GITHUB_OUTPUT"
           import { readFileSync } from 'node:fs'
           const [mode, file] = process.argv.slice(2), plan = JSON.parse(readFileSync(file, 'utf8'))
           const count = s => { const n = s.cases.split(',').length; return `${n} case${n === 1 ? '' : 's'}` }
-          const matrix = plan.shards.map(s => ({ ...s, name: `${mode} shard ${s.index}: ${count(s)}, ~${s.minutes} min` }))
-          console.log(`mode=${mode}\nmatrix=${JSON.stringify(matrix)}\ntargets=${plan.targets}\npaired=${plan.paired}\npaired-targets=${plan.pairedTargets}`)
+          const name = s => s.kind === 'gate'
+            ? `gate ${s.part}${s.cases ? `: ${count(s)}, ~${s.minutes} min` : ''}`
+            : `${mode} shard ${s.index}: ${count(s)}, ~${s.minutes} min`
+          const matrix = plan.shards.map(s => ({ ...s, name: name(s) }))
+          console.log(`mode=${mode}\nmatrix=${JSON.stringify(matrix)}\ntargets=${plan.targets ?? ''}\npaired=${plan.paired ?? 0}\npaired-targets=${plan.pairedTargets ?? ''}`)
           JS
-          { echo "### bench $mode plan"; echo '```'; node -e 'for (const s of require(process.argv[1]).shards) console.log(`shard ${s.index}: ~${s.minutes} min  ${s.cases}`)' "$RUNNER_TEMP/plan.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### bench $mode plan"; echo '```'; node -e 'for (const s of require(process.argv[1]).shards) console.log(`${s.part ?? `shard ${s.index}`}: ~${s.minutes ?? "?"} min  ${s.cases ?? ""}`)' "$RUNNER_TEMP/plan.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   bench:
     needs: plan
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 340
+    # a gate part plans at 20 minutes of its cases' work: an hour stops a runaway one
+    timeout-minutes: ${{ matrix.kind == 'gate' && 60 || 340 }}
     strategy:
       fail-fast: false
       matrix:
@@ -387,13 +389,32 @@ jobs:
           echo "WABT_W2C_DIR=$RUNNER_TEMP/wabt-1.0.41/share/wabt/wasm2c" >> "$GITHUB_ENV"
 
       # ── gate ───────────────────────────────────────────────────────────────
-      - run: npm run test:bench
+      # `npm run test:bench` as parts. A case part leaves its rows for the corpus
+      # job. The rest part runs each check after it whatever an earlier one
+      # answered, so one failure hides none of the others.
+      - name: test/bench.js ${{ matrix.part }}
         if: matrix.kind == 'gate'
+        env:
+          BENCH_PART: ${{ matrix.part }}
+          BENCH_ROWS: ${{ runner.temp }}/gate-rows
+        run: node test/bench.js
+      - name: retain this part's rows
+        if: always() && matrix.kind == 'gate' && matrix.part != 'rest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-gate-rows-${{ matrix.index }}
+          path: ${{ runner.temp }}/gate-rows/
+          if-no-files-found: error
+          overwrite: true
+      - if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: node test/ecosystem-perf.js
+      - if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: node test/bench-merge.js
       # scripts/native/compile.mjs builds a Native Messaging host and every WASI
       # import through wasm2c + clang; output must match node and wasmtime byte
       # for byte. The test workflow has no WABT and skips these.
       - name: native executable (scripts/native/compile.mjs)
-        if: matrix.kind == 'gate'
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
         run: node test/index.js native-lowering
       # ── native-lane smoke gate (audit-#12 step 4) ──────────────────────────
       # This proves both native translators still (a) build, (b) run, (c) match
@@ -402,7 +423,7 @@ jobs:
       # opcode-0x12 defect) would trip. nqueens is that exact repro case, kept
       # in the smoke set as a permanent regression guard for it.
       - name: install w2c2 (build from source — no prebuilt/package exists)
-        if: matrix.kind == 'gate'
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
         run: |
           mkdir "$RUNNER_TEMP/w2c2"
           curl -fsSL https://codeload.github.com/turbolent/w2c2/tar.gz/700f556539ea7c7995e6645b9b80e3edf9c9b271 | tar xz --strip-components=1 -C "$RUNNER_TEMP/w2c2"
@@ -410,7 +431,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/w2c2/w2c2/build" --target w2c2 -j
           "$RUNNER_TEMP/w2c2/w2c2/build/w2c2" -h
       - name: native-lane smoke (jz-w2c + jz-w2c2, checksum-verified)
-        if: matrix.kind == 'gate'
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
         env:
           WABT_W2C_DIR: ${{ runner.temp }}/wabt-1.0.41/share/wabt/wasm2c
           W2C2_DIR: ${{ runner.temp }}/w2c2/w2c2
@@ -441,7 +462,7 @@ jobs:
       # answer the reference; C with -ffast-math must build and run (where the relaxation
       # changes a port's output it reads DIFF and times nothing, as a row, not a failure).
       - name: float-lane smoke (jz-exact checksum-verified, c-wasm-fast built and run)
-        if: matrix.kind == 'gate'
+        if: ${{ !cancelled() && matrix.part == 'rest' }}
         run: |
           node bench/bench.mjs --targets=jz,jz-exact,c-wasm,c-wasm-fast --cases=dotprod,matmul,colorpq --json="$RUNNER_TEMP/float-smoke.json" || exit 1
           node -e '
@@ -515,6 +536,36 @@ jobs:
           path: ${{ runner.temp }}/shard/
           if-no-files-found: error
           overwrite: true
+
+  # The gate's corpus-wide assertions (BENCH_PART=corpus): the size geomean, each
+  # wasm rival's coverage, the required rivals on every part's machine, the speed
+  # geomeans, over the rows of every case part, after them all, failed ones
+  # included: a part that left no rows fails it by name.
+  corpus:
+    needs: [plan, bench]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'gate' }}
+    name: gate corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bench-gate-rows-*
+          path: ${{ runner.temp }}/gate-rows
+          merge-multiple: true
+      - name: test/bench.js corpus
+        env:
+          BENCH_PART: corpus
+          BENCH_ROWS: ${{ runner.temp }}/gate-rows
+        run: node test/bench.js
 
   publish:
     needs: [plan, bench]

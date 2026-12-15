@@ -775,6 +775,23 @@ test('site: benchmark publication runs only from a complete sharded measurement'
   ok(/float-lane smoke[\s\S]*?--targets=jz,jz-exact,c-wasm,c-wasm-fast[\s\S]*?"jz-exact"/.test(bench), 'the gate job runs the exact and fast lanes and checks the exact lane\'s answer')
 })
 
+// The parts' plan is tested in test/bench-shards.js; this pins how bench.yml runs them.
+test('site: the push gate runs as parts the tested planner cuts, the corpus job after them all', () => {
+  const workflow = readFileSync(join(root, '.github/workflows/bench.yml'), 'utf8')
+  const plan = workflow.slice(workflow.indexOf('\n  plan:\n'), workflow.indexOf('\n  bench:\n'))
+  const bench = workflow.slice(workflow.indexOf('\n  bench:\n'), workflow.indexOf('\n  corpus:\n'))
+  const corpus = workflow.slice(workflow.indexOf('\n  corpus:\n'), workflow.indexOf('\n  publish:\n'))
+  ok(/mode=gate\n[\s\S]*?node bench\/shards\.mjs plan --mode=\$mode/.test(plan), 'a gate\'s parts come from bench/shards.mjs gatePlan')
+  ok(bench.includes("timeout-minutes: ${{ matrix.kind == 'gate' && 60 || 340 }}"), 'a gate part stops at an hour')
+  ok(/BENCH_PART: \$\{\{ matrix\.part \}\}\n          BENCH_ROWS: [^\n]+\n        run: node test\/bench\.js/.test(bench), 'each part runs test/bench.js by BENCH_PART')
+  ok(!workflow.includes('run: npm run test:bench'), 'no job runs the whole gate')
+  for (const run of ['node test/ecosystem-perf.js', 'node test/bench-merge.js', 'node test/index.js native-lowering'])
+    ok(bench.includes(`if: \${{ !cancelled() && matrix.part == 'rest' }}\n        run: ${run}`), `the rest part runs ${run} whatever the checks before it answered`)
+  ok(/name: bench-gate-rows-\$\{\{ matrix\.index \}\}[\s\S]*?if-no-files-found: error/.test(bench), 'a case part leaves its rows')
+  ok(corpus.includes('needs: [plan, bench]') && corpus.includes('!cancelled()') && corpus.includes('BENCH_PART: corpus'), 'the corpus job runs after every part, failed ones included')
+  ok(/pattern: bench-gate-rows-\*[\s\S]*?merge-multiple: true/.test(corpus), 'over the rows of every case part')
+})
+
 // The held-out lane's behavior is tested in test/bench-claims.js; this pins how
 // heldout.yml wires it: by hand only, V8 alone in a dry run, a contact on main alone,
 // and the record written by its own job through the tested script.

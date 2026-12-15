@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { ALONE, BUDGET_S, caseCosts, CLAIM_LANES, LANES, MODES, mergeShards, planShards } from '../bench/shards.mjs'
+import { ALONE, BUDGET_S, caseCosts, CLAIM_LANES, GATE_BUDGET_S, GATE_UNTIMED, gatePart, gatePlan, joinGateRows, LANES, MODES, mergeShards, planShards } from '../bench/shards.mjs'
 import { CLAIM_RIVALS, FAST_RIVALS, JIT_RIVALS } from '../bench/claims.mjs'
 import { SVG_TARGETS } from '../scripts/bench-svg.mjs'
 
@@ -65,6 +65,48 @@ test('shards: the committed seed plans the whole corpus under budget in both mod
     for (const id of ALONE) is(plan.find(s => s.cases.includes(id))?.cases, [id], `${mode}: ${id} runs alone`)
     for (const s of plan) ok(s.seconds <= BUDGET_S || s.cases.length === 1, `${mode} shard ${s.index}: ${s.seconds} s`)
   }
+})
+
+// The push gate's parts (bench.yml's plan step and test/bench.js BENCH_PART ask gatePlan alike).
+test('shards: the gate plans every listed case in exactly one part, the self-compile case alone', () => {
+  const ids = execFileSync(process.execPath, [join(root, 'bench/bench.mjs'), '--list'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')
+  const parts = gatePlan(ids)
+  const held = parts.flatMap(p => p.cases)
+  is(held.length, ids.length, 'no case in two parts')
+  is([...held].sort(), [...ids].sort(), 'every case in a part')
+  for (const id of ALONE) is(parts.find(p => p.cases.includes(id))?.cases, [id], `${id} is a part of its own`)
+  for (const id of GATE_UNTIMED) ok(ALONE.has(id), `${id}, untimed by the gate, holds a part alone`)
+  for (const p of parts) ok(p.seconds <= GATE_BUDGET_S || p.cases.length === 1, `part ${p.index + 1}: ${p.seconds} s`)
+  ok(parts.length > 1 && parts.length <= 12, `${parts.length} parts`)
+  is(gatePlan(ids), parts, 'deterministic')
+  is(gatePlan(), parts, 'the listing gatePlan reads by itself is the same corpus')
+})
+
+test('shards: BENCH_PART names a part of the plan, the rest or the corpus, and nothing else', () => {
+  const parts = [{ cases: ['a', 'b'] }, { cases: ['c'] }]
+  is(gatePart(undefined, parts), { kind: 'all' }, 'unset: the whole gate')
+  is(gatePart('', parts), { kind: 'all' })
+  is(gatePart('rest', parts), { kind: 'rest', label: 'rest' })
+  is(gatePart('corpus', parts), { kind: 'corpus', label: 'corpus' })
+  is(gatePart('cases:2/2', parts), { kind: 'cases', label: 'cases:2/2', cases: ['c'] }, 'one-based')
+  throws(() => gatePart('cases:1/3', parts), /plans the gate's cases in 2 parts/, 'a matrix planned on another tree')
+  throws(() => gatePart('cases:0/2', parts), /in 2 parts/)
+  throws(() => gatePart('cases:3/2', parts), /in 2 parts/)
+  throws(() => gatePart('speed:1/2', parts), /cases:<i>\/<n>, rest or corpus/)
+})
+
+test('shards: the corpus part joins every case part\'s rows or refuses', () => {
+  const parts = [{ cases: ['a', 'b'] }, { cases: ['c'] }]
+  const rows = (part, cases, have = { asc: true, go: true }) => ({ part, cases, have,
+    runs: Object.fromEntries(cases.map(id => [id, { jz: { medianUs: 1 } }])), sizes: Object.fromEntries(cases.map(id => [id, { jz: 9 }])), costs: Object.fromEntries(cases.map(id => [id, 5])) })
+  const j = joinGateRows([rows('cases:2/2', ['c'], { asc: true, go: false }), rows('cases:1/2', ['a', 'b'])], parts)
+  is(Object.keys(j.runs).sort(), ['a', 'b', 'c']); is(Object.keys(j.sizes).sort(), ['a', 'b', 'c'])
+  is(j.costs, { a: 5, b: 5, c: 5 })
+  is(j.have, { asc: true, go: false }, 'a tool is present when every part had it')
+  throws(() => joinGateRows([rows('cases:1/2', ['a', 'b'])], parts), /no rows of cases:2\/2 \(c\)/)
+  throws(() => joinGateRows([rows('cases:1/2', ['a']), rows('cases:2/2', ['c'])], parts), /cases:1\/2 ran a; the plan gives it a b/)
+  throws(() => joinGateRows([rows('cases:1/2', ['a', 'b']), rows('cases:1/2', ['a', 'b']), rows('cases:2/2', ['c'])], parts), /rows of cases:1\/2 twice/)
+  throws(() => joinGateRows([rows('cases:1/2', ['a', 'b']), rows('cases:2/2', ['c']), rows('cases:3/3', ['d'])], parts), /rows of cases:3\/3, which this tree does not plan/)
 })
 
 const host = cpu => ({ platform: 'linux', arch: 'x64', cpu })

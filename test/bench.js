@@ -17,10 +17,16 @@
 // Standalone runner: `npm run test:bench`. Skipped from `npm test` because
 // it spawns the bench harness (~15-30 s) and needs optional toolchains
 // (`asc`, `wasm-opt`); CI installs both (see .github/workflows/bench.yml).
+//
+// bench.yml runs it as parts, one job each, by BENCH_PART (bench/shards.mjs gatePart):
+// `cases:<i>/<n>` runs the harnesses on part i of the corpus (gatePlan) and every
+// assertion of a case it holds, and writes its rows to BENCH_ROWS; `rest` runs the
+// assertions of no case; `corpus` runs the assertions over the whole corpus, from the
+// rows of every case part. Unset, one process runs all of it.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { instantiate } from '../interop.js'
@@ -29,6 +35,7 @@ import { timedBenchmarkRow } from '../assets/headline.js'
 import { PORFFOR_RELEASE, PORFFOR_REV, porfforEvidenceMatches, porfforFloor } from './_porffor-floor.js'
 import { exceptionsOf } from '../bench/claims.mjs'
 import { WASM_BAND_TOL } from '../bench/claims.mjs'
+import { GATE_UNTIMED, gatePart, gatePlan, joinGateRows } from '../bench/shards.mjs'
 import { compile } from './util.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -37,7 +44,22 @@ const BENCH = join(ROOT, 'bench/bench.mjs')
 const SIZE_SCRIPT = join(ROOT, 'scripts/bench-size.mjs')
 const FUZZBENCH = join(ROOT, 'scripts/fuzz-bench.mjs')
 
-const have = cmd => spawnSync('which', [cmd], { stdio: 'ignore' }).status === 0
+const PART = gatePart(process.env.BENCH_PART)
+const ROWS = process.env.BENCH_ROWS
+// Does this process run the checks of case `id`: the one question every walk over cases asks.
+const mine = id => PART.kind === 'all' || PART.cases?.includes(id) === true
+// The corpus-wide figures are asserted where every case's rows are; the rest, where no case is.
+const whole = PART.kind === 'all' || PART.kind === 'corpus'
+const rest = PART.kind === 'all' || PART.kind === 'rest'
+if (PART.kind === 'corpus' && !(ROWS && existsSync(ROWS))) throw Error(`BENCH_PART=corpus reads the case parts' rows from BENCH_ROWS (${ROWS ?? 'unset'})`)
+const joined = PART.kind === 'corpus'
+  ? joinGateRows(readdirSync(ROWS).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(ROWS, f), 'utf8'))), gatePlan())
+  : null
+
+const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo']
+const which = cmd => spawnSync('which', [cmd], { stdio: 'ignore' }).status === 0
+// In the corpus part a tool is present when every case part had it.
+const have = cmd => joined ? joined.have[cmd] === true : which(cmd)
 const ascAvailable = have('asc')
 const wasmOptAvailable = have('wasm-opt')
 const natAvailable = have('clang')
@@ -470,9 +492,21 @@ const WASM_TODO = {
 // Run the speed harness
 // Full corpus (no --cases): the fastest-wasm claim is gated on EVERY case, not a curated
 // subset. The per-target v8/as SPEED table + its geomean stay scoped to their own keys.
+// A case part runs the harnesses a case at a time and keeps each case's seconds, which
+// bench/shard-costs.json `gate` records (the corpus part prints them joined).
 const speedTargets = ['v8', 'jz', ...(natAvailable ? ['nat'] : []), ...WASM_RIVALS]
-console.log(`bench: speed — full corpus × {${speedTargets.join(',')}}…`)
-const speedOut = execFileSync('node', [BENCH, `--targets=${speedTargets.join(',')}`], { encoding: 'utf8', cwd: ROOT, maxBuffer: 64 * 1024 * 1024 })
+const costs = {}
+const timed = (id, fn) => { const t = performance.now(); try { return fn() } finally { costs[id] = Math.round((costs[id] ?? 0) + (performance.now() - t) / 1000) } }
+const speedRun = ids => execFileSync('node', [BENCH, `--targets=${speedTargets.join(',')}`, ...(ids ? [`--cases=${ids.join(',')}`] : [])], { encoding: 'utf8', cwd: ROOT, maxBuffer: 64 * 1024 * 1024 })
+let speedOut = ''
+if (PART.kind === 'all') {
+  console.log(`bench: speed — full corpus × {${speedTargets.join(',')}}…`)
+  speedOut = speedRun()
+} else if (PART.cases) {
+  const ids = PART.cases.filter(id => !GATE_UNTIMED.has(id))
+  console.log(`bench: speed — part ${PART.label}, ${ids.length} of its ${PART.cases.length} case(s) × {${speedTargets.join(',')}}${PART.cases.some(id => GATE_UNTIMED.has(id)) ? ` (untimed here: ${PART.cases.filter(id => GATE_UNTIMED.has(id)).join(', ')})` : ''}…`)
+  speedOut = ids.map(id => timed(id, () => speedRun([id]))).join('\n')
+}
 
 const SIZE_UNIT = { B: 1, kB: 1024, MB: 1024 * 1024 }
 const TARGET_BY_NAME = {
@@ -505,7 +539,7 @@ function parseBenchOutput(text) {
   return parsed
 }
 
-test('bench parser: current and legacy failure delimiters retain reasons', () => {
+if (rest) test('bench parser: current and legacy failure delimiters retain reasons', () => {
   const parsed = parseBenchOutput(`# fixture (edge)
 [run]  colon  target … FAIL: current
 [run]  en     target … FAIL \u2013 legacy-en
@@ -517,7 +551,7 @@ test('bench parser: current and legacy failure delimiters retain reasons', () =>
   ok(parsed.edge.bare.failed && parsed.edge.bare.reason == null, 'failure without a reason')
 })
 
-const runs = parseBenchOutput(speedOut)
+const runs = joined ? joined.runs : parseBenchOutput(speedOut)
 // Cases that actually ran (full corpus minus whatever the harness skipped). The fastest-wasm
 // gate iterates these; the curated v8/as SPEED table iterates its own keys (∩ runs).
 const speedCases = Object.keys(runs)
@@ -527,28 +561,51 @@ const speedCases = Object.keys(runs)
 // happened to land on the single bench.mjs invocation above.
 const median = xs => [...xs].sort((a, b) => a - b)[xs.length >> 1]
 const recheckTargets = `v8,jz${natAvailable ? ',nat' : ''}`
-for (const id of ['watr', 'sort', 'crc32', 'callback', 'json', 'aos', 'hash', 'base64', 'hashjoin', 'stdlib-special', 'stdlib-dists']) {
-  if (!speedCases.includes(id) || !runs[id]?.v8 || !runs[id]?.jz) continue
+// (the corpus part reads the rows after their rechecks)
+for (const id of joined ? [] : ['watr', 'sort', 'crc32', 'callback', 'json', 'aos', 'hash', 'base64', 'hashjoin', 'stdlib-special', 'stdlib-dists']) {
+  if (!mine(id) || !speedCases.includes(id) || !runs[id]?.v8 || !runs[id]?.jz) continue
   const s = { v8: [runs[id].v8.medianUs], jz: [runs[id].jz.medianUs] }
   if (runs[id].nat) s.nat = [runs[id].nat.medianUs]
-  for (let i = 1; i < 5; i++) {
-    const x = parseBenchOutput(execFileSync('node', [BENCH, `--cases=${id}`, `--targets=${recheckTargets}`], { encoding: 'utf8', cwd: ROOT }))
-    if (x[id]?.v8?.medianUs) s.v8.push(x[id].v8.medianUs)
-    if (x[id]?.jz?.medianUs) s.jz.push(x[id].jz.medianUs)
-    if (s.nat && x[id]?.nat?.medianUs) s.nat.push(x[id].nat.medianUs)
-  }
+  timed(id, () => {
+    for (let i = 1; i < 5; i++) {
+      const x = parseBenchOutput(execFileSync('node', [BENCH, `--cases=${id}`, `--targets=${recheckTargets}`], { encoding: 'utf8', cwd: ROOT }))
+      if (x[id]?.v8?.medianUs) s.v8.push(x[id].v8.medianUs)
+      if (x[id]?.jz?.medianUs) s.jz.push(x[id].jz.medianUs)
+      if (s.nat && x[id]?.nat?.medianUs) s.nat.push(x[id].nat.medianUs)
+    }
+  })
   runs[id].v8.medianUs = median(s.v8); runs[id].jz.medianUs = median(s.jz)
   if (s.nat) runs[id].nat.medianUs = median(s.nat)
 }
 
 // Run the size harness
-console.log('bench: size — compiling jz/AS + wasm-opt self-check…')
-const sizeOut = execFileSync('node', [SIZE_SCRIPT, '--json'], { encoding: 'utf8', cwd: ROOT })
-const sizes = {}  // id → { jz, jzOpt, as }
+const sizeRun = ids => execFileSync('node', [SIZE_SCRIPT, '--json', ...ids], { encoding: 'utf8', cwd: ROOT })
+let sizeOut = ''
+if (PART.kind === 'all') {
+  console.log('bench: size — compiling jz/AS + wasm-opt self-check…')
+  sizeOut = sizeRun([])
+} else if (PART.cases) {
+  console.log(`bench: size — part ${PART.label}, compiling jz/AS + wasm-opt self-check…`)
+  sizeOut = PART.cases.map(id => timed(id, () => sizeRun([id]))).join('\n')
+}
+const sizes = joined ? joined.sizes : {}  // id → { jz, jzOpt, as }
 for (const line of sizeOut.split('\n')) {
   const m = line.match(/^SIZE (\S+) jz=(\d*) jz_wasmopt=(\d*) as=(\d*)/)
   if (m) sizes[m[1]] = { jz: +m[2] || null, jzOpt: +m[3] || null, as: +m[4] || null }
 }
+
+// A case part's rows, for the corpus part, with its cases' seconds.
+if (PART.cases) {
+  console.log(`bench: seconds a case in part ${PART.label}: ${JSON.stringify(costs)}`)
+  if (ROWS) {
+    const pick = o => Object.fromEntries(PART.cases.filter(id => id in o).map(id => [id, o[id]]))
+    mkdirSync(ROWS, { recursive: true })
+    writeFileSync(join(ROWS, `${PART.label.replace(/\W/g, '-')}.json`), JSON.stringify({
+      part: PART.label, cases: PART.cases, have: Object.fromEntries(TOOLS.map(t => [t, which(t)])), runs: pick(runs), sizes: pick(sizes), costs,
+    }))
+  }
+}
+if (joined) console.log(`bench: seconds a case, every case part (bench/shard-costs.json gate): ${JSON.stringify(joined.costs)}`)
 
 // Snapshot table
 const fmtMs = us => us == null ? '   —  ' : (us / 1000).toFixed(2).padStart(6)
@@ -556,12 +613,16 @@ const fmtKb = b => b == null ? '   —  ' : b < 1024 ? `${b} B`.padStart(7) : `$
 const mark = { win: '✓', tie: '≈', near: '~', trail: '↓', todo: '✗', diff: '?', na: ' ' }
 const ratioCell = (claim, num, den) => num != null && den != null ? `${mark[claim] ?? ' '} ${(num / den).toFixed(2)}×` : `${mark[claim] ?? ' '}  —`
 
-console.log('\nbench snapshot (speed = median ms, size = wasm bytes; "×" = jz/target):')
-console.log(`  ${'case'.padEnd(13)}  ${'jz_ms'.padStart(6)}  spd.v8       spd.C        spd.as       ${'jz_sz'.padStart(7)}  sz.AS        slack`)
-console.log(`  ${'-'.repeat(13)}  ${'-'.repeat(6)}  -----------  -----------  -----------  ${'-'.repeat(7)}  -----------  ------`)
+// The table and the geomeans print what this process holds: a case part's cases, named as
+// its, the corpus part's whole corpus, nothing in the rest part.
+const scope = PART.cases ? ` of part ${PART.label} (its cases alone, not asserted here)` : ''
+const shown = [...Object.keys(SPEED), ...Object.keys(LAB_SPEED)].filter(id => mine(id) || joined)
+if (shown.length) console.log(`\nbench snapshot${scope} (speed = median ms, size = wasm bytes; "×" = jz/target):`)
+if (shown.length) console.log(`  ${'case'.padEnd(13)}  ${'jz_ms'.padStart(6)}  spd.v8       spd.C        spd.as       ${'jz_sz'.padStart(7)}  sz.AS        slack`)
+if (shown.length) console.log(`  ${'-'.repeat(13)}  ${'-'.repeat(6)}  -----------  -----------  -----------  ${'-'.repeat(7)}  -----------  ------`)
 // A case absent from a claim table has no expectation there: the cell prints
 // its ratio unmarked, and the assertion loops below never visit it.
-for (const id of [...Object.keys(SPEED), ...Object.keys(LAB_SPEED)]) {
+for (const id of shown) {
   const claim = SPEED[id] ?? LAB_SPEED[id]
   const r = runs[id] || {}, sz = sizes[id] || {}
   const slack = sz.jz && sz.jzOpt ? `${((sz.jzOpt / sz.jz) * 100).toFixed(0)}%` : '  — '
@@ -596,12 +657,15 @@ const geoSize = tid => geomean(Object.keys(sizes)
 const geoSlack = geomean(Object.values(sizes).filter(s => s.jz && s.jzOpt).map(s => s.jzOpt / s.jz))
 const gV8 = geoSpeed('v8'), gNatT = geoNative(), gAsT = geoSpeed('as')
 const gAsS = geoSize('as')
-console.log(`\n  geomean speed jz/target:  v8 ${gV8?.toFixed(3) ?? '—'}×   C ${gNatT?.toFixed(3) ?? '—'}×   as ${gAsT?.toFixed(3) ?? '—'}×`)
-console.log(`  geomean size  jz/target:  as ${gAsS?.toFixed(3) ?? '—'}×   wasm-opt slack ${geoSlack?.toFixed(3) ?? '—'}×`)
-console.log()
+if (PART.kind !== 'rest') {
+  console.log(`\n  geomean speed jz/target${scope}:  v8 ${gV8?.toFixed(3) ?? '—'}×   C ${gNatT?.toFixed(3) ?? '—'}×   as ${gAsT?.toFixed(3) ?? '—'}×`)
+  console.log(`  geomean size  jz/target${scope}:  as ${gAsS?.toFixed(3) ?? '—'}×   wasm-opt slack ${geoSlack?.toFixed(3) ?? '—'}×`)
+  console.log()
+}
 
 // Assertions: speed
 for (const [id, claims] of Object.entries(SPEED)) {
+  if (!mine(id)) continue
   for (const tid of ['v8', 'as']) {
     const claim = claims[tid]
     if (!SPEED_TOL[claim]) continue
@@ -621,7 +685,7 @@ for (const [id, claims] of Object.entries(SPEED)) {
 // checksum in place of the checksum-equality every SPEED case must meet.
 for (const [id, claim] of Object.entries(LAB_SPEED)) {
   const tol = SPEED_TOL[claim.v8]
-  if (!tol) continue
+  if (!tol || !mine(id)) continue
   test(`bench: lab ${id} jz ${claim.v8} vs v8 (divergence: ${claim.why})`, () => {
     const r = runs[id], tid = 'v8'
     ok(validTiming(r?.jz), `${id}: JZ timing unavailable: ${r?.jz?.reason ?? 'missing or invalid timing'}`)
@@ -634,7 +698,7 @@ for (const [id, claim] of Object.entries(LAB_SPEED)) {
   })
 }
 
-for (const tid of ['v8', 'as']) {
+for (const tid of whole ? ['v8', 'as'] : []) {
   if (tid === 'as' && !ascAvailable) continue
   const g = geoSpeed(tid)
   if (g == null) continue
@@ -663,12 +727,12 @@ for (const tid of ['v8', 'as']) {
     const br = bestRival(id); if (br == null) continue   // no comparable wasm rival ran (e.g. self-compile rows)
     const ratio = jz.medianUs / br.us
     verdicts[ratio < 1.0 ? 'strict' : ratio <= WASM_BAND_TOL ? 'band' : 'red'].push(`${id} ${ratio.toFixed(2)}×${ratio >= 1.0 ? ` (${br.who})` : ''}`)
-    test(`bench: fastest-wasm ${id} (jz ≤ every wasm rival)`, () => {
+    if (mine(id)) test(`bench: fastest-wasm ${id} (jz ≤ every wasm rival)`, () => {
       const why = WASM_TODO[id] ? ` [known gap → ${WASM_TODO[id]}]` : ''
       okTiming(ratio <= WASM_BAND_TOL, `${id}: jz ${(jz.medianUs / 1000).toFixed(2)}ms TRAILS ${br.who} ${(br.us / 1000).toFixed(2)}ms = ${ratio.toFixed(3)}× > ${WASM_BAND_TOL.toFixed(3)}× — not the fastest wasm.${why}`)
     })
   }
-  console.log(`\nfastest-wasm verdicts: ${verdicts.strict.length} strict / ${verdicts.band.length} band / ${verdicts.red.length} red`)
+  if (speedCases.length) console.log(`\nfastest-wasm verdicts${scope}: ${verdicts.strict.length} strict / ${verdicts.band.length} band / ${verdicts.red.length} red`)
   if (verdicts.band.length) console.log(`  band (jitter ties, NOT leads): ${verdicts.band.join(', ')}`)
   if (verdicts.red.length) console.log(`  red: ${verdicts.red.join(', ')}`)
   // Coverage backstop: an AVAILABLE rival whose builds all fail contributes
@@ -688,7 +752,7 @@ for (const tid of ['v8', 'as']) {
   {
     const missing = REQUIRED_RIVALS.filter(t => !wasmRivalAvail[t])
     const fullRig = process.env.CI || process.env.JZ_FULL_RIG
-    test('bench: required wasm rivals present (the claim names them)', () => {
+    if (whole) test('bench: required wasm rivals present (the claim names them)', () => {
       const msg = `missing mandatory rival toolchain(s): ${missing.join(', ')} — the fastest-wasm claim is UNPROVEN against them, not satisfied`
       if (fullRig) ok(missing.length === 0, msg)
       else ok(true, missing.length ? `(dev rig) ${msg}` : 'all mandatory rivals available')
@@ -703,7 +767,7 @@ for (const tid of ['v8', 'as']) {
     const rows = speedCases.filter(id => runs[id]?.[t]?.checksum != null && runs[id][t].checksum === runs[id]?.jz?.checksum).length
     const need = RIVAL_COVERAGE_MIN[t] ?? Math.ceil(attempted / 2)
     const reasons = [...new Set(speedCases.map(id => runs[id]?.[t]?.reason).filter(Boolean))].slice(0, 2)
-    test(`bench: rival coverage ${t} (comparable rows ≥ ${RIVAL_COVERAGE_MIN[t] != null ? need : 'half of attempted'})`, () => {
+    if (whole) test(`bench: rival coverage ${t} (comparable rows ≥ ${RIVAL_COVERAGE_MIN[t] != null ? need : 'half of attempted'})`, () => {
       ok(rows >= need, `${t}: ${rows}/${attempted} comparable rows (need ≥ ${need}) — builds failing or diverging; the fastest-wasm gate is under-contested by this producer${reasons.length ? `. sample failures: ${reasons.join(' | ')}` : ''}`)
     })
   }
@@ -723,11 +787,11 @@ for (const tid of ['v8', 'as']) {
 // Per-case `near` entries (biquad, json) genuinely trail clang -O3 — they are
 // regression backstops, not parity claims; the geomean is the guarantee.
 const gNat = natAvailable ? geoNative() : null
-if (natAvailable && process.env.CI)
-  console.log(`  native-C parity: informational on CI (cross-substrate ratio is host-bound) — geomean jz/C ${gNat?.toFixed(3) ?? '—'}×\n`)
+if (natAvailable && process.env.CI && speedCases.length)
+  console.log(`  native-C parity${scope}: informational on CI (cross-substrate ratio is host-bound) — geomean jz/C ${gNat?.toFixed(3) ?? '—'}×\n`)
 if (natAvailable && !process.env.CI) {
   for (const [id, claim] of Object.entries(NATIVE)) {
-    if (!NATIVE_TOL[claim]) continue
+    if (!NATIVE_TOL[claim] || !mine(id)) continue
     test(`bench: native ${id} jz ${claim} vs C`, () => {
       const r = runs[id]
       ok(validTiming(r?.jz), `${id}: JZ timing unavailable: ${r?.jz?.reason ?? "missing or invalid timing"}`)
@@ -737,7 +801,7 @@ if (natAvailable && !process.env.CI) {
       ok(ratio <= NATIVE_TOL[claim], `${id}: jz ${(r.jz.medianUs / 1000).toFixed(2)}ms / C ${(r.nat.medianUs / 1000).toFixed(2)}ms = ${ratio.toFixed(3)}× > ${claim} limit ${NATIVE_TOL[claim]}×`)
     })
   }
-  if (gNat != null) test(`bench: native geomean jz/C ≤ ${NATIVE_GEOMEAN_MAX}× (native-parity guarantee)`, () => {
+  if (gNat != null && whole) test(`bench: native geomean jz/C ≤ ${NATIVE_GEOMEAN_MAX}× (native-parity guarantee)`, () => {
     ok(gNat <= NATIVE_GEOMEAN_MAX, `geomean jz/C = ${gNat.toFixed(3)}× > ${NATIVE_GEOMEAN_MAX}× — jz no longer at native parity`)
   })
 }
@@ -749,7 +813,7 @@ if (natAvailable && !process.env.CI) {
 // carry memKb (bench.mjs wraps every run in time(1) for peak RSS — the page's
 // memory axis). A macOS time-output format change or a wrapper regression would
 // silently null the whole column at the next refresh; this reds instead.
-test('bench: memKb present in committed evidence', () => {
+if (rest) test('bench: memKb present in committed evidence', () => {
   const res = JSON.parse(readFileSync(join(ROOT, 'bench/results.json'), 'utf8'))
   let n = 0
   for (const c of Object.values(res.cases)) if (c.targets?.jz?.memKb > 0) n++
@@ -759,7 +823,7 @@ test('bench: memKb present in committed evidence', () => {
 // ── Porffor pins (committed evidence): the 2026 rewrite is an AOT-native
 // engine (no wasm target), benched as its shipping artifact via `porf-native`.
 // No fast row may hide a JZ loss. Artifact bytes are pinned by case and geomean.
-test('bench: JZ does not lose to Porffor native by case or geomean (committed evidence)', () => {
+if (rest) test('bench: JZ does not lose to Porffor native by case or geomean (committed evidence)', () => {
   const res = JSON.parse(readFileSync(join(ROOT, 'bench/results.json'), 'utf8'))
   const porfforVersion = res.meta?.versions?.porffor || ''
   ok(porfforEvidenceMatches(porfforVersion), `Porffor evidence ${porfforVersion || 'missing'}; required ${PORFFOR_RELEASE} ${PORFFOR_REV.slice(0, 7)}`)
@@ -796,7 +860,7 @@ if (ascAvailable) {
   const excepted = exceptionsOf('size')
   for (const id of Object.keys(sizes).sort()) {
     const s = sizes[id], e = excepted.get(id)
-    if (!(s.jz > 0) || !(s.as > 0)) continue   // no comparable AS artifact for this case
+    if (!mine(id) || !(s.jz > 0) || !(s.as > 0)) continue   // no comparable AS artifact for this case
     if (e) test(`bench: size ${id} jz within its ${e.band}× band over as (open exception)`, () => {
       ok(s.jz / s.as <= e.band, `${id}: jz ${s.jz} B over AS ${s.as} B is ${(s.jz / s.as).toFixed(3)}×, past the ${e.band}× band of its exception — ${e.cause}`)
     })
@@ -805,7 +869,7 @@ if (ascAvailable) {
     })
   }
 }
-for (const tid of ['as']) {
+for (const tid of whole ? ['as'] : []) {
   if (tid === 'as' && !ascAvailable) continue
   const g = geoSize(tid)
   if (g == null) continue
@@ -816,7 +880,7 @@ for (const tid of ['as']) {
 
 // Assertions: wasm-opt self-check (codegen size slack)
 if (wasmOptAvailable) {
-  for (const id of Object.keys(SIZE)) {
+  for (const id of Object.keys(SIZE).filter(mine)) {
     test(`bench: ${id} wasm-opt slack ≥ ${WASMOPT_SLACK_MIN}× (jz codegen not bloated)`, () => {
       const s = sizes[id]
       ok(s?.jz && s?.jzOpt, `missing wasm-opt size for ${id}`)
@@ -828,7 +892,7 @@ if (wasmOptAvailable) {
 
 // Assertions: absolute byte backstop
 for (const [id, budget] of Object.entries(SIZE_BUDGET)) {
-  test(`bench: ${id} jz wasm size ≤ ${budget} B (backstop)`, () => {
+  if (mine(id)) test(`bench: ${id} jz wasm size ≤ ${budget} B (backstop)`, () => {
     const r = runs[id]
     ok(r?.jz?.sizeBytes != null, `missing size for ${id}`)
     ok(r.jz.sizeBytes <= budget, `${id}: jz wasm ${r.jz.sizeBytes} B exceeds budget ${budget} B (+${r.jz.sizeBytes - budget})`)
@@ -852,12 +916,12 @@ const sizeCompile = id => compile(readFileSync(join(ROOT, `bench/${id}/${id}.js`
   optimize: { level: 'size', smallConstForUnroll: false, scalarTypedArrayLen: 8 },
   alloc: false,
 }).length
-test('bench: mat4 size-optimized compile ≤ 2500 B', () => { const b = sizeCompile('mat4'); ok(b <= 2500, `mat4 size-optimized compile: ${b} B exceeds 2500 B`) })
-test('bench: biquad size-optimized compile ≤ 3000 B', () => { const b = sizeCompile('biquad'); ok(b <= 3000, `biquad size-optimized compile: ${b} B exceeds 3000 B`) })
+if (mine('mat4')) test('bench: mat4 size-optimized compile ≤ 2500 B', () => { const b = sizeCompile('mat4'); ok(b <= 2500, `mat4 size-optimized compile: ${b} B exceeds 2500 B`) })
+if (mine('biquad')) test('bench: biquad size-optimized compile ≤ 3000 B', () => { const b = sizeCompile('biquad'); ok(b <= 3000, `biquad size-optimized compile: ${b} B exceeds 3000 B`) })
 
 // Needs only jz — no external toolchain — so it always runs here. CI-sized (~7 s);
 // `npm run bench:fuzz` runs the heavier local thesis-check.
-test('bench: perf-fuzz median jz/v8 ≤ 1.15× per category (broad speed win)', () => {
+if (rest) test('bench: perf-fuzz median jz/v8 ≤ 1.15× per category (broad speed win)', () => {
   let out
   try { out = execFileSync('node', [FUZZBENCH, '--count=30', '--n=150000', '--iters=12'], { encoding: 'utf8', cwd: ROOT }) }
   catch (e) { okTiming(false, `perf-fuzz regression (gate exit ${e.status}):\n${e.stdout || ''}${e.stderr || ''}`); return }
@@ -870,7 +934,7 @@ test('bench: perf-fuzz median jz/v8 ≤ 1.15× per category (broad speed win)', 
 // runs the SAME demo source as jz wasm vs V8 ESM and self-gates: geomean > 1
 // AND every non-`opt` example ≥ 0.9× — it exits non-zero otherwise, so a
 // regression in any demo (the public face of jz) trips CI, not a user.
-test('bench: examples corpus — jz beats V8 per frame (geomean > 1, winners ≥ 0.9×)', () => {
+if (rest) test('bench: examples corpus — jz beats V8 per frame (geomean > 1, winners ≥ 0.9×)', () => {
   let out
   try { out = execFileSync('node', [join(ROOT, 'examples/bench.mjs')], { encoding: 'utf8', cwd: ROOT }) }
   catch (e) { okTiming(false, `examples perf regression (gate exit ${e.status}):\n${e.stdout || ''}${e.stderr || ''}`); return }
@@ -894,8 +958,8 @@ const fbMed = xs => [...xs].sort((a, b) => a - b)[xs.length >> 1]
 const fbClamp = s => s < -1 ? -1 : s > 1 ? 1 : s
 const fbTime = fn => { const ts = []; for (let k = 0; k < 13; k++) { const t = performance.now(); fn(); if (k >= 4) ts.push(performance.now() - t) } return fbMed(ts) }
 const fbRatios = []
-console.log('\nbench: floatbeats (jz wasm fill vs V8 JS, at jukebox chunk = sr/2):')
-for (const tn of FLOATBEATS) {
+if (rest) console.log('\nbench: floatbeats (jz wasm fill vs V8 JS, at jukebox chunk = sr/2):')
+for (const tn of rest ? FLOATBEATS : []) {
   const N = Math.round(tn.sr * 0.5)
   let exports, memory
   try { ({ exports, memory } = instantiate(compile(moduleSrc(tn.body), { optimize: 3 }))) } catch { continue }
@@ -908,13 +972,13 @@ for (const tn of FLOATBEATS) {
   console.log(`  ${tn.name.padEnd(24)} jz ${(jz * 1000).toFixed(0).padStart(6)}µs  v8 ${(js * 1000).toFixed(0).padStart(6)}µs  ${ratio.toFixed(2)}×`)
 }
 const fbGeo = fbRatios.length ? Math.exp(fbRatios.reduce((a, b) => a + Math.log(b.ratio), 0) / fbRatios.length) : null
-console.log(`  geomean jz/v8 ${fbGeo?.toFixed(3) ?? '—'}×\n`)
+if (rest) console.log(`  geomean jz/v8 ${fbGeo?.toFixed(3) ?? '—'}×\n`)
 // Aggregate guarantee: jz wins the floatbeat corpus decisively. narrowLoopBound
 // (f64 loop bound → i32, unlocks SIMD on the per-sample fill loop) moved the
 // corpus from ~0.6× to ~0.5× geomean / 0.21–0.78× per beat — the 0.85 ceiling
 // locks that in: losing the bound-narrowing (or the vectorizer behind it)
 // regresses the geomean past it even while the kernel corpus stays green.
-test('bench: floatbeat geomean jz/v8 ≤ 0.85× (jz wins the jukebox corpus, SIMD fill pinned)', () => {
+if (rest) test('bench: floatbeat geomean jz/v8 ≤ 0.85× (jz wins the jukebox corpus, SIMD fill pinned)', () => {
   okTiming(fbGeo != null && fbGeo <= 0.85,
     `floatbeat geomean jz/v8 = ${fbGeo?.toFixed(3)}× > 0.85× — slow beats: ${fbRatios.filter(r => r.ratio > 1).map(r => `${r.name} ${r.ratio.toFixed(2)}×`).join(', ') || 'none'}`)
 })
