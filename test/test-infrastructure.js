@@ -9,7 +9,7 @@ import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
 import { compareRows, sizeBands, tiersApart } from '../scripts/bench-bytes.mjs'
-import { runTasks, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
+import { runTasks, runOnTree, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
 const clean = env => Object.fromEntries(Object.entries({ ...process.env, ...legEnv(env) }).filter(([, v]) => v != null))
@@ -94,6 +94,17 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
   }
 })
 
+test('landing check: a leg runs again in a copy of a commit\'s tree, its node_modules linked in', async () => {
+  const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+  const logDir = mkdtempSync(join(tmpdir(), 'jz-tree-test-'))
+  try {
+    const probe = "const fs = require('fs'); fs.accessSync('package.json'); fs.accessSync('node_modules/tst'); if (fs.existsSync('.git')) process.exit(3)"
+    const [r, bad] = await runOnTree([{ name: 'probe', args: ['-e', probe] }, { name: 'bad', args: ['-e', 'process.exit(2)'] }], sha, { root, logDir, timeout: 60_000 })
+    is([r.code, bad.code], [0, 2], 'the commit\'s files, the checkout\'s modules, no repository')
+    is([r.cpu, bad.cpu], [null, null], 'an untimed task, a failed one: no CPU seconds')
+  } finally { rmSync(logDir, { recursive: true, force: true }) }
+})
+
 test('landing check: a leg fails on its tests, past its budget at its count of processes or with none; the quarter of an hour is a target', () => {
   is(timed({ name: 'x', args: ['a.js'] }).args, ['-p', process.execPath, 'a.js'])
   is(timed({ name: 'x', command: 'npm', args: ['run', 'lint'] }), { name: 'x', command: '/usr/bin/time', args: ['-p', 'npm', 'run', 'lint'] })
@@ -126,6 +137,10 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   is(at('6', 'a', 1).rows[0].recordedWall, null, 'a wall recorded at another count is no target')
   is(at('4', 'a', 1, '1').reasons, ['a has no budget at JZ_TEST_SAMPLE=1: the records at 4, 8 processes are of another'])
   throws(() => landingVerdict([], record, {}), /JZ_TEST_JOBS/)
+  // a leg over its budget that ran again on the base's tree is held to that run, not the record
+  const based = landingVerdict([{ name: 'b', code: 0, wall: 60, cpu: 136, baseCpu: 120 }, { name: 'a', code: 0, wall: 60, cpu: 200, baseCpu: 100 }], record, at4)
+  is(based.rows.map(r => [r.state, r.budget]), [['PASS', 160], ['OVER', 135]], 'the base measured beside it, a quarter over and ten seconds')
+  is(based.reasons, ['a is over its budget, 200 of 135 CPU s (the base\'s tree beside it: 100)'])
   // --record writes a run whose every leg passed, at its count, and keeps the other counts
   const passed = [{ name: 'a', code: 0, wall: 61.04, cpu: 99.96, whole: true }]
   is(landingRecord(record, passed, { ...at4, jobs: '6', measured: 'm' }), { landing: { ...record, 6: { measured: 'm', sample: 4, legs: { a: [100, 61] } } }, refused: [] })

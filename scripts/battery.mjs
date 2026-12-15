@@ -9,7 +9,7 @@ import { availableParallelism, cpus, loadavg, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { runTasks, matrixTasks, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, formatCosts, legEnv, positiveInteger, suiteJobs, LANDING_PER_PROCESS, LANDING_SECONDS } from './test-tasks.mjs'
+import { runTasks, runOnTree, matrixTasks, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, formatCosts, legEnv, positiveInteger, suiteJobs, LANDING_PER_PROCESS, LANDING_SECONDS } from './test-tasks.mjs'
 
 const LEG_TIMEOUT = 14_400_000
 const args = process.argv.slice(2)
@@ -48,8 +48,13 @@ async function battery() {
 }
 
 // A leg's budget comes from its CPU seconds in the last run `--record` wrote at the same
-// JZ_TEST_JOBS, else at the nearest count, scaled (scripts/test-tasks.mjs landingVerdict): CPU seconds, not wall, so another
-// program's load on the machine moves no leg past it. Each leg spends JZ_TEST_JOBS
+// JZ_TEST_JOBS, else at the nearest count, scaled (scripts/test-tasks.mjs landingVerdict).
+// CPU seconds move less with another program's load than wall time does, but they move: on
+// an Apple M4, whose work spreads over performance and efficiency cores, one unchanged tree's
+// armed quick tier spent 1,028 CPU s at load 7, 1,055 at 14 and 1,122 at 30, against 975.8
+// recorded on a quiet machine. So a leg over its budget runs again on the base's tree (the
+// merge base with --base), and is held to that run's CPU seconds in place of the record's:
+// red only where the change costs more than its base measured beside it. Each leg spends JZ_TEST_JOBS
 // processes, the cores less two unless it is set; the populations and the core's dear sweeps
 // run at one program in 4 (JZ_TEST_SAMPLE, unless it is set), whole on CI on every push.
 async function landing() {
@@ -85,6 +90,8 @@ async function landing() {
     process.exitCode = 1
     return
   }
+  const over = landingVerdict(legs, record, { jobs, sample }).rows.filter(r => r.state === 'OVER')
+  if (over.length && !stopped) await againOnBase(over.map(r => legs.find(l => l.name === r.name)), tasks, { logDir, git })
   const { rows, wall, reasons, targets } = landingVerdict(legs, record, { jobs, sample })
   const cell = (v, w) => String(v).padStart(w)
   console.log(`\n${'leg'.padEnd(18)}${cell('wall s', 9)}${cell('was', 7)}${cell('CPU s', 9)}${cell('budget', 9)}  state`)
@@ -111,4 +118,19 @@ async function landing() {
   for (const t of targets) console.log(`TARGET: ${t}`)
   console.log(`LANDING ${reasons.length ? 'RED: ' + reasons.join('; ') : 'GREEN'} (${at}; logs ${logDir})`)
   process.exitCode = reasons.length ? 1 : 0
+}
+
+// Each leg in `over` run again on the base's tree, its CPU seconds kept as the leg's
+// `baseCpu`. A leg that fails there keeps none: it stays held to the record.
+async function againOnBase(over, tasks, { logDir, git }) {
+  const sha = git('merge-base', 'HEAD', base)
+  if (!sha) return console.log(`no merge base with ${base}: the legs over their budget are held to the record`)
+  console.log(`${over.map(l => l.name).join(', ')}: over the budget, run again on the base's tree ${sha.slice(0, 9)}`)
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const results = await runOnTree(over.map(l => timed({ ...tasks.find(t => t.name === l.name), name: `${l.name}-base` })), sha, { root, logDir, timeout: LEG_TIMEOUT })
+  for (const [i, leg] of over.entries()) {
+    const r = results[i]
+    console.log(`${leg.name} on the base's tree: ${((r.ms ?? 0) / 1000).toFixed(1)} s wall, ${r.cpu?.toFixed(1) ?? 'no'} CPU s${r.code ? `, failed: held to the record (log ${r.log})` : ''}`)
+    if (r.cpu != null) leg.baseCpu = r.cpu
+  }
 }

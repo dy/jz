@@ -1,7 +1,7 @@
 // Bounded subprocess runner. Logs go to disk, not an ever-growing parent string.
 // A timeout or cancellation kills the process group, including nested builders.
-import { spawn } from 'node:child_process'
-import { openSync, closeSync, readSync, fstatSync, mkdtempSync, readFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { openSync, closeSync, readSync, fstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir, availableParallelism, cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 
@@ -191,7 +191,10 @@ export function cpuSeconds(log) {
 // CPU s at 2 processes, 1,936 at 4, 2,017 and 1,990 at 6. So a run at a count with no record
 // is held to the nearest count's, scaled by 2% a process, until `--record` writes its own;
 // never to a record of another JZ_TEST_SAMPLE. A `free` leg has no budget: it passes on its
-// tests. Wall time is no verdict: other work on the machine moves it, and a process past its
+// tests. A leg over its budget that battery.mjs ran again on the base's tree (`baseCpu`) is held
+// to the base measured beside it instead, a quarter and ten seconds over it: CPU seconds move
+// with the machine's load, so a record alone cannot tell a dearer change from a busier machine.
+// Wall time is no verdict: other work on the machine moves it, and a process past its
 // limit (JZ_TEST_TIMEOUT) fails already. The quarter of an hour for the whole and a leg past
 // twice its recorded wall are targets: printed, never red.
 export const LANDING_SECONDS = 900
@@ -205,14 +208,14 @@ export function landingVerdict(legs, record = {}, { jobs, sample } = {}) {
   const rows = legs.map(leg => {
     // the record of this count that holds the leg, else the nearest count's that does
     const from = same.find(k => record[k].legs[leg.name]), rec = from == null ? null : record[from].legs[leg.name]
-    const budget = rec ? landingBudget(rec[0] * (1 + LANDING_PER_PROCESS * (J - from))) : null
+    const budget = leg.baseCpu != null ? landingBudget(leg.baseCpu) : rec ? landingBudget(rec[0] * (1 + LANDING_PER_PROCESS * (J - from))) : null
     const state = leg.skipped ? 'NOT RUN' : leg.code ? 'FAIL' : leg.cpu == null ? 'NO CPU' : leg.free ? 'PASS' : budget == null ? 'NO BUDGET' : leg.cpu > budget ? 'OVER' : 'PASS'
     return { ...leg, budget, from: from ?? null, recordedWall: from === J ? rec[1] : null, state }
   })
   const wall = legs.reduce((sum, leg) => sum + leg.wall, 0)
   const none = !same.length && counts.length ? `has no budget at JZ_TEST_SAMPLE=${sample}: the records at ${counts.join(', ')} processes are of another`
     : 'has no recorded budget (--record)'
-  const over = r => `is over its budget, ${Math.round(r.cpu)} of ${Math.round(r.budget)} CPU s${r.from !== J ? ` (the record at ${r.from} processes, scaled to ${J})` : ''}`
+  const over = r => `is over its budget, ${Math.round(r.cpu)} of ${Math.round(r.budget)} CPU s${r.baseCpu != null ? ` (the base's tree beside it: ${Math.round(r.baseCpu)})` : r.from !== J ? ` (the record at ${r.from} processes, scaled to ${J})` : ''}`
   const why = r => ({ 'NOT RUN': 'did not run', FAIL: 'failed', 'NO CPU': 'left no CPU time', 'NO BUDGET': none })[r.state] ?? over(r)
   const reasons = rows.filter(r => r.state !== 'PASS').map(r => `${r.name} ${why(r)}`)
   const targets = rows.filter(r => r.recordedWall != null && r.wall > 2 * r.recordedWall + 60)
@@ -220,6 +223,21 @@ export function landingVerdict(legs, record = {}, { jobs, sample } = {}) {
   if (wall > LANDING_SECONDS) targets.push(`${(wall / 60).toFixed(1)} of ${LANDING_SECONDS / 60} min; the longest legs: ${rows.toSorted((a, b) => b.wall - a.wall).slice(0, 3).map(r => `${r.name} ${(r.wall / 60).toFixed(1)}`).join(', ')} min`)
   return { rows, wall, reasons, targets }
 }
+// The tasks run in a copy of the tree of commit `sha` (git archive, the checkout's
+// node_modules linked in), one at a time, the copy removed after: battery.mjs runs a leg over
+// its budget again on the base's tree. Each result carries its log's CPU seconds (a `timed`
+// task's), null where the task failed or left none.
+export async function runOnTree(tasks, sha, { root, logDir, timeout }) {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'jz-tree-'))
+  try {
+    const tar = spawnSync('sh', ['-c', 'git archive "$1" | tar -x -C "$2"', 'sh', sha, dir], { cwd: root, encoding: 'utf8' })
+    if (tar.status !== 0) throw new Error(`git archive ${sha}: ${tar.stderr.trim()}`)
+    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'))
+    const results = await runTasks(tasks, { logDir, timeout, cwd: dir })
+    return results.map(r => ({ ...r, cpu: !r.code && r.log ? cpuSeconds(readFileSync(r.log, 'utf8')) : null }))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
 // What `--record` writes: the run's legs as the record at its JZ_TEST_JOBS, the records of
 // other counts kept. A run with a leg that failed, stopped or left no CPU time is refused
 // whole (`refused` names those legs): its figure would be a budget the next healthy run goes over.
