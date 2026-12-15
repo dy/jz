@@ -593,9 +593,13 @@ export function splitHostEntries(programFacts) {
  *  (`<name>$own`) where they tell a parameter the body reads as anything one kind; the value keeps
  *  the name, with its identity (`f === keep[0]`), the members a namespace reads through it and a
  *  value of itself a body takes, and so do the calls of its own body, which the value's callers
- *  run. It is no root: the open body stays where the one body was, a start of the module's world
- *  reading what it read, and nothing else is copied on its account. A call of it in the host's
- *  world is the open body's, as a root's is, but where those calls tell a `$host` copy a kind.
+ *  run. The open body stays where the one body was, a start of the module's world reading what it
+ *  read, and is the root of the value's world by its calls alone: a function it hands one of those
+ *  parameters, which the module's other calls hand a value of a known kind, is copied for it
+ *  (`$host`, `adv(p, dt)` in a held `step(p, dt)`), and so on down what the copy hands them; what
+ *  it calls with its own values, or with what the module hands anything too, is one function, as
+ *  on main. A call of it in the host's world is the open body's, as a root's is, but where those
+ *  calls tell a `$host` copy a kind.
  *  (A copy splits neither a member nor `this`: a member is read through the name, or is a module
  *  global already, flattenFuncNamespaces, ahead of here; and no function a name holds reads
  *  `this`, which prepare refuses outside a method, a method of an object literal being a closure,
@@ -639,19 +643,53 @@ export function splitHostWorld(programFacts) {
   for (const f of ctx.funcs.list) if (!roots.has(f.name) && isOpen(f, taken)) starts.push(f.name)
   const hosts = reach([...roots]), ours = reach(starts)
   for (const name of starts) ours.add(name)
-  const hostBody = (f) => f != null && (roots.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
-  // the calls of `name` a world's copy of it takes: the host's world's, or the module's but those of its own
-  // body (a root's are the host's world's; a held function's the value's, whoever calls it through that)
-  const callsIn = (name, host) => (sitesOf.get(name) ?? []).filter(cs => !cs.synthetic && hostBody(cs.callerFunc) === host && (host || cs.callerFunc?.name !== name))
+  const valued = new Set()   // the held functions whose calls by name go to a copy: each open body the value's world's root
+  const hostBody = (f) => f != null && (roots.has(f.name) || valued.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
+  // the calls of `name` a world's copy of it takes: the host's world's, or the module's; not those of a held
+  // function's own body, which the value's callers run, nor the module's of a root's (the host's world's)
+  const callsIn = (name, host) => (sitesOf.get(name) ?? []).filter(cs => !cs.synthetic && hostBody(cs.callerFunc) === host && (cs.callerFunc?.name !== name || host && !held.has(name)))
   // Where a copy tells something: a parameter of no known kind that every one of the calls hands a value of a
   // known kind (a string at one and a number at another are the copy's to split by, narrow/specialize.js
   // specializeValKindDichotomy, where an open function is not). One call that hands a value of any kind makes
   // the copy's parameter what the body's was: `fib(x)` in an exported `f(x)` beside `fib(n - 1)` made a copy
   // that read its `n` as before, 254 bytes more.
-  const told = (name, calls) => calls.length > 0 && unknown.get(name).some(k => calls.every(cs => {
+  const toldAt = (name, calls) => calls.length ? unknown.get(name).filter(k => calls.every(cs => {
     const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
     return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
-  }))
+  })) : []
+  const told = (name, calls) => toldAt(name, calls).length > 0
+  // The value's world, by the calls: a held function's open body hands what it calls the anything its value's
+  // callers hand it, where its copy hands the kinds its calls by name tell. A function it calls with one of
+  // those parameters, which the module's other calls hand a value of a known kind, is copied for it (`$host`),
+  // and so on down what that copy calls with them; nothing else is (what it calls with its own values, or with
+  // what the module hands anything too, is one function as on main).
+  const callsOf = new Map()
+  for (const cs of callSites) if (cs.callerFunc && !cs.synthetic) listed(callsOf, cs.callerFunc.name).push(cs)
+  const passed = new Map()   // a function the value's world calls → its parameters that world hands anything and the module a kind
+  const pass = (name, params) => {
+    const view = ctx.summary.at(ctx.funcs.map.get(name).sig)
+    for (const cs of callsOf.get(name) ?? []) {
+      const g = ctx.funcs.map.get(cs.callee)
+      if (!g || roots.has(g.name) || held.has(g.name) || !copyable(g) || !ours.has(g.name)) continue
+      const module = (sitesOf.get(g.name) ?? []).filter(s => !hostBody(s.callerFunc) && !passed.has(s.callerFunc?.name) && s.callerFunc?.name !== g.name)
+      const ks = g.sig.params.map((q, j) => {
+        const a = cs.argList[j]
+        if (a == null || !params.some(p => refsName(a, p)) || tagOf(view.kindOfExpr(a)) !== K.ANY) return null
+        return module.every(s => { const kd = s.argList[j] == null ? null : ctx.summary.at(s.callerFunc?.sig).kindOfExpr(s.argList[j]); return kd != null && tagOf(kd) !== K.ANY }) ? q.name : null
+      }).filter(Boolean)
+      const had = passed.get(g.name) ?? [], more = ks.filter(q => !had.includes(q))
+      if (!more.length) continue
+      passed.set(g.name, [...had, ...more])
+      hosts.add(g.name)
+      pass(g.name, [...had, ...more])
+    }
+  }
+  for (const name of held) {
+    const ks = toldAt(name, callsIn(name, false))
+    if (!ks.length) continue
+    valued.add(name)
+    pass(name, ks.map(k => ctx.funcs.map.get(name).sig.params[k].name))
+  }
   // Each copy is made of its function as written, beside it; the calls are turned once all are made
   // (a copy made after would take the turned calls of the body it copies: the host's copy of a
   // helper that calls a root would call the module's copy of the root).
@@ -662,7 +700,7 @@ export function splitHostWorld(programFacts) {
     list.splice(list.indexOf(f) + 1, 0, copy)
     return [name, copy]
   }))
-  const own = copies([...[...roots].filter(name => ours.has(name)), ...[...held].filter(name => told(name, callsIn(name, false)))], '$own', 'own-copy')
+  const own = copies([...[...roots].filter(name => ours.has(name)), ...valued], '$own', 'own-copy')
   // (a root the host's world calls is one of its copies too, where the copy tells something. A parameter the
   // host may hand anything, that the body uses as an array: the root proper is then the host's call alone,
   // whose contract the boundary settles ahead of the inliners. Or such a parameter the calls of the host's

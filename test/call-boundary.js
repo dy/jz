@@ -791,8 +791,9 @@ test('call boundary: the helpers an export shares with the module are the module
 // no kind to the code that called it by name. Its calls by name go to a copy of its own
 // (narrow/param-abi.js splitHostWorld) ahead of the inliners, which no value names, typed by those
 // calls and spliced or kept by the inliners as any internal function is; the value keeps the open
-// function. A copy is bytes, made where the level trades them for speed: the level off, level 1
-// and the size tier keep one body.
+// function. A helper the copy hands what it was told, which the open body hands anything, is the
+// copy's to read by those calls: the open body calls a copy of it (`$host`). A copy is bytes, made
+// where the level trades them for speed: the level off, level 1 and the size tier keep one body.
 const DYN = /call \$__(dyn_|to_num|add_slow|str_concat|ext_|is_str_key)\w*/
 const heldKernels = {
   'an object its caller made': [`const step = (p, dt) => { p.x += p.vx * dt; if (p.x > 1 || p.x < 0) p.vx = -p.vx; return p.x }
@@ -808,6 +809,14 @@ export const f = (n) => { let s = 0; for (let i = 0; i < n; i++) s += fib(i % 12
   'an object that may be missing, its result read': [`const check = (o) => o == null ? {} : o
 export const keep = [check]
 export const f = (x) => { const o = check(x > 0 ? { g: x } : null); return (o.g ?? 1) + 1 }`, 'check', [2]],
+  'an object handed on to a helper': [`const adv = (p, dt) => { p.x += p.vx * dt; if (p.x > 1 || p.x < 0) p.vx = -p.vx; return p.x }
+const step = (p, dt) => adv(p, dt) + p.y
+export const keep = [step]
+export const f = (n) => { const p = { x: 0.1, y: 0.2, vx: 0.3 }; let s = 0; for (let i = 0; i < n; i++) s += step(p, 0.01); return s }`, 'step', [1000]],
+  'an object handed on to a helper that calls itself': [`const adv = (p, dt, d) => d > 0 ? adv(p, dt, d - 1) : (p.x += p.vx * dt, p.x > 1 || p.x < 0 ? (p.vx = -p.vx) : 0, p.x)
+const step = (p, dt) => adv(p, dt, 2) + p.y
+export const keep = [step]
+export const f = (n) => { const p = { x: 0.1, y: 0.2, vx: 0.3 }; let s = 0; for (let i = 0; i < n; i++) s += step(p, 0.01); return s }`, 'step', [1000]],
 }
 const copies = (optimize) => optimize !== 0 && optimize !== 1 && optimize !== 'size'
 test('call boundary: a function held as a value, called by name, is called as a typed copy of its own', () => {
@@ -926,12 +935,13 @@ test('call boundary: a held function\'s value is the open function, whatever cal
   }
 })
 
-// A held function's copy is its calls' alone: nothing else is copied on its account. Made a root of the
-// host's world, a held function took what it reaches with it, every function the module also calls copied
-// for it (`$host`), and one whose value no code it cannot see calls (`Gain`, held for its prototype) kept an
-// open body no caller the summary walks reached once its calls by name went to the copy: the copies it
-// called read their arguments as values of no kind, `o.ctx = c` a set by name over every class with a `ctx`
-// setter (webaudio's node classes, 24 KB at the speed tier).
+// A held function's copy is its calls' alone: what the open body calls is copied for it only where it hands
+// on what its value's callers handed it and the copy's calls tell (above), not because it reaches it. Made a
+// root of the host's world, a held function took what it reaches with it, every function the module also
+// calls copied for it (`$host`), and one whose value no code it cannot see calls (`Gain`, held for its
+// prototype) kept an open body no caller the summary walks reached once its calls by name went to the copy:
+// the copies it called read their arguments as values of no kind, `o.ctx = c` a set by name over every
+// class with a `ctx` setter (webaudio's node classes, 24 KB at the speed tier).
 test('call boundary: a held function reaching what the module calls copies nothing on its account', () => {
   const src = `class Port { constructor(n) { this.n = n; this.c = null } set ctx(c) { this.c = c } get ctx() { return this.c } }
 class Bus { constructor() { this.c = null; this.k = 2 } set ctx(c) { this.c = c } get ctx() { return this.c } }
@@ -939,11 +949,11 @@ const attach = (o, c) => { o.ctx = c; return o }
 class Gain { constructor(c, g) { this.g = g; this.port = attach(new Port(1), c) } }
 const mark = (p) => { p.tag = 1 }
 for (const C of [Gain]) mark(C.prototype)
-const level = (c, g) => attach(new Port(g), c).ctx.sr * g
+const level = (c, g) => attach(new Port(2), { sr: 3 }).ctx.sr * g + c.sr
 export const keep = [level]
 export const run = () => { const c = { sr: 4 }; const b = attach(new Bus(), c); return new Gain(c, 0.5).g + b.ctx.sr + b.k + level(c, 2) }
 export const through = () => keep[0]({ sr: 'x' }, 3) + ':' + keep[0]({ y: 1, sr: 5 }, '2') + ':' + keep[0]({ sr: 2 }, 1.5)`
-  const fns =(wat) => [...String(wat).replace(/[-]/g, '.').matchAll(/\n {2}\(func \$([^\s)]+)/g)].map(m => m[1])
+  const fns = (wat) => [...String(wat).replace(/[\uE000-\uF8FF]/g, '.').matchAll(/\n {2}\(func \$([^\s)]+)/g)].map(m => m[1])
   // (each function as written, nothing spliced or merged: the copies stand as made)
   const asMade = fns(compile(src, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } }))
   is(asMade.filter(n => /\$host\b/.test(n)).join(' '), '', 'no function is copied for the held functions\' world')
