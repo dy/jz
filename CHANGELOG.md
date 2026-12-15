@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A conditional update a loop's own steps decide (an oscillator's `if (ph >= 1) ph -= 1`, a triangle's turn, a bounce, a counter's reset) is a predicted branch: 0.6 to 0.9 of Node's time on an M4, where it ran 2 to 3.8 times it.
+- A phase a loop wraps by a remainder (`ph = (ph + inc) % 1`, `pos = (pos + step) % 4096`, `((ph + inc) % 1 + 1) % 1`) takes two compares: 0.84 ns a round on x64 where it took 4.6 to 9.3.
+- An integer state a loop carries from a parameter (`s = (s + K) | 0`, a hash under `>>> 0`, a generator's words) runs in an integer register: up to 18 times faster.
+- `(s * 1103515245 + 12345) % 2147483648` in numbers: 13 ns a draw where it took 103.
+- A module of more than 128 globals is smaller: webaudio by 13 KB, stdlib-special by 12 KB at the speed tier.
+- A call through a member that holds a function, `f.call(recv(), …)` or a destructuring assignment, written as another call's only argument, is that one argument: `use(api.g(3, 2))` handed `use` the receiver.
+- A destructuring assignment used as a value in an arrow's expression body compiles: `(x) => ([p, q] = [x, x + 1]).length`.
 - A class hierarchy nothing holds as a value compiles to direct calls: a base with a static and one derived class is 18 functions and 5,371 bytes at level 2, where it was 99 and 28,349.
 - `Number(s)`, `parseFloat(s)` and `JSON.parse(s)` read a decimal of up to 19 significant digits as the nearest double: `Number("9007199254740995.0")` was 9007199254740994. A longer one stays within one ulp.
 - `Number("0x…")`, `"0o…"` and `"0b…"` are rounded once: `Number("0x324011267255697400")` was 926953717051010000000.

@@ -3070,3 +3070,63 @@ digits), num/bytes.mjs (the four string-to-number programs' bytes), rec/rec.mjs 
 rec/w.mjs and v.mjs (a function held as a value), rec/mix.mjs (a counter through a mixer deciding a
 flip, a count, a value; a Weyl generator's Monte Carlo), num/ptime.mjs (the time of reading number
 text, by level, against Node). S/del/probesum.py reads a bench-probe log into one line a case.
+
+## Branches of the land-4 landing (2026-12-15)
+
+```
+6d1c39793 land4    the landed head: nineteen commits, four pieces, two fixes and the landing check's budgets. rt1 (a test a loop's own steps
+                   decide is a branch; an agent's two commits and the integrator's two), gs1 (a
+                   module's globals in the order of their use past 128), cw1 (a word a loop carries
+                   from an entry of any kind in an integer register, and the copy kept for a carried
+                   conversion alone), sb1 (a float remainder a loop writes back to a name its dividend
+                   adds as two compares; integers from 2^53 to 2^64 through the integer remainder;
+                   bench/choice.mjs; bench/_loops/phase.mjs), hc1 (one argument a rewrite makes a
+                   sequence is one argument; an expression body that declares is a block). The five
+                   branches and their worktrees are deleted, and probe/x/rt1, probe/x/sb1, probe/x/land4,
+                   probe/x/hv1 on origin.
+73e869250 hv1      on `eb8e26ca8`, an agent's five commits (brief T/msg/brief-hv1.md): a function held as
+                   a value keeps its direct calls and its typed parameters (func-exports.js `isOpen`,
+                   narrow/param-abi.js `splitHostWorld` rooted at held functions too). NOT verified by
+                   the integrator. The agent's own figures: held against not held 1.04 to 1.13 at level
+                   2 where main is 11.5 times; core 8,246 pass; test:self 89 pass; the corpus hash 8
+                   of 278 moved, all at the speed tier and five of them larger (watr 20,938 bytes,
+                   webaudio 25,499, jessie 5,377, stdlib-dists 6,356, threecull 378), level 2 larger
+                   too (webaudio 25,402, watr 12,349). Owed before it lands: a rebase, the hash, each
+                   test with its part out, the whole core, the eight cases timed on x64, and a
+                   judgment of what the bytes buy.
+6cb277fb9 nf2-exact  kept for the owner, as the land-nf3 record has it.
+          vac1     waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next, in order: `hv1`, verified or cut back; the bench gate under an hour (T/msg/brief-gate.md:
+main's bench run 49391544504 at `eb8e26ca8` was still running two and three quarter hours after its
+push) and then the reference run, owed for 1.1.0; the wrap through a temporary and a slot, and `%=` beside
+`= … %` (one lowering); a sum under a modulus as words (the plan's copy and the optimizer's are
+two mechanisms for one thing); a seed that is no word; the number reader slower at `'speed'` than
+at level 2. Then the list of the land-nf1 record: the builtin callee's spelling, the join of an
+int and a boolean (T/msg/brief-b1.md), the wasm class on x64.
+
+For the owner to rule, unchanged: the number reader within one ulp past 19 digits (branch
+`nf2-exact` has the exact one, 860 bytes a program); whether every program keeps `_clear()`'s
+undo log.
+
+The rules this landing sharpened. A tree is not edited while a hash or a battery runs on it: the
+integrator edited `sb1` under its hash and the hash was thrown away. A rewrite that reaches every
+program is timed on what it should leave alone before it is called a gain: the wrap's first rule
+fired on each element of the data and doubled a loop it had no business in. A bonus in a
+threshold is tested against the suite's "no copy here" tests before the stack is assembled: the
+first form of the carried word's bonus was red on three of them in the stack's core. And a
+miscompile found in passing is traced to its class before it is fixed: the held call's bare
+sequence was one of three producers of the same wrong answer, two of them older than the first.
+And a listing step's result is read where it is written: the integrator read the tree's state
+before the listings had run, took it for clean, and ran the whole core, the landing check and the
+self-compile gate on a head whose fix had cost a held call its splice, which the data-forms
+listing had said an hour earlier.
+
+The harnesses added: T/adv/rec/word.mjs (carried words against Node), dsp.mjs (DSP kernels against
+Node, with the wraps), wloop.mjs, corpus.mjs (programs whose loop listings moved, timed);
+S/sb1/remfuzz.mjs (992,264 remainders against Node), seq.mjs, seq2.mjs, strcall.mjs, strcall2.mjs
+(a sequence as a call's one argument, from each rewrite that makes one), seq3.mjs and seq4.mjs (a
+destructuring assignment as a value); S/cw1/u.mjs (7,200 cells of carried words at every level).
+The scratch directory does not outlive the session: the probes worth keeping are the test's rows.
