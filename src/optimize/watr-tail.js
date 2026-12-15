@@ -28,7 +28,7 @@ import { selectBits } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
 import { unrollRounds } from './unroll-rounds.js'
-import { packPairs } from './pack-pairs.js'
+import { packOperands, packPairs } from './pack-pairs.js'
 import { hoistVectorConsts } from './vectorize/hoist-consts.js'
 import { packRawLanes } from './vectorize/pack-raw.js'
 import { truncChoice } from './trunc-choice.js'
@@ -794,6 +794,8 @@ export const TAIL = [
   ['pointerExits', (t) => { t.time('pointerExits', () => pointerExits(t.m)) }],
   ['jumpPointers', (t) => { t.time('jumpPointers', () => jumpPointers(t.m)) }],
   ['unrollRounds', (t) => { t.time('unrollRounds', () => unrollRounds(t.m)) }],
+  // (the operands of a sum written out over adjacent Numbers, a round's among them: the lanes of one vector)
+  ['packOperands', (t, cfg, x) => { if (!x.noSimd) t.time('packOperands', () => packOperands(t.m)) }],
   // (what the laps left: a wrap they declined, a step of more than one, the loop as written beside them; after the
   // rounds, which take a pass that is statements and no test)
   ['branchWraps', (t) => { t.time('branchWraps', () => branchWraps(t.m)) }],

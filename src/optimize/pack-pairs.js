@@ -40,6 +40,25 @@
  *   - the vector form is at least SAVED operators fewer, a local's vector counted at its cost
  *     less the scalar tree it replaces.
  *
+ * The operands of one statement's arithmetic pack the same way where nothing is stored
+ * (`packOperands`, after the rounds: a round reads its arrays off a pointer at each copy's offset).
+ * A sum written out over adjacent elements, `x[i] * y[i] + x[i + 1] * y[i + 1] + …` (a dot
+ * product unrolled by hand, as the BLAS loops are), keeps the order of its additions at
+ * JavaScript's floats; its products, two by two, are one multiply of two wide reads, each product
+ * read from its lane. (A square, `x[i] * x[i]`, reads its element once into a local and is no such
+ * operand.) rustc's build of such a loop does so, and stdlib's ddot at JavaScript's
+ * floats stood at 1.26 of its time on Zen 5 for want of it; on an M4 the loop runs in 0.83 of
+ * its own time before. Two operands are taken where
+ *   - they are the operands of one operator, or an operator's right operand and the right operand
+ *     of its left (`(s + a) + b`): the first is computed before the second either way;
+ *   - they write nothing and call nothing and are one operator over the two lanes, SAVED
+ *     operators fewer with the second lane's read counted (the first lane is the vector's low
+ *     half, no instruction);
+ *   - outside a loop, their slots are read as one by the rule of the stores above; inside one,
+ *     only where no store of the loop is of their slots' kind of memory. A store there may be any
+ *     round's: a recurrence `y[i] = c[0] * y[i - 2] + c[1] * y[i - 1]` reads the two slots the
+ *     last two rounds stored a Number each, and a wide read of them waits for both to retire.
+ *
  * The same bits in each lane as the two statements computed: every lane operator is its scalar
  * (a NaN's payload apart, which arithmetic leaves to the engine). Where the second value's read
  * traps the first store has not happened either (memory after a trap, optimize/rules.js
@@ -47,12 +66,11 @@
  *
  * @module optimize/pack-pairs
  */
-import { addressOf, mayAlias } from './address.js'
-import { HEADER, quietScalar } from './op-sets.js'
+import { addressOf, marksMeet, mayAlias } from './address.js'
+import { HEADER, LISTS, quietScalar } from './op-sets.js'
 
 const isArr = Array.isArray
 export const SAVED = 2
-const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
 const LANE = {
   'f64.add': 'f64x2.add', 'f64.sub': 'f64x2.sub', 'f64.mul': 'f64x2.mul', 'f64.div': 'f64x2.div',
   'f64.neg': 'f64x2.neg', 'f64.abs': 'f64x2.abs', 'f64.sqrt': 'f64x2.sqrt', 'f64.min': 'f64x2.min', 'f64.max': 'f64x2.max',
@@ -147,6 +165,27 @@ const pair = (s1, s2, before, at) => {
   return ['v128.store', ...low.slice(1, low.length - 1), value]
 }
 
+/** The operands of statement `n`'s arithmetic that are one tree over two lanes, read from the
+ *  lanes of one vector `local()` names. `wide(x)`: whether the two slots at access `x` may be
+ *  read as one. */
+const lanes = (n, wide, local) => {
+  if (!isArr(n) || LISTS.has(n[0])) return
+  for (let i = 1; i < n.length; i++) lanes(n[i], wide, local)
+  if (!LANE[n[0]] || n.length !== 3) return
+  const b = n[2], left = n[1], holders = [[n, 1]]
+  if (isArr(left) && LANE[left[0]] && left.length === 3) holders.push([left, 2])
+  for (const [h, k] of holders) {
+    const a = h[k]
+    if (!isArr(a) || !isArr(b) || a[0] !== b[0] || !LANE[a[0]] || !quietScalar(a) || !quietScalar(b)) continue
+    const v = pack(a, b, wide)
+    if (v[0] !== LANE[a[0]] || work(v) + 1 + SAVED > work(a) + work(b)) continue
+    const name = local()
+    h[k] = ['f64x2.extract_lane', 0, ['local.tee', name, v]]
+    n[2] = ['f64x2.extract_lane', 1, ['local.get', name]]
+    return
+  }
+}
+
 /** What statements `list[from..to)` write: the locals they set, the slots they store (null where
  *  one is no known slot, or they call or set a global). */
 const writes = (list, from, to) => {
@@ -238,5 +277,28 @@ export function packPairs(module) {
     }
   }
   for (const fn of module) if (isArr(fn) && fn[0] === 'func') { const locals = vectorLocals(fn); walk(fn, locals); locals.declare() }
+  return module
+}
+
+/** Pack the operand pairs of every statement of every function of `module`. */
+export function packOperands(module) {
+  if (!isArr(module)) return module
+  const walk = (n, local, round) => {
+    if (!isArr(n)) return
+    // what a loop's rounds store, read before a statement of it is packed
+    if (n[0] === 'loop') round = { stored: writes(n, 1, n.length) }
+    for (let i = 1; i < n.length; i++) walk(n[i], local, round)
+    if (!LISTS.has(n[0])) return
+    // the list's stores narrower than a vector, as they are met
+    const before = []
+    const wide = round
+      ? (x) => !!round.stored && !round.stored.slots.some(st => marksMeet(x.mem, st.mem))
+      : (x) => !before.some(st => mayAlias({ ...x, bytes: 16 }, st))
+    for (let i = 1; i < n.length; i++) {
+      lanes(n[i], wide, local)
+      for (const st of stores(n[i])) { const x = addressOf(st); if (x) before.push(x) }
+    }
+  }
+  for (const fn of module) if (isArr(fn) && fn[0] === 'func') { const locals = vectorLocals(fn); walk(fn, locals.local, null); locals.declare() }
   return module
 }
