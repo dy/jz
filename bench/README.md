@@ -211,8 +211,9 @@ case (the committed evidence, perf-fuzz, the examples, the floatbeats, the ecosy
 and merge-tooling tests, native lowering and the lane smokes); and a corpus job, the
 corpus-wide assertions (the size geomean, each wasm rival's coverage, the required
 rivals, the speed geomeans) over the rows every case part leaves. The self-compile
-case's part builds it at the size tier and does not time it (`GATE_UNTIMED`): its jz
-lane builds the compiler for over an hour and no assertion of the gate reads its row.
+case's gate part builds it at the size tier and does not time it (`GATE_UNTIMED`): its
+jz lane builds the compiler for over an hour and no assertion of the gate reads its
+row, so its timing stays the reference run's.
 `npm run test:bench` runs all of it in one process.
 
 Scheduled and dispatched runs measure every lane of every case. No GitHub-hosted
