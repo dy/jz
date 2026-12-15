@@ -62,6 +62,13 @@
  * first, whose trees cannot move up past the writes of their own leaves. The other copy
  * keeps the full operators there: one fmin or fmax on arm64.
  *
+ * Against a bound, an operand the loop never writes (a limiter's `lo` and `hi`), one
+ * pseudo-operator is exact but where the bound is NaN or the zero the operator orders
+ * wrongly, and both are the bound's alone to say: `or(pmin(x, b), k)`, k the sign bit where b
+ * is -0 and every bit where it is NaN, and `or(andnot(pmax(x, b), z), n)`, z the sign bit where
+ * b is +0, n every bit where it is NaN. k, z and n are set once ahead of the loop (`boundsOf`):
+ * two and three instructions a lane pair where the two orders take three and five.
+ *
  * Without relaxed SIMD (the default level) there is no engine's operator to ask or to
  * test, and every tree of a round is exact by the pseudo-operators in one copy, the loop as
  * written the other. Which runs is the processor's, read once a call off the NaN a
@@ -129,12 +136,39 @@ const firstTree = (s) => {
 const chosen = (n, names) => n[0] === 'if' && isArr(n[1]) && n[1][0] === 'local.get' && n[1][1] === names.check
 /** Whether `n` holds a tree outside the copies an inner loop left. */
 const holdsTree = (n, names) => isArr(n) && !chosen(n, names) && (isTree(n) || n.some((c, i) => i > 0 && holdsTree(c, names)))
+const SIGN = ['v128.const', 'i64x2', '-9223372036854775808', '-9223372036854775808']
+/** What the short forms of `loop`'s round know of it: `still(c)`, a read of a local no statement of the
+ *  loop writes (a bound), and `mend(op, name)`, the locals that mend the pseudo-operator against that
+ *  bound, each set once ahead of the loop (`pre`). */
+const boundsOf = (loop, names) => {
+  const written = sum(loop).writes, pre = [], mends = new Map()
+  const still = (c) => isArr(c) && c[0] === 'local.get' && typeof c[1] === 'string' && !written.has(c[1]) && !names.made.has(c[1])
+  const mend = (op, name) => {
+    if (mends.has(op + name)) return mends.get(op + name)
+    const b = ['local.get', name], nan = ['f64x2.ne', b, b], m = { or: names.v128(), clear: null }
+    if (op === 'f64x2.min') pre.push(['local.set', m.or, ['v128.or', ['v128.and', b, ['i64x2.eq', b, SIGN]], nan]])
+    else {
+      m.clear = names.v128()
+      pre.push(['local.set', m.clear, ['v128.and', ['i64x2.eq', b, ['v128.const', 'i64x2', '0', '0']], SIGN]], ['local.set', m.or, nan])
+    }
+    mends.set(op + name, m)
+    return m
+  }
+  return { still, mend, pre }
+}
 /** `n` with every tree outside such copies exact by the pseudo-operators (the header): an operand that
- *  is no read of a local, or one the other operand's evaluation may write, held in a local of its own. */
-const shorten = (n, names) => {
+ *  is no read of a local, or one the other operand's evaluation may write, held in a local of its own;
+ *  against a bound of `at` (boundsOf) one pseudo-operator and the bound's mend. */
+const shorten = (n, names, at) => {
   if (!isArr(n) || chosen(n, names)) return n
-  for (let i = 1; i < n.length; i++) n[i] = shorten(n[i], names)
+  for (let i = 1; i < n.length; i++) n[i] = shorten(n[i], names, at)
   if (!isTree(n)) return n
+  const k = at.still(n[2]) ? 2 : at.still(n[1]) ? 1 : 0
+  if (k) {
+    const m = at.mend(n[0], n[k][1])
+    return n[0] === 'f64x2.min' ? ['v128.or', ['f64x2.pmin', n[3 - k], n[k]], ['local.get', m.or]]
+      : ['v128.or', ['v128.andnot', ['f64x2.pmax', n[3 - k], n[k]], ['local.get', m.clear]], ['local.get', m.or]]
+  }
   const held = (c, other) => isArr(c) && c[0] === 'local.get' && typeof c[1] === 'string' && !sum(other).writes.size
   const A = held(n[1], n[2]) ? n[1] : ['local.tee', names.v128(), n[1]], B = held(n[2], n[1]) ? n[2] : ['local.tee', names.v128(), n[2]]
   const a = ['local.get', A[1]], b = ['local.get', B[1]]
@@ -146,12 +180,12 @@ const shorten = (n, names) => {
 
 /** `loop`, its round the statements `out`, as two copies: every tree it holds exact by the pseudo-operators
  *  where `check` holds, the full operators where not; null where it holds none. */
-const versioned = (loop, start, out, names) => {
+const versioned = (loop, start, out, names, at = boundsOf(loop, names)) => {
   if (!out.some(c => holdsTree(c, names))) return null
   const plain = relabel(clone([...loop.slice(0, start), ...out]), names.label)
   loop.length = start
-  for (const c of out) loop.push(shorten(c, names))
-  return ['if', ['local.get', names.check], ['then', loop], ['else', plain]]
+  for (const c of out) loop.push(shorten(c, names, at))
+  return ['if', ['local.get', names.check], ['then', ...at.pre, loop], ['else', plain]]
 }
 
 /** Take the trees of `loop`'s round with the relaxed operators, tested after the last one: the
@@ -161,6 +195,7 @@ function relaxLoop(loop, names, relaxed) {
   let start = typeof loop[1] === 'string' ? 2 : 1
   if (loop.slice(start).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))) return null
   if (!relaxed) return versioned(loop, start, loop.slice(start), names)
+  const at = boundsOf(loop, names)
   const trees = [], roots = new Set()   // { root, tree } in the order the round takes them
   let first = -1, pend = fresh()
   const out = []              // the round's statements, the trees taken out of them
@@ -197,7 +232,7 @@ function relaxLoop(loop, names, relaxed) {
     if (first >= 0) sum(s, pend)
   }
   // (none the round can take ahead of a test: those it holds, exact by the pseudo-operators in one copy)
-  if (!trees.length) return versioned(loop, start, out, names)
+  if (!trees.length) return versioned(loop, start, out, names, at)
 
   // (the leaves into locals that hold them through the test: the trees read locals alone)
   const seq = []              // { set, carrier, leaf } and { root, tree }, in evaluation order
@@ -278,18 +313,19 @@ function relaxLoop(loop, names, relaxed) {
   // (the round as an IEEE engine runs it, untested, its labels its own)
   const copy = relabel(clone([...loop.slice(0, start), ...out.slice(0, first), ...region, ...out.slice(first)]), names.label)
   // (the test, about five instructions and one for each tree and each leaf it sums, against what the
-  // pseudo-operators cost past the relaxed ones: two for a minimum, four for a maximum; and wherever a
-  // root is carried to the next round, whose wait is the one relaxed operator, the test beside it)
-  let mins = 0, maxes = 0
-  const count = (n) => { if (isTree(n)) { n[0] === 'f64x2.min' ? mins++ : maxes++; count(n[1]); count(n[2]) } }
+  // pseudo-operators cost past the relaxed ones: two for a minimum, four for a maximum, against a
+  // bound one and two; and wherever a root is carried to the next round, whose wait is the one
+  // relaxed operator, the test beside it)
+  let past = 0
+  const count = (n) => { if (isTree(n)) { past += (n[0] === 'f64x2.min' ? 2 : 4) >> (at.still(n[1]) || at.still(n[2]) ? 1 : 0); count(n[1]); count(n[2]) } }
   for (const e of trees) count(e.tree)
-  const pays = carried || 5 + trees.length + keys.filter(k => !covered.has(k)).length < 2 * mins + 4 * maxes
-  for (let i = 0; i < out.length; i++) out[i] = shorten(out[i], names)
+  const pays = carried || 5 + trees.length + keys.filter(k => !covered.has(k)).length < past
+  for (let i = 0; i < out.length; i++) out[i] = shorten(out[i], names, at)
   if (pays) out.splice(first, 0, ...region, test())
-  else out.splice(first, 0, ...seq.map(x => x.tree ? ['local.set', x.root, shorten(exact(x.tree), names)] : x.set).filter(Boolean))
+  else out.splice(first, 0, ...seq.map(x => x.tree ? ['local.set', x.root, shorten(exact(x.tree), names, at)] : x.set).filter(Boolean))
   loop.length = start
   loop.push(...out)
-  return ['if', ['local.get', names.check], ['then', loop], ['else', copy]]
+  return ['if', ['local.get', names.check], ['then', ...at.pre, loop], ['else', copy]]
 }
 
 const clone = (n) => isArr(n) ? n.map(clone) : n
@@ -340,21 +376,23 @@ export function relaxExtremes(ast, relaxed = true) {
     if (byIndex) continue
     const decls = []
     let id = 0
+    const made = new Set()
     const name = (type) => {
       let x = `$__rx${id++}`
       while (taken.has(x)) x = `$__rx${id++}`
       taken.add(x)
+      made.add(x)
       decls.push(['local', x, type])
       return x
     }
-    let made = 0
+    let labelled = 0
     const label = (base) => {
-      let x = `${base}_rx${made++}`
-      while (labels.has(x)) x = `${base}_rx${made++}`
+      let x = `${base}_rx${labelled++}`
+      while (labels.has(x)) x = `${base}_rx${labelled++}`
       labels.add(x)
       return x
     }
-    const names = { v128: () => name('v128'), i32: () => name('i32'), label, check: null, fix: null }
+    const names = { v128: () => name('v128'), i32: () => name('i32'), label, made, check: null, fix: null }
     names.check = name('i32')
     if (relaxed) names.fix = name('i32')
     let done = false

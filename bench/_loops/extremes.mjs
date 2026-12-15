@@ -7,12 +7,16 @@
 // The stores of Math.max, Math.min and Math.sqrt: a rectifier (`Math.max(x, 0)`, the pseudo-maximum's magnitude),
 // a clip between two literals, the larger of two arrays' elements and a root of a magnitude, each stored into a
 // float array with no canonical-NaN step (ir/sentinels.js uncanonIR).
+// A limiter between two values read from memory, bounds the loop never writes (optimize/relaxed-extremes.js
+// `boundsOf`: one pseudo-operator against each and the bound's mend), and a running peak, the maximum carried
+// from round to round.
 export default {
   n: 4096, reps: 400,
   pre: `const N = 4096
-const x = new Float64Array(N), y = new Float64Array(N), w = new Float64Array(N), z = new Float64Array(N)
+const x = new Float64Array(N), y = new Float64Array(N), w = new Float64Array(N), z = new Float64Array(N), B = new Float64Array(2)
 export let init = () => {
   let s = 1
+  B[0] = -0.25; B[1] = 0.25
   for (let i = 0; i < N; i++) { s = Math.imul(s, 1664525) + 1013904223 | 0; x[i] = s / 4294967296; y[i] = (s >> 7) / 16777216; w[i] = (s >> 3) / 268435456; z[i] = 0 }
 }`,
   kernels: {
@@ -26,5 +30,7 @@ export let init = () => {
     'the larger of two by Math.max': 'for (let i = 0; i < N; i++) z[i] = Math.max(x[i], y[i]); return z[7]',
     'the root of a magnitude': 'for (let i = 0; i < N; i++) z[i] = Math.sqrt(Math.abs(x[i])); return z[7]',
     'the range of three channels by Math.min and Math.max': 'for (let i = 0; i < N; i++) { const r = x[i], g = y[i], b = w[i]; z[i] = Math.max(r, g, b) - Math.min(r, g, b) } return z[7]',
+    'a limiter between two values': 'const lo = B[0], hi = B[1]; for (let i = 0; i < N; i++) z[i] = Math.min(Math.max(x[i], lo), hi); return z[7]',
+    'a running peak': 'let m = 0; for (let i = 0; i < N; i++) m = Math.max(m, Math.abs(x[i])); return m',
   },
 }
