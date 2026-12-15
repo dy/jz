@@ -6,6 +6,7 @@ import { matchCanonBlock, matchCanonSelect, matchIntMinMaxReduce, normTee } from
 import { CONVERT_LANES, LANE_INFO, LOAD_OPS, MINMAX_CVT, MINMAX_WIDEN, NARROW_LANES, PPC_CALL2, REDUCE_CANON, REDUCE_OP_LOOKUP, STORE_OPS, WIDEN_LOADS } from './lane-tables.js'
 import { deadTee, liftCtx, liftExprV, liftFail, refusedFor, vecState } from './lift.js'
 import { isArr } from './node-utils.js'
+import { PURE } from './hoist-splats.js'
 import { simdLoop, simdBound, stripOpen } from './scaffold.js'
 
 // ---- Reduction recognizer -------------------------------------------------
@@ -81,6 +82,92 @@ const inlineLaneTees = (stmt, outsideReads, teed) => {
   for (const [t, load] of tees) teed.set(t, load)
   const sub = (n) => !isArr(n) ? n : (n[0] === 'local.tee' || n[0] === 'local.get') && tees.has(n[1]) ? copyOf(tees.get(n[1])) : rebuilt(n, sub)
   return sub(stmt)
+}
+
+// ---- A float sum's reads at an index the data gives ----------------------------
+//
+// A term of a float sum or product may read at an index no lane load reads: `x[col[k]]`, a sparse
+// row's dot product, `x[k * k]`. Its address is register arithmetic (hoist-splats.js PURE, a
+// select) over the counter, locals the loop does not write and other reads, and writes nothing.
+// Lane L of a pass reads what trip k + L reads: a read in the address at a place affine in the
+// counter (optimize/address.js byCounter) carries its scale times L on its memarg, as the
+// emitter's `a[i + 1]` does, and the counter read elsewhere is k + L. Each element goes straight
+// into its lane (`v128.load64_lane`), lane 0's by the load that zeroes the others; the other
+// operands of the term lift as they do. The reduction holds no store, so the order of its reads
+// is no one's to see, and its trips are the loop's. Float sums and products only: their lanes
+// break the chain of adds that bounds the loop as written, where an integer's add is one cycle.
+//
+// A read whose index is not known to lie in its array is the emitter's checked read
+// (module/typedarray.js): `(block (result T) (local.set $t IDX) (local.set $ok VALID)
+// (select LOAD MISS (local.get $ok)))`, LOAD's index `(select $t 0 $ok)`. A pass takes each of
+// its lanes' indexes into a local of its own and tests every one before it adds anything: where
+// one misses, the strips stop at that pass's first trip and the loop as written runs it and the
+// rest, reading the miss as it does. Where all hit, each lane reads at its index.
+const GATHERED = new Set(['f64.add', 'f64.mul', 'f32.add', 'f32.mul'])
+// (register arithmetic and reads over the locals `free` allows)
+const pureOver = (n, free) => {
+  let ok = true
+  walkAst(n, { enter: c => {
+    if (!ok) return false
+    const op = c[0]
+    if (op === 'local.get') { if (typeof c[1] !== 'string' || !free(c[1])) ok = false; return }
+    if (!(LOAD_OPS[op] || op === 'select' || PURE.test(op))) ok = false
+  } })
+  return ok
+}
+const readsLocal = (n, name) => { let hit = false; walkAst(n, { enter: c => { if (c[0] === 'local.get' && c[1] === name) hit = true } }); return hit }
+const gatherOf = (addr, iv, writes) => readsLocal(addr, iv) && pureOver(addr, x => x === iv || !writes.has(x))
+// The emitter's checked read of the lane type at an index the data gives: its parts, else null.
+const checkedOf = (n, iv, writes, laneType) => {
+  if (n.length !== 5 || !isArr(n[1]) || n[1][0] !== 'result' || n[1][1] !== laneType) return null
+  const [, , si, sv, sel] = n
+  const set = x => isArr(x) && x[0] === 'local.set' && x.length === 3 && typeof x[1] === 'string'
+  if (!set(si) || !set(sv) || si[1] === sv[1] || !isArr(sel) || sel[0] !== 'select' || sel.length !== 4 || !isLocalGet(sel[3], sv[1])) return null
+  const t = si[1], ok = sv[1], load = sel[1], invariant = x => !writes.has(x) && x !== iv
+  if (!isArr(load) || LOAD_OPS[load[0]] !== laneType || !isArr(sel[2]) || !pureOver(sel[2], invariant)) return null
+  let clamps = 0
+  const clamp = c => isArr(c) && c[0] === 'select' && c.length === 4 && isLocalGet(c[1], t) && isI32Const(c[2]) && constNum(c[2]) === 0 && isLocalGet(c[3], ok)
+  walkAst(load, { enter: c => { if (clamp(c)) { clamps++; return false } } })
+  const other = x => x !== t && x !== ok && invariant(x)
+  const bare = (x, held) => !isArr(x) ? x : clamp(x) ? held : x.map(c => bare(c, held))
+  if (clamps !== 1 || !pureOver(bare(load, ['i32.const', 0]), other) || !gatherOf(si[2], iv, writes) || !pureOver(sv[2], x => x === t || other(x))) return null
+  return { t, idx: si[2], valid: sv[2], load, bare }
+}
+// `n` as trip k + d reads it.
+const atTrip = (n, iv, writes, d) => {
+  if (!isArr(n) || d === 0) return cloneNode(n)
+  if (n[0] === 'local.get' && n[1] === iv) return ['i32.add', cloneNode(n), ['i32.const', d]]
+  if (LOAD_OPS[n[0]]) {
+    const addr = n[n.length - 1], f = byCounter(addr, iv, writes)
+    let tee = false
+    walkAst(addr, { enter: c => { if (c[0] === 'local.tee') tee = true } })
+    if (f && f.c > 0 && !tee) {
+      const mem = n.slice(1, -1).filter(x => !(typeof x === 'string' && x.startsWith('offset=')))
+      const at = n.slice(1, -1).find(x => typeof x === 'string' && x.startsWith('offset='))
+      return [n[0], `offset=${(at ? +at.slice(7) : 0) + f.c * d}`, ...mem, cloneNode(addr)]
+    }
+  }
+  return n.map(c => atTrip(c, iv, writes, d))
+}
+// The lanes from element `d` on of the gathered read `n`: a load (`g` null), or the checked read
+// `g` (checkedOf), whose lane L reads at the index the local `${g.name}_${d + L}` holds.
+const gatheredLanes = (n, g, iv, writes, lanes, bytes, d) => {
+  const load = g ? g.load : n, bits = bytes * 8, mem = load.slice(1, -1)
+  const at = (e) => g ? g.bare(load[load.length - 1], ['local.get', `${g.name}_${e}`]) : atTrip(load[load.length - 1], iv, writes, e)
+  let v = [`v128.load${bits}_zero`, ...mem, at(d)]
+  for (let L = 1; L < lanes; L++) v = [`v128.load${bits}_lane`, ...mem, L, at(d + L), v]
+  return v
+}
+// A checked read's indexes for the `n` elements of a pass, each in its local, and the test they
+// all hit.
+const checkLanes = (g, iv, writes, n) => {
+  const sets = [], hit = []
+  for (let e = 0; e < n; e++) {
+    const name = `${g.name}_${e}`, own = (x) => !isArr(x) ? x : isLocalGet(x, g.t) ? ['local.get', name] : x.map(own)
+    sets.push(['local.set', name, atTrip(g.idx, iv, writes, e)])
+    hit.push(own(g.valid))
+  }
+  return { sets, hit, decls: sets.map(x => ['local', x[1], 'i32']) }
 }
 
 export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
@@ -371,10 +458,14 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
     const stride = LANE_INFO[laneType].stride
     const addrLocals = new Map()
     const offsetTees = new Map()
+    // (a float sum's reads at an index the data gives, each packed a lane at a time: gatherOf, checkedOf)
+    const gathers = new Map(), gathering = !widen && GATHERED.has(opName) && bl.dir !== -1
     let loadCount = 0, sawWidenF32 = false
     function scanExpr(node) {
       if (!isArr(node)) return true
       const op = node[0]
+      const checked = op === 'block' && gathering ? checkedOf(node, incVar, bl.writes, laneType) : null
+      if (checked) { gathers.set(node, { ...checked, name: `$__gk${freshIdRef.next++}` }); loadCount++; return true }
       if (LOAD_OPS[op]) {
         // f32→f64 widening reduction (`s += f32arr[i]`, acc f64): liftExprV promotes
         // the f32.load to f64x2.promote_low_f32x4, so accept it under an f64 lane and
@@ -387,6 +478,7 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
         // a constant element offset (`a[i + 3]`) rides the memarg, `offset=12`: the lane
         // address is the operand after it, and the lift keeps the memarg on the vector load
         const m = matchLaneAddr(typeof node[1] === 'string' && node[1].startsWith('offset=') ? node[2] : node[1], incVar, addrLocals, offsetTees)
+        if (!m && gathering && gatherOf(node[node.length - 1], incVar, bl.writes)) { gathers.set(node, null); loadCount++; return true }
         if (!m) return false
         if ((1 << m.strideLog2) !== (widenF32 ? 4 : stride)) return false
         if (m.teeName) addrLocals.set(m.teeName, { strideLog2: m.strideLog2, base: m.base })
@@ -409,8 +501,9 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
 
     // Classify locals referenced in EXPR. Anything not the induction var or an
     // address-tee is invariant (we forbade local.set/tee in scanExpr).
+    // (a gathered read's own locals are its lanes', gatheredLanes)
     const referenced = new Set()
-    walkAst(exprNode, { enter: n => { if (n[0] === 'local.get' && typeof n[1] === 'string') referenced.add(n[1]) } })
+    walkAst(exprNode, { enter: n => { if (gathers.has(n)) return false; if (n[0] === 'local.get' && typeof n[1] === 'string') referenced.add(n[1]) } })
     const localKind = new Map()
     for (const name of referenced) {
       if (name === incVar) continue
@@ -423,17 +516,22 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
     for (const name of addrLocals.keys()) localKind.set(name, 'addr')
     for (const name of offsetTees.keys()) localKind.set(name, 'addr')
 
-    const ctx = liftCtx(laneType, incVar, localKind, freshIdRef, fnLocals)
-
-    const liftedExpr = liftExprV(exprNode, ctx)
+    // (the lanes from element `d` on: a gathered read's lanes are its own, the rest as lifted)
+    const liftAt = (d) => {
+      const ctx = liftCtx(laneType, incVar, localKind, freshIdRef, fnLocals)
+      if (gathers.size) ctx.held = new Map([...gathers].map(([n, g]) => [n, gatheredLanes(n, g, incVar, bl.writes, LANE_INFO[laneType].lanes, stride, d)]))
+      const v = liftExprV(exprNode, ctx)
+      return ctx.fail || ctx.newLanedLocals.size > 0 || ctx.extraLocals.length > 0 ? null : v
+    }
+    const liftedExpr = liftAt(0)
     // liftExprV's contract is "null ⟺ ctx.fail"; under self-compile (jz.wasm) it can diverge and
     // return null WITHOUT the flag, which would otherwise splice a literal `null` operand into the
     // emitted `(<reduce>.add acc null)` — invalid wasm ("not enough arguments on the stack"). Treat
     // a null lift as a bail (the loop stays scalar — correct, just unvectorized on that leg).
-    if (ctx.fail || liftedExpr == null) return null
-    if (ctx.newLanedLocals.size > 0 || ctx.extraLocals.length > 0) return null
+    if (liftedExpr == null) return null
 
-    return { reduceEntry, opName, accName, canonC, laneType, liftedExpr, widen, sawWidenF32, mergeOp: mergeOp ?? opName, counted }
+    return { reduceEntry, opName, accName, canonC, laneType, liftedExpr, widen, sawWidenF32, mergeOp: mergeOp ?? opName, counted, at: gathers.size ? liftAt : null,
+      checks: [...gathers.values()].filter(g => g).map(g => (n) => checkLanes(g, incVar, bl.writes, n)) }
   }
 }
 
@@ -460,7 +558,9 @@ function reduceWrapper(bl, freshIdRef, multiAcc, found) {
   const guarded = parts.some(p => p.guarded)
   const simdBoundName = `$__simd_bound${id}`
   const boundExpr = bl.boundLocal ? ['local.get', bl.boundLocal] : bl.bound
-  const loopBody = parts.flatMap(p => p.accumulate)
+  // (a pass's checked reads first, each lane's index in its local, and the strips stop where one misses)
+  const hit = parts.flatMap(p => p.checked.hit)
+  const loopBody = [...parts.flatMap(p => p.checked.sets), ...hit.length ? [['br_if', `$__simd_brk${id}`, ['i32.eqz', hit.reduce((a, b) => ['i32.and', a, b])]]] : [], ...parts.flatMap(p => p.accumulate)]
   loopBody.push(['local.set', incVar, ['i32.add', ['local.get', incVar], ['i32.const', step]]])
   const simdBlock = simdLoop(id, incVar, simdBoundName, loopBody, bl.dir)
   // Span-aligned SIMD bound: stop while a full `lanes`-wide load stays in
@@ -487,7 +587,7 @@ function reduceWrapper(bl, freshIdRef, multiAcc, found) {
   const open = stripOpen(incVar, simdBoundName, bl.dir, step)
   const core = guarded ? [['if', parts.reduce((c, p) => p.exact ? ['i32.and', c, exactly(p.exact)] : c, open), ['then', ...prefix]]] : prefix
   const wrapper = ['block', ...bl.preamble.map(cloneNode), boundSetup, ...core, bl.blockNode]
-  return { wrapper, newLocalDecls: [['local', simdBoundName, 'i32'], ...parts.flatMap(p => p.decls)], reductions: new Set(found.map(m => m.accName)) }
+  return { wrapper, newLocalDecls: [['local', simdBoundName, 'i32'], ...parts.flatMap(p => [...p.decls, ...p.checked.decls])], reductions: new Set(found.map(m => m.accName)) }
 }
 
 // One reduction's part of the strips: its accumulators' start, what a round adds to them, their
@@ -544,7 +644,8 @@ function reducePart(m, freshIdRef, multiAcc) {
       ? ['v128.load', `offset=${+node[1].slice(7) + off}`, ...node.slice(2)]
       : ['v128.load', ['i32.add', node[1], ['i32.const', off]]])
     : node.map(c => offsetLoads(c, off))
-  const accOperandFor = (k) => extended(k === 0 ? accumOperand : offsetLoads(normTee(accumOperand), k * laneBytes))
+  // (a gathered read's lanes are lifted for the elements accumulator k reads, m.at)
+  const accOperandFor = (k) => extended(k === 0 ? accumOperand : offsetLoads(normTee(m.at ? m.at(k * lanes) : accumOperand), k * laneBytes))
 
   const initAcc = []
   for (let k = 0; k < NACC; k++) initAcc.push(['local.set', accK(k), [accSplat, reduceEntry.constNode ?? reduceEntry.identity]])
@@ -618,7 +719,9 @@ function reducePart(m, freshIdRef, multiAcc) {
     ...extraDecls,
   ]
   const exact = widen?.wide != null ? { acc: accName, most: widen.most } : null
-  return { id, step: lanes * NACC, guarded: !!(reduceEntry.accI32 || reduceEntry.accF64 || exact), exact, initAcc, accumulate, combineAccs, mergeStmts, decls }
+  const checked = { sets: [], hit: [], decls: [] }
+  for (const c of m.checks ?? []) { const x = c(lanes * NACC); checked.sets.push(...x.sets); checked.hit.push(...x.hit); checked.decls.push(...x.decls) }
+  return { id, step: lanes * NACC, guarded: !!(reduceEntry.accI32 || reduceEntry.accF64 || exact), exact, initAcc, accumulate, combineAccs, mergeStmts, decls, checked }
 }
 
 // Bit-exact f64 map-reduce (the direct-summation n-body force loop). A loop that

@@ -1439,6 +1439,41 @@ test('SIMD - a reduction over elements at an offset from the counter', () => {
   }
 })
 
+// A float sum whose term reads at an index the data gives (`val[k] * x[col[k]]`, a sparse row's
+// dot product) runs in lanes where a float sum may add in another order: each gathered element
+// loads into its lane, the rest of the term lifts as it does (reduce.js gatherOf). A read whose
+// index may miss is the emitter's checked read: a pass tests every lane's index before it adds,
+// and where one misses, the loop as written runs from that pass's first trip (checkedOf).
+test('SIMD - a float sum of reads at an index the data gives runs in lanes', () => {
+  // (the row bounds and the columns lie in their arrays: every read is proved)
+  const proved = `const dot = (ptr, col, val, x, y, rows) => { for (let r = 0; r < rows; r++) { let s = 0; const end = ptr[r + 1]; for (let k = ptr[r]; k < end; k++) s += val[k] * x[col[k]]; y[r] = s } }
+    export let run = (n) => { const rows = 9, ptr = new Int32Array(rows + 1), col = new Int32Array(256), val = new Float64Array(256), x = new Float64Array(16), y = new Float64Array(rows)
+      for (let r = 0; r <= rows; r++) ptr[r] = (r * n) & 255
+      for (let k = 0; k < 256; k++) { col[k] = (k * 7) & 15; val[k] = (k % 9) - 4 + 0.25 } for (let i = 0; i < 16; i++) x[i] = i * 0.5 - 3
+      dot(ptr, col, val, x, y, rows); let t = 0; for (let r = 0; r < rows; r++) t = t * 1.5 + y[r]; return t }`
+  // (x shorter than a column the caller writes: a row that reads past it sums to NaN; the rows count from bit 0)
+  const checked = `const dot = (ptr, col, val, x, y, rows) => { for (let r = 0; r < rows; r++) { let s = 0; const end = ptr[r + 1]; for (let k = ptr[r]; k < end; k++) s += val[k] * x[col[k]]; y[r] = s } }
+    export let run = (n, m, miss) => { const rows = 7, ptr = new Int32Array(rows + 1), col = new Int32Array(n), val = new Float64Array(n), x = new Float64Array(m), y = new Float64Array(rows)
+      for (let r = 0; r <= rows; r++) ptr[r] = (r * n / rows) | 0
+      for (let k = 0; k < n; k++) { col[k] = (k * 7) % m; val[k] = (k % 9) - 4 + 0.25 } for (let i = 0; i < m; i++) x[i] = i * 0.5 - 3
+      if (miss >= 0 && miss < n) col[miss] = m + (miss & 3) * 1000
+      if (miss < 0 && -miss < n) col[-miss] = -5
+      dot(ptr, col, val, x, y, rows); let t = 0, nans = 0; for (let r = 0; r < rows; r++) { if (y[r] !== y[r]) nans += 1 << r; else t = t * 1.5 + y[r] } return t + nans * 1e6 }`
+  const want = [oracle(proved).run, oracle(checked).run]
+  for (const optimize of new Set([...levels(0, 2, 3), 'speed', ...levels({ level: 'speed', relaxedFloat: false })])) {
+    const [p, c] = [proved, checked].map(src => jz(src, { optimize }).exports.run)
+    for (let n = 0; n <= 21; n++) is(p(n), want[0](n), `proved, run(${n}) at ${JSON.stringify(optimize)}`)
+    for (const n of [0, 5, 16, 17, 40, 100]) for (const m of [1, 3, 16]) for (const miss of [-3, -20, 0, 1, 7, 8, 9, 15, 30, 99, 1000])
+      is(c(n, m, miss), want[1](n, m, miss), `checked, run(${n}, ${m}, ${miss}) at ${JSON.stringify(optimize)}`)
+  }
+  if (onKernel()) return
+  for (const [name, src] of [['proved', proved], ['checked', checked]]) {
+    ok(compile(src, { optimize: 'speed', wat: true }).includes('v128.load64_lane'), `${name}: the gathered elements load into their lanes at speed`)
+    ok(!compile(src, { optimize: { level: 'speed', relaxedFloat: false }, wat: true }).includes('v128.load64_lane'), `${name}: not where a float result is JavaScript's`)
+    ok(!compile(src, { optimize: 2, wat: true }).includes('v128.load64_lane'), `${name}: not at the default level`)
+  }
+})
+
 // ECMAScript ToInt32 has no SIMD-lane form (WASM SIMD's only float→int lanes —
 // i32x4.trunc_sat_f32x4_*/f64x2_*_zero — SATURATE out-of-range magnitudes,
 // they don't wrap mod 2^32 like ToInt32), so a Float32Array/Float64Array
