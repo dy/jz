@@ -81,8 +81,8 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
     ok(names.includes('core-invariants') && !names.includes('core-opt3'), `battery ${args.join(' ')}: ${names.join(', ')}`)
   }
   ok(battery([]).includes('integration-invariants') && !battery([]).includes('integration-opt3'), 'the full battery runs integration at level 3 armed only')
-  is(battery(['landing']), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-bytes'],
-    'the landing check: the listings, lint, the file audit, the quick tier at the default level and at level 3 armed, the change\'s own files under the levels and under WASI, the bench bytes')
+  is(battery(['landing']), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-base', 'bench-bytes'],
+    'the landing check: the listings, lint, the file audit, the quick tier at the default level and at level 3 armed, the change\'s own files under the levels and under WASI, the base\'s bench bytes, the bench bytes')
   // the legs' names, the keys of test/native-costs.json
   is([...matrixTasks(), invariantTask()].map(t => legOf(t.env)), ['default', 'opt0', 'opt3', 'wasi', 'opt3-invariants'])
   is(legOf({ JZ_TEST_OPTIMIZE: '0', JZ_TEST_HOST: 'wasi', JZ_TEST_SWEEP: '1' }), 'opt0-wasi-sweep')
@@ -99,8 +99,10 @@ test('landing check: a leg runs again in a copy of a commit\'s tree, its node_mo
   const logDir = mkdtempSync(join(tmpdir(), 'jz-tree-test-'))
   try {
     const probe = "const fs = require('fs'); fs.accessSync('package.json'); fs.accessSync('node_modules/tst'); if (fs.existsSync('.git')) process.exit(3)"
-    const [r, bad] = await runOnTree([{ name: 'probe', args: ['-e', probe] }, { name: 'bad', args: ['-e', 'process.exit(2)'] }], sha, { root, logDir, timeout: 60_000 })
-    is([r.code, bad.code], [0, 2], 'the commit\'s files, the checkout\'s modules, no repository')
+    // (the bench-bytes leg names its base by a ref: it failed in the copy, and the leg stayed held to the record)
+    const ref = `const r = require('child_process').spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }); process.exit(r.stdout.trim() === '${sha}' ? 0 : 4)`
+    const [r, bad, asks] = await runOnTree([{ name: 'probe', args: ['-e', probe] }, { name: 'bad', args: ['-e', 'process.exit(2)'] }, { name: 'asks', args: ['-e', ref] }], sha, { root, logDir, timeout: 60_000 })
+    is([r.code, bad.code, asks.code], [0, 2, 0], 'the commit\'s files, the checkout\'s modules, no repository, a ref answered by the checkout\'s')
     is([r.cpu, bad.cpu], [null, null], 'an untimed task, a failed one: no CPU seconds')
   } finally { rmSync(logDir, { recursive: true, force: true }) }
 })
@@ -149,15 +151,17 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
     is(landingRecord(record, [...passed, { name: 'z', wall: 1, ...leg }], { ...at4, measured: 'm' }), { landing: record, refused: ['z'] }, `refused: ${JSON.stringify(leg)}`)
   // the listings run first and a tree they move is not checked; the quick tier at the default level
   // and at level 3 armed; the change's own files under the sweep of levels, with no budget; the
-  // bench bytes read against the base. The battery's legs are CI's.
+  // base's bench bytes, with none either; the bench bytes read against them. The battery's legs are CI's.
   const tasks = landingTasks({ base: 'b' }), by = Object.fromEntries(tasks.map(t => [t.name, t]))
-  is(tasks.map(t => t.name), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-bytes'])
+  is(tasks.map(t => t.name), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-base', 'bench-bytes'])
+  // the base's hashes are a leg no budget holds: the leg a budget holds does the same work on a base it meets first
+  is([by['bench-base'].args, by['bench-base'].free, by['bench-bytes'].free], [['scripts/bench-bytes.mjs', '--base=b', '--base-rows'], true, undefined])
   is(tasks.filter(t => t.refuses).map(t => t.name), ['listings'])
   is([by.quick.args, by['quick-invariants'].args], [['test/index.js', '--suite=quick'], ['test/index.js', '--suite=quick']])
   is([by.quick.env.JZ_TEST_OPTIMIZE, by['quick-invariants'].env.JZ_TEST_OPTIMIZE, by['quick-invariants'].env.JZ_DEBUG_INVARIANTS], [undefined, '3', '1'])
   is([by.touched.args, by.touched.env.JZ_TEST_SWEEP, by['bench-bytes'].args], [['test/index.js', '--touched=b'], '1', ['scripts/bench-bytes.mjs', '--base=b']])
   is([by['touched-wasi'].args, by['touched-wasi'].env.JZ_TEST_HOST, by['touched-wasi'].env.JZ_TEST_SWEEP], [['test/index.js', '--touched=b'], 'wasi', undefined])
-  is(tasks.filter(t => t.free).map(t => t.name), ['touched', 'touched-wasi'])
+  is(tasks.filter(t => t.free).map(t => t.name), ['touched', 'touched-wasi', 'bench-base'])
   // the bench bytes read against the base: a moved case, a case that no longer compiles, a new one
   const corpus = o => new Map(Object.entries(o).map(([id, [size, speed]]) => [id, { id, size, speed }]))
   is(compareRows(corpus({ a: ['10:x', '20:y'], b: ['5:p', '6:q'], c: ['7:r', '8:s'] }), corpus({ a: ['10:x', '20:y'], b: ['4:p2', '6:q2'], c: ['7:r', 'ERR boom'], d: ['1:n', '2:m'] })), {

@@ -5,7 +5,9 @@
 // a landing reads here, case by case, before the bench workflow times it: a byte that moves
 // where the change meant none to is the first sign of a pass that does more than it says
 // (land-g's plasma lost a lift that only CI's integration suite showed). The base's hashes
-// are kept in the temporary directory by commit, so landings on one base compute them once.
+// are kept in the temporary directory by commit, so landings on one base compute them once:
+// `--base-rows` computes them alone, the landing check's leg before this one, so that this
+// one's work is the same on a base it meets first and on one it has met.
 // Exits 1 when a case the base compiles fails to compile here, or a case's size tier is no
 // smaller than AssemblyScript's (past its band, where it has an exception); a moved byte is a report.
 // And each case of this tree is run once at the size tier, at level 2 and at the speed tier
@@ -14,6 +16,7 @@
 // (land-c90: a dictionary allocated an object, which the speed tier's inliner happened to hide).
 //
 //   node scripts/bench-bytes.mjs [--base=<ref>] [--cases=a,b]   the report (--cases: those alone, the base not cached)
+//   node scripts/bench-bytes.mjs --base-rows [--base=<ref>]     the base's hashes into the cache, nothing else
 //   node scripts/bench-bytes.mjs --hash <root> <case>...        one JSON line a case (a worker)
 import { readdirSync, existsSync, readFileSync, writeFileSync, mkdtempSync, realpathSync, symlinkSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -75,10 +78,11 @@ const git = (...a) => {
   return r.stdout.trim()
 }
 
+const baseRef = () => args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
 // The base commit's rows: from the cache, else hashed in a copy of its tree.
 async function baseRows(ref) {
   const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-bytes-${sha}.jsonl`)
-  if (existsSync(cache) && !only) return { sha, rows: new Map(readFileSync(cache, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(r => [r.id, r])) }
+  if (existsSync(cache) && !only) return { sha, cached: true, rows: new Map(readFileSync(cache, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(r => [r.id, r])) }
   // (at its real path: bench/_lib/compile.js swaps the bench library into a case's module graph by its own real
   // path and the graph holds each file by the path it was entered through, so under a linked path, as the
   // system's temporary directory is on macOS, the swap misses and a case with a graph compiles to other bytes)
@@ -142,8 +146,12 @@ export function tiersApart(here) {
 }
 
 if (args[0] === '--hash' || args[0] === '--hash-run') await hash(args[1], args.slice(2), args[0] === '--hash-run')
-else if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const ref = args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
+else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--base-rows')) {
+  const ref = baseRef(), t0 = performance.now()
+  const { sha, rows, cached } = await baseRows(ref)
+  console.log(`bench base ${sha.slice(0, 9)} (${ref}): ${rows.size} cases, ${cached ? 'hashed before' : `hashed in ${Math.round((performance.now() - t0) / 1000)} s`}`)
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const ref = baseRef()
   const t0 = performance.now()
   const { sha, rows: base } = await baseRows(ref), here = await corpus(root, 'head', true)
   const { moved, broken, sum, lines } = compareRows(base, here)

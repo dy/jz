@@ -158,7 +158,10 @@ export const extendedTasks = ({ armed = false } = {}) => [
 // leg never compiles at, where land-c18's two faults were), the test files the change touches
 // under the sweep of levels and under WASI (`free`: their work is the change's, no budget holds
 // it; land-c50's new test was red on CI's WASI leg alone, where a helper of the runtime's has
-// another body), and the bench corpus's bytes against the base's (scripts/bench-bytes.mjs).
+// another body), and the bench corpus's bytes against the base's (scripts/bench-bytes.mjs): the
+// base's hashed in a leg of its own with no budget (`bench-base`: the work of the first check
+// on a base and none after, which read as 1,534 and 1,697 CPU s of a budget of 1,111 on
+// two landings), so the leg a budget holds does the same work on every run.
 // The battery is CI's, on every push to any branch: the core on its four legs, the generated
 // suite, integration, the fuzz (test.yml), test262 (test262.yml), the self-hosted build and
 // suite (self-compile.yml), the examples' timing (examples-perf.yml). Main moves on this check
@@ -173,6 +176,7 @@ export const landingTasks = ({ base = 'main' } = {}) => [
   { name: 'quick-invariants', args: ['test/index.js', '--suite=quick'], env: legEnv({ JZ_TEST_OPTIMIZE: '3', JZ_DEBUG_INVARIANTS: '1' }) },
   { name: 'touched', args: ['test/index.js', `--touched=${base}`], env: legEnv({ JZ_TEST_SWEEP: '1' }), free: true, report: /^touched: / },
   { name: 'touched-wasi', args: ['test/index.js', `--touched=${base}`], env: legEnv({ JZ_TEST_HOST: 'wasi' }), free: true, report: /^touched: / },
+  { name: 'bench-base', args: ['scripts/bench-bytes.mjs', `--base=${base}`, '--base-rows'], env: legEnv(), free: true, report: /^bench base / },
   { name: 'bench-bytes', args: ['scripts/bench-bytes.mjs', `--base=${base}`], env: legEnv(), report: /^bench bytes against/ },
 ]
 // A task run under the POSIX `time -p`, which writes the CPU seconds of the task and every
@@ -225,15 +229,17 @@ export function landingVerdict(legs, record = {}, { jobs, sample } = {}) {
 }
 // The tasks run in a copy of the tree of commit `sha` (git archive, the checkout's
 // node_modules linked in), one at a time, the copy removed after: battery.mjs runs a leg over
-// its budget again on the base's tree. Each result carries its log's CPU seconds (a `timed`
-// task's), null where the task failed or left none.
+// its budget again on the base's tree. The copy holds no repository and a task's git is
+// answered by the checkout's (`GIT_DIR`): the bench-bytes leg names its base by a ref. Each
+// result carries its log's CPU seconds (a `timed` task's), null where the task failed or left none.
 export async function runOnTree(tasks, sha, { root, logDir, timeout }) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'jz-tree-'))
   try {
     const tar = spawnSync('sh', ['-c', 'git archive "$1" | tar -x -C "$2"', 'sh', sha, dir], { cwd: root, encoding: 'utf8' })
     if (tar.status !== 0) throw new Error(`git archive ${sha}: ${tar.stderr.trim()}`)
     symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'))
-    const results = await runTasks(tasks, { logDir, timeout, cwd: dir })
+    const repo = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+    const results = await runTasks(tasks.map(t => ({ ...t, env: { ...t.env, GIT_DIR: repo } })), { logDir, timeout, cwd: dir })
     return results.map(r => ({ ...r, cpu: !r.code && r.log ? cpuSeconds(readFileSync(r.log, 'utf8')) : null }))
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
