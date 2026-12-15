@@ -9,6 +9,7 @@ import { T } from '../src/ast.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { selectArms } from '../src/optimize/select-arms.js'
+import { selectBits } from '../src/optimize/select-bits.js'
 import { maskOperands } from '../src/optimize/mask-operands.js'
 import { searchLoops } from '../src/optimize/search-loops.js'
 import { leadGathers } from '../src/optimize/lead-gathers.js'
@@ -120,6 +121,75 @@ test('selectBits: a clamp against bounds its loop never writes keeps its float s
   })
   ok(plain >= 2, `the two clamps keep their float selects (${plain})`)
   ok(pmin >= 1, `the running minimum is a pseudo-minimum (${pmin})`)
+})
+
+// A choice on the path one round of a loop hands the next keeps its float select: its value
+// comes back to its own operands by a local the loop writes, so the bits' two transfers
+// between register files would stand on the path every round waits for. Measured
+// (bench/choice.mjs, the carried rows, ns a round, select then bits): a hold whose test rarely
+// holds 1.63 and 2.77 on an EPYC 9V74, 2.20 and 3.60 on a Neoverse, 2.79 and 5.38 on an M1;
+// only a test that holds half the time on x64 pays for the transfers. A choice that feeds a
+// sum takes the bits as before: the sum's path does not run through it.
+test('selectBits: a choice a loop carries to its next round keeps its float select', () => {
+  const head = `const v = new Float64Array(64), h = new Int32Array(64)
+    let s = 0x2545f491 | 0
+    for (let i = 0; i < 64; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; h[i] = s; v[i] = (s & 4095) / 512 - 4 }
+    v[3] = NaN; v[7] = -0
+    `
+  // [the loop, whether its choice takes the bits]
+  const K = {
+    'a peak hold': ['let p = 0; for (let k = 0; k < n; k++) { const x = Math.abs(v[k & 63]); p = x > p ? x : p * 0.9995 } return p', false],
+    'an envelope follower': ['let e = 0; for (let k = 0; k < n; k++) { const x = Math.abs(v[k & 63]); e += (x > e ? 0.1 : 0.001) * (x - e) } return e', false],
+    'a sign a bit flips': ['let x = 0.5, a = 0; for (let k = 0; k < n; k++) { x = (h[k & 63] & 1) === 0 ? x : -x; a += x } return a', false],
+    'a hold through a temporary': ['let p = 0; for (let k = 0; k < n; k++) { const x = Math.abs(v[k & 63]); const t = x > p ? x : p * 0.5; p = t + 0.25 } return p', false],
+    'a choice that feeds a sum': ['let a = 0; for (let k = 0; k < n; k++) { const x = v[k & 63], y = v[(k + 7) & 63]; a += x > y ? x - y : y * 0.5 } return a', true],
+  }
+  for (const [name, [loop, takesBits]] of Object.entries(K)) {
+    const src = `export let f = (n) => { ${head}${loop} }`
+    const host = oracle(src).f
+    for (const optimize of ownedLevels('speed', 2)) { const f = run(src, { optimize }).f; for (const n of [0, 1, 7, 64, 500]) is(f(n), host(n), `${name}: O${optimize} n=${n}`) }
+    if (onKernel()) continue
+    const ast = parseWat(compile(src, { wat: true, optimize: 'speed' }))
+    let bits = 0, plain = 0
+    walk(ast, n => {
+      if (n[0] === 'f64.reinterpret_i64' && Array.isArray(n[1]) && n[1][0] === 'select') bits++
+      else if (n[0] === 'select' && !(Array.isArray(n[1]) && n[1][0] === 'i64.reinterpret_f64') && Array.isArray(n[1]) && /^(f64\.|local\.|global\.)/.test(n[1][0])) plain++
+    })
+    if (takesBits) ok(bits >= 1, `${name}: takes the bits (${bits})`)
+    else { is(bits, 0, `${name}: no select of bits`); ok(plain >= 1, `${name}: a float select (${plain})`) }
+  }
+})
+
+// The path is followed in the order the round runs: the optimizer hands one name to several
+// values, and a name the round writes again before the choice reads it carries nothing (a noise
+// function's sign by a hash bit, read as carried by its names alone, ran 1.9 times its time on
+// an EPYC 9V74).
+test('selectBits: a name written again with another value is no path to the next round', () => {
+  const load = '(f64.load (i32.shl (local.get $i) (i32.const 3)))'
+  const choice = '(local.set $b (select (local.get $a) (f64.neg (local.get $a)) (i32.and (i32.load (local.get $i)) (i32.const 1))))'
+  const sum = '(local.set $s (f64.add (local.get $s) (local.get $b)))', keep = '(local.set $a (local.get $b))'
+  const odd = '(i32.and (local.get $i) (i32.const 2))', step = '(i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n))'
+  // [the round, whether its choice takes the bits]
+  const K = {
+    'the name read as the last round left it': [`${choice} ${sum} ${keep}`, false],
+    'the name written afresh before the choice': [`(local.set $a ${load}) ${choice} ${sum} ${keep}`, true],
+    'written afresh after it on every path': [`${choice} ${sum} ${keep} (local.set $a ${load})`, true],
+    'kept on one arm of a test': [`${choice} ${sum} (if ${odd} (then ${keep}) (else (local.set $a ${load})))`, false],
+    'kept past a branch out of a block': [`(block $out ${choice} ${sum} (br_if $out ${odd}) ${keep}) (local.set $s (f64.add (local.get $s) (local.get $a)))`, false],
+    'let go past a branch out of a block': [`(block $out ${choice} ${sum} ${keep} (br_if $out ${odd}) (local.set $a ${load})) (local.set $a ${load})`, true],
+    'kept at an early turn of the loop': [`${choice} ${sum} ${keep} (br_if $l (i32.and ${odd} ${step})) (local.set $a ${load})`, false],
+    'kept through another name': [`${choice} (local.set $s (local.get $b)) (local.set $a ${load}) (local.set $a (f64.mul (local.get $s) (local.get $a)))`, false],
+    'kept by a loop inside': [`${choice} (local.set $j (i32.const 0)) (loop $in (local.set $a (f64.add (local.get $a) (local.get $b))) (br_if $in (i32.lt_u (local.tee $j (i32.add (local.get $j) (i32.const 1))) (i32.const 3))))`, false],
+    'the condition reading it': [`(local.set $a ${load}) (local.set $b (select (local.get $a) (f64.neg (local.get $a)) (f64.lt (local.get $s) (local.get $a)))) ${sum}`, false],
+  }
+  for (const [name, [round, takesBits]] of Object.entries(K)) {
+    const ast = parseWat(`(module (memory 1) (func $f (param $n i32) (result f64) (local $i i32) (local $j i32) (local $a f64) (local $b f64) (local $s f64)
+      (loop $l ${round} (br_if $l ${step})) (local.get $s)))`)
+    selectBits(ast)
+    let bits = 0, plain = 0
+    walk(ast, n => { if (n[0] === 'f64.reinterpret_i64' && Array.isArray(n[1]) && n[1][0] === 'select') bits++; else if (n[0] === 'select' && Array.isArray(n[1]) && n[1][0] !== 'i64.reinterpret_f64') plain++ })
+    is([bits, plain], takesBits ? [1, 0] : [0, 1], name)
+  }
 })
 
 // A choice between the two operands of its own order test is their pseudo-minimum or

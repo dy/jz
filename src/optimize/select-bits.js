@@ -19,6 +19,18 @@
  * branch predicts, and costs less than the two register transfers the integer
  * move needs.
  *
+ * A choice on the path one round of a loop hands the next keeps its float select:
+ * a peak hold's `p = v > p ? v : p * k`, an envelope follower's coefficient, a sign
+ * a bit flips, any choice whose value comes back to its own operands by the locals
+ * the round's writes hand on (`carried`: followed in the order the round runs, so a
+ * name written again with another value is no path). There the two transfers stand
+ * on the path every round waits for. On arm64 the bits then lose at every rate, 1.2
+ * to 2.6 times on three cores; on x64, where the select is a branch, they lose 2.8
+ * times where the test rarely holds (a hold of slow decay: 1.06 ns a round to 2.98
+ * on an EPYC 9V45) and win 1.4 to 1.9 times where the data decides it afresh each
+ * round (a follower of fast decay, a modulator). No form is the best on both; the
+ * select's worst is the smaller (bench/choice.mjs, its carried rows).
+ *
  * A choice between the two operands of its own order test (`d < m ? d : m`, a
  * running minimum, a nearest feature point, `a > b ? a : b`) is the SIMD
  * pseudo-minimum or pseudo-maximum of those operands, whose definition is that
@@ -85,6 +97,105 @@ const writtenIn = (loop, memo) => {
   let set = memo.get(loop)
   if (!set) memo.set(loop, set = localsWritten(loop))
   return set
+}
+
+/**
+ * Whether `sel`'s value comes back to its own operands by the next round of `loop`, the
+ * innermost loop about it.
+ *
+ * The body is walked in the order it runs, over the locals that hold a value computed from
+ * `sel` (`held`): a write holds one where its value is computed from `sel` or reads such a local,
+ * and lets go of it otherwise (the optimizer hands one name to several values: followed by name
+ * alone, a noise function's sign by a hash bit read as carried, and ran 1.9 times its time on an
+ * EPYC 9V74). The arms of a test join, a loop inside runs until its start stands still, and what is
+ * held at each branch back to `loop` is held at the next round's start. Carried where an operand
+ * or the condition of `sel` reads a held local at such a start. A load's value follows its
+ * address; a stored value is no path (it waits for the store), nor is a global.
+ */
+const HEADS = new Set(['result', 'param', 'type'])
+const labelOf = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
+const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
+const carried = (sel, loop) => {
+  const top = loop && labelOf(loop)
+  if (!top) return false
+  let held = null, hit = false
+  const exits = new Map()
+  // two sets joined (null: nothing reaches there)
+  const join = (a, b) => { if (!a) return b ? new Set(b) : null; if (b) for (const x of b) a.add(x); return a }
+  const leave = (l) => { if (held) exits.set(l, join(exits.get(l) ?? null, held)) }
+  // a labelled node's statements run, then what its branches carried joined to what falls out of it
+  const scoped = (n, run) => {
+    const l = labelOf(n), outer = l ? exits.get(l) : null
+    if (l) exits.delete(l)
+    const t = run()
+    if (!l) return t
+    const back = exits.get(l) ?? null
+    if (outer) exits.set(l, outer); else exits.delete(l)
+    return [t, back]
+  }
+  // the statements of a list in turn; its value is its last one's
+  const run = (n, from) => { let t = false; for (let i = from; i < n.length; i++) if (isArr(n[i]) && !HEADS.has(n[i][0])) t = val(n[i]); return t }
+  // whether `n`'s value is computed from `sel`, its writes taken as they run
+  const val = (n) => {
+    if (!held) return false
+    const op = n[0]
+    if (op === 'local.get') return held.has(n[1])
+    if (op === 'local.set' || op === 'local.tee') {
+      const t = isArr(n[2]) && val(n[2])
+      if (held) { if (t) held.add(n[1]); else held.delete(n[1]) }
+      return t
+    }
+    if (op === 'block') {
+      const r = scoped(n, () => run(n, 1))
+      if (!isArr(r)) return r
+      held = join(held, r[1])
+      return r[0]
+    }
+    if (op === 'loop') {
+      let start = new Set(held), t = false
+      for (;;) {
+        held = new Set(start)
+        const r = scoped(n, () => run(n, 1)), back = isArr(r) ? r[1] : null
+        t = isArr(r) ? r[0] : r
+        const next = join(new Set(start), back)
+        if (next.size === start.size) break
+        start = next
+      }
+      return t
+    }
+    if (op === 'if') {
+      let i = 1
+      while (i < n.length && (!isArr(n[i]) || HEADS.has(n[i][0]))) i++
+      let t = isArr(n[i]) && val(n[i])
+      const r = scoped(n, () => {
+        const before = held ? new Set(held) : null
+        const a = isArr(n[i + 1]) && run(n[i + 1], 1), then = held
+        held = before
+        const b = isArr(n[i + 2]) && run(n[i + 2], 1)
+        held = join(then, held)
+        return a || b
+      })
+      if (isArr(r)) { held = join(held, r[1]); t = t || r[0] } else t = t || r
+      return t
+    }
+    let t = false
+    for (let i = 1; i < n.length; i++) if (isArr(n[i])) t = val(n[i]) || t
+    if (op === 'br') { leave(n[1]); held = null; return false }
+    if (op === 'br_if') { leave(n[1]); return false }
+    if (op === 'br_table') { for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') leave(n[i]); held = null; return false }
+    if (LEAVES.has(op)) { held = null; return false }
+    if (n === sel) { if (t) hit = true; return true }
+    return t
+  }
+  let start = new Set()
+  for (;;) {
+    held = new Set(start)
+    exits.clear()
+    run(loop, 1)
+    const next = join(new Set(start), exits.get(top) ?? null)
+    if (hit || next.size === start.size) return hit
+    start = next
+  }
 }
 
 // a read of a local, or a tee of one: the local, else null
@@ -283,11 +394,12 @@ export function selectBits(ast, { simd = true } = {}) {
         if (!t) continue
         const pm = simd ? pseudoMinMax(c[at], c[at + 1], c[at + 2], t) : null
         if (pm) { n[i] = pm; continue }
+        if (carried(c, loop)) continue
         const [w, toBits, fromBits] = BITS[t]
         n[i] = [fromBits, ['select', ...(typed ? [['result', w]] : []), [toBits, c[at]], [toBits, c[at + 1]], c[at + 2]]]
       }
     }
-    visit(fn)
+    visit(fn, null)
   }
   return ast
 }
