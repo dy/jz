@@ -39,7 +39,8 @@ import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
-import { CMP_SET, belowDivisorRem, boolEagerBody, copyReceiverFacts, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames } from './shared.js'
+import { CMP_SET, belowDivisorRem, boolEagerBody, copyReceiverFacts, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames, wrapsOf } from './shared.js'
+import { withInitializerScope } from '../flow-state.js'
 import { K, NUMBER, hasTag, isNullable, orAbsent, valOf, core as summaryCore, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { flatStoredValue } from '../../bridge.js'
@@ -1121,7 +1122,8 @@ export function emitDecl(...inits) {
         ctx.func.declInit = Array.isArray(init) ? init : null
         // (an arrow that names its own binding reads the closure it runs as, compile/analyze-scans.js)
         ctx.func.arrowBinding = Array.isArray(init) && init[0] === '=>' ? name : null
-        val = tagged && hasAmbiguousBoolMerge(init) ? emitIdentitySafe(init) : emit(init)
+        // (a value the round hands to a name the loop carries wraps it as the write would: emit/shared.js wrapsOf)
+        val = withInitializerScope(null, wrapsOf(name, init), () => tagged && hasAmbiguousBoolMerge(init) ? emitIdentitySafe(init) : emit(init))
         ctx.func.declInit = null
       }
     }

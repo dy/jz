@@ -219,10 +219,29 @@ const adds = (e, name, out) => {
   out.push(e[1])
   return true
 }
+// A name the round declares and hands to a carried name as the one read of it (`const next = (ph + inc) % 1;
+// ph = next`) is that name's next value: its initializer wraps the carried name as the write would.
+// (`seen`: the name's occurrences, its declaration's and the handing's, two where nothing else reads it)
+const handedTo = (body, name) => {
+  let to = null, seen = 0
+  const walk = (n) => {
+    if (n === name) { seen++; return }
+    if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
+    if (n[0] === '=' && n.length === 3 && n[2] === name && typeof n[1] === 'string' && n[1] !== name) to = to === null ? n[1] : undefined
+    for (let i = 1; i < n.length; i++) walk(n[i])
+  }
+  walk(body)
+  return seen === 2 && typeof to === 'string' ? to : null
+}
 export const wrapsOf = (name, val) => {
   if (typeof name !== 'string' || !Array.isArray(val) || val[0] !== '%' && val[0] !== '+' && val[0] !== '-' && val[0] !== '()') return null
+  const loop = ctx.func.stack.findLastIndex(f => f.loop)
+  if (loop < 0) return null
+  const body = ctx.func.stack[loop].bodyNode
+  const declared = (x) => some(body, n => (n[0] === 'let' || n[0] === 'const') && n.some(d => d === x || Array.isArray(d) && d[0] === '=' && d[1] === x))
+  const target = declared(name) ? handedTo(body, name) : name
+  if (target == null || target !== name && declared(target)) return null
   const out = []
-  adds(val, name, out)
-  const loop = out.length ? ctx.func.stack.findLastIndex(f => f.loop) : -1
-  return loop >= 0 && !some(ctx.func.stack[loop].bodyNode, n => (n[0] === 'let' || n[0] === 'const') && n.some(d => d === name || Array.isArray(d) && d[0] === '=' && d[1] === name)) ? out : null
+  adds(val, target, out)
+  return out.length ? out : null
 }

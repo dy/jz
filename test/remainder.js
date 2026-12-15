@@ -444,9 +444,12 @@ test('remainder: a Number a loop carries through a remainder by a constant is a 
 // division, or the truncation and the sign's copy, stood on the path the phase carries from round to
 // round: 12.7 and 20.9 ms for 2.4 million rounds on an Apple M4 Max where Node ran 10.4, and 2.0 and 1.8
 // as compares. A remainder of what the data holds keeps its form: no branch to miss, and its lanes
-// (`v % 1` over data in -3..3 ran 0.56 ms as the form and 1.07 under the compares).
+// (`v % 1` over data in -3..3 ran 0.56 ms as the form and 1.07 under the compares). A name the round
+// declares and hands to the carried one as its one read (`const next = (ph + inc) % 1; ph = next`) is the
+// same write: 14.6 ms for those 2.4 million rounds as the form, 2.1 as compares.
 const WRAPS = {
   phase: 'ph = (ph + inc) % 1',
+  handed: 'const next = (ph + inc) % 1; ph = next',
   table: 'ph = (ph + inc) % 4096',
   odd: 'ph = (inc + ph - 0) % 441',
   stepped: 'ph += inc; ph = ph % 1',
