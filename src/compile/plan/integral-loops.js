@@ -218,7 +218,7 @@ import { SOURCE_FULL, kernelLoop } from '../../growth.js'
 import { occursOutside } from './counted-loops.js'
 import { closureCensus } from '../loop-model.js'
 import { isExported } from '../func-exports.js'
-import { constIntExpr, forCounterRange, intExprRange, int32 } from '../../static.js'
+import { constIntExpr, forCounterRange, intExprRange, int32, nameShift } from '../../static.js'
 import { normalTest } from '../../normalize.js'
 import { isExactDivision, markExactDivisions, scanIntervalIdx } from '../../type/interval-proof.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
@@ -1081,18 +1081,25 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const entryWords = entryNames?.filter(x => !int32Held(x)) ?? []
       const entryOk = entryNames != null && entryWords.every(x => outerOk(x) && !loopWrites.has(x) && mayBeNumber(x))
       const entryRange = e => intExprRange(e, x => entryNames.includes(x) ? [I32_MIN, I32_MAX] : null)
-      const range = entryOk ? forCounterRange(loop[1], [comparison, counter, bound], loop[3], counter, entryRange) : null
+      // A counter tested at a literal offset (`i + 1 < n`) or stepped by more than one (`i += 2`)
+      // passes the bound by the offset and the step's excess: the guard holds the bound that much
+      // inside the word, so the counter and its tested sum stay int32s of the copy.
+      const test = loop[2][1], shift = nameShift(test, counter)
+      const cond = [comparison, test, bound]
+      const range0 = entryOk && shift != null ? forCounterRange(loop[1], cond, loop[3], counter, entryRange) : null
+      const past = !range0 ? 0 : up ? Math.max(range0.test[1], range0.test[1] + shift) - I32_MAX : I32_MIN - Math.min(range0.test[0], range0.test[0] + shift)
+      const min = -2147483648 - Math.min(0, adjust) + (!up && past > 0 ? past : 0), max = 2147483647 - Math.max(0, adjust) - (up && past > 0 ? past : 0)
+      const range = past > 0 ? forCounterRange(loop[1], cond, loop[3], counter, e => e === bound ? [min + adjust, max + adjust] : entryRange(e)) : range0
+      const fits = range && Math.min(range.test[0], range.test[0] + shift) >= I32_MIN && Math.max(range.test[1], range.test[1] + shift) <= I32_MAX
       const values = bodyWrites.get(n)
       const knownBound = intExprRange(n) ?? (!params.has(n) && values?.length === 1 && !isReassigned(body, n) ? intExprRange(values[0]) : null)
       const alreadyBounded = knownBound && forCounterRange(loop[1], loop[2], loop[3], counter, e => e === n ? knownBound : intExprRange(e), loop[4])
       const terms = stableTerms(n)
-      if (loop[2][1] === counter && terms &&
-          !captured.has(counter) && !writesIn(loop[4]).has(counter) &&
-          range && range.test[0] >= -2147483648 && range.test[1] <= 2147483647 &&
+      if (terms && !captured.has(counter) && !writesIn(loop[4]).has(counter) && fits &&
           !alreadyBounded && !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))
-        counterBound = { name: n, terms, bound, comparison, testAt: 2, min: -2147483648 - Math.min(0, adjust), max: 2147483647 - Math.max(0, adjust), entryWords,
-          // (the trips: a literal start, a unit step up, a Number's `++i`: src/normalize.js)
-          trip: up && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0]) ? { n, adj: inclusive ? 1 : 0, entry: init[1] } : null }
+        counterBound = { name: n, terms, bound, comparison, testAt: 2, min, max, entryWords,
+          // (the trips: a literal start, a unit step up, a Number's `++i`: src/normalize.js; the counter itself tested)
+          trip: up && shift === 0 && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0]) ? { n, adj: inclusive ? 1 : 0, entry: init[1] } : null }
     }
     // A while counter has an observable entry outside the loop. Capture its
     // word only behind the same exact-entry guard, then reserve room for every

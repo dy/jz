@@ -426,6 +426,49 @@ test('integral loops: a counter bounded by a float of unknown integrality counts
   ok(inner.some(l => !/trunc_sat/.test(l) && !/f64\.convert_i32_s/.test(l)), 'a copy of the correlation indexes by an int32 counter')
 })
 
+// A counter tested at a literal offset (`i + 1 < n`, a pair's or a lag's) or stepped by
+// more than one (`i += 2`) passes the bound by the offset and the step's excess: the
+// guard holds the bound that much inside the word, and the copy counts in an int32.
+test('integral loops: a counter tested at an offset or stepped by more than one counts in an int32 copy', () => {
+  const src = `export let pairs = (n) => { const x = new Float64Array(n > 0 && n < 64 ? n : 8), y = new Float64Array(x.length)
+      for (let i = 0; i < x.length; i++) x[i] = i * 0.5 - 1
+      for (let i = 0; i + 1 < n; i += 2) y[i] = Math.sqrt(x[i] * x[i] + x[i + 1] * x[i + 1])
+      let s = 0; for (let i = 0; i < y.length; i++) s += y[i] * (i + 1); return s }
+    export let quads = (n) => { const x = new Float64Array(n > 0 && n < 64 ? n : 8), y = new Float64Array(x.length)
+      for (let i = 0; i < x.length; i++) x[i] = i * 0.25
+      for (let i = 0; i + 3 < n; i += 4) { const ar = x[i], ai = x[i + 1], br = x[i + 2], bi = x[i + 3]; y[i] = ar * br - ai * bi; y[i + 1] = ar * bi + ai * br }
+      let s = 0; for (let i = 0; i < y.length; i++) s += y[i] * (i + 1); return s }
+    export let lag = (n) => { let out = []; for (let i = 2147483640; i + 3 < n; i++) { out.push(i); if (out.length === 4) break } return out }
+    export let stride = (n) => { let out = []; for (let i = 2147483640; i + 1 < n; i += 3) { out.push(i); if (out.length === 4) break } return out }
+    export let upto = (n) => { let out = []; for (let i = 2147483641; i + 2 <= n; i += 2) { out.push(i); if (out.length === 4) break } return out }
+    export let down = (n) => { let out = []; for (let i = -2147483640; i - 3 > n; i -= 3) { out.push(i); if (out.length === 4) break } return out }
+    export let before = (n) => { let out = []; for (let i = 0; i - 2 < n; i += 5) { out.push(i); if (out.length === 4) break } return out }`
+  const js = oracle(src)
+  let at2
+  for (const optimize of levels(0, 1, 2, 3, 'size')) {
+    const built = jzWat(src, { optimize }), m = built.exports
+    if (optimize === 2) at2 = built
+    for (const n of [0, 1, 2, 7, 7.5, 8, 9.25, 16, -0, -1, NaN, -Infinity, 63])
+      for (const name of ['pairs', 'quads', 'before']) is(m[name](n), js[name](n), `${name}(${n}) at ${optimize}`)
+    for (const n of [2147483643, 2147483644, 2147483645.5, 2147483647, 2147483648, 2147483649, 2147483650, 4294967296, NaN, Infinity, 0])
+      for (const name of ['lag', 'stride', 'upto']) is(m[name](n), js[name](n), `${name}(${n}) at ${optimize}`)
+    for (const n of [-2147483643, -2147483644.5, -2147483646, -2147483648, -2147483649, -2147483652, -4294967296, NaN, -Infinity, 0])
+      is(m.down(n), js.down(n), `down(${n}) at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const text = at2 ? at2.wat : wat(src, { optimize: 2 })
+  const loops = []
+  for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 1)) {
+    let depth = 0, end = at
+    do { const c = text[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth && end < text.length)
+    loops.push(text.slice(at, end))
+  }
+  const inner = (op) => loops.filter(l => !/\(loop/.test(l.slice(5)) && l.includes(op))
+  const words = (l) => !/trunc_sat|f64\.lt|f64\.ge|reinterpret_f64/.test(l)
+  ok(inner('f64.sqrt').some(words), 'a copy of the pair loop counts and indexes in words')
+  ok(inner('f64.sub').some(l => /f64\.store offset=8/.test(l) && words(l)), 'a copy of the four-wide loop counts and indexes in words')
+})
+
 // A copy declares the words it names anew inside its own block, so no guard of an
 // enclosing loop reads one.
 test('integral loops: a guard reads no word a copy inside it declared', () => {
