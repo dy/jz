@@ -165,35 +165,48 @@ export function provablyDiffer(idx, idx2, F, scope) {
   return false
 }
 
-// The field reads a statement evaluates before it applies any operation: the
+// The field reads a statement evaluates before anything of it can change a field: the
 // reads its first steps make, in order, of names, literals and fields (the
 // first operand of an `if`, a condition or an operator, then an operator's
 // other operands, a declaration's or an assignment's value, an element read's
-// or store's receiver and index). No store, call, conversion or throw comes
-// before them, so each is read by a `const` declared before the statement,
-// in the same order, with the value it reads in place.
+// or store's receiver and index), and the reads past an operator that runs no
+// user code (`runsUserCode`: arithmetic over Numbers converts nothing), so the
+// second term of a sum and the value of a declaration's next name are among
+// them. No store, call or conversion that runs user code comes before them, so
+// each is read by a `const` declared before the statement, in the same order,
+// with the value it reads in place. A field of a name the statement itself
+// declares is not one: the `const` would read the name ahead of its declaration.
 const LAZY_OPS = new Set(['if', '?:', '||', '&&', '??', '__eager||', '__eager&&', 'return', 'throw', 'in', 'instanceof'])
 const EAGER_OPS = new Set(['!', 'typeof', 'u-', 'u+', '~',
   '===', '!==', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>'])
-const pureHeads = (stmt) => {
-  const out = new Set()
-  // true while the statement has only read names, literals and fields
+const pureHeads = (stmt, runsUserCode) => {
+  const out = new Set(), declared = new Set()
+  // true while the statement has changed nothing: what it evaluates next is still ahead of every change
   const walk = (n) => {
     if (!isArr(n)) return true
     const op = n[0]
     if (op == null || op === 'str') return true
-    if (op === '.' && isName(n[1]) && isName(n[2])) { out.add(n); return true }
+    if (op === '.' && isName(n[1]) && isName(n[2])) { if (declared.has(n[1])) return false; out.add(n); return true }
     if (op === '()' && n.length === 2) return walk(n[1])   // a grouping
     if (op === '.') walk(n[1])
     else if (op === '[]' && n.length === 3) walk(n[1]) && walk(n[2])
-    else if (op === 'let' || op === 'const') { if (isArr(n[1]) && n[1][0] === '=' && isName(n[1][1])) walk(n[1][2]) }
+    else if (op === 'let' || op === 'const') {
+      for (let i = 1; i < n.length; i++) {
+        const d = n[i]
+        if (!isArr(d) || d[0] !== '=' || !isName(d[1]) || !walk(d[2])) break
+        declared.add(d[1])
+      }
+    }
     else if (op === '=') {
       const lhs = n[1]
       const target = isName(lhs) || isArr(lhs) && (lhs[0] === '[]' && lhs.length === 3 ? walk(lhs[1]) && walk(lhs[2]) : lhs[0] === '.' && (isName(lhs[1]) || walk(lhs[1])))
       if (target) walk(n[2])
     }
     else if (LAZY_OPS.has(op)) walk(n[1])
-    else if (EAGER_OPS.has(op)) { for (let i = 1; i < n.length; i++) if (!walk(n[i])) break }
+    else if (EAGER_OPS.has(op)) {
+      for (let i = 1; i < n.length; i++) if (!walk(n[i])) return false
+      return runsUserCode != null && !runsUserCode(n)
+    }
     return false
   }
   walk(stmt)
@@ -444,7 +457,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
     for (let si = 1; si < seq.length; si++) {
       const s = seq[si]
       if (!isArr(s)) continue
-      heads = pureHeads(s)
+      heads = pureHeads(s, runsUserCode)
       if (CONTROL.has(s[0])) {
         // `if (C) break`: C runs on every path to the next statement and the
         // arm stores nothing, so C's loads stay available (the sift loop's

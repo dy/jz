@@ -333,3 +333,42 @@ test('field cse: an element store into a method\'s typed array keeps the field r
     for (const l of inner) ok(!/f64\.load/.test(l), `the offset is read before the copy loop at ${optimize}`)
   }
 })
+
+// A statement's first reads go on past an operator that converts nothing (arithmetic over
+// Numbers runs no user code) and into the value of a declaration's next name: `const nx = p.x +
+// p.vx, ny = p.y + p.vy` reads four fields ahead of any change, so each is held for the tests
+// that read it again (a particle's bounce, `hy ? p.y : ny`, then chooses between two held
+// values). A call, a store and a conversion that runs user code end them, and a field of a name
+// the statement itself declares is read where it stands.
+const heads = `const mk = (k) => ({ x: k, y: k * 2 + 1, vx: 3 - k, vy: 0.5 * k })
+const bump = (o) => { o.y += 7; return 1 }
+export let step = (n) => { const p = mk(n); const nx = p.x + p.vx, ny = p.y + p.vy; const hx = nx > 2, hy = ny > 4; const x = hx ? p.x : nx, y = hy ? p.y : ny; return x * 100 + y }
+export let call = (n) => { const p = mk(n); const a = bump(p), b = p.y + p.y; return a * 1000 + b }
+export let store = (n) => { const p = mk(n); const a = (p.y = n + 5) + 1, b = p.y * 2 + p.y; return a * 1000 + b }
+export let own = (n) => { const p = mk(n); const q = p, t = q.x + q.x, u = q.y * q.y; return t * 100 + u }
+export let conv = (n) => { const p = mk(n); const o = { valueOf() { p.y = 40; return 2 } }; const a = o + 1, b = p.y + p.y; return a * 1000 + b }
+export let text = (n) => { const p = mk(n); const o = { toString() { p.y = 40; return 'z' } }; const a = 'k' + o, b = p.y + p.y; return a.length * 1000 + b }
+export let sum = (n) => { const p = mk(n); const s = p.x * 2 + p.y; p.x = 9; return s + p.y * 3 + p.x }
+export let joined = (n) => { const e = { type: 'a' + n, value: n }; const t = e.type + e.value, u = e.value + e.value; return t.length * 100 + u }
+export let run = (n) => { const ps = []; for (let i = 0; i < n; i++) ps.push(mk(i)); let s = 0
+  for (let i = 0; i < ps.length; i++) { const p = ps[i]; const nx = p.x + p.vx, ny = p.y + p.vy; const hx = nx > 9, hy = ny > 9; const x = hx ? p.x : nx, y = hy ? p.y : ny; s = s * 0.5 + x * 3 + y }
+  return s }`
+
+test('field cse: a statement\'s reads past an operator that converts nothing, and in a declaration\'s later names', () => agrees(heads, [[0], [1], [2], [7]], 'heads'))
+
+test('field cse: the fields of a declaration\'s later names are read once an iteration', () => {
+  if (belowOpt(2)) return
+  const text = wat(heads, { optimize: 2 })
+  const loops = []
+  for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 1)) {
+    let depth = 0, end = at
+    do { const c = text[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth && end < text.length)
+    loops.push(text.slice(at, end))
+  }
+  const inner = loops.filter(l => !/\(loop/.test(l.slice(5)) && /f64\.load offset=24/.test(l))
+  ok(inner.length > 0, 'found the loop over the particles')
+  for (const l of inner) for (const field of ['offset=8', 'offset=24']) {
+    const n = (l.match(new RegExp('f64\\.load ' + field, 'g')) || []).length
+    ok(n === 1, `one read of the field at ${field}, not ${n}`)
+  }
+})
