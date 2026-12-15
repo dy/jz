@@ -23,7 +23,7 @@
  * @module math
  */
 
-import { typed, asF64, toI32, toNumF64, temp, arrayLoop, isLit, litVal, isPureIR } from '../src/ir.js'
+import { typed, asF64, toI32, toNumF64, uncanonIR, temp, arrayLoop, isLit, litVal, isPureIR } from '../src/ir.js'
 import { emit, emitter, reg, deps, tag, wat as watRaw } from '../src/bridge.js'
 import { inc, err } from '../src/ctx.js'
 import { repOf, VAL, intCertainOf } from '../src/reps.js'
@@ -103,8 +103,7 @@ export default (ctx) => {
   // A canon'd operand feeding a math call is redundant: the callee (log/sin/exp/…)
   // propagates a non-canonical NaN identically and re-canon-izes its own result.
   // `Math.log(Math.log(x))` thus sheds the inner per-call select + f64.ne.
-  const stripCanon = (v) => (v && v.canonOf != null) ? typed(v.canonOf, 'f64') : v
-  const fn = (name, ...args) => typed(['call', `$${name}`, ...args.map(a => stripCanon(toNumF64(a, emit(a))))], 'f64')
+  const fn = (name, ...args) => typed(['call', `$${name}`, ...args.map(a => uncanonIR(toNumF64(a, emit(a))))], 'f64')
 
   // Canonicalize a possibly-NaN f64 result. A wasm arithmetic op that mints a
   // fresh NaN (f64.sqrt of a negative, f64.min/max with a NaN operand) leaves

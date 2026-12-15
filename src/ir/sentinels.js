@@ -137,6 +137,11 @@ export function canonicalNumberIR(value) {
   return out
 }
 
+/** `v` without the canonical-NaN step the emitter put on a value that may mint a NaN (`canonOf`: a minimum,
+ *  a maximum, a root, a negation): what a consumer that reads every NaN alike takes, a math call's
+ *  argument or a float slot of raw storage. */
+export const uncanonIR = (v) => v && v.canonOf != null ? typed(v.canonOf, 'f64') : v
+
 /** The value a canonicalNumberIR step normalizes, or null for any other IR. */
 export const numberOfCanonIR = (v) => Array.isArray(v) && v.numberCanonical && v[0] === 'block' && v.length === 4 &&
   v[2]?.[0] === 'local.set' && v[3]?.[0] === 'select' && v[3][3]?.[0] === 'f64.ne' ? v[2][2] : null

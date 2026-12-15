@@ -3816,13 +3816,12 @@ test('vectorize: conditional map with a pooled constant (global.get) still lifts
 })
 
 // jz wraps every NaN-producing float builtin in a per-element canonicalizing
-// `select(C, x, x≠x)`. Each lifts faithfully to `v128.bitselect(splat(C), v, v≠v)`
-// for any C, so these maps vectorize even though a raw lane op would diverge on
-// NaN bit-patterns. A float element is raw ingress to every reader, so a map that
-// stores into a float array takes no such step at all (module/typedarray.js rawFloat).
+// `select(C, x, x≠x)`, which lifts faithfully to `v128.bitselect(splat(C), v, v≠v)`
+// for any C. A store into a float array takes the value without it (module/typedarray.js rawFloat,
+// ir/sentinels.js uncanonIR): the slot holds any NaN, and a read folds it where it escapes.
 // Oracle is the exact JS result (integer-valued ⇒ no ulp drift).
 
-test('vectorize: Math.sqrt map lifts to f64x2.sqrt, its NaN stored as it is', () => {
+test('vectorize: Math.sqrt map lifts to f64x2.sqrt, stored without its canonical-NaN step', () => {
   const src = `
     export const main = () => {
       const N = 1024
@@ -3836,7 +3835,7 @@ test('vectorize: Math.sqrt map lifts to f64x2.sqrt, its NaN stored as it is', ()
   `
   // sqrt of perfect squares is exact ⇒ Σ_{0}^{1023} i
   is(runVec(src, SIMD_OPT).main(), (1023 * 1024 / 2) | 0)
-  { const w = wat(src, SIMD_OPT); ok(/f64x2\.sqrt/.test(w) && !/v128\.bitselect/.test(w), 'sqrt map → f64x2.sqrt, its NaN stored as it is') }
+  { const w = wat(src, SIMD_OPT); ok(/f64x2\.sqrt/.test(w) && !/v128\.bitselect|f64x2\.ne/.test(w), 'sqrt map → f64x2.sqrt, no NaN test on the store') }
 })
 
 test('vectorize: vectorized Math.sqrt stores NaN lanes (sqrt of negatives)', () => {
@@ -3888,7 +3887,9 @@ test('vectorize: Math.min / Math.max map with a scalar bound lift', () => {
 
 // A minimum against a literal that is no NaN is the pseudo-minimum, the literal second
 // (vectorize/lift.js pseudoOperand): Math.min's NaN and -0 rules hold lane for lane,
-// except against the literal -0 (+0 for the maximum), which keeps the full operator.
+// except against the literal -0, which keeps the full operator. The maximum against +0 (a
+// rectifier's `Math.max(x, 0)`) is the pseudo-maximum's magnitude (zeroMaxOperand): of a -0
+// the pseudo-maximum keeps the -0, and every other lane of it has no sign to lose.
 test('vectorize: a lane min/max against a literal is the pseudo-operator, exact at NaN, ±0 and ±Infinity', () => {
   const xs = [NaN, -0, 0, 1, -1, 0.5, 6, -6, Infinity, -Infinity, 1e-320, -1e-320, 2, 3]
   const map = (expr) => `export const main = (xs) => {
@@ -3900,7 +3901,8 @@ test('vectorize: a lane min/max against a literal is the pseudo-operator, exact 
   const rows = [
     ['Math.min(a[i], 1)', 'pmin'], ['Math.min(1, a[i])', 'pmin'], ['Math.min(a[i] / 6, 1)', 'pmin'],
     ['Math.max(a[i], -1)', 'pmax'], ['Math.max(-Infinity, a[i])', 'pmax'], ['Math.min(a[i], 0)', 'pmin'],
-    ['Math.max(a[i], -0)', 'pmax'], ['Math.min(a[i], -0)', 'min'], ['Math.max(a[i], 0)', 'max'],
+    ['Math.max(a[i], -0)', 'pmax'], ['Math.min(a[i], -0)', 'min'], ['Math.max(a[i], 0)', 'pmax'],
+    ['Math.max(0, a[i])', 'pmax'], ['Math.max(a[i] * 0.5 - 1, 0)', 'pmax'],
   ]
   for (const [expr, op] of rows) {
     const src = map(expr), want = oracle(src).main(xs), speedy = jzWat(src, SPEED)
@@ -3911,6 +3913,7 @@ test('vectorize: a lane min/max against a literal is the pseudo-operator, exact 
     if (onKernel()) continue
     const w = speedy.wat
     ok(new RegExp(`f64x2\\.${op}\\b`).test(w) && (op.startsWith('p') ? !/f64x2\.(min|max)\b/.test(w) : !/f64x2\.p(min|max)/.test(w)), `${expr} → f64x2.${op}`)
+    if (/Math\.max\(.*\b0\b/.test(expr) && !expr.includes('-0')) ok(/f64x2\.abs\s*\(f64x2\.pmax/.test(w), `${expr}: the magnitude of the pseudo-maximum`)
   }
 })
 
@@ -3928,7 +3931,7 @@ test('vectorize: clamp map Math.max(0, Math.min(255, a[i])) lifts both lane ops'
   `
   // clamp i∈[0,1023] to [0,255]: Σ_{0}^{255} i + 768·255
   is(runVec(src, SIMD_OPT).main(), (255 * 256 / 2 + 768 * 255) | 0)
-  { const w = wat(src, SIMD_OPT); ok(/f64x2\.pmin/.test(w) && /f64x2\.max/.test(w) && !/v128\.bitselect/.test(w), 'clamp → f64x2.pmin (255 is no NaN) under f64x2.max (the +0 the pseudo-maximum would drop), its NaN stored as it is') }
+  { const w = wat(src, SIMD_OPT); ok(/f64x2\.pmin/.test(w) && /f64x2\.abs\s*\(f64x2\.pmax/.test(w) && !/f64x2\.max\b|v128\.bitselect|f64x2\.ne/.test(w), 'clamp → f64x2.pmin (255 is no NaN) under the magnitude of f64x2.pmax (the +0 the pseudo-maximum alone would drop), no NaN test on the store') }
 })
 
 // The idiom `m=a[0]; for(i=1;…) m=Math.max(m,a[i])` starts induction at 1, so the

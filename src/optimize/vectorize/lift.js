@@ -52,6 +52,13 @@ const pseudoOperand = (simd, expr, ctx) => {
   return keeps(literalOf(expr[2], ctx)) ? 2 : keeps(literalOf(expr[1], ctx)) ? 1 : 0
 }
 
+// The maximum against the literal +0 is the one the pseudo-maximum misses: of a -0 it keeps
+// the -0 where Math.max answers +0. Every other lane of `x < 0 ? 0 : x` is +0, a positive or
+// x's NaN, so its magnitude is the maximum exactly (a NaN's sign is no part of a Number): a
+// `maxpd` and an `andpd` on x64 for f64x2.max's eight instructions. Which operand is the +0.
+const zeroMaxOperand = (simd, expr, ctx) => !PSEUDO.has(simd) || !simd.endsWith('max') ? 0
+  : Object.is(literalOf(expr[2], ctx), 0) ? 2 : Object.is(literalOf(expr[1], ctx), 0) ? 1 : 0
+
 // --why-not-simd diagnostics. `vecState.whyNotActive` is armed only for the duration of a
 // vectorizeLaneLocal call made with the flag on (cleared on exit — never leaks into
 // codegen, which never reads it). `vecState.whyNotReason` captures the FIRST (deepest) lift
@@ -1071,6 +1078,9 @@ export function liftExprV(expr, ctx) {
     // (a minimum or maximum against a literal: the pseudo-operator, the literal second)
     const lit = pseudoOperand(entry.simd, expr, ctx)
     if (lit) return [entry.simd.replace('.m', '.pm'), lit === 2 ? a : b, lit === 2 ? b : a]
+    // (a maximum against +0, a rectifier's `Math.max(x, 0)`: the pseudo-maximum's magnitude)
+    const rect = zeroMaxOperand(entry.simd, expr, ctx)
+    if (rect) return [entry.simd.slice(0, 6) + 'abs', [entry.simd.replace('.m', '.pm'), rect === 2 ? a : b, rect === 2 ? b : a]]
     return [entry.simd, a, b]
   }
 

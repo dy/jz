@@ -239,6 +239,40 @@ test('nanCanon: a store to single precision keeps its canon, a box\'s bits survi
   }
 })
 
+// A float array's slot holds any NaN, and a read folds it to the one NaN where it leaves
+// (module/typedarray.js `hitOf`): the canonical-NaN step the emitter puts on a minimum, a
+// maximum, a root or a negation guards nothing at the store (ir/sentinels.js uncanonIR), a
+// compare and a select on every element of a clip or a rectifier. What a NaN of every kind
+// leaves in the slot reads back a Number by every way of reading it.
+test('a float array stores a minimum, a maximum, a root or a negation without its canon, and every read answers a Number', () => {
+  const src = `const b = new ArrayBuffer(96), u = new BigUint64Array(b), x = new Float64Array(b)
+  const z = new Float64Array(12), w = new Float32Array(12), s = new Float64Array(12), q = new Float64Array(12)
+  export let seed = () => {
+    u[0] = 0x7FF8000000000000n; u[1] = 0xFFF8000000000000n; u[2] = 0x7FF8000200000000n; u[3] = 0x7FF8000100000000n
+    u[4] = 0xFFF8000000000001n; u[5] = 0x7FF0000000000001n; x[6] = -0; x[7] = 0; x[8] = -3; x[9] = 5; x[10] = Infinity; x[11] = -Infinity
+  }
+  export let fill = () => { for (let i = 0; i < 12; i++) { z[i] = Math.max(x[i], x[11 - i]); w[i] = Math.min(x[i], 1); s[i] = Math.sqrt(x[i]); q[i] = -x[i] } }
+  export let read = (n) => {
+    const out = []
+    for (let i = 0; i < n; i++) {
+      const v = z[i], f = w[i], r = s[i], g = q[i]
+      out.push(typeof v, v === undefined ? 'U' : v === null ? 'N' : String(v), 1 / v, typeof f, String(f), f !== f ? 1 : 0, typeof r, r === undefined ? 'U' : String(r), typeof g, String(g), 1 / g)
+    }
+    const any = [z[2], w[3], s[8], z[1], q[2], q[3]]
+    return out.join() + '|' + any.map(a => typeof a + ':' + a).join() + '|' + [...z].map(a => typeof a).join('') + '|' + Array.from(w).join() + '|' + s.join() + '|' + z.includes(NaN) + q.indexOf(3) + '|' + z.map(a => a === undefined ? 1 : 0).join('')
+  }`
+  const host = oracle(src)
+  host.seed(); host.fill()
+  const want = host.read(12)
+  for (const optimize of levels(0, 2, 3, 'speed', { level: 'speed', simd: false })) {
+    const m = run(src, { optimize })
+    m.seed(); m.fill()
+    is(m.read(12), want, `every read at ${JSON.stringify(optimize)}`)
+  }
+  if (onKernel()) return
+  for (const optimize of [2, 'speed']) ok(!/\b(f64|f64x2|f32x4)\.ne\b/.test(funcWat(compile(src, { wat: true, optimize }), 'fill')), `no NaN test on a store at ${optimize}`)
+})
+
 // An undefined test (ir/coerce.js missToNaN) whose value a comparison reads,
 // through a sum and a local: stripped; a sum that leaves keeps it, the bits exact.
 const missDist = (tail) => `(module (memory (export "memory") 1)
