@@ -643,14 +643,15 @@ export function splitHostWorld(programFacts) {
   // the calls of `name` a world's copy of it takes: the host's world's, or the module's but those of its own
   // body (a root's are the host's world's; a held function's the value's, whoever calls it through that)
   const callsIn = (name, host) => (sitesOf.get(name) ?? []).filter(cs => !cs.synthetic && hostBody(cs.callerFunc) === host && (host || cs.callerFunc?.name !== name))
-  // Where a copy tells something: a parameter of no known kind that every one of the calls hands one kind.
-  // A call that hands a value of any kind, or calls that hand two, make the copy's parameter what the
-  // body's was: `fib(x)` in an exported `f(x)` beside `fib(n - 1)` made a copy that read its `n` as
-  // before, 254 bytes more.
-  const told = (name, calls) => calls.length > 0 && unknown.get(name).some(k => {
-    const tags = new Set(calls.map(cs => { const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k]); return kd == null ? K.NONE : tagOf(kd) }))
-    return tags.size === 1 && !tags.has(K.ANY) && !tags.has(K.NONE)
-  })
+  // Where a copy tells something: a parameter of no known kind that every one of the calls hands a value of a
+  // known kind (a string at one and a number at another are the copy's to split by, narrow/specialize.js
+  // specializeValKindDichotomy, where an open function is not). One call that hands a value of any kind makes
+  // the copy's parameter what the body's was: `fib(x)` in an exported `f(x)` beside `fib(n - 1)` made a copy
+  // that read its `n` as before, 254 bytes more.
+  const told = (name, calls) => calls.length > 0 && unknown.get(name).some(k => calls.every(cs => {
+    const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
+    return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
+  }))
   // Each copy is made of its function as written, beside it; the calls are turned once all are made
   // (a copy made after would take the turned calls of the body it copies: the host's copy of a
   // helper that calls a root would call the module's copy of the root).
