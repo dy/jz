@@ -233,8 +233,12 @@ const handedTo = (body, name) => {
   walk(body)
   return seen === 2 && typeof to === 'string' ? to : null
 }
+// Whether a remainder heads the value or one of its sums: the one shape `adds` collects, tested
+// before the loop's body is walked for the names it declares.
+const remIn = (e) => Array.isArray(e) && (e[0] === '%' && e.length === 3 ||
+  (e[0] === '+' || e[0] === '-') && e.length === 3 && (remIn(e[1]) || remIn(e[2])) || e[0] === '()' && e.length === 2 && remIn(e[1]))
 export const wrapsOf = (name, val) => {
-  if (typeof name !== 'string' || !Array.isArray(val) || val[0] !== '%' && val[0] !== '+' && val[0] !== '-' && val[0] !== '()') return null
+  if (typeof name !== 'string' || !remIn(val)) return null
   const loop = ctx.func.stack.findLastIndex(f => f.loop)
   if (loop < 0) return null
   const body = ctx.func.stack[loop].bodyNode
