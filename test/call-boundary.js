@@ -531,7 +531,7 @@ test('call boundary: an export the module also calls is the host\'s, the module 
     const wat = compile(src, { wat: true }), at = wat.indexOf('(func $fib$host\n'), own = wat.slice(at, wat.indexOf('\n  (func ', at + 1))
     ok(at >= 0, 'the module calls a fib of its own')
     ok(!/reinterpret|call \$__/.test(own), `the fib the module calls is arithmetic alone: ${own.match(/reinterpret|call \$__\w+/)?.[0]}`)
-    // (a function taken as a value is open, as an export is: the value keeps the name, the module's calls
+    // (an export the module also takes as a value: the value and the host keep the name, the module's calls
     // go to a copy; and one whose body makes its parameter a number is told nothing by the module's calls)
     ok(wat.includes('(func $tri$own'), 'a function the module also takes as a value: the module calls a copy of its own')
     ok(!/\(func \$fibn\$(own|host)/.test(wat), 'so does one whose body converts its parameter')
@@ -697,9 +697,9 @@ test('call boundary: the helpers an export shares with the module are the module
       run('an export the module calls as it loads', 'mean', () => [a, 64])
     }
   }
-  // Which functions are two. A root is an open function (an export of the program's, or one taken as a
-  // value) whose callers nobody lists may hand it anything; the module's world is its own code, the
-  // open functions that are no roots, and what those call.
+  // Which functions are two. A root is an export of the program's the host may hand anything; the
+  // module's world is its own code, the exports that are no roots, a function taken as a value,
+  // and what those call.
   const two = `
     function total(v, n) { let s = 0; for (let i = 0; i < n; i++) s += v[i]; return s }
     function norm(v, n) { return total(v, n) / n + deep(v) }
@@ -730,20 +730,21 @@ test('call boundary: the helpers an export shares with the module are the module
     ok(has('total') && has('total$host') && has('norm') && has('norm$host'), 'a helper both worlds call is two, and one it calls')
     is(callsOf('norm'), 'deep$own total', 'the module\'s calls the module\'s, and its copy of a root')
     is(callsOf('norm$host'), 'deep$host total$host', 'the copy calls the copies, the host\'s world\'s copy of a root among them, and none of the module\'s')
-    // (a function taken as a value is open, as a root is: the value and the host's world keep the name, the
-    // module's calls go to its copy; one the module calls nowhere by name is one, the open function alone)
-    ok(has('sq') && has('sq$own') && !has('sq$host'), 'a function the module takes as a value and calls is open: the module calling a copy')
-    ok(has('cube') && !has('cube$own') && !has('cube$host'), 'and one the module only takes as a value is one')
+    // (a function taken as a value is the module's, a start of its world, as the root's call of it is the host's:
+    // `map` calls the value with numbers, the module calls it nowhere else by name, and the host's world calls a
+    // copy, as of any helper both reach)
+    ok(has('sq') && has('sq$host') && !has('sq$own'), 'a function the module takes as a value is the module\'s, the host\'s world calling a copy')
+    ok(has('cube') && has('cube$host'), 'and so where the module only takes it as a value, calling it nowhere by name')
     // a root the module calls: the module's calls go to a copy, an export's under another name too
     is(callsOf('run'), 'count half inner$own norm tally', 'the driver calls the module\'s functions, the export\'s copy among them')
-    is(callsOf('inner$own'), 'deep$own norm sq$own', 'the module\'s copy of the export calls the module\'s helpers, and its copies of the roots')
+    is(callsOf('inner$own'), 'deep$own norm sq', 'the module\'s copy of the export calls the module\'s helpers, and its copy of a root')
     // (a root's call of another root is the host's world's, and goes to that world's copy of it where
     // the root called has a parameter it uses as an array, or is handed a value of a known kind: the
     // root proper is then the host's call alone, whose contract the boundary settles ahead of the
     // inliners, and an array the host's world made and handed it is no cell of the host's)
-    is(callsOf('inner'), 'deep$host norm$host sq', 'the export calls the host\'s copies, of a root too, and the open function its value is')
-    is(callsOf('inner$host'), 'deep$host norm$host sq', 'as its own copy for that world does')
-    is(callsOf('outer'), 'count cube edge$host inner$host mid tally third$host', 'and so does the export that calls it')
+    is(callsOf('inner'), 'deep$host norm$host sq$host', 'the export calls the host\'s copies, of a root too')
+    is(callsOf('inner$host'), 'deep$host norm$host sq$host', 'as its own copy for that world does')
+    is(callsOf('outer'), 'count cube$host edge$host inner$host mid tally third$host', 'and so does the export that calls it')
     // the module's own code is the module's world: what a root it calls as it loads reaches is the module's too
     is(callsOf('head$own'), 'edge', 'the copy of a root the module calls as it loads calls the module\'s helper')
     is(callsOf('head'), 'edge$host', 'and the root the host\'s copy')
@@ -784,15 +785,14 @@ test('call boundary: the helpers an export shares with the module are the module
   ok(!/\$host/.test(compile(src, { wat: true, optimize: { level: 2, splitHostWorld: false } })), 'no copy with the pass off')
 })
 
-// A function held as a value that the module also calls by name is open, as an export is
-// (func-exports.js isOpen): callers nobody lists reach it through the value. One body served
-// both, so `step(p, 0.01)` read an object its caller made as a value of any kind, twelve times
-// slower, and what `check(o)` returned was of no kind to the code that called it by name. It is
-// a root of the worlds' split (narrow/param-abi.js splitHostWorld): the module's calls go to a
-// copy of its own ahead of the inliners, which no value names, typed by those calls and spliced
-// or kept by the inliners as any internal function is; the value keeps the open function. A copy
-// is bytes, made where the level trades them for speed: the level off, level 1 and the size tier
-// keep one body.
+// A function held as a value that the module also calls by name is open, as an export is: callers
+// nobody lists reach it through the value. One body served both, so `step(p, 0.01)` read an object
+// its caller made as a value of any kind, twelve times slower, and what `check(o)` returned was of
+// no kind to the code that called it by name. Its calls by name go to a copy of its own
+// (narrow/param-abi.js splitHostWorld) ahead of the inliners, which no value names, typed by those
+// calls and spliced or kept by the inliners as any internal function is; the value keeps the open
+// function. A copy is bytes, made where the level trades them for speed: the level off, level 1
+// and the size tier keep one body.
 const DYN = /call \$__(dyn_|to_num|add_slow|str_concat|ext_|is_str_key)\w*/
 const heldKernels = {
   'an object its caller made': [`const step = (p, dt) => { p.x += p.vx * dt; if (p.x > 1 || p.x < 0) p.vx = -p.vx; return p.x }
@@ -880,6 +880,8 @@ function tally(o) { tally.count++; total += o.v; return total + tally.count }
 tally.count = 0
 export const keep = [tally]
 export const run = (n) => { let s = 0; for (let i = 0; i < n; i++) s += tally({ v: i }); return s + keep[0]({ v: 100 }) + tally.count + total }`, 'tally', [['run', 4], ['run', 2]]],
+  // (the values run where the summary follows them, as callbacks of `map`, `sort` and `reduce`: each one body is
+  // typed by every call, and no copy is made)
   'map, sort and reduce, and the calls by name': [`const pick = (o) => o.v * 2
 const byV = (a, b) => a.v - b.v
 const sum = (s, o) => s + o.v
@@ -887,12 +889,13 @@ export const run = (n) => {
   const xs = [{ v: 3 }, { v: n }, { v: 1 }]
   xs.sort(byV)
   return xs.map(pick).join() + ':' + xs.reduce(sum, 0) + ':' + pick({ v: n }) + byV({ v: 1 }, { v: n }) + sum(1, { v: 2 })
-}`, 'pick', [['run', 2], ['run', 5]]],
+}`, null, [['run', 2], ['run', 5]], 'pick'],
+  // (`map` in its own body runs the value where the summary follows it: the one body is typed by every call)
   'held only by its own body': [`const walk = (t) => t.kids.map(walk).reduce((a, b) => a + b, 0) + t.v
 function self(o) { return o.k > 0 ? self : 'no' }
 const tree = { v: 1, kids: [{ v: 2, kids: [] }, { v: 3, kids: [{ v: 4, kids: [] }] }] }
 export const run = () => walk(tree) + walk(tree.kids[1])
-export const same = () => self({ k: 1 }) === self({ k: 2 }) && self({ k: 1 })({ k: 0 }) === 'no'`, 'walk', [['run'], ['same']]],
+export const same = () => self({ k: 1 }) === self({ k: 2 }) && self({ k: 1 })({ k: 0 }) === 'no'`, null, [['run'], ['same']], 'walk'],
   'a method of an object literal that reads this': [`const o = { x: 3, get(y) { return this.x + y.v } }
 export const keep = [o.get]
 export const run = (n) => o.get({ v: n }) + o.get({ v: 1 }) + keep[0].call({ x: 5 }, { v: 2 }) + keep[0].call(o, { v: n })`, null, [['run', 2]]],
@@ -920,6 +923,63 @@ test('call boundary: a held function\'s value is the open function, whatever cal
       const got = jz(src, { optimize }).exports, want = oracle(src)
       for (const [fn, ...args] of calls) is(got[fn](...args), want[fn](...args), `${label}, ${optimize}: ${fn}(${args.join(', ')})`)
     }
+  }
+})
+
+// A held function's copy is its calls' alone: nothing else is copied on its account. Made a root of the
+// host's world, a held function took what it reaches with it, every function the module also calls copied
+// for it (`$host`), and one whose value no code it cannot see calls (`Gain`, held for its prototype) kept an
+// open body no caller the summary walks reached once its calls by name went to the copy: the copies it
+// called read their arguments as values of no kind, `o.ctx = c` a set by name over every class with a `ctx`
+// setter (webaudio's node classes, 24 KB at the speed tier).
+test('call boundary: a held function reaching what the module calls copies nothing on its account', () => {
+  const src = `class Port { constructor(n) { this.n = n; this.c = null } set ctx(c) { this.c = c } get ctx() { return this.c } }
+class Bus { constructor() { this.c = null; this.k = 2 } set ctx(c) { this.c = c } get ctx() { return this.c } }
+const attach = (o, c) => { o.ctx = c; return o }
+class Gain { constructor(c, g) { this.g = g; this.port = attach(new Port(1), c) } }
+const mark = (p) => { p.tag = 1 }
+for (const C of [Gain]) mark(C.prototype)
+const level = (c, g) => attach(new Port(g), c).ctx.sr * g
+export const keep = [level]
+export const run = () => { const c = { sr: 4 }; const b = attach(new Bus(), c); return new Gain(c, 0.5).g + b.ctx.sr + b.k + level(c, 2) }
+export const through = () => keep[0]({ sr: 'x' }, 3) + ':' + keep[0]({ y: 1, sr: 5 }, '2') + ':' + keep[0]({ sr: 2 }, 1.5)`
+  const fns =(wat) => [...String(wat).replace(/[-]/g, '.').matchAll(/\n {2}\(func \$([^\s)]+)/g)].map(m => m[1])
+  // (each function as written, nothing spliced or merged: the copies stand as made)
+  const asMade = fns(compile(src, { wat: true, optimize: { level: 2, sourceInline: false, watr: false } }))
+  is(asMade.filter(n => /\$host\b/.test(n)).join(' '), '', 'no function is copied for the held functions\' world')
+  ok(asMade.includes('level$own'), 'the calls by name of the held level go to its copy')
+  ok(!asMade.some(n => /^Gain\$own\b/.test(n)), 'and a held Gain whose value nothing it cannot see calls keeps one body')
+  const l2 = String(compile(src, { wat: true, optimize: 2 }))
+  ok(!fns(l2).includes('Bus.ctx__set') && !/call \$__dyn_set\b/.test(l2), 'the port\'s `o.ctx = c` is no set by name over every class with a ctx setter')
+  const want = oracle(src)
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const got = jz(src, { optimize }).exports
+    is(got.run(), want.run(), `${optimize}: run()`)
+    is(got.through(), want.through(), `${optimize}: the value called with a string, a number in a string, a fraction`)
+  }
+})
+
+// What is not copied keeps its one body, held and called by name. A function with a rest parameter: above.
+// One whose result the summary models or answers at the call: the runtime's iterator and promise helpers,
+// named by their module's name for them (summary/index.js answeredAtCall, of which hasModeledResult's names
+// are four), which no program holds; a module of the program's that names a function so is read as one.
+// A raw function is none a program writes: its body is the runtime's WAT text (emit-func.js), no source a copy
+// could be made of.
+test('call boundary: a held function the summary answers at its call keeps one body', () => {
+  const lib = 'export const __awaited = (p, k) => p.x * k\nexport const __it_arr = (p, k) => p.x + k\nexport const scale = (p, k) => p.x - k\n'
+  const src = `import { __awaited, __it_arr, scale } from './h.js'
+export const keep = [__awaited, __it_arr, scale]
+export const run = (n) => __awaited({ x: n }, 2) + __it_arr({ x: n }, 3) + scale({ x: n }, 1)
+export const through = () => keep[0]({ x: '4' }, 2) + ':' + keep[1]({ x: 'a' }, 1) + ':' + keep[2]({ x: 7 }, '2')`
+  const modules = { './h.js': lib }
+  const made = String(compile(src, { wat: true, modules, optimize: { level: 2, sourceInline: false, watr: false } }))
+  ok(/\(func \$\S*scale\$own/.test(made), 'a held scale beside them: its calls by name go to a copy')
+  ok(!/\(func \$\S*__(awaited|it_arr)\$(own|host)/.test(made), 'one named as an answered helper keeps one body')
+  const want = oracle(lib + src.replace(/^import .*\n/, ''))
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const got = jz(src, { optimize, modules }).exports
+    is(got.run(5), want.run(5), `${optimize}: run(5)`)
+    is(got.through(), want.through(), `${optimize}: through()`)
   }
 })
 

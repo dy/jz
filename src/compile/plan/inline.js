@@ -1347,10 +1347,11 @@ const inlineHot = (programFacts, ast) => {
     // more, where an internal function's last splice takes its body away. The
     // module's calls of it by name went to a copy of its own ahead of here where
     // the level trades bytes for speed (narrow/param-abi.js splitHostWorld), an
-    // internal function spliced as one; the calls left are of one whose
-    // parameters it knows as Numbers, the calls a function the value's world
-    // alone reaches makes, and every call at a level that keeps one body (the
-    // level off, the size tier). At the speed tier its body still is what a
+    // internal function spliced as one, where its value reaches callers nothing
+    // lists and the calls tell it a kind; the calls left are of one whose every
+    // caller the summary sees, calls that tell it nothing, its own body's, and
+    // every call at a level that keeps one body (the level off, the size tier).
+    // At the speed tier its body still is what a
     // direct call of it runs (`modf( x )` beside `modf.assign = assign`, the
     // library's form of a second entry).
     if (programFacts.addressTakenNames.has(func.name) && !soleCallerExport && !factory && !speedTier) continue

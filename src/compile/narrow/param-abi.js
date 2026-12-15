@@ -569,48 +569,60 @@ export function splitHostEntries(programFacts) {
   return split
 }
 
-/** The host's world and the module's. An open function (func-exports.js isOpen: an export, or
- *  a function taken as a value) whose unlisted callers may hand it a value of unknown kind (a
- *  root) runs on it, and so does every function it calls with it: "the host" is whoever stands
- *  behind the open door, the host through an export, any code through a value. Where the
+/** The host's world and the module's. An exported function the host may hand a value of
+ *  unknown kind (a root) runs on it, and so does every function it calls with it. Where the
  *  module's own code calls those functions too, one body held the join of both: a helper the
  *  export hands the host's array and a second export hands an array of numbers read each
  *  element behind a test of what it holds, in the module's calls as in the host's, and the two
- *  arrays were one cell to the summary from then on, and a held `step(p, dt)` read an object
- *  its caller made as a value of any kind. A function both worlds reach is two. Of a root, the
- *  module's calls go to a copy (`<name>$own`) and the open door keeps the name: the export's,
- *  and the value's, with its identity (`f === keep[0]`), the members a namespace reads through
- *  that name, and a value of itself a body takes (`xs.map(f)` inside `f`, the copy's too, names
- *  the open one). A copy splits neither a member nor `this`: a member is read through the name, or
- *  is a module global already (flattenFuncNamespaces, ahead of here), and no function a name
- *  holds reads `this` (prepare refuses it outside a method; a method of an object literal is a
- *  closure, no name's). Of any other function, the calls of the host's world go to a copy
- *  (`<name>$host`) and the module keeps the original. The host's world is the roots, the
- *  functions they alone reach and the `$host` copies; a call there of a root stays a call of
- *  the root, which takes anything (splitHostEntries, after the inliners, sends an export's to
- *  a copy where its contract asks).
+ *  arrays were one cell to the summary from then on. A function both worlds reach is two. Of a
+ *  root, the module's calls go to a copy (`<name>$own`) and the host keeps the name; of any
+ *  other function, the calls of the host's world go to a copy (`<name>$host`) and the module
+ *  keeps the original. The host's world is the roots, the functions they alone reach and the
+ *  `$host` copies; a call there of a root stays a call of the root, which takes anything
+ *  (splitHostEntries, after the inliners, sends it to a copy where the root's contract asks).
  *  The module's functions are then called by the module alone, each the function the program
  *  would have with no host: ahead of the inliners, which count a function's sites, and a copy
  *  stands where its function does, so the passes that walk the functions in order meet a
  *  world's as the source wrote them.
  *  What the two worlds still share is the module's state: a scratch array both write holds
  *  what the host's world stores there.
+ *  A function taken as a value that callers the summary cannot see reach (the host's through an
+ *  export, any code's through a value that escapes it) is open as an export is, and its calls by
+ *  name are listed all the same: one body served both, so a held `step(p, dt)` read an object
+ *  its caller made as a value of any kind, twelve times slower. Its calls by name go to a copy
+ *  (`<name>$own`) where they tell a parameter the body reads as anything one kind; the value keeps
+ *  the name, with its identity (`f === keep[0]`), the members a namespace reads through it and a
+ *  value of itself a body takes, and so do the calls of its own body, which the value's callers
+ *  run. It is no root: the open body stays where the one body was, a start of the module's world
+ *  reading what it read, and nothing else is copied on its account. A call of it in the host's
+ *  world is the open body's, as a root's is, but where those calls tell a `$host` copy a kind.
+ *  (A copy splits neither a member nor `this`: a member is read through the name, or is a module
+ *  global already, flattenFuncNamespaces, ahead of here; and no function a name holds reads
+ *  `this`, which prepare refuses outside a method, a method of an object literal being a closure,
+ *  no name's.) Made a root, every held function with a parameter of a known kind was one, its open
+ *  body left with no caller the summary walks once its calls by name went to the copy: what it
+ *  called was copied for it and read its receivers as values of no kind, a property set
+ *  dispatched over every class with a setter of that name (webaudio's node classes, held in an
+ *  array for their prototypes: 24 KB at the speed tier).
  *  A copy more is bytes, made where the level trades them for speed (`splitHostWorld`): at the
  *  size tier a held function's copy was its body twice where the open body already reads its
  *  arguments as anything (three's Quaternion.slerpFlat, 2,886 bytes of threeanim's 65,974). */
 export function splitHostWorld(programFacts) {
   const { callSites, paramReps } = programFacts, taken = programFacts.addressTakenNames
-  // A root: an open function with a parameter its body reads that the summary holds no Number. Not one
-  // open only as an export of the runtime's contract with the host (`__jz_…`, a std module's): what that
-  // takes is the runtime's, settled by the host's conversion, whatever it is.
-  const roots = new Set(), unknown = new Map()   // (`unknown`: a root's parameters of no known kind, its callers' to say, by position)
+  // A root: an export of the program's own (the runtime's contract with the host is the runtime's, whatever it
+  // takes) with a parameter its body reads that the summary holds no Number. A held one: a function taken as a
+  // value that callers the summary cannot see reach, through the value or as an export, with a parameter of no
+  // known kind. (`unknown`: the parameters of no known kind of each, by position)
+  const roots = new Set(), held = new Set(), unknown = new Map()
   for (const f of ctx.funcs.list) {
-    if (!isOpen(f, taken) || !isProgramExport(f) && !taken?.has(f.name) || !copyable(f)) continue
+    const value = taken?.has(f.name) === true
+    if (!copyable(f) || !isProgramExport(f) && !(value && ctx.summary.escaped?.has(f.name))) continue
     const view = ctx.summary.at(f.sig), frame = frameNode(f), kindOf = (p) => refsName(frame, p.name, REFS_IN_EXPR) ? tagOf(view.kindOfExpr(p.name)) : K.NUMBER
-    if (f.sig.params.some(p => kindOf(p) !== K.NUMBER)) roots.add(f.name)
     unknown.set(f.name, f.sig.params.map((p, k) => kindOf(p) === K.ANY ? k : -1).filter(k => k >= 0))
+    if (value) { if (unknown.get(f.name).length) held.add(f.name) }
+    else if (f.sig.params.some(p => kindOf(p) !== K.NUMBER)) roots.add(f.name)
   }
-  if (!roots.size) return false
+  if (!roots.size && !held.size) return false
   // who calls whom ('' the module's own code), and the calls of each function
   const callees = new Map(), sitesOf = new Map()
   const listed = (map, key) => { let l = map.get(key); if (!l) map.set(key, l = []); return l }
@@ -620,14 +632,25 @@ export function splitHostWorld(programFacts) {
     while (todo.length) { const name = todo.pop(); if (!seen.has(name)) { seen.add(name); todo.push(...callees.get(name) ?? []) } }
     return seen
   }
-  // The module's world starts at its own code and at the open functions that are no roots. (One a
-  // table alone reaches is neither world's by this count: the census makes up its calls, which name
-  // no site to send elsewhere; it keeps its one body, and the calls it makes.)
+  // The module's world starts at its own code, at the exports that are no roots and at a function taken
+  // as a value. (One a table alone reaches is neither world's by this count: the census makes up its calls,
+  // which name no site to send elsewhere; it keeps its one body, and the calls it makes.)
   const starts = ['']
   for (const f of ctx.funcs.list) if (!roots.has(f.name) && isOpen(f, taken)) starts.push(f.name)
   const hosts = reach([...roots]), ours = reach(starts)
   for (const name of starts) ours.add(name)
   const hostBody = (f) => f != null && (roots.has(f.name) || hosts.has(f.name) && !ours.has(f.name))
+  // the calls of `name` a world's copy of it takes: the host's world's, or the module's but those of its own
+  // body (a root's are the host's world's; a held function's the value's, whoever calls it through that)
+  const callsIn = (name, host) => (sitesOf.get(name) ?? []).filter(cs => !cs.synthetic && hostBody(cs.callerFunc) === host && (host || cs.callerFunc?.name !== name))
+  // Where a copy tells something: a parameter of no known kind that every one of the calls hands one kind.
+  // A call that hands a value of any kind, or calls that hand two, make the copy's parameter what the
+  // body's was: `fib(x)` in an exported `f(x)` beside `fib(n - 1)` made a copy that read its `n` as
+  // before, 254 bytes more.
+  const told = (name, calls) => calls.length > 0 && unknown.get(name).some(k => {
+    const tags = new Set(calls.map(cs => { const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k]); return kd == null ? K.NONE : tagOf(kd) }))
+    return tags.size === 1 && !tags.has(K.ANY) && !tags.has(K.NONE)
+  })
   // Each copy is made of its function as written, beside it; the calls are turned once all are made
   // (a copy made after would take the turned calls of the body it copies: the host's copy of a
   // helper that calls a root would call the module's copy of the root).
@@ -638,31 +661,24 @@ export function splitHostWorld(programFacts) {
     list.splice(list.indexOf(f) + 1, 0, copy)
     return [name, copy]
   }))
-  const own = copies([...roots].filter(name => ours.has(name)), '$own', 'own-copy')
+  const own = copies([...[...roots].filter(name => ours.has(name)), ...[...held].filter(name => told(name, callsIn(name, false)))], '$own', 'own-copy')
   // (a root the host's world calls is one of its copies too, where the copy tells something. A parameter the
   // host may hand anything, that the body uses as an array: the root proper is then the host's call alone,
-  // whose contract the boundary settles ahead of the inliners. Or such a parameter handed a value of a known
-  // kind by every call of the host's world: an array the host's world made, a polygon copied out of the host's
-  // and passed to an exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s
-  // number a value of any kind. One of those calls that hands a value of any kind is the copy's parameter
-  // too, which then tells nothing: `fib(x)` in an exported `f(x)` beside `fib(n - 1)` made a copy that read
-  // its `n` as before, 254 bytes more. A root told nothing, a constructor handed the count its caller was
-  // handed, is one function.)
-  const told = (name) => {
+  // whose contract the boundary settles ahead of the inliners. Or such a parameter the calls of the host's
+  // world tell a kind: an array the host's world made, a polygon copied out of the host's and passed to an
+  // exported `reverse`, would be one cell with whatever the host hands it, and `fib(n - 1)`'s number a value
+  // of any kind. A root told nothing, a constructor handed the count its caller was handed, is one function.)
+  const arrayLike = (name) => {
     const f = ctx.funcs.map.get(name), frame = frameNode(f), names = f.sig.params.map(q => q.name)
-    if (unknown.get(name).some(k => paramArrayLike(frame, names[k], new Set(), names, f.sig) != null)) return true
-    const calls = (sitesOf.get(name) ?? []).filter(cs => hostBody(cs.callerFunc))
-    return calls.length > 0 && unknown.get(name).some(k => calls.every(cs => {
-      const kd = cs.argList[k] == null ? null : ctx.summary.at(cs.callerFunc?.sig).kindOfExpr(cs.argList[k])
-      return kd != null && tagOf(kd) !== K.ANY && tagOf(kd) !== K.NONE
-    }))
+    return unknown.get(name).some(k => paramArrayLike(frame, names[k], new Set(), names, f.sig) != null)
   }
-  const host = copies([...hosts].filter(name => (roots.has(name) ? told(name) : ours.has(name)) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
+  // (and so is a held function the host's world calls: the open body takes anything already, and a copy is one
+  // where those calls tell it a kind)
+  const host = copies([...hosts].filter(name => (roots.has(name) || held.has(name) ? roots.has(name) && arrayLike(name) || told(name, callsIn(name, true)) : ours.has(name)) && copyable(ctx.funcs.map.get(name))), '$host', 'host-world')
   if (!own.size && !host.size) return false
   for (const world of [own, host]) {
     for (const [name, copy] of world) {
-      const f = ctx.funcs.map.get(name), sites = (sitesOf.get(name) ?? []).filter(cs => hostBody(cs.callerFunc) === (world === host))
-      materializeVariant({ origin: f, key: copy.name, name: copy.name, kind: world === host ? 'host-world' : 'own-copy', eligibleSites: sites, fallback: f })
+      materializeVariant({ origin: ctx.funcs.map.get(name), key: copy.name, name: copy.name, kind: world === host ? 'host-world' : 'own-copy', eligibleSites: callsIn(name, world === host), fallback: ctx.funcs.map.get(name) })
     }
     // a copy's own calls are its world's
     for (const copy of world.values()) walkAst(copy.body, { enter: n => { if (n[0] === '()' && typeof n[1] === 'string' && world.has(n[1])) n[1] = world.get(n[1]).name } })
