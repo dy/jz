@@ -189,3 +189,29 @@ test('nan payload: a held key that carries none is taken as it is', () => {
   const normalized = (text) => (text.match(/f64\.ne/g) || []).length
   is(normalized(f('a[Math.floor(i * 0.5)] += 1')), normalized(f('const k = Math.floor(i * 0.5); a[k] += 1')), 'no normalization the named key has none of')
 })
+
+// A float element is raw ingress to every reader, so a float store takes the NaN it is given: a
+// root's, a negation's, whose sign the hardware or the operator chose (module/typedarray.js
+// rawFloat), with no step that folds it to the one NaN. Each read of it then answers as the host.
+const STORED = `const x = new Float64Array(8)
+for (let k = 0; k < 8; k++) x[k] = k - 4
+export let fill = (n) => { const d = new Float64Array(n), g = new Float32Array(n)
+  for (let i = 0; i < n; i++) { d[i] = Math.sqrt(x[i & 7]); g[i] = -Math.sqrt(x[i & 7] * 3) }
+  const box = [d[0], 's', g[1]], o = { a: d[2], b: g[3] }, m = new Map([[d[0], 1]])
+  return [typeof d[0], typeof g[1], String(d[0]), String(g[1] === g[1]), String(Object.is(d[0], NaN)), typeof box[0], typeof box[2],
+    String(box[2] === undefined), JSON.stringify(o), String(m.get(NaN)), String(d.includes(NaN)), String(g.indexOf(NaN)), [...g].join(), d.join('|'),
+    String(d[1] ?? 5), String([d[3], 's'].includes(NaN))].join() }`
+
+test('nan payload: a float store takes the NaN it is given, and every read answers as the host', () => {
+  const host = oracle(STORED)
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = run(STORED, { optimize })
+    for (const n of [1, 4, 8, 16]) is(m.fill(n), host.fill(n), `fill(${n}) at ${optimize}`)
+  }
+  if (onKernel()) return
+  const text = funcWat(wat(`const a = new Float64Array(64)
+    for (let k = 0; k < 64; k++) a[k] = k - 9
+    export let f = (n) => { const d = new Float64Array(n), g = new Float32Array(n)
+      for (let i = 0; i < n; i++) { d[i] = Math.sqrt(a[i & 63] - 1); g[i] = -a[i & 63] } return d[1] + g[2] }`, { optimize: 2 }), 'f', 'f$exp')
+  is((text.match(/f64\.ne\b/g) || []).length, 0, 'no NaN folded before a float store')
+})

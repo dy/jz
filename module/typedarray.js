@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { strHashLiteral, durableLenLogIR } from './collection.js'
@@ -2844,6 +2844,11 @@ export default (ctx) => {
     if (PURE_STORE_OP.test(op)) return n.slice(1).every(pureStorable)
     return false
   }
+  // A float element is raw ingress to every reader (kind/payload.js): what reads it as a
+  // value normalizes its NaN there. So a value a float store alone takes goes in without
+  // the step that folds its NaN to the one NaN for `===` and `typeof` (module/math.js
+  // canon after a root, ir/sentinels.js canonicalNumberIR).
+  const rawFloat = (v) => v?.canonOf != null ? typed(v.canonOf, 'f64') : numberOfCanonIR(v) ? typed(numberOfCanonIR(v), 'f64') : v
 
   // Type-aware TypedArray write: arr[i] = val. Same proof gate as the read: proven
   // indexes keep the direct unchecked store byte-identical; unproven ones evaluate
@@ -3053,11 +3058,12 @@ export default (ctx) => {
       // the bounds check even when that check drops the store.
       const stored = toNumF64(val, valIR)
       if (void_) {
-        if ((ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(stored)) return typed(['block', ...pre,
-          guard(['f64.store', off, asF64(stored)])], 'void')
+        const raw = rawFloat(stored)
+        if ((ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(raw)) return typed(['block', ...pre,
+          guard(['f64.store', off, asF64(raw)])], 'void')
         const vt = temp('tw')
         return typed(['block', ...pre,
-          ['local.set', `$${vt}`, asF64(stored)],
+          ['local.set', `$${vt}`, asF64(raw)],
           guard(['f64.store', off, ['local.get', `$${vt}`]])], 'void')
       }
       const vt = temp('tw')
@@ -3078,11 +3084,12 @@ export default (ctx) => {
       // the raw value would read back undefined where JS reads NaN.
       const stored = toNumF64(val, valIR)
       if (void_) {
-        if ((ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(stored)) return typed(['block', ...pre,
-          guard(['f32.store', off, ['f32.demote_f64', asF64(stored)]])], 'void')
+        const raw = rawFloat(stored)
+        if ((ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(raw)) return typed(['block', ...pre,
+          guard(['f32.store', off, ['f32.demote_f64', asF64(raw)]])], 'void')
         const vt = temp('tw')
         return typed(['block', ...pre,
-          ['local.set', `$${vt}`, asF64(stored)],
+          ['local.set', `$${vt}`, asF64(raw)],
           guard(['f32.store', off, ['f32.demote_f64', ['local.get', `$${vt}`]]])], 'void')
       }
       const vt = temp('tw')

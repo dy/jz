@@ -3818,9 +3818,11 @@ test('vectorize: conditional map with a pooled constant (global.get) still lifts
 // jz wraps every NaN-producing float builtin in a per-element canonicalizing
 // `select(C, x, x≠x)`. Each lifts faithfully to `v128.bitselect(splat(C), v, v≠v)`
 // for any C, so these maps vectorize even though a raw lane op would diverge on
-// NaN bit-patterns. Oracle is the exact JS result (integer-valued ⇒ no ulp drift).
+// NaN bit-patterns. A float element is raw ingress to every reader, so a map that
+// stores into a float array takes no such step at all (module/typedarray.js rawFloat).
+// Oracle is the exact JS result (integer-valued ⇒ no ulp drift).
 
-test('vectorize: Math.sqrt map lifts to f64x2.sqrt under a NaN-canon bitselect', () => {
+test('vectorize: Math.sqrt map lifts to f64x2.sqrt, its NaN stored as it is', () => {
   const src = `
     export const main = () => {
       const N = 1024
@@ -3834,10 +3836,10 @@ test('vectorize: Math.sqrt map lifts to f64x2.sqrt under a NaN-canon bitselect',
   `
   // sqrt of perfect squares is exact ⇒ Σ_{0}^{1023} i
   is(runVec(src, SIMD_OPT).main(), (1023 * 1024 / 2) | 0)
-  { const w = wat(src, SIMD_OPT); ok(/f64x2\.sqrt/.test(w) && /v128\.bitselect/.test(w), 'sqrt map → f64x2.sqrt beneath a v128.bitselect NaN-canon') }
+  { const w = wat(src, SIMD_OPT); ok(/f64x2\.sqrt/.test(w) && !/v128\.bitselect/.test(w), 'sqrt map → f64x2.sqrt, its NaN stored as it is') }
 })
 
-test('vectorize: vectorized Math.sqrt canonicalizes NaN lanes (sqrt of negatives)', () => {
+test('vectorize: vectorized Math.sqrt stores NaN lanes (sqrt of negatives)', () => {
   const src = `
     export const main = () => {
       const N = 1024
@@ -3926,7 +3928,7 @@ test('vectorize: clamp map Math.max(0, Math.min(255, a[i])) lifts both lane ops'
   `
   // clamp i∈[0,1023] to [0,255]: Σ_{0}^{255} i + 768·255
   is(runVec(src, SIMD_OPT).main(), (255 * 256 / 2 + 768 * 255) | 0)
-  { const w = wat(src, SIMD_OPT); ok(/f64x2\.pmin/.test(w) && /f64x2\.max/.test(w) && /v128\.bitselect/.test(w), 'clamp → f64x2.pmin (255 is no NaN) under f64x2.max (the +0 the pseudo-maximum would drop) beneath a NaN-canon bitselect') }
+  { const w = wat(src, SIMD_OPT); ok(/f64x2\.pmin/.test(w) && /f64x2\.max/.test(w) && !/v128\.bitselect/.test(w), 'clamp → f64x2.pmin (255 is no NaN) under f64x2.max (the +0 the pseudo-maximum would drop), its NaN stored as it is') }
 })
 
 // The idiom `m=a[0]; for(i=1;…) m=Math.max(m,a[i])` starts induction at 1, so the
