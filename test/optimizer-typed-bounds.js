@@ -29,6 +29,30 @@ export let main = (i) => {
   for (const i of [-1, 0, 2, 3, 4, 99]) is(wasm(i), exportsJs.main(i), `RMW i=${i} exact including OOB`)
 })
 
+test('typed RMW: an update at a key the data gives reads, steps and stores the word under one guard', () => {
+  // a histogram's shape: the key a truncation of a read, the step an increment or a subtraction
+  const src = `
+export const bins = (x, n) => {
+  const h = new Int32Array(8), u = new Uint8Array(8)
+  for (let i = 0; i < n; i++) { h[(x[i] * 4) | 0]++; u[Math.floor(x[i] * 4)] -= 70 }
+  return [h, u]
+}
+export const main = (k) => {
+  const x = new Float64Array([0, 0.3, 1.9, -0.2, -1, 7.9, 8, 1e10, 4294967297 / 4, NaN, Infinity, -Infinity, 1.75, k / 8, 1.99])
+  const [h, u] = bins(x, x.length)
+  let t = 0
+  for (let j = 0; j < 8; j++) t = t * 31 + h[j] * 7 + u[j]
+  return t
+}`
+  const js = oracle(src).main
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const f = funcWat(compile(src, { wat: true, optimize }), 'bins')
+    is((f.match(/f64\.convert_i32/g) || []).length, 0, `O${optimize}: no element is read as a Number`)
+    const main = run(src, { optimize }).main
+    for (const k of [-9, -1, 0, 5, 31, 33, 64]) is(main(k), js(k), `O${optimize} k=${k}`)
+  }
+})
+
 test('typed RMW: rejected conversion candidates retain checked reads and RHS effects', () => {
   const src = `function step(a, i, x) { a[i] = Math.imul(a[i], x) }
     export function f(mode, index) {

@@ -2927,11 +2927,17 @@ export default (ctx) => {
         op === '++' || op === '--' || ASSIGN_OPS.has(op))
     }, { boundary: (x) => sameIdx(x) || (x[0] === '()' && x.length > 2) })
     const hasSameRead = (n) => some(n, sameIdx, REFS_THROUGH_ARROWS)
+    // An update's step (`h[k]++`, `h[k] += d`, `h[k] -= d`) is one too: the store
+    // truncates the sum to its element's word, and two words' sum is exact in a
+    // Number, so the word is the i32 sum's (i32Narrowed below has the last say).
     const i32Rhs = sameIdx(val) || (Array.isArray(val) &&
       (val[0] === '&' || val[0] === '|' || val[0] === '^' || val[0] === '<<' || val[0] === '>>' || val[0] === '>>>' ||
+       val[0] === '+1' || val[0] === '-1' || val[0] === '+' || val[0] === '-' ||
        (val[0] === '()' && val.length > 2 && (val[1] === 'math.imul' ||
          (Array.isArray(val[1]) && val[1][0] === '.' && val[1][1] === 'Math' && val[1][2] === 'imul')))))
-    const rmwKey = typeof arr === 'string' && typeof i === 'string' ? idxKey(arr, i) : null
+    // A key with no effect is taken once, into the index the store tests (`h[(x[i] * 32) | 0]++`):
+    // the right side writes nothing (safeRmwAst), so the read names the element the store does.
+    const rmwKey = typeof arr === 'string' && (typeof i === 'string' || Array.isArray(i) && !post && !indexEffects) ? idxKey(arr, i) : null
     let rmwCandidate = !nullable && !proven && void_ && et <= 5 && !r.isClamped && rmwKey != null &&
       i32Rhs && hasSameRead(val) && safeRmwAst(val)
     // A BigInt by the summary, or by the emitter's own typing: an update's
