@@ -61,6 +61,12 @@ const KERNELS = {
   'a sign a bit flips, carried': sel => kernel(HALF, `(local.set $c ${BIT}) (local.set $x ${sel(`(f64.neg ${X})`, X, '(local.get $c)')}) ${sum(X)}`),
   // x = p > x ? p : x * 0.9; s += x
   'a peak follower, carried': sel => kernel('', `(local.set $p ${draw('0x9E3779B1')}) (local.set $x ${sel(P, `(f64.mul ${X} (f64.const 0.9))`, `(f64.gt ${P} ${X})`, P, X)}) ${sum(X)}`),
+  // x = p > x ? p : x * 0.9995; s += x   (a hold of slow decay: the test rarely holds)
+  'a peak hold of slow decay, carried': sel => kernel('', `(local.set $p ${draw('0x9E3779B1')}) (local.set $x ${sel(P, `(f64.mul ${X} (f64.const 0.9995))`, `(f64.gt ${P} ${X})`, P, X)}) ${sum(X)}`),
+  // x += (p > x ? 0.1 : 0.001) * (p - x); s += x   (the test holds one round in eleven)
+  'an envelope follower, carried': sel => kernel('', `(local.set $p ${draw('0x9E3779B1')}) (local.set $x (f64.add ${X} (f64.mul ${sel('(f64.const 0.1)', '(f64.const 0.001)', `(f64.gt ${P} ${X})`, P, X)} (f64.sub ${P} ${X})))) ${sum(X)}`),
+  // x += p > x ? 0.01 : -0.01; s += x   (a delta modulator: the test holds half the time)
+  'a delta modulator, carried': sel => kernel('', `(local.set $p ${draw('0x9E3779B1')}) (local.set $x (f64.add ${X} ${sel('(f64.const 0.01)', '(f64.const -0.01)', `(f64.gt ${P} ${X})`, P, X)})) ${sum(X)}`),
   // s += bit ? 0.5 : 1.25
   'one of two literals by a bit, summed': sel => kernel('', `(local.set $c ${BIT}) ${sum(sel('(f64.const 0.5)', '(f64.const 1.25)', '(local.get $c)'))}`),
   // s += p > q ? p - q : q * 0.5
