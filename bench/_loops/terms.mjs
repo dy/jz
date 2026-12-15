@@ -8,11 +8,10 @@
 export default {
   n: 4096, reps: 400,
   pre: `const N = 4096
-const x = new Float64Array(N + 8), y = new Float64Array(N + 8), z = new Float64Array(N + 8), c = new Float64Array(2)
+const x = new Float64Array(N + 8), y = new Float64Array(N + 8), z = new Float64Array(N + 8)
 export let init = () => {
   let s = 1
   for (let i = 0; i < N + 8; i++) { s = Math.imul(s, 1664525) + 1013904223 | 0; x[i] = s / 4294967296; y[i] = (s >> 7) / 16777216; z[i] = 0 }
-  c[0] = -0.81; c[1] = 1.8
 }`,
   kernels: {
     'a dot product by fives': 'let s = 0; for (let i = 0; i < N - 1; i += 5) s += x[i] * y[i] + x[i + 1] * y[i + 1] + x[i + 2] * y[i + 2] + x[i + 3] * y[i + 3] + x[i + 4] * y[i + 4]; return s',
@@ -20,6 +19,7 @@ export let init = () => {
     'products of three by pairs': 'let s = 0; for (let i = 0; i < N; i += 2) s = s * 0.5 + (x[i] * y[i] * x[i + 2] + x[i + 1] * y[i + 1] * x[i + 3]); return s',
     'quotients by pairs, their difference': 'let s = 0; for (let i = 0; i < N; i += 2) s = s * 0.5 + (x[i] / y[i] - x[i + 1] / y[i + 1]); return s',
     'each pair\'s sum stored': 'for (let i = 0; i < N; i += 2) z[i >> 1] = x[i] * y[i] + x[i + 1] * y[i + 1]; return z[7]',
-    'a recurrence over its last two': 'z[0] = 1; z[1] = 0.5; for (let i = 2; i < N; i++) z[i] = c[0] * z[i - 2] + c[1] * z[i - 1]; return z[N - 1]',
+    // (its two weights the array's first elements: read each round, the array being stored into)
+    'a recurrence over its last two': 'z[0] = -0.81; z[1] = 1.8; z[2] = 1; z[3] = 0.5; for (let i = 4; i < N; i++) z[i] = z[0] * z[i - 2] + z[1] * z[i - 1]; return z[N - 1]',
   },
 }
