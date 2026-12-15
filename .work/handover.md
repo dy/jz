@@ -3255,3 +3255,62 @@ T/adv/abwasm.mjs (modules run in turn, medians and the ratio to the first), T/ad
 `node --perf-prof` dump's wasm code listed or disassembled through llvm-objdump);
 T/adv/hash/probetimes.py and probe-get.sh (a probe run's logs as each runner's processor, lane medians
 and paired ratios).
+
+## Branches of the land-7 landing (2026-12-15)
+
+```
+          cr1      the landed commit: optimize/select-bits.js `carried` and its tests, one commit on the
+                   land-6 record. The branch and its worktree are deleted after the landing, with cs1,
+                   ch2 (once the numerics agent's commits are picked) and probe/x/cs1, probe/x/ch2.
+2532c6b32 pp1      on `61733e174`, pushed as probe/x/pp1: optimize/pack-pairs.js `packOperands`, a tail
+                   step after the rounds under the switch `packPairs`: the operands of a sum written out
+                   over adjacent Numbers are the lanes of one vector (`lanes`), exact. In a loop only
+                   where no store of the loop is of the slots' kind of memory. test/pack-pairs.js (two
+                   tests), bench/_loops/terms.mjs. Measured, the pass against main:
+                     stdlib-ddot at JavaScript's floats against rust-wasm: 0.84 on three EPYC 9V45
+                     (49491798889; it stood at 1.26), 0.74 on three Xeon 6975P-C, 0.73 on a Xeon 8573C,
+                     0.78 on an EPYC 9V74, 0.71 on three EPYC 7763 (49491044691); 0.83 of its own time
+                     on the M4.
+                     loop-probe terms (49491413493, 49491417449, 49491422290, 49492857358 to
+                     49492873176), this over main: a dot product by fives 0.67 (EPYC 9V45), 0.82
+                     (9V74), 0.85 to 0.89 (7763), 0.88 (Xeon 8573C), 0.82 (M4); quotients by pairs
+                     0.63 to 0.77 on AMD, 0.87 on the Xeon, 1.07 on the M4; a weighed sum of products
+                     and products of three within 1.5% everywhere.
+                     The loop rule (branch pp1x, the rule out, against pp1: 49492251052 to
+                     49492262564): a recurrence read as one vector runs 1.32 to 1.35 times its time on
+                     three Xeons and 1.22 on an EPYC 9V74; each pair's sum stored into a third array
+                     would gain 4 to 10% with it out (the rule tells kinds of memory apart, not
+                     buffers: `roots` of optimize/address.js would).
+                   The corpus hash: 1 of 278 builds moves (example waves at speed, +347 bytes; its
+                   time on the M4 is main's, 5.95 against 5.93 ms), and at JavaScript's floats
+                   (T/adv/hash/exact-keys.txt, 173 builds the 278 do not hold) 2 of 173 (stdlib-ddot
+                   +54, waves +347). Owed before it lands: the whole core, the landing check,
+                   test:self on the new main. CI's test, self-compile and test262 run on probe/x/pp1.
+          pp1x     the experiment above; deleted with probe/x/pp1x once pp1 lands.
+cccc22536 dx       experiments on dict: bench/dictr and its C, Rust, Zig ports beside the earlier
+                   variants. Deleted with probe/x/dx and probe/x/dxb once dict is ruled.
+          nx2      the numerics agent's (Opus 5.5, brief T/msg/brief-nx2.md, until about 10:45Z): six
+                   commits at the last look, unread.
+d67a7d2bd ps1, 82d3afc38 ch2, gate, pb1, pb2, l6   to delete; nf2-exact, vac1, watr vacuum-flat-drop as before.
+```
+
+Next, in order: pp1's hash, timing and checks, then its landing; the numerics agent's hand-back
+verified and landed; then hwb, immutable and crc32 by the method dict's cause was found with (a
+switch out at a time on the processor that trails, then the data changed); decode-alac against bun,
+webaudio and watr against jsc; Phase 12's and Phase 15's open parts, S5's composition driver, S6,
+S4's forward-hops.js.
+
+For the owner to rule, added: dict fills its keys again before every pass, in every port (bench/dictr
+on branch `dx` is that case, one checksum in jz, C, Rust and Zig; jz then leads or ties on every
+processor measured), or it takes an entry as `vm` did. Unchanged: the entries for hwb, immutable and
+crc32, the w2c2 lane, the self-compile case untimed in the push gate, `nf2-exact`, `_clear()`'s undo
+log, watr's `vacuum-flat-drop`, S7 and S8.
+
+The rules this landing sharpened. A difference read in two modules' text is not the cause until a
+build with that difference alone is timed: ddot's pairs were read from rustc's module, then built and
+timed (0.67 to 0.89 of main on five processors) before the cause was written down. A rule kept for a
+stall is timed on the processor that stalls: the recurrence ran the same on an M4 either way and 1.35
+times on a Xeon. A probe kernel must be one the rule decides: the first recurrence kernel hoisted its
+weights and paired under neither build. The default level is the speed tier at JavaScript's floats
+(`resolveOptimize(true)`), so loop-probe's "default" column is the exact lane. Math.sin differs from
+V8's in the last bit (README's 50 ulp): a differential test's data comes from exact arithmetic.

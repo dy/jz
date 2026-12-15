@@ -10529,6 +10529,50 @@ Read since the last record:
 - **An eight-minute wait before the gate's corpus job** on the probe: cause not established.
 - From the land-5 record, unchanged: the three DSP loops slower at `'speed'` than at level 2 and the loops behind Node (the numerics agent's second task), the NaN canonicalization of a float store, a held function at the size tier, the split's 20 KB of the hosted compiler, and the land-4 record's list.
 
+## The land-7 landing: a choice one round hands the next keeps its float select (2026-12-15)
+
+One commit on the land-6 record (`7ec04f04c` before the rebase onto the contact's commits), the integrator's: optimize/select-bits.js and its tests.
+
+### What landed
+
+- **A float select whose value comes back to its own operands by the next round is left a float select** (optimize/select-bits.js `carried`). By its bits the choice goes through the integer registers, two transfers between register files, and where the choice is on the path one round hands the next every round waits for both: a peak hold ran 3.5 times Node's time on an M4 where level 2 ran 1.5, an envelope follower 2.2 where 1.2. The rule walks the innermost loop in the order it runs over the locals that hold a value computed from the choice: a write holds one or lets go of it, the arms of a test join, a loop inside runs until its start stands still, and a branch back to the loop hands what is held to the next round's start. It is carried where an operand or the condition reads a held local.
+- **Why in running order**: the first form (branch `ch2`, never landed) followed the names a loop writes as a set, and the optimizer hands one name to several values, so a sign by a hash bit of a value read afresh each round read as carried and bench `noise` ran 1.946 times its time on an EPYC 9V74 (49470611750). The test "a name written again with another value is no path to the next round" holds ten hand-written rounds: the rule by names fails it, the rule taken out fails the two carried tests.
+
+### What is measured
+
+- **The corpus hash** (T/adv/hash/par.sh against land4d.txt): 38 of 278 builds move, 22 bench cases at speed by 3 to 12 bytes (a98rgb, async, cam16, colorpq, decode-dsd, decode-qoa, decode-tta, decode-wav, glyfparse, hct, ipt, jzazbz, jzczhz, mapobj, mapstr, movavg, munsell, stdlib-dists, stdlib-special, upfirdn, watr, webaudio; 126 bytes in all) and 16 examples (raymarcher 24). What they hold: the stdlib's power by squaring (`result = (n & 1) ? result * x : result`), its remainder by subtraction (`x = x >= y ? x - y : x`), a ray march's distance. `noise` is main's bytes.
+- **Each moved case timed on x64, the head over main**: on AMD 20 of the 22 as `ch2` built them byte for byte, within 1.3% but decode-dsd at 0.949 (49470608570 EPYC 7763, 49470611750 EPYC 9V74), and decode-wav 0.993, upfirdn 1.001, noise 1.000 on an EPYC 9V74 (49481656073); on Intel the first eleven 0.980 to 1.013 on a Xeon 6975P-C (49481648235: a98rgb 0.980, async 1.013, the rest within 0.7%), the other eleven 0.980 to 1.008 on two Xeon Platinum 8370C and a Xeon 6975P-C (49482492007: jzczhz 0.980 on the 6975P-C, the rest within 0.8%). No case slower by more than 1.3% anywhere.
+- The carried rows of bench/choice.mjs are in the land-6 record: on arm64 the select leads its bits on every row, 1.2 to 2.6 times; on x64 it leads 2.8 times where the test rarely holds and trails 1.4 to 1.9 times where the data decides afresh. The select's worst is the smaller.
+
+### Checks (the integrator's, on `7ec04f04c`)
+
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,258 pass, 2 skip (608,688 assertions), seed 2126532356, exit 0.
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=origin/main`): green. Listings 630 CPU seconds of 746, none moved; lint 5; audit 2; quick 778 of 973; quick-invariants 1,034 of 1,230; touched 36 and touched-wasi 36; bench-base 575 CPU seconds, 99 of wall (the base hashed on a cold cache, the leg land-6 added, no budget); bench-bytes 901 of 1,111, 105 cases, 22 moved, size 2,663,745 unchanged, speed 5,925,355 to 5,925,229; 668 seconds of wall, 3,997 CPU seconds, load 9 to 8. `git status --short` after: clean.
+- **`npm run test:self`**: 89 pass (3,173 assertions), exit 0.
+- test/optimizer-schedule.js and test/rules.js alone: 158 pass (8,878 assertions).
+- Not run: `npm run test:matrix`.
+
+Read since the last record:
+
+- **land-6's battery on main `61733e174`**: test 49486590056 red on `claims` alone; self-compile 49486590017, test262 49486590138 and pages 49486590048 green; the bench gate in parts 49486590277: the five case parts green (15 to 28 minutes each, the last the self-compile case alone), `corpus` green, `rest` red on the two items it was red on before (the Porffor evidence at alpha 13 where alpha 25 is asked, which a passing reference run alone refreshes, and the w2c2 smoke `nqueens/jz-w2c2: unsupported function type 10 with 3 result values`). The examples' timing printed game-of-life 0.85, ulam 0.88 and lenia 0.88 of V8 on its runner (printed, not asserted). The contact 49486588098 passed.
+- **dict against the wasm class on other keys each pass** (branch `dx`, `cccc22536`: bench/dictr with its C, Rust and Zig ports, one checksum in the four; bench-probe 49488333278, eight runners). jz's time over c-wasm's, rust-wasm's, zig-wasm's:
+
+| | dict (the bench's keys) | dictr (other keys each pass) |
+|---|---|---|
+| Xeon 6975P-C (two) | 1.18 to 1.19, 1.30 to 1.31, 1.32 | 0.935, 0.918, 0.92 |
+| EPYC 9V45 (two) | 0.92, 1.06 to 1.07, 1.03 | 0.96 to 0.97, 1.01 to 1.02, 1.01 |
+| EPYC 9V74 (two) | 0.96, 1.04, 0.97 | 0.93, 1.01, 1.01 |
+| EPYC 7763 (two) | 0.90 to 0.91, 1.03, 0.98 to 1.00 | 0.934, 1.03, 1.03 |
+| M4 (three rounds, a loaded machine) | 1.01, 0.77, 0.74 | 0.96, 0.94, 0.93 |
+
+  On other keys jz leads the three on Intel and on the M4; on AMD it leads c-wasm and is within 3% of the other two. The case's header says it stresses unpredictable branches; with sixty passes over one key sequence they are learnt, and how well differs by layout and processor. The corpus is not changed: the owner's ruling.
+
+### Found and not fixed
+
+- **dict**: as above. With the case as it is, the claims gate reads red on an Intel runner and green on the others.
+- **The remainder loop of a hand-unrolled sum** (`for (i = 0; i < n % 4; i++)`) is written in rounds of four though it runs three times at most: the range of `n % 4` is not asked. Bytes, no time.
+- From the land-6 record, unchanged: the processor-dependent claims (hwb, immutable, crc32), spmv, decode-alac against bun, webaudio and watr against jsc, the gate's `rest` part red on the Porffor evidence's age and the w2c2 smoke.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
