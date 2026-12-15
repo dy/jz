@@ -26,6 +26,9 @@ on:
       base:
         description: commit to measure beside this tree as jz-base (A/B on one machine)
         default: ''
+      code:
+        description: "'true' keeps V8's machine code of each case's jz module, this tree's and the base's (node --perf-prof's jit dump)"
+        default: 'false'
       node_flags:
         description: node flag sets, ';'-separated (an empty set is the default), each run on jz's wasm and on V8's JS in alternating fresh processes after the paired rounds
         default: ''
@@ -142,6 +145,23 @@ jobs:
           }
           JS
           node "$RUNNER_TEMP/flags.mjs" | tee "$RUNNER_TEMP/flags.log"
+      # V8's machine code of each case's module as the runner's processor ran it: one jit dump a
+      # case and build (`host` this tree's, `base-host` the base's), the module beside it.
+      - name: machine code
+        if: ${{ steps.machine.outputs.run && inputs.code == 'true' }}
+        env:
+          CASES: ${{ inputs.cases }}
+        run: |
+          for id in ${CASES//,/ }; do
+            for build in host base-host; do
+              wasm="$JZ_BENCH_BUILD_DIR/$id/$id-$build.wasm"
+              [ -f "$wasm" ] || continue
+              mkdir -p "$RUNNER_TEMP/code/$id-$build"
+              cp "$wasm" "$RUNNER_TEMP/code/$id-$build/"
+              (cd "$RUNNER_TEMP/code/$id-$build" && node --perf-prof "$GITHUB_WORKSPACE/bench/_lib/run-jz-host.mjs" "$wasm" > run.log 2>&1) || true
+              ls -la "$RUNNER_TEMP/code/$id-$build"
+            done
+          done
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
         with:
@@ -149,4 +169,5 @@ jobs:
           path: |
             ${{ runner.temp }}/probe.json
             ${{ runner.temp }}/flags.log
+            ${{ runner.temp }}/code
           if-no-files-found: error
