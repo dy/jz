@@ -234,7 +234,10 @@ test('selectBits: a choice between its test\'s operands is their pseudo-minimum 
 // pseudo-minimum is one minpd (the minimum and maximum of three channels written as comparisons,
 // as a color conversion's C and Rust ports write them). The arms are `quiet` and the test's
 // operands are the arms written again: they answer the same b first, and once.
-test('laneExtremes: a lane choice between its test\'s operands is their pseudo-minimum or -maximum', () => {
+// A lane select with an arm of zeros (`c ? v : 0`) is the other arm under the mask, one `and`: read with
+// the scalar selects, where the zero is a literal or a local that holds nothing else (the one a
+// constant is moved to ahead of its loop, or a copy of it).
+test('lane choices: one between its test\'s operands is their pseudo-minimum or -maximum, one with an arm of zeros a mask', () => {
   const A = '(local.get $a)', B = '(local.get $b)', one = '(f64x2.splat (f64.const 1))'
   const p = '(f64x2.mul (local.get $a) (v128.load (i32.const 0)))', q = '(f64x2.sub (local.get $b) (local.get $a))'
   const ta = '(local.tee $u (f64x2.add (local.get $a) (local.get $b)))'
@@ -253,16 +256,28 @@ test('laneExtremes: a lane choice between its test\'s operands is their pseudo-m
     'an order of words': [`(v128.bitselect ${A} ${B} (i64x2.lt_s ${A} ${B}))`, null],
     'an arm that writes a local': [`(v128.bitselect ${ta} ${B} (f64x2.lt ${ta} ${B}))`, null],
     'an arm that calls': [`(v128.bitselect (call $g ${A}) ${B} (f64x2.lt (call $g ${A}) ${B}))`, null],
+    // an arm of zeros: the other arm under the mask
+    'the second arm zeros': [`(v128.bitselect ${p} (f64x2.splat (f64.const 0)) (f64x2.gt ${A} ${B}))`, 'v128.and'],
+    'the first arm zeros': [`(v128.bitselect (v128.const i64x2 0 0) ${q} (f64x2.eq ${A} ${B}))`, 'v128.andnot'],
+    'zeros of words under a mask from memory': [`(v128.bitselect ${A} (i32x4.splat (i32.const 0)) (v128.load (i32.const 16)))`, 'v128.and'],
+    'an arm a local that holds zeros': [`(v128.bitselect ${p} (local.get $z) (f64x2.gt ${A} ${B}))`, 'v128.and'],
+    'an arm a copy of such a local': [`(v128.bitselect (local.get $w) ${q} (f64x2.gt ${B} ${A}))`, 'v128.andnot'],
+    'an arm a local written twice, zeros once': [`(v128.bitselect ${A} (local.get $n) (f64x2.gt ${A} ${B}))`, null],
+    'an arm a copy of that one': [`(v128.bitselect ${A} (local.get $o) (f64x2.gt ${A} ${B}))`, null],
+    'an arm of -0': [`(v128.bitselect ${A} (f64x2.splat (f64.const -0)) (f64x2.gt ${A} ${B}))`, null],
+    'an arm of ones': [`(v128.bitselect ${A} (f64x2.splat (f64.const 1)) (f64x2.gt ${B} ${A}))`, null],
   }
   const V = [NaN, -0, 0, 1, -1, 2.5, Infinity, -Infinity, 5e-324]
   for (const [name, [choice, op]] of Object.entries(K)) {
     const text = `(module (memory (export "m") 1) (func $g (param v128) (result v128) (local.get 0))
-      (func (export "f") (local $a v128) (local $b v128) (local $u v128)
+      (func (export "f") (local $a v128) (local $b v128) (local $u v128) (local $z v128) (local $w v128) (local $n v128) (local $o v128)
         (local.set $a (v128.load (i32.const 0))) (local.set $b (v128.load (i32.const 16)))
+        (local.set $z (f64x2.splat (f64.const 0))) (local.set $w (local.get $z))
+        (local.set $n (v128.const i64x2 0 0)) (local.set $n (local.get $b)) (local.set $o (local.get $n))
         (v128.store (i32.const 32) ${choice})))`
-    const before = parseWat(text), after = laneExtremes(parseWat(text))
+    const before = parseWat(text), after = selectBits(laneExtremes(parseWat(text)))
     let pseudo = 0, last = null, selects = 0
-    walk(after, n => { if (/\.p(min|max)$/.test(n[0])) { pseudo++; last = n[0] } else if (n[0] === 'v128.bitselect') selects++ })
+    walk(after, n => { if (/\.p(min|max)$|^v128\.and(not)?$/.test(n[0])) { pseudo++; last = n[0] } else if (n[0] === 'v128.bitselect') selects++ })
     is([last, selects], op ? [op, 0] : [null, 1], name)
     // the two modules answer the same words over every pair of operands, NaN and zeros of two signs among them
     const [m0, m1] = [before, after].map(ast => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ast))).exports)
@@ -285,12 +300,14 @@ test('laneExtremes: a lane choice between its test\'s operands is their pseudo-m
     for (let i = 0; i < 64; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; a[i] = (s & 4095) / 512 - 4; b[i] = ((s >>> 12) & 4095) / 512 - 4 }
     a[3] = NaN; b[5] = NaN; a[7] = -0; b[7] = 0; a[8] = 0; b[8] = -0; a[20] = NaN; b[20] = NaN; a[33] = Infinity; b[34] = -Infinity
     for (let i = 0; i < n; i++) { const x = a[i], y = b[i]; lo[i] = x < y ? x : y; hi[i] = x > y ? x : y }
+    for (let i = 0; i < n; i++) { const x = a[i], y = b[i]; a[i] = x > y ? x - y : 0 }
     let acc = 0, nans = 0, negs = 0
     for (let i = 0; i < n; i++) {
       if (lo[i] !== lo[i]) nans++; else if (lo[i] > -Infinity) acc += lo[i]
       if (hi[i] !== hi[i]) nans++; else if (hi[i] < Infinity) acc += hi[i]
       if (1 / lo[i] === -Infinity) negs++
       if (1 / hi[i] === -Infinity) negs++
+      if (a[i] === a[i]) acc += a[i] * 0.5
     }
     return [acc, nans, negs]
   }`
@@ -302,7 +319,8 @@ test('laneExtremes: a lane choice between its test\'s operands is their pseudo-m
   if (onKernel()) return
   const body = funcWat(compile(src, { wat: true, optimize: 'speed' }), 'f')
   ok(/f64x2\.pmin/.test(body) && /f64x2\.pmax/.test(body), 'the loop\'s lanes take the pseudo-extremes')
-  ok(!/v128\.bitselect|f64x2\.(lt|gt)/.test(body), 'with no select and no order test of their own')
+  ok(!/v128\.bitselect|f64x2\.lt/.test(body), 'with no select, and no order test of their own')
+  ok(/v128\.and\b/.test(body), 'the choice with a zero arm is its value under the mask')
   ok(!/f64x2\.p(min|max)/.test(funcWat(compile(src, { wat: true, optimize: { level: 'speed', simd: false } }), 'f')), 'simd: false takes none')
 })
 

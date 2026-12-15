@@ -49,7 +49,11 @@
  * minpd where the test and the select are four instructions; on arm64 both are
  * `fcmgt` and `bsl`. A minimum and maximum of three channels written as
  * comparisons, as the C and Rust ports of a color conversion write `Math.min`,
- * take it.
+ * take it. A lane select one arm of which is zeros (`c ? v : 0`, a hue's `h = 0`
+ * ahead of the tests that give it a value) is the other arm under the mask, one
+ * `and` where the select is three instructions on x64: read here, with the
+ * scalar selects, once the zero is a literal or a local that holds nothing else
+ * (the one an invariant constant is moved to ahead of its loop).
  *
  * A running minimum of values of no sign (`if (d2 < f1) f1 = d2` over squared
  * distances, worley's nine feature points) chooses by its words instead, on every
@@ -241,6 +245,33 @@ const pseudoLanes = (a, b, m) => {
   const min = m[0].endsWith('.lt') === (first === 'a')
   return [m[0].slice(0, 6) + (min ? 'pmin' : 'pmax'), b, a]
 }
+// a vector every bit of which is zero: a splat of +0 or of the word 0, a `v128.const` of zeros, a read
+// of a local of `zeros` (one the function writes nothing else to)
+const ZERO_TEXT = /^\+?(0x0+|0+)(\.0*)?$/i
+const zeroBits = (v) => typeof v === 'number' ? v === 0 && !Object.is(v, -0) : ZERO_TEXT.test(String(v))
+const zeroLanes = (n, zeros) => isArr(n) && typeof n[0] === 'string' && (n[0] === 'v128.const'
+  ? n.length > 2 && n.slice(2).every(zeroBits)
+  : n[0] === 'local.get' ? !!zeros && zeros.has(n[1])
+  : n[0].endsWith('.splat') && isArr(n[1]) && n[1].length === 2 && String(n[1][0]).endsWith('.const') && zeroBits(n[1][1]))
+/** `v128.bitselect(a, b, m)` with an arm of zeros as the other arm under the mask: `a & m`, or `b & ~m`. */
+const maskedLanes = (a, b, m, zeros) => zeroLanes(b, zeros) ? ['v128.and', a, m] : zeroLanes(a, zeros) ? ['v128.andnot', b, m] : null
+// The locals of `fn` that hold zeros wherever they are read: no parameter, and every write a vector of
+// zeros or a read of such a local (the copy a constant moved out of two loops leaves).
+const zeroLocals = (fn) => {
+  const writes = new Map(), zeros = new Set()
+  const scan = (n) => {
+    if (!isArr(n)) return
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && typeof n[1] === 'string') writes.has(n[1]) ? writes.get(n[1]).push(n[2]) : writes.set(n[1], [n[2]])
+    for (let i = 1; i < n.length; i++) scan(n[i])
+  }
+  scan(fn)
+  for (const d of fn) if (isArr(d) && d[0] === 'param' && typeof d[1] === 'string') writes.delete(d[1])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const [x, vs] of writes) if (!zeros.has(x) && vs.every(v => zeroLanes(v, zeros))) { zeros.add(x); grew = true }
+  }
+  return zeros
+}
 
 // A float that is +0 or more, or NaN, and never -0: a square, a sum, product, quotient, minimum or
 // maximum of such, a root of one, an absolute value, an unsigned conversion, a literal of no sign,
@@ -391,8 +422,8 @@ export function laneExtremes(ast) {
       const c = n[i]
       if (!isArr(c)) continue
       visit(c)
-      const pl = c[0] === 'v128.bitselect' && c.length === 4 ? pseudoLanes(c[1], c[2], c[3]) : null
-      if (pl) n[i] = pl
+      const pseudo = c[0] === 'v128.bitselect' && c.length === 4 ? pseudoLanes(c[1], c[2], c[3]) : null
+      if (pseudo) n[i] = pseudo
     }
   }
   for (const fn of ast) if (isArr(fn) && fn[0] === 'func') visit(fn)
@@ -400,7 +431,8 @@ export function laneExtremes(ast) {
 }
 
 /** Rewrite the float selects of every function in `ast` (a module) to integer selects of their bits,
- *  those of a choice between two ordered operands to their pseudo-minimum or -maximum where `simd`. */
+ *  those of a choice between two ordered operands to their pseudo-minimum or -maximum where `simd`,
+ *  and a lane select with an arm of zeros to the other arm under its mask. */
 export function selectBits(ast, { simd = true } = {}) {
   if (!isArr(ast)) return ast
   const globals = new Map()
@@ -418,13 +450,14 @@ export function selectBits(ast, { simd = true } = {}) {
     // Inside a loop, a bound the loop never writes (a clamp's limits read
     // once before it) holds as a literal does.
     wordMinimums(fn, locals)
-    const memo = new Map()
+    const memo = new Map(), zeros = simd ? zeroLocals(fn) : null
     const visit = (n, loop) => {
       const fixed = loop ? (x) => isConst(x) || isArr(x) && x[0] === 'local.get' && !writtenIn(loop, memo).has(x[1]) : isConst
       for (let i = 1; i < n.length; i++) {
         const c = n[i]
         if (!isArr(c)) continue
         visit(c, c[0] === 'loop' ? c : loop)
+        if (simd && c[0] === 'v128.bitselect' && c.length === 4) { const masked = maskedLanes(c[1], c[2], c[3], zeros); if (masked) n[i] = masked; continue }
         if (c[0] !== 'select') continue
         const typed = isArr(c[1]) && c[1][0] === 'result'
         const at = typed ? 2 : 1

@@ -3,6 +3,7 @@
 // choice is the pseudo-minimum or -maximum by definition (optimize/select-bits.js `pseudoLanes`): one minpd on
 // x64 where the test and the select are four instructions. The last kernel is the range of three channels by
 // Math.min and Math.max, whose NaN and signed-zero answers the comparisons do not ask: what a round pays for them.
+// A choice with a zero arm (`a > b ? a - b : 0`) is the other arm under the mask, one `and`.
 export default {
   n: 4096, reps: 400,
   pre: `const N = 4096
@@ -16,6 +17,7 @@ export let init = () => {
     'the larger of two, the test turned': 'for (let i = 0; i < N; i++) { const a = x[i], b = y[i]; z[i] = b < a ? a : b } return z[7]',
     'a value held between two others': 'for (let i = 0; i < N; i++) { const v = w[i], lo = x[i], hi = y[i]; const u = v < lo ? lo : v; z[i] = u > hi ? hi : u } return z[7]',
     'the range of three channels': 'for (let i = 0; i < N; i++) { const r = x[i], g = y[i], b = w[i]; const m = r < g ? r : g, M = r > g ? r : g; z[i] = (M > b ? M : b) - (m < b ? m : b) } return z[7]',
+    'a difference where it is positive, else zero': 'for (let i = 0; i < N; i++) { const a = x[i], b = y[i]; z[i] = a > b ? a - b : 0 } return z[7]',
     'the range of three channels by Math.min and Math.max': 'for (let i = 0; i < N; i++) { const r = x[i], g = y[i], b = w[i]; z[i] = Math.max(r, g, b) - Math.min(r, g, b) } return z[7]',
   },
 }
