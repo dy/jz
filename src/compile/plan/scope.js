@@ -668,21 +668,24 @@ export const devirtClassCalls = (ast = null, facts = null) => {
  *  constructor sets to it, a property every literal of the shape gives it; the summary's heldCallee)
  *  is the call of that function, past the test the member read makes of its receiver:
  *  `p.step(p)` → `(__present(p), step(p))`. The call splices and types like any other, where it
- *  was an indirect call through the closure ABI. The two are one value, parenthesized: a bare
- *  sequence where a call's one argument stood is two arguments (`use(p.step(p))` handed `use`
- *  the receiver, and the call's result as its second). */
+ *  was an indirect call through the closure ABI. Where the call was another call's one argument
+ *  the two are that one argument, a group of one (ast.js argList): bare there, a sequence is the
+ *  argument list (`use(p.step(p))` handed `use` the receiver, and the result as its second). */
 export const devirtHeldCalls = () => {
   let changed = false
+  const isSeq = (n) => Array.isArray(n) && n[0] === ','
   const rewrite = (n, view) => {
     if (!Array.isArray(n) || n[0] == null) return n
     if (n[0] === '=>') { const body = rewrite(n[2], ctx.summary.at(n[1])); return body === n[2] ? n : [n[0], n[1], body] }
     let out = n
     for (let i = 1; i < n.length; i++) { const c = rewrite(n[i], view); if (c !== n[i]) { if (out === n) out = n.slice(); out[i] = c } }
-    if (out[0] !== '()' || out.length !== 3 || !Array.isArray(out[1]) || out[1][0] !== '.' || typeof out[1][2] !== 'string') return out
+    if (out[0] !== '()' || out.length !== 3) return out
+    if (isSeq(out[2]) && !isSeq(n[2])) out[2] = argList([out[2]])
+    if (!Array.isArray(out[1]) || out[1][0] !== '.' || typeof out[1][2] !== 'string') return out
     const held = view.heldCallee(out[1][1], out[1][2])
     if (!held) return out
     changed = true
-    return ['(', [',', ['()', '__present', out[1][1]], ['()', held, out[2]]]]
+    return [',', ['()', '__present', out[1][1]], ['()', held, out[2]]]
   }
   for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = rewrite(f.body, ctx.summary.at(f.sig))
   return changed
