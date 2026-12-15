@@ -119,3 +119,28 @@ test('offset bound: a bound of any kind keeps the loop\'s answers and its conver
   for (const name of ['shrink', 'unequal', 'swap']) ok(!tests(name, 'n'), `${name}: no version on n`)
 })
 
+// An offset a loop around steps (`i + lag < m`, an autocorrelation's lag under `m = n >> 6`) against
+// a bound that is no length, both integers the interval walk holds within 2^52: the difference is
+// exact as a length's is, so the counter is tested against it, taken once, and the window's sum, a
+// reduction over a counter of words, adds in lanes at the speed tier (it tested a sum each trip, in
+// floats, and took no lane).
+const lags = `const x = new Float64Array(4096)
+for (let i = 0; i < 4096; i++) x[i] = ((i * 37) % 101) / 8 - 6
+export let corr = (n) => { const m = n >> 6; let acc = 0
+  for (let lag = 0; lag < 64; lag++) { let s = 0; for (let i = 0; i + lag < m; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) }
+  return acc }
+export let wide = (n, d) => { const m = n >> 6, k = d | 0; let s = 0; for (let i = 0; i + k < m; i++) s += x[i]; return s }`
+
+test('offset bound: an offset a loop around steps, under an integer bound held within 2^52', () => {
+  const host = oracle(lags)
+  const close = (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const m = run(lags, { optimize }), same = optimize === 3 || optimize === 'speed' ? close : Object.is
+    for (const n of [0, 63, 64, 640, 6400.5, 262143, 262144, 266240, 270000, -6400, NaN])
+      ok(same(m.corr(n), host.corr(n)), `corr(${n}) at ${optimize}`)
+    for (const [n, d] of [[6400, 3], [6400, -3], [262144, 0], [270000, 2], [640, 2147483647], [640, -2147483648], [640, 1e10]])
+      ok(same(m.wide(n, d), host.wide(n, d)), `wide(${n}, ${d}) at ${optimize}`)
+  }
+  if (belowOpt(3)) return
+  ok(/f64x2\.mul/.test(funcWat(wat(lags, { optimize: 'speed' }), 'corr')), 'the window\'s sum adds in lanes')
+})

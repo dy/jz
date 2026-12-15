@@ -853,16 +853,17 @@ export const wordStarts = () => {
 
 /**
  * `for (let i = a; i + c < n; i++)`, a an integer literal at least 0, c an
- * integer, n a length (a typed array's, or a name only ever given one; or
- * `<=`, or `c + i`): the test is `i < n − c`, the
+ * integer, n a length (a typed array's, or a name only ever given one) or an
+ * integer the walk holds within 2^52 with c so held (`m = n >> 6` under a lag
+ * `0 <= d < 64`); or `<=`, or `c + i`: the test is `i < n − c`, the
  * difference taken once as the loop begins. Then the counter's own bound
  * is a length less a loop constant, the form the extent proofs and the lane
  * recognizers read, where the sum was a new value each trip. Exact: while
- * the loop runs i + c is at most n, a length below 2^53, so neither side
- * rounds; where it never runs (c at least n − a) both fail the first test,
- * and a NaN or an infinite c decides both alike. Neither c nor n is written
- * in the loop, by a closure, or anywhere a call reaches (a global), so the
- * difference is what every trip computed.
+ * the loop runs i + c is at most n, below 2^53, and n − c is below 2^53 too,
+ * so neither side rounds; where it never runs (c at least n − a) both fail
+ * the first test, and a NaN or an infinite c decides both alike. Neither c
+ * nor n is written in the loop, by a closure, or anywhere a call reaches (a
+ * global), so the difference is what every trip computed.
  */
 function offsetTest(node, func, levels, closureAssigned) {
   const [, init, test, step, body] = node
@@ -878,7 +879,11 @@ function offsetTest(node, func, levels, closureAssigned) {
   if (!(isInt(c) || (steady(c) && levels().get(c)?.whole))) return false
   // a length: a name every write of which is one, or a typed array's (a list's grows)
   const isLength = (e) => Array.isArray(e) && e[0] === '.' && e[2] === 'length' && typeof e[1] === 'string'
-  if (isLength(n)) {
+  // an integer within 2^52 by the walk's hull of every value the name holds
+  const near = (e) => { const r = typeof e === 'string' ? levels().get(e) : null; return !!r && r.whole && Math.max(Math.abs(r.lo), Math.abs(r.hi)) < 2 ** 52 }
+  if (steady(n) && near(n) && (isInt(c) ? Math.abs(c[1]) < 2 ** 52 : near(c))) {
+    // held: n − c and every sum i + c are integers below 2^53
+  } else if (isLength(n)) {
     const k = ctx.summary?.at(func.sig)?.kindOf(n[1])
     if (!steady(n[1]) || k == null || tagOf(core(k)) !== K.TYPED) return false
   } else {
