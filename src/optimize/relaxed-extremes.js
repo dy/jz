@@ -51,6 +51,17 @@
  * hsl's round of a lane pair, rgb to hsl, takes its minimum and maximum of the three
  * channels so, and hwb's its four trees.
  *
+ * A tree the test does not cover is exact by the pseudo-operators in the copy that tests:
+ * `or(pmin(a, b), pmin(b, a))` is f64x2.min but for the bits of its NaN (either order
+ * keeps its first operand where one is NaN, and the zeros of two signs come out one
+ * each), three instructions on x64 where f64x2.min is seven; the two pseudo-maxima's
+ * `or` less their `xor` is f64x2.max, five where it is eight. So are the trees of a
+ * round whose test would cost more than it saves (`pays`: a limiter's minimum of a
+ * maximum, one tree of two operators; a running extreme keeps its test, which stands
+ * beside the path its accumulator waits on), and the copies of an unrolled round past the
+ * first, whose trees cannot move up past the writes of their own leaves. The other copy
+ * keeps the full operators there: one fmin or fmax on arm64.
+ *
  * @module optimize/relaxed-extremes
  */
 
@@ -106,6 +117,25 @@ const firstTree = (s) => {
   return found
 }
 
+/** A construct an inner loop left: its two copies, chosen by the engine's answer. */
+const chosen = (n, names) => n[0] === 'if' && isArr(n[1]) && n[1][0] === 'local.get' && n[1][1] === names.check
+/** Whether `n` holds a tree outside the copies an inner loop left. */
+const holdsTree = (n, names) => isArr(n) && !chosen(n, names) && (isTree(n) || n.some((c, i) => i > 0 && holdsTree(c, names)))
+/** `n` with every tree outside such copies exact by the pseudo-operators (the header): an operand that
+ *  is no read of a local, or one the other operand's evaluation may write, held in a local of its own. */
+const shorten = (n, names) => {
+  if (!isArr(n) || chosen(n, names)) return n
+  for (let i = 1; i < n.length; i++) n[i] = shorten(n[i], names)
+  if (!isTree(n)) return n
+  const held = (c, other) => isArr(c) && c[0] === 'local.get' && typeof c[1] === 'string' && !sum(other).writes.size
+  const A = held(n[1], n[2]) ? n[1] : ['local.tee', names.v128(), n[1]], B = held(n[2], n[1]) ? n[2] : ['local.tee', names.v128(), n[2]]
+  const a = ['local.get', A[1]], b = ['local.get', B[1]]
+  if (n[0] === 'f64x2.min') return ['v128.or', ['f64x2.pmin', A, B], ['f64x2.pmin', b, a]]
+  const p = names.v128(), q = names.v128()
+  return ['f64x2.sub', ['v128.or', ['local.tee', p, ['f64x2.pmax', A, B]], ['local.tee', q, ['f64x2.pmax', b, a]]],
+    ['v128.xor', ['local.get', p], ['local.get', q]]]
+}
+
 /** Take the trees of `loop`'s round with the relaxed operators, tested after the last one: the
  *  `if` choosing that loop where the engine is not IEEE's and an untested copy where it is, or null. */
 function relaxLoop(loop, names) {
@@ -146,10 +176,18 @@ function relaxLoop(loop, names) {
     out.push(s)
     if (first >= 0) sum(s, pend)
   }
-  if (!trees.length) return null
+  if (!trees.length) {
+    // (none the round can take ahead of a test: those it holds, exact by the pseudo-operators in one copy)
+    if (!out.some(c => holdsTree(c, names))) return null
+    const plain = relabel(clone([...loop.slice(0, start), ...out]), names.label)
+    loop.length = start
+    for (const c of out) loop.push(shorten(c, names))
+    return ['if', ['local.get', names.check], ['then', loop], ['else', plain]]
+  }
 
   // (the leaves into locals that hold them through the test: the trees read locals alone)
   const seq = []              // { set, carrier, leaf } and { root, tree }, in evaluation order
+  let carried = false         // a root that is a leaf: an accumulator, the round's own path to the next
   for (const e of trees) {
     const leaves = (n) => {
       for (const k of [1, 2]) {
@@ -159,6 +197,7 @@ function relaxLoop(loop, names) {
         if (isArr(c) && c[0] === 'local.get' && typeof c[1] === 'string') item.carrier = c[1]
         else if (isArr(c) && c[0] === 'local.tee' && typeof c[1] === 'string') { item.carrier = c[1]; item.set = ['local.set', c[1], c[2]] }
         else { item.carrier = names.v128(); item.set = ['local.set', item.carrier, c] }
+        if (roots.has(item.carrier)) carried = true
         seq.push(item)
       }
     }
@@ -203,25 +242,37 @@ function relaxLoop(loop, names) {
   const covered = new Set([...second].filter(k => first1.has(k)))
   const relax = (n) => isTree(n) ? [RELAX[n[0]], relax(n[1]), relax(n[2])] : n
   const exact = (n) => isTree(n) ? [n[0], exact(n[1]), exact(n[2])] : ['local.get', n[1]]
-  let c = null
-  for (const k of keys) if (!covered.has(k)) c = c ? ['f64x2.add', c, ['local.get', k]] : ['local.get', k]
-  for (const e of trees) c = c ? ['f64x2.mul', c, ['local.get', e.root]] : ['local.get', e.root]
-  const bad = ['i32.ne', ['i64x2.bitmask', ['f64x2.gt', ['f64x2.abs', c], ['v128.const', 'i64x2', '0', '0']]], ['i32.const', 3]]
-  // (where it fails, a zero root among them: a NaN reaching a root or a leaf outside the chains, or a -0 leaf)
-  let n = null
-  for (const k of keys) if (!covered.has(k)) n = n ? ['f64x2.add', n, ['local.get', k]] : ['local.get', k]
-  for (const e of trees) n = n ? ['f64x2.add', n, ['local.get', e.root]] : ['local.get', e.root]
-  const t = names.v128()
-  let odd = ['f64x2.ne', ['local.tee', t, n], ['local.get', t]]
-  for (const k of keys) odd = ['v128.or', odd, ['i64x2.eq', ['local.get', k], ['v128.const', 'i64x2', '-9223372036854775808', '-9223372036854775808']]]
-  const fix = ['i32.or', ['local.get', names.fix], ['i64x2.bitmask', odd]]
+  // (the test of the round's trees, and their exact forms where it fails)
+  const test = () => {
+    let c = null
+    for (const k of keys) if (!covered.has(k)) c = c ? ['f64x2.add', c, ['local.get', k]] : ['local.get', k]
+    for (const e of trees) c = c ? ['f64x2.mul', c, ['local.get', e.root]] : ['local.get', e.root]
+    const bad = ['i32.ne', ['i64x2.bitmask', ['f64x2.gt', ['f64x2.abs', c], ['v128.const', 'i64x2', '0', '0']]], ['i32.const', 3]]
+    // (where it fails, a zero root among them: a NaN reaching a root or a leaf outside the chains, or a -0 leaf)
+    let n = null
+    for (const k of keys) if (!covered.has(k)) n = n ? ['f64x2.add', n, ['local.get', k]] : ['local.get', k]
+    for (const e of trees) n = n ? ['f64x2.add', n, ['local.get', e.root]] : ['local.get', e.root]
+    const t = names.v128()
+    let odd = ['f64x2.ne', ['local.tee', t, n], ['local.get', t]]
+    for (const k of keys) odd = ['v128.or', odd, ['i64x2.eq', ['local.get', k], ['v128.const', 'i64x2', '-9223372036854775808', '-9223372036854775808']]]
+    const fix = ['i32.or', ['local.get', names.fix], ['i64x2.bitmask', odd]]
+    return ['if', ['i32.or', ['local.get', names.fix], bad], ['then',
+      ['if', fix, ['then', ...trees.map(e => ['local.set', e.root, exact(e.tree)])]]]]
+  }
   const region = []
   for (const x of seq) if (x.tree) region.push(['local.set', x.root, relax(x.tree)]); else if (x.set) region.push(x.set)
-  const plain = [...out.slice(0, first), ...region, ...out.slice(first)]
-  out.splice(first, 0, ...region, ['if', ['i32.or', ['local.get', names.fix], bad], ['then',
-    ['if', fix, ['then', ...trees.map(e => ['local.set', e.root, exact(e.tree)])]]]])
   // (the round as an IEEE engine runs it, untested, its labels its own)
-  const copy = relabel(clone([...loop.slice(0, start), ...plain]), names.label)
+  const copy = relabel(clone([...loop.slice(0, start), ...out.slice(0, first), ...region, ...out.slice(first)]), names.label)
+  // (the test, about five instructions and one for each tree and each leaf it sums, against what the
+  // pseudo-operators cost past the relaxed ones: two for a minimum, four for a maximum; and wherever a
+  // root is carried to the next round, whose wait is the one relaxed operator, the test beside it)
+  let mins = 0, maxes = 0
+  const count = (n) => { if (isTree(n)) { n[0] === 'f64x2.min' ? mins++ : maxes++; count(n[1]); count(n[2]) } }
+  for (const e of trees) count(e.tree)
+  const pays = carried || 5 + trees.length + keys.filter(k => !covered.has(k)).length < 2 * mins + 4 * maxes
+  for (let i = 0; i < out.length; i++) out[i] = shorten(out[i], names)
+  if (pays) out.splice(first, 0, ...region, test())
+  else out.splice(first, 0, ...seq.map(x => x.tree ? ['local.set', x.root, shorten(exact(x.tree), names)] : x.set).filter(Boolean))
   loop.length = start
   loop.push(...out)
   return ['if', ['local.get', names.check], ['then', loop], ['else', copy]]

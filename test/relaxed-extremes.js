@@ -2,7 +2,9 @@
 // engine's are not IEEE's (src/optimize/relaxed-extremes.js): the trees go into locals
 // ahead of what reads them, the sum of their leaves times every root is tested, and
 // where it is zero or NaN the trees are taken again with f64x2.min and f64x2.max. Each
-// call asks the engine how it answers a NaN; IEEE's answer tests nothing.
+// call asks the engine how it answers a NaN; IEEE's answer tests nothing. A tree the test does
+// not cover, and a round whose test would cost more than it saves, are exact by the
+// pseudo-operators in the copy that tests.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, levels } from './_matrix.js'
@@ -22,21 +24,23 @@ const find = (n, f, acc = []) => { if (Array.isArray(n)) { if (f(n)) acc.push(n)
 const loopOf = (fn) => find(fn, n => n[0] === 'loop')[0]   // (the tested one: the choice's first arm)
 
 test('relaxExtremes: a round\'s tree takes the relaxed operators, its test and the exact tree after it', () => {
-  const tree = ['f64x2.min', ['f64x2.min', g('$r'), g('$g')], g('$b')]
-  const { global, zero, fn } = one(['loop', '$L', ['local.set', '$m', tree], ['v128.store', g('$p'), g('$m')], latch])
+  // (three maxima of four leaves: a tree whose test costs less than its pseudo-operators would)
+  const T = (op) => [op, [op, [op, g('$r'), g('$g')], g('$b')], g('$a')]
+  const { global, zero, fn } = one(['loop', '$L', ['local.set', '$m', T('f64x2.max')], ['v128.store', g('$p'), g('$m')], latch])
   is(global, ['global', '$__rnan', ['mut', 'f64'], ['f64.const', 'nan']], 'a NaN the engine cannot fold')
   is(zero, ['global', '$__rnz', ['mut', 'f64'], ['f64.const', '-0']], 'and a -0: an engine answering the NaN as IEEE may still answer either zero')
   const choice = find(fn, n => n[0] === 'if' && n[2]?.[1]?.[0] === 'loop')[0], L = choice[2][1], plain = choice[3][1]
   is(choice[1], g('$__rx0'), 'the engine not IEEE\'s runs the tested round')
   // x64's answers: a NaN reaches the root along the chain of second operands (V8's) or of first ones,
   // the chains ending at leaves the other trees would cover; alone, the tree's leaves are all summed
-  is(L[2], ['local.set', '$m', ['f64x2.relaxed_min', ['f64x2.relaxed_min', g('$r'), g('$g')], g('$b')]], 'relaxed')
+  const leaves = ['f64x2.add', ['f64x2.add', ['f64x2.add', g('$r'), g('$g')], g('$b')], g('$a')]
+  is(L[2], ['local.set', '$m', T('f64x2.relaxed_max')], 'relaxed')
   const cheap = L[3], precise = cheap[2][1]
   is(cheap[1][1], g('$__rx1'), 'taken again every round where it answers neither as IEEE nor as x64')
-  is(cheap[1][2][1][1][1][1], ['f64x2.mul', ['f64x2.add', ['f64x2.add', g('$r'), g('$g')], g('$b')], g('$m')], 'the leaves, times the root')
-  is(find(precise[1], n => n[0] === 'local.tee')[0][2], ['f64x2.add', ['f64x2.add', ['f64x2.add', g('$r'), g('$g')], g('$b')], g('$m')], 'where that fails: a NaN at the root or a leaf')
-  is(find(precise[1], n => n[0] === 'i64x2.eq').map(n => n[1][1]), ['$r', '$g', '$b'], 'or a -0 leaf')
-  is(precise[2], ['then', ['local.set', '$m', ['f64x2.min', ['f64x2.min', g('$r'), g('$g')], g('$b')]]], 'the exact tree where both fail')
+  is(cheap[1][2][1][1][1][1], ['f64x2.mul', leaves, g('$m')], 'the leaves, times the root')
+  is(find(precise[1], n => n[0] === 'local.tee')[0][2], ['f64x2.add', leaves, g('$m')], 'where that fails: a NaN at the root or a leaf')
+  is(find(precise[1], n => n[0] === 'i64x2.eq').map(n => n[1][1]), ['$r', '$g', '$b', '$a'], 'or a -0 leaf')
+  is(precise[2], ['then', ['local.set', '$m', T('f64x2.max')]], 'the exact tree where both fail')
   is(L[4], ['v128.store', g('$p'), g('$m')], 'what reads the root follows the test')
   is(plain, ['loop', '$L_rx0', L[2], L[4], ['br_if', '$L_rx0', latch[2]]], 'IEEE\'s engine runs the relaxed round untested, a loop of its own')
   ok(find(fn, n => n[0] === 'local.set' && n[1] === '$__rx0').length === 1, 'the engine asked once')
@@ -58,7 +62,7 @@ test('relaxExtremes: trees later in the round move up to the first, past what le
     ['local.set', '$lo', T('f64x2.min', '$a', '$b')],
     ['local.set', '$d', ['f64x2.sub', ['local.tee', '$hi', T('f64x2.max', '$a', '$b')], g('$lo')]],
     ['v128.store', g('$p'), g('$d')],
-    ['v128.store', ['i32.add', g('$p'), ['local.tee', '$q', k(16)]], ['f64x2.mul', T('f64x2.min', '$c', '$a'), g('$k')]],
+    ['v128.store', ['i32.add', g('$p'), ['local.tee', '$q', k(16)]], ['f64x2.mul', T('f64x2.max', '$c', '$a'), g('$k')]],
     latch])
   const L = loopOf(fn)
   is(L.slice(2, 5).map(s => s[0] + ' ' + s[1]), ['local.set $lo', 'local.set $__rx2', 'local.set $__rx4'], 'three trees, then their test')
@@ -68,22 +72,77 @@ test('relaxExtremes: trees later in the round move up to the first, past what le
   is(L[9], ['v128.store', g('$__rx3'), ['f64x2.mul', g('$__rx4'), g('$k')]])
 })
 
-test('relaxExtremes: a tree past a call or a branch, or past a write of its leaf, stays exact', () => {
+// A tree the test does not cover is exact: by the pseudo-operators in the copy that tests (an engine
+// whose own are not IEEE's: `or` of the two pseudo-minima, the two pseudo-maxima's `or` less their
+// `xor`), by the full operator in the other.
+const pmaxOf = (a, b, p, q) => ['f64x2.sub', ['v128.or', ['local.tee', p, ['f64x2.pmax', a, b]], ['local.tee', q, ['f64x2.pmax', b, a]]], ['v128.xor', g(p), g(q)]]
+const pminOf = (a, b) => ['v128.or', ['f64x2.pmin', a, b], ['f64x2.pmin', b, a]]
+const arms = (fn) => { const c = find(fn, n => n[0] === 'if' && n[2]?.[1]?.[0] === 'loop')[0]; return [c[2][1], c[3][1]] }
+const setOf = (L, name) => find(L, n => n[0] === 'local.set' && n[1] === name)
+
+test('relaxExtremes: a tree past a call or a branch, or past a write of its leaf, is no part of the test', () => {
+  const big = () => ['local.set', '$x', ['f64x2.max', ['f64x2.max', ['f64x2.max', g('$a'), g('$b')], g('$c')], g('$d')]]
   const max = () => ['local.set', '$y', ['f64x2.max', g('$a'), g('$b')]]
   const kept = (between, why) => {
-    const { fn } = one(['loop', '$L', ['local.set', '$x', ['f64x2.min', g('$a'), g('$b')]], between, max(), latch])
-    is(find(loopOf(fn), n => n[0] === 'local.set' && n[1] === '$y')[0], max(), why)
+    const [L, plain] = arms(one(['loop', '$L', big(), between, max(), latch]).fn)
+    is(find(setOf(L, '$x')[0], n => n[0] === 'f64x2.relaxed_max').length, 3, `${why}: the tree ahead of it relaxed`)
+    is(setOf(L, '$y')[0][2], pmaxOf(g('$a'), g('$b'), '$__rx2', '$__rx3'), `${why}: the tree past it by the pseudo-maxima`)
+    is(setOf(plain, '$y')[0], max(), `${why}: and the full operator in the copy that tests nothing`)
   }
   kept(['call', '$h'], 'a call')
   kept(['br_if', '$out', g('$c')], 'a branch')
   kept(['local.set', '$a', ['f64x2.neg', g('$a')]], 'a write of a leaf')
-  const { fn } = one(['loop', '$L', ['if', g('$c'), ['then', max()]], latch])
-  ok(!find(fn, n => n[0] === 'f64x2.relaxed_max').length, 'a tree inside a construct of the round')
+  // a tree inside a construct of the round: no test for it, the two copies still
+  const [inL, inPlain] = arms(one(['loop', '$L', ['if', g('$c'), ['then', ['local.set', '$y', ['f64x2.max', g('$a'), ['f64x2.neg', g('$b')]]]]], latch]).fn)
+  ok(!find(inL, n => /relaxed|f64x2\.max/.test(n[0])).length && find(inL, n => n[0] === 'f64x2.pmax').length === 2, 'a tree inside a construct: the pseudo-maxima')
+  is(find(inL, n => n[0] === 'local.tee' && n[2]?.[0] === 'f64x2.neg').length, 1, 'an operand that is no read of a local evaluated once, into a local')
+  is(setOf(inPlain, '$y')[0][2], ['f64x2.max', g('$a'), ['f64x2.neg', g('$b')]], 'the full operator in the other copy')
   // a root the round writes again: taken again in order, the second tree would read the first's relaxed value
-  const twice = one(['loop', '$L', ['local.set', '$m', ['f64x2.min', g('$m'), g('$a')]], ['local.set', '$m', ['f64x2.min', g('$m'), g('$b')]], latch]).fn
-  is(loopOf(twice).filter(n => n[0] === 'local.set' && n[1] === '$m').map(n => n[2][0]), ['f64x2.relaxed_min', 'f64x2.min'], 'the second write of a root stays exact')
-  const teed = one(['loop', '$L', ['local.set', '$x', ['f64x2.min', g('$a'), g('$b')]], ['local.set', '$y', ['f64x2.max', ['local.tee', '$x', g('$c')], g('$d')]], latch]).fn
-  is(find(loopOf(teed), n => n[0] === 'local.set' && n[1] === '$y')[0][2][0], 'f64x2.max', 'a tree writing an earlier root stays exact')
+  const [twice, twicePlain] = arms(one(['loop', '$L', ['local.set', '$m', ['f64x2.min', g('$m'), g('$a')]], ['local.set', '$m', ['f64x2.min', g('$m'), g('$b')]], latch]).fn)
+  is(twice.filter(n => n[0] === 'local.set' && n[1] === '$m').map(n => n[2]), [['f64x2.relaxed_min', g('$__rx2'), g('$a')], pminOf(g('$m'), g('$b'))], 'the second write of a root is no part of the test')
+  is(twicePlain.filter(n => n[0] === 'local.set' && n[1] === '$m').map(n => n[2][0]), ['f64x2.relaxed_min', 'f64x2.min'])
+  const [teed] = arms(one(['loop', '$L', big(), ['local.set', '$y', ['f64x2.max', ['local.tee', '$x', g('$c')], g('$d')]], latch]).fn)
+  is(setOf(teed, '$y')[0][2][0], 'f64x2.sub', 'nor a tree writing an earlier root')
+  is(find(setOf(teed, '$y')[0], n => n[0] === 'local.tee' && n[1] === '$x').length, 1, 'its write evaluated once')
+})
+
+// The test costs about five instructions and one for each tree and each leaf it sums; the
+// pseudo-operators two past the relaxed minimum and four past the maximum. A round whose trees are
+// cheaper so takes no test; one whose root is carried to the next round keeps it, the test beside
+// the path the accumulator waits on.
+test('relaxExtremes: a round whose test would cost more than it saves is exact by the pseudo-operators', () => {
+  // a limiter's minimum of a maximum, and a minimum of three
+  for (const [name, tree, ops] of [
+    ['a minimum of a maximum', ['f64x2.min', ['f64x2.max', g('$v'), g('$lo')], g('$hi')], { 'f64x2.pmin': 2, 'f64x2.pmax': 2 }],
+    ['a minimum of three', ['f64x2.min', ['f64x2.min', g('$r'), g('$g')], g('$b')], { 'f64x2.pmin': 4 }],
+  ]) {
+    const [L, plain] = arms(one(['loop', '$L', ['v128.store', g('$p'), structuredClone(tree)], latch]).fn)
+    ok(!find(L, n => n[0] === 'if' || /relaxed|f64x2\.(min|max)$/.test(n[0])).length, `${name}: no test, no relaxed operator`)
+    for (const [op, count] of Object.entries(ops)) is(find(L, n => n[0] === op).length, count, `${name}: ${op}`)
+    is(find(plain, n => /^f64x2\.relaxed/.test(n[0])).length, 2, `${name}: the other copy relaxed, untested`)
+  }
+  is(arms(one(['loop', '$L', ['local.set', '$m', ['f64x2.min', ['f64x2.min', g('$r'), g('$g')], g('$b')]], latch]).fn)[0][2],
+    ['local.set', '$m', ['v128.or', ['f64x2.pmin', ['local.tee', '$__rx2', pminOf(g('$r'), g('$g'))], g('$b')], ['f64x2.pmin', g('$b'), g('$__rx2')]]], 'a tree under a tree held in a local')
+  // a running maximum: its root a leaf
+  const [run] = arms(one(['loop', '$L', ['local.set', '$m', ['f64x2.max', g('$m'), ['v128.load', g('$p')]]], latch]).fn)
+  is(find(run, n => n[0] === 'f64x2.relaxed_max').length, 1, 'a running maximum keeps the relaxed operator')
+  is(find(run, n => n[0] === 'i64x2.bitmask').length, 2, 'and its test')
+  // each answers f64x2.min and f64x2.max bit for bit but in a NaN's bits
+  const V = [NaN, -0, 0, 1, -1, 2.5, Infinity, -Infinity, 5e-324]
+  for (const op of ['f64x2.min', 'f64x2.max']) {
+    const text = (body) => `(module (memory (export "m") 1) (func (export "f") (local $a v128) (local $b v128) (local $p v128) (local $q v128)
+      (local.set $a (v128.load (i32.const 0))) (local.set $b (v128.load (i32.const 16))) (v128.store (i32.const 32) ${body})))`
+    const A = '(local.get $a)', B = '(local.get $b)'
+    const short = op.endsWith('min') ? `(v128.or (f64x2.pmin ${A} ${B}) (f64x2.pmin ${B} ${A}))`
+      : `(f64x2.sub (v128.or (local.tee $p (f64x2.pmax ${A} ${B})) (local.tee $q (f64x2.pmax ${B} ${A}))) (v128.xor (local.get $p) (local.get $q)))`
+    const [full, mine] = [`(${op} ${A} ${B})`, short].map(b => new WebAssembly.Instance(new WebAssembly.Module(assemble(parseWat(text(b))))).exports)
+    let differ = 0
+    for (const x of V) for (const y of V) {
+      const [want, got] = [full, mine].map(m => { new Float64Array(m.m.buffer, 0, 4).set([x, y, y, x]); m.f(); return [...new Float64Array(m.m.buffer, 32, 2)] })
+      if (!want.every((v, i) => Object.is(v, got[i]))) differ++
+    }
+    is(differ, 0, `${op}: the same Numbers over ${V.length * V.length} pairs`)
+  }
 })
 
 // Lane minima and maxima over values of every kind of float, against the host: NaN in each
