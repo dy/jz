@@ -19,7 +19,7 @@ import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, paramArrayWrit
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
 import { K, NUMBER, UNKNOWN, tagOf, paramOf, core, isNullable } from '../../summary/kind.js'
-import { hasModeledResult, answeredAtCall } from '../../summary/index.js'
+import { answeredAtCall } from '../../summary/index.js'
 import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'
@@ -464,9 +464,9 @@ const MAX_LIST_KINDS = 4
 
 // What a copy of a function by its calls can stand for: a body written in the source, whose calls
 // name it. Not one with a rest parameter (its calls pack their arguments; specializeFixedRestCalls
-// makes its copies, one a count), a raw one, or one whose result the summary models or answers at
-// the call: the name is what those facts are keyed by.
-const copyable = (f) => !!f.body && !f.raw && !f.rest && !hasModeledResult(f.name) && !answeredAtCall(f.name)
+// makes its copies, one a count), a raw one, or one whose result the summary answers at the call
+// (the modeled results among them): the name is what those facts are keyed by.
+const copyable = (f) => !!f.body && !f.raw && !f.rest && !answeredAtCall(f.name)
 
 export function splitByListKinds(programFacts) {
   const { callSites, paramReps } = programFacts, addressTaken = programFacts.programIndex.addressTaken
