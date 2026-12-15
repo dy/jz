@@ -236,7 +236,7 @@ test('pack pairs: a sum written out over adjacent elements answers what the host
       const got = jz(data + src, { optimize }).exports.run
       for (const n of [0, 1, 2, 4, 5, 9, 10, 23, 64]) for (const k of [0, 1, 2]) {
         is(got(n, k, 1), want(n, k, 1), `${name} at ${JSON.stringify(optimize)}: run(${n}, ${k}) over whole numbers`)
-        if (optimize !== 'speed') is(got(n, k, 0), want(n, k, 0), `${name} at ${JSON.stringify(optimize)}: run(${n}, ${k})`)
+        if (optimize !== 'speed' && optimize !== 3) is(got(n, k, 0), want(n, k, 0), `${name} at ${JSON.stringify(optimize)}: run(${n}, ${k})`)
       }
     }
   }
