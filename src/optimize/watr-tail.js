@@ -24,7 +24,7 @@ import { guardToInt32 } from './to-int32.js'
 import { guardTables } from './guard-tables.js'
 import { poolFloatConstants } from './pool-floats.js'
 import { orderGlobals } from './order-globals.js'
-import { selectBits } from './select-bits.js'
+import { selectBits, laneExtremes } from './select-bits.js'
 import { unsignedDivision } from './unsigned-div.js'
 import { unrollTrips } from './unroll-trips.js'
 import { unrollRounds } from './unroll-rounds.js'
@@ -765,6 +765,7 @@ export const TAIL = [
   ['stillLoads', (t) => { t.time('stillLoads', () => hoistStillLoads(t.m)) }],
   // Generic local rewrites run only here, after link consumed JZ annotations.
   // Fast mode uses the same passes without the full module fixpoint.
+  ['laneExtremes', (t, cfg, x) => { if (!x.noSimd) laneExtremes(t.m) }],
   ['watOptimize', (t) => { t.m = t.time('watOptimize', () => watOptimize(t.m, t.watrOpts)) }],
   // (the dispatch watr's chainTable takes as an else-if chain, written as a run of guarded exits)
   ['guardTables', (t) => { if (watrPasses(t.watrOpts).chainTable) t.time('guardTables', () => guardTables(t.m)) }],

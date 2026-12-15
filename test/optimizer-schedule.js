@@ -9,7 +9,7 @@ import { T } from '../src/ast.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { selectArms } from '../src/optimize/select-arms.js'
-import { selectBits } from '../src/optimize/select-bits.js'
+import { selectBits, laneExtremes } from '../src/optimize/select-bits.js'
 import { maskOperands } from '../src/optimize/mask-operands.js'
 import { searchLoops } from '../src/optimize/search-loops.js'
 import { leadGathers } from '../src/optimize/lead-gathers.js'
@@ -227,6 +227,83 @@ test('selectBits: a choice between its test\'s operands is their pseudo-minimum 
   ok(!/f64\.reinterpret_i64 \(select|reinterpret_i64\s*\(select/.test(body), 'none of them takes the bits')
   const scalar = compile(src, { wat: true, optimize: { level: 'speed', simd: false } })
   ok(!/v128|f64x2/.test(scalar), 'simd: false stays scalar')
+})
+
+// The lane form. A loop taken two elements at a time holds `a < b ? a : b` as a lane select by the
+// lanes' own order test, a compare and the three instructions of the select on x64 where the
+// pseudo-minimum is one minpd (the minimum and maximum of three channels written as comparisons,
+// as a color conversion's C and Rust ports write them). The arms are `quiet` and the test's
+// operands are the arms written again: they answer the same b first, and once.
+test('laneExtremes: a lane choice between its test\'s operands is their pseudo-minimum or -maximum', () => {
+  const A = '(local.get $a)', B = '(local.get $b)', one = '(f64x2.splat (f64.const 1))'
+  const p = '(f64x2.mul (local.get $a) (v128.load (i32.const 0)))', q = '(f64x2.sub (local.get $b) (local.get $a))'
+  const ta = '(local.tee $u (f64x2.add (local.get $a) (local.get $b)))'
+  // [the choice, the operator it becomes or null]
+  const K = {
+    'a < b ? a : b': [`(v128.bitselect ${A} ${B} (f64x2.lt ${A} ${B}))`, 'f64x2.pmin'],
+    'a > b ? a : b': [`(v128.bitselect ${A} ${B} (f64x2.gt ${A} ${B}))`, 'f64x2.pmax'],
+    'b < a ? a : b': [`(v128.bitselect ${A} ${B} (f64x2.lt ${B} ${A}))`, 'f64x2.pmax'],
+    'b > a ? a : b': [`(v128.bitselect ${A} ${B} (f64x2.gt ${B} ${A}))`, 'f64x2.pmin'],
+    'four lanes of f32': [`(v128.bitselect ${A} ${B} (f32x4.gt ${A} ${B}))`, 'f32x4.pmax'],
+    'an arm a constant': [`(v128.bitselect ${A} ${one} (f64x2.lt ${A} ${one}))`, 'f64x2.pmin'],
+    'both arms computed, one reading memory': [`(v128.bitselect ${p} ${q} (f64x2.gt ${p} ${q}))`, 'f64x2.pmax'],
+    'an extreme of an extreme': [`(v128.bitselect (v128.bitselect ${A} ${B} (f64x2.lt ${A} ${B})) ${p} (f64x2.lt (v128.bitselect ${A} ${B} (f64x2.lt ${A} ${B})) ${p}))`, 'f64x2.pmin'],
+    'a <= b ? a : b, where zeros of two signs tie': [`(v128.bitselect ${A} ${B} (f64x2.le ${A} ${B}))`, null],
+    'a test of another value': [`(v128.bitselect ${A} ${B} (f64x2.lt ${A} ${one}))`, null],
+    'an order of words': [`(v128.bitselect ${A} ${B} (i64x2.lt_s ${A} ${B}))`, null],
+    'an arm that writes a local': [`(v128.bitselect ${ta} ${B} (f64x2.lt ${ta} ${B}))`, null],
+    'an arm that calls': [`(v128.bitselect (call $g ${A}) ${B} (f64x2.lt (call $g ${A}) ${B}))`, null],
+  }
+  const V = [NaN, -0, 0, 1, -1, 2.5, Infinity, -Infinity, 5e-324]
+  for (const [name, [choice, op]] of Object.entries(K)) {
+    const text = `(module (memory (export "m") 1) (func $g (param v128) (result v128) (local.get 0))
+      (func (export "f") (local $a v128) (local $b v128) (local $u v128)
+        (local.set $a (v128.load (i32.const 0))) (local.set $b (v128.load (i32.const 16)))
+        (v128.store (i32.const 32) ${choice})))`
+    const before = parseWat(text), after = laneExtremes(parseWat(text))
+    let pseudo = 0, last = null, selects = 0
+    walk(after, n => { if (/\.p(min|max)$/.test(n[0])) { pseudo++; last = n[0] } else if (n[0] === 'v128.bitselect') selects++ })
+    is([last, selects], op ? [op, 0] : [null, 1], name)
+    // the two modules answer the same words over every pair of operands, NaN and zeros of two signs among them
+    const [m0, m1] = [before, after].map(ast => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ast))).exports)
+    let differ = 0
+    for (const x of V) for (const y of V) {
+      const words = [m0, m1].map(m => {
+        if (name.includes('f32')) new Float32Array(m.m.buffer, 0, 8).set([x, y, y, x, y, x, x, y])
+        else new Float64Array(m.m.buffer, 0, 4).set([x, y, y, x])
+        m.f()
+        return [...new BigUint64Array(m.m.buffer, 32, 2)].join()
+      })
+      if (words[0] !== words[1]) differ++
+    }
+    is(differ, 0, `${name}: the same words over ${V.length * V.length} pairs`)
+  }
+  // a loop over typed arrays, min and max by comparison, answers what the host answers
+  const src = `export let f = (n, seed) => {
+    const a = new Float64Array(64), b = new Float64Array(64), lo = new Float64Array(64), hi = new Float64Array(64)
+    let s = seed | 0
+    for (let i = 0; i < 64; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; a[i] = (s & 4095) / 512 - 4; b[i] = ((s >>> 12) & 4095) / 512 - 4 }
+    a[3] = NaN; b[5] = NaN; a[7] = -0; b[7] = 0; a[8] = 0; b[8] = -0; a[20] = NaN; b[20] = NaN; a[33] = Infinity; b[34] = -Infinity
+    for (let i = 0; i < n; i++) { const x = a[i], y = b[i]; lo[i] = x < y ? x : y; hi[i] = x > y ? x : y }
+    let acc = 0, nans = 0, negs = 0
+    for (let i = 0; i < n; i++) {
+      if (lo[i] !== lo[i]) nans++; else if (lo[i] > -Infinity) acc += lo[i]
+      if (hi[i] !== hi[i]) nans++; else if (hi[i] < Infinity) acc += hi[i]
+      if (1 / lo[i] === -Infinity) negs++
+      if (1 / hi[i] === -Infinity) negs++
+    }
+    return [acc, nans, negs]
+  }`
+  const host = oracle(src).f
+  for (const optimize of ownedLevels({ level: 'speed' }, 2, { level: 'speed', simd: false })) {
+    const f = run(src, { optimize }).f
+    for (const seed of [0x2545f491, 7, -99]) for (const n of [0, 1, 2, 9, 37, 64]) is(f(n, seed).map(String), host(n, seed).map(String), `${JSON.stringify(optimize)} seed=${seed} n=${n}`)
+  }
+  if (onKernel()) return
+  const body = funcWat(compile(src, { wat: true, optimize: 'speed' }), 'f')
+  ok(/f64x2\.pmin/.test(body) && /f64x2\.pmax/.test(body), 'the loop\'s lanes take the pseudo-extremes')
+  ok(!/v128\.bitselect|f64x2\.(lt|gt)/.test(body), 'with no select and no order test of their own')
+  ok(!/f64x2\.p(min|max)/.test(funcWat(compile(src, { wat: true, optimize: { level: 'speed', simd: false } }), 'f')), 'simd: false takes none')
 })
 
 // A running minimum of values of no sign (squared distances, worley's nine feature points) chooses

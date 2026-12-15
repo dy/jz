@@ -42,6 +42,15 @@
  * the other order, so one of them must be a read the other's evaluation does not
  * change. Without SIMD (`optimize: { simd: false }`) the choice takes the bits.
  *
+ * In a loop taken two or four elements at a time the same choice is a lane select
+ * by the lanes' own order test (`laneExtremes`, a step of its own ahead of the
+ * optimizer's local sharing, while the arms and the test's operands are the same
+ * text): the pseudo-minimum or -maximum of the two, exactly. On x64 that is one
+ * minpd where the test and the select are four instructions; on arm64 both are
+ * `fcmgt` and `bsl`. A minimum and maximum of three channels written as
+ * comparisons, as the C and Rust ports of a color conversion write `Math.min`,
+ * take it.
+ *
  * A running minimum of values of no sign (`if (d2 < f1) f1 = d2` over squared
  * distances, worley's nine feature points) chooses by its words instead, on every
  * target: for +0, the positives and +Infinity the unsigned order of the bits is
@@ -57,7 +66,8 @@
  * @module optimize/select-bits
  */
 
-import { FLOAT_TESTS, TESTS } from './op-sets.js'
+import { FLOAT_TESTS, TESTS, quiet } from './op-sets.js'
+import { nodeEqual } from '../ast.js'
 import { localsWritten } from '../ir.js'
 
 const isArr = Array.isArray
@@ -220,6 +230,17 @@ const pseudoMinMax = (a, b, c, t) => {
   const [splat, pmin, pmax, lane] = PSEUDO[t]
   return [lane, '0', [min ? pmin : pmax, [splat, b], [splat, a]]]
 }
+const LANE_ORDER = new Set(['f64x2.lt', 'f64x2.gt', 'f32x4.lt', 'f32x4.gt'])
+/** `v128.bitselect(a, b, m)` as the pseudo-minimum or -maximum of its arms, or null: `m` the lanes'
+ *  own order test of the two (every lane of it all ones or none), its operands the arms written
+ *  again, and the arms `quiet`, so they answer the same b first and once. */
+const pseudoLanes = (a, b, m) => {
+  if (!isArr(m) || m.length !== 3 || !LANE_ORDER.has(m[0]) || !quiet(a) || !quiet(b)) return null
+  const first = nodeEqual(m[1], a) && nodeEqual(m[2], b) ? 'a' : nodeEqual(m[1], b) && nodeEqual(m[2], a) ? 'b' : null
+  if (!first) return null
+  const min = m[0].endsWith('.lt') === (first === 'a')
+  return [m[0].slice(0, 6) + (min ? 'pmin' : 'pmax'), b, a]
+}
 
 // A float that is +0 or more, or NaN, and never -0: a square, a sum, product, quotient, minimum or
 // maximum of such, a root of one, an absolute value, an unsigned conversion, a literal of no sign,
@@ -358,6 +379,24 @@ const wordMinimums = (fn, locals) => {
   const decls = []
   for (const [m, w] of plan) { const word = BITS_OF[locals.get(m)][0]; decls.push(['local', w, word], ['local', `${w}$d`, word]) }
   fn.splice(at, 0, ...decls)
+}
+
+/** The lane choices of every function in `ast` (a module) between the operands of their own order
+ *  test, as their pseudo-minimum or -maximum. Ahead of the passes that share a local between values
+ *  and keep an operand in one: the arms and the test are still the same text. */
+export function laneExtremes(ast) {
+  if (!isArr(ast)) return ast
+  const visit = (n) => {
+    for (let i = 1; i < n.length; i++) {
+      const c = n[i]
+      if (!isArr(c)) continue
+      visit(c)
+      const pl = c[0] === 'v128.bitselect' && c.length === 4 ? pseudoLanes(c[1], c[2], c[3]) : null
+      if (pl) n[i] = pl
+    }
+  }
+  for (const fn of ast) if (isArr(fn) && fn[0] === 'func') visit(fn)
+  return ast
 }
 
 /** Rewrite the float selects of every function in `ast` (a module) to integer selects of their bits,
