@@ -3924,12 +3924,12 @@ test('vectorize: a lane min/max against a literal is the pseudo-operator, exact 
     const w = speedy.wat
     if (op.startsWith('p')) ok(new RegExp(`f64x2\\.${op}\\b`).test(w) && !/f64x2\.(min|max)\b/.test(w), `${expr} → f64x2.${op}`)
     else {
-      // the full operator where no pseudo-operator is exact alone; at the speed tier, where a test of
-      // the engine's relaxed operator would cost more than it saves, the pair of pseudo-minima in
-      // the copy for an engine whose own minimum is not IEEE's (optimize/relaxed-extremes.js shorten)
-      const plain = jzWat(src, SIMD_OPT).wat
+      // the full operator where no pseudo-operator is exact alone (level 2); past it both pseudo-minima
+      // in the copy for a processor whose own minimum is the long one (optimize/relaxed-extremes.js)
+      const plain = jzWat(src, { optimize: 2 }).wat
       ok(new RegExp(`f64x2\\.${op}\\b`).test(plain) && !/f64x2\.p(min|max)/.test(plain), `${expr} → f64x2.${op}`)
-      ok(/v128\.or\s*\(f64x2\.pmin/.test(w), `${expr} at the speed tier → both pseudo-minima`)
+      for (const [level, text] of [['the default', jzWat(src, { optimize: true }).wat], ['the speed tier', w]])
+        ok(/v128\.or\s*\(f64x2\.pmin/.test(text), `${expr} at ${level} → both pseudo-minima`)
     }
     if (/Math\.max\(.*\b0\b/.test(expr) && !expr.includes('-0')) ok(/f64x2\.abs\s*\(f64x2\.pmax/.test(w), `${expr}: the magnitude of the pseudo-maximum`)
   }

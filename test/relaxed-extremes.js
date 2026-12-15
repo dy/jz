@@ -210,3 +210,43 @@ test('relaxExtremes: lane extremes agree with the host on every relaxed answer, 
     for (const mode of [3, 4]) for (const n of [1, 3, 17, 64]) is(poisoned(mode, n), native(mode, n), `${choice}: mode ${mode}, ${n} lanes of numbers never take the exact trees`)
   }
 })
+
+// Without relaxed SIMD (the default level) a round that holds lane extremes is two copies: every
+// tree by the pseudo-operators where the processor's default NaN is negative (x64, whose f64x2.min
+// is seven instructions), the round as written where it is not (arm64, one). Either copy answers
+// the host on either processor: each is run here whatever NaN this one mints.
+test('relaxExtremes: without relaxed SIMD a round is exact by the pseudo-operators where the processor mints the negative NaN', () => {
+  const tree = ['f64x2.max', ['f64x2.min', g('$r'), g('$g')], g('$b')]
+  const m = relaxExtremes(['module', ['func', '$f', ['loop', '$L', ['local.set', '$m', structuredClone(tree)], ['v128.store', g('$p'), g('$m')], latch]]], false)
+  is(m[1], ['global', '$__rnz', ['mut', 'f64'], ['f64.const', '-0']], 'a zero the engine cannot fold')
+  const fn = m.find(n => Array.isArray(n) && n[0] === 'func')
+  is(setOf(fn, '$__rx0')[0][2], ['i64.lt_s', ['i64.reinterpret_f64', ['f64.div', ['global.get', '$__rnz'], ['global.get', '$__rnz']]], ['i64.const', 0]],
+    'the sign of the NaN a division of zeros mints')
+  const [L, plain] = arms(fn)
+  ok(!find(L, n => n[0] === 'if' || /relaxed|f64x2\.(min|max)$/.test(n[0])).length, 'no full operator, no test')
+  is([find(L, n => n[0] === 'f64x2.pmin').length, find(L, n => n[0] === 'f64x2.pmax').length], [2, 2], 'each operator both its pseudo-operators')
+  is(plain[2], ['local.set', '$m', tree], 'the other copy as written')
+  ok(!find(m, n => typeof n[0] === 'string' && n[0].includes('relaxed') || n[1] === '$__rnan').length, 'nothing of relaxed SIMD, no NaN global')
+  // a running maximum, which the relaxed operator keeps with a test: its pseudo-operators here
+  const [run] = arms(relaxExtremes(['module', ['func', '$f', ['loop', '$L', ['local.set', '$m', ['f64x2.max', g('$m'), ['v128.load', g('$p')]]], latch]]], false).find(n => Array.isArray(n) && n[0] === 'func'))
+  is([find(run, n => n[0] === 'f64x2.pmax').length, find(run, n => n[0] === 'i64x2.bitmask').length], [2, 0], 'a running maximum: both pseudo-maxima, no test')
+  is(relaxExtremes(['module', ['func', '$f', ['loop', '$L', ['v128.store', g('$p'), ['f64x2.add', g('$a'), g('$b')]], latch]]], false).length, 2, 'a function with no lane extreme is left alone')
+  if (onKernel()) return
+  // the default level's build, each copy forced, against the host
+  const native = oracle(LANES).run, text = compile(LANES, { optimize: true, wat: true })
+  ok(/f64x2\.pmin/.test(text) && /f64x2\.pmax/.test(text) && !/relaxed/.test(text), 'the default level takes the pseudo-operators and no relaxed one')
+  for (const negative of [0, 1]) {
+    const ast = parseWat(text)
+    let asked = 0
+    const visit = (n) => {
+      if (!Array.isArray(n)) return
+      if (n[0] === 'i64.lt_s' && n[1]?.[0] === 'i64.reinterpret_f64' && n[1][1]?.[0] === 'f64.div') { n.splice(0, n.length, 'i32.const', negative); asked++ }
+      else n.forEach(visit)
+    }
+    visit(ast)
+    ok(asked > 0, 'the processor is asked')
+    const wasm = instantiate(assemble(ast)).exports.run
+    for (let mode = 0; mode < 5; mode++) for (const n of [1, 3, 17, 64])
+      is(wasm(mode, n), native(mode, n), `the copy of a ${negative ? 'negative' : 'positive'} NaN: mode ${mode}, ${n} lanes`)
+  }
+})

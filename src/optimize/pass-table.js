@@ -244,7 +244,7 @@ export const PASSES = [
   P('loopPasses', 'tail', '+loopPasses', { after: [['inlineTiny', 'an inliner would splice a pass back into the function that runs once']], takes: 'userFuncs' }),
   P('splitFuncs', 'tail', '+splitFuncs', { after: [['inlineTiny', 'which would splice a single-caller arm back']] }),
   P('packRawLanes', 'tail', '+packRawLanes', { after: [['splitFuncs', 'each copy of a vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
-  P('relaxExtremes', 'tail', '+relaxExtremes +relaxedSimd', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
+  P('relaxExtremes', 'tail', '+relaxExtremes', { after: [['splitFuncs', 'each vector loop where it will run'], ['loopPasses', 'the same']], takes: 'noSimd' }),
   P('orderGlobals', 'tail', '', { after: [['poolFloats', 'the globals it makes, the most a float program has'], ['splitFuncs', 'a copy\'s uses are uses'], ['watOptimize', 'the size tier\'s pool of repeated literals']] }),
   P('hoistVectorConsts', 'tail', '+hoistVectorConsts', { last: true, why: 'on the vector loops every pass above left, each where it will run' }),
 ]

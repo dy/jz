@@ -835,8 +835,9 @@ export const TAIL = [
   ['loopPasses', (t) => { t.time('loopPasses', () => loopPasses(t.m, { user: t.user })) }],
   ['splitFuncs', (t, cfg) => { t.time('splitFuncs', () => splitFuncs(t.m, { fnMin: cfg.splitFn, fnTo: cfg.splitTo, armMin: cfg.splitArm })) }],
   ['packRawLanes', (t, cfg, x) => { if (!x.noSimd) t.time('packRawLanes', () => packRawLanes(t.m)) }],
-  // (a round's lane extremes relaxed, tested once, the engine asked once a call)
-  ['relaxExtremes', (t, cfg, x) => { if (!x.noSimd) t.time('relaxExtremes', () => relaxExtremes(t.m)) }],
+  // (a round's lane extremes relaxed, tested once, the engine asked once a call; without relaxed SIMD by the
+  // pseudo-operators, the processor asked)
+  ['relaxExtremes', (t, cfg, x) => { if (!x.noSimd) t.time('relaxExtremes', () => relaxExtremes(t.m, cfg.relaxedSimd === true)) }],
   ['orderGlobals', (t) => { t.time('orderGlobals', () => orderGlobals(t.m)) }],
   ['hoistVectorConsts', (t) => { t.time('hoistVectorConsts', () => hoistVectorConsts(t.m)) }],
 ]

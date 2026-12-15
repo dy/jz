@@ -62,6 +62,14 @@
  * first, whose trees cannot move up past the writes of their own leaves. The other copy
  * keeps the full operators there: one fmin or fmax on arm64.
  *
+ * Without relaxed SIMD (the default level) there is no engine's operator to ask or to
+ * test, and every tree of a round is exact by the pseudo-operators in one copy, the loop as
+ * written the other. Which runs is the processor's, read once a call off the NaN a
+ * division of zeros mints: x64's default NaN is negative and its f64x2.min the seven
+ * instructions, arm64's positive and its fmin one. Both copies answer JavaScript's
+ * minimum and maximum on either, so a processor or an engine the sign misreads runs the
+ * slower copy and no wrong one.
+ *
  * @module optimize/relaxed-extremes
  */
 
@@ -136,11 +144,23 @@ const shorten = (n, names) => {
     ['v128.xor', ['local.get', p], ['local.get', q]]]
 }
 
+/** `loop`, its round the statements `out`, as two copies: every tree it holds exact by the pseudo-operators
+ *  where `check` holds, the full operators where not; null where it holds none. */
+const versioned = (loop, start, out, names) => {
+  if (!out.some(c => holdsTree(c, names))) return null
+  const plain = relabel(clone([...loop.slice(0, start), ...out]), names.label)
+  loop.length = start
+  for (const c of out) loop.push(shorten(c, names))
+  return ['if', ['local.get', names.check], ['then', loop], ['else', plain]]
+}
+
 /** Take the trees of `loop`'s round with the relaxed operators, tested after the last one: the
- *  `if` choosing that loop where the engine is not IEEE's and an untested copy where it is, or null. */
-function relaxLoop(loop, names) {
+ *  `if` choosing that loop where the engine is not IEEE's and an untested copy where it is, or null.
+ *  Without relaxed SIMD (`relaxed` false) the two copies of `versioned` alone. */
+function relaxLoop(loop, names, relaxed) {
   let start = typeof loop[1] === 'string' ? 2 : 1
   if (loop.slice(start).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))) return null
+  if (!relaxed) return versioned(loop, start, loop.slice(start), names)
   const trees = [], roots = new Set()   // { root, tree } in the order the round takes them
   let first = -1, pend = fresh()
   const out = []              // the round's statements, the trees taken out of them
@@ -176,14 +196,8 @@ function relaxLoop(loop, names) {
     out.push(s)
     if (first >= 0) sum(s, pend)
   }
-  if (!trees.length) {
-    // (none the round can take ahead of a test: those it holds, exact by the pseudo-operators in one copy)
-    if (!out.some(c => holdsTree(c, names))) return null
-    const plain = relabel(clone([...loop.slice(0, start), ...out]), names.label)
-    loop.length = start
-    for (const c of out) loop.push(shorten(c, names))
-    return ['if', ['local.get', names.check], ['then', loop], ['else', plain]]
-  }
+  // (none the round can take ahead of a test: those it holds, exact by the pseudo-operators in one copy)
+  if (!trees.length) return versioned(loop, start, out, names)
 
   // (the leaves into locals that hold them through the test: the trees read locals alone)
   const seq = []              // { set, carrier, leaf } and { root, tree }, in evaluation order
@@ -300,8 +314,9 @@ const relabel = (n, fresh) => {
   return n
 }
 
-/** Take the lane extremes of every loop of `ast` (a module) with the engine's relaxed operators, checked once a round. */
-export function relaxExtremes(ast) {
+/** Take the lane extremes of every loop of `ast` (a module) with the engine's relaxed operators, checked once a
+ *  round; without relaxed SIMD (`relaxed` false), by the pseudo-operators on a processor whose own are long. */
+export function relaxExtremes(ast, relaxed = true) {
   if (!isArr(ast)) return ast
   let any = false, firstFunc = -1
   for (let f = 0; f < ast.length; f++) {
@@ -340,7 +355,8 @@ export function relaxExtremes(ast) {
       return x
     }
     const names = { v128: () => name('v128'), i32: () => name('i32'), label, check: null, fix: null }
-    names.check = name('i32'); names.fix = name('i32')
+    names.check = name('i32')
+    if (relaxed) names.fix = name('i32')
     let done = false
     // innermost first; a loop holding one taken so stays as it is
     const walk = (n) => {
@@ -349,13 +365,21 @@ export function relaxExtremes(ast) {
         if (!isArr(c)) continue
         walk(c)
         if (c[0] !== 'loop' || !LISTS.has(n[0]) || some(c, m => m[0] === RELAX['f64x2.min'] || m[0] === RELAX['f64x2.max'])) continue
-        const v = relaxLoop(c, names)
+        const v = relaxLoop(c, names, relaxed)
         if (v) { n[i] = v; done = true }
       }
     }
     walk(fn)
     if (!done) continue
     any = true
+    let at = typeof fn[1] === 'string' ? 2 : 1
+    while (at < fn.length && isArr(fn[at]) && HEADER.has(fn[at][0])) at++
+    // (the processor's default NaN, negative on x64: the -0 read from a global the engine cannot fold)
+    if (!relaxed) {
+      fn.splice(at, 0, ...decls, ['local.set', names.check, ['i64.lt_s',
+        ['i64.reinterpret_f64', ['f64.div', ['global.get', NEG_ZERO], ['global.get', NEG_ZERO]]], ['i64.const', 0]]])
+      continue
+    }
     // (how the engine answers relaxed_min and relaxed_max of a NaN and a number, each order a lane)
     const k = name('i32'), v = name('v128'), a = name('v128'), b = name('v128')
     const nanAt = (lane, other) => ['f64x2.replace_lane', lane, ['v128.const', 'f64x2', ...other], ['global.get', NAN]]
@@ -373,10 +397,8 @@ export function relaxExtremes(ast) {
         ['i32.ne', ['i32.or', signs('f64x2.relaxed_min'), ['i32.shl', signs('f64x2.relaxed_max'), ['i32.const', 2]]], ['i32.const', 3]]]],
       ['local.set', names.fix, ['i32.and', ['i32.ne', ['local.get', k], ['i32.const', 10]], ['i32.ne', ['local.get', k], ['i32.const', 5]]]],
     ]
-    let at = typeof fn[1] === 'string' ? 2 : 1
-    while (at < fn.length && isArr(fn[at]) && HEADER.has(fn[at][0])) at++
     fn.splice(at, 0, ...decls, ...ask)
   }
-  if (any) ast.splice(firstFunc, 0, ['global', NAN, ['mut', 'f64'], ['f64.const', 'nan']], ['global', NEG_ZERO, ['mut', 'f64'], ['f64.const', '-0']])
+  if (any) ast.splice(firstFunc, 0, ...relaxed ? [['global', NAN, ['mut', 'f64'], ['f64.const', 'nan']]] : [], ['global', NEG_ZERO, ['mut', 'f64'], ['f64.const', '-0']])
   return ast
 }
