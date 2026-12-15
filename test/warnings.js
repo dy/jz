@@ -375,11 +375,13 @@ test('warnings: no SIMD advisory on a loop the lift took', () => {
   }
 })
 
-test('warnings: simd-aos-stride names its cause; the advice to split fields only for a record wider than a gather', () => {
+test('warnings: simd-aos-stride names its cause; a float sum over records wider than a gather takes lanes at the speed tier', () => {
   for (const optimize of levels(true, 'speed')) {
+    // (the sum reads its records at the indices the counter gives, two at a time: vectorize/reduce.js gatheredLanes)
     const wide = simdFor('const a = new Float64Array(1200); export let f = () => { let s = 0; for (let i = 0; i < 100; i++) s += a[i * 12] * a[i * 12 + 5]; return s }', optimize)
       .find(w => w.code === 'simd-aos-stride')
-    ok(wide && /stride 12/.test(wide.message) && /wider than the eight values/.test(wide.message) && /one typed array per field/.test(wide.message), wide?.message)
+    if (optimize === 'speed') ok(!wide, wide?.message)
+    else ok(wide && /stride 12/.test(wide.message) && /another order than the loop/.test(wide.message) && /optimize: 'speed'/.test(wide.message), wide?.message)
     const three = simdFor('const a = new Float64Array(300), b = new Float64Array(100); export let f = () => { for (let i = 0; i < 100; i++) b[i] = a[i * 3] + a[i * 3 + 1] * a[i * 3 + 2]; return b[7] }', optimize)
     ok(three.length === 1 && /cost more than the loop as written$/.test(three[0].message), three[0]?.message)
   }
