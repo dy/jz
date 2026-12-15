@@ -25,6 +25,20 @@
 // No form of the three is the best on both; a carried float the loop only chooses and re-signs, held as
 // its bits, is the best on three and within 13% of the select on the M1.
 //
+// The carried rows by how often the test holds, measured 2026-12-15 (run 49470593895 and an M4 Max), ns a
+// round, select / its bits / branch:
+//                                    EPYC 9V45          Neoverse (arm64)   Apple M1           Apple M4
+//   a peak follower (decay 0.9)      4.12  2.99  4.38   2.20  3.59  3.93   2.52  5.43  6.34   1.53  3.76  3.77
+//   a peak hold of slow decay        1.06  2.98  1.18   2.20  3.59  1.86   2.39  6.10  2.50   1.52  3.75  1.38
+//   an envelope follower             3.37  4.08  3.42   3.24  3.81  3.72   4.55  6.87  6.01   2.54  4.47  3.23
+//   a delta modulator                6.49  3.48  6.50   2.36  3.14  5.24   3.06  5.31 11.26   1.76  3.77  6.00
+// The bits cost the same whatever the data. On x64 the select, being the branch, is 2.8 times faster than
+// they are where the test rarely holds (a hold) and 1.4 to 1.9 times slower where the data decides it afresh
+// each round (a follower of fast decay, a modulator); on arm64 it is faster than the bits on every row, by
+// 1.2 to 2.6 times (the branch alone is faster still on the hold). The lanes ordered by their own compare
+// stand beside the bits on the EPYC (2.88 to 3.55) and on the Neoverse (3.51 to 4.87), and between the two
+// forms on Apple's cores.
+//
 //   node bench/choice.mjs
 import { compile } from 'watr'
 
