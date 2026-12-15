@@ -202,7 +202,18 @@ so its gap to native C has another cause.
 ### CI
 
 Push and pull-request runs of the `bench` workflow are gates: checksums, sizes and
-compilation, with timing informational. They publish nothing.
+compilation, with timing informational. They publish nothing. A gate runs as parts,
+each a job (`bench/shards.mjs plan --mode=gate`, `test/bench.js` `BENCH_PART`): case
+parts, the corpus cut by the gate's own costs per case ([shard-costs.json](shard-costs.json)
+`gate`, which a gate run's corpus job prints) to about twenty minutes a job, each
+running every check of its cases on one machine; a rest part with the checks of no
+case (the committed evidence, perf-fuzz, the examples, the floatbeats, the ecosystem
+and merge-tooling tests, native lowering and the lane smokes); and a corpus job, the
+corpus-wide assertions (the size geomean, each wasm rival's coverage, the required
+rivals, the speed geomeans) over the rows every case part leaves. The self-compile
+case's part builds it at the size tier and does not time it (`GATE_UNTIMED`): its jz
+lane builds the compiler for over an hour and no assertion of the gate reads its row.
+`npm run test:bench` runs all of it in one process.
 
 Scheduled and dispatched runs measure every lane of every case. No GitHub-hosted
 job can do that within its 6-hour limit, so the corpus is split by case across
