@@ -1087,10 +1087,10 @@ test('a loop over an array of records reads its length once, and sees it grow', 
     }
   }
   if (onKernel()) return
-  // the loops that load fields, by their reads of a word and their divisions
+  // the loops that load fields (their products scalar, or two fields a lane each), by their reads of a word and their divisions
   const words = (src) => { const text = compile(mk + src, { optimize: 'speed', wat: true }); const out = []
     for (let i = text.indexOf('(loop'); i >= 0; i = text.indexOf('(loop', i + 5)) { let d = 0, j = i; for (; j < text.length; j++) { if (text[j] === '(') d++; else if (text[j] === ')' && --d === 0) break }
-      const l = text.slice(i, j + 1); if (l.includes('f64.mul') && l.indexOf('(loop', 5) < 0) out.push((l.match(/\(i32\.load/g) || []).length + (l.match(/i32\.div_[su]/g) || []).length) }
+      const l = text.slice(i, j + 1); if (/f64(x2)?\.mul/.test(l) && l.indexOf('(loop', 5) < 0) out.push((l.match(/\(i32\.load/g) || []).length + (l.match(/i32\.div_[su]/g) || []).length) }
     return out }
   ok(words(KERNELS['fields stored']).every(n => n === 0) && words(KERNELS['fields stored']).length > 0, `fields stored: no word read or division in the loop (${words(KERNELS['fields stored'])})`)
   ok(words(KERNELS['fields read']).every(n => n === 0) && words(KERNELS['fields read']).length > 0, `fields read: none (${words(KERNELS['fields read'])})`)
