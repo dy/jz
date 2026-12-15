@@ -10446,6 +10446,89 @@ Read since the last record:
 - **The split's code is 20 KB of the hosted compiler** (the agent's figure: 40,322,322 to 40,342,294 bytes), closures the level-1 self-build never runs.
 - From the land-4 record, unchanged: the list there but its last item's held function.
 
+## The land-6 landing: the push bench gate in parts, a landing leg over its budget held to its base, a probe on several runners (2026-12-15)
+
+Eleven commits on `8dd389e2f` (the land-5 record and its contact's three), none under `src/`: every build of the corpus is main's. An Opus 5.5 agent's six commits (brief T/msg/brief-gate.md) and the integrator's five, verified by the integrator on the rebased head.
+
+### What landed
+
+- **The push bench gate runs as parts** (`633356ba5`, `45093a66c`, `d54c5dd25`, `a7504f60c`; bench/shards.mjs `gatePlan`, `gatePart`, `joinGateRows`, `GATE_BUDGET_S`, `GATE_UNTIMED`; test/bench.js `BENCH_PART`; bench.yml). The gate was one job of two and three quarter hours and more. Now a plan job cuts the cases into parts of twenty minutes by the seconds each case measured in a gate run (bench/shard-costs.json `gate`), each part runs the harnesses and every assertion of its cases and writes its rows, a `rest` part runs the assertions of no case, and a `corpus` job asserts the size geomean, the rival coverage, the required rivals and the speed geomeans over the joined rows. The self-compile case is a part of its own, built at the size tier and not timed (its jz lane builds the compiler for 82 minutes and no gate assertion reads its row): its timing stays the reference run's. `BENCH_PART` unset, the whole gate runs in one process as before.
+- **The rest part's checks no longer hide behind one red** (the same commits): ecosystem-perf, bench-merge, the native-lowering test and the two smokes run whatever an earlier one answered. They had not run since 17 November, behind the Porffor evidence's age.
+- **A landing leg over its CPU budget is held to its base's tree measured beside it** (`083787599`, `5ad114c19`; scripts/test-tasks.mjs `runOnTree`, scripts/battery.mjs `againOnBase`). CPU seconds move with the machine's load (one unchanged tree's armed quick tier spent 1,028 to 1,122 at load 7 to 30 against 975.8 recorded), so a leg over its recorded budget runs again in a copy of the merge base's tree and is held to that run's seconds, a quarter over and ten seconds. The land-5 check printed red on exactly this and was answered by hand.
+- **bench-probe asks several runners at once and names the processor wanted** (`d3c8902f7`, the integrator's): `machines=<n>` is a matrix of n runners, `cpu=<pattern>` ends a runner of another processor before it installs anything (six seconds). A hosted runner is one of five processors and a timing differs by which; `-f machines=5 -f cpu='Xeon'` gave two Xeon 6975P-C of five on its first use (49471348534), and the two agreed within 0.2%.
+- **bench/choice.mjs's carried rows** (`f4169211c`, `71b7c7244`, the integrator's): a hold of slow decay, an envelope follower and a delta modulator beside the peak follower, whose test holds one round in eleven to half the time, and the table of the four on four processors in the header.
+- **The base's bench hashes are a leg of their own, and git answers in the copy of the base's tree** (`a08312a89`, the integrator's; scripts/bench-bytes.mjs `--base-rows`, scripts/test-tasks.mjs `landingTasks` `bench-base` and `runOnTree`'s `GIT_DIR`). The bench-bytes leg hashed the base's corpus whenever its cache was cold, which is the first check on every new base, and its budget was recorded warm (880.8 CPU seconds): it read 1,697 on land-5 and 1,534 on this landing against 1,111, red both times with no byte moved. Its rerun on the base's tree then failed in 0.1 seconds: the copy holds no repository and the leg asks git for the base's sha. Now `bench-base` hashes the base first, without a budget, and a task run in the copy is given the repository's `GIT_DIR`.
+- **bench-probe's base lane stands beside jz wherever jz is in the target list** (`2e1d77a07`, the integrator's): `targets=jz` with a `base` ran no base lane, the rewrite matching `jz,` alone, and three probes measured nothing.
+
+### What is measured
+
+The gate in parts, the agent's probe 49463265089 at `588b9ed81` (its figures; the run's job list agrees: every job green but `rest`): plan 0.2 minutes; rest 12.6 (red on the Porffor evidence's age and on the w2c2 smoke `nqueens/jz-w2c2`, both known; its other files pass: ecosystem-perf 2, bench-merge 24, native-lowering 13, the float-lane smoke); the case parts 18.2, 16.6, 16.9 and 20.4; the self-compile part's size build 30.2; corpus 0.2. The parts' tests and assertions sum to the single job's: 320 and 439. Wall 39.1 minutes, eight of them a wait before the corpus job whose cause is not established. The publish job and the workflow on a push to main are first run by this landing's push.
+
+The carried choices, ns a round, select / its bits / a branch (examples-perf 49470593895 and an M4 Max):
+
+| | EPYC 9V45 | Neoverse | Apple M1 | Apple M4 |
+|---|---|---|---|---|
+| a peak follower (decay 0.9) | 4.12 2.99 4.38 | 2.20 3.59 3.93 | 2.52 5.43 6.34 | 1.53 3.76 3.77 |
+| a peak hold of slow decay | 1.06 2.98 1.18 | 2.20 3.59 1.86 | 2.39 6.10 2.50 | 1.52 3.75 1.38 |
+| an envelope follower | 3.37 4.08 3.42 | 3.24 3.81 3.72 | 4.55 6.87 6.01 | 2.54 4.47 3.23 |
+| a delta modulator | 6.49 3.48 6.50 | 2.36 3.14 5.24 | 3.06 5.31 11.26 | 1.76 3.77 6.00 |
+
+The bits cost the same whatever the data. On arm64 the select is faster than its bits on every row, 1.2 to 2.6 times. On x64, where V8 lowers the select to a branch, it is 2.8 times faster on the hold and 1.4 to 1.9 times slower where the data decides afresh. No form is the best on both.
+
+**The red claims are the processor's, not a regression** (bench-probe 49467388197, main against the weekly dataset's commit `0a94b0d2d` on an EPYC 9V45: stdlib-ddot 1.002, hwb 1.004, immutable 0.996, crc32 0.997, spmv 1.005, dict 1.001 of the base's time). jz's time over the rival's, by the processor a case drew (the reference run 49445005568, the weekly dataset, probes 49467388197 and 49471348534, an M4 Max; T/adv/hash/hosts.mjs prints a dataset's):
+
+| case, rival | trails | leads or ties |
+|---|---|---|
+| stdlib-ddot at JavaScript's floats, rust-wasm | Zen 5 (EPYC 9V45) 1.26 | Xeon 6975P-C 0.85, M4 0.76 |
+| hwb, rust-wasm | Zen 5 1.10 to 1.12 | Zen 3 (EPYC 7763) 0.60, M4 0.80 |
+| immutable, c-wasm | Zen 3 1.115 | Xeon 6975P-C 0.77, Zen 5 0.90 to 0.96 |
+| crc32, V8 | Xeon 6975P-C 1.149 (c-wasm 1.019, rust 0.968, zig 0.919 there) | Zen 3 0.868, Zen 5 0.875 |
+| dict, c / rust / zig | Xeon 6975P-C 1.19 / 1.31 / 1.32, Xeon 8573C 1.23 / 1.35 / 1.28 | Zen 5 0.93 / 1.07 / 1.04, M4 0.99 / 0.76 / 0.74 |
+| spmv, c-wasm-fast | Xeon 6975P-C 1.19 to 1.21, Zen 5 1.03, Zen 4 (EPYC 9V74) 1.01, M4 1.06 to 1.15 | none |
+
+The gate reads one processor a case, drawn by the runner, so some case trails somewhere on most runs. spmv leads nowhere: clang under `-ffast-math` sums a row's gathered products in two lanes and jz's lane sums decline a gather. That is the numerics agent's first task (brief T/msg/brief-nx2.md).
+
+**dict on Intel is the fixed key sequence, learnt under one layout and not under another** (branch `dx`, experiments; nothing of it lands). dict inserts and probes the same 8,192 keys in the same order sixty times a run. jz's time over its own build with a pass taken out, on the bench's keys and on other keys each pass (a probe case `dictr`, the keys filled again before every pass; bench-probes 49480091224, 49480094824, 49480098820, 49480103327, 49482142553, 49482147087, 49485382968, 49485386415):
+
+| | Xeon 6975P-C | Xeon 8573C | EPYC 9V74 | EPYC 9V45 | EPYC 7763 | M4 |
+|---|---|---|---|---|---|---|
+| dict, `skipLatches` out | 1.37 to 1.38 | 1.39 | 1.02 to 1.03 | 0.97 to 0.99 | 0.99 to 1.01 | 0.86 |
+| dict, `leadGathers` out | 1.22 | 1.25 | 1.07 | | 1.05 | 0.96 |
+| dict, both and `searchLoops` out | 1.40 | 1.36 | 1.08 to 1.09 | 1.06 to 1.07 | 1.05 to 1.06 | 0.85 to 0.88 |
+| dictr, `skipLatches` out | 0.96 | | 1.00 | 0.98 | 1.00 | 0.97 |
+| dictr, the three out | | 0.97 | 0.96 | 0.98 | 0.96 to 0.97 | 0.91 |
+
+On the bench's keys the two passes cost 36 to 40% on Intel and gain 12 to 15% on the M4; on other keys they gain 3 to 4% on Intel and nothing is lost anywhere. The same pass takes 1.8 to 4.6 times as long with other keys (the fill included, not timed apart; the table is cleared each pass in both, so its size and load are the same), so what the case times is largely how much of the sequence a processor's branch predictor holds under a layout. What was ruled out on the way: placement (five copies of the kernel shifted by one to five stores ran within 2% on two Xeon 6975P-C and on EPYC 7763 and 9V45: 49483458939, 49483462808), a spill (the x64 code of both builds, read from `node --perf-prof` dumps of run 49484530200, keeps every hot value in a register; V8 unrolls the scan four times and threads the inliner's done flag by itself), V8's loop rotation alone (`--no-turbo-loop-rotation` 0.878 of the default on a Xeon 8573C, 49482998383, of a gap of 1.36), and threading the done flag by hand (no change on the M4). Without the three passes jz would run at about 0.85 of c-wasm on the Xeon 6975P-C and at 1.17 on the M4: no one form leads on both, on these keys. Not measured: jz against the C port on other keys.
+
+### Measured and not landed
+
+- **A sum of gathered terms as partial sums in the rounds of four** (branch `ps1`, `7855e9cdd`: unroll-rounds.js `sumsOf` under `relaxedFloat`): spmv 0.971 of main's time on an EPYC 9V74 (49469010352), 1.017 and 1.019 on two Xeon 6975P-C (49471348534), no change on the M4. Dropped. It also took `"ops":256` off eleven `rec/*/advance/speed` cells of test/data-forms.json.
+- **The carried choice keeping its float select, as first written** (branch `ch2`, `edcbfa26e`): the whole core passed on it (8,257 pass, 2 skip) and bench `noise` ran 1.946 times its base's time on an EPYC 9V74 (49470611750). The rule followed the names a loop writes as a set, and the optimizer had handed one name to several values: a sign by a hash bit of a value read afresh each round was read as carried and lost its bits. The other fourteen cases of that probe were within 1.3% and the fifteen of 49470608570 (EPYC 7763) within 1.3% but decode-dsd at 0.949. Rewritten to follow the round in the order it runs (branch `cs1`, `38831e664`); it lands by itself once timed on Intel and AMD.
+
+### Checks (the integrator's)
+
+- **The corpus hash**: not run, no file under `src/` differs from main's.
+- **The listings**: none moved.
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,256 pass, 2 skip (608,643 assertions), seed 3911791380, on `e92933144`, the first nine commits before the rebase; not run again on `2e1d77a07`, where what differs is bench/heldout.json, scripts/bench-bytes.mjs, scripts/test-tasks.mjs, test/test-infrastructure.js (21 pass, 5,436 assertions, and in the check's touched leg), AGENTS.md, CONTRIBUTING.md and bench-probe.yml.
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=origin/main`): red on `e92933144` on bench-bytes alone (1,534 CPU seconds of 1,111 and its rerun on the base failing: the two causes above). Green on `2e1d77a07`: listings 623 CPU seconds of 746, none moved; lint 7; audit 2; quick 842 of 973; quick-invariants 1,124 of 1,230; touched 38 (test-infrastructure, site, bench-shards); bench-base 0.1 seconds of wall, hashed before; bench-bytes 872 of 1,111, 105 cases, none moved, size 2,663,745 and speed 5,925,355 bytes; 670 seconds of wall, 3,508 CPU seconds, load 3 to 7. `git status --short` after: clean.
+- **`npm run test:self`**: 89 pass (3,173 assertions) on `e92933144`; not run again, no file under `src/` differing.
+- `node bench/choice.mjs` prints its rows. `npm run test:quick` in the agent's tree: 1,350 pass (86,003 assertions).
+- Not run: `npm run test:matrix`.
+
+Read since the last record:
+
+- **land-5's battery on main `74889aa08`** and its contact: test 49467223332 red on `claims` alone (the processor table above); self-compile 49467223221, test262 49467223280, pages 49467223220 and examples-perf 49467223354 green; the push bench gate 49467223239, the last as one job, still running at this record after an hour and three quarters; the contact 49467233381 green, recorded by the bot's three commits.
+
+### Found and not fixed
+
+- **The claims gate reads one processor a case.** Four cases lead on one family and trail on another with the same module (the table above), the shape `vm` holds its exception by; none has its cause named in the machine code as `vm`'s has, and none is entered. Entering four in the wasm class would bring its contested count from 80 to its floor of 76.
+- **dict trails the wasm class on Intel alone** (1.19 to 1.35) and leads or ties on the M4 and Zen 5: the cause is the case's fixed keys (above). Whether the case draws other keys each pass in every port, or takes an entry as `vm` did, is the owner's ruling; neither the corpus nor the claims table is changed.
+- **stdlib-ddot at JavaScript's floats against rust-wasm**, read from the two modules: rust's loop of five multiplies in pairs of lanes (two `f64x2.mul` of loaded pairs and one scalar product, the lanes added in source order: three multiplies and six loads for five products), jz's exact loop has five scalar multiplies and ten loads. Pairing adjacent products is exact at any tier and general; not written, its gain measured nowhere.
+- **spmv, decode-alac against bun (1.275 on an EPYC 7763), webaudio against jsc (1.095 to 1.111 on Intel), watr against jsc (1.527 of a band of 1.45)**: open.
+- **The gate's `rest` part is red on two known items**: the Porffor evidence's age, and the w2c2 smoke (the number formatter's helpers return several values and w2c2 takes no such function, so the jz-w2c2 lane translates no case).
+- **An eight-minute wait before the gate's corpus job** on the probe: cause not established.
+- From the land-5 record, unchanged: the three DSP loops slower at `'speed'` than at level 2 and the loops behind Node (the numerics agent's second task), the NaN canonicalization of a float store, a held function at the size tier, the split's 20 KB of the hosted compiler, and the land-4 record's list.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

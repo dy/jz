@@ -3179,3 +3179,79 @@ leg, and the leg alone, on the head and then on main, is the answer the budget a
 
 The harnesses added: T/adv/rec/bisect.mjs (each speed-tier switch off alone, a dsp.mjs kernel's
 time against the tier whole); T/adv/choice2.mjs (choice.mjs with the carried rows, as on `ch2`).
+
+## Branches of the land-6 landing (2026-12-15)
+
+```
+2e1d77a07 l6       the landed head: eleven commits on `8dd389e2f`, none under `src/`. The push bench gate as
+                   parts (bench/shards.mjs `gatePlan`, test/bench.js `BENCH_PART`, bench.yml), a landing
+                   leg over its budget run again on its base's tree (scripts/test-tasks.mjs `runOnTree`,
+                   scripts/battery.mjs `againOnBase`), the base's bench hashes a leg of their own
+                   (`bench-base`), bench-probe's `machines` and `cpu` and its base lane, bench/choice.mjs's
+                   carried rows and their table. The branch and its worktree are deleted after the landing.
+38831e664 cs1      on `74889aa08`: optimize/select-bits.js keeps the float select of a choice whose value
+                   comes back to its own operands by the next round, followed in the order the round runs
+                   (`carried`), with two tests (the second fails on the rule by names: ten hand-written
+                   rounds). 38 of the 48 builds the rule by names moved still move, 22 bench cases at speed
+                   by 3 to 12 bytes: the stdlib's power by squaring and its remainder by subtraction, a
+                   ray march's distance. noise is main's bytes again. 20 of the 22 are byte for byte the
+                   builds timed on AMD in 49470608570 and 49470611750. Head over main since: decode-wav
+                   0.993, upfirdn 1.001, noise 1.000 on an EPYC 9V74 (49481656073); the first eleven of
+                   the 22 on a Xeon 6975P-C 0.980 to 1.013 (49481648235: async 1.013, a98rgb 0.980, the
+                   rest within 0.7%). Owed: the other eleven on Intel (49482492007, asked), then the hash
+                   whole and the checks. It lands as one commit.
+          dx       experiments on dict, nothing lands: the speed preset with `skipLatches`,
+                   `leadGathers`, `searchLoops` out by turns, bench/dictp1..4 (the kernel shifted by one
+                   to five stores), bench/dictr (other keys each pass), and bench-probe's `code` input,
+                   which keeps `node --perf-prof` dumps of a case's head and base modules in the artifact
+                   (T/adv/jitcode.mjs reads one). Whether `code` lands with a reader in the repo is open.
+                   Deleted with probe/x/dx and probe/x/dxb once dict is ruled.
+d67a7d2bd ps1      partial sums in the rounds of four: measured and dropped (the record). Kept until the
+                   numerics agent hands back, then deleted with probe/x/ps1.
+82d3afc38 ch2      superseded by l6 and cs1; the numerics agent's branch `nx2` stands on it, so its
+                   commits are picked onto main without `edcbfa26e`. Deleted with probe/x/ch2 after.
+          nx2      the numerics agent's (Opus 5.5, brief T/msg/brief-nx2.md, five hours from 05:45Z): a
+                   sum of gathered terms in lanes, then the speed tier never behind level 2 and no DSP
+                   loop behind Node.
+          gate, pb1, pb2   redundant after this landing: deleted with probe/x/gate and probe/x/pb2.
+6cb277fb9 nf2-exact  kept for the owner, as the land-nf3 record has it.
+          vac1     waits on watr 5.13.10.
+9c5c65d   watr     branch vacuum-flat-drop, for the owner to merge and publish.
+```
+
+Next, in order: the carried choice (`cs1`) timed and landed; the numerics agent's hand-back verified
+(each test fails without its rule, the hash, x64 probes with spmv on a Xeon 6975P-C against
+c-wasm-fast's 1.21) and landed; then Phase 11's open cases by cause: stdlib-ddot's paired products,
+hwb, immutable, crc32, decode-alac against bun, webaudio against jsc, watr against jsc; then Phase 12's and Phase 15's open parts, S5's
+composition driver, S6, S4's forward-hops.js, and the land-4 record's list.
+
+For the owner to rule. Whether a case that leads on one processor family and trails on another with
+the same module takes an exception entry as `vm` did (stdlib-ddot at JavaScript's floats and hwb
+against rust-wasm, immutable against c-wasm, crc32 against V8),
+or stays red until its cause is named in the machine code: README and AGENTS.md call `vm` the one
+named exception. dict, whose Intel gap is its sixty passes over the same 8,192 keys (the record): the
+case draws other keys each pass in every port, or takes an entry as `vm` did. The w2c2 lane translates no case: retire the lane and its smoke, or give the number
+formatter's helpers one result each. The self-compile case is built and not timed in the push gate.
+Unchanged: the number reader within one ulp past 19 digits (`nf2-exact`); whether every program keeps
+`_clear()`'s undo log; watr's `vacuum-flat-drop` to merge and publish; S7 and S8.
+
+The rules this landing sharpened. A rule that reads the optimizer's output by its names reads the
+names the optimizer left: after local coalescing one name is several values, and a rule about a
+value's path follows the writes in the order they run. A change that passes the whole core is not
+timed: the first carried rule passed 8,257 tests and ran one case at 1.95 times, found by timing every
+case whose bytes moved before landing. A hash run in a worktree without `node_modules` resolves the
+main checkout's packages and fails the cases with relative imports (16 `ERR` lines): `mk-nm.sh`
+first. A probe is asked of the processor the claim is about: `-f machines=5 -f cpu='Xeon'`, and
+eight machines where five gave none. A leg's budget is recorded in the state the leg is run in: a
+budget written with a warm cache reads red on the first check of every new base. A case that walks
+the same data in the same order every pass times the predictor's memory with the code: before a
+layout is blamed, the case is run on data that changes.
+
+The harnesses added: T/adv/hash/ (hashall.mjs, par.sh: the corpus hash in four processes, six minutes;
+bdiff.mjs; probesum.py: a probe's log as each case's head over base; hosts.mjs: a dataset's processor
+by case and jz's time over each lane's; land4d.txt: main's 278 builds); T/adv/casewat2.mjs (a bench
+case's text at speed after watr); T/adv/casevar.mjs (a bench case's module at an optimize setting),
+T/adv/abwasm.mjs (modules run in turn, medians and the ratio to the first), T/adv/jitcode.mjs (a
+`node --perf-prof` dump's wasm code listed or disassembled through llvm-objdump);
+T/adv/hash/probetimes.py and probe-get.sh (a probe run's logs as each runner's processor, lane medians
+and paired ratios).
