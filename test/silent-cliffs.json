@@ -316,9 +316,9 @@
   "typed_idx_tagged?": 4
  },
  "watr/pushRev.s1": {
-  "dyn_get_any?": 4,
-  "dyn_get_expr_t_h?": 1,
-  "typed_idx_tagged?": 4
+  "dyn_get_any?": 8,
+  "dyn_get_expr_t_h?": 2,
+  "typed_idx_tagged?": 8
  },
  "watr/assemble.s0": {
   "dyn_get_any_t?": 1,
@@ -710,7 +710,7 @@
  "webaudio/DelayNode._tick.s1$s1": {
   "dyn_set?": 1
  },
- "webaudio/kaiserBesselDerived.s0$s4": {
+ "webaudio/kaiserBesselDerived.s0$s5": {
   "to_num?": 1
  },
  "webaudio/dolphChebyshev.s0$s4": {
@@ -719,11 +719,11 @@
  "webaudio/dolphChebyshev.s0$s5": {
   "to_num?": 1
  },
- "webaudio/taylor.s0$s0": {
+ "webaudio/taylor.s0$s1": {
   "cmp?": 2,
   "to_num?": 4
  },
- "webaudio/taylor.s0$s3": {
+ "webaudio/taylor.s0$s4": {
   "to_num?": 7
  },
  "webaudio/taylor.s0$s6": {
@@ -735,7 +735,7 @@
  "webaudio/dpss.s0$s10": {
   "to_num?": 1
  },
- "webaudio/dpss.s0$s11": {
+ "webaudio/dpss.s0$s12": {
   "to_num?": 1
  },
  "webaudio/dpss.s0$s23": {

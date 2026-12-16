@@ -775,3 +775,38 @@ test('specialize: a loop that hands an array to the runtime runs its copy', () =
   for (const rounds of [0, 1, 3]) for (const entry of [0, 1, 3, 8, 9, 10, -1, -0, 0.5, NaN, undefined, 2 ** 31]) agree(built, 'f', [rounds, entry])
 })
 
+// A loop in the other arm of a conditional is a loop of its own, whatever the first arm holds:
+// the checked twin of a loop versioned on its extents is the arm the emitter marks. Told apart
+// by counting the arms' loops, the loop of the second arm of `if (c) for … else for …`, of
+// `if (sg > 0) for … else if (sg < 0) for …` in a decoder's loop, ran as written.
+test('specialize: a loop in either arm of a conditional has a copy of its own', () => {
+  const walk = sign => `for (let o = 0; o !== -1 && steps < 50; o = next[o], steps++) s = (s * 3 ${sign} v[o] + (o % 3)) % 1000003`
+  const kernel = (body, params) => `export function f(n, to, ${params}) {
+  const m = (n & 15) + 16
+  const next = new Int32Array(m), v = new Int32Array(m)
+  for (let i = 0; i < m; i++) { next[i] = i + 1; v[i] = i * i - 40 }
+  next[m - 1] = -1
+  next[7] = to
+  let s = 0, steps = 0
+  ${body}
+  return s
+}`
+  const kernels = {
+    // the arms of a function's statement: a call runs one, `c` falsy the second
+    arms: [kernel(`if (c) ${walk('-')}\n  else ${walk('+')}`, 'c'), [[1], [0]]],
+    // the arms of a statement in a loop: a round runs one, the first round the second
+    rounds: [kernel(`for (let r = 0; r < rounds; r++) {\n    steps = 0\n    if (r & 1) ${walk('-')}\n    else ${walk('+')}\n  }`, 'rounds'), [[1], [4]]],
+  }
+  for (const [name, [src, calls]] of Object.entries(kernels)) {
+    const built = jzWat(src)
+    shapes(built, w => {
+      if (onWasi()) return
+      for (const last of calls) {
+        const { copy, written } = copyRounds(w, [5, 8, ...last])
+        ok(copy > 0 && written === 0, `${name}, f(5, 8, ${last}): the arm's copy runs: ${copy} in the copies, ${written} in the loops as written`)
+      }
+    })
+    for (const n of [0, 5, 15]) for (const to of [8, 0, 3, -1, -2, 31, 1000, 2 ** 31 - 1]) for (const last of [0, 1, 4, 0.5, NaN, undefined]) agree(built, 'f', [n, to, last])
+  }
+})
+

@@ -235,21 +235,17 @@ const runtime = n => (n[0] === 'call' || n[0] === 'return_call') && typeof n[1] 
 const callsOut = n => isArr(n) && (runtime(n) || n.some(c => isArr(c) && (c[0] === 'if' ? callsOut(conditional(c).test) : callsOut(c))))
 
 const hasLoop = n => isArr(n) && (n[0] === 'loop' || n.some(hasLoop))
-const loopCount = n => isArr(n) ? (n[0] === 'loop' ? 1 : 0) + n.reduce((k, c) => k + loopCount(c), 0) : 0
 /** The loops of `node` that no other loop of it contains, each with the block
  *  that holds its hoisted values when it has one: { region, holder, at, loop }. */
 const loopsOf = (node) => {
   const out = []
   const walk = (n) => {
     if (!isArr(n)) return
-    // A loop versioned on its extents keeps its checked twin in the other
-    // arm: the same nest, entered when the test fails. It stays as it is.
-    const twin = n[0] === 'if' ? n.find(c => isArr(c) && c[0] === 'else') : null
-    const kept = twin && n.find(c => isArr(c) && c[0] === 'then')
-    const cold = twin && kept && loopCount(twin) > 0 && loopCount(twin) === loopCount(kept) ? twin : null
     for (let i = 1; i < n.length; i++) {
       const c = n[i]
-      if (!isArr(c) || c === cold || c.checkedTwin === true) continue   // (the emitter's own mark, compile/emit/control-flow.js)
+      // A loop versioned on its extents keeps its checked twin in the other arm: the same nest,
+      // entered when the test fails. It stays as it is (the emitter's mark, compile/emit/control-flow.js).
+      if (!isArr(c) || c.checkedTwin === true) continue
       if (c[0] === 'loop') { out.push({ region: c, holder: n, at: i, loop: c }); continue }
       if (c[0] === 'block' && isLabel(c[1]) && !typed(c) &&
           isArr(c[c.length - 1]) && c[c.length - 1][0] === 'loop' && !c.slice(2, -1).some(hasLoop)) {
