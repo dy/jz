@@ -248,3 +248,33 @@ test('pack pairs: a sum written out over adjacent elements answers what the host
   }
   ok(!wat('a recurrence over its own last two', exact).includes('$pairv'), 'a recurrence: its two elements read one by one')
 })
+
+// A chain of sums whose operands are no pair (a running hash of loads) is walked once a pair of
+// trees: an operator that commutes pairs its operands both ways, and a tree beside one of another
+// form is padded a level at a time, so a walk that met each pair anew was eight times the work a
+// level (eight levels: 16 million calls, twelve: the compile of a loop of eight such trips never
+// ended). The statement stays as written, and its tree a tree: no node in two places.
+test('pack pairs: a deep chain of sums no pair of whose operands packs is walked once a pair', () => {
+  const chain = (depth) => {
+    let t = g('$a')
+    for (let k = 0; k < depth; k++) t = ['f64.add', ['f64.add', ['f64.mul', t, f(3)], ld(k * 8)], ['f64.add', ld(k * 8 + 320), ld(k * 8 + 640)]]
+    return ['func', '$f', ['param', '$p', 'i32'], ['param', '$a', 'f64'], ['result', 'f64'], ['local.set', '$a', t], g('$a')]
+  }
+  for (const depth of [8, 40]) {
+    const f0 = chain(depth), was = JSON.stringify(f0), at = performance.now()
+    packOperands([f0])
+    ok(performance.now() - at < 5000, `${depth} levels in under five seconds`)
+    is(JSON.stringify(f0), was, `${depth} levels: as written`)
+  }
+  // (a chain that does pack: the lanes it takes hold each node once)
+  let t = ['f64.mul', ld(0), ld(800)]
+  for (let k = 1; k < 24; k++) t = ['f64.add', t, ['f64.mul', ld(k * 8), ld(800 + k * 8)]]
+  const sum = ['func', '$f', ['param', '$p', 'i32'], ['param', '$a', 'f64'], ['result', 'f64'], ['local.set', '$a', t], g('$a')]
+  packOperands([sum])
+  const met = new Set()
+  let twice = 0
+  const once = (n) => { if (!Array.isArray(n)) return; if (met.has(n)) twice++; met.add(n); n.forEach(once) }
+  once(sum)
+  ok(count(sum, 'f64x2.mul') >= 12, 'the products in lanes')
+  is(twice, 0, 'no node in two places')
+})

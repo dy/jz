@@ -96,7 +96,29 @@ const reads = (n, out = []) => { if (!isArr(n)) return out; if (n[0] === 'local.
  *  slots at access `x` may be read as one (no narrower store of the list stands before them).
  *  `at`: the list's locals (`at.set(name)`: the tree a statement before the pair set it to, and
  *  where), or null. `into`: the operator the two are operands of, or null for the stored values. */
-const pack = (a, b, whole, at = null, into = null) => {
+const pack = (a, b, whole, at = null, into = null, seen = { packed: new Map(), pads: new Map(), ones: new Map(), work: new Map() }) => {
+  // A pair of trees is packed once (`seen`, a top call's own). An operator that commutes pairs its
+  // operands both ways, and a tree beside one of another form is padded a level at a time down
+  // either: each is four ways a level, a sum's chain deep, where the pairs are the two trees' nodes.
+  let row = seen.packed.get(a)
+  if (!row) seen.packed.set(a, row = new Map())
+  let ways = row.get(b)
+  if (!ways) row.set(b, ways = new Map())
+  const way = (into || '') + (at ? '+' : '-')
+  let v = ways.get(way)
+  if (!v) ways.set(way, v = packed(a, b, whole, at, into, seen))
+  return v
+}
+// (`work`, a tree's counted once a top call: the trees it reads stand as they are until it returns)
+const cost = (n, seen) => {
+  if (!isArr(n)) return 0
+  let w = seen.work.get(n)
+  if (w === undefined) seen.work.set(n, w = n.made ? n.made.extra : leaf(n) || n[0] === 'f64.const' || n[0] === 'v128.const' ? 0 : n.reduce((s, c) => s + cost(c, seen), 1))
+  return w
+}
+// (a literal a value's lanes take is its own node: `seen` holds one identity an operator, read by many pairs)
+const own = (n) => n[0] === 'f64.const' ? [n[0], n[1]] : n
+const packed = (a, b, whole, at, into, seen) => {
   if (a[0] === 'f64.const' && b[0] === 'f64.const') return ['v128.const', 'f64x2', a[1], b[1]]
   if (a[0] === 'f64.load' && b[0] === 'f64.load') {
     const x = addressOf(a), y = addressOf(b)
@@ -104,41 +126,49 @@ const pack = (a, b, whole, at = null, into = null) => {
   }
   if (leaf(a) && same(a, b)) return ['f64x2.splat', a]
   // two values of no common form: the first's lane, the second set beside it
-  const apart = ['f64x2.replace_lane', 1, a[0] === 'f64.load' ? ['v128.load64_zero', ...a.slice(1)] : ['f64x2.splat', a], b]
+  const apart = ['f64x2.replace_lane', 1, a[0] === 'f64.load' ? ['v128.load64_zero', ...a.slice(1)] : ['f64x2.splat', own(a)], own(b)]
   if (a[0] !== b[0] || !LANE[a[0]] || a.length !== b.length) {
-    const p = PADS_INTO.has(into) ? padded(a, b, whole, at) : null
-    return p && work(p) < work(apart) ? p : apart
+    const p = PADS_INTO.has(into) ? padded(a, b, whole, at, seen) : null
+    return p && cost(p, seen) < cost(apart, seen) ? p : apart
   }
   // one operator over the two lanes: its operands packed in their places, or crossed where it commutes
-  let best = [LANE[a[0]], ...a.slice(1).map((x, i) => pack(x, b[i + 1], whole, at, a[0]))]
+  let best = [LANE[a[0]], ...a.slice(1).map((x, i) => pack(x, b[i + 1], whole, at, a[0], seen))]
   if (SWAPS.has(a[0])) {
-    const crossed = [LANE[a[0]], pack(a[1], b[2], whole, at, a[0]), pack(a[2], b[1], whole, at, a[0])]
-    if (work(crossed) < work(best)) best = crossed
+    const crossed = [LANE[a[0]], pack(a[1], b[2], whole, at, a[0], seen), pack(a[2], b[1], whole, at, a[0], seen)]
+    if (cost(crossed, seen) < cost(best, seen)) best = crossed
   }
-  return work(best) < work(apart) ? best : apart
+  return cost(best, seen) < cost(apart, seen) ? best : apart
 }
 
 /** `a` (lane 0) beside `b` (lane 1), one of them `op(v, k)` (or a local set to it), the other a
  *  value `u` read as `op(u, e)`: one operator over the two lanes, or null. A local's vector is a
  *  read of a vector local made where the local was set (`made`: what `commit` writes there). */
-const padded = (a, b, whole, at) => {
+const padded = (a, b, whole, at, seen) => {
   for (const lane of [0, 1]) {
     const x = lane ? b : a, u = lane ? a : b
     const set = x[0] === 'local.get' && at ? at.set(x[1]) : null
     const op = set ? set.tree : x
     if (!isArr(op) || IDENTITY[op[0]] === undefined || op.length !== 3 || !isArr(u) || u[0] === op[0]) continue
     if (set && !at.still(u, set.j, x[1])) continue
-    const pad = [op[0], u, ['f64.const', IDENTITY[op[0]]]]
+    // (one padded tree a value and an operator, one identity an operator: the pairs under them are met again)
+    let pads = seen.pads.get(u)
+    if (!pads) seen.pads.set(u, pads = new Map())
+    let pad = pads.get(op[0])
+    if (!pad) {
+      let one = seen.ones.get(op[0])
+      if (!one) seen.ones.set(op[0], one = ['f64.const', IDENTITY[op[0]]])
+      pads.set(op[0], pad = [op[0], u, one])
+    }
     // (a local's tree is read where the local was set: a local it reads holds what it held there, the
     // local itself among them, `t = t + k`, so no statement of the list is looked up for it)
     const inner = set ? null : at
-    const v = lane ? pack(pad, op, whole, inner) : pack(op, pad, whole, inner)
+    const v = lane ? pack(pad, op, whole, inner, null, seen) : pack(op, pad, whole, inner, null, seen)
     if (v[0] !== LANE[op[0]]) continue
     if (!set) return v
     // (a vector made where a local was set reads no other such vector: it would be made there too)
     if (madeIn(v).length) continue
     const read = ['local.get', null]
-    read.made = { j: set.j, name: x[1], lane, vector: v, extra: work(v) + 1 - work(op) }
+    read.made = { j: set.j, name: x[1], lane, vector: v, extra: cost(v, seen) + 1 - cost(op, seen) }
     return read
   }
   return null
