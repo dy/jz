@@ -311,6 +311,7 @@ const inlinedBody = (func, args) => {
 }
 
 const hasReturn = (n) => some(n, x => x[0] === 'return')
+const declares = (s) => Array.isArray(s) && (s[0] === 'let' || s[0] === 'const' || s[0] === 'var' || s[0] === 'function' || s[0] === 'class')
 // Every path through the body ends at its last statement, a `throw`.
 const neverReturns = (func) => {
   const stmts = funcStmts(func.body), last = stmts?.[stmts.length - 1]
@@ -338,7 +339,10 @@ const isLiteral = (e) => typeof e === 'number' || (Array.isArray(e) && (e[0] == 
 // `return <literal>` initializes r instead. Frustum's intersectsSphere
 // (false out of its plane loop, true after it) and Ray's intersectTriangle
 // (null from either arm of a test, then from three more) both splice.
-// A return in a switch, try or another statement is left alone (false).
+// A block lowers its own statements, the rest after it under `if (!done)` unless
+// every path through it returns (a labeled block's `break` is a path that does not);
+// a block that declares nothing is its statements. A return in a try or another
+// statement is left alone (false).
 const lowerReturns = (func) => {
   const stmts = funcStmts(func.body)
   if (!stmts) return false
@@ -385,6 +389,8 @@ const lowerReturns = (func) => {
       const s = stmts[i]
       if (Array.isArray(s) && s[0] === 'return') { out.push(...exit(s, depth)); return { out, always: true } }
       if (!Array.isArray(s) || !hasReturn(s)) { out.push(s); continue }
+      // a block that declares nothing is its statements (a long else-if chain as its guard list, src/list-form.js)
+      if (s[0] === '{}' && !stmtList(s).some(declares)) { stmts = [...stmts.slice(0, i), ...stmtList(s), ...stmts.slice(i + 1)]; i--; continue }
       const rest = stmts.slice(i + 1)
       let always = false
       if (s[0] === 'if') {
@@ -397,6 +403,11 @@ const lowerReturns = (func) => {
         const body = list(stmtList(s[bi]), depth + 1, false)
         out.push(s[0] === 'for' ? withForLoopBody(s, block(body.out)) : ['while', s[1], block(body.out)])
         if (depth) { usesDone = true; out.push(['if', done, ['break']]) }
+      } else if (s[0] === '{}' || s[0] === 'label') {
+        // a block keeps its scope, a labeled one its label: a `break` to it is a way past its returns
+        const label = s[0] === 'label' ? s[1] : null, body = list(stmtList(label ? s[2] : s), depth, false)
+        out.push(label ? ['label', label, block(body.out)] : block(body.out))
+        always = body.always && !(label && some(s[2], n => n[0] === 'break' && n[1] === label))
       } else { bail = true; return { out, always: false } }
       if (always) return { out, always: true }
       if (depth || !rest.length) continue

@@ -55,7 +55,89 @@ function rewriteSwitchBreaksNode(node, flag) {
   return node.map((part, i) => i === 0 ? part : rewriteSwitchBreaks(part, flag))
 }
 
+const LEAVES = new Set(['break', 'continue', 'return', 'throw'])
+// The statements of a list or a block that run, position markers and empty slots aside.
+const stmtsOf = (s) => !Array.isArray(s) ? [] : s[0] === ';' ? s.slice(1).filter(x => x != null && typeof x !== 'number')
+  : s[0] === '{}' ? stmtsOf(s[1]) : [s]
+// Whether a clause's body cannot complete normally: its last statement leaves (through blocks, and
+// through both arms of an if), so control never falls into the next clause.
+const exits = (s) => {
+  if (!Array.isArray(s)) return false
+  if (LEAVES.has(s[0])) return true
+  if (s[0] === ';' || s[0] === '{}') { const a = stmtsOf(s); return a.length > 0 && exits(a[a.length - 1]) }
+  return s[0] === 'if' && s.length > 3 && exits(s[2]) && exits(s[3])
+}
+// The body without its last statement where that is the switch's own `break` (through blocks):
+// an arm of the chain ends the chain by completing.
+const dropTailBreak = (s) => {
+  if (!Array.isArray(s)) return s
+  if (switchBreak(s)) return null
+  if (s[0] === '{}') return withLoc(['{}', dropTailBreak(s[1])], s)
+  if (s[0] !== ';') return s
+  let k = s.length - 1
+  while (k > 0 && (s[k] == null || typeof s[k] === 'number')) k--
+  if (k < 1) return s
+  const tail = dropTailBreak(s[k])
+  const out = withLoc([...s.slice(0, k), ...(tail == null ? [] : [tail])], s)
+  const rest = out.slice(1).filter(x => x != null && typeof x !== 'number')
+  return rest.length === 0 ? null : rest.length === 1 ? rest[0] : out
+}
+const isLiteral = (n) => Array.isArray(n) && n[0] == null
+
+/** A switch no clause of which falls into the next, as an else-if chain: the groups of labels
+ *  (a clause with no body shares the next clause's) in source order, each its labels' `===` tests
+ *  joined by `||`, then the default's body as the last else. The labels are compared in the order
+ *  JavaScript compares them (every case before and after the default, then the default), and the
+ *  discriminant once, so the chain is the switch. Null where a clause falls through, or where the
+ *  default shares a clause with labels and is not the last (its labels would be tested in its place
+ *  and again by the else): the two-phase form takes those. */
+function switchChain(tmp, cases, labels, bodies, names) {
+  const groups = []
+  let cur = { tests: [], dflt: false, body: null }
+  for (let i = 0; i < cases.length; i++) {
+    if (cases[i][0] === 'case') cur.tests.push(labels[i]); else cur.dflt = true
+    if (bodies[i] == null) continue
+    cur.body = bodies[i]
+    groups.push(cur)
+    cur = { tests: [], dflt: false, body: null }
+  }
+  if (cur.tests.length || cur.dflt) groups.push(cur)
+  for (let g = 0; g < groups.length - 1; g++) if (!exits(groups[g].body)) return null
+  const last = groups.length - 1
+  for (let g = 0; g < groups.length; g++)
+    if (groups[g].dflt && groups[g].tests.length && (g !== last || !groups[g].tests.every(isLiteral))) return null
+  // (a `break` inside an arm sets a flag that gates the rest of the arm, as in the two-phase form:
+  // a label around the chain would stand in a loop's body where the flag is a local)
+  let flag = null
+  const armOf = (g) => {
+    const body = dropTailBreak(groups[g].body)
+    if (body == null) return ['{}', null]
+    return hasOwnSwitchBreak(body) ? rewriteSwitchBreaks(body, flag ??= names.switchBreak()) : body
+  }
+  const links = [], d = groups.findIndex(g => g.dflt)
+  for (let g = 0; g < groups.length; g++) {
+    if (g === d) continue
+    const test = groups[g].tests.map(t => ['===', tmp, t]).reduce((a, t) => ['||', a, t])
+    links.push(['if', test, armOf(g)])
+  }
+  const elseArm = d >= 0 ? armOf(d) : null
+  let chain
+  if (links.length > LEN) chain = guardList(links, elseArm, names.switchLabel, null, 'label')
+  else if (!links.length) chain = elseArm ?? ['{}', null]
+  else {
+    for (let k = links.length - 1; k > 0; k--) links[k - 1].push(links[k])
+    if (elseArm != null) links[links.length - 1].push(elseArm)
+    chain = links[0]
+  }
+  return flag ? [';', ['let', ['=', flag, [null, false]]], chain] : chain
+}
+
 /** Transform a switch into structured control flow with faithful fall-through.
+ *
+ * A switch no clause of which falls through is an else-if chain (switchChain): a
+ * dispatch compares the discriminant until a label matches and runs one body, as an
+ * interpreter's opcode switch does every step, where the two-phase form below tested
+ * every clause's guard after the compare.
  *
  * A pure if/else-if chain (the former lowering) can't express fall-through,
  * stacked labels, or a `default` clause that isn't last \u2014 it ran only the first
@@ -76,9 +158,6 @@ export function createSwitchLowering(transform, transformStatement, names) {
   const disc = transform(discriminant)
   const simple = typeof disc === 'string' || (Array.isArray(disc) && disc[0] == null)
   const tmp = simple ? disc : names.switchDisc()
-  const start = names.switchStart()
-  const needsBreakFlag = cases.some(c => hasOwnSwitchBreak(c[0] === 'case' ? c[2] : c[1]))
-  const brk = needsBreakFlag ? names.switchBreak() : null
 
   const n = cases.length
   let defaultIdx = -1
@@ -86,9 +165,16 @@ export function createSwitchLowering(transform, transformStatement, names) {
     if (c[0] === 'default') { defaultIdx = i; return transformStatement(c[1]) }
     return transformStatement(c[2])
   })
+  const labels = cases.map(c => c[0] === 'case' ? transform(c[1]) : null)
 
   const stmts = []
   if (!simple) stmts.push(['let', ['=', tmp, disc]])
+  const chain = switchChain(tmp, cases, labels, bodies, names)
+  if (chain) return stmts.length ? [';', ...stmts, ...(chain[0] === ';' ? chain.slice(1) : [chain])] : chain
+
+  const start = names.switchStart()
+  const needsBreakFlag = cases.some(c => hasOwnSwitchBreak(c[0] === 'case' ? c[2] : c[1]))
+  const brk = needsBreakFlag ? names.switchBreak() : null
 
   // Phase 1 \u2014 entry index. Init to default's position (or n = "no clause runs"),
   // then let the first matching label override it via an if/else-if chain, past
@@ -97,7 +183,7 @@ export function createSwitchLowering(transform, transformStatement, names) {
   const links = []
   for (let i = n - 1; i >= 0; i--) {
     if (cases[i][0] !== 'case') continue
-    links.push(['if', ['===', tmp, transform(cases[i][1])], ['=', start, [null, i]]])
+    links.push(['if', ['===', tmp, labels[i]], ['=', start, [null, i]]])
   }
   links.reverse()
   if (links.length > LEN) stmts.push(guardList(links, null, names.switchLabel, null, 'label'))

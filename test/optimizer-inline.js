@@ -133,6 +133,27 @@ test('inline: returns inside a loop and in nested arms lower to one exit, and th
   for (const name of ['$hit', '$first', '$inside']) is(callsInLoop(SRC, name, 3), 0, `${name} is spliced into the loop`)
 })
 
+// A return inside a block lowers within it: a block that declares keeps its scope, one that
+// declares nothing is its statements (a long else-if chain past LEN as its guard list, and a
+// switch of returns lowered to one), and a labeled block's `break` is a way past its returns.
+// Such a body stayed a call where the IR's own inliner took no copy of it (`blk` here; a
+// switch in a case of another, test/optimizer-branches.js).
+test('inline: returns inside a block, a labeled block and a guard list lower to one exit, and the body splices', () => {
+  const J = (n, f, sep) => Array.from({ length: n }, (_, i) => f(i)).join(sep)
+  const SRC = `
+    let blk = (a) => { { const z = a * 2; if (z > 6) return z } return a + 100 }
+    let lab = (a) => { L: { if (a === 1) break L; if (a > 3) return a * 3 } return -a }
+    let ladder = (a) => { ${J(70, i => `if (a === ${i}) return ${i * 7 % 13}`, '\n else ')}\n return -1 }
+    let sw = (a) => { switch (a) { ${J(70, i => `case ${i}: return ${i * 5 % 11};`, ' ')} } return -2 }
+    export let f = (n) => { let s = 0
+      for (let k = 0; k < n; k++) s += blk(k % 6) + lab(k % 6) * 1000 + ladder(k % 80) * 1e6 + sw(k % 75) * 1e9
+      return s }`
+  const want = oracle(SRC).f(200)
+  for (const optimize of levels(true, 'speed')) is(jz(SRC, { optimize }).exports.f(200), want, `f(200) @${optimize}`)
+  if (onKernel()) return
+  for (const name of ['$blk', '$lab', '$ladder', '$sw']) is(callsInLoop(SRC, name, 3), 0, `${name} is spliced into the loop`)
+})
+
 // A `throw` is a statement of a spliced body like any other: it leaves the caller as it left
 // the callee. A function that checks its arguments and throws was never spliced, so every
 // validating helper stayed a call with a frame of its own (a stack's `push` and `pop` that

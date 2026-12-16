@@ -1641,6 +1641,40 @@ test('statements: a labeled break inside a switch case keeps its target', () => 
   }
 })
 
+// A switch no clause of which falls into the next is an else-if chain (jzify/switch.js
+// switchChain): the labels compared in JavaScript's order until one matches, one body run.
+// A clause that falls through, or a default sharing a clause with labels ahead of the
+// last, keeps the two-phase form, whose entry index (`swst`) the chain has none of.
+test('statements: a switch with no fall-through is an else-if chain', () => {
+  const J = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join(' ')
+  const head = `let log = 0\nconst t = (k) => { log = log * 10 + k; return k }\n`
+  const progs = {
+    'stacked labels, the default last': `export let f = (x, y) => { let s = 0; switch (x) { case 1: case 2: s = 12; break; case 3: s = 3; break; default: s = -1 } return s }`,
+    'the default first': `export let f = (x, y) => { let s = 0; switch (x) { default: s = -1; break; case 1: s = 1; break; case 2: s = 2 } return s }`,
+    'the default sharing a clause ahead of the last': `export let f = (x, y) => { let s = 0; switch (x) { case 1: s = 1; break; default: case 2: s = 2; break; case 3: s = 3 } return s }`,
+    'the default sharing the last clause': `export let f = (x, y) => { let s = 0; switch (x) { case 1: s = 1; break; case 2: default: s = 2 } return s }`,
+    'labels with effects, in order': head + `export let f = (x, y) => { log = 0; let s = 0; switch (x) { case t(1): s = 1; break; default: s = 9; break; case t(2): s = 2 } return s * 1000 + log }`,
+    'a discriminant with an effect, once': head + `export let f = (x, y) => { log = 0; let s = 0; switch (t(x)) { case 1: s = 1; break; case 2: s = 2; break; default: s = 9 } return s * 1000 + log }`,
+    'a break inside a clause': `export let f = (x, y) => { let s = 0; switch (x) { case 1: if (y) break; s = 1; break; case 2: s = 2; if (y > 1) break; s += 20; break; default: s = -1 } return s }`,
+    'continue, return and throw': `export let f = (x, y) => { let s = 0; try { for (let i = 0; i < 4; i++) { switch ((x + i) % 5) { case 0: s += 1; continue; case 1: if (y) return s; s += 10; break; case 4: throw 7; case 2: s += 100; break; default: s += 1000 } s += 5 } } catch (e) { s = -s - e } return s }`,
+    'a switch in a clause': `export let f = (x, y) => { let s = 0; switch (x) { case 1: switch (y) { case 0: s = 10; break; case 1: s = 11; break; default: s = 12 } break; case 2: s = 2; break; default: s = -1 } return s }`,
+    'kinds of discriminant': `export let f = (x, y) => { const k = [1, '1', NaN, -0, undefined, 2][x % 6]; let s = 0; switch (k) { case 1: s = 1; break; case '1': s = 2; break; case NaN: s = 3; break; case 0: s = 4; break; case undefined: s = 5; break; default: s = 6 } return s }`,
+    'an empty last clause': `export let f = (x, y) => { let s = 0; switch (x) { case 1: s = 1; break; case 2: } return s }`,
+    'a clause falling through': `export let f = (x, y) => { let s = 0; switch (x) { case 1: s += 1; case 2: s += 2; break; default: s = 9 } return s }`,
+    'returns past LEN': `export let f = (x, y) => { switch (x) { ${J(70, i => `case ${i}: return ${i * 3 + 1};`)} } return -1 }`,
+    'breaks past LEN, a default': `export let f = (x, y) => { let s = 0; switch (x) { ${J(70, i => `case ${i}: s = ${i * 5}; ${i % 9 ? '' : 'if (y) break; s++;'} break;`)} default: s = -2 } return s }`,
+  }
+  for (const [name, src] of Object.entries(progs)) {
+    const want = oracle(src).f
+    for (const optimize of [false, true, 'speed']) {
+      const got = run(src, { optimize }).f
+      for (const x of [0, 1, 2, 3, 4, 5, 8, 69, 70]) for (const y of [0, 1, 2]) is(got(x, y), want(x, y), `${name} @${optimize}: f(${x}, ${y})`)
+    }
+    const fallsThrough = name === 'the default sharing a clause ahead of the last' || name === 'a clause falling through'
+    is(/swst/.test(String(compile(src, { optimize: false, wat: true }))), fallsThrough, `${name}: the two-phase entry index`)
+  }
+})
+
 // A parenthesized comma expression as the only argument of a call is one argument, its
 // value the last operand. prepare holds it as a group of one (prepSole); a pass
 // that rebuilt the argument list wrote one argument bare, and a bare comma reads as a list:
