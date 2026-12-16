@@ -318,7 +318,9 @@ test('frozen length: a read through the binding follows no forward and loads no 
     export const f = () => { let s = 0; for (let i = 0; i < 100; i++) { const p = ps[i]; s += p[0] + p[1] * p[2] } return s }`
   for (const optimize of levels(2, 3)) {
     const body = funcWat(wat(src, { optimize }), 'f')
-    ok(!/__ptr_offset|i32\.load|__throw_property_nullish/.test(body), `only element loads at ${optimize}`)
+    // (a header read is a word below the pointer; a word at the list's own address is an element's
+    // pointer, as a sum in lanes reads it)
+    ok(!/__ptr_offset|i32\.load\s*\(i32\.sub|__throw_property_nullish/.test(body), `only element loads at ${optimize}`)
   }
 })
 

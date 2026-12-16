@@ -1459,10 +1459,19 @@ test('SIMD - a float sum of reads at an index the data gives runs in lanes', () 
       if (miss >= 0 && miss < n) col[miss] = m + (miss & 3) * 1000
       if (miss < 0 && -miss < n) col[-miss] = -5
       dot(ptr, col, val, x, y, rows); let t = 0, nans = 0; for (let r = 0; r < rows; r++) { if (y[r] !== y[r]) nans += 1 << r; else t = t * 1.5 + y[r] } return t + nans * 1e6 }`
-  const want = [oracle(proved).run, oracle(checked).run]
+  // (a Float32Array's elements under a sum of doubles, three apart and where the data says: a lane
+  // is an element wide, the pair promoted; every term is a multiple of 1/16, so the order shows nothing)
+  const wide = `export let run = (n) => { const a = new Float32Array(64), col = new Int32Array(64)
+      for (let i = 0; i < 64; i++) { a[i] = (i % 11) * 0.25 - 1; col[i] = (i * 5) & 63 }
+      let s = 0, t = 0
+      for (let j = 0; j < 21; j++) s += a[j * 3] * a[n & 63]
+      for (let k = 0; k < 63; k++) t += a[col[k] & 63] * n
+      return s * 4 + t }`
+  const want = [oracle(proved).run, oracle(checked).run, oracle(wide).run]
   for (const optimize of new Set([...levels(0, 2, 3), 'speed', ...levels({ level: 'speed', relaxedFloat: false })])) {
-    const [p, c] = [proved, checked].map(src => jz(src, { optimize }).exports.run)
+    const [p, c, w] = [proved, checked, wide].map(src => jz(src, { optimize }).exports.run)
     for (let n = 0; n <= 21; n++) is(p(n), want[0](n), `proved, run(${n}) at ${JSON.stringify(optimize)}`)
+    for (let n = 0; n <= 21; n++) is(w(n), want[2](n), `a Float32Array's, run(${n}) at ${JSON.stringify(optimize)}`)
     for (const n of [0, 5, 16, 17, 40, 100]) for (const m of [1, 3, 16]) for (const miss of [-3, -20, 0, 1, 7, 8, 9, 15, 30, 99, 1000])
       is(c(n, m, miss), want[1](n, m, miss), `checked, run(${n}, ${m}, ${miss}) at ${JSON.stringify(optimize)}`)
   }
@@ -1472,6 +1481,7 @@ test('SIMD - a float sum of reads at an index the data gives runs in lanes', () 
     ok(!compile(src, { optimize: { level: 'speed', relaxedFloat: false }, wat: true }).includes('v128.load64_lane'), `${name}: not where a float result is JavaScript's`)
     ok(!compile(src, { optimize: 2, wat: true }).includes('v128.load64_lane'), `${name}: not at the default level`)
   }
+  ok(compile(wide, { optimize: 'speed', wat: true }).includes('v128.load32_lane'), `a Float32Array's elements load a lane each at speed`)
 })
 
 // ECMAScript ToInt32 has no SIMD-lane form (WASM SIMD's only float→int lanes —

@@ -779,8 +779,10 @@ export function liftExprV(expr, ctx) {
   // e.g. schrodinger's f32 potential `V[idx]` inside an f64 stencil). Load the 2 f32 lanes
   // (load64_zero = 8 bytes = V[idx],V[idx+1]) and promote to f64x2 — the consecutive pair the
   // two f64 lanes need. Only in f64-lane context; bit-exact (same promote the scalar does).
+  // (a read some caller packs a lane at a time, ctx.held, is promoted as packed)
   if (op === 'f64.promote_f32' && ctx.laneType === 'f64' && isArr(expr[1]) && expr[1][0] === 'f32.load') {
-    const ld = expr[1]
+    const ld = expr[1], packed = ctx.held?.get(ld)
+    if (packed) return ['f64x2.promote_low_f32x4', packed]
     const addr = typeof ld[1] === 'string' && ld[1].startsWith('offset=') ? ['v128.load64_zero', ld[1], ld[2]] : ['v128.load64_zero', ld[1]]
     return ['f64x2.promote_low_f32x4', addr]
   }

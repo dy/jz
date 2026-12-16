@@ -151,8 +151,10 @@ const atTrip = (n, iv, writes, d) => {
 }
 // The lanes from element `d` on of the gathered read `n`: a load (`g` null), or the checked read
 // `g` (checkedOf), whose lane L reads at the index the local `${g.name}_${d + L}` holds.
-const gatheredLanes = (n, g, iv, writes, lanes, bytes, d) => {
-  const load = g ? g.load : n, bits = bytes * 8, mem = load.slice(1, -1)
+// A lane is as wide as the element read: a Float32Array's under a sum of doubles fills the low
+// half the promotion widens (liftExprV).
+const gatheredLanes = (n, g, iv, writes, lanes, d) => {
+  const load = g ? g.load : n, bits = LANE_INFO[LOAD_OPS[load[0]]].stride * 8, mem = load.slice(1, -1)
   const at = (e) => g ? g.bare(load[load.length - 1], ['local.get', `${g.name}_${e}`]) : atTrip(load[load.length - 1], iv, writes, e)
   let v = [`v128.load${bits}_zero`, ...mem, at(d)]
   for (let L = 1; L < lanes; L++) v = [`v128.load${bits}_lane`, ...mem, L, at(d + L), v]
@@ -519,7 +521,7 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
     // (the lanes from element `d` on: a gathered read's lanes are its own, the rest as lifted)
     const liftAt = (d) => {
       const ctx = liftCtx(laneType, incVar, localKind, freshIdRef, fnLocals)
-      if (gathers.size) ctx.held = new Map([...gathers].map(([n, g]) => [n, gatheredLanes(n, g, incVar, bl.writes, LANE_INFO[laneType].lanes, stride, d)]))
+      if (gathers.size) ctx.held = new Map([...gathers].map(([n, g]) => [n, gatheredLanes(n, g, incVar, bl.writes, LANE_INFO[laneType].lanes, d)]))
       const v = liftExprV(exprNode, ctx)
       return ctx.fail || ctx.newLanedLocals.size > 0 || ctx.extraLocals.length > 0 ? null : v
     }

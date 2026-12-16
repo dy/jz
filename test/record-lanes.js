@@ -89,7 +89,13 @@ let seen = 0
 const noted = (t) => { seen = t; return t * 3.0 }
 ${fit(2, 2, body).replace('let s0 = 0, s1 = 0, s2 = 0', 'let s0 = 0, s1 = 0, s2 = 0, j = o')}`
     const want = oracle(src).main()
-    for (const optimize of LEVELS) is(run(src, { optimize }).main(), want, `${label}, ${name(optimize)}: as Node`)
+    // (where a float sum may add in another order, an index of the counter alone is a sum's
+    // gathered lanes, reduce.js gatherOf: the loop's answer but for the order)
+    for (const optimize of LEVELS) {
+      const got = run(src, { optimize }).main()
+      if (optimize === 'speed') ok(Math.abs(got - want) <= 1e-12 * Math.abs(want), `${label}, ${name(optimize)}: as Node but for a sum's order`)
+      else is(got, want, `${label}, ${name(optimize)}: as Node`)
+    }
     for (const optimize of ownedLevels(true, 'speed')) is(shuffles(src, optimize) + gathers(src, optimize), 0, `${label}, ${name(optimize)}: no record lanes`)
   }
 })
