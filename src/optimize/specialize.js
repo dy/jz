@@ -84,6 +84,10 @@ const HEAD = 1073741824
 
 const STORE = /\.store|^memory\.|^table\.|^atomic|^global\.set$/
 const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
+// A read its holder takes whole, as it is: a call's argument, a value returned or stored, a box's
+// address. An integer held of it would be converted back there.
+const CALLS = new Set(['call', 'call_indirect', 'call_ref', 'return_call', 'return_call_indirect', 'return_call_ref', 'return'])
+const handsOn = (holder, n) => !!holder && (CALLS.has(holder[0]) || holder[0] === 'i32.wrap_i64' || STORE.test(holder[0]) && holder[holder.length - 1] === n)
 // A call that writes nothing the loop as written could read differently: the
 // math kernels, the integer conversion, the tests of a value's kind, an
 // allocation (the block it bumped is unreachable), a moved array's forwarding
@@ -487,17 +491,28 @@ export function specializeLoops(fn, left = null) {
     // used only to construct that guard (or in its checked twin) cannot pay
     // for a second copy of the body. Their actual conversion costs remain in
     // integerPlan; this only identifies useful speculative entry assumptions.
-    const readsLoop = n => {
+    // (`computed`: the locals a read computes with, the reads a copy `q = p` takes being those of
+    // `q`; a local the loop reads only to hand on, by its value or its bits, is no number it
+    // computes with: an array handed to the runtime where a read misses)
+    const computed = new Set(), copies = []
+    const readsLoop = (n, up = null) => {
       if (!isArr(n) || n.checkedTwin === true || n.boundsSnapshot === true) return
       if (n[0] === 'if' && n.some(c => isArr(c) && c.checkedTwin === true)) {
         const arm = n.find(c => isArr(c) && c[0] === 'then')
-        if (arm) readsLoop(arm)
+        if (arm) readsLoop(arm, n)
         return
       }
-      if (n[0] === 'local.get') loopReads.add(n[1])
-      for (let i = 1; i < n.length; i++) readsLoop(n[i])
+      const read = n[0] === 'local.get' ? n : n[0] === 'i64.reinterpret_f64' && isArr(n[1]) && n[1][0] === 'local.get' ? n[1] : null
+      if (read) {
+        loopReads.add(read[1])
+        if (up?.[0] === 'local.set' && read === n) copies.push([up[1], n[1]])
+        else if (!handsOn(up, n)) computed.add(read[1])
+        return
+      }
+      for (let i = 1; i < n.length; i++) readsLoop(n[i], n)
     }
     readsLoop(loop)
+    for (let grew = true; grew;) { grew = false; for (const [to, from] of copies) if (computed.has(to) && !computed.has(from)) { computed.add(from); grew = true } }
     const entering = alive.get(region).in, leaving = alive.get(region).out
 
     const at0 = plan0.facts.entry.get(region)
@@ -509,8 +524,10 @@ export function specializeLoops(fn, left = null) {
     const own = new Map()
     for (const name of written) if (types.get(name) === 'f64') own.set(name, name + tag)
     // an integer it only reads is carried in a local of its own as well
+    // (one it computes with: assumed of one it hands on, the integer serves no read, and its
+    // test fails at every entry where the local holds a box)
     const assumed = []
-    for (const name of entering) if (loopReads.has(name) && types.get(name) === 'f64' && !known(name) && !boxes.has(name)) { assumed.push(name); if (!own.has(name)) own.set(name, name + tag) }
+    for (const name of entering) if (computed.has(name) && types.get(name) === 'f64' && !known(name) && !boxes.has(name)) { assumed.push(name); if (!own.has(name)) own.set(name, name + tag) }
     // a node of the copy → the node it copies; a node the region holds at two
     // places has two copies, and names no one place
     const twin = new Map(), times = new Map()

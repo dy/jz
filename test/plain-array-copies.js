@@ -134,9 +134,9 @@ export let cut = () => { q = [7]; return q.length }`
 })
 
 test('plain array copies: a copy that leaves nowhere else keeps the arm that grows', () => {
-  // A sieve's store loop: nothing in it is read, so its copy has no way out, and with its counts
-  // constants no test ahead of it either: the loop as written is gone from the function. A leave at
-  // the store's growing arm, which never runs here, would bring that loop back behind the copy.
+  // A sieve's store loop: nothing in it is read and nothing assumed, so a copy of it would have no way
+  // out and no test ahead of it, and it takes none. A leave at the store's growing arm, which never runs
+  // here, would bring the loop as written back behind such a copy: the function would hold both.
   const src = `const sieve = (flags, size) => {
   let primes = 0
   for (let i = 2; i <= size; i++) if (flags[i - 1]) { primes++; let k = i + i; while (k <= size) { flags[k - 1] = false; k += i } }
@@ -150,7 +150,8 @@ export let g = (size) => { const flags = new Array(40); flags.fill(true); return
   if (onKernel()) return
   const text = funcWat(compile(src, { optimize: 'speed', wat: true }), 'sieve')
   const labels = [...text.matchAll(/\(loop (\$\S+)\n/g)].map(m => m[1])
-  const stores = labels.filter(l => /\.f\d+$/.test(l)).filter(l => { const at = text.indexOf(`(loop ${l}\n`); return text.slice(at, text.indexOf('(loop ', at + 6) < 0 ? text.length : text.indexOf('(loop ', at + 6)).includes('f64.store') })
-  ok(stores.length > 0, 'the store loop has a copy')
-  for (const l of stores) ok(!labels.includes(l.replace(/\.f\d+$/, '')), `no loop as written stands behind ${l.replace(/[^\x20-\x7e]/g, '')}`)
+  const stores = labels.filter(l => { const at = text.indexOf(`(loop ${l}\n`); return text.slice(at, text.indexOf('(loop ', at + 6) < 0 ? text.length : text.indexOf('(loop ', at + 6)).includes('f64.store') })
+  ok(stores.length > 0, 'the store loop stands')
+  const written = l => l.replace(/\.f\d+$/, '')
+  for (const l of stores) is(labels.filter(m => written(m) === written(l)).length, 1, `${written(l).replace(/[^\x20-\x7e]/g, '')} stands once`)
 })

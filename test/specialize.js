@@ -8,7 +8,8 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { agree, oracle, run, jzWat } from './util.js'
-import { belowOpt } from './_matrix.js'
+import { belowOpt, onWasi } from './_matrix.js'
+import { runEntered } from './_loop-ops.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { specializeLoops } from '../src/optimize/specialize.js'
@@ -733,5 +734,44 @@ export function f(n, b) {
 }`)
   shapes(calls, w => is(headTests(w), 0, 'calls: the counter takes no test at the head of each round'))
   for (const n of [0, 6, 20]) for (const b of [0, 7, -5, 2 ** 30 - 3, 2 ** 30, 0.5, -0, NaN, Infinity]) agree(calls, 'f', [n, b])
+})
+
+// The rounds one call of `f` runs in the copies (`.fN`) and in the loops they copy, as written
+// (test/_loop-ops.js runEntered).
+const copyRounds = (text, args) => {
+  const { runs } = runEntered(parseWat(text), [['f', args]], true)
+  const by = new Map()
+  for (const [loop, n] of runs[0].loops) if (typeof loop[1] === 'string') by.set(loop[1], (by.get(loop[1]) ?? 0) + n)
+  let copy = 0, written = 0
+  for (const label of new Set([...text.matchAll(/\(loop (\$[^\s)]+\.f\d+)[\s)]/g)].map(m => m[1]))) {
+    copy += by.get(label) ?? 0
+    written += by.get(label.replace(/\.f\d+$/, '')) ?? 0
+  }
+  return { copy, written }
+}
+// An integer is assumed of a local the loop computes with. One it reads only to hand on, the
+// program array of an interpreter's loop handed to the runtime where its key is no number, took
+// a test for an integer at the copy's entry that every array failed: the copy never ran.
+test('specialize: a loop that hands an array to the runtime runs its copy', () => {
+  const built = jzWat(`export function f(rounds, entry) {
+  const prog = [1, 4, 0, 1, 7, 0, 2, 1, 9, 2]
+  let s = 0
+  for (let r = 0; r < rounds; r++) {
+    let pc = entry
+    while (pc < prog.length) {
+      const op = prog[pc]
+      pc = pc + 1
+      if (op === 1) pc = prog[pc]
+      s += op
+    }
+  }
+  return s
+}`)
+  shapes(built, w => {
+    if (onWasi()) return
+    const { copy, written } = copyRounds(w, [3, 0])
+    ok(copy > 0 && written === 0, `the copy runs every round: ${copy} in the copy, ${written} in the loop as written`)
+  })
+  for (const rounds of [0, 1, 3]) for (const entry of [0, 1, 3, 8, 9, 10, -1, -0, 0.5, NaN, undefined, 2 ** 31]) agree(built, 'f', [rounds, entry])
 })
 
