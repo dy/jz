@@ -446,9 +446,15 @@ test('claims: JZ does not lose to pinned Porffor native by case or geomean', () 
 //   and every wasm port and trails the jsc shell (1.08×). Its neighbours arraynumeric and
 //   arraydowngrade, with stdlib-exp and setops, left this set at the reference run of
 //   903ca8eee (bench.yml 48980586986), leading every class they are contested in.
+// - stackvm, alloc, quicksort, csvparse, nbodyaos, closures, mapfilter and strfind, eight of
+//   tsn's microbenchmarks (typenoon/tsn bench/<name>/main.ts) added on 2026-12-14 with no
+//   reference row yet. Paired on an Apple M4 at load 7 to 10: stackvm ran 7.28× Node's
+//   time, 11.28× bun's and 1.18× Porffor's, quicksort 1.39× Node's and 1.81× deno's,
+//   closures 1.18× deno's and 1.24× bun's, csvparse 1.87× bun's, alloc 1.06× deno's;
+//   nbodyaos, mapfilter and strfind led every engine. No wasm port contests them.
 // Excluded from the band test, the Porffor floor and the corpus-coverage
 // test until the todo below flips; a case leaves this set the commit it leads.
-const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'async', 'jsonroundtrip'])
+const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'async', 'jsonroundtrip', 'stackvm', 'alloc', 'quicksort', 'csvparse', 'nbodyaos', 'closures', 'mapfilter', 'strfind'])
 
 // A claimed case answers for jz with a timed, parity-valid row: a failed, wrong or
 // missing JZ row leaves no ratio, and the claims then held without it. Only a case

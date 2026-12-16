@@ -93,6 +93,11 @@ const WASMTIME_BIN = process.env.WASMTIME_BIN || 'wasmtime'
 const JS2WASM_BIN = process.env.JS2WASM_BIN || 'js2wasm'
 const TSLANG_BIN = process.env.TSLANG_BIN || 'tslang'
 const PERRY_BIN = process.env.PERRY_BIN || 'perry'
+// tsn (typenoon/tsn): a static TypeScript subset → native AOT, the Rust port of
+// the TypeScript 7 checker in front, C or its own Forge backend behind. Its
+// installer unpacks a release under ~/.tsn and puts the launcher in ~/.local/bin
+// (`curl -fsSL https://tsn.build/install.sh | TSN_VERSION=v0.5.1 sh`).
+const TSN_BIN = process.env.TSN_BIN || 'tsn'
 // Tov (richiemcilroy/Tov): TypeScript-shaped language → C → native. Its
 // installer (`curl -fsSL https://tov.sh/install.sh | sh`) builds from a git
 // checkout at TOV_DIR (default ~/.tov/src); `tov version` alone names no commit.
@@ -187,6 +192,14 @@ const CASE_NAMES = {
   immutable: 'immutable-update particle step',
   arraynumeric: 'numeric array push + in-place increments',
   arraydowngrade: 'numeric array downgraded by an object and a string',
+  stackvm: 'stack VM over plain arrays',
+  alloc: 'short-lived record batches',
+  quicksort: 'iterative quicksort of a plain array',
+  csvparse: 'CSV scan by charCodeAt',
+  nbodyaos: 'n-body over an array of records',
+  closures: 'closure calls through arrays',
+  mapfilter: 'array methods over records',
+  strfind: 'substring search and slices',
   async: 'async request handlers (await + Promise.all)',
   colorconv: 'sRGB → Oklab batch',
   colorlch: 'sRGB → OkLCh (fused)',
@@ -395,6 +408,17 @@ const bendIdentity = () => _bendIdentity ??= (() => {
     .map(c => spawnSync(c, ['--version'], { encoding: 'utf8', env: sdkEnv }).stdout?.match(/^(Apple )?(?:\w+ )?clang version (\d+)[^\s]*/m))
     .find(m => m && +m[2] >= 14)
   return [version, cc && `C compiler ${cc[1] || ''}clang ${cc[0].split(' ').pop()}`].filter(Boolean).join(', ')
+})()
+// tsn identity: `tsn --version` names the release. Its release build hands the C
+// it emits to $CC, else clang, on macOS and to gcc on Linux (c_compiler in its
+// driver), so the run records that compiler by the same rule.
+let _tsnIdentity
+const tsnIdentity = () => _tsnIdentity ??= (() => {
+  const version = versionText(TSN_BIN).trim().split('\n')[0]
+  if (!version) return null
+  const cc = process.platform === 'darwin' ? process.env.CC?.trim() || 'clang' : 'gcc'
+  const ccVersion = spawnSync(cc, ['--version'], { encoding: 'utf8', env: sdkEnv }).stdout?.trim().split('\n')[0]
+  return [version, ccVersion && `C compiler ${ccVersion}`].filter(Boolean).join(', ')
 })()
 // The compilers behind the rust, zig, go and tinygo lanes and their wasm twins
 // (c-wasm is `zig cc`, the clang that zig release bundles; `zig cc --version`
@@ -666,7 +690,7 @@ const tryRun = (id, c, prep, argv, opts = {}) => {
         rust: rustIdentity, 'rust-wasm': rustIdentity, zig: zigIdentity, 'zig-wasm': zigIdentity, 'c-wasm': zigIdentity, 'c-wasm-fast': zigIdentity,
         go: goIdentity, 'go-wasm': goIdentity, tinygo: tinygoIdentity }[id]?.() || ''
       const cacheable = !process.env.JZ_BENCH_REBUILD && !id.startsWith('jz') &&
-        !['perry', 'scriptc', 'tslang', 'tov'].includes(id) &&
+        !['perry', 'scriptc', 'tslang', 'tsn', 'tov'].includes(id) &&
         !(id === 'porf-native' && _porfCheckoutDirty)
       const artifact = targets[id]?.bin?.(c)
       let fresh = false
@@ -751,6 +775,7 @@ const hermesLibs = bin => {
 }
 const scriptcBinPath = c => join(caseBuild(c), `${c.id}-scriptc`)
 const tslangBinPath = c => join(caseBuild(c), `${c.id}-tslang`)
+const tsnBinPath = c => join(caseBuild(c), `${c.id}-tsn`)
 const tovBinPath = c => join(caseBuild(c), `${c.id}-tov`)
 const gooseBinPath = c => join(caseBuild(c), `${c.id}-goose`)
 const bendBinPath = c => join(caseBuild(c), `${c.id}-bend`)
@@ -1066,6 +1091,10 @@ const macSysrootArgs = sysroot()
 const sdkEnv = macSysrootArgs.length && !process.env.SDKROOT
   ? { ...process.env, SDKROOT: macSysrootArgs[1], CLANG_NO_DEFAULT_CONFIG: '1' }
   : process.env
+// tsn keeps its executables by content fingerprint, and the C of a failed build,
+// under TSN_CACHE_DIR: the bench build directory, not ~/.cache/tsn. Its CLI
+// reports each build to its authors unless told not to (src/telemetry.rs).
+const tsnEnv = { ...sdkEnv, TSN_NO_TELEMETRY: '1', TSN_CACHE_DIR: process.env.TSN_CACHE_DIR || build('tsn-cache') }
 // goose build keeps its intermediates (the runtime object per C compiler, each
 // program's C) under GOOSE_HOME: the bench build directory unless the user set one.
 const gooseEnv = { ...sdkEnv, GOOSE_HOME: process.env.GOOSE_HOME || build('goose-home') }
@@ -1235,6 +1264,20 @@ const targets = {
       boundedBuild(PERRY_BIN, ['compile', src, '-o', perryBinPath(c), '--fp-contract', 'off', '--cache-dir', join(BUILD, 'perry-cache')], {
         cwd: caseBuild(c), env: { ...process.env, PERRY_NO_UPDATE_CHECK: '1', PERRY_UPDATE_MODE: 'off' },
       }, 120)
+    }, { nativeGlobals: true, timeout: 60_000 }),
+  },
+  // tsn (typenoon/tsn): TS/JS AOT through the TypeScript checker, the native-band
+  // sibling of scriptc and Perry, with a linked runtime and a generational GC and
+  // no embedded engine. `--release` is its C backend, the whole program's C built
+  // by the system C compiler at -O2 -ffp-contract=off (tools/v2-rtpgo-cc.sh): the
+  // build its own speed figures use. The default backend, Forge, is the one for
+  // fast builds. The row measures the unchanged JS; nothing is annotated.
+  tsn: {
+    name: 'tsn → native (C)',
+    available: () => has(TSN_BIN),
+    bin: tsnBinPath,
+    run: c => runFlat('tsn', c, () => [tsnBinPath(c)], src => {
+      boundedBuild(TSN_BIN, ['build', '--release', src, '-o', tsnBinPath(c)], { cwd: caseBuild(c), env: tsnEnv }, 120)
     }, { nativeGlobals: true, timeout: 60_000 }),
   },
   // Tov is a ported language, like Rust/Go/AssemblyScript, not a JS host: it
@@ -1553,6 +1596,7 @@ const TARGET_CMDS = {
   scriptc: 'scriptc build <case>-native-flat.js -o <case>-scriptc (default release optimization, static runtime) → run binary',
   tslang: 'tslang --emit=exe --opt --opt_level=3 --relocation-model=pic --obj=tslang-clock.o <case>-tslang.ts -o <case>-tslang (unchanged JS saved as .ts; clock_gettime host timer) → run binary',
   perry: 'perry compile <case>-native-flat.js -o <case>-perry --fp-contract off --cache-dir <build>/perry-cache (default LLVM optimization, native CPU, linked runtime + GC) → run binary',
+  tsn: 'tsn build --release <case>-native-flat.js -o <case>-tsn (its C backend: the emitted C built at -O2 -ffp-contract=off by clang on macOS, gcc on Linux; linked runtime + GC) → run binary',
   tov: 'tov build <case>.tov -o <case>-tov (default -O3, checked integer overflow; C via clang -ffp-contract=off) → run binary',
   goose: 'goose build <case>.goose -o <case>-goose (release defaults: -O2 inlining, the emitted C built at -O2 by the C compiler goose finds) → run binary',
   bend: 'bend <case>.bend -o <case>-bend (release default: the emitted C built by clang -std=c11 -O3) → <case>-bend +RTS --threads 1 --gpu off -RTS (one core, no GPU)',
@@ -1795,6 +1839,11 @@ const REFERENCE_CHECKSUMS = {
   // Perry's benchmark suite (PerryTS/perry benchmarks/suite): node 25, deno 2.6 and
   // bun 1.3 agree on each, and so does every port
   jsonroundtrip: 513158889, arraydowngrade: 4159919390, arraynumeric: 2668943355,
+  // eight of tsn's microbenchmarks (typenoon/tsn bench/<name>/main.ts at 46cdf39): node 25,
+  // deno 2.9, bun 1.3, the jsc shell, jz and tsn 0.5.1 agree on each, and each is what
+  // tsn's own program prints under node at the case's size, folded as the case folds it
+  stackvm: 2643331202, alloc: 4049166284, quicksort: 3305498194, csvparse: 3887510164,
+  nbodyaos: 517775882, closures: 649551143, mapfilter: 4048899838, strfind: 411205113,
 }
 // The self-compile case checksums the bytes the compiler under test emits, so
 // every codegen change moves its answer and no stored checksum can be its
@@ -2247,6 +2296,7 @@ if (JSON_PATH) {
       js2wasm: has(JS2WASM_BIN) && ver(JS2WASM_BIN),
       tslang: has(TSLANG_BIN) && (versionText(TSLANG_BIN).match(/tslang version[^\n]*/)?.[0] || ver(TSLANG_BIN)),
       perry: has(PERRY_BIN) && ver(PERRY_BIN),
+      tsn: has(TSN_BIN) && tsnIdentity(),
       // moonc names the compiler release; moon's own number is the build tool's.
       moonbit: has('moonc') && spawnSync('moonc', ['-v'], { encoding: 'utf8' }).stdout?.trim(),
       tov: has(TOV_BIN) && tovIdentity(),

@@ -340,6 +340,28 @@ jobs:
           printf 'import Base\n\ndef main() -> IO(Unit):\n  do IO<Unit>:\n    IO.print("bend ready")\n' > "$RUNNER_TEMP/bend-smoke.bend"
           "$bend" "$RUNNER_TEMP/bend-smoke.bend" -o "$RUNNER_TEMP/bend-smoke"
           test "$("$RUNNER_TEMP/bend-smoke" +RTS --threads 1 --gpu off -RTS)" = 'bend ready'
+      # tsn, a native contender run on the unchanged JavaScript, like scriptc and
+      # Perry. Measurement jobs only, like Goose. The release archive is checked by
+      # the SHA-256 its release publishes (SHA256SUMS.txt) and runs where it
+      # unpacks: bin/tsn finds rt/ above itself. `tsn build --release` compiles the
+      # C it emits with the runner's gcc at -O2; the smoke proves that path.
+      # TSN_NO_TELEMETRY: its CLI reports each build to its authors unless told not to.
+      - name: install tsn 0.5.1
+        if: matrix.kind == 'shard'
+        env:
+          TSN_NO_TELEMETRY: 1
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tsn.tar.gz" https://github.com/typenoon/tsn/releases/download/v0.5.1/tsn-linux-x86_64.tar.gz
+          echo "0ced191eebabcf588e9d707b098630495549e178eaa01400e12642d132e24134  $RUNNER_TEMP/tsn.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tsn"
+          tar xzf "$RUNNER_TEMP/tsn.tar.gz" -C "$RUNNER_TEMP/tsn" --strip-components=1
+          tsn="$RUNNER_TEMP/tsn/bin/tsn"
+          echo "TSN_BIN=$tsn" >> "$GITHUB_ENV"
+          echo "TSN_NO_TELEMETRY=1" >> "$GITHUB_ENV"
+          test "$("$tsn" --version)" = 'tsn 0.5.1'
+          printf 'console.log("tsn ready");\n' > "$RUNNER_TEMP/tsn-smoke.ts"
+          TSN_CACHE_DIR="$RUNNER_TEMP/tsn-smoke-cache" "$tsn" build --release "$RUNNER_TEMP/tsn-smoke.ts" -o "$RUNNER_TEMP/tsn-smoke"
+          test "$("$RUNNER_TEMP/tsn-smoke")" = 'tsn ready'
       # Static Hermes has no release: build the pinned static_h source, cached by
       # the installer that pins it (shermes records its absolute paths at build).
       - uses: actions/cache@v4

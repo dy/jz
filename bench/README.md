@@ -188,7 +188,7 @@ JZ leads both wasm ports on eight of the nine color-space kernels, stdlib-ddot,
 fftplan, provenance and gainclass, ties stdlib-exp, and trails on munsell, the three.js
 and pmndrs/math cases and @stdlib's erf, pow and gamma. These are gaps to close, not
 claims: the wasm class's gates (`test/bench.js`, `test/bench-claims.js`) report each one
-red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapstr, mapint, mapobj, async and jsonroundtrip<!-- /fig --> as
+red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapstr, mapint, mapobj, async, jsonroundtrip, stackvm, alloc, quicksort, csvparse, nbodyaos, closures, mapfilter and strfind<!-- /fig --> as
 `PENDING_CASES`). The table predates the pass rule (above): it timed each lane's
 first pass, where two port rows ran V8's baseline code for their timed loop, since V8
 replaces a wasm function's code only between calls: in direct runs, Rust → wasm on hsl
@@ -418,6 +418,14 @@ all prep steps to run.
 | [`setops`](setops/setops.js) | near-duplicate documents with `Set`s: stop words removed by membership, a vocabulary union, Jaccard similarity from probed intersections, set differences by copy and delete |
 | [`arraynumeric`](arraynumeric/arraynumeric.js) | [Perry](https://github.com/PerryTS/perry/tree/main/benchmarks/suite)'s numeric array: 250,000 integers pushed into a plain array, then 25 passes of `arr[i] = arr[i] + 1`; an array that stays numeric, whose elements a compiler can hold unboxed: the positive control of `arraydowngrade` |
 | [`arraydowngrade`](arraydowngrade/arraydowngrade.js) | [Perry](https://github.com/PerryTS/perry/tree/main/benchmarks/suite)'s array downgrade: the `arraynumeric` array with an object and a string stored mid-array, then the same passes over its numeric slots on both sides of them; a JIT drops the array to generic elements, a static compiler sees one array of mixed values, and every `+` stays JS's `+` |
+| [`stackvm`](stackvm/stackvm.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s stack machine: a fetch-decode-execute loop whose program, stack and memory are plain arrays of numbers, fourteen instructions in one `switch`, a jump's target read from the program itself; the plain-array twin of `vm`, whose program and registers are typed arrays |
+| [`alloc`](alloc/alloc.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s allocation loop: 64 four-field records pushed into an array, read back once and dropped, 60,000 batches a run, one number a batch kept; what a small object costs to make and to leave behind |
+| [`quicksort`](quicksort/quicksort.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s quicksort: 100,000 keys taken from an array of records and sorted in place by an iterative median-of-three quicksort, the ranges still to sort on a stack that is itself a plain array, a second array permuted with the keys |
+| [`csvparse`](csvparse/csvparse.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s CSV scan: 8.8 MB of text walked by `charCodeAt`, columns split on commas, rows on newlines, every number parsed by hand; no `split`, no `parseInt` |
+| [`nbodyaos`](nbodyaos/nbodyaos.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s n-body: 40 bodies as an array of seven-field records, every pair's softened gravity summed each step, 4,000 steps; the array-of-records twin of `nbody`, whose state is seven `Float64Array` columns |
+| [`closures`](closures/closures.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s closures: 128 adders, 128 counters and 128 accumulators, each holding what it captured, called through arrays three million times; every call is indirect and every counter assigns its own captured variable |
+| [`mapfilter`](mapfilter/mapfilter.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s array methods: 200,000 three-field records through `filter`, `map` and `reduce` chained, `forEach` into twelve buckets, a `map` to sort keys scanned for its extremes, then `some`, `every`, `slice`, `concat` and `indexOf` |
+| [`strfind`](strfind/strfind.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s substring search: twelve needles found at every occurrence in 1.16 MB of text by `indexOf` from the last hit, twelve characters sliced at each, then `startsWith`, `lastIndexOf`, `split`, `toUpperCase` and `replace` once each |
 | [`immutable`](immutable/immutable.js) | integer particle step in the immutable-update idiom — every step replaces each record with a fresh `{x,y,vx,vy}` (React/Redux-style state); value-semantics natives get it free, a JIT leans on young-gen GC + escape analysis, jz pays a bump allocation per object — the escape-analysis/SROA probe |
 | [`async`](async/async.js) | async request handlers: each awaits a user lookup (an inactive user throws into the handler's `catch`), the user's orders, a price per line and a coupon; batches served with `Promise.all`, a tail served one `await` at a time. Every stage settles at once, so the time is the promise machinery |
 | [`colorconv`](colorconv/colorconv.js) | sRGB → Oklab over an image buffer — EOTF pow → 3×3 → cbrt → 3×3; probe for pow/cbrt intrinsic quality |
@@ -650,6 +658,7 @@ counts so a fast path that stops firing reds CI machine-independently, while
 | `scriptc` | [scriptc](https://github.com/vercel-labs/scriptc) 0.4.14: JS/TS compiled through the TypeScript checker and LLVM to a native executable with its static runtime, no embedded engine. `scriptc build <case>-native-flat.js -o <bin>` uses default release optimization and native `performance.now()`. No annotations are added, so untyped values compile to its dynamic tier (native code that checks types at run time). Set `SCRIPTC_BIN` to override. |
 | `tslang` | [TypeScriptCompiler](https://github.com/ASDAlexander77/TypeScriptCompiler) pre-alpha133: LLVM/MLIR native output with its default library and Boehm GC. The unchanged flattened JS is saved as `.ts`; a C `clock_gettime(CLOCK_MONOTONIC)` binding supplies `performance.now()`. `tslang --emit=exe --opt --opt_level=3 --relocation-model=pic --obj=tslang-clock.o <case>.ts -o <bin>`. Set `TSLANG_BIN` to override. |
 | `perry` | [Perry](https://perryts.com/): JS/TS compiled through LLVM to a native executable with its runtime and GC. `perry compile <case>-native-flat.js -o <bin> --fp-contract off`, then run the binary. Uses the unchanged JS kernels, native `performance.now()`, default optimization and host CPU tuning; no type annotations, fast-math, or V8 fallback. Set `PERRY_BIN` to override. |
+| `tsn` | [tsn](https://github.com/typenoon/tsn) 0.5.1: a static TypeScript subset compiled ahead of time to a native executable, the Rust port of the TypeScript 7 checker in front, with its runtime and a generational GC, no embedded engine. `tsn build --release <case>-native-flat.js -o <bin>` is its C backend: the whole program's C built by the system C compiler (clang on macOS, gcc on Linux, which the run records) at `-O2 -ffp-contract=off`, the build its own speed figures use; its default backend, Forge, is the one for fast builds. Uses the unchanged JS kernels and native `performance.now()`; no type annotations. The harness turns its telemetry off (`TSN_NO_TELEMETRY=1`) and keeps its cache in the bench build directory. Set `TSN_BIN` to override. |
 | `jawsm` | jawsm (JS → WasmGC) when installed |
 | `javy` | Javy (`javy compile`, JS in embedded QuickJS) when installed; fenced interpreter reference, never in the headline geomean |
 | `qjs-wasi` | [QuickJS-NG](https://github.com/quickjs-ng/quickjs) 0.18.0's WASI build (the release's `qjs-wasi.wasm`), run under node's WASI with the case's directory preopened: the interpreter reads `<case>-flat.js` at run time. The size column is the engine module. Set `QJS_WASI` to the `.wasm`. Fenced like Javy |
@@ -865,6 +874,36 @@ gave the same results case for case; its `SCRIPTC_INFER_JS=1`, inference for a
 program's own JavaScript (unreleased, added the day after 0.4.6), typed three
 declarations of alpha and changed no timing. `--optimization speed` ran alpha,
 mandelbrot and bitwise within 2% of the default release build.
+
+Install the pinned tsn release with
+`curl -fsSL https://tsn.build/install.sh | TSN_VERSION=v0.5.1 sh` (prebuilt for
+Linux x64 and arm64 and macOS arm64; it unpacks under `~/.tsn`, puts the launcher
+in `~/.local/bin` and needs a C compiler on PATH), then run
+`node bench/bench.mjs --targets=tsn`. CI unpacks the same release's Linux archive,
+checked by the SHA-256 the release publishes. Compile attempts have a 120-second
+limit, executions a 60-second limit, as Perry's and scriptc's. Each invocation
+calls tsn again, which keeps its executables by content fingerprint (64 of them)
+under the bench build directory, while paired rounds reuse the binary. tsn
+released twenty versions in its first two days (0.1.0 on 2026-12-13, 0.5.1 on
+2026-12-15, UTC): the pin names the one measured.
+
+On an Apple M4 Max (2026-12-14, load average 10 to 19 from other work;
+`node bench/bench.mjs --targets=tsn,jz,v8`, one run a lane, not reference evidence)
+tsn 0.5.1 built the unchanged JavaScript of 112 of the corpus's 114 cases and answered
+the reference checksum of each. It rejects `webaudio` (`TSN2099: require other than
+called with a string literal, or used as a value not supported yet`, the bundle's
+`require` shim), and its build of the self-compile case does not end in the lane's 120
+seconds: given 15 minutes it took 752 seconds over the 8.3 MB bundle, the C compiler on
+one translation unit beside a running test suite, and the executable exits on an error
+the compiler's own code throws (`tape: cannot decode a object node`), where Node runs
+the same file.
+Over the 104 of the 106 cases of that run that both answer, tsn's time is 3.80× JZ's
+by geomean and 1.45× Node's: JZ is ahead on 98, and tsn on `crc32` (0.71 of JZ's
+time), `gainclass` and `watr` (0.89), `worley` (0.90), `hash` (0.92) and `sdf` (0.98);
+tsn is ahead of Node on 32. Its stripped executable is 0.98 to 3.33 MB, 254× JZ's wasm
+by geomean. tsn's time is one pass of its binary, as every native lane's; JZ's and
+Node's are taken after V8's tiers settle. The eight cases of tsn's own suite are
+measured in their section below.
 
 Static Hermes has no release: `node scripts/install-shermes.mjs <dir>` builds
 the pinned `static_h` revision of facebook/hermes (cmake and a C++17 compiler)
@@ -1627,6 +1666,101 @@ These tables are the Apple M4 run of 2026-11-03. At the reference run of 903ca8e
 contested in (`arraydowngrade` on an EPYC 7763: deno 1.18×, bun 1.43×, Node 1.98× JZ's
 time) and left `PENDING_CASES` (`test/bench-claims.js`); `jsonroundtrip`, which trailed
 bun and the jsc shell there, stays in it until JZ leads.
+
+### tsn's suite: plain arrays, records, closures and strings
+
+Eight cases come from [tsn's microbenchmarks](https://github.com/typenoon/tsn/tree/main/bench)
+(typenoon/tsn at `46cdf39`, MIT or Apache-2.0): fifteen top-level scripts, each with a
+`main.go` beside it, which tsn times against Node and Go as whole processes. They are
+written the way the corpus's kernels mostly are not: arrays are `[]` grown by `push`,
+records are object literals held in arrays, functions are values, text is a string. The
+eight whose inner loop does what no case here did:
+
+| case | tsn's program | a run here | tsn's run |
+| --- | --- | --- | --- |
+| `stackvm` | `bench/vm` | 3,000 rounds of the program, plus the run's index | 30,000 |
+| `alloc` | `bench/alloc` | 60,000 batches of 64 records | 600,000 |
+| `quicksort` | `bench/quicksort` | 100,000 records | 800,000 |
+| `csvparse` | `bench/csvparse` | the 5,857-character chunk 1,500 times | 15,000 times |
+| `nbodyaos` | `bench/nbody` | 4,000 steps of 40 bodies | 40,000 |
+| `closures` | `bench/closures` | 3 million turns | 30 million |
+| `mapfilter` | `bench/mapfilter` | 4 rounds over 200,000 records | 32 |
+| `strfind` | `bench/strfind` | 3 rounds of 12 needles over 1.16 MB | 30 |
+
+Each keeps tsn's code as written with its type annotations removed. Three things
+differ. A run is a tenth of tsn's (an eighth for `quicksort` and `mapfilter`), 12 to 26 ms
+under Node, since the harness takes the median of 21 runs after 5 warm-ups where tsn
+times a process from start to exit, the fastest of five. The script's top level is a function the harness
+calls, its data built inside the run as tsn builds it (`stackvm` keeps tsn's `run` and
+its program at module scope, and adds the run's index to the round count so that no two
+runs are the same call). And the checksum folds the numbers tsn's program prints, in its
+order, over every timed run. As a check of the transcription, tsn's own `main.ts` with
+only its size constant set to the case's, run under Node 25, prints the values each case
+folds: all eight reference checksums are reproduced from tsn's output.
+
+The seven not taken, each with its time in one probe of tsn's unchanged program
+(the best of five in-process runs under Node 25, JZ at the speed tier and tsn 0.5.1, an
+Apple M4 Max under load: Node / JZ / tsn, ms):
+
+- `fib` (457 / 181 / 20): 200 calls of `fib(27)` in a loop, `fib(32)` once and a mutual
+  recursion. tsn's 20 ms is less than the loop's 127 million calls could take, so the
+  call is made once there: the program times whether a compiler hoists a pure call out
+  of a loop. `nqueens` is the corpus's recursion.
+- `floatloop` (286 / 209 / 87): a Newton square root of six fixed steps summed over 40
+  million inputs, then a dot product of two pushed arrays; two unrelated loops in one
+  number, the second `dotprod` over the `arraynumeric` kind of array.
+- `matmul` (433 / 361 / 304): an 800 × 800 product over `number[][]`, each row an array
+  of its own, its inner loop `row[k] + aij * bj[k]` over two rows of the `arraynumeric`
+  kind; `matmul` here multiplies typed arrays.
+- `strconcat` (499 / 325 / 216): `"item" + i + ","` appended to a string, 12 million
+  numbers made strings, one `join`; `strbuild` formats numbers into records.
+- `intloop` (1,935 / 170 / 169): a Lehmer step and a modular sum; the step is the
+  generator that fills the data of `quicksort`, `csvparse` and `nbodyaos`.
+- `arrayops` (1,406 / 189 / 397): 4 million pushes, then 20 million reads and writes at
+  generated indices of the same numeric array; `arraynumeric` with a gather.
+- `sieve` (395 / 175 / 200): `sieve` over a pushed array of booleans.
+
+JZ leads Node on all seven and trails tsn on the first four, which no case tracks.
+
+No case has a port yet. tsn's own `main.go` of each is the nearest one and is not
+adapted; a C or Rust `stackvm`, `nbodyaos` or `quicksort` would be the typed kernel the
+corpus has beside `vm`, `nbody` and `sort`, and the other five have none written. Until
+one is, the wasm class has no rival on the eight: the engines, Porffor and the native
+compilers of JavaScript contest them.
+
+A local measurement (2026-12-14, Apple M4 Max, load average 7 to 10 from other work
+and 25 GB of swap in use; node 25.9, deno 2.9.8, bun 1.3.14, jsvu's jsc shell, tsn
+0.5.1 through Homebrew clang 19.1.6, Porffor alpha 19;
+`node bench/bench.mjs --cases=stackvm,alloc,quicksort,csvparse,nbodyaos,closures,mapfilter,strfind
+--targets=jz,v8,deno,bun,jsc,tsn,porf-native --paired=4`) is not reference evidence.
+Every lane answered its case's reference checksum but Porffor on `nbodyaos`, as on
+`nbody`. Columns are JZ's time over each lane's, the median of the paired rounds (below
+1, JZ leads):
+
+| case | JZ | ÷ Node | ÷ Deno | ÷ Bun | ÷ JSC | ÷ tsn | ÷ Porffor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `stackvm` | 102.3 ms | 7.28 | 7.22 | 11.28 | 11.26 | 4.08 | 1.18 |
+| `alloc` | 14.1 ms | 0.98 | 1.06 | 0.61 | 0.61 | 0.95 | 0.08 |
+| `quicksort` | 16.4 ms | 1.39 | 1.81 | 1.56 | 1.53 | 1.56 | 0.44 |
+| `csvparse` | 18.7 ms | 0.78 | 0.89 | 1.87 | 1.97 | 1.00 | 0.66 |
+| `nbodyaos` | 10.0 ms | 0.74 | 0.88 | 0.75 | 0.75 | 0.86 | – |
+| `closures` | 12.4 ms | 0.74 | 1.18 | 1.24 | 1.28 | 1.16 | 0.23 |
+| `mapfilter` | 3.16 ms | 0.21 | 0.27 | 0.39 | 0.52 | 0.25 | 0.02 |
+| `strfind` | 11.3 ms | 0.59 | 0.61 | 0.49 | 0.39 | 0.65 | 0.21 |
+
+JZ leads every lane on `nbodyaos`, `mapfilter` and `strfind`, and every lane but Deno
+(1.06) on `alloc`. It trails Bun and the jsc shell on `csvparse`, every engine but Node
+and tsn on `closures`, and every engine and tsn on `quicksort`. `stackvm` is the gap:
+7.3 times Node's time, 11.3 times Bun's, 4.1 times tsn's and 1.18 times Porffor's, whose
+native build is the floor the claims hold JZ to on every case they cover. Compiling it
+with `--why`, JZ reports `deopt-dyn-read` on each `prog[…]` and `deopt-dyn-write` on
+`mem[…] = …`: `run` takes the program as a parameter and takes its next index from the
+array it reads, and every fetch and the store to `mem` go through the runtime's lookup
+by key, where `vm` reads typed arrays. JZ's wasm is 2.0 to 16.8 kB a case against tsn's
+1.0 MB executable. All eight are in `PENDING_CASES`
+(`test/bench-claims.js`) until a reference run stores them; a case leaves it at the
+run it leads.
+
 
 ### watr — WAT-to-wasm compiler on small corpus
 

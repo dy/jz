@@ -69,6 +69,9 @@
  "jsontransform/main": {
   "dyn_get_expr_t_h?": 1
  },
+ "mapfilter/once": {
+  "arr_prop?": 3
+ },
  "mapint/main": {
   "to_num?": 2
  },

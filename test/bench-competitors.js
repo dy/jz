@@ -8,10 +8,14 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 
-for (const id of ['scriptc', 'tslang']) test(`${id} bench: native artifact, source preservation, parity, failures and paired reuse`, () => {
+for (const id of ['scriptc', 'tslang', 'tsn']) test(`${id} bench: native artifact, source preservation, parity, failures and paired reuse`, () => {
   const dir = mkdtempSync(join(tmpdir(), 'jz competitor '))
   try {
     const bin = join(dir, id), builds = join(dir, 'builds'), mode = join(dir, 'mode')
+    // The C compiler tsn's release build would call (clang on macOS, gcc on Linux), which its version names.
+    const tools = join(dir, 'tools')
+    mkdirSync(tools)
+    for (const cc of ['clang', 'gcc']) { writeFileSync(join(tools, cc), '#!/bin/sh\necho "cc-test 1.0"\n'); chmodSync(join(tools, cc), 0o755) }
     const json = join(dir, 'results.json')
     const hook = join(dir, 'deadline.mjs'), pid = join(dir, 'pid')
     const hang = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setInterval(() => {}, 1000)`
@@ -47,12 +51,15 @@ syncBuiltinESMExports()
     writeFileSync(mode, 'ok')
     writeFileSync(bin, `#!/usr/bin/env node
 const fs = require('node:fs'), args = process.argv.slice(2)
-if (args[0] === '--version') { console.log('${id === 'tslang' ? 'TypeScript Compiler:\\n  tslang version test' : 'scriptc test'}'); process.exit(0) }
+if (args[0] === '--version') { console.log('${id === 'tslang' ? 'TypeScript Compiler:\\n  tslang version test' : id + ' test'}'); process.exit(0) }
 const id = ${JSON.stringify(id)}
 const srcPath = args.find(a => a.endsWith(id === 'tslang' ? '.ts' : '.js'))
 const src = fs.readFileSync(srcPath, 'utf8')
 if (/__benchGlobal|^var performance =/m.test(src) || args.includes('--dynamic')) process.exit(2)
-if (id === 'scriptc' && args[0] !== 'build') process.exit(3)
+if (id !== 'tslang' && args[0] !== 'build') process.exit(3)
+// tsn: its release (C) backend, no report to its authors, its cache under the bench build directory
+if (id === 'tsn' && (args[1] !== '--release' || process.env.TSN_NO_TELEMETRY !== '1' ||
+  process.env.TSN_CACHE_DIR !== ${JSON.stringify(join(dir, 'build', 'tsn-cache'))})) process.exit(4)
 if (id === 'tslang') {
   for (const flag of ['--emit=exe', '--opt', '--opt_level=3', '--relocation-model=pic'])
     if (!args.includes(flag)) process.exit(4)
@@ -83,6 +90,7 @@ fs.chmodSync(out, 0o755)
       '--import', hook, join(ROOT, 'bench/bench.mjs'), `--targets=${id}`, '--cases=alpha', '--no-web', ...args,
     ], { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
       env: { ...process.env, [id.toUpperCase() + '_BIN']: compiler,
+        ...(id === 'tsn' && { PATH: `${tools}:${process.env.PATH}`, CC: '', TSN_CACHE_DIR: '' }),
         JZ_BENCH_BUILD_DIR: join(dir, 'build'), JZ_BENCH_WEB_DIR: join(dir, 'web') } })
     const read = () => JSON.parse(readFileSync(json, 'utf8'))
     run([`--json=${json}`, '--paired=1'])
@@ -90,7 +98,7 @@ fs.chmodSync(out, 0o755)
     is(existsSync(join(dir, 'web/alpha.wasm')), false, 'competitor-only data refresh needs no JZ browser build')
     is(read().cases.alpha.targets[id].parity, 'ok', 'unchanged workload matches Node oracle')
     ok(read().cases.alpha.targets[id].bytes > 0, 'artifact size is recorded')
-    is(read().meta.versions[id], id === 'tslang' ? 'tslang version test' : 'scriptc test')
+    is(read().meta.versions[id], { tslang: 'tslang version test', tsn: 'tsn test, C compiler cc-test 1.0' }[id] ?? 'scriptc test')
     ok(read().meta.invocations[id].includes(id + ' '), 'invocation is recorded')
     const baseline = read()
     const version = baseline.meta.versions[id]
