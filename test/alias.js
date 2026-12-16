@@ -160,6 +160,13 @@ const names = {
     [[3, 0], [0.5, 3], [1, 6]]],
   'a call stored to an element the call moves': ['const OUT = new Float64Array(4)\nlet at = 0\nconst step = (v) => { at += 1; let s = 0; for (let i = 0; i < 3; i++) s += v; return s }\nexport let f = (x) => { at = 0; OUT[0] = 0; OUT[1] = 0; OUT[at] = step(x); return OUT[0] * 100 + OUT[1] + at }',
     [[3], [0.5]]],
+  // read past the block its source is declared in, the name stays: the literal splits over the block alone
+  'a name read past the block of the object it holds': ['export let f = (x) => { let r; { let c = { foo: 40 + x }; r = c } return r.foo }',
+    [[3], [0.5]]],
+  'a name read past the block of the array it holds': ['export let f = (x) => { let r; { const c = [40 + x, 1]; r = c } return r[0] * 10 + r[1] }',
+    [[3], [0.5]]],
+  'a name read past the block of a constructor\'s object': ['function C(a) { this.foo = a; return { foo: 40 + a } }\nexport let f = (x) => { const o = new C(x); return o.foo }',
+    [[3], [0.5]]],
 }
 
 test('alias: a name stands for another only where it always held it', () => {

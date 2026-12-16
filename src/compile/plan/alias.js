@@ -202,6 +202,9 @@ const substitute = (n, to) => {
   return copyLoc(n, out)
 }
 
+// The nodes a declaration in is scoped to: a block, and a loop's head.
+const opens = (n) => n[0] === '{}' || n[0] === 'for'
+
 const aliasesIn = (f) => {
   const body = f.body
   const params = new Set(f.sig.params.map(p => p.name))
@@ -209,7 +212,16 @@ const aliasesIn = (f) => {
   // `Array.isArray(x)`, prepare/split-bindings.js) reads a kind of its own: not an alias
   const declared = new Set(), defs = new Map(), bare = new Set(), written = new Set(), captured = new Set(), guarded = new Set()
   const def = (name, v) => { let l = defs.get(name); if (!l) defs.set(name, l = []); l.push(v) }
+  // (the block or loop each local is declared in: a read that names it stands inside)
+  const scopeOf = new Map(), scopes = []
   const scan = (n, inArrow) => {
+    if (!isArr(n) || !opens(n)) { visit(n, inArrow); return }
+    scopes.push(n)
+    visit(n, inArrow)
+    scopes.pop()
+  }
+  const declare = (name) => { declared.add(name); scopeOf.set(name, scopes[scopes.length - 1]) }
+  const visit = (n, inArrow) => {
     if (typeof n === 'string') { if (inArrow) captured.add(n); return }
     if (!isArr(n) || n[0] === 'str' || n[0] == null) return
     const op = n[0]
@@ -219,9 +231,9 @@ const aliasesIn = (f) => {
     if (op === 'let' || op === 'const') {
       for (let i = 1; i < n.length; i++) {
         const d = n[i]
-        if (typeof d === 'string') { if (inArrow) captured.add(d); else { declared.add(d); bare.add(d) } }
+        if (typeof d === 'string') { if (inArrow) captured.add(d); else { declare(d); bare.add(d) } }
         else if (isArr(d) && d[0] === '=' && typeof d[1] === 'string') {
-          if (inArrow) captured.add(d[1]); else { declared.add(d[1]); def(d[1], d[2]); if (d.guarded) guarded.add(d[1]) }
+          if (inArrow) captured.add(d[1]); else { declare(d[1]); def(d[1], d[2]); if (d.guarded) guarded.add(d[1]) }
           scan(d[2], inArrow)
         } else scan(d, inArrow)
       }
@@ -269,6 +281,24 @@ const aliasesIn = (f) => {
   if (!to.size) return body
   // a name that stands for one that stands for another reads the last
   for (const [b, a] of to) { let t = a, n = 0; while (typeof t === 'string' && to.has(t) && n++ < to.size) t = to.get(t); to.set(b, t) }
+  // A read of `b` past the block its source is declared in keeps `b`: `let r; { let c = {…}; r = c }
+  // return r.x` would read `c` out of its scope, which the passes after this one take as the source's.
+  const outside = new Set(), stack = []
+  const reads = (n) => {
+    if (typeof n === 'string') { const a = to.get(n); if (typeof a === 'string' && scopeOf.has(a) && !stack.includes(scopeOf.get(a))) outside.add(n); return }
+    if (!isArr(n) || n[0] === 'str' || n[0] == null || n[0] === '=>') return
+    const op = n[0], open = opens(n)
+    if (open) stack.push(n)
+    if (op === '.' || op === '?.') reads(n[1])
+    else if (op === ':') reads(n[2])
+    else if (op === 'let' || op === 'const') { for (let i = 1; i < n.length; i++) if (isArr(n[i]) && n[i][0] === '=' && typeof n[i][1] === 'string') reads(n[i][2]); else if (typeof n[i] !== 'string') reads(n[i]) }
+    else if (op === '=' && typeof n[1] === 'string') reads(n[2])
+    else for (let i = 1; i < n.length; i++) reads(n[i])
+    if (open) stack.pop()
+  }
+  reads(body)
+  for (const b of outside) to.delete(b)
+  if (!to.size) return body
   return substitute(body, to)
 }
 
