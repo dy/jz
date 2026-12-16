@@ -78,6 +78,9 @@ const exact = (name, slow, to, back) => ['br_if', slow, ['i64.ne', ['i64.reinter
 const convertedIn = (n, name) => isArr(n) && ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === name && isArr(n[2]) && typeof n[2][0] === 'string' && n[2][0].startsWith('f64.convert_i') || n.some(c => convertedIn(c, name)))
 const WORDS = [[-2147483648, 2147483647, 'i32.trunc_sat_f64_s', 'f64.convert_i32_s'], [0, 4294967295, 'i32.trunc_sat_f64_u', 'f64.convert_i32_u']]
 const SMALL = 12, PLAIN = 32, LARGE = 24000
+// The magnitude a counter the loop carries is tested for at the head of each round: what a
+// round's own steps take it past stays a word (`heads`).
+const HEAD = 1073741824
 
 const STORE = /\.store|^memory\.|^table\.|^atomic|^global\.set$/
 const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
@@ -88,6 +91,9 @@ const LEAVES = new Set(['return', 'unreachable', 'throw', 'throw_ref', 'rethrow'
 // its test of the one word: without it no such read left a copy).
 const quiet = name => mathKernel(name) || name === '$__to_int32' || name === '$__rem' || name === '$__ptr_offset_fwd' || /^\$__(alloc|mkptr|is_)/.test(name)
 const calls = n => n[0] === 'call' || n[0] === 'return_call' ? !(typeof n[1] === 'string' && quiet(n[1])) : n[0] === 'call_indirect' || n[0] === 'call_ref'
+// A call to a function of the program, by its name or through a table: none of the runtime's.
+const callsProgram = n => isArr(n) && ((n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string' && !n[1].startsWith('$__') && !quiet(n[1]) ||
+  n[0] === 'call_indirect' || n[0] === 'call_ref' || n[0] === 'return_call_indirect' || n[0] === 'return_call_ref' || n.some(callsProgram))
 // Whether a read's test holds the chase: the read of a plain array, whose element is of any kind. Past
 // its guard such an element is what it was unless the emitter marked it a Number's, so the read is
 // worth a copy only there: a loop that drains a queue of closures gains nothing by one.
@@ -429,8 +435,9 @@ export function specializeLoops(fn, left = null) {
 
   /** Build the specialized copy of one loop in place; null when it has
    *  nothing to specialize on or a shape that cannot leave cleanly. */
-  // (`byMark`: whether an arm the emitter marked `slowElse` leaves)
-  const build = (r, plan0, alive, byMark = true) => {
+  // (`byMark`: whether an arm the emitter marked `slowElse` leaves; `untested`: the counters, by
+  // their names as written, that take no head test)
+  const build = (r, plan0, alive, byMark = true, untested = null) => {
     const { region, loop } = r
     if (!alive.has(region)) return null
     const n0 = size(region)
@@ -562,6 +569,39 @@ export function specializeLoops(fn, left = null) {
     }
     let guards = 0, weight = 0, saved = 0, ways = 0, marked = 0   // (`ways`: the leaves placed; `marked`: those at an arm the emitter marked)
     const words = []   // the reads that leave at anything but a word: { to, revert }
+    // A number the loop carries from one round to the next, steps, and decides its rounds by (`i++`
+    // behind `while (a[i] < p)`, `top--` behind `while (top > 0)`): tested at the head of each round
+    // for a magnitude its steps keep a word, so the round's writes are words and the plan holds it
+    // in an integer register, as an engine holds a small integer until a step overflows it. Its
+    // step is the path one round hands the next. A number the loop's test does not read (a sum, a
+    // count kept for later, a stack pointer under a dispatch) holds up no round, and its test would
+    // cost each round for nothing. The test's reads weigh nothing (`cold`): a counter narrows for
+    // what its other reads gain, and keeps its test only then. A round that calls a function of the
+    // program waits on the call, which the counter's step does not hold up: no test there, where a
+    // copy kept for it doubles the call (a decoder's frame loop, whose one call watr's inliner had
+    // taken in: it takes a function into its caller only where it has one).
+    // (the loop's test: the exit its first statement takes, past the copies a round takes first, or
+    // the branch back its last takes, where the loop was turned; not a guard the compiler put in,
+    // which leaves under a test of its own)
+    const steering = new Set(), brk = region === loop ? null : region[1], stmts = loop.slice(2)
+    const gets = (n, out) => { if (!isArr(n)) return; if (n[0] === 'local.get' || n[0] === 'local.tee') out.add(n[1]); n.forEach(c => gets(c, out)) }
+    for (const x of stmts) {
+      if (isArr(x) && x[0] === 'br_if' && x[1] === brk) { gets(x[x.length - 1], steering); break }
+      if (!isArr(x) || x[0] !== 'local.set') break
+    }
+    const back = stmts[stmts.length - 1]
+    if (isArr(back) && back[0] === 'br_if' && back[1] === loop[1]) gets(back[back.length - 1], steering)
+    // (and what the loop writes those from: `i = i·num + 1`)
+    for (let grew = true; grew;) {
+      grew = false
+      const from = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && steering.has(n[1])) { const k = steering.size; gets(n[2], steering); if (steering.size > k) grew = true } n.forEach(from) }
+      from(loop)
+    }
+    const carried = callsProgram(loop) ? [] : [...own].filter(([name]) => steering.has(name) && entering.has(name) && written.has(name) && loopReads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
+    const heads = []
+    let head = null
+    const unweighed = name => Object.assign(['local.get', name], { cold: true })
+    const headTest = name => ['i32.eqz', ['i32.and', ['f64.ge', unweighed(name), ['f64.const', -HEAD]], ['f64.le', unweighed(name), ['f64.const', HEAD]]]]
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -731,7 +771,14 @@ export function specializeLoops(fn, left = null) {
           if (isLabel(x[1])) rg = null   // a branch to its end arrives from another stretch
           continue
         }
-        if (!rg) rg = stretchAt(x, here, list)
+        if (!rg) {
+          rg = stretchAt(x, here, list)
+          // (the head of a round: the first statement of the copy's loop, where nothing has run yet)
+          if (list === fastLoop && i === start && !head && carried.length) {
+            for (const [name, mine] of carried) { const by = leaveBy(rg, 'br_if', headTest(mine), 0); if (by) heads.push({ own: mine, name, node: by }) }
+            if (heads.length) head = placed(rg)
+          }
+        }
         if (x[0] !== 'if' || typed(x)) { expr(x, list, i, rg); continue }
         rg = branch(x, rg, (arm, sub) => statements(arm, 1, [...here, x], sub))
         if (isLabel(x[1])) rg = null
@@ -748,7 +795,9 @@ export function specializeLoops(fn, left = null) {
       for (const by of t.uses) by[1] = `$__sp${tag}a${t.id}`
       if (t.saves.size) t.list.splice(t.list.indexOf(t.first), 0, ...[...t.saves].map(([name, s]) => ['local.set', s, ['local.get', name]]))
     })
-    if (!guards && !assumed.length) { for (const d of decls) { fn.splice(fn.indexOf(d), 1); bodyStart--; types.delete(d[1]) } return null }
+    // (the head tests run after the copies a round takes where it starts: a leave restores those)
+    if (head && heads.length) { head.list.splice(head.list.indexOf(head.first), 0, ...heads.map(h => h.node)); for (const h of heads) h.list = head.list }
+    if (!guards && !heads.length && !assumed.length) { for (const d of decls) { fn.splice(fn.indexOf(d), 1); bodyStart--; types.delete(d[1]) } return null }
 
     // Entry: the integers the copy assumes, then its own locals' values.
     const get = name => ['local.get', name]
@@ -800,7 +849,8 @@ export function specializeLoops(fn, left = null) {
     const grown = size(whole) - n0
     budget.left -= grown
     budget.room -= grown
-    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
+    // (`bare`: a copy built for its head tests alone)
+    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, heads: head ? heads : [], bare: !guards && !assumed.length, byMark, untested, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
   }
 
   // One level of loops at a time: the loops no loop contains, then the loops
@@ -840,59 +890,108 @@ export function specializeLoops(fn, left = null) {
     let kept = built
     if (built.length) {
       let plan = last = integerPlan(fn, assume, everyLoop())
-      // First the reads tested for a word: one the plan reads no integer of is put back to the test it
-      // had, and the plan is taken again, so a copy is weighed by what it keeps.
-      if (plan && built.some(b => b.words.length)) {
-        let back = false
-        for (const b of built) {
-          if (!b.words.length) continue
-          // (the locals written from each as a number: `hi = k`, `k = miss == miss ? miss : NaN`, a sum of it;
-          // not what is read through its bits, the field of a record it names)
-          const from = new Map()
-          const writes = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) for (const r of numbersOf(n[2])) (from.get(r) ?? from.set(r, new Set()).get(r)).add(n[1]); n.forEach(writes) }
-          writes(b.fastLoop)
-          // An integer is asked of the number where the copy truncates it (an index, a shift's operand): two
-          // coordinates compared with each other narrow by the test alone, and leave at every fraction.
-          const cut = new Set()
-          const cuts = n => { if (!isArr(n)) return; if (TRUNCATES.has(n[0])) numbersOf(n[1], cut); n.forEach(cuts) }
-          cuts(b.fastLoop)
-          const reach = (name, out = new Set()) => { if (!out.has(name)) { out.add(name); for (const x of from.get(name) ?? []) reach(x, out) } return out }
-          // (a local every read of which is truncated holds any number: no integer of the read's)
-          const narrows = name => { const all = [...reach(name)]; return all.some(x => cut.has(x)) && all.some(x => plan.N.has(x) && !plan.early.has(x)) }
-          for (const w of b.words) if (!narrows(w.to)) { w.revert(); back = true }
+      // (`settle`: the word tests and the words of the copies `copies`, against the plan, taken again
+      // where either changes it)
+      const settle = (copies) => {
+        // First the reads tested for a word: one the plan reads no integer of is put back to the test it
+        // had, and the plan is taken again, so a copy is weighed by what it keeps.
+        if (plan && copies.some(b => b.words.length)) {
+          let back = false
+          for (const b of copies) {
+            if (!b.words.length) continue
+            // (the locals written from each as a number: `hi = k`, `k = miss == miss ? miss : NaN`, a sum of it;
+            // not what is read through its bits, the field of a record it names)
+            const from = new Map()
+            const writes = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) for (const r of numbersOf(n[2])) (from.get(r) ?? from.set(r, new Set()).get(r)).add(n[1]); n.forEach(writes) }
+            writes(b.fastLoop)
+            // An integer is asked of the number where the copy truncates it (an index, a shift's operand): two
+            // coordinates compared with each other narrow by the test alone, and leave at every fraction.
+            const cut = new Set()
+            const cuts = n => { if (!isArr(n)) return; if (TRUNCATES.has(n[0])) numbersOf(n[1], cut); n.forEach(cuts) }
+            cuts(b.fastLoop)
+            const reach = (name, out = new Set()) => { if (!out.has(name)) { out.add(name); for (const x of from.get(name) ?? []) reach(x, out) } return out }
+            // (a local every read of which is truncated holds any number: no integer of the read's)
+            const narrows = name => { const all = [...reach(name)]; return all.some(x => cut.has(x)) && all.some(x => plan.N.has(x) && !plan.early.has(x)) }
+            for (const w of b.words) if (!narrows(w.to)) { w.revert(); back = true }
+          }
+          if (back) plan = last = integerPlan(fn, assume, everyLoop())
         }
-        if (back) plan = last = integerPlan(fn, assume, everyLoop())
-      }
-      // A local the copy writes only with words (`w = (w + K) | 0`, a generator's state, a checksum; `h = … >>> 0`,
-      // a hash; `a = (a + x) % 65521`, a sum under a modulus) or from another such local (`x = y; y = t`, states
-      // handed round) is a word from its first round on whatever it entered as. As an integer of any size it
-      // is none at the loop's head, and no integer register holds it; assumed a word of that sign, it is one
-      // there too. The writes' intervals are the plan's, each assumed integer an integer in them.
-      if (plan) {
-        let tighter = false
-        for (const b of built) {
-          const wide = new Map(b.guards.filter(g => !plan.N.has(g.own)).map(g => [g.own, g])), writes = new Map()
-          const census = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3 && wide.has(n[1])) (writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])).push(n[2]); n.forEach(census) }
-          census(b.fastLoop)
-          for (const [lo, hi, to, back] of WORDS) {
-            const words = new Set([...writes.keys()].filter(x => !wide.get(x).word))
-            const made = v => { if (v[0] === 'local.get' && wide.has(v[1])) return words.has(v[1]); const i = plan.at(v); return !!i && i.int && !i.nan && i.lo >= lo && i.hi <= hi }
-            for (let left = true; left;) { left = false; for (const x of words) if (!writes.get(x).every(made)) { words.delete(x); left = true } }
-            for (const x of words) {
-              const g = wide.get(x), test = exact(g.name, g.slow, to, back)
-              b.entry.splice(b.entry.indexOf(g.tests[0]), g.tests.length, test)
-              g.tests = [test]
-              g.word = true
-              assume.get(b.fast).set(g.name, { lo, hi, int: true, nz: false, nan: false })
-              tighter = true
+        // A local the copy writes only with words (`w = (w + K) | 0`, a generator's state, a checksum; `h = … >>> 0`,
+        // a hash; `a = (a + x) % 65521`, a sum under a modulus) or from another such local (`x = y; y = t`, states
+        // handed round) is a word from its first round on whatever it entered as. As an integer of any size it
+        // is none at the loop's head, and no integer register holds it; assumed a word of that sign, it is one
+        // there too. The writes' intervals are the plan's, each assumed integer an integer in them.
+        if (plan) {
+          let tighter = false
+          for (const b of copies) {
+            const wide = new Map(b.guards.filter(g => plan.N.get(g.own) !== 'i32').map(g => [g.own, g])), writes = new Map()
+            const census = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3 && wide.has(n[1])) (writes.get(n[1]) ?? writes.set(n[1], []).get(n[1])).push(n[2]); n.forEach(census) }
+            census(b.fastLoop)
+            for (const [lo, hi, to, back] of WORDS) {
+              const words = new Set([...writes.keys()].filter(x => !wide.get(x).word))
+              const made = v => { if (v[0] === 'local.get' && wide.has(v[1])) return words.has(v[1]); const i = plan.at(v); return !!i && i.int && !i.nan && i.lo >= lo && i.hi <= hi }
+              for (let left = true; left;) { left = false; for (const x of words) if (!writes.get(x).every(made)) { words.delete(x); left = true } }
+              for (const x of words) {
+                const g = wide.get(x), test = exact(g.name, g.slow, to, back)
+                b.entry.splice(b.entry.indexOf(g.tests[0]), g.tests.length, test)
+                g.tests = [test]
+                g.word = true
+                assume.get(b.fast).set(g.name, { lo, hi, int: true, nz: false, nan: false })
+                tighter = true
+              }
             }
           }
+          if (tighter) plan = last = integerPlan(fn, assume, everyLoop())
         }
-        if (tighter) plan = last = integerPlan(fn, assume, everyLoop())
+      }
+      settle(built)
+      // A head test serves a counter the plan holds in no integer register without it, and in a word
+      // with it. One the copy's own bounds keep an integer (`i < n`, n an integer the copy assumes, holds
+      // i in 64 bits) is in a register already: its test would cost each round for a narrower one, and
+      // stand where the round's exit test stood, the top a rotated loop tests again at its back edge
+      // (optimize/rotate-loops.js). The plan is taken without the tests to tell them, and a copy whose
+      // test serves nothing is built again without it (and without its way back, where it left nowhere
+      // else).
+      const tested = plan ? built.filter(b => b.heads.length) : []
+      if (tested.length) {
+        const off = tested.map(b => { const at = b.heads.map(h => b.heads[0].list.indexOf(h.node)); for (let k = at.length - 1; k >= 0; k--) b.heads[k].list.splice(at[k], 1); return at })
+        const without = integerPlan(fn, assume, everyLoop())
+        tested.forEach((b, j) => b.heads.forEach((h, k) => h.list.splice(off[j][k], 0, h.node)))
+        const drop = new Map()
+        for (const b of tested) for (const h of b.heads) if (without?.N.has(h.own) || plan.N.get(h.own) !== 'i32') (drop.get(b) ?? drop.set(b, new Set(b.untested)).get(b)).add(h.name)
+        if (drop.size) {
+          const fresh = []
+          for (const [b, untested] of drop) {
+            const k = built.indexOf(b), at = fn.indexOf(b.decls[0])
+            undo(b)
+            let again = build(b.r, plan0, alive, b.byMark, untested)
+            if (again?.alone) { undo(again); again = build(b.r, plan0, alive, false, untested) }
+            if (!again) { built.splice(k, 1); continue }
+            // (its locals where those of the copy it replaces stood: an engine's registers follow their order)
+            if (at >= 0) { for (const d of again.decls) fn.splice(fn.indexOf(d), 1); fn.splice(at, 0, ...again.decls) }
+            built[k] = again
+            fresh.push(again)
+          }
+          plan = last = built.length ? integerPlan(fn, assume, everyLoop()) : null
+          settle(fresh)
+        }
+      }
+      // (a head test whose counter the plan holds in no word since, the word tests of a copy built
+      // again narrowing less, stays out of the round)
+      for (let round = 0; plan && round < 2; round++) {
+        let dropped = false
+        for (const b of built) for (const h of b.heads) {
+          const k = h.list.indexOf(h.node)
+          if (k >= 0 && plan.N.get(h.own) !== 'i32') { h.list.splice(k, 1); dropped = true }
+        }
+        if (!dropped) break
+        plan = last = integerPlan(fn, assume, everyLoop())
       }
       kept = []
       for (const b of built) {
         if (!plan) { undo(b); continue }
+        // (a copy built for its head tests, none of which stayed, is the loop as written)
+        if (b.bare && !b.heads.some(h => h.list.includes(h.node))) { undo(b); continue }
         let gain = b.reads
         for (const name of b.own) if (plan.N.has(name)) gain += Math.max(0, plan.score(name))
         // (an assumed integer the loop writes an integer's conversion to, in an integer register: the conversions
@@ -905,7 +1004,9 @@ export function specializeLoops(fn, left = null) {
         for (const g of b.guards) if (!plan.N.has(g.own)) dropGuard(b, g)
         kept.push(b)
       }
-      if (kept.length === built.length) held = plan
+      // (the plan serves the next level only while nothing has changed since: a dropped entry test
+      // leaves the integer it assumed unknown, and the next level asks it again)
+      if (kept.length === built.length && last === plan) held = plan
     } else held = plan0
     const next = []
     for (const r of level) {

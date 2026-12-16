@@ -187,6 +187,14 @@ export function integerPlan(fn, assume = null, regions = null) {
       if (c && c.lo === c.hi && pure(v[3]) && pure(c.lo ? v[2] : v[1])) return tally(c.lo ? v[1] : v[2], t)
       return whole(v[1]) && whole(v[2]) ? tally(v[2], tally(v[1], t)) : (t.cost++, t)
     }
+    // (a conditional the intervals decide is the arm it takes: the rewrite keeps that arm alone)
+    if (op === 'if') {
+      const { test, then, otherwise } = conditional(v), c = test && at(test)
+      if (c && !c.of && c.lo === c.hi) {
+        const arm = c.lo ? then : otherwise, value = arm?.length > 1 ? arm[arm.length - 1] : null
+        if (isArr(value) && whole(value)) return tally(value, t)
+      }
+    }
     const s = (op === 'if' || op === 'block') && shape(v)
     if (s && v[s.resultAt][1] === 'f64' && s.arms.every(([c, k]) => whole(c[k]))) { for (const [c, k] of s.arms) tally(c[k], t); return t }
     t.cost++

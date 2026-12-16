@@ -102,9 +102,10 @@ test('offset bound: a bound of any kind keeps the loop\'s answers and its conver
     ok(Object.is(JSON.stringify(m.calls()), JSON.stringify(host.calls())), `valueOf calls at ${optimize}`)
   }
   // the offset form versions on its bound, a Number the guard tests within the word
-  // (`|B| <= 2^31` on B as it is); the forms that take none test no bound
+  // (`|B| <= 2^31` on B as it is); the forms that take none test no bound (a specialized
+  // copy that assumes B an integer leaves where `|B| > 2^51` instead, optimize/specialize.js)
   const text = wat(offsets, { optimize: 'speed' })
-  const tests = (name, b) => new RegExp(`f64\\.abs \\(local\\.get \\$${b}\\)`).test(funcWat(text, name))
+  const tests = (name, b) => new RegExp(`f64\\.le\\s+\\(f64\\.abs \\(local\\.get \\$${b}\\)\\)`).test(funcWat(text, name))
   for (const name of ['next', 'stride', 'word']) ok(tests(name, 'n'), `${name}: versioned on n less its offset`)
   // (`incl` tests an element against undefined and `pair` hands its array on, so each export
   // takes any array and has a body a kind beside the general one: the version is the typed

@@ -667,3 +667,71 @@ test('specialize: a state written as a word of either sign is no word', () => {
 }`)
   for (const b of WORD_SEEDS) for (const n of [0, 1, 2, 500]) agree(built, 'f', [n, b])
 })
+
+// A counter the loop carries, steps and decides its rounds by (a partition's scans, a walk
+// from an entry of any value to another) is a word from the head of each round on, where the
+// copy tests it for a magnitude the round's steps keep a word: the copy steps it in an
+// integer register, and a counter past the test goes on in the loop as written, as does any
+// number that is no integer. A number the loop's test does not read (a stack pointer under a
+// dispatch) takes no test: nothing waits on its step.
+const headTests = (text) => (text.match(/\(i32\.ge_s \(local\.get \$[^\s)]*\) \(i32\.const -1073741824\)\)/g) || []).length
+test('specialize: a counter the loop decides its rounds by is a word from the head of each round', () => {
+  const kernels = {
+    // a scan from an entry of any value, across 2^30 where it starts below it
+    walk: [`export function f(n, b) {
+  const keys = []
+  for (let k = 0; k < n; k++) keys.push((k * 7919) % 101)
+  let i = b, s = 0
+  while (keys[i - b] < 90) { s += i % 7; i++ }
+  return s * 4096 + (i - b)
+}`, [0, 1, 6, 20], [0, 7, -5, 2 ** 30 - 3, 2 ** 30, -(2 ** 30) - 3, 2 ** 31 - 2, 0.5, -0, NaN, Infinity]],
+    // a partition's scans, from bounds read off an array of any values
+    scan: [`export function f(n, b) {
+  const keys = [], bounds = [0, n - 1]
+  for (let k = 0; k < n; k++) keys.push((k * 7919) % 101)
+  bounds[0] = b
+  let s = 0
+  for (let rep = 0; rep < 3; rep++) {
+    let i = bounds[0], j = bounds[1]
+    while (i <= j) {
+      while (keys[i] < 50) i++
+      while (keys[j] > 50) j--
+      if (i <= j) { s += i * 3 + j; i++; j-- }
+    }
+  }
+  return s
+}`, [0, 9, 100], [0, 1, 7, -3, 0.5, -0, NaN, 2 ** 30, 2 ** 31, Infinity, 'x']],
+  }
+  for (const [name, [src, firsts, seconds]] of Object.entries(kernels)) {
+    const built = jzWat(src)
+    shapes(built, w => ok(headTests(w) >= 1, `${name}: a copy tests its counter at the head of each round`))
+    for (const a of firsts) for (const b of seconds) agree(built, 'f', [a, b])
+  }
+  // a stack pointer stepped under a dispatch, entered as any number: the loop's test reads the count alone
+  const stack = jzWat(`export function f(n, b) {
+  const st = [5, 3, 8, 1, 9, 2, 7, 4]
+  let sp = b, s = 0
+  for (let k = 0; k < n; k++) {
+    const op = k % 4
+    if (op === 0) sp = sp + 1
+    else if (op === 1) sp = sp - 2
+    else if (op === 2) { const v = st[sp]; if (v !== undefined) s = s + v; else s = s - 1 }
+    else sp = sp + 3
+  }
+  return s * 4096 + sp
+}`)
+  shapes(stack, w => is(headTests(w), 0, 'stack: the pointer takes no test at the head of each round'))
+  for (const b of [0, 1, 7, -5, 2 ** 30, 2 ** 31, 0.5, -0, NaN, undefined]) for (const n of [0, 1, 2, 9, 100]) agree(stack, 'f', [n, b])
+  // a round that calls a function of the program waits on the call: the walk's counter takes no test
+  const calls = jzWat(`function fib(k) { return k < 2 ? k : fib(k - 1) + fib(k - 2) }
+export function f(n, b) {
+  const keys = []
+  for (let k = 0; k < n; k++) keys.push((k * 7919) % 101)
+  let i = b, s = 0
+  while (keys[i - b] < 90) { s += fib(i & 3); i++ }
+  return s * 4096 + (i - b)
+}`)
+  shapes(calls, w => is(headTests(w), 0, 'calls: the counter takes no test at the head of each round'))
+  for (const n of [0, 6, 20]) for (const b of [0, 7, -5, 2 ** 30 - 3, 2 ** 30, 0.5, -0, NaN, Infinity]) agree(calls, 'f', [n, b])
+})
+
