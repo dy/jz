@@ -763,6 +763,13 @@ VT['()'] = (args) => {
     const vt = methodValType(method, obj, valTypeOf(obj), ctx)
     if (vt != null) return vt
   }
+  // A call through any other callee expression (`fns[i](x)`, a call's result called): the
+  // summary's join of the results of the closures the callee holds, a call of anything else
+  // having thrown.
+  if (Array.isArray(callee) && callee[0] !== '.' && ctx.summary) {
+    const vt = summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(['()', ...args]))
+    if (vt != null) return vt
+  }
   return null
 }
 

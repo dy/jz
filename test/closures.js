@@ -1866,6 +1866,31 @@ export let f = (n) => { writer(); pick = tbl[0]; let h = 0; for (let i = 0; i < 
   ok(wat(alias).includes('__str_concat'), 'alias (guarded-idiom shape): fail-open, no false proof')
 })
 
+// A call whose callee is an expression, an element of a local array or a call's result, answers
+// what the closures it can reach return (src/kind/val-type-of.js VT['()']): a sum of numbers
+// adds them. An element past the end is undefined, whose call throws.
+test('closures: a call of an array element or of a call\'s result adds the numbers its closures return', () => {
+  const src = `const mk = (k) => (x) => x + k
+const counter = (v) => () => { v = v + 1; return v }
+export let f = (n, w) => {
+  const a = [], c = []
+  for (let i = 0; i < 4; i++) { a.push(mk(i)); c.push(counter(i * 10)) }
+  let s = 0
+  try { for (let r = 0; r < n; r++) s += a[r & w](r) + c[r & 3]() + mk(r)(2) }
+  catch (e) { return e instanceof TypeError ? [s] : e }
+  return s
+}`
+  const strings = src.replace('a.push(mk(i))', "a.push(i === 2 ? (x) => 'q' + x : mk(i))")
+  for (const optimize of levels(0, 1, 2, 3, 'size')) for (const s of [src, strings]) {
+    const got = run(s, { optimize }).f, want = oracle(s).f
+    for (const [n, w] of [[0, 3], [1, 3], [5, 3], [64, 3], [9, 7]]) is(got(n, w), want(n, w), `O${optimize}: f(${n}, ${w})${s === strings ? ', one closure returns a string' : ''}`)
+  }
+  for (const level of ownedLevels('speed', 'size')) {
+    ok(!/__add_slow|__str_concat/.test(wat(src, { optimize: { level } })), `${level}: numbers added as numbers`)
+    ok(/__str_concat/.test(wat(strings, { optimize: { level } })), `${level}: a closure that returns a string keeps the concatenation`)
+  }
+})
+
 // f.call/apply/bind on a proven function binding lowers statically (prepare
 // foldFnCallApplyBind, 2026-07-10): thisArg is dead for jz functions (no
 // `this`), kept only for side effects.
