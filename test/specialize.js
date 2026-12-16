@@ -810,3 +810,60 @@ test('specialize: a loop in either arm of a conditional has a copy of its own', 
   }
 })
 
+// An interpreter's loop: the opcode and the counter read off the program they walk, a
+// jump's target the element at the counter, and a counter past the program reading
+// undefined. Where the reads hit, each is an element of a dense array of integers, never
+// -0, read through a key that may be missing (a target past the end): the copy holds both
+// in integer registers. A store in one arm of the dispatch leaves the reads of the others
+// in the copy, which leave at a miss as a read in the first arm does.
+const wordIn = (text, name) => new RegExp(`\\(local \\$(?:[^\\s)]*_)?${name}${T}[^\\s)]*\\.f\\d+ i32\\)`).test(text)
+test('specialize: a counter read off the program it walks is a word', () => {
+  const walk = (dispatch) => `export function f(rounds, entry) {
+  const prog = [1, 4, 0, 1, 7, 0, 2, 1, 9, 2]
+  let s = 0
+  for (let r = 0; r < rounds; r++) {
+    let pc = entry
+    while (pc < prog.length) {
+      const op = prog[pc]
+      pc = pc + 1
+      ${dispatch}
+    }
+  }
+  return s
+}`
+  const kernels = {
+    // a jump, no store in the round
+    jump: [walk('if (op === 1) pc = prog[pc]\n      s += op'), 'pc'],
+    // the opcode, tested against each case
+    opcode: [walk('if (op === 1) pc = prog[pc]\n      else if (op === 2) s += 3\n      else s += 1'), 'op'],
+    // a store in the first arm, the jump in another
+    stored: [`export function f(rounds, entry) {
+  const prog = [0, 7, 1, 4, 0, 9, 2, 0, 3]
+  const st = []
+  for (let k = 0; k < 4; k++) st.push(0)
+  let total = 0
+  for (let r = 0; r < rounds; r++) {
+    let pc = entry, sp = 0
+    while (pc < prog.length) {
+      const op = prog[pc]
+      pc = pc + 1
+      if (op === 0) { st[sp & 3] = prog[pc]; sp++; pc = pc + 1 }
+      else if (op === 1) pc = prog[pc]
+      else if (op === 2) { total += st[(sp - 1) & 3]; pc = pc + 1 }
+      else pc = prog.length
+    }
+  }
+  return total
+}`, 'pc'],
+  }
+  for (const [name, [src, local]] of Object.entries(kernels)) {
+    const built = jzWat(src)
+    shapes(built, w => {
+      ok(wordIn(w, local), `${name}: the copy holds ${local} in an integer register`)
+      if (onWasi()) return
+      const { copy, written } = copyRounds(w, [3, 0])
+      ok(copy > 0 && written === 0, `${name}: the copy runs every round: ${copy} in the copy, ${written} in the loop as written`)
+    })
+    for (const rounds of [0, 1, 3]) for (const entry of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, -1, -0, 0.5, NaN, undefined, 2 ** 31]) agree(built, 'f', [rounds, entry])
+  }
+})

@@ -763,11 +763,13 @@ export function specializeLoops(fn, left = null) {
         cold.push(by)
         return walk(kept, rg) === rg && !rg.st.dirty ? rg : null
       }
+      // (each arm from the stretch the test leaves: an arm that stores or calls ends that stretch for
+      // what follows the conditional, not for the reads of the other arm, which no way through it passes)
       const a = { stmt: rg.stmt, path: rg.path, list: rg.list, saves: rg.saves, st: fork(rg.st) }
       const b = { stmt: rg.stmt, path: rg.path, list: rg.list, saves: rg.saves, st: fork(rg.st) }
-      const same = walk(then, a) === a && walk(otherwise, b) === b
+      const ra = walk(then, a), rb = walk(otherwise, b)
       join(rg.st, a.st, b.st)
-      return same && !rg.st.dirty ? rg : null
+      return ra === a && rb === b && !rg.st.dirty ? rg : null
     }
     // The statements of a block, a loop or an arm, one after another, from
     // the stretch `rg` (null: the first statement starts one). Answers the

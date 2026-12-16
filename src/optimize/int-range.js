@@ -985,13 +985,13 @@ export function intRanges(fn, bodyStart, assume = null, regions = null, numeric 
     try { return note(n, n.numHull ? summed(n, visit(n, st)) : visit(n, st)) } finally { stack.pop() }
   }
   // An element read the summary bounds (module/array.js numHullOf): a Number within its
-  // hull where it is present; one that may miss may be the undefined box, any value, or
-  // where every f64 is a Number (`numeric`, a box read as the NaN it is), one within the
-  // hull or NaN.
+  // hull where it is present, -0 only where the hull may hold it; one that may miss may be
+  // the undefined box, any value, or where every f64 is a Number (`numeric`, a box read as
+  // the NaN it is), one within the hull or NaN.
   const summed = (n, v) => {
     const h = n.numHull, miss = !!h.raw
     if ((miss && !numeric) || !(h.lo <= h.hi)) return v
-    const s = val(h.lo, h.hi, !!h.int, h.lo <= 0 && h.hi >= 0, miss)
+    const s = val(h.lo, h.hi, !!h.int, !h.nz && h.lo <= 0 && h.hi >= 0, miss)
     return !v || v.of ? s : val(Math.max(v.lo, s.lo), Math.min(v.hi, s.hi), v.int || s.int, v.nz && s.nz, miss && v.nan) ?? s
   }
   const args = (n, st, from = 1) => { const out = []; for (let i = from; i < n.length; i++) out.push(isArr(n[i]) ? ev(n[i], st) : null); return out }

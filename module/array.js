@@ -236,9 +236,10 @@ const holeNumberRead = (rd, number) => { if (number) rd.holeNumRead = true; retu
 // (ir/numeric.js hullWord). `raw`, where an element may be missing instead (a
 // hole, undefined, null: elemNumsPresentOfExpr), is the load before the hole's
 // canonical box, whose NaN the conversion takes to 0 as it takes any missing value.
+// `nz`: no element is -0 (num-range.js).
 const numHullOf = (load, nums, raw = null) => {
   if (!Array.isArray(load) || !nums || nums.nan || !Number.isFinite(nums.lo) || !Number.isFinite(nums.hi)) return load
-  load.numHull = { lo: nums.lo, hi: nums.hi, int: nums.int, raw }
+  load.numHull = { lo: nums.lo, hi: nums.hi, int: nums.int, nz: nums.nz, raw }
   // (a consumer that reads the cell as stored takes the raw load for the value: ir/coerce.js asStored)
   if (raw && raw !== load) raw.numHull = load.numHull
   return load
@@ -1709,10 +1710,12 @@ export default (ctx) => {
               inc('__arr_idx')
               return (['call', '$__arr_idx', ['i64.reinterpret_f64', ['local.get', `$${baseTmp}`]], keyI32])
             }
-            const at = tempI32('ai')
+            // (the numbers the hit is, as a Number key's checked read above has them)
+            const at = tempI32('ai'), load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${at}`]), arr)
+            const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
             return ['if', ['result', 'f64'],
               ['i32.lt_u', ['local.tee', `$${at}`, keyI32], ['i32.load', ['i32.sub', arrBase(), ['i32.const', 8]]]],
-              ['then', value(markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${at}`]), arr))],
+              ['then', numHullOf(value(load), nums ?? elemHull(arr, false), nums ? null : load)],
               ['else', undefExpr()]]
           })], 'f64')
       inc('__arr_idx_known')

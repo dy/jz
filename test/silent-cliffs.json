@@ -92,7 +92,7 @@
  },
  "stdlib-dists/ibetaInvImp": {
   "cmp?": 4,
-  "to_num?": 35
+  "to_num?": 21
  },
  "stdlib-dists/zeros2": {
   "cmp?": 1
@@ -105,11 +105,11 @@
  },
  "stdlib-dists/newtonRaphsonIterate": {
   "cmp?": 4,
-  "to_num?": 10
+  "to_num?": 8
  },
  "stdlib-dists/temme2": {
   "cmp?": 4,
-  "to_num?": 10
+  "to_num?": 8
  },
  "stdlib-dists/~closure5": {
   "cmp?": 1,
@@ -127,18 +127,18 @@
  },
  "stdlib-special/ibetaInvImp": {
   "cmp?": 4,
-  "to_num?": 35
+  "to_num?": 21
  },
  "stdlib-special/kernelRempio2": {
   "arr_prop?": 4
  },
  "stdlib-special/newtonRaphsonIterate": {
   "cmp?": 4,
-  "to_num?": 10
+  "to_num?": 8
  },
  "stdlib-special/temme2": {
   "cmp?": 4,
-  "to_num?": 10
+  "to_num?": 8
  },
  "stringify/checksum": {
   "dyn_get_expr_t_h?": 2,
@@ -719,11 +719,11 @@
  "webaudio/dolphChebyshev.s0$s5": {
   "to_num?": 1
  },
- "webaudio/taylor.s0$s1": {
+ "webaudio/taylor.s0$s0": {
   "cmp?": 2,
   "to_num?": 4
  },
- "webaudio/taylor.s0$s4": {
+ "webaudio/taylor.s0$s3": {
   "to_num?": 7
  },
  "webaudio/taylor.s0$s6": {
