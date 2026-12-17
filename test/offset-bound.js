@@ -7,7 +7,7 @@
 // push can move.
 import test from 'tst'
 import { ok } from 'tst/assert.js'
-import { belowOpt, levels } from './_matrix.js'
+import { belowOpt, levels, onWasi } from './_matrix.js'
 import { funcWat, oracle, run, wat } from './util.js'
 
 const src = `const x = new Float32Array(48)
@@ -109,7 +109,10 @@ test('offset bound: a bound of any kind keeps the loop\'s answers and its conver
   // optimize/specialize.js)
   const text = wat(offsets, { optimize: 'speed' })
   const tests = (name, b) => { const f = funcWat(text, name); return new RegExp(`f64\\.le\\s+\\(f64\\.abs \\(local\\.get \\$${b}\\)\\)|f64\\.ge \\(local\\.get \\$${b}\\)`).test(f) && /i64\.lt_s/.test(f) }
-  for (const name of ['next', 'stride', 'word']) ok(tests(name, 'n'), `${name}: versioned on n less its offset`)
+  for (const name of ['next', 'stride']) ok(tests(name, 'n'), `${name}: versioned on n less its offset`)
+  // (an offset that is a name, an int32 here: the integral copy's guard tests the bound rounded less it
+  // within the word, and the copy counts in words, its sum in lanes)
+  ok(/f64\.ceil \(local\.get \$n\)/.test(funcWat(text, 'word')) && /f64x2\.add/.test(funcWat(text, 'word')), 'word: the bound rounded less its offset, the sum in lanes')
   // (`incl` tests an element against undefined and `pair` hands its array on, so each export
   // takes any array and has a body a kind beside the general one: the version is the typed
   // body's, a Float64Array's here. The module's own calls go to copies typed by what they are
@@ -143,4 +146,68 @@ test('offset bound: an offset a loop around steps, under an integer bound held w
   }
   if (belowOpt(3)) return
   ok(/f64x2\.mul/.test(funcWat(wat(lags, { optimize: 'speed' }), 'corr')), 'the window\'s sum adds in lanes')
+})
+
+// A counter tested at the offset of a name of unknown kind (`i + d < m`, a lag, a delay or a tap count
+// given, plan/integral-loops.js): where the name is an int32 and the bound rounded less it a word, the
+// copy counts in words against that difference, so an autocorrelation, a cross-correlation, a delay's
+// mix and a FIR's outer loop run as their bound taken by hand does; a comb's feedback, a recurrence,
+// stays correct. Two int32s whose difference may leave the word (`d | 0`, `m | 0`) take the same copy.
+// The guard's other side is the loop as written: a fraction, -0, NaN, an infinity, 2^31 and 2^53 as the
+// offset or the bound, a length that is a fraction, a string, an object's valueOf, an offset past the
+// array, an empty array.
+const named = `const x = new Float64Array(64), h = new Float64Array(16)
+for (let i = 0; i < 64; i++) x[i] = ((i * 37) % 101) / 8 - 6.3
+for (let k = 0; k < 16; k++) h[k] = 1 / (k + 1)
+export let ac = (d, m) => { let s = 0; for (let i = 0; i + d < m; i++) s += x[i] * x[i + d]; return s }
+export let xc = (a, b, d, m) => { let s = 0; for (let i = 0; i + d < m; i++) s += a[i] * b[i + d]; return s }
+export let mix = (d, m) => { const y = new Float64Array(64); for (let i = 0; i + d < m; i++) y[i] = x[i] + 0.5 * x[i + d]; let s = 0; for (let i = 0; i < 64; i++) s += y[i] * (i + 1); return s }
+export let comb = (d, m) => { const y = new Float64Array(64); y[0] = 1; for (let i = 0; i + d < m; i++) y[i + d] = x[i + d] + 0.5 * y[i]; let s = 0; for (let i = 0; i < 64; i++) s += y[i] * (i + 1); return s }
+export let fir = (taps, m) => { const y = new Float64Array(64); for (let i = 0; taps + i <= m; i++) { let s = 0; for (let k = 0; k < taps; k++) s += h[k] * x[i + k]; y[i] = s } let s = 0; for (let i = 0; i < 64; i++) s += y[i] * (i + 1); return s }
+export let count = (d, m) => { let c = 0; for (let i = 0; i + d < m; i++) c += i + d; return c }
+export let held = (dd, mm) => { const d = dd | 0, m = mm | 0; let s = 0; for (let i = 0; i + d < m; i++) s += x[i] * x[i + d]; return s }
+export let len = (d) => { let s = 0; for (let i = 0; i + d < x.length; i++) s += x[i] * x[i + d]; return s }
+export let olen = (o, d) => { const m = o.length; let s = 0; for (let i = 0; i + d < m; i++) s += x[i] * x[i + d]; return s }
+export let calls = () => { let n = 0; const o = { valueOf() { n++; return 3 } }; return [count(o, 9), n, count('3', 40), count(3, '9')] }`
+
+test('offset bound: a named offset of unknown kind agrees with the host on either side of its guard', () => {
+  const host = oracle(named)
+  const P = [[3, 40], [0, 64], [63, 64], [64, 64], [70, 64], [-5, 40], [2.5, 40], [3, 40.5], [3, 40.25], [-0, 10], [NaN, 40], [3, NaN],
+    [Infinity, 40], [3, -Infinity], [2 ** 31, 2 ** 31 + 10], [2 ** 31 - 4, 2 ** 31 + 6], [2 ** 31 - 3, 2 ** 31], [-(2 ** 31), -(2 ** 31) + 10],
+    [2 ** 53, 2 ** 53 + 4], [2 ** 53 - 6, 2 ** 53], [1e300, 1e300 + 5], [5, -3]]
+  const close = (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b))
+  const e = new Float64Array(0), y = Float64Array.from({ length: 40 }, (_, i) => i * 0.5 - 3)
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const m = run(named, { optimize })
+    // (a float sum may add in lanes at level 3 and at 'speed', in another order: README, "Float results at 'speed'")
+    const same = optimize === 3 || optimize === 'speed' ? close : Object.is
+    for (const [d, n] of P) {
+      for (const f of ['ac', 'mix', 'comb', 'held']) ok(same(m[f](d, n), host[f](d, n)), `${f}(${d}, ${n}) at ${optimize}`)
+      ok(Object.is(m.count(d, n), host.count(d, n)), `count(${d}, ${n}) at ${optimize}`)
+      ok(same(m.xc(y, y, d, n), host.xc(y, y, d, n)), `xc(${d}, ${n}) at ${optimize}`)
+      ok(same(m.xc(e, e, d, n), host.xc(e, e, d, n)), `xc over an empty array (${d}, ${n}) at ${optimize}`)
+    }
+    // (a FIR's inner loop runs `taps` times a trip, and `len` to the array's length less the offset: their
+    // offsets and bounds keep the trips few)
+    for (const [taps, n] of [[3, 40], [0, 64], [16, 64], [16, 15], [2.5, 40], [3, 40.5], [-0, 10], [NaN, 40], [3, NaN], [Infinity, 40], [3, -Infinity], [-5, 10], [3, 2.5]])
+      ok(same(m.fir(taps, n), host.fir(taps, n)), `fir(${taps}, ${n}) at ${optimize}`)
+    for (const d of [3, 0, 63, 64, 70, -5, 2.5, -2.5, -0, NaN, Infinity, 2 ** 31, 2 ** 31 - 4, 2 ** 53, 1e300])
+      ok(same(m.len(d), host.len(d)), `len(${d}) at ${optimize}`)
+    // (a length that is a fraction is no int32 as written: `{ length: 2.5 }`'s bound rounds; a plain object
+    // crosses no WASI host's boundary, its fields unread there)
+    const objects = onWasi() ? [] : [[{ length: 2.5 }, 0], [{ length: 10.5 }, 3], [{ length: 64 }, 2], [{ length: NaN }, 0]]
+    for (const [o, d] of [...objects, [[1, 2, 3], 1], ['abcdef', 2], [new Float64Array(5), 1]])
+      ok(same(m.olen(o, d), host.olen(o, d)), `olen(${JSON.stringify(o)}, ${d}) at ${optimize}`)
+    ok(Object.is(JSON.stringify(m.calls()), JSON.stringify(host.calls())), `a string and an object's valueOf as the offset or the bound at ${optimize}`)
+  }
+})
+
+test('offset bound: a named offset of unknown kind counts in words and adds in lanes', () => {
+  if (belowOpt(3)) return
+  const text = wat(named, { optimize: 'speed' })
+  // the guard rounds the bound and takes the offset from it; the copy's window sum adds in lanes
+  for (const f of ['ac', 'xc', 'len']) ok(/f64x2\.mul/.test(funcWat(text, f)), `${f}: the window's sum adds in lanes`)
+  ok(/f64\.ceil \(local\.get \$m\)/.test(funcWat(text, 'ac')), 'ac: the guard rounds the bound up')
+  ok(/f64x2\.add/.test(funcWat(text, 'mix')), 'mix: the delay\'s mix runs in lanes')
+  ok(/f64x2\.mul/.test(funcWat(text, 'held')), 'held: two int32s whose difference may leave the word take the copy and its lanes')
 })

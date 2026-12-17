@@ -70,6 +70,18 @@
  * that, the copy's counter is a word stepped as wraps, and the stream cursor
  * beside it a word with its budget over the rounds.
  *
+ * A counter tested at the offset of a name the loop only reads (`i + lag < n`,
+ * `taps + i <= n`, a lag, a delay or a tap count given) is tested against the
+ * bound rounded as for the counter alone less the name (`i < ceil(n) - lag`),
+ * a word declared before the copy: where the name is an int32, the sum is an
+ * integer, and an integer is below n where it is below ceil(n), so the test
+ * is exact while the difference is a word, which the guard tests after
+ * holding both to Numbers. The name is a word of the copy by its own test (a
+ * fraction, -0 or NaN as the offset takes the loop as written), or one by
+ * construction; a bound that is an int32 as written (a length, `m | 0`) is not
+ * rounded, and two int32s whose difference the emitter holds within the word
+ * take no copy.
+ *
  * A while counting down (`while (x > n)`, every write of x a decrement, one
  * every time round) is the mirror of one counting up: its counter lies between
  * the bound and its entry, and the guard holds the bound above the word's
@@ -290,6 +302,10 @@ const handedHull = (e) => {
     : op === '*' && a[0] >= 0 && b[0] >= 0 ? [a[0] * b[0], a[1] * b[1]]
     : null
 }
+/** The name a counter's test adds to it (`i + lag`, `lag + i`) and the counter's place in the sum, or null. */
+const offsetName = (e, counter) => !Array.isArray(e) || e[0] !== '+' || e.length !== 3 ? null
+  : e[1] === counter && typeof e[2] === 'string' && e[2] !== counter ? { name: e[2], at: 1 }
+  : e[2] === counter && typeof e[1] === 'string' ? { name: e[1], at: 2 } : null
 /** The names a bound made of names and literals by sums, differences and
  *  products reads (`h - 1`, `2 * n`), or null for any other expression: with
  *  each name a Number, it runs no user code. */
@@ -1095,11 +1111,40 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const knownBound = intExprRange(n) ?? (!params.has(n) && values?.length === 1 && !isReassigned(body, n) ? intExprRange(values[0]) : null)
       const alreadyBounded = knownBound && forCounterRange(loop[1], loop[2], loop[3], counter, e => e === n ? knownBound : intExprRange(e), loop[4])
       const terms = stableTerms(n)
+      // (the trips: a literal start, a unit step up, a Number's `++i`: src/normalize.js; the counter itself tested)
+      const counts = up && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0])
       if (terms && !captured.has(counter) && !writesIn(loop[4]).has(counter) && fits &&
           !alreadyBounded && !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))
-        counterBound = { name: n, terms, bound, comparison, testAt: 2, min, max, entryWords,
-          // (the trips: a literal start, a unit step up, a Number's `++i`: src/normalize.js; the counter itself tested)
-          trip: up && shift === 0 && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0]) ? { n, adj: inclusive ? 1 : 0, entry: init[1] } : null }
+        counterBound = { name: n, terms, bound, comparison, testAt: 2, min, max, words: entryWords,
+          trip: counts && shift === 0 ? { n, adj: inclusive ? 1 : 0, entry: init[1] } : null }
+      // A counter tested at the offset of a name the loop only reads (`i + lag < n`): against the bound
+      // rounded less the name, a word by the guard's test (the file's header).
+      const by = shift == null && entryOk ? offsetName(test, counter) : null
+      const c = by?.name
+      if (c != null && c !== n && stableBound(c) && !loopWrites.has(c) && mayBeNumber(c) && !captured.has(counter) && !writesIn(loop[4]).has(counter)) {
+        const heldC = int32Held(c)
+        // (an int32 as written: a name the emitter holds to one, or bit operations, sums and lengths of
+        // Numbers the loop does not write, a typed array's length one value through it; a name that reads
+        // as one as written may be a fraction, `{ length: 2.5 }`'s, and an operand that is no Number runs
+        // its valueOf on every trip, so neither is taken)
+        const steadyInt = (e) => typeof e === 'string' ? stableBound(e) && !loopWrites.has(e) && (int32Held(e) || isNumberKind(e))
+          : !Array.isArray(e) ? false : e[0] == null ? typeof e[1] === 'number'
+          : e[0] === '.' ? e[2] === 'length' && e.length === 3 && typeof e[1] === 'string' && stableBound(e[1]) && !loopWrites.has(e[1]) && tagOf(core(kindOfExpr(e[1]))) === K.TYPED
+          : (BITWISE.has(e[0]) || e[0] === '+' || e[0] === '-' || e[0] === '*') && e.length === 3 && steadyInt(e[1]) && steadyInt(e[2])
+        const nRange = typeof n === 'string' ? null : intExprRange(n)
+        const intN = typeof n === 'string' ? int32Held(n) && steadyInt(n) : !!nRange && nRange[0] >= I32_MIN && nRange[1] <= I32_MAX && steadyInt(n)
+        const nTerms = intN ? [] : stableTerms(n)
+        const diff = nTerms && ['-', intN ? cloneNode(n) : ['()', `math.${direction}`, cloneNode(n)], c]
+        const shifted = diff && ['>>', adjust ? ['+', diff, [null, adjust]] : diff, [null, 0]]
+        const span = shifted && forCounterRange(loop[1], [comparison, counter, shifted], loop[3], counter, e => e === shifted ? [min + adjust, max + adjust] : entryRange(e))
+        // (two int32s whose difference the emitter holds within the word need no copy)
+        const rn = intN ? intExprRange(n) : null, rc = heldC ? intExprRange(c) : null
+        const narrow = rn && rc && rn[0] - rc[1] >= I32_MIN && rn[1] - rc[0] <= I32_MAX
+        if (span && span.test[0] >= I32_MIN && span.test[1] <= I32_MAX && !narrow)
+          counterBound = { name: diff, terms: [...nTerms, ...heldC ? [] : [c]], bound: shifted, comparison, testAt: 2, min, max,
+            words: [...entryWords, ...heldC ? [] : [c]], offsetAt: by.at, label: c,
+            trip: counts && !intN ? { n: ['-', cloneNode(n), c], adj: inclusive ? 1 : 0, entry: init[1] } : null }
+      }
     }
     // A while counter has an observable entry outside the loop. Capture its
     // word only behind the same exact-entry guard, then reserve room for every
@@ -1217,7 +1262,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (linkWalk && !names.includes(linkWalk.c)) names.push(linkWalk.c)
     const counters = counterBound?.counter && counterBound.entry != null ? [counterBound.counter] : []
     if (counterBound?.counter && !counters.length && !names.includes(counterBound.counter)) names.push(counterBound.counter)
-    for (const x of counterBound?.entryWords ?? []) if (!names.includes(x)) names.push(x)
+    for (const x of counterBound?.words ?? []) if (!names.includes(x)) names.push(x)
     let numbers = [...numberNames(loop, loopWrites, inner, kindOf, kindOfExpr, outerOk)].filter(n => !indexed.includes(n))
     // a Number the loop carries (`z1 = x - a1 * y`): what it only reads converts once per use, as it would
     if (!numbers.some(n => loopWrites.has(n))) numbers = []
@@ -2699,11 +2744,13 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const boundDecl = []
     if (counterBound || cursorTests.length || wordTests.length || wraps.length) includeModule('math')
     if (counterBound) {
-      const bound = `${counterBound.terms[0]}${T}bound${freshId(ctx)}`
+      const bound = `${counterBound.label ?? counterBound.terms[0]}${T}bound${freshId(ctx)}`
       fresh.add(bound)
       boundDecl.push(['=', bound, counterBound.bound])
       copy[counterBound.testAt][0] = counterBound.comparison
       copy[counterBound.testAt][2] = bound
+      // (a counter tested at a name's offset: the counter alone, the name taken into the bound)
+      if (counterBound.offsetAt) copy[counterBound.testAt][1] = copy[counterBound.testAt][1][counterBound.offsetAt]
     }
     // Capture the word in its fresh alias inside the type-guarded equality.
     // Its exact assignment is visible to flow analysis and is evaluated once.

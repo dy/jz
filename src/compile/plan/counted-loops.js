@@ -863,7 +863,11 @@ export const wordStarts = () => {
  * so neither side rounds; where it never runs (c at least n − a) both fail
  * the first test, and a NaN or an infinite c decides both alike. Neither c
  * nor n is written in the loop, by a closure, or anywhere a call reaches (a
- * global), so the difference is what every trip computed.
+ * global), so the difference is what every trip computed. A name c whose
+ * hull the walk does not hold so that n − c is an int32 (`d | 0` under `m |
+ * 0`) is left to the integral copy, which tests the difference within the
+ * word and counts in words: taken here, it is a wide integer, and so is the
+ * counter tested against it.
  */
 function offsetTest(node, func, levels, closureAssigned) {
   const [, init, test, step, body] = node
@@ -881,8 +885,14 @@ function offsetTest(node, func, levels, closureAssigned) {
   const isLength = (e) => Array.isArray(e) && e[0] === '.' && e[2] === 'length' && typeof e[1] === 'string'
   // an integer within 2^52 by the walk's hull of every value the name holds
   const near = (e) => { const r = typeof e === 'string' ? levels().get(e) : null; return !!r && r.whole && Math.max(Math.abs(r.lo), Math.abs(r.hi)) < 2 ** 52 }
-  if (steady(n) && near(n) && (isInt(c) ? Math.abs(c[1]) < 2 ** 52 : near(c))) {
+  // A named offset whose difference from the bound the hulls do not hold within the word is the
+  // integral copy's (plan/integral-loops.js): its guard tests the difference there, where the
+  // difference taken here would be a wide integer and the counter tested against it one too.
+  const word = (lo, hi) => { const r = levels().get(c); return !!r && lo - r.hi >= -(2 ** 31) && hi - r.lo <= 2 ** 31 - 1 }
+  if (steady(n) && near(n) && (isInt(c) ? Math.abs(c[1]) < 2 ** 52 : near(c) && word(levels().get(n).lo, levels().get(n).hi))) {
     // held: n − c and every sum i + c are integers below 2^53
+  } else if (!isInt(c) && !word(0, 2 ** 31 - 1)) {
+    return false
   } else if (isLength(n)) {
     const k = ctx.summary?.at(func.sig)?.kindOf(n[1])
     if (!steady(n[1]) || k == null || tagOf(core(k)) !== K.TYPED) return false
