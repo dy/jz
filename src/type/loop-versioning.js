@@ -560,6 +560,11 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
           && (intLiteralValue(p[2]) != null || (typeof p[2] === 'string' && p[2] !== iv && stable(p[2])))) {
         inds.set(p[1], p[2]); continue
       }
+      // (a unit step of a cursor, `j--` or `j++`: the slope -1 or 1)
+      if (Array.isArray(p) && (p[0] === '--' || p[0] === '++') && p.length === 2 && typeof p[1] === 'string' && p[1] !== iv
+          && !inds.has(p[1]) && stableCursor(p[1])) {
+        inds.set(p[1], [null, p[0] === '--' ? -1 : 1]); continue
+      }
       inds = null; break
     }
     if (!inds || unit !== 1 || !inds.size || isReassigned(body, iv)) return null
@@ -598,7 +603,12 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   //     emitter adds a runtime `|B| ≤ 2^31` conjunct — box bit patterns are NaN, so
   //     abs-compare fails and the checked arm takes over; a genuine number converts
   //     exactly via ceil/floor + trunc_sat (never traps, saturation is conjunct-dead).
-  const bKind = intLiteralValue(bound) != null ? 'i32'
+  // A counter tested against a cursor that only falls (`i < j` under `i++, j--`, two counters that meet)
+  // stays below the cursor's entry, which the guard reads: the extents of a bound held at that entry,
+  // and the cursor an induction from it, cover every value either takes.
+  const meets = !down && typeof bound === 'string' && inds?.has(bound) && intLiteralValue(inds.get(bound)) < 0
+  const bKind = meets ? (exprType(bound, locals) === 'i32' ? 'i32' : 'f64')
+    : intLiteralValue(bound) != null ? 'i32'
     : (() => { const r = lengthRecv(bound); return r != null && (typedRecv(r) || fixedArray(r)) && stable(r) })() ? 'i32'
     : typeof bound === 'string' && stable(bound) ? (exprType(bound, locals) === 'i32' ? 'i32' : 'f64')
     // an invariant pure EXPRESSION bound (`x < w - 1` — the stencil interior) re-

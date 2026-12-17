@@ -384,3 +384,55 @@ export let sum = () => { let s = 0
   is(tests(cases.one), 0, 'no read tests its index')
   is(tests(cases.stored), 1, 'a table of another count keeps the test')
 })
+
+// Two counters that meet (`for (let i = a, j = b; i < j; i++, j--)`, a reversal, a palindrome's test,
+// a two-ended sum): the bound only falls, so the counter stays below the bound's entry and the bound
+// above the counter's, and one guard read at entry holds every element either reads (type/loop-versioning.js
+// `meets`): the fast arm reads and stores with no test of its own. The other side is the loop as written:
+// an entry past the length, negative, a fraction, -0, NaN, an infinity, 2^31 and 2^53, an empty array.
+const meeting = (K) => `const mk = (n) => { const x = new ${K}(n); for (let i = 0; i < n; i++) x[i] = ((i * 37) % 101) / 8 - 6.3; return x }
+const sum = (x) => { let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * (i + 1); return s }
+export let swap = (len, a, b) => { const x = mk(len); for (let i = a, j = b; i < j; i++, j--) { const t = x[i]; x[i] = x[j]; x[j] = t } return sum(x) }
+export let rev = (len) => { const x = mk(len); for (let i = 0, j = x.length - 1; i < j; i++, j--) { const t = x[i]; x[i] = x[j]; x[j] = t } return sum(x) }
+export let palin = (len, a, b) => { const x = mk(len); for (let i = 0; i < len; i++) x[i] = x[Math.min(i, len - 1 - i)]; if (len > 3 && a === 1) x[len - 2] += 1
+  for (let i = 0, j = b; i < j; i++, j--) if (x[i] !== x[j]) return i; return -1 }
+export let ends = (len, a, b) => { const x = mk(len); let s = 0; for (let i = a, j = b; i <= j; i++, j--) s += x[i] - 2 * x[j]; return s }
+export let count = (a, b) => { let c = 0; for (let i = a, j = b; i < j; j--, i++) c += j - i; return c }`
+
+test('typed bounds: two counters that meet agree with the host on either side of the guard', () => {
+  const P = [[0, 7], [0, 8], [0, 63], [0, 64], [0, 99], [3, 60], [-2, 9], [2.5, 9], [0, 9.5], [-0, 5], [NaN, 5], [0, NaN], [0, -Infinity],
+    [1, 62], [2 ** 31 - 5, 2 ** 31 + 3], [-(2 ** 31), -(2 ** 31) + 6], [2 ** 53, 2 ** 53 + 2], [10, 3], [0, 0]]
+  for (const K of ['Float64Array', 'Int32Array']) {
+    const host = oracle(meeting(K))
+    for (const optimize of levels(0, 2, 3, 'speed')) {
+      const m = run(meeting(K), { optimize })
+      for (const len of [64, 9, 1, 0]) {
+        is(m.rev(len), host.rev(len), `${K} rev(${len}) at ${optimize}`)
+        for (const [a, b] of P) {
+          is(m.swap(len, a, b), host.swap(len, a, b), `${K} swap(${len}, ${a}, ${b}) at ${optimize}`)
+          is(m.ends(len, a, b), host.ends(len, a, b), `${K} ends(${len}, ${a}, ${b}) at ${optimize}`)
+          // (an empty array reads undefined at both ends, so the test runs to the middle: b / 2 trips,
+          // 2^52 of them at 2^53, in the host as well)
+          if (len || !(b > 1024)) is(m.palin(len, a, b), host.palin(len, a, b), `${K} palin(${len}, ${a}, ${b}) at ${optimize}`)
+        }
+      }
+      for (const [a, b] of P) is(m.count(a, b), host.count(a, b), `count(${a}, ${b}) at ${optimize}`)
+    }
+  }
+})
+
+test('typed bounds: two counters that meet read and store with no test of their own', () => {
+  if (onKernel()) return
+  const text = compile(meeting('Float64Array'), { optimize: 2, wat: true })
+  const loops = (f) => { const out = []; const w = funcWat(text, f)
+    for (let at = w.indexOf('(loop'); at >= 0; at = w.indexOf('(loop', at + 1)) {
+      let d = 0, e = at
+      do { const c = w[e++]; if (c === '(') d++; else if (c === ')') d-- } while (d && e < w.length)
+      if (!/\(loop/.test(w.slice(at + 5, e))) out.push(w.slice(at, e))
+    }
+    return out }
+  // (the fast arm: its loads and stores take no comparison of an index with a length)
+  const bare = (op) => (l) => l.includes(op) && !/i(32|64)\.(lt|le|gt|ge)_u/.test(l)
+  for (const f of ['swap', 'rev']) ok(loops(f).some(bare('f64.store')), `${f}: a fast arm stores with no test`)
+  ok(loops('palin').some(bare('f64.load')), 'palin: a fast arm reads with no test')
+})
