@@ -300,6 +300,10 @@ test('claims: the claim lanes build with the pinned flags', () => {
   is(LANE_FLAGS['jz-size'], { level: 'size' }, "jz's bytes at 'size'")
   for (const lane of ['c-wasm', 'rust-wasm', 'zig-wasm', 'tinygo', 'as', 'as-size'])
     ok(!LANE_FLAGS[lane].some(f => RELAXES.test(f)), `${lane}: no float relaxation (${LANE_FLAGS[lane].join(' ')})`)
+  const nish = [...LANE_FLAGS['nish-wasm'].emit, ...LANE_FLAGS['nish-wasm'].link]
+  ok(!nish.some(f => RELAXES.test(f)), `nish-wasm: no float relaxation (${nish.join(' ')})`)
+  is(LANE_FLAGS['nish-wasm'].emit, ['--allow-panics', '--target', 'wasm32-wasi'], "nish-wasm: its benchmarks' flag, the IR emitted for wasm32-wasi")
+  is(LANE_FLAGS['nish-wasm'].link, ['--profile', 'wasi', '--opt', 'speed', '--cpu', 'simd128'], "nish-wasm: build.sh's fastest wasm (-O2 with LTO, SIMD)")
   ok(LANE_FLAGS['c-wasm'].includes('-ffp-contract=off'), 'c-wasm: no multiply-add contracted')
   is(LANE_FLAGS['c-wasm-fast'].filter(f => f !== '-ffast-math'), LANE_FLAGS['c-wasm'].filter(f => f !== '-ffp-contract=off'), 'c-wasm-fast: c-wasm with -ffast-math for its float mode')
   ok(LANE_FLAGS['c-wasm-fast'].includes('-ffast-math'), 'c-wasm-fast: -ffast-math')
@@ -336,7 +340,7 @@ test('claims: contenders are the fastest stored rivals of each class, with jz an
   is(contenders(c, 1, ['jz', 'jz-w2c', 'nat', 'as', 'tinygo']).join(','), 'jz,as,jz-w2c,nat', 'a selected lane no claim ranks is measured as selected')
   is(contenders({ targets: { ...c.targets, 'c-wasm-fast': row(105) } }, 1, ['jz', 'jz-exact', 'c-wasm', 'c-wasm-fast', 'as']).join(','), 'jz,jz-exact,c-wasm-fast,as',
     'the fast C lane is a wasm rival; the strict class ranks its own nearest')
-  is(contenders(undefined, 2).join(','), 'jz,jz-exact,c-wasm,rust-wasm,go-wasm,tinygo,zig-wasm,as,c-wasm-fast,v8,deno,bun,jsc,porf-native',
+  is(contenders(undefined, 2).join(','), 'jz,jz-exact,c-wasm,rust-wasm,go-wasm,tinygo,zig-wasm,as,nish-wasm,c-wasm-fast,v8,deno,bun,jsc,porf-native',
     'a case without evidence measures every rival: no class can rank it')
   is(contenders({ targets: { jz: row(100), 'jz-w2c': row(90), v8: row(200) } }, 1, ['jz', 'jz-w2c', 'c-wasm', 'as', 'v8', 'deno', 'bun', 'porf-native']).join(','),
     'jz,c-wasm,as,v8,bun,porf-native,jz-w2c', 'a class with no timed row measures its selected lanes; a ranked class keeps its nearest')
@@ -346,16 +350,16 @@ test('claims: contenders are the fastest stored rivals of each class, with jz an
 // claim class is contested on a case when any of its lanes has a timed row there,
 // over the cases the claims cover (the pending ones have no rival at all) that the
 // class has a program for: a wasm producer contests a case only beside its source
-// in that producer's language (bench/<case>/<case>.c, .rs, .go, .zig, .as.ts, the
-// bench's lanes), which a library's own JavaScript (stdlib, pmndrs/math) has none
+// in that producer's language (bench/<case>/<case>.c, .rs, .go, .zig, .as.ts, .nish.ts,
+// the bench's lanes), which a library's own JavaScript (stdlib, pmndrs/math) has none
 // of; an engine or Porffor runs every case's JavaScript.
-const WASM_SOURCES = ['.c', '.rs', '.go', '.zig', '.as.ts']
+const WASM_SOURCES = ['.c', '.rs', '.go', '.zig', '.as.ts', '.nish.ts']
 const wasmSource = id => WASM_SOURCES.some(ext => existsSync(join(ROOT, 'bench', id, id + ext)))
 // Over only the cases it has a source for, the wasm class must race nearly all of
 // them: COVERAGE_FLOOR sizes one lane's portability, not a class over its own field.
 const SOURCED_FLOOR = 0.95
 // A wasm producer's program for a case, the source its lane compiles.
-const RIVAL_SOURCE = { 'c-wasm': '.c', 'c-wasm-fast': '.c', 'rust-wasm': '.rs', 'go-wasm': '.go', tinygo: '.go', 'zig-wasm': '.zig', as: '.as.ts' }
+const RIVAL_SOURCE = { 'c-wasm': '.c', 'c-wasm-fast': '.c', 'rust-wasm': '.rs', 'go-wasm': '.go', tinygo: '.go', 'zig-wasm': '.zig', as: '.as.ts', 'nish-wasm': '.nish.ts' }
 test('claims: every named rival is contested (coverage ≥ floor of the corpus)', () => {
   const covered = Object.entries(cases).filter(([id]) => !PENDING_CASES.has(id))
   for (const [label, rivals] of [...CLAIM_CLASSES, ['porffor', ['porf-native']]]) {

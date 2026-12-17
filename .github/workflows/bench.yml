@@ -362,30 +362,16 @@ jobs:
           printf 'console.log("tsn ready");\n' > "$RUNNER_TEMP/tsn-smoke.ts"
           TSN_CACHE_DIR="$RUNNER_TEMP/tsn-smoke-cache" "$tsn" build --release "$RUNNER_TEMP/tsn-smoke.ts" -o "$RUNNER_TEMP/tsn-smoke"
           test "$("$RUNNER_TEMP/tsn-smoke")" = 'tsn ready'
-      # nish, a native contender run on hand ports (bench/<case>/<case>.nish.ts), like
-      # Goose. Measurement jobs only. The release archive is checked by the SHA-256 its
-      # release publishes (SHA256SUMS) and runs where it unpacks: its --link finds
-      # scripts/build.sh and runtime/ from the path it was invoked by. The link is
-      # clang's at -O3 with LTO, which on ELF goes through lld (scripts/build.sh); the
-      # smoke proves that path. NISH_NO_UPDATE_CHECK: a compile on a terminal asks
-      # GitHub for a newer release once a day unless told not to.
-      - name: install nish 0.70.0
-        if: matrix.kind == 'shard'
-        env:
-          NISH_NO_UPDATE_CHECK: 1
+      # nish, a contender run on hand ports (bench/<case>/<case>.nish.ts), like Goose:
+      # a native lane, and a wasm lane the fastest-wasm claim names, which the gate
+      # times too. scripts/install-nish.sh fetches the release and wasi-sdk 24's sysroot
+      # and wasm32 builtins, each by its SHA-256, and builds a program both ways: the
+      # native link is clang's at -O3 with LTO, which on ELF goes through lld, and the
+      # wasm link is wasm-ld's, which clang finds beside it (lld's package).
+      - name: install nish 0.70.0 and wasi-sdk 24's sysroot
         run: |
           sudo apt-get install -y lld
-          curl -fsSL -o "$RUNNER_TEMP/nish.tar.gz" https://github.com/amritk/nish/releases/download/v0.70.0/nish-0.70.0-x86_64-linux.tar.gz
-          echo "290c4a849b7dadea210e7d945b2db01ce4ad8c2f7730eb4efc3a2cfb7f2414d7  $RUNNER_TEMP/nish.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/nish"
-          tar xzf "$RUNNER_TEMP/nish.tar.gz" -C "$RUNNER_TEMP/nish" --strip-components=1
-          nish="$RUNNER_TEMP/nish/bin/nish"
-          echo "NISH_BIN=$nish" >> "$GITHUB_ENV"
-          echo "NISH_NO_UPDATE_CHECK=1" >> "$GITHUB_ENV"
-          test "$("$nish" --version)" = 'nish 0.70.0'
-          printf 'export const main = (): i32 => {\n  console.log("nish ready")\n  return 0\n}\n' > "$RUNNER_TEMP/nish-smoke.ts"
-          "$nish" "$RUNNER_TEMP/nish-smoke.ts" --allow-panics --link "$RUNNER_TEMP/nish-smoke" --profile speed
-          test "$("$RUNNER_TEMP/nish-smoke")" = 'nish ready'
+          sh scripts/install-nish.sh "$RUNNER_TEMP/nish" >> "$GITHUB_ENV"
       # Static Hermes has no release: build the pinned static_h source, cached by
       # the installer that pins it (shermes records its absolute paths at build).
       - uses: actions/cache@v4

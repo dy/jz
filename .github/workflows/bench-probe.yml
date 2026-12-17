@@ -106,6 +106,12 @@ jobs:
         if: steps.machine.outputs.run
       - run: npm install --ignore-scripts --no-save assemblyscript@~0.28.0 binaryen
         if: steps.machine.outputs.run
+      # nish's lanes, when asked for (bench.yml installs the same release and sysroot)
+      - name: install nish
+        if: ${{ steps.machine.outputs.run && contains(inputs.targets, 'nish') }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld
+          sh scripts/install-nish.sh "$RUNNER_TEMP/nish" >> "$GITHUB_ENV"
       - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
         if: steps.machine.outputs.run
       - name: probe rounds

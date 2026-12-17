@@ -19,6 +19,7 @@ import { contenders, LANE_CMDS, LANE_FLAGS } from './claims.mjs'
 import { machineState } from './machine-state.mjs'
 import { releaseBytes } from './_lib/release-bytes.js'
 import { FIRST_MS, SETTLE_MS, settleSource } from './_lib/passes.js'
+import { NISH_BIN, wasiSysroot, wasmLd } from './_lib/nish.js'
 
 const BENCH_DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(BENCH_DIR, '..')
@@ -112,11 +113,9 @@ const GOOSE_BIN = process.env.GOOSE_BIN || 'goose'
 // release archive unpacks to bend/bin/bend (https://github.com/bendlang/bend/releases).
 const BEND_BIN = process.env.BEND_BIN || 'bend'
 // nish (amritk/nish): a static subset of TypeScript compiled to LLVM IR, linked by
-// clang. The release archive unpacks to nish-<version>-<platform>/bin/nish
-// (https://github.com/amritk/nish/releases), which finds the scripts/build.sh and
-// runtime/ its `--link` uses from the directory it was invoked by: the lane calls it
-// by its resolved path, never by a bare name.
-const NISH_BIN = process.env.NISH_BIN || 'nish'
+// clang (NISH_BIN, _lib/nish.js). Its `--link` finds scripts/build.sh and runtime/
+// from the directory it was invoked by: the lanes call it by its resolved path,
+// never by a bare name.
 const GRAALJS_BIN = process.env.GRAALJS_BIN || 'graaljs'
 const SPIDERMONKEY_BIN = process.env.SPIDERMONKEY_BIN || ''
 const JSC_BIN = process.env.JSC_BIN || ''
@@ -438,6 +437,16 @@ const nishIdentity = () => _nishIdentity ??= (() => {
   const ccVersion = spawnSync(process.env.CC?.trim() || 'clang', ['--version'], { encoding: 'utf8', env: sdkEnv }).stdout?.trim().split('\n')[0]
   return [version, ccVersion && `C compiler ${ccVersion}`].filter(Boolean).join(', ')
 })()
+// nish's wasm build links its runtime against wasi-libc with the wasm-ld clang names
+// (scripts/build.sh): the sysroot it finds and that linker join the native identity.
+// wasi-sdk's sysroot names its release only in its directory's name.
+let _nishWasmIdentity
+const nishWasmIdentity = () => _nishWasmIdentity ??= (() => {
+  const native = nishIdentity(), sysroot = wasiSysroot(), ld = wasmLd()
+  if (!native || !sysroot || !ld) return null
+  const ldVersion = spawnSync(ld, ['--version'], { encoding: 'utf8' }).stdout?.trim().split('\n')[0]
+  return [native, ldVersion && `wasm-ld ${ldVersion}`, `WASI sysroot ${basename(realpathSync(sysroot))}`].filter(Boolean).join(', ')
+})()
 // The compilers behind the rust, zig, go and tinygo lanes and their wasm twins
 // (c-wasm is `zig cc`, the clang that zig release bundles; `zig cc --version`
 // would name it and leaves an empty a.o where it runs): what each says it is,
@@ -689,7 +698,7 @@ const carriesState = c => {
 // count after the last pass. The native binaries, Wasmtime's ahead-of-time code and
 // CPython run one pass and print one line.
 const RULE_LANES = new Set([...CALL_PASSES, 'jz', 'jz-exact', 'jz-base', 'as', 'wat', 'c-wasm', 'c-wasm-fast',
-  'rust-wasm', 'go-wasm', 'zig-wasm', 'tinygo', 'moonbit', 'jawsm', 'javy', 'js2wasm', 'qjs-wasi'])
+  'rust-wasm', 'go-wasm', 'zig-wasm', 'tinygo', 'nish-wasm', 'moonbit', 'jawsm', 'javy', 'js2wasm', 'qjs-wasi'])
 // A run by the rule printed as many results as its count; a run of one pass, one. A
 // pass whose line went missing, or a process that ended before the rule did, fails
 // here: one line alone would read as a first pass of FIRST_MS or more.
@@ -705,7 +714,7 @@ const tryRun = (id, c, prep, argv, opts = {}) => {
     const key = `${id}:${c.id}`
     if (prep && !(PAIRED_REUSE && pairedBuilt.has(key))) {
       const stamp = join(caseBuild(c), `.prep-${id}`)
-      const identity = { 'porf-native': porfIdentity, goose: gooseIdentity, bend: bendIdentity, nish: nishIdentity,
+      const identity = { 'porf-native': porfIdentity, goose: gooseIdentity, bend: bendIdentity, nish: nishIdentity, 'nish-wasm': nishWasmIdentity,
         rust: rustIdentity, 'rust-wasm': rustIdentity, zig: zigIdentity, 'zig-wasm': zigIdentity, 'c-wasm': zigIdentity, 'c-wasm-fast': zigIdentity,
         go: goIdentity, 'go-wasm': goIdentity, tinygo: tinygoIdentity }[id]?.() || ''
       const cacheable = !process.env.JZ_BENCH_REBUILD && !id.startsWith('jz') &&
@@ -799,6 +808,7 @@ const tovBinPath = c => join(caseBuild(c), `${c.id}-tov`)
 const gooseBinPath = c => join(caseBuild(c), `${c.id}-goose`)
 const bendBinPath = c => join(caseBuild(c), `${c.id}-bend`)
 const nishBinPath = c => join(caseBuild(c), `${c.id}-nish`)
+const nishWasmPath = c => join(caseBuild(c), `${c.id}.nish.wasm`)
 const rustPath = c => join(caseBuild(c), `${c.id}-rust`)
 const goPath = c => join(caseBuild(c), `${c.id}-go`)
 const zigPath = c => join(caseBuild(c), `${c.id}-zig`)
@@ -1363,6 +1373,28 @@ const targets = {
         cwd: BENCH_DIR, stdio: 'pipe', env: nishEnv, timeout: 120_000, killSignal: 'SIGKILL',
       })
     }, [nishBinPath(c)]),
+  },
+  // nish's wasm: the same port compiled for wasm32-wasi, its runtime's C linked against
+  // wasi-libc, run in node's V8 like the other rivals' wasm. `--link --profile wasi`
+  // builds at scripts/build.sh's wasm default, -Oz without LTO; build.sh's own
+  // `--opt speed` (-O2 with LTO) and `--cpu simd128` are its fastest wasm, which the
+  // CLI does not pass, so the lane emits the IR for the target and links it as `--link`
+  // does (build.sh <case IR> <nish>/runtime/runtime.c) with those two added. It needs a
+  // WASI sysroot (WASI_SYSROOT, or one of build.sh's default places) and the wasm-ld
+  // clang names.
+  'nish-wasm': {
+    name: 'nish → wasm (V8)',
+    available: c => !!c.nish && has(NISH_BIN) && !!wasiSysroot() && !!wasmLd(),
+    bin: nishWasmPath,
+    run: c => tryRun('nish-wasm', c, () => {
+      const home = dirname(dirname(whichPath(NISH_BIN))), ir = join(caseBuild(c), 'nish-wasm-ir')
+      const opts = { cwd: BENCH_DIR, stdio: 'pipe', env: nishEnv, timeout: 120_000, killSignal: 'SIGKILL' }
+      rmSync(ir, { recursive: true, force: true })
+      mkdirSync(ir, { recursive: true })
+      execFileSync(whichPath(NISH_BIN), [c.nish, ...LANE_FLAGS['nish-wasm'].emit, '-o', ir + '/'], opts)
+      const modules = readdirSync(ir).filter(f => f.endsWith('.ll')).sort().map(f => join(ir, f))
+      execFileSync(join(home, 'scripts', 'build.sh'), [...modules, join(home, 'runtime', 'runtime.c'), '-o', nishWasmPath(c), ...LANE_FLAGS['nish-wasm'].link], opts)
+    }, ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), nishWasmPath(c)]),
   },
   graaljs: {
     name: 'GraalJS',
@@ -2347,6 +2379,7 @@ if (JSON_PATH) {
       goose: has(GOOSE_BIN) && gooseIdentity(),
       bend: has(BEND_BIN) && bendIdentity(),
       nish: has(NISH_BIN) && nishIdentity(),
+      'nish-wasm': has(NISH_BIN) && nishWasmIdentity(),
       rust: rustIdentity(),
       zig: zigIdentity(),
       go: goIdentity(),

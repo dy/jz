@@ -36,6 +36,7 @@ import { PORFFOR_RELEASE, PORFFOR_REV, porfforEvidenceMatches, porfforFloor } fr
 import { exceptionsOf } from '../bench/claims.mjs'
 import { WASM_BAND_TOL } from '../bench/claims.mjs'
 import { GATE_UNTIMED, gatePart, gatePlan, joinGateRows } from '../bench/shards.mjs'
+import { NISH_BIN, wasiSysroot, wasmLd } from '../bench/_lib/nish.js'
 import { compile } from './util.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -56,10 +57,12 @@ const joined = PART.kind === 'corpus'
   ? joinGateRows(readdirSync(ROWS).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(ROWS, f), 'utf8'))), gatePlan())
   : null
 
-const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo']
+const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo', 'nish-wasm']
 const which = cmd => spawnSync('which', [cmd], { stdio: 'ignore' }).status === 0
+// nish's wasm lane builds with its compiler, a WASI sysroot and wasm-ld (bench/_lib/nish.js).
+const present = t => t === 'nish-wasm' ? which(NISH_BIN) && !!wasiSysroot() && !!wasmLd() : which(t)
 // In the corpus part a tool is present when every case part had it.
-const have = cmd => joined ? joined.have[cmd] === true : which(cmd)
+const have = cmd => joined ? joined.have[cmd] === true : present(cmd)
 const ascAvailable = have('asc')
 const wasmOptAvailable = have('wasm-opt')
 const natAvailable = have('clang')
@@ -437,7 +440,7 @@ const SIZE_BUDGET = {
 
 // Fastest-wasm claim (AGENTS.md §Performance claims)
 // jz must be the fastest WASM producer on every case — ahead of clang→wasm, rustc→wasm,
-// tinygo→wasm, AssemblyScript (native clang -O3 is the only allowed-faster target). WASM_RIVALS
+// tinygo→wasm, AssemblyScript, nish→wasm (native clang -O3 is the only allowed-faster target). WASM_RIVALS
 // are the wasm-emitting competitors; for each case jz's median must be ≤ the BEST rival's (within
 // tolerance) UNLESS the case is in WASM_TODO — the explicit, shrinking gap list. A case that
 // leaves the lead set (regresses below a rival) trips the gate; closing a WASM_TODO case (jz
@@ -447,8 +450,8 @@ const SIZE_BUDGET = {
 // machines with go but no tinygo). tinygo and zig-wasm are their own rivals: each gates when its
 // toolchain is present; a rival whose build fails produces no row and bestRival skips it — the
 // coverage assertion below keeps that skip from silently zeroing out a whole producer.
-const wasmRivalAvail = { 'c-wasm': have('zig'), 'rust-wasm': have('rustc'), 'go-wasm': have('go'), tinygo: have('tinygo'), 'zig-wasm': have('zig'), as: ascAvailable }
-const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as'].filter(t => wasmRivalAvail[t])
+const wasmRivalAvail = { 'c-wasm': have('zig'), 'rust-wasm': have('rustc'), 'go-wasm': have('go'), tinygo: have('tinygo'), 'zig-wasm': have('zig'), as: ascAvailable, 'nish-wasm': have('nish-wasm') }
+const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm'].filter(t => wasmRivalAvail[t])
 // Cases where a wasm rival is currently faster than jz — the gap to close (general techniques,
 // not per-bench tweaks; see AGENTS.md). Each notes who leads and why; delete on overtake.
 // Root causes below are MEASURED, not assumed — each was verified against the emitted WAT, and the
@@ -479,6 +482,8 @@ const WASM_TODO = {
   qoi:      'amortized cursor bounds, call-free pure boolean chains, and branch-loop unrolling cut jz from ~10.5ms to ~7.6–9.4ms. Rust-wasm is ~7.5–8.1ms and still crosses the 5% band in loaded runs. Typed checks are gone; the remaining broad class is branch-heavy scalar scheduling/code shape under V8 wasm.',
   sort:     "heapsort sift-down, 1.0–1.09× zig-wasm paired (0.76× rust, 0.93× c). Two lowering defects, both fixed: watr's ifset folded the child pick `if (child+1 < n && a[child] < a[child+1]) child++` into a select over a branchy condition, which V8 runs 35% slower than the branch (ifset now keeps branchy conditions); and the sift reloaded a[i]/a[child] after the compare (load CSE now survives an exit-only if). The residual is the dependent-load chain.",
   dict:     'open-addressing linear-probe hash table — AS leads ~1.09×. NOT a narrowing leak: the hot insert/probe/lookup loop is verified clean i32 (0 trunc_sat / 0 f64.convert / 0 reinterpret in $runKernel; the 2 f64.const-nan are discarded void-insert returns, the module f64 is all in benchlib). Same scalar-codegen-race class as qoi — the probe loop`s branch/bounds quality, no jz-side narrowing fix.',
+  treesum:  "jz 1.51× nish-wasm on an Apple M4 Max, 1.70× on an EPYC 9V74, 2.90× on a Xeon 6975P-C (paired, 2026-12-17; bench-probe run 50131620551). Dissected on the M4 by hand edits of jz's speed build, timed in alternating runs: the free `sum` as a loop down its right spine, the left call's sum added into an accumulator (what LLVM's tail-recursion pass makes of nish's), 0.86 of the time; nodes of 24 bytes without the 16-byte header, 0.91; both, 0.78. nish's node is 16 bytes, an i32 value and two i32 pointers, its sums i32. General levers: a self-call under an associative add in tail position as a loop with an accumulator (exact while the sums are integers); a field a class stores only integers, or only one class's instances or null, into held in 32 bits; no header on an instance nothing reads one from.",
+  gainclass: 'jz 1.13× nish-wasm on an Apple M4 Max (paired, rounds 1.08–1.14×, 2026-12-17), 0.99× on an EPYC 9V74 and 0.93× on a Xeon 6975P-C (bench-probe run 50131620551). UNDISSECTED: the gain loop is f64x2, four vectors a round, check-free, its buffers 16-byte aligned by the allocator; the residual is outside its instructions, unmeasured.',
   shapes:   'megamorphic shape scan — the closed heterogeneous-record representation LANDED end to end: byte-stride packed raw-i32 union records (20 B at stride 5, no pad cell), guard-free discriminant-refined reads, carrier-specialized raw-i32 clones ($measure$union takes (param i32), zero unbox). Focused alternated pairs put jz ≈1.10–1.15× AS, stable; op census ≤ AS and every A/B lever is exhausted (inline beats call, 20 B ≈ 24 B). The residual ~0.8 cy/record is V8-codegen-level (regalloc/scheduling of the fused loop) — next lever is machine-code profiling (Instruments/xctrace or a V8 debug build), not a representation change.',
 }
 // Three DISTINCT verdicts per case (the audit's strict-lead/band/red split —
@@ -601,7 +606,7 @@ if (PART.cases) {
     const pick = o => Object.fromEntries(PART.cases.filter(id => id in o).map(id => [id, o[id]]))
     mkdirSync(ROWS, { recursive: true })
     writeFileSync(join(ROWS, `${PART.label.replace(/\W/g, '-')}.json`), JSON.stringify({
-      part: PART.label, cases: PART.cases, have: Object.fromEntries(TOOLS.map(t => [t, which(t)])), runs: pick(runs), sizes: pick(sizes), costs,
+      part: PART.label, cases: PART.cases, have: Object.fromEntries(TOOLS.map(t => [t, present(t)])), runs: pick(runs), sizes: pick(sizes), costs,
     }))
   }
 }
@@ -748,7 +753,7 @@ for (const tid of whole ? ['v8', 'as'] : []) {
   // (CI, or JZ_FULL_RIG=1); on a dev box missing one it prints, so local runs
   // stay usable. This is the counterpart to the coverage floor below: that
   // catches a rival that ran and failed, this catches one that never ran.
-  const REQUIRED_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as']
+  const REQUIRED_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm']
   {
     const missing = REQUIRED_RIVALS.filter(t => !wasmRivalAvail[t])
     const fullRig = process.env.CI || process.env.JZ_FULL_RIG

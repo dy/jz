@@ -110,8 +110,8 @@ the three.js cases, whose rotations go through `Math.sin`, `cos` and `acos`
 Floats are compared like against like. The `jz` lane is `optimize: 'speed'`, whose
 `relaxedFloat` lets a reduction add in lanes and accumulators, in another order than
 the loop's (README, "Float results at 'speed'"). The rivals keep the source's float
-order: clang with no fast-math and `-ffp-contract=off`, rustc, zig and asc with no
-float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
+order: clang with no fast-math and `-ffp-contract=off` (nish's link script passes it
+to every unit of its own), rustc, zig and asc with no float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
 with `relaxedFloat: false`, at JavaScript's float results, and `c-wasm-fast`, the C
 ports with `-ffast-math`. The claims gate holds "fastest wasm" twice and names each:
 `jz-exact` against the strict rivals, and `jz` against the best of those and
@@ -540,7 +540,7 @@ only when the checksum matches the pinned alternate for that case.
 
 The suite's claim is precise and falsifiable: **for every kernel class arising in
 JZ's target domains, jz emits the fastest wasm in the field** — per case, against
-every rival compiled to the same substrate (C/Rust/Go/Zig → wasm32-wasi and
+every rival compiled to the same substrate (C/Rust/Go/Zig/nish → wasm32-wasi and
 AssemblyScript, all run in V8), enforced by <!-- fig:claims-gate -->`test/bench-claims.js`<!-- /fig -->. Porffor's native
 artifact is a separate per-case and geomean speed-and-size floor. The `-Os`
 build carries the size claim. JZ holds a par-or-smaller geomean band (≤1.05× vs
@@ -674,6 +674,7 @@ counts so a fast path that stops firing reds CI machine-independently, while
 | `goose` | [Goose](https://github.com/aardappel/goose), Wouter van Oortmerssen's memory-safe systems language with no heap, compiled to one C file and built natively. `goose build <case>.goose -o <bin>` at its release defaults (`-O2` inlining; the emitted C compiled at `-O2` by the first C compiler it finds, which the run records), when a matching `.goose` port exists. A ported language like `tov` or `rust`. Set `GOOSE_BIN` to override. |
 | `bend` | [Bend](https://github.com/bendlang/bend) 2, Victor Taelin and the Higher Order Company's typed, pure, affine language with proofs, compiled to one C file and built natively. `bend <case>.bend -o <bin>` at its release default (the emitted C compiled by `clang -std=c11 -O3`, with the first clang 14 or newer it finds, which the run records), run as `<bin> +RTS --threads 1 --gpu off -RTS`: one core and no GPU, the flags of Bend's own SEQ-CPU measurements. When a matching `.bend` port exists. A ported language like `goose`. Set `BEND_BIN` to override. |
 | `nish` | [nish](https://github.com/amritk/nish) 0.70.0: a static subset of TypeScript compiled ahead of time to LLVM IR and linked by clang into a native executable, with no garbage collector (values live on the stack or in arenas). `nish <case>.nish.ts --allow-panics --link <bin> --profile speed`, the flags of nish's own benchmark runner: clang `-O3` with LTO and `-ffp-contract=off`, and a check kept at run time wherever the compiler cannot prove an index in range or a signed sum inside its type (its default, `--deny-panics`, refuses such a program). When a matching `.nish.ts` port exists. A ported language like `goose`: it rejects the unchanged corpus, since every parameter needs a type. The harness turns its daily update check off (`NISH_NO_UPDATE_CHECK=1`). Set `NISH_BIN` to override. |
+| `nish-wasm` | The same nish port compiled for `wasm32-wasi`, its C runtime linked against wasi-libc, run in node's V8: `nish <case>.nish.ts --allow-panics --target wasm32-wasi -o <ir>/`, then nish's link script on that IR, `scripts/build.sh <ir>/*.ll runtime/runtime.c --profile wasi --opt speed --cpu simd128`: clang `-O2` with LTO, wasm SIMD on and `-ffp-contract=off`, the script's fastest wasm (`nish --link --profile wasi` builds at its default, `-Oz` without LTO, and passes neither option). Needs a WASI sysroot (`WASI_SYSROOT`, or one of the script's default places; CI pins wasi-sdk 24's sysroot and wasm32 builtins, `scripts/install-nish.sh`) and the `wasm-ld` clang finds. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
 
 The wasm rivals run with wasm SIMD wherever their toolchain can use it, as jz's own output does: C, Rust and Zig build with `simd128` on (2026-11-03; before, they built for the default target, which has none, so their loops ran scalar beside jz's vectors). Go's `GOARCH=wasm` has no SIMD support, and AssemblyScript emits SIMD only for explicit `v128` code, which the ports do not write, so their rows are unchanged; TinyGo keeps its default target.
 
@@ -904,23 +905,33 @@ language has a port of, and 49 whose ports elsewhere are C, Rust or Goose
 (the color-space kernels, three.js's and pmndrs/math's, @stdlib's, the JSON
 cases, the audio decoders and filters, `async`, `fftplan`, `polytri`,
 `provenance`, `worley`, and the programs `jessie`, `jz`, `watr` and
-`webaudio`). nish is a native contender like Goose and Bend: it enters no
-claim, and the chart leaves it out as it leaves out the other native ports,
-while the bench page shows it per case and in the corpus.
+`webaudio`). nish's native lane is a contender like Goose and Bend: it enters
+no claim, and the chart leaves it out as it leaves out the other native ports,
+while the bench page shows it per case and in the corpus. Its wasm lane is a
+claim rival (below).
 
-nish also links a WASI command module (`--profile wasi`), a wasm rival that
-no lane runs yet and the wasm class (`CLAIM_RIVALS`, `bench/claims.mjs`) does
-not hold. One unpaired probe (2026-12-17, an Apple M4 Max at load 20 to 30,
-not reference evidence) built each port's IR through nish's link script at
-`--profile wasi --opt speed --cpu simd128` against wasi-sdk 24's sysroot and
-ran it in node's V8 by the pass rule, with argv[0] set: given an empty argv,
-as `_lib/run-wasi.mjs` starts every rival, the module exits with status 71
-before `main`. Four ports trap (`unreachable`) before they print, four of
-the five that use nish's `Map` or `Set` (`mapint`, `mapstr`, `setops`,
-`wordcount`; `mapobj` runs); the other 55 answered their reference checksums. Over those
-55, JZ's time is 0.58 of the module's by geomean; it trails on `treesum`
-(24.1 ms against 17.2), and `gainclass`, `tokenizer`, `immutable` and
-`delayline`, each under 0.6 ms a run, read 1.05 to 1.14 in that one probe.
+nish also links a WASI command module, which the `nish-wasm` lane runs in node's V8
+as a strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`): the port's IR for
+`wasm32-wasi` through nish's link script at its fastest wasm options. CI installs
+wasi-sdk 24's sysroot and wasm32 builtins beside the release (`scripts/install-nish.sh`,
+each archive by its SHA-256), and the run records the linker and the sysroot with the
+compiler: `nish 0.70.0, C compiler Homebrew clang version 21.1.8, wasm-ld Homebrew LLD
+21.1.8, WASI sysroot wasi-sysroot-24.0` on an Apple M4 Max. nish's runtime reads `argv`,
+and node:wasi answers `args_get` with EINVAL (28) when a module is given no arguments,
+which wasi-libc ends with status 71 before `main`; `_lib/run-wasi.mjs` gives every WASI
+rival its path as argv[0], as wasmtime does.
+
+A local paired measurement (2026-12-17, Apple M4 Max, load average 5 to 16 from other
+work; node 25.9; `node bench/bench.mjs --targets=jz,nish-wasm --cases=<the 59>
+--paired=6`) is not reference evidence. Every row answered its reference checksum. JZ's
+time is 0.55 of nish's wasm by geomean over the 59 ports; it trails on `treesum` (1.51)
+and `gainclass` (1.13), ties `immutable` (1.06), `tokenizer` (1.05) and `delayline`
+(1.03), and leads the other 54, from `hash` (0.997) and `aos` (0.88) to `blur` (0.08). The
+same ten closest cases paired on two x64 runners (`bench-probe.yml` run 50131620551,
+five rounds) put `treesum` at 1.70 on an EPYC 9V74 and 2.90 on a Xeon 6975P-C,
+`tokenizer` at 1.07 on the Xeon, and every other case under 1 (`immutable` 0.99 on the
+Xeon, `gainclass` 0.99 on the EPYC; 0.93 on the Xeon). Both trailing
+cases are in `WASM_TODO` (`test/bench.js`) with what the M4's measurement found.
 
 Install the pinned Perry compiler with `npm install -g @perryts/perry@0.5.1665`,
 then run `node bench/bench.mjs --targets=perry`. CI uses the same package.
@@ -1870,8 +1881,8 @@ The seven not taken:
   checksum every lane answers alike, which its fold of each result at single precision
   aims at and this addition did not test.
 
-Both cases have nish ports, the nish lane's only cases with no port in another language;
-no wasm port contests them, so the wasm class has no rival on the two.
+Both cases have nish ports, the nish lanes' only cases with no port in another language;
+nish's wasm is the one rival of the wasm class on the two.
 
 A local measurement (2026-12-17, Apple M4 Max, load average 20 to 35 from other work;
 node 25.9, deno 2.9.8, bun 1.3.14, jsvu's jsc shell, tsn 0.5.1 and nish 0.70.0 through
@@ -1888,9 +1899,8 @@ lane's, the median of the paired rounds (below 1, JZ leads):
 
 JZ leads every engine, tsn and Porffor on `spectral`, and trails nish's native binary by
 13%. On `treesum` it leads Node, Deno and Porffor and trails Bun (1.15), the jsc shell
-(1.11), tsn (1.08) and nish's binary, which takes 0.46 of JZ's time; nish's WASI build
-of the same port, in node's V8, took 17.2 ms against JZ's 24.1 in the unpaired probe
-above. Both cases are in `PENDING_CASES` (`test/bench-claims.js`) until a reference run
+(1.11), tsn (1.08) and nish's binary, which takes 0.46 of JZ's time; nish's wasm of the
+same port, in node's V8, takes 0.66 of it (1.51, the paired measurement above). Both cases are in `PENDING_CASES` (`test/bench-claims.js`) until a reference run
 stores them.
 
 ### watr — WAT-to-wasm compiler on small corpus
