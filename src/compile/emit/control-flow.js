@@ -1169,6 +1169,9 @@ export const controlFlowOps = {
           // preimage; other expressions retain the existing magnitude guard.
           // A bare-name comparison performs no arithmetic and needs no guard.
           if (typeof vs.bound !== 'string') for (const nm of boundFreeNames(vs.bound, new Set())) {
+            // (the top counter a lifted level's bound reads is read at entry, its value there: a
+            // magnitude the guard tests of it holds of no later round's, versionableTypedNest)
+            if (nm === levels.topExtent?.iv && !vs.top) continue
             const range = intExprRange(nm), shift = nameShift(vs.bound, nm)
             const rlo = Number.isSafeInteger(shift) ? Math.max(-2147483648, -2147483648 - shift) : -BOUND_NAME_MAG
             const rhi = Number.isSafeInteger(shift) ? Math.min(2147483647, 2147483647 - shift) : BOUND_NAME_MAG

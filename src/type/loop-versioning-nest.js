@@ -9,7 +9,7 @@
  * @module type/loop-versioning-nest
  */
 import {
-  MUTATE_OPS, walkAst, some, someDeep, REFS_THROUGH_ARROWS,
+  MUTATE_OPS, walkAst, some, someDeep, REFS_THROUGH_ARROWS, isReassigned,
 } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { typedElemAux } from '../../layout.js'
@@ -20,7 +20,7 @@ import { intLiteralValue, intExprRange } from '../static.js'
 import { idxKey, redeclaresName, lengthRecv } from './canonical-bounds.js'
 import { intervalIdxRanges } from './interval-proof.js'
 import { containsNestedClosure } from './loop-unroll.js'
-import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop } from './loop-versioning.js'
+import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, SLOT_OPS } from './loop-versioning.js'
 import { exprType } from './expr-type.js'
 
 /** Nest-level versioning scan: the intercepted loop PLUS every nested loop whose
@@ -76,6 +76,36 @@ const excludedExtent = (L, locals) => {
   return false
 }
 
+/** The expression a loop's head declares `name` as (`for (let i = 0, e = m - lag; …)`), or null. */
+const headValue = (init, name) => {
+  if (!Array.isArray(init) || init[0] !== 'let') return null
+  let v = null
+  for (let k = 1; k < init.length; k++) {
+    const d = init[k]
+    if (Array.isArray(d) && d[0] === '=' && d[1] === name) { if (v != null) return null; v = d[2] }
+  }
+  return v
+}
+/** Arithmetic of names and integer literals alone: what a guard evaluates where the loop begins. */
+const pureArith = (e) => intLiteralValue(e) != null || typeof e === 'string' ||
+  Array.isArray(e) && SLOT_OPS.has(e[0]) && (e.length === 2 || e.length === 3) && pureArith(e[1]) && (e.length === 2 || pureArith(e[2]))
+/** The coefficient of `v` in a sum of terms (`m - lag`: -1), 0 where `v` is absent, or null where `v` is in no sum's term. */
+const coefOf = (e, v) => {
+  if (e === v) return 1
+  if (typeof e === 'string' || intLiteralValue(e) != null) return 0
+  if (!Array.isArray(e)) return null
+  if ((e[0] === '+' || e[0] === '-') && e.length === 3) {
+    const a = coefOf(e[1], v), b = coefOf(e[2], v)
+    return a == null || b == null ? null : e[0] === '+' ? a + b : a - b
+  }
+  if (e[0] === '-' && e.length === 2) { const a = coefOf(e[1], v); return a == null ? null : -a }
+  if (e[0] === '*' && e.length === 3) {
+    const k = intLiteralValue(e[1]) ?? intLiteralValue(e[2]), a = coefOf(intLiteralValue(e[1]) != null ? e[2] : e[1], v)
+    return k == null ? (someDeep(e, n => n === v) ? null : 0) : a == null ? null : k * a
+  }
+  return someDeep(e, n => n === v) ? null : 0
+}
+
 export function versionableTypedNest(init, cond, step, body, locals) {
   if (containsNestedClosure(body)) return null
   // Where the program resizes buffers a call may resize a view's: an extent
@@ -124,6 +154,14 @@ export function versionableTypedNest(init, cond, step, body, locals) {
       }
     }
     spec ??= rangeOnly(c2, b2)
+    // A nested level's bound declared in its own head as arithmetic of names (`for (let i = 0, e =
+    // m - lag; i < e; i++)`, an offset test's form, plan/counted-loops.js) is that arithmetic: the
+    // head's name does not exist where the nest's guard runs, and the names it is declared of do.
+    if (spec && !isTop && !spec.rangeOnly && typeof spec.bound === 'string') {
+      const e = headValue(i2, spec.bound)
+      if (e != null && pureArith(e) && !isReassigned(b2, spec.bound) && !isReassigned(s2, spec.bound) && !isReassigned(c2, spec.bound))
+        { spec.bound = e; spec.bKind = exprType(e, locals) === 'i32' ? 'i32' : 'f64' }
+    }
     if (spec) { spec.top = isTop; spec.bodyNode = b2; spec.init = i2; levels.push(spec) }
     scanStmts(b2)
   }
@@ -173,7 +211,8 @@ export function versionableTypedNest(init, cond, step, body, locals) {
   // any other form stays put.
   const topIv = Array.isArray(step) && MUTATE_OPS.has(step[0]) && typeof step[1] === 'string' ? step[1] : null
   const topExtent = (() => {
-    if (topIv == null || !Array.isArray(cond) || cond[1] !== topIv) return null
+    // (a counter the body writes as well holds values past either end: `if (…) lag = 60` reads past the bound)
+    if (topIv == null || !Array.isArray(cond) || cond[1] !== topIv || isReassigned(body, topIv)) return null
     const up = cond[0] === '<' || cond[0] === '<=', down = cond[0] === '>' || cond[0] === '>='
     // (any positive step: the counter's values lie between its entry and the bound)
     const by = step.length === 3 ? intLiteralValue(step[2]) ?? intExprRange(step[2])?.[0] : 1
@@ -233,7 +272,18 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     if (typeof L.offset === 'string') names.push(L.offset)
     const stableFor = (c) => (name) => typeof name !== 'string' || stableTop(name)
       || (name === topIv && topExtent != null && c?.slots != null)
-    if (!names.every(stableFor(null))) return false
+    // A level's bound may read the top counter where the bound falls as the counter goes (`i < m -
+    // lag` under `lag++`): read at the nest's entry, where the counter holds its entry value, the
+    // bound is the most it is in any round, and the level's extents hold for every round. (A word
+    // counter: the guard's magnitude test of a bound's name, read at entry, holds of no later value.)
+    let fell = null
+    const falls = () => fell ??= (() => {
+      if (topExtent == null || L.down || exprType(topIv, locals) !== 'i32') return false
+      const k = coefOf(L.bound, topIv)
+      const c = k == null ? null : k - (L.offset === topIv ? 1 : 0)
+      return c != null && (topExtent.up ? c <= 0 : c >= 0)
+    })()
+    if (!names.every(n => stableFor(null)(n) || n === topIv && falls())) return false
     // the top level's own iv/bound legitimately live in the top body — only names
     // read by LIFTED (inner) guards need top-stability; the top spec re-checks
     // nothing new here beyond its own scan
@@ -248,7 +298,15 @@ export function versionableTypedNest(init, cond, step, body, locals) {
       return read.every(stableFor(c))
     })
   })
-  const keep = keepPre
+  // An access a lifted level bounds by its counter's extents, which the guard reads where the nest
+  // begins, takes no hull of the top's: the hull is the range walk's bound of the same names, a
+  // static one, and the guard asking for it fails where the values at hand are far inside it (an
+  // autocorrelation's window `n >> 6` long has the hull 2^25).
+  const topL = keepPre.find(L => L.top)
+  const lifted = new Set()
+  for (const L of keepPre) if (!L.top && !L.rangeOnly) for (const c of L.cands) if (!c.presence && c.range == null) lifted.add(idxKey(c.recv, c.idx))
+  if (topL && lifted.size) topL.cands = topL.cands.filter(c => c.range == null || !lifted.has(idxKey(c.recv, c.idx)))
+  const keep = topL && !topL.cands.length ? keepPre.filter(L => L !== topL) : keepPre
   if (!keep.length) return null
   for (const L of keep) if (excludedExtent(L, locals)) { keep.checkedOnly = true; return keep }
   // FLAT-CURSOR inductions: `j++` exactly once in the whole nest (the universal

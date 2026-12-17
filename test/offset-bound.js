@@ -211,3 +211,45 @@ test('offset bound: a named offset of unknown kind counts in words and adds in l
   ok(/f64x2\.add/.test(funcWat(text, 'mix')), 'mix: the delay\'s mix runs in lanes')
   ok(/f64x2\.mul/.test(funcWat(text, 'held')), 'held: two int32s whose difference may leave the word take the copy and its lanes')
 })
+
+// A nest whose inner bound falls as its outer counter steps (`i + lag < m`, `i < m - lag` under
+// `lag++`, an autocorrelation at every lag) takes one guard at the nest's entry that reads the bound
+// there, where the outer counter holds its entry value and the bound its most (type/loop-versioning-nest.js
+// `falls`): it compares the array's length with the window's value at hand, not with the window's hull
+// (`n >> 6`'s, 2^25), so a block of real length runs the fast arm and its lanes. A bound that grows with
+// the counter, an outer counter stepping down and one its body writes too keep a guard per inner loop.
+// The other side is the loop as written: a window past the array, negative, a fraction, NaN, an
+// infinity, 2^31 and 2^53, an empty array.
+const nests = `const mk = (len) => { const x = new Float64Array(len); for (let i = 0; i < len; i++) x[i] = ((i * 37) % 101) / 8 - 6.3; return x }
+export let ac = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let lag = 0; lag < 64; lag++) { let s = 0; for (let i = 0; i + lag < m; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let tri = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let lag = 0; lag < 16; lag++) { let s = 0; for (let i = 0; i < m - 2 * lag; i++) s += x[i] * x[i + 2 * lag]; acc += s * (lag + 1) } return acc }
+export let grow = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let lag = 0; lag < 16; lag++) { let s = 0; for (let i = 0; i < m + lag; i++) s += x[i]; acc += s * (lag + 1) } return acc }
+export let down = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let lag = 15; lag >= 0; lag--) { let s = 0; for (let i = 0; i + lag < m; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let wrote = (len, k) => { const x = mk(len); let s = 0
+  for (let lag = 0; lag < 4; lag++) { if (lag === k) lag = 60; for (let i = 0; i < 8; i++) s += x[i + lag] } return s }`
+
+test('offset bound: a nest whose window falls with its outer counter agrees with the host on either side of its guard', () => {
+  const host = oracle(nests)
+  const close = (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    // (a float sum may add in lanes at level 3 and at 'speed', in another order)
+    const m = run(nests, { optimize }), same = optimize === 3 || optimize === 'speed' ? close : Object.is
+    for (const len of [4096, 64, 0])
+      for (const n of [0, 63, 64, 640, 4096, 64 * 70, 6400.5, -6400, NaN, Infinity, 2 ** 31 + 640, 2 ** 32 + 1280, 2 ** 53, -0, 262144])
+        for (const f of ['ac', 'tri', 'grow', 'down']) ok(same(m[f](len, n), host[f](len, n)), `${f}(${len}, ${n}) at ${optimize}`)
+    // (an outer counter its body writes as well is past the bound inside the round that wrote it)
+    for (const len of [4096, 64, 0]) for (const k of [0, 1, 3, 9]) ok(Object.is(m.wrote(len, k), host.wrote(len, k)), `wrote(${len}, ${k}) at ${optimize}`)
+  }
+})
+
+test('offset bound: a nest whose window falls with its outer counter guards the window, not its hull', () => {
+  if (belowOpt(3)) return
+  const text = wat(nests, { optimize: 'speed' })
+  // (the hull of `n >> 6` is 2^25: a guard asking a length past it fails for every block of real length)
+  for (const f of ['ac', 'tri']) ok(!/i64\.const \d{7,}/.test(funcWat(text, f)), `${f}: the guard reads the window at the nest's entry`)
+  ok(/f64x2\.mul/.test(text), 'the window\'s sum adds in lanes')
+})
