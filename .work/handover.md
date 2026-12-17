@@ -3442,3 +3442,55 @@ being edited is no check of either state. A test that compares a sum's last bits
 that reorders it, level 3 with the speed tier: the default leg runs neither, the sweep of the touched
 files both. Two branches that meet the same cost write the same rule twice: the float store came
 from both in one night, found when the second was picked.
+
+## Branches of the land-9 landing (2026-12-16)
+
+```
+          l9       the landed commits (.work/architecture.md, the land-9 record). Deleted after the
+                   landing with hw1, nx2, pp1, pp1x, ch2, bs9 and probe/x/l9.
+          de1      on this record, the next landing: two commits.
+                     optimize/relaxed-extremes.js `relaxExtremes(ast, relaxed)`: without relaxed SIMD
+                       a round's lane minima and maxima are exact by the pseudo-operators where the
+                       processor's default NaN is negative (x64), the test the sign of the NaN a
+                       division of zeros mints; the pass runs at the default level too
+                       (pass-table.js `+relaxExtremes`);
+                     a lane minimum or maximum against a bound the loop never writes is one
+                       pseudo-operator and the bound's mend, set once ahead of the loop (`boundsOf`):
+                       a limiter five instructions a lane pair for eight.
+                   Measured (loop-probe 49525760059, 49525763686 on an EPYC 7763, 49525768661 on a
+                   Xeon 6973P-C, over l9 `41b03f7c4`), the default level: `Math.max` of two 0.67 to
+                   0.70, the range of three channels by `Math.min` and `Math.max` 0.49 to 0.52, a
+                   limiter 0.30 to 0.31, a running peak 0.54 to 0.69; the speed tier: a limiter 0.60
+                   to 0.62, the rest 0.97 to 1.03. On the M4 against l9 (eleven rounds, quiet): within the noise of
+                   the rows it does not touch (0.97 to 1.08), `Math.max` 0.97, the range by min and
+                   max 1.00, the limiter 0.98. Its battery on probe/x/de1 at `010d49fa3`: red only on
+                   `claims` and classes.js's 'cr0' (main's, since repaired). Its bytes against l9's head
+                   (rebased onto it, `221bcf886`; T/adv/hash default-keys.txt, the default level, new):
+                   at the default hsl +974, hwb +1,088, chladni +540, domain-color +1,094, waves +1,987
+                   (each loop with an extreme is two copies); at the speed tier chladni +32 and
+                   domain-color +43 (the bounds' mends); nothing else of 451 builds moves.
+                   Owed: rebase onto main after this landing, the listings, the landing check,
+                   test:self, its probe battery read.
+          nx3      the numerics agent's next brief (T/msg/brief-nx3.md; Opus 5.5): a counter tested
+                   at an offset that is a name (`i + lag < m`), two counters that meet (a reverse),
+                   a lane arm behind a guard on its bound's hull (autocorr). Its first run died on
+                   an API error with rule 1 uncommitted in the worktree; resumed 2026-12-16 03:55Z
+                   with the rules below. Its hand-back: T/msg/handback-nx3.md.
+          hd1      NOT to land (`04115d2bd`): cse-load.js `pureHeads` reading past a no-op operator
+                   makes immutable 1.09 to 1.23 times slower on x64 (49502344934).
+          dx       kept until ruled (`cccc22536`).
+          bs9      a scratch tree at `e21fad608`, the commit the gathered read's fault was found on.
+```
+
+### Rules sharpened by this landing
+
+- **A branch that changes what the compiler emits is pushed as a probe and its battery read before it lands** (`git push -f origin <b>:probe/x/<b>`, the bench gate cancelled, `test` and `self-compile` left to run). The landing check and the default leg of the core hold neither level 3 plain, WASI, the hosted suite nor the generated populations: land-8 passed both with a compile that did not end, and l9's first chain passed both with a wrong sum at level 3.
+- **A rule that lifts a read is run against Node over a crossed population before it is believed**, element kinds and accumulator widths among the axes: T/adv/fz/gfz.mjs (gathered sums), T/adv/fz/cfz.mjs (counters at an offset or a step: 2,160 builds, 967,680 calls, none wrong), T/adv/fz/rfz.mjs (a phase through a remainder: 480 builds, 312,000 calls, none wrong). A test in the tree pins the form and a sample.
+- **A search over pairs of subtrees remembers the pairs.** `pack` without a memo was 8^depth; time a new recursive walk on a chain of 200 operators (T/adv/fz/pk.mjs `<tree> <depth>`).
+- **The listings step writes the docs' figures** (scripts/listings.mjs runs scripts/bench-readme.mjs): a rewritten listing and its count in README land in one commit, and the landing check's listings leg refuses a stale figure.
+- **A local run on a swapping machine is no verdict.** With another session's suite beside it (load 200, swap full) the quick tier timed out three processes at 302 s on a tree CI passed. `uptime` and `sysctl -n vm.swapusage` before a chain.
+- A hang is reduced with a counter that throws, never with a wall-clock limit: under load an 8 s limit named a program that compiles in 3 s.
+
+### Two sessions on one main
+
+The tsn session landed `82647a7a5` and `f08a3dc46` between land-8 and this landing, and five more after it (`4c015aba3` to `6741d749c`, on loop counters, closures and an interpreter's loop) at the owner's word not to wait; l9 was rebased onto them, one line of test/offset-bound.js reconciled (both guards' forms accepted). It asks before deleting a probe branch and names the reds that are not its own; the same is owed back. Deleted on origin with the integrator's word: probe/x/pp1, pp1x, ch2, hw1, nx2, dxb. probe/ablate/ab1, probe/loops/lp2 and probe/loops/analogs are neither session's: the owner's to rule.

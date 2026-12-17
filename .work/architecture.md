@@ -10624,6 +10624,93 @@ Read since the last record:
 - optimize/pack-pairs.js and optimize/still-loads.js each keep a private `same` beside `nodeEqual` of src/ast.js.
 - From the land-7 record, unchanged: dict, the remainder loop of a hand-unrolled sum, the processor-dependent claims, spmv, decode-alac against bun, webaudio and watr against jsc, the gate's `rest` part.
 
+## The land-9 landing: gathered sums, counters in words, lane choices and extremes, the float store (2026-12-15)
+
+Nineteen commits on main `6741d749c` (land-8, then the other session's eleven: the tsn and nish lanes, a switch without fall-through as an else-if chain, an alias read past its source's block, and five on loop counters, closures and an interpreter's loop): the numerics agent's nine (Opus 5.5; its hand-back kept whole in T/msg/handback-nx2.md), the integrator's five on lane choices and extremes, a test's correction, the data-forms listing, and three repairs: two of land-8's faults and one of this branch's own, each found by CI and not by the checks the landings ran.
+
+### Three faults the checks did not catch
+
+- **land-8's `packOperands` did not end on a chain of sums** (optimize/pack-pairs.js `pack`). An operator that commutes pairs its operands both ways, and a tree beside one of another form is padded a level at a time down either: eight times the work a level, with no pair of trees remembered. A hash folded over eight trips (`t = t * 3 + buf[i] + (i < 6 ? r1[i] + r2[i] : 0) + D[i]`) is a chain a dozen levels deep, and its compile at the speed tier never returned: 14 of the alias-fuzz population's first 30 programs. Main carried it from `9d4026566` until this landing; CI showed it as `hosted suite 7/10` (hosted-alias-fuzz-population past 3,600 s for 315) and as generated jobs that ran out their time. Repaired in `a269fe8fd`: a top call packs a pair of trees once (`seen`: the pairs, one padded tree a value and an operator, one identity an operator, a tree's cost). 6,000 random functions pack to the same text as before and hold no node in two places (T/adv/fz/pkdiff.mjs, 1,098 of them packed); the population's 230 programs compile in 31 s as they did before land-8 (32 s on `7251e40e3`); a chain of 192 levels (768 operators) takes 0.39 s on a quiet M4 where 8 levels took 76 s (T/adv/fz/pk.mjs). test/pack-pairs.js holds an 8-level and a 40-level chain to five seconds.
+- **land-8 left README's count of forms short of the best stale** (546 for 542): the listing was rewritten and committed, the figure the docs quote from it was not, and test/data-forms.js checks it in the generated suite, which the landing check does not run. Repaired at the step in `aea209bb3`: scripts/listings.mjs runs scripts/bench-readme.mjs after the listings and counts README.md, bench/README.md and index.html among what it may move, so the listings leg refuses a tree whose figures are stale.
+- **This branch's gathered sum read a Float32Array's neighbour** (the agent's, landed as `d37fa18a7`, repaired in `338084a66`). A Float32Array's element under a sum of doubles is `f64.promote_f32 (f32.load A)`, and liftExprV's rule for that pair (the load widened to its two neighbours) fired ahead of the lanes the reduction had gathered for the load: `s += a[j * 3] * w` summed a[0], a[1], a[6], a[7] at level 3 and at the speed tier. Six tests of four files failed on CI's level-3 leg (licm-loop-bounds, called-args, index-width, fixed-length) and one under WASI and hosted (record-lanes); none on the default leg, which is the leg the chain ran. Repaired: the promotion takes the gathered lanes where there are some, and a lane is as wide as the element read (`v128.load32_zero`, `v128.load32_lane 1`). T/adv/fz/gfz.mjs: two element kinds squared, eight index forms, six terms, two accumulators, at level 3 and the speed tier: 768 builds, 306 in gathered lanes, none wrong; with the repair out, 1,004 of its (build, length) pairs answer otherwise than Node. test/simd.js holds the case at every level. Two tests stated more than they meant: record-lanes' "an index written twice in a pass" is a gathered sum at the speed tier now (compared within 1e-12 there, exact elsewhere), and fixed-length's "loads no length" named any `i32.load` where a header read is the one below the pointer.
+
+**The rule taken from them**: a branch that changes what the compiler emits is pushed as a probe and its CI battery is read before it lands. The landing check and the default leg of the core hold neither level 3 plain, WASI, the hosted suite nor the generated populations.
+
+### What landed
+
+The agent's, each rule's test failing with the rule out by its own check:
+
+- **A float sum whose term reads at an index the data gives runs in lanes at the speed tier** (vectorize/reduce.js `gatherOf`, `checkedOf`, `gatheredLanes`): `s += v[k] * x[col[k]]`, a sparse row's dot product, and a record's `a[i * 12]`. Each gathered element goes straight into its lane (`v128.load64_zero`, `v128.load64_lane`), the other operands lift as they do. The emitter's checked read lifts too: a pass takes each lane's index into a local and tests them all before it adds, and where one misses the strips stop and the loop as written runs from that pass's first trip.
+- **A `for` counter tested at a literal offset or stepped by more than one counts in an int32 copy** (plan/integral-loops.js): `i + 3 < n`, `i += 4`. The guard holds the bound inside the word by the offset and the step's excess.
+- **An offset test against an integer bound the walk holds within 2^52 tests the counter** (plan/counted-loops.js `offsetTest`): `i + lag < m` under `m = n >> 6` and a lag below 64 is `i < m - lag`, the difference taken once, the form the extent proofs and the lane recognizers read.
+- **A remainder a round declares and hands to the carried name is the wrap its write is** (emit/shared.js `wrapsOf`, `handedTo`; the declaration's emit opens the scope): `const next = (ph + inc) % 1; ph = next`.
+- **An update of an integer element at a key with no effect reads, steps and stores the word under one guard** (module/typedarray.js): `h[(x[i] * 32) | 0]++`, `u[Math.floor(x[i] * 4)] -= 70`. Against Node by the integrator: 7 kinds of element, 13 steps (fractions, a NaN, 2^31, an infinity, a float element), 4 levels, 1,092 of 1,092 agree.
+- bench/_loops/blocks.mjs, nine DSP block loops; test/warnings.js's stride case now sums in lanes.
+
+The integrator's:
+
+- **A lane choice between the operands of its own order test is their pseudo-minimum or -maximum** (optimize/select-bits.js `laneExtremes`, a tail step ahead of the optimizer's local sharing; the speed tier and the default). `a < b ? a : b` in a loop taken two elements at a time is `pmin(b, a)` by definition, NaN and signed zeros included: one minpd on x64 for four instructions. Arms `quiet`, `lt` and `gt` alone (`le` ties zeros of two signs).
+- **A lane select with an arm of zeros is the other arm under its mask** (`selectBits`: `v128.and`, `v128.andnot`), the zero a literal or a local that holds nothing else, copies followed (`zeroLocals`).
+- **A lane maximum against +0 is the pseudo-maximum's magnitude** (vectorize/lift.js `zeroMaxOperand`): a rectifier's `Math.max(x, 0)`, a `maxpd` and an `andpd` for eight instructions.
+- **A lane minimum or maximum its round's test does not cover is exact by the pseudo-operators where the engine's own are not IEEE's** (optimize/relaxed-extremes.js `shorten`, speed tier): `or(pmin(a, b), pmin(b, a))`, three instructions on x64 for seven, and the two pseudo-maxima's `or` less their `xor`, five for eight. And **a round takes no test that costs more than it saves** (`pays`); a root carried to the next round always pays. The copy an IEEE engine runs is as it was.
+
+From both, written twice in one night and joined at the pick:
+
+- **A float array's store takes its value without a canonical-NaN step** (module/typedarray.js `rawFloat`): the step of a minimum, a maximum, a root or a negation (ir/sentinels.js `uncanonIR`, which module/math.js's private copy became) and the step of a read handed on (`numberOfCanonIR`). A float slot holds any NaN and a read folds it where it joins another kind, so at the store the step guarded nothing: a compare and a select on every element of a clip or a root. Both tests stay: test/nan-payload.js and test/optimizer-nan-canon.js (NaNs of every bit pattern written through a BigUint64Array, every read against the host).
+
+### What is measured
+
+- **loop-probe on the landed head, this over main `9d4026566`** (49521743909 Xeon 8573C, 49521738746 EPYC 9V45), the default / the speed tier:
+
+| | Xeon 8573C | EPYC 9V45 |
+|---|---|---|
+| the smaller of two (`a < b ? a : b`) | 0.81 / 0.82 | 0.86 / 0.88 |
+| a value held between two others | 0.72 / 0.72 | 0.69 / 0.68 |
+| the range of three channels by comparisons | 0.45 / 0.45 | 0.52 / 0.53 |
+| a difference where it is positive, else zero | 0.83 / 0.83 | 0.74 / 0.74 |
+| a rectifier, `Math.max(x, 0)` | 0.37 / 0.34 | 0.36 / 0.36 |
+| a clip between two literals | 0.57 / 0.57 | 0.57 / 0.56 |
+| the larger of two by `Math.max` | 0.64 / 0.47 | 0.65 / 0.43 |
+| the root of a magnitude | 0.97 / 0.97 | 1.01 / 0.99 |
+| the range of three channels by `Math.min` and `Math.max` | 1.00 / 0.55 | 1.01 / 0.54 |
+| modTemp (a remainder handed to the carried name) | 0.108 / 0.108 | 0.140 / 0.142 |
+| autocorr | 0.50 / 0.50 | 0.44 / 0.44 |
+| histo | 0.80 / 0.83 | 0.95 / 0.96 |
+| magnitude, complexMul, reverse, normalize, gainRamp, compressor | 0.985 to 1.008 | 0.972 to 1.019 |
+
+  On the branches before they were joined (hw1's 49510016585, 49510021838, 49510027405 on an EPYC 9V45, a 9V74 and a Xeon 6973P-C; the agent's 49493904975, 49494540787, 49494545193, 49483458542) the same rows read the same within 0.05.
+- **spmv against clang -O3 -ffast-math's wasm** (the agent's, on its branch): 0.912 on a Xeon 6975P-C (49475446741; it stood at 1.19 to 1.21), 0.874 to 0.876 on an EPYC 7763 (49475740531); on the M4 a tie or 6% behind in unpaired runs, not shown ahead.
+- **hwb against rust-wasm** (bench-probe 49510011550 on hw1's head, eight runners): 0.955 to 1.056, a tie by the 8% band on every processor measured (it stood at 1.061 to 1.071 on the EPYC 9V74). On the spelling its ports use (bench/hwbp, a probe that did not land: min and max as comparisons) jz runs in 0.77 to 1.00 of rust-wasm's time on the eight.
+- **On the M4 against Node at level 2** (the agent's, before and after): magnitude 0.94 and 0.71, histo 1.08 and 0.83, modTemp 1.17 and 0.17, normalize 1.06 and 0.90, autocorr 1.13 and 0.96, reverse 1.26 and 1.15.
+- **The corpus hash** against main's sources: 45 of 278 builds move and 38 of the 173 at JavaScript's floats. Bench cases: base64, bezfit, cam16, colorlch, decode-alac, decode-dsd, deltae, fftplan, hsl, hwb, jzczhz, lz, pcmconvert, qoi, sdf, spmv, stdlib-ddot, stdlib-dists, stdlib-special, wav, webaudio; most by 10 to 45 bytes, decode-dsd +604 and spmv +324 at speed (the gathered lanes), decode-alac -432, stdlib-special -363. Examples: waves +2,540, chladni +714, metaballs -1,335, bifurcation -326, the rest under 210.
+- **Each moved case timed on x64, the head over main**: bench-probe 49521734911 (the branch at `41b03f7c4` against main `9d4026566`, two Xeon 8573C and a Xeon 6973P-C, jz's speed tier): spmv 0.76 to 0.77, decode-dsd 0.87, pcmconvert 0.93 to 0.95, wav 0.95, hwb 0.90 to 0.96, bezfit 0.97, hsl 0.96 to 1.01, sdf 0.98 to 0.99, fftplan 0.97 to 1.01; base64, cam16, colorlch, deltae, jzczhz, lz, qoi, stdlib-dists, stdlib-special, webaudio 0.97 to 1.01. decode-alac (1.00, 1.00, 1.07) and stdlib-ddot (1.00, 1.01, 1.03) were read again on five runners (49714419857, the head `7709bbf63`: three Xeon 6975P-C, an EPYC 9V45, an EPYC 9V74): 1.000 to 1.010 and 0.994 to 1.004. Against rust-wasm on the same runners jz takes 0.28 (hsl) to 0.97 (sdf) of its time, hwb 0.91 to 1.03 (a tie).
+
+### Checks (the integrator's, on `a269fe8fd`, the commits as they land)
+
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=origin/main`): green, nine legs, 1,107 s of wall and 6,347 CPU seconds at load 7 (18.5 minutes of the 15: the 13 touched test files took 320 s under the sweep and 141 s under WASI); the bench corpus against `6741d749c`: 115 cases, 22 moved, none stopped compiling, the size tier 94 bytes smaller in all and the speed tier 306.
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,276 pass (612,178 assertions), 2 skipped, none failed; six processes, `JZ_TEST_SEED=2724855439`.
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- The listings (`node scripts/listings.mjs`) were run ahead of the check and the rewritten test/data-forms.json committed: the gathered sums' and the masked choices' best forms are lanes now, so the forms that stay scalar there are listed short of them.
+- test/simd.js's row for `Math.min(a[i], -0)` pinned the full operator alone at the speed tier; the round takes both pseudo-minima there since the short forms. Found when the two branches were joined: the file had not been run on hw1's last commit.
+- The five harnesses of the faults above, run again on the head (T/adv/fz: gfz, pkdiff against land-8's tree, pk at 192 levels, cfz, rfz): none wrong, no output differs from the old packing, 0.39 s.
+- **CI's battery on the head, pushed as probe/x/l9** (test 50128381896, self-compile 50128381662): every job green but `claims` and `hosted suite 4/10`, the other session's boxed-counters (above); the generated suite whole on both hosts and hosted-alias-fuzz-population pass, the two land-8 left red.
+- Not run: `npm run test:matrix` (CI's battery ran its legs).
+
+Read since the last record: main's battery from land-8 on, each red job and whose it is:
+  - `9d4026566` (land-8): `generated (default) 1/4` and `generated (wasi) 1/3`, README's count (land-8's, repaired here); `hosted suite 7/10`, hosted-alias-fuzz-population past its hour (land-8's `packOperands`, repaired here).
+  - `f08a3dc46`: three core legs and the hosted suite, classes.js "'cr0' is not in scope" (an alias read past its source's block, older than the commit that showed it; the other session's `a657b93b3` repaired it).
+  - `0c227f5bf` and `6741d749c`: generated jobs cancelled at their limit and `hosted suite 7/10` (land-8's hang again). And on `6741d749c` `hosted suite 4/10`: boxed-counters.js "rfft answers what Node answers" runs the hosted compiler out of heap, with the other session's five commits (it passed hosted on this branch's probe at `7709bbf63` and fails on main and on this branch rebased alike); told to that session, which owns it.
+  - `claims` red throughout, as it reads the reference dataset.
+
+### Found and not fixed
+
+- **hd1, not landed**: compile/cse-load.js `pureHeads` reading on past an operator that converts nothing and into a declaration's later names makes immutable 1.09 to 1.23 times slower on eight x64 runners (49502344934) and 1.06 on the M4: a field held in a local turns its ternary into a select, and where the test is rarely true (a bounce) the predicted branch wins. Two ternaries on one condition as one branch is the form not tried.
+- **immutable against c-wasm is the processor's** (the same run, main's build): 1.12 on two EPYC 9V74, 1.115 on an EPYC 7763, 0.94 to 0.955 on two EPYC 9V45, 0.76 on three Xeons.
+- **The default level keeps the full lane operators** where neither operand is a literal, a limiter between two values takes eight instructions a lane pair at the speed tier, and a running peak at the default keeps f64x2.max: branch `de1` (the next landing) has all three.
+- **A counter tested at an offset that is a name** (`for (let i = 0; i + lag < m; i++) s += x[i] * x[i + lag]`, lag and m parameters) runs scalar at every level where `const e = m - lag; for (… i < e …)` runs in lanes; the pair of counters of a reverse runs as i64 with a clamp and a check each access (1.15 of Node at level 2 on the M4); autocorr's lanes stand behind a guard on the walk's hull of its bound. The next numerics brief (T/msg/brief-nx3.md, branch nx3).
+- The agent's, left: histo at the speed tier is 1.25 of level 2 on the M4 (ToInt32's guarded add form; the select form costs x64 5 to 58%); a strided output loop's text doubles at the speed tier under the int32 copy (midside 1,107 lines to 2,179); the "one typed array per field" advice (plan/advise.js) may have no float sum left that reaches it.
+- From the land-8 record, unchanged: the unnamed locals the tail leaves, the private `same` of pack-pairs.js and still-loads.js, dict, the remainder loop of a hand-unrolled sum, crc32, decode-alac against bun, webaudio and watr against jsc, the gate's `rest` part.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
