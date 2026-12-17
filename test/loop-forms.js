@@ -242,6 +242,32 @@ export let check = () => { let h = 0; for (let i = 0; i < 64; i++) h = (h * 31 +
   }
 })
 
+// A nest's inner loop whose bound moves each round (`i <= m - lag`) has the bound staged ahead of it, a
+// preamble the strips clone first (`$__li0 = m - lag`): their end, set from the bound, is set after it
+// (scaffold.js stripScaffold). Set ahead of it, it read the bound the round before left, and a round whose
+// bound fell ran the strips past its end.
+test('loop forms: the strips of a nest\'s inner loop end where the round\'s bound does', () => {
+  if (belowOpt(2)) return
+  const nest = (loop, body) => `const x = new Float64Array(64), y = new Float64Array(64)
+export let init = () => { for (let i = 0; i < 64; i++) { x[i] = (i * 37 % 23) - 11; y[i] = 0 } }
+export let k = (n) => { const m = n >> 0; let acc = 0
+  for (let lag = 3; lag < 12; lag += 2) { let s = 0; ${loop} ${body}; acc = acc * 3 + s } return acc }
+export let check = () => { let h = 0; for (let i = 0; i < 64; i++) h = (h * 31 + y[i] * 3) % 1000003; return h }`
+  for (const loop of ['for (let i = 0; i <= m - lag; i++)', 'for (let i = 0; i + 1 < m - lag; i++)', 'for (let i = 50; i > m - lag; i--)'])
+    for (const body of ['s += x[i] * x[i + 2]', 'y[i] = x[i] + lag']) {
+      const src = nest(loop, body), want = oracle(src)
+      for (const optimize of levels(2, 3, 'speed')) {
+        const m = jzWat(src, { optimize }), got = m.exports
+        ok(SIMD.test(funcWat(m.wat, 'k')), `${loop} ${body}: lifted at ${optimize}`)
+        for (const n of [5, 13, 20, 40, 52]) {
+          want.init(); got.init()
+          is(got.k(n), want.k(n), `${loop} ${body}: k(${n}) at ${optimize}`)
+          is(got.check(), want.check(), `${loop} ${body}: memory after k(${n}) at ${optimize}`)
+        }
+      }
+    }
+})
+
 test('loop forms: a lane local every pass writes, read after the loop (row 6)', () => {
   if (belowOpt(2)) return
   lifts('t read after', prog('Float64Array', 'let t = 0; for (let i = 0; i < n; i++) { t = a[i] * 2; b[i] = t + 1 } return t'))

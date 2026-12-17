@@ -399,8 +399,9 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       for (const y of lifts) if (!r || y.cost < r.cost || (y.cost === r.cost && y.size < r.size)) r = y
       // Past that test, a splat no pass of a strip changes is computed where the strip opens.
       if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
-      // The strips' end, where their scaffold set one (stripScaffold), ahead of them.
-      if (r?.scaffold?.setup.length) r = { ...r, wrapper: ['block', ...r.scaffold.setup, r.wrapper], newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }
+      // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
+      // with a preamble, its last statement, cloned with it.
+      if (r?.scaffold?.decls.length) r = { ...r, wrapper: r.scaffold.setup.length ? ['block', ...r.scaffold.setup, r.wrapper] : r.wrapper, newLocalDecls: [...r.scaffold.decls, ...r.newLocalDecls] }
       // A guard whose first test the lanes can answer, over work too heavy to be common: it
       // keeps the order of every access, and answers for its locals as a lift does. It and the
       // pairing below lift no pass's work (the loop as written runs it): no cost of theirs

@@ -453,7 +453,10 @@ const I32_MIN = -0x80000000, I32_MAX = 0x7fffffff
  * −2^31, `i + 1 >= n` near 2^31) needs the emitter's range of the counter at the test to show
  * it cannot; `i + K < n` up from a positive K cannot (the strips stay below n − K).
  * E or L, when not the bound itself, is set ahead of the strips into a local of its own
- * (`setup`, `decls`); the loop as written runs whatever the strips leave.
+ * (`setup`, `decls`); the loop as written runs whatever the strips leave. Where the block
+ * has a preamble, which may stage the bound (`$__li0 = m - lag`, a nest's inner bound
+ * hoisted), the end is set after it, as its last statement: set ahead of it, it read the
+ * bound the round before left.
  */
 export function stripScaffold(desc, opts, freshIdRef) {
   if (!desc?.exit || !desc.step) return null
@@ -492,6 +495,7 @@ export function stripScaffold(desc, opts, freshIdRef) {
   }
   const boundLocal = isLocalGet(end) ? end[1] : null
   const body = loopNode.slice(3, incIdx)
+  const staged = preamble.length > 0
   return { blockNode, blockLabel, loopNode, loopLabel, endIdx, incIdx, incVar: counter, exit, exitInfo: { ind: counter, bound: end },
-    bound: end, boundLocal, body, preamble, dir, setup, decls, exact, fits, ...bodyFacts(body, counter) }
+    bound: end, boundLocal, body, preamble: staged ? [...preamble, ...setup] : preamble, dir, setup: staged ? [] : setup, decls, exact, fits, ...bodyFacts(body, counter) }
 }
