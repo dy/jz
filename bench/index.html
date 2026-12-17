@@ -370,6 +370,7 @@ const TARGETS = {
   tov:   { label: 'Tov', sub: 'native', band: 'native', hatch: true },
   goose: { label: 'Goose', sub: 'native', band: 'native', hatch: true },
   bend:  { label: 'Bend', sub: 'native', band: 'native', hatch: true },
+  nish:  { label: 'nish', sub: 'native', band: 'native', hatch: true },
   numpy: { label: 'NumPy', band: 'native', hatch: true },
 }
 // One-line engine descriptions — surfaced as the per-row label tooltip so the chart
@@ -414,6 +415,7 @@ const DESC = {
   tov: 'Tov – a TypeScript-shaped language compiled through C to a native binary (a hand port: it rejects untyped JS).',
   goose: 'Goose – a memory-safe systems language with no heap, compiled through C to a native binary (a hand port in Goose).',
   bend: 'Bend 2 – a typed, pure, affine language with proofs, compiled through C to a native binary, run on one core (a hand port in Bend).',
+  nish: 'nish – a static subset of TypeScript compiled through LLVM to a native binary (a hand port: it rejects untyped JS).',
   numpy: 'NumPy – vectorized C kernels driven from Python.',
 }
 // Each contender in two terse lines – the pipeline, then the method and its limits – plus the project
@@ -457,6 +459,7 @@ const ABOUT = {
   tov: ['TypeScript-like → C → native', 'explicit types, checked overflow; JS needs porting', 'https://github.com/richiemcilroy/Tov'],
   goose: ['Goose → C → native', 'no heap: data stacks, inline records; JS needs porting', 'https://github.com/aardappel/goose'],
   bend: ['Bend → C → native', 'pure, affine, checked termination; one core; JS needs porting', 'https://github.com/bendlang/bend'],
+  nish: ['TypeScript subset → LLVM → native', 'explicit types, checked indices and overflow; JS needs porting', 'https://github.com/amritk/nish'],
   numpy: ['Python → C kernels', 'NumPy, vectorized'],
 }
 // Per-target source file — each row links to the exact implementation it measured, so you
@@ -466,7 +469,7 @@ const REPO = 'https://github.com/dy/jz/blob/main/bench'
 // limitation to fix, so the row links to a search of that project's issues for the error (find the
 // existing report, or file one from there). jz's own targets point back at jz.
 const REPOS = {
-  'porf-native': 'CanadaHonk/porffor', scriptc: 'vercel-labs/scriptc', tslang: 'ASDAlexander77/TypeScriptCompiler', perry: 'PerryTS/perry', tsn: 'typenoon/tsn', tov: 'richiemcilroy/Tov', goose: 'aardappel/goose', bend: 'bendlang/bend', as: 'AssemblyScript/assemblyscript', javy: 'bytecodealliance/javy',
+  'porf-native': 'CanadaHonk/porffor', scriptc: 'vercel-labs/scriptc', tslang: 'ASDAlexander77/TypeScriptCompiler', perry: 'PerryTS/perry', tsn: 'typenoon/tsn', tov: 'richiemcilroy/Tov', goose: 'aardappel/goose', bend: 'bendlang/bend', nish: 'amritk/nish', as: 'AssemblyScript/assemblyscript', javy: 'bytecodealliance/javy',
   'qjs-wasi': 'quickjs-ng/quickjs', 'componentize-qjs': 'andreiltd/componentize-qjs', 'componentize-js': 'bytecodealliance/ComponentizeJS', js2wasm: 'loopdive/js2',
   moonbit: 'moonbitlang/core', 'go-wasm': 'golang/go', go: 'golang/go', tinygo: 'tinygo-org/tinygo',
   'zig-wasm': 'ziglang/zig', zig: 'ziglang/zig', 'rust-wasm': 'rust-lang/rust', rust: 'rust-lang/rust',
@@ -477,7 +480,7 @@ const SRC_EXT = {
   v8: '.js', deno: '.js', bun: '.js', jsc: '.js', spidermonkey: '.js', graaljs: '.js',
   'porf-native': '.js', scriptc: '.js', tslang: '.js', perry: '.js', tsn: '.js', javy: '.js', jawsm: '.js', shermes: '.js', jz: '.js', 'jz-exact': '.js', 'jz-wasmtime': '.js', 'jz-w2c': '.js', 'jz-w2c2': '.js',
   'qjs-wasi': '.js', 'componentize-qjs': '.js', 'componentize-js': '.js', js2wasm: '.js',
-  as: '.as.ts', tov: '.tov', goose: '.goose', bend: '.bend', 'rust-wasm': '.rs', rust: '.rs', 'c-wasm': '.c', 'c-wasm-fast': '.c', nat: '.c',
+  as: '.as.ts', tov: '.tov', goose: '.goose', bend: '.bend', nish: '.nish.ts', 'rust-wasm': '.rs', rust: '.rs', 'c-wasm': '.c', 'c-wasm-fast': '.c', nat: '.c',
   'go-wasm': '.go', go: '.go', tinygo: '.go', 'zig-wasm': '.zig', zig: '.zig',
   moonbit: '.mbt', wat: '.wat', numpy: '.npy.py',
 }
@@ -540,7 +543,7 @@ const FAMILY = {
   // so "numeric" would wrongly swallow it — this bucket is specifically the float kernels)
   mat4: 'math', poly: 'math', dotprod: 'math', mandelbrot: 'math',
   matmul: 'math', heat: 'math', nbody: 'math', nbodyaos: 'math', lorenz: 'math',
-  particle: 'math', spmv: 'math', bezfit: 'math', quatmul: 'math',
+  particle: 'math', spmv: 'math', bezfit: 'math', quatmul: 'math', spectral: 'math',
   'stdlib-special': 'math', 'stdlib-dists': 'math', 'stdlib-exp': 'math', 'stdlib-gamma': 'math',
   'stdlib-erf': 'math', 'stdlib-pow': 'math', 'stdlib-ddot': 'math',
   threescene: 'math', threeanim: 'math', threecull: 'math', threegeom: 'math',
@@ -568,7 +571,7 @@ const FAMILY = {
   callback: 'alloc', aos: 'alloc', shapes: 'alloc', immutable: 'alloc', entity: 'alloc',
   polytri: 'alloc', fabrik: 'alloc', mapobj: 'alloc', async: 'alloc',
   arraynumeric: 'alloc', arraydowngrade: 'alloc',
-  alloc: 'alloc', closures: 'alloc', mapfilter: 'alloc',
+  alloc: 'alloc', closures: 'alloc', mapfilter: 'alloc', treesum: 'alloc',
 }
 const TAGS = { biquad: 'dsp, f64', fft: 'fft, f64', synth: 'synth, adsr', bytebeat: 'i32, audio',
   mat4: 'simd, f64', poly: 'typed dispatch', bitwise: 'i32', dotprod: 'dot, simd',
@@ -601,7 +604,8 @@ const TAGS = { biquad: 'dsp, f64', fft: 'fft, f64', synth: 'synth, adsr', bytebe
   jsonroundtrip: 'json, round trip', arraynumeric: 'array, numeric', arraydowngrade: 'array, mixed kinds',
   stackvm: 'switch, plain arrays', alloc: 'records, short-lived', quicksort: 'sort, plain array',
   csvparse: 'charCodeAt, parse', nbodyaos: 'f64, records', closures: 'closures, indirect',
-  mapfilter: 'filter, map, reduce', strfind: 'indexOf, slice' }
+  mapfilter: 'filter, map, reduce', strfind: 'indexOf, slice',
+  spectral: 'f64, calls in the loop', treesum: 'tree of classes, recursion' }
 // one-line case description — surfaced as the tag's hover tooltip
 const INSIGHTS = {
   biquad: 'IIR cascade – every sample depends on the previous, SIMD can’t help; raw f64 loop throughput.',
@@ -718,6 +722,8 @@ const INSIGHTS = {
   closures: 'tsn’s closures – 128 adders, counters and accumulators, each holding what it captured, called through arrays three million times: every call indirect, every counter writing its own variable.',
   mapfilter: 'tsn’s array methods – 200,000 records through filter, map and reduce chained, forEach into buckets, then some, every, slice, concat and indexOf: a callback a step, most steps a new array.',
   strfind: 'tsn’s substring search – twelve needles found at every occurrence in a megabyte of text by indexOf, twelve characters sliced at each hit, then startsWith, lastIndexOf, split, toUpperCase and replace.',
+  spectral: 'nish’s spectral norm (the Benchmarks Game’s, Node.js #1) – ten power iterations of a 500×500 matrix whose every entry is a call computing 1 / ((i + j)(i + j + 1) / 2 + i + 1), summed against a Float64Array.',
+  treesum: 'nish’s tree sum – a complete binary tree of a million class instances, each with a number and two children or null, summed by a recursive function and by a method, four passes each a run.',
 }
 // detected visitor engine
 const ENGINE = (() => {

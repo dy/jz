@@ -452,9 +452,11 @@ test('claims: JZ does not lose to pinned Porffor native by case or geomean', () 
 //   time, 11.28× bun's and 1.18× Porffor's, quicksort 1.39× Node's and 1.81× deno's,
 //   closures 1.18× deno's and 1.24× bun's, csvparse 1.87× bun's, alloc 1.06× deno's;
 //   nbodyaos, mapfilter and strfind led every engine. No wasm port contests them.
+// - spectral and treesum, two of nish's benchmark programs (amritk/nish bench/<name>.ts)
+//   added on 2026-12-17 with no reference row yet, each contested by no wasm port.
 // Excluded from the band test, the Porffor floor and the corpus-coverage
 // test until the todo below flips; a case leaves this set the commit it leads.
-const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'async', 'jsonroundtrip', 'stackvm', 'alloc', 'quicksort', 'csvparse', 'nbodyaos', 'closures', 'mapfilter', 'strfind'])
+const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'async', 'jsonroundtrip', 'stackvm', 'alloc', 'quicksort', 'csvparse', 'nbodyaos', 'closures', 'mapfilter', 'strfind', 'spectral', 'treesum'])
 
 // A claimed case answers for jz with a timed, parity-valid row: a failed, wrong or
 // missing JZ row leaves no ratio, and the claims then held without it. Only a case

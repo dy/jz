@@ -13,6 +13,7 @@ bench/<case>/<case>.as.ts   optional AssemblyScript baseline
 bench/<case>/<case>.tov     optional Tov baseline
 bench/<case>/<case>.goose   optional Goose baseline
 bench/<case>/<case>.bend    optional Bend baseline
+bench/<case>/<case>.nish.ts optional nish baseline
 bench/<case>/<case>.npy.py  optional NumPy baseline
 bench/<case>/<case>.wat     optional hand-written WAT baseline
 ```
@@ -188,7 +189,7 @@ JZ leads both wasm ports on eight of the nine color-space kernels, stdlib-ddot,
 fftplan, provenance and gainclass, ties stdlib-exp, and trails on munsell, the three.js
 and pmndrs/math cases and @stdlib's erf, pow and gamma. These are gaps to close, not
 claims: the wasm class's gates (`test/bench.js`, `test/bench-claims.js`) report each one
-red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapstr, mapint, mapobj, async, jsonroundtrip, stackvm, alloc, quicksort, csvparse, nbodyaos, closures, mapfilter and strfind<!-- /fig --> as
+red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapstr, mapint, mapobj, async, jsonroundtrip, stackvm, alloc, quicksort, csvparse, nbodyaos, closures, mapfilter, strfind, spectral and treesum<!-- /fig --> as
 `PENDING_CASES`). The table predates the pass rule (above): it timed each lane's
 first pass, where two port rows ran V8's baseline code for their timed loop, since V8
 replaces a wasm function's code only between calls: in direct runs, Rust → wasm on hsl
@@ -426,6 +427,8 @@ all prep steps to run.
 | [`closures`](closures/closures.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s closures: 128 adders, 128 counters and 128 accumulators, each holding what it captured, called through arrays three million times; every call is indirect and every counter assigns its own captured variable |
 | [`mapfilter`](mapfilter/mapfilter.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s array methods: 200,000 three-field records through `filter`, `map` and `reduce` chained, `forEach` into twelve buckets, a `map` to sort keys scanned for its extremes, then `some`, `every`, `slice`, `concat` and `indexOf` |
 | [`strfind`](strfind/strfind.js) | [tsn](https://github.com/typenoon/tsn/tree/main/bench)'s substring search: twelve needles found at every occurrence in 1.16 MB of text by `indexOf` from the last hit, twelve characters sliced at each, then `startsWith`, `lastIndexOf`, `split`, `toUpperCase` and `replace` once each |
+| [`spectral`](spectral/spectral.js) | [nish](https://github.com/amritk/nish/tree/main/bench)'s spectral norm, the Benchmarks Game's (Node.js #1): ten power iterations over the 500 × 500 corner of an infinite matrix whose every entry is a call computing `1 / ((i + j)(i + j + 1) / 2 + i + 1)` in the inner loop, summed against a `Float64Array` |
+| [`treesum`](treesum/treesum.js) | [nish](https://github.com/amritk/nish/tree/main/bench)'s tree sum: a complete binary tree of 2^20 − 1 class instances, built once, summed by a free function that recurses into `null` and by a method that tests each child before it calls, four passes of each a run |
 | [`immutable`](immutable/immutable.js) | integer particle step in the immutable-update idiom — every step replaces each record with a fresh `{x,y,vx,vy}` (React/Redux-style state); value-semantics natives get it free, a JIT leans on young-gen GC + escape analysis, jz pays a bump allocation per object — the escape-analysis/SROA probe |
 | [`async`](async/async.js) | async request handlers: each awaits a user lookup (an inactive user throws into the handler's `catch`), the user's orders, a price per line and a coupon; batches served with `Promise.all`, a tail served one `await` at a time. Every stage settles at once, so the time is the promise machinery |
 | [`colorconv`](colorconv/colorconv.js) | sRGB → Oklab over an image buffer — EOTF pow → 3×3 → cbrt → 3×3; probe for pow/cbrt intrinsic quality |
@@ -670,6 +673,7 @@ counts so a fast path that stops firing reds CI machine-independently, while
 | `tov` | [Tov](https://github.com/richiemcilroy/Tov): a TypeScript-shaped language compiled through C to a native binary. `tov build <case>.tov -o <bin>` at its default (`-O3`, checked integer overflow), when a matching `.tov` port exists. A ported language like `rust` or `as`, not a JS host: it rejects the unchanged corpus (untyped parameters, no typed arrays, no `Math.imul`). Set `TOV_BIN` to override. |
 | `goose` | [Goose](https://github.com/aardappel/goose), Wouter van Oortmerssen's memory-safe systems language with no heap, compiled to one C file and built natively. `goose build <case>.goose -o <bin>` at its release defaults (`-O2` inlining; the emitted C compiled at `-O2` by the first C compiler it finds, which the run records), when a matching `.goose` port exists. A ported language like `tov` or `rust`. Set `GOOSE_BIN` to override. |
 | `bend` | [Bend](https://github.com/bendlang/bend) 2, Victor Taelin and the Higher Order Company's typed, pure, affine language with proofs, compiled to one C file and built natively. `bend <case>.bend -o <bin>` at its release default (the emitted C compiled by `clang -std=c11 -O3`, with the first clang 14 or newer it finds, which the run records), run as `<bin> +RTS --threads 1 --gpu off -RTS`: one core and no GPU, the flags of Bend's own SEQ-CPU measurements. When a matching `.bend` port exists. A ported language like `goose`. Set `BEND_BIN` to override. |
+| `nish` | [nish](https://github.com/amritk/nish) 0.70.0: a static subset of TypeScript compiled ahead of time to LLVM IR and linked by clang into a native executable, with no garbage collector (values live on the stack or in arenas). `nish <case>.nish.ts --allow-panics --link <bin> --profile speed`, the flags of nish's own benchmark runner: clang `-O3` with LTO and `-ffp-contract=off`, and a check kept at run time wherever the compiler cannot prove an index in range or a signed sum inside its type (its default, `--deny-panics`, refuses such a program). When a matching `.nish.ts` port exists. A ported language like `goose`: it rejects the unchanged corpus, since every parameter needs a type. The harness turns its daily update check off (`NISH_NO_UPDATE_CHECK=1`). Set `NISH_BIN` to override. |
 
 The wasm rivals run with wasm SIMD wherever their toolchain can use it, as jz's own output does: C, Rust and Zig build with `simd128` on (2026-11-03; before, they built for the default target, which has none, so their loops ran scalar beside jz's vectors). Go's `GOARCH=wasm` has no SIMD support, and AssemblyScript emits SIMD only for explicit `v128` code, which the ports do not write, so their rows are unchanged; TinyGo keeps its default target.
 
@@ -855,6 +859,68 @@ port measures closures and a tree walk, not suspension and a job queue. Bend
 is a native contender like Goose: it
 enters no claim, and the chart leaves it out as it leaves out the other native
 ports, while the bench page shows it per case and in the corpus.
+
+Install nish from its [v0.70.0 release](https://github.com/amritk/nish/releases/tag/v0.70.0)
+(CI checks the Linux archive against the SHA-256 the release's `SHA256SUMS` lists)
+and put its `bin/nish` on PATH or set `NISH_BIN`. It finds its link script and C
+runtime beside the binary, so it runs where it unpacks. Its links need clang,
+and on Linux lld, which carries the LTO there. The run records `nish --version`
+and the C compiler the link takes (`$CC`, then `clang`): `nish 0.70.0, C compiler
+Homebrew clang version 19.1.6` on an Apple M4 Max. The flags are the ones nish's
+own benchmark runner passes (`bench/compiler.mjs` in its repository: "a
+benchmark is a harness that may panic on purpose"); the harness adds none.
+
+The 59 ports share `_lib/bench.nish.ts` and were written for this benchmark
+from each case's JavaScript: the same algorithm, input generation, iteration
+counts and checksum, the JS as written wherever nish takes it with types, and
+each departure named in the port's header. They cover the 57 cases
+AssemblyScript, the other TypeScript-shaped port, has a port of, and nish's
+own `spectral` and `treesum`. nish checks signed overflow, so JS's 32-bit
+wrapping (`Math.imul`, `(a + b) | 0`) is `wrappingMul`, `wrappingAdd` and
+`wrappingSub`, and a XorShift state that is only shifted and masked is a
+`u32`. A nish closure captures no mutable state, so a generator closure
+(`rnd`, `next`) is a class with a method; a module constant is a number, a
+boolean or a string, so a table the JS keeps at module scope is built in
+`main` and passed down (`dispatch`, `strbuild`, `synth`); an index is a plain
+expression, so `stream[w++] = x` is a store and then `w++`. An array of class
+or interface instances is one inline block: `immutable` writes each fresh
+record into its slot, where the JS allocates an object per particle per step,
+and `shapes` is a union of eight interfaces tagged by an enum. A function
+value is an `i32` tag, and a call through one goes to a generated `switch`
+over every function of its signature, so `dispatch` times that switch; a
+function passed straight to a parameter (`callback`'s `map` arrow) is
+compiled as a copy of its own, with no call through a value. `arraydowngrade`
+keeps each value as one of three tagged records in a union, every number
+boxed in a cell of its own, as the AssemblyScript port does. `wordcount`'s
+object with computed keys is a `Map<string, i32>`, as in the AssemblyScript
+port; `mapstr` walks `keys()` and calls `get`, since a nish `Map` has no entry
+iteration, and `setops` fills each copy by `add`, since nish has no
+`new Set(xs)`. nish has no garbage collector and no free: what a pass keeps
+stays until `main` returns, so the peak memory of `mapint`, `mapobj` and
+`setops` (37.9, 33.3 and 26.6 MB in one run) holds every pass's allocation.
+
+The other 57 cases have no port yet: the eight of tsn's suite, which no
+language has a port of, and 49 whose ports elsewhere are C, Rust or Goose
+(the color-space kernels, three.js's and pmndrs/math's, @stdlib's, the JSON
+cases, the audio decoders and filters, `async`, `fftplan`, `polytri`,
+`provenance`, `worley`, and the programs `jessie`, `jz`, `watr` and
+`webaudio`). nish is a native contender like Goose and Bend: it enters no
+claim, and the chart leaves it out as it leaves out the other native ports,
+while the bench page shows it per case and in the corpus.
+
+nish also links a WASI command module (`--profile wasi`), a wasm rival that
+no lane runs yet and the wasm class (`CLAIM_RIVALS`, `bench/claims.mjs`) does
+not hold. One unpaired probe (2026-12-17, an Apple M4 Max at load 20 to 30,
+not reference evidence) built each port's IR through nish's link script at
+`--profile wasi --opt speed --cpu simd128` against wasi-sdk 24's sysroot and
+ran it in node's V8 by the pass rule, with argv[0] set: given an empty argv,
+as `_lib/run-wasi.mjs` starts every rival, the module exits with status 71
+before `main`. Four ports trap (`unreachable`) before they print, four of
+the five that use nish's `Map` or `Set` (`mapint`, `mapstr`, `setops`,
+`wordcount`; `mapobj` runs); the other 55 answered their reference checksums. Over those
+55, JZ's time is 0.58 of the module's by geomean; it trails on `treesum`
+(24.1 ms against 17.2), and `gainclass`, `tokenizer`, `immutable` and
+`delayline`, each under 0.6 ms a run, read 1.05 to 1.14 in that one probe.
 
 Install the pinned Perry compiler with `npm install -g @perryts/perry@0.5.1665`,
 then run `node bench/bench.mjs --targets=perry`. CI uses the same package.
@@ -1761,6 +1827,71 @@ by key, where `vm` reads typed arrays. JZ's wasm is 2.0 to 16.8 kB a case agains
 (`test/bench-claims.js`) until a reference run stores them; a case leaves it at the
 run it leads.
 
+
+### nish's suite: a call per matrix entry and a tree of classes
+
+Two cases come from [nish's benchmark suite](https://github.com/amritk/nish/tree/main/bench)
+(amritk/nish at v0.70.0, MIT): nine programs, each written in nish, C, Go and Rust with
+the same data layout and expression order, which nish times as whole processes. The two
+whose inner loop no case here had:
+
+| case | nish's program | a run here | nish's run |
+| --- | --- | --- | --- |
+| `spectral` | `bench/spectral.ts` | n = 500, ten power iterations | n = 3,000 |
+| `treesum` | `bench/treesum.ts` | 4 passes of each walk over 2^20 − 1 nodes | 60 passes |
+
+`spectral` is the program nish's adapts, the Benchmarks Game's spectral-norm Node.js #1
+(Ian Osgood, modified by Isaac Gouy; revised BSD), as the Game wrote it: every matrix
+entry is a call computing `1 / ((i + j)(i + j + 1) / 2 + i + 1)` in the inner loop,
+summed against a `Float64Array`. Its sums are of fractions, and JZ at the speed tier
+adds them in another order (README, "Float results at 'speed'"), which moves their last
+bits, so the checksum hashes each run's norm and every value of `u` at single
+precision (`checksumF64Near`). As a check of the transcription, n = 100 gives
+1.274219991, the Game's output for that size. `treesum` is nish's program written as
+JavaScript: the same complete tree of class instances built in the same order, a free
+function that recurses into `null` and a method that tests each child before it calls,
+and the same fold of each pass's sum. The tree is built once, before the warm-up; each
+pass first sets the root's value to the pass number, so no pass repeats the one before.
+
+The seven not taken:
+
+- `fib` (fib(40)): `nqueens` is the corpus's recursion, as for tsn's `fib`.
+- `nbody`, seven `f64` fields of a class in an array: the shape of `nbodyaos`, tsn's
+  n-body.
+- `sieve` and `strbuild`: the corpus's `sieve` and `strbuild`.
+- `vec3`, a `Vec3` class's methods called in a tight loop with no allocation: three.js's
+  `Vector3` in small, whose methods `threecull` and `threegeom` chain in their loops.
+- `result`: how nish passes its own `Result<number, number>` by value, a type JS does
+  not have.
+- `math`, ten loops each over one builtin (`Math.atan2`, `tan`, `hypot`, `sign` on an
+  integer and on a float, `imul`, `round`, `min`, `max`, an f32 bit cast), a sixteenth
+  of the inputs NaN, ±0, ±Infinity or a rounding edge, is the one left open: no case
+  times `Math.tan`, nor `sign`, `min` and `max` at those edges. A case of it needs a
+  checksum every lane answers alike, which its fold of each result at single precision
+  aims at and this addition did not test.
+
+Both cases have nish ports, the nish lane's only cases with no port in another language;
+no wasm port contests them, so the wasm class has no rival on the two.
+
+A local measurement (2026-12-17, Apple M4 Max, load average 20 to 35 from other work;
+node 25.9, deno 2.9.8, bun 1.3.14, jsvu's jsc shell, tsn 0.5.1 and nish 0.70.0 through
+Homebrew clang 19.1.6, Porffor alpha 19;
+`node bench/bench.mjs --cases=spectral,treesum
+--targets=jz,v8,deno,bun,jsc,tsn,porf-native,nish --paired=4`) is not reference
+evidence. Every lane answered both reference checksums. Columns are JZ's time over each
+lane's, the median of the paired rounds (below 1, JZ leads):
+
+| case | JZ | ÷ Node | ÷ Deno | ÷ Bun | ÷ JSC | ÷ tsn | ÷ Porffor | ÷ nish |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `spectral` | 7.47 ms | 0.17 | 0.24 | 0.88 | 0.87 | 0.51 | 0.15 | 1.13 |
+| `treesum` | 24.5 ms | 0.82 | 0.69 | 1.15 | 1.11 | 1.08 | 0.28 | 2.18 |
+
+JZ leads every engine, tsn and Porffor on `spectral`, and trails nish's native binary by
+13%. On `treesum` it leads Node, Deno and Porffor and trails Bun (1.15), the jsc shell
+(1.11), tsn (1.08) and nish's binary, which takes 0.46 of JZ's time; nish's WASI build
+of the same port, in node's V8, took 17.2 ms against JZ's 24.1 in the unpaired probe
+above. Both cases are in `PENDING_CASES` (`test/bench-claims.js`) until a reference run
+stores them.
 
 ### watr — WAT-to-wasm compiler on small corpus
 

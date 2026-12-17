@@ -28,7 +28,7 @@ const BENCH_DIR = dirname(fileURLToPath(import.meta.url))
  *  the same rivals). jz-w2c answers the native-lowering bands. */
 export const CLAIM_LANES = ['jz', 'jz-exact', ...CLAIM_RIVALS, ...FAST_RIVALS, 'porf-native', ...JIT_RIVALS, 'jz-w2c']
 /** Every lane CI installs: the claim lanes, then the references the page and chart show. */
-export const LANES = [...CLAIM_LANES, 'nat', 'moonbit', 'rust', 'zig', 'go', 'goose', 'bend', 'perry', 'scriptc', 'tslang', 'tsn',
+export const LANES = [...CLAIM_LANES, 'nat', 'moonbit', 'rust', 'zig', 'go', 'goose', 'bend', 'nish', 'perry', 'scriptc', 'tslang', 'tsn',
   'shermes', 'js2wasm', 'qjs-wasi', 'componentize-qjs', 'componentize-js', 'jz-wasmtime', 'wat', 'numpy']
 /** ci: every lane timed once (the CI runner view, results-ci.json). reference: the
  *  claim lanes in 6 paired rounds, every other lane once (results.json, gated). */

@@ -467,7 +467,7 @@ How the data is held should not change the cost of a loop over it: an array made
 by pushes, a fill, `Array.from`, `map` or a spread, held in a module constant, a
 binding an init call sets, a parameter, a field or a closure. `test/data-forms.js`
 compiles each combination, for arrays, records and keyed collections, and holds
-every cell to the best form of its kernel. <!-- fig:forms-short -->546<!-- /fig --> cells are listed short of it
+every cell to the best form of its kernel. <!-- fig:forms-short -->542<!-- /fig --> cells are listed short of it
 today (`test/data-forms.json`), <!-- fig:forms-calls -->69<!-- /fig --> of them by a call inside the loop that
 the best form does not make: <!-- fig:forms-seq-calls -->0<!-- /fig --> over an array of numbers, the rest over
 records and keyed collections.
@@ -510,6 +510,7 @@ records and keyed collections.
 - **[Tov](https://github.com/richiemcilroy/Tov)** is a TypeScript-shaped language compiled through C to native binaries. It rejects untyped JS (no `any`, typed arrays or `Math.imul`), so the benchmarks run it like AssemblyScript, on hand-ported cases.
 - **[Goose](https://github.com/aardappel/goose)**, Wouter van Oortmerssen's memory-safe systems language, has no heap: every dynamic value lives inline on bump-allocated data stacks the compiler assigns, and a program compiles to one C file. Its source is not JavaScript, so the benchmarks run it like Tov, on hand-ported cases, as a native contender.
 - **[Bend](https://github.com/bendlang/bend)** 2, by Victor Taelin and the Higher Order Company, is a typed, pure, affine language with proofs: its checker requires every function to terminate, and a program compiles to one C file that runs on CPU cores or a GPU. Its source is not JavaScript, so the benchmarks run it like Goose, on hand-ported cases, as a native contender on one core.
+- **[nish](https://github.com/amritk/nish)** compiles a static subset of TypeScript through LLVM to native executables or WASI modules, with no garbage collector (values live on the stack or in arenas) and checked indexing and signed overflow. It refuses untyped parameters, so the benchmarks run its native output like Goose, on hand-ported cases, as a native contender; its wasm runs in no lane yet.
 - **[AssemblyScript](https://github.com/AssemblyScript/assemblyscript)** produces lean WASM from a TypeScript dialect with WASM types (`i32`, `f64`, …); its source is not JavaScript that runs as is. JZ's source is plain JavaScript that runs unchanged in any engine.
 - **Rust, C, Zig, Go, and MoonBit** compiled to wasm run behind JZ by geomean on
   the corpus: rustc, clang and zig about 2×, Go and MoonBit over 4×. As native

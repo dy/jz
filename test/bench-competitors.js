@@ -327,6 +327,68 @@ fs.chmodSync(out, 0o755)
   }
 })
 
+test('nish bench: ported source only, its own benchmark flags, resolved path, no update check, cached build, parity and failures', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jz nish '))
+  try {
+    const tools = join(dir, 'tools'), bin = join(tools, 'nish'), clang = join(tools, 'clang')
+    const mode = join(dir, 'mode'), builds = join(dir, 'builds'), json = join(dir, 'results.json')
+    mkdirSync(tools)
+    writeFileSync(mode, 'ok')
+    // Stand-in compiler: its version follows the mode, so each mode is a new identity;
+    // it links only the case's own port, with the flags of nish's own benchmarks, and
+    // answers nothing when its update check is on.
+    writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs'), args = process.argv.slice(2)
+const mode = fs.readFileSync(${JSON.stringify(mode)}, 'utf8')
+if (process.env.NISH_NO_UPDATE_CHECK !== '1') process.exit(5)
+if (args[0] === '--version') { console.log('nish 0.70.0-' + mode); process.exit(0) }
+const port = ${JSON.stringify(join(ROOT, 'bench/mandelbrot/mandelbrot.nish.ts'))}
+if (args.join(' ') !== [port, '--allow-panics', '--link', args[3], '--profile', 'speed'].join(' ')) process.exit(2)
+fs.appendFileSync(${JSON.stringify(builds)}, 'x')
+if (mode === 'fail') { console.error('mandelbrot.nish.ts:31:9: error: fixture'); process.exit(1) }
+const cs = mode === 'wrong' ? 1 : 3520419621
+fs.writeFileSync(args[3], '#!/bin/sh\\necho median_us=10 checksum=' + cs + ' samples=65536 stages=256 runs=21\\n')
+fs.chmodSync(args[3], 0o755)
+`)
+    // The C compiler its link hands the IR to: $CC, else clang.
+    writeFileSync(clang, '#!/bin/sh\necho "Ubuntu clang version 18.1.3 (1ubuntu1)"\n')
+    chmodSync(bin, 0o755)
+    chmodSync(clang, 0o755)
+    const env = { ...process.env, PATH: `${tools}:${process.env.PATH}`, JZ_BENCH_BUILD_DIR: join(dir, 'build'), JZ_BENCH_WEB_DIR: join(dir, 'web') }
+    delete env.CC
+    delete env.JZ_BENCH_REBUILD
+    delete env.NISH_NO_UPDATE_CHECK
+    // By its bare name, as PATH finds it: the release finds its link script beside the path it was invoked by.
+    const run = (compiler = 'nish') => execFileSync(process.execPath, [
+      join(ROOT, 'bench/bench.mjs'), '--targets=nish', '--cases=mandelbrot,json', '--no-web', `--json=${json}`,
+    ], { cwd: ROOT, encoding: 'utf8', env: { ...env, NISH_BIN: compiler } })
+    const read = () => JSON.parse(readFileSync(json, 'utf8'))
+    const built = () => existsSync(builds) ? readFileSync(builds, 'utf8').length : 0
+    ok(run().includes('[skip] nish'), 'a case without a .nish.ts port is skipped')
+    const r = read()
+    is(r.cases.mandelbrot.targets.nish.parity, 'ok', 'port checksum matches the corpus oracle')
+    ok(r.cases.mandelbrot.targets.nish.bytes > 0, 'artifact size is recorded')
+    is(r.cases.json?.targets.nish, undefined, 'unported case has no row')
+    is(r.meta.versions.nish, 'nish 0.70.0-ok, C compiler Ubuntu clang version 18.1.3 (1ubuntu1)', 'version names the release and the C compiler its link uses')
+    ok(r.meta.invocations.nish.startsWith('nish <case>.nish.ts --allow-panics --link'), 'invocation is recorded')
+    is(built(), 1, 'one build')
+    run()
+    is(built(), 1, 'the same compiler reuses its artifact')
+    writeFileSync(mode, 'wrong')
+    run()
+    is(built(), 2, 'another compiler identity rebuilds')
+    is(read().cases.mandelbrot.targets.nish.parity, 'DIFF', 'wrong answer is labeled')
+    writeFileSync(mode, 'fail')
+    run()
+    const failed = read().cases.mandelbrot.targets.nish
+    is(failed.status, 'fail', 'rejected port records a failure')
+    ok(/error: fixture/.test(failed.reason), 'the compiler diagnostic is kept: ' + failed.reason)
+    ok(run(join(dir, 'missing')).includes('[skip] nish'), 'missing compiler skips')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('bend bench: ported source only, release and clang identity, one core, cached build, parity and failures', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jz bend '))
   try {

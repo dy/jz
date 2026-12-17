@@ -111,6 +111,12 @@ const GOOSE_BIN = process.env.GOOSE_BIN || 'goose'
 // `bend <file> -o <bin>` compiles to one C file and builds with clang. The
 // release archive unpacks to bend/bin/bend (https://github.com/bendlang/bend/releases).
 const BEND_BIN = process.env.BEND_BIN || 'bend'
+// nish (amritk/nish): a static subset of TypeScript compiled to LLVM IR, linked by
+// clang. The release archive unpacks to nish-<version>-<platform>/bin/nish
+// (https://github.com/amritk/nish/releases), which finds the scripts/build.sh and
+// runtime/ its `--link` uses from the directory it was invoked by: the lane calls it
+// by its resolved path, never by a bare name.
+const NISH_BIN = process.env.NISH_BIN || 'nish'
 const GRAALJS_BIN = process.env.GRAALJS_BIN || 'graaljs'
 const SPIDERMONKEY_BIN = process.env.SPIDERMONKEY_BIN || ''
 const JSC_BIN = process.env.JSC_BIN || ''
@@ -200,6 +206,8 @@ const CASE_NAMES = {
   closures: 'closure calls through arrays',
   mapfilter: 'array methods over records',
   strfind: 'substring search and slices',
+  spectral: 'spectral norm, entries computed by a call',
+  treesum: 'recursive sums over a tree of class nodes',
   async: 'async request handlers (await + Promise.all)',
   colorconv: 'sRGB → Oklab batch',
   colorlch: 'sRGB → OkLCh (fused)',
@@ -420,6 +428,16 @@ const tsnIdentity = () => _tsnIdentity ??= (() => {
   const ccVersion = spawnSync(cc, ['--version'], { encoding: 'utf8', env: sdkEnv }).stdout?.trim().split('\n')[0]
   return [version, ccVersion && `C compiler ${ccVersion}`].filter(Boolean).join(', ')
 })()
+// nish identity: `nish --version` names the release. Its `--link` hands the IR and
+// its runtime's C to $CC, else clang (scripts/build.sh), so the run records that
+// compiler by the same rule.
+let _nishIdentity
+const nishIdentity = () => _nishIdentity ??= (() => {
+  const version = spawnSync(whichPath(NISH_BIN), ['--version'], { encoding: 'utf8', env: nishEnv }).stdout?.trim().split('\n')[0]
+  if (!version) return null
+  const ccVersion = spawnSync(process.env.CC?.trim() || 'clang', ['--version'], { encoding: 'utf8', env: sdkEnv }).stdout?.trim().split('\n')[0]
+  return [version, ccVersion && `C compiler ${ccVersion}`].filter(Boolean).join(', ')
+})()
 // The compilers behind the rust, zig, go and tinygo lanes and their wasm twins
 // (c-wasm is `zig cc`, the clang that zig release bundles; `zig cc --version`
 // would name it and leaves an empty a.o where it runs): what each says it is,
@@ -487,6 +505,7 @@ const discoverCases = () => readdirSync(CASES_DIR, { withFileTypes: true })
       tov: existsSync(join(dir, `${d.name}.tov`)) ? join(dir, `${d.name}.tov`) : null,
       goose: existsSync(join(dir, `${d.name}.goose`)) ? join(dir, `${d.name}.goose`) : null,
       bend: existsSync(join(dir, `${d.name}.bend`)) ? join(dir, `${d.name}.bend`) : null,
+      nish: existsSync(join(dir, `${d.name}.nish.ts`)) ? join(dir, `${d.name}.nish.ts`) : null,
       npy: existsSync(join(dir, `${d.name}.npy.py`)) ? join(dir, `${d.name}.npy.py`) : null,
       wat: existsSync(join(dir, `${d.name}.wat`)) ? join(dir, `${d.name}.wat`) : null,
       watRun: existsSync(join(dir, 'run-wat.mjs')) ? join(dir, 'run-wat.mjs') : null,
@@ -686,7 +705,7 @@ const tryRun = (id, c, prep, argv, opts = {}) => {
     const key = `${id}:${c.id}`
     if (prep && !(PAIRED_REUSE && pairedBuilt.has(key))) {
       const stamp = join(caseBuild(c), `.prep-${id}`)
-      const identity = { 'porf-native': porfIdentity, goose: gooseIdentity, bend: bendIdentity,
+      const identity = { 'porf-native': porfIdentity, goose: gooseIdentity, bend: bendIdentity, nish: nishIdentity,
         rust: rustIdentity, 'rust-wasm': rustIdentity, zig: zigIdentity, 'zig-wasm': zigIdentity, 'c-wasm': zigIdentity, 'c-wasm-fast': zigIdentity,
         go: goIdentity, 'go-wasm': goIdentity, tinygo: tinygoIdentity }[id]?.() || ''
       const cacheable = !process.env.JZ_BENCH_REBUILD && !id.startsWith('jz') &&
@@ -779,6 +798,7 @@ const tsnBinPath = c => join(caseBuild(c), `${c.id}-tsn`)
 const tovBinPath = c => join(caseBuild(c), `${c.id}-tov`)
 const gooseBinPath = c => join(caseBuild(c), `${c.id}-goose`)
 const bendBinPath = c => join(caseBuild(c), `${c.id}-bend`)
+const nishBinPath = c => join(caseBuild(c), `${c.id}-nish`)
 const rustPath = c => join(caseBuild(c), `${c.id}-rust`)
 const goPath = c => join(caseBuild(c), `${c.id}-go`)
 const zigPath = c => join(caseBuild(c), `${c.id}-zig`)
@@ -1098,6 +1118,9 @@ const tsnEnv = { ...sdkEnv, TSN_NO_TELEMETRY: '1', TSN_CACHE_DIR: process.env.TS
 // goose build keeps its intermediates (the runtime object per C compiler, each
 // program's C) under GOOSE_HOME: the bench build directory unless the user set one.
 const gooseEnv = { ...sdkEnv, GOOSE_HOME: process.env.GOOSE_HOME || build('goose-home') }
+// A compile on a terminal asks GitHub for a newer nish release once a day unless told
+// not to (its INSTALL.md); a bench run asks nothing of the network.
+const nishEnv = { ...sdkEnv, NISH_NO_UPDATE_CHECK: '1' }
 
 const targets = {
   nat: {
@@ -1323,6 +1346,23 @@ const targets = {
         cwd: BENCH_DIR, stdio: 'pipe', env: sdkEnv, timeout: 120_000, killSignal: 'SIGKILL',
       })
     }, [bendBinPath(c), '+RTS', '--threads', '1', '--gpu', 'off', '-RTS']),
+  },
+  // nish is a ported language like Goose: it rejects the unchanged corpus (every
+  // parameter needs a type). Cases with a `<case>.nish.ts` port (shared
+  // _lib/bench.nish.ts) build with the flags of nish's own benchmark runner
+  // (bench/run.mjs and bench/compiler.mjs in its repository): `--profile speed`,
+  // clang -O3 with LTO, and `--allow-panics`, which keeps a check where the
+  // compiler cannot prove an index in range or a signed sum in i32 instead of
+  // refusing the program. The prep cache is keyed by nishIdentity.
+  nish: {
+    name: 'nish → native (LLVM)',
+    available: c => !!c.nish && has(NISH_BIN),
+    bin: nishBinPath,
+    run: c => tryRun('nish', c, () => {
+      execFileSync(whichPath(NISH_BIN), [c.nish, '--allow-panics', '--link', nishBinPath(c), '--profile', 'speed'], {
+        cwd: BENCH_DIR, stdio: 'pipe', env: nishEnv, timeout: 120_000, killSignal: 'SIGKILL',
+      })
+    }, [nishBinPath(c)]),
   },
   graaljs: {
     name: 'GraalJS',
@@ -1600,6 +1640,7 @@ const TARGET_CMDS = {
   tov: 'tov build <case>.tov -o <case>-tov (default -O3, checked integer overflow; C via clang -ffp-contract=off) → run binary',
   goose: 'goose build <case>.goose -o <case>-goose (release defaults: -O2 inlining, the emitted C built at -O2 by the C compiler goose finds) → run binary',
   bend: 'bend <case>.bend -o <case>-bend (release default: the emitted C built by clang -std=c11 -O3) → <case>-bend +RTS --threads 1 --gpu off -RTS (one core, no GPU)',
+  nish: 'nish <case>.nish.ts --allow-panics --link <case>-nish --profile speed (the flags of nish\'s own benchmarks: clang -O3 -flto, a check kept where a range is not proven) → run binary',
   'jz-base': 'the same builds by the checkout at JZ_BASE_ROOT, of its copy of the case (meta.base) → node (V8 wasm)',
   'jz-wasmtime': 'jz --host wasi -O3 <case>.js → wasmtime --invoke main',
   'jz-w2c': 'jz --host wasi -O3 --no-tail-call → wasm2c → native postprocess → clang -O3 -mcpu/-march=native -flto -mllvm -min-jump-table-entries=13 (x86: -mllvm -x86-cmov-converter=false)',
@@ -1844,6 +1885,9 @@ const REFERENCE_CHECKSUMS = {
   // tsn's own program prints under node at the case's size, folded as the case folds it
   stackvm: 2643331202, alloc: 4049166284, quicksort: 3305498194, csvparse: 3887510164,
   nbodyaos: 517775882, closures: 649551143, mapfilter: 4048899838, strfind: 411205113,
+  // two of nish's benchmark programs (amritk/nish bench/<name>.ts at 0.70.0): node 25,
+  // deno, bun, the jsc shell and jz agree on each, spectral at single precision
+  spectral: 1590348307, treesum: 557937103,
 }
 // The self-compile case checksums the bytes the compiler under test emits, so
 // every codegen change moves its answer and no stored checksum can be its
@@ -2302,6 +2346,7 @@ if (JSON_PATH) {
       tov: has(TOV_BIN) && tovIdentity(),
       goose: has(GOOSE_BIN) && gooseIdentity(),
       bend: has(BEND_BIN) && bendIdentity(),
+      nish: has(NISH_BIN) && nishIdentity(),
       rust: rustIdentity(),
       zig: zigIdentity(),
       go: goIdentity(),
