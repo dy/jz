@@ -20,6 +20,7 @@ import { ctx, reset, initWarnings, optFlagsOf, warn } from './ctx.js'
 import { clearDollar } from './ir.js'
 import { resolveOptimize } from './optimize/index.js'
 import { resetNameUids } from 'watr/optimize'
+import { checkpointWalks } from './optimize/int-range.js'
 
 /**
  * TargetProfile: the output target's compile-policy, named and frozen
@@ -268,6 +269,8 @@ export function beginSession({ emitter, globals, hooks, source, optimize, warnin
   // watr's generated-name counters (inline/outline/…): per-compile, else warm
   // recompiles emit history-dependent WAT text (__inl5 → __inl15).
   resetNameUids()
+  // the interval solve's phase checkpoint, the kernel's alone, installed after this (scripts/self.js)
+  checkpointWalks(null)
   if (source !== undefined) { ctx.error.src = source; ctx.error.parts = null }
   initWarnings(warnings ?? null)
   if (alloc === false) ctx.transform.alloc = false

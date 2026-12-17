@@ -416,8 +416,23 @@ export const quotientOf = n => {
  * what the loop writes, and nothing of the arrays the function makes (a load the walk
  * meets before a store of a later round would not see it): no fixpoint, the facts a
  * reader that runs where the integer narrowing does not can afford.
+ *
+ * Hosted, the solve runs through the kernel's phase checkpoint (`checkpointWalks`): what its
+ * walks made that its result does not hold goes when it returns.
  */
 export function intRanges(fn, bodyStart, assume = null, regions = null, numeric = false, words = false, census = true, once = false) {
+  const solve = () => walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once)
+  return checkpoint ? checkpoint(solve) : solve()
+}
+// The compiler built by itself frees nothing within a compile but what a phase checkpoint
+// releases (scripts/self.js checkpointPhase), which the kernel installs here: a solve's walks
+// allocate many times what it returns, and rfft's compile at the speed tier, its loops
+// specialized, ran out of its 4 GiB address space holding them, where it takes 783 MiB
+// without. Natively none: each session starts without one (session.js beginSession), and
+// the kernel installs it after.
+let checkpoint = null
+export const checkpointWalks = (phase) => { checkpoint = phase }
+function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once) {
   const types = new Map(), params = new Set()
   for (let i = 2; i < bodyStart; i++) {
     const d = fn[i]

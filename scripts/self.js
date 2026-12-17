@@ -28,6 +28,7 @@ import { configureFixedMemory, verifyFixedEmitted, verifyFixedMemory } from '../
 
 import { emitter, emissionHooks } from '../src/compile/emit.js'
 import { watrTail } from '../src/optimize/watr-tail.js'
+import { checkpointWalks } from '../src/optimize/int-range.js'
 import { T, resetTape, fromWat, toWat, tapeColumns, tapeState, restoreTape } from '../src/ir/tape.js'
 import { linkPasses } from '../src/link/index.js'
 import { resetMarks, recordPhase, recordVerdict, openPhase, closePhase, markStage, markTape, countCheckpoint, countDecline, STAGE_FRONT, STAGE_EMIT, STAGE_OPTIMIZE, STAGE_CHECKPOINT } from './phase-marks.js'
@@ -68,6 +69,7 @@ function setupSelf(strict, optJSON, modulesJSON, host, buildJSON) {
   ctx.transform.parse = parse    // module bundling (prepareModule) parses imported sources — same injection native does
   ctx.transform.phaseCheckpoint = checkpointPhase   // a phase's result alone kept past its arena growth (below)
   ctx.transform.phaseEach = phaseEach   // a loop of phases, each ending at a budget of growth (below)
+  checkpointWalks(checkpointPhase)   // an interval solve keeps its result alone (optimize/int-range.js)
   // Bundled-module sources (the native opts.modules channel): one JSON dict
   // over the wasm ABI — prepare's import resolution reads importSources the
   // same way native does.

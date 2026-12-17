@@ -967,11 +967,17 @@ export function specializeLoops(fn, left = null) {
       // (optimize/rotate-loops.js). The plan is taken without the tests to tell them, and a copy whose
       // test serves nothing is built again without it (and without its way back, where it left nowhere
       // else).
+      // (a test whose counter the plan holds in no word drops whatever the plan without it says: that
+      // plan is taken only where it tells a test, every solve's memory kept to the compile's end when
+      // hosted; and a copy built for its tests alone, none of which stays, is the loop as written)
       const tested = plan ? built.filter(b => b.heads.length) : []
       if (tested.length) {
-        const off = tested.map(b => { const at = b.heads.map(h => b.heads[0].list.indexOf(h.node)); for (let k = at.length - 1; k >= 0; k--) b.heads[k].list.splice(at[k], 1); return at })
-        const without = integerPlan(fn, assume, everyLoop())
-        tested.forEach((b, j) => b.heads.forEach((h, k) => h.list.splice(off[j][k], 0, h.node)))
+        let without = null
+        if (tested.some(b => b.heads.some(h => plan.N.get(h.own) === 'i32'))) {
+          const off = tested.map(b => { const at = b.heads.map(h => b.heads[0].list.indexOf(h.node)); for (let k = at.length - 1; k >= 0; k--) b.heads[k].list.splice(at[k], 1); return at })
+          without = integerPlan(fn, assume, everyLoop())
+          tested.forEach((b, j) => b.heads.forEach((h, k) => h.list.splice(off[j][k], 0, h.node)))
+        }
         const drop = new Map()
         for (const b of tested) for (const h of b.heads) if (without?.N.has(h.own) || plan.N.get(h.own) !== 'i32') (drop.get(b) ?? drop.set(b, new Set(b.untested)).get(b)).add(h.name)
         if (drop.size) {
@@ -979,6 +985,7 @@ export function specializeLoops(fn, left = null) {
           for (const [b, untested] of drop) {
             const k = built.indexOf(b), at = fn.indexOf(b.decls[0])
             undo(b)
+            if (b.bare && b.heads.every(h => untested.has(h.name))) { built.splice(k, 1); continue }
             let again = build(b.r, plan0, alive, b.byMark, untested)
             if (again?.alone) { undo(again); again = build(b.r, plan0, alive, false, untested) }
             if (!again) { built.splice(k, 1); continue }
