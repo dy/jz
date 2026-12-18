@@ -3,7 +3,7 @@ import test from 'tst'
 import { is, ok, almost, throws } from 'tst/assert.js'
 import { i64ToF64, instantiate, codecOf } from '../interop.js'
 import { onWasi, onKernel, adaptI64, levels, belowOpt, ownedLevels } from './_matrix.js'
-import { oracle, funcWat, jz, compile } from './util.js'
+import { oracle, agree, funcWat, jz, compile } from './util.js'
 import { bounded } from './_bounded.js'
 import { readFileSync } from 'node:fs'
 
@@ -1277,6 +1277,32 @@ test('host array handles: a fresh result\'s arrays keep their element proofs, a 
     const r = jz('let last=null;export const make=()=>{const o={a:[1,2]};last=o;return o};export const value=()=>last.a[0]+1', { optimize })
     r.memory.write(r.instance.exports.make(), { a: ['late'] })
     is(r.exports.value(), 'late1', 'an object a module binding keeps opens its arrays')
+  }
+})
+
+// Joined with a module's array, a fresh one shares its cell, which opens as the
+// host holds the module's between calls; the call still building the fresh one
+// reads only what it stored there. A read of the module's array stays open.
+test('host array handles: an array its call is still building keeps its proofs beside a retained one', () => {
+  const src = `function frame(n) {
+    const ch = Array.from({ length: 2 }, () => new Float32Array(n))
+    for (let c = 0; c < 2; c++) { const x = ch[c]; for (let i = 0; i < n; i++) x[i] = i / n + c }
+    return ch
+  }
+  const EMPTY = [new Float32Array(1)]
+  const decode = (n) => n ? frame(n) : EMPTY
+  export const main = (n) => decode(n)
+  export const empty = () => EMPTY
+  export const first = () => decode(0)[0]
+  export const sum = (n) => { const d = decode(n); let s = 0; for (let c = 0; c < d.length; c++) for (let i = 0; i < d[c].length; i++) s += d[c][i]; return s }`
+  ok(!/call \$__arr_typed_obj_set_idx/.test(compile(src, { wat: true })), 'the channel stores are typed')
+  for (const n of [0, 1, 4, 7]) agree(src, 'sum', [n])
+  for (const optimize of levels(0, 2, 3)) {
+    const m = jz(src, { optimize })
+    is([...m.exports.main(4)[1]], [1, 1.25, 1.5, 1.75], `O${optimize}: a built channel`)
+    m.memory.write(m.instance.exports.empty(), ['late'])
+    is(m.exports.first(), 'late', `O${optimize}: the module's array reads what the host wrote`)
+    is(m.exports.sum(2), oracle(src).sum(2), `O${optimize}: a later call builds its own`)
   }
 })
 
