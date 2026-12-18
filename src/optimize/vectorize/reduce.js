@@ -4,7 +4,7 @@ import { byCounter } from '../address.js'
 import { isProfitable, liftWeight } from './cost-model.js'
 import { matchCanonBlock, matchCanonSelect, matchIntMinMaxReduce, normTee } from './idioms.js'
 import { CONVERT_LANES, LANE_INFO, LOAD_OPS, MINMAX_CVT, MINMAX_WIDEN, NARROW_LANES, PPC_CALL2, REDUCE_CANON, REDUCE_OP_LOOKUP, STORE_OPS, WIDEN_LOADS } from './lane-tables.js'
-import { deadTee, liftCtx, liftExprV, liftFail, refusedFor, vecState } from './lift.js'
+import { deadTee, laneReadable, liftCtx, liftExprV, liftFail, refusedFor, vecState } from './lift.js'
 import { isArr } from './node-utils.js'
 import { PURE } from './hoist-splats.js'
 import { simdLoop, simdBound, stripOpen } from './scaffold.js'
@@ -96,6 +96,8 @@ const inlineLaneTees = (stmt, outsideReads, teed) => {
 // operands of the term lift as they do. The reduction holds no store, so the order of its reads
 // is no one's to see, and its trips are the loop's. Float sums and products only: their lanes
 // break the chain of adds that bounds the loop as written, where an integer's add is one cycle.
+// (A read one element back a trip, `x[i - k]`, is no gather: one load of the pass and its lanes
+// reversed, of any type, lift.js steppedRead.)
 //
 // A read whose index is not known to lie in its array is the emitter's checked read
 // (module/typedarray.js): `(block (result T) (local.set $t IDX) (local.set $ok VALID)
@@ -457,11 +459,13 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
     // Scan EXPR for lane-aligned loads. Stores forbidden. Re-references of
     // accName forbidden (the accumulator only appears in the outer wrapper).
     const laneType = widen ? widen.laneType : reduceEntry.laneType
-    const stride = LANE_INFO[laneType].stride
     const addrLocals = new Map()
     const offsetTees = new Map()
     // (a float sum's reads at an index the data gives, each packed a lane at a time: gatherOf, checkedOf)
     const gathers = new Map(), gathering = !widen && GATHERED.has(opName) && bl.dir !== -1
+    // (a read one element back a trip, or of a narrower integer into an i32 lane, is lifted as
+    // lift.js steppedRead lifts it: `reads`, node → the elements it steps a trip)
+    const reads = new Map()
     let loadCount = 0, sawWidenF32 = false
     function scanExpr(node) {
       if (!isArr(node)) return true
@@ -475,14 +479,17 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
         // elements, advancing the f32 address by 8 bytes (the load64_zero the lift reads).
         const ltw = LOAD_OPS[op]
         const widenF32 = ltw === 'f32' && laneType === 'f64'
-        if (ltw !== laneType && !widenF32) return false
+        if (!widenF32 && !laneReadable(node, laneType)) return false
         if (widenF32) sawWidenF32 = true
+        const bytes = widenF32 ? 4 : LANE_INFO[ltw].stride
         // a constant element offset (`a[i + 3]`) rides the memarg, `offset=12`: the lane
         // address is the operand after it, and the lift keeps the memarg on the vector load
         const m = matchLaneAddr(typeof node[1] === 'string' && node[1].startsWith('offset=') ? node[2] : node[1], incVar, addrLocals, offsetTees)
+        if (!m && !widenF32 && byCounter(node[node.length - 1], incVar, bl.writes)?.c === -bytes) { reads.set(node, -1); loadCount++; return true }
         if (!m && gathering && gatherOf(node[node.length - 1], incVar, bl.writes)) { gathers.set(node, null); loadCount++; return true }
         if (!m) return false
-        if ((1 << m.strideLog2) !== (widenF32 ? 4 : stride)) return false
+        if ((1 << m.strideLog2) !== bytes) return false
+        if (ltw !== laneType && !widenF32) reads.set(node, 1)
         if (m.teeName) addrLocals.set(m.teeName, { strideLog2: m.strideLog2, base: m.base })
         if (m.offsetTeeName) offsetTees.set(m.offsetTeeName, m.strideLog2)
         loadCount++
@@ -521,6 +528,7 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
     // (the lanes from element `d` on: a gathered read's lanes are its own, the rest as lifted)
     const liftAt = (d) => {
       const ctx = liftCtx(laneType, incVar, localKind, freshIdRef, fnLocals)
+      if (reads.size) { ctx.reads = reads; ctx.unordered = [...reads.values()].filter(x => x < 0).length === loadCount }
       if (gathers.size) ctx.held = new Map([...gathers].map(([n, g]) => [n, gatheredLanes(n, g, incVar, bl.writes, LANE_INFO[laneType].lanes, d)]))
       const v = liftExprV(exprNode, ctx)
       return ctx.fail || ctx.newLanedLocals.size > 0 || ctx.extraLocals.length > 0 ? null : v
@@ -640,14 +648,18 @@ function reducePart(m, freshIdRef, multiAcc) {
   // Accumulator k reads the same lane-aligned data as acc 0, shifted by k chunks
   // (k·laneBytes). Acc 0 keeps the address tees (it sets them); acc k>0 reads the
   // tee'd address (normTee → local.get) and adds the byte offset to each load.
-  // (a load that carries its constant element offset as a memarg, `a[i + 1]`, adds to it)
-  const offsetLoads = (node, off) => !isArr(node) ? node
-    : node[0] === 'v128.load' ? (typeof node[1] === 'string' && node[1].startsWith('offset=')
-      ? ['v128.load', `offset=${+node[1].slice(7) + off}`, ...node.slice(2)]
-      : ['v128.load', ['i32.add', node[1], ['i32.const', off]]])
-    : node.map(c => offsetLoads(c, off))
+  // (a load that carries its constant element offset as a memarg, `a[i + 1]`, adds to it;
+  // a read that steps back or widens moves its own `span` a pass, lift.js steppedRead)
+  const offsetLoads = (node, k) => {
+    if (!isArr(node)) return node
+    const span = node.span ?? (node[0] === 'v128.load' ? laneBytes : null)
+    if (span == null) return node.map(c => offsetLoads(c, k))
+    const off = k * span, at = typeof node[1] === 'string' && node[1].startsWith('offset=') ? +node[1].slice(7) : null
+    return at != null && at + off >= 0 ? [node[0], `offset=${at + off}`, ...node.slice(2)]
+      : [...node.slice(0, -1), ['i32.add', node[node.length - 1], ['i32.const', off]]]
+  }
   // (a gathered read's lanes are lifted for the elements accumulator k reads, m.at)
-  const accOperandFor = (k) => extended(k === 0 ? accumOperand : offsetLoads(normTee(m.at ? m.at(k * lanes) : accumOperand), k * laneBytes))
+  const accOperandFor = (k) => extended(k === 0 ? accumOperand : normTee(offsetLoads(m.at ? m.at(k * lanes) : accumOperand, k)))
 
   const initAcc = []
   for (let k = 0; k < NACC; k++) initAcc.push(['local.set', accK(k), [accSplat, reduceEntry.constNode ?? reduceEntry.identity]])
@@ -1100,7 +1112,9 @@ function plainReduce(rhs, accName) {
 // exactly ONE statement (bare op / int-minmax) or TWO (the NaN-canon float-minmax temp+select
 // pair) — this alone proves "no other loop-carried state": a second independent write would be
 // a third body statement, which this recognizer declines. Loads must be affine-in-IV at
-// coefficient 1 (`ivCoeff`); `scanExpr` forbids stores, intermediates (`local.set`/`.tee`), and
+// coefficient 1 (`ivCoeff`), or step one element back a trip (byCounter on the whole address,
+// lift.js steppedRead), and an i32 lane reads a narrower integer too, widened by its sign;
+// `scanExpr` forbids stores, intermediates (`local.set`/`.tee`), and
 // any re-reference of the accumulator inside EXPR — the identical contract `tryReduceReassoc`
 // already enforces. Bound must be loop-invariant (`boundLocal` or an `i32.const`) — same
 // convention every recognizer in this file uses.
@@ -1193,18 +1207,23 @@ export function tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc = false) {
   // accumulator only appears in the outer wrapper) — identical contract to tryReduceReassoc's own
   // scanExpr, generalized ONLY in the address proof (matchAddr above, in place of matchLaneAddr's
   // literal WAT-shape list).
+  // (a read one element back a trip, or of a narrower integer into an i32 lane, is lifted as
+  // lift.js steppedRead lifts it: `reads`, node → the elements it steps a trip)
+  // (where reads of two widths meet, an address tee one width recorded is no proof of the
+  // other's step: each read's own address steps its own element, forward or back)
   const laneType = reduceEntry.laneType
-  const stride = LANE_INFO[laneType].stride
+  const reads = new Map(), widths = new Set(), steps = new Map()
   let loadCount = 0
   function scanExpr(node) {
     if (!isArr(node)) return true
     const op = node[0]
     if (LOAD_OPS[op]) {
-      if (LOAD_OPS[op] !== laneType) return false
-      let addr = node[1]
-      if (typeof addr === 'string' && addr.startsWith('offset=')) addr = node[2]
-      const m = matchAddr(addr, stride)
-      if (!m) return false
+      if (!laneReadable(node, laneType)) return false
+      const addr = node[node.length - 1], bytes = LANE_INFO[LOAD_OPS[op]].stride, c = byCounter(addr, incVar, writes, tees)?.c
+      if (matchAddr(addr, bytes)) { if (LOAD_OPS[op] !== laneType) reads.set(node, 1) }
+      else if (c === -bytes) reads.set(node, -1)
+      else return false
+      widths.add(bytes); steps.set(node, c === (reads.get(node) ?? 1) * bytes)
       loadCount++
       return true
     }
@@ -1216,6 +1235,7 @@ export function tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc = false) {
   }
   if (!scanExpr(exprNode)) return null
   if (loadCount === 0) return null
+  if (widths.size > 1 && [...steps.values()].includes(false)) return null
 
   // Classify locals referenced in EXPR. Anything not the induction var or an address-tee is
   // invariant (scanExpr forbade local.set/tee, so nothing else could be lane data).
@@ -1231,6 +1251,7 @@ export function tryGeneralReduce(bl, fnLocals, freshIdRef, multiAcc = false) {
   for (const name of offTees.keys()) localKind.set(name, 'addr')
 
   const ctx = liftCtx(laneType, incVar, localKind, freshIdRef, fnLocals)
+  if (reads.size) { ctx.reads = reads; ctx.unordered = [...reads.values()].filter(d => d < 0).length === loadCount }
   const liftedExpr = liftExprV(exprNode, ctx)
   // Same fail-open contract as tryReduceReassoc (see its own doc): a null lift without the
   // flag (self-compile divergence) bails rather than splicing a literal `null` operand.

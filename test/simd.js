@@ -1439,6 +1439,74 @@ test('SIMD - a reduction over elements at an offset from the counter', () => {
   }
 })
 
+// A read one element back a trip (`x[i - k]`, an FIR's or an LPC predictor's signal under taps
+// read forward) is one vector load of the pass's lowest address and its lanes reversed by one
+// shuffle (lift.js steppedRead), in a reduction and in a map; a term all of whose reads step back
+// keeps its lanes as loaded, a reduction folding them in any order. A narrower integer read into
+// an i32 lane (Int16Array or Int8Array taps) widens as the scalar load extends it, and a word an
+// f64 local holds, taken from a converted read (`out[pb - k] - top`), is the words' wrapping
+// subtraction. Every answer is Node's: taps 0 to 9 and 17, the reads starting at index 0 and
+// ending at the last element, the words at ±2^31 and each width's extremes, every float term a
+// multiple of 1/8 (a sum exact in any order).
+const BACK_READS = `const X = new Int32Array(48), Y = new Int32Array(48), H = new Int32Array(24), G = new Int16Array(24), B = new Int8Array(24), U = new Uint8Array(48)
+const F = new Float64Array(48), FH = new Float64Array(24), S = new Float32Array(48), SH = new Float32Array(24)
+const WORDS = [-2147483648, 2147483647, -1, 0, 1, 40503, -65536, 1073741824]
+export let fill = (seed) => {
+  for (let q = 0; q < 48; q++) {
+    X[q] = q % 5 === 0 ? WORDS[(q + seed) % 8] : Math.imul(q + seed, -1640531535) >> (q % 3) * 8
+    U[q] = q % 7 === 0 ? 255 * (q & 1) : (q * 37 + seed) % 256
+    F[q] = (q * 7 + seed) % 23 - 11 + (q % 4) * 0.25; S[q] = (q * 5 + seed) % 19 - 9 + (q % 2) * 0.5
+  }
+  for (let k = 0; k < 24; k++) {
+    H[k] = k % 6 === 0 ? WORDS[(k + seed) % 8] : (k * 2654435761 + seed) | 0
+    G[k] = k % 4 === 0 ? (k & 4 ? 32767 : -32768) : (k * 7919 + seed) % 65536 - 32768
+    B[k] = k % 3 === 0 ? (k & 1 ? 127 : -128) : (k * 31 + seed) % 256 - 128
+    FH[k] = (k * 3 + seed) % 9 - 4 + (k % 2) * 0.5; SH[k] = (k + seed) % 7 - 3
+  }
+}
+// the integer FIR: taps forward, signal back
+export let fir = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s = s + Math.imul(H[k], X[i - k]) | 0; return s }
+// narrow taps, Int16Array and Int8Array
+export let firg = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s = s + Math.imul(G[k], X[i - k]) | 0; return s }
+export let firb = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s = s + Math.imul(B[k], X[i - k]) | 0; return s }
+// the LPC predictor: a word taken from every read, out[pb - k] - top
+export let lpc = (i, m) => { let t = 0; for (let j = m; j <= i; j++) { let s = 0, pb = j - 1; const top = X[j - m]; for (let k = 0; k < m; k++) s = s + Math.imul(G[k], X[pb - k] - top) | 0; t = t + s | 0 } return t }
+// bytes back by bytes forward, and a plain sum back
+export let bytes = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s = s + U[k] * U[i - k] | 0; return s }
+export let sumu = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s = s + U[i - k] | 0; return s }
+export let sumw = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s = s + X[i - k] | 0; return s }
+// an extreme back
+export let most = (i, m) => { let r = -2147483648; for (let k = 0; k < m; k++) if (X[i - k] > r) r = X[i - k]; return r }
+// floats: every term a multiple of 1/8, so any order sums exactly
+export let ff = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s += FH[k] * F[i - k]; return s }
+export let fs = (i, m) => { let s = 0; for (let k = 0; k < m; k++) s += SH[k] * S[i - k]; return s }
+// a map back, into another array and in place
+const hash = (a, n) => { let h = 0; for (let q = 0; q < n; q++) h = Math.imul(h, 31) + a[q] | 0; return h }
+export let rev = (i, m) => { const n = i + 1; for (let k = 0; k < n; k++) Y[k] = X[n - 1 - k] ^ m; return hash(Y, n) }
+export let mirror = (i, m) => { const n = i + 1; for (let k = 0; k < n; k++) X[k] = X[n - 1 - k] ^ m; return hash(X, 48) }
+export let revf = (i, m) => { const n = i + 1; for (let k = 0; k < n; k++) F[k] = F[n - 1 - k] * 2 + m; let h = 0; for (let q = 0; q < 48; q++) h = h * 3 + F[q] | 0; return h }`
+test('SIMD - a read stepping back a trip is one load, its lanes reversed', () => {
+  const js = oracle(BACK_READS)
+  const at = (taps) => [...new Set([Math.max(taps - 1, 0), taps, taps + 3, 23, 47])]
+  for (const optimize of levels(0, 2, 3)) {
+    const m = jz(BACK_READS, { optimize }).exports
+    for (const f of ['fir', 'firg', 'firb', 'lpc', 'bytes', 'sumu', 'sumw', 'most', 'ff', 'fs', 'rev', 'mirror', 'revf'])
+      for (const taps of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17]) for (const i of at(taps)) for (const seed of [0, 3]) {
+        m.fill(seed); js.fill(seed)
+        is(m[f](i, taps), js[f](i, taps), `${f}(${i}, ${taps}) seed ${seed} at ${optimize}`)
+      }
+  }
+  if (onKernel()) return
+  const w = wat(BACK_READS, { optimize: 'speed' }), has = (f, op) => funcWat(w, f).includes(op)
+  for (const f of ['fir', 'firg', 'firb', 'bytes', 'lpc', 'rev', 'mirror', 'revf', 'ff'])
+    ok(has(f, 'i8x16.shuffle'), `${f}: the lanes of the read back are reversed`)
+  ok(has('fir', 'i32x4.mul') && !/load\d+_lane|replace_lane/.test(funcWat(w, 'fir')), 'fir: one load a pass, no lane packed by hand')
+  ok(has('firg', 'v128.load16x4_s'), 'firg: Int16Array taps widen as they load')
+  ok(has('firb', 'i32x4.extend_low_i16x8_s'), 'firb: Int8Array taps widen by their sign')
+  ok(has('lpc', 'i32x4.sub') && has('lpc', 'v128.load16x4_s'), 'lpc: the word taken from each read is a lane subtraction')
+  for (const f of ['sumw', 'sumu']) ok(has(f, 'v128.load') && !has(f, 'i8x16.shuffle'), `${f}: a sum of reads all back folds its lanes as loaded`)
+})
+
 // A float sum whose term reads at an index the data gives (`val[k] * x[col[k]]`, a sparse row's
 // dot product) runs in lanes where a float sum may add in another order: each gathered element
 // loads into its lane, the rest of the term lifts as it does (reduce.js gatherOf). A read whose

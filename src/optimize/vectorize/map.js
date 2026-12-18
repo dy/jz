@@ -545,6 +545,7 @@ export function tryGeneralMap(node, fnLocals, freshIdRef, bl) {
   const ivWrites = new Set(writes).add(incVar)
   const ivCoeffs = ivs.map(iv => [iv, n => byCounter(n, iv.name, ivWrites, defs)?.c ?? null])
   const gathers = new Map()   // load node → the secondary counter its lanes follow
+  const reads = new Map()     // load node → -1, a read stepping back
   const gatherOf = (addr) => {
     // (a tee other than an address tee would take each lane's value: lane 0 runs an address
     // tee, the other lanes read its value through the definition, lift.js gatherLanes)
@@ -611,6 +612,8 @@ export function tryGeneralMap(node, fnLocals, freshIdRef, bl) {
       else if (lt !== laneType) return false
       const m = matchAddr(addr, stride)
       if (m) { sites.push({ kind: 'load', base: m.base, idx: m.idx, memBytes }); return true }
+      // (a read one element back a trip, `x[n - 1 - i]`: one load and the lanes reversed, lift.js steppedRead)
+      if (byCounter(addr, incVar, writes, defs)?.c === -stride) { reads.set(n, -1); sites.push({ kind: 'load', base: null, idx: null, memBytes }); return true }
       const g = gatherOf(addr)
       if (!g) return false
       gathers.set(n, g.iv)
@@ -692,6 +695,7 @@ export function tryGeneralMap(node, fnLocals, freshIdRef, bl) {
   const ctx = liftCtx(laneType, incVar, localKind, freshIdRef, fnLocals, newLanedLocals, extraLocals)
   ctx.gathers = gathers
   ctx.indexDefs = defs
+  if (reads.size) ctx.reads = reads
   const lifted = []
   for (const s of body) {
     const r = liftStmt(s, ctx)

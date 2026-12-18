@@ -69,8 +69,9 @@ const zeroMaxOperand = (simd, expr, ctx) => !PSEUDO.has(simd) || !simd.endsWith(
 // 'shape' (the rest).
 // `fn`: the function a vectorizeLaneLocal call lifts; `onceRead`: its once-read locals, taken
 // on the first question (onceReadOf)
-// `reads`: the locals it reads, taken on the first question (deadTee).
-export const vecState = { whyNotActive: false, whyNotReason: null, reasons: null, relaxF32: false, relaxedSimd: false, crPow: false, fn: null, onceRead: null, reads: null }
+// `reads`: the locals it reads, taken on the first question (deadTee); `words`: its f64 locals
+// that hold a word, the same way (wordsOf).
+export const vecState = { whyNotActive: false, whyNotReason: null, reasons: null, relaxF32: false, relaxedSimd: false, crPow: false, fn: null, onceRead: null, reads: null, words: null }
 // Float32 storage still computes JavaScript expressions in f64 lanes. The
 // promote/demote strip for a pure f32 copy round-trips losslessly and stays
 // on unconditionally. Armed for the duration of a vectorizeLaneLocal call.
@@ -89,7 +90,7 @@ export const vecState = { whyNotActive: false, whyNotReason: null, reasons: null
 // reset()/beginSession(), even though within-compile correctness still relies on
 // the call-site arm/disarm (unchanged here). The module stage registers it
 // (wat/assemble/optimize-module.js): no pass reads the compile's state.
-export const resetVectorizeState = () => { vecState.whyNotActive = false; vecState.whyNotReason = null; vecState.reasons = null; vecState.relaxF32 = false; vecState.relaxedSimd = false; vecState.crPow = false; vecState.fn = null; vecState.onceRead = null; vecState.reads = null }
+export const resetVectorizeState = () => { vecState.whyNotActive = false; vecState.whyNotReason = null; vecState.reasons = null; vecState.relaxF32 = false; vecState.relaxedSimd = false; vecState.crPow = false; vecState.fn = null; vecState.onceRead = null; vecState.reads = null; vecState.words = null }
 
 // The one lift context shape: the self-compile kernel infers one struct layout per shared
 // callee (liftStmt/liftExprV/liftFail), so every recognizer builds its ctx here rather than
@@ -97,11 +98,49 @@ export const resetVectorizeState = () => { vecState.whyNotActive = false; vecSta
 // Omitted trailing fields read as absent: no AoS stride, no pure-call inlining, no
 // constant locals, no ramp. `held`: scalar nodes a lift has lifted itself (gather-map.js: a
 // value packed lane by lane, an invariant's splat, a conversion between lane types), node →
-// its v128 value, which liftExprV takes before anything else; null where none is.
+// its v128 value, which liftExprV takes before anything else; null where none is. `reads`:
+// the reads a recognizer proved contiguous at their own width, node → the elements its
+// address steps a trip (1 or -1, steppedRead), and `unordered` where the lanes of the term
+// may be its trips in any order (every read of it steps back); null and false where none is.
 export const liftCtx = (laneType, incVar, localKind, freshIdRef, fnLocals = null, newLanedLocals = new Map(), extraLocals = [],
   aosPixelStride = 1, pureFuncMap = null, constLocals = null, rampVar = null, widenLoads = false) =>
   ({ laneType, incVar, rampVar, rampTemp: null, widenLoads, localKind, fnLocals, newLanedLocals, extraLocals, freshIdRef,
-    fail: false, failReason: null, aosPixelStride, pureFuncMap, inlineDepth: 0, constLocals, laneFit: new Map(), held: null })
+    fail: false, failReason: null, aosPixelStride, pureFuncMap, inlineDepth: 0, constLocals, laneFit: new Map(), held: null,
+    reads: null, unordered: false })
+
+// ---- A read that steps back, or reads a narrower integer ----------------------------
+// Lane L of a strip is trip iv + L (a strip counting down is lifted at its lowest trip,
+// scaffold.js simdLoop). A read whose address steps one element back a trip (`x[i - k]`,
+// optimize/address.js byCounter: the counter's scale the element's bytes, negated) holds trip
+// iv + L at iv's address less L elements: its lanes are one whole load from the pass's lowest
+// address, trip iv + lanes - 1's, in the reverse order, which one shuffle restores (a term all
+// of whose reads step back skips it, `unordered`: its lanes are the same trips in another
+// order, which a reduction that folds them in any order does not see). A narrower integer
+// element read into an i32 lane widens as the scalar load extends it, by its own sign.
+// Each vector load carries `span`, the bytes the read moves from one pass to the next (signed),
+// by which a reduction's further accumulators shift it (reduce.js reducePart).
+const EXTEND_I32 = {
+  'i32.load16_s': ['v128.load16x4_s'], 'i32.load16_u': ['v128.load16x4_u'],
+  'i32.load8_s': ['v128.load32_zero', 'i16x8.extend_low_i8x16_s', 'i32x4.extend_low_i16x8_s'],
+  'i32.load8_u': ['v128.load32_zero', 'i16x8.extend_low_i8x16_u', 'i32x4.extend_low_i16x8_u'],
+}
+/** Whether a lane of `laneType` reads the element of `load` (a scalar load) as its own or widened. */
+export const laneReadable = (load, laneType) => LOAD_OPS[load[0]] === laneType || laneType === 'i32' && !!EXTEND_I32[load[0]]
+/** The shuffle that reverses the lanes of a vector of `lanes`, each `bytes` wide. */
+export const reverseLanes = (v, lanes, bytes) => ['i8x16.shuffle',
+  ...Array.from({ length: 16 }, (_, b) => String((lanes - 1 - Math.floor(b / bytes)) * bytes + b % bytes)), v, ['v128.const', 'i32x4', '0', '0', '0', '0']]
+function steppedRead(load, dir, ctx) {
+  if (!laneReadable(load, ctx.laneType)) return liftFail(ctx, `${load[0]}: no ${ctx.laneType} lane reads it`)
+  const info = LANE_INFO[ctx.laneType], bytes = LANE_INFO[LOAD_OPS[load[0]]].stride
+  const ext = LOAD_OPS[load[0]] === ctx.laneType ? ['v128.load'] : EXTEND_I32[load[0]]
+  const memarg = typeof load[1] === 'string' && load[1].startsWith('offset=') ? +load[1].slice(7) : 0
+  let addr = load[load.length - 1], off = memarg - (dir < 0 ? (info.lanes - 1) * bytes : 0)
+  if (off < 0) { addr = ['i32.add', addr, ['i32.const', off]]; off = 0 }
+  let v = off ? [ext[0], `offset=${off}`, addr] : [ext[0], addr]
+  v.span = dir * info.lanes * bytes
+  for (let i = 1; i < ext.length; i++) v = [ext[i], v]
+  return dir < 0 && !ctx.unordered ? reverseLanes(v, info.lanes, info.stride) : v
+}
 
 // ---- A comparison in a byte or 16-bit lane -------------------------------------
 // The scalar compares two i32; the lane sees only its own bits. They agree where both
@@ -478,6 +517,25 @@ function onceReadOf() {
   for (const [name, n] of reads) if (n === 1 && writes.get(name) === 1) once.add(name)
   return vecState.onceRead = once
 }
+// The f64 locals of the function being lifted that hold a word: every write of one converts an
+// i32 (`f64.convert_i32_s`/`_u`), and it is no parameter (a local starts at 0, a word too). Its
+// value is an integer within ±2^32, so it takes from or adds to a converted word exactly in f64,
+// and the ToInt32 of that is the words' wrapping i32 add or subtract (liftAddSubOfConverts).
+function wordsOf() {
+  if (vecState.words) return vecState.words
+  const fn = vecState.fn
+  if (!fn) return NO_NAMES
+  const words = new Set(), not = new Set()
+  for (const c of fn) if (isArr(c) && c[0] === 'param' && typeof c[1] === 'string') not.add(c[1])
+  walkAst(fn, { enter: c => {
+    if ((c[0] !== 'local.set' && c[0] !== 'local.tee') || typeof c[1] !== 'string') return
+    const v = c[2]
+    if (c.length === 3 && isArr(v) && (v[0] === 'f64.convert_i32_s' || v[0] === 'f64.convert_i32_u')) words.add(c[1])
+    else not.add(c[1])
+  } })
+  for (const name of not) words.delete(name)
+  return vecState.words = words
+}
 const hasLoad = (n) => {
   let found = false
   walkAst(n, { enter: x => { if (found) return false; if (LOAD_OPS[x[0]] || x[0] === 'call' || x[0] === 'call_indirect') { found = true; return false } } })
@@ -746,13 +804,19 @@ function liftIntMask(cond, ctx) {
   return av && bv ? ['i64x2.extend_low_i32x4_s', [simd, av, bv]] : null
 }
 
+// (an operand may be an invariant f64 local that holds a word, wordsOf: its word, splat)
 function liftAddSubOfConverts(v, ctx) {
   if (!isArr(v) || (v[0] !== 'f64.add' && v[0] !== 'f64.sub') || v.length !== 3) return null
   const unconv = (n) => isArr(n) && (n[0] === 'f64.convert_i32_s' || n[0] === 'f64.convert_i32_u') && n.length === 2 ? n[1] : null
-  const a = unconv(v[1]), b = unconv(v[2])
-  if (!a || !b) return null
-  const av = liftExprV(a, ctx); if (ctx.fail) return null
-  const bv = liftExprV(b, ctx); if (ctx.fail) return null
+  const word = (n) => isArr(n) && n[0] === 'local.get' && typeof n[1] === 'string' && ctx.localKind.get(n[1]) === 'invariant' && ctx.fnLocals?.get(n[1]) === 'f64' && wordsOf().has(n[1])
+  const lane = (n) => {
+    if (word(n)) return ['i32x4.splat', ['i32.wrap_i64', ['i64.trunc_sat_f64_s', n]]]
+    const x = unconv(n)
+    return x && liftExprV(x, ctx)
+  }
+  if (!unconv(v[1]) && !unconv(v[2])) return null
+  const av = lane(v[1]); if (!av || ctx.fail) return null
+  const bv = lane(v[2]); if (!bv || ctx.fail) return null
   return [v[0] === 'f64.add' ? 'i32x4.add' : 'i32x4.sub', av, bv]
 }
 
@@ -821,6 +885,8 @@ export function liftExprV(expr, ctx) {
 
   // Loads → v128.load (preserving address, including any local.tee).
   if (LOAD_OPS[op]) {
+    const dir = ctx.reads?.get(expr)
+    if (dir) return steppedRead(expr, dir, ctx)
     if (LOAD_OPS[op] !== ctx.laneType) return liftFail(ctx, `${op}: load type ≠ lane type ${ctx.laneType}`)
     const gather = ctx.gathers?.get(expr)
     if (gather) return gatherLanes(expr, gather, info, ctx.indexDefs)
@@ -937,7 +1003,7 @@ export function liftExprV(expr, ctx) {
   if (ctx.laneType === 'i32') {
     const av = liftAddSubOfConverts(expr, ctx)
     if (av) return av
-    if (op === 'select' || op === 'call' || op === 'if') {
+    if (op === 'select' || op === 'call' || op === 'if' || op === 'i32.wrap_i64') {
       const peeled = peelNarrowConv(expr, 'i32')
       const pv = peeled && liftAddSubOfConverts(peeled, ctx)
       if (pv) return pv
