@@ -776,7 +776,7 @@ export function specializeLoops(fn, left = null) {
         if (!read) { branch(n, rg, null); return }
         expr(n[2], n, 2, rg)
         const by = leaveBy(rg, 'br_if', ['i32.eqz', n[2]], num || cell || !chases(n[2]) ? 4 : 0)
-        if (by && read.cell) { holder[at] = present(n[3][1], read.cell, by, rg, integral(n) ? null : handed(holder, at)); return }
+        if (by && read.cell) { holder[at] = present(n[3][1], read.cell, by, rg, integral(n) ? null : handed(n)); return }
         if (by) {
           const hit = n[3][1]
           const load = canonOf(hit) ?? hit
@@ -805,7 +805,7 @@ export function specializeLoops(fn, left = null) {
         }
       }
       const found = op === 'select' && cell ? cellRead(n) : null
-      if (found) { holder[at] = present(n, found, null, rg, integral(n) ? null : handed(holder, at)); return }
+      if (found) { holder[at] = present(n, found, null, rg, integral(n) ? null : handed(n)); return }
       const value = op === 'block' && (num || cell) ? n.length - 1 : 0
       for (let i = 1; i < n.length; i++) expr(n[i], n, i, rg, i === value && num, i === value && cell)
       if (op === 'f64.mul' && exacts?.has(twin.get(n))) exactProduct(holder, at, rg)
@@ -857,7 +857,7 @@ export function specializeLoops(fn, left = null) {
     // A read that leaves at a miss, handed to a local as a number (a slot of any kind, a float
     // element): the same leave, past the read, with the local set on the way.
     const asWord = (holder, at, rg, type, read) => {
-      const to = type === 'f64' && !integral(read) ? handed(holder, at) : null
+      const to = type === 'f64' && !integral(read) ? handed(read) : null
       if (!to) return
       rg.st.must.add(to); rg.st.may.add(to)
       // (worth what the plan narrows by it, and nothing of its own)
@@ -868,8 +868,9 @@ export function specializeLoops(fn, left = null) {
       holder[at] = ['block', ['result', 'f64'], ['local.set', to, plain], word, ['local.get', to]]
       words.push({ to, revert: () => { holder[at] = plain } })
     }
-    // (the local a read is handed to as a number: none where the region takes its low word for an address)
-    const handed = (holder, at) => (holder[0] === 'local.set' || holder[0] === 'local.tee') && at === 2 && types.get(holder[1]) === 'f64' && !boxed.has(named.get(holder[1]) ?? holder[1]) ? holder[1] : null
+    // (the local a read is handed to as a number, the one its value is written to (`values`): none where the
+    // region takes its low word for an address)
+    const handed = n => { const to = values.get(n); return to != null && types.get(to) === 'f64' && !boxed.has(named.get(to) ?? to) ? to : null }
     // (a read the intervals already hold for an integer asks nothing more: an element of an array of words)
     const integral = n => { const src = twin.get(n); return src != null && plan0.whole(src) }
     // A conditional: its test, then its arms from what the test left. The arm
@@ -944,6 +945,20 @@ export function specializeLoops(fn, left = null) {
       }
       return rg
     }
+    // The local each value of the copy is written to: a write's value, and the value of each arm of a
+    // conditional or of a block that is one (`handed`): a checked read whose key is computed first,
+    // `hi = stack[top]`, and either read of `k = c ? a[i] : b[j]`.
+    const values = new Map()
+    const valueOf = (v, to) => {
+      if (!isArr(v)) return
+      values.set(v, to)
+      const r = v.findIndex(c => isArr(c) && c[0] === 'result')
+      if (r < 0 || r > 2) return
+      if (v[0] === 'if') { for (const arm of v) if (isArr(arm) && (arm[0] === 'then' || arm[0] === 'else') && arm.length > 1) valueOf(arm[arm.length - 1], to) }
+      else if (v[0] === 'block' && v.length > r + 1) valueOf(v[v.length - 1], to)
+    }
+    const valuesIn = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) valueOf(n[2], n[1]); n.forEach(valuesIn) }
+    valuesIn(fastLoop)
     statements(fastLoop, 2, [], null)
     // The targets in the order the loop as written runs them; each stretch
     // takes its copies where it starts.

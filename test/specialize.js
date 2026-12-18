@@ -565,6 +565,61 @@ export function f(n, odd) {
   }
 })
 
+// A read handed to a local by the value of a block or of a conditional's arm, not by the write
+// itself: a checked read whose key is computed first (`hi = stack[top]`, the stack holding what
+// it read back off itself), and either read of `k = c ? a[i] : b[i]`.
+test('specialize: a read handed to a local through a block or an arm leaves where it is no word', () => {
+  const stack = `export function f(n, odd) {
+  const keys = [], st = []
+  for (let i = 0; i < n; i++) keys.push((i * 7919) % 1000)
+  for (let k = 0; k < 256; k++) st.push(0)
+  let top = 0, s = 0
+  st[top] = odd === 1 ? -0 : odd === 2 ? 0.5 : odd === 3 ? NaN : odd === 4 ? -2 : 0; top++
+  st[top] = n - 1; top++
+  while (top > 0) {
+    top--
+    const hi = st[top]
+    top--
+    const lo = st[top]
+    if (!(lo < hi) || top > 200) continue
+    const mid = Math.floor((lo + hi) / 2)
+    s += (keys[mid] ?? 1) + (keys[lo] ?? 3) - (keys[hi] ?? 5) + (1 / lo === -Infinity ? 0.25 : 0)
+    st[top] = lo; top++
+    st[top] = mid; top++
+    st[top] = mid + 1; top++
+    st[top] = hi; top++
+  }
+  return s
+}`
+  const arms = `export function f(n, odd) {
+  const a = [], b = []
+  for (let i = 0; i < n; i++) { a.push((i * 31) % (n || 1)); b.push((i * 17 + 3) % (n || 1)) }
+  if (odd === 1) a[1] = -0
+  if (odd === 2) a[1] = 0.5
+  if (odd === 3) b[0] = NaN
+  if (odd === 4) b[0] = -2
+  let s = 0
+  for (let i = 0; i < n; i++) {
+    const k = i & 1 ? a[i] : b[i]
+    s += (a[k] ?? 7) * 3 + (b[k] ?? 5) + (1 / k === -Infinity ? 0.25 : 0)
+  }
+  return s
+}`
+  for (const [what, program] of [['stack', stack], ['arms', arms]]) {
+    const fast = jzWat(program, { optimize: 'speed' })
+    const host = oracle(program), speed = fast.exports, plain = run(program)
+    for (const n of [0, 1, 2, 3, 5, 7, 7.5, 16, 100, -3, NaN]) for (const odd of [0, 1, 2, 3, 4]) {
+      is(speed.f(n, odd), host.f(n, odd), `${what}: speed f(${n}, ${odd})`)
+      is(plain.f(n, odd), host.f(n, odd), `${what}: f(${n}, ${odd})`)
+    }
+    const loops = []
+    const walk = (x) => { if (!Array.isArray(x)) return; if (x[0] === 'loop' && /\.f\d+$/.test(x[1])) loops.push(x); x.forEach(walk) }
+    walk(parseWat(fast.wat))
+    const words = (JSON.stringify(loops).match(/\["f64\.convert_i32_s",\["i32\.trunc_sat_f64_s"/g) || []).length
+    ok(words >= 2, `${what}: a copy reads both elements back through a word (${words})`)
+  }
+})
+
 // A loop the emitter versioned on its extents keeps its checked twin in the
 // loop as written alone: the copy leaves where the extents fail.
 test('specialize: extents that fail inside a copy', () => {

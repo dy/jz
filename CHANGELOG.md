@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An element handed to a local by the block that computes its key or by a conditional's arm (`hi = stack[top]`, `k = c ? a[i] : b[i]`) is tested for an integer in a loop's specialized copy, as one handed to it directly is: bench/quicksort runs in 0.95 of its time.
 - A product of integers a double would round is held in an integer register in a loop's specialized copy, which leaves where its magnitude passes 2^51 (an engine's multiply overflow check): ALAC's adaptive Golomb decoder steps its mean so, and bench/decode-alac runs in 0.73 of its time on an Apple M4 and 0.90 on an EPYC 9V74.
 - A `switch` no clause of which falls into the next is an else-if chain: an interpreter's opcode switch over plain arrays (bench/stackvm) runs in 0.39 of its time.
 - A local that holds an object or array declared in an inner block compiles where it is read after that block: `let r; { let c = { foo: x }; r = c } return r.foo` was "'c' is not in scope" unless compiled with `optimize: false`.
