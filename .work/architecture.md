@@ -10867,6 +10867,36 @@ Two commits on main since the hc1 record: `579cafb87` (the four codecs leave `CL
 - **A reversed integer reduction does not vectorize** (`s = s + Math.imul(h[k], x[i - k]) | 0`, FIR/LPC): the float form gathers lanes; the integer one wants one load and a lane reversal.
 - **decode-alac against bun**: 1.035× on the M4 at load 5, 1.155× on x64; spread over the dot product, the adaptation loops' `del0` in f64 and the per-j inner guard (T/notes.md, 09:52Z).
 
+## The rv landing: a read stepping back a trip vectorizes, one load and its lanes reversed (2026-12-18)
+
+Two commits on main since the qs record: `e36f2a99b` (main's battery put right) and `67032a364` (this one).
+
+### What landed
+
+- **The qs landing's read of an array its call builds asked its key's kind twice a level** (`e36f2a99b`, summary/query.js): unless a Number, the key's kind was asked again for the entry, so `a[a[…]]` asked it 2^200 times at 200 levels and the generated suite's limits test stopped past its limit at every level (main's battery at `32bf99532`; the landing check holds no generated file). The kind is taken once. Limits on three legs: default 29 pass (nested reads at 200 levels 4.6 s CPU, size 14.2 s), off 27 (2.9 s), level 3 3 (3.5 s).
+- **A read whose address steps one element back a trip is one v128 load and a lane reversal** (vectorize/lift.js `steppedRead`, `reverseLanes`; reduce.js both recognizers; map.js `tryGeneralMap`): the integer FIR/LPC tap against its history (`s = s + Math.imul(h[k], x[i - k]) | 0`), a reversed copy. The load is at the pass's lowest address (folded into the memarg where it fits); a reduction whose every read steps back skips the shuffle (its lanes are the same trips in another order). Integer reductions over a reversed read had no route: the float sum's per-lane gather (`GATHERED`) was the only one, and integers were left out of it for the gather's cost.
+- **A narrower integer element widens into an i32 lane by its sign** (`laneReadable`, `EXTEND_I32`: `v128.load16x4_s/u`, a 32-bit load and two extends for bytes): Int16Array taps beside an Int32Array signal were refused even forward.
+- **An invariant f64 local that holds a converted word joins an i32 lane's add or subtract** (`wordsOf`, `liftAddSubOfConverts`), and the bare `i32.wrap_i64(i64.trunc_sat_f64_s …)` ToInt32 peels as the select form does: ALAC's `out[pb - kk] - top`.
+
+### What is measured
+
+- **The kernels, M4** (jz base → jz, ms, V8 beside): fir16 0.210 → 0.114 (V8 ≈0.66), fir8 0.131 → 0.090, Int16 taps 0.124 → 0.098, alac's shape at 4 taps 0.138 → 0.126 and at 8 0.184 → 0.145, a sum read back 0.114 → 0.062, f64 FIR (was gathered) 0.206 → 0.163, a reversed map 0.024 → 0.012.
+- **The corpus**: 3 cases moved, the size tier 0, the speed tier +3,918 bytes: decode-alac +2,156, decode-wav +1,632 (a byte swap whose 16-lane strip its widths never reach), decode-dsd +130.
+- **x64, bench-probe 50326026659 (EPYC 7763, seven rounds)**: decode-alac 1.003× the base, decode-dsd 0.989×, decode-wav 1.006×; jz/bun alac 1.160. M4: alac 0.978× and 1.003× (two runs), dsd 0.968×. ALAC's loop lifts in both copies, four taps one pass: its setup and fold cost about what four scalar trips save.
+- **The population against Node**: 1,404 calls a level at 0, 1, 2, 3, size and speed (i32, Int16 and Int8 taps, u8, f32 and f64, maps into another array and in place; taps 0 to 9 and 17; reads from index 0 and to the last element; values at each width's extremes), none wrong.
+
+### Checks (on `67032a364`)
+
+- **The landing check**: green, nine legs, 942 s of wall and 4,556 CPU seconds at load 7 to 14 (15.7 of the 15 minutes the target names); listings: none moved; bench bytes 115 cases, 3 moved, the size tier 0.
+- **CI's battery on probe/x/rv at `b7dbf5911`** (the same change before the rebase onto `e36f2a99b`): self-compile 50326028458, test262 50326028452 and examples-perf 50326028390 green; test 50326028383 green but `claims` and the generated limits test the base held.
+- **The pin** (test/simd.js, "a read stepping back a trip is one load, its lanes reversed"): fails on the base at "fir: the lanes of the read back are reversed".
+
+### Found and not fixed
+
+- **The cursor fix A** (integral-loops.js `budgeted = counterBound != null`, probe/x/cur): `out[o++] = v` under a Number bound 1.2 → 0.70 ms (V8 ≈1.0), but decode-alac 1.025× and 1.016× slower on x64 (the hot path is specialize's copy, where `o` stays f64 on both trees), and on CI with C: integral loops' impossible typed twins, cursor-versioning's bare cursor loads and the audit's bounded squares fail. Held.
+- **The carrier change C** (wide-accumulator.js comparisons, passesAtEntry; int-range.js loopTrips counting down; probe/x/wa1): M4 alac 0.950×, tta 0.976×; x64 alac 1.010× and 1.009×, tta 1.014× and 1.012× slower. Held: a 4-to-8-pass loop pays its entry test and copy on x64 for nothing.
+- **Left by the vectorizer**: descending counters (forward and reversed alike), the exact float tier (`tryReduceBitExact`), f32 data in an f64 sum read back, strides other than −1, narrow widening in maps.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

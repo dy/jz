@@ -3564,3 +3564,18 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ### Rules sharpened by this landing
 
 - **A brief cites the repro, not the bench, when they differ**: the hc1 record's QOA line named a seven-line pair; the agent was told the bench store was dynamic, which it was not.
+
+## Branches of the rv landing (2026-12-18)
+
+```
+          rv       the landed commit. Deleted after the landing with probe/x/rv.
+          lim      e36f2a99b, landed. Deleted.
+          rb       C (c643976dc) and A (46ab8d585) stacked, NOT to land as they stand; probe/x/wa, probe/x/wa1.
+          dl0      A alone (df8929cc0), probe/x/cur; listings moved uncommitted (perf-ratchet nest, silent-cliffs dsd).
+          base0    detached base for local A/B timing.
+```
+
+### Rules sharpened by this landing
+
+- **A change to a summary query runs the generated limits test before it lands** (`npm test -- limits` on the default leg and at levels 0 and 3): the landing check holds no generated file, and the qs landing's second kind query of a key made nested reads exponential.
+- **An agent's touched files are not the core**: A's and C's touched files passed four legs; CI's core failed seven files on the stack.
