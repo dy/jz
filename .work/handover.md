@@ -3494,3 +3494,24 @@ from both in one night, found when the second was picked.
 ### Two sessions on one main
 
 The tsn session landed `82647a7a5` and `f08a3dc46` between land-8 and this landing, and five more after it (`4c015aba3` to `6741d749c`, on loop counters, closures and an interpreter's loop) at the owner's word not to wait; l9 was rebased onto them, one line of test/offset-bound.js reconciled (both guards' forms accepted). It asks before deleting a probe branch and names the reds that are not its own; the same is owed back. Deleted on origin with the integrator's word: probe/x/pp1, pp1x, ch2, hw1, nx2, dxb. probe/ablate/ab1, probe/loops/lp2 and probe/loops/analogs are neither session's: the owner's to rule.
+
+## Branches of the land-10 landing (2026-12-17)
+
+```
+          nx3      the landed commits (.work/architecture.md, the land-10 record): de1's two, the strips'
+                   end, the agent's three. Deleted after the landing with de1, l9, bs9, pp1, pp1x, hw1, nx2,
+                   ch2, cs1, cr1, l6, ps1, gate, pb1, pb2 and probe/x/l9, probe/x/de1, probe/x/nx3.
+          hd1      NOT to land (`04115d2bd`): cse-load.js `pureHeads` past a no-op operator makes immutable
+                   1.09 to 1.23 times slower on x64 (49502344934).
+          dx       kept until ruled (`cccc22536`).
+```
+
+### Rules sharpened by this landing
+
+- **A population written for a new rule is run on the base too.** nfz.mjs found 14 wrong builds on nx3 and 14 on main alike: the rule was clear, and the fault was main's (the strips' end). Run on the branch alone, the 14 would have been charged to the rule.
+- **A test that hands a plain object to an export runs its rows on the JS host alone**: a plain object crosses no WASI host's boundary and its fields read undefined there (`olen({ length: 2.5 })`, core (wasi) 2/4 on nx3's probe). Arrays, strings and typed arrays cross.
+- **Squash a branch's fix into the commit it fixes by plumbing** where an interactive rebase is not to hand: each commit's tree with the file rewritten (`GIT_INDEX_FILE`, `read-tree`, `update-index --cacheinfo`, `write-tree`), `commit-tree` with the same message, `update-ref` last, then `git add` of the file (scratchpad nx3c/fold.py).
+
+### Two sessions on one main
+
+The tsn session's `acd67751c` repaired main's hosted 4/10 (the hosted compiler's interval solves release their walks at its checkpoint); this landing waited for it, as said. Told of the strips' end before the landing, as it touches every lift of a loop the canonical scaffold refuses.

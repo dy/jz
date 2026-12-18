@@ -10711,6 +10711,61 @@ Read since the last record: main's battery from land-8 on, each red job and whos
 - The agent's, left: histo at the speed tier is 1.25 of level 2 on the M4 (ToInt32's guarded add form; the select form costs x64 5 to 58%); a strided output loop's text doubles at the speed tier under the int32 copy (midside 1,107 lines to 2,179); the "one typed array per field" advice (plan/advise.js) may have no float sum left that reaches it.
 - From the land-8 record, unchanged: the unnamed locals the tail leaves, the private `same` of pack-pairs.js and still-loads.js, dict, the remainder loop of a hand-unrolled sum, crc32, decode-alac against bun, webaudio and watr against jsc, the gate's `rest` part.
 
+## The land-10 landing: lane extremes at the default level, a nest's strips, counters at a name's offset, a falling bound, counters that meet (2026-12-17)
+
+Six commits on main `b44592457` (land-9, the lane's three records, the other session's release of each interval solve's walks in the hosted compiler and its nish-wasm lane): the integrator's two on lane extremes at the default level, one repair of a wrong answer main had, and the numerics agent's three rules (Opus 5.5; its hand-back kept whole in T/msg/handback-nx3.md), the WASI host's rows of its test folded into the first.
+
+### A wrong answer main had: the strips' end of a nest's inner loop
+
+- **The strips of a loop with a `<=`, shifted or downward test ran past its end where the loop is a nest's inner one** (vectorize/scaffold.js `stripScaffold`, vectorize/index.js). Such a loop's strips stop at an end of their own (`$__vend = n + 1` for `i <= n`), set ahead of the lift; every lift opens by cloning the block's preamble, and LICM stages a nest's inner bound there (`$__li0 = m - lag`). The end read `$__li0` before the round set it: the bound the round before left. `for (lag = 3; lag < 12; lag += 2) for (i = 0; i <= m - lag; i++) s += x[i] * x[i + lag]` summed two trips too many in a round whose bound fell, at level 2 (the exact pair's lanes) and at 3 and the speed tier. Repaired in `b57ba20c8`: of a block with a preamble, the end is the preamble's last statement, cloned with it. Found by T/adv/fz/nfz.mjs (written for nx3's rules: 14 of its 1,728 builds wrong on main and on nx3 alike); T/adv/fz/sfz.mjs then crossed six loop forms, five bounds, six bodies and three outer steps at levels 2, 3 and speed: 191 of 1,620 builds answer otherwise than Node on main, none on this tree, and the same 760 lift. No case of the bench corpus moves by it. test/loop-forms.js pins three forms and two bodies at levels 2, 3 and speed; on main its first case answers 10206 for 9558.
+
+### What landed
+
+The integrator's (branch de1):
+
+- **Without relaxed SIMD a round's lane minima and maxima are exact by the pseudo-operators where the processor's default NaN is negative** (optimize/relaxed-extremes.js `relaxExtremes(ast, relaxed)`, `+relaxExtremes` in pass-table.js): the round tests the sign of the NaN a division of zeros mints, and on x64 takes `or(pmin(a, b), pmin(b, a))` and the two pseudo-maxima's `or` less their `xor`; the default level's lane `Math.min` and `Math.max` were the full operators, seven and eight instructions a lane pair on x64.
+- **A lane minimum or maximum against a bound the loop never writes is one pseudo-operator and the bound's mend, set once ahead of the loop** (`boundsOf`): `min(x, b) = or(pmin(x, b), K)`, `max(x, b) = or(andnot(pmax(x, b), Z), N)`, K, Z and N read off b where the loop begins. A limiter between two values is five instructions a lane pair on x64 for eight.
+
+The agent's (branch nx3), each rule's pin failing with the rule out:
+
+- **A `for` counter tested at the offset of a name the loop only reads counts in an int32 copy against the bound less the name** (plan/integral-loops.js `offsetName`; plan/counted-loops.js `offsetTest` leaves the copy a named offset whose difference from the bound the hulls do not hold in the word): `i + lag < m`, `lag + i < m`, `taps + i <= m`, with lag and m parameters of any kind. The guard holds the name to an int32 and `ceil(m) - lag` to the word; the copy tests the counter alone. An autocorrelation, a cross-correlation, a delay's mix and a FIR's outer loop run as their bound taken by hand does, within 3% on the M4 at level 2 and at the speed tier, where at the speed tier the lag ran 2.10 ms against 0.45 by hand. A name that reads as an int32 as written but may hold a fraction (`{ length: 2.5 }`'s) is not taken: the agent's first version counted one trip short there.
+- **A nest whose inner bound falls as its outer counter steps takes one guard that reads the bound where the nest begins** (type/loop-versioning-nest.js `headValue`, `coefOf`, `falls`; emit/control-flow.js): `i + lag < m`, `i < m - 2 * lag` under `lag++`. The guard compared the array's length with the range walk's hull of the bound (`n >> 6`'s, 2^25), which no block of real length passes, so the lanes stood in the arm that never ran. The same commit repairs a wrong answer older than it: a top counter the body writes as well (`if (lag === k) lag = 60`) read past the array unchecked at levels 2, 3 and speed (286 where Node answers NaN); `topExtent` refuses it.
+- **Two counters that meet read and store with no test** (type/loop-versioning.js: a unit step of a cursor in a comma step is an induction of slope ±1, and a counter tested against a cursor that only falls takes the cursor's entry as its bound, `meets`): `for (i = a, j = b; i < j; i++, j--)`, a reversal, a palindrome's test. One guard at entry holds every element either reads.
+
+### What is measured
+
+- **de1 on x64** (loop-probe over l9's head `41b03f7c4`: 49525760059 and 49525763686 on an EPYC 7763, 49525768661 on a Xeon 6973P-C), the default level: `Math.max` of two 0.67 to 0.70, the range of three channels by `Math.min` and `Math.max` 0.49 to 0.52, a limiter 0.30 to 0.31, a running peak 0.54 to 0.69; the speed tier: a limiter 0.60 to 0.62, the rest 0.97 to 1.03. On the M4 (eleven rounds, quiet): `Math.max` 0.97, the range 1.00, the limiter 0.98, the rows it does not touch 0.97 to 1.08.
+- **nx3 on x64** (loop-probe, this tree's nx3 head `a4cc7cd92` over `513e85262`, seven rounds: 50172804342 on a Xeon 6975P-C, 50172817225 and 50172829768 on two EPYC 9V74), the blocks and flip sets:
+
+| | Xeon 6975P-C | EPYC 9V74 | EPYC 9V74 |
+|---|---|---|---|
+| reverse, the default / speed | 0.551 / 0.550 | 0.611 / 0.609 | 0.611 / 0.611 |
+| autocorr, the default / speed | 0.987 / 0.290 | 0.998 / 0.250 | 0.997 / 0.250 |
+| the other seven of blocks | 0.996 to 1.005 | 0.974 to 1.025 | 0.997 to 1.032 |
+| flip (three spellings, both levels) | 0.997 to 1.005 | 0.995 to 1.003 | 0.995 to 1.002 |
+
+  The 1.025 and 1.032 are magnitude at the default and compressor at the default on one runner each, compressor 0.998 to 1.014 on the others; neither kernel's text moved. autocorr's lanes are the speed tier's (the default adds in order).
+- **The corpus hash** (T/adv/hash, 278 keys at speed and size, 173 at the default level), against main's head: the default level hsl +974, hwb +1,088, chladni +540, domain-color +1,094, waves +1,987 (each loop with an extreme is two copies); the speed tier chladni +32, domain-color +43 (the bounds' mends); buddhabrot -14 at both (nx3). No bench lane runs the default level, so no case's time moves; the examples' timing passed on the probe (50172736216).
+- **The populations against Node**: T/adv/fz/nfz.mjs (nests: twelve bounds by their coefficient of the outer counter, six reads, four outer steps, two bound spellings; levels 2, 3 and speed): 1,728 builds, 217,728 calls, none wrong (14 on main). T/adv/fz/sfz.mjs: 1,620 builds, none wrong (191 on main). The agent's: rule 1's 108 builds and 18,045 calls, rule 2's 63 and 10,251, rule 3's 63 and 10,710, none differing.
+
+### Checks (the integrator's, on `9cf1dcb29`, the commits on `acd67751c`)
+
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=origin/main`, on the commits rebased onto `acd67751c`): green, nine legs, 1,741 s of wall and 8,865 CPU seconds at load 3 to 5 (29 minutes of the 15: the touched files 358 s under the sweep and 180 s under WASI, the bench hashes 181 s and 288 s). Four legs ran past their recorded CPU and were run again on the base's tree, which took within 4 to 9% of this tree's CPU for each (listings 992 for 1,023, quick 1,433 for 1,489, quick-invariants 1,836 for 1,902, bench-bytes 1,590 for 1,734). The bench corpus: 115 cases, none moved at either tier, none stopped compiling; 57 cases against AssemblyScript's size, none past a band.
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,285 pass (613,213 assertions), 2 skipped, none failed; `JZ_TEST_SEED=2633096370`.
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- **The touched files three ways** (offset-bound, optimizer-typed-bounds, licm-loop-bounds, index-width, fixed-length, record-lanes, simd, integral-loops, remainder; nx3's tree on the strips' end): plain 513 pass (34,673 assertions), `JZ_TEST_OPTIMIZE=3` 513 (26,083), `JZ_TEST_SWEEP=1` 513 (60,836); test/loop-forms.js 11 pass (848); offset-bound under WASI after the fold, 8 pass (471). The agent had not run the last four of the first list with its rules 2 and 3, nor the sweep of the last three.
+- **The listings** (`node scripts/listings.mjs`): none moved, on `acd67751c` and again on `b44592457`, onto which the commits were rebased after the chain: the other session's nish-wasm lane, bench lanes, claims, workflows and docs, no compiler source. test/bench-competitors.js, bench-shards.js and bench-build.js pass there (42); bench-claims.js fails on the reference dataset alone, as `claims` does on every push.
+- **CI's battery on the branches, pushed as probes**: de1 at `513e85262` (test 50167569654, self-compile 50167569714) and nx3 at `a4cc7cd92` (test 50172736193, self-compile 50172736099, examples-perf 50172736216): every job green but `claims`, `hosted suite 4/10` (main's, repaired in `acd67751c`) and on nx3 `core (wasi) 2/4`, offset-bound's `olen({ length: 2.5 })`: a plain object crosses no WASI host's boundary, so those rows run on the JS host alone, folded into the rule's commit.
+- Not run: `npm run test:matrix` (CI's battery runs its legs on the push).
+
+Read since the last record: main's battery on `d2e4cee79` (test 50141573872, self-compile 50141573497) passed every job but `claims` and `hosted suite 4/10` (boxed-counters' rfft out of the hosted compiler's heap, the other session's since `049cfef68`, repaired by it in `acd67751c`). The lane's contact at `d2e4cee79` (50141583877, a Xeon 6975P-C): 29 of 29 programs ok; awfy 1.670 of V8 (1.656 at `9d4026566`), clbg 0.623 (0.612), clbg-2 2.783 (2.766); bytes moved in 1 of 29 (awfy-json -247).
+
+### Found and not fixed
+
+- The agent's, left: a bound that is a bit operation of names of unknown kind (`i + d < (p0 | p1)`) takes no copy; autocorr spelled with `const e = m - lag` in the body keeps the hull guard (the integral copy's float-bound guard takes it); a top counter stepping down (`for (lag = 15; lag >= 0; lag--)`) keeps the hull, its bound largest at the last value; the meeting counters run as i64 in specialize's copy at level 2 and at the speed tier (the swap at 0.57 of Node's time on the M4, not taken).
+- An object argument is converted to a Number once at the call, at level 0 too: `h(p)` with `p & 1` in a loop's bound calls valueOf once where Node calls it every trip. A boundary conversion older than this landing; whether README names it is not checked.
+- From the land-9 record, unchanged: hd1 not landed, immutable against c-wasm the processor's, histo's ToInt32 form, the strided output loop's doubled text, the unnamed locals the tail leaves, dict, crc32, decode-alac against bun, webaudio and watr against jsc.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
