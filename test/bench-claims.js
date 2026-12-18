@@ -439,10 +439,10 @@ test('claims: JZ does not lose to pinned Porffor native by case or geomean', () 
 //   1.339× and deno 1.197× faster. Kept as functions of their own, `forward` and
 //   `backward` compile in 1 ms each and still land after the last round. Leading
 //   here takes baseline code faster than V8's optimized JavaScript.
-// - stringify, jsontransform, mapstr, mapint, mapobj and async, the JSON, Map and async
+// - stringify, jsontransform, mapint, mapobj and async, the JSON, Map and async
 //   workloads added on 2026-11-03 (with setops, promoted at the reference run of
-//   903ca8eee): jz trailed the V8-family engines on all seven, the Rust and
-//   AssemblyScript wasm ports on the four Map and Set cases,
+//   903ca8eee, and mapstr, at that of f9ec278a6): jz trailed the V8-family engines on all
+//   seven, the Rust and AssemblyScript wasm ports on the four Map and Set cases,
 //   and Porffor on async (an Apple M4, loaded: mapstr 1.97× Node, async 2.99× Node and
 //   1.51× Porffor after its job-queue rework); their work is in progress.
 // - jsonroundtrip, of Perry's benchmark suite (PerryTS/perry benchmarks/suite) added on
@@ -450,17 +450,21 @@ test('claims: JZ does not lose to pinned Porffor native by case or geomean', () 
 //   and every wasm port and trails the jsc shell (1.08×). Its neighbours arraynumeric and
 //   arraydowngrade, with stdlib-exp and setops, left this set at the reference run of
 //   903ca8eee (bench.yml 48980586986), leading every class they are contested in.
-// - stackvm, alloc, quicksort, csvparse, nbodyaos, closures, mapfilter and strfind, eight of
-//   tsn's microbenchmarks (typenoon/tsn bench/<name>/main.ts) added on 2026-12-14 with no
-//   reference row yet. Paired on an Apple M4 at load 7 to 10: stackvm ran 7.28× Node's
-//   time, 11.28× bun's and 1.18× Porffor's, quicksort 1.39× Node's and 1.81× deno's,
-//   closures 1.18× deno's and 1.24× bun's, csvparse 1.87× bun's, alloc 1.06× deno's;
-//   nbodyaos, mapfilter and strfind led every engine. No wasm port contests them.
-// - spectral and treesum, two of nish's benchmark programs (amritk/nish bench/<name>.ts)
-//   added on 2026-12-17 with no reference row yet, each contested by no wasm port.
+// - stackvm, quicksort and csvparse, three of the eight tsn microbenchmarks (typenoon/tsn
+//   bench/<name>/main.ts) added on 2026-12-14, no wasm port contesting them. At the
+//   reference run of f9ec278a6 (bench.yml 50211079532, paired) stackvm ran 1.80× Node's
+//   time and 2.14× the jsc shell's (an EPYC 9V45), quicksort 1.17× Node's and 1.65× jsc's
+//   (the same), csvparse 1.49× bun's and 1.58× jsc's (an EPYC 9V74). The other five, alloc,
+//   nbodyaos, closures, mapfilter and strfind, left this set at that run, leading every
+//   class (their slowest margins: nbodyaos 0.96× deno, strfind 0.79× jsc, alloc 0.52× deno,
+//   closures 0.51×, mapfilter 0.36× jsc).
+// - treesum, one of nish's benchmark programs (amritk/nish bench/<name>.ts) added on
+//   2026-12-17: 5.03× nish's wasm at that run (an EPYC 9V45), a target of the wasm claim
+//   (test/bench.js WASM_TODO); spectral, the other, left this set there (0.48× nish's
+//   wasm, 0.71× jsc).
 // Excluded from the band test, the Porffor floor and the corpus-coverage
 // test until the todo below flips; a case leaves this set the commit it leads.
-const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapstr', 'mapint', 'mapobj', 'async', 'jsonroundtrip', 'stackvm', 'alloc', 'quicksort', 'csvparse', 'nbodyaos', 'closures', 'mapfilter', 'strfind', 'spectral', 'treesum'])
+const PENDING_CASES = new Set(['fabrik', 'stringify', 'jsontransform', 'mapint', 'mapobj', 'async', 'jsonroundtrip', 'stackvm', 'quicksort', 'csvparse', 'treesum'])
 
 // A claimed case answers for jz with a timed, parity-valid row: a failed, wrong or
 // missing JZ row leaves no ratio, and the claims then held without it. Only a case

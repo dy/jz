@@ -189,7 +189,7 @@ JZ leads both wasm ports on eight of the nine color-space kernels, stdlib-ddot,
 fftplan, provenance and gainclass, ties stdlib-exp, and trails on munsell, the three.js
 and pmndrs/math cases and @stdlib's erf, pow and gamma. These are gaps to close, not
 claims: the wasm class's gates (`test/bench.js`, `test/bench-claims.js`) report each one
-red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapstr, mapint, mapobj, async, jsonroundtrip, stackvm, alloc, quicksort, csvparse, nbodyaos, closures, mapfilter, strfind, spectral and treesum<!-- /fig --> as
+red until JZ leads (`test/bench-claims.js` holds <!-- fig:pending-cases -->fabrik, stringify, jsontransform, mapint, mapobj, async, jsonroundtrip, stackvm, quicksort, csvparse and treesum<!-- /fig --> as
 `PENDING_CASES`). The table predates the pass rule (above): it timed each lane's
 first pass, where two port rows ran V8's baseline code for their timed loop, since V8
 replaces a wasm function's code only between calls: in direct runs, Rust → wasm on hsl
@@ -1834,9 +1834,12 @@ with `--why`, JZ reports `deopt-dyn-read` on each `prog[…]` and `deopt-dyn-wri
 `mem[…] = …`: `run` takes the program as a parameter and takes its next index from the
 array it reads, and every fetch and the store to `mem` go through the runtime's lookup
 by key, where `vm` reads typed arrays. JZ's wasm is 2.0 to 16.8 kB a case against tsn's
-1.0 MB executable. All eight are in `PENDING_CASES`
-(`test/bench-claims.js`) until a reference run stores them; a case leaves it at the
-run it leads.
+1.0 MB executable. The reference run of f9ec278a6 (bench.yml 50211079532) measured all
+eight, its dataset not committed for the claims it failed on other cases: `alloc`,
+`nbodyaos`, `closures`, `mapfilter` and `strfind` led every class there and left
+`PENDING_CASES` (`test/bench-claims.js`); `stackvm` (1.80 times Node's time on an EPYC
+9V45), `quicksort` (1.17 times Node's, the same) and `csvparse` (1.49 times Bun's on an
+EPYC 9V74) stay in it.
 
 
 ### nish's suite: a call per matrix entry and a tree of classes
@@ -1900,8 +1903,11 @@ lane's, the median of the paired rounds (below 1, JZ leads):
 JZ leads every engine, tsn and Porffor on `spectral`, and trails nish's native binary by
 13%. On `treesum` it leads Node, Deno and Porffor and trails Bun (1.15), the jsc shell
 (1.11), tsn (1.08) and nish's binary, which takes 0.46 of JZ's time; nish's wasm of the
-same port, in node's V8, takes 0.66 of it (1.51, the paired measurement above). Both cases are in `PENDING_CASES` (`test/bench-claims.js`) until a reference run
-stores them.
+same port, in node's V8, takes 0.66 of it (1.51, the paired measurement above). At the
+reference run of f9ec278a6 (bench.yml 50211079532, its dataset not committed) `spectral`
+led every class (0.48 times nish's wasm, 0.71 times the jsc shell's, on a Xeon 6975P-C)
+and left `PENDING_CASES` (`test/bench-claims.js`); `treesum`, 5.03 times nish's wasm
+there (an EPYC 9V45), stays in it.
 
 ### watr — WAT-to-wasm compiler on small corpus
 
