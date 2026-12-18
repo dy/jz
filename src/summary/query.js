@@ -446,7 +446,8 @@ export function summaryQueries(facts, internal = false) {
           // (an array its call is still building: the elements the program stored, index.js buildingRead)
           const own = builtReads.has(n)
           if ((Number.isInteger(i) && i >= 0 && i < fixedLen(r)) || presentReads.has(n)) return own ? ownElems[cell(paramOf(r))] : elemOf(r)
-          if (own && kindOfExpr(n[2]) === NUMBER) return orAbsent(merge(ownElems[cell(paramOf(r))], numericPropsOf(r, true)))
+          // (the key's kind taken once: nested reads `a[a[…]]` ask it at every level)
+          if (own) { const ik = kindOfExpr(n[2]); return orAbsent(ik === NUMBER ? merge(ownElems[cell(paramOf(r))], numericPropsOf(r, true)) : entryOf(r, ik)) }
         }
         if (t === K.OBJECT && paramOf(r) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(r))) { for (const s of slots(sid)) k = merge(k, s); k = merge(k, anySideOf(sid)) } return orAbsent(k) }
         if (t === K.TYPED) return !typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) ? core(kindOfExpr(n[2])) === NUMBER ? orAbsent(merge(typedElemKind(r), typedPropsOf(r))) : ANY
