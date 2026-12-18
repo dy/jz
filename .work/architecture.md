@@ -10766,6 +10766,45 @@ Read since the last record: main's battery on `d2e4cee79` (test 50141573872, sel
 - An object argument is converted to a Number once at the call, at level 0 too: `h(p)` with `p & 1` in a loop's bound calls valueOf once where Node calls it every trip. A boundary conversion older than this landing; whether README names it is not checked.
 - From the land-9 record, unchanged: hd1 not landed, immutable against c-wasm the processor's, histo's ToInt32 form, the strided output loop's doubled text, the unnamed locals the tail leaves, dict, crc32, decode-alac against bun, webaudio and watr against jsc.
 
+## The land-11 landing: a nest's bound that reads its outer counter, a bound declared once (2026-12-18)
+
+Three commits on main `f9ec278a6` (land-10's record and the lane's three records of its contact): the repair of a regression land-10 made, the loop set that times it, and a bound the integral copy no longer takes.
+
+### A regression land-10 made: the tightest arrays ran the checked arm
+
+**I was wrong to land land-10's third rule as it stood** (`7a5ec6f27`, a nest whose inner bound falls as its outer counter steps). Its guard read the inner bound where the nest begins (lag 0, the bound n) and added the outer counter's most to `x[i + lag]` on its own: an autocorrelation `for (lag < 64) for (i < n - lag) s += x[i] * x[i + lag]` asked x for n + 62 elements, and every array that holds exactly the window failed the guard and ran the checked arm each call: 0.122 ms at the speed tier where `b44592457` ran 0.043 (the M4, 2,000 elements). Its pins held arrays longer than the window. Repaired in `59fe907d0`:
+
+- **A nest whose inner bound reads the outer counter as a sum takes one guard that bounds each access as the sum it is** (type/loop-versioning-nest.js `tdep`; emit/control-flow.js `withTop`): the bound `B0 + c·t` of the top counter t (`i < n - lag`, `i + lag < n`, `j <= i`, `j < i`) is read by the guard as B0, and each extent that reads the level's counter at its most takes `a·c·t` back into the access's own term of t, so `x[i + lag]` reaches n - 1 in every round and `b[i - j]` under `j <= i` never falls below 0. It holds whichever way the outer counter steps: a convolution's triangle lifts too. A level stepping by more than one, counting down or carrying a cursor keeps its own guard. The bound's other names take the magnitude test of the bound whole (`vs.whole`, `m - lag`: `m` within 2^30), so the loop compares in words and its strips lift: the first version tested `m` alone, the loop compared in i64, and 176 of T/adv/fz/sfz.mjs's 1,620 builds lost their lanes, caught by that population and by test/loop-forms.js's strips of a nest's inner loop.
+- **A bound named by what the round or the level's head declares as arithmetic** (`const e = m - lag`, `const m = n >> 5` in the round, `for (let i = 0, e = m - lag; …)`) and nothing writes again is read as that arithmetic (`declVals`, `substVals`), so it lifts as the sum it is: the names do not exist where the guard runs.
+- **`optimize.checkedTrap`**, a diagnostic: a typed nest's checked arm becomes a trap, so a run shows the guard held. test/offset-bound.js runs five nests over arrays of exactly their windows with the checked arm a trap, at level 2 and speed (on the base they trap), eight nests against Node at levels 0, 2, 3 and speed over lengths and bounds of every kind, and pins no hull-sized constant in five guards.
+
+### What landed beside it
+
+- **A loop bound declared once, of names with hulls, takes no integral copy where its counter stays a word** (plan/integral-loops.js `declaredHull`, `387944030`): `const e = m - lag` under `for (let lag = 0; lag < 64; lag++)`, `m = n >> 6`, is a word whatever n is, and so is the counter under it; the copy (`Math.ceil(e) >> 0` behind a test, the loop as written cold) is gone. A product or a sum of two words still takes it. The first version (a name declared once of integers takes no copy) doubled a product bound's time (0.021 to 0.044 ms) and was not kept. test/integral-loops.js pins five bounds; on the base `const e = m - lag` takes the copy.
+- **bench/_loops/nests.mjs** (`00a75238f`): the autocorrelation's spellings over a tight array and over a block whose hull no array has, a convolution's triangle, a causal sum.
+
+### What is measured
+
+- **x64**, loop-probe 50226165697 (an EPYC 9V45, five rounds, against `f308c793d`): at the speed tier the seven spellings the regression held 0.255 to 0.273 of the base; the tight `const e`, the tight lags down, the convolution and the causal sum 0.977 to 1.033; at the default level 0.925 to 0.996. The blocks set 0.985 to 1.045 at both levels, no kernel's text moved.
+- **The M4** (scripts/loop-probe.mjs, five rounds, quiet): the seven at speed 0.138 to 0.150 (38 ns an element to 5.2 to 5.6), at the default 0.867 to 0.880; the rest 0.95 to 1.05.
+- **The corpus**: stdlib-ddot alone moves, 13,337 to 13,155 bytes at the speed tier and 12,989 to 12,971 at the default (the inlined ddot's `N = N_IN - (i & 7)` has a hull); bench-probe 50226163108: 0.994 of the base on a Xeon 6975P-C, 0.997 on an EPYC 9V74 (eight paired rounds).
+- **The populations against Node**, on this tree and on `f308c793d`: T/adv/fz/tfz.mjs (new: triangular and negative-coefficient reads, `j <= t`, `j < m - t`, `j + t < m`, outer counters up, down, by 3, to a name) 1,200 builds and 118,800 calls; nfz.mjs 1,728 and 217,728; sfz.mjs 1,620 and 14,580, 760 lifted on both; none wrong on either tree.
+
+### Checks (on `59fe907d0`)
+
+- **The landing check** (`JZ_TEST_JOBS=6 npm run test:landing -- --base=origin/main`): green, nine legs, 822 s of wall and 4,323 CPU seconds at load 2 to 5, every leg within its budget. The bench corpus: 115 cases, one moved (stdlib-ddot), none stopped compiling; 57 cases against AssemblyScript's size, none past a band.
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,287 pass (613,466 assertions), 2 skipped, none failed; `JZ_TEST_SEED=1509855357`.
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- **The touched files four ways** (offset-bound, integral-loops, loop-forms, optimizer-typed-bounds, licm-loop-bounds, index-width, fixed-length, record-lanes, simd, remainder, boxed-counters, passes): plain 550 pass (36,835 assertions), `JZ_TEST_OPTIMIZE=3` 550 (28,178), `JZ_TEST_SWEEP=1` 550 (65,386), WASI 550 (32,181).
+- **The listings**: none moved.
+- **CI's battery on the branch, pushed as probe/x/nx4 at `c0169fbea`** (the same tree before the rebase onto the lane's records): test 50226114899 green but `claims`, self-compile 50226114929 green (the hosted suite's ten slices), test262 50226114909, examples-perf 50226114849.
+
+Read since the last record: main's battery on `f308c793d` (test 50200452046, self-compile 50200452054) green but `claims`; the lane's contact 50200461421 at `f308c793d`: awfy 1.657 of V8 (1.670), clbg 0.622 (0.623), clbg-2 2.775 (2.783), no bytes moved. **The reference run 50211079532 on `f9ec278a6`** (every lane, ten shards): the claims gate fails five tests, so `bench/results.json` stays as it was: the wasm class immutable 1.115× (c-wasm); the strict wasm class dict 1.081× (rust-wasm) and immutable; bun/JSC decode-alac 1.283× and webaudio 1.140× (jsc); seven pending cases lead every class and are to be promoted (mapstr, alloc, nbodyaos, closures, mapfilter, strfind, spectral); two open entries past their bands, watr against bun 1.468× (band 1.45×) and jessie against jsc 1.325× (band 1.2×). V8's class passes. Phase 11 stays open on those.
+
+### Found and not fixed
+
+- From the land-10 record, unchanged: `(p0 | p1)` bounds, the meeting counters' i64 copy, valueOf once at the call, histo's ToInt32 form, the strided output loop's doubled text, hd1 not landed.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

@@ -3515,3 +3515,21 @@ The tsn session landed `82647a7a5` and `f08a3dc46` between land-8 and this landi
 ### Two sessions on one main
 
 The tsn session's `acd67751c` repaired main's hosted 4/10 (the hosted compiler's interval solves release their walks at its checkpoint); this landing waited for it, as said. Told of the strips' end before the landing, as it touches every lift of a loop the canonical scaffold refuses.
+
+## Branches of the land-11 landing (2026-12-18)
+
+```
+          nx4      the landed commits (.work/architecture.md, the land-11 record). Deleted after the landing
+                   with probe/x/nx4; b3 and b4, the detached bases it was measured against, removed.
+          hd1      NOT to land (`04115d2bd`), unchanged.
+          dx       kept until ruled (`cccc22536`).
+```
+
+### Rules sharpened by this landing
+
+- **A guard's pin runs over the tightest array the guard must pass, with the checked arm a trap** (`optimize.checkedTrap`): land-10's rule passed its pins over arrays longer than the window and answered right while the lanes never ran. A test that compares answers alone cannot see a guard that always fails.
+- **A rule that moves a guard is run against the lifted count of a population, not its answers alone**: sfz.mjs answered right on the first version of this landing while 176 of its builds lost their lanes; its count of lifted builds, read beside the base's, showed it.
+
+### Two sessions on one main
+
+The tsn session was told of land-10's regression when it was found and kept the autocorrelation's tight array in mind until this landing. The reference run's claims list names seven pending cases to promote, five of them its own (alloc, nbodyaos, closures, mapfilter, strfind): told after this landing.
