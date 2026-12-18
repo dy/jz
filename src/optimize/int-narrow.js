@@ -126,7 +126,7 @@ export function integerPlan(fn, assume = null, regions = null) {
     for (let i = chain.length - 1; i >= 0; i--) {
       const p = chain[i], op = p[0]
       if (TRUNC.has(op)) return 'int'
-      if (op in CMP) return whole(p[1] === child ? p[2] : p[1]) ? 'int' : 'f64'
+      if (op in CMP) return whole(p[1] === child ? p[2] : p[1]) && compares(p[1], p[2]) ? 'int' : 'f64'
       if (op === 'local.set' || op === 'local.tee') {
         // (a copy kept of the local is carried as the local is)
         if (p[2] === child && decls.get(p[1])?.copyOf === node[1] && child === node) return 'gone'
@@ -200,6 +200,11 @@ export function integerPlan(fn, assume = null, regions = null) {
     t.cost++
     return t
   }
+  // A comparison of integers takes their integer form where it truncates fewer
+  // operands than it spares conversions: an operand that stays f64 truncates,
+  // several instructions where its range is unknown, where the f64 form
+  // converts a word in one (`c < n`, c an f64 counter, n a word: `c < f64(n)`).
+  const compares = (a, b) => { const t = tally(b, tally(a)); return t.cost < t.gain + t.held }
   // What an early truncation holds: the quotient of a division by a constant
   // is a value of its own, any other fraction truncates where it is written.
   const held = v => whole(v) ? v : v[0] === 'f64.div' && quotientOf(['f64.trunc', v]) && whole(v[1]) ? ['f64.trunc', v] : v
@@ -229,7 +234,7 @@ export function integerPlan(fn, assume = null, regions = null) {
   // A copy of a narrowed local (the value a specialized loop keeps of it at the
   // top of an iteration) is carried as the local is.
   for (const [name, d] of decls) if (d.copyOf != null && N.has(d.copyOf) && !early.has(d.copyOf) && writes.get(name)?.every(w => w[2][0] === 'local.get' && w[2][1] === d.copyOf)) N.set(name, N.get(d.copyOf))
-  return { bodyStart, decls, facts, N, early, use, tally, held, score, at, whole }
+  return { bodyStart, decls, facts, N, early, use, tally, compares, held, score, at, whole }
 }
 
 /** Carry the integer-valued f64 locals of `fn` in integer registers. `assume`
@@ -552,7 +557,7 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
   // (`known`: the plan of this function and `assume` as they stand, read by the pass before)
   const plan = known ?? integerPlan(fn, assume)
   if (!plan) return provenWords(fn, words)
-  const { bodyStart, decls, facts, N, early, tally, held, at, whole } = plan
+  const { bodyStart, decls, facts, N, early, tally, compares, held, at, whole } = plan
   const { av } = facts
 
   // Temporaries of the integer forms (the two operands of a minimum).
@@ -888,7 +893,7 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
       const k = truncWord(n[1])
       if (k) { did = true; return k }
     }
-    if (op in CMP && whole(n[1]) && whole(n[2]) && takes(n[1], n[2])) {
+    if (op in CMP && whole(n[1]) && whole(n[2]) && compares(n[1], n[2])) {
       const x = widthOf(n[1], n[2])
       did = true
       return [x + '.' + CMP[op], I(n[1], x), I(n[2], x)]

@@ -502,6 +502,34 @@ test('int-narrow: constant comparisons retain traps and later operand writes', (
   }
 })
 
+// A counter whose reads are mostly f64 stays f64; its bound narrowed only for the
+// comparison would truncate the counter on every pass, where the f64 form converts
+// nothing (alac's `while (c < numSamples)` in a specialized copy).
+test('int-narrow: a comparison with an f64 counter keeps the f64 form of its bound', () => {
+  const ir = parseWat(`(module (func $f (export "f") (param $n f64) (param $x f64) (result f64)
+    (local $ns f64) (local $c f64) (local $s f64)
+    (if (i32.eqz (i32.and (f64.ge (local.get $n) (f64.const 0)) (f64.le (local.get $n) (f64.const 1000000))))
+      (then (return (f64.const -1))))
+    (local.set $ns (f64.trunc (local.get $n)))
+    (block $out (loop $l
+      (br_if $out (i32.eqz (f64.lt (local.get $c) (local.get $ns))))
+      (local.set $s (f64.add (local.get $s) (f64.mul (local.get $c) (local.get $x))))
+      (local.set $s (f64.add (local.get $s) (f64.div (local.get $c) (local.get $x))))
+      (local.set $s (f64.sub (local.get $s) (f64.mul (local.get $c) (f64.const 0.5))))
+      (local.set $c (f64.add (local.get $c) (f64.const 1)))
+      (br $l)))
+    (local.get $s)))`)
+  const fn = ir.find(n => n[0] === 'func')
+  const before = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ir))).exports.f
+  narrowInts(fn)
+  const text = JSON.stringify(fn)
+  ok(text.includes('["f64.lt",["local.get","$c"],["local.get","$ns"]]'), 'the bound stays f64 beside the f64 counter')
+  ok(!text.includes('"i64.trunc_sat_f64_s",["local.get","$c"]'), 'the counter is not truncated on every pass')
+  const after = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ir))).exports.f
+  for (const [n, x] of [[0, 1], [5, 3], [5.5, 0.25], [-1, 1], [NaN, 1], [1000000, 2], [17, -0]])
+    ok(Object.is(after(n, x), before(n, x)), `the counted sum agrees at ${n}, ${x}`)
+})
+
 test('int-narrow: bounded products narrow only when their sum erases zero sign', () => {
   for (const [loadA, loadB, fits] of [['8_s', '8_s', true], ['16_s', '16_u', true], ['16_u', '16_u', false]]) {
     const product = `(f64.mul (f64.convert_i32_s (i32.load${loadA} (i32.const 0)))
