@@ -1517,6 +1517,31 @@ test('integral loops: a loop over integer parameters and a peel\'s integer segme
   ok(/__bmpx\d/.test(wat(src, { optimize: 'speed' })), 'the channel lift takes the interior segment')
 })
 
+test('integral loops: a bound the function declares once, of names with hulls, takes no copy where its counter stays a word', () => {
+  // `const e = m - lag` under `for (let lag = 0; lag < 64; lag++)`, `m = n >> 6`: the difference is a word, so
+  // is the counter under it, and the emitter reads both off the same hulls; a copy would test what holds
+  // already. A product or a sum of two words (`a * b`, `a + b`) may pass the word: the copy's guard holds
+  // the counter inside it. The bound a counter of a loop around steps, or a local written once, declaring it.
+  const prog = (decl) => `export let f = (x, n, k) => { const m = n >> 6, a = n | 0, b = k | 0; let acc = 0
+    for (let lag = 0; lag < 64; lag++) { ${decl}; let s = 0; for (let i = 0; i < e; i++) s += x[i]; acc += s * (lag + 1) } return acc }`
+  // [the bound's declaration, whether the loop takes a copy]
+  const rows = [['const e = m - lag', false], ['let e = m + 2 * lag', false], ['const e = (m >> 1) - lag + 3', false],
+    ['const e = a * b', true], ['const e = a + b', true]]
+  for (const [decl, copy] of rows) {
+    const src = prog(decl), js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed')) {
+      const got = jz(src, { optimize }).exports
+      for (const [n, k] of [[0, 0], [640, 3], [6400, 1], [64 * 70 + 5, 2], [-640, 0], [6400.5, 1.5], [NaN, 0]]) {
+        const x = Float64Array.from({ length: 128 }, (_, i) => i * 0.5 - 7)
+        is(got.f(x, n, k), js.f(x, n, k), `${decl} at ${optimize}: f(x, ${n}, ${k})`)
+      }
+    }
+    if (belowOpt(2)) continue
+    const body = planned(src, 'f')
+    is(countNodes(body, n => Array.isArray(n) && n[0] === 'for' && n.cold === true), copy ? 1 : 0, `${decl}: ${copy ? 'the loop as written is the cold arm of a copy' : 'no copy, the loop runs as written'}`)
+  }
+})
+
 test('integral loops: a count some call hands an integer of no word takes the copy\'s word, one handed a word runs as written', () => {
   // `(n | 0) - 1` is an integer one below the least int32 where n is it, so the call stores a float
   // and the parameter is one (narrow/index.js argWasmType: being integer-valued is not an i32

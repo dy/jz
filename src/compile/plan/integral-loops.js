@@ -1079,6 +1079,25 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       return ns?.length && ns.every(x => stableBound(x) && !loopWrites.has(x)) &&
         (typeof n === 'string' || ns.some(x => !already(x) && !intExprRange(x))) ? ns : null
     }
+    // the range of a counter of a `for` around this loop, its own step its one write
+    const aroundCounter = (n) => {
+      if (captured.has(n)) return null
+      for (let k = around.length - 1; k >= 0; k--) {
+        const a = around[k]
+        if (a[0] !== 'for' || a[1]?.[0] !== 'let' || a[1].length !== 2 || a[1][1]?.[0] !== '=' || a[1][1][1] !== n) continue
+        if (isReassigned(a[4], n) || isReassigned(a[2], n)) return null
+        return forCounterRange(a[1], a[2], a[3], n, undefined, a[4])
+      }
+      return null
+    }
+    // The hull of a name the function shows: a counter of a `for` around this loop, or a local it
+    // writes once, declaring it, of names with hulls (`const e = m - lag`, `m = n >> 6`, `lag < 64`).
+    const declaredHull = (n, seen = new Set()) => {
+      const c = aroundCounter(n), v = bodyWrites.get(n)
+      if (c || params.has(n) || seen.has(n) || v?.length !== 1 || v[0] == null || isReassigned(body, n)) return c
+      seen.add(n)
+      return intExprRange(v[0], x => declaredHull(x, seen))
+    }
     let counterBound = null
     if (loop[0] === 'for' && loop[1]?.[0] === 'let' && loop[1].length === 2 &&
         loop[1][1]?.[0] === '=' && typeof loop[1][1][1] === 'string' &&
@@ -1107,9 +1126,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const min = -2147483648 - Math.min(0, adjust) + (!up && past > 0 ? past : 0), max = 2147483647 - Math.max(0, adjust) - (up && past > 0 ? past : 0)
       const range = past > 0 ? forCounterRange(loop[1], cond, loop[3], counter, e => e === bound ? [min + adjust, max + adjust] : entryRange(e)) : range0
       const fits = range && Math.min(range.test[0], range.test[0] + shift) >= I32_MIN && Math.max(range.test[1], range.test[1] + shift) <= I32_MAX
-      const values = bodyWrites.get(n)
-      const knownBound = intExprRange(n) ?? (!params.has(n) && values?.length === 1 && !isReassigned(body, n) ? intExprRange(values[0]) : null)
-      const alreadyBounded = knownBound && forCounterRange(loop[1], loop[2], loop[3], counter, e => e === n ? knownBound : intExprRange(e), loop[4])
+      // (a counter its bound's hull keeps in a word takes no copy for the bound)
+      const knownBound = intExprRange(n, declaredHull)
+      const counted = knownBound && forCounterRange(loop[1], loop[2], loop[3], counter, e => e === n ? knownBound : intExprRange(e, declaredHull), loop[4])
+      const alreadyBounded = counted && Math.min(counted.test[0], counted.test[0] + (shift ?? 0)) >= I32_MIN && Math.max(counted.test[1], counted.test[1] + (shift ?? 0)) <= I32_MAX
       const terms = stableTerms(n)
       // (the trips: a literal start, a unit step up, a Number's `++i`: src/normalize.js; the counter itself tested)
       const counts = up && init?.[0] == null && Number.isInteger(init[1]) && COUNTS.has(loop[3]?.[0]) && !/^-/.test(loop[3][0])
@@ -1635,17 +1655,6 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           return r && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= I32_MIN && r[1] <= I32_MAX ? r : null
         }
         if (some(st, n => n[0] === '=>' || MUTATE_OPS.has(n[0]) && n[1] === name)) return null
-      }
-      return null
-    }
-    // the range of a counter of a `for` around this loop, its own step its one write
-    const aroundCounter = (n) => {
-      if (captured.has(n)) return null
-      for (let k = around.length - 1; k >= 0; k--) {
-        const a = around[k]
-        if (a[0] !== 'for' || a[1]?.[0] !== 'let' || a[1].length !== 2 || a[1][1]?.[0] !== '=' || a[1][1][1] !== n) continue
-        if (isReassigned(a[4], n) || isReassigned(a[2], n)) return null
-        return forCounterRange(a[1], a[2], a[3], n, undefined, a[4])
       }
       return null
     }
