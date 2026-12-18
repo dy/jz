@@ -10839,6 +10839,34 @@ One commit on main `3822518dd` (the lane's three records of land-11's contact): 
 - **QOA's frame store stays dynamic** (`deopt-dyn-write` at `frame:3`): the array frame builds, returned beside a module-level `const EMPTY = []` (`n ? frame(n) : EMPTY`) and handed to the host, opens its element kind; `n ? frame(n) : []` and `.length` alone keep it typed. The seven-line pair in .work/decode.md reproduces at `350425db5`.
 - From land-11, unchanged: `(p0 | p1)` bounds, the meeting counters' i64 copy, valueOf once at the call, histo's ToInt32 form, the strided output loop's doubled text, hd1 not landed.
 
+## The qs landing: an array its call is still building read by what the program stored (2026-12-18)
+
+Two commits on main since the hc1 record: `579cafb87` (the four codecs leave `CLAIM_UNMET`) and `32bf99532` (this one).
+
+### What landed
+
+- **The four codecs leave `CLAIM_UNMET`** (`579cafb87`, bench/claims.mjs, AGENTS.md, test/bench.js): decode-qoa, decode-wav, decode-tta and decode-alac led V8 on the M4 (paired six rounds at `c459efd62`: 0.712×, 0.592×, 0.691×, 0.671×) and on x64 (bench-probe 50259706491 and 50265602423; decode-alac 0.90× on an EPYC 9V74). Unmet now: `watr` and the `jz` self-compile.
+- **A read of an array its call is still building takes the elements the program stored** (src/summary/index.js `ownElems`, `builtReads`, `buildingRead`; query.js the same rule): a fresh array joined with a module's array shares its cell, and the host's hold on the module's array between calls opened the cell's elements to any value, so the call building the fresh one lost its stores' types (the record of hc1: QOA's `frame` beside `const EMPTY`, `n ? frame(n) : EMPTY`). The summary keeps, per cell, what the program itself stores (`raiseElem`'s `own`, K.NONE for the host's two openings in `escapeHostValue` and `retain`); a read of a binding its function defines once as a fresh array (a literal without spread, `Array.from`, `Array.of`, `Array`, `new Array`), mentions only to index, read the length of, push onto or return (bare or inside literals), never names in a closure and never suspends over, reads those. Every other read, the module's array included, stays open.
+
+### What is measured
+
+- **The corpus**: 115 cases, 0 moved (the bench's codecs were already typed: the shape is the published packages' export, not the bench harness's).
+- **The repros**: the `return EMPTY` pair and three variants typed at levels 0, 2, 3 and speed.
+
+### Checks (on `32bf99532`)
+
+- **The landing check**: green, nine legs, 755 s of wall and 4,203 CPU seconds at load 4 to 7; bench-bytes past its record re-ran on the base (1,571 CPU s there); listings: none moved; bench bytes 115 cases, 0 moved.
+- **The whole core** (`npm test`, 12 jobs at load 48): 8,290 pass (613,696 assertions), 2 skipped, none failed.
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- **test/mem.js four ways**: plain, `JZ_TEST_OPTIMIZE=3`, `JZ_TEST_SWEEP=1`, WASI, 105 pass each.
+- **The pin** (test/mem.js, "an array its call is still building keeps its proofs beside a retained one"): typed channel stores, Node's answers, the host's write into the module's array read back; fails on the base.
+
+### Found and not fixed
+
+- **An output cursor under a Number bound stays f64** in the fast copy of a versioned loop, though the guard proves `o0 + T < out.length` (S/rev/curb.js: jz 1.25 ms, V8 1.02); an i32 bound gives an i32 cursor. In work.
+- **A reversed integer reduction does not vectorize** (`s = s + Math.imul(h[k], x[i - k]) | 0`, FIR/LPC): the float form gathers lanes; the integer one wants one load and a lane reversal.
+- **decode-alac against bun**: 1.035× on the M4 at load 5, 1.155× on x64; spread over the dot product, the adaptation loops' `del0` in f64 and the per-j inner guard (T/notes.md, 09:52Z).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

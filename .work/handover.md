@@ -3552,3 +3552,15 @@ The tsn session was told of land-10's regression when it was found and kept the 
 ### Two sessions on one main
 
 The tsn session said specialize.js and int-range.js are this session's and asked for two checks: the hosted memory of extra integer plans (measured, above) and walkRanges' result kept plain data (`tested`, the walk's own map, is not returned). Told after this landing.
+
+## Branches of the qs landing (2026-12-18)
+
+```
+          qs       the landed commit. Deleted after the landing.
+          hc1, b5  removable: hc1's probes read.
+          dl0      the cursor agent's tree (uncommitted, not landed).
+```
+
+### Rules sharpened by this landing
+
+- **A brief cites the repro, not the bench, when they differ**: the hc1 record's QOA line named a seven-line pair; the agent was told the bench store was dynamic, which it was not.
