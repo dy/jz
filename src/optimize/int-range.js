@@ -261,6 +261,28 @@ export const plainNaN = n => {
 // shared scalar IR authority; an unlisted operation remains evaluated.
 export const pure = n => !isArr(n) || isPureIR(n)
 
+/** The product a block is and its bound, where the block leaves first at the product's magnitude past
+ *  that bound: a specialized loop's tested product (specialize.js `exactProduct`), within the bound
+ *  past its test, and of integers the exact product.
+ *    (block (result f64) (br_if $out (f64.gt (f64.abs (f64.mul a b)) (f64.const C))) (f64.mul a b))
+ *  (a product tested inside an operand is bare in the test, `bareOf`). Returns [the product, C] or null. */
+export const testedProduct = n => {
+  if (n.length !== 4 || n[1]?.[0] !== 'result' || n[1][1] !== 'f64') return null
+  const [, , by, p] = n, t = by?.[0] === 'br_if' && by.length === 3 ? by[2] : null
+  if (t?.[0] !== 'f64.gt' || t[1]?.[0] !== 'f64.abs' || t[2]?.[0] !== 'f64.const' || p?.[0] !== 'f64.mul' || p.length !== 3) return null
+  const q = t[1][1], c = constValue(t[2])
+  return q?.[0] === 'f64.mul' && c > 0 && c < Infinity && pure(q) && bareOf(q, p) ? [p, c] : null
+}
+// Whether `q` is `p` with each product `p` tests bare, the block that tests it the product alone.
+const bareOf = (q, p) => {
+  if (!isArr(q) || !isArr(p)) return Object.is(q, p)
+  const t = p[0] === 'block' && testedProduct(p)
+  if (t) return bareOf(q, t[0])
+  if (q.length !== p.length) return false
+  for (let i = 0; i < p.length; i++) if (!bareOf(q[i], p[i])) return false
+  return true
+}
+
 /** The parts of an `if`: its test, and its arms where it has them. A kernel
  *  written as text keeps its comments among its children. */
 export const conditional = n => {
@@ -434,6 +456,7 @@ let checkpoint = null
 export const checkpointWalks = (phase) => { checkpoint = phase }
 function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once) {
   const types = new Map(), params = new Set()
+  const tested = new Map()   // a product a block tests → the bound past which it leaves (`testedProduct`)
   for (let i = 2; i < bodyStart; i++) {
     const d = fn[i]
     if (isArr(d) && (d[0] === 'param' || d[0] === 'local') && typeof d[1] === 'string') {
@@ -1061,7 +1084,11 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
       if (c == null || Number.isNaN(c)) return null
       return Number.isFinite(c) ? exact(op === 'i32.const' ? c | 0 : c) : val(c, c, false)
     }
-    if (op === 'block' || op === 'loop') return region(n, st)
+    if (op === 'block' || op === 'loop') {
+      const t = op === 'block' && testedProduct(n)
+      if (t) tested.set(t[0], t[1])
+      return region(n, st)
+    }
     if (op === 'if') return branch(n, st)
     if (op === 'br') {
       const value = n.find(isArr), v = value ? ev(value, st) : null
@@ -1187,7 +1214,10 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
         if (none(a) || none(b)) return NAN
         const p = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi]
         if (p.some(Number.isNaN)) return NUMBER
-        const lo = Math.min(...p), hi = Math.max(...p)
+        let lo = Math.min(...p), hi = Math.max(...p)
+        // (a product its block leaves at past a bound, within that bound: `testedProduct`)
+        const m = tested.get(n)
+        if (m && lo <= m && hi >= -m) { lo = Math.max(lo, -m); hi = Math.min(hi, m) }
         if (op[0] === 'i' && !(lo >= -LIMIT && hi <= LIMIT)) return null
         // A product past every double is an infinity, which is no integer.
         if (!(lo >= -(2 ** 500) && hi <= 2 ** 500)) return { ...NUMBER, nan: a.nan || b.nan || unbounded(a) || unbounded(b) }

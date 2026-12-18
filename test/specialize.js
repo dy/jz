@@ -85,7 +85,7 @@ test('specialize: nested copies restore all live values on outward branches', ()
     const instantiate = () => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(ast))).exports.f
     const before = instantiate(), fn = ast.find(n => n[0] === 'func')
     const assumptions = specializeLoops(fn)
-    ok(JSON.stringify(fn).includes('.f0.f1'), 'the regression exercises a copy inside another copy')
+    ok(/\.f\d+\.f\d+/.test(JSON.stringify(fn)), 'the regression exercises a copy inside another copy')
     const copied = instantiate()
     narrowInts(fn, assumptions)
     const narrowed = instantiate()
@@ -865,5 +865,121 @@ test('specialize: a counter read off the program it walks is a word', () => {
       ok(copy > 0 && written === 0, `${name}: the copy runs every round: ${copy} in the copy, ${written} in the loop as written`)
     })
     for (const rounds of [0, 1, 3]) for (const entry of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, -1, -0, 0.5, NaN, undefined, 2 ** 31]) agree(built, 'f', [rounds, entry])
+  }
+})
+
+// A product of two integers past 2^53 is rounded to a double, so integer registers can't hold it in
+// general. An engine holds it as a small integer and checks the multiply for overflow; the copy
+// tests the product's magnitude where it computes it, and leaves past 2^51. An adaptive mean (ALAC's
+// `mb`, decode-alac) is the shape: a factor read in, a mean carried round to round, and their
+// product the mean steps by under a truncation.
+test('specialize: a product of integers is tested where a double would round it', () => {
+  const built = jzWat(`export function f(n, pb, m0) {
+  const x = new Uint8Array(64)
+  for (let k = 0; k < 64; k++) x[k] = (k * 37) % 251
+  let mb = m0, s = 0
+  for (let i = 0; i < n; i++) {
+    const v = x[i & 63]
+    s = s + (mb >>> 9) + v | 0
+    mb = pb * v + mb - (pb * mb >> 9)
+  }
+  return s * 4096 + mb
+}`)
+  shapes(built, w => {
+    ok(/\(f64\.abs\s+\(f64\.mul/.test(w), 'the copy tests the magnitude of the product')
+    ok(/\(local \$[^\s)]*mb[^\s)]*\.f\d+ i64\)/.test(w), 'the copy holds the mean in an integer register')
+  })
+  // (factors whose products leave at the first round and after many, none past 2^63, where a bitwise
+  // operand reads as -1: README's divergence)
+  for (const n of [0, 1, 5, 64, 200]) for (const pb of [40, 0, -3, 2 ** 20, 0.5, NaN, Infinity])
+    for (const m0 of [0, 4096, 2 ** 30, 2 ** 40, -(2 ** 33), 0.25]) agree(built, 'f', [n, pb, m0])
+})
+
+// A test costs a multiply, and pays only where the product it lets the copy hold as an integer is one
+// the copy asks an integer of. An index's is not: past 2^53 a double is out of bounds as well, its
+// truncation saturating, so the tap loop of a convolution reads `a[yy * W + xx]` as a double and
+// tests nothing; the row's offset `y * W`, which the copy carries as an integer, is tested once a row.
+// And a product of an operand the plan keeps a double (a plotted point's `iy * W`, W a global
+// assumed an integer and read as a number) is put back as it was.
+const STATE = { taps: [`let W = 0, H = 0
+let a, b, kx, ky, kw
+export let resize = (w, h, n) => {
+  W = w; H = h; a = new Float64Array(w * h); b = new Float64Array(w * h)
+  kx = new Int32Array(n); ky = new Int32Array(n); kw = new Float64Array(n)
+  for (let i = 0; i < n; i++) { kx[i] = (i % 5) - 2; ky[i] = ((i / 5) | 0) - 2; kw[i] = 1 / n }
+  for (let i = 0; i < w * h; i++) a[i] = (i * 7) % 13
+}
+export let frame = () => {
+  let y = 0
+  while (y < H) {
+    let x = 0
+    while (x < W) {
+      let u = 0.0, k = 0
+      while (k < kw.length) {
+        let xx = x + kx[k], yy = y + ky[k]
+        if (xx < 0) xx = xx + W; else if (xx >= W) xx = xx - W
+        if (yy < 0) yy = yy + H; else if (yy >= H) yy = yy - H
+        u = u + kw[k] * a[yy * W + xx]
+        k++
+      }
+      b[y * W + x] = u
+      x++
+    }
+    y++
+  }
+}
+export let sum = () => { let s = 0; for (let i = 0; i < W * H; i++) s = s + b[i] * (i % 7); return s }`, [25, 9]],
+  plot: [`let W = 0, H = 0, e = new Float32Array(16)
+let hx = new Float64Array(64), hy = new Float64Array(64), hn = 0
+export let resize = (w, h, n) => { W = w; H = h; e = new Float32Array(w * h); for (let i = 0; i < n; i++) push((i * 13) % w + 0.5, (i * 7) % h + 0.25) }
+let push = (x, y) => { hx[hn & 63] = x; hy[hn & 63] = y; if (hn < 64) hn = hn + 1 }
+let dep = (ix, iy) => {
+  if (ix < 1 || ix >= W - 1 || iy < 1 || iy >= H - 1) return
+  let c = iy * W + ix
+  e[c] = e[c] + 1
+  e[c - 1] = e[c - 1] + 0.5
+  e[c + 1] = e[c + 1] + 0.5
+  e[c - W] = e[c - W] + 0.5
+  e[c + W] = e[c + W] + 0.5
+}
+let line = (x0, y0, x1, y1) => {
+  let dx = x1 - x0, dy = y1 - y0
+  let n = Math.max(Math.abs(dx), Math.abs(dy))
+  if (n < 1) { dep(x0, y0); return }
+  let ux = dx / n, uy = dy / n, fx = x0 + 0.0, fy = y0 + 0.0, s = 0
+  while (s <= n) { dep(fx | 0, fy | 0); fx = fx + ux; fy = fy + uy; s++ }
+}
+export let frame = (sc) => {
+  let px = 0, py = 0
+  for (let j = 0; j < hn; j++) {
+    let x = (hx[j] * sc) | 0, y = (hy[j] * sc) | 0
+    if (j > 0) line(px, py, x, y)
+    else dep(x, y)
+    px = x; py = y
+  }
+}
+export let sum = () => { let s = 0; for (let i = 0; i < W * H; i++) s = s + e[i] * (i % 7); return s }`, [1]] }
+// (the loops no loop is inside of)
+const innermost = (node, out = []) => {
+  if (!Array.isArray(node)) return out
+  const inner = n => Array.isArray(n) && (n[0] === 'loop' || n.some(inner))
+  if (node[0] === 'loop' && !node.slice(1).some(inner)) out.push(node)
+  else node.forEach(c => innermost(c, out))
+  return out
+}
+const productTest = n => Array.isArray(n) && (n[0] === 'f64.abs' && n[1]?.[0] === 'f64.mul' || n.some(productTest))
+test('specialize: a product is tested where the copy asks an integer of it, and nowhere else', () => {
+  for (const [name, [src, args]] of Object.entries(STATE)) {
+    const built = jzWat(src)
+    shapes(built, w => {
+      if (name === 'taps') ok(!innermost(parseWat(w)).some(productTest), 'taps: the loop over the taps tests no product')
+      else ok(!/\(f64\.abs\s+\(f64\.mul/.test(w), 'plot: no product is tested')
+    })
+    for (const [w, h, n] of [[3, 2, 5], [17, 9, 25], [40, 31, 64], [1, 1, 3]]) {
+      const got = built.fresh().exports, want = oracle(built.src)
+      got.resize(w, h, n); want.resize(w, h, n)
+      got.frame(...args); want.frame(...args)
+      is(got.sum(), want.sum(), `${name}: ${w}×${h}, ${n}`)
+    }
   }
 })
