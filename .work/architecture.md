@@ -10805,6 +10805,40 @@ Read since the last record: main's battery on `f308c793d` (test 50200452046, sel
 
 - From the land-10 record, unchanged: `(p0 | p1)` bounds, the meeting counters' i64 copy, valueOf once at the call, histo's ToInt32 form, the strided output loop's doubled text, hd1 not landed.
 
+## The hc1 landing: a product of integers past 2^52 held in a loop copy's integer registers (2026-12-18)
+
+One commit on main `3822518dd` (the lane's three records of land-11's contact): `c459efd62`.
+
+### What landed
+
+- **A product of integers a double may round is computed by a loop copy as an integer, tested** (specialize.js `productsOf`, `exactProduct`; int-range.js `testedProduct`): where the plan reads a product of two integers past 2^52 by their intervals and the copy asks an integer of it, the copy is built again with a leave at the product: `(block (result f64) (br_if $leave (f64.gt (f64.abs (f64.mul a b)) 2^51)) (f64.mul a b))`, the test taking the product again, its operands' reads weighing nothing in the plan (`cold`). int-range reads the block's product within the bound, by its shape alone (`bareOf`: a product tested inside an operand is bare in the test), so the plan holds the product, and the locals it steps, in i64. It is the AOT form of a JIT's overflow check on a multiply of small integers. ALAC's adaptive mean `mb = pb * v + mb - (pb * mb >> 9)` (decode-alac's `dynDecomp`) is the shape.
+- **Where a test is placed, and where not**: under ToInt32's wrapping truncation (`WRAPS`, `i64.trunc_sat_f64_s`), or written to a local such a truncation reads, through integer values (`integral`: past `q * w - 0.5` the rounding is the value). An index's product stays a double: past 2^53 it is out of bounds either way, the truncation saturating, and f64 + `trunc_sat` was cheaper than the test and an i64 product in lenia's tap loop (1.13× slower before the rule). After the plan is taken again, a test whose product the plan neither uses as an integer nor reads of operands it holds as integers (`idleTests`: `plan.use` 'int', `plan.tally` cost 0) is put back in place and left out of the copy built again (raymarcher showed a head-drop rebuild bring one back).
+- **A local the round steps by its own truncation takes a head test held in any integer register** (`selfTruncated`, `holds`): a bit cursor, an adaptive mean; not one written as its own truncation converted back (`p = (p + 1) | 0`, the peer's stack pin).
+- **A loop built again is weighed against the growth budget once** (`r.admitted`): a products rebuild of lorenz's projection loop was refused the room the copies built after it took, and the copy was lost (lorenz 1.08× slower, nearly the JS time).
+
+### What is measured
+
+- **The M4, paired six rounds**: decode-alac jz/base 0.731×, jz/V8 0.671×, jz/bun 1.099× (the base 1.51×); fftplan, stdlib-dists, stdlib-special, webaudio 0.990 to 1.001 of the base. The examples whose bytes moved (31 pages, `examples/bench-pages.mjs`): neutral within noise, lsystem and epicycles over five alternating rounds with equal medians; lorenz and raymarcher back to the base's bytes.
+- **The corpus**: 30 of 278 hash keys moved, all at the speed tier; bench decode-alac +266 bytes, fftplan +1,550, stdlib-dists +229, stdlib-special +224, webaudio -873; the landing check's bench bytes: 5 moved, the size tier 0.
+- **The hosted compiler** (the peer's caution: extra plans cost hosted memory): `boxed-counters` under a kernel built from each tree, peak resident 1.934 GB at the base and 1.951 here, the same 36.5 s; the kernel 40,599,053 to 40,635,978 bytes.
+- **The perf ratchet's mixed corpus**: 2,246 to 2,295 loop ops in the code (the tests and their ways back), 1,051 to 1,049 in the loops its calls enter.
+- **The populations against Node**: T/adv/fz/pfz.mjs (new: a loop carrying an integer through products, factors small to past 2^51, fractions, NaN, infinities; answers against the base's, README's 2^63 divergence in both) 90 builds, 54,000 calls, none wrong, none moved, 33 tested; sfz 1,620 builds, 760 lifted as on the base; nfz 1,728; tfz 1,200; none wrong.
+
+### Checks (on `c459efd62`)
+
+- **The landing check**: green, nine legs, 645 s of wall and 3,960 CPU seconds at load 3 to 6, every leg within its budget; listings: none moved.
+- **The whole core** (`JZ_TEST_JOBS=6 npm test`): 8,289 pass (613,688 assertions), 2 skipped, none failed; `JZ_TEST_SEED=3294228438`.
+- **`npm run test:self`**: 89 pass (3,173 assertions).
+- **The related files four ways** (specialize, int-narrow, integral-loops, interval-proof, offset-bound, optimizer-induction, optimizer-versioning, optimizer-words, guards, guarded-clone, ranges-population, boxed-counters, unswitch-loops): plain 510 pass (30,366 assertions), `JZ_TEST_OPTIMIZE=3` 510 (26,153), `JZ_TEST_SWEEP=1` 511 (43,627), WASI 510 (29,143).
+- **The pins**: a product tested where a double would round it (fails on the base); a product tested where the copy asks an integer of it and nowhere else (the taps fail with `WRAPS` off, the plotted points with the idle tests kept). Not pinned: `admitted` (lorenz alone shows it) and `integral` (a pre-filter the idle tests also cover; it saves rebuilds).
+- **CI's battery on probe/x/hc1 at `00bea8a4d`** (the same tree before the rebase onto the lane's records): test 50259696753 green but `claims` (the reference dataset, stale on main too), self-compile 50259696651, test262 50259696788, examples-perf 50259696645.
+
+### Found and not fixed
+
+- **The codecs CLAIM_UNMET names are led on the M4** (paired six rounds at `c459efd62`): decode-qoa jz/V8 0.712×, decode-wav 0.592×, decode-tta 0.691×, decode-alac 0.671×; x64 asked of bench-probe 50259706491 and 50265602423. Their entries (bench/claims.mjs, evidence of 2026-11-06) leave the list on x64's word and a reference run.
+- **QOA's frame store stays dynamic** (`deopt-dyn-write` at `frame:3`): the array frame builds, returned beside a module-level `const EMPTY = []` (`n ? frame(n) : EMPTY`) and handed to the host, opens its element kind; `n ? frame(n) : []` and `.length` alone keep it typed. The seven-line pair in .work/decode.md reproduces at `350425db5`.
+- From land-11, unchanged: `(p0 | p1)` bounds, the meeting counters' i64 copy, valueOf once at the call, histo's ToInt32 form, the strided output loop's doubled text, hd1 not landed.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

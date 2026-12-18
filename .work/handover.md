@@ -3533,3 +3533,22 @@ The tsn session's `acd67751c` repaired main's hosted 4/10 (the hosted compiler's
 ### Two sessions on one main
 
 The tsn session was told of land-10's regression when it was found and kept the autocorrelation's tight array in mind until this landing. The reference run's claims list names seven pending cases to promote, five of them its own (alloc, nbodyaos, closures, mapfilter, strfind): told after this landing.
+
+## Branches of the hc1 landing (2026-12-18)
+
+```
+          hc1      the landed commit (.work/architecture.md, the hc1 record). Deleted after the landing
+                   with probe/x/hc1 once its bench probes are read; b5, the detached base, kept for them.
+          hd1      NOT to land (`04115d2bd`), unchanged.
+          dx       kept until ruled (`cccc22536`).
+```
+
+### Rules sharpened by this landing
+
+- **The examples are timed before a codegen change that moves their bytes lands, paired and more than once**: the hash showed 32 pages moved and the bench cases neutral; two regressions (lorenz 1.08×, lenia 1.13×) showed only in the pages' timing.
+- **A copy built again keeps what the first build was granted**: a rebuild that can be refused drops a copy the base kept; a revert made against a plan is final for every later rebuild.
+- **A test a JIT would take is placed only where its integer is asked for, and taken back where the plan holds none**: the cost of a test is a multiply each time it runs; the plan, taken again, is the judge, as it is of the word tests.
+
+### Two sessions on one main
+
+The tsn session said specialize.js and int-range.js are this session's and asked for two checks: the hosted memory of extra integer plans (measured, above) and walkRanges' result kept plain data (`tested`, the walk's own map, is not returned). Told after this landing.
