@@ -111,14 +111,15 @@ const SPEED = {
   upfirdn:        { v8: 'win',  as: 'na' },
   pcmconvert:     { v8: 'win',  as: 'na' },
   // ── the @audio/decode codecs, the packages' own code bundled (scripts/decode-cases.mjs).
-  // Paired six rounds, 2026-11-06, Apple M4 Max (jz/V8 time): dsd 0.87, alac 0.99,
-  // tta 1.07, wav 1.19, qoa 1.23. Graded with room for noise; qoa is a named todo
-  // (bench/claims.mjs CLAIM_UNMET, .work/decode.md). No AS or C port.
+  // jz/V8 time, paired: dsd 0.87 (six rounds, 2026-11-06, Apple M4 Max); alac 0.67,
+  // qoa 0.71, wav 0.59, tta 0.69 (six rounds, 2026-12-18, the same host); on x64 (five
+  // rounds, bench-probe 50259706491 and 50265602423) alac 0.90 (EPYC 9V74), qoa 0.71,
+  // wav 0.51, tta 0.84 (EPYC 7763). .work/decode.md. No AS or C port.
   'decode-dsd':   { v8: 'win',   as: 'na' },
-  'decode-alac':  { v8: 'tie',   as: 'na' },
-  'decode-tta':   { v8: 'near',  as: 'na' },
-  'decode-wav':   { v8: 'trail', as: 'na' },
-  'decode-qoa':   { v8: 'todo',  as: 'na' },
+  'decode-alac':  { v8: 'win',   as: 'na' },
+  'decode-tta':   { v8: 'win',   as: 'na' },
+  'decode-wav':   { v8: 'win',   as: 'na' },
+  'decode-qoa':   { v8: 'win',   as: 'na' },
   mandelbrot:     { v8: 'tie',  as: 'tie' },
   bitwise:        { v8: 'win',  as: 'win' },
   tokenizer:      { v8: 'win',  as: 'diff' },

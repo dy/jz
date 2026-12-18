@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A product of integers a double would round is held in an integer register in a loop's specialized copy, which leaves where its magnitude passes 2^51 (an engine's multiply overflow check): ALAC's adaptive Golomb decoder steps its mean so, and bench/decode-alac runs in 0.73 of its time on an Apple M4 and 0.90 on an EPYC 9V74.
 - A `switch` no clause of which falls into the next is an else-if chain: an interpreter's opcode switch over plain arrays (bench/stackvm) runs in 0.39 of its time.
 - A local that holds an object or array declared in an inner block compiles where it is read after that block: `let r; { let c = { foo: x }; r = c } return r.foo` was "'c' is not in scope" unless compiled with `optimize: false`.
 - A call through an array's element or through a call's result (`fns[i](x)`, `mk(k)(x)`) has the type its closures return: `a[i](r) + c[i]()` over closures that return numbers adds numbers, with no test for a string (bench/closures runs in 0.43 of its time, 9.5 KB where it was 18.3).
