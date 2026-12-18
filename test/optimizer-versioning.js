@@ -933,19 +933,14 @@ export let run = (n, len) => {
   const wat = compile(src, { wat: true, optimize: preWatr({ level: 'speed', specializeLoops: false }) })
   const fn = wat.split('(func ').find(f => f.startsWith('$cursorScan')) || ''
   ok(fn.length > 0, 'inspect the cursor worker before backend inlining')
-  // Find the complete guarded loop, not the first wide comparison: exact
-  // Number thresholds and individual checked reads also use wide compares.
-  const versions = []
-  walk(parseWat(`(func ${fn}`), n => {
-    if (n[0] !== 'if') return
-    const fast = n.find(x => Array.isArray(x) && x[0] === 'then')
-    const checked = n.find(x => Array.isArray(x) && x[0] === 'else')
-    if (!fast || !checked || !count(fast, x => x[0] === 'loop')) return
-    if (count(fast, x => x[0] === 'i32.load8_u') === 3 &&
-        !count(fast, x => /^(i32|i64)\.(lt|ge)_u$|^select$/.test(x[0]))) versions.push([fast, checked])
-  })
-  ok(versions.length > 0, 'a complete fast loop has three bare cursor loads and no bounds-check idiom')
-  ok(versions.every(([, checked]) => count(checked, x => /^(i32|i64)\.(lt|ge)_u$|^select$/.test(x[0])) > 0), 'each checked twin keeps guarded reads')
+  // The loops themselves, not the first wide comparison: exact Number thresholds
+  // and individual checked reads also use wide compares. The fast copy (the
+  // plan's, unrolled, or the emitter's arm) reads three loads a pass.
+  const loops = [], idiom = x => /^(i32|i64)\.(lt|ge)_u$|^select$/.test(x[0])
+  walk(parseWat(`(func ${fn}`), n => { if (n[0] === 'loop') loops.push(n) })
+  const loads = l => count(l, x => x[0] === 'i32.load8_u')
+  ok(loops.some(l => loads(l) && loads(l) % 3 === 0 && !count(l, idiom)), 'a complete fast loop has three bare cursor loads a pass and no bounds-check idiom')
+  ok(loops.some(l => loads(l) && count(l, idiom)), 'its checked twin keeps guarded reads')
 
 })
 
