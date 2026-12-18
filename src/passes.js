@@ -191,6 +191,7 @@ export const TUNING_KEYS = [
   'splitFn', 'splitTo', 'splitArm', // the instruction nodes past which a function splits, it is brought down to, and an arm must reach to move (optimize/split-funcs.js)
   'wordTruncation',           // how a truncation keeps its word: 'wide' | 'narrow' | 'add' (optimize/int-narrow.js)
   'coldTrap',                 // diagnostic: a versioned loop's arm as written throws its version's number (plan/integral-loops.js)
+  'checkedTrap',              // diagnostic: a typed loop's checked arm traps, so a run shows its guard held (compile/emit/control-flow.js)
   'reduceUnroll',
   'relaxedFloat',             // public: every rewrite whose float answer may differ from JavaScript's (optimize/config.js, 'speed')
   'relaxedSimd', 'inlineFns', 'rotateLoops', 'leanCheckedIdx', 'watrIfset', 'poolFloats', 'selectBits',

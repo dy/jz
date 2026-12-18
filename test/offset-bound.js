@@ -212,27 +212,37 @@ test('offset bound: a named offset of unknown kind counts in words and adds in l
   ok(/f64x2\.mul/.test(funcWat(text, 'held')), 'held: two int32s whose difference may leave the word take the copy and its lanes')
 })
 
-// A nest whose inner bound falls as its outer counter steps (`i + lag < m`, `i < m - lag` under
-// `lag++`, an autocorrelation at every lag) takes one guard at the nest's entry that reads the bound
-// there, where the outer counter holds its entry value and the bound its most (type/loop-versioning-nest.js
-// `falls`): it compares the array's length with the window's value at hand, not with the window's hull
-// (`n >> 6`'s, 2^25), so a block of real length runs the fast arm and its lanes. A bound that grows with
-// the counter, an outer counter stepping down and one its body writes too keep a guard per inner loop.
-// The other side is the loop as written: a window past the array, negative, a fraction, NaN, an
-// infinity, 2^31 and 2^53, an empty array.
+// A nest whose inner bound reads its outer counter as a sum (`i + lag < m`, `i < m - lag`, `j <= i`: an
+// autocorrelation at every lag, a convolution's triangle) takes one guard at the nest's entry
+// (type/loop-versioning-nest.js `tdep`). It reads the bound with the counter's part taken out and puts the
+// part back into each access's own term of the counter (compile/emit/control-flow.js withTop): `x[i + lag]`
+// under `i < m - lag` reaches m - 1 in every round, `x[i - j]` under `j <= i` stays at 0 or above, so the
+// guard holds of the tightest array either reads, which the window's hull (`n >> 6`'s, 2^25) never does.
+// A bound the round names (`const e = m - lag`, `let e`) is the sum it names. An outer counter its body
+// writes too keeps a guard per inner loop. The other side is the loop as written: a window past the array,
+// negative, a fraction, NaN, an infinity, 2^31 and 2^53, an empty array.
 const nests = `const mk = (len) => { const x = new Float64Array(len); for (let i = 0; i < len; i++) x[i] = ((i * 37) % 101) / 8 - 6.3; return x }
 export let ac = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
   for (let lag = 0; lag < 64; lag++) { let s = 0; for (let i = 0; i + lag < m; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
 export let tri = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
   for (let lag = 0; lag < 16; lag++) { let s = 0; for (let i = 0; i < m - 2 * lag; i++) s += x[i] * x[i + 2 * lag]; acc += s * (lag + 1) } return acc }
+export let named = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let lag = 0; lag < 64; lag++) { const e = m - lag; let s = 0; for (let i = 0; i < e; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let held = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let lag = 0; lag < 64; lag++) { let e = m - lag, s = 0; for (let i = 0; i < e; i++) s += x[i] * x[i + lag]; acc += s * (lag + 2) } return acc }
 export let grow = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
   for (let lag = 0; lag < 16; lag++) { let s = 0; for (let i = 0; i < m + lag; i++) s += x[i]; acc += s * (lag + 1) } return acc }
 export let down = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
   for (let lag = 15; lag >= 0; lag--) { let s = 0; for (let i = 0; i + lag < m; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let conv = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let i = 0; i < m; i++) { let s = 0; for (let j = 0; j <= i; j++) s += x[j] * x[i - j]; acc += s * (i % 7 + 1) } return acc }
+export let causal = (len, n) => { const x = mk(len), m = n >> 6; let acc = 0
+  for (let i = 0; i < m; i++) { let s = 0; for (let j = 0; j < i; j++) s += x[i - 1 - j]; acc += s * (i % 7 + 1) } return acc }
 export let wrote = (len, k) => { const x = mk(len); let s = 0
   for (let lag = 0; lag < 4; lag++) { if (lag === k) lag = 60; for (let i = 0; i < 8; i++) s += x[i + lag] } return s }`
+const NESTED = ['ac', 'tri', 'named', 'held', 'grow', 'down', 'conv', 'causal']
 
-test('offset bound: a nest whose window falls with its outer counter agrees with the host on either side of its guard', () => {
+test('offset bound: a nest whose window moves with its outer counter agrees with the host on either side of its guard', () => {
   const host = oracle(nests)
   const close = (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))
   for (const optimize of levels(0, 2, 3, 'speed')) {
@@ -240,16 +250,45 @@ test('offset bound: a nest whose window falls with its outer counter agrees with
     const m = run(nests, { optimize }), same = optimize === 3 || optimize === 'speed' ? close : Object.is
     for (const len of [4096, 64, 0])
       for (const n of [0, 63, 64, 640, 4096, 64 * 70, 6400.5, -6400, NaN, Infinity, 2 ** 31 + 640, 2 ** 32 + 1280, 2 ** 53, -0, 262144])
-        for (const f of ['ac', 'tri', 'grow', 'down']) ok(same(m[f](len, n), host[f](len, n)), `${f}(${len}, ${n}) at ${optimize}`)
+        for (const f of NESTED) ok(same(m[f](len, n), host[f](len, n)), `${f}(${len}, ${n}) at ${optimize}`)
     // (an outer counter its body writes as well is past the bound inside the round that wrote it)
     for (const len of [4096, 64, 0]) for (const k of [0, 1, 3, 9]) ok(Object.is(m.wrote(len, k), host.wrote(len, k)), `wrote(${len}, ${k}) at ${optimize}`)
   }
 })
 
-test('offset bound: a nest whose window falls with its outer counter guards the window, not its hull', () => {
+test('offset bound: a nest whose window moves with its outer counter guards the window, not its hull', () => {
   if (belowOpt(3)) return
   const text = wat(nests, { optimize: 'speed' })
   // (the hull of `n >> 6` is 2^25: a guard asking a length past it fails for every block of real length)
-  for (const f of ['ac', 'tri']) ok(!/i64\.const \d{7,}/.test(funcWat(text, f)), `${f}: the guard reads the window at the nest's entry`)
+  for (const f of ['ac', 'tri', 'named', 'held', 'down']) ok(!/i64\.const \d{7,}/.test(funcWat(text, f)), `${f}: the guard reads the window at the nest's entry`)
   ok(/f64x2\.mul/.test(text), 'the window\'s sum adds in lanes')
+})
+
+// The tightest arrays: each nest reads every element of its array and none past it, so its guard holds,
+// and with the checked arms made traps (`checkedTrap`, a diagnostic) every call runs the fast arm. Read each term at its
+// own most, the guard asked `x[i + lag]` for m - 1 + 63 and `x[i - j]` for -(m - 1), and failed.
+const tight = `export let ac = (x) => { const n = x.length; let acc = 0
+  for (let lag = 0; lag < 64; lag++) { let s = 0; for (let i = 0; i < n - lag; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let offset = (x) => { const n = x.length; let acc = 0
+  for (let lag = 0; lag < 64; lag++) { let s = 0; for (let i = 0; i + lag < n; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let down = (x) => { const n = x.length; let acc = 0
+  for (let lag = 63; lag >= 0; lag--) { let s = 0; for (let i = 0; i < n - lag; i++) s += x[i] * x[i + lag]; acc += s * (lag + 1) } return acc }
+export let conv = (a, b, y) => { const n = y.length
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j <= i; j++) s += a[j] * b[i - j]; y[i] = s } return y[n - 1] }
+export let causal = (a, y) => { const n = y.length
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < i; j++) s += a[i - 1 - j]; y[i] = s } return y[n - 1] }`
+
+test('offset bound: a nest whose window moves with its outer counter takes its fast arm over the tightest arrays', () => {
+  if (belowOpt(2)) return
+  const host = oracle(tight)
+  const close = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b))
+  const mk = (n, k) => Float64Array.from({ length: n }, (_, i) => ((i * k) % 101) / 8 - 6.3)
+  for (const level of [2, 'speed']) {
+    const m = run(tight, { optimize: { level, checkedTrap: true } })
+    for (const n of [64, 100, 1000]) {
+      for (const f of ['ac', 'offset', 'down']) ok(close(m[f](mk(n, 37)), host[f](mk(n, 37))), `${f}(${n}) at ${level} runs its fast arm`)
+      ok(close(m.conv(mk(n, 37), mk(n, 11), new Float64Array(n)), host.conv(mk(n, 37), mk(n, 11), new Float64Array(n))), `conv(${n}) at ${level} runs its fast arm`)
+      ok(close(m.causal(mk(n, 37), new Float64Array(n)), host.causal(mk(n, 37), new Float64Array(n))), `causal(${n}) at ${level} runs its fast arm`)
+    }
+  }
 })

@@ -1009,6 +1009,13 @@ export const controlFlowOps = {
           }
           return up ? { min: entry, max: b } : { min: b, max: entry }
         })(levels.topExtent)
+        // `list` with `w` more of the top counter in its term of it (one added where it has none)
+        const withTop = (list, w) => {
+          if (!w) return list
+          const iv = levels.topExtent.iv, at = list.findIndex(t => t.e === iv && !t.wrap)
+          if (at < 0) return [...list, { e: iv, k: w, kind: levels.topExtent.ivKind }]
+          return list.map((t, j) => j === at ? { ...t, k: t.k + w } : t).filter(t => t.k !== 0)
+        }
         const slotSum = (base, list, lo = false) => {
           let r = base
           for (const t of list) {
@@ -1168,11 +1175,12 @@ export const controlFlowOps = {
           // free name. An affine name±constant gets the exact signed-word
           // preimage; other expressions retain the existing magnitude guard.
           // A bare-name comparison performs no arithmetic and needs no guard.
-          if (typeof vs.bound !== 'string') for (const nm of boundFreeNames(vs.bound, new Set())) {
-            // (the top counter a lifted level's bound reads is read at entry, its value there: a
-            // magnitude the guard tests of it holds of no later round's, versionableTypedNest)
-            if (nm === levels.topExtent?.iv && !vs.top) continue
-            const range = intExprRange(nm), shift = nameShift(vs.bound, nm)
+          // (A bound the guard reads with the top counter's part out is tested whole, as the loop
+          // reads it, `m - lag`: the counter's own loop gives its range, the other names take the test.)
+          const read = vs.whole ?? vs.bound
+          if (typeof read !== 'string') for (const nm of boundFreeNames(read, new Set())) {
+            if (vs.whole != null && nm === levels.topExtent.iv) continue
+            const range = intExprRange(nm), shift = nameShift(read, nm)
             const rlo = Number.isSafeInteger(shift) ? Math.max(-2147483648, -2147483648 - shift) : -BOUND_NAME_MAG
             const rhi = Number.isSafeInteger(shift) ? Math.min(2147483647, 2147483647 - shift) : BOUND_NAME_MAG
             const whole = exprType(nm, ctx.func.locals) === 'i32' && lookupValType(nm) === VAL.NUMBER
@@ -1258,7 +1266,10 @@ export const controlFlowOps = {
             const hiC = g.maxC + (g.a >= 0 ? postW : 0)
             const loC = g.minC + (g.a < 0 ? postW : 0)
             const entryIR = levelInfo.get(vs).entryIR
-            let hi = slotSum(['i64.mul', i64c(g.a), g.a >= 0 ? ['local.get', `$${maxIv}`] : entryIR()], g.slots)
+            // (a bound read with the top counter's part out, `tdep`·t: the extent that reads the
+            // counter's most, a's sign's, puts a·tdep·t into the access's term of t, versionableTypedNest)
+            const atMost = withTop(g.slots, g.a * (vs.tdep ?? 0))
+            let hi = slotSum(['i64.mul', i64c(g.a), g.a >= 0 ? ['local.get', `$${maxIv}`] : entryIR()], g.a >= 0 ? atMost : g.slots)
             if (hiC) hi = ['i64.add', hi, i64c(hiC)]
             conjs.push(['i64.lt_s', hi, len64Of(g.recv)])
             if (wordLoop) for (const name of g.names) if (wordLocalAt(name) && wordDefs.get(name))
@@ -1268,7 +1279,7 @@ export const controlFlowOps = {
             const staticLo = !vs.down && vs.startC != null
             if (g.a >= 0 && staticLo && !g.slots.length) continue
             let lo = slotSum(g.a >= 0 && staticLo ? i64c(g.a * vs.startC)
-              : ['i64.mul', i64c(g.a), g.a >= 0 ? entryIR() : ['local.get', `$${maxIv}`]], g.slots, true)
+              : ['i64.mul', i64c(g.a), g.a >= 0 ? entryIR() : ['local.get', `$${maxIv}`]], g.a >= 0 ? g.slots : atMost, true)
             if (loC) lo = ['i64.add', lo, i64c(loC)]
             conjs.push(['i64.ge_s', lo, i64c(0)])
             // One invariant word beside the counter, `x[c + a·k + d]`: the conjunct is c's least
@@ -1404,7 +1415,8 @@ export const controlFlowOps = {
           () => freeRefs.size ? withRefinements(freeRefs, body, emitArm) : emitArm()))))
         ctx.types.assumedBounds = saved
         ctx.types.assumedConstHull = savedHull
-        const checked = withRefinements(initRefs, body, () => withRefinements(topCounterRefs, body, emitArm))
+        // (`optimize.checkedTrap`, a diagnostic: the checked arm traps, so a run shows the guard held)
+        const checked = ctx.transform.optimize?.checkedTrap ? ['unreachable'] : withRefinements(initRefs, body, () => withRefinements(topCounterRefs, body, emitArm))
         const stmts = (r) => Array.isArray(r[0]) ? r : [r]
         // (the arm a failing guard runs, marked for the passes that copy loops:
         // a copy of it would run as rarely as it does, optimize/specialize.js)
