@@ -53,11 +53,14 @@
  * throw, is a cursor too: the copy steps its word and stores it back after
  * (one the loop resets before every step of it is its scratch, not a cursor:
  * its entry value, perhaps undefined, is never stepped and gets no test).
- * A cursor entering from no literal (`let r = off[g]`, a stream position) counts
- * a step inside a statement's expression too (`const f = stream[r++]`): the
- * copy moves it after the statement, as a step of the word. A cursor stepped
- * by expressions with a literal hull, up or down (`x = x + d` over a byte `d`,
- * `x = (f & 16) ? x + d : x - d`, a 16-bit `x + (w << 16 >> 16)`), advances over
+ * A cursor entering from no literal (`let r = off[g]`, a stream position), or
+ * from one under a bound of no int32 hull (`out[o++] = v` under `i < n`, n a
+ * Number: the loop as written runs any count of times, so the emitter holds
+ * no word of it), counts a step inside a statement's expression too (`const
+ * f = stream[r++]`): the copy moves it after the statement, as a step of the
+ * word. A cursor stepped by expressions with a literal hull, up or down (`x =
+ * x + d` over a byte `d`, `x = (f & 16) ? x + d : x - d`, a 16-bit `x + (w <<
+ * 16 >> 16)`), advances over
  * one run by the sum of its steps' hulls, one in an arm of an `if` from zero
  * to its step (the arm runs or not): where its entry plus the least and the
  * most of that, times the trips, fit i32, the copy steps its word, the guard
@@ -1741,9 +1744,11 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (a cursor declared from a literal is an int32 of the emitter's own where its
       // steps are literals: a copy for its steps inside expressions would change
       // nothing; a loop of literal trips unrolls or proves its own ends at emission,
-      // where a guard per entry would only stand between its taps. A while's trips
-      // the budget alone bounds are the plan's: the emitter holds no cursor of it)
-      const budgeted = loop[0] === 'while' && counterBound?.trip != null
+      // where a guard per entry would only stand between its taps. Trips that only
+      // the copy's rounded bound holds in a word are the plan's: a `for` or a while
+      // under a Number bound (`i < n`, n of no int32 hull), whose loop as written
+      // runs any count of times, gives the emitter no cursor of it to hold)
+      const budgeted = counterBound != null
       // (a cursor stepped inside a nested loop, or inside an expression there, is the plan's whatever its entry and the
       // trips: the emitter's own cursor proofs read the loop's body alone)
       const nestedStep = some(loop, n => n !== loop && ALL_LOOPS.has(n[0]) && isReassigned(n, c))

@@ -2133,6 +2133,56 @@ test('forward conditions: a boolean declared once for the `if` right after it is
   is(decl(g, 'apart'), 1, 'a boolean tested later stays')
 })
 
+test('integral loops: a cursor declared from a literal under a Number bound is a word of the copy, stepped inside its store', () => {
+  // `out[o++] = v` under `i < n`, n a Number: the loop as written runs any count of
+  // times, so the emitter holds no word of `o`; the copy's rounded bound counts its
+  // trips, and the copy steps `o`'s word after the store and writes it back. A count
+  // that is no int32 (a fraction, NaN, past 2^31) runs the loop as written; the
+  // population enters cursors that are none too, and the `break` forms end a count
+  // no loop could run out.
+  const src = `let S, A, B
+    function lit(src, out, n) { let o = 0; for (let i = 0; i < n; i++) { const v = src[i]; if (v & 1) out[o++] = v } return o }
+    function two(src, a, b, n) { let p = 0, q = 0; for (let i = 0; i < n; i++) { const v = src[i]; if (v & 1) a[p++] = v; else b[q++] = v } return p * 4096 + q }
+    function litB(src, out, n) { let o = 0; for (let i = 0; i < n; i++) { if (i >= src.length) break; const v = src[i]; if (v & 1) out[o++] = v } return o }
+    function by2B(src, out, n) { let o = 0; for (let i = 0; i < n; i++) { if (i >= src.length) break; const v = src[i]; if (v & 1) { out[o] = v; out[o + 1] = -v; o += 2 } } return o }
+    function twoB(src, a, b, n) { let p = 0, q = 0; for (let i = 0; i < n; i++) { if (i >= src.length) break; const v = src[i]; if (v & 1) a[p++] = v; else b[q++] = v } return p * 4096 + q }
+    function entB(src, out, n, o0) { let o = o0; for (let i = 0; i < n; i++) { if (i >= src.length) break; const v = src[i]; if (v & 1) out[o++] = v } return o }
+    function entBy2B(src, out, n, o0) { let o = o0; for (let i = 0; i < n; i++) { if (i >= src.length) break; const v = src[i]; if (v & 1) { out[o] = v; out[o + 1] = -v; o += 2 } } return o }
+    export let setup = (len, m) => { S = new Int32Array(len); A = new Int32Array(m); B = new Int32Array(m); for (let i = 0; i < len; i++) S[i] = (i * 7919 + (i >> 3)) % 1013 }
+    export let rLit = (n) => lit(S, A, n)
+    export let rTwo = (n) => two(S, A, B, n)
+    export let rLitB = (n) => litB(S, A, n)
+    export let rBy2B = (n) => by2B(S, A, n)
+    export let rTwoB = (n) => twoB(S, A, B, n)
+    export let rEntB = (n, o) => entB(S, A, n, o)
+    export let rEntBy2B = (n, o) => entBy2B(S, A, n, o)
+    export let sum = () => { let s = 0; for (let i = 0; i < A.length; i++) s = (s * 31 + A[i] + 7 * B[i]) | 0; return s }`
+  const js = oracle(src)
+  const shown = (v) => Object.is(v, -0) ? '-0' : String(v)
+  let atSpeed
+  for (const optimize of levels(0, 2, 'speed')) {
+    const built = jzWat(src, { optimize }), m = built.exports
+    if (optimize === 'speed') atSpeed = built
+    // (16 source values write 8 odd ones: an output shorter than, equal to and longer than the writes)
+    for (const len of [0, 3, 8, 16, 40]) for (const n of [0, 5, 5.5, -3, NaN, 2 ** 31, 1e10, Infinity, 16, -0]) {
+      const calls = [['rLitB', [n]], ['rBy2B', [n]], ['rTwoB', [n]],
+        ...[0, 3, -1, 0.5, 2 ** 31, NaN, -0].flatMap(o => [['rEntB', [n, o]], ['rEntBy2B', [n, o]]])]
+      if (Math.abs(n) < 2 ** 31) calls.push(['rLit', [n]], ['rTwo', [n]])
+      for (const [f, args] of calls) {
+        m.setup(16, len); js.setup(16, len)
+        const label = `${f}(${args.map(shown)}) into ${len} at ${optimize}`
+        is(shown(m[f](...args)), shown(js[f](...args)), label)
+        is(m.sum(), js.sum(), `${label}: the stores`)
+      }
+    }
+  }
+  if (belowOpt(2)) return
+  const text = atSpeed ? atSpeed.wat : wat(src, { optimize: 'speed' })
+  const word = (f, c) => new RegExp(`\\(i32\\.add \\(local\\.get \\$${c}${T}int\\d+\\) \\(i32\\.const 1\\)\\)`).test(funcWat(text, f))
+  ok(word('lit', 'o'), 'the cursor steps as a word of the copy')
+  ok(word('two', 'p') && word('two', 'q'), 'both cursors step as words of the copy')
+})
+
 test('integral loops: an output cursor stepped inside nested loops and expressions takes the copy\'s word under a count the round\'s own test gives', () => {
   // LZ's compressor: `op` steps by `op++` inside an initializer, by `op += 2` in an
   // arm and by `out[op++] = …` in the other, inside `for (b < 8 && ip < n)` under
