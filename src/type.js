@@ -62,4 +62,4 @@ export { cloneWithSubst } from './type/clone.js'
 export {
   typedStaticLen, typedIdxProven, typedIdxWhole, heldElemLen, SLOT_OPS, isCondExpr,
 } from './type/loop-versioning.js'
-export { versionableTypedNest } from './type/loop-versioning-nest.js'
+export { versionableTypedNest, declaredEntry } from './type/loop-versioning-nest.js'

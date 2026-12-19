@@ -24,7 +24,7 @@ import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullis
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
 import { constIntExpr, staticPropertyKey, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
 import { functionLength } from '../../function.js'
-import { exprType, wholeKey, wholeOrMissKey, isTerminator, containsDeclOf } from '../../type.js'
+import { exprType, wholeKey, wholeOrMissKey, isTerminator, containsDeclOf, declaredEntry } from '../../type.js'
 import {
   BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_OPTIONAL, BINDING_USE_USES, USE, multiCall, scanBindingUses,
 } from '../analyze-scans.js'
@@ -1610,7 +1610,11 @@ export function emitBlockBody(node) {
       // `throwAbsent`), as the field read would before anything else runs.
       const prevThrow = frame.throwAbsent, absent = projectedNext(s, stmts[i + 1])
       if (absent) frame.throwAbsent = absent
-      try { out.push(...emitVoid(s)) } finally { frame.throwAbsent = prevThrow }
+      // `let i = 0; while (i < n)`: the loop enters its counter at the literal, as a `for` names it
+      // (`whileEntry`, the versioning of the loop, control-flow.js)
+      const prevEntry = frame.whileEntry, entry = declaredEntry(stmts, i)
+      if (entry != null) frame.whileEntry = { body: s[2], entry }
+      try { out.push(...emitVoid(s)) } finally { frame.throwAbsent = prevThrow; frame.whileEntry = prevEntry }
       if (saves.has(i)) save(saves.get(i))
       // A receiver the statement read an element of or stored one into on
       // every path, and checked (the emitter threw for a missing one), holds

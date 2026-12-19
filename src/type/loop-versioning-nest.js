@@ -35,13 +35,35 @@ import { exprType } from './expr-type.js'
  *  - every name its guard reads is neither written NOR DECLARED anywhere in the
  *    top body (redeclaresName catches inner decls — a per-row offset slot must
  *    not be read before its row exists). Unliftable levels simply keep their own
- *    inner versioning during arm emission — graceful degradation, not a bail. */
+ *    inner versioning during arm emission — graceful degradation, not a bail.
+ *  `entry`: the top `while`'s static entry, its declaration before it (`declaredEntry`, which the
+ *  emitter reads off the statements it emits). */
 /** The countable-iv name of a (possibly `&&`-chained) loop cond — the leftmost
  *  conjunct's lhs. Feeds the sibling-decl entryHint lookup for while-shapes. */
 const condIvName = (cnd) => {
   let c = cnd
   while (Array.isArray(c) && c[0] === '&&' && Array.isArray(c[1])) c = c[1]
   return Array.isArray(c) && (c[0] === '<' || c[0] === '<=') && typeof c[1] === 'string' ? c[1] : null
+}
+/** The literal the `while` at `stmts[k]` enters its counter at, read off the declarations right
+ *  before it (`let b = 0; while (b < n)`): the static entry its empty init slot cannot give, as a
+ *  `for` names it. The counter's last declaration in the run of `let`/`const` statements just
+ *  before the loop, an integer literal at least zero; null where another statement or a later
+ *  initializer may write it between, or a closure holds it (a call may). */
+export const declaredEntry = (stmts, k) => {
+  const st = stmts[k], iv = Array.isArray(st) && st[0] === 'while' && st.length === 3 ? condIvName(st[1]) : null
+  if (iv == null || ctx.func.boxed?.has(iv)) return null
+  for (let j = k - 1; j >= 0; j--) {
+    const d = stmts[j]
+    if (!Array.isArray(d) || (d[0] !== 'let' && d[0] !== 'const')) return null
+    for (let m = d.length - 1; m >= 1; m--) {
+      const x = d[m]
+      if (!Array.isArray(x) || x[0] !== '=') { if (x === iv) return null; continue }
+      if (x[1] === iv) { const v = intLiteralValue(x[2]); return v != null && v >= 0 ? v : null }
+      if (isReassigned(x[2], iv)) return null
+    }
+  }
+  return null
 }
 
 // A length no program's receiver has: 2^26 elements (half a gibibyte of doubles). A
@@ -162,7 +184,7 @@ const coefOf = (e, v) => {
   return someDeep(e, n => n === v) ? null : 0
 }
 
-export function versionableTypedNest(init, cond, step, body, locals) {
+export function versionableTypedNest(init, cond, step, body, locals, entry = null) {
   if (containsNestedClosure(body)) return null
   // Where the program resizes buffers a call may resize a view's: an extent
   // read at entry holds only through a nest that calls nothing.
@@ -240,31 +262,19 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     if (n[0] === 'while' && n.length === 3 && Array.isArray(n[1])) { walkLoop(null, n[1], null, n[2], null, false, vals); return }
     if (n[0] === 'for' && n.length === 5) { walkLoop(n[1], n[2], n[3], n[4], null, false, vals); return }
     if (n[0] === ';' || n[0] === '{}') {
-      let lastDecls = new Map()
       for (let k = 1; k < n.length; k++) {
         const st = n[k]
-        if (Array.isArray(st) && (st[0] === 'let' || st[0] === 'const')) {
-          for (let j = 1; j < st.length; j++) {
-            const d = st[j]
-            if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') {
-              const v = intLiteralValue(d[2])
-              if (v != null && v >= 0) lastDecls.set(d[1], v); else lastDecls.delete(d[1])
-            } else if (typeof d === 'string') lastDecls.delete(d)
-          }
-          vals = declVals(st, dropWrites(vals, st))
-          continue
-        }
+        if (Array.isArray(st) && (st[0] === 'let' || st[0] === 'const')) { vals = declVals(st, dropWrites(vals, st)); continue }
         // (a name the statement sets to arithmetic holds it for the statements after; one any other
         // statement writes holds nothing known from there, nor within it)
-        if (Array.isArray(st) && st[0] === '=' && typeof st[1] === 'string') { vals = hold(dropWrites(vals, st[2]), st[1], st[2]); lastDecls = new Map(); continue }
+        if (Array.isArray(st) && st[0] === '=' && typeof st[1] === 'string') { vals = hold(dropWrites(vals, st[2]), st[1], st[2]); continue }
         vals = dropWrites(vals, st)
         if (Array.isArray(st) && st[0] === 'while' && st.length === 3
             && Array.isArray(st[1]) && condIvName(st[1]) != null) {
-          walkLoop(null, st[1], null, st[2], lastDecls.get(condIvName(st[1])) ?? null, false, vals)
+          walkLoop(null, st[1], null, st[2], declaredEntry(n, k), false, vals)
         } else if (Array.isArray(st) && st[0] === 'for' && st.length === 5 && !sourceVersionedLoop(st)) {
           walkLoop(st[1], st[2], st[3], st[4], null, false, vals)
         } else scanStmts(st, vals)
-        lastDecls = new Map()   // any other statement may disturb tracked entries
       }
       return
     }
@@ -273,7 +283,7 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     if (n[0] === 'if' && n.length >= 3) { scanStmts(n[2], testVals(n[1], vals)); if (n.length > 3) scanStmts(n[3], vals); return }
     for (let k = 1; k < n.length; k++) scanStmts(n[k], vals)
   }
-  walkLoop(init, cond, step, body, null, true, new Map())
+  walkLoop(init, cond, step, body, init == null ? entry : null, true, new Map())
   const stableTop = stableLoopNames(body, cond, step)
   // The top loop's own iv is written by its step by construction (`j--`), so an
   // inner access that reads it (`src[j + len]`) fails the stability check. Its

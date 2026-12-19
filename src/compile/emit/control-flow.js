@@ -870,7 +870,8 @@ export const controlFlowOps = {
       // The scan reads the body's counter ranges (loopFacts), so an access they
       // already bound is no candidate for a runtime guard.
       const topFacts = loopFacts(init, cond, step, body)
-      const levels = withRefinements(counterRefinements(topFacts), body, () => versionableTypedNest(init, cond, step, body, ctx.func.locals))
+      const entry = init == null && ctx.func.whileEntry?.body === body ? ctx.func.whileEntry.entry : null
+      const levels = withRefinements(counterRefinements(topFacts), body, () => versionableTypedNest(init, cond, step, body, ctx.func.locals, entry))
       if (levels) {
         const versioned = ctx.func.versioned ??= new Set()
         versioned.add(body)
