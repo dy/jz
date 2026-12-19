@@ -82,6 +82,8 @@ test('struct-inline: replace store engages the packed i32 layout (values + wat)'
   ok(!/trunc_sat/.test(loop), 'no f64→i32 conversions in the kernel loop')
   ok(!/call \$__mkptr/.test(loop), 'no element re-boxing in the kernel loop')
   ok(innerLoops(body).every(l => !/call \$__alloc/.test(l)), 'no allocation in the kernel loop')
+  // (the element its cursor read exists at the store, the array never shrinking: the store through the cursor is untested)
+  ok(innerLoops(body).every(l => !/\(if\b/.test(l)), 'the replace store tests no bound in the kernel loop')
 })
 
 test('struct-inline: float fields stay on f64 cells, replace store still engages', () => {

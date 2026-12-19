@@ -477,11 +477,16 @@ function tryInplaceReplaceStore(arr, idx, val) {
  *  non-cursor path — the receiver box spill FIRST, then the slot values (they
  *  may read the old element's fields: `a[i] = {x: p.y, y: p.x}` swaps).
  *
- *  Bounds: one `cellIdx < physLen` u-compare. Admission proves the saved
- *  element present, or requires an unconditional projection before replacement
- *  that throws if it is absent. Thus a completed RHS can only replace a cell;
- *  appends and side-property writes keep the boxed layout and its generic store.
- *  No grow call exists in the arm, so loop-invariant base hoists stay sound.
+ *  Bounds: admission proves the saved element present, or requires an
+ *  unconditional projection before replacement that throws if it is absent:
+ *  either way the element the cursor read exists when the store runs. Nothing
+ *  between them calls or writes the array or the index (the sweep's reuse,
+ *  inplace-store.js), and such an array never shrinks (no method but push, no
+ *  length write), so a store through the cursor replaces its cell untested; one
+ *  through the receiver's box takes one `cellIdx < physLen` u-compare. Thus a
+ *  completed RHS can only replace a cell; appends and side-property writes keep
+ *  the boxed layout and its generic store. No grow call exists in the arm, so
+ *  loop-invariant base hoists stay sound.
  *
  *  Address: with the sweep's target-binding reuse, the cursor IS the cell
  *  address — base derives as `cursor − cellIdx*8` (pure arith); otherwise via
@@ -546,13 +551,14 @@ function tryStructInlineReplaceStore(arr, idx, val) {
   ]
   const numbers = packed || fields.every(v => valTypeOf(v) === VAL.NUMBER)
   const stored = (ir) => numbers ? inPlace(ir) : ir
-  if (void_) return stored(typed(['block', ...body, ['if', inBounds, ['then', ...stores]]], 'void'))
+  if (void_) return stored(typed(['block', ...body, ...(alias ? stores : [['if', inBounds, ['then', ...stores]]])], 'void'))
   // Value position is analyzer-poisoned (sweep candidates are statement-only);
   // belt for exotic statement shapes: yield the element as a boxed pointer —
   // under the inline carrier the cell address IS the object identity. A
   // PACKED cell address cannot be boxed (slot reads through a box assume f64
   // cells), so the phases disagreeing there is a compile error, not bytes.
   if (packed) err('structInline packed replace-store in value position — structInlinePass must poison this shape')
+  if (alias) return stored(typed(['block', ['result', 'f64'], ...body, ...stores, mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${aT}`])], 'f64'))
   return stored(typed(['block', ['result', 'f64'], ...body,
     ['if', ['result', 'f64'], inBounds,
       ['then', ...stores, mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${aT}`])],
