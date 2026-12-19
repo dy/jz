@@ -26,6 +26,7 @@
 import { intRanges, isInt, fitsI32, remainderOf, quotientOf, pure, plainNaN, conditional, KIND, MADE, LIMIT } from './int-range.js'
 import { int32 } from '../static.js'
 import { rewriteBy, WORDS, LATE } from './rules.js'
+import { foldRangeChecks } from './range-tests.js'
 
 const isArr = Array.isArray
 const RESULT = n => isArr(n) && n[0] === 'result' ? n[1] : null
@@ -922,6 +923,9 @@ export function narrowInts(fn, assume = null, expand = true, words = 'wide', kno
     // A conjunct its rewrite decided true (a key's integer test) leaves the other test.
     if (op === 'i32.and' && out.length === 3) for (const [k, o] of [[1, 2], [2, 1]])
       if (isArr(out[k]) && out[k][0] === 'i32.const' && out[k][1] === 1 && answersBit(out[o])) return out[o]
+    // (the ends of a range of an integer it holds: one unsigned test, as of a word the source wrote)
+    const range = op === 'i32.and' && out.length === 3 ? foldRangeChecks(out) : null
+    if (range) { did = true; return range }
     return out
   }
 

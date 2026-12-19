@@ -554,6 +554,29 @@ test('peephole: a word tested against both ends of a range is one unsigned test,
   }
 })
 
+test('peephole: words below one power of two share one unsigned test, a 64-bit word\'s range folds as a 32-bit one\'s', () => {
+  // `x, y in [0, 512)` is `(x | y) <u 512`; two counters at a round's head, `p, q in [-2^30, 2^30)`
+  // in i64 registers (optimize/specialize.js), `(p + 2^30 | q + 2^30) <u 2^31`; widths that differ stay two tests
+  const conds = [
+    ['i32', '(i32.and (i32.and (i32.ge_s (local.get $x) (i32.const 0)) (i32.lt_s (local.get $x) (i32.const 512))) (i32.and (i32.ge_s (local.get $y) (i32.const 0)) (i32.lt_s (local.get $y) (i32.const 512))))', 1],
+    ['i64', '(i32.and (i32.and (i64.ge_s (local.get $x) (i64.const -1073741824)) (i64.lt_s (local.get $x) (i64.const 1073741824))) (i32.and (i64.ge_s (local.get $y) (i64.const -1073741824)) (i64.lt_s (local.get $y) (i64.const 1073741824))))', 1],
+    ['i32', '(i32.and (i32.and (i32.ge_s (local.get $x) (i32.const 0)) (i32.lt_s (local.get $x) (i32.const 512))) (i32.and (i32.ge_s (local.get $y) (i32.const 0)) (i32.lt_s (local.get $y) (i32.const 256))))', 2],
+  ]
+  const ends = { i32: [-2147483648, -1073741825, -1073741824, -1, 0, 255, 256, 511, 512, 1073741823, 1073741824, 2147483647],
+    i64: [-(2n ** 63n), -(2n ** 32n), -(2n ** 30n) - 1n, -(2n ** 30n), -1n, 0n, 511n, 512n, 2n ** 30n - 1n, 2n ** 30n, 2n ** 31n, 2n ** 32n, 2n ** 63n - 1n] }
+  for (const [k, [ty, cond, tests]] of conds.entries()) {
+    const fn = parseWat(`(func $f (export "f") (param $x ${ty}) (param $y ${ty}) (result i32) ${cond})`)
+    const instantiate = f => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(['module', f]))).exports.f
+    const before = instantiate(fn)
+    fusedRewrite(fn)
+    const after = instantiate(fn)
+    is((JSON.stringify(fn).match(/i(32|64)\.(lt|le)_u/g) || []).length, tests, `condition ${k}: ${tests} unsigned test(s)`)
+    // (2^31 is no immediate of a 64-bit compare on x64: the bound is its last value within)
+    if (ty === 'i64') ok(!JSON.stringify(fn).includes('2147483648') && JSON.stringify(fn).includes('2147483647'), `condition ${k}: the 64-bit bound as 2^31 - 1`)
+    for (const x of ends[ty]) for (const y of ends[ty]) is(after(x, y), before(x, y), `condition ${k}: x=${x} y=${y}`)
+  }
+})
+
 test('peephole: a word tested against zero and a constant bound is one unsigned test', () => {
   // `x >= 0 && x < W && y >= 0 && y < H`, the tests in any order, both spellings
   const conds = [

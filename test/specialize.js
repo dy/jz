@@ -729,8 +729,9 @@ test('specialize: a state written as a word of either sign is no word', () => {
 // copy tests it for a magnitude the round's steps keep a word: the copy steps it in an
 // integer register, and a counter past the test goes on in the loop as written, as does any
 // number that is no integer. A number the loop's test does not read (a stack pointer under a
-// dispatch) takes no test: nothing waits on its step.
-const headTests = (text) => (text.match(/\(i32\.ge_s \(local\.get \$[^\s)]*\) \(i32\.const -1073741824\)\)/g) || []).length
+// dispatch) takes no test: nothing waits on its step. (each counter tested: its offset into the
+// range [-2^30, 2^30), the test of the range one unsigned comparison, optimize/range-tests.js)
+const headTests = (text) => (text.match(/\((i32|i64)\.(sub \(local\.get \$[^\s)]*\) \(\1\.const -1073741824\)|add \(local\.get \$[^\s)]*\) \(\1\.const 1073741824\))\)/g) || []).length
 test('specialize: a counter the loop decides its rounds by is a word from the head of each round', () => {
   const kernels = {
     // a scan from an entry of any value, across 2^30 where it starts below it
