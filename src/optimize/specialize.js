@@ -82,8 +82,10 @@ const exact = (name, slow, to, back) => ['br_if', slow, ['i64.ne', ['i64.reinter
 const convertedIn = (n, name) => isArr(n) && ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === name && isArr(n[2]) && typeof n[2][0] === 'string' && n[2][0].startsWith('f64.convert_i') || n.some(c => convertedIn(c, name)))
 const WORDS = [[-2147483648, 2147483647, 'i32.trunc_sat_f64_s', 'f64.convert_i32_s'], [0, 4294967295, 'i32.trunc_sat_f64_u', 'f64.convert_i32_u']]
 const SMALL = 12, PLAIN = 32, LARGE = 24000
-// The magnitude a counter the loop carries is tested for at the head of each round: what a
-// round's own steps take it past stays a word (`heads`).
+// The magnitude a counter the loop carries is tested below at the head of each round: what a
+// round's own steps take it past stays a word (`heads`). (2^30: the range [-2^30, 2^30) is
+// one unsigned test of a power of two, for each register's type the counters share,
+// optimize/range-tests.js)
 const HEAD = 1073741824
 // Whether the plan holds a head-tested number where its test serves: a counter the loop decides its rounds by
 // in a word; a number the round steps by its own truncation (`wide`) in any integer register, its conversion
@@ -740,7 +742,7 @@ export function specializeLoops(fn, left = null) {
     const heads = []
     let head = null
     const unweighed = name => Object.assign(['local.get', name], { cold: true })
-    const headTest = name => ['i32.eqz', ['i32.and', ['f64.ge', unweighed(name), ['f64.const', -HEAD]], ['f64.le', unweighed(name), ['f64.const', HEAD]]]]
+    const headTest = name => ['i32.eqz', ['i32.and', ['f64.ge', unweighed(name), ['f64.const', -HEAD]], ['f64.lt', unweighed(name), ['f64.const', HEAD]]]]
     /** The branch a read at this point leaves by, or null where its stretch
      *  cannot run again. A local the stretch read and then wrote is saved
      *  when the stretch starts. `worth`: what the copy gains by it. */
@@ -1200,6 +1202,13 @@ export function specializeLoops(fn, left = null) {
         if (gain < (depth ? 4 : b.reads ? SMALL : PLAIN)) { undo(b); continue }
         for (const g of b.guards) if (!plan.N.has(g.own)) dropGuard(b, g)
         kept.push(b)
+      }
+      // (a round's head tests leave as one, the conjunction of its counters' ranges)
+      for (const b of kept) {
+        const on = b.heads.filter(h => h.list.includes(h.node))
+        if (on.length < 2) continue
+        on[0].node[2] = ['i32.eqz', on.map(h => h.node[2][1]).reduce((x, y) => ['i32.and', x, y])]
+        for (const h of on.slice(1)) h.list.splice(h.list.indexOf(h.node), 1)
       }
       // (the plan serves the next level only while nothing has changed since: a dropped entry test
       // leaves the integer it assumed unknown, and the next level asks it again)
