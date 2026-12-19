@@ -1254,6 +1254,15 @@ test('minimal: an arm knows its test\'s answer', () => {
   is(arms([['if', ['i32.and', get('$t'), ['i32.eqz', ['local.tee', '$t', get('$d')]]], ['then', ask(get('$d'))]]]), 'B', 'a read before the test\'s own write says nothing')
   ok(drop([['if', ['result', 'f64'], get('$c'), ['then', ['if', ['result', 'f64'], get('$c'), ['then', ['f64.const', 1]], ['else', ['f64.const', 2]]]], ['else', ['f64.const', 3]]]])
     .includes('["block",["result","f64"],["f64.const",1]]'), 'the arm taken in a block of the if\'s type')
+  const value = (body) => JSON.parse(drop(body)).flat(Infinity).join(' ').match(/local\.set \$t (.*?)(?= local\.set| \$|$)/)?.[1]
+  is(value([['if', ['f64.ne', k, zero], ['then', ['local.set', '$t', ['f64.ne', k, zero]]]]]), 'i32.const 1', 'a comparison held is 1')
+  is(value([['if', get('$c'), ['then', ['local.set', '$t', ['i32.eqz', get('$c')]]]]]), 'i32.const 0', 'its eqz 0')
+  is(value([['if', ['f64.ne', k, zero], ['then', ['nop']], ['else', ['local.set', '$t', ['f64.eq', k, zero]]]]]), 'i32.const 1', 'the other of a comparison failed is 1')
+  is(value([['if', ['f64.ne', k, zero], ['then', ['local.set', '$t', ['f64.ne', ['local.tee', '$x', k], zero]]]]]), 'f64.ne local.tee', 'a comparison that writes stays')
+  const held = (v) => [['if', ['f64.ne', k, zero], ['then', ['local.set', '$t', v]]]]
+  is(value(held(['i32.and', ['f64.ne', k, zero], ['f64.eq', k, k]])), 'f64.eq local.get', 'an and of an answer 1 is its other part')
+  is(value(held(['i32.or', ['f64.ne', k, zero], ['f64.eq', k, k]])), 'i32.const 1', 'an or of an answer 1 is 1')
+  is(value(held(['i32.and', ['f64.ne', k, zero], call('$g')])), 'i32.and i32.const 1 call', 'a part not known 0 or 1 stays')
 })
 
 // `m.get(k) || 0` of a Map of Numbers is a Number though the read may miss (the

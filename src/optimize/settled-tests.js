@@ -7,9 +7,9 @@
 // An arm knows its test's answer the same way: T held in `then` (each part of
 // `a & b` with it), failed in `else` (each part of `a | b`), `eqz T` the other
 // answer and `ne` the other of `eq`. A later `if` whose test those answers
-// settle is the arm it takes: a callee inlined under its caller's test of a
-// value asks it again (`k ? …` around `k === 0 ? 0 : …`, a decoder's
-// sample loop).
+// settle is the arm it takes, and a comparison they settle is its 0 or 1: a
+// callee inlined under its caller's test of a value asks it again (`k ? …`
+// around `k === 0 ? 0 : …`, a decoder's sample loop).
 //
 // The walk follows evaluation order and carries the settled tests and what
 // each local holds, so a guard on a capture (`$ai = $doc`) is the guard on the
@@ -22,6 +22,8 @@ import { leavesTo, localsWritten } from '../ir.js'
 
 const isArr = Array.isArray
 const PURE = /^(?:i32|i64|f64)\.(?:const|eq|ne|eqz|and|or|lt_[su]|le_[su]|gt_[su]|ge_[su]|lt|le|gt|ge|wrap_i64|reinterpret_[fi]\d\d)$/
+// (the ops whose value is 0 or 1)
+const ANSWERS = /^(?:i32|i64|f64)\.(?:eqz?|ne|[lg][te](?:_[su])?)$/
 const ENDS = new Set(['unreachable', 'return', 'br', 'br_table', 'throw', 'throw_ref', 'rethrow', 'return_call', 'return_call_indirect', 'return_call_ref'])
 const TRY = new Set(['try', 'try_table'])
 // (each map is copied at every branch: bounded, the walk stays linear)
@@ -68,15 +70,22 @@ const evalIn = (n, s) => {
   }
   if (!PURE.test(op)) { walk(n, s); return null }
   if (op.endsWith('.const')) return { key: constText(n), reads: new Set() }
-  let key = op, pure = true
+  let key = op, pure = true, last = null
   const reads = new Set()
   for (let i = 1; i < n.length; i++) {
-    const v = evalIn(n[i], s)
+    const v = last = evalIn(n[i], s)
     if (!v) { pure = false; continue }
     key += ` (${v.key})`
     for (const r of v.reads) reads.add(r)
   }
-  return pure ? { key, reads } : null
+  if (!pure) return null
+  // (a comparison the facts answer is its answer: `eqz a` the other of `a`'s)
+  if (ANSWERS.test(op)) {
+    const of = (k) => s.held.has(k) ? true : s.failed.has(k) ? false : null
+    const a = of(key) ?? (op === 'i32.eqz' && of(last.key) != null ? !of(last.key) : null)
+    s.seen.set(n, s.seen.has(n) || a == null ? false : a ? 'one' : 'zero')
+  }
+  return { key, reads }
 }
 // A test's parts in order (`a | b` failed where each part did).
 const partsIn = (n, s) => isArr(n) && n[0] === 'i32.or' ? [...partsIn(n[1], s), ...partsIn(n[2], s)] : [evalIn(n, s)]
@@ -136,13 +145,33 @@ const teesOf = (n, out = []) => {
   return out
 }
 const untee = n => !isArr(n) ? n : n[0] === 'local.tee' ? ['local.get', n[1]] : n.map((c, i) => i ? untee(c) : c)
+const tees = n => isArr(n) && (n[0] === 'local.tee' || n.some(tees))
+
+// (a value of 0 or 1: a comparison's, a constant's, an and's or an or's of such)
+const bool = n => isArr(n) && (ANSWERS.test(n[0]) || bit(n) != null || (n[0] === 'i32.and' || n[0] === 'i32.or') && bool(n[1]) && bool(n[2]))
+const bit = n => isArr(n) && n[0] === 'i32.const' && (n[1] === 0 || n[1] === 1) ? n[1] : null
+// An and, an or or an eqz of an answer is the rest of it: `a & 1` is `a` and `a | 1` is 1 where `a`
+// is 0 or 1, `a & 0` is 0 and `a | 0` is `a`; a part dropped computes alone.
+const settle = n => {
+  if (!isArr(n)) return n
+  for (let i = 1; i < n.length; i++) n[i] = settle(n[i])
+  const op = n[0]
+  if (op === 'i32.eqz' && bit(n[1]) != null) return ['i32.const', 1 - bit(n[1])]
+  if (op !== 'i32.and' && op !== 'i32.or') return n
+  for (const [k, other] of [[bit(n[1]), n[2]], [bit(n[2]), n[1]]]) {
+    if (k == null) continue
+    if (k === (op === 'i32.and' ? 1 : 0)) { if (op === 'i32.or' || bool(other)) return other }
+    else if ((op === 'i32.and' || bool(other)) && pureTest(other) && !tees(other)) return ['i32.const', k]
+  }
+  return n
+}
 
 const walkAll = (n, from, s) => { for (let i = from; i < n.length; i++) walk(n[i], s) }
 
 function walk(n, s) {
   if (!isArr(n)) return
   const op = n[0]
-  if (op === 'local.set' || op === 'local.tee') { evalIn(n, s); return }
+  if (op === 'local.set' || op === 'local.tee' || PURE.test(op)) { evalIn(n, s); return }
   if (op === 'if') {
     let at = 1
     while (isArr(n[at]) && n[at][0] === 'result') at++
@@ -182,16 +211,20 @@ function walk(n, s) {
   walkAll(n, 1, s)
 }
 
-/** Take for each `if` a dominating test already settled the arm it takes. */
+/** Take for each `if` a dominating test already settled the arm it takes, for each comparison its answer. */
 export function dropSettledTests(fn) {
   const s = { failed: new Map(), held: new Map(), holds: new Map(), seen: new Map() }
   for (let i = 2; i < fn.length; i++) walk(fn[i], s)
-  // (the test computes alone: it goes, its tees stay, and the arm taken in a block of the if's type)
+  // (a comparison with no write is its answer; a test computes alone: it goes, its tees stay, and the
+  // arm taken in a block of the if's type)
+  let folded = false
   for (const [n, arm] of s.seen) {
     if (!arm) continue
+    if (arm === 'one' || arm === 'zero') { if (!tees(n)) { n.splice(0, n.length, 'i32.const', arm === 'one' ? 1 : 0); folded = true } continue }
     let at = 1
     while (isArr(n[at]) && n[at][0] === 'result') at++
     const taken = n[arm === 'then' ? at + 1 : at + 2]
     n.splice(0, n.length, 'block', ...n.slice(1, at), ...teesOf(n[at]), ...(taken ? taken.slice(1) : []))
   }
+  if (folded) for (let i = 2; i < fn.length; i++) fn[i] = settle(fn[i])
 }
