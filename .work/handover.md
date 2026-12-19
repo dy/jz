@@ -3579,3 +3579,19 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 
 - **A change to a summary query runs the generated limits test before it lands** (`npm test -- limits` on the default leg and at levels 0 and 3): the landing check holds no generated file, and the qs landing's second kind query of a key made nested reads exponential.
 - **An agent's touched files are not the core**: A's and C's touched files passed four legs; CI's core failed seven files on the stack.
+
+## Branches of the cw landing (2026-12-18)
+
+```
+          a4       the landed commits (nr's rule, A, the test, the listings). Deleted after the landing with probe/x/a4.
+          nr       the rule alone (56629cd45). Deleted.
+          a2, a3   A over main; A with the rule (scratch). Deleted.
+          rb       C (c643976dc) with A, dropped: kept for its commit, not to land.
+          dl0      A's first tree (df8929cc0). Deleted.
+          m0       detached main for A/B work. Kept while it serves.
+```
+
+### Rules sharpened by this landing
+
+- **The landing check's base is `origin/main`, named** (`npm run test:landing -- --base=origin/main`): the shared checkout's local `main` stood at an old record commit, and a check against it read 44 cases moved and five cases new.
+- **A regression the bench shows on one x64 model is traced to its instruction before it is called noise**: A's 1.025× on decode-alac was one comparison per sample (an f64 counter truncated against a word), found by diffing the hot copy's loop text, not by timing again.

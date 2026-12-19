@@ -10897,6 +10897,44 @@ Two commits on main since the qs record: `e36f2a99b` (main's battery put right) 
 - **The carrier change C** (wide-accumulator.js comparisons, passesAtEntry; int-range.js loopTrips counting down; probe/x/wa1): M4 alac 0.950×, tta 0.976×; x64 alac 1.010× and 1.009×, tta 1.014× and 1.012× slower. Held: a 4-to-8-pass loop pays its entry test and copy on x64 for nothing.
 - **Left by the vectorizer**: descending counters (forward and reversed alike), the exact float tier (`tryReduceBitExact`), f32 data in an f64 sum read back, strides other than −1, narrow widening in maps.
 
+## The cw landing: an f64 counter compares with a word's bound in f64; a cursor under a Number bound is a word of the copy (2026-12-18)
+
+Four commits on main since the rv record: `56629cd45` (the comparison rule), `0e37831ca` (the cursor), `7baddf673` (the cursor test reads loops), `fc13c055f` (listings).
+
+### What landed
+
+- **A comparison of integers takes their integer form only where it truncates fewer operands than it spares conversions** (optimize/int-narrow.js `compares`, read by the plan's `use` and by the rewrite). The tie, one operand a narrowed word and the other an f64 that stays f64, took the integer form: the f64 truncated on every pass, several instructions and a branch where its range is unknown, to spare one conversion of the word. A bound read by such comparisons alone no longer narrows for them. It is what the cursor change cost decode-alac on x64: specialize's copy narrowed `numSamples` to an i64 word once the plan tested it, and `while (c < numSamples)` truncated the f64 `c` every sample.
+- **A cursor from a literal under a bound of no int32 hull is a word of the plan's copy** (compile/plan/integral-loops.js `budgeted`): `out[o++] = v` under `i < n`, n a Number, as a while's cursor under a budget already was. The emitter held no word of it; the copy steps its word and stores it back after.
+- **The cursor test reads the loops, not an if/else** (test/optimizer-versioning.js): glyfparse's `stream[r++]` shape is now the plan's copy, its fast loop unrolled outside the guard's `if`.
+
+### What is measured
+
+- **Kernels, M4**: `if (v & 1) out[o++] = v` under a Number bound 1.2 → 0.70 ms (V8 ≈1.0); the cursor test's `stream[r++]` read three a pass 1.8–1.95 → 0.82 ms (+518 bytes).
+- **x64, bench-probe 50376490146 (EPYC 9V74, seven rounds, against `109c880b8`)**: decode-alac 1.000× the base (the cursor alone read 1.025× on this processor model and 1.016× on the 6975P-C), decode-tta 0.997×, decode-wav 1.003×, decode-dsd 1.002×, glyfparse 0.998×. jz/bun alac 1.148, jz/v8 0.895.
+- **Listings**: perf-ratchet's nest +68 loop ops (the copies' loops), silent-cliffs decode-dsd one more dynamic read site (a copied site, twice listed).
+- **Bytes against `109c880b8`**: 16 cases moved; the corpus's size tier −1 byte, its speed tier +1,780: decode-dsd +1,669 and glyfparse +514 (the cursor copies), the other 14 within ±110. The 115 cases answer one checksum at the size tier, level 2 and the speed tier.
+- **Compile time, the corpus's 115 cases on this tree and the base's side by side under one load (M4)**: 1.001× the base's CPU at the speed tier, 0.990× at the size tier.
+
+### Checks
+
+- **Landing check against `origin/main`**: listings none moved; lint; audit; quick 1,365/1,365; quick at level 3 armed 1,304/1,304; the three touched files 177/177 under the sweep of levels and 177/177 under WASI; bench bytes as above. Red on CPU budgets alone (quick 1,708 of 1,089 s, armed quick 1,991 of 1,366, bench bytes 1,782 of 1,276) at a load of 9 rising to 33, with the machine asleep four and a half hours inside the check, which cut the base's quick leg it ran for comparison. Measured again side by side under one load at six processes: quick 841 CPU s here against the base's 840, armed quick 1,093 against 1,085 (1.002× and 1.007×), every test passing on both.
+- **CI on `probe/x/a4`** (the same commits): test 50376420492 green but `claims` (it reads the reference dataset; red on main too), two core slices run again after GitHub answered 503 at checkout; self-compile 50376420637 green, two hosted slices run again for the same 503; test262 and examples-perf green.
+
+### Phase 11: the reference run on `109c880b8` (50365862648, read here; nothing committed)
+
+All ten shards ran; the publish job's claims gate passed 42 and failed 4, so `bench/results.json` stays the one of 2026-09-30. Each case runs whole on its shard's machine, so each ratio below is one processor model's.
+
+- **Wasm rivals, jz at speed**: gainclass 1.083× nish-wasm (Xeon 8573C; 1.063× at jz-exact, a tie), dict 1.365× rust-wasm, threescene 1.255× rust-wasm (Xeon 6975P-C; 1.197× c-wasm). The same three at jz-exact: dict 1.354×, threescene 1.253×.
+- **bun/JSC**: decode-alac 1.095× JSC (EPYC 9V45), webaudio 1.197× JSC (Xeon 6975P-C).
+- **Exceptions past their bands**: watr 1.622× bun (band 1.45×), jessie 1.203× JSC (band 1.2×).
+- **On the M4, the same tree**: threescene leads (0.951× rust-wasm, 0.992× c-wasm), so its gap is x64's; gainclass trails (78–85 µs against C's 72–74 and Rust's 69–74). gainclass's time is the same under Liftoff as under TurboFan (the loop is held by memory, not by its instructions); its WAT with the unrolled lane rounds off reads 2.6% faster, the allocator's colouring off or changed 2–3.5%, the data aligned to 64 bytes no change, and jz alone reads bimodal across processes (70 or 78 µs). Its cause is not found.
+
+### Found and not fixed
+
+- **The carrier change C is dropped** (wide-accumulator.js comparisons and an entry weighing of passes; int-range.js loopTrips counting down): alone it fails two core tests (the integral loops' implied guard, where its entry copy adds a loop; the audit's bounded squares, where its entry test multiplies in f64), and on x64 it is slower (alac 1.010×, tta 1.014×). Its M4 gain (alac 0.950×) does not carry to x64.
+- **An invariant test that tees a local read later stays in the loop** (optimize/licm.js): in the cursor's copy `out[o++] = v` reads `out` through `(local.tee $tref (i64.reinterpret_f64 out))` inside its nullish test, and the invariant hoist cannot replace a test whose tee is read after it; on main the reference is a `local.set` of its own and the test is hoisted (`__vn0`). An alac-shaped kernel with no runs of zeros reads 2.2% slower on the M4 for it (2.68 against 2.62 ms, 21,126 against 20,474 bytes); decode-alac itself reads 1.000× on x64.
+- **The cursor copies grow the code**: a loop the plan now copies for its cursor takes a whole-function copy from specialize where the copy's words make its tests worth it (an alac-shaped kernel 1,113 → 2,166 lines of WAT, 5 → 10 loops); not timed beyond the cases above.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
