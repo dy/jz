@@ -3663,3 +3663,14 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ### Rules sharpened by this landing
 
 - **A receiver known to be an ARRAY resolves through its forward word alone** wherever it is read at an f64 stride: the generic `__ptr_offset` asks what the kind already says.
+
+## Branches of the oi landing (2026-12-19)
+
+```
+          oi       the agent's three commits rebased on 17b66a4c7, the integrator's pin fix. Delete after the battery with probe/x/oi.
+          oi0      its base (95c9471c7, detached). Remove after the battery.
+```
+
+### Rules sharpened by this landing
+
+- **A reference into inline cells is any value the walk follows**: a parameter is decided by every use the program makes of it, program-wide, and a value the walk cannot follow poisons its schema.

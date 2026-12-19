@@ -11116,6 +11116,33 @@ One commit on main since the ri record, an agent's (Opus 5.5, its brief T/msg/br
 - **Two NaN-canonicalizing selects a sample on the oscillator's phase**: the ToInt32 idiom ignores the NaN's payload, which nan-canon does not see (about 0.5%).
 - **`__arr_prop` after a findIndex miss** (`arr[-1]`, about 0.5 a getValue): the program has named array properties elsewhere.
 
+## The oi landing: an element of a function-local record array reaches methods, parameters, bindings and conditionals (2026-12-19)
+
+Four commits on main since the wa record, an agent's three (Opus 5.5, its brief T/msg/brief-oi.md, object inlining stage 1) and the integrator's pin fix: `5f17e0bd2`, `752d0700b`, `b0543cc04`, `3698483b8`.
+
+### What landed
+
+- **An element of an inline-carried array is its cells' address wherever the walk follows it** (src/compile/analyze/struct-inline.js): a method's receiver, a direct callee's argument, a binding, a conditional between an element and a heap instance of its schema, an identity compare. A whole-program fixpoint in `finish()` decides each parameter: safe where every use is a field read or write, an identity compare or a hand-off to another safe parameter; a method returning its receiver only where the call's value is dropped. An element reaching an unsafe parameter poisons its schema. A fresh instance pushed is built on the heap and its K cells copied into the slot (JS's evaluation order, one allocation and a copy a push; a copied schema keeps f64 cells). The growth rule (no push onto an array of the schema, nor a call handed one, while a reference lives) covers every reference, checked at the caller.
+- **A loop where a raw local of an inline-carried schema is live does not compact** (src/optimize/loop-compact.js, src/compile/active-function.js): compaction marked an element address as an OBJECT root and read the neighbouring cells as a capacity and a property table, already possible for a cursor on the base.
+- **Pins** (test/struct-inline.js): four kernels (particles, a method too large to inline taking an element; vectors, `ps[i].add(vs[i])`; parents, `root : world[i - 1]` and `===`; bodies, a local literal pushed and cursors the loop versioning declares twice), each carried, agreeing with Node at levels 0 to 3 and size, with `i32.mul i stride` and no `load(base + (i << 3))` in its innermost loop at 2, 3 and speed; sixteen poisons keep the array plain. Six of them fail on main. test/present-elements.js's pin holds instances read past their push: its array of fresh instances is carried now.
+
+### What is measured
+
+- **x64** (`bench-probe.yml` run 50481884548, EPYC 7763, 5 paired rounds against `17b66a4c7`): nbodyaos 0.983, threescene 1.000, aos 1.000, gainclass 1.000, immutable 1.000, entity 1.002.
+- **M4** (the agent's, paired 7 against `95c9471c7`): threescene 1.001, aos 0.995, nbodyaos 0.992, gainclass 1.000. Wasm memory after one run unchanged (aos 0.9, nbodyaos 1.1, gainclass 9.0 MiB).
+- **Bytes against `17b66a4c7`**: 2 cases moved, gainclass (size +36, speed -115) and nbodyaos (size +83, speed +149).
+
+### Checks
+
+- **Landing check against `17b66a4c7`**: every leg but the touched files passed (listings none moved, bench bytes 115 cases moved 2), 11.7 of 15 minutes at 12 processes, load 4 to 13. The touched leg failed the bodies pin at level 3 by a last bit (443.98080895030523 against 443.9808089503052), the same bit main gives (level 3's relaxed float order); the pin now steps in exact dyadic values and both touched legs pass (the sweep of levels 45 of 45, WASI 45 of 45).
+- **The agent's runs**: test:quick 1,366 of 1,366; `npm test` 8,307 of 8,308 before its present-elements change; test:three 7 of 7; test:self 89 of 89, at its head before the rebase.
+
+### Found and not fixed (the agent's)
+
+- **A constant-trip loop over method calls** (`for (i < 6) ps[i].add(vs[i])`) unrolls into `let` bindings assigned after their declaration, which the walk does not read as references: the array stays plain.
+- **The compaction rule reads raw i32 locals**: an element reference widened to a boxed f64 local would still be marked as an object (none seen).
+- **Stage 2 (module-level carriers) is not started**: stage 1 moves no case by 2%, and threescene, its target, leads every wasm rival and V8 on the probe (jz/c-wasm 0.871, jz/rust-wasm 0.982, jz/v8 0.427).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
