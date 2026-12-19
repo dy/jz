@@ -63,10 +63,12 @@ const LEAVES = new Set(['return_call', 'return_call_indirect', 'return_call_ref'
 const BOX = new Set(['f64', 'i64'])
 // The runtime calls that move a block only on a loop's cold paths: a push's or
 // an index store's growth (a Number key's too, `__arr_set_num`, which grows the
-// array or stores the property the key names), the iteration's release past its budget, a durable
-// array's first save of a round.
-const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__iter_release', '$__iter_take', '$__durable_arr_snap'])
+// array or stores the property the key names, and its read, `__arr_prop`, the property a
+// Number no index names), the iteration's release past its budget, a durable array's first
+// save of a round.
+const COLD = new Set(['$__arr_room', '$__arr_grow', '$__arr_grow_known', '$__arr_set_idx_ptr', '$__arr_set_num', '$__arr_prop', '$__iter_release', '$__iter_take', '$__durable_arr_snap'])
 const COPY = new Set(['i32.wrap_i64', 'i64.reinterpret_f64', 'f64.reinterpret_i64'])
+const BRANCHES = new Set(['br', 'br_if', 'br_table'])
 
 const isConst = (n, op, v) => isArr(n) && n.length === 2 && n[0] === op && String(n[1]) === String(v)
 const isMask = (n) => isConst(n, 'i64.const', LAYOUT.OFFSET_MASK)
@@ -254,7 +256,7 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
     if (!isArr(n)) return 0
     const hop = hopAt(n, env)
     if (hop) {
-      if (found) { found.add(hop.root); return 0 }
+      if (found) { found.add(hop.root); if (hop.into) kill(env, hop.into); return 0 }
       const r = active.find(g => g.root === hop.root)?.r ?? asked.get(hop.root)
       if (r) {
         if (hop.into) { parent[i] = ['local.set', hop.into, ['local.get', r]]; kill(env, hop.into) }
@@ -290,11 +292,20 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
       return groups.length
     }
     // A label's arrival may come from any point inside: past its block stands
-    // what was asked before it, where nothing inside undoes it.
+    // what was asked before it, where nothing inside undoes it, and the copies
+    // every arrival holds (the walk's own past its end, each branch's to its label).
     if (op === 'block' || HANDLERS.has(op)) {
       const after = found ? null : stillAsked(n)
+      const label = op === 'block' && typeof n[1] === 'string' ? n[1] : null
+      const outer = label && exits.get(label)
+      if (label) exits.delete(label)
       visitList(n, 1, env, active, found)
-      killAll(env, written(n))
+      if (op !== 'block' || !meets) killAll(env, written(n))
+      else if (label) {
+        const there = exits.get(label)
+        if (there) for (const [k, v] of [...env]) if (!nodeEqual(there.get(k), v)) env.delete(k)
+        if (outer) exits.set(label, outer); else exits.delete(label)
+      }
       if (!found) asked = after
       return 0
     }
@@ -314,6 +325,11 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
       if (from != null && boxOf(env, from, n[1])) handed.add(n)
     }
     for (let j = 1; j < n.length; j++) visit(n, j, env, active, found)
+    if (meets && BRANCHES.has(op)) for (let j = 1; j < n.length; j++) if (typeof n[j] === 'string') {
+      const at = exits.get(n[j])
+      if (!at) exits.set(n[j], new Map(env))
+      else for (const [k, v] of [...at]) if (!nodeEqual(env.get(k), v)) at.delete(k)
+    }
     if (isSet(n) && !(proving && handed.has(n))) {
       kill(env, n[1])
       if (!found) dropAsked(n[1])
@@ -338,6 +354,19 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
   const visitList = (n, from, env, active, found) => {
     for (let j = from; j < n.length; j++) j += visit(n, j, env, active, found)
   }
+  // The copies standing at the branches to each label the walk has met, met into one (a
+  // label → what every such branch holds). Past a block stand the copies of its every
+  // arrival, the copy a loop's specialized copy takes of a receiver before it among them,
+  // so the copy written back where the copy leaves to its label is the receiver's own box
+  // (optimize/specialize.js, a loop's copy and its exits). Where a handler or a branch
+  // by depth may arrive at a label unseen, a block's writes all go past it, as before.
+  const exits = new Map()
+  let meets = true
+  walkAst(fn, { enter: c => {
+    if (!meets) return false
+    if (HANDLERS.has(c[0]) || c[0] === 'rethrow' || typeof c[0] === 'string' && c[0].startsWith('br') && !BRANCHES.has(c[0])) meets = false
+    else if (BRANCHES.has(c[0])) for (let j = 1; j < c.length; j++) if (!isArr(c[j]) && !(typeof c[j] === 'string' && c[j][0] === '$')) meets = false
+  } })
   // The hops answered on every path to here: receiver → the local holding the answer.
   let asked = new Map()
   const answers = new Map()
@@ -364,8 +393,9 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
   // The last walk found none, so what it kept of each loop's rebindings is what the hoist reads.
   let proving = false
   walkAst(fn, { enter: c => { if (proving) return false; if (c[0] === 'call' && HANDS_BACK.has(c[1])) proving = true } })
-  for (let known = -1; proving && handed.size !== known;) { known = handed.size; reboundOf.clear(); visitList(fn, start, new Map(), [], new Set()) }
+  for (let known = -1; proving && handed.size !== known;) { known = handed.size; reboundOf.clear(); exits.clear(); visitList(fn, start, new Map(), [], new Set()) }
   proving = false
+  exits.clear()
   visitList(fn, start, new Map(), [], null)
   if (!locals.length) return
   // A re-resolve no read of its local follows (the arm a loop breaks out of

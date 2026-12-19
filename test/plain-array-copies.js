@@ -128,6 +128,58 @@ export let f = (n, at) => {
 }`, [[0, 0], [6, 9], [6, 2], [12, 0], [12, 11]])
 })
 
+// A permutation's rounds over arrays the call made: a copy of one into the other, a reversal of
+// the copy's prefix, a rotation of the source. Each inner loop has a copy, and the copies of a
+// copy write their receiver back where they leave (src/optimize/specialize.js): past the label a
+// read leaves to stands the box taken before the loop, so no loop of the nest rebinds an array
+// and each array asks whether its block moved once, before the nest (optimize/forward-hops.js).
+// A key that names no element is the runtime's read of a property (`__arr_prop`), cold as a
+// store's is. `new Array(n).fill(0)` is storage the call made, as `new Array(n)` is, so a store
+// into it takes no durable save (compile/analyze/frame-effects.js `isLiteral`).
+const NEST = (fill = 'q[i] = (i * 3 + 1) % n', setup = '', inLoop = '') => `${SUM}
+export let f = (n, rounds, v) => {
+  const p = new Array(n).fill(0), q = new Array(n).fill(0), p2 = p
+  for (let i = 0; i < n; i++) ${fill}
+  ${setup}
+  let s = 0
+  for (let r = 0; r < rounds; r++) {
+    for (let i = 0; i < n; i++) p[i] = q[i]
+    const k = p2[0], k2 = (k + 1) >> 1
+    for (let i = 0; i < k2; i++) { const t = p[i]; p[i] = p[k - i]; p[k - i] = t }
+    const q0 = q[0]
+    for (let i = 0; i < n - 1; i++) q[i] = q[i + 1]
+    q[n - 1] = q0
+    ${inLoop}
+    const e = p2[n - 1]
+    s = (s * 31 + (typeof e === 'number' ? (e === e ? e : 13) : 11)) % 1000003
+  }
+  return sum(p) * 7 + sum(q) + s
+}`
+
+test('plain array copies: a nest over arrays the call made asks its hops once and saves nothing', () => {
+  const ROUNDS = [[1, 3, 0], [5, 7, 0], [9, 30, 0], [0, 2, 0]]
+  same(NEST(), ROUNDS)
+  // a key that names no element or one past the array (a store that grows it), at the first slot
+  const at0 = NEST(undefined, 'q[0] = v')
+  same(at0, [[6, 4, 0 / 0], [6, 4, 'x'], [6, 4, -0], [6, 4, 2.5], [6, 4, -3], [6, 4, 4294967296], [6, 4, 4294967294], [6, 4, 8], [6, 4, 40], [6, 4, undefined]])
+  // a read under a negative key, each round
+  same(NEST(undefined, 'q[0] = v', 's += p[k - n] === undefined ? 1 : 2'), [[6, 4, 2], [6, 4, 7], [6, 4, 1.5]])
+  // a hole, a NaN element, a string among the elements, -0
+  same(NEST('if (i !== 2) q[i] = (i * 3 + 1) % n'), [[6, 5, 0], [9, 12, 0]])
+  same(NEST('q[i] = i === 3 ? 0 / 0 : i === 4 ? \'s\' : i === 1 ? -0 : (i * 3 + 1) % n'), [[6, 5, 0], [9, 12, 0]])
+  // the source moved before the nest, the copy moved inside it
+  same(NEST(undefined, 'for (let j = 0; j < 40; j++) q.push(j % n)'), [[6, 5, 0], [9, 12, 0]])
+  same(NEST(undefined, '', 'if (r === v) for (let j = 0; j < 40; j++) p.push(j % n)'), [[6, 5, 2], [9, 12, 0], [9, 12, 11]])
+  if (onKernel()) return
+  ok(copies(NEST()).length > 0, 'the nest has copies')
+  const loops = loopsOf(NEST())
+  ok(loops.length >= 4, 'the nest stands')
+  for (const l of loops) {
+    is(find(l, isHop).length, 0, `${l[1]} asks no hop`)
+    is(find(l, isSave).length, 0, `${l[1]} saves nothing`)
+  }
+})
+
 // A sieve's flags, made and filled in one statement: the allocation is read into a local of its
 // own before the fill (compile/plan/site-receivers.js), named nowhere else, so the flags are the
 // call's storage too and the store loop saves nothing. A fill's result that is a startup array,
