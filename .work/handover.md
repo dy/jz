@@ -3621,3 +3621,13 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 - **A fact keyed by a test's text is keyed after the test's own writes**: a part that reads a local the test writes saw another value; the key of such a part is nothing (optimize/settled-tests.js `peek`, its `skip`), not the text read after the write.
 - **Every map a walk carries is put back at a labelled block's end**: a new kind of fact added to the walk's state is added to `copy`, `killName`, `meet` and the block's `adopt` together, or it leaks past a branch.
 - **A fold that makes a constant inside an and, an or or an eqz settles the operator too**: a leaf folded alone leaves `(i32.and (i32.const 1) …)`, which the size tier's outliner then keeps as a shape of its own.
+
+## Branches of the ix landing (2026-12-19)
+
+```
+          ix       the landed commit. Deleted after the landing with probe/x/ix1.
+```
+
+### Rules sharpened by this landing
+
+- **A shortcut that reads a name's raw bits as a Number holds only for a name whose kind is Number**: null, false, true and a string are NaN boxes that convert to integers (`null + 1` is 1, `'3' - 1` is 2); a test of the box is no test of the value.

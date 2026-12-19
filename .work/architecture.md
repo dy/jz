@@ -11009,6 +11009,35 @@ Three commits on main since the pa record, the integrator's, from the x64 probe 
 - **settled-tests.js keeps a walk of its own** beside numbering.js's guard facts (`CHECKED`, after watr): one walk for both is structure step S4's kind of step, not taken here.
 - **A throw's `(drop (unreachable))` does not end its block**: an arm the answers settle to a throw keeps the code after it, since watr's deadcode cuts only after a terminator at the block's top and a drop of a diverging value is not one. webaudio has 32 such sites with 244 WAT lines after them (main 27 and 43), dead and shipped. The cut belongs in watr: an operator whose operand diverges diverges.
 
+## The ix landing: a key `x ± k` converts x where x may hold no Number (2026-12-19)
+
+One commit on main since the st record, the integrator's: `664d72f0c`. The eq agent met it reading a loop whose counter entered as a string (its kernel: `[1,1,0,2,0]` where Node answers `[1,1,0,2,3]`); traced to compile/emit/dispatch.js `emitIndex`.
+
+### What landed
+
+- **A key `x ± k` tests x alone only where x is a Number** (`emitIndex`): since `7c73c0302` (2026-09-28) a key `x ± k`, k an i32, tested x's own bits for an integer, right for a Number, where a missing x makes both NaN. A name of another kind converts first, and its box is no integer: `const r = n > 2 ? 3 : null; a[r + 1]` read undefined where JS reads `a[1]`, and a counter entered as `'3'` or `true` and stepped down missed its first round's store. The test reads x alone where x's kind is Number; any other x takes the key's own test.
+
+### What is measured
+
+- **Seven such shapes** over Int32Array, Float64Array and Array: 48 of 112 calls answered otherwise than Node on main (levels 0, 2, speed, size); none now.
+- **Bytes against `f650d4a08`**: 6 cases moved, size 2,723,040 -> 2,723,171 (+131), speed 6,120,727 -> 6,121,739 (+1,012): webaudio +18 / +557 (WaveShaperNode's `_tick`, the FFT's `cTransform` copy), threecull, threegeom and threescene +32 / +122, threeanim +0 / +76, decode-tta +17 / +13 (the header parse's `chunk[skip + 1]`, `skip` declared null and set to a number before it).
+- **M4** (paired 7 against `f650d4a08`): webaudio 0.989×, threescene 0.994×, threeanim 0.998×, threecull 0.984×, threegeom 1.004×; decode-tta 1.055×, and alone at paired 11 1.048× (every round 1.010 to 1.085), where `decodeFrame`, 85% of its samples, is the same function byte for byte and only the header parse and one of its split pieces changed; the x64 runners do not show it (below), which points to where V8 places the code rather than to work done (not proven).
+- **x64** (`bench-probe.yml` run 50461913960, 5 paired rounds against `f650d4a08`; EPYC 7763 / EPYC 9V74 / Xeon 6975P-C): webaudio 0.994 / 1.003 / 0.999, threescene 1.001 / 0.997 / 1.001, threeanim 0.999 / 0.998 / 1.000, threecull 0.998 / 1.001 / 0.999, threegeom 1.000 / 1.000 / 1.001, decode-tta 1.001 / 0.991 / 0.999.
+
+### Checks
+
+- **Landing check against `origin/main`** (`664d72f0c` on `f650d4a08`): green, 10.2 of 15 minutes at 12 processes; listings none moved; bench bytes as above, 57 cases against AssemblyScript's size, none past a band.
+- **test:self**: 89 of 89 on the eq commits stacked on `664d72f0c` (the compiler built from both).
+- **Pin** (test/index-key.js, 'a name a key steps from converts first where it may hold no Number'): a counter entered as each of 12 values stepped down to a store and to a read, and a name holding a number or null, false or a string read at `r + i`, over Int32Array, Float64Array and Array, at levels 0, 2 and size against Node; it fails on main's emitter (`store0('3')` at level 2: `[1,14]` where Node answers `[1,35]`).
+
+### Found and not fixed
+
+- **A name declared null and given a number before every read keeps its kind unknown** (decode-tta's `skip`): its key takes the key's own test where a kind read along the flow would let x's alone do. No moved case times slower on x64 (above).
+
+### Correction to the st record
+
+- Its M4 line says webaudio's 1.4% is "the code's place moved, not its work". That is an inference from a subset of the code and from x64 runners split on it, not a measurement: no layout was varied with the code held fixed.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
