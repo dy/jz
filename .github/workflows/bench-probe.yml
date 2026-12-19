@@ -100,17 +100,16 @@ jobs:
         run: |
           sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || sudo apt-get install -y -q linux-tools-generic linux-tools-azure >/dev/null 2>&1 || true
           sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null || true
+          sudo sysctl -w kernel.kptr_restrict=0 >/dev/null || true
           PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); [ -z "$PERF" ] && PERF=perf
-          $PERF stat -e cycles,instructions -- true 2>&1 | grep -E "cycles|instructions|supported" | head -3
-          echo "EVENTS: $($PERF list 2>/dev/null | grep -oE '^ +(ld_blocks|machine_clears|cycle_activity|resource_stalls|exe_activity|dtlb_[a-z_]+|mem_load_retired|memory_activity|topdown)[.a-z_0-9]*' | tr -s ' ' | sort -u | tr '\n' ' ')"
-          EVS="cycles instructions branch-misses ld_blocks.store_forward ld_blocks.address_alias ld_blocks.no_sr machine_clears.memory_ordering machine_clears.count resource_stalls.sb exe_activity.bound_on_stores memory_activity.stalls_l1d_miss memory_activity.stalls_l2_miss memory_activity.stalls_l3_miss cycle_activity.stalls_total mem_load_retired.l1_miss mem_load_retired.l2_miss mem_load_retired.l3_miss dtlb_load_misses.walk_completed dtlb_store_misses.walk_completed"
-          for t in jz:base jz:nofwd wasi:rust wasi:c; do
+          if ! $PERF stat -e cycles -- true 2>&1 | grep -q " cycles"; then echo "no PMU here"; exit 0; fi
+          EVR=cycles,instructions,mem_load_retired.l1_miss,mem_load_retired.l2_miss,memory_activity.stalls_l1d_miss,memory_activity.stalls_l2_miss,ld_blocks.address_alias,machine_clears.memory_ordering,resource_stalls.sb,dtlb_store_misses.walk_completed
+          for t in jz:base wasi:rust wasi:c; do
             k=${t%%:*}; n=${t#*:}
             if [ $k = jz ]; then R="bench/_lib/run-jz-host.mjs probe-ts/threescene-$n.wasm"; else R="bench/_lib/run-wasi.mjs probe-ts/threescene.$n.wasm"; fi
-            line="== $n"
-            for e in $EVS; do v=$($PERF stat -x, -e $e -- node $R 2>&1 >/dev/null | grep -E ",$e" | head -1 | cut -d, -f1); line="$line $e=${v:-?}"; done
-            echo "$line"
-            $PERF stat -M TopdownL1 -- node $R 2>&1 | grep -E "tma_|%" | head -6 || true
+            echo "== $n"
+            $PERF record -q -o "$RUNNER_TEMP/p-$n.data" -e "{$EVR}" -- node --perf-basic-prof $R >/dev/null 2>&1 || $PERF record -q -o "$RUNNER_TEMP/p-$n.data" -e cycles,instructions,mem_load_retired.l1_miss,mem_load_retired.l2_miss -- node --perf-basic-prof $R >/dev/null 2>&1
+            $PERF report -i "$RUNNER_TEMP/p-$n.data" --stdio --sort sym --percent-limit 2 2>/dev/null | grep -E "^# Samples|^# Event count|^ +[0-9]+\.[0-9]+%" | head -90
           done
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
