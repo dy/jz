@@ -227,17 +227,18 @@ export const emitIndex = (index, whole = false, wide = false, bounded = false) =
   whole ||= wholeKey(index)
   // Integral where its typed reads hit: a miss is NaN, which the whole path tests.
   const missable = !whole && wholeOrMissKey(index)
-  // `x ± k` with k an i32 and x a name: the key is an integer exactly when x
-  // is (a boxed x makes both NaN), so the test reads x alone, where a loop
-  // over k leaves it invariant (`a[o + i]`, o read from an offsets table).
+  // `x ± k` with k an i32 and x a Number's name: the key is an integer exactly
+  // when x is (a missing x makes both NaN), so the test reads x alone, where a
+  // loop over k leaves it invariant (`a[o + i]`, o read from an offsets table).
   // An x past the i32 range names no element either: with |k| < 2^31 the sum
-  // could come back only for an array of 2^31 elements.
+  // could come back only for an array of 2^31 elements. An x of another kind
+  // converts first (`null + 1` is 1, `'3' - 1` is 2): the key's own test.
   if (!whole && !missable && Array.isArray(index) && (index[0] === '+' || index[0] === '-') && index.length === 3) {
     // (an element read typed i32 may miss: its NaN is no integer, the key's own test must see it)
     const [, l, r] = index, i32 = e => exprType(e, ctx.func.locals) === 'i32' && !(Array.isArray(e) && (e[0] === '[]' || e[0] === '?.[]')) ||
       Array.isArray(e) && e[0] == null && (e[1] | 0) === e[1]
     const x = i32(r) ? l : i32(l) && index[0] === '+' ? r : null
-    if (typeof x === 'string') {
+    if (typeof x === 'string' && valTypeOf(x) === VAL.NUMBER) {
       const t = temp('ix'), ok = tempI32('ixv'), xs = asF64(emit(x)), get = ['local.get', `$${t}`]
       const out = typed(['block', ['result', 'i32'],
         ['local.set', `$${ok}`, ['f64.eq', ['f64.convert_i32_s', int32Bits(xs)], xs]],

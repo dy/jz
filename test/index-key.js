@@ -69,6 +69,26 @@ test('index key: signed integer offsets keep word arithmetic without wrapping in
   }
 })
 
+// `x ± k` is an integer exactly when x is, for a Number x: the key tests x
+// alone (emit/dispatch.js emitIndex). A name of another kind converts first:
+// `null + 1` is 1, `'3' - 1` is 2 and `true - 1` is 0, where the raw box is no
+// integer and the access missed.
+test('index key: a name a key steps from converts first where it may hold no Number', () => {
+  const src = ['Int32Array', 'Float64Array', 'Array'].flatMap((ta, i) => [
+    // a counter entered as a string or a boolean and stepped down: the store and the read of its first round
+    `export let store${i} = (n) => { const a = new ${ta}(64); let r = n, k = 0; while (r !== 1) { a[r - 1] = 7; r--; if (++k > 3) break } let s = 0; for (let i = 0; i < 64; i++) s += a[i] * (i + 1); return [r, s] }`,
+    `export let read${i} = (n) => { const a = new ${ta}(64); for (let i = 0; i < 64; i++) a[i] = i; let r = n, k = 0, s = 0; while (r !== 1) { s += a[r - 1] ?? -100; r--; if (++k > 3) break } return [r, s] }`,
+    // a name that holds a number, or null, false or a string where a test failed
+    `export let either${i} = (n) => { const a = new ${ta}(8); for (let i = 0; i < 8; i++) a[i] = i * 10; const r = n > 2 ? 3 : n < 0 ? '2' : n < 1 ? false : null; let s = 0; for (let i = 0; i < 2; i++) s += a[r + i] ?? -1; return s }`,
+  ]).join('\n')
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 'size')) {
+    const actual = run(src, { optimize })
+    for (const name of Object.keys(host)) for (const v of ['3', '10', true, false, null, '2.5', '', 4, 2.5, -1, 0.5, undefined])
+      is(JSON.stringify(actual[name](v)), JSON.stringify(host[name](v)), `${name}(${JSON.stringify(v)}), ${optimize}`)
+  }
+})
+
 // A module array the program also gives a non-index numeric key (`t[1.5]`): a
 // key of unknown integrality reads the element as an integer and the property
 // otherwise.
