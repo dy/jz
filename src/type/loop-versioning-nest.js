@@ -319,8 +319,12 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     return { terms, c: r.bConst }
   }
   // A nested level's access whose terms name what the round declared (`out[pb - k]`, `pb = j - 1`)
-  // reads that arithmetic in its place: the round's names do not exist where the nest's guard runs.
+  // reads that arithmetic in its place, and one through a name the round declared as another (an
+  // integral copy's alias of its storage, plan/integral-loops.js) reads that name: the round's names
+  // do not exist where the nest's guard runs. (`as`: the receiver as the access reads it)
   const substSlots = (c, vals) => {
+    const held = typeof c.recv === 'string' ? vals.get(c.recv) : undefined
+    if (typeof held === 'string') c = { ...c, recv: held, as: c.as ?? c.recv }
     if (!c.slots?.some(t => typeof t.e === 'string' && vals.has(t.e))) return c
     const slots = []
     let bConst = c.bConst
@@ -432,7 +436,7 @@ export function versionableTypedNest(init, cond, step, body, locals) {
   // autocorrelation's window `n >> 6` long has the hull 2^25).
   const topL = keepPre.find(L => L.top)
   const lifted = new Set()
-  for (const L of keepPre) if (!L.top && !L.rangeOnly) for (const c of L.cands) if (!c.presence && c.range == null) lifted.add(idxKey(c.recv, c.idx))
+  for (const L of keepPre) if (!L.top && !L.rangeOnly) for (const c of L.cands) if (!c.presence && c.range == null) lifted.add(idxKey(c.as ?? c.recv, c.idx))
   if (topL && lifted.size) topL.cands = topL.cands.filter(c => c.range == null || !lifted.has(idxKey(c.recv, c.idx)))
   const keep = topL && !topL.cands.length ? keepPre.filter(L => L !== topL) : keepPre
   if (!keep.length) return null

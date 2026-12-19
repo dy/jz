@@ -438,6 +438,20 @@ test('versioning: a counter running down past a loose hull is guarded by its ent
   ok(!/i64\.const 4095/.test(compile(src, { optimize: 2, wat: true })), 'no guard tests the loose hull')
 })
 
+// Whether a loop that holds a loop compares no extent: no signed 64-bit or unsigned 32-bit test
+const bareRound = fn => {
+  const loops = []
+  for (let at = fn.indexOf('(loop '); at >= 0; at = fn.indexOf('(loop ', at + 1)) {
+    let depth = 0
+    for (let i = at; i < fn.length; i++) {
+      if (fn[i] === '(') depth++
+      else if (fn[i] === ')' && --depth === 0) { loops.push({ at, end: i, text: fn.slice(at, i) }); break }
+    }
+  }
+  const rounds = loops.filter(L => loops.some(I => I !== L && I.at > L.at && I.end < L.end))
+  return rounds.some(L => !/i64\.(l[te]|g[te])_s|i32\.(l[te]|g[te])_u/.test(L.text))
+}
+
 // A predictor's nest (an LMS filter, ALAC's unpcBlock): each round sets the offset its taps read
 // back from (`p = j - 1`, and the integral copy's word of it, set in the test that picks the copy:
 // `p === (p$ = p | 0)`, plan/integral-loops.js), then adapts the taps from the last, a counter
@@ -473,17 +487,42 @@ test('versioned nest: taps behind the round and a countdown from the order lift 
     const go = jz(src, { optimize }).exports.go
     for (const d of [0, 3, -5, 20, 25]) is(go(d), host.go(d), `O${optimize}: go(${d})`)
   }
-  const fn = funcWat(compile(src, { optimize: 2, wat: true }), 'lms')
-  const loops = []
-  for (let at = fn.indexOf('(loop '); at >= 0; at = fn.indexOf('(loop ', at + 1)) {
-    let depth = 0
-    for (let i = at; i < fn.length; i++) {
-      if (fn[i] === '(') depth++
-      else if (fn[i] === ')' && --depth === 0) { loops.push({ at, end: i, text: fn.slice(at, i) }); break }
+  ok(bareRound(funcWat(compile(src, { optimize: 2, wat: true }), 'lms')), 'a round of the guarded nest tests no extent')
+})
+
+// The same nest where a caller passes no taps (ALAC's unpcBlock at order 0): the taps may be missing,
+// so each integral copy reads them through a name the round declares as their storage
+// (plan/integral-loops.js), and the nest's guard reads that storage in its place: a round still
+// tests no extent, and a call past the table or the signal takes the checked arm.
+test('versioned nest: taps a caller may pass as null lift through the round\'s name of them', () => {
+  const src = `
+    const lms = (x, y, w, n, order) => {
+      if (order === 0) { for (let j = 0; j < n; j++) y[j] = x[j]; return }
+      for (let j = order; j < n; j++) {
+        let acc = 0, p = j - 1
+        for (let k = 0; k < order; k++) acc = (acc + Math.imul(w[k], x[p - k])) | 0
+        y[j] = (x[j] - (acc >> 8)) | 0
+      }
     }
+    const cfg = new Int32Array([1024, 12])
+    export let go = (d0) => {
+      const d = d0 | 0, x = new Int32Array(1024), y = new Int32Array(1024), w = new Int16Array(32)
+      for (let i = 0; i < 1024; i++) x[i] = (Math.imul(i, 40503) >> 7) % 3001
+      for (let i = 0; i < 32; i++) w[i] = (i * 37) % 19 - 9
+      let h = 0
+      for (let r = 0; r < 4; r++) {
+        lms(x, y, w, cfg[0] - d, cfg[1] + d)
+        for (let i = 0; i < 1024; i += 37) h = (h * 31 + y[i]) | 0
+        lms(y, x, null, cfg[0] - d, 0)
+      }
+      return h + x[999]
+    }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const go = jz(src, { optimize }).exports.go
+    for (const d of [0, 3, -5, 20, 25]) is(go(d), host.go(d), `O${optimize}: go(${d})`)
   }
-  const rounds = loops.filter(L => loops.some(I => I !== L && I.at > L.at && I.end < L.end))
-  ok(rounds.some(L => !/i64\.(l[te]|g[te])_s|i32\.(l[te]|g[te])_u/.test(L.text)), 'a round of the guarded nest tests no extent')
+  ok(bareRound(funcWat(compile(src, { optimize: 2, wat: true }), 'lms')), 'a round of the guarded nest tests no extent')
 })
 
 // What the guard reads of a round holds only where nothing writes it between: a value set again

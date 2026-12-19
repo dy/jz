@@ -1127,8 +1127,10 @@ export const controlFlowOps = {
           for (const c of vs.cands) {
             if (!isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(c.recv)) || freeRefs.get(c.recv)?.val) continue
             conjs.push(['i32.eqz', isNullish(asF64(emit(c.recv)))])
-            // present in the fast arm: its reads take the kind without the missing part
+            // present in the fast arm: its reads take the kind without the missing part (and the name
+            // the round declared as it, which the access reads)
             freeRefs.set(c.recv, { val: valOf(core(ctx.summary.at(ctx.func.current).kindOfExpr(c.recv))) ?? VAL.TYPED, notNullish: true })
+            if (c.as != null) freeRefs.set(c.as, freeRefs.get(c.recv))
           }
           // max iv as i64. An 'f64' bound (untyped param, unknown box) converts via
           // ceil (`<`: the max int iv under B) / floor (`<=`) + trunc_sat — never
@@ -1386,8 +1388,8 @@ export const controlFlowOps = {
           for (const c of vs.cands) {
             if (c.presence) continue
             if (c.range == null && c.ind == null && c.a === 0 && (!c.slots || !c.slots.length) && c.bConst >= 0) {
-              const h = ctx.types.assumedConstHull.get(c.recv)
-              if (!h || c.bConst > h.max) ctx.types.assumedConstHull.set(c.recv, { max: c.bConst, owner: body })
+              const h = ctx.types.assumedConstHull.get(c.as ?? c.recv)
+              if (!h || c.bConst > h.max) ctx.types.assumedConstHull.set(c.as ?? c.recv, { max: c.bConst, owner: body })
             }
             // TOP-owned, every kind: each kept level is LIFTED — its extents are
             // proven by the top guard reading the inner bound at top entry — so
@@ -1400,7 +1402,7 @@ export const controlFlowOps = {
             // level's own body-lets/iv (unreachable outside it) or invariant
             // slots — a textual twin outside the level cannot exist with the
             // same key, so top-ownership loses no safety.
-            ctx.types.assumedBounds.set(idxKey(c.recv, c.idx), body)
+            ctx.types.assumedBounds.set(idxKey(c.as ?? c.recv, c.idx), body)
           }
         // cursor claims hold across the WHOLE nest (entry → end) — owned by the top
         for (const cur of levels.cursors ?? [])
