@@ -438,6 +438,81 @@ test('versioning: a counter running down past a loose hull is guarded by its ent
   ok(!/i64\.const 4095/.test(compile(src, { optimize: 2, wat: true })), 'no guard tests the loose hull')
 })
 
+// A predictor's nest (an LMS filter, ALAC's unpcBlock): each round sets the offset its taps read
+// back from (`p = j - 1`, and the integral copy's word of it, set in the test that picks the copy:
+// `p === (p$ = p | 0)`, plan/integral-loops.js), then adapts the taps from the last, a counter
+// entering at `order - 1`. The guard at the nest's entry reads the offset as the arithmetic of the
+// round's counter it is, bounded by that counter's extents, and the countdown's entry at its most:
+// a round runs no test of an extent of its own. Taps past the table and rounds past the signal
+// (d = 25, d = -5) take the checked arm, as Node reads them.
+test('versioned nest: taps behind the round and a countdown from the order lift to the nest entry', () => {
+  const src = `
+    const lms = (x, y, w, n, order) => {
+      for (let j = order; j < n; j++) {
+        let acc = 0, p = j - 1
+        for (let k = 0; k < order; k++) acc = (acc + Math.imul(w[k], x[p - k])) | 0
+        const e = (x[j] - (acc >> 8)) | 0, s = (e > 0) - (e < 0)
+        y[j] = e
+        for (let k = order - 1; k >= 0; k--) { const t = x[p - k]; w[k] += s * ((t > 0) - (t < 0)) }
+      }
+    }
+    const cfg = new Int32Array([1024, 12])
+    export let go = (d0) => {
+      const d = d0 | 0, x = new Int32Array(1024), y = new Int32Array(1024), w = new Int32Array(32), v = new Int32Array(32)
+      for (let i = 0; i < 1024; i++) x[i] = (Math.imul(i, 40503) >> 7) % 3001
+      let h = 0
+      for (let r = 0; r < 4; r++) {
+        lms(x, y, w, cfg[0] - d, cfg[1] + d)
+        for (let i = 0; i < 1024; i += 37) h = (h * 31 + y[i]) | 0
+        lms(y, x, v, cfg[0] - d, cfg[1])
+      }
+      return h + w[0] + w[11] + v[3] + x[999]
+    }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const go = jz(src, { optimize }).exports.go
+    for (const d of [0, 3, -5, 20, 25]) is(go(d), host.go(d), `O${optimize}: go(${d})`)
+  }
+  const fn = funcWat(compile(src, { optimize: 2, wat: true }), 'lms')
+  const loops = []
+  for (let at = fn.indexOf('(loop '); at >= 0; at = fn.indexOf('(loop ', at + 1)) {
+    let depth = 0
+    for (let i = at; i < fn.length; i++) {
+      if (fn[i] === '(') depth++
+      else if (fn[i] === ')' && --depth === 0) { loops.push({ at, end: i, text: fn.slice(at, i) }); break }
+    }
+  }
+  const rounds = loops.filter(L => loops.some(I => I !== L && I.at > L.at && I.end < L.end))
+  ok(rounds.some(L => !/i64\.(l[te]|g[te])_s|i32\.(l[te]|g[te])_u/.test(L.text)), 'a round of the guarded nest tests no extent')
+})
+
+// What the guard reads of a round holds only where nothing writes it between: a value set again
+// after a level, one the level steps, one a short circuit may skip setting, one a conditional
+// writes; an entry at the top counter or past it, or at a number no integer. Each answers as Node
+// does, reads past the array's end among them.
+test('versioned nest: the round values a lifted level reads hold where it runs', () => {
+  const kernels = {
+    rewrite: `{ let p = j + 1; for (let k = 0; k < m; k++) s += x[p + k]; p = p + m; for (let k = 0; k < m; k++) s += x[p - k] }`,
+    stepped: `{ let p = j; for (let k = 0; k < m; k++) { s += x[p + k]; p++ } }`,
+    shorted: `{ let p = 0; if (m > 100 || (p = j + 5) > 0) { for (let k = 0; k < m; k++) s += x[p + k] } }`,
+    tested: `{ let p = 0; if ((p = j + 2) < n + m) { for (let k = 0; k < m; k++) s += x[p + k] } }`,
+    forked: `{ let p = j; if (x[j] > 3) p = n; for (let k = 0; k < m; k++) s += x[p + k] }`,
+    triangle: `for (let k = j + m - 4; k >= 0; k--) s += x[k] * 2 + x[j + m - 4 - k]`,
+    upper: `for (let k = j + 1; k < n + m - 8; k++) s += x[k] - x[k - j - 1]`,
+    frac: `{ const p = j + 1; for (let k = m / 2 - 1; k >= 0; k--) s += x[k] + x[p + k] }`,
+  }
+  for (const [name, round] of Object.entries(kernels)) {
+    const src = `
+      const f = (x, n, m) => { let s = 0; for (let j = 0; j < n; j++) ${round}; return s }
+      export let go = (n, m) => { const x = new Int32Array(16); for (let i = 0; i < 16; i++) x[i] = (i * 7) % 5 + 1; return f(x, n, m) }`
+    const host = oracle(src)
+    for (const optimize of levels(2, 'speed')) {
+      const go = jz(src, { optimize }).exports.go
+      for (const [n, m] of [[4, 8], [4, 14], [12, 6], [3, 20], [16, 16], [5, 3.5]]) is(go(n, m), host.go(n, m), `${name} O${optimize}: go(${n}, ${m})`)
+    }
+  }
+})
+
 // Mirror index in the versioning guard: `inp[N−k]` (symmetric fill — FFT
 // log-magnitude, reverse copies) has iv-coefficient −1; affineIdxOfIV used to
 // reject a<0 outright, so the versioned FAST arm kept a per-iteration bounds

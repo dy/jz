@@ -1036,6 +1036,11 @@ export const controlFlowOps = {
           }
           return r
         }
+        // A level's entry: its literal; the arithmetic a nested level enters at, its most over the
+        // nest's rounds (`lo` false) or its least (versionableTypedNest's `start`); the top counter
+        // as the nest enters.
+        const startIR = (vs, lo) => vs.startC != null ? i64c(vs.startC)
+          : vs.start != null ? slotSum(i64c(vs.start.c), vs.start.terms, lo) : slotI64(vs.iv, vs.ivKind)
         // len as ONE inline header load for a RESOLVED elem type (owned byteLen at
         // base-8, view at descriptor[0]; elemCount = byteLen >> shift) — a call in
         // the guard costs per LOOP ENTRY on re-entered inner nests (fft measured
@@ -1170,7 +1175,7 @@ export const controlFlowOps = {
           // rounding above commutes with; c a word, read with no conversion)
           if (vs.offset != null) result.push(['local.set', `$${boundEnd}`, ['i64.sub', ['local.get', `$${boundEnd}`],
             typeof vs.offset === 'number' ? i64c(vs.offset) : ['i64.extend_i32_s', asI32(emit(vs.offset))]]])
-          if (vs.down) result.push(['local.set', `$${maxIv}`, vs.startC != null ? i64c(vs.startC) : slotI64(vs.iv, vs.ivKind)])
+          if (vs.down) result.push(['local.set', `$${maxIv}`, startIR(vs, false)])
           // The fast bound's arithmetic also needs a closed hull for each
           // free name. An affine name±constant gets the exact signed-word
           // preimage; other expressions retain the existing magnitude guard.
@@ -1193,7 +1198,7 @@ export const controlFlowOps = {
             freeRefs.set(nm, { rlo, rhi })
           }
           // (entryIR: the counter's least value, its entry counting up)
-          levelInfo.set(vs, { maxIv, entryIR: () => vs.down ? ['local.get', `$${minIv}`] : vs.startC != null ? i64c(vs.startC) : slotI64(vs.iv, vs.ivKind) })
+          levelInfo.set(vs, { maxIv, entryIR: () => vs.down ? ['local.get', `$${minIv}`] : startIR(vs, true) })
           // non-unit monotone stride: positivity is the soundness condition
           if (vs.stepBy?.name != null)
             conjs.push(['i64.ge_s', slotI64(vs.stepBy.name, vs.stepBy.kind), i64c(1)])
@@ -1301,7 +1306,7 @@ export const controlFlowOps = {
             const slopeLit = intLiteralValue(c.slope)
             const slope64 = slopeLit != null ? i64c(slopeLit)
               : slotI64(c.slope, exprType(c.slope, ctx.func.locals) === 'i32' ? 'i32' : 'f64')
-            const ivE = vs.startC != null ? i64c(vs.startC) : slotI64(vs.iv, vs.ivKind)
+            const ivE = startIR(vs, true)
             const endT = tempI64('tvi')
             result.push(['local.set', `$${endT}`, ['i64.add', kE,
               ['i64.mul', slope64, ['i64.sub', ['local.get', `$${maxIv}`], ivE]]]])

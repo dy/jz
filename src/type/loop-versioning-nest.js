@@ -9,18 +9,19 @@
  * @module type/loop-versioning-nest
  */
 import {
-  MUTATE_OPS, walkAst, some, someDeep, REFS_THROUGH_ARROWS, isReassigned,
+  MUTATE_OPS, walkAst, some, someDeep, REFS_THROUGH_ARROWS, isReassigned, callArgs,
 } from '../ast.js'
 import { ctx } from '../ctx.js'
+import { core, NUMBER } from '../summary/kind.js'
 import { typedElemAux } from '../../layout.js'
 import { STRIDE } from '../../module/typedarray/elem-tables.js'
 import { typedStorageNameCtor } from '../typed-context.js'
 import { typedCtorBase } from '../typed-provenance.js'
-import { intLiteralValue, intExprRange } from '../static.js'
+import { intLiteralValue, intExprRange, counterInit } from '../static.js'
 import { idxKey, redeclaresName, lengthRecv } from './canonical-bounds.js'
 import { intervalIdxRanges } from './interval-proof.js'
 import { containsNestedClosure } from './loop-unroll.js'
-import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, SLOT_OPS } from './loop-versioning.js'
+import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, affineIdxOfIV, SLOT_OPS } from './loop-versioning.js'
 import { exprType } from './expr-type.js'
 
 /** Nest-level versioning scan: the intercepted loop PLUS every nested loop whose
@@ -76,30 +77,73 @@ const excludedExtent = (L, locals) => {
   return false
 }
 
-/** Arithmetic of names and integer literals alone: what a guard evaluates where the loop begins. */
+// A math function of Numbers runs none of the program's code: the guard computes it where the nest begins
+// as each round does (`Math.ceil(n) >> 0`, the bound an integral copy gives a level, plan/integral-loops.js).
+const PURE_MATH = new Set(['math.ceil', 'math.floor', 'math.trunc', 'math.round', 'math.abs', 'math.sign', 'math.min', 'math.max', 'math.imul', 'math.clz32', 'math.fround'])
+const mathOf = (e) => Array.isArray(e) && e[0] === '()' && e.length === 3 && PURE_MATH.has(e[1])
+/** Arithmetic of names and integer literals alone, math functions of Numbers among it: what a guard
+ *  evaluates where the loop begins. */
 const pureArith = (e) => intLiteralValue(e) != null || typeof e === 'string' ||
-  Array.isArray(e) && SLOT_OPS.has(e[0]) && (e.length === 2 || e.length === 3) && pureArith(e[1]) && (e.length === 2 || pureArith(e[2]))
+  Array.isArray(e) && SLOT_OPS.has(e[0]) && (e.length === 2 || e.length === 3) && pureArith(e[1]) && (e.length === 2 || pureArith(e[2])) ||
+  mathOf(e) && callArgs(e).every(a => pureArith(a) && core(ctx.summary?.at(ctx.func.current).kindOfExpr(a)) === NUMBER)
+/** The operands of arithmetic: an operator's, or a math function's arguments (`at`: the node holding them). */
+const operandsAt = (e) => mathOf(e) ? (Array.isArray(e[2]) && e[2][0] === ',' ? e[2] : null) : Array.isArray(e) && SLOT_OPS.has(e[0]) ? e : undefined
 /** `e` with each name `vals` holds put as the arithmetic it holds. */
-const substVals = (e, vals) => typeof e === 'string' ? vals.get(e) ?? e
-  : Array.isArray(e) && SLOT_OPS.has(e[0]) ? e.map((x, k) => k ? substVals(x, vals) : x) : e
+const substVals = (e, vals) => {
+  if (typeof e === 'string') return vals.get(e) ?? e
+  const at = operandsAt(e)
+  if (at === undefined) return e
+  if (at === null) return ['()', e[1], substVals(e[2], vals)]
+  const ops = at.map((x, k) => k ? substVals(x, vals) : x)
+  return at === e ? ops : ['()', e[1], ops]
+}
 /** Whether `e` reads a name `vals` holds, where substVals would put it. */
-const readsVals = (e, vals) => typeof e === 'string' ? vals.has(e) : Array.isArray(e) && SLOT_OPS.has(e[0]) && e.some((x, k) => k > 0 && readsVals(x, vals))
-/** `vals` and the names declaration `st` makes (`let`/`const`, or a `for` head's), each as the arithmetic
- *  of names it is declared (earlier ones put in), where `body` never writes it; a name it declares any
- *  other way is no longer held. `vals` itself where nothing changes. */
-const declVals = (st, vals, body) => {
-  if (!Array.isArray(st) || st[0] !== 'let' && st[0] !== 'const') return vals
+const readsVals = (e, vals) => {
+  if (typeof e === 'string') return vals.has(e)
+  const at = operandsAt(e)
+  return at === null ? readsVals(e[2], vals) : at !== undefined && at.some((x, k) => k > 0 && readsVals(x, vals))
+}
+/** `vals` with `name` held as `e` (the names `vals` holds put in) where that is arithmetic of other names
+ *  and `name` the nest's own (`decl`) or a local of the function, one no closure holds (no call writes
+ *  it); no longer held otherwise. `vals` itself where nothing changes. */
+const hold = (vals, name, e, decl = false) => {
+  const v = e == null ? null : substVals(e, vals)
+  const held = v != null && (decl || ctx.func.locals?.has(name)) && !ctx.func.boxed?.has(name) && pureArith(v) && !someDeep(v, n => n === name)
+  if (!held && !vals.has(name)) return vals
+  const own = new Map(vals)
+  if (held) own.set(name, v); else own.delete(name)
+  return own
+}
+/** `vals` less the names `parts` write: a value the walk does not follow there is no longer known. */
+const dropWrites = (vals, ...parts) => {
   let own = vals
+  for (const name of vals.keys()) if (parts.some(p => p != null && isReassigned(p, name))) { if (own === vals) own = new Map(vals); own.delete(name) }
+  return own
+}
+/** `vals` where test `c` held: each name a conjunct of it sets to arithmetic, outside a short circuit of
+ *  its own, held so (an integral copy's `p === (p$ = p | 0)`, plan/integral-loops.js). */
+const testVals = (c, vals) => {
+  if (Array.isArray(c) && c[0] === '&&' && c.length === 3) return testVals(c[2], testVals(c[1], vals))
+  const sets = []
+  const find = n => {
+    if (!Array.isArray(n) || n[0] === '=>' || n[0] === '&&' || n[0] === '||' || n[0] === '??' || n[0] === '?:') return
+    for (let k = 1; k < n.length; k++) find(n[k])
+    if (n[0] === '=' && typeof n[1] === 'string') sets.push(n)
+  }
+  find(c)
+  vals = dropWrites(vals, c)
+  for (const [, name, e] of sets) vals = hold(vals, name, e)
+  return vals
+}
+/** `vals` past declaration `st` (`let`/`const`, or a `for` head's): each name it declares held as the
+ *  arithmetic it is declared, earlier ones put in. `vals` itself past any other statement. */
+const declVals = (st, vals) => {
+  if (!Array.isArray(st) || st[0] !== 'let' && st[0] !== 'const') return vals
   for (let k = 1; k < st.length; k++) {
     const d = st[k], name = typeof d === 'string' ? d : Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? d[1] : null
-    if (name == null) continue
-    const e = typeof d === 'string' ? null : substVals(d[2], own)
-    const held = e != null && pureArith(e) && !isReassigned(body, name)
-    if (!held && !own.has(name)) continue
-    if (own === vals) own = new Map(vals)
-    if (held) own.set(name, e); else own.delete(name)
+    if (name != null) vals = hold(vals, name, typeof d === 'string' ? null : d[2], true)
   }
-  return own
+  return vals
 }
 /** The coefficient of `v` in a sum of terms (`m - lag`: -1), 0 where `v` is absent, or null where `v` is in no sum's term. */
 const coefOf = (e, v) => {
@@ -150,29 +194,43 @@ export function versionableTypedNest(init, cond, step, body, locals) {
   }
   const walkLoop = (i2, c2, s2, b2, hint, isTop, vals) => {
     let spec = versionableTypedFor(i2, c2, s2, b2, locals, hint)
+    // A nested level's bound, entry and indices that read names the round sets to arithmetic of names
+    // before the level (`const e = m - lag`, `const pb = j - 1`, an integral copy's `pb$ = pb | 0`,
+    // plan/integral-loops.js) or the level's head does (`for (let i = 0, e = m - lag; …)`, an offset
+    // test's form, plan/counted-loops.js) read that arithmetic: the names do not exist where the nest's
+    // guard runs, and those they are set from do. (`entry`: the values as the level enters; `vals`, as
+    // each of its rounds runs, less what the level writes.)
+    const entry = isTop ? vals : declVals(i2, dropWrites(vals, i2))
+    if (!isTop) vals = dropWrites(entry, c2, s2, b2)
+    // A nested level entering at such arithmetic (`for (let k = n - 1; k >= 0; k--)`, a predictor
+    // adapting its taps from the last) enters where the guard can read it: the level lifts with the
+    // entry's most (counting down) or least (counting up) over the nest's rounds (keepPre).
+    if (spec && !isTop && spec.startC == null && i2 != null) {
+      const e = counterInit(i2, spec.iv), E = e == null ? null : substVals(e, entry)
+      if (E != null && pureArith(E)) spec.startE = E
+    }
     // A loop counting down from a value of its own entry, where the walk bounds
     // some of its accesses by a static hull: nested, the hull's level, which may
-    // lift; its own, the entry's extent of exactly those accesses, one test each
-    // as the hull's, and true where the hull is loose (`k < 4095` against a
-    // 32-entry table the entry never passes). The rest stay checked as they
-    // were: testing them too costs a loop that often runs a round or two more
-    // than it saves.
+    // lift (the level itself where its entry lifts, the hull where that fails);
+    // its own, the entry's extent of exactly those accesses, one test each as the
+    // hull's, and true where the hull is loose (`k < 4095` against a 32-entry
+    // table the entry never passes). The rest stay checked as they were: testing
+    // them too costs a loop that often runs a round or two more than it saves.
     if (spec?.down && spec.startC == null) {
       const hull = rangeOnly(c2, b2)
-      if (hull && !isTop) spec = hull
+      if (hull && !isTop) {
+        if (spec.startE == null) spec = hull
+        else spec.hullAlt = Object.assign(hull, { top: false, bodyNode: b2, init: i2 })
+      }
       else if (hull) {
         const own = new Map(spec.cands.filter(c => !c.presence).map(c => [idxKey(c.recv, c.idx), c]))
         spec.cands = [...spec.cands.filter(c => c.presence), ...hull.cands.map(c => own.get(idxKey(c.recv, c.idx)) ?? c)]
       }
     }
     spec ??= rangeOnly(c2, b2)
-    // A nested level's bound that reads names declared as arithmetic of names, in the round (`const e
-    // = m - lag`, `const m = n >> 5` under `i < m - lag`) or the level's head (`for (let i = 0, e = m -
-    // lag; …)`, an offset test's form, plan/counted-loops.js), names nothing writes, reads that
-    // arithmetic: the names do not exist where the nest's guard runs, and those they are declared of do.
-    if (!isTop) vals = declVals(i2, vals, body)
-    if (spec && !isTop && !spec.rangeOnly && readsVals(spec.bound, vals)) {
-      spec.bound = substVals(spec.bound, vals); spec.bKind = exprType(spec.bound, locals) === 'i32' ? 'i32' : 'f64'
+    if (spec && !isTop && !spec.rangeOnly) {
+      if (readsVals(spec.bound, vals)) { spec.bound = substVals(spec.bound, vals); spec.bKind = exprType(spec.bound, locals) === 'i32' ? 'i32' : 'f64' }
+      spec.vals = vals
     }
     if (spec) { spec.top = isTop; spec.bodyNode = b2; spec.init = i2; levels.push(spec) }
     scanStmts(b2, vals)
@@ -193,9 +251,13 @@ export function versionableTypedNest(init, cond, step, body, locals) {
               if (v != null && v >= 0) lastDecls.set(d[1], v); else lastDecls.delete(d[1])
             } else if (typeof d === 'string') lastDecls.delete(d)
           }
-          vals = declVals(st, vals, body)
+          vals = declVals(st, dropWrites(vals, st))
           continue
         }
+        // (a name the statement sets to arithmetic holds it for the statements after; one any other
+        // statement writes holds nothing known from there, nor within it)
+        if (Array.isArray(st) && st[0] === '=' && typeof st[1] === 'string') { vals = hold(dropWrites(vals, st[2]), st[1], st[2]); lastDecls = new Map(); continue }
+        vals = dropWrites(vals, st)
         if (Array.isArray(st) && st[0] === 'while' && st.length === 3
             && Array.isArray(st[1]) && condIvName(st[1]) != null) {
           walkLoop(null, st[1], null, st[2], lastDecls.get(condIvName(st[1])) ?? null, false, vals)
@@ -206,6 +268,9 @@ export function versionableTypedNest(init, cond, step, body, locals) {
       }
       return
     }
+    vals = dropWrites(vals, n)
+    // (an arm the test holds of: what the test sets on its way there)
+    if (n[0] === 'if' && n.length >= 3) { scanStmts(n[2], testVals(n[1], vals)); if (n.length > 3) scanStmts(n[3], vals); return }
     for (let k = 1; k < n.length; k++) scanStmts(n[k], vals)
   }
   walkLoop(init, cond, step, body, null, true, new Map())
@@ -240,8 +305,37 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     return { iv: topIv, ivKind: kind(topIv), up, bound: cond[2], boundKind: kind(cond[2]), incl: cond[0] === '<=' || cond[0] === '>=',
       stride, strideKind: stride == null ? null : kind(stride) }
   })()
-  const exprNames = (e, out) => someDeep(e, n => { if (typeof n === 'string') out.push(n); return false })
-  const keepPre = levels.filter((L) => {
+  // (every name a node reads, a math function's own name none)
+  const exprNames = (e, out) => { if (typeof e === 'string') out.push(e); else if (Array.isArray(e)) for (let k = mathOf(e) ? 2 : 1; k < e.length; k++) exprNames(e[k], out) }
+  const kindOf = (e) => exprType(e, locals) === 'i32' ? 'i32' : 'f64'
+  // Arithmetic the guard reads where the nest begins, as the terms it sums (control-flow.js slotSum):
+  // the top counter's, bounded by its extents, and the others' (a name, or an expression of names
+  // with no counter in it), each with its coefficient, and a constant; null past the affine model.
+  const termsOf = (e) => {
+    const r = affineIdxOfIV(e, topIv, body, null)
+    if (!r || r.a && topExtent == null || r.slots.some(t => typeof t.e !== 'string' && someDeep(t.e, n => n === topIv))) return null
+    const terms = r.slots.map(t => ({ ...t, kind: kindOf(t.e) }))
+    if (r.a) terms.push({ e: topIv, k: r.a, kind: topExtent.ivKind })
+    return { terms, c: r.bConst }
+  }
+  // A nested level's access whose terms name what the round declared (`out[pb - k]`, `pb = j - 1`)
+  // reads that arithmetic in its place: the round's names do not exist where the nest's guard runs.
+  const substSlots = (c, vals) => {
+    if (!c.slots?.some(t => typeof t.e === 'string' && vals.has(t.e))) return c
+    const slots = []
+    let bConst = c.bConst
+    for (const t of c.slots) {
+      const s = typeof t.e === 'string' && !t.wrap && vals.has(t.e) ? termsOf(vals.get(t.e)) : null
+      if (s == null) { if (typeof t.e === 'string' && vals.has(t.e)) return c; slots.push({ ...t }); continue }
+      bConst += t.k * s.c
+      for (const u of s.terms) {
+        const hit = typeof u.e === 'string' && slots.find(o => o.e === u.e && !o.wrap)
+        if (hit) hit.k += t.k * u.k; else slots.push({ ...u, k: t.k * u.k })
+      }
+    }
+    return Number.isSafeInteger(bConst) ? { ...c, slots: slots.filter(t => t.k !== 0), bConst } : c
+  }
+  const keepLevel = (L) => {
     // A numeric hull that already exceeds a receiver's STATIC length can never
     // satisfy the emitted version guard. Drop that candidate instead of
     // cloning an entire containing loop behind a compile-time-dead fast arm
@@ -266,7 +360,10 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     if (!L.top) {
       const recv = lengthRecv(L.bound)
       if (recv != null && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(recv) !== false) return false
-      if (!L.rangeOnly && L.startC == null) return false
+      if (!L.rangeOnly && L.startC == null && (L.start = L.startE == null ? null : termsOf(L.startE)) == null) return false
+      // (a stride's last value is the entry's: one the rounds move has none the guard knows)
+      if (L.start?.terms.some(t => t.e === topIv) && L.stepBy && L.stepBy.lit !== 1) return false
+      if (L.vals?.size) L.cands = L.cands.map(c => substSlots(c, L.vals))
       const n0 = L.cands.length
       // an induction whose ENTRY is a static init literal (`for (let j=0, k=0; …)`)
       // lifts like any extent — only runtime-entry cursors are per-inner-entry
@@ -311,6 +408,8 @@ export function versionableTypedNest(init, cond, step, body, locals) {
       names = boundNames()
     }
     if (!names.every(stableFor(null))) return false
+    // (an entry's terms: names the guard reads, and the top counter, bounded by its extents)
+    if (L.start != null) { const read = []; for (const t of L.start.terms) exprNames(t.e, read); if (!read.every(n => n === topIv || stableTop(n))) return false }
     // the top level's own iv/bound legitimately live in the top body — only names
     // read by LIFTED (inner) guards need top-stability; the top spec re-checks
     // nothing new here beyond its own scan
@@ -324,7 +423,9 @@ export function versionableTypedNest(init, cond, step, body, locals) {
       else for (const t of c.slots) { if (typeof t.e === 'string') read.push(t.e); else exprNames(t.e, read) }
       return read.every(stableFor(c))
     })
-  })
+  }
+  // (a level entering where the guard cannot read, or whose accesses it cannot bound, lifts as its hull where it has one)
+  const keepPre = levels.map(L => keepLevel(L) ? L : L.hullAlt != null && keepLevel(L.hullAlt) ? L.hullAlt : null).filter(L => L != null)
   // An access a lifted level bounds by its counter's extents, which the guard reads where the nest
   // begins, takes no hull of the top's: the hull is the range walk's bound of the same names, a
   // static one, and the guard asking for it fails where the values at hand are far inside it (an
@@ -372,8 +473,8 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     if (n[0] === 'while' && n.length === 3) allLoopBodies.push(n[2])
     else if (n[0] === 'for' && n.length === 5) allLoopBodies.push(n[4])
   } })
-  // (a level whose bound moves with the top counter, `tdep`, runs no number of trips the guard knows)
-  const keptBodies = new Set(keep.filter(L => L.tdep == null).map(L => L.bodyNode))
+  // (a level whose bound or entry moves with the top counter, `tdep`, runs no number of trips the guard knows)
+  const keptBodies = new Set(keep.filter(L => L.tdep == null && !L.start?.terms.some(t => t.e === topIv)).map(L => L.bodyNode))
   const covered = new Set(keep.filter(L => L.top).flatMap(L => L.cands.filter(c => !c.presence).map(c => idxKey(c.recv, c.idx))))
   const cursors = []
   for (const [name, w] of cursorWrites) {
