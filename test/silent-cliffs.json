@@ -116,11 +116,17 @@
  "stdlib-gamma/kernelRempio2": {
   "arr_prop?": 4
  },
+ "stdlib-special/evalpoly49.present": {
+  "arr_prop?": 1
+ },
  "stdlib-special/hyp2f1": {
   "to_num?": 2
  },
  "stdlib-special/assign": {
-  "arr_prop?": 2
+  "arr_prop?": 3
+ },
+ "stdlib-special/evalpoly49": {
+  "arr_prop?": 1
  },
  "stdlib-special/ibetaInvImp": {
   "cmp?": 4,
