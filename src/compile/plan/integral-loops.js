@@ -88,7 +88,12 @@
  * A while counting down (`while (x > n)`, every write of x a decrement, one
  * every time round) is the mirror of one counting up: its counter lies between
  * the bound and its entry, and the guard holds the bound above the word's
- * floor by the loop's descent, so no step of the copy's word wraps.
+ * floor by the loop's descent, so no step of the copy's word wraps. A bound
+ * that is a word as written (`n | 0`, a literal) bounds a counter entering
+ * from no literal the same way: the counter's own test is the guard, as where
+ * a walk to an end tested by equality left the loop under `<` or `>`
+ * (plan/counted-loops.js unitWalks; fannkuch's count down to 1 and its carry
+ * up to `n`).
  *
  * A cursor stepped inside a nested loop is the copy's whatever its entry and the
  * trips (the emitter's own cursor proofs read the loop's body alone): a loop
@@ -1101,6 +1106,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       seen.add(n)
       return intExprRange(v[0], x => declaredHull(x, seen))
     }
+    // (the names whose values reach an element index: indexNames)
+    const reaching = indexNames(loop, loopWrites, intArray)
     let counterBound = null
     if (loop[0] === 'for' && loop[1]?.[0] === 'let' && loop[1].length === 2 &&
         loop[1][1]?.[0] === '=' && typeof loop[1][1][1] === 'string' &&
@@ -1190,16 +1197,30 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     }
     // (the round's own test: a nested loop entered under it runs at least once, canonical-bounds.js)
     const budget = { constInt: constIntExpr, evRange: elementRange, stepRange: elementRange, closureWrites: captured, MUTATE_OPS, roundTest: loop[0] === 'while' ? loop[1] : loop[0] === 'for' ? loop[2] : null }
+    // (a counter entering as a literal needs no test of its own word: the copy takes it as read)
+    const entryOf = (counter) => typeof counter === 'string' && already(counter) ? literalEntry(parent, idx, counter) : null
+    // A bound that is a word as written (`n | 0`, a literal) holds a counter entering from no literal to a
+    // word as a bound of unknown integrality does: the counter's own test (`r === (r$ = r | 0)`, a
+    // permutation's carry, which other loops step down and up) is what the copy needs, and the bound, its
+    // own word, is tested only within the word by the loop's advance. A literal entry the emitter proves.
+    const wordBound = (counter, n) => {
+      if (typeof counter !== 'string' || entryOf(counter) != null || !reaching.has(counter)) return false
+      if (typeof n === 'string') return int32Held(n) && stableBound(n) && !loopWrites.has(n)
+      const r = intExprRange(n)
+      return !!r && r[0] >= I32_MIN && r[1] <= I32_MAX
+    }
+    // (the copy's word of such a bound is the bound, named after it, a literal's 'word')
+    // (and its range, which the guard tests no further than the copy needs: a literal, not at all)
+    const wordLabel = (n) => ({ label: typeof n === 'string' ? n : 'word', range: intExprRange(n) ?? [I32_MIN, I32_MAX] })
     if (loop[0] === 'while' && (loop[1]?.[0] === '<' || loop[1]?.[0] === '<=')) {
       const counter = loop[1][1], n = loop[1][2], inclusive = loop[1][0] === '<='
-      const terms = stableTerms(n)
-      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && !intExprRange(n) && !(typeof n === 'string' && readsHeld(n))) {
+      const word = wordBound(counter, n), terms = word ? [] : stableTerms(n)
+      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))) {
         const advance = maxAdvanceBudget(loop[2], counter, budget)
         if (advance > 0 && advance <= 2147483647) {
-          const rounded = ['()', inclusive ? 'math.floor' : 'math.ceil', n]
-          // (a counter entering as a literal needs no test of its own word: the copy takes it as read)
-          const entry = already(counter) ? literalEntry(parent, idx, counter) : null
-          counterBound = { name: n, terms, counter, entry, testAt: 1, comparison: '<',
+          const rounded = word ? n : ['()', inclusive ? 'math.floor' : 'math.ceil', n]
+          const entry = entryOf(counter)
+          counterBound = { name: n, terms, counter, entry, testAt: 1, comparison: '<', ...(word ? wordLabel(n) : {}),
             bound: ['>>', inclusive ? ['+', rounded, [null, 1]] : rounded, [null, 0]],
             min: -2147483648, max: 2147483647 - advance + (inclusive ? 0 : 1),
             // (the trips: a literal start, at least a unit step up every time round: literal steps, or a rise of at least one by the budget)
@@ -1212,13 +1233,13 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // that bound above the word's floor by the loop's descent, so no step of it wraps.
     if (loop[0] === 'while' && (loop[1]?.[0] === '>' || loop[1]?.[0] === '>=')) {
       const counter = loop[1][1], n = loop[1][2], inclusive = loop[1][0] === '>='
-      const terms = stableTerms(n)
-      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)) &&
+      const word = wordBound(counter, n), terms = word ? [] : stableTerms(n)
+      if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || !intExprRange(n) && !(typeof n === 'string' && readsHeld(n))) &&
           unitFall(loop[2], counter)) {
         const descent = maxMovementBudget(loop[2], counter, budget)
         if (descent > 0 && descent <= 2147483647) {
-          const rounded = ['()', inclusive ? 'math.ceil' : 'math.floor', n]
-          counterBound = { name: n, terms, counter, entry: null, testAt: 1, comparison: '>',
+          const rounded = word ? n : ['()', inclusive ? 'math.ceil' : 'math.floor', n]
+          counterBound = { name: n, terms, counter, entry: null, testAt: 1, comparison: '>', ...(word ? wordLabel(n) : {}),
             bound: ['>>', inclusive ? ['-', rounded, [null, 1]] : rounded, [null, 0]],
             min: -2147483648 + descent - (inclusive ? 0 : 1), max: 2147483647, trip: null }
         }
@@ -1231,7 +1252,6 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // a module binding the loop cannot change reads as a local would: the copy snapshots it
     // (one the program already holds to an integer range, a constant, needs no copy)
     const stableGlobal = (n) => !outerOk(n) && !inner.has(n) && !locals.has(n) && ctx.scope.globals.has(n) && !intExprRange(n) && stableBound(n)
-    const reaching = indexNames(loop, loopWrites, intArray)
     const indexed = [...reaching].filter(n => (outerOk(n) || stableGlobal(n)) && !already(n) && mayBeNumber(n))
     // the names a counter is tested against (`i < n`, n read from a parameter): the
     // counter is an int32 only where they are
@@ -2774,7 +2794,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // present: `x != null`
     // (a module binding read for the copy takes the guard of every name the loop converts)
     const quietGuards = [...names, ...counterBound?.terms ?? [], ...tripNames].some(n => !outerOk(n)) ? [...quiet ?? []] : []
-    const boundTest = counterBound ? [['&&', ['>=', counterBound.name, [null, counterBound.min]], ['<=', counterBound.name, [null, counterBound.max]]]] : []
+    const boundTest = counterBound && !(counterBound.range?.[0] >= counterBound.min && counterBound.range[1] <= counterBound.max) ? [['&&', ['>=', counterBound.name, [null, counterBound.min]], ['<=', counterBound.name, [null, counterBound.max]]]] : []
     // (an inner test comes after the aliases this one captures: it reads them by the copy's names)
     const typeNames = [...new Set([...counterBound?.terms ?? [], ...tripNames, ...quietGuards])]
     // (a name of the box within it: its word as written, or the alias its test captured; a held name's entry)

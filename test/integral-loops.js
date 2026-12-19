@@ -2402,6 +2402,72 @@ test('integral loops: a walk to an end tested by equality indexes by words both 
   ok(/\(i32\.sub \(local\.get \$x[^\s)]*int\d+\) \(i32\.const 1\)/.test(scan), 'the leftward cursor steps as a word')
 })
 
+// A counter that leaves its loop on equality, stepped one unit toward the end
+// (plan/counted-loops.js unitWalks): a `while`'s head, a `for`'s, or a first
+// statement that leaves a loop running until it does (a permutation's carry,
+// fannkuch's `if (r === n) return …; …; r++`), is a counter under `<` (`>`
+// stepping down) where it starts on the end's side, and the copy's word there:
+// to a literal, to a Number, to a bound that is a word as written (`n | 0`),
+// and from the end one such loop left it at into the next.
+test('integral loops: a counter that leaves on equality counts in a word of the copy', () => {
+  if (belowOpt(2)) return
+  const src = `const a = new Int32Array(64)
+    export let down = (n) => { let r = n; while (r !== 1) { a[r - 1] = r; r-- } return r }
+    export let up = (n) => { let r = 1, s = 0; while (true) { if (r === n) return s; s += a[r]; r++ } }
+    export let upFor = (n) => { let s = 0; for (let i = 0; i !== n; i++) s += a[i]; return s }
+    export let downFor = (n) => { let s = 0; for (let i = n; i !== 0; i--) s += a[i - 1]; return s }
+    export let carry = (n) => { let r = n, s = 0; while (r !== 1) { a[r - 1] = r; r-- } while (true) { if (r === n) return s + r; s += a[r]; r++ } }
+    export let word = (n, r) => { n = n | 0; let s = 0; while (true) { if (r === n) return s; s += a[r]; r++ } }`
+  compileInProcess(src)
+  // (the loops whose head tests a counter of the words: an integral copy's, named `x` + T + `int<n>`, or one
+  // written from `x | 0` or declared from such a name, a countdown's start, plan/counted-loops.js wordStarts;
+  // not a name a copy writes back to)
+  const words = (name) => {
+    const body = ctx.funcs.list.find(f => f.name === name)?.body, from = new Map()
+    walkAst(body, { enter: (n, p) => { if (n[0] === '=' && typeof n[1] === 'string' && (p?.[0] === 'let' || p?.[0] === 'const' || Array.isArray(n[2]) && n[2][0] === '|')) { if (!from.has(n[1])) from.set(n[1], []); from.get(n[1]).push(n[2]) } } })
+    const word = (c, seen = new Set()) => !seen.has(c) && (seen.add(c), (from.get(c) ?? []).some(v =>
+      Array.isArray(v) && v[0] === '|' && Array.isArray(v[2]) && v[2][0] == null && v[2][1] === 0 || typeof v === 'string' && word(v, seen)))
+    let k = 0
+    walkAst(body, { enter: n => {
+      const t = n[0] === 'while' ? n[1] : n[0] === 'for' ? n[2] : null
+      if (Array.isArray(t) && /^[<>]=?$/.test(t[0]) && typeof t[1] === 'string' && (t[1].includes(`${T}int`) || word(t[1]))) k++
+    } })
+    return k
+  }
+  for (const [name, loops] of [['down', 1], ['up', 1], ['upFor', 1], ['downFor', 1], ['carry', 2], ['word', 1]])
+    ok(words(name) >= loops, `${name}: ${loops} loop(s) counting in a word`)
+})
+
+// Every run of those loops agrees with JS, the counter an integer or not, on
+// the end's side or past it (where JS runs on, a step budget ends both), near
+// the word's top and past it; and a loop the rule does not hold for stays as
+// written: two steps a round (they jump the end), a `break` after the step (the
+// exit must not run), a write that is no step.
+test('integral loops: a counter that leaves on equality agrees with JS everywhere', () => {
+  const src = `const fill = () => { const a = new Int32Array(64); for (let i = 0; i < 64; i++) a[i] = i * 3; return a }
+    export let down = (n) => { const a = new Int32Array(64); let r = n, k = 0; while (r !== 1) { a[r - 1] = r; r--; if (++k > 40) return [-1, r, a[0]] } return [r, 1 / r, a[0], a[1], a[2]] }
+    export let up = (n, r) => { const a = fill(); let s = 0, k = 0; while (true) { if (r === n) return [s, r, 1 / r]; s += a[r]; r++; if (++k > 40) return [-1, s, r] } }
+    export let upFor = (n, r) => { const a = fill(); let s = 0, k = 0; for (let i = 0; i !== n; i++) { s += a[i]; if (++k > 40) return [-1, s, i] } for (let i = r; i !== n; i++) { s += a[i]; if (++k > 80) return [-2, s, i] } return [s] }
+    export let downFor = (n) => { const a = fill(); let s = 0, k = 0; for (let i = n; i !== 0; i--) { s += a[i - 1]; if (++k > 40) return [-1, s, i] } return [s] }
+    export let carry = (n) => { const a = new Int32Array(64); let r = n, s = 0, k = 0; while (r !== 1) { a[r - 1] = r; r--; if (++k > 40) return [-1, r] } while (true) { if (r === n) return [s, r, a[0], a[3]]; s += a[r] + r; r++; if (++k > 80) return [-2, s, r] } }
+    export let word = (n, r) => { n = n | 0; const a = fill(); let s = 0, k = 0; while (true) { if (r === n) return [s, r]; s += a[r]; r++; if (++k > 40) return [-1, s, r] } }
+    export let twice = (n, r) => { const a = fill(); let s = 0, k = 0; while (true) { if (r === n) return [s, r]; s += a[r & 63]; r++; r++; if (++k > 40) return [-1, s, r] } }
+    export let late = (n, r) => { const a = fill(); let s = 0, k = 0; while (true) { if (r === n) return [s, r, 'exit']; r++; s += a[r & 63]; if (a[r & 63] === 6) break; if (++k > 40) return [-1, s, r] } return [s, r, 'break'] }
+    export let jump = (n, r) => { const a = fill(); let s = 0, k = 0; while (true) { if (r === n) return [s, r]; s += a[r & 63]; r = r * 2 - r + 1; if (++k > 40) return [-1, s, r] } }
+    export let twiceWhile = (n, r) => { const a = fill(); let s = 0, k = 0; while (r !== n) { s += a[r & 63]; r++; r++; if (++k > 40) return [-1, s, r] } return [s, r] }`
+  // (a string stores none of the counters: an element store of one is another question)
+  const ns = [5, 1, 0, -0, 2.5, NaN, -3, 64, 70, 2147483647, 2147483648, -2147483648, -2147483649, Infinity, '3']
+  for (const optimize of levels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports, host = oracle(src)
+    for (const n of ns) {
+      for (const f of ['down', 'downFor', 'carry']) if (typeof n === 'number') is(got[f](n), host[f](n), `O${optimize}: ${f}(${n})`)
+      const rs = [1, 0, -0, 2.5, NaN, -2, n - 3, n - 39, n + 2, 2147483645, 2147483646, -2147483647, '1']
+      for (const r of rs) for (const f of ['up', 'upFor', 'word', 'twice', 'late', 'jump', 'twiceWhile'])
+        is(got[f](n, r), host[f](n, r), `O${optimize}: ${f}(${n}, ${r})`)
+    }
+  }
+})
+
 // A closure's loop bounded by a binding of the function it captures that
 // nothing writes (decode-dsd's stage 1: `const { C, tables } = st` in the
 // factory, `i < C` in the `push` it returns) gets the copy a bound it binds

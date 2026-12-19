@@ -13,10 +13,11 @@
  *
  * Three rewrites, each exact:
  *
- *   - `unitWalks`: a walk to an end tested by equality (`while (x !== e)`),
- *     its cursor stepped by one unit one way, runs under `x < e` (`x > e`
- *     stepping down) where the cursor and the end are integers: the counted
- *     form every later pass reads.
+ *   - `unitWalks`: a walk to an end tested by equality (`while (x !== e)`, a
+ *     `for`'s head, or a first statement leaving a `while (true)`), its cursor
+ *     stepped by one unit one way at most once a round, runs under `x < e`
+ *     (`x > e` stepping down) where the cursor and the end are integers: the
+ *     counted form every later pass reads.
  *
  *   - `guardConstants`: inside `if (p === 1 && q === 1) { … }` a name the arm
  *     never writes is the literal it was tested against, so `ix += p` steps by
@@ -171,21 +172,77 @@ const unitSteps = (body, x) => {
   return ok ? way : null
 }
 
-/** `x !== e` (or `!=`, either way round) for a cursor `x` the body steps by units: { x, e, by }. */
+/** `x !== e` (or `!=`, either way round) for a cursor `x` the body steps by units: { x, e, by, sign, at },
+ *  `at` the side of the test `x` stands on. */
 const walkTest = (test, body) => {
   if (!Array.isArray(test) || (test[0] !== '!==' && test[0] !== '!=') || test.length !== 3) return null
-  for (const [x, e] of [[test[1], test[2]], [test[2], test[1]]]) {
+  for (const at of [1, 2]) {
+    const x = test[at], e = test[3 - at]
     if (typeof x !== 'string' || x === e || mentions(e, x)) continue
     const s = unitSteps(body, x)
-    if (s) return { x, e, by: s.by, sign: s.sign }
+    if (s) return { x, e, by: s.by, sign: s.sign, at }
   }
   return null
+}
+
+const NONE = -Infinity
+// (a statement whose `break` is its own; a `continue` in a switch is the loop's)
+const NESTS = new Set(['for', 'while', 'do', 'for-in', 'for-of', 'switch'])
+/**
+ * The most steps of `x` a round of a loop takes through `n`, `at` the steps before it: [on a path that
+ * falls through `n`, on one that leaves the round there (`continue`, `break`, `return`, `throw`)], NONE
+ * where no path does. Null where a step of `x` may run more than once (in a nested loop), and, `late`,
+ * where a `break` of the loop may follow a step in its round. A walk under `x !== e` passes no integer
+ * where every round steps it at most once: two steps a round jump over the end (`x++; x++` from `e - 1`),
+ * and the loop as written runs on past it.
+ */
+const roundSteps = (n, x, at, late) => {
+  if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return [at, NONE]
+  const op = n[0]
+  if (op === ';' || op === '{}') {
+    let f = at, o = NONE
+    for (let i = 1; i < n.length && f !== NONE; i++) { const r = roundSteps(n[i], x, f, late); if (!r) return null; o = Math.max(o, r[1]); f = r[0] }
+    return [f, o]
+  }
+  if (op === 'if') {
+    const c = roundSteps(n[1], x, at, late), a = c && roundSteps(n[2], x, c[0], late), b = c && (n[3] == null ? [c[0], NONE] : roundSteps(n[3], x, c[0], late))
+    return a && b ? [Math.max(a[0], b[0]), Math.max(a[1], b[1])] : null
+  }
+  if (op === 'break') return late && at > 0 ? null : [NONE, at]
+  if (op === 'continue') return [NONE, at]
+  if (op === 'return' || op === 'throw') { const r = roundSteps(n[1], x, at, late); return r && [NONE, r[0]] }
+  if (NESTS.has(op) || TRY.has(op)) return writes(n, x) || late && at > 0 && TRY.has(op) && some(n, m => m[0] === 'break') ? null : [at, at]
+  // (an expression or a declaration: each write of `x` in it a step, unitSteps)
+  let k = 0
+  walkAst(n, { enter: (m) => { if (MUTATE_OPS.has(m[0]) && m[1] === x) k++ } })
+  return [at + k, NONE]
+}
+const isTrue = (n) => Array.isArray(n) && (n[0] === 'bool' ? typeof n[1] === 'number' && !!n[1] : n.length === 2 && n[0] == null && !!n[1])
+/** A loop that runs until a first statement leaves it on an equality (`while (true) { if (x === e) L;
+ *  B }`, `for (;;)` alike), `L` leaving the loop: its last statement a `break`, a `return` or a `throw`,
+ *  and no other jump of the loop's in it. { test: `x !== e`, rest: B }, else null. */
+const leadingExit = (node) => {
+  const free = node[0] === 'while' ? isTrue(node[1]) : node[0] === 'for' && node[1] == null && node[3] == null && (node[2] == null || isTrue(node[2]))
+  if (!free) return null
+  const list = stmtList(node[node[0] === 'for' ? 4 : 2]), s = list[0]
+  if (!Array.isArray(s) || s[0] !== 'if' || s.length !== 3 || !Array.isArray(s[1]) || (s[1][0] !== '===' && s[1][0] !== '==') || s[1].length !== 3) return null
+  const leave = stmtList(s[2]), last = leave[leave.length - 1]
+  if (!Array.isArray(last) || !(last[0] === 'break' && last.length === 1 || last[0] === 'return' || last[0] === 'throw')) return null
+  const jumps = (n) => Array.isArray(n) && n[0] !== '=>' && !NESTS.has(n[0]) && (n[0] === 'break' || n[0] === 'continue' || n.some((c, i) => i > 0 && jumps(c)))
+  if (leave.slice(0, -1).some(jumps)) return null
+  return { test: ['!' + s[1][0].slice(1), s[1][1], s[1][2]], rest: [';', ...list.slice(1)] }
+}
+/** What a leading exit `L` does past the loop it left: `L` but a `break` that ends it, null where that is nothing. */
+const pastLoop = (leave) => {
+  const list = stmtList(leave), last = list[list.length - 1]
+  if (!(Array.isArray(last) && last[0] === 'break')) return leave
+  return list.length > 1 ? ['{}', [';', ...list.slice(0, -1)]] : null
 }
 
 /**
  * A walk to an end it tests by equality (`while (x !== xEnd)`), each write of
  * its cursor a step of one unit the same way (`x += dx` or `x -= dx`, `dx` one or
- * minus one, or `x++`), passes every integer between its start and the end: where both
+ * minus one, or `x++`), at most one a round, passes every integer between its start and the end: where both
  * are integers and the cursor starts at or before the end the way it steps, it
  * stops where `x < xEnd` (`x > xEnd` stepping down) first fails, since no step
  * crosses an integer (past 2^53 a step lands on the next Number, or stays).
@@ -195,43 +252,66 @@ const walkTest = (test, body) => {
  * never stop). The integral copies below then read the copies' counters: a
  * scan a cellular automaton runs left and right on alternate rows keeps its
  * cursor, and the index of every cell, in words.
+ *
+ * A `for` is the same walk (`for (let i = 0; i !== n; i++)`), its entry the value its head declares the
+ * counter from (an integer literal, or a name the loop does not write), its step the head's or the body's.
+ * So is a loop that runs until its first statement leaves it on the equality (`while (true) { if (r ===
+ * n) return s; …; r++ }`, a permutation's carry), where no `break` of it follows a step in a round: the
+ * copy runs under `r < n` and does what the exit did past the loop, where `r === n` (a `break` before the
+ * step leaves the round with `r` short of `n`, the loop as written with no exit run).
  */
 function unitWalk(node, at) {
-  if (node[0] !== 'while' || node.length !== 3) return null
-  const [, test, body] = node
-  const w = walkTest(test, body)
+  const exit = leadingExit(node), loop = node[0] === 'for' && node.length === 5 && !exit
+  if (!exit && !loop && (node[0] !== 'while' || node.length !== 3)) return null
+  const test = exit ? exit.test : node[loop ? 2 : 1], body = exit ? exit.rest : node[loop ? 4 : 2]
+  const init = loop ? node[1] : null, update = loop ? node[3] : null
+  const w = walkTest(test, update == null ? body : [';', body, update])
   if (!w) return null
   const { x, e, by, sign } = w
   const stable = (n) => typeof n === 'string' && at.locals.has(n) && !at.captured.has(n) && !ctx.funcs.names.has(n)
-  if (!stable(x) || !(isInt(e) || stable(e) && !writes(body, e))) return null
-  if (typeof by === 'string' && (!stable(by) || by === e || writes(body, by))) return null
+  // the counter's value where the walk begins: a `for`'s declaration of it, else the name
+  const decl = init == null ? null : Array.isArray(init) && init[0] === 'let' && init.length === 2 && Array.isArray(init[1]) && init[1][0] === '=' && init[1][1] === x ? init[1][2] : undefined
+  if (decl === undefined) return null
+  const entry = decl ?? x
+  if (!stable(x) || !(isInt(e) || stable(e) && !writes(node, e))) return null
+  if (decl != null && !(isInt(decl) || stable(decl) && decl !== e && !writes(node, decl))) return null
+  if (typeof by === 'string' && (!stable(by) || by === e || writes(node, by))) return null
   // (a jump to a label outside leaves the copy)
-  if (some(body, n => (n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string')) return null
+  if (some(node, n => (n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string')) return null
   // (a cursor read as a key, or through a name that is: the copy's words pay there)
   if (!some(body, n => n[0] === '[]' && n.length === 3)) return null
+  // at most one step a round: the head's alone, or the body's on every path
+  if (update != null && writes(update, x)) { if (writes(body, x)) return null }
+  else { const r = roundSteps(body, x, 0, !!exit); if (!r || Math.max(r[0], r[1]) > 1) return null }
   const ways = typeof by === 'string' ? [1, -1] : [by]
   // under the test the cursor and the end are integers, Numbers by the first conjuncts
-  const ints = [numberGuard(x), ['===', x, call('math.floor', x)]]
+  const ints = isInt(entry) ? [] : [numberGuard(entry), ['===', entry, call('math.floor', entry)]]
   if (!isInt(e)) ints.push(numberGuard(e), ['===', e, call('math.floor', e)])
   includeModule('math')
   const copy = (k) => {
     // the copy's own declarations, fresh; the step a literal, written downward as a subtraction
-    const out = copyLoop(node, 'uw', at.inner)[2]
+    const out = copyLoop(node, 'uw', at.inner)
     // (a step by the name, `x += dx` or `x = x - dx`, is the unit step, `++x` or `--x`, in the
     // one loop form (src/normalize.js): the value it leaves the same; a literal step stays as written)
+    const cx = loop ? out[2][w.at] : x
     const step = (n) => {
       if (!Array.isArray(n) || n[0] === '=>') return n
-      if (typeof by === 'string' && MUTATE_OPS.has(n[0]) && n[1] === x) return noted(n, [k > 0 ? '++' : '--', x])
+      if (typeof by === 'string' && MUTATE_OPS.has(n[0]) && n[1] === cx) return noted(n, [k > 0 ? '++' : '--', cx])
       for (let i = 1; i < n.length; i++) n[i] = step(n[i])
       return n
     }
-    return ['while', [k > 0 ? '<' : '>', x, cloneNode(e)], step(out)]
+    const head = [k > 0 ? '<' : '>', cx, cloneNode(e)]
+    if (loop) return [['for', out[1], head, step(out[3]), step(out[4])]]
+    if (!exit) return [['while', head, step(out[2])]]
+    // (the exit past the loop, where the walk reached its end: a `break` before the step left it short)
+    const list = stmtList(out[node[0] === 'for' ? 4 : 2]), past = pastLoop(list[0][2])
+    return [['while', head, step([';', ...list.slice(1)])], ...(past ? [['if', ['===', x, cloneNode(e)], past]] : [])]
   }
   // (the name's value `v`, the cursor's way `v · sign`)
   return { arms: ways.map(v => {
     const k = v * sign
-    const conj = [...(typeof by === 'string' ? [['===', by, lit(v)]] : []), ...ints.map(cloneNode), [k > 0 ? '<=' : '>=', x, cloneNode(e)]]
-    return [conj.reduce((l, r) => ['&&', l, r]), [copy(k)]]
+    const conj = [...(typeof by === 'string' ? [['===', by, lit(v)]] : []), ...ints.map(cloneNode), [k > 0 ? '<=' : '>=', cloneNode(entry), cloneNode(e)]]
+    return [conj.reduce((l, r) => ['&&', l, r]), copy(k)]
   }) }
 }
 
