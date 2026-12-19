@@ -3631,3 +3631,14 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ### Rules sharpened by this landing
 
 - **A shortcut that reads a name's raw bits as a Number holds only for a name whose kind is Number**: null, false, true and a string are NaN boxes that convert to integers (`null + 1` is 1, `'3' - 1` is 2); a test of the box is no test of the value.
+
+## Branches of the eq landing (2026-12-19)
+
+```
+          eq       the agent's two commits, rebased on the ix commit. Deleted after the landing with probe/x/eq1.
+```
+
+### Rules sharpened by this landing
+
+- **A walk under `x !== e` is exact only where each round steps the cursor at most once**: a unit step on every write is not enough; two a round jump the end, and the loop as written runs on past it (counted-loops.js `roundSteps`).
+- **A copy that moves a loop's leading exit past the loop holds only where no `break` follows a step in a round**: a break after the step leaves with the cursor at the end and the exit unrun, which the copy's test past the loop would run.

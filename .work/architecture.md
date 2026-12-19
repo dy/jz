@@ -11038,6 +11038,36 @@ One commit on main since the st record, the integrator's: `664d72f0c`. The eq ag
 
 - Its M4 line says webaudio's 1.4% is "the code's place moved, not its work". That is an inference from a subset of the code and from x64 runners split on it, not a measurement: no layout was varied with the code held fixed.
 
+## The eq landing: counters that leave on equality count in words (2026-12-19)
+
+Two commits on main since the ix record, an agent's (Opus 5.5, its brief T/msg/brief-eq.md, from the pa agent's finding on the fannkuch-redux kernels): `dc30206e2` (the plans), `dc0a50fc5` (the silent-cliffs listing they move).
+
+### What landed
+
+- **A walk to an end tested by equality reads three more spellings** (compile/plan/counted-loops.js `unitWalks`): beside `while (x !== e)`, a `for`'s head (`for (let i = d; i !== n; i++)`, the entry the value the head declares, a literal or a name the loop does not write) and a loop that runs until its first statement leaves it on the equality (`while (true) { if (r === n) return s; …; r++ }`, `for (;;)` alike, a permutation's carry). The copy runs under `x < e` (`x > e` stepping down) and does past the loop what the exit did where `x === e`; it is taken only where no `break` follows a step in a round (a break after the step leaves with `x === e` and no exit run).
+- **At most one step a round** (`roundSteps`): a walk under `x !== e` passes every integer only where each round steps the cursor at most once. Two steps a round jump over the end: `while (x !== e) { …; x++; x++ }` from 0 to 3 returned 4 under jz where JS, run with a budget, leaves at -1 (on main before this landing: the walk checked that every write is a unit step, not how many a round takes).
+- **A bound that is a word as written holds a counter of no literal entry** (compile/plan/integral-loops.js `wordBound`): `while (r < n)` or `while (r > n)` with `n` an int32-held name or a literal in the word's range gives the counter a word copy where it reaches an element index, its own test the guard (`r === (r$ = r | 0)`), the bound taken as written and its range test dropped where the range holds it.
+
+### What is measured
+
+- **The agent's kernels** (its figures, M4, best of 7 interleaved with main's build): count down to a literal 9.5 -> 2.5 ms, count up to a Number parameter 13.7 -> 1.9, the `for` head 13.0 -> 2.0, the carry loop 56.8 -> 14.1 (its v128 operators 0 -> 251).
+- **The fannkuch-redux kernels** (the integrator's run, M4 at load 2.4, `fannkuch(10)`, best of 7 interleaved with Node): fk-or 230.7 -> 209.5 ms, fk-plus 227.3 -> 211.3 ms against the ix commit; Node 155.7 and 152.7, so jz/Node 1.35 and 1.38 where 1.48 and 1.49. Every run answers 73196038 (checksum 73,196, 38 flips).
+- **x64** (`bench-probe.yml` run 50460957837, 5 paired rounds against `f650d4a08`; EPYC 7763 / EPYC 9V74 / EPYC 7763): polytri 0.994 / 0.997 / 0.998, stdlib-special 0.999 / 0.999 / 1.000, stdlib-dists 1.004 / 1.000 / 1.001. No Intel runner in the draw.
+- **Bytes against `664d72f0c`**: 3 cases moved, all at the speed tier, +1,591 in all: stdlib-special +983 (evalpoly49's `while (i >= 0)` and assign's `while (N > 1)` take a word copy), polytri +503, stdlib-dists +105; the size tier 0.
+
+### Checks
+
+- **Landing check against `664d72f0c`** (the eq commits on the ix commit): listings none moved, lint, audit, quick, the touched file (test/integral-loops.js) under the sweep of levels and under WASI, bench bytes as above, 13.6 of 15 minutes at 12 processes; the armed quick leg failed once on test/parse-list.js's emission ratio (9.1 against its 8, at load 11), which reads 2.2 to 5.3 alone on this tree and on main's, and the armed quick leg run again alone passed 1,305 of 1,305.
+- **test:self**: 89 of 89 at `3b918c844` (the eq commits on the ix commit; the tree `dc0a50fc5` lands, but for the ix record).
+- **The agent's runs**: test:quick 1,365 of 1,365, `npm test` 8,299 passed and 2 skipped, test:self 89 of 89, at its head before the rebase.
+- **Pins** (test/integral-loops.js): 'a counter that leaves on equality counts in a word of the copy' (to a literal, to a Number, to a bound that is a word as written, and from the end one loop left into the next); 'a counter that leaves on equality agrees with JS everywhere' (a count down, a count up by a leading exit, both `for` heads, the carry, a word bound, and the loops the rule does not hold for: two steps a round, a `break` after the step, a write that is no step, over 15 ends and 13 entries from -2^31 - 1 to Infinity, NaN, -0 and a string, at levels 0, 2 and speed against Node).
+
+### Found and not fixed
+
+- **The carried counter takes a second guard**: unitWalks' copy and the integral plan each test the counter's integrality at entry; one test could serve both (not measurable on the kernels).
+- **fk-plus's inner copy keeps an always-true `r$ >= MIN && r$ <= MAX`** where the counter's range already holds.
+- **The rest of the gap to Node lies outside the counter**: the flips loop and the permutation's elements, a plain Array of small integers held as f64.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
