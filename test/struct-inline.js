@@ -812,3 +812,193 @@ test('union inline ownership: every consumer of a returned union reads as JS', (
   const carried = (src) => { compileInProcess(src, { optimize: 'speed' }); return [...(ctx.schema.inlineUnion?.keys() || [])].length }
   is(carried(ROWS + `export let main = () => total(initRows())`), 1, 'an agreeing argument keeps the union carrier')
 })
+
+// Records in function-local arrays: a class instance or a literal pushed, an
+// element reached through a method's receiver or argument, a binding, or a
+// conditional with a heap instance. Each kernel is carried inline (its
+// element's address is base + i * stride, no element pointer loaded in a loop)
+// and agrees with Node at every level.
+const recordsCarried = (src) => { compileInProcess(src, { optimize: 'speed' }); return [...ctx.schema.inlineArray].map(sid => ctx.schema.list[sid].join()).join(';') }
+const loopShape = (src, fn, stride) => {
+  const flat = l => l.replace(/\s+/g, ' ').replace(/ \)/g, ')')
+  for (const optimize of [2, 3, 'speed']) {
+    const loops = innerLoops(funcWat(compile(src, { wat: true, optimize }), fn)).map(flat)
+    ok(!loops.some(l => /\.load (offset=\d+ )?\(i32\.add \(local\.get \$\S+\) \(i32\.shl \(local\.get \$\S+\) \(i32\.const 3\)\)\)/.test(l)), `no element pointer loaded in a loop (optimize:${optimize})`)
+    ok(loops.some(l => new RegExp(`\\(i32\\.mul \\(local\\.get \\$\\S+\\) \\(i32\\.const ${stride}\\)\\)`).test(l)), `an element addressed as base + i * ${stride} (optimize:${optimize})`)
+  }
+}
+const PARTICLE = `class P {
+  constructor(x, v) { this.x = x; this.v = v; this.n = 0 }
+  step(dt) {
+    for (let k = 0; k < 4; k++) {
+      this.x += this.v * dt
+      if (this.x > 10) { this.x = 10; this.v = -this.v; this.n++ }
+      else if (this.x < 0) { this.x = 0; this.v = -this.v; this.n++ }
+      this.v *= 0.999
+      if (this.v > 100) this.v = 100
+      if (this.v < -100) this.v = -100
+    }
+  }
+}
+export function run(n, steps) {
+  const ps = []
+  for (let i = 0; i < n; i++) ps.push(new P(i * 0.1, 1 + (i & 3)))
+  for (let s = 0; s < steps; s++) {
+    for (let i = 0; i < ps.length; i++) ps[i].step(0.01)
+    ps[0].step(0.02)
+    ps[1].step(0.03)
+    ps[2].step(0.03)
+  }
+  let sum = 0
+  for (let i = 0; i < ps.length; i++) sum += ps[i].x + ps[i].n
+  return sum
+}`
+const VECTORS = `class V {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z }
+  add(v) { this.x += v.x; this.y += v.y; this.z += v.z; return this }
+  scale(s) { this.x *= s; this.y *= s; this.z *= s; return this }
+}
+export function run(n, steps) {
+  const ps = [], vs = []
+  for (let i = 0; i < n; i++) { ps.push(new V(i, i * 2, 0)); vs.push(new V(1, 0.5, (i & 1) - 0.5).scale(0.5)) }
+  for (let s = 0; s < steps; s++)
+    for (let i = 0; i < n; i++) ps[i].add(vs[i])
+  let h = 0
+  for (let i = 0; i < n; i++) h += ps[i].x * 3 + ps[i].y * 5 + ps[i].z * 7
+  return h
+}`
+const PARENTS = `class M {
+  constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.tx = 0; this.ty = 0 }
+  set(a, b, c, d, tx, ty) { this.a = a; this.b = b; this.c = c; this.d = d; this.tx = tx; this.ty = ty; return this }
+  mul(p, l) {
+    const a = p.a * l.a + p.c * l.b, b = p.b * l.a + p.d * l.b
+    const c = p.a * l.c + p.c * l.d, d = p.b * l.c + p.d * l.d
+    const tx = p.a * l.tx + p.c * l.ty + p.tx, ty = p.b * l.tx + p.d * l.ty + p.ty
+    this.a = a; this.b = b; this.c = c; this.d = d; this.tx = tx; this.ty = ty
+    return this
+  }
+}
+export function run(n, frames) {
+  const local = [], world = []
+  const root = new M().set(0.9, 0.1, -0.1, 0.9, 1, 2)
+  for (let i = 0; i < n; i++) { local.push(new M().set(1, 0.01 * (i & 3), 0, 1, i & 7, 1)); world.push(new M()) }
+  let sum = 0
+  for (let f = 0; f < frames; f++) {
+    for (let i = 0; i < n; i++) {
+      const parent = (i & 7) === 0 ? root : world[i - 1]
+      world[i].mul(parent, local[i])
+    }
+    sum += world[n - 1].tx + (world[n - 1] === world[n - 2] ? 1 : 0)
+  }
+  return sum
+}`
+const BODIES = `export function run(n, steps) {
+  const bodies = []
+  for (let i = 0; i < n; i++) {
+    const b = { x: i, y: i * 0.5, vx: 0, vy: 0, m: 1 + (i & 3) }
+    bodies.push(b)
+  }
+  for (let s = 0; s < steps; s++) {
+    for (let i = 0; i < n; i++) {
+      const bi = bodies[i]
+      for (let j = i + 1; j < n; j++) {
+        const bj = bodies[j]
+        const dx = bi.x - bj.x, dy = bi.y - bj.y
+        const f = 0.25 / (dx * dx + dy * dy + 1)
+        bi.vx -= dx * f * bj.m; bi.vy -= dy * f * bj.m
+        bj.vx += dx * f * bi.m; bj.vy += dy * f * bi.m
+      }
+    }
+    for (let i = 0; i < n; i++) { const b = bodies[i]; b.x += b.vx; b.y += b.vy }
+  }
+  let e = 0
+  for (let i = 0; i < n; i++) e += bodies[i].x + bodies[i].y
+  return e
+}`
+
+test('struct-inline records: a method too large to inline takes an element as its receiver', () => {
+  is(recordsCarried(PARTICLE), 'x,v,n', 'Array<P> carried inline')
+  agreesAll('particles', PARTICLE, [['run', [40, 10]], ['run', [3, 2]]])
+  loopShape(PARTICLE, 'run', 24)
+})
+
+test('struct-inline records: elements of two arrays combined, a chain building each', () => {
+  is(recordsCarried(VECTORS), 'x,y,z', 'Array<V> carried inline')
+  agreesAll('vectors', VECTORS, [['run', [40, 10]], ['run', [1, 3]]])
+  loopShape(VECTORS, 'run', 24)
+})
+
+test('struct-inline records: a reference chosen between a heap instance and an element', () => {
+  is(recordsCarried(PARENTS), 'a,b,c,d,tx,ty', 'Array<M> carried inline')
+  agreesAll('parents', PARENTS, [['run', [40, 10]], ['run', [9, 2]]])
+  loopShape(PARENTS, 'run', 48)
+})
+
+test('struct-inline records: a local literal pushed, cursors the loop versioning declares twice', () => {
+  is(recordsCarried(BODIES), 'x,y,vx,vy,m', 'Array<{x, y, vx, vy, m}> carried inline')
+  agreesAll('bodies', BODIES, [['run', [24, 5]], ['run', [2, 1]]])
+  loopShape(BODIES, 'run', 40)
+})
+
+// Each poison of an element reference: the array stays plain and the program
+// reads as JS. A method with a loop is not inlined, so its receiver is a parameter.
+const POISONED = (body = '', use = '', ret = 'h') => `class V {
+  constructor(x, y) { this.x = x; this.y = y }
+  add(v) { this.x += v.x; this.y += v.y; return this }
+  ${body}
+}
+export let main = (n) => {
+  const ps = [], vs = []
+  for (let i = 0; i < n; i++) { ps.push(new V(i, i * 2)); vs.push(new V(1, 0.5)) }
+  for (let s = 0; s < 3; s++) for (let i = 0; i < n; i++) ps[i].add(vs[i])
+  let extra = 0
+  ${use}
+  let h = 0
+  for (let i = 0; i < n; i++) h += ps[i].x * 3 + ps[i].y
+  return ${ret}
+}`
+
+test('struct-inline records: every poison of an element reference keeps the array plain', () => {
+  is(recordsCarried(POISONED()), 'x,y', 'the unpoisoned kernel is carried')
+  const loop = 'for (let k = 0; k < 2; k++) this.x += k; '
+  for (const [label, body, use, ret] of [
+    ['stored into a field', `hold(o) { ${loop}o.ref = this }`, 'const box = { ref: null }; ps[0].hold(box); ps[1].hold(box); box.ref.x = 100'],
+    ['stored into an array', `into(a) { ${loop}a.push(this) }`, 'const a = []; ps[1].into(a); ps[2].into(a); a[0].y = 50'],
+    ['captured by a closure', `later() { ${loop}return () => this.x }`, 'const f = ps[2].later(), g = ps[3].later(); ps[2].x = 7; extra = f() + g()', 'h + extra'],
+    ['returned and kept', `self() { ${loop}return this }`, 'const q = ps[3].self(); q.x = 9; const r = ps[4].self(); r.y = 1', 'h'],
+    ['read by a dynamic key', `get(k) { ${loop}return this[k] }`, `extra = ps[0].get(['x', 'y'][n & 1]) + ps[1].get('y')`, 'h + extra'],
+    ['Object.keys', `m() { ${loop}return Object.keys(this).length }`, 'extra = ps[0].m() + ps[1].m()', 'h + extra'],
+    ['Object.entries', `m() { ${loop}return Object.entries(this).length }`, 'extra = ps[0].m() + ps[1].m()', 'h + extra'],
+    ['Object.assign', `m() { ${loop}Object.assign(this, { x: 5 }) }`, 'ps[0].m(); ps[1].m()'],
+    ['JSON', `m() { ${loop}return JSON.stringify(this) }`, 'extra = ps[0].m().length + ps[1].m().length', 'h + extra'],
+    ['spread', `m() { ${loop}return { ...this }.x }`, 'extra = ps[0].m() + ps[1].m()', 'h + extra'],
+    ['for-in', `m() { ${loop}let c = 0; for (const k in this) c++; return c }`, 'extra = ps[0].m() + ps[1].m()', 'h + extra'],
+    ['in', `m() { ${loop}return 'y' in this ? 1 : 0 }`, 'extra = ps[0].m() + ps[1].m()', 'h + extra'],
+    ['an unresolved call', '', 'const fs = [(o) => { o.x = 40; return o.y }]; extra = fs[n & 0](ps[0])', 'h + extra'],
+    ['mixed with another schema at a parameter', '', 'const f = (o) => { let s = 0; for (let k = 0; k < 3; k++) s += o.x * k; return s }; extra = f(ps[0]) + f({ x: 2, z: 3 }) + f(ps[1])', 'h + extra'],
+    ['mixed with another schema in a conditional', '', 'const o = (n & 1) ? ps[0] : { x: 2, z: 3 }; extra = o.x', 'h + extra'],
+    ['a method pushing onto its receiver\'s array', `spawn(list) { ${loop}list.push(new V(this.x, 0)); this.y = list.length }`, 'ps[0].spawn(ps); ps[1].spawn(ps)', 'h + ps.length'],
+  ]) {
+    const src = POISONED(body, use, ret)
+    is(recordsCarried(src), '', `${label}: the array stays plain`)
+    agreesAll(label, src, [['main', [6]]])
+  }
+  const host = `class V { constructor(x, y) { this.x = x; this.y = y } add(v) { this.x += v.x; this.y += v.y; return this } }
+export let main = (n) => { const ps = []; for (let i = 0; i < n; i++) ps.push(new V(i, 1)); for (let i = 0; i < n; i++) ps[i].add(new V(1, 1)); return ps[1] }`
+  is(recordsCarried(host), '', 'an element to the host: the array stays plain')
+  agreesAll('to the host', host, [['main', [3]]])
+  const ctor = `class V {
+  constructor(list, x, y) { this.x = x; this.y = y; if (list && x < 3) list.push(new V(null, x + 10, y)) }
+  add(v) { this.x += v.x; this.y += v.y; return this }
+}
+export let main = (n) => {
+  const ps = [], vs = []
+  for (let i = 0; i < n; i++) { ps.push(new V(ps, i, i * 2)); vs.push(new V(null, 1, 0.5)) }
+  for (let s = 0; s < 3; s++) for (let i = 0; i < n; i++) ps[i].add(vs[i])
+  let h = 0
+  for (let i = 0; i < ps.length; i++) h = h * 7 + ps[i].x * 3 + ps[i].y
+  return h + ps.length
+}`
+  is(recordsCarried(ctor), '', 'a constructor pushing onto the array it is pushed into: the array stays plain')
+  agreesAll('constructor pushes', ctor, [['main', [6]]])
+})

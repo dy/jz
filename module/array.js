@@ -18,7 +18,7 @@
  * @module array
  */
 
-import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, cloneIR } from '../src/ir.js'
+import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -1925,7 +1925,11 @@ export default (ctx) => {
       vals = flat
       unionB = inlUnion.stride * 4
     }
-    if (inlSid != null && !inlUnion) {
+    // A fresh instance of the schema pushed (struct-inline.js: a factory's
+    // result, a method chain returning it, a binding whose last use this is):
+    // no other reference holds it, so its K cells are copied into the element.
+    const copied = inlSid != null && !inlUnion && vals.length === 1 && !(Array.isArray(vals[0]) && vals[0][0] === '{}') ? vals[0] : null
+    if (inlSid != null && !inlUnion && copied == null) {
       const flat = []
       for (const v of vals) {
         const fields = structLiteralFields(v, inlSid)
@@ -1944,7 +1948,7 @@ export default (ctx) => {
     // Out-of-line fast path: single value, named known-ARRAY receiver. One call +
     // var update instead of ~30 inlined instructions — the dominant size cost of
     // push-heavy code (e.g. watr's WASM emitter).
-    if (!inPlace && !reserved && vals.length === 1 && typeof arr === 'string' && lookupValType(arr) === VAL.ARRAY && !ctx.func.fieldCaches?.has(arr)) {
+    if (copied == null && !inPlace && !reserved && vals.length === 1 && typeof arr === 'string' && lookupValType(arr) === VAL.ARRAY && !ctx.func.fieldCaches?.has(arr)) {
       inc('__arr_push1')
       const box = ctx.func.boxed?.get(arr)
       const isGlobal = !box && ctx.scope.globals.has(arr) && !ctx.func.locals?.has(arr)
@@ -1996,6 +2000,24 @@ export default (ctx) => {
     // unreachable here: .push on a nullish var is a JS error before we get here.
     const vt = typeof arr === 'string' ? lookupValType(arr) : valTypeOf(arr)
     const inlineLen = vt === VAL.ARRAY
+    if (copied != null) {
+      if (!inlineLen) err(`structInline Array.push of a fresh { ${ctx.schema.list[inlSid].join(', ')} } needs a known array`)
+      const helper = reserved ? '__arr_push_slot_fixed' : '__arr_push_slot'
+      inc(helper)
+      const strideB = inlCpe * 8, src = tempI32('pc'), slot = tempI32('ps')
+      const inst = emit(copied)
+      // the instance first, then the reservation, which follows a relocation of the receiver
+      const body = [['local.set', `$${src}`, ptrOffsetIR(inst.type === 'i32' ? inst : asF64(inst), VAL.OBJECT)],
+        ['local.set', `$${t}`, ['local.set', `$${slot}`, ['call', `$${helper}`, ['i64.reinterpret_f64', va], ['i32.const', strideB], ['i32.const', 0]]]]]
+      for (let j = 0; j < inlK; j++)
+        body.push(['i64.store', ['i32.add', ['local.get', `$${slot}`], ['i32.const', j * 8]], ['i64.load', ['i32.add', ['local.get', `$${src}`], ['i32.const', j * 8]]]])
+      writeBack(body)
+      if (void_) return typed(['block', ...body], 'void')
+      body.push(['f64.convert_i32_s', ['i32.div_u',
+        ['i32.shl', ['i32.load', ['i32.sub', fwdOffsetIR(typed(['local.get', `$${t}`], 'f64')), ['i32.const', 8]]], ['i32.const', 3]],
+        ['i32.const', strideB]]])
+      return typed(['block', ['result', 'f64'], ...body], 'f64')
+    }
     // Every argument is evaluated before the push reads the length (23.1.3.23):
     // a value that runs anything may grow, shift or shorten the receiver
     // (`a.push(a.push(1))`), so it is computed into a local, in order, ahead of
