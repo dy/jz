@@ -101,18 +101,16 @@ jobs:
           sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || sudo apt-get install -y -q linux-tools-generic linux-tools-azure >/dev/null 2>&1 || true
           sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null || true
           PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); [ -z "$PERF" ] && PERF=perf
-          echo "EVENTS: $($PERF list 2>/dev/null | grep -oE '^ +(ld_blocks|machine_clears|cycle_activity|resource_stalls|exe_activity|l2_rqsts|dtlb_[a-z_]+|mem_load_retired|mem_inst_retired|int_misc|memory_activity|l1d_pend_miss|ld_head|sq_misc|uops_dispatched|topdown)[.a-z_0-9]*' | tr -s ' ' | sort -u | tr '\n' ' ')"
-          G1=cycles,instructions,branch-misses
-          G2=cycle_activity.stalls_l1d_miss,cycle_activity.stalls_l2_miss,cycle_activity.stalls_l3_miss,cycle_activity.stalls_total
-          G3=ld_blocks.store_forward,machine_clears.memory_ordering,resource_stalls.sb,exe_activity.bound_on_stores
-          G4=mem_load_retired.l1_miss,mem_load_retired.l2_miss,mem_load_retired.l3_miss,mem_inst_retired.all_stores
-          G5=dtlb_load_misses.walk_completed,dtlb_store_misses.walk_completed,l2_rqsts.all_rfo,l2_rqsts.rfo_miss
+          $PERF stat -e cycles,instructions -- true 2>&1 | grep -E "cycles|instructions|supported" | head -3
+          echo "EVENTS: $($PERF list 2>/dev/null | grep -oE '^ +(ld_blocks|machine_clears|cycle_activity|resource_stalls|exe_activity|dtlb_[a-z_]+|mem_load_retired|memory_activity|topdown)[.a-z_0-9]*' | tr -s ' ' | sort -u | tr '\n' ' ')"
+          EVS="cycles instructions branch-misses ld_blocks.store_forward ld_blocks.address_alias ld_blocks.no_sr machine_clears.memory_ordering machine_clears.count resource_stalls.sb exe_activity.bound_on_stores memory_activity.stalls_l1d_miss memory_activity.stalls_l2_miss memory_activity.stalls_l3_miss cycle_activity.stalls_total mem_load_retired.l1_miss mem_load_retired.l2_miss mem_load_retired.l3_miss dtlb_load_misses.walk_completed dtlb_store_misses.walk_completed"
           for t in jz:base jz:nofwd wasi:rust wasi:c; do
             k=${t%%:*}; n=${t#*:}
             if [ $k = jz ]; then R="bench/_lib/run-jz-host.mjs probe-ts/threescene-$n.wasm"; else R="bench/_lib/run-wasi.mjs probe-ts/threescene.$n.wasm"; fi
-            echo "== $n"
-            $PERF stat -M TopdownL1 -- node $R 2>&1 | grep -E "%|tma_" | head -8 || true
-            for g in $G1 $G2 $G3 $G4 $G5; do $PERF stat -x, -e $g -- node $R 2>&1 >/dev/null | grep -vE "^#|^$" | awk -F, '{printf "%s=%s ", $3, $1} END {print ""}' || true; done
+            line="== $n"
+            for e in $EVS; do v=$($PERF stat -x, -e $e -- node $R 2>&1 >/dev/null | grep -E ",$e" | head -1 | cut -d, -f1); line="$line $e=${v:-?}"; done
+            echo "$line"
+            $PERF stat -M TopdownL1 -- node $R 2>&1 | grep -E "tma_|%" | head -6 || true
           done
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
