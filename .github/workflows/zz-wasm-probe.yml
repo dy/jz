@@ -15,5 +15,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scratch/rounds.mjs 11 scratch/ku.wasm scratch/ku-nochk.wasm scratch/ku-f1.wasm scratch/kc.wasm
-      - run: node scratch/rounds.mjs 11 scratch/kd.wasm scratch/kdc.wasm
+      - run: node scratch/rounds.mjs 9 scratch/kd.wasm scratch/kd-v1.wasm scratch/kd-v2.wasm scratch/kd-v3.wasm scratch/kd-v4.wasm scratch/kdc.wasm
+      - run: node scratch/rounds.mjs 9 scratch/ku.wasm scratch/ku-f1.wasm scratch/ku-f2.wasm scratch/kc.wasm
