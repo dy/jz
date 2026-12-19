@@ -11068,6 +11068,23 @@ Two commits on main since the ix record, an agent's (Opus 5.5, its brief T/msg/b
 - **fk-plus's inner copy keeps an always-true `r$ >= MIN && r$ <= MAX`** where the counter's range already holds.
 - **The rest of the gap to Node lies outside the counter**: the flips loop and the permutation's elements, a plain Array of small integers held as f64.
 
+## The ri landing: a cursor no push outlives (2026-12-19)
+
+One commit on main since the eq record, the integrator's: `db0c8cc29`. Found while scouting object inlining (the owner's go of 2026-12-19, T/msg/brief-oi.md).
+
+### What landed
+
+- **A structInline cursor is not held across a push that may move its array** (compile/analyze/struct-inline.js): a cursor (`const p = a[i]`) is its element's address, and a push past the capacity moves the cells when another allocation stands after the array (it cannot grow in place). The array then reads the moved cells and the cursor the old ones: a write through the cursor was lost, a read through it missed a write made through the array. On main before this landing `p.x = 42.5` after such a push returned 2101.5 where JS says 2142.5, at the size and speed tiers (levels 0 and 1 carry no records). The eligibility now poisons the schema where a push onto an array of the cursor's schema, or a call handed one, can run between the cursor's declaration and its last use: the rest of the declaring statement list up to the last statement naming the cursor, or the whole loop whose head declares it. A push before the cursor, or after its last use, keeps the carrier (`aos` stays inline).
+
+### Checks
+
+- **Landing check against `7dfcd873d`**: listings none moved, lint, audit, quick, quick at level 3 armed, the touched file (test/struct-inline.js) under the sweep of levels and under WASI, bench bytes 115 cases moved 0 (size 2,723,171, speed 6,123,330), 11.6 of 15 minutes at 12 processes, load 13.
+- **Pin** (test/struct-inline.js, 'a cursor held across a push that moves the array sees the element'): a write and a read through a cursor across a moving push, a call handed the array, a loop head declaring the cursor, each agreeing with Node at every level and leaving the schema plain; a cursor no push outlives keeps the carrier. It fails on main at the speed tier.
+
+### The held-out contact after the eq landing
+
+- Run 50465007680 at `7dfcd873d` against 50449941921 at `8af28f33c` (Xeon 6975P): fannkuchredux 1.87 unchanged (jz 399.8 ms against 397.8), fannkuchredux-node-4 2.27 unchanged. The eq landing's M4 gains on the integrator's fannkuch kernels (fk-or 230.7 -> 209.5 ms) do not reach the held-out program on this processor. The other programs' jz times are flat; their ratios moved with V8's (cd 72.5 -> 66.2 ms, havlak 93.2 -> 77.5).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

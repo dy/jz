@@ -3642,3 +3642,13 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 
 - **A walk under `x !== e` is exact only where each round steps the cursor at most once**: a unit step on every write is not enough; two a round jump the end, and the loop as written runs on past it (counted-loops.js `roundSteps`).
 - **A copy that moves a loop's leading exit past the loop holds only where no `break` follows a step in a round**: a break after the step leaves with the cursor at the end and the exit unrun, which the copy's test past the loop would run.
+
+## Branches of the ri landing (2026-12-19)
+
+```
+          ri       the integrator's fix, rebased on 673c30a99. Deleted after the landing.
+```
+
+### Rules sharpened by this landing
+
+- **An element's address is valid while its array does not move**: any reference into inline cells (a cursor today; receivers, parameters and module-level carriers in the object-inlining work) must not be live across a push onto an array of its schema, or a call that may push onto one.
