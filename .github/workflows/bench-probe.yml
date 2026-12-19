@@ -93,7 +93,7 @@ jobs:
       - name: variant rounds
         if: steps.machine.outputs.run
         run: |
-          node probe-ts/run.mjs 5 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-n8000.wasm jz:probe-ts/threescene-n6500.wasm jz:probe-ts/threescene-small.wasm wasi:probe-ts/threescene.rust.wasm wasi:probe-ts/tsn15500.rust.wasm wasi:probe-ts/tsmall.rust.wasm | tee "$RUNNER_TEMP/flags.log"
+          node probe-ts/run.mjs 7 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-split.wasm jz:probe-ts/threescene-split-noel.wasm jz:probe-ts/threescene-noel.wasm wasi:probe-ts/threescene.rust.wasm | tee "$RUNNER_TEMP/flags.log"
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
         with:
