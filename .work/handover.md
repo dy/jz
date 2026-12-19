@@ -3595,3 +3595,16 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 
 - **The landing check's base is `origin/main`, named** (`npm run test:landing -- --base=origin/main`): the shared checkout's local `main` stood at an old record commit, and a check against it read 44 cases moved and five cases new.
 - **A regression the bench shows on one x64 model is traced to its instruction before it is called noise**: A's 1.025× on decode-alac was one comparison per sample (an f64 counter truncated against a word), found by diffing the hot copy's loop text, not by timing again.
+
+## Branches of the pa landing (2026-12-19)
+
+```
+          fk       the landed commits (the agent's two, the present receivers); main's tree for the next A/B, then deleted. probe/x/fk1 and probe/x/fk2 deleted at the landing.
+          pa0      detached at 31b05c476, the agent's commits alone, for A/B work. Deleted.
+          pts      threescene's layout probes (probe/x/ts1): variant modules under probe-ts/, the bench sources of the variants untracked. Kept until the owner rules on threescene.
+```
+
+### Rules sharpened by this landing
+
+- **A case that moves on x64 while its hot loop's text is the base's is read by counting passes**: a counter before each copy of the loop (T/own/count-passes.mjs `<tree> <case.wat> <line>...`: a global incremented ahead of each listed WAT line, `main` run once) names the copy that runs; quicksort's changed copies ran no pass, and its 1.4% was the engine's code for the function. Diffing the copy that runs comes before calling a move the change's or the engine's.
+- **A fact stamped on a binding follows every local that holds the binding** (ir/control.js `shareFacts`): a loop copy's own local or a global's local copy that does not take the facts loses every rule that reads them, in the copies where the hot loop runs.
