@@ -904,7 +904,7 @@ const BODIES = `export function run(n, steps) {
       for (let j = i + 1; j < n; j++) {
         const bj = bodies[j]
         const dx = bi.x - bj.x, dy = bi.y - bj.y
-        const f = 0.25 / (dx * dx + dy * dy + 1)
+        const f = dx * dx + dy * dy > 8 ? 0.03125 : 0.25
         bi.vx -= dx * f * bj.m; bi.vy -= dy * f * bj.m
         bj.vx += dx * f * bi.m; bj.vy += dy * f * bi.m
       }
