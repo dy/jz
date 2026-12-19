@@ -72,9 +72,6 @@
  "mapfilter/once": {
   "arr_prop?": 3
  },
- "mapint/main": {
-  "to_num?": 2
- },
  "mapobj/plan": {
   "to_num?": 3
  },
@@ -354,17 +351,17 @@
   "typed_idx_tagged?": 1
  },
  "watr/normalize.s1": {
-  "dyn_get_expr_t_h?": 2
- },
- "watr/normalize.s2": {
   "arr_prop?": 1,
   "dyn_has?": 1,
   "ext_has?": 1,
   "to_str?": 1,
   "typed_idx?": 1
  },
- "watr/normalize.s3": {
-  "dyn_get_expr_t_h?": 2
+ "watr/normalize.s2": {
+  "dyn_get_expr_t_h?": 1
+ },
+ "watr/normalize.s5": {
+  "dyn_get_expr_t_h?": 1
  },
  "watr/instr.s0": {
   "dyn_get_any?": 2,
@@ -407,9 +404,9 @@
   "to_num?": 14,
   "to_str?": 2
  },
- "watr/~closure27$s0": {
-  "dyn_get_any?": 2,
-  "typed_idx_tagged?": 2
+ "watr/~closure27$s1": {
+  "dyn_get_any?": 1,
+  "typed_idx_tagged?": 1
  },
  "watr/~closure27$s5": {
   "typed_idx_tagged?": 1
@@ -751,7 +748,7 @@
  "webaudio/OfflineAudioContext._continueRendering.s0$s0": {
   "typed_idx_tagged?": 1
  },
- "webaudio/OfflineAudioContext._continueRendering.s1$s0": {
+ "webaudio/OfflineAudioContext._continueRendering.s5$s0": {
   "typed_idx_tagged?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s6$s0": {
@@ -766,7 +763,7 @@
  "webaudio/OfflineAudioContext._continueRendering.s0$s0$s0": {
   "dyn_get_expr?": 1
  },
- "webaudio/OfflineAudioContext._continueRendering.s1$s0$s0": {
+ "webaudio/OfflineAudioContext._continueRendering.s5$s0$s0": {
   "dyn_get_expr?": 1
  }
 }
