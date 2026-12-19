@@ -9,7 +9,7 @@
 import { ctx, inc, PTR } from '../ctx.js'
 import { typed } from './tag.js'
 import { temp, tempI32, freshId } from './locals.js'
-import { mkPtrIR } from './pointers.js'
+import { mkPtrIR, fwdOffsetIR } from './pointers.js'
 import { asF64 } from './numeric.js'
 import { isPureIR } from './classify.js'
 import { UNDEF_NAN, TOMB_NAN } from './sentinels.js'
@@ -91,9 +91,16 @@ export function arrayLoop(arrExpr, bodyFn, lenLocal, ptrLocal, reverse, from, ca
   const setup = []
   if (arr) setup.push(['local.set', `$${arr}`, asF64(arrExpr)])
   // A node per position: the setup's resolve and a refreshing loop's are two
-  // places a later pass may rewrite one of (optimize/forward-hops.js).
-  const resolve = () => ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${arr}`]]]]
-  if (!ptrLocal || refresh) inc('__ptr_offset')
+  // places a later pass may rewrite one of (optimize/forward-hops.js). The
+  // walk reads an ARRAY, so its resolve is an array read's own hop
+  // (fwdOffsetIR): `__ptr_offset` asks the tag, the bounds of the heap and
+  // then the header, per step where a callback may move the block
+  // (`list.findIndex(e => key(e) > t)`); the size tier keeps the call.
+  const lean = ctx.transform.optimize?.leanRuntime
+  const resolve = () => ['local.set', `$${ptr}`, lean
+    ? ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${arr}`]]]
+    : fwdOffsetIR(typed(['local.get', `$${arr}`], 'f64'))]
+  if ((!ptrLocal || refresh) && lean) inc('__ptr_offset')
   if (!ptrLocal) setup.push(resolve())
   if (!lenLocal) setup.push(
     ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]])

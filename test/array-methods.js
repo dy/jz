@@ -4,6 +4,7 @@ import parseWat from 'watr/parse'
 import { is, ok, throws } from 'tst/assert.js'
 import { onWasi, onKernel, adaptI64, levels, boxed } from './_matrix.js'
 import { UNDEF_NAN } from '../interop.js'
+import { FORWARDING_MASK } from '../layout.js'
 import { parse, has, callsOutside } from '../scripts/wat-probe.mjs'
 import { oracle, cases, funcWat, jz, compile } from './util.js'
 
@@ -281,6 +282,25 @@ test('array callbacks: sibling methods use current presence within the original 
       for (const [n, mode] of [[0, 1], [1, 1], [4, 1], [4, 1], [4, 2], [4, 3], [0, 1], [4, 1]])
         is(got.value(n, mode), host.value(n, mode), `${method}, O${level}, length ${n}, mutation ${mode}`)
     }
+  }
+})
+
+// A walk whose callback calls what may move the block refreshes the receiver each
+// step (`findIndex(e => key(e) > t)` over a list that grows): the array's own
+// forward word, as an element read asks it, not `__ptr_offset`'s tag and heap bounds.
+test('array callbacks: a refreshing walk resolves its receiver as an array read does', () => {
+  const src = `const at = (e) => e.type === 'b' ? e.end : e.start
+    const list = { xs: [] }
+    export const add = (k) => { list.xs.push(k % 3 ? { start: k, type: 'a' } : { end: k, type: 'b' }) }
+    export const next = (t) => list.xs.findIndex((e) => at(e) > t)`
+  const mask = new RegExp(`i32\\.const ${FORWARDING_MASK}\\b`)
+  for (const level of levels(1, 2, 3)) {
+    const body = funcWat(compile(src, { wat: true, optimize: { level, sourceInline: false, watr: false } }), 'next')
+    ok(/call \$at\b/.test(body), `the callback keeps its call at O${level}`)
+    ok(!/call \$__ptr_offset\b/.test(body) && !mask.test(body), `no tag or heap-bounds test at O${level}`)
+    const got = runHost(src, { optimize: level }), want = oracle(src)
+    for (let k = 0; k < 40; k++) { got.add(k); want.add(k) }
+    for (const t of [-1, 0, 5, 20, 39, 40]) is(got.next(t), want.next(t), `next(${t}) at O${level}`)
   }
 })
 
