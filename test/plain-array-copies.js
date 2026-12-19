@@ -8,7 +8,8 @@
 // copy's text says what it still calls.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { onKernel } from './_matrix.js'
+import parseWat from 'watr/parse'
+import { levels, onKernel } from './_matrix.js'
 import { oracle, funcWat, jz, compile } from './util.js'
 
 const same = (src, calls, name = 'f') => {
@@ -32,6 +33,14 @@ const copies = (src) => {
 }
 const SLOW = ['$__arr_set_num', '$__arr_set_idx_ptr', '$__arr_prop', '$__typed_idx']
 const calls = (text) => SLOW.filter(name => text.includes(`(call ${name}`))
+// The loops of `f` at 'speed', parsed, and what each holds: a hop, the forward word's test
+// `(i32.eq (i32.load (i32.sub A (i32.const 4))) (i32.const -1))`; a durable save, the test of
+// the round's bitmap.
+const find = (n, pred, out = []) => { if (Array.isArray(n)) { if (pred(n)) out.push(n); for (let i = 1; i < n.length; i++) find(n[i], pred, out) } return out }
+const loopsOf = (src) => find(parseWat(funcWat(compile(src, { optimize: 'speed', wat: true }), 'f')), n => n[0] === 'loop')
+const isHop = n => n[0] === 'i32.eq' && Array.isArray(n[1]) && n[1][0] === 'i32.load' && Array.isArray(n[1][1]) && n[1][1][0] === 'i32.sub' &&
+  Array.isArray(n[1][1][2]) && Number(n[1][1][2][1]) === 4 && Array.isArray(n[2]) && Number(n[2][1]) === -1
+const isSave = n => n[0] === 'global.get' && n[1] === '$__durable_arr_seen'
 // a checksum of an array that reads every slot and its length: a hole is 7, a string 11
 const SUM = `const sum = (a) => { let s = a.length; for (let i = 0; i < a.length; i++) { const v = a[i]; s = (s * 31 + (v === undefined ? 7 : typeof v === 'number' ? (v !== v ? 13 : v) : 11)) % 1000003 } return s }`
 
@@ -117,6 +126,40 @@ export let f = (n, at) => {
   for (let i = 0; i < n; i++) { s += b[i % 4] * (i + 1); if (i === at) for (let k = 0; k < 40; k++) a.push(k); b[i % 4] = s % 13 }
   return sum(a) + sum(b) * 7 + s
 }`, [[0, 0], [6, 9], [6, 2], [12, 0], [12, 11]])
+})
+
+// A sieve's flags, made and filled in one statement: the allocation is read into a local of its
+// own before the fill (compile/plan/site-receivers.js), named nowhere else, so the flags are the
+// call's storage too and the store loop saves nothing. A fill's result that is a startup array,
+// or that an own `fill` returns, stays saved: the reset restores it.
+test('plain array copies: what a fill returns is the array the call made, where nothing comes between', () => {
+  const SIEVE = `export let f = (n) => {
+  const flags = new Array(n + 1).fill(true)
+  let count = 0
+  for (let i = 2; i <= n; i++) if (flags[i]) { count++; for (let k = i + i; k <= n; k += i) flags[k] = false }
+  return count
+}`
+  same(SIEVE, [[1], [2], [30], [1000]])
+  // (each a call of its own, the reset after it: a startup array the fill's own result is, one an
+  // array's own `fill` returns, one an object's `fill` returns)
+  const SAVED = `const g = [1, 2, 3, 4], h = []
+for (let i = 5; i < 7; i++) h.push(i)
+export let fg = (v) => { const b = g.fill(v); b[1] = 9; return g.join() }
+export let fa = (v) => { const a = new Array(3); a.fill = () => h; const c = a.fill(0); c[0] = v; return h.join() + a.length }
+export let fo = (v) => { const o = { fill () { return h } }, d = o.fill(0); d[1] = v; return h.join() }
+export let get = () => g.join() + ':' + h.join()`
+  for (const optimize of levels(false, 2, 3, 'speed')) {
+    const m = jz(SAVED, { optimize })
+    for (const name of ['fg', 'fa', 'fo']) {
+      is(m.exports[name](7), oracle(SAVED)[name](7), `${name}(7) at ${optimize}`)
+      m.instance.exports.__jz_clear()
+      is(m.exports.get(), '1,2,3,4:5,6', `the reset restores what ${name} stored into at ${optimize}`)
+    }
+  }
+  if (onKernel()) return
+  const loops = loopsOf(SIEVE)
+  ok(loops.length > 0, 'the sieve keeps its loops')
+  for (const l of loops) is(find(l, isSave).length, 0, `${l[1]} saves nothing`)
 })
 
 test('plain array copies: the arm that grows is no gain by itself', () => {

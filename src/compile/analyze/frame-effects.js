@@ -439,9 +439,26 @@ const holdsNone = (e) => isArr(e) && (e[0] == null || e[0] === 'str' || e[0] ===
 // `{}` spells both a block statement (its child a statement list) and an object
 // literal (properties `[':', k, v]`, shorthand names, spreads); only the literal allocates.
 const isObjectLiteral = (n) => isArr(n) && n[0] === '{}' && (n.length === 1 || isName(n[1]) || (isArr(n[1]) && (n[1][0] === ':' || n[1][0] === '...')))
-// An object or an array literal (`[` builds an array in the prepared spelling), or the array the
-// built-in constructor makes (`new Array(n)`, `Array(n)`): storage of this call, as a literal's is.
-const isLiteral = (n) => isObjectLiteral(n) || (isArr(n) && (n[0] === '[' || n[0] === '()' && (n[1] === 'new.Array' || n[1] === 'Array')))
+// An array this call makes: an array literal (`[` builds one in the prepared spelling), the array
+// the built-in constructor makes (`new Array(n)`, `Array(n)`), or the result of an array method
+// that returns its receiver, called on one (`new Array(n).fill(0)`: an object literal's own
+// `fill` may return any storage, so the receiver is an array made here).
+const RECEIVER_RESULT = new Set(['fill', 'reverse', 'sort', 'copyWithin'])
+const madeArray = (n) => isArr(n) && (n[0] === '[' || n[0] === '()' && (n[1] === 'new.Array' || n[1] === 'Array' ||
+  isArr(n[1]) && n[1][0] === '.' && RECEIVER_RESULT.has(n[1][2]) && madeArray(n[1][1])))
+// An object literal or an array this call makes: storage of this call.
+const isLiteral = (n) => isObjectLiteral(n) || madeArray(n)
+// The name whose storage an initializer holds: a name, or the receiver of an array method that
+// returns it (`a.fill(0)`: `a` holds an array where the method runs as the array's, and holds
+// storage of this call only where it holds an array this call made, which the walk's end asks).
+const heldName = (n) => isName(n) ? n : isArr(n) && n[0] === '()' && isArr(n[1]) && n[1][0] === '.' && RECEIVER_RESULT.has(n[1][2]) ? heldName(n[1][1]) : null
+/** How many times `name` stands in `roots`, as a binding, a read or any other string (a count that errs high). */
+const namings = (roots, name) => {
+  let k = 0
+  const count = (n) => { if (n === name) k++; else if (isArr(n)) for (let i = 0; i < n.length; i++) count(n[i]) }
+  for (const r of roots) count(r)
+  return k
+}
 const argList = (args) => args == null ? [] : isArr(args) && args[0] === ',' ? args.slice(1) : [args]
 
 /**
@@ -533,6 +550,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   // not declare is a write to an enclosing binding and must not enter `decl`,
   // or the effect walk would take it for a local.
   let freshOf = null   // a binding declared as a name of fresh storage → that name
+  let byMethod = null, madeArrays = null   // a binding declared as an array method's result on a name → the name; the names declared as arrays made here
   const note = (name, init, nested, declared) => {
     if (!isName(name)) return
     if (nested) { writtenNested.add(name); if (declared) nestedDecl.add(name); return }
@@ -544,11 +562,15 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     // freshInit: a user constructor or Object(existing) can return older storage.
     // Every write must keep the literal origin.
     // A binding declared as another name holds what that name holds (`const a1 = a`, the receiver
-    // a run of element accesses reads once, plan/element-runs.js): such storage while the name keeps
-    // it, which the walk's end decides.
-    if (declared && cur == null && (init === undefined || isLiteral(init) || isName(init))) {
+    // a run of element accesses reads once, plan/element-runs.js; `const a1 = a.fill(0)`, an array
+    // method's result that is its receiver): such storage while the name keeps it, which the walk's
+    // end decides.
+    const of = heldName(init)
+    if (declared && cur == null && (init === undefined || isLiteral(init) || of)) {
       (out.freshObjects ??= new Set()).add(name)
-      if (isName(init)) (freshOf ??= new Map()).set(name, init)
+      if (of) (freshOf ??= new Map()).set(name, of)
+      if (of && !isName(init)) (byMethod ??= new Map()).set(name, of)
+      if (madeArray(init)) (madeArrays ??= new Set()).add(name)
     } else if (init !== undefined && !isLiteral(init)) out.freshObjects?.delete(name)
     if (declared && cur == null && isArr(init) && (init[0] === '.' || init[0] === '[]') && init.length === 3) reads.set(name, init); else reads.delete(name)
     if (init === undefined) { if (cur == null) decl.set(name, 'fresh'); return }   // bare `let x`
@@ -584,6 +606,10 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   for (const r of declRoots) scanDecls(r, false)
   if (out.freshObjects) for (const name of out.freshObjects)
     if (params.has(name) || writtenNested.has(name)) out.freshObjects.delete(name)
+  // (an array method's result on a name is that name's array only where the name holds an array the
+  // call made and is named nowhere but at its declaration and this call: an own `fill` given it, or a
+  // write of it, would come between, as `compile/plan/site-receivers.js` leaves a receiver it reads once)
+  if (byMethod) for (const [name, of] of byMethod) if (!madeArrays?.has(of) || namings(declRoots, of) !== 2) out.freshObjects?.delete(name)
   // (a name declared from one that holds no such storage, or lost it at a write anywhere, holds none)
   if (freshOf) for (let again = true; again;) {
     again = false
