@@ -93,37 +93,7 @@ jobs:
       - name: variant rounds
         if: steps.machine.outputs.run
         run: |
-          node probe-ts/run.mjs 5 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-noel.wasm jz:probe-ts/threescene-split.wasm wasi:probe-ts/threescene.rust.wasm wasi:probe-ts/threescene.c.wasm | tee "$RUNNER_TEMP/flags.log"
-      - name: counters
-        if: steps.machine.outputs.run
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || sudo apt-get install -y -q linux-tools-generic linux-tools-azure >/dev/null 2>&1 || true
-          sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null || true
-          sudo sysctl -w kernel.kptr_restrict=0 >/dev/null || true
-          PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); [ -z "$PERF" ] && PERF=perf
-          if ! $PERF stat -e cycles -- true 2>&1 | grep -q " cycles"; then echo "no PMU here"; exit 0; fi
-          EV=cycles,instructions,branch-misses,mem_load_retired.l1_miss,mem_load_retired.l2_miss,mem_load_retired.fb_hit,memory_activity.stalls_l1d_miss,memory_activity.stalls_l2_miss,cycle_activity.stalls_total,exe_activity.bound_on_loads,exe_activity.bound_on_stores,resource_stalls.sb,ld_blocks.store_forward,ld_blocks.address_alias,machine_clears.memory_ordering,dtlb_load_misses.walk_completed,dtlb_store_misses.walk_completed,exe_activity.1_ports_util,exe_activity.2_ports_util
-          EV2="l2_rqsts.all_rfo l2_rqsts.rfo_miss l2_rqsts.demand_data_rd_miss l2_rqsts.all_hwpf l2_rqsts.hwpf_miss l2_lines_in.all l2_lines_out.useless_hwpf offcore_requests.demand_rfo"
-          for t in jz:threescene-base jz:threescene-noel; do
-            k=${t%%:*}; n=${t#*:}
-            if [ $k = jz ]; then R="bench/_lib/run-jz-host.mjs probe-ts/$n.wasm"; else R="bench/_lib/run-wasi.mjs probe-ts/$n.wasm"; fi
-            echo "== $n (40 passes)"
-            JZ_BENCH_PASSES=40 $PERF stat -x, -e $EV -- node $R 2>&1 >/dev/null | grep -vE "^#|^$" | awk -F, '{printf "%s=%s ", $3, $1} END {print ""}'
-            for e in $EV2; do JZ_BENCH_PASSES=40 $PERF stat -x, -e $e -- node $R 2>&1 >/dev/null | grep -vE "^#|^$" | awk -F, '{printf "%s=%s ", $3, $1}'; done; echo
-          done
-      - name: attribution
-        if: steps.machine.outputs.run
-        continue-on-error: true
-        run: |
-          PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); [ -z "$PERF" ] && PERF=perf
-          if ! $PERF stat -e cycles -- true 2>&1 | grep -q " cycles"; then echo "no PMU here"; exit 0; fi
-          for f in base noel; do for ec in mem_load_retired.l2_miss:211 mem_load_retired.fb_hit:10007 mem_load_retired.l1_miss:1009 cycles:200003; do
-            e=${ec%%:*}; c=${ec#*:}
-            JZ_BENCH_PASSES=10 $PERF record -q -e $e:pp -c $c -o "$RUNNER_TEMP/rec.data" -- node --perf-basic-prof --print-wasm-code --code-comments --print-wasm-code-function-index=93 bench/_lib/run-jz-host.mjs probe-ts/threescene-$f.wasm > "$RUNNER_TEMP/asm-rec-$f.txt" 2>&1
-            echo "== $f $e (period $c) by symbol+offset"
-            $PERF script -i "$RUNNER_TEMP/rec.data" -F sym,symoff 2>/dev/null | sort | uniq -c | sort -rn | head -40
-          done; done
+          node probe-ts/run.mjs 5 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-n8000.wasm jz:probe-ts/threescene-n6500.wasm jz:probe-ts/threescene-small.wasm wasi:probe-ts/threescene.rust.wasm wasi:probe-ts/tsn15500.rust.wasm wasi:probe-ts/tsmall.rust.wasm | tee "$RUNNER_TEMP/flags.log"
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
         with:
