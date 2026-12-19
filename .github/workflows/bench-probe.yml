@@ -109,7 +109,7 @@ jobs:
             if [ $k = jz ]; then R="bench/_lib/run-jz-host.mjs probe-ts/threescene-$n.wasm"; else R="bench/_lib/run-wasi.mjs probe-ts/threescene.$n.wasm"; fi
             echo "== $n"
             $PERF record -q -o "$RUNNER_TEMP/p-$n.data" -e "{$EVR}" -- node --perf-basic-prof $R >/dev/null 2>&1 || $PERF record -q -o "$RUNNER_TEMP/p-$n.data" -e cycles,instructions,mem_load_retired.l1_miss,mem_load_retired.l2_miss -- node --perf-basic-prof $R >/dev/null 2>&1
-            $PERF report -i "$RUNNER_TEMP/p-$n.data" --stdio --sort sym --percent-limit 2 2>/dev/null | grep -E "^# Samples|^# Event count|^ +[0-9]+\.[0-9]+%" | head -90
+            $PERF report -i "$RUNNER_TEMP/p-$n.data" --stdio --group --sort sym -g none --percent-limit 1.5 2>&1 | grep -v "^#" | grep -v "^$" | head -24 | cut -c1-260
           done
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
