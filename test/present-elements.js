@@ -54,14 +54,18 @@ export let run = (n) => {
   return s
 }`
 const FILL = 'for (let i = 0; i < n; i++) ps.push(mk(i))'
+// Instances read past their push: the array keeps its objects (one of fresh instances is carried
+// inline, its elements addresses with nothing to test: compile/analyze/struct-inline.js)
+const HELD = 'for (let i = 0; i < n; i++) { const p = mk(i); ps.push(p); at = p.r }'
 
 test('present elements: a loop over an array of objects answers as Node does, and its copy tests no element', () => {
   same(POINTS(FILL))
+  same(POINTS(HELD))
   if (onKernel()) return
-  const mine = copies(POINTS(FILL))
+  const mine = copies(POINTS(HELD))
   ok(mine.length > 0 && mine.every(c => c.tests === 0), `a copy leaves at the read's miss and tests no element (${mine.map(c => `${c.name}: ${c.tests}`).join(', ')})`)
   // the same program with a store of undefined the summary cannot rule out keeps the test of each element
-  const control = POINTS(FILL + '\n  if (n < 0) ps.push(undefined)')
+  const control = POINTS(HELD + '\n  if (n < 0) ps.push(undefined)')
   same(control)
   const theirs = copies(control)
   ok(theirs.length > 0 && theirs.every(c => c.tests > 0), `where undefined may be stored the copy tests each element (${theirs.map(c => `${c.name}: ${c.tests}`).join(', ')})`)
