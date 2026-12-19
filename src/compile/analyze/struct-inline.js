@@ -12,7 +12,7 @@
  *
  * @module compile/analyze/struct-inline
  */
-import { ASSIGN_OPS, walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
+import { ASSIGN_OPS, walkAst, refsName, some, REFS_IN_EXPR, REFS_THROUGH_ARROWS } from '../../ast.js'
 import { ctx } from '../../ctx.js'
 import { K, core, tagOf } from '../../summary/kind.js'
 import { forEachFunctionPlanRep, functionPlanRepField } from '../function-plan.js'
@@ -195,6 +195,29 @@ export function structInlinePass(programFacts) {
       }
     } })
     if (cursor.size) cursorsByFunc.set(sig, cursor)
+
+    // A cursor is its element's address, and a push that grows the array
+    // moves the cells: the array then reads them where they went, the cursor
+    // where they were, and a write through it is lost. So from a cursor's
+    // declaration to its last use no push may run onto an array of its
+    // schema, nor a call handed one (the callee may push): the rest of the
+    // declaring list up to the last statement naming it, or the whole loop
+    // whose head declares it.
+    const grows = (n, sid) => some(n, m => m[0] === '()' && (
+      Array.isArray(m[1]) && m[1][0] === '.' && m[1][2] === 'push' && arrName.get(m[1][1]) === sid ||
+      argsOf(m).some(a => typeof a === 'string' && arrName.get(a) === sid)), REFS_THROUGH_ARROWS)
+    if (cursor.size) walkAst(body, { enter: (node, parent, at) => {
+      if (node[0] === '=>') return false
+      if (node[0] !== 'let' && node[0] !== 'const') return
+      for (let i = 1; i < node.length; i++) {
+        const d = node[i], sid = Array.isArray(d) && d[0] === '=' ? cursor.get(d[1]) : null
+        if (sid == null || black.has(sid)) continue
+        let last = at
+        if (parent?.[0] === ';') for (let j = at + 1; j < parent.length; j++) if (refsName(parent[j], d[1], REFS_IN_EXPR)) last = j
+        const span = parent?.[0] === ';' ? parent.slice(at, last + 1) : [parent ?? node]
+        if (span.some(s => grows(s, sid))) black.add(sid)
+      }
+    } })
 
     // A `['[]', arrName, idx]` element read of a tracked array → its sid.
     const elemArrSid = (n) => {

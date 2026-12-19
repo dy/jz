@@ -141,6 +141,39 @@ export let main = () => {
   for (const optimize of levels('size', 'speed')) is(run(src, { optimize }).main(), truth, `main bit-matches JS (optimize:${optimize})`)
 })
 
+test('struct-inline: a cursor held across a push that moves the array sees the element', () => {
+  // A cursor is its element's address; a push past the capacity moves the cells
+  // (`b` allocates between, so the array cannot grow in place). A write through
+  // the cursor after the move was lost: 2101.5 where JS says 2142.5.
+  const GROW = (between, after) => `
+export let main = () => {
+  const a = [], b = []
+  for (let i = 0; i < 3; i++) a.push({ x: i * 1.5, y: 2 })
+  ${between}
+  ${after}
+}`
+  const MOVE = `for (let i = 0; i < 100; i++) { a.push({ x: i * 0.5, y: i }); b.push([i]) }`
+  const elig = (src) => { compile(src, { optimize: 'speed' }); return ctx.schema.inlineArray.size }
+  for (const [what, src] of [
+    ['write through the cursor', GROW(`const p = a[1]; ${MOVE}`, `p.x = 42.5; return a[1].x + p.y * 1000 + b.length`)],
+    ['read through the cursor', GROW(`const p = a[1]; ${MOVE}`, `a[1].x = 9.25; return p.x + a.length`)],
+    ['a call handed the array', `const grow = (a, n) => { for (let i = 0; i < n; i++) a.push({ x: i, y: 1 }) }
+export let main = () => { const a = [], b = []; a.push({ x: 1.5, y: 2 }); const p = a[0]
+  for (let i = 0; i < 50; i++) { grow(a, 2); b.push([i]) }
+  p.x = 7.5; return a[0].x * 1000 + a.length }`],
+    ['a loop head', GROW(`let s = 0; for (const p = a[1]; s < 100; s++) { a.push({ x: s, y: s }); b.push([s]); p.x += 1 }`, `return a[1].x`)],
+  ]) {
+    both(src)
+    is(elig(src), 0, `${what}: the schema stays plain`)
+  }
+  // A push before the cursor, or after its last use, moves nothing it reads.
+  const keep = GROW(`let s = 0
+  for (let i = 0; i < 100; i++) { a.push({ x: i * 0.5, y: i }); b.push([i]); const q = a[i]; q.y += 2; s += q.x }
+  const r = a[0]; s += r.y; ${MOVE}`, `return s + a[a.length - 1].x + a.length`)
+  both(keep)
+  is(elig(keep), 1, 'a cursor no push outlives keeps the carrier')
+})
+
 test('struct-inline: alias read after the replace store keeps JS identity (plain layout)', () => {
   // p observed AFTER ps[i] is replaced — JS: p still sees the OLD record.
   // The sweep's alias-liveness must refuse, keeping the boxed layout.
