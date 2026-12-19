@@ -9,7 +9,7 @@
  */
 import { LAYOUT } from '../../layout.js'
 import { VAL } from '../reps.js'
-import { findBodyStart, cloneIR, localsWritten } from '../ir.js'
+import { findBodyStart, shareFacts, cloneIR, localsWritten } from '../ir.js'
 import { walkAst } from '../ast.js'
 import { linear, memop, keyOf } from './address.js'
 import { readExit, readStep } from './vectorize/addr-model.js'
@@ -761,8 +761,6 @@ export function promoteGlobals(fn, globalTypes, fx) {
     const lName = `$_pg${localIdx++}`
     replacements.set(gName, { lName, type })
   }
-  // The copy holds what the global holds: the header facts follow it (optimize/licm.js).
-  const facts = (g, l) => { for (const s of [fn.presentArrays, fn.stableHeaderNames, fn.viewNames, fn.presentTyped]) if (s?.has(g)) s.add(l) }
   const swap = (n, names) => {
     if (!Array.isArray(n)) return
     if (n[0] === 'global.get' && names.has(n[1])) { n[0] = 'local.get'; n[1] = names.get(n[1]); return }
@@ -773,7 +771,7 @@ export function promoteGlobals(fn, globalTypes, fx) {
     // Inject local declarations for promoted globals, and their copies at the very start of the body
     for (const [, { lName, type }] of replacements) fn.splice(bodyStart, 0, ['local', lName, type])
     at = bodyStart + replacements.size
-    for (const [gName, { lName }] of replacements) { fn.splice(at++, 0, ['local.set', lName, ['global.get', gName]]); facts(gName, lName) }
+    for (const [gName, { lName }] of replacements) { fn.splice(at++, 0, ['local.set', lName, ['global.get', gName]]); shareFacts(fn, gName, lName) }
     const names = new Map([...replacements].map(([g, r]) => [g, r.lName]))
     for (let i = at; i < fn.length; i++) swap(fn[i], names)
   }
@@ -820,7 +818,7 @@ export function promoteGlobals(fn, globalTypes, fx) {
       const type = globalTypes?.get(g) || inferTypeFromContext(fn, g, bodyStart)
       if (!type) continue
       const l = `$_pg${localIdx++}`
-      decls.push(['local', l, type]); pre.push(['local.set', l, ['global.get', g]]); facts(g, l); names.set(g, l)
+      decls.push(['local', l, type]); pre.push(['local.set', l, ['global.get', g]]); shareFacts(fn, g, l); names.set(g, l)
     }
     for (let i = 1; i < loop.length; i++) swap(loop[i], names)
     return pre

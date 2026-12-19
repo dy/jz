@@ -65,6 +65,7 @@ import { plainNaN, conditional, boundOf, boxBits, constBits, pure, testedProduct
 import { mathKernel } from './effects.js'
 import { IR_FULL, kernelLoopIR } from '../growth.js'
 import { TOMB_NAN, atomNanHex, ATOM } from '../../layout.js'
+import { shareFacts } from '../ir.js'
 
 const isArr = Array.isArray
 const isLabel = s => typeof s === 'string' && s[0] === '$'
@@ -642,6 +643,9 @@ export function specializeLoops(fn, left = null) {
     // test fails at every entry where the local holds a box)
     const assumed = []
     for (const name of entering) if (computed.has(name) && types.get(name) === 'f64' && !known(name) && !boxes.has(name)) { assumed.push(name); if (!own.has(name)) own.set(name, name + tag) }
+    // (an own local holds what its name holds wherever the copy reads it: taken at the entry
+    // where the name enters live, else written by the copy before a read; its facts follow)
+    for (const [name, mine] of own) shareFacts(fn, name, mine)
     // a node of the copy → the node it copies; a node the region holds at two
     // places has two copies, and names no one place
     const twin = new Map(), times = new Map()

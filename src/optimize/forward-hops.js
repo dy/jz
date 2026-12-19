@@ -23,7 +23,10 @@
  * changed since, so a hop through them is one of `$poly`. The sets keep the
  * guards of `__ptr_offset_fwd` (an offset below 8 or past the memory is
  * answered as it is): a receiver that holds no array where the loop reads
- * none traps nowhere. The set before the loop tests in line and calls only
+ * none traps nowhere. A receiver the function never lets be missing
+ * (compile/emit-func.js `presentArrays`, which a loop copy's own local of it
+ * shares) holds an array ahead of every loop that reads it, and its set reads
+ * the forward word bare. The set before the loop tests in line and calls only
  * where the block moved; after a call that may move a block, a call more to
  * the chase is the cheap part.
  *
@@ -236,14 +239,23 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
   const raw = (root) => ['i32.wrap_i64', types.get(root) === 'f64' ? ['i64.reinterpret_f64', ['local.get', root]] : ['local.get', root]]
   // After a call that may move a block: the chase, guards and all.
   const resolve = (root) => ['call', FWD, raw(root)]
-  // Before a loop, entered as often as the code around it runs: the guards
-  // and the forward word in line (layout.js followForwardingWat), the chase
-  // called only where the block moved.
-  const enter = (root) => ['if', ['result', 'i32'],
-    ['i32.and', ['i32.ge_u', raw(root), ['i32.const', 8]], ['i64.le_u', ['i64.extend_i32_u', raw(root)], ['global.get', '$__heap_end64']]],
-    ['then', ['if', ['result', 'i32'], ['i32.eq', ['i32.load', ['i32.sub', raw(root), ['i32.const', 4]]], ['i32.const', -1]],
-      ['then', resolve(root)], ['else', raw(root)]]],
-    ['else', raw(root)]]
+  // Before a loop, entered as often as the code around it runs: the forward
+  // word in line (layout.js followForwardingWat), the chase called only where
+  // the block moved, and the guards where the receiver may hold no array there.
+  // A binding the function never lets be missing (compile/emit-func.js
+  // `presentArrays`) holds one ahead of every loop that reads it: its word is
+  // read bare, one test as each read of the loop made (a scan that stops within
+  // a few elements, entered once a pass of the loop around it, pays the set
+  // each pass: bench/quicksort's partition ran in 0.985 of its time on an M4
+  // without the guards).
+  const present = fn.presentArrays ?? null
+  const enter = (root) => {
+    const hop = ['if', ['result', 'i32'], ['i32.eq', ['i32.load', ['i32.sub', raw(root), ['i32.const', 4]]], ['i32.const', -1]],
+      ['then', resolve(root)], ['else', raw(root)]]
+    return present?.has(root) ? hop : ['if', ['result', 'i32'],
+      ['i32.and', ['i32.ge_u', raw(root), ['i32.const', 8]], ['i64.le_u', ['i64.extend_i32_u', raw(root)], ['global.get', '$__heap_end64']]],
+      ['then', hop], ['else', raw(root)]]
+  }
 
   /**
    * The walk, in evaluation order. `env`: what each local holds a copy of

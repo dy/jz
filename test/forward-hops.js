@@ -235,3 +235,46 @@ test('forward hops: a loop that stores by an index it cannot bound asks before t
   ok(numbered.length > 0, 'the store under a Number is there')
   for (const l of numbered) is(find(l, isHop).length, 0, `no hop inside ${l[1]}`)
 })
+
+// A partition over a plain array: the scans `while (a[i] < p) i++` stop within a few elements,
+// each entered once a pass of the loop around it, and the indices come off a stack array, so
+// each loop has a copy for indices that are integers (optimize/specialize.js). The array is
+// never missing where the function reads it (compile/emit-func.js `presentArrays`): its hop
+// is asked bare ahead of each scan, in each copy as in the loop as written: the bounds test a
+// receiver that may hold no array needs, paid each pass of the loop around, is the cost of the
+// set in so short a loop (bench/quicksort's partition, the same shape).
+test('forward hops: an array never missing is asked bare ahead of its loop, in every copy of the loop', () => {
+  const src = `const once = (n) => {
+    const a = []
+    let seed = 7
+    for (let k = 0; k < n; k++) { seed = (seed * 48271) % 2147483647; a.push(seed % 1000) }
+    const st = []
+    for (let k = 0; k < 64; k++) st.push(0)
+    let top = 0
+    st[top++] = 0; st[top++] = n - 1
+    while (top > 0) {
+      const hi = st[--top], lo = st[--top]
+      if (lo >= hi) continue
+      let i = lo, j = hi
+      const p = a[Math.floor((lo + hi) / 2)]
+      while (i <= j) {
+        while (a[i] < p) i++
+        while (a[j] > p) j--
+        if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j-- }
+      }
+      if (lo < j) { st[top++] = lo; st[top++] = j }
+      if (i < hi) { st[top++] = i; st[top++] = hi }
+    }
+    let s = 0
+    for (let k = 0; k < n; k++) s = (s * 31 + a[k]) % 1000003
+    return s
+  }
+  export let f = (n) => once(n) + ':' + once(n + 3)`
+  for (const n of [0, 1, 2, 9, 300]) agrees(src, `f(${n})`, [n])
+  if (onKernel()) return  // kernel WAT shape differs; the in-process leg owns shape checks
+  const find = (n, pred, out = []) => { if (Array.isArray(n)) { if (pred(n)) out.push(n); for (let i = 1; i < n.length; i++) find(n[i], pred, out) } return out }
+  const sets = find(parseWat(funcWat(wat(src, { optimize: 'speed' }), 'once')), n => n[0] === 'local.set' && /^\$__fh\d+$/.test(n[1]) &&
+    find(n[2], m => m[0] === 'i32.load').length > 0)
+  ok(sets.length >= 4, `the scans' hops are asked ahead of them (${sets.length})`)
+  for (const s of sets) is(find(s, m => m[0] === 'global.get' && m[1] === '$__heap_end64').length, 0, `${s[1]} asks bare`)
+})

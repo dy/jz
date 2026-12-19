@@ -104,6 +104,14 @@ export function findBodyStart(fn) {
   return fn.length
 }
 
+// The facts compile/emit-func.js stamps on a function's bindings, by local (optimize/licm.js,
+// optimize/forward-hops.js read them): a local that holds what `from` holds wherever it is
+// read (a global's copy, a loop copy's own local) holds them as well.
+const FACTS = ['presentArrays', 'stableHeaderNames', 'viewNames', 'presentTyped']
+export function shareFacts(fn, from, to) {
+  for (const k of FACTS) if (fn[k]?.has(from)) fn[k].add(to)
+}
+
 // What leaves for a label. A branch names its labels: `br`, `br_if` and the `br_on_*` forms
 // their first operand, `br_table` each label it lists. A `try_table`'s catch clause is a branch
 // too, to the label that is its last operand (`(catch $tag $l)`, `(catch_all $l)`), taken from
