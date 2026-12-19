@@ -3608,3 +3608,16 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 
 - **A case that moves on x64 while its hot loop's text is the base's is read by counting passes**: a counter before each copy of the loop (T/own/count-passes.mjs `<tree> <case.wat> <line>...`: a global incremented ahead of each listed WAT line, `main` run once) names the copy that runs; quicksort's changed copies ran no pass, and its 1.4% was the engine's code for the function. Diffing the copy that runs comes before calling a move the change's or the engine's.
 - **A fact stamped on a binding follows every local that holds the binding** (ir/control.js `shareFacts`): a loop copy's own local or a global's local copy that does not take the facts loses every rule that reads them, in the copies where the hot loop runs.
+
+## Branches of the st landing (2026-12-19)
+
+```
+          st       the landed commits (tests, comparisons as values, the listings). Deleted after the landing with probe/x/st1.
+          st2      the comparison fold's scratch tree, its changes moved into st. Deleted.
+```
+
+### Rules sharpened by this landing
+
+- **A fact keyed by a test's text is keyed after the test's own writes**: a part that reads a local the test writes saw another value; the key of such a part is nothing (optimize/settled-tests.js `peek`, its `skip`), not the text read after the write.
+- **Every map a walk carries is put back at a labelled block's end**: a new kind of fact added to the walk's state is added to `copy`, `killName`, `meet` and the block's `adopt` together, or it leaks past a branch.
+- **A fold that makes a constant inside an and, an or or an eqz settles the operator too**: a leaf folded alone leaves `(i32.and (i32.const 1) …)`, which the size tier's outliner then keeps as a shape of its own.
