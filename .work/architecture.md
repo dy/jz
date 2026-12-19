@@ -11085,6 +11085,37 @@ One commit on main since the eq record, the integrator's: `db0c8cc29`. Found whi
 
 - Run 50465007680 at `7dfcd873d` against 50449941921 at `8af28f33c` (Xeon 6975P): fannkuchredux 1.87 unchanged (jz 399.8 ms against 397.8), fannkuchredux-node-4 2.27 unchanged. The eq landing's M4 gains on the integrator's fannkuch kernels (fk-or 230.7 -> 209.5 ms) do not reach the held-out program on this processor. The other programs' jz times are flat; their ratios moved with V8's (cd 72.5 -> 66.2 ms, havlak 93.2 -> 77.5).
 
+## The wa landing: an array walk resolves its receiver as an element read does (2026-12-19)
+
+One commit on main since the ri record, an agent's (Opus 5.5, its brief T/msg/brief-wa.md, webaudio against JSC): `3289c2a44`.
+
+### What landed
+
+- **An array walk resolves its receiver through the array's forward word** (src/ir/arrays.js `arrayLoop`, the walk of findIndex, some, every, find, map, filter, forEach, reduce, flatMap, indexOf and `Math.min`/`max`/`hypot` of a spread): the receiver is an ARRAY (the walk reads it at an f64 stride), so its resolve is `fwdOffsetIR`'s one hop, the form a known array's element read takes, not the generic `__ptr_offset` (the tag against the growable kinds, the heap's bounds, then the header). A walk whose callback may move the block refreshes the receiver every step (`list.findIndex(e => key(e) > t)` over a list that grows), so it paid those tests per element. The size tier keeps the call.
+
+### What is measured
+
+- **The agent's figures** (M4): the automation-events `getValue` loop shape, 1e6 calls, 23.87 to 24.66 -> 21.14 ms (a hand-written loop 20.24 to 20.48; JSC 24.82, V8 50.53). webaudio against the base 0.954 (paired 7, load 2.7); jz/jsc 1.035 -> 1.020 (the before run at load 7.97 to 4.42, so weak), jz/bun 0.907 -> 0.916 (bun's own time moved). The eight cases whose bytes moved, paired 7 at load 4.0 to 5.2: webaudio 0.979, mapfilter 0.995, jessie 0.990, watr 0.996, decode-alac 0.990, decode-dsd 1.009 (alone 1.002), decode-qoa 1.002, decode-tta 0.985.
+- **x64** (`bench-probe.yml` run 50472762122, 5 paired rounds against `95c9471c7`; EPYC 9V74 / EPYC 9V45 / EPYC 9V74): webaudio 0.956 / 0.962 / 0.956; watr 0.990 / 0.996 / 1.008, mapfilter 0.999 / 0.979 / 1.001, jessie 0.998 / 1.008 / 0.993, decode-dsd 0.997 / 0.992 / 1.000, decode-qoa 1.001 / 0.998 / 1.001, decode-tta 1.002 / 1.007 / 0.996, decode-alac 1.001 / 1.012 / 1.000. jz/jsc after it: webaudio 1.115 / 1.037 / 1.074, decode-alac 1.152 / 1.107 / 1.158, jessie 1.216 / 1.306 / 1.206, watr 1.095 / 1.200 / 0.961. No Intel runner in the draw.
+- **Bytes against `3b918c844`**: 8 cases moved, the speed tier only, -5,093 in all (webaudio -1,205, watr -2,811, mapfilter -375, jessie -352, decode-dsd -120, decode-qoa -108, decode-tta -73, decode-alac -49); the size tier 0.
+
+### Checks
+
+- **Landing check against `95c9471c7`**: listings none moved, lint, audit, quick, quick at level 3 armed, the touched file (test/array-methods.js) under the sweep of levels and under WASI, bench bytes 115 cases moved 8 (speed 6,123,330 -> 6,118,237, size 0), 13.4 of 15 minutes at 12 processes, load 5 to 11.
+- **test:self**: 89 of 89 at `3289c2a44`.
+- **Receivers of every kind** (the integrator's differential against Node at levels 0, size, 2 and speed): `Math.max`/`min`/`hypot` of a spread of a Float64Array, a subarray, an Int32Array and an Array, and findIndex/indexOf through one parameter given all three, and a findIndex whose callback pushes onto the list it walks: every answer agrees on this tree and on its base.
+- **The agent's runs**: test:quick 1,366 of 1,366, `npm test` 8,302 passed and 2 skipped, listings none moved, test:self 89 of 89, at its head before the rebase.
+- **Pin** (test/array-methods.js, 'array callbacks: a refreshing walk resolves its receiver as an array read does'): a list that grows under `findIndex(e => at(e) > t)`, the callback still called, no `call $__ptr_offset` and no tag mask at levels 1 to 3, agreeing with Node; it fails on the base at level 1.
+
+### Found and not fixed (the agent's, largest first)
+
+- **A dynamic read re-resolves `_automationEvents` about four times a getValue**: getEventTime holds a dynamic-read fallback (`__dyn_get_expr_t_h`, which may run a getter), so its call counts as one that may move a block and forward-hops keeps a hop per iteration. The rule it proposes: a dynamic read of a name K runs no program code where the program defines no accessor named K.
+- **settled-tests reads `if` and not a `br_if`'s fall-through**: a condition chain re-tests `local.get $t` after `br_if (local.tee $t C)`; running the pass again at the end still removes tests (an order question; V8 likely removes these itself).
+- **A null-to-0 coercion twice** (`select(0, select(0, x, x == NULL), …)`) after getEventTime's call in the loop.
+- **`PeriodicWave.getBuiltIn`'s dynamic read `this._builtIn[type]`**, about 1,250 operators a call, once a block per oscillator (`__dyn_get_t_h` 1.7% of the paid operators).
+- **Two NaN-canonicalizing selects a sample on the oscillator's phase**: the ToInt32 idiom ignores the NaN's payload, which nan-canon does not see (about 0.5%).
+- **`__arr_prop` after a findIndex miss** (`arr[-1]`, about 0.5 a getValue): the program has named array properties elsewhere.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

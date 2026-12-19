@@ -3652,3 +3652,14 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ### Rules sharpened by this landing
 
 - **An element's address is valid while its array does not move**: any reference into inline cells (a cursor today; receivers, parameters and module-level carriers in the object-inlining work) must not be live across a push onto an array of its schema, or a call that may push onto one.
+
+## Branches of the wa landing (2026-12-19)
+
+```
+          wa       the agent's commit, rebased on 95c9471c7. Deleted after the landing with probe/x/wa1.
+          wa0      its base (3b918c844, detached). Removed after the landing.
+```
+
+### Rules sharpened by this landing
+
+- **A receiver known to be an ARRAY resolves through its forward word alone** wherever it is read at an f64 stride: the generic `__ptr_offset` asks what the kind already says.
