@@ -90,69 +90,31 @@ jobs:
           git worktree add "$RUNNER_TEMP/jz-base" "$BASE"
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/jz-base/node_modules"
           echo "JZ_BASE_ROOT=$RUNNER_TEMP/jz-base" >> "$GITHUB_ENV"
-      - uses: oven-sh/setup-bun@v2
-        if: steps.machine.outputs.run
-      - name: install JavaScriptCore
+      - name: variant rounds
         if: steps.machine.outputs.run
         run: |
-          npx --yes jsvu --engines=javascriptcore --os=linux64
-          echo "$HOME/.jsvu/bin" >> "$GITHUB_PATH"
-      - uses: mlugg/setup-zig@v2
+          node probe-ts/run.mjs 9 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-nofwd.wasm jz:probe-ts/threescene-nosimd.wasm wasi:probe-ts/threescene.rust.wasm wasi:probe-ts/threescene.c.wasm | tee "$RUNNER_TEMP/flags.log"
+      - name: counters
         if: steps.machine.outputs.run
-        with:
-          version: 0.17.1
-      # the bench workflow's rustc (bench.yml pins the same release)
-      - run: rustup toolchain install 1.100.0 --profile minimal --target wasm32-wasip1 && rustup default 1.100.0 && rustc --version
-        if: steps.machine.outputs.run
-      - run: npm install --ignore-scripts --no-save assemblyscript@~0.28.0 binaryen
-        if: steps.machine.outputs.run
-      # nish's lanes, when asked for (bench.yml installs the same release and sysroot)
-      - name: install nish
-        if: ${{ steps.machine.outputs.run && contains(inputs.targets, 'nish') }}
+        continue-on-error: true
         run: |
-          sudo apt-get update && sudo apt-get install -y clang lld
-          sh scripts/install-nish.sh "$RUNNER_TEMP/nish" >> "$GITHUB_ENV"
-      - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || sudo apt-get install -y -q linux-tools-generic linux-tools-azure >/dev/null 2>&1 || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 || true
+          PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); [ -z "$PERF" ] && PERF=perf
+          $PERF list 2>/dev/null | grep -ciE "ld_blocks|machine_clears|mem_load_retired" || true
+          EV=cycles,instructions,ld_blocks.store_forward,ld_blocks_partial.address_alias,machine_clears.memory_ordering,machine_clears.count,resource_stalls.sb,mem_load_retired.l1_miss,mem_load_retired.l2_miss,mem_load_retired.l3_miss
+          for f in base nofwd; do echo "== jz $f"; $PERF stat -e $EV node bench/_lib/run-jz-host.mjs probe-ts/threescene-$f.wasm 2>&1 | tail -18; done
+          for f in rust c; do echo "== $f"; $PERF stat -e $EV node bench/_lib/run-wasi.mjs probe-ts/threescene.$f.wasm 2>&1 | tail -18; done
+      - name: machine code of run
         if: steps.machine.outputs.run
-      - name: probe rounds
-        if: steps.machine.outputs.run
-        env:
-          CASES: ${{ inputs.cases }}
-          REPEATS: ${{ inputs.repeats }}
-          TARGETS: ${{ inputs.targets }}
+        continue-on-error: true
         run: |
-          [ -n "$JZ_BASE_ROOT" ] && TARGETS=$(printf '%s' "$TARGETS" | sed -E 's/(^|,)jz(,|$)/\1jz,jz-base\2/')
-          node bench/bench.mjs --cases="$CASES" --targets="$TARGETS" --paired="$REPEATS" --json="$RUNNER_TEMP/probe.json"
-      # The same built modules under other node flags: how much of a case's
-      # ratio is the engine's tiering (--no-liftoff, --v8-pool-size) and not code.
-      - name: flag rounds
-        if: ${{ steps.machine.outputs.run && inputs.node_flags != '' }}
-        env:
-          CASES: ${{ inputs.cases }}
-          REPEATS: ${{ inputs.repeats }}
-          FLAGS: ${{ inputs.node_flags }}
-        run: |
-          cat > "$RUNNER_TEMP/flags.mjs" <<'JS'
-          import { execFileSync } from 'node:child_process'
-          import { join } from 'node:path'
-          const [cases, rounds, sets] = [process.env.CASES.split(','), +process.env.REPEATS * 2, process.env.FLAGS.split(';')]
-          const med = a => [...a].sort((x, y) => x - y)[a.length >> 1]
-          // a runner prints one line a pass (bench/_lib/passes.js): the last is the counted one
-          const time = (flags, args) => +[...execFileSync('node', [...flags, ...args], { encoding: 'utf8', maxBuffer: 1 << 26 }).matchAll(/median_us=([\d.]+)/g)].at(-1)[1]
-          for (const id of cases) {
-            const lanes = { jz: ['bench/_lib/run-jz-host.mjs', join(process.env.JZ_BENCH_BUILD_DIR, id, `${id}-host.wasm`)], v8: ['bench/_lib/run-v8.mjs', `bench/${id}/${id}.js`] }
-            const runs = sets.map(set => ({ set: set || '(default)', flags: set.split(' ').filter(Boolean), jz: [], v8: [] }))
-            for (let r = 0; r < rounds; r++) for (const run of r % 2 ? [...runs].reverse() : runs)
-              for (const lane of r % 2 ? ['v8', 'jz'] : ['jz', 'v8']) run[lane].push(time(run.flags, lanes[lane]))
-            for (const run of runs) console.log(`${id} ${run.set.padEnd(24)} jz ${med(run.jz).toFixed(0).padStart(7)} µs  v8 ${med(run.v8).toFixed(0).padStart(7)} µs  jz/v8 ${med(run.jz.map((t, i) => t / run.v8[i])).toFixed(3)}  jz/jz-default ${(med(run.jz) / med(runs[0].jz)).toFixed(3)}  [jz ${run.jz.join(' ')}] [v8 ${run.v8.join(' ')}]`)
-          }
-          JS
-          node "$RUNNER_TEMP/flags.mjs" | tee "$RUNNER_TEMP/flags.log"
+          for f in base nofwd; do node --print-wasm-code --code-comments --print-wasm-code-function-index=93 bench/_lib/run-jz-host.mjs probe-ts/threescene-$f.wasm > "$RUNNER_TEMP/asm-$f.txt" 2>&1 || true; wc -l "$RUNNER_TEMP/asm-$f.txt"; done
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
         with:
           name: bench-probe-${{ matrix.machine }}
           path: |
-            ${{ runner.temp }}/probe.json
             ${{ runner.temp }}/flags.log
+            ${{ runner.temp }}/asm-*.txt
           if-no-files-found: error
