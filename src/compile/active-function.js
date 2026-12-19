@@ -211,7 +211,9 @@ export function publishLoopRewinds(ctx, name) {
     const tag = RAW_TAG[rep.ptrKind]
     const aux = rep.ptrAux ?? (rep.ptrKind === 'object' ? rep.schemaId : rep.ptrKind === 'closure' ? ctx.func.closureAux?.get(nm) ?? null : rep.ptrKind === 'typed' ? null : 0)
     if (tag == null || aux == null) return
-    raw.push([`$${nm}`, tag, aux])
+    // a local of a schema an array carries inline may name an element of one (analyze/struct-inline.js),
+    // its cells inside the array's, no header before them to read: a loop it is live at does not compact
+    raw.push([`$${nm}`, tag, aux, rep.ptrKind === 'object' && !!ctx.schema.inlineArray?.has(aux)])
   }
   const cells = []
   for (const [nm, cell] of ctx.func.boxed ?? []) cells.push([`$${cell}`, ctx.func.cellTypes?.has(nm) ? 0 : 1])

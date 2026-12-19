@@ -150,7 +150,7 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
     // the raw addresses by kind among the i32 locals, a specialized path's
     // copy of a local (`$x.f0`, optimize/specialize.js) by the local's kind;
     // and the cells of the bindings closures share, each with whether it holds a value
-    const rawKind = new Map(own.raw.map(([name, tag, aux]) => [name, [tag, aux]]))
+    const rawKind = new Map(own.raw.map(([name, tag, aux, elem]) => [name, [tag, aux, elem]]))
     const cellKind = new Map(own.cells ?? [])
     const raws = [], cells = []
     for (const h of fn) {
@@ -267,7 +267,10 @@ export function insertLoopCompacts(funcs, owners, { shared, memoryMax, globals, 
         if (!Array.isArray(n)) continue
         const loopNode = n[0] === 'loop' && own.labels.has(written(n[1])) ? n
           : n[0] === 'block' && Array.isArray(n[2]) && n[2][0] === 'loop' && own.labels.has(written(n[2][1])) ? n[2] : null
-        if (loopNode !== null && !done.has(loopNode) && !quietLoops?.has(loopNode)) {
+        // a local that may name an element of an array carrying its schema inline, live at the loop, has
+        // no header for the walk to read (publishLoopRewinds): the loop does not compact
+        if (loopNode !== null && !done.has(loopNode) && !quietLoops?.has(loopNode)
+          && !raws.some(([name, , , elem]) => elem && (liveAt.get(loopNode) ?? all).has(name))) {
           done.add(loopNode)
           const win = `$__g_win${id}`
           windows.push(win.slice(1))

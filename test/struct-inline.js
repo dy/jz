@@ -1002,3 +1002,30 @@ export let main = (n) => {
   is(recordsCarried(ctor), '', 'a constructor pushing onto the array it is pushed into: the array stays plain')
   agreesAll('constructor pushes', ctor, [['main', [6]]])
 })
+
+// A compacting loop's roots are read as headered blocks; a local of a schema an
+// array carries inline may name an element inside the array instead, so a loop
+// it is live at does not compact (compile/active-function.js publishLoopRewinds).
+test('struct-inline records: a loop an element reference is live at does not compact', () => {
+  const src = `class P {
+  constructor(x) { this.x = x; this.y = 0; this.tag = 'p' + x }
+  fill(n) {
+    const out = []
+    for (let k = 0; k < n; k++) { out.push({ v: k, w: [k, this.x] }); this.y += k }
+    return out.length + out[n - 1].w[1]
+  }
+}
+export function run(n) {
+  const ps = []
+  for (let i = 0; i < 4; i++) ps.push(new P(i))
+  let s = 0
+  for (let i = 0; i < 4; i++) s += ps[i].fill(n)
+  return s + ps[1].y + ps[3].y + ps[2].tag.length
+}`
+  ok(recordsCarried(src).split(';').includes('x,y,tag'), 'Array<P> carried inline')
+  agreesAll('element receiver at an allocating loop', src, [['run', [3000]]])
+  for (const optimize of [2, 3]) {
+    const wat = compile(src, { wat: true, optimize })
+    ok(!/call \$__gc_mark \(i64\.reinterpret_f64 \(call \$__mkptr \(i32\.const \d+\) \(i32\.const \d+\) \(local\.get \$\S+\)\)\)\)/.test(wat.replace(/\s+/g, ' ').replace(/ \)/g, ')')), `no element address marked as a root (optimize:${optimize})`)
+  }
+})
