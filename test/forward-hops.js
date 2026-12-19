@@ -165,6 +165,39 @@ test('forward hops: a receiver asks once between calls that may move its block',
   for (const optimize of levels(2, 'speed', 'size')) is(jz(src, { optimize }).exports.f(40), want, `f(40) at ${optimize}`)
 })
 
+// A walk calling a field read over records of several shapes: a shape outside the known ones
+// reads by the key's hash (`__dyn_get_expr_t_h`), whose only store is a built string's hash cell
+// (`__str_hash`, a memo of code units that never change), which moves no block. The walk asks
+// for its list's hop once, before the loop, where it asked at every element.
+test('forward hops: a walk calling a dynamic read asks before the loop', () => {
+  const src = `const isHold = (e) => e.type === 'hold'
+    const isRamp = (e) => e.type === 'ramp'
+    const timeOf = (e) => { if (isHold(e)) return e.cancelTime; if (isRamp(e)) return e.endTime; return e.startTime }
+    class List {
+      constructor() { this.events = [] }
+      add(e) { this.events.push(e) }
+      find(t) { return this.events.findIndex((e) => timeOf(e) > t) }
+    }
+    const list = new List()
+    export let f = (n) => {
+      for (let k = 0; k < n; k++) list.add(k % 3 === 0 ? { type: 'ramp', endTime: k, value: 1, insertTime: 0 } : k % 3 === 1 ? { type: 'set', startTime: k, value: 2 } : { type: 'hold', cancelTime: k })
+      let s = 0
+      for (let t = 0; t < n; t++) s += list.find(t + 0.5)
+      return s
+    }`
+  agrees(src, 'the walk over three shapes', [20])
+  if (onKernel()) return  // kernel WAT shape differs; the in-process leg owns shape checks
+  const isHop = n => n[0] === 'if' && Array.isArray(n[2]) && n[2][0] === 'i32.eq' && Array.isArray(n[2][1]) && n[2][1][0] === 'i32.load' &&
+    Array.isArray(n[2][2]) && n[2][2][0] === 'i32.const' && Number(n[2][2][1]) === -1
+  const find = (n, pred, out = []) => { if (Array.isArray(n)) { if (pred(n)) out.push(n); for (let i = 1; i < n.length; i++) find(n[i], pred, out) } return out }
+  for (const optimize of levels(2, 3, 'speed')) {
+    const walks = find(parseWat(wat(src, { optimize })), n => n[0] === 'loop' && find(n.slice(1), m => m[0] === 'loop').length === 0 &&
+      find(n.slice(1), m => m[0] === 'call' && m[1] === '$__dyn_get_expr_t_h').length > 0)
+    ok(walks.length > 0, `the walk keeps its dynamic read at ${optimize}`)
+    for (const l of walks) is(find(l, isHop).length, 0, `no hop inside the walk at ${optimize}`)
+  }
+})
+
 // A store past the length takes the growing store, which hands its receiver back to the
 // binding (module/array.js `__arr_set_idx_ptr`; `$t = __arr_set_idx_ptr($t, i, v)`, then
 // `$a = $t`). The binding names the array it named, so the loop asks for its hop once and

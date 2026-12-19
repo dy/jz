@@ -69,6 +69,7 @@ export const HELPERS = [
   ['$__to_num', 'fresh', 'a conversion, which may allocate a string it parses and no more'],
   ['$__durable_arr_snap', 'log', 'records an array in the durable log and marks the bitmap the reset owns'],
   ['$__esc_*', 'log', 'an escape\'s lowering writes the flag and the log made as the module starts'],
+  ['$__str_hash', 'log', 'writes only a built string\'s hash cell, a memo of code units that never change, which every reader computes where it reads 0'],
   ['$__root', 'log', 'writes the roots\' log made as the module starts'],
   ['$__throw_*', 'throw', 'throws the runtime\'s error'],
 ]

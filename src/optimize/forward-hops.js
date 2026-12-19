@@ -49,7 +49,8 @@
  *
  * A call may move a block where it may write a header word (optimize/effects.js
  * `header`: the allocator moves the heap's top, a throw never comes back, an
- * escape's lowering writes its log, none moves a block).
+ * escape's lowering writes its log, a string's hash fills its memo cell, none
+ * moves a block).
  *
  * @module optimize/forward-hops
  */
