@@ -14,7 +14,7 @@
   "seq/typed@param/dot/speed": {"ops":32},
   "seq/typed@param/prefix/2": {"ops":256},
   "seq/typed@param/gather/2": {"ops":1792},
-  "seq/typed@param/gather/speed": {"ops":1088},
+  "seq/typed@param/gather/speed": {"ops":608},
   "seq/typed@param/mask/speed": {"ops":256},
   "seq/typed@field/dot/2": {"ops":128},
   "seq/typed@field/dot/speed": {"ops":32},
