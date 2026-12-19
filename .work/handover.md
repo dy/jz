@@ -3674,3 +3674,18 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ### Rules sharpened by this landing
 
 - **A reference into inline cells is any value the walk follows**: a parameter is decided by every use the program makes of it, program-wide, and a value the walk cannot follow poisons its schema.
+
+## Branches of the im landing (2026-12-19)
+
+```
+          im       the seven commits, pushed to main as they stand. Delete after the battery with probe/x/im, probe/x/hd2, probe/x/f1-nest, probe/x/hd-fold.
+          hd2      the stack but its last commit. Remove after the battery.
+          f1       the stack's first three commits. Remove after the battery.
+          hd       an earlier form of the head tests (`ef86df5c6`), superseded. Remove after the battery.
+          wa       the comparison sinks, uncommitted on `ba8491b1e`: parked (about 0.6% on the M4). Keep until it is taken up or dropped.
+```
+
+### Rules sharpened by this landing
+
+- **A loop's entry is named where its statements are emitted**: a `while` reads the declaration before it as a `for` reads its head, so no fold waits for a constant a later pass propagates.
+- **A store through a cursor that read the element is untested** where nothing between can shrink the array or move the index: presence proved once is presence at the store.
