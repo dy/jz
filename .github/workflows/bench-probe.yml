@@ -93,7 +93,8 @@ jobs:
       - name: variant rounds
         if: steps.machine.outputs.run
         run: |
-          node probe-ts/run.mjs 5 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-nofwd.wasm wasi:probe-ts/threescene.rust.wasm wasi:probe-ts/threescene.c.wasm | tee "$RUNNER_TEMP/flags.log"
+          node probe-ts/run.mjs 5 jz:probe-ts/threescene-base.wasm jz:probe-ts/threescene-split.wasm wasi:probe-ts/threescene.rust.wasm wasi:probe-ts/threescene.c.wasm | tee "$RUNNER_TEMP/flags.log"
+          node probe-ts/run.mjs 5 jz:probe-ts/threescene-small.wasm wasi:probe-ts/tsmall.rust.wasm wasi:probe-ts/tsmall.c.wasm | tee -a "$RUNNER_TEMP/flags.log"
       - name: counters
         if: steps.machine.outputs.run
         continue-on-error: true
@@ -104,12 +105,13 @@ jobs:
           PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); [ -z "$PERF" ] && PERF=perf
           if ! $PERF stat -e cycles -- true 2>&1 | grep -q " cycles"; then echo "no PMU here"; exit 0; fi
           EV=cycles,instructions,branch-misses,mem_load_retired.l1_miss,mem_load_retired.l2_miss,mem_load_retired.fb_hit,memory_activity.stalls_l1d_miss,memory_activity.stalls_l2_miss,cycle_activity.stalls_total,exe_activity.bound_on_loads,exe_activity.bound_on_stores,resource_stalls.sb,ld_blocks.store_forward,ld_blocks.address_alias,machine_clears.memory_ordering,dtlb_load_misses.walk_completed,dtlb_store_misses.walk_completed,exe_activity.1_ports_util,exe_activity.2_ports_util
-          for t in jz:base jz:nofwd wasi:rust wasi:c; do
+          EV2="l2_rqsts.all_rfo l2_rqsts.rfo_miss l2_rqsts.demand_data_rd_miss l2_rqsts.all_hwpf l2_rqsts.hwpf_miss l2_lines_in.all l2_lines_out.useless_hwpf offcore_requests.demand_rfo"
+          for t in jz:threescene-base jz:threescene-split wasi:threescene.rust jz:threescene-small wasi:tsmall.rust; do
             k=${t%%:*}; n=${t#*:}
-            if [ $k = jz ]; then R="bench/_lib/run-jz-host.mjs probe-ts/threescene-$n.wasm"; else R="bench/_lib/run-wasi.mjs probe-ts/threescene.$n.wasm"; fi
+            if [ $k = jz ]; then R="bench/_lib/run-jz-host.mjs probe-ts/$n.wasm"; else R="bench/_lib/run-wasi.mjs probe-ts/$n.wasm"; fi
             echo "== $n (40 passes)"
             JZ_BENCH_PASSES=40 $PERF stat -x, -e $EV -- node $R 2>&1 >/dev/null | grep -vE "^#|^$" | awk -F, '{printf "%s=%s ", $3, $1} END {print ""}'
-            JZ_BENCH_PASSES=40 $PERF stat --topdown -- node $R 2>&1 >/dev/null | grep -vE "^$" | tail -8
+            for e in $EV2; do JZ_BENCH_PASSES=40 $PERF stat -x, -e $e -- node $R 2>&1 >/dev/null | grep -vE "^#|^$" | awk -F, '{printf "%s=%s ", $3, $1}'; done; echo
           done
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.machine.outputs.run }}
