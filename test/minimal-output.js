@@ -1228,6 +1228,34 @@ test('minimal: a settled test goes', () => {
   is(count([mine, shared, shared]), 3, 'a node two parents share stays')
 })
 
+// An arm knows its test's answer (optimize/settled-tests.js): a callee inlined
+// under its caller's test of a value asks it again.
+test('minimal: an arm knows its test\'s answer', () => {
+  if (skip) return
+  const src = `const div = (x, k) => k === 0 ? 0 : x / k
+    export let f = (n) => { const a = new Float64Array(n); for (let i = 0; i < n; i++) a[i] = (i % 3) - 1; let s = 0; for (let i = 0; i < n; i++) { const k = a[i]; if (k) s += div(i, k) } return s }`
+  for (const optimize of levels(0, 2, 'size')) { const m = jzWat(src, { optimize }); for (const n of [0, 1, 5, 40]) is(m.fresh().exports.f(n), oracle(src).f(n), `O${optimize}, n=${n}`) }
+  const asks = (settledTests) => (funcWat(compile(src, { optimize: { level: 'speed', watr: false, settledTests }, wat: true }), 'f').match(/\(f64\.eq \(local\.get \$\S+\) \(f64\.const 0\)\)/g) || []).length
+  ok(asks(false) > 0 && asks(true) === 0, 'the callee\'s `k === 0` goes under the caller\'s `if (k)`')
+  const drop = (body) => { const fn = ['func', '$f', ['local', '$x', 'f64'], ['local', '$c', 'i32'], ['local', '$d', 'i32'], ['local', '$t', 'i32'], ...body]; dropSettledTests(fn); return JSON.stringify(fn) }
+  const get = (name) => ['local.get', name], call = (name) => ['call', name]
+  const ask = (test) => ['if', test, ['then', call('$A')], ['else', call('$B')]]
+  const arms = (body) => { const s = drop(body); return (s.includes('"$A"') ? 'A' : '') + (s.includes('"$B"') ? 'B' : '') }
+  is(arms([['if', get('$c'), ['then', ask(get('$c'))]]]), 'A', 'held in then')
+  is(arms([['if', get('$c'), ['then', ['nop']], ['else', ask(get('$c'))]]]), 'B', 'failed in else')
+  is(arms([['if', ['i32.and', get('$c'), get('$d')], ['then', ask(get('$d'))]]]), 'A', 'each part of an and held')
+  is(arms([['if', ['i32.or', get('$c'), get('$d')], ['then', ['nop']], ['else', ask(get('$d'))]]]), 'B', 'each part of an or failed')
+  is(arms([['if', ['i32.eqz', get('$c')], ['then', ask(get('$c'))]]]), 'B', 'eqz the other answer')
+  const k = get('$x'), zero = ['f64.const', 0]
+  is(arms([['if', ['i32.and', ['f64.ne', k, zero], ['f64.eq', k, k]], ['then', ask(['f64.eq', k, zero])]]]), 'B', 'ne the other of eq')
+  is(arms([['if', ['i32.and', get('$c'), get('$d')], ['then', ['nop']], ['else', ask(get('$c'))]]]), 'AB', 'an and that failed settles no part')
+  is(arms([['if', get('$c'), ['then', ['local.set', '$c', call('$g')], ask(get('$c'))]]]), 'AB', 'a write ends it')
+  is(arms([['block', '$b', ['if', get('$c'), ['then', call('$p')], ['else', ['br', '$b']]]], ask(get('$c'))]), 'AB', 'a branch past a block brings the other answer')
+  is(arms([['if', ['i32.and', get('$t'), ['i32.eqz', ['local.tee', '$t', get('$d')]]], ['then', ask(get('$d'))]]]), 'B', 'a read before the test\'s own write says nothing')
+  ok(drop([['if', ['result', 'f64'], get('$c'), ['then', ['if', ['result', 'f64'], get('$c'), ['then', ['f64.const', 1]], ['else', ['f64.const', 2]]]], ['else', ['f64.const', 3]]]])
+    .includes('["block",["result","f64"],["f64.const",1]]'), 'the arm taken in a block of the if\'s type')
+})
+
 // `m.get(k) || 0` of a Map of Numbers is a Number though the read may miss (the
 // summary drops what the test discards, kind/val-type-of.js): the sum it enters
 // converts nothing, nor does `|| 0` let a miss through (ir/coerce.js
