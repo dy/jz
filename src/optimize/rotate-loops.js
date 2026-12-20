@@ -16,7 +16,9 @@
  * (a `local.tee` recurrence, a call). The condition is duplicated in the
  * text alone (guard and back edge), a small size-for-speed trade: speed tier.
  *
- * Skipped: a loop with a v128 instruction (register-tight already), a
+ * Skipped: a vector kernel (an innermost loop with a v128 instruction,
+ * register-tight already; a loop around one is a scalar loop like any other,
+ * whatever lanes it sets up or reduces beside the kernel), a
  * body that branches to $loop (a `continue` without a step lands on the
  * loop label, which after rotation sits before the back-edge test), and a
  * body that dispatches (an if-else chain of three arms or more, a br_table).
@@ -49,6 +51,11 @@ export function rotateLoops(f) {
   const only = (n) => T.a[n] !== NONE && T.next[T.a[n]] === NONE ? T.a[n] : NONE
   const children = (n) => { const out = []; for (let c = T.a[n]; c !== NONE; c = T.next[c]) out.push(c); return out }
   const detach = (id) => { T.next[id] = NONE; return id }
+  const hasLoop = (id) => {
+    if (T.op[id] === O.LOOP) return true
+    for (let c = T.a[id]; c !== NONE; c = T.next[c]) if (T.op[c] >= 0 && hasLoop(c)) return true
+    return false
+  }
   const mk = (op, ...kids) => { const n = node(op); for (const k of kids) push(n, detach(k)); return n }
   // The negation, folded to one compare where the op has one (the back edge stays one fused compare-and-branch).
   const negate = (c) => {
@@ -178,7 +185,7 @@ export function rotateLoops(f) {
     if (!(T.op[tail] === O.BR && tk.length === 1 && T.op[tk[0]] === OP_STR && T.sym[tk[0]] === loopLabel)) return NONE
     const inner = bodyKids.slice(1, -1)
     if (inner.some((s) => targetsLabel(s, loopLabel))) return NONE   // continue to the loop top
-    if (hasV128(head) || inner.some(hasV128)) return NONE            // vectorized: leave tight
+    if (!inner.some(hasLoop) && (hasV128(head) || inner.some(hasV128))) return NONE   // a vector kernel: leave tight
     if (dispatches(inner)) return NONE                               // a dispatch: the top test keeps one taken branch
     const cond = hk[1]
     return mk(O.BLOCK, sym(blockLabel), ...preamble,

@@ -34,6 +34,45 @@ test('rotateLoops: speed tier rotates a scan loop to a fused conditional back-ed
   ok(ctl.fused === 0 && ctl.plain >= 1, 'control (rotateLoops off): top-test keeps unconditional br back-edge')
 })
 
+test('rotateLoops: a loop around a vector kernel rotates, the kernel stays', () => {
+  // A running sum refreshed from its ring once a lap (a moving average's drift bound): the
+  // refresh is lifted to lanes, in an arm the loop around it takes one round in sixteen. That
+  // loop is a scalar loop like any other; left with its test at the top for the lanes inside
+  // it, the passes that ask a bottom test (the ring's laps, optimize/ring-laps.js) passed it by.
+  const src = `const x = new Float64Array(4096), ring = new Float64Array(16)
+    export const init = () => { for (let i = 0; i < 4096; i++) x[i] = (i % 7) * 0.5 - 1 }
+    export const run = (n) => {
+      let s = 0, p = 0
+      for (let i = 0; i < n; i++) {
+        s += x[i] - ring[p]; ring[p] = x[i]; x[i] = s
+        if (++p === 16) { p = 0; s = 0; for (let j = 0; j < 16; j++) s += ring[j] }
+      }
+      return s
+    }`
+  const lanes = (n) => { let v = false; walk(n, m => { if (typeof m[0] === 'string' && /^(v128|f64x2)\./.test(m[0])) v = true }); return v }
+  const shape = (opt) => {
+    const f = findFunc(parse(src, { ...opt, watr: false }), '$run'), loops = []
+    walk(f, n => { if (n[0] === 'loop' && typeof n[1] === 'string') loops.push(n) })
+    // a loop holding another loop that holds lanes, and the loops with lanes and no loop inside
+    const inner = (l) => loops.filter(m => m !== l && (() => { let has = false; walk(l, k => { if (k === m) has = true }); return has })())
+    const edges = (l) => { let fused = 0, plain = 0; walk(l, n => { if (n[1] === l[1]) { if (n[0] === 'br_if') fused++; if (n[0] === 'br') plain++ } }); return { fused, plain } }
+    return {
+      around: loops.filter(l => inner(l).some(lanes)).map(edges),
+      kernels: loops.filter(l => lanes(l) && !inner(l).length).map(edges),
+    }
+  }
+  const rot = shape({ level: 'speed' }), ctl = shape({ level: 'speed', rotateLoops: false })
+  ok(rot.kernels.length >= 1, 'the refresh is lifted to lanes')
+  ok(rot.around.length >= 1 && rot.around.every(e => e.fused >= 1 && e.plain === 0), `the loop around the lanes tests at its back edge: ${JSON.stringify(rot.around)}`)
+  ok(rot.kernels.every((e, i) => e.fused === ctl.kernels[i].fused && e.plain === ctl.kernels[i].plain), 'the kernel is as it was without the rotation')
+  ok(ctl.around.some(e => e.plain >= 1), 'control (rotateLoops off): the loop around keeps its test at the top')
+  for (const optimize of [{ level: 'speed' }, { level: 'speed', rotateLoops: false }]) {
+    const host = oracle(src), mod = run(src, { optimize })
+    host.init(); mod.init()
+    for (const n of [0, 1, 15, 16, 17, 1000, 4096]) is(mod.run(n), host.run(n), `run(${n})`)
+  }
+})
+
 test('rotateLoops: semantics preserved across continue / break / nested / match-scan', () => {
   // Rotation duplicates the loop condition (guard + back-edge), keeps eval order, and
   // must NOT rotate a while-continue with no step (continue → loop label, no $cont block).
