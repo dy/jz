@@ -2812,3 +2812,29 @@ test('integral loops: a ring\'s cursor is a word of the copy, its step a compare
   const hot = ringLoops('a tap behind the cursor').filter(l => !FLOAT_REM.test(l))
   ok(hot.some(l => /i32\.lt_u/.test(l)), 'the step compares before it divides')
 })
+
+// A read that misses is no Number, and a sum of it none: a name stepped by such a sum is NaN from
+// that round on as written, where a word of the copy would step by nothing. The copy takes a step
+// by what is a Number whatever the read finds (a field under a mask, a shift), or by an element its
+// guard holds present; `skip` ends as written where a word that stopped stepping would not end at all.
+test('integral loops: a name stepped by a sum of an element that may miss is no word of the copy', () => {
+  const src = `
+    const cnt = new Uint8Array(40), runs = new Uint8Array(16)
+    for (let i = 0; i < 40; i++) cnt[i] = i % 5
+    for (let i = 0; i < 16; i++) runs[i] = i % 3
+    export let named = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const m = cnt[row] * 2 + 1; s += m } return s }
+    export let summed = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { s += cnt[row] * 2 + 1 } return s }
+    export let moving = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const m = cnt[row + c] * 2 + 1; s += m; cnt[c] = m & 7 } return s }
+    export let either = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { s += c & 1 ? cnt[row] + 1 : 2 } return s }
+    export let skip = (row, n) => { let pos = row, k = 0, t = 0; while (k < n && t < 64) { pos += runs[k] + 1; k += runs[pos] + 1; t++ } return pos + k * 1000 + t * 1e6 }
+    export let field = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { s += (cnt[row + c] & 15) + (cnt[row] >>> 1) + 3 } return s }
+  `
+  // (each module runs the calls in one order: `moving` writes the table the later calls read)
+  const calls = ['named', 'summed', 'moving', 'either', 'skip', 'field'].flatMap(name => [[3, 3], [0, 20], [38, 4], [40, 1], [-1, 2], [2.5, 2], [NaN, 1], [14, 40], [0, 0], [3, 3]].map(args => [name, args]))
+  const answers = (m) => calls.map(([name, args]) => m[name](...args))
+  const want = answers(oracle(src))
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const got = answers(jz(src, { optimize }).exports)
+    calls.forEach(([name, args], k) => is(got[k], want[k], `O${optimize} ${name}(${args})`))
+  }
+})

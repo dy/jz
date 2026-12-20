@@ -1182,21 +1182,24 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // (an element of an integer typed array ranges over its type, and a sum, difference or
     // literal product of such over theirs: a byte read bounds a down-counting inner loop's
     // trips, a run of a byte plus one a counter's step)
-    const elementRange = (e) => {
-      const r = intExprRange(e)
-      if (r) return r
-      if (!Array.isArray(e)) return null
-      if (e[0] === '[]' && e.length === 3 && typeof e[1] === 'string' && intArray(e[1])) return ELEMENT_RANGES[ctorOf(e[1])] ?? null
-      if ((e[0] === '+' || e[0] === '-') && e.length === 3) { const a = elementRange(e[1]), b = elementRange(e[2]); return a && b ? (e[0] === '+' ? [a[0] + b[0], a[1] + b[1]] : [a[0] - b[1], a[1] - b[0]]) : null }
-      if (e[0] === '*' && e.length === 3) { const k = constIntExpr(e[1]) ?? constIntExpr(e[2]); const a = k != null ? elementRange(constIntExpr(e[1]) != null ? e[2] : e[1]) : null; return a && k != null ? (k >= 0 ? [a[0] * k, a[1] * k] : [a[1] * k, a[0] * k]) : null }
+    // (`held`: of a value that is a Number whatever a read in it finds, which a step's is: a read that
+    // misses is no Number, and a sum, a difference or a product of it none, so the name it steps is NaN
+    // as written where a word would step by nothing; under a mask or a shift it is an int32 either way.
+    // A count may be no Number: the loop it bounds runs no round)
+    const elementRange = (e, held = false) => {
+      if (!Array.isArray(e)) return intExprRange(e)
+      if (e[0] === '[]' && e.length === 3 && typeof e[1] === 'string' && intArray(e[1])) return held ? null : ELEMENT_RANGES[ctorOf(e[1])] ?? null
+      if ((e[0] === '+' || e[0] === '-') && e.length === 3) { const a = elementRange(e[1], held), b = elementRange(e[2], held); return a && b ? (e[0] === '+' ? [a[0] + b[0], a[1] + b[1]] : [a[0] - b[1], a[1] - b[0]]) : null }
+      if (e[0] === '*' && e.length === 3) { const k = constIntExpr(e[1]) ?? constIntExpr(e[2]); const a = k != null ? elementRange(constIntExpr(e[1]) != null ? e[2] : e[1], held) : null; return a && k != null ? (k >= 0 ? [a[0] * k, a[1] * k] : [a[1] * k, a[0] * k]) : null }
       // (a mask, an unsigned shift, a conditional of such: a code's field, `(code & 15) + 3`)
       if (e[0] === '&' && e.length === 3) { const m = constIntExpr(e[1]) ?? constIntExpr(e[2]); return m != null && m >= 0 && m <= 0x7fffffff ? [0, m] : null }
       if (e[0] === '>>>' && e.length === 3) { const k = constIntExpr(e[2]); return k != null && (k & 31) >= 1 ? [0, 2 ** (32 - (k & 31)) - 1] : null }
-      if (e[0] === '?:' && e.length === 4) { const a = elementRange(e[2]), b = elementRange(e[3]); return a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : null }
-      return null
+      if (e[0] === '?:' && e.length === 4) { const a = elementRange(e[2], held), b = elementRange(e[3], held); return a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : null }
+      return intExprRange(e)
     }
+    const heldRange = (e) => elementRange(e, true)
     // (the round's own test: a nested loop entered under it runs at least once, canonical-bounds.js)
-    const budget = { constInt: constIntExpr, evRange: elementRange, stepRange: elementRange, closureWrites: captured, MUTATE_OPS, roundTest: loop[0] === 'while' ? loop[1] : loop[0] === 'for' ? loop[2] : null }
+    const budget = { constInt: constIntExpr, evRange: elementRange, stepRange: heldRange, closureWrites: captured, MUTATE_OPS, roundTest: loop[0] === 'while' ? loop[1] : loop[0] === 'for' ? loop[2] : null }
     // (a counter entering as a literal needs no test of its own word: the copy takes it as read)
     const entryOf = (counter) => typeof counter === 'string' && already(counter) ? literalEntry(parent, idx, counter) : null
     // A bound that is a word as written (`n | 0`, a literal) holds a counter entering from no literal to a
@@ -1776,14 +1779,13 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (a step in a nested loop whose trips no name of the loop's gives, `for (k < len)` over a round's
       // own `len`: the round's advance by the budget, which reads the trips off the round's declarations;
       // an inner version stands as its loop as written for the reading)
-      // (a step by a bare element read keeps the walk's path, which tests the element present: absent, the
-      // sum is NaN as written and a zero in the word; a read under a mask or a shift is an int32 either way)
+      // (a count that is a bare element read keeps the walk's path, which tests the element present)
       const masked = (e) => Array.isArray(e) && e[0] === '[]' ? null : elementRange(e)
       const rounds = () => {
         if (!wide || global) return null
         const swaps = []
         walkAst(loop, { enter: (n, p, i) => { if (n[0] === '=>') return false; const v = versions.get(n); if (v && p) { swaps.push([p, i, n]); p[i] = v.loop; return false } } })
-        const a = maxAdvanceBudget(loop[loop[0] === 'for' ? 4 : 2], c, { ...budget, evRange: masked, stepRange: masked })
+        const a = maxAdvanceBudget(loop[loop[0] === 'for' ? 4 : 2], c, { ...budget, evRange: masked })
         for (const [p, i, n] of swaps.reverse()) p[i] = n
         return a != null && a <= 2147483647 ? a ? [[null, a]] : [] : null
       }
