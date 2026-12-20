@@ -1,8 +1,10 @@
 // The compaction's stress form (JZ_DEBUG_COMPACT=1, read as the compiler and interop.js load,
 // module/core/stub-log.js DBG_COMPACT): a word of slack, a loop walks at the next round that
 // allocates past its move, and the host walks at every outermost return, so a pointer a walk left
-// stale shows where, compacting rarely, it would hide. The files that move memory run again under
-// it here, each in a process of its own (the switch is read as the modules load), their answers
+// stale shows where, compacting rarely, it would hide; and what a walk or a frame frees is
+// overwritten with ones (JZ_DEBUG_POISON=1), so a block freed while something still names it reads
+// wrong at once, where it would read its old value until an allocation landed there. The files
+// that move memory run again under both here, each in a process of its own (the switch is read as the modules load), their answers
 // held as they are; what is policy there (how often a walk comes, how much memory a call keeps or
 // the memory grows) is skipped under `stressed()` (test/_matrix.js).
 // The memory method's own population (test/memory-population.js) runs its fixed programs and its
@@ -32,7 +34,10 @@
 // forwarding to another below the floor, rewritten past it and dropped from the log by the next
 // walk, its array read where a later move had freed it (`__gc_update`; without the switch too,
 // at a hundred thousand elements); the cell of a binding closures share, no root of a site, and
-// the Map reached through it alone freed (optimize/loop-compact.js; without the switch too).
+// the Map reached through it alone freed (optimize/loop-compact.js; without the switch too);
+// with the freed memory overwritten, a BigInt, a subarray and a DataView made after a word of
+// ones, never marked and freed by the move (`__gc_mark`; without the switches too, in 1.0.4's
+// lines as well).
 import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { spawn } from 'node:child_process'
@@ -60,7 +65,7 @@ const runner = fileURLToPath(new URL('./index.js', import.meta.url))
 
 // One file under the switch: its failed tests' lines, or why it gave no answer.
 const run = (file, grep) => new Promise(done => {
-  const env = { ...process.env, JZ_DEBUG_COMPACT: '1', JZ_TEST_JOBS: '1', TST_FORMAT: 'tap' }
+  const env = { ...process.env, JZ_DEBUG_COMPACT: '1', JZ_DEBUG_POISON: '1', JZ_TEST_JOBS: '1', TST_FORMAT: 'tap' }
   if (!FULL) env.JZ_TEST_OPTIMIZE ??= '2'
   if (grep) env.TST_GREP = grep
   else delete env.TST_GREP
@@ -92,7 +97,7 @@ test('compact stress: the files that move memory, every chance to compact taken'
   // every file's line, the ones that answered first: a failed assertion ends the test
   const bad = []
   FILES.forEach(([file, grep], i) => {
-    const { failed, s } = results[i], name = `${file}${grep ? ` (${grep})` : ''} under JZ_DEBUG_COMPACT=1, ${s} s`
+    const { failed, s } = results[i], name = `${file}${grep ? ` (${grep})` : ''} under JZ_DEBUG_COMPACT=1 JZ_DEBUG_POISON=1, ${s} s`
     if (failed.length) bad.push(name + '\n' + failed.join('\n'))
     else ok(true, name)
   })
