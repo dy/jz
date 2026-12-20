@@ -3720,3 +3720,9 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ```
           sb3      the one commit (796b96910), pushed to main as it stands. Removed with sb and sb2 (its earlier forms) and probe/x/sb.
 ```
+
+## Branches of the hl landing (2026-12-20)
+
+```
+          dbg      the two commits (8db2506d0, 64ebf6769), pushed to main as they stand. Removed.
+```

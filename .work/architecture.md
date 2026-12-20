@@ -11344,6 +11344,27 @@ One commit on main since the st record: `796b96910`.
 - **A field's build is a copy at each append** where the object is a real one (`this.buf += x` on an instance that escapes): only a binding holds a build.
 - **The size column and the build**: under the user's `optimize: 'size'` a program that builds strings links about 95 bytes more (tokenizer 1,458 to 1,553 against AssemblyScript's 1,551, setops 4,922 to 5,035 against 5,025, measured with the build forced on in the raw ABI). The raw-ABI build the column measures is left without builds, by the rule its arrays follow. Whether the column should carry them is the owner's call.
 
+## The hl landing: a block with no header is kept by a compaction (2026-12-20)
+
+Two commits on main since the sb record: `8db2506d0`, `64ebf6769` (the held-out lane's `0e1afaa17` between).
+
+### What landed
+
+- **A wrong answer, in the compactor since 1.0.0 by its lines** (`8db2506d0`; module/core/compact.js `__gc_mark`, `__gc_log_fwd`). The walk took ones in the word before any pointer's block for a shifted array's base record and followed the word before that as its forward, whatever the pointer's kind. A block with no header (a BigInt's eight bytes, a typed-array view's or a DataView's 16-byte descriptor) has the end of whatever was made before it in that word: after a negative BigInt, or a typed array whose last element is all ones (an Int32Array ending in -1, a Uint8Array of 255s), the block was never marked and went with the move. Both sites now ask the kind first (`FORWARDING_MASK`: an array, a hash, a set, a map). On main without any switch, at levels 2, 3 and speed: a module's list of BigInts read wrong at its 4th call, a `subarray` at its 4th, a DataView threw "Offset is outside the bounds of the DataView". Levels 0, 1 and size were right. The same unguarded lines stand in v1.0.0 to v1.0.4 (read there, not run).
+- **The stress form overwrites what it frees** (`64ebf6769`; test/compact-stress.js, CONTRIBUTING.md): the files that move memory ran again under `JZ_DEBUG_COMPACT=1` alone, where a block freed while something still named it read its old value until an allocation landed there. Under `JZ_DEBUG_POISON=1` beside it the read is wrong at once: that is how the fault above showed, at the 23rd step of test/compact.js's BigInt kernel.
+
+### Checks
+
+- test/compact.js: five kernels (`HEADERLESS`: negative BigInts, a BigInt after ones, a subarray after ones, a subarray of bytes, a DataView after ones), 60 calls each at levels 2, 0, 3 and size. The test fails on the runtime before the fix (1 of 48) and passes with it; the file passes under the sweep.
+- The stress form under both switches: the cut (12 files at level 2, 13 lines) and the whole form (`JZ_STRESS_FULL=1`, 17 lines) pass.
+- The landing check, 12 jobs, against `0e1afaa17`: green. Touched: compact, compact-stress, on both hosts. Bench bytes: 104 of 115 cases moved, size 2,722,180 unchanged, speed 6,088,372 to 6,090,068 (+1,696: the two tests of the kind).
+- `npm test` whole was not run on this change: it landed on the landing check, and main's battery on `64ebf6769` is the whole suite's run.
+
+### Found and not fixed
+
+- **The landing check at 12 jobs takes twice its target**: 28.4 minutes here. Its budgets are recorded at 6 processes; at 12 on 14 cores each test process runs past one core, the legs read over (quick 1,548 CPU s against 771 recorded) and four of them were run again on the base's tree. At 6 the record's own walls are shorter (quick 81 s against 164). The touched leg's 9.1 minutes is compact-stress, one file at a time.
+- **The held-out lane after the string build** (run 50688258986 at `9f1cbef84`): clbg-2 fasta-node-3 reads 15.6 times V8 and fastaredux-node-2 21.4, as before the build. Their cause is not a binding's `s += x`. Not named yet.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
