@@ -168,3 +168,43 @@ test('growth: a shared body splices into a kernel, a caller past the source budg
   is((funcWat(text, 'near').match(/call \$scale\b/g) || []).length, 0, 'spliced at both sites')
   is((funcWat(text, 'far').match(/call \$scale\b/g) || []).length, 2, 'called at both sites')
 })
+
+// A body of 190 nodes, four sites bound by patterns in a caller two splices deep, in a function
+// `pad` statements long: the sites reach the loop on the splicer's last pass.
+const nested = (pad) => `let acc = 0
+export const total = () => acc
+const t = new Float64Array(64)
+for (let i = 0; i < 64; i++) t[i] = ((i * 37) % 17 - 8) / 4
+const cell = (i, c) => {
+  const a = t[i] * c + t[i + 1] * (1 - c), b = t[i + 2] * c + t[i + 3] * (1 - c)
+  const u = (a + b) * 0.5 + (a - b) * c, v = (a - b) * 0.5 - (a + b) * c
+  const p = u * u + v * v > 1 ? u / (u * u + v * v) : u, q = u * u + v * v > 1 ? v / (u * u + v * v) : v
+  const g = (p + q) * (a - u) + (p - q) * (b - v), h = (p - q) * (a + u) - (p + q) * (b + v)
+  return [p + q * c + g * (1 - c), q - p * c + h * (1 - c)]
+}
+const four = (i, c) => {
+  const [ax, ay] = cell(i, c), [bx, by] = cell(i + 1, c)
+  const [cx, cy] = cell(i + 2, 1 - c), [dx, dy] = cell(i + 3, 1 - c)
+  return [(ax + bx) * (cy + dy), (ay + by) * (cx + dx)]
+}
+const turn = (i, c) => { const [x, y] = four(i, c * 0.5 + 1); return [x + y * c, y - x * c] }
+export const quad = (n) => {
+${Array.from({ length: pad }, (_, k) => `  acc += ${k}`).join('\n')}
+  let s = 0
+  for (let i = 0; i + 8 <= n; i++) { const [x, y] = turn(i, 0.25); s += x - y }
+  return s
+}`
+
+test('growth: a body bound by a pattern counts once in its caller', () => {
+  // (the splicer asks whether a pattern's statements would splice, then splices them: weighed at
+  // both, a body left a caller within a body of the budget as full, and its last sites calls.
+  // 548 statements put the caller within that body's size of the budget: 528 to 568 by the scan)
+  const within = nested(548), past = nested(628)
+  const host = oracle(within), m = run(within)
+  for (const n of [0, 8, 9, 40, 64]) is(m.quad(n), host.quad(n), `quad(${n})`)
+  is(m.total(), host.total(), 'every statement ran')
+  if (belowOpt(2)) return
+  const kept = (src) => /\(func \$cell\b/.test(wat(src, { optimize: { level: 3, watr: false } }))
+  ok(!kept(within), 'a caller within the budget takes all four sites')
+  ok(kept(past), 'a caller past it keeps the call')
+})

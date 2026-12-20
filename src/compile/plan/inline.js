@@ -300,14 +300,13 @@ const inlinedBody = (func, args) => {
   const one = (v) => Array.isArray(v) && v[0] === ',' ? ['(', v] : v
   // Expression-bodied arrow `(c) => expr`: no statement block; the whole body
   // *is* the return value. Treat as zero-prefix + value.
-  if (!stmts) return { prefix: argPrefix, value: one(mark(clone(func.body, subst, rename))) }
+  if (!stmts) return { func, prefix: argPrefix, value: one(mark(clone(func.body, subst, rename))) }
   const last = stmts.length ? stmts[stmts.length - 1] : null
   const isTrailingReturn = Array.isArray(last) && last[0] === 'return'
   const prefixSrc = isTrailingReturn ? stmts.slice(0, -1) : stmts
   const prefix = prefixSrc.map(stmt => mark(clone(stmt, subst, rename)))
   const value = isTrailingReturn && last.length > 1 ? one(mark(clone(last[1], subst, rename))) : null
-  callerSize += nodeSize(func.body)
-  return { prefix: argPrefix.length ? [...argPrefix, ...prefix] : prefix, value }
+  return { func, prefix: argPrefix.length ? [...argPrefix, ...prefix] : prefix, value }
 }
 
 const hasReturn = (n) => some(n, x => x[0] === 'return')
@@ -610,6 +609,13 @@ const liftsAt = (node) => {
 }
 let candidatesView = new Map()
 let callerSize = 0, callerBound = true, kernels = new Set(), inClosure = false
+/** A body's size counts in its caller where its splice is kept: `took` at the site that
+ *  keeps the shape `inlinedBody` cut, and nothing for a shape a site cuts and leaves, or
+ *  for a walk that only asks whether a statement would splice (`asked`). Counted where it
+ *  was cut, each body bound by a pattern (`const [x, y] = cell(…)`, asked and then
+ *  spliced) weighed twice, and munsell's search loop took three of its four corners. */
+const took = (shape) => (callerSize += nodeSize(shape.func.body), shape)
+const asked = (walk) => { const size = callerSize, answer = walk(); callerSize = size; return answer }
 // The candidates a second site or an export keeps: a splice of one copies its body.
 let sharedBodies = new Set()
 // Of those, the ones reading a property or element of a parameter of several kinds: name → its positions (`dispatchParams`).
@@ -748,7 +754,7 @@ const inlineInExpr = (node, candidates, hot = false) => {
     const shape = args && inlinedBody(candidates.get(out[1]), args)
     if (shape && shape.value !== null) {
       const flat = flattenPrefix(shape)
-      if (flat?.prefix.length === 0) return flat.value
+      if (flat?.prefix.length === 0) return took(shape), flat.value
       // Declarations in a sequence keep each argument/default at the call's
       // evaluation point, including conditional arms and later operands.
       // Statement bodies keep the statement splice path below.
@@ -758,7 +764,7 @@ const inlineInExpr = (node, candidates, hot = false) => {
       const keepsKernel = some(shape.value, n => n[0] === '()' && typeof n[1] === 'string' &&
         ctx.funcs.map.get(n[1])?.body && loopDepth(ctx.funcs.map.get(n[1]).body, 0) > 0)
       if (!keepsKernel && shape.prefix.every(s => stmtDeclName(s)))
-        return ['(', [',', ...shape.prefix, shape.value]]
+        return took(shape), ['(', [',', ...shape.prefix, shape.value]]
     }
   }
   return out
@@ -789,7 +795,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
     const args = callArgs(stmt)
     const shape = args && inlinedBody(candidates.get(stmt[1]), args)
     if (shape) {
-      const splice = [...shape.prefix, ...unused(shape.value)]
+      const splice = [...took(shape).prefix, ...unused(shape.value)]
       return { node: ['{}', [';', ...splice]], changed: true, splice }
     }
   }
@@ -828,6 +834,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
           // wherever the name is bound (`const a = new Vector3(), b = new Vector3()`).
           const own = typeof shape.value === 'string' && shape.prefix.some(st => stmtDeclName(st) === shape.value)
           if (stmt.length === 2 || hot || own || lone) {
+            took(shape)
             if (own) splice.push(...shape.prefix.map(st => substIdents(st, new Map([[shape.value, decl[1]]]))))
             else splice.push(...shape.prefix, [stmt[0], ['=', decl[1], shape.value]])
             any = true
@@ -844,7 +851,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
   if (stmt[0] === 'return' && stmt.length === 2 && isCandidateCall(stmt[1], candidates, hot) && (hot || !kernels.has(stmt[1][1]) || fnSites.has(stmt[1][1]))) {
     const args = callArgs(stmt[1])
     const shape = args && inlinedBody(candidates.get(stmt[1][1]), args)
-    if (shape && shape.value !== null) return spliceInlinedShape(shape.prefix, ['return', shape.value])
+    if (shape && shape.value !== null) return spliceInlinedShape(took(shape).prefix, ['return', shape.value])
   }
   // `X = call(...)` at statement position: inline as prefix + assign(value).
   // LHS may be a name or an indexed lvalue (`out[i] = beat(...)` in fill loops).
@@ -855,7 +862,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
     const args = callArgs(stmt[2])
     const shape = args && inlinedBody(candidates.get(stmt[2][1]), args)
     const target = shape && shape.value !== null && spliceTarget(shape.prefix, stmt[1], candidates.get(stmt[2][1]), args)
-    if (target) return spliceInlinedShape([...target.pre, ...shape.prefix], ['=', target.lhs, shape.value])
+    if (target) return spliceInlinedShape([...target.pre, ...took(shape).prefix], ['=', target.lhs, shape.value])
   }
   const op = stmt[0]
   if (op === ';') {
@@ -867,7 +874,7 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
       // splices into; the last one's value is dropped, and one that runs
       // nothing goes with it.
       const seq = stmt[i]
-      if (Array.isArray(seq) && seq[0] === ',' && seq.some((e, j) => j && inlineInStmt(e, candidates, hot))) {
+      if (Array.isArray(seq) && seq[0] === ',' && asked(() => seq.some((e, j) => j && inlineInStmt(e, candidates, hot)))) {
         const last = seq[seq.length - 1], inert = typeof last === 'string' || isLiteral(last)
         stmt = [...stmt.slice(0, i), ...seq.slice(1, inert ? -1 : seq.length), ...stmt.slice(i + 1)]
         changed = true
