@@ -158,6 +158,46 @@ const TRUNCATES = new Set(['i64.trunc_sat_f64_s', 'i32.trunc_sat_f64_s', 'i32.tr
 const WRAPS = new Set(['i64.trunc_sat_f64_s'])
 const CONVERTS = new Set(['f64.convert_i32_s', 'f64.convert_i32_u', 'f64.convert_i64_s', 'f64.convert_i64_u'])
 const REWIDTHS = new Set(['i32.wrap_i64', 'i64.extend_i32_s', 'i64.extend_i32_u'])
+/** The numbers `loop` indexes by at more places than it writes them: each read as an integer where it
+ *  stands, itself or a constant away (`st[sp]`, `st[sp - 1]`), straight or through a local written
+ *  from it once (a key's own local). */
+const indexedIn = (loop) => {
+  // (the local a value is, constants added or taken away)
+  const based = n => {
+    while (isArr(n) && n.length === 3 && (n[0] === 'f64.add' || n[0] === 'f64.sub')) {
+      if (isArr(n[2]) && n[2][0] === 'f64.const') n = n[1]
+      else if (n[0] === 'f64.add' && isArr(n[1]) && n[1][0] === 'f64.const') n = n[2]
+      else return null
+    }
+    return isArr(n) && (n[0] === 'local.get' || (n[0] === 'local.tee' && n.length === 3)) ? n[1] : null
+  }
+  const writes = new Map(), from = new Map(), keys = new Map()
+  // (`back`: the node is a conversion to a number, or a change of width under one)
+  const walk = (n, back) => {
+    if (!isArr(n)) return
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) {
+      const base = based(n[2])
+      from.set(n[1], writes.has(n[1]) || base === n[1] ? null : base)
+      writes.set(n[1], (writes.get(n[1]) ?? 0) + 1)
+    } else if (TRUNCATES.has(n[0]) && !back) {
+      const x = based(n[1])
+      if (x != null) keys.set(x, (keys.get(x) ?? 0) + 1)
+    }
+    const b = CONVERTS.has(n[0]) || (back && REWIDTHS.has(n[0]))
+    for (let i = 1; i < n.length; i++) walk(n[i], b)
+  }
+  walk(loop, false)
+  const places = new Map()
+  for (const [x, k] of keys) {
+    let y = x
+    const seen = new Set([x])
+    while (from.get(y) != null && !seen.has(from.get(y))) { y = from.get(y); seen.add(y) }
+    places.set(y, (places.get(y) ?? 0) + k)
+  }
+  const out = new Set()
+  for (const [x, k] of places) if (k > (writes.get(x) ?? 0)) out.add(x)
+  return out
+}
 /** The locals `loop` writes from what an integer operation on a truncation of their own value reads,
  *  through the locals written between: `p` where `q = p >> 3` (a truncation of `p`) addresses the load
  *  `v` is read from and `p = p + v`; `m` where `m = m - (k * m >> 9)`. Not one written as its own
@@ -714,9 +754,14 @@ export function specializeLoops(fn, left = null) {
     // behind `while (a[i] < p)`, `top--` behind `while (top > 0)`): tested at the head of each round
     // for a magnitude its steps keep a word, so the round's writes are words and the plan holds it
     // in an integer register, as an engine holds a small integer until a step overflows it. Its
-    // step is the path one round hands the next. A number the loop's test does not read (a sum, a
-    // count kept for later, a stack pointer under a dispatch) holds up no round, and its test would
-    // cost each round for nothing. The test's reads weigh nothing (`cold`): a counter narrows for
+    // step is the path one round hands the next. A number the loop's test does not read holds up no
+    // round: its test costs each round what it gains where the round reads it as an integer. A stack
+    // pointer under a dispatch (`st[sp - 1] = st[sp - 1] + st[sp]`, each arm), which the rounds index by
+    // at more places than they step it (`indexedIn`), is tested as well: a word, it is each element's
+    // address with no conversion and each store's key with no test for an index. A sum, a count kept for
+    // later, a cursor read once in several rounds are not: their test would cost each round for
+    // nothing (a decoder's bit count, read at one shift and written at three places, ran 1.5% more
+    // operators tested). The test's reads weigh nothing (`cold`): a counter narrows for
     // what its other reads gain, and keeps its test only then. A round that calls a function of the
     // program waits on the call, which the counter's step does not hold up: no test there, where a
     // copy kept for it doubles the call (a decoder's frame loop, whose one call watr's inliner had
@@ -726,6 +771,9 @@ export function specializeLoops(fn, left = null) {
     // own copy, one level down, takes it as the word it is, with no test where it starts and no
     // conversion either way. Such a test leaves to the loop inside as written, which runs on from the
     // round it was at: a loop started at its head with the locals as they stand is that round.
+    // What decides that loop's rounds alone (`inside`): a number it indexes by is its own, tested in
+    // its own copy, where a copy kept around a dispatch for its pointer's test took the room the
+    // dispatch is copied in (a stack machine's rounds, 12.2G paid operators, ran 18.9G).
     // No copy is made for such tests alone (`inner`): a loop that reads and assumes nothing of its own
     // would double for a counter each loop inside starts anew.
     // (the loop's test: the exit its first statement takes, past the copies a round takes first, or
@@ -735,7 +783,7 @@ export function specializeLoops(fn, left = null) {
     // the ones it writes and the ones it reads: { name, own, wide }, the copy's own local and whether
     // the round steps it by its own truncation)
     const gets = (n, out) => { if (!isArr(n)) return; if (n[0] === 'local.get' || n[0] === 'local.tee') out.add(n[1]); n.forEach(c => gets(c, out)) }
-    const carriedBy = (at, brk, live, writes, reads) => {
+    const carriedBy = (at, brk, live, writes, reads, inside = false) => {
       if (callsProgram(at)) return []
       const steering = new Set(), stmts = at.slice(2)
       for (const x of stmts) {
@@ -752,8 +800,8 @@ export function specializeLoops(fn, left = null) {
       }
       // (and a number the round steps by what its own truncation reads: a bit cursor, `p >> 3` the byte
       // the step is read from, its conversion on the path one round hands the next)
-      const chained = selfTruncated(at)
-      return [...own].filter(([name]) => (steering.has(name) || chained.has(name)) && live.has(name) && writes.has(name) && reads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
+      const chained = selfTruncated(at), indexed = inside ? null : indexedIn(at)
+      return [...own].filter(([name]) => (steering.has(name) || chained.has(name) || indexed?.has(name)) && live.has(name) && writes.has(name) && reads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
         .map(([name, mine]) => ({ name, own: mine, wide: chained.has(name) }))
     }
     const carried = carriedBy(loop, region === loop ? null : region[1], entering, written, loopReads)
@@ -979,7 +1027,7 @@ export function specializeLoops(fn, left = null) {
       const census = n => { if (!isArr(n)) return; if (n[0] === 'local.set' || n[0] === 'local.tee') writes.add(n[1]); else if (n[0] === 'local.get') reads.add(n[1]); n.forEach(census) }
       census(at)
       const rg = stretchAt(x, here, list)
-      for (const c of carriedBy(at, brk, live.in, writes, reads)) { const by = leaveBy(rg, 'br_if', headTest(c.own), 0); if (by) heads.push({ ...c, node: by, list: x, first: x[2], inner: true }) }
+      for (const c of carriedBy(at, brk, live.in, writes, reads, true)) { const by = leaveBy(rg, 'br_if', headTest(c.own), 0); if (by) heads.push({ ...c, node: by, list: x, first: x[2], inner: true }) }
     }
     // The local each value of the copy is written to: a write's value, and the value of each arm of a
     // conditional or of a block that is one (`handed`): a checked read whose key is computed first,

@@ -822,6 +822,59 @@ test('specialize: a key the copy holds a word takes no test for an index', () =>
   for (const n of [0, 6, 50]) for (const p of [0, 500, 2000]) for (const s of [0, 3, -1, 0.5, -0, NaN, 2 ** 31, 'x', undefined]) agree(built, 'f', [n, p, s])
 })
 
+// A stack pointer under a dispatch decides no round, and each arm reads it as an index, itself or a
+// constant away: indexed at more places than it is stepped, it is tested at the head of each round, and
+// the copy holds it a word, each element's address with no conversion. (Read at one place and stepped
+// at three, it takes no test: `stack`, above.)
+test('specialize: a number the rounds index by is a word from the head of each round', () => {
+  const built = jzWat(`export function f(n, b) {
+  const st = [0, 0, 0, 0, 0, 0, 0, 0]
+  let sp = b, s = 0
+  for (let k = 0; k < n; k++) {
+    const op = (k + 4) % 5
+    if (op === 0) { st[sp] = k; sp = sp + 1 }
+    else if (op === 1) { st[sp] = st[sp - 1] + 1; sp = sp + 1 }
+    else if (op === 2) { sp = sp - 1; st[sp - 1] = st[sp - 1] + st[sp] }
+    else if (op === 3) { const t = st[sp - 1]; st[sp - 1] = st[sp - 2]; st[sp - 2] = t }
+    else { sp = sp - 1; s = s + st[sp] }
+  }
+  return s * 4096 + sp
+}`)
+  shapes(built, w => {
+    ok(headTests(w) >= 1, 'the pointer is tested at the head of each round')
+    is(inCopies(w, ['i32.trunc_sat_f64_s', 'i64.trunc_sat_f64_s', 'i32.trunc_f64_s']), 0, 'and no arm truncates it')
+  })
+  for (const b of [1, 2, 3, 0, 7, 9, -5, 0.5, -0, NaN, undefined]) for (const n of [0, 1, 2, 5, 9, 100]) agree(built, 'f', [n, b])
+  // (past the test's range the round leaves at its head; the first arm reads, and a store that far
+  // would ask a dense array of its length)
+  for (const b of [2 ** 30, 2 ** 30 + 1, 2 ** 31, -(2 ** 30) - 1]) for (const n of [0, 1]) agree(built, 'f', [n, b])
+  // a machine each round of a loop around starts anew: the pointer, which nothing reads past the
+  // dispatch, is that loop's own, and the loop around it has no copy for its test
+  const nest = jzWat(`export function f(n, b) {
+  const st = [0, 0, 0, 0, 0, 0, 0, 0], prog = [0, 1, 0, 2, 1, 3, 2, 4, 4]
+  let s = 0
+  for (let r = 0; r < n; r++) {
+    let sp = b, pc = 0
+    while (pc < prog.length) {
+      const op = prog[pc]
+      pc = pc + 1
+      if (op === 0) { st[sp] = r; sp = sp + 1 }
+      else if (op === 1) { st[sp] = st[sp - 1] + 1; sp = sp + 1 }
+      else if (op === 2) { sp = sp - 1; st[sp - 1] = st[sp - 1] + st[sp] }
+      else if (op === 3) { const t = st[sp - 1]; st[sp - 1] = st[sp - 2]; st[sp - 2] = t }
+      else { sp = sp - 1; s = s + st[sp] }
+    }
+  }
+  return s
+}`)
+  shapes(nest, w => {
+    ok(headTests(w) >= 1, 'nest: the pointer is tested at the head of each round')
+    is(inCopies(w, ['i32.trunc_sat_f64_s', 'i64.trunc_sat_f64_s', 'i32.trunc_f64_s']), 0, 'nest: and no arm truncates it')
+    is((w.match(/\(loop \$[^\s)]*\.f\d/g) || []).length, 1, 'nest: one copy, the dispatch loop\'s')
+  })
+  for (const b of [0, 1, 2, 3, -5, 0.5, -0, NaN, undefined]) for (const n of [0, 1, 2, 9]) agree(nest, 'f', [n, b])
+})
+
 // A loop inside a copy steps a counter the copy reads after it (a partition's scans): the copy tests
 // it at the head of that loop's rounds, and holds it a word across the loop, where it took a float
 // from each scan and truncated it for the next read.
