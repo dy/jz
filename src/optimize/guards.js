@@ -14,6 +14,12 @@
 //     first and the last are. The first guard tests both and the others go,
 //     where the first runs whenever they do and leaves to the same statement.
 //
+//   - An index that is an integer wider than a word (`xy[(off[k] + c) * 2]`)
+//     reaches its test saturated into one (int-narrow.js `saturateI32`: a
+//     wrap, and a choice for each side it may pass). The wide integer answers
+//     the test itself, and where the test holds it lies within the array, its
+//     low half the index: a guard's test or a read's own, in a copy or not.
+//
 // A test that fails ahead of its read leaves earlier than the read would:
 // the loop as written decides the read then, as it does every read it runs.
 // A read the program itself keeps within its array (a test of its index on the
@@ -34,6 +40,122 @@ const ANSWER = /^i(32|64)\.(eqz|eq|ne|[lg][te]_[su])$/
 const typeOf = (n, types) => n[0] === 'local.get' ? types.get(n[1])
   : ANSWER.test(n[0]) || n[0] === 'i32.wrap_i64' ? 'i32' : n[0].startsWith('i64.extend') ? 'i64'
   : n[0].startsWith('i32.') ? 'i32' : n[0].startsWith('i64.') ? 'i64' : null
+
+// The wide integer a word saturates: `{ t, low }`, `low` the wrap of the tee of
+// `t`, under a choice of the least word where `t` is below it, of the greatest
+// where it is above, or both.
+const I32_LEAST = -2147483648, I32_MOST = 2147483647
+const saturated = e => {
+  let t = null, sides = 0
+  const side = (edge, op) => {
+    const c = e?.[0] === 'select' && e.length === 4 && e[1]?.[0] === 'i32.const' && Number(e[1][1]) === edge ? e[3] : null
+    if (c?.[0] !== op || c[1]?.[0] !== 'local.get' || c[2]?.[0] !== 'i64.const' || Number(c[2][1]) !== edge || (t != null && t !== c[1][1])) return
+    t = c[1][1]; e = e[2]; sides++
+  }
+  side(I32_MOST, 'i64.gt_s')
+  side(I32_LEAST, 'i64.lt_s')
+  return sides && e?.[0] === 'i32.wrap_i64' && e[1]?.[0] === 'local.tee' && e[1].length === 3 && e[1][1] === t ? { t, low: e } : null
+}
+
+// The reads of `x` in `n`, and whether `n` writes it.
+const readsOf = (n, x) => {
+  if (!isArr(n)) return 0
+  if (n[0] === 'local.get') return n[1] === x ? 1 : 0
+  let k = 0
+  for (let i = 1; i < n.length; i++) k += readsOf(n[i], x)
+  return k
+}
+const writesTo = (n, x) => isArr(n) && (((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === x) || n.some(c => writesTo(c, x)))
+const RUN = new Set(['block', 'loop', 'then', 'else'])
+const below = (n, x) => n?.[0] === 'i32.lt_u' && n.length === 3 && n[1]?.[0] === 'local.get' && n[1][1] === x
+const leavesUnless = (n, holds) => n?.[0] === 'br_if' && n.length === 3 && n[2]?.[0] === 'i32.eqz' && holds(n[2][1])
+/** The tests of saturated words in `fn`, each as a test of the wide integer.
+ *  A word's write is read by what follows it in its run of statements, up to
+ *  the next that writes the word: a loop's copy and the loop as written share
+ *  the emitter's temps, each setting one before it reads it. A word qualifies
+ *  where those are all its reads, and the saturated write's are the test and
+ *  reads the test let through. The two tests answer alike against a word
+ *  below 2^31, as a length is (under a greater bound the greatest word passes
+ *  where the wide integer it stands for may not): the bound is one by its
+ *  form. Where the test held, the word is the wide integer's low half.
+ *  Returns whether any test changed. */
+const widen = (fn, bodyStart) => {
+  const reads = new Map(), wideOf = new Map(), writes = new Map()
+  const census = (n, up) => {
+    if (n[0] === 'local.get') { reads.set(n[1], (reads.get(n[1]) ?? 0) + 1); return }
+    if ((n[0] === 'local.set' || n[0] === 'local.tee') && n.length === 3) {
+      const s = saturated(n[2])
+      if (s) wideOf.set(n, s)
+      const at = writes.get(n[1])
+      if (at) at.push({ d: n, up }); else writes.set(n[1], [{ d: n, up }])
+    }
+    for (let i = 1; i < n.length; i++) if (isArr(n[i])) census(n[i], n)
+  }
+  for (let i = bodyStart; i < fn.length; i++) if (isArr(fn[i])) census(fn[i], fn)
+  // A word with its top bit clear: a constant, a shift down, a narrow load, a
+  // mask by one, a local every write of which is one.
+  const length = (n, deep = 0) => {
+    if (!isArr(n) || deep > 4) return false
+    const op = n[0]
+    if (op === 'i32.const') return Number(n[1]) >= 0 && Number(n[1]) <= I32_MOST
+    if (op === 'i32.load8_u' || op === 'i32.load16_u') return true
+    if (op === 'i32.shr_u') return n[2]?.[0] === 'i32.const' && (Number(n[2][1]) & 31) !== 0
+    if (op === 'i32.and') return length(n[1], deep + 1) || length(n[2], deep + 1)
+    if (op === 'local.tee') return length(n[2], deep + 1)
+    return op === 'local.get' && !!writes.get(n[1])?.every(w => length(w.d[2], deep + 1))
+  }
+  let did = false
+  for (const x of new Set([...wideOf.keys()].map(d => d[1]))) {
+    // Each write's span, the statements that read it.
+    let claimed = 0
+    const spans = new Map()
+    for (const { d, up } of writes.get(x)) {
+      if (d[0] !== 'local.set') { claimed = -1; break }
+      const from = up.indexOf(d) + 1
+      let to = from
+      while (to < up.length && !writesTo(up[to], x)) to++
+      for (let k = from; k < to; k++) claimed += readsOf(up[k], x)
+      spans.set(d, { up, from, to })
+    }
+    if (claimed !== (reads.get(x) ?? 0)) continue
+    for (const [d, { up, from, to }] of spans) {
+      const s = wideOf.get(d)
+      if (!s || writes.get(s.t).length !== 1) continue
+      // The test, the first of the span's reads: in the bit a statement sets, or
+      // where it decides (a branch's, a conditional's, a choice's).
+      let test = null, bit = null
+      const find = n => isArr(n) ? below(n, x) ? n : n.reduce((at, c) => at ?? find(c), null) : null
+      for (let i = from; i < to && !test; i++) {
+        test = find(up[i])
+        if (test && up[i][0] === 'local.set' && up[i][2] === test) { bit = up[i][1]; for (let k = i + 1; k < to; k++) if (writesTo(up[k], bit)) test = null; break }
+      }
+      if (!test || !length(test[2])) continue
+      const tested = c => bit ? c?.[0] === 'local.get' && c[1] === bit : c === test
+      // Whether each read of the word in `n` is one the test let through: `on`,
+      // past a branch that leaves unless it held; the arm of a conditional it
+      // decides; the side of a choice it takes.
+      const through = (n, on) => {
+        if (!isArr(n) || n === test) return true
+        if (n[0] === 'local.get') return n[1] !== x || on
+        if (n[0] === 'select' && n.length === 4 && tested(n[3]) && n[1]?.[0] === 'local.get') return through(n[2], on) && through(n[3], on)
+        const arm = n[0] === 'if' && tested(conditional(n).test) ? conditional(n).then : null
+        const run = RUN.has(n[0])
+        for (let i = 1; i < n.length; i++) {
+          if (!through(n[i], on || n[i] === arm)) return false
+          if (run && leavesUnless(n[i], tested)) on = true
+        }
+        return true
+      }
+      if (!through(['block', ...up.slice(from, to)], false)) continue
+      d[2] = s.low
+      test[0] = 'i64.lt_u'
+      test[1] = ['local.get', s.t]
+      test[2] = ['i64.extend_i32_u', test[2]]
+      did = true
+    }
+  }
+  return did
+}
 
 const combine = (loop, holder, tag, types) => {
   const prefix = `$__sp${tag}a`, slow = `$__sp${tag}s`
@@ -358,7 +480,7 @@ export function combineGuards(fn) {
     for (let i = 1; i < n.length; i++) find(n[i], n)
   }
   for (let i = bodyStart; i < fn.length; i++) find(fn[i], fn)
-  let did = false
+  let did = widen(fn, bodyStart)
   for (const [loop, holder] of loops) if (combine(loop, holder, TAG.exec(loop[1])[1], types)) did = true
   return did
 }

@@ -237,3 +237,41 @@ test('guards: a counter bounded beside a flag, read through a temp, past a test 
   shapes(built, w => ok(fewest(w, 'f64.load') <= 3, 'no read tests in the loop: its exit, its skips'))
   for (const n of [0, 1, 3, 5]) for (const len of [30, 29, 12, 0]) for (const flag of [1, 0]) agree(built, 'f', [n, len, flag])
 })
+
+// An index made of a word read off memory and an integer beside it, doubled, is an
+// integer wider than a word once the copy holds both: the read's test asks the wide
+// integer against the length, and the index is its low half, with no saturation into
+// a word on the way. The table's last two offsets are the ones a wrap would bring
+// back inside the array (2^31 - 1 + c doubled is 2^32 + 2(c - 1), whose low half is
+// 2(c - 1)), from either side. In the copy the read leaves on a miss; in the loop as
+// written it answers the miss where it stands.
+test('guards: an index wider than a word is tested as the wide integer it is', () => {
+  const src = `const off = new Int32Array(8), cnt = new Uint8Array(8), xy = new Uint16Array(64)
+for (let i = 0; i < 6; i++) { off[i] = i * 3; cnt[i] = 5 }
+off[6] = 2147483647; off[7] = -2147483648; cnt[6] = 3; cnt[7] = 2
+for (let i = 0; i < 64; i++) xy[i] = i * 5 + 1
+const at = (h, ci) => { const o = (off[h] + ci) * 2; return [xy[o] / 4, xy[o + 1] / 4] }
+const cell = (h, C) => {
+  const n = cnt[h]
+  const ci = C / 2 - 1, c0 = Math.floor(ci)
+  if (c0 < 0) { const [x, y] = at(h, 0); return [x, y] }
+  if (c0 >= n - 1) return at(h, n - 1)
+  const [x0, y0] = at(h, c0), [x1, y1] = at(h, c0 + 1), t = ci - c0
+  return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]
+}
+export function f(n, k) {
+  let s = 0
+  for (let i = 0; i < n; i++) for (let c = 2; c <= 12; c += 2) {
+    const [x, y] = cell(i + k, c)
+    s += (x === x ? x : 1000) + (y === y ? y : 2000)
+  }
+  return s
+}`
+  const built = jzWat(src)
+  shapes(built, w => {
+    const reads = innermost(w).filter(l => l.includes('i32.load16_u'))
+    ok(reads.some(l => /\(loop \$[^\s)]*\.f\d/.test(l) && /i64\.(lt|ge)_u/.test(l)), 'the copy tests the wide integer')
+    ok(reads.every(l => !l.includes('i64.gt_s') && !l.includes('i64.lt_s')), 'and no read saturates one into a word')
+  })
+  for (const n of [0, 1, 3, 8, 9, 12]) for (const k of [0, 1, 5, 6, 7, 8, -2, 100]) agree(built, 'f', [n, k])
+})
