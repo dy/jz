@@ -35,6 +35,7 @@ import { dataLen, dataBytes, strPoolLen, strPoolBytes } from '../static-data.js'
  */
 
 import { collectMemberUses, definesToPrimitive } from '../member-uses.js'
+import { buildsOn, sealBuilds } from './string-builder.js'
 import { ctx, checkpointed, err, PTR, HEAP, getFactStore, declGlobal, inc } from '../ctx.js'
 import { createFunction, frameNode, frameRoots } from '../function.js'
 import { functionPlanOf, publishFunctionPlan, retireFunctionPlan } from './function-plan.js'
@@ -780,6 +781,8 @@ export function assemble(ast, profiler) {
     sec.elem.push(['elem', ['i32.const', 0], 'func', ...ctx.closure.table.map(n => `$${n}`)])
 
   phase(profiler, 'buildStart', () => buildStartFn(ast, sec, closureFuncs, compilePendingClosures))
+  // Every function has emitted: a string a binding builds is read sealed wherever the read could keep it.
+  if (buildsOn()) sealBuilds([...sec.funcs, ...sec.start], inc)
   // Only emitted closures can reach the host. Prepared but inactive readers
   // may have escaped summary IDs without materializing any callable value.
   // Module initialization can mint the first closure, so decide after it emits.

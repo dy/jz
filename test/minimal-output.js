@@ -893,28 +893,28 @@ test('minimal: a direct cursor-read discriminant admits the union carrier', () =
 })
 
 // A concat with a side statically longer than the SSO capacity (a literal, a
-// module-const string) is heap-only: the twin without SSO arms serves, and the
-// self-accumulating form keeps its bump-extend.
+// module-const string) is heap-only: the twin without the packing serves, of the
+// build's append (module/string.js `__sb_append_long`) and of the fresh concat.
 test('minimal: a long-literal concat skips the SSO arms', () => {
   if (skip) return
   const acc = `const BASE = 'let alpha_12 = beta + 12345;\\n'
   export let f = (n) => { let s = ''; for (let i = 0; i < n; i++) s = s + BASE; return s.length }`
   const w = compile(acc, { wat: true, optimize: { level: 'size', watr: false } })
-  ok(w.includes('call $__str_concat_raw_long'), 'the accumulation takes the long twin')
-  ok(!w.includes('call $__str_concat_raw '), 'no SSO-capable accumulation twin')
+  ok(w.includes('call $__sb_append_long'), 'the accumulation takes the long append')
+  ok(!w.includes('call $__sb_append '), 'no packing append')
   { const m = jzWat(acc, { optimize: 'size' }); for (const n of [0, 1, 40]) is(m.fresh().exports.f(n), jsFn(acc, 'f')(n), `n=${n}`) }
   // The size tier links one body for the family: with a fresh concat in the
   // program the twin's sites take the general form (bridge.js general()).
   const src = `const BASE = 'let alpha_12 = beta + 12345;\\n'
-  export let f = (n) => { let s = ''; for (let i = 0; i < n; i++) s = s + BASE; const t = s + 'x'; return s.length * 1000 + t.length }`
+  export let f = (n) => { let s = ''; for (let i = 0; i < n; i++) s = s + BASE; const t = s + 'x', u = t + BASE; return s.length * 1000 + t.length + u.length }`
   const post = compile(src, { wat: true, optimize: 'size' })
-  ok(!post.includes('$__str_concat_raw_long'), 'the long twin collapses into the fresh body')
+  ok(!post.includes('$__str_concat_raw_fresh_long'), 'the long twin collapses into the fresh body')
   const speed = compile(src, { wat: true, optimize: { level: 3, watr: false } })
-  ok(speed.includes('call $__str_concat_raw_long'), 'the speed tier keeps the twin')
+  ok(speed.includes('call $__str_concat_raw_fresh_long'), 'the speed tier keeps the twin')
   { const m = jzWat(src, { optimize: 'size' }); for (const n of [0, 1, 40]) is(m.fresh().exports.f(n), jsFn(src, 'f')(n), `n=${n}`) }
   is(jz(src, { optimize: 3 }).exports.f(40), jsFn(src, 'f')(40), 'O3')
   const bytes = compile(src, { optimize: 'size', alloc: false }).length
-  ok(bytes <= 1043, `long concat: ${bytes} B (recorded 1043)`)
+  ok(bytes <= 985, `long concat: ${bytes} B (recorded 985)`)
 })
 
 // A typed factory called with one constant (`mkSignal(N)`, `const out = new

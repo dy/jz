@@ -5,7 +5,7 @@
  */
 
 import { ctx, inc, LAYOUT } from '../../ctx.js'
-import { asF64, asI32, asI64, block64, coerceAtomsToNum, coerceNullishToNum, deferBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
+import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, deferBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
 import { censusMaybeUndefined, censusMaybeUndefinedKind, isPresentNumber, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
@@ -439,8 +439,9 @@ export const arithmeticOps = {
   // === Arithmetic (type-preserving) ===
 
   '+': (a, b, self) => {
-    // A self-accumulation `a = a + …` lets the concat bump-EXTEND `a` in place (a is dead-after).
-    // Read it for THIS concat, then clear so nested operands (not the accumulation target) stay fresh.
+    // A self-accumulation `a = a + …` over a plain binding is an append of the binding's build
+    // (module/string.js `__sb_append`). Read it for THIS concat, then clear: a nested
+    // operand is no accumulation target and takes the fresh copy.
     const selfAccum = typeof a === 'string' && a === ctx.func._selfAccumConcat
     ctx.func._selfAccumConcat = null
     // String concat-CHAIN fusion: `i + ',' + name + ',' + v + '\n'` is
@@ -451,7 +452,7 @@ export const arithmeticOps = {
     // string-ish (so a numeric `1 + 2 + s` keeps its numeric ADD as a single
     // leaf); ToString order stays left-to-right (leaves evaluate in order).
     // A self-accumulating head (`line = line + a + b`) keeps leaf 0 pairwise
-    // so the O(1) bump-extend accumulator survives — only the tail fuses.
+    // so the build's append survives — only the tail fuses.
     {
       const fused = tryConcatChain(a, b, selfAccum)
       if (fused) return fused
@@ -487,23 +488,22 @@ export const arithmeticOps = {
     const stringSafe = (vt, n) => vt === VAL.STRING && !censusMaybeUndefined(n) && !stringMayMiss(n)
     if (stringSafe(vtA, a) && stringSafe(vtB, b)) {
       // Fused append-unit: `buf += s[i]` skips 1-char SSO construction + generic concat dispatch
-      // when rhs is a string-index. The code unit flows from __char_at into memory and bump-
-      // EXTENDS the heap-top lhs — so only when proven self-accumulating (else it mutates a live s).
-      if (selfAccum && Array.isArray(b) && b[0] === '[]' && ctx.core.stdlib['__str_append_unit'] && ctx.core.stdlib['__char_at']) {
+      // when rhs is a string-index: the code unit flows from __char_at into the build's buffer.
+      // (a local's build: a module's binding takes the append that reads it again)
+      if (selfAccum && !isGlobal(a) && Array.isArray(b) && b[0] === '[]' && ctx.core.stdlib['__sb_append_unit'] && ctx.core.stdlib['__char_at']) {
         if (valTypeOf(b[1]) === VAL.STRING) {
-          inc('__str_append_unit', '__char_at')
-          return typed(['call', '$__str_append_unit',
-            asI64(emit(a)),
-            ctx.abi.string.ops.charCodeAt(asF64(emit(b[1])), asI32(emit(b[2])), ctx),
-          ], 'f64')
+          inc('__char_at')
+          return typed(ctx.abi.string.ops.appendUnit(asF64(emit(a)),
+            ctx.abi.string.ops.charCodeAt(asF64(emit(b[1])), asI32(emit(b[2])), ctx), ctx), 'f64')
         }
       }
       // A side statically longer than the SSO capacity (a literal, a module
       // const) makes the result heap-only: the twin without SSO arms serves.
       const staticLen = (n) => Array.isArray(n) && n[0] === 'str' && typeof n[1] === 'string' ? n[1].length
         : typeof n === 'string' ? ctx.scope.constStrs?.get(n)?.length ?? -1 : -1
+      if (selfAccum) return typed(ctx.abi.string.ops.append(asF64(emit(a)), asF64(emit(b)), ctx, staticLen(b) > LAYOUT.MAX_SSO), 'f64')
       const long = staticLen(a) > LAYOUT.MAX_SSO || staticLen(b) > LAYOUT.MAX_SSO
-      return typed(ctx.abi.string.ops.concatRaw(asF64(emit(a)), asF64(emit(b)), ctx, selfAccum, long), 'f64')
+      return typed(ctx.abi.string.ops.concatRaw(asF64(emit(a)), asF64(emit(b)), ctx, long), 'f64')
     }
     // Either conversion method can yield a number. Even beside a string, `+`
     // uses the default hint, so an unknown object must not reach ToString first.
@@ -535,10 +535,12 @@ export const arithmeticOps = {
       const coercionFree = (vt, n) => stringSafe(vt, n) || vt === VAL.OBJECT || vt === VAL.BOOL || STRINGISH_KINDS.has(vt)
       const cfA = coercionFree(vtA, a), cfB = coercionFree(vtB, b)
       const strI64 = (n) => typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
-      if (cfA && cfB) return typed(ctx.abi.string.ops.concatRaw(strOperand(vtA, a), strOperand(vtB, b), ctx, selfAccum), 'f64')
-      if (cfA) return typed(ctx.abi.string.ops.concatRaw(strOperand(vtA, a), strI64(b), ctx, selfAccum), 'f64')
-      if (cfB) return typed(ctx.abi.string.ops.concatRaw(strI64(a), strOperand(vtB, b), ctx, selfAccum), 'f64')
-      return typed(ctx.abi.string.ops.cat(strOperand(vtA, a), strOperand(vtB, b), ctx, selfAccum), 'f64')
+      // (a build's append where the local read is the string itself, no conversion's result)
+      const join = selfAccum && stringSafe(vtA, a) ? ctx.abi.string.ops.append : ctx.abi.string.ops.concatRaw
+      if (cfA && cfB) return typed(join(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
+      if (cfA) return typed(join(strOperand(vtA, a), strI64(b), ctx), 'f64')
+      if (cfB) return typed(ctx.abi.string.ops.concatRaw(strI64(a), strOperand(vtB, b), ctx), 'f64')
+      return typed(ctx.abi.string.ops.cat(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
     }
     // §14 point 4: joint runtime-domain dispatch (see its own doc comment
     // above bigIntDomain) — `allowUnresolved=false`: a fully unresolved
@@ -608,12 +610,10 @@ export const arithmeticOps = {
       // the concatenation converts nothing at run time.
       const litA = eA ? null : literalNumber(a), litB = eB ? null : literalNumber(b)
       const operand = (t, lit) => lit != null ? asF64(emit(['str', String(lit)])) : typed(['local.get', `$${t}`], 'f64')
-      // Runtime string tests establish the value kind, not ownership. Apply
-      // the same private-builder proof as the statically typed concat path.
-      const concatFn = selfAccum ? '__str_concat' : '__str_concat_fresh'
-      if (litA == null && litB == null) inc(concatFn)
-      const concat = litA != null || litB != null ? ctx.abi.string.ops.concatRaw(operand(tA, litA), operand(tB, litB), ctx, selfAccum)
-        : ['call', '$' + concatFn, ['i64.reinterpret_f64', ['local.get', `$${tA}`]], ['i64.reinterpret_f64', ['local.get', `$${tB}`]]]
+      // (the operands are read into temporaries for the tests: a fresh copy, no build's append)
+      if (litA == null && litB == null) inc('__str_concat_fresh')
+      const concat = litA != null || litB != null ? ctx.abi.string.ops.concatRaw(operand(tA, litA), operand(tB, litB), ctx)
+        : ['call', '$__str_concat_fresh', ['i64.reinterpret_f64', ['local.get', `$${tA}`]], ['i64.reinterpret_f64', ['local.get', `$${tB}`]]]
       // Numeric arm: an UNKNOWN operand may still be a non-string NaN-box (a
       // boolean atom, null, undefined, an object) whose `+` is not its raw
       // bits. The self-compare guards the hot path (every non-NaN f64 IS its

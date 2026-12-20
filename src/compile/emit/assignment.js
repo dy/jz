@@ -21,9 +21,8 @@ import {
 } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { I64_ARITH_OP, bigIntDivIR, bigIntDomainsCanMix, bigIntOperand, bigintMixReject } from './bigint.js'
-import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, evaluatedFirst } from './dispatch.js'
+import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, evaluatedFirst, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
-import { privateStringBuilder } from '../analyze-scans.js'
 import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
 import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
 import { stripCanon } from './arithmetic.js'
@@ -316,10 +315,10 @@ export const assignmentOps = {
     const tagged = boolTagged(name)
     if (isNullishLit(val)) (ctx.func.maybeNullish ??= new Set()).add(name)   // null-flow: later arithmetic on this var coerces
     const void_ = ctx.func._expect === 'void'
-    // Replacing the binding does not kill aliases of its old string. The use
-    // census must prove a private builder before concat can extend its buffer.
-    const selfAccum = Array.isArray(val) && val[0] === '+' && val[1] === name &&
-      !isGlobal(name) && !ctx.func.atModuleScope && privateStringBuilder(ctx.func.body, name)
+    // `name = name + …` over a plain binding is an append of the binding's build: the
+    // buffer is the binding's alone while no other reader holds its value
+    // (compile/string-builder.js seals every read that could keep it).
+    const selfAccum = Array.isArray(val) && val[0] === '+' && val[1] === name && buildPlace(name)
     // Literal reassignment adopts the same settled layout as declaration.
     // Without the target, a reordered literal allocates its own schema while
     // subsequent binding reads still use the planned field offsets.
@@ -338,6 +337,7 @@ export const assignmentOps = {
 
   // Compound assignments: read-modify-write with type coercion
   '+=': (name, val) => {
+    const expect = ctx.func._expect
     // A member: the same binary and write lowering through the reference, evaluated once.
     if (typeof name !== 'string') return memberCompound('+', name, val)
     // String concatenation: desugar to name = name + val (+ handler knows about strings).
@@ -351,7 +351,8 @@ export const assignmentOps = {
     if (vt === VAL.STRING || vtB === VAL.STRING || ((vt == null || vtB == null) && ctx.core.stdlib['__str_concat'])) {
       const sum = ['+', name, val]
       ctx.plans.compoundOf.set(sum, name)
-      return emit(['=', name, sum])
+      // (a statement over a module's binding stays one: its append is asked of the binding, dispatch.js emitSite)
+      return emit(['=', name, sum], isGlobal(name) && buildPlace(name) ? expect : undefined)
     }
     return compoundAssign(name, val, (a, b) => typed(['f64.add', a, b], 'f64'), (a, b) => typed(['i32.add', a, b], 'i32'), '+')
   },

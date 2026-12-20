@@ -74,9 +74,10 @@
  * @module core/compact
  */
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
+import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK, declGlobal } from '../../src/ctx.js'
 import { TOMB_NAN } from '../../src/ir.js'
-import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, ARRAY_RAW } from '../../layout.js'
+import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_HCACHE_BIT, STR_CAP_BIT, ARRAY_RAW } from '../../layout.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordEntriesWat, ordUsedAddrWat, ordStrideWat } from '../collection/ordered.js'
 import { compactOn, sitesOn, stubEntries, stubLogBytes, declarePin, declareSites, stubLogIR, COST_CAP, compactSlack, PRESSURE_SLACK, MARGIN, DBG_COMPACT } from './stub-log.js'
@@ -656,6 +657,12 @@ export const registerCompact = () => {
       (then (call $__gc_keep (i32.sub (local.get $p) (i32.const 16)) (i32.add (local.get $p) (call $__gc_fit (local.get $p) (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 1)))) (return)))
     (if (i32.eq (local.get $t) (i32.const ${PTR.STRING}))
       (then
+        ${buildsOn() ? `;; a build's buffer (layout.js STR_CAP_BIT) keeps its capacity word and the room past its length
+        (if (i32.and (local.get $aux) (i32.const ${STR_CAP_BIT}))
+          (then
+            (call $__gc_keep (i32.sub (local.get $p) (i32.const 16))
+              (i32.add (local.get $p) (i32.shl (i32.load (i32.sub (local.get $p) (i32.const 16))) (i32.const 1))))
+            (return)))` : ''}
         (call $__gc_keep (i32.sub (local.get $p) (select (i32.const 8) (i32.const 4) (i32.and (local.get $aux) (i32.const ${STR_HCACHE_BIT}))))
           (i32.add (local.get $p) (i32.shl (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const 1))))
         (return)))

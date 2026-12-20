@@ -50,6 +50,8 @@
 // `asF64(emit(strNode))`); this wraps the unbox to i64 the stdlib helpers
 // take. Kept as a one-liner so each op reads as a single `call`.
 const ssoI64 = (sF64) => ['i64.reinterpret_f64', sF64]
+/** Whether the code `n` runs a call. */
+const calls = (n) => Array.isArray(n) && (typeof n[0] === 'string' && (n[0].startsWith('call') || n[0].startsWith('return_call')) || n.some(calls))
 
 import { isReassigned, isLeaf, walkAst } from '../ast.js'
 import { LAYOUT, oobNanIR, ssoBitI64Hex } from '../../layout.js'
@@ -475,22 +477,38 @@ export const sso = {
      *  dispatcher's string/array runtime guess (emit.js) would hijack it into a
      *  bogus array concat. A non-builtin name routes through dynamic property
      *  dispatch (load the closure slot, call it) correctly. */
-    // `ext` (default false) opts into the bump-EXTEND fast path — sound only when emit
-    // proves `a` is a private builder consumed by this append. Otherwise the _fresh twin
-    // alloc+copies, never mutating the live `a` operand. (See __str_concat in module/string.js.)
-    cat: (aF64, bF64, ctx, ext = false) => {
-      const fn = ext ? '__str_concat' : '__str_concat_fresh'
-      ctx.core.includes.add(fn)
-      return ['call', '$' + fn, ssoI64(aF64), ssoI64(bF64)]
+    cat: (aF64, bF64, ctx) => {
+      ctx.core.includes.add('__str_concat_fresh')
+      return ['call', '$__str_concat_fresh', ssoI64(aF64), ssoI64(bF64)]
     },
 
     /** Concat assuming both sides are already strings (skip ToString).
      *  `long`: a side is statically longer than the SSO capacity, so the
      *  result is heap-only and the twin without SSO arms serves. */
-    concatRaw: (aF64, bF64, ctx, ext = false, long = false) => {
-      const fn = (ext ? '__str_concat_raw' : '__str_concat_raw_fresh') + (long ? '_long' : '')
+    concatRaw: (aF64, bF64, ctx, long = false) => {
+      const fn = '__str_concat_raw_fresh' + (long ? '_long' : '')
       ctx.core.includes.add(fn)
       return ['call', '$' + fn, ssoI64(aF64), ssoI64(bF64)]
+    },
+
+    /** `a + b` into the binding `a` was read from, both strings: the append of a
+     *  build (module/string.js `__sb_append`). Its result goes to that binding and
+     *  nowhere else, which compile/string-builder.js holds the emitted module to.
+     *  A module's binding with a call among the operands is read again after them:
+     *  what the call ran may have reached it. `long`: as `concatRaw`'s, of `b`. */
+    append: (aF64, bF64, ctx, long = false) => {
+      const at = aF64[0] === 'global.get' && calls(bF64), fn = '__sb_append' + (at ? '_at' : '') + (long ? '_long' : '')
+      ctx.core.includes.add(fn)
+      if (!at) return ['call', '$' + fn, ssoI64(aF64), ssoI64(bF64)]
+      const again = () => ssoI64(['global.get', aF64[1]])
+      ctx.core.includes.add('__str_length')
+      return ['call', '$' + fn, ssoI64(aF64), ['call', '$__str_length', again()], ssoI64(bF64), again()]
+    },
+
+    /** The same of one code unit (an i32). */
+    appendUnit: (aF64, unit, ctx) => {
+      ctx.core.includes.add('__sb_append_unit')
+      return ['call', '$__sb_append_unit', ssoI64(aF64), unit]
     },
   },
 }

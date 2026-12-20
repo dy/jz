@@ -236,10 +236,6 @@ export const BINDING_USE_STORE = 1 // BARE RHS only: initializer/discarded assig
 // comparison answers undefined and zero alike, the step runs only where a
 // test excluded both (checked integer reads, analyze/body-facts.js).
 export const BINDING_USE_MISS = 9
-// A discarded append consumes its own binding; the result is not published.
-export const BINDING_USE_SELF = 10
-const SELF_WRITE = [USE.REASSIGN]
-SELF_WRITE[BINDING_USE_SELF] = true
 // An assignment read as a number (`r = (p = x) + 1`, `return (p = x)`,
 // `A[p = x]`): a read of the number assigned, whatever its target keeps of it.
 // Not one whose value a statement discards or a word operator takes.
@@ -485,14 +481,6 @@ function collectBindingUses(body, trackNames, bindingUses) {
     if (ASSIGN_OPS.has(op)) {
       if (guardedStep(node[1], (op === '+=' || op === '-=') && isNumLit(node[2]))) { use(node[1], USE.REASSIGN, GUARDED_STEP); return }
       const rhs = node[2], name = node[1]
-      if (discarded && typeof name === 'string' && (op === '+=' || op === '=' && Array.isArray(rhs) &&
-          (rhs[0] === '+' && rhs[1] === name || rhs[0] === 'str' && rhs[1] === ''))) {
-        use(name, USE.REASSIGN, SELF_WRITE)
-        if (op === '=') {
-          if (rhs[0] === '+') { use(name, USE.CONCAT); val(rhs[2]) }
-        } else val(rhs)
-        return
-      }
       assignTarget(node[1], op !== '=', op === '=' && !unread)
       if (op === '=' && discarded && typeof node[2] === 'string' && (typeof node[1] === 'string' || node[1]?.[0] === '[]')) {
         use(node[2], USE.BARE, [USE.BARE, node[1]])
@@ -626,31 +614,6 @@ function collectBindingUses(body, trackNames, bindingUses) {
   // nothing at module scope) — WeakMap keys must be objects.
   if (!trackNames && body != null && typeof body === 'object') bindingUses.set(body, summary)
   return summary
-}
-
-/** A local empty-string builder whose old value cannot survive an append.
- *  Consume the shared use census; no second body walk or ownership metadata.
- *  Only a sole terminal return may publish the result (a return through a
- *  finally clause could keep the old value alive while appending again). */
-export function privateStringBuilder(body, name) {
-  const binding = scanBindingUses(body).get(name)
-  const init = binding?.[BINDING_USE_INIT]
-  if (!binding || binding[BINDING_USE_DECLS] !== 1 || init?.[0] !== 'str' || init[1] !== '') return false
-  let tail = body
-  while (tail?.[0] === ';' || isBlockBody(tail)) tail = tail.at(-1)
-  let returns = 0
-  for (const u of binding[BINDING_USE_USES]) {
-    const k = u[BINDING_USE_KIND]
-    if (k === USE.REASSIGN && u[BINDING_USE_SELF]) continue
-    // An ordinary concat copies its operands; retaining its result retains
-    // no reference to this builder. Observed writes still fail above.
-    if (k === USE.CONCAT) continue
-    if (k === USE.MEMBER_R && u[BINDING_USE_KEY] === 'length' && !u[BINDING_USE_COMPUTED]) continue
-    if (k === USE.COMPARE || k === USE.BOOL_TEST || k === USE.WORD) continue
-    if (k === USE.RETURN && ++returns === 1 && tail?.[0] === 'return' && tail[1] === name) continue
-    return false
-  }
-  return true
 }
 
 /**

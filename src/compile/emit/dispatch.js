@@ -565,8 +565,8 @@ export function emitCallArgs(argNodes, params, func) {
  *  HCACHE header once, and __str_copy each leaf at its cumulative offset.
  *  Replaces the pairwise lowering's per-`+` alloc + triangular prefix
  *  re-copy. Self-accumulation (`line = line + …`) keeps the head pairwise:
- *  the TAIL fuses to one fresh string and the head takes the existing
- *  bump-extend concatRaw. A total ≤ 6 yields a short HEAP string where
+ *  the TAIL fuses to one fresh string, which is appended to the binding's
+ *  build (module/string.js `__sb_append`). A total ≤ 6 yields a short HEAP string where
  *  pairwise gave SSO — value-equal (SSO is representation, not semantics).
  *
  *  `bufTarget` (a local name, from tryConcatBufferDecl below): the caller has
@@ -576,9 +576,8 @@ export function emitCallArgs(argNodes, params, func) {
  *  __mkptr/__sso_norm canonicalization exist ONLY to make the result a
  *  representation-stable String value; skip both and hand back the bare
  *  byte region + its statically-known length as two i32 locals instead of an
- *  f64 box. Disabled under self-accumulation (`headAccum`): a bump-extend
- *  accumulator is read back by ITS OWN next `+`, so it still needs to be a
- *  real String. */
+ *  f64 box. Disabled under self-accumulation (`headAccum`): a build is read
+ *  back by ITS OWN next `+`, so it still needs to be a real String. */
 export function tryConcatChain(a, b, selfAccum, bufTarget) {
   // A `+` NODE is a string concat iff its own kind is STRING (VT['+']): a
   // side statically STRING and there, the gate the pairwise lowering uses.
@@ -594,7 +593,7 @@ export function tryConcatChain(a, b, selfAccum, bufTarget) {
     else leaves.push(n)
   }
   walk(a); walk(b)
-  // Self-accumulating head: fuse only the tail, join with bump-extend after.
+  // Self-accumulating head: fuse only the tail, and append it to the build after.
   const headAccum = selfAccum && leaves[0] === a && typeof a === 'string' ? leaves.shift() : null
   // (a word beside a string only where that string is one: a read that misses adds as a Number)
   const literal = (l) => Array.isArray(l) && l[0] === 'str'
@@ -725,7 +724,7 @@ export function tryConcatChain(a, b, selfAccum, bufTarget) {
   const fresh = typed(['block', ['result', 'f64'], ...seq,
     !short ? made : lean ? ['call', '$__sso_fresh', ['i64.reinterpret_f64', made], totalIR()] : ['call', '$__sso_norm', made]], 'f64')
   if (headAccum != null)
-    return typed(ctx.abi.string.ops.concatRaw(asF64(emit(headAccum)), fresh, ctx, true), 'f64')
+    return typed(ctx.abi.string.ops.append(asF64(emit(headAccum)), fresh, ctx, true), 'f64')
   return fresh
 }
 
@@ -2058,6 +2057,14 @@ function emitSite(node, expect) {
     if (flag === null) return emitNode(node, expect)
     const mark = ctx.plans.siteGrows?.has(origin) ? escLocal('i32', ESC_MARK) : null
     if (mark !== null) held.pre.push(['local.set', mark, heapTop()])
+    // A statement's append to a module binding asks the binding once it is written: a copy of the
+    // value in a local would be a second holder of the build, and end it (compile/string-builder.js).
+    if (expect === 'void' && recv === null && buildAppend(node)) {
+      const ir = mark === null ? emitNode(node, 'void') : pastOperands(node, mark, () => emitNode(node, 'void'))
+      // (a write that yields its value all the same, a tagged binding's: the value is the statement's to drop)
+      const set = ir.type && ir.type !== 'void' ? ['drop', ir] : ir
+      return typed(['block', ...held.pre, set, ['drop', whereNew(asF64(emit(node[1])), flag, [], mark, ctx.plans.siteKeyed?.has(origin) === true)]], 'void')
+    }
     const run = () => mark === null ? emitNode(node, null) : pastOperands(node, mark, () => emitNode(node, null))
     let ir
     if (recv === null) ir = run()
@@ -2092,7 +2099,9 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
   const number = ir.valKind === VAL.NUMBER || (ir.type === 'i32' && ir.ptrKind == null)
   keyed = keyed && ctx.scope.globals.has('__ink')
   if (number && mark === null && !keyed) return ir
-  const kept = escLocal('f64', ESC_VALUE)
+  // a module binding's read is asked as it stands, with no copy of it in a local
+  const kept = ir[0] === 'global.get' ? null : escLocal('f64', ESC_VALUE)
+  const val = () => kept === null ? ['global.get', ir[1]] : ['local.get', kept]
   const moved = mark === null ? null : ['i32.ne', heapTop(), ['local.get', mark]]
   // A lowering to a receiver asks the value in one call with it (module/core.js `__esc_put`):
   // the receiver, read once into a local, is the call's and the lowering's. A number is asked
@@ -2102,23 +2111,23 @@ export function whereNew(ir, flag, pre = [], mark = null, keyed = false) {
   let lower
   if (put != null) {
     inc(put)
-    const r = escLocal('f64', ESC_MARK), read = ['local.set', r, flag[2]], noNumber = ['f64.ne', ['local.get', kept], ['local.get', kept]]
-    const call = ['call', '$' + put, ['local.get', kept], ['local.get', r]]
+    const r = escLocal('f64', ESC_MARK), read = ['local.set', r, flag[2]], noNumber = ['f64.ne', val(), val()]
+    const call = ['call', '$' + put, val(), ['local.get', r]]
     // The helper's first answer is asked here at the speed tiers, a compare of two addresses: a value made
     // no later than its receiver tells it nothing, and the call is for the younger one alone. For a receiver
     // the summary names the kind of (`own`, holderFlag): the host's is no address and is always asked, and
     // its test here made a setter too large for the engine to splice (threeanim 1.09 times its time).
-    const low = (x) => ['i32.wrap_i64', ['i64.reinterpret_f64', ['local.get', x]]]
-    const asked = flag.own !== true || ctx.transform.optimize?.leanRuntime ? call : ['if', ['i32.gt_u', low(kept), low(r)], ['then', call]]
+    const low = (x) => ['i32.wrap_i64', ['i64.reinterpret_f64', x]]
+    const asked = flag.own !== true || ctx.transform.optimize?.leanRuntime ? call : ['if', ['i32.gt_u', low(val()), low(['local.get', r])], ['then', call]]
     const other = [moved, keyed ? keyNoted() : null].filter(c => c !== null)
     lower = other.length === 0 ? [['if', noNumber, ['then', read, asked]]]
       : [read, ['if', other.reduce((a, c) => ['i32.or', a, c]), ['then', [flag[0], flag[1], ['local.get', r]]], ['else', ['if', noNumber, ['then', asked]]]]]
   } else {
     if (!number) inc('__esc_new')
-    const ask = [moved, number ? null : ['call', '$__esc_new', ['local.get', kept]], keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])
+    const ask = [moved, number ? null : ['call', '$__esc_new', val()], keyed ? keyNoted() : null].filter(c => c !== null).reduce((a, c) => ['i32.or', a, c])
     lower = [['if', ask, ['then', flag]]]
   }
-  const out = typed(['block', ['result', 'f64'], ...pre, ['local.set', kept, asF64(ir)], ...lower, ...(keyed ? [clearNote()] : []), ['local.get', kept]], 'f64')
+  const out = typed(['block', ['result', 'f64'], ...pre, ...(kept === null ? [] : [['local.set', kept, asF64(ir)]]), ...lower, ...(keyed ? [clearNote()] : []), val()], 'f64')
   if (ir.type === 'f64') for (const k of REP_FACTS) if (ir[k] !== undefined) out[k] = ir[k]
   return out
 }
@@ -2174,6 +2183,17 @@ const flagToZero = () => ['global.set', '$__esc', ['i32.const', 0]]
 const ROOT = ['call', '$__esc_root']
 const moduleBinding = (node) => (ASSIGN_OPS.has(node[0]) || node[0] === '++' || node[0] === '--') &&
   typeof node[1] === 'string' && !ctx.func.boxed?.has(node[1]) && isGlobal(node[1])
+// A binding a build may be held in (compile/string-builder.js): a module's f64 binding, or the
+// function's own f64 local or parameter, read and written by its name alone. Not a cell
+// closures share, nor a raw address. The size tier's raw-ABI build has none, as it grows no
+// array where it lies (module/array.js): its `s += x` is the copy.
+export const buildPlace = (name) => (ctx.transform.alloc !== false || !ctx.transform.optimize?.leanRuntime) &&
+  !ctx.func.boxed?.has(name) && (isGlobal(name) ? (ctx.scope.globalTypes.get(name) || 'f64') === 'f64'
+  : repOf(name)?.ptrKind == null && repOf(name)?.intConst == null &&
+    (ctx.func.locals?.get(name) ?? ctx.func.current?.params?.find(p => p.name === name)?.type ?? 'f64') === 'f64')
+// A statement that appends to a module binding of that kind: `name += v`, `name = name + v`.
+const buildAppend = (node) => typeof node[1] === 'string' && isGlobal(node[1]) && buildPlace(node[1]) &&
+  (node[0] === '+=' || (node[0] === '=' && Array.isArray(node[2]) && node[2][0] === '+' && node[2][1] === node[1]))
 /** `ir` with the value it yields handed to the log, or, given the binding's
  *  `name`, the value the binding holds once `ir` ran (an assignment that
  *  computes yields what it stored, a postfix step what stood before). */

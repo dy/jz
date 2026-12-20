@@ -29,8 +29,9 @@
  * @module core/reach
  */
 import { numericArraysOn } from '../../src/compile/numeric-arrays.js'
+import { buildsOn } from '../../src/compile/string-builder.js'
 import { ctx, PTR, LAYOUT, HEAP, FORWARDING_MASK } from '../../src/ctx.js'
-import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, ARRAY_RAW } from '../../layout.js'
+import { nanPrefixHex, nanPrefixMaskHex, ssoBitI64Hex, STR_CAP_BIT, ARRAY_RAW } from '../../layout.js'
 import { collectionLaneBytes } from '../collection/upsert.js'
 import { ordStrideWat } from '../collection/ordered.js'
 import { recordsOn } from '../../src/compile/array-records.js'
@@ -429,7 +430,8 @@ export const registerReach = () => {
         ;; a slice names bytes inside another string, their count in its pointer
         (if (i32.and (local.get $aux) (i32.const ${LAYOUT.SLICE_BIT}))
           (then (local.set $n (i32.and (local.get $aux) (i32.const ${LAYOUT.SLICE_LEN_MASK}))))
-          (else (local.set $n (i32.load (i32.sub (local.get $p) (i32.const 4))))))
+          ;; (a build's buffer, layout.js STR_CAP_BIT, is kept to its capacity, the word two before its length)
+          (else (local.set $n (i32.load (i32.sub (local.get $p) ${buildsOn() ? `(select (i32.const 16) (i32.const 4) (i32.and (local.get $aux) (i32.const ${STR_CAP_BIT})))` : '(i32.const 4)'})))))
         (call $__reach_end (i32.add (local.get $p) (i32.shl (call $__reach_fit (local.get $p) (local.get $n) (i32.const 2)) (i32.const 1))))
         (return)))
 

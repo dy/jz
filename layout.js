@@ -315,6 +315,17 @@ export const STR_INTERN_BIT = 0x1
  *  unchanged). Producers opt in one by one; an unmarked string just re-hashes. */
 export const STR_HCACHE_BIT = 0x2
 
+/** STRING aux bit 2 on a PLAIN-HEAP string (SSO and SLICE clear): the value is the
+ *  one reference to a build's buffer, [capacity u32][pad u32][hash u32][unit length u32]
+ *  [UTF-16LE units], the capacity in units. An append through it (module/string.js
+ *  `__sb_append`) writes past the length where the buffer has room, grows the buffer
+ *  where it ends the heap and moves to one of twice the size elsewhere. Only a binding
+ *  that such an append writes holds the bit: a value read out of that binding any other
+ *  way is read with the bit cleared, in the value and in the binding
+ *  (src/compile/string-builder.js), so a string any second value names never changes.
+ *  Cleared, the value is a plain hash-cached string whose capacity word nothing reads. */
+export const STR_CAP_BIT = 0x4
+
 /** Pre-shifted STRING SSO aux bit as i64 hex. */
 const _ssoBitI64Hex = i64Hex(BigInt(LAYOUT.SSO_BIT) << AUX_SHIFT)
 export const ssoBitI64Hex = () => _ssoBitI64Hex

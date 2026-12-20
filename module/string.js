@@ -30,7 +30,7 @@ import { intExprRange } from '../src/static.js'
 import { VAL } from '../src/reps.js'
 import { ctx, inc, PTR, LAYOUT, err, declGlobal } from '../src/ctx.js'
 import { dataAlign, dataPush, dataLen, dataRecord, strPoolPush } from '../src/static-data.js'
-import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, STR_INTERN_BIT, STR_HCACHE_BIT, i64Hex } from '../layout.js'
+import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, encodePtrHi, STR_INTERN_BIT, STR_HCACHE_BIT, STR_CAP_BIT, i64Hex } from '../layout.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { throwCodeName } from './core/error-object.js'
 import { stringBytes, stringHash } from '../src/string-data.js'
@@ -193,9 +193,14 @@ export default (ctx) => {
     __sso_pack: ['__char_at'],
     __char_at: lean ? ['__str_length'] : [],
     __sso_fresh: ['__sso_pack'],
-    __str_concat_raw_long: ['__str_length', '__alloc', '__memgrow', '__mkptr', '__str_copy'],
     __str_concat_raw_fresh_long: ['__str_length', '__alloc', '__mkptr', '__str_copy'],
-    __str_append_unit: ['__str_length', '__alloc', '__memgrow', '__mkptr', '__str_copy'],
+    __sb_room: ['__alloc', '__memgrow', '__str_copy'],
+    __sb_append: ['__str_length', '__str_copy', '__sb_room', ...ssoPack],
+    __sb_append_at: ['__str_length', '__str_copy', '__sb_room', ...ssoPack],
+    __sb_append_long: ['__str_length', '__str_copy', '__sb_room'],
+    __sb_append_at_long: ['__str_length', '__str_copy', '__sb_room'],
+    __sb_append_unit: ['__str_length', '__sb_room'],
+    __sb_seal: [],
     __str_copy: [],
     __str_copy_over: [],
     // __str_slice/_view are function templates: resolveIncludes' scan realizes the factory
@@ -1361,78 +1366,134 @@ export default (ctx) => {
     (call $__str_copy (local.get $b) (i32.add (local.get $off) (i32.shl (local.get $alen) (i32.const 1))) (local.get $blen))
     (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${STR_HCACHE_BIT}) (local.get $off)))`
 
-  // Fused single-byte append: `buf += str[i]` lowers to this when both sides are
-  // VAL.STRING and the rhs is a string-index. Skips __str_idx's 1-char SSO
-  // construction and __str_concat's type-dispatch — byte goes directly from
-  // __char_at to memory. Bump-extends in place when `a` is at heap top.
-  wat('__str_append_unit', `(func $__str_append_unit (param $a i64) (param $byte i32) (result f64)
-    (local $ta i32) (local $aoff i32) (local $alen i32)
-    (local $newHeap i32) (local $off i32) (local $total i32)
-    (local.set $ta (i32.wrap_i64 (i64.and (i64.shr_u (local.get $a) (i64.const ${LAYOUT.TAG_SHIFT})) (i64.const ${LAYOUT.TAG_MASK}))))
-    (local.set $aoff (i32.wrap_i64 (i64.and (local.get $a) (i64.const ${LAYOUT.OFFSET_MASK}))))
-    ;; Heap STRING at heap top: bump-extend by 1 byte (own-memory mode w/ $__heap global only).
-    ;; Gate on STRING tag AND !SSO_BIT ($aoff would hold packed bytes) AND !SLICE_BIT
-    ;; (a view's $aoff points into a parent buffer — bumping it would corrupt the parent).
-    ${!ctx.memory.shared && ctx.transform.alloc !== false ? `
-    (if (i32.and
-          (i32.eq (local.get $ta) (i32.const ${PTR.STRING}))
-          (i32.and
-            (i64.eqz (i64.and (local.get $a) (i64.const ${SSO_BIT_I64})))
-            (i64.eqz (i64.and (local.get $a) (i64.const ${SLICE_BIT_I64})))))
-      (then
-        (local.set $alen (i32.load (i32.sub (local.get $aoff) (i32.const 4))))
-        (if (i32.eq
-              (i32.and (i32.add (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1))) (i32.const 7)) (i32.const -8))
-              (global.get $__heap))
-          (then
-            (local.set $newHeap
-              (i32.and (i32.add (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1))) (i32.const 8)) (i32.const -8)))
-            ${growTo('$newHeap')}
-            (i32.store16 (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1))) (local.get $byte))
-            (i32.store (i32.sub (local.get $aoff) (i32.const 4)) (i32.add (local.get $alen) (i32.const 1)))
-            ;; bytes changed in place — drop the cached hash (cell exists iff HCACHE bit)
-            (if (i64.ne (i64.and (local.get $a) (i64.const ${HCACHE_BIT_I64})) (i64.const 0))
-              (then (i32.store (i32.sub (local.get $aoff) (i32.const 8)) (i32.const 0))))
-            (global.set $__heap (local.get $newHeap))
-            (return (f64.reinterpret_i64 (local.get $a)))))))` : ''}
-    ;; SSO (STRING with SSO bit) with len < ${MAX_SSO} and ASCII byte: pack into SSO without allocation.
-    ;; NB: the aux test must be a BOOLEAN (i32.ne) — bitwise-ANDing the raw 0x4000 mask
-    ;; result with the boolean (i32.eq …) yields 1 & 0x4000 = 0, silently killing the path.
-    (if (i32.and
-          (i32.eq (local.get $ta) (i32.const ${PTR.STRING}))
-          (i32.ne
-            (i32.and
-              (i32.wrap_i64 (i64.shr_u (local.get $a) (i64.const ${LAYOUT.AUX_SHIFT})))
-              (i32.const ${LAYOUT.SSO_BIT}))
-            (i32.const 0)))
-      (then
-        (local.set $alen ${ssoLenWat('(local.get $a)')})
-        (if (i32.and
-              (i32.lt_u (local.get $alen) (i32.const ${MAX_SSO}))
-              (i32.lt_u (local.get $byte) (i32.const 0x80)))
-          (then
-            (return (f64.reinterpret_i64 (i64.or
-              (i64.or
-                (i64.const ${ptrNanHex(PTR.STRING, LAYOUT.SSO_BIT)})
-                (i64.shl (i64.extend_i32_u (i32.add (local.get $alen) (i32.const 1))) (i64.const 42)))
-              (i64.or
-                (i64.and (local.get $a) (i64.const ${SSO_CHAR_MASK}))
-                (i64.shl (i64.extend_i32_u (local.get $byte)) (i64.extend_i32_u (i32.mul (local.get $alen) (i32.const 7))))))))))))
-    ;; Slow path: allocate new heap STRING with original bytes + 1 new byte
-    (local.set $alen (call $__str_length (local.get $a)))
-    (local.set $total (i32.add (local.get $alen) (i32.const 1)))
-    (local.set $off (call $__alloc (i32.add (i32.const 8) (i32.shl (local.get $total) (i32.const 1)))))
-    (i32.store (local.get $off) (i32.const 0))
-    (i32.store offset=4 (local.get $off) (local.get $total))
-    (local.set $off (i32.add (local.get $off) (i32.const 8)))
-    (call $__str_copy (local.get $a) (local.get $off) (local.get $alen))
-    (i32.store16 (i32.add (local.get $off) (i32.shl (local.get $alen) (i32.const 1))) (local.get $byte))
-    (call $__mkptr (i32.const ${PTR.STRING}) (i32.const ${STR_HCACHE_BIT}) (local.get $off)))`)
+  // === A string a binding builds ===
+  //
+  // `s += x` over a local or a module's binding is an append through the one reference to a
+  // buffer of the binding's own (layout.js STR_CAP_BIT): [capacity][pad][hash][length][units], the
+  // capacity in units. The units go past the length where the buffer has room. A full
+  // buffer grows where it lies when it ends the heap, and moves to one of twice the
+  // size elsewhere, so a build of n units copies a multiple of n whatever is allocated
+  // between its appends (a number's digits, a template's parts, a second builder). A
+  // value that is no such reference (the empty string the build starts from, a string
+  // read out of the binding, which loses the bit: src/compile/string-builder.js) is
+  // copied into a buffer of exactly its size, which ends the heap: an append or two
+  // outside any loop wastes nothing.
+  const OWN_MASK = (0xFFFF8000 | LAYOUT.SSO_BIT | LAYOUT.SLICE_BIT | STR_CAP_BIT) >>> 0
+  const OWN_BITS = encodePtrHi(PTR.STRING, STR_CAP_BIT)
+  const owned = (a) => `(i32.eq (i32.and (i32.wrap_i64 (i64.shr_u ${a} (i64.const 32))) (i32.const ${OWN_MASK})) (i32.const ${OWN_BITS}))`
+  const ownedPtr = (off) => `(f64.reinterpret_i64 (i64.or (i64.const ${ptrNanHex(PTR.STRING, STR_HCACHE_BIT | STR_CAP_BIT)}) (i64.extend_i32_u ${off})))`
+  // (the length, and its hash cell cleared: the units changed. Two words, as every header is written:
+  // optimize/effects.js takes a wide store for none)
+  const setLen = (off, len) => `(i32.store (i32.sub ${off} (i32.const 8)) (i32.const 0))
+    (i32.store (i32.sub ${off} (i32.const 4)) ${len})`
+  const heapTop = !ctx.memory.shared && ctx.transform.alloc !== false
 
-  // __str_concat / __str_concat_raw bump-EXTEND `a` in place when it is the heap-top own string
-  // (the O(N) accumulator path). Emit calls these ONLY for a proven private
-  // string builder, or when `a` is a provably-fresh
-  // module-internal temporary; a plain `t = s + x` over a live `s` routes to the _fresh twins.
+  // A buffer with room for `want` units, holding the `alen` of the string `a`: a string that is no
+  // build's is copied into one of the size of the sum (`want` is `total`). A build's full buffer
+  // moves to one of twice the sum, or grows to the sum where it lies when it ends the heap.
+  //
+  // It grows there only where no frame reading the escape flag is older than it (it lies at or
+  // above `$__base`, or no frame reads the flag): a buffer grown in place keeps its pointer, and
+  // one made before every reading frame escapes nothing as a binding takes it (core/reach.js
+  // `__esc_root`), so a frame would take the heap back to its mark through the units added. One
+  // a reading frame made is logged as it is written, and the walk from the log counts a block's
+  // end whatever its start (`__reach_in`), in a loop's release of its rounds as in a frame's.
+  // A buffer that moves is a new block, which every check sees.
+  wat('__sb_room', () => {
+    const g = ctx.scope.globals, a = '(local.get $aoff)'
+    const young = [
+      g.has('__base') ? `(i32.or (i32.eq (global.get $__base) (i32.const -1)) (i32.ge_u ${a} (global.get $__base)))` : null,
+      `(i32.eq (i32.and (i32.add (i32.add ${a} (i32.shl (i32.load (i32.sub ${a} (i32.const 16))) (i32.const 1))) (i32.const 7)) (i32.const -8)) (global.get $__heap))`,
+    ].filter(c => c !== null).reduce((x, y) => `(i32.and ${x} ${y})`)
+    return `(func $__sb_room (param $a i64) (param $alen i32) (param $total i32) (param $want i32) (result i32)
+    (local $aoff i32) (local $end i32) (local $off i32)${heapTop ? `
+    (if (i32.ne (local.get $want) (local.get $total))
+      (then
+        (local.set $aoff (i32.wrap_i64 (local.get $a)))
+        (if ${young}
+          (then
+            (local.set $end (i32.and (i32.add (i32.add (local.get $aoff) (i32.shl (local.get $total) (i32.const 1))) (i32.const 7)) (i32.const -8)))
+            ${growTo('$end')}
+            (global.set $__heap (local.get $end))
+            (i32.store (i32.sub (local.get $aoff) (i32.const 16)) (i32.shr_u (i32.sub (local.get $end) (local.get $aoff)) (i32.const 1)))
+            (return (local.get $aoff))))))` : ''}
+    (local.set $off (i32.add (call $__alloc (i32.add (i32.const 16) (i32.shl (local.get $want) (i32.const 1)))) (i32.const 16)))
+    (i32.store (i32.sub (local.get $off) (i32.const 16)) (local.get $want))
+    (call $__str_copy (local.get $a) (local.get $off) (local.get $alen))
+    (local.get $off))`
+  })
+
+  // `a + b` into the binding that held `a`, both strings. A short result is packed as every
+  // short ASCII string is; a buffer never holds one, since a build only grows.
+  //
+  // `at`: over a module's binding, which what `b` ran may have reached after `a` was read
+  // for the sum. `alen` is the length `a` had at that read and `cur` the binding as it is
+  // now. Where the two are one value no reader took the buffer: it is still the binding's
+  // own, and an append `b` ran through it is dropped as the sum drops it, by the length.
+  // Elsewhere `a` is copied, the units it had.
+  //
+  // `long`: `b` is longer than a packed string by the source (a literal, a module's constant,
+  // a chain's parts in one string), so the packing is left out.
+  const append = (at, long) => `(func $__sb_append${at ? '_at' : ''}${long ? '_long' : ''} (param $a i64) ${at ? '(param $alen i32) ' : ''}(param $b i64) ${at ? '(param $cur i64) ' : ''}(result f64)
+    (local $blen i32) (local $total i32) (local $want i32) (local $aoff i32)${at ? '' : ' (local $alen i32)'}${long ? '' : `
+    (local $ki i32) (local $kc i32) (local $ksp i64) (local $kao i32) (local $kbo i32)`}
+    (local.set $blen (call $__str_length (local.get $b)))${at ? '' : `
+    (local.set $alen (call $__str_length (local.get $a)))`}
+    (local.set $want (local.tee $total (i32.add (local.get $alen) (local.get $blen))))
+    (local.set $aoff (i32.wrap_i64 (local.get $a)))
+    (block $fits
+      (if ${at ? `(i32.and ${owned('(local.get $a)')} (i64.eq (local.get $a) (local.get $cur)))` : owned('(local.get $a)')}
+        (then
+          (br_if $fits (i32.le_u (local.get $total) (i32.load (i32.sub (local.get $aoff) (i32.const 16)))))
+          (local.set $want (i32.shl (local.get $total) (i32.const 1))))${long ? '' : `
+        (else
+          ${ssoResultFast}
+          ${concatSsoPack})`})
+      (local.set $aoff (call $__sb_room (local.get $a) (local.get $alen) (local.get $total) (local.get $want))))
+    (call $__str_copy (local.get $b) (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1))) (local.get $blen))
+    ${setLen('(local.get $aoff)', '(local.get $total)')}
+    ${ownedPtr('(local.get $aoff)')})`
+  for (const at of [false, true]) for (const long of [false, true]) wat(`__sb_append${at ? '_at' : ''}${long ? '_long' : ''}`, append(at, long))
+  // (the size tier links the long form only where the other is not there anyway: stdlib-pull.js collapseTwins)
+  general({ __sb_append_long: ['__sb_append'], __sb_append_at_long: ['__sb_append_at'] })
+
+  // One unit: `buf += str[i]`, the unit straight from the read to the buffer.
+  wat('__sb_append_unit', `(func $__sb_append_unit (param $a i64) (param $unit i32) (result f64)
+    (local $alen i32) (local $total i32) (local $want i32) (local $aoff i32)
+    (local.set $want (local.tee $total (i32.add (local.tee $alen (call $__str_length (local.get $a))) (i32.const 1))))
+    (local.set $aoff (i32.wrap_i64 (local.get $a)))
+    (block $fits
+      (if ${owned('(local.get $a)')}
+        (then
+          (br_if $fits (i32.le_u (local.get $total) (i32.load (i32.sub (local.get $aoff) (i32.const 16)))))
+          (local.set $want (i32.shl (local.get $total) (i32.const 1))))
+        (else
+          (if (i32.and
+                (i64.ne (i64.and (local.get $a) (i64.const ${SSO_BIT_I64})) (i64.const 0))
+                (i32.and (i32.lt_u (local.get $alen) (i32.const ${MAX_SSO})) (i32.lt_u (local.get $unit) (i32.const 0x80))))
+            (then
+              (return (f64.reinterpret_i64 (i64.or
+                (i64.or
+                  (i64.const ${ptrNanHex(PTR.STRING, LAYOUT.SSO_BIT)})
+                  (i64.shl (i64.extend_i32_u (local.get $total)) (i64.const 42)))
+                (i64.or
+                  (i64.and (local.get $a) (i64.const ${SSO_CHAR_MASK}))
+                  (i64.shl (i64.extend_i32_u (local.get $unit)) (i64.extend_i32_u (i32.mul (local.get $alen) (i32.const 7))))))))))))
+      (local.set $aoff (call $__sb_room (local.get $a) (local.get $alen) (local.get $total) (local.get $want))))
+    (i32.store16 (i32.add (local.get $aoff) (i32.shl (local.get $alen) (i32.const 1))) (local.get $unit))
+    ${setLen('(local.get $aoff)', '(local.get $total)')}
+    ${ownedPtr('(local.get $aoff)')})`)
+
+  // A builder's value as any other reader may hold it: the same string, the buffer no longer its own.
+  wat('__sb_seal', `(func $__sb_seal (param $v f64) (result f64)
+    (local $b i64)
+    (f64.reinterpret_i64 (i64.xor
+      (local.tee $b (i64.reinterpret_f64 (local.get $v)))
+      (i64.shl (i64.extend_i32_u ${owned('(local.get $b)')}) (i64.const ${LAYOUT.AUX_SHIFT + Math.log2(STR_CAP_BIT)})))))`)
+
+  // __str_concat / __str_concat_raw bump-EXTEND `a` in place when it is the heap-top own string:
+  // the runtime's own, for a temporary one of its kernels made and nothing else holds. A
+  // program's `s + x` takes the _fresh twins, and its `s += x` over a local the builder above.
   wat('__str_concat', `(func $__str_concat (param $a i64) (param $b i64) (result f64)
     (local $alen i32) (local $blen i32) (local $total i32) (local $off i32)
     (local $ta i32) (local $aoff i32) (local $newHeap i32)
@@ -1481,29 +1542,20 @@ export default (ctx) => {
     ${emptyResult}${ssoResultFast}
     ${concatSsoPack}${allocCopyTail}`)
 
-  // Long twins: a side statically longer than the SSO capacity (a literal, a
+  // The long twin: a side statically longer than the SSO capacity (a literal, a
   // module-const string) makes the result heap-only, so the empty and SSO
-  // arms are dead — only the bump-extend (`_long`) or the fresh copy remains.
+  // arms are dead and the fresh copy alone remains.
   //
   // The family's general forms: the fresh copy is correct at every site the
-  // bump-extend is (it never touches `a`), and the full body at every site a
+  // bump-extend is (it never touches `a`), and the full body at every site the
   // `_long` twin is. The size tier links a twin only when its general form
   // is not reachable anyway (stdlib-pull.js collapseTwins).
   general({
     __str_concat_raw: ['__str_concat_raw_fresh', '__str_concat_fresh'],
     __str_concat_raw_fresh: ['__str_concat_fresh'],
     __str_concat: ['__str_concat_fresh'],
-    __str_concat_raw_long: ['__str_concat_raw', '__str_concat_raw_fresh', '__str_concat_fresh'],
     __str_concat_raw_fresh_long: ['__str_concat_raw_fresh', '__str_concat_fresh'],
   })
-  wat('__str_concat_raw_long', `(func $__str_concat_raw_long (param $a i64) (param $b i64) (result f64)
-    (local $alen i32) (local $blen i32) (local $total i32) (local $off i32)
-    (local $ta i32) (local $aoff i32) (local $newHeap i32)
-    (local.set $alen (call $__str_length (local.get $a)))
-    (local.set $blen (call $__str_length (local.get $b)))
-    (local.set $total (i32.add (local.get $alen) (local.get $blen)))
-    ${concatFast}${allocCopyTail}`)
-
   wat('__str_concat_raw_fresh_long', `(func $__str_concat_raw_fresh_long (param $a i64) (param $b i64) (result f64)
     (local $alen i32) (local $blen i32) (local $total i32) (local $off i32)
     (local.set $alen (call $__str_length (local.get $a)))
@@ -1882,7 +1934,7 @@ export default (ctx) => {
     ${!ctx.memory.shared ? `
     ;; SSO + reclaim for ≤${MAX_SSO} ASCII results: pack into the pointer and free this pad
     ;; allocation (at heap top) so padStart in a builder loop is allocation-neutral
-    ;; — the accumulator stays at heap top and keeps bump-extending (O(n)).
+    ;; — a build at the heap's top stays there and grows where it lies (__sb_room).
     (if (i32.le_u (local.get $target) (i32.const ${MAX_SSO}))
       (then
         (block $heap

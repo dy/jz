@@ -681,8 +681,8 @@ export default (ctx) => {
   ctx.core.stdlib['__mkstr'] = `(func $__mkstr (param $buf i32) (param $len i32) (result f64)
     (local $off i32) (local $i i32) (local $packed i64) (local $b i32)
     ;; SSO fast path: ≤6 ASCII bytes pack into the pointer with no allocation, so a
-    ;; number-format result doesn't displace a heap-top accumulator — keeping the
-    ;; canonical \`s += n.toString(r)\` builder O(n) via the bump-extend path.
+    ;; number-format result leaves a build at the heap's top (string.js __sb_room) there:
+    ;; \`s += n.toString(r)\` grows its buffer where it lies.
     ;; ≤6-ASCII⇒SSO is also the string-module INVARIANT __str_eq relies on.
     (if (i32.le_u (local.get $len) (i32.const 6))
       (then

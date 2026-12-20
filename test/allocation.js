@@ -543,9 +543,11 @@ test('allocation: copied concat results do not retain builder storage', () => {
     }`, { optimize }).exports
     for (const n of [0, 100, 100, 1000]) {
       const [bytes, len, copied, end] = run(n)
-      // Size mode merges the mutable/fresh helpers when both are needed.
-      // Every tier preserves text; O0–O3 also keep linear builder allocation.
-      if (optimize !== 'size') ok(bytes < n * 64 + 1024, `O${optimize}: copies and appends use linear storage`)
+      // Every tier preserves text and allocates in proportion to it: the build (16 bytes an
+      // append), the copy (as much), and the buffer of twice the size the build moves to once the
+      // copy lies above it (module/string.js `__sb_room`), with the placement of blocks of a page
+      // and more (a quarter page apart).
+      ok(bytes < n * 64 + 8192, `O${optimize}: copies and appends use linear storage`)
       is([len, copied, end], [n * 8 + 8, n * 8 + 1, 33], `O${optimize}: the copied result stays unchanged`)
     }
   }

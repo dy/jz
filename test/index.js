@@ -38,6 +38,7 @@ const TESTS = [
   'features',
   'feature-gating',
   'strings',
+  'string-builder',
   'missing-plus',
   'symbols',
   'rest-params',
