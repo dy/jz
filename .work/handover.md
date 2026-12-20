@@ -3695,3 +3695,10 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ```
           wb       the two commits, pushed to main as they stand. Removed with probe/x/wb and the worktrees wb and wb0.
 ```
+
+## Branches of the pe landing (2026-12-20)
+
+```
+          pe       the four commits, pushed to main as they stand. Removed with probe/x/pe and the worktrees pe, wb and wb0.
+          sv       the next step, on pe: a test where a number steps, for a number the loop indexes by (stackvm's stack pointer). Unlanded.
+```

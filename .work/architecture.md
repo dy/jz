@@ -11211,6 +11211,40 @@ Two commits on main since the im record, an agent's and the integrator's listing
 
 - **webaudio's rounds still pay**, by the agent's reading of the hot run: `this._automationEvents` read again at each use (about 7% of the paid operators), `select(1, 0, c)` as a test's operand, a null coerced to 0 twice in `cmpOp`, a length reloaded because LICM runs before forwardHops, `__arr_prop` on a findIndex miss, an index computed in 64 bits. Patches for three of them are set aside (scratch `wb/`: brif-settled, compare-once, loadat-calls), none measured to a lead.
 
+## The pe landing: a nest's counters are words across its loops (2026-12-20)
+
+Four commits on main since the wb record: `31faf7387`, `133eba745`, `b67d54f90`, `fa0540107`.
+
+### What landed
+
+- **A loop's copy holds the counters of the loops inside it as words** (src/optimize/specialize.js): a loop inside the copy that carries a counter (`while (a[i] < p) i++` inside `while (i <= j)`) takes the counter's test at the head of its own rounds, so the copy holds `i` a word across the nest, and the scan's own copy, one level down, takes it as the word it is, with no test where it starts and no conversion either way. A head test is a test before a statement of a list (`{ node, list, first }`), the loop's own head or a loop's inside; it leaves to the loop inside as written, which runs on from the round it was at. No copy is made for such tests alone (`inner`): a loop that reads and assumes nothing of its own would double for a counter each loop inside starts anew (lz and stdlib-gamma grew by a copy of a loop that calls, before the rule).
+- **A key's integer test is answered where the key is a word** (src/optimize/int-range.js): the emitter tests a key by converting first and reading the number after (`convert(w = trunc(t)) == t`, ir/numeric.js `keyIndex`); the read-back test took the other order alone. In a copy where the key is a word that is none below zero, the test is decided and the arm for a key that is no index (`__arr_prop`, its dynamic sites) goes.
+- **A local and the number beside it are one register** (src/optimize/alias-locals.js `mergeAliases`, a row of the pass table after `narrowInts`): two locals of one type every write of which is a write of both (a local that may be nullish and its numeric shadow, once a copy holds both as words) are one local. A write is covered by a joint write that holds; a pair falls with the pairs it holds by.
+- **Listings**: README's forms-short 549 to 547; data-forms seq/push@late and seq/index@late gather at level 2 no longer short; silent-cliffs: stdlib-special evalpoly49 and watr normalize.s1 without `__arr_prop`, webaudio's DelayNode._tick and WaveShaperNode._tick fewer dynamic sites.
+
+### What is measured
+
+- **x64, `bench-probe.yml` run 50626496805**, 5 paired rounds against `5cbe0a994`, the 27 cases whose bytes moved (EPYC 9V74 / EPYC 7763): quicksort jz/jz-base 0.780 / 0.763, jz/v8 0.930 / 0.932; stackvm jz/jz-base 0.747 / 0.765, jz/v8 1.269 / 1.341. The other 25 between 0.993 and 1.012 of the base, the two highest fftplan 1.012 on the 7763 (rounds 0.976 to 1.020) and decode-alac 1.008 on the 7763 (rounds 1.005 to 1.014; 1.001 on the 9V74). Every lane's checksum agrees.
+- **M4**, 5 paired rounds against `866ff5ce5`: quicksort jz/jz-base 0.843, jz/v8 0.867 (the base 1.066 of V8); stackvm 0.773, jz/v8 1.066; movavg 1.000, webaudio 1.002, stdlib-special 0.998, stdlib-dists 1.001, decode-dsd 0.985, polytri 1.002.
+- **Paid operators** (before the wb landing's base): quicksort 4,781M to 3,508M; webaudio 662.8M to 660.4M.
+- **Bytes**, 115 cases against `866ff5ce5`: 26 moved, size 2,723,257 to 2,722,042, speed 6,100,998 to 6,084,616; the growths movavg +406 (a copy of a cold generic version of its main loop, the hot run's operators the same) and quicksort +51.
+- quicksort leads V8 on the three machines, where it trailed; stackvm is three quarters of its time and still behind V8 on all three.
+
+### Checks
+
+- **Landing check against `866ff5ce5`** at `fa0540107`: green. Listings none moved, lint, audit, quick (903 CPU s), quick at level 3 armed (1,111), the touched files (call-boundary, specialize, alias-locals) under the sweep of levels and under WASI, bench bytes as above (1,035 CPU s); 12.4 minutes at 12 processes, load 4 to 9. Green at `b67d54f90` before it as well (10.5 minutes).
+- **`npm test`** at `133eba745`: 8,321 of 8,322, the one failure the quick tier's budget test, which read Infinity for alias-locals, a file of `QUICK` no row timed: `b67d54f90` records its seconds on the four legs.
+- **The pushed branch's battery** at `abed0699f` (the two commits before the rebase onto wb): test262 green; `test` 50626497710 red on `claims`, as main, and on the budget test above; self-compile 50626497793 red on one hosted pin, `specialize: a counter the loop decides its rounds by`: the hosted leg compiles at level 2, where the partition's copy tests four counters and the module pools their bound as a global, and the pin's pattern asked for the literal. The head tests are there; `fa0540107` reads the bound where it stands (`unpooled`, test/util.js). The hosted file then passes on a kernel built from `b67d54f90` (34 of 34), and at level 2 natively.
+- **Pins**: test/alias-locals.js (6: the merge on hand-written functions run before and after, and an explicit-stack quicksort against Node); test/specialize.js, two new (a key the copy holds a word takes no test for an index; a counter a loop inside the copy carries is a word across it), both failing on the base.
+
+### Found and not fixed
+
+- **stackvm's stack pointer is a float in its copy**: a number the loop's test does not read takes no head test. Tested at the head by hand, stackvm's paid operators fall 12.18G to 10.37G and it runs at 0.917 of V8 on the M4 (0.655 of the base). The rule cannot be lifted as it stands: with every stepped number a candidate, six cases pay for tests that buy nothing inside their loops (paid operators setops +7.1%, decode-tta +5.5%, noise +2.7%, strfind +2.5%, decode-alac +1.4%, mapstr +0.9%): a count kept for later (`hits++`, `inter++`), a bit reader's `n`, a cursor read once in eight rounds. The plan's score does not tell them apart (a counter's own step counts as a read it holds). What tells them apart is where the number is read as an index: next, a test where the number steps, for a number the loop indexes by.
+- **A copy of an outer loop takes the room before the loop inside it**: copies are built outermost first, and a kept outer copy can leave the inner loop past the budget (seen by hand on stackvm, 3,566 nodes refused with 1,519 left). pe keeps an outer copy for an inner test only where the plan holds the counter by it.
+- **The per-round test of a scan that reads in bounds** (R2): the inherited head test of a partition's scan could go where an in-bounds read dominates the step. It needs the length load's range, the proof through `keyIndex`'s new shape and an equality between a counter and its shadow that int-range does not hold. Bound on the kernel about 8%.
+- **No native leg compiles a core file's plain tests at level 2**: the hosted suite alone does, and found the pin above after the landing check passed.
+- **test/hosted-costs.json times specialize at 124 s**; it ran 670 s on main and 1,028 s on the branch, beside dyn-keys in one slice.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
