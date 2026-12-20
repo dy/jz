@@ -116,17 +116,11 @@
  "stdlib-gamma/kernelRempio2": {
   "arr_prop?": 4
  },
- "stdlib-special/evalpoly49.present": {
-  "arr_prop?": 1
- },
  "stdlib-special/hyp2f1": {
   "to_num?": 2
  },
  "stdlib-special/assign": {
   "arr_prop?": 3
- },
- "stdlib-special/evalpoly49": {
-  "arr_prop?": 1
  },
  "stdlib-special/ibetaInvImp": {
   "cmp?": 4,
@@ -357,7 +351,6 @@
   "typed_idx_tagged?": 1
  },
  "watr/normalize.s1": {
-  "arr_prop?": 1,
   "dyn_has?": 1,
   "ext_has?": 1,
   "to_str?": 1,
@@ -610,18 +603,17 @@
   "typed_set_idx_tagged?": 10
  },
  "webaudio/DelayNode._tick.s0": {
-  "dyn_get_any?": 26,
+  "dyn_get_any?": 13,
   "dyn_get_any_t_h?": 5,
-  "dyn_set?": 3,
-  "to_num?": 30,
-  "typed_idx_tagged?": 22
+  "dyn_set?": 2,
+  "to_num?": 26,
+  "typed_idx_tagged?": 18
  },
  "webaudio/DelayNode._tick.s1": {
-  "dyn_get_any?": 16,
+  "dyn_get_any?": 8,
   "dyn_get_any_t_h?": 4,
-  "dyn_set?": 1,
-  "to_num?": 17,
-  "typed_idx_tagged?": 12
+  "to_num?": 13,
+  "typed_idx_tagged?": 8
  },
  "webaudio/DelayNode._deferredWrite.s0": {
   "dyn_get_any?": 6,
@@ -646,10 +638,10 @@
   "typed_idx_tagged?": 3
  },
  "webaudio/WaveShaperNode._tick.s1": {
-  "dyn_get_any?": 10,
+  "dyn_get_any?": 7,
   "dyn_get_any_t_h?": 2,
-  "dyn_set?": 2,
-  "typed_idx_tagged?": 8
+  "dyn_set?": 1,
+  "typed_idx_tagged?": 6
  },
  "webaudio/ConvolverNode._tick.s6": {
   "to_num?": 1
@@ -684,34 +676,26 @@
   "typed_idx_tagged?": 2
  },
  "webaudio/DelayNode._tick.s0$s0": {
-  "cmp?": 2,
-  "dyn_get_any?": 16,
-  "dyn_get_any_t_h?": 4,
-  "dyn_set?": 1,
-  "to_num?": 16,
-  "typed_idx_tagged?": 12
- },
- "webaudio/DelayNode._tick.s0$s1": {
   "cmp?": 1,
-  "dyn_get_any?": 10,
+  "dyn_get_any?": 6,
   "dyn_get_any_t_h?": 1,
   "dyn_set?": 2,
   "to_num?": 13,
   "typed_idx_tagged?": 10
  },
- "webaudio/DelayNode._tick.s0$s2": {
-  "dyn_set?": 1
+ "webaudio/DelayNode._tick.s0$s1": {
+  "cmp?": 2,
+  "dyn_get_any?": 9,
+  "dyn_get_any_t_h?": 4,
+  "to_num?": 12,
+  "typed_idx_tagged?": 8
  },
  "webaudio/DelayNode._tick.s1$s0": {
   "cmp?": 2,
-  "dyn_get_any?": 16,
+  "dyn_get_any?": 9,
   "dyn_get_any_t_h?": 4,
-  "dyn_set?": 1,
-  "to_num?": 16,
-  "typed_idx_tagged?": 12
- },
- "webaudio/DelayNode._tick.s1$s1": {
-  "dyn_set?": 1
+  "to_num?": 12,
+  "typed_idx_tagged?": 8
  },
  "webaudio/kaiserBesselDerived.s0$s5": {
   "to_num?": 1
@@ -746,10 +730,9 @@
  },
  "webaudio/WaveShaperNode._tick.s1$s0": {
   "cmp?": 1,
-  "dyn_get_any?": 4,
+  "dyn_get_any?": 1,
   "dyn_get_any_t_h?": 1,
-  "dyn_set?": 1,
-  "typed_idx_tagged?": 4
+  "typed_idx_tagged?": 2
  },
  "webaudio/OfflineAudioContext._continueRendering.s0$s0": {
   "typed_idx_tagged?": 1
@@ -759,12 +742,6 @@
  },
  "webaudio/OfflineAudioContext._continueRendering.s6$s0": {
   "dyn_get_expr?": 1
- },
- "webaudio/DelayNode._tick.s0$s0$s0": {
-  "dyn_set?": 1
- },
- "webaudio/DelayNode._tick.s1$s0$s0": {
-  "dyn_set?": 1
  },
  "webaudio/OfflineAudioContext._continueRendering.s0$s0$s0": {
   "dyn_get_expr?": 1
