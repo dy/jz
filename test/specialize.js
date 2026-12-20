@@ -7,7 +7,7 @@
 // arguments that leave them; the WAT shows the copy.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { agree, oracle, run, jzWat } from './util.js'
+import { agree, oracle, run, jzWat, unpooled } from './util.js'
 import { belowOpt, onWasi } from './_matrix.js'
 import { runEntered } from './_loop-ops.js'
 import parseWat from 'watr/parse'
@@ -731,7 +731,8 @@ test('specialize: a state written as a word of either sign is no word', () => {
 // number that is no integer. A number the loop's test does not read (a stack pointer under a
 // dispatch) takes no test: nothing waits on its step. (each counter tested: its offset into the
 // range [-2^30, 2^30), the test of the range one unsigned comparison, optimize/range-tests.js)
-const headTests = (text) => (text.match(/\((i32|i64)\.(sub \(local\.get \$[^\s)]*\) \(\1\.const -1073741824\)|add \(local\.get \$[^\s)]*\) \(\1\.const 1073741824\))\)/g) || []).length
+// (the bound is a number of the module's where its level pools one: read where it stands)
+const headTests = (text) => (unpooled(text).match(/\((i32|i64)\.(sub \(local\.get \$[^\s)]*\) \(\1\.const -1073741824\)|add \(local\.get \$[^\s)]*\) \(\1\.const 1073741824\))\)/g) || []).length
 test('specialize: a counter the loop decides its rounds by is a word from the head of each round', () => {
   const kernels = {
     // a scan from an entry of any value, across 2^30 where it starts below it

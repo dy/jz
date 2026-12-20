@@ -10,7 +10,7 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, belowOpt, onWasi, onKernel, ownedLevels } from './_matrix.js'
-import { oracle, jz, compile, funcWat } from './util.js'
+import { oracle, jz, compile, funcWat, unpooled } from './util.js'
 import { codecOf } from '../interop.js'
 
 const src = `
@@ -640,8 +640,7 @@ test('call boundary: the helpers an export shares with the module are the module
       export let held = (k) => kept * k + mean(seed, 2) + mean(seed, 6)`, 'mean(A, 64) + mean(B, 32) + kept', ['total', 'mean']],
   }
   const drive = (call) => `\n      export let run = (n) => { let t = 0; for (let i = 0; i < n; i++) t += ${call}; return t }`
-  // names apart, a number many functions use (a global of the module's) read where it stands
-  const pooled = (wat) => new Map([...wat.matchAll(/\(global \$(__fc\d+) \w+\s*(\(\w+\.const [^)]*\))\s*\)/g)].map(m => [m[1], m[2]]))
+  // names apart, a number many functions use (a global of the module's) read where it stands (`unpooled`),
   // and a function of the runtime's, which is one function for both worlds: where every site of a program
   // hands it one constant it takes the constant in (watr's `spec`) and its sites are an operand shorter, and
   // the host's copy, with a count of its own, is a site only the exporting program has (`new Array(n)`,
@@ -649,10 +648,10 @@ test('call boundary: the helpers an export shares with the module are the module
   const params = (wat) => new Map([...wat.matchAll(/\(func (\$__[^\s()]+)((?:\s*\(param \$[^\s()]+ \w+\))*)/g)].map(m => [m[1], [...m[2].matchAll(/\(param (\$[^\s()]+)/g)].map(p => p[1])]))
   const tree = (text) => { const open = [[]]; for (const t of text.match(/[()]|[^\s()]+/g)) t === '(' ? open.push([]) : t === ')' ? open.at(-2).push(open.pop()) : open.at(-1).push(t); return open[0][0] }
   const shape = (wat, other, ...names) => {
-    const k = pooled(wat), here = params(wat), there = params(other)
+    const here = params(wat), there = params(other)
     const kept = (n) => n[0] === 'call' && here.has(n[1]) && there.has(n[1]) ? n.filter((_, i) => i < 2 || there.get(n[1]).includes(here.get(n[1])[i - 2])) : n
     const read = (n) => Array.isArray(n) ? kept(n).map(read) : n[0] === '$' ? '$' : n
-    return JSON.stringify(read(tree(funcWat(wat, ...names).replace(/\(global\.get \$(__fc\d+)\)/g, (all, n) => k.get(n) ?? all))))
+    return JSON.stringify(read(tree(funcWat(unpooled(wat), ...names))))
   }
   // (the driver is an export in both: where the host's functions may throw the module starts itself at an
   // export's first call, not as it loads, and the code after that call differs: an array the start may have

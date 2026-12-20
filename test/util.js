@@ -234,6 +234,14 @@ const foldWord = n => {
   }
   return n
 }
+/** A module's text with each number many functions share read where it stands: a
+ *  constant the size-minded levels keep in a global of the module's (`$__fcN`) is
+ *  written back at its reads, so a pin sees one spelling at every level. */
+export const unpooled = wat => {
+  const pool = new Map([...wat.matchAll(/\(global \$(__fc\d+) \w+\s*(\(\w+\.const [^)]*\))\s*\)/g)].map(m => [m[1], m[2]]))
+  return wat.replace(/\(global\.get \$(__fc\d+)\)/g, (all, n) => pool.get(n) ?? all)
+}
+
 /** The WAT with every integer word taken from a number folded to `(word x)`,
  *  whatever lowering the tier chose (optimize/int-narrow.js `words`,
  *  optimize/to-int32.js): the saturating truncations, the add of 1.5·2^52 read
