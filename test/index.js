@@ -292,7 +292,7 @@ const TESTS = [
   'inline-dispatch',
   'lean-dict',
   'int-narrow', 'numbering',
-  'specialize', 'guards', 'inline-args', 'inline-hoist', 'inline-cycles', 'growth', 'push', 'forward-hops',
+  'specialize', 'alias-locals', 'guards', 'inline-args', 'inline-hoist', 'inline-cycles', 'growth', 'push', 'forward-hops',
   'store-int32',
   'present-number',
   'sequence-values', 'bigint-division', 'bigint-tag',

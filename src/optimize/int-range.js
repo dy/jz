@@ -1329,8 +1329,13 @@ function walkRanges(fn, bodyStart, assume, regions, numeric, words, census, once
       if ((op === 'f64.eq' || op === 'f64.ne') && real(a) && readsSaved(x, y)) return answer(op === 'f64.eq' ? 1 : 0)
       // A number that is never NaN equals itself, an integer its truncation:
       // the tests of what kind of value it is.
-      const back = (op === 'f64.eq' || op === 'f64.ne') && readName(x) != null ? readBack(y, readName(x)) : null
+      // (either way round: a key's integer test converts first, `convert(w = trunc(t)) == t`,
+      // ir/numeric.js keyIndex, and reads `t` after, which the conversion did not write)
+      const eq = op === 'f64.eq' || op === 'f64.ne'
+      const after = eq && readName(x) == null && isArr(y) && y[0] === 'local.get' && readName(y) != null && !writesLocal(x, y[1])
+      const back = !eq ? null : after ? readBack(x, y[1]) : readName(x) != null ? readBack(y, readName(x)) : null
       if (back) {
+        if (after) a = b
         const holds = back === 'self' ? real(a) : real(a) && a.int && a.lo >= BACK[back][0] && a.hi <= BACK[back][1] && (back === 'whole' || !unbounded(a))
         return holds ? answer(op === 'f64.eq' ? 1 : 0) : BOOL
       }

@@ -31,6 +31,7 @@ import { foldShiftRemainder } from './shift-remainder.js'
 import { narrowFloat32 } from './float32.js'
 import { narrowInts, narrowWrappedWords } from './int-narrow.js'
 import { specializeLoops } from './specialize.js'
+import { mergeAliases } from './alias-locals.js'
 import { combineGuards } from './guards.js'
 import { wideAccumulator } from './wide-accumulator.js'
 import { devirtSchemaReads, devirtConstFnArrayCalls } from './devirt.js'
@@ -113,6 +114,8 @@ export const RUN = [
   // (the specializer hands on the plan it read last where it changed nothing after)
   ['specializeLoops', (fn, cfg, facts, st) => { const left = { plan: null }; st.copies = specializeLoops(fn, left); st.plan = left.plan }],
   ['narrowInts', (fn, cfg, facts, st) => narrowInts(fn, st.copies ?? null, cfg?.inlineToNum !== false, cfg?.wordTruncation ?? 'wide', st.plan ?? null)],
+  // (a copy reads no missing value: a local and the number kept beside it are one there)
+  ['mergeAliases', (fn, cfg, facts, st) => { if (st.copies) mergeAliases(fn, st.copies) }],
   // A wide integer read only for its low word (an element offset) is that word;
   // the addresses it indexes take their constant parts into the memarg again.
   ['narrowWrappedWords', (fn, cfg, facts, st) => { st.wrapped = narrowWrappedWords(fn) }],

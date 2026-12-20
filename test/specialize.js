@@ -792,6 +792,61 @@ export function f(n, b) {
   for (const n of [0, 6, 20]) for (const b of [0, 7, -5, 2 ** 30 - 3, 2 ** 30, 0.5, -0, NaN, Infinity]) agree(calls, 'f', [n, b])
 })
 
+// The operators `ops` in the copies (`.fN`), the loops they hold among them.
+const inCopies = (text, ops) => {
+  let n = 0
+  const walk = (x, inside) => {
+    if (!Array.isArray(x)) return
+    const copy = inside || (x[0] === 'loop' && typeof x[1] === 'string' && /\.f\d+/.test(x[1]))
+    if (copy && ops.includes(x[0])) n++
+    for (const c of x) walk(c, copy)
+  }
+  walk(parseWat(text), false)
+  return n
+}
+// A key's test for an index reads the key back through its truncation, `convert(w = trunc(k)) == k`
+// (ir/numeric.js keyIndex): where the copy holds the key a word the test is answered, and the index
+// is the word, with no choice between it and a miss.
+test('specialize: a key the copy holds a word takes no test for an index', () => {
+  const built = jzWat(`export function f(n, p, s) {
+  const keys = []
+  for (let k = 0; k < n; k++) keys.push((k * 7919) % 1000)
+  const st = [0, 0, 0, 0]
+  st[1] = s
+  let i = st[1]
+  while (keys[i] < p) i++
+  return i * 1
+}`)
+  shapes(built, w => is(inCopies(w, ['select']), 0, 'the index is the counter'))
+  for (const n of [0, 6, 50]) for (const p of [0, 500, 2000]) for (const s of [0, 3, -1, 0.5, -0, NaN, 2 ** 31, 'x', undefined]) agree(built, 'f', [n, p, s])
+})
+
+// A loop inside a copy steps a counter the copy reads after it (a partition's scans): the copy tests
+// it at the head of that loop's rounds, and holds it a word across the loop, where it took a float
+// from each scan and truncated it for the next read.
+test('specialize: a counter a loop inside the copy carries is a word across it', () => {
+  const built = jzWat(`export function f(n, b) {
+  const keys = [], bounds = [0, n - 1]
+  for (let k = 0; k < n; k++) keys.push((k * 7919) % 101)
+  bounds[0] = b
+  let s = 0
+  for (let rep = 0; rep < 3; rep++) {
+    let i = bounds[0], j = bounds[1]
+    while (i <= j) {
+      while (keys[i] < 50) i++
+      while (keys[j] > 50) j--
+      if (i <= j) { s += i * 3 + j; i++; j-- }
+    }
+  }
+  return s
+}`)
+  shapes(built, w => {
+    ok(copies(w) >= 3, 'the partition and its scans each have a copy')
+    is(inCopies(w, ['i32.trunc_sat_f64_s', 'i64.trunc_sat_f64_s', 'i32.trunc_f64_s']), 0, 'no copy truncates a float')
+  })
+  for (const n of [0, 9, 100]) for (const b of [0, 1, 7, -3, 0.5, -0, NaN, 2 ** 30 - 2, 2 ** 30, 2 ** 31, Infinity, 'x']) agree(built, 'f', [n, b])
+})
+
 // The rounds one call of `f` runs in the copies (`.fN`) and in the loops they copy, as written
 // (test/_loop-ops.js runEntered).
 const copyRounds = (text, args) => {

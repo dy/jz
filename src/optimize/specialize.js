@@ -369,13 +369,14 @@ const loopsOf = (node) => {
 
 /** The statements of a loop, a block or an arm: what a read can leave to. A
  *  block that only groups them and a conditional's arms hold their own; a
- *  loop inside is one statement. */
+ *  loop inside is one statement, the one a test at the head of its rounds leaves to. */
 const statementsOf = (list, start, out = []) => {
   for (let i = start; i < list.length; i++) {
     const x = list[i]
-    if (!isArr(x) || x[0] === 'loop') continue
+    if (!isArr(x)) continue
     if (x[0] === 'block' && !typed(x)) { statementsOf(x, isLabel(x[1]) ? 2 : 1, out); continue }
     out.push(x)
+    if (x[0] === 'loop') continue
     if (x[0] === 'if' && !typed(x)) for (const arm of x) if (isArr(arm) && (arm[0] === 'then' || arm[0] === 'else')) statementsOf(arm, 1, out)
   }
   return out
@@ -684,9 +685,11 @@ export function specializeLoops(fn, left = null) {
       const live = alive.get(stmt)
       t = null
       if (live && chain.every(n => times.get(n) === 1)) {
-        // the locals the statement finds live, of the ones the copy keeps in its own
+        // the locals the statement finds live, of the ones the copy keeps in its own; and the ones live
+        // where the copy starts, which every way out then hands back as the entry took them: two the
+        // copy writes as one stay written as one (optimize/alias-locals.js)
         const back = []
-        for (const [name, mine] of own) if (written.has(name) && live.in.has(name)) back.push(once(name, mine))
+        for (const [name, mine] of own) if (written.has(name) && (live.in.has(name) || entering.has(name))) back.push(once(name, mine))
         t = { id: 0, stmt, path: chain.slice(0, -1), saved: [], back, first: rg.stmt, list: rg.list, saves: rg.saves, uses: [] }
       }
       targets.set(stmt, t)
@@ -718,29 +721,44 @@ export function specializeLoops(fn, left = null) {
     // program waits on the call, which the counter's step does not hold up: no test there, where a
     // copy kept for it doubles the call (a decoder's frame loop, whose one call watr's inliner had
     // taken in: it takes a function into its caller only where it has one).
+    // A loop inside the copy carries its own (`while (i <= j) { while (a[i] < p) i++; … }`): tested at
+    // the head of its rounds as well, the copy holds the counter a word across the loop inside, whose
+    // own copy, one level down, takes it as the word it is, with no test where it starts and no
+    // conversion either way. Such a test leaves to the loop inside as written, which runs on from the
+    // round it was at: a loop started at its head with the locals as they stand is that round.
+    // No copy is made for such tests alone (`inner`): a loop that reads and assumes nothing of its own
+    // would double for a counter each loop inside starts anew.
     // (the loop's test: the exit its first statement takes, past the copies a round takes first, or
     // the branch back its last takes, where the loop was turned; not a guard the compiler put in,
     // which leaves under a test of its own)
-    const steering = new Set(), brk = region === loop ? null : region[1], stmts = loop.slice(2)
+    // (`carriedBy`: of a loop as written `at`, whose exit is `brk`, by the locals live where it starts,
+    // the ones it writes and the ones it reads: { name, own, wide }, the copy's own local and whether
+    // the round steps it by its own truncation)
     const gets = (n, out) => { if (!isArr(n)) return; if (n[0] === 'local.get' || n[0] === 'local.tee') out.add(n[1]); n.forEach(c => gets(c, out)) }
-    for (const x of stmts) {
-      if (isArr(x) && x[0] === 'br_if' && x[1] === brk) { gets(x[x.length - 1], steering); break }
-      if (!isArr(x) || x[0] !== 'local.set') break
+    const carriedBy = (at, brk, live, writes, reads) => {
+      if (callsProgram(at)) return []
+      const steering = new Set(), stmts = at.slice(2)
+      for (const x of stmts) {
+        if (isArr(x) && x[0] === 'br_if' && x[1] === brk) { gets(x[x.length - 1], steering); break }
+        if (!isArr(x) || x[0] !== 'local.set') break
+      }
+      const back = stmts[stmts.length - 1]
+      if (isArr(back) && back[0] === 'br_if' && back[1] === at[1]) gets(back[back.length - 1], steering)
+      // (and what the loop writes those from: `i = i·num + 1`)
+      for (let grew = true; grew;) {
+        grew = false
+        const from = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && steering.has(n[1])) { const k = steering.size; gets(n[2], steering); if (steering.size > k) grew = true } n.forEach(from) }
+        from(at)
+      }
+      // (and a number the round steps by what its own truncation reads: a bit cursor, `p >> 3` the byte
+      // the step is read from, its conversion on the path one round hands the next)
+      const chained = selfTruncated(at)
+      return [...own].filter(([name]) => (steering.has(name) || chained.has(name)) && live.has(name) && writes.has(name) && reads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
+        .map(([name, mine]) => ({ name, own: mine, wide: chained.has(name) }))
     }
-    const back = stmts[stmts.length - 1]
-    if (isArr(back) && back[0] === 'br_if' && back[1] === loop[1]) gets(back[back.length - 1], steering)
-    // (and what the loop writes those from: `i = i·num + 1`)
-    for (let grew = true; grew;) {
-      grew = false
-      const from = n => { if (!isArr(n)) return; if ((n[0] === 'local.set' || n[0] === 'local.tee') && steering.has(n[1])) { const k = steering.size; gets(n[2], steering); if (steering.size > k) grew = true } n.forEach(from) }
-      from(loop)
-    }
-    // (and a number the round steps by what its own truncation reads: a bit cursor, `p >> 3` the byte
-    // the step is read from, its conversion on the path one round hands the next)
-    const chained = selfTruncated(loop)
-    const carried = callsProgram(loop) ? [] : [...own].filter(([name]) => (steering.has(name) || chained.has(name)) && entering.has(name) && written.has(name) && loopReads.has(name) && !boxed.has(name) && !plan0.N.has(name) && !untested?.has(name))
+    const carried = carriedBy(loop, region === loop ? null : region[1], entering, written, loopReads)
     const heads = []
-    let head = null
+    let head = false
     const unweighed = name => Object.assign(['local.get', name], { cold: true })
     const headTest = name => ['i32.eqz', ['i32.and', ['f64.ge', unweighed(name), ['f64.const', -HEAD]], ['f64.lt', unweighed(name), ['f64.const', HEAD]]]]
     /** The branch a read at this point leaves by, or null where its stretch
@@ -930,7 +948,7 @@ export function specializeLoops(fn, left = null) {
       for (let i = start; i < list.length; i++) {
         const x = list[i]
         if (!isArr(x)) continue
-        if (x[0] === 'loop') { rg = null; continue }   // a loop inside has a copy of its own; what follows starts anew
+        if (x[0] === 'loop') { within(x, list, here); rg = null; continue }   // a loop inside has a copy of its own; what follows starts anew
         if (rg && rg.st.dirty) rg = null
         if (x[0] === 'block' && !typed(x)) {
           rg = statements(x, isLabel(x[1]) ? 2 : 1, here, rg)
@@ -941,8 +959,8 @@ export function specializeLoops(fn, left = null) {
           rg = stretchAt(x, here, list)
           // (the head of a round: the first statement of the copy's loop, where nothing has run yet)
           if (list === fastLoop && i === start && !head && carried.length) {
-            for (const [name, mine] of carried) { const by = leaveBy(rg, 'br_if', headTest(mine), 0); if (by) heads.push({ own: mine, name, node: by, wide: chained.has(name) }) }
-            if (heads.length) head = placed(rg)
+            for (const c of carried) { const by = leaveBy(rg, 'br_if', headTest(c.own), 0); if (by) heads.push({ ...c, node: by, list, first: x }) }
+            head = heads.length > 0
           }
         }
         if (x[0] !== 'if' || typed(x)) { expr(x, list, i, rg); continue }
@@ -950,6 +968,18 @@ export function specializeLoops(fn, left = null) {
         if (isLabel(x[1])) rg = null
       }
       return rg
+    }
+    // The counters a loop inside the copy carries (`carriedBy`), each with its test at the head of that
+    // loop's rounds: a leave to the loop as written, the statement it is.
+    const within = (x, list, here) => {
+      const at = twin.get(x), live = alive.get(at)
+      if (!live || !isLabel(x[1]) || typed(x) || !isArr(x[2])) return
+      const brk = list[0] === 'block' && isLabel(list[1]) && list[list.length - 1] === x ? twin.get(list)[1] : null
+      const writes = new Set(), reads = new Set()
+      const census = n => { if (!isArr(n)) return; if (n[0] === 'local.set' || n[0] === 'local.tee') writes.add(n[1]); else if (n[0] === 'local.get') reads.add(n[1]); n.forEach(census) }
+      census(at)
+      const rg = stretchAt(x, here, list)
+      for (const c of carriedBy(at, brk, live.in, writes, reads)) { const by = leaveBy(rg, 'br_if', headTest(c.own), 0); if (by) heads.push({ ...c, node: by, list: x, first: x[2], inner: true }) }
     }
     // The local each value of the copy is written to: a write's value, and the value of each arm of a
     // conditional or of a block that is one (`handed`): a checked read whose key is computed first,
@@ -976,8 +1006,8 @@ export function specializeLoops(fn, left = null) {
       if (t.saves.size) t.list.splice(t.list.indexOf(t.first), 0, ...[...t.saves].map(([name, s]) => ['local.set', s, ['local.get', name]]))
     })
     // (the head tests run after the copies a round takes where it starts: a leave restores those)
-    if (head && heads.length) { head.list.splice(head.list.indexOf(head.first), 0, ...heads.map(h => h.node)); for (const h of heads) h.list = head.list }
-    if (!guards && !heads.length && !assumed.length) { for (const d of decls) { fn.splice(fn.indexOf(d), 1); bodyStart--; types.delete(d[1]) } return null }
+    for (const h of heads) h.list.splice(h.list.indexOf(h.first), 0, h.node)
+    if (!guards && heads.every(h => h.inner) && !assumed.length) { for (const d of decls) { fn.splice(fn.indexOf(d), 1); bodyStart--; types.delete(d[1]) } return null }
 
     // Entry: the integers the copy assumes, then its own locals' values.
     const get = name => ['local.get', name]
@@ -1031,7 +1061,7 @@ export function specializeLoops(fn, left = null) {
     budget.room -= grown
     r.admitted = true
     // (`bare`: a copy built for its head tests alone)
-    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, heads: head ? heads : [], bare: !guards && !assumed.length, byMark, untested, exacts, exacted, twin, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
+    return { r, whole, fast, fastLoop, entry: entryBlock, guards: guardList, words, heads, bare: !guards && !assumed.length, byMark, untested, exacts, exacted, twin, own: new Set(own.values()), reads: weight, decls, size: grown, alone: marked > 0 && ways === marked }
   }
 
   // One level of loops at a time: the loops no loop contains, then the loops
@@ -1155,7 +1185,7 @@ export function specializeLoops(fn, left = null) {
       if (tested.length) {
         let without = null
         if (tested.some(b => b.heads.some(h => holds(plan, h)))) {
-          const off = tested.map(b => { const at = b.heads.map(h => b.heads[0].list.indexOf(h.node)); for (let k = at.length - 1; k >= 0; k--) b.heads[k].list.splice(at[k], 1); return at })
+          const off = tested.map(b => { const at = b.heads.map(h => h.list.indexOf(h.node)); for (let k = at.length - 1; k >= 0; k--) b.heads[k].list.splice(at[k], 1); return at })
           without = integerPlan(fn, assume, everyLoop())
           tested.forEach((b, j) => b.heads.forEach((h, k) => h.list.splice(off[j][k], 0, h.node)))
         }
@@ -1165,7 +1195,7 @@ export function specializeLoops(fn, left = null) {
           const fresh = []
           for (const [b, untested] of drop) {
             const k = built.indexOf(b)
-            if (b.bare && b.heads.every(h => untested.has(h.name))) { undo(b); built.splice(k, 1); continue }
+            if (b.bare && b.heads.every(h => h.inner || untested.has(h.name))) { undo(b); built.splice(k, 1); continue }
             const again = rebuild(b, plan0, alive, untested, b.exacts)
             if (!again) { built.splice(k, 1); continue }
             built[k] = again
@@ -1190,7 +1220,7 @@ export function specializeLoops(fn, left = null) {
       for (const b of built) {
         if (!plan) { undo(b); continue }
         // (a copy built for its head tests, none of which stayed, is the loop as written)
-        if (b.bare && !b.heads.some(h => h.list.includes(h.node))) { undo(b); continue }
+        if (b.bare && !b.heads.some(h => !h.inner && h.list.includes(h.node))) { undo(b); continue }
         let gain = b.reads
         for (const name of b.own) if (plan.N.has(name)) gain += Math.max(0, plan.score(name))
         // (an assumed integer the loop writes an integer's conversion to, in an integer register: the conversions
@@ -1205,10 +1235,13 @@ export function specializeLoops(fn, left = null) {
       }
       // (a round's head tests leave as one, the conjunction of its counters' ranges)
       for (const b of kept) {
-        const on = b.heads.filter(h => h.list.includes(h.node))
-        if (on.length < 2) continue
-        on[0].node[2] = ['i32.eqz', on.map(h => h.node[2][1]).reduce((x, y) => ['i32.and', x, y])]
-        for (const h of on.slice(1)) h.list.splice(h.list.indexOf(h.node), 1)
+        const rounds = new Map()
+        for (const h of b.heads) if (h.list.includes(h.node)) (rounds.get(h.list) ?? rounds.set(h.list, []).get(h.list)).push(h)
+        for (const on of rounds.values()) {
+          if (on.length < 2) continue
+          on[0].node[2] = ['i32.eqz', on.map(h => h.node[2][1]).reduce((x, y) => ['i32.and', x, y])]
+          for (const h of on.slice(1)) h.list.splice(h.list.indexOf(h.node), 1)
+        }
       }
       // (the plan serves the next level only while nothing has changed since: a dropped entry test
       // leaves the integer it assumed unknown, and the next level asks it again)
