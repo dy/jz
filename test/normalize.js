@@ -47,6 +47,54 @@ test('normalize: each step of a Number is its normal step, as a statement or a l
   is(show(norm(str)[1][2]), show(['+=', 'i', lit(1)]), 'a string concatenates: no step')
 })
 
+// The arithmetic an assignment compounds, and the operators left as written: the word operations,
+// which prepare writes out, a power and a remainder.
+const OWN = ['+', '-', '*', '/'], WORD = ['&', '|', '^', '<<', '>>', '>>>']
+
+test('normalize: a binding written from its own value first is the compound write, whatever it holds', () => {
+  // (t a string, v declared without a value, x a parameter: none a Number by syntax)
+  const body = (s) => ['{}', [';', ['let', ['=', 't', ['str', 'a']]], ['let', 'v'], s]]
+  for (const op of OWN) for (const x of ['t', 'v', 'x'])
+    is(show(norm(body(['=', x, [op, x, 'y']]))[1][3]), show([op + '=', x, 'y']), `${x} = ${x} ${op} y`)
+  // (a Number's too, by a value no constant holds)
+  for (const op of OWN) is(show(norm(fn(['=', 'i', [op, 'i', 'y']]))[1][2]), show([op + '=', 'i', 'y']), `i = i ${op} y, i a Number`)
+  const kept = [
+    ['=', 't', ['+', 'y', 't']],            // the other operand first: a string joins in the order written
+    ['=', 't', ['+', ['+', 't', 'y'], 'z']], // (t + y) + z is no t + (y + z)
+    ['=', 't', ['&&', 't', 'y']], ['=', 't', ['||', 't', 'y']], ['=', 't', ['??', 't', 'y']],
+    ['=', 't', ['+', 'u', 'y']], ['=', ['.', 'o', 't'], ['+', ['.', 'o', 't'], 'y']],
+    // (a word operation written out is the form prepare gives its compound)
+    ...WORD.map(op => ['=', 't', [op, 't', 'y']]), ['=', 't', ['**', 't', 'y']], ['=', 't', ['%', 't', 'y']],
+  ]
+  for (const s of kept) is(show(norm(body(s))[1][3]), show(s), `${show(s)} stays`)
+  is(show(norm(body([',', ['=', 't', ['+', 't', 'y']], ['postfix', ['++', 'k']]]))[1][3]),
+    show([',', ['+=', 't', 'y'], ['++', 'k']]), 'each part of a comma statement')
+  is(show(norm(body(['if', 'c', ['=', 't', ['+', 't', 'y']], ['=', 'v', ['*', 'v', 'y']]]))[1][3]),
+    show(['if', 'c', ['+=', 't', 'y'], ['*=', 'v', 'y']]), 'the arms of an if')
+})
+
+test('normalize: the two spellings of a binding\'s own write compile to one module', () => {
+  // A string, a value the run alone knows (a field of a parameter), a Number and a module's
+  // binding, each written from its own value in a loop: `x = x op v` beside `x op= v`.
+  const KINDS = {
+    string: ['let s = ""', 's', 'w[i & 1]', ['+']],
+    unknown: ['let s = p.v; if (s == null) s = 0', 's', 'a[i]', [...OWN, ...WORD, '**']],
+    number: ['let s = 1.5', 's', 'a[i]', [...OWN, ...WORD, '**']],
+    module: ['', 'G', 'a[i]', [...OWN, ...WORD, '**']],
+    // (a divisor that is a literal: the reciprocal's form in both)
+    halved: ['let s = 1e300', 's', '2', ['/']],
+    integer: ['let s = n | 0', 's', '3', ['/', '*', '-']],
+  }
+  for (const [kind, [decl, x, v, ops]] of Object.entries(KINDS)) for (const op of ops) {
+    const src = (st) => `let G = 1; const w = ["ab", "c"]
+      const f = (a, n, p) => { ${decl}; for (let i = 0; i < n; i++) ${st}; return ${x} }
+      export const run = (n) => { const a = new Float64Array(64); for (let i = 0; i < 64; i++) a[i] = i * 0.5 + 1; return f(a, n, { v: 2.5 }) }`
+    const compound = src(`${x} ${op}= ${v}`), plain = src(`${x} = ${x} ${op} ${v}`)
+    for (const optimize of levels(0, 2, 'speed'))
+      ok(wat(plain, { optimize }) === wat(compound, { optimize }), `${kind} ${op}: \`${x} = ${x} ${op} ${v}\` as \`${x} ${op}= ${v}\` at ${optimize}`)
+  }
+})
+
 test('normalize: a test with the counter on the right is mirrored, where nothing else could be the counter', () => {
   const t = (c) => show(loopOf(fn(['for', null, c, ['++', 'i'], [';']]))[2])
   is(t(['>', 'n', 'i']), show(['<', 'i', 'n']), 'n > i')
@@ -261,6 +309,12 @@ const CASES = [
   // a statement between that leaves before the loop, the counter read where it went
   ['export let f = (n) => { let i = 6; if (n > 3) return i; let s = 0; while (i-- > 0) s += i; return s * 10 + i }', [5, 1]],
   ['export let f = (n) => { let s = 0; for (let k = 0; k < 3; k++) { let i = 4; if (k === n) continue; while (i--) s = s * 2 + i + k } return s }', [1, 7]],
+  // a binding written from its own value first: a string, a value the run alone knows, a module's binding, in each
+  // place a statement stands; and the same operand order where the value writes the binding on its way
+  ['export let f = (n) => { let s = ""; for (let i = 0; i < n; i++) s = s + i; let t = "x"; if (n > 2) t = t + n; else t = t + "y"; return s.length * 100 + t.length }', [0, 1, 5, 40]],
+  ['const w = ["ab", 3, "c", 4.5]\nexport let f = (n) => { let s = w[n & 3]; for (let i = 0; i < 6; i++) s = s + w[i & 3]; return typeof s === "string" ? s.length : s }', [0, 1, 2, 3]],
+  ['let G = 1\nexport let f = (n) => { for (let i = 0; i < n; i++) G = G * 1.5, G = G - i; let h = 7; h = h ** 2; h = h % (n + 3); h = h << 2; h = h >>> 1; h = h ^ n; return G + h }', [0, 1, 4, 9]],
+  ['export let f = (n) => { let x = n; x = x + (x = 5); let y = "a"; y = y + (y = "b") + n; let z = n; z = z * (z = z + 1, z); return y + x + z }', [0, 3, 2.5]],
 ]
 
 test('normalize: each rewrite answers what Node does', () => {

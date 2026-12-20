@@ -13,8 +13,13 @@
  *   - A step of a Number, as a statement or a `for` step: `i += 1`, `i = i + 1`,
  *     `i = 1 + i`, `i -= -1`, `i = i - -1` is `++i`; by minus one `--i`; by any
  *     other K, `i += K` or `i -= K` with K above zero; by a value no constant
- *     holds, `i = i + v` is `i += v` and `i = i - v` is `i -= v`, and `i = v + i`
- *     is `i += v` where v is a Number too. `(i + 1) | 0` wraps: it is another step.
+ *     holds, `i = v + i` is `i += v` where v is a Number too. `(i + 1) | 0` wraps:
+ *     it is another step.
+ *   - A binding written from its own value first, whatever it holds (a Number, a
+ *     string, a value the run alone knows): `x = x op v` is `x op= v` for `+`, `-`,
+ *     `*` and `/`. Both read the binding, evaluate v, combine the two and write, so
+ *     the two spellings are one program to every reader. (A word operation's
+ *     compound is written out by prepare, `x |= v` as `x = x | v`: one form already.)
  *   - A loop test with a counter on the right and none on the left is mirrored:
  *     `n > i` is `i < n`. Converting a Number calls nothing, so the order of the
  *     two conversions cannot be seen.
@@ -56,6 +61,10 @@ const MIRROR = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']])
 // (a Number's result of these is an integer of 32 bits, whatever the operands hold)
 const WORD_OPS = new Set(['|', '&', '^', '<<', '>>', '>>>', '~'])
 const NEGATE = new Map([['<', '>='], ['<=', '>'], ['>', '<='], ['>=', '<']])
+// (the arithmetic an assignment compounds, `x op= v`. A word operation's is written out before this,
+// `x = x | v`, by prepare: the one form of those. A remainder keeps both spellings: its compound and
+// its binary operator are two emitters still, each the faster on some divisor)
+const OWN_OPS = new Set(['+', '-', '*', '/'])
 // (the do-whiles' flags, apart in a program; and the rewrites made, which tell the
 // second call whether a tree changed)
 let doFlags = 0, rewrites = 0
@@ -152,13 +161,19 @@ const forms = (isNumber, valueOf, isReal = isNumber, written = null) => {
     if (v[0] === '-' && v[1] === x) { const k = value(v[2]); return k == null ? null : -k }
     return null
   }
+  /** `x = x op v` as `x op= v`, whatever either holds: both read the binding, evaluate v, combine the two and write. */
+  const own = (s) => {
+    const [op, x, v] = s
+    return op === '=' && isArr(v) && v.length === 3 && v[1] === x && OWN_OPS.has(v[0]) ? note(s, [v[0] + '=', x, v[2]]) : s
+  }
   const step = (s) => {
-    if (!isArr(s) || s.length !== 3 || typeof s[1] !== 'string' || !isNumber(s[1])) return s
+    if (!isArr(s) || s.length !== 3 || typeof s[1] !== 'string') return s
+    if (!isNumber(s[1])) return own(s)
     const [op, x, v] = s, k = stepBy(s)
     if (k == null) {
-      // (by a value no constant holds: `x + v` adds as `x += v` does, whatever v is; `v + x` only where v is a Number)
-      if (op !== '=' || !isArr(v) || v.length !== 3 || (v[0] !== '+' && v[0] !== '-')) return s
-      if (v[1] === x) return note(s, [v[0] + '=', x, v[2]])
+      // (by a value no constant holds: `v + x` adds as `x += v` does only where v is a Number)
+      if (op !== '=' || !isArr(v) || v.length !== 3) return s
+      if (v[1] === x) return own(s)
       return v[0] === '+' && v[2] === x && typeof v[1] === 'string' && isNumber(v[1]) ? note(s, ['+=', x, v[1]]) : s
     }
     if (k === 0 || !Number.isFinite(k)) return s
@@ -187,7 +202,7 @@ export const normalTest = (c, isNumber, valueOf = () => null) => forms(isNumber,
 /** Rewrite `node`, a statement tree, into the one loop form. */
 export function normalize(node, isNumber, valueOf = () => null, isReal = isNumber, lengthOf = () => false) {
   const { step, test } = forms(isNumber, valueOf, isReal, collectAssignedNames(node, new Set()))
-  // (a step's value unused: a postfix is its update)
+  // (a step's value unused, a statement's as a `for` step's: a postfix is its update)
   const steps = (s) => {
     if (!isArr(s) || s[0] !== ',') return step(s)
     for (let i = 1; i < s.length; i++) s[i] = step(isArr(s[i]) && s[i][0] === 'postfix' && s[i].length === 2 ? s[i][1] : s[i])
@@ -242,7 +257,7 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
   const stmt = (s, prev) => {
     let holder = null, d = s
     while (isArr(d) && d[0] === 'label' && d.length === 3) { holder = d; d = d[2] }
-    if (!isArr(d) || d[0] !== 'do' || d.length !== 3) return step(s)
+    if (!isArr(d) || d[0] !== 'do' || d.length !== 3) return steps(s)
     rewrites++
     const [, body, c] = d, F = `${T}do${doFlags++}`
     const low = prev !== undefined && holds(c, prev) ? ['while', c, body]

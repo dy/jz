@@ -7,7 +7,7 @@
 import { ctx, err, inc } from '../../ctx.js'
 import { isReassigned } from '../../ast.js'
 import {
-  applyBindingWriteAction, asF64, asI32, boxBigInt, f64rem, fromI64, isBoundName, isConst, isGlobal, isNullish, isNullishLit, readI64, readVar, temp, throwTypeErrorIR, toNumF64, toStrI64, truthyIR, typed, writeVar,
+  applyBindingWriteAction, asF64, asI32, boxBigInt, f64rem, fromI64, isBoundName, isConst, isNullish, isNullishLit, readI64, readVar, temp, throwTypeErrorIR, toNumF64, toStrI64, truthyIR, typed, writeVar,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
 import { VAL, repOf, builderCapacity } from '../../reps.js'
@@ -245,7 +245,15 @@ function compoundAssign(name, val, f64op, i32op, arithOp) {
       representationCompoundAssignAction(ctx, name) === REP_EDGE_BOX ? boxBigInt(rawBits) : fromI64(rawBits),
       void_)
   }
-  const va = readVar(name), vb = emit(val)
+  const va = readVar(name)
+  // A quotient is the binary operator's, written back: its forms (a multiplication by a divisor's
+  // exact reciprocal) are that emitter's (emit/arithmetic.js), where a division stood here.
+  if (arithOp === '/') {
+    const bin = ['/', name, val]
+    ctx.plans.compoundOf.set(bin, name)
+    return emit(['=', name, bin], ctx.func._expect)
+  }
+  const vb = emit(val)
   // Peel f64.convert_i32_s/u when va is i32 — typed-array integer reads wrap their
   // i32.load in convert_i32_* by default, but the i32 arithmetic path can use the
   // raw i32 directly (eliminates per-iter widen + saturating-trunc roundtrip on
@@ -351,22 +359,25 @@ export const assignmentOps = {
     if (vt === VAL.STRING || vtB === VAL.STRING || ((vt == null || vtB == null) && ctx.core.stdlib['__str_concat'])) {
       const sum = ['+', name, val]
       ctx.plans.compoundOf.set(sum, name)
-      // (a statement over a module's binding stays one: its append is asked of the binding, dispatch.js emitSite)
-      return emit(['=', name, sum], isGlobal(name) && buildPlace(name) ? expect : undefined)
+      // (a statement stays one, as the spelled-out assignment is: nothing is made to be dropped,
+      // and a module binding's append is asked of the binding, dispatch.js emitSite)
+      return emit(['=', name, sum], expect)
     }
     return compoundAssign(name, val, (a, b) => typed(['f64.add', a, b], 'f64'), (a, b) => typed(['i32.add', a, b], 'i32'), '+')
   },
   ...Object.fromEntries([
-    ['-=', 'sub'], ['*=', 'mul'], ['/=', 'div'],
+    ['-=', 'sub'], ['*=', 'mul'],
   ].map(([op, fn]) => [op, (name, val) => {
     const sym = op.slice(0, -1)
     if (typeof name !== 'string') return memberCompound(sym, name, val)
     return compoundAssign(name, val,
       (a, b) => typed([`f64.${fn}`, a, b], 'f64'),
-      fn === 'div' ? null : (a, b) => typed([`i32.${fn}`, a, b], 'i32'),
+      (a, b) => typed([`i32.${fn}`, a, b], 'i32'),
       sym
     )
   }])),
+  // (a quotient of Numbers is the binary operator's, written back: compoundAssign)
+  '/=': (name, val) => typeof name !== 'string' ? memberCompound('/', name, val) : compoundAssign(name, val, null, null, '/'),
   '%=': (name, val) => {
     if (typeof name !== 'string') return memberCompound('%', name, val)
     return compoundAssign(name, val, f64rem, (a, b) => typed(['i32.rem_s', a, b], 'i32'), '%')
