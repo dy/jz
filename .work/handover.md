@@ -3702,3 +3702,9 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           pe       the four commits, pushed to main as they stand. Removed with probe/x/pe and the worktrees pe, wb and wb0.
           sv       the next step, on pe: a test where a number steps, for a number the loop indexes by (stackvm's stack pointer). Unlanded.
 ```
+
+## Branches of the ix landing (2026-12-20)
+
+```
+          ix       the one commit, pushed to main as it stands (the pe handover names it `sv`, the worktree it was started in). Removed with probe/x/ix and the worktrees sv, lt, pe, wb and wb0.
+```

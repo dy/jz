@@ -11245,6 +11245,34 @@ Four commits on main since the wb record: `31faf7387`, `133eba745`, `b67d54f90`,
 - **No native leg compiles a core file's plain tests at level 2**: the hosted suite alone does, and found the pin above after the landing check passed.
 - **test/hosted-costs.json times specialize at 124 s**; it ran 670 s on main and 1,028 s on the branch, beside dyn-keys in one slice.
 
+## The ix landing: a number the rounds index by is a word from the head of each round (2026-12-20)
+
+One commit on main since the pe record: `94ca7930a`.
+
+### What landed
+
+- **A number read as an index at more places than it is stepped takes a head test in its own loop's copy** (src/optimize/specialize.js): a stack pointer under a dispatch (`stack[sp - 1]`, `stack[sp++] = v` in the arms of a `switch` inside `while (pc < n)`) is stepped in some arms and read as an index in all of them. The copy tests it a word at the head of each round, as it tests a counter, and holds it a word through the round. The rule the pe record asked for: what tells such a number from a count kept for later (`hits++`), a bit reader's `n` or a cursor read once in eight rounds is where it is read as an index, counted against where it steps.
+
+### What is measured
+
+- **x64, `bench-probe.yml` run 50642936108**, paired rounds against `00785a43c` (Xeon Platinum 8573C / EPYC 7763 / Xeon 6975P-C): stackvm jz/jz-base 0.675 / 0.723 / 0.681, jz/v8 1.057 / 0.969 / 1.061: within the tie band of V8 on the three, where it ran 1.27 to 1.34 of it. decode-wav 0.996 / 1.003 / 1.000 and decode-alac 1.001 / 1.004 / 1.001 of the base.
+- **M4**: stackvm 0.858 of the base, 0.908 of V8.
+- **The reference run 50617048643** (before this landing) failed the claims gate on four: munsell 1.132× and wordcount 1.276× / 1.188× against the wasm class, resample 1.088× and webaudio 1.118× against bun/JSC, and watr 1.516× of JSC past its 1.45 band. **Per-CPU probe 50643722314**: munsell, resample and webaudio trail on Granite Rapids (Xeon 6975P-C) alone; wordcount leads by its median and is bimodal on the EPYC 9V74.
+- **Held-out contact 50639814564** at `00785a43c`: geomean jz/V8 1.339.
+
+### Checks
+
+- **`npm test`** on the branch: 8,323 of 8,323 (620,128 assertions, 2 skipped), seed 4029137482.
+- **Landing check against `00785a43c`**: green.
+- **The pushed branch's battery**: self-compile green; `test` red on `claims` alone, as main.
+- **Main's battery at `94ca7930a`**: `test` red on `claims` alone, self-compile, test262, examples-perf and pages green; `bench` red on `gate rest`, as before the landing: the committed Porffor evidence is alpha 13 (`547c781`) where the gate asks for alpha 25 (`c9af40c`), which a reference run that passes the claims gate refreshes.
+- **Pin**: test/specialize.js, 'a number the rounds index by is a word from the head of each round'.
+
+### Found and not fixed
+
+- **A truncated lane has no form that wins on every CPU** (examples-perf 50647980617, `lowering.log`): on the x64 runner the relaxed lane truncation runs 0.68 / 1.50 and `i32.trunc_sat` 1.16 / 2.03; on arm64 `i64.trunc_sat` wrapped is best (0.82 / 2.20) and the relaxed form 1.10 / 2.80. The lever is parked.
+- **The wordcount probe 50646837963 measured nothing**: none of its six runners was an EPYC 9V74.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
