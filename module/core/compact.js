@@ -505,8 +505,11 @@ export const registerCompact = () => {
           (local.set $e (local.get $k))
           (br $hop)))
         (if (i32.eqz (call $__gc_seen (local.get $e))) (then (call $__gc_list (i32.const ${KIND_STUB << 16}) (local.get $e))))))
-    ;; past a base record to the live header it forwards to
-    (if (i32.and (i32.ge_u (local.get $p) (i32.const 16)) (i32.le_u (local.get $p) (global.get $__g_top)))
+    ;; past a base record to the live header it forwards to. A growable kind's alone: the word before
+    ;; a block with no header (a BigInt's eight bytes, a view's descriptor) is the end of whatever
+    ;; was made before it, and ones there (a negative BigInt, a typed array's last element) are no mark
+    (if (i32.and (i32.ne (i32.and (i32.shl (i32.const 1) (local.get $t)) (i32.const ${FORWARDING_MASK})) (i32.const 0))
+          (i32.and (i32.ge_u (local.get $p) (i32.const 16)) (i32.le_u (local.get $p) (global.get $__g_top))))
       (then (if (i32.eq (i32.load (i32.sub (local.get $p) (i32.const 4))) (i32.const -1))
         (then (local.set $p (i32.load (i32.sub (local.get $p) (i32.const 8))))))))
     (local.set $off (local.get $p))
@@ -1176,8 +1179,10 @@ export const registerCompact = () => {
           (if (i64.ne (i64.shr_u (local.get $b) (i64.const 32)) (i64.const 0))
             (then
               (local.set $c (call $__gc_canon (local.get $a) ${tagOf('(local.get $b)')}))
-              ;; past a base record to the live header it forwards to, which the walk marks (\`__gc_mark\`)
-              (if (i32.and (i32.ge_u (local.get $c) (i32.const 16)) (i32.le_u (local.get $c) (global.get $__g_top)))
+              ;; past a base record to the live header it forwards to, which the walk marks (\`__gc_mark\`,
+              ;; of a growable kind alone, as there)
+              (if (i32.and (i32.ne (i32.and (i32.shl (i32.const 1) ${tagOf('(local.get $b)')}) (i32.const ${FORWARDING_MASK})) (i32.const 0))
+                    (i32.and (i32.ge_u (local.get $c) (i32.const 16)) (i32.le_u (local.get $c) (global.get $__g_top))))
                 (then (if (i32.eq (i32.load (i32.sub (local.get $c) (i32.const 4))) (i32.const -1))
                   (then (local.set $c (i32.load (i32.sub (local.get $c) (i32.const 8))))))))))
           (local.set $i (i32.const 1))

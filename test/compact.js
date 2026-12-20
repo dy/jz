@@ -114,6 +114,24 @@ test('compact: every kind of value survives the move', () => {
   }
 })
 
+// A BigInt's eight bytes and a view's descriptor have no header: the word before one is the end of
+// whatever was made before it. Ones there (a negative BigInt, a typed array's last element) read
+// as a shifted array's base record, the walk followed the word before as its forward and the
+// block, never marked, went with the move: a sum of BigInts off by the freed ones, a subarray
+// reading another's bytes, a DataView past its bounds (each a kernel here, wrong from its fifth
+// call at level 2 and up until the walk asked the pointer's kind first).
+const HEADERLESS = {
+  negativeBigints: `let list = []; export const step = (i) => { const junk = []; for (let k = 0; k < 2000; k++) junk.push({ k }); list.push(-1n - BigInt(i % 7)); list.push(BigInt(i) * 7n + BigInt(junk.length)); let s = 0n; for (const b of list) s += b; return Number(s % 100000n) }`,
+  bigintAfterOnes: `let list = []; export const step = (i) => { const junk = []; for (let k = 0; k < 2000; k++) junk.push({ k }); const a = new Int32Array(2); a[1] = -1; list.push(BigInt(i) * 7n + BigInt(a[1])); let s = 0n; for (const b of list) s += b; return Number(s % 100000n) + junk.length }`,
+  subarrayAfterOnes: `let views = []; export const step = (i) => { const junk = []; for (let k = 0; k < 2000; k++) junk.push({ k }); const a = new Int32Array(2); a[0] = i; a[1] = -1; views.push(a.subarray(0, 1)); let s = 0; for (const v of views) s += v[0]; return s + junk.length }`,
+  subarrayOfBytes: `let views = []; export const step = (i) => { const junk = []; for (let k = 0; k < 2000; k++) junk.push({ k }); const a = new Uint8Array(8).fill(255); a[0] = i & 127; views.push(a.subarray(0, 4)); let s = 0; for (const v of views) s += v[0] + v[3]; return s + junk.length }`,
+  dataViewAfterOnes: `let dvs = []; export const step = (i) => { const junk = []; for (let k = 0; k < 2000; k++) junk.push({ k }); const b = new ArrayBuffer(8); const w = new Int32Array(b); w[0] = i; w[1] = -1; dvs.push(new DataView(b)); let s = 0; for (const d of dvs) s += d.getInt32(0, true); return s + junk.length }`,
+}
+test('compact: a block with no header after a word of ones', () => {
+  for (const level of levels(2, 0, 3, 'size'))
+    for (const [name, src] of Object.entries(HEADERLESS)) drive(src, 60, { optimize: { level } }, `${name} O${level}`)
+})
+
 test('compact: the same programs at every level', () => {
   for (const level of levels(0, 1, 3, 'size'))
     for (const name of ['spread', 'log', 'history']) drive(STATE[name], 1200, { optimize: { level } }, `${name} O${level}`)
