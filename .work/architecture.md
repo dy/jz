@@ -11273,6 +11273,38 @@ One commit on main since the pe record: `94ca7930a`.
 - **A truncated lane has no form that wins on every CPU** (examples-perf 50647980617, `lowering.log`): on the x64 runner the relaxed lane truncation runs 0.68 / 1.50 and `i32.trunc_sat` 1.16 / 2.03; on arm64 `i64.trunc_sat` wrapped is best (0.82 / 2.20) and the relaxed form 1.10 / 2.80. The lever is parked.
 - **The wordcount probe 50646837963 measured nothing**: none of its six runners was an EPYC 9V74.
 
+## The st landing: a wrong answer of the integral copy put right, and three rules that halve munsell (2026-12-20)
+
+Four commits on main since the ix record: `1280281d1`, `c675d7beb`, `9dcc440ae`, `2637131d5`.
+
+### What landed
+
+- **A name stepped by a sum of an element that may miss is no word of the copy** (src/compile/plan/integral-loops.js, `1280281d1`): a wrong answer on main at level 2 and up, found by a pin written for the fourth commit. A read past a typed array's end is no Number, and a sum, a difference or a product of it none: `s += cnt[row] * 2 + 1` is NaN from that round on as written. The copy held `s` a word under a budget that ranged the step by the element's type alone, with no test of the element present, so the sum read 0 for NaN, and a `while` whose counter stepped by such a sum stopped stepping and never ended. A step's range is now of a value that is a Number whatever the read finds (`elementRange(e, held)`): a field under a mask or a shift, a literal, a sum of such. A bare element read was refused already and keeps the walk's path, which tests the element present; a count may still be no Number, since the loop it bounds then runs no round. Eight of sixteen probed shapes answered wrongly before (a sum by a named or a direct element sum, an index moving with the counter, an arm of a conditional, a product, a difference, a counter of a `while`); all sixteen answer as Node does at levels 0, 1, 2 and speed after. The corpus's bytes do not move: no case stepped a cursor that way.
+- **An index wider than a word is tested as the wide integer it is** (src/optimize/guards.js `widen`, `c675d7beb`): where int-narrow saturated a wide index into a word for a bounds test against a length below 2^31, the test reads the wide integer and the index is its low half: no saturating truncation per read.
+- **A body's size counts in its caller where its splice is kept** (src/compile/plan/inline.js `took`, `asked`; `9dcc440ae`): the walk that asks whether a pattern's statements would splice weighed the body too, so a body bound by a pattern counted twice, a caller within the budget read as full and kept its last sites as calls. munsell's search loop kept the fourth corner of its interpolation a call.
+- **A read of a table at a fixed place moves ahead of a loop that stores nothing** (src/compile/plan/loop-invariants.js, `2637131d5`): a declaration that reads Numbers out of arrays at places of pure arithmetic over names the loop holds fixed (`const n = cnt[row]`: an accessor's row count and offset, once the accessor is spliced into the loop over its columns) is evaluated once, where the loop stores into nothing and runs nothing but `Math` (`stirs`). A list a splice left as a statement of another list is visited too, which the walk skipped. The IR's own hoist admits no narrow integer load, so a byte table's row was read each pass.
+
+### What is measured
+
+- **x64, `bench-probe.yml` run 50656153804**, 5 paired rounds against `94ca7930a`, the six cases whose bytes moved (EPYC 7763 / EPYC 9V74 / Xeon Platinum 8573C / EPYC 9V45 / two Xeon Platinum 8370C): munsell jz/jz-base 0.528 / 0.577 / 0.835 / 0.585 / 0.742 / 0.741, and against `c-wasm-fast` 0.473 / 0.487 / 0.946 / 0.472 / 0.829 / 0.831, where it trailed on the 8573C and on the 6975P-C (1.093 and 1.094 with the second commit alone, run 50648511506; the reference run read 1.132). fftplan 0.982 / 0.992 / 0.946 / 0.977 / 0.966 / 0.966; decode-tta 0.980 to 0.992; decode-alac 0.987 to 1.004; polytri 0.996 to 1.016 and decode-dsd 1.000 to 1.015, each machine's rounds on both sides of 1 (the highest, the 9V45: polytri 0.961 to 1.069, decode-dsd 0.962 to 1.052). Every lane's checksum agrees.
+- **Paid operators**, munsell: 912.7M on main; 850.9M with the guard alone, 820.9M with the count alone, 738.5M with both, 487.1M with the table reads moved. `c-wasm-fast` runs 780.2M.
+- **Bytes**, 115 cases against `94ca7930a`: 6 moved, size the same, speed 6,083,971 to 6,085,968: munsell +2,209 (the fourth corner spliced), decode-alac -85, decode-tta -80, fftplan -47, decode-dsd -13, polytri +13. The first commit alone: none.
+- **wordcount on the EPYC 9V74, run 50656223105** (main at `94ca7930a`, three machines, 7 paired rounds against `c-wasm`): medians 1.006 / 0.802 / 0.968. A process of jz's runs either 1.00 to 1.03 ms or anywhere from 1.3 to 2.4 ms, under the default and under `--no-liftoff` and `--no-wasm-dynamic-tiering` alike, so no tier's; `c-wasm` runs 1.275 ms in every process. The reference run's 1.276 was a draw of that spread. The cause is not named.
+- **Granite Rapids, run 50658515320** (munsell alone, five Xeon 6975P-C, 5 paired rounds against `94ca7930a`): jz/jz-base 0.837 to 0.838 on all five, against `c-wasm-fast` 0.946 to 0.949, against V8 0.224 to 0.226. The reference run's 1.132 was this CPU's.
+
+### Checks
+
+- **The landing check** against `f1610af16`, 12 jobs: green, 14.7 minutes; the four touched files (integral-loops, loop-invariants, guards, growth) under the sweep of levels and under WASI. Its first run was red on one wall-time pin, `parse list: a run of guarded returns is emitted in a time in the run` (ratio 13.0 against 8), at a load average of 40 that my own kernels beside it made; alone the pin reads 5.3 and 5.7.
+- **`npm test`** on the stack: 8,330 of 8,330 tests, 620,538 assertions, 2 skipped.
+- **The pushed branch's battery** (`probe/x/st`, the stack before the last pin was corrected): self-compile and test262 green; `test` red on `claims`, as main, and on `core (opt3) 3/4`, the pin `a read of a table the loop may store into stays` (`own(0, 1)`: 1 for 139). The fault was the pin's: one host module answered for every level while each level compiled a module of its own, and `own` writes the table it reads. Each level now takes a host of its own.
+
+### Found and not fixed
+
+- **A string built by appending is linear in the narrowest shape only.** Own kernels of the idiom, 20,000 appends, time against V8: a local returned 1.8 times, a `charCodeAt` after the loop 124 times, `s += i * 1000.5` 125 times, a template 176 times, two builders in one loop 355 times, the string pushed after 329 times, a module's binding 223 times, a field 319 times, a parameter 326 times; 80,000 appends of a long piece end in `the heap cannot grow`. The proof of a private builder admits a self-append, a length and one terminal return, and the extension in place holds only while the string ends the heap, which any allocation between two appends ends. The next work.
+- **wordcount's two speeds on Zen 4** (above): the cause is not named.
+- **munsell's search loop** still recomputes `ci = C / 2 - 1` and its floor in each corner, and divides by `1e4` where `c-wasm-fast` multiplies.
+- **The timing pin of test/parse-list.js** has a margin of 5.3 to 5.7 against 8 on a quiet machine, and fails at a load of 40.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
