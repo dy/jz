@@ -11183,6 +11183,34 @@ Seven commits on main since the oi record, the integrator's: `ab57ea462`, `a7f08
 - **The late range fold** (a fold of the zero watr propagates, in foldWrappedWords' late walk) is not landed: `declaredEntry` names the zero where the guard is built, at every level.
 - **gainclass's tie with C on Intel is not its blocks' cache sets**: a probe placing large blocks two colours apart, half a page (`b21383f3c`, runs 50501743356 and 50503250993), moved it by under 1% (1.006 and 1.000 on Xeon 6975P-C, 1.000 and 0.992 on EPYC 7763).
 
+## The wb landing: a string's hash memo moves no block (2026-12-20)
+
+Two commits on main since the im record, an agent's and the integrator's listings: `2d2e5347c`, `d43b126b4`.
+
+### What landed
+
+- **A string's hash fills a memo, and moves nothing** (src/optimize/effects.js, src/optimize/forward-hops.js): `__str_hash` writes one cell of a built string, the hash of code units that never change, which every reader computes where it reads 0. It was a call that may write anything, so a loop that reads a dictionary by a string key (`this._automationEvents`, a node's parameter each round of a render quantum) asked each of its arrays for its forwarding hop every round. It is in the effects table as a write of its log alone: forwardHops resolves the arrays' hops once, before the loop.
+- **Listings**: data-forms key-str at level 2, getOr and set member 17,924 to 17,408 operators, dictOr lookup 2,136 to 1,368, dictBits lookup 856 to 88; hasGet member no longer short, getUndef member 252 behind the spelling that gained.
+
+### What is measured
+
+- **webaudio's paid operators**: 662.8M to 653.3M (-1.44%), checksum 2866527759 both.
+- **x64, `bench-probe.yml` run 50617768965**, 7 paired rounds against `5cbe0a994` (EPYC 9V74 / EPYC 9V74 / EPYC 9V74 / Xeon 6975P-C): webaudio jz/jz-base 0.983 / 0.977 / 0.987 / 0.990; jz/jsc 1.050 / 1.063 / 1.048 / 1.122; jz/bun 0.912 / 0.916 / 0.912 / 0.925.
+- **M4** (the agent's, paired): jz/jz-base 0.987, jz/jsc 0.977 with rounds on both sides of 1, jz/bun 0.913.
+- The claim against JSC stays red on x64: one to two per cent of a gap of five to twelve.
+
+### Checks
+
+- **Landing check against `5cbe0a994`**: green. Listings none moved, lint, audit, quick (894 CPU s), quick at level 3 armed (1,094), the touched file (forward-hops) under the sweep of levels and under WASI, bench bytes 115 cases moved 6, size 0, speed -100 (1,018 CPU s); 9.3 minutes at 12 processes, load 4 to 11.
+- **The battery's `test` workflow on the pushed branch** (run 50617770067 at `2d2e5347c`): the core on its four legs green; `generated (default) 3/4` red on data-forms key-str, the listing `d43b126b4` then rewrote; `claims` red as on main (the reference data).
+- **`npm test`** by hand was stopped at 85 minutes in one process on a loaded machine, not read to its end: the branch's battery above stands for it. The agent's full run had one failure across a machine sleep (`async: bare fetch binds from the JS host`), which passes alone (60 of 60).
+- **Self-compile**: run 50617770023 at `2d2e5347c`, green.
+- **Pins**: test/forward-hops.js, 9 of 9 (a loop that reads by a string key resolves its array's hop once).
+
+### Found and not fixed
+
+- **webaudio's rounds still pay**, by the agent's reading of the hot run: `this._automationEvents` read again at each use (about 7% of the paid operators), `select(1, 0, c)` as a test's operand, a null coerced to 0 twice in `cmpOp`, a length reloaded because LICM runs before forwardHops, `__arr_prop` on a findIndex miss, an index computed in 64 bits. Patches for three of them are set aside (scratch `wb/`: brif-settled, compare-once, loadat-calls), none measured to a lead.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

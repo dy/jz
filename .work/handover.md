@@ -3689,3 +3689,9 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 
 - **A loop's entry is named where its statements are emitted**: a `while` reads the declaration before it as a `for` reads its head, so no fold waits for a constant a later pass propagates.
 - **A store through a cursor that read the element is untested** where nothing between can shrink the array or move the index: presence proved once is presence at the store.
+
+## Branches of the wb landing (2026-12-20)
+
+```
+          wb       the two commits, pushed to main as they stand. Removed with probe/x/wb and the worktrees wb and wb0.
+```
