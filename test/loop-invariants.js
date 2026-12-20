@@ -135,3 +135,66 @@ test('loop invariants: a name written twice, declared twice, or read before its 
   agrees(src, 'twice', SPECIALS.map(a => [a, 5]))
   agrees(src, 'both', SPECIALS.map(a => [a, 5]))
 })
+
+// A table's row held over its columns: the row's count and offset are read once.
+const TABLE = `const cnt = new Uint8Array(40), off = new Int32Array(41), xy = new Uint16Array(256)
+for (let i = 0; i < 40; i++) { cnt[i] = i % 5; off[i + 1] = off[i] + cnt[i] }
+for (let i = 0; i < 256; i++) xy[i] = i * 7 % 251\n`
+const ROWS = [0, 1, 2, 3, 4, 5, 38, 39, 40, 41, -1, 2.5, 1e9, -1e9, NaN, Infinity]
+const reads = (text, name, op) => innermost(funcWat(text, name)).filter(l => l.includes(op)).length
+
+test('loop invariants: a read of a table at a fixed place moves ahead of a loop that stores nothing', () => {
+  const src = TABLE + `export let f = (row, n) => {
+    let s = 0
+    for (let c = 0; c < n; c++) {
+      const k = cnt[row] ? row : cnt[row + 1] ? row + 1 : -1
+      if (k < 0) { s -= 1; continue }
+      const m = cnt[k], o = off[k]
+      if (c < m) s += xy[o + c]
+    }
+    return s
+  }\n`
+  agrees(src, 'f', ROWS.flatMap(r => [[r, 0], [r, 1], [r, 7]]))
+  if (belowOpt(3)) return
+  const text = wat(src, { optimize: SPEED })
+  is(reads(text, 'f', 'i32.load8_u'), 0, 'the count is read ahead of the loop')
+  is(reads(text, 'f', '(i32.load\n') + reads(text, 'f', '(i32.load '), 0, 'the offset too')
+  ok(reads(text, 'f', 'i32.load16_u') > 0, 'the element the column picks is read each pass')
+  ok(reads(wat(src, { optimize: { ...SPEED, loopInvariants: false } }), 'f', 'i32.load8_u') > 0, 'the count each pass without the pass')
+})
+
+test('loop invariants: an accessor spliced into the loop over its columns reads its row once', () => {
+  // (the splice of a body that returns early leaves its statements a list in the loop's own; the row
+  // is the outer loop's counter, a Number: a row of no known type is a key the read may run code by)
+  const src = TABLE + `const at = (row, col) => { const m = cnt[row]; if (col >= m) return -1; const o = off[row]; return xy[o + col] }
+  export let g = (rows, n) => { let s = 0; for (let r = 0; r < rows; r++) for (let c = 0; c < n; c++) s += at(r, c); return s }\n`
+  agrees(src, 'g', [0, 1, 39, 40, 41, 2.5, -1, NaN].flatMap(r => [[r, 0], [r, 1], [r, 7]]))
+  if (belowOpt(3)) return
+  is(reads(wat(src, { optimize: SPEED }), 'g', 'i32.load8_u'), 0, 'the count is read ahead of the loop')
+  ok(reads(wat(src, { optimize: { ...SPEED, loopInvariants: false } }), 'g', 'i32.load8_u') > 0, 'each pass without the pass')
+})
+
+test('loop invariants: a read of a table the loop may store into stays', () => {
+  // a store into the table, into another array, and by a call: each pass reads what the last left
+  const src = TABLE + `const bump = (i) => { cnt[i] = cnt[i] + 1 }
+  export let own = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const m = cnt[row] * 2 + 1; s += m; cnt[row] = m } return s }
+  export let other = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const m = cnt[row] * 2 + 1; s += m; xy[c] = m } return s }
+  export let called = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const m = cnt[row] * 2 + 1; s += m; bump(row) } return s }\n`
+  for (const optimize of levels(false, 2, 3, SPEED)) {
+    // (each module's table carries what the calls before left: the same calls in the same order, of a module each)
+    const fns = run(src, { optimize }), host = oracle(src)
+    for (const name of ['own', 'other', 'called']) for (const row of [0, 3, 39, 40, -1, 2.5, NaN]) for (const n of [0, 1, 5])
+      is(fns[name](row, n), host[name](row, n), `${name}(${row}, ${n}) at ${JSON.stringify(optimize)}`)
+  }
+  if (belowOpt(3)) return
+  const text = wat(src, { optimize: SPEED })
+  ok(reads(text, 'other', 'i32.load8_u') > 0, 'under a store into another array the count is read each pass')
+})
+
+test('loop invariants: a read of what is no Number stays, an array of Numbers moves as a typed array does', () => {
+  const src = `const names = ['a', 'bc', 'def'], odd = [1.5, , 3.5, -0]
+  export let text = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const t = names[row] + 1; s += t.length + c } return s }
+  export let plain = (row, n) => { let s = 0; for (let c = 0; c < n; c++) { const v = odd[row] * 2 + 1; s += v * c } return s }\n`
+  agrees(src, 'text', [0, 1, 2].flatMap(r => [[r, 0], [r, 3]]))
+  agrees(src, 'plain', [0, 1, 2, 3, 4, -1, 2.5, NaN].flatMap(r => [[r, 0], [r, 1], [r, 4]]))
+})

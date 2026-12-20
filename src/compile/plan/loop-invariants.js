@@ -21,6 +21,12 @@
  *     runs, nothing throws, and no call the loop makes can change it (a module
  *     `let` may change under any call), so evaluating it once ahead of the loop,
  *     in an arm the pass may skip too, answers what each pass did;
+ *   - or it reads Numbers out of arrays among those, at places that are such
+ *     arithmetic (`const n = cnt[row * 9 + v]`, a table's row held over the
+ *     columns: an accessor `at(row, col)` spliced into the loop over `col`
+ *     reads its row's count and offset each pass), in a loop that stores into
+ *     nothing and runs nothing but `Math` (`stirs`): no element and no length
+ *     changes under it, and a read past the end throws nothing;
  *   - it is no nested loop's (that loop moves it first, ahead of itself, where
  *     the enclosing loop then reads it) and no closure's.
  * The declarations keep their order, so one may read another moved before it.
@@ -29,20 +35,21 @@
  * @module compile/plan/loop-invariants
  */
 import { ctx } from '../../ctx.js'
-import { walkAst, MUTATE_OPS } from '../../ast.js'
+import { walkAst, some, MUTATE_OPS } from '../../ast.js'
 import { frameNode } from '../../function.js'
 import { K, tagOf, core } from '../../summary/index.js'
 import { normalizeLoop, rewriteBlocks, closureMutatedVars, loopHazards } from '../loop-model.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
-import { NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
+import { NUMBER_OPERATORS, opsBut, pureMath, runsAccessor, runsConversion } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const LOOPS = new Set(['for', 'while', 'do'])
 const PURE_OPS = opsBut(NUMBER_OPERATORS, ['&', '|', '^', '<<', '>>', '>>>', '~', '??'])
 
-/** The names `n` reads, or null where it is no pure Number arithmetic. */
-export const pureNames = (n, out = new Set()) => {
+/** The names `n` reads, or null where it is no pure Number arithmetic. With `reads`,
+ *  an element read of a name is such arithmetic too: the read joins `reads`, its place is read on. */
+export const pureNames = (n, out = new Set(), reads = null) => {
   if (typeof n === 'string') { out.add(n); return out }
   if (!isArr(n)) return null
   if (n[0] == null) return typeof n[1] === 'number' ? out : null
@@ -50,13 +57,21 @@ export const pureNames = (n, out = new Set()) => {
     if (!pureMath(n[1])) return null
     const a = n[2]
     const args = a == null ? [] : isArr(a) && a[0] === ',' ? a.slice(1) : [a]
-    for (const x of args) if (!pureNames(x, out)) return null
+    for (const x of args) if (!pureNames(x, out, reads)) return null
     return out
   }
+  if (reads && n[0] === '[]' && n.length === 3 && typeof n[1] === 'string') { reads.add(n); return pureNames(n[2], out, reads) }
   if (!PURE_OPS.has(n[0])) return null
-  for (let i = 1; i < n.length; i++) if (!pureNames(n[i], out)) return null
+  for (let i = 1; i < n.length; i++) if (!pureNames(n[i], out, reads)) return null
   return out
 }
+
+/** What a loop holds that an element may change under: a store into anything but a name,
+ *  code of the program's (a call but `Math`'s, a construction, a closure, a suspension, an
+ *  iteration, an accessor, a conversion). */
+const RUNS = new Set(['=>', 'new', '?.()', '__tp_call', 'yield', 'await', 'delete', 'for-in', 'for-of'])
+const stirs = (view, n) => RUNS.has(n[0]) || n[0] === '()' && n.length === 3 && !pureMath(n[1]) ||
+  MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string' || runsAccessor(view, n, true) || runsConversion(view, n, true)
 
 // (a declaration's own count of operators: a name or a literal alone saves nothing moved)
 export const ops = (n) => !isArr(n) || n[0] == null ? 0 : 1 + n.slice(1).reduce((k, c) => k + ops(c), 0)
@@ -88,7 +103,10 @@ export function hoistLoopInvariants() {
     // a name no call can change, with a value ahead of the loop at `place`
     const steady = (y, place) => firstAt.has(y) ? firstAt.get(y) < place : ctx.scope.consts?.has(y) === true
     const cm = closureMutatedVars(frameNode(func))
-    const number = (name) => { const k = view.kindOfExpr(name); return k != null && tagOf(core(k)) === K.NUMBER }
+    const number = (e) => { const k = view.kindOfExpr(e); return k != null && tagOf(core(k)) === K.NUMBER }
+    // (a loop no element changes under, asked once a loop)
+    const still = new Map()
+    const stillLoop = (stmt) => { if (!still.has(stmt)) still.set(stmt, !some(stmt, n => stirs(view, n))); return still.get(stmt) }
     const tryLoop = (stmt) => {
       const L = normalizeLoop(stmt)
       if (!L || stmt.cold) return null
@@ -109,14 +127,18 @@ export function hoistLoopInvariants() {
         if (!isArr(list) || list[0] !== ';') return
         const moves = (d, k, held) => {
           if (!isArr(d) || d[0] !== '=' || typeof d[1] !== 'string') return false
-          const x = d[1], e = d[2], names = pureNames(e)
-          return !!names && ops(e) >= 2 && declared.get(x) === 1 && !writes.has(x) && !cm.has(x) &&
-            [...names].every(y => (held.has(y) || !hz.mutated(y) && !declaredIn(stmt, y) && steady(y, at.get(stmt) ?? 0)) && number(y)) && !readBefore(list, k, x)
+          const x = d[1], e = d[2], reads = new Set(), names = pureNames(e, new Set(), reads)
+          const fixed = (y) => !hz.mutated(y) && !declaredIn(stmt, y) && steady(y, at.get(stmt) ?? 0)
+          return !!names && (ops(e) >= 2 || reads.size > 0) && declared.get(x) === 1 && !writes.has(x) && !cm.has(x) &&
+            [...names].every(y => (held.has(y) || fixed(y)) && number(y)) &&
+            (!reads.size || stillLoop(stmt) && [...reads].every(r => fixed(r[1]) && number(r))) && !readBefore(list, k, x)
         }
         for (let k = 1; k < list.length; k++) {
           const s = list[k]
           if (!isArr(s)) continue
           if (LOOPS.has(s[0]) || s[0] === '=>') continue
+          // (a list a splice left as a statement of this one)
+          if (s[0] === ';') { visit(s); continue }
           if (s[0] === 'const' || s[0] === 'let') {
             // (a declaration of several names is one of each where one of them moves)
             if (s.length > 2) {
