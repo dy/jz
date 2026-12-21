@@ -11598,7 +11598,7 @@ Five commits on main since the rc record. The class is the rc record's first ope
 - test/optimizer-induction.js: 19 forms of a ring read by a remainder (6 declined) against Node at levels 0, 2, 3, size and speed over 7 lengths, 15 cursors (-0, 0.5, NaN, 2^31 - 1, 2^40) and 8 starts; two loops over the ring that divide nowhere and sums in lanes at speed; the declined forms compile as with the runs off; three rounds reading `r % n` against Node, and their inner loop in lanes at levels 2 and speed (with the old order of mark and copy that assertion fails). test/offset-bound.js: twelve index forms of a nested level against Node (with the lift's fix taken back it fails: `a[(p - j) % n]` at 2, `f(2, 0, 3)`: 6 for NaN). test/optimizer-passes.js: `wrapRuns` off at 0, 1 and size, on at 2 and speed.
 - The split's own differential check (18 kernels, 5 levels, 840 inputs): 75,600 answers, none differing. Before the lift's fix 126 differed, all in the nested kernel.
 - Under the sweep of levels, optimizer-induction, offset-bound and optimizer-passes: 98 pass; at level 2 with loop-versions and integral-loops 182; at level 3 with the invariants armed 80. The alias populations (vector-alias-population, alias-fuzz-population) under the sweep pass.
-- The landing check against the rc landing: green (12.0 of 15 minutes; the bench-bytes leg past its CPU budget on this tree and on the base's alike, the machine loaded). The first run refused the landing on a listing the change moved, test/vector-coverage.json, which is committed.
+- The landing check against the rc landing: green (12.0 of 15 minutes; the bench-bytes leg past its CPU budget on this tree and on the base's alike: the machine went to battery and low power mode during the run). The first run refused the landing on a listing the change moved, test/vector-coverage.json, which is committed.
 - An Apple M4 Max, the least of 3 rounds (the default level, then speed). The split against its parent, ns a sample for taps and ns an element for wrap:
 
   | | default: parent | this | speed: parent | this |
@@ -11612,7 +11612,7 @@ Five commits on main since the rc record. The class is the rc record's first ope
   | a polygon of 256, its area | 0.638 | 0.397 | 0.654 | 0.217 |
   | a ring of 256 correlated at a lag | 0.538 | 0.346 | 0.580 | 0.108 |
 
-  A remainder a tap now costs what two runs written by hand cost (64 taps: 14.7 for 14.6), and Node 25.9 takes 61.6. The LMS filter as lms.js writes it, 128 taps: 1.69 to 1.00 ns a tap at the default level and to 0.41 at speed (Node 25.9: 2.76).
+  A remainder a tap now costs what two runs written by hand cost (64 taps: 14.7 for 14.6), and Node 25.9 takes 61.6. The LMS filter as lms.js writes it, 128 taps: 0.59 of main at the default level and 0.24 at speed, 0.36 and 0.15 of Node 25.9 (1.69 to 1.00 ns a tap and to 0.41, Node 2.76: taken on battery in low power mode, where each figure is about 1.45 times its figure on AC, so the ratios are the reading).
   The cold mark's fix against main, ns an element of a loop under `for (r…) { for (i…) …; acc += y[r % n] }`: `y[i] = x[i] * 2 + r` at 1,024 elements 0.285 to 0.151 and, at speed, 0.154 to 0.076; a sum of squares at speed 0.437 to 0.067.
 - x64, this against main, the least of 5 rounds (loop-probes 50918263927 and 50922274282 on an EPYC 9V45, 50918260008 on an EPYC 7763, 50922278481 on a Xeon 8573C), the default level and speed:
 
