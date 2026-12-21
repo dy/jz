@@ -309,6 +309,10 @@ export function walkAst(node, { enter, boundary, exit } = {}) {
 /** Assignment operators — shared across analyze, plan, emit, abi. */
 export const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '>>=', '<<=', '>>>=', '||=', '&&=', '??='])
 
+/** A compound assignment's operator → the operation whose value it stores (`x -= v` stores `x - v`). */
+export const COMPOUND_OPS = new Map([['+=', '+'], ['-=', '-'], ['*=', '*'], ['/=', '/'], ['%=', '%'], ['**=', '**'],
+  ['&=', '&'], ['|=', '|'], ['^=', '^'], ['<<=', '<<'], ['>>=', '>>'], ['>>>=', '>>>']])
+
 /** The functions of `Math` whose value is exact, so the compiler's host answers as the
  *  module would: name → the function. The others round as their implementation does. */
 export const EXACT_MATH = new Map([['math.floor', Math.floor], ['math.ceil', Math.ceil], ['math.trunc', Math.trunc], ['math.round', Math.round],

@@ -15,7 +15,7 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
   keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
@@ -1665,8 +1665,12 @@ export function emitBlockBody(node) {
       // closure IIFE'd into its own RHS that also happens to assign the
       // target name) — an edge case, but cheap to order correctly.
       for (const name of flatWrites[i]) frame.localValTypesOverlay.delete(name)
-      // `let`/`const` decls self-record via emitDecl; only a bare reassignment needs it here.
-      if (Array.isArray(s) && s[0] === '=' && typeof s[1] === 'string') setFlowVal(s[1], valTypeOf(s[2]), s[2])
+      // `let`/`const` decls self-record via emitDecl; a bare write needs it here: an assignment's
+      // value, or a compound's operation (`x -= v` leaves in `x` what `x = x - v` does).
+      if (Array.isArray(s) && s.length === 3 && typeof s[1] === 'string') {
+        const stored = s[0] === '=' ? s[2] : COMPOUND_OPS.has(s[0]) ? [COMPOUND_OPS.get(s[0]), s[1], s[2]] : null
+        if (stored !== null) setFlowVal(s[1], valTypeOf(stored), stored)
+      }
       // After an `if (cond) terminator` — including a terminator else-if LADDER
       // (`if (c0) return … else if (c1) return …`) — narrow types from the
       // negated conditions for subsequent statements. Control reaching the next

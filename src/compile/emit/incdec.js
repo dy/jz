@@ -123,6 +123,12 @@ export const incdecOps = {
     }
     // The step takes the binding's number: one that may hold a missing value
     // steps from NaN, not from the payload of its undefined.
+    // A Number's step is its sum written back, the one emitter of a binding's own write (emit/assignment.js).
+    if (!old && valTypeOf(name) === VAL.NUMBER) {
+      const bin = [op === '++' ? '+' : '-', name, [null, 1]]
+      ctx.plans.compoundOf.set(bin, name)
+      return emit(['=', name, bin], ctx.func._expect)
+    }
     if (old || v.type !== 'i32') return writeVar(name, typed([`f64.${fn}`, saveNumber(toNumF64(name, v), old), ['f64.const', 1]], 'f64'), void_)
     return writeVar(name, typed([`i32.${fn}`, v, ['i32.const', 1]], 'i32'), void_)
   }])),

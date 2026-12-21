@@ -5,7 +5,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels, ownedLevels } from './_matrix.js'
-import { oracle, jz, wat } from './util.js'
+import { oracle, jz, wat, funcWat } from './util.js'
 import { normalize, numberNames } from '../src/normalize.js'
 
 const lit = (v) => [null, v]
@@ -92,6 +92,28 @@ test('normalize: the two spellings of a binding\'s own write compile to one modu
     const compound = src(`${x} ${op}= ${v}`), plain = src(`${x} = ${x} ${op} ${v}`)
     for (const optimize of levels(0, 2, 'speed'))
       ok(wat(plain, { optimize }) === wat(compound, { optimize }), `${kind} ${op}: \`${x} = ${x} ${op} ${v}\` as \`${x} ${op}= ${v}\` at ${optimize}`)
+  }
+})
+
+// A compound's value is its binary operation's, written back: one emitter. A counter that may hold
+// a missing value (a jump read from the program) steps from its number, with no NaN guard of the
+// step's own, which the compound's emitter added (`pc += 1` three at level 0, one written out).
+test('normalize: a compound write of a binding that may hold a missing value is the operation written back', () => {
+  const src = (st) => `export function f(n) {
+    const prog = [1, 3, 0, 2, 5, 4, 9, 9]
+    let pc = 0, s = 0
+    for (let k = 0; k < n; k++) { const op = prog[pc]; ${st}; if (op === 1) pc = prog[pc]; else if (op === 9) pc = 0; s += op }
+    return s
+  }`
+  for (const optimize of levels(0, 2, 'speed')) {
+    const own = (st) => funcWat(wat(src(st), { optimize }), 'f')
+    for (const [plain, compound] of [['pc = pc + 1', 'pc += 1'], ['pc = pc - 1', 'pc -= 1'], ['pc = pc * 2', 'pc *= 2']])
+      ok(own(plain) === own(compound), `\`${plain}\` as \`${compound}\` at ${optimize}`)
+    if (optimize === 0) is((own('pc += 1').match(/f64\.ne/g) || []).length, 1, 'the step has no NaN guard of its own')
+    for (const st of ['pc += 1', 'pc++', 'pc -= 1', 'pc--', 'pc *= 2']) {
+      const host = oracle(src(st)).f, f = jz(src(st), { optimize }).exports.f
+      for (const n of [0, 1, 2, 5, 9, 40]) is(f(n), host(n), `${st} over ${n} rounds at ${optimize}`)
+    }
   }
 })
 
@@ -319,9 +341,9 @@ const CASES = [
 
 test('normalize: each rewrite answers what Node does', () => {
   for (const [src, args] of CASES) {
-    const host = oracle(src).f
     for (const optimize of levels(0, 2, 'speed')) {
-      const f = jz(src, { optimize }).exports.f
+      // (a host a level: a row's module keeps what its calls wrote)
+      const host = oracle(src).f, f = jz(src, { optimize }).exports.f
       for (const n of args) ok(Object.is(f(n), host(n)), `${src}\n  f(${n}) at ${optimize}: ${f(n)}, node ${host(n)}`)
     }
   }

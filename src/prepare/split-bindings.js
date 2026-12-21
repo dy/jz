@@ -25,7 +25,7 @@
  *
  * @module prepare/split-bindings
  */
-import { T, noted, copyNode, isBlockBody } from '../ast.js'
+import { T, COMPOUND_OPS, noted, copyNode, isBlockBody } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { tagsOf, paramOf, UNKNOWN, NUMBER as NUMBER_KIND, K, kind as kindOfTag, isNullable as isNullableKind, core as presentKind } from '../summary/kind.js'
 import { nodeSize } from '../compile/plan/common.js'
@@ -33,8 +33,6 @@ import { preservesLoopBounds } from '../type/canonical-bounds.js'
 const ARRAY_KIND = kindOfTag(K.ARRAY)
 const MAX_VERSION_SIZE = 2400   // nodes a version copies at most (three of plan/integral-loops.js's loop budget)
 
-const COMPOUND = new Map([['+=', '+'], ['-=', '-'], ['*=', '*'], ['/=', '/'], ['%=', '%'], ['**=', '**'],
-  ['&=', '&'], ['|=', '|'], ['^=', '^'], ['<<=', '<<'], ['>>=', '>>'], ['>>>=', '>>>']])
 
 // The names a node declares outside any closure, and every name a closure inside it mentions.
 const census = (n, own, captured, inArrow) => {
@@ -70,7 +68,7 @@ const rename = (n, names) => {
   return out
 }
 
-const isAssign = (s) => Array.isArray(s) && s.length === 3 && typeof s[1] === 'string' && (s[0] === '=' || COMPOUND.has(s[0]))
+const isAssign = (s) => Array.isArray(s) && s.length === 3 && typeof s[1] === 'string' && (s[0] === '=' || COMPOUND_OPS.has(s[0]))
 // the names a statement of a list declares
 const declares = (s, out) => {
   if (!Array.isArray(s) || (s[0] !== 'let' && s[0] !== 'const')) return
@@ -154,7 +152,7 @@ export function splitReassigned(fn, nested = false) {
       if (isAssign(s) && !captured.has(s[1]) && mine(s[1], declared, out ?? list, k)) {
         const name = s[1], root = roots.get(name) ?? name, next = `${root}${T}s${serial++}`
         if (!out) out = copyNode(list)
-        const value = s[0] === '=' ? s[2] : [COMPOUND.get(s[0]), name, s[2]]
+        const value = s[0] === '=' ? s[2] : [COMPOUND_OPS.get(s[0]), name, s[2]]
         out[k] = noted(s, ['let', noted(s, ['=', next, value])])
         // (a write of a parameter is the parameter's as the source wrote it, one variable: the
         // export boundary reads what such a value may be, the binding it went to read or not)

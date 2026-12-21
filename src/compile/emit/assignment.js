@@ -1,5 +1,6 @@
 /**
- * compoundAssign plus the =/+=/-=/*=//=/%=/**=/&=/|=/^=/>>=/<<=/>>>=/||=/&&=/??= emitter properties.
+ * The =/+=/-=/*=//=/%=/**=/&=/|=/^=/>>=/<<=/>>>=/||=/&&=/??= emitter properties: a compound is the
+ * assignment of its binary operation, a remainder's apart (remainderAssign).
  *
  * @module compile/emit/assignment
  */
@@ -20,15 +21,11 @@ import {
   REP_EDGE_BOX, representationBindingWriteAction, representationCompoundAssignAction,
 } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
-import { I64_ARITH_OP, bigIntDivIR, bigIntDomainsCanMix, bigIntOperand, bigintMixReject } from './bigint.js'
+import { bigIntDivIR, bigIntDomainsCanMix, bigIntOperand, bigintMixReject } from './bigint.js'
 import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, evaluatedFirst, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
 import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
 import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
-import { stripCanon } from './arithmetic.js'
-import {
-  addBoundedFaithful, addFitsI32, addRangeFitsI32, mulBoundedFaithful, mulFitsI32, mulRangeFitsI32, subRangeFitsI32,
-} from './i32-bounds.js'
 
 
 // Updates evaluate effectful receivers/keys and ToPropertyKey once, before
@@ -192,109 +189,46 @@ const memberCompound = (op, name, val) => throughReference(name, val, ref => {
   return putReference(ref, bin)
 })
 
-/** Compound assignment: read → op → write back (via readVar/writeVar).
- *  `arithOp` (one of '+' '-' '*' '/' '%') is the base symbol for BigInt routing.
- *  Bitwise assignments use the ordinary binary/assignment lowering. */
-function compoundAssign(name, val, f64op, i32op, arithOp) {
-  if (typeof name === 'string' && isConst(name)) err(`Assignment to const '${name}' — const bindings can't be reassigned after initialization; declare it with let instead`)
+/** `name op= val` of a binding: the binary operator's value written back, one emitter for the two
+ *  spellings of a binding's own write (`x += v`, `x = x + v`). The rebuilt node keeps the plan's
+ *  compound identity (ctx.plans.compoundOf), so a tagged binding's BigInt arm is boxed on the way
+ *  back; a statement stays one, as the spelled-out assignment is. */
+const ownWrite = (op, name, val) => {
+  const bin = [op, name, val]
+  ctx.plans.compoundOf.set(bin, name)
+  return emit(['=', name, bin], ctx.func._expect)
+}
+/** `name %= val`: read → remainder → write back (readVar/writeVar). A remainder's own forms here
+ *  (the word's `i32.rem_s`, the float's `f64rem`) are not the binary operator's. */
+function remainderAssign(name, val) {
+  if (isConst(name)) err(`Assignment to const '${name}' — const bindings can't be reassigned after initialization; declare it with let instead`)
   const void_ = ctx.func._expect === 'void'
-  // BigInt target/operand: route through the SAME i64 arithmetic the spelled-out
-  // binary form uses (asI64 both sides, i64.<op>, fromI64) — see e.g. binary '+'
-  // below (asI64(emit(a)), i64.add, fromI64). The f64 path further down silently
-  // rounds away magnitude ≥ 2^53 for a proven-BIGINT accumulator: `n += 1n` on a
-  // large n was a no-op (f64.add(n, 1) == n once n exceeds f64's integer precision).
-  // bigintMixReject keeps the same TypeError-on-provable-mix contract the binary
-  // op enforces (`n += 1` on a BigInt n throws in JS, not silently masks to 0).
-  // A target or operand whose BigInt domain is known at runtime alone (a
-  // tagged local beside a BigInt literal): the binary form's joint dispatch
-  // decides, throwing on a Number beside a BigInt, and the compound identity
-  // boxes the BigInt arm on the way back (`value -= 4n` on a Number|BigInt
-  // local ran i64 arithmetic on the Number's bits).
-  // (as where the binding's conversion may run a valueOf ahead of what the right runs: the binary
-  // form evaluates both operands before it converts either, emit/dispatch.js evaluatedFirst)
-  if (arithOp && typeof name === 'string' && (bigIntDomainsCanMix(name, val, true) || evaluatedFirst([arithOp, name, val]))) {
-    const bin = [arithOp, name, val]
-    ctx.plans.compoundOf.set(bin, name)
-    return emit(['=', name, bin])
-  }
-  if (arithOp && (valTypeOf(name) === VAL.BIGINT || valTypeOf(val) === VAL.BIGINT)) {
-    bigintMixReject(`${arithOp}=`, name, val)
-    // `name` is always a bare identifier here — censusMaybeUndefined never fires
-    // true for it (that predicate only matches `.`/`[]`/`.get()` AST shapes), so
-    // readVar(name) stays the plain raw path; only `val` (the RHS, which CAN be a
-    // dict/Map maybeUndefined read) needs bigIntOperand's runtime guard.
-    const left = readI64(name, readVar(name)), right = bigIntOperand(val)
-    const rawBits = arithOp === '/' || arithOp === '%'
-      ? bigIntDivIR(arithOp, left, right) : [`i64.${I64_ARITH_OP[arithOp]}`, left, right]
-    // Shape #6 emission companion: this op always computes a FRESH raw i64
-    // result (readI64 unboxed the input, i64.<op> ran) — when `name` is
-    // plan-materialized BOXED, that raw result must be boxed before it lands
-    // back in name's storage slot, or the next plan-aware read (readI64's
-    // own isPlanTaggedBigint arm) misreads its raw i64 bits as a box
-    // pointer. representationBindingWriteAction can't be reused here: it
-    // keys off the AST node collectDefs recorded as this def's rhs (the
-    // whole compound node), which this handler never receives — only
-    // `name`/`val`. representationCompoundAssignAction is the name-keyed
-    // twin (source is always RAW_BIGINT here, by construction — so the
-    // action is only ever KEEP/BOX/REJECT, never UNBOX; applied directly
-    // rather than through applyBigintRepresentationAction's valTypeOf(node)
-    // gate, which would wrongly veto on a proven-bigint LITERAL operand
-    // paired with a not-yet-proven `name`, per bigintMixReject's own
-    // asymmetric OR guard just above).
+  // A target or operand whose BigInt domain is known at runtime alone (a tagged local beside a
+  // BigInt literal): the binary form's joint dispatch decides, throwing on a Number beside a
+  // BigInt (as where the binding's conversion may run a valueOf ahead of what the right runs: the
+  // binary form evaluates both operands before it converts either, emit/dispatch.js evaluatedFirst)
+  if (bigIntDomainsCanMix(name, val, true) || evaluatedFirst(['%', name, val])) return ownWrite('%', name, val)
+  if (valTypeOf(name) === VAL.BIGINT || valTypeOf(val) === VAL.BIGINT) {
+    bigintMixReject('%=', name, val)
+    // (`name` is a bare identifier: only `val`, which can be a dict's or a Map's read that may
+    // miss, needs bigIntOperand's runtime guard)
+    const rawBits = bigIntDivIR('%', readI64(name, readVar(name)), bigIntOperand(val))
+    // A fresh raw i64 lands in the binding's slot: boxed where the plan materialized the binding
+    // boxed (the name-keyed twin of representationBindingWriteAction, whose node this handler
+    // never receives).
     return writeVar(name,
       representationCompoundAssignAction(ctx, name) === REP_EDGE_BOX ? boxBigInt(rawBits) : fromI64(rawBits),
       void_)
   }
-  const va = readVar(name)
-  // A quotient is the binary operator's, written back: its forms (a multiplication by a divisor's
-  // exact reciprocal) are that emitter's (emit/arithmetic.js), where a division stood here.
-  if (arithOp === '/') {
-    const bin = ['/', name, val]
-    ctx.plans.compoundOf.set(bin, name)
-    return emit(['=', name, bin], ctx.func._expect)
-  }
-  const vb = emit(val)
-  // Peel f64.convert_i32_s/u when va is i32 — typed-array integer reads wrap their
-  // i32.load in convert_i32_* by default, but the i32 arithmetic path can use the
-  // raw i32 directly (eliminates per-iter widen + saturating-trunc roundtrip on
-  // hot accumulator loops like `let s = 0; for (...) s += i32arr[i]`).
-  let vbi = vb
-  if (i32op && va.type === 'i32' && vb.type !== 'i32' &&
-      Array.isArray(vb) && (vb[0] === 'f64.convert_i32_s' || vb[0] === 'f64.convert_i32_u')) {
-    const inner = vb[1]
-    vbi = Array.isArray(inner) ? typed(inner, 'i32') : inner
-  }
-  // INVARIANT: this admission needs the magnitude gate —
-  // worse than the old (already-unsound) mulFitsI32, which needed at least one
-  // bound. `name op= val` desugars to the exact binary-op arithmetic below, so
-  // it must pass the SAME bilateral-bound proof the binary `+`/`-`/`*` operators
-  // now require (addFitsI32/mulFitsI32 + their typed-magnitude/AST-range twins,
-  // reused verbatim — no second bound tracker). Matters when this compound-
-  // assign's OWN result crosses to a DIFFERENT (non-i32) consumer as a VALUE
-  // (`y = (x *= huge)` with y f64-typed) — an unfaithfully-wrapped i32 result
-  // would be trusted at THAT boundary the same way a bare `return` trusts one
-  // (fixed alongside this at narrowI32Results, narrow.js). Value-neutral for
-  // the common "write straight back into x's own i32 storage" case either way
-  // (ir.js `writeVar` now coerces via `toI32`, which recovers the identical
-  // wrapped result through narrowI32 when this gate falls to the f64 arm).
-  // `%` is inherently sound on this path, so it stays ungated.
-  const compoundFitsI32 = arithOp === '*' ? (mulFitsI32(va, vbi) || mulBoundedFaithful(va, vbi) || mulRangeFitsI32(name, val))
-    : arithOp === '+' ? (addFitsI32(va, vbi) || addBoundedFaithful(va, vbi) || addRangeFitsI32(name, val))
-    : arithOp === '-' ? (addFitsI32(va, vbi) || addBoundedFaithful(va, vbi) || subRangeFitsI32(name, val))
-    : true
-  if (i32op && va.type === 'i32' && vbi.type === 'i32' && compoundFitsI32)
-    return writeVar(name, i32op(va, vbi), void_)
-  // Both operands coerce like '+' operands: toNumF64 folds a checked read's
-  // UNDEF miss arm to canonical NaN and ToNumber-coerces non-numeric carriers,
-  // while proven-NUMBER values pass through unchanged (asF64 identity — hot
-  // accumulators pay nothing). A bare asF64 carries a sentinel payload through
-  // f64 arithmetic to the boundary (decoded back as `undefined`; JS: NaN) —
-  // `s += a[i]` and `let u; s += u` are accumulator shapes the binary '+'
-  // emitter never sees. An operand's NaN guard (sqrt, min, max, negation) is dead
-  // under +, −, × and ÷ as it is in the binary forms: the operation carries the NaN
-  // on and is guarded where its own result escapes (`s += Math.sqrt(x)`).
-  const unguard = arithOp !== '%' ? stripCanon : (v) => v
-  return writeVar(name, f64op(asF64(unguard(toNumF64(name, va))), asF64(unguard(toNumF64(val, vb)))), void_)
+  const va = readVar(name), vb = emit(val)
+  // (a typed array's integer read wraps its i32.load in a conversion the word's remainder reads through)
+  const vbi = va.type === 'i32' && vb.type !== 'i32' && Array.isArray(vb) && (vb[0] === 'f64.convert_i32_s' || vb[0] === 'f64.convert_i32_u')
+    ? (Array.isArray(vb[1]) ? typed(vb[1], 'i32') : vb[1]) : vb
+  if (va.type === 'i32' && vbi.type === 'i32') return writeVar(name, typed(['i32.rem_s', va, vbi], 'i32'), void_)
+  // Both operands convert as a binary operator's do: toNumF64 folds a checked read's miss to the
+  // canonical NaN, where a bare asF64 would carry the sentinel's payload through the arithmetic
+  // to the boundary (decoded back as `undefined`; JS: NaN).
+  return writeVar(name, f64rem(asF64(toNumF64(name, va)), asF64(toNumF64(val, vb))), void_)
 }
 export const assignmentOps = {
   // === Assignment ===
@@ -343,59 +277,17 @@ export const assignmentOps = {
     return writeVar(name, ev, void_, val)
   },
 
-  // Compound assignments: read-modify-write with type coercion
-  '+=': (name, val) => {
-    const expect = ctx.func._expect
-    // A member: the same binary and write lowering through the reference, evaluated once.
-    if (typeof name !== 'string') return memberCompound('+', name, val)
-    // String concatenation: desugar to name = name + val (+ handler knows about strings).
-    // Also desugar when either side has unknown type — the `+` operator picks runtime
-    // string/numeric dispatch (`__is_str_key`); compoundAssign would force f64.add and
-    // silently corrupt string concatenations through unknown-typed values. The rebuilt
-    // node keeps the plan's compound identity (ctx.plans.compoundOf) so a tagged
-    // binding's BigInt arm is boxed on the way back.
-    const vt = typeof name === 'string' ? valTypeOf(name) : null
-    const vtB = valTypeOf(val)
-    if (vt === VAL.STRING || vtB === VAL.STRING || ((vt == null || vtB == null) && ctx.core.stdlib['__str_concat'])) {
-      const sum = ['+', name, val]
-      ctx.plans.compoundOf.set(sum, name)
-      // (a statement stays one, as the spelled-out assignment is: nothing is made to be dropped,
-      // and a module binding's append is asked of the binding, dispatch.js emitSite)
-      return emit(['=', name, sum], expect)
-    }
-    return compoundAssign(name, val, (a, b) => typed(['f64.add', a, b], 'f64'), (a, b) => typed(['i32.add', a, b], 'i32'), '+')
-  },
-  ...Object.fromEntries([
-    ['-=', 'sub'], ['*=', 'mul'],
-  ].map(([op, fn]) => [op, (name, val) => {
+  // Compound assignments: a member's through its reference, evaluated once; a binding's as the
+  // assignment of the binary operation (a sum of strings or of unknown kinds is the `+` operator's
+  // dispatch, as a Number's is its addition).
+  ...Object.fromEntries(['+=', '-=', '*=', '/=', '&=', '|=', '^=', '<<=', '>>=', '>>>='].map(op => [op, (name, val) => {
     const sym = op.slice(0, -1)
-    if (typeof name !== 'string') return memberCompound(sym, name, val)
-    return compoundAssign(name, val,
-      (a, b) => typed([`f64.${fn}`, a, b], 'f64'),
-      (a, b) => typed([`i32.${fn}`, a, b], 'i32'),
-      sym
-    )
+    return typeof name !== 'string' ? memberCompound(sym, name, val) : ownWrite(sym, name, val)
   }])),
-  // (a quotient of Numbers is the binary operator's, written back: compoundAssign)
-  '/=': (name, val) => typeof name !== 'string' ? memberCompound('/', name, val) : compoundAssign(name, val, null, null, '/'),
-  '%=': (name, val) => {
-    if (typeof name !== 'string') return memberCompound('%', name, val)
-    return compoundAssign(name, val, f64rem, (a, b) => typed(['i32.rem_s', a, b], 'i32'), '%')
-  },
-  // `**` is always f64 (and has its own const-exponent lowering) — full desugar.
-  '**=': (name, val) => throughReference(name, val, ref => emit(['=', ref, ['**', ref, val]])),
-
-  // Prepare writes a bare binding's as `x = x | v`; a pass after it can make one
-  // again (a record's field held in a local: `o.n |= v`), which is that same
-  // assignment. Member assignments share the binary operation and write path,
-  // not a second i64 gate.
-  ...Object.fromEntries(['&=', '|=', '^=', '<<=', '>>=', '>>>='].map(op => [op, (name, val) => {
-    const sym = op.slice(0, -1)
-    if (typeof name !== 'string') return memberCompound(sym, name, val)
-    const bin = [sym, name, val]
-    ctx.plans.compoundOf.set(bin, name)
-    return emit(['=', name, bin])
-  }])),
+  '%=': (name, val) => typeof name !== 'string' ? memberCompound('%', name, val) : remainderAssign(name, val),
+  // `**` is always f64 (and has its own const-exponent lowering): the assignment of the power,
+  // a statement's where the compound is one.
+  '**=': (name, val) => throughReference(name, val, ref => emit(['=', ref, ['**', ref, val]], ctx.func._expect)),
 
   // Logical compound assignments: a ||= b → a = a || b, a &&= b → a = a && b
   // Logical/nullish compound assignments: read → check → conditionally write
