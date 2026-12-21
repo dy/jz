@@ -530,9 +530,24 @@ const boundNames = (loop) => {
   if (side) for (const n of side) out.add(n)
   return out
 }
+/** The constant `n` steps `name` by (`x++` 1, `x -= 2` -2), 0 where it writes the name another way, null where it does not write it. */
+const stepBy = (n, name) => !MUTATE_OPS.has(n[0]) || n[1] !== name ? null
+  : n[0] === '++' ? 1 : n[0] === '--' ? -1
+  : (n[0] === '+=' || n[0] === '-=') && Array.isArray(n[2]) && n[2][0] == null && Number.isInteger(n[2][1]) ? (n[0] === '+=' ? n[2][1] : -n[2][1]) : 0
 /** Whether every write of `name` in `loop` steps it by a constant (`x++`, `x += 2`). */
-const counted = (loop, name) => !some(loop, n => MUTATE_OPS.has(n[0]) && n[1] === name &&
-  !(COUNTS.has(n[0]) || ((n[0] === '+=' || n[0] === '-=') && Array.isArray(n[2]) && n[2][0] == null && Number.isInteger(n[2][1]))))
+const counted = (loop, name) => !some(loop, n => stepBy(n, name) === 0)
+/** Whether `loop` counts by `name`: every write a constant step, all of them one way. A name
+ *  stepped both ways (a stack's pointer, pushed and popped) is a cursor: no counter's bound holds it. */
+const counts = (loop, name) => {
+  let up = false, down = false
+  return !some(loop, n => {
+    const by = stepBy(n, name)
+    if (by === null) return false
+    if (by > 0) up = true
+    else if (by < 0) down = true
+    return by === 0 || (up && down)
+  })
+}
 
 /** The names whose values reach an element index in `loop` as integers:
  *  read in an index directly, or through a name the loop writes (`writes`,
@@ -1277,7 +1292,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // (one an int32 by construction, a length, needs no word of its own: the copy tests it above zero as it is,
     // and keeps what an enclosing guard proved of it)
     const divisors = allDivisors.filter(n => !readsHeld(n)), heldDivisors = allDivisors.filter(n => readsHeld(n))
-    const names = bounds.length || allDivisors.length || indexed.some(n => loopWrites.has(n) && !counted(loop, n)) ? [...new Set([...indexed, ...bounds, ...divisors])] : []
+    const names = bounds.length || allDivisors.length || indexed.some(n => loopWrites.has(n) && !counts(loop, n)) ? [...new Set([...indexed, ...bounds, ...divisors])] : []
     // A walk over links: `while (c >= 0)` over a local the loop writes only as an
     // element of one int32 array (`j = gnext[j]`, a cell's chain of next
     // pointers), last in its round, declared before the loop and dead after it.
@@ -2602,7 +2617,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // A non-counted index recurrence gets the nonnegative index domain;
     // a positive count closes wrap/decrement recurrences. Readonly offsets
     // retain signed entries. Subsequent writes still need a complete hull.
-    const moving = names.filter(n => indexed.includes(n) && loopWrites.has(n) && !counted(loop, n))
+    const moving = names.filter(n => indexed.includes(n) && loopWrites.has(n) && !counts(loop, n))
     for (const c of cursors.keys()) if (!own.has(c)) { const m = `${c}${T}int${freshId(ctx)}`; own.set(c, m); outer.push(c) }
     // An inner guard whose names the loop holds (its own locals it does not
     // write, module bindings it cannot change, a cursor the loop budgets) is
