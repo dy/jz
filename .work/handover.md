@@ -3747,3 +3747,9 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ```
           rm2      the one commit, pushed to main as it stands. Removed.
 ```
+
+## Branches of the wg landing (2026-12-21)
+
+```
+          wg       the four commits, pushed to main as they stand. Removed, with ws, wd, we and wf before it.
+```

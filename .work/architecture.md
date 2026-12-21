@@ -11498,6 +11498,48 @@ One commit on main since the lv record. It closes the sq record's "a remainder h
 - **A wrap by a divisor that is no number still calls `__rem` each round.**
 - **`x++` on a binding not proven a Number is still its own emitter** (emit/incdec.js), as in the sq record.
 
+## The wg landing: an element stored ahead of strips every round enters is stored as the bytes its lanes load (2026-12-21)
+
+Four commits on main since the rm2 record. They close the sq record's "not held: strips every round enters".
+
+### What landed
+
+- **A store ahead of the strips becomes a store of the vector the strips load** (src/optimize/vectorize/alias.js `widenWaits`, called from vectorize/index.js where a lift stands in no arm and the round is a loop's): the vector read, the element put in its lane, the vector stored, which the lane load of that vector takes whole. The trip test of `gateWaits` does not serve here: these strips are the round's work.
+- **What must hold, each read off the code**: the strips count one counter upward from a constant that is whole vectors from the base, to a limit that is a local or a constant; their lane loads on the base are whole vectors at `b + (iv << s)` and constants of 16 bytes past it; the store is at `b + (I << s)` of the same element width, a sibling ahead of the loop with nothing between that leaves the round (a call, a branch out, a loop) or writes the base or the limit. At run time the vector is stored only where it lies below the limit and the limit is past the start, so the loop as written reads, this round and with no test, a byte at or past each of the vector's: memory, read and written back as it was. Elsewhere the element is stored as written.
+- **A vector of two takes its lane by a branch, a wider one by a mask** (`v128.bitselect` of the splat by the lane's `eq`). A branch tree for four lanes was 1.24 where the mask is 1.31 on the M4 and was not kept: a scattered store would mispredict it twice.
+- **Lanes of 8 bytes and of 4 are held the same way**: a sum of floats is taken in doubles, two floats to a load of 8 bytes (`v128.load64_zero`), and shorts and bytes are made words, four to a load of 8 bytes or of 4. The grid holds a base's loads by their size, one size to a base, and a store among 8 bytes or 4 is one integer: the bytes read, the element's bits put in their place by a shift (`rotl` of the mask of the others), the bytes stored. A Float32Array is the Web Audio API's array of samples.
+- **The resum loop set times taps of words, of floats and of shorts** (bench/_loops/resum.mjs): 16 and 64 taps over a ring of each.
+
+### Checks
+
+- test/simd.js, twelve kernels against Node at levels 0, 2, 3 and speed, ring lengths 1, 2, 3, 15, 16, 17 and 33 (a ring of doubles, of words, of floats, of shorts, of bytes stepped back, a ring stepped down, scattered stores, stores past both ends, a store in an arm, taps from the third word, taps from the sixteenth double, a store behind the taps), and the forms at speed: a double by `f64x2.replace_lane`, a word by the mask, a float and a short among 8 bytes and a byte among 4 by `rotl`, the limit tested against the start, no vector store for lanes that stand at no multiple of a vector or for a store behind the taps. 324 pass; under the sweep of levels 324; at level 3 with the invariants armed 324. A scratch check of 10 arrays and sums by 6 kernels by 4 levels by 11 lengths: 13,200 answers, none differs, 39 of the 60 kernels with a widened store.
+- The landing check, 6 jobs, on the four commits against the rm2 landing: green (13.9 of 15 minutes); no listing moved; **no bench case's bytes moved**: the corpus holds no filter over a ring.
+- x64, this against main, the least of 5 rounds (loop-probes 50879354368 and 50879359576 of the landed commit; 50872885972, 50872876929 and 50872881557 of the same form with the limit tested against zero, the same code where the taps start at zero):
+
+  | at 'speed' | EPYC 9V74 | EPYC 9V45 | Xeon 8370C | Xeon 8573C |
+  |---|---|---|---|---|
+  | 16 taps of doubles | 0.350 | 0.355 | 0.405 | 0.61 to 0.62 |
+  | 64 taps of doubles | 0.743 | 0.922 | 0.698 | 0.96 to 0.98 |
+  | 16 taps of words | 0.409 | 0.353 | 0.440 | 0.47 |
+  | 64 taps of words | 0.577 | 0.485 | 0.640 | 0.67 to 0.68 |
+
+  At the default level 0.34 to 0.64 at 16 taps and 0.49 to 0.97 at 64. Every other kernel of the set within 4%.
+- x64, the 8-byte lanes against the commit before them (loop-probes 50888234749, 50888230242 and 50888225396), at 'speed': 16 taps of floats 0.414 on an EPYC 9V74 (13.3 to 5.5 ns a sample) and 0.445 on an EPYC 7763, 64 taps 0.702 and 0.77 to 0.82; 16 taps of shorts 0.429 and 0.418, 64 taps 0.581 and 0.59. No Intel processor drew these three runs.
+- **The cost, an Apple M4 Max** (the least of 7 rounds, of 5 for floats and shorts), which forwards the narrow store as it stands and pays the wider one: 16 taps of doubles 1.066 at the default level and 1.148 at speed (2.09 to 2.40 ns a sample), 64 taps 1.016 and 1.024; 16 taps of words 1.316 and 1.281 (1.70 to 2.18 ns), 64 taps 1.116 and 1.131; 16 taps of floats 1.120 and 1.145, 64 taps 1.002 and 1.013; 16 taps of shorts 1.338 and 1.240, 64 taps 1.099 and 1.085. Taken for 1.6 to 2.9 times at 16 taps on every x64 processor measured; the owner's to overrule (two commits to take back).
+- The battery on CI of the first two commits (`b83fa3b22`): `test` 50879270306 green in every job but `claims` (main's own, the reference dataset); `self-compile` 50879270410 green. The last two land on the landing check: their battery is main's on this push, not yet read.
+- Main's battery on the rm2 landing (`e80d9a086`), read whole: `test` 50875382442 green but `claims`; `bench` 50875382570 red in `gate rest` on its two known items; `self-compile` 50875382306, `test262` 50875382296, `examples-perf` 50875382257 and `pages` 50875382283 green.
+
+### Corrected
+
+- **The lv and rm2 records said the bench gate's `rest` part was red "on the Porffor evidence's age alone".** It is red on two items, as the land-6 record has it: the evidence's age and the w2c2 smoke (`nqueens/jz-w2c2`: "unsupported function type 10 with 3 result values", the number formatter's helpers). Read back, the smoke fails on each of the 15 bench runs of main read from `f08a3dc46` (16 December) to this one.
+
+### Found and not fixed
+
+- **A byte ring's position stays a double**: a byte array's length may pass 2^31, the function is split on the length being positive as a word, and in that arm `p = (p + 1) % m` is still a double's remainder, a `__rem` call each round where a ring of shorts takes the wrap's compares. The call stands between the store and the taps, so a byte ring is widened only where it steps without one (`p = p === 0 ? m - 1 : p - 1`).
+- **A store with a call between it and the loop is as written**: a ring stepped by a remainder of a divisor that is no number (`p = (p + 1) % q`, `q` a parameter) calls `__rem` there.
+- **The M4's cost is largest at four elements to a load** (words 1.28 to 1.32, shorts 1.24 to 1.34): the bytes are read back from the store of the round before for four rounds running.
+- **The bench corpus holds no filter over a ring a sample a round**, the commonest loop of a DSP program: the widening moves no case, and no claim holds it.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
