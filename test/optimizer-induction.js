@@ -36,16 +36,18 @@ test('rotateLoops: speed tier rotates a scan loop to a fused conditional back-ed
 
 test('rotateLoops: a loop around a vector kernel rotates, the kernel stays', () => {
   // A running sum refreshed from its ring once a lap (a moving average's drift bound): the
-  // refresh is lifted to lanes, in an arm the loop around it takes one round in sixteen. That
+  // refresh is lifted to lanes, in an arm the loop around it takes one round in sixty-four. That
   // loop is a scalar loop like any other; left with its test at the top for the lanes inside
   // it, the passes that ask a bottom test (the ring's laps, optimize/ring-laps.js) passed it by.
-  const src = `const x = new Float64Array(4096), ring = new Float64Array(16)
+  // (A ring of 64: the lanes of a shorter one would wait for the lap's stores, and are not made,
+  // optimize/vectorize/alias.js gateWaits.)
+  const src = `const x = new Float64Array(4096), ring = new Float64Array(64)
     export const init = () => { for (let i = 0; i < 4096; i++) x[i] = (i % 7) * 0.5 - 1 }
     export const run = (n) => {
       let s = 0, p = 0
       for (let i = 0; i < n; i++) {
         s += x[i] - ring[p]; ring[p] = x[i]; x[i] = s
-        if (++p === 16) { p = 0; s = 0; for (let j = 0; j < 16; j++) s += ring[j] }
+        if (++p === 64) { p = 0; s = 0; for (let j = 0; j < 64; j++) s += ring[j] }
       }
       return s
     }`
@@ -69,7 +71,7 @@ test('rotateLoops: a loop around a vector kernel rotates, the kernel stays', () 
   for (const optimize of [{ level: 'speed' }, { level: 'speed', rotateLoops: false }]) {
     const host = oracle(src), mod = run(src, { optimize })
     host.init(); mod.init()
-    for (const n of [0, 1, 15, 16, 17, 1000, 4096]) is(mod.run(n), host.run(n), `run(${n})`)
+    for (const n of [0, 1, 63, 64, 65, 1000, 4096]) is(mod.run(n), host.run(n), `run(${n})`)
   }
 })
 

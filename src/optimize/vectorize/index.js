@@ -67,6 +67,7 @@ import { tryPrefilter } from './prefilter.js'
 import { tryGeneralReduce, tryReduceBitExact, tryReduceReassoc } from './reduce.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
+import { gateWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
@@ -167,7 +168,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // (a static one's entry write is the address every call passes, compile/emit-func.js).
   const distinctParams = fn.distinctParams ? new Set(fn.distinctParams) : null
   if (distinctParams) for (const n of writtenLocals(fn)) distinctParams.delete(n)
-  let pointerOf = null, globals = null
+  let pointerOf = null, globals = null, writes = null
 
   // Build local-name → wasm-type map.
   const fnLocals = new Map()
@@ -179,7 +180,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       fnLocals.set(d[1], d[2])
     }
   }
-  const env = { fnLocals, distinct: distinctParams, pointerOf: () => pointerOf ??= roots(fn).pointer, globals: () => globals ??= roots(fn, null, settled).copies }
+  const env = { fnLocals, distinct: distinctParams, pointerOf: () => pointerOf ??= roots(fn).pointer, globals: () => globals ??= roots(fn, null, settled).copies, writes: () => writes ??= writesUnder(fn, new Map()) }
 
   // Loop-invariant constant locals — hoistConstantPool's `$…_pg` pool (`set $L (f64.const C)`,
   // written exactly once). name → numeric value, used to resolve a constant `pow` exponent that
@@ -262,6 +263,16 @@ export function vectorizeLaneLocal(fn, opts = {}) {
   // pixels, an escape loop's pixels) reads its inner loop as written and takes the inner
   // loop's work into its own lanes, so its lift is taken over the lifts inside it; where none
   // lifts, they are. Returns the lifts of the subtree, applied once the walk is done.
+  // (the nearest loop about a node that stands in an arm of its round, from the walk's chain of parents; null for none)
+  const armOf = (chain) => {
+    let arm = false
+    for (let d = chain.length - 1; d >= 0; d--) {
+      const op = chain[d][0][0]
+      if (op === 'loop') return arm ? chain[d][0] : null
+      if (op === 'then' || op === 'else') arm = true
+    }
+    return null
+  }
   function walk(parent, idx, chain = []) {
     const node = parent[idx]
     if (!isArr(node)) return NONE
@@ -359,6 +370,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
         const y = legal(x, over, liveAfter, env)
         if (!y) { if (site != null) refused ??= !localsHold(x, over, liveAfter) ? 'local' : !countsSigned(x, over) ? 'count' : 'alias'; return }
         y.lowering = name
+        y.over = over
         y.cost = passCost(y, over.find(c => isArr(c) && c[0] === 'loop'))
         y.size = irSize(y.wrapper)
         lifts.push(y)
@@ -397,6 +409,9 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       }
       let r = null
       for (const y of lifts) if (!r || y.cost < r.cost || (y.cost === r.cost && y.size < r.size)) r = y
+      // Strips in an arm of a round, which would wait for what the rounds store, run at the trips that pay the wait.
+      const round = r ? armOf(here) : null
+      if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
       // Past that test, a splat no pass of a strip changes is computed where the strip opens.
       if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block

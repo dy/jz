@@ -1,7 +1,7 @@
 import { cloneNode, nodeKey, walkAst } from '../../ast.js'
 import { constNum, hasSideEffect, isI32Const, isLocalGet, laneAccess, readStep } from './addr-model.js'
 import { normTee } from './idioms.js'
-import { difference, index } from '../address.js'
+import { difference, index, memop } from '../address.js'
 import { isArr } from './node-utils.js'
 import { shut, stripLoops, strips } from './scaffold.js'
 
@@ -344,4 +344,99 @@ export function gateStrips(r, node, fnLocals, distinct, pointerOf, globals) {
     list.splice(from, k - from + 1, ['if', own, ['then', ...list.slice(from, k + 1)]])
   }
   return found || r.ordered ? r : null
+}
+
+// ---- Strips that wait for the stores about them ----
+//
+// A processor hands a load the bytes of a store on its way to the cache only where one store
+// holds them all. A lane load over elements stored one at a time just before waits until those
+// stores have retired, and what reads the lanes waits with it, while the loop as written reads
+// each element forwarded and runs beside the rounds that stored. A ring's running sum taken
+// again once a lap (bench/movavg, a ring of 16) took 1.55 times its time in lanes on an EPYC
+// 9V74 and 1.12 on a Xeon 8573C, and its own time on an Apple M4. The wait is one for an entry of the
+// strips, whatever their trips, and what lanes save grows with the trips: such strips run at
+// WAIT_TRIPS trips or more, the loop as written below (bench/_loops/resum.mjs, by ring length).
+//
+// Held to strips in an arm of the round, entered some rounds and not others. Strips every
+// round enters are the loop's main work, and theirs is a trade between processors: a filter's
+// 16 taps over its ring run as written in 0.52 times the lanes' time on an EPYC 9V45, 1.23 on a
+// Xeon 6975P-C, 1.49 on an M4. And held to stores that stand ahead of the strips in their
+// round, a few instructions before the lane load (GCC counts the same distance in instructions,
+// `x86-stlf-window-ninsns`). A store that follows the strips is a round away when they next
+// read it: a predictor's eight weights stepped in an arm from a history the round then
+// rewrites (bench/decode-tta) took 1.03 times its time without the lanes on the 9V74 and 1.02
+// on the 8573C.
+const WAIT_TRIPS = 32
+
+/** Whether `v` steps the local `name` by a constant. */
+const stepsBy = (v, name) => isArr(v) && (v[0] === 'i32.add' || v[0] === 'i32.sub') && v.length === 3 && isLocalGet(v[1], name) && isI32Const(v[2])
+
+/** The bytes a lane load reads. */
+const laneBytes = (op) => op === 'v128.load' ? 16 : op.includes('x') || op.includes('load64') ? 8 : op.includes('load32') ? 4 : op.includes('load16') ? 2 : 1
+
+/** The writes of each local under `n`, name → values, into `into`; the subtree `but` left out. */
+export const writesUnder = (n, into, but = null) => {
+  walkAst(n, { enter: c => {
+    if (c === but) return false
+    if ((c[0] === 'local.set' || c[0] === 'local.tee') && typeof c[1] === 'string' && c.length === 3) (into.get(c[1]) ?? into.set(c[1], []).get(c[1])).push(c[2])
+  } })
+  return into
+}
+
+/**
+ * The lift `r` of the block `over`, which stands in an arm of a round of the loop `about`: its
+ * strips behind WAIT_TRIPS trips where a lane load of theirs stands on a base the round stores
+ * to in narrower pieces ahead of it. What the lift runs ahead of the loop as
+ * written runs under the test, in place; null where the loop never runs that many (`trips`, its
+ * most where the emitter knows). The stores are a round's own statements: one inside another
+ * loop is that loop's, lanes itself where it lifts. A base is what an address adds its index
+ * to, read through the locals written once and through a pointer's steps (`writes`: the
+ * function's).
+ */
+export function gateWaits(r, over, about, writes, trips) {
+  const own = writesUnder(r.wrapper, new Map(), over)
+  const look = (n) => {
+    if (n[0] !== 'local.get') return undefined
+    let seed = null
+    for (const v of writes.get(n[1]) ?? own.get(n[1]) ?? []) {
+      if (stepsBy(v, n[1])) continue
+      if (seed) return undefined
+      seed = v
+    }
+    return seed ? { e: seed, look } : undefined
+  }
+  const bases = (addr) => {
+    const sum = index(addr, look), out = []
+    if (sum) for (const [key, t] of sum.terms) if (t.scale === 1) out.push(key)
+    return out
+  }
+  const stored = new Map()
+  let ahead = true
+  const round = (n) => {
+    if (!ahead || !isArr(n) || (n[0] === 'loop' && n !== about)) return
+    if (n === over) { ahead = false; return }
+    if (typeof n[0] === 'string' && n[0].includes('.store') && !n[0].startsWith('v128')) {
+      const m = memop(n)
+      for (const b of bases(m.addr)) stored.set(b, Math.min(stored.get(b) ?? 16, m.bytes))
+    }
+    for (let i = 1; i < n.length; i++) round(n[i])
+  }
+  round(about)
+  if (!stored.size) return r
+  let waits = false, at = null, home = null
+  walkAst(r.wrapper, { enter: n => {
+    if (n === over) return false
+    if (n[0] === 'block' && n[n.length - 1] === over) home = n
+    const strip = strips.get(n)
+    if (strip?.bound) at ??= strip
+    if (!waits && typeof n[0] === 'string' && n[0].startsWith('v128.load'))
+      for (const b of bases(memop(n).addr)) if (stored.get(b) < laneBytes(n[0])) waits = true
+  } })
+  if (!waits) return r
+  if (trips != null && trips < WAIT_TRIPS) return null
+  if (!at || !home) return r
+  const from = typeof home[1] === 'string' ? 2 : 1, left = at.dir < 0
+    ? ['i32.sub', ['local.get', at.iv], cloneNode(at.bound)] : ['i32.sub', cloneNode(at.bound), ['local.get', at.iv]]
+  home.splice(from, home.length - 1 - from, ['if', ['i32.ge_s', left, ['i32.const', at.dir < 0 ? WAIT_TRIPS - 1 : WAIT_TRIPS]], ['then', ...home.slice(from, -1)]])
+  return r
 }

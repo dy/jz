@@ -6641,3 +6641,68 @@ test('per-pixel scaffold: a body that leaves its loop is not per-pixel work', ()
   is(pixelLoop('(br_if $o (f64.gt (local.get $v) (f64.const 100)))'), null, 'a conditional break leaves the loop: not per-pixel')
   is(pixelLoop('(if (f64.gt (local.get $v) (f64.const 100)) (then (br $l)))'), null, 'a continue skips the pixel step: not per-pixel')
 })
+
+test('strips in an arm of a round, which wait for what the rounds store, run at 32 trips or more', () => {
+  // A processor hands a load the bytes of a store on its way to the cache only where one store
+  // holds them all: a lane load over elements the rounds stored one at a time waits for those
+  // stores to retire, once an entry of the strips (optimize/vectorize/alias.js gateWaits).
+  // The elements are whole numbers, so a sum in lanes is the loop's to the bit.
+  const head = `const x = new Float64Array(4096)
+    let ring = new Float64Array(1), taps = new Float64Array(1)
+    export const init = (m) => {
+      ring = new Float64Array(m); taps = new Float64Array(m)
+      for (let i = 0; i < 4096; i++) x[i] = (i * 7 % 13) - 6
+      for (let j = 0; j < m; j++) taps[j] = (j * 5 % 7) - 3
+    }`
+  // a ring's running sum taken again once a lap, from the ring (the lap just stored it) or from a table
+  const lap = (from, size = 'ring.length') => `${head}
+    export const run = (n) => {
+      const m = ${size}; let p = 0, s = 0, h = 0
+      for (let i = 0; i < n; i++) {
+        s += x[i] - ring[p]; ring[p] = x[i]; p = (p + 1) % m; h += s
+        if (p === 0) { s = 0; for (let j = 0; j < m; j++) s += ${from}[j] }
+      }
+      return h + s
+    }`
+  // a filter's taps over the sample its round just wrote: every round enters them
+  const fir = `${head}
+    export const run = (n) => {
+      const m = ring.length; let p = 0, h = 0
+      for (let i = 0; i < n; i++) {
+        ring[p] = x[i]; p = (p + 1) % m
+        let s = 0
+        for (let j = 0; j < m; j++) s += taps[j] * ring[j]
+        h += s
+      }
+      return h
+    }`
+  // the ring's sum taken ahead of the round's store: the store is a round away when the strips next read it
+  const behind = `${head}
+    export const run = (n) => {
+      const m = ring.length; let p = 0, s = 0, h = 0
+      for (let i = 0; i < n; i++) {
+        if (p === 0) { s = 0; for (let j = 0; j < m; j++) s += ring[j] }
+        s += x[i] - ring[p]; ring[p] = x[i]; p = (p + 1) % m; h += s
+      }
+      return h + s
+    }`
+  const kernels = { 'a ring\'s sum': lap('ring'), 'a table\'s sum': lap('taps'), 'a sum ahead of the store': behind,
+    'a filter\'s taps': fir, 'a ring of 16': lap('ring', '16'), 'a ring of 64': lap('ring', '64') }
+  for (const [why, src] of Object.entries(kernels)) {
+    for (const optimize of levels(0, 2, 3, 'speed')) for (const m of [16, 31, 32, 33, 64, 100]) {
+      if (why === 'a ring of 16' && m !== 16 || why === 'a ring of 64' && m !== 64) continue
+      const host = oracle(src), mod = run(src, { optimize })
+      host.init(m); mod.init(m)
+      for (const n of [0, 1, m, m + 1, 1000, 4096]) is(mod.run(n), host.run(n), `${why}, ${m} long, run(${n}) at ${JSON.stringify(optimize)}`)
+    }
+  }
+  if (belowOpt('speed')) return
+  const body = (why) => funcWat(compile(kernels[why], { wat: true, optimize: 'speed' }), 'run')
+  const lanes = (w) => /v128\.load/.test(w), tested = (w) => /\(i32\.ge_s\s*\(local\.get [^)]*\)\s*\(i32\.const 32\)\)/.test(w)
+  ok(lanes(body('a ring\'s sum')) && tested(body('a ring\'s sum')), 'the ring\'s sum runs in lanes under a test of its trips')
+  ok(lanes(body('a table\'s sum')) && !tested(body('a table\'s sum')), 'a table the rounds never store is summed in lanes at any trips')
+  ok(lanes(body('a sum ahead of the store')) && !tested(body('a sum ahead of the store')), 'a sum that stands ahead of the round\'s store runs in lanes at any trips')
+  ok(lanes(body('a filter\'s taps')) && !tested(body('a filter\'s taps')), 'strips every round enters keep their lanes')
+  ok(!lanes(body('a ring of 16')), 'a ring of 16 is summed as written: no lanes are made')
+  ok(lanes(body('a ring of 64')) && !tested(body('a ring of 64')), 'a ring of 64 is summed in lanes, no test')
+})
