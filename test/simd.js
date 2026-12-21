@@ -6706,3 +6706,68 @@ test('strips in an arm of a round, which wait for what the rounds store, run at 
   ok(!lanes(body('a ring of 16')), 'a ring of 16 is summed as written: no lanes are made')
   ok(lanes(body('a ring of 64')) && !tested(body('a ring of 64')), 'a ring of 64 is summed in lanes, no test')
 })
+
+test('an element stored ahead of strips every round enters is stored as the vector it stands in', () => {
+  // The round's own work cannot wait for its trips (the test above), so the store is changed:
+  // the element's vector read, the element put in its lane, the vector stored, which a lane load
+  // of that vector takes whole (optimize/vectorize/alias.js widenWaits). Past the loop's limit,
+  // below zero, where the loop takes no trip and where the lanes do not stand at multiples of a
+  // vector the store is as written.
+  const head = (A) => `const x = new ${A}(4096)
+    let r = new ${A}(1), t = new ${A}(1)
+    export const init = (m) => {
+      r = new ${A}(m); t = new ${A}(m)
+      for (let i = 0; i < 4096; i++) x[i] = (i * 7 % 13) - 6
+      for (let j = 0; j < m; j++) t[j] = (j * 5 % 7) - 3
+    }`
+  const sum = (A) => A === 'Int32Array' ? 's = s + Math.imul(t[j], r[j]) | 0' : 's += t[j] * r[j]'
+  // `put`: the round's stores and the ring's step; `from`: where the taps start
+  const taps = (A, put, from = 0) => `${head(A)}
+    export const run = (n) => {
+      const m = r.length; let p = 0, v = 12345, h = 0
+      for (let i = 0; i < n; i++) {
+        ${put}
+        let s = 0
+        for (let j = ${from}; j < m; j++) ${sum(A)}
+        h += s
+      }
+      return h
+    }`
+  const step = 'r[p] = x[i]; p = (p + 1) % m'
+  const kernels = {
+    'a ring of doubles': taps('Float64Array', step),
+    'a ring of words': taps('Int32Array', step),
+    'a ring stepped down': taps('Float64Array', 'r[m - 1 - p] = x[i]; p = (p + 1) % m'),
+    'scattered stores': taps('Int32Array', 'v = (Math.imul(v, 1103515245) + 12345) | 0; r[(v >>> 8) % m] = x[i]; r[(v >>> 16) % m] = x[i] + 1'),
+    'stores past the ends': taps('Float64Array', `r[p] = x[i]; r[p - 3] = 2; r[p + m - 2] = 3; p = (p + 1) % m`),
+    'a store in an arm': taps('Float64Array', `if (x[i] > 0) r[p] = x[i]; p = (p + 1) % m`),
+    'taps from the third word': taps('Int32Array', step, 2),
+    'taps from the sixteenth double': taps('Float64Array', step, 16),
+    'a store behind the taps': `${head('Float64Array')}
+    export const run = (n) => {
+      const m = r.length; let p = 0, h = 0
+      for (let i = 0; i < n; i++) {
+        let s = 0
+        for (let j = 0; j < m; j++) s += t[j] * r[j]
+        r[p] = x[i]; p = (p + 1) % m; h += s
+      }
+      return h
+    }`,
+  }
+  for (const [why, src] of Object.entries(kernels)) for (const optimize of levels(0, 2, 3, 'speed')) {
+    const host = oracle(src), mod = run(src, { optimize })
+    for (const m of [1, 2, 3, 15, 16, 17, 33]) {
+      host.init(m); mod.init(m)
+      for (const n of [0, 1, m, 100, 1000]) is(mod.run(n), host.run(n), `${why}, ${m} long, run(${n}) at ${JSON.stringify(optimize)}`)
+    }
+  }
+  if (belowOpt('speed')) return
+  const body = (why) => funcWat(compile(kernels[why], { wat: true, optimize: 'speed' }), 'run')
+  const whole = (w) => /v128\.store/.test(w)
+  ok(whole(body('a ring of doubles')) && /f64x2\.replace_lane/.test(body('a ring of doubles')), 'a double is put in its lane of two and the vector stored')
+  ok(whole(body('a ring of words')) && /v128\.bitselect/.test(body('a ring of words')) && /i32x4\.eq/.test(body('a ring of words')), 'a word is put in its lane of four by a mask and the vector stored')
+  for (const why of ['a ring stepped down', 'scattered stores', 'stores past the ends', 'a store in an arm']) ok(whole(body(why)), `${why}: stored as vectors`)
+  ok(/i32\.gt_s\s*\(local\.get [^)]+\)\s*\(i32\.const 16\)/.test(body('taps from the sixteenth double')), 'taps that start sixteen in: a vector is stored only where the limit is past sixteen')
+  ok(!whole(body('taps from the third word')), 'lanes that start two words in stand at no multiple of a vector: the store is as written')
+  ok(!whole(body('a store behind the taps')), 'a store behind the taps is as written')
+})

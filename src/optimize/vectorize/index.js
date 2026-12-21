@@ -67,7 +67,7 @@ import { tryPrefilter } from './prefilter.js'
 import { tryGeneralReduce, tryReduceBitExact, tryReduceReassoc } from './reduce.js'
 import { roots } from '../address.js'
 import { countsSigned, legal, localsHold } from './legality.js'
-import { gateWaits, writesUnder } from './alias.js'
+import { gateWaits, widenWaits, writesUnder } from './alias.js'
 import { canonicalizeIfBr, describeLoop, foldVecIdentities, matchBlockLoop, normalizeTransparentBlocks, stripScaffold, strips } from './scaffold.js'
 import { passCost } from './cost-model.js'
 import { STORE_OPS } from './lane-tables.js'
@@ -412,6 +412,8 @@ export function vectorizeLaneLocal(fn, opts = {}) {
       // Strips in an arm of a round, which would wait for what the rounds store, run at the trips that pay the wait.
       const round = r ? armOf(here) : null
       if (round) r = gateWaits(r, r.over, round, env.writes(), trips)
+      // Strips every round enters have what they would wait for stored as their own vectors.
+      else if (r && r.over === node && here.some(c => c[0][0] === 'loop')) r.widen = widenWaits(r, node, parent, idx, fnLocals, freshIdRef)
       // Past that test, a splat no pass of a strip changes is computed where the strip opens.
       if (r) r.newLocalDecls = [...r.newLocalDecls, ...hoistStripSplats(r.wrapper, freshIdRef, outsideReads)]
       // The strips' end, where their scaffold set one (stripScaffold), ahead of them: of a block
@@ -492,6 +494,7 @@ export function vectorizeLaneLocal(fn, opts = {}) {
     // never rewrite inside them — it would mutate the lifted lanes through the alias.
     walkAst(node, { enter: n => { srConsumed.add(n) } })
     parent[idx] = r.wrapper
+    if (r.widen) for (const edit of r.widen) edit()
     newLocalDeclsAll.push(...r.newLocalDecls)
   }
   vecState.whyNotActive = false

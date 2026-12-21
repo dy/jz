@@ -440,3 +440,132 @@ export function gateWaits(r, over, about, writes, trips) {
   home.splice(from, home.length - 1 - from, ['if', ['i32.ge_s', left, ['i32.const', at.dir < 0 ? WAIT_TRIPS - 1 : WAIT_TRIPS]], ['then', ...home.slice(from, -1)]])
   return r
 }
+
+// ---- Stores widened to the vector the strips read ----
+//
+// Strips every round enters cannot be put off: they are the round's work. There the store is
+// changed and not the load. A store of a whole vector hands its bytes to a lane load of the
+// same vector, so an element stored ahead of the strips is stored as the vector it stands in:
+// the vector read, the element put in its lane, the vector stored. A filter's 16 taps of
+// doubles over a ring it writes a sample a round (bench/_loops/resum.mjs) take 0.36 times
+// their time so on an EPYC 9V45, 0.38 to 0.41 on a Xeon 8370C and 0.61 on a Xeon 8573C, and
+// 16 taps of words 0.44 to 0.50; 64 taps 0.64 to 0.98. An Apple M4 forwards the narrow store
+// as it stands, and pays the wider one: 1.08 to 1.15 at 16 taps of doubles and 1.31 of words,
+// 1.03 and 1.13 at 64.
+//
+// What must hold, each read off the code. The strips' lane loads on the base are whole vectors
+// at `b + (iv << s)` and constants of 16 bytes past it, and the counter starts the loop at a
+// constant that is whole vectors from the base: the lanes stand at multiples of a vector. The
+// store is at `b + (I << s)` of the same element width, ahead of the loop with nothing between
+// that leaves the round or writes the base or the limit. And the vector lies below the loop's
+// limit while the loop takes a trip, so the loop as written reads, this round and with no
+// test, a byte at or past each of the vector's: memory, read and written back as it was. Past
+// the limit, for an index below zero and where the loop takes no trip the element is stored
+// as written.
+
+/** A store's vector: its lanes, the integer lanes of their width, the element's shift and type. */
+const WIDE = {
+  'f64.store': ['f64x2', 'i64x2', 3, 'f64'], 'i64.store': ['i64x2', 'i64x2', 3, 'i64'],
+  'f32.store': ['f32x4', 'i32x4', 2, 'f32'], 'i32.store': ['i32x4', 'i32x4', 2, 'i32'],
+  'i32.store16': ['i16x8', 'i16x8', 1, 'i32'], 'i32.store8': ['i8x16', 'i8x16', 0, 'i32'],
+}
+const LEAVES = new Set(['loop', 'br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'rethrow', 'call', 'call_indirect', 'call_ref', 'return_call'])
+/** `addr` as an element of the base local `b`, `b + (I << s)` or `b + I`: { at: I, shift }, or null. */
+const elementOf = (addr, b) => {
+  if (!isArr(addr) || addr[0] !== 'i32.add' || addr.length !== 3) return null
+  const k = isLocalGet(addr[1], b) ? 2 : isLocalGet(addr[2], b) ? 1 : 0
+  if (!k) return null
+  const x = addr[k]
+  return isArr(x) && x[0] === 'i32.shl' && x.length === 3 && isI32Const(x[2]) ? { at: x[1], shift: constNum(x[2]) } : { at: x, shift: 0 }
+}
+// (the stores already given a vector: a store ahead of two loops is the nearer one's)
+const widened = new WeakSet()
+
+/**
+ * The stores the strips of the lift `r` of `node` would wait for, `node` child `idx` of
+ * `parent`: each store of an element ahead of the loop, on a base the strips load in whole
+ * vectors, as an edit that stores the element's vector (above). → the edits, to run where the
+ * lift is applied, their locals in `r.newLocalDecls`.
+ */
+export function widenWaits(r, node, parent, idx, fnLocals, freshIdRef) {
+  // the strips: one counter, upward, a limit read off a local or a constant
+  let iv = null, bound = null, lanes = 0, plain = true
+  const loads = []
+  walkAst(r.wrapper, { enter: n => {
+    if (n === node) return false
+    const strip = strips.get(n)
+    if (strip) {
+      if (!strip.bound || strip.dir < 0 || (iv && strip.iv !== iv)) plain = false
+      else { iv = strip.iv; bound = strip.bound; lanes = lanes ? Math.min(lanes, strip.lanes) : strip.lanes }
+    }
+    if (typeof n[0] === 'string' && n[0].startsWith('v128.load')) loads.push(n)
+  } })
+  if (!plain || !iv || !loads.length || !isArr(bound) || !(bound[0] === 'local.get' || isI32Const(bound))) return []
+  // the counter's start: the last write of it ahead of the loop, a constant
+  let start = null
+  for (let j = idx - 1; j >= 1 && start == null; j--) {
+    const c = parent[j]
+    let writes = false
+    walkAst(c, { enter: n => { if ((n[0] === 'local.set' || n[0] === 'local.tee') && n[1] === iv) writes = true } })
+    if (!writes) continue
+    if (!(isArr(c) && c[0] === 'local.set' && c.length === 3 && isI32Const(c[2]))) return []
+    start = constNum(c[2])
+  }
+  if (start == null || start < 0) return []
+  // the bases the strips load in whole vectors standing at multiples of one, each with its element's shift
+  const grid = new Map(), other = new Set()
+  for (const n of loads) {
+    const m = memop(n)
+    let a = m.addr, k = m.off
+    if (isArr(a) && a[0] === 'i32.add' && a.length === 3 && isI32Const(a[2])) { k += constNum(a[2]); a = a[1] }
+    const b = isArr(a) && a[0] === 'i32.add' && a.length === 3 ? isLocalGet(a[1]) && !isLocalGet(a[1], iv) ? a[1][1] : isLocalGet(a[2]) && !isLocalGet(a[2], iv) ? a[2][1] : null : null
+    const e = b && n[0] === 'v128.load' && k % 16 === 0 ? elementOf(a, b) : null
+    if (e && isLocalGet(e.at, iv) && e.shift <= 3 && start % (16 >> e.shift) === 0 && lanes % (16 >> e.shift) === 0 && (grid.get(b) ?? e.shift) === e.shift) grid.set(b, e.shift)
+    else walkAst(n, { enter: c => { if (c[0] === 'local.get') other.add(c[1]) } })
+  }
+  for (const b of other) grid.delete(b)
+  if (!grid.size) return []
+  // the stores ahead of the loop, back to the first statement that may leave the round or write what they read
+  const held = new Set(grid.keys())
+  if (bound[0] === 'local.get') held.add(bound[1])
+  const edits = []
+  for (let j = idx - 1; j >= 1; j--) {
+    let leaves = false
+    const found = []
+    const scan = (n) => {
+      if (!isArr(n) || leaves) return
+      if (LEAVES.has(n[0]) || ((n[0] === 'local.set' || n[0] === 'local.tee') && held.has(n[1]))) { leaves = true; return }
+      if (WIDE[n[0]] && !widened.has(n)) found.push(n)
+      for (let i = 1; i < n.length; i++) scan(n[i])
+    }
+    scan(parent[j])
+    if (leaves) break
+    for (const st of found) {
+      const [vec, ints, shift, type] = WIDE[st[0]], m = memop(st)
+      if (m.off !== 0 || !isArr(m.addr) || m.addr[0] !== 'i32.add' || m.addr.length !== 3) continue
+      const b = isLocalGet(m.addr[1]) && grid.has(m.addr[1][1]) ? m.addr[1][1] : isLocalGet(m.addr[2]) && grid.has(m.addr[2][1]) ? m.addr[2][1] : null
+      const e = b ? elementOf(m.addr, b) : null
+      if (!e || e.shift !== shift || grid.get(b) !== shift) continue
+      const L = 16 >> shift, id = freshIdRef.next++
+      const at = `$__wi${id}`, val = `$__wv${id}`, to = `$__wp${id}`
+      const get = (x) => ['local.get', x], scaled = (x) => shift ? ['i32.shl', x, ['i32.const', shift]] : x
+      const lane = () => ['i32.and', get(at), ['i32.const', L - 1]]
+      // (a vector of two: the element's lane by a branch, which a ring's step takes in turn; of more, by a mask of the lane)
+      const put = (k) => ['v128.store', get(to), [`${vec}.replace_lane`, k, ['v128.load', get(to)], get(val)]]
+      const whole = L === 2 ? ['if', lane(), ['then', put(1)], ['else', put(0)]]
+        : ['v128.store', get(to), ['v128.bitselect', [`${vec}.splat`, get(val)], ['v128.load', get(to)],
+          [`${ints}.eq`, [`${ints}.splat`, lane()], ['v128.const', ints, ...Array.from({ length: L }, (_, i) => String(i))]]]]
+      const narrow = [st[0], ['i32.add', get(b), scaled(get(at))], get(val)]
+      const both = ['block',
+        ['local.set', at, e.at], ['local.set', val, m.val],
+        ['if', ['i32.and', ['i32.lt_u', ['i32.or', get(at), ['i32.const', L - 1]], cloneNode(bound)], ['i32.gt_s', cloneNode(bound), ['i32.const', start]]],
+          ['then', ['local.set', to, ['i32.add', get(b), scaled(['i32.and', get(at), ['i32.const', -L]])]], whole],
+          ['else', narrow]]]
+      widened.add(st); widened.add(narrow)
+      r.newLocalDecls = [...r.newLocalDecls, ['local', at, 'i32'], ['local', val, type], ['local', to, 'i32']]
+      fnLocals.set(at, 'i32'); fnLocals.set(val, type); fnLocals.set(to, 'i32')
+      edits.push(() => { st.splice(0, st.length, ...both) })
+    }
+  }
+  return edits
+}
