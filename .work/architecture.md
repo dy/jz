@@ -11581,6 +11581,68 @@ Three commits on main since the wg record. The class is the owner's own adaptive
 - **The loops of the taps keep their own copies inside the round's**: each run enters through tests of a word against itself (`i32.ne p (local.tee alias p)`) and a typed-bounds guard of three 64-bit compares, a sample. The hull the nest lift would need is the cursor's under the length's name (`p < m`), which the interval proof holds only for `x += K; if (x >= C) x = 0`.
 - **A descending lane load over the element just stored is not widened** (the wg record's store widening reads ascending strips).
 
+## The sw landing: a ring read by a remainder runs as two runs, and two faults found on the way (2026-12-21)
+
+Five commits on main since the rc record. The class is the rc record's first open item: a ring's taps as the owner's lms.js, nlms.js and rls.js write them, `buf[(ptr - j + N) % N]`.
+
+### What landed
+
+- **A loop of at most w passes reading `E % w` runs as two runs, one each side of the wrap** (src/compile/loop-divmod.js `splitAtWrap`, the flag `wrapRuns`, off at the size tier and at levels 0 and 1). E is a sum of the counter, of slope 1 or -1, and invariants (`linear`): it crosses the divisor once at most while it stays in [0, 2w), so the remainder is E on one side and E less w on the other, and where it crosses is known before the loop. The copy is two counted loops under one guard (words, w positive, E's two ends), each a loop every later pass reads as any loop over an array: one bounds guard, a plain copy by memory.copy, sums in lanes. A `for` declaring its counter alone, or a `while` stepping last; a literal start not below zero or a name; the divisor the loop's bound. Declined: a `break`, a quotient of the same dividend, a step ahead of the read, an operand the loop writes, a bound that is not the divisor: those keep the stepped copy or the loop as written. A loop the split alone covers is not marked cold.
+- **A level's invariant that is no sum of the outer counter lifts no guard** (src/type/loop-versioning-nest.js `substSlots`, `keepLevel`). A miscompile on main at levels 2, 3 and speed, found by the split's differential check: `for (j < n) for (t < 3) s += a[(p - j) % n] * t` answered 3 for `f(2, 0)` where Node answers NaN. The nest lift admitted a nested level's slot term that is arithmetic holding the outer counter and read it once, at the counter's entry value: later rounds read past the array unchecked. Such a term is now read as its terms where it is affine in the counter (bounded by the counter's extents), and lifts no guard otherwise.
+- **The stepped copy is made before the loop as written is marked cold** (src/compile/loop-divmod.js `reduce`). A regression of mine of 13 December (c3b21d637, loop-divmod on the version driver): the copy was cloned after the mark, from a body sharing its loops with the loop as written, and a clone carries the mark, so every loop inside a stepped copy was cold: no typed-bounds version, no unroll, no lanes. Any loop under a round that reads `r % n` or `(r / n) | 0`.
+- **The wrap loop set** (bench/_loops/wrap.mjs: a rotation, a rotation by stores, a polygon's area by its next vertex, a correlation around a ring at a lag that jumps from round to round and at each lag in turn, at 16, 32, 64, 256 and 4,096) and two kernels of taps (an adaptive filter's sum and update by a remainder each).
+- **The alias battery's wrap kernel is listed in lanes** (test/vector-coverage.json: `d[i] = s[(i + 1) % n] + 1`, 15 programs at level 2 and at speed, from none).
+
+### Checks
+
+- test/optimizer-induction.js: 19 forms of a ring read by a remainder (6 declined) against Node at levels 0, 2, 3, size and speed over 7 lengths, 15 cursors (-0, 0.5, NaN, 2^31 - 1, 2^40) and 8 starts; two loops over the ring that divide nowhere and sums in lanes at speed; the declined forms compile as with the runs off; three rounds reading `r % n` against Node, and their inner loop in lanes at levels 2 and speed (with the old order of mark and copy that assertion fails). test/offset-bound.js: twelve index forms of a nested level against Node (with the lift's fix taken back it fails: `a[(p - j) % n]` at 2, `f(2, 0, 3)`: 6 for NaN). test/optimizer-passes.js: `wrapRuns` off at 0, 1 and size, on at 2 and speed.
+- The split's own differential check (18 kernels, 5 levels, 840 inputs): 75,600 answers, none differing. Before the lift's fix 126 differed, all in the nested kernel.
+- Under the sweep of levels, optimizer-induction, offset-bound and optimizer-passes: 98 pass; at level 2 with loop-versions and integral-loops 182; at level 3 with the invariants armed 80. The alias populations (vector-alias-population, alias-fuzz-population) under the sweep pass.
+- The landing check against the rc landing: green (12.0 of 15 minutes; the bench-bytes leg past its CPU budget on this tree and on the base's alike, the machine loaded). The first run refused the landing on a listing the change moved, test/vector-coverage.json, which is committed.
+- An Apple M4 Max, the least of 3 rounds (the default level, then speed). The split against its parent, ns a sample for taps and ns an element for wrap:
+
+  | | default: parent | this | speed: parent | this |
+  |---|---|---|---|---|
+  | 16 taps by a remainder each | 9.07 | 4.61 | 9.22 | 5.14 |
+  | 64 taps by a remainder each | 31.6 | 14.7 | 31.7 | 10.4 |
+  | 64 taps summed and adapted by a remainder each | 67.5 | 44.7 | 67.4 | 25.4 |
+  | a ring of 16 rotated | 0.524 | 0.521 | 0.513 | 0.516 |
+  | a ring of 4,096 rotated | 0.367 | 0.082 | 0.378 | 0.091 |
+  | a ring of 256 rotated by its stores | 0.398 | 0.092 | 0.413 | 0.095 |
+  | a polygon of 256, its area | 0.638 | 0.397 | 0.654 | 0.217 |
+  | a ring of 256 correlated at a lag | 0.538 | 0.346 | 0.580 | 0.108 |
+
+  A remainder a tap now costs what two runs written by hand cost (64 taps: 14.7 for 14.6), and Node 25.9 takes 61.6. The LMS filter as lms.js writes it, 128 taps: 1.69 to 1.00 ns a tap at the default level and to 0.41 at speed (Node 25.9: 2.76).
+  The cold mark's fix against main, ns an element of a loop under `for (r…) { for (i…) …; acc += y[r % n] }`: `y[i] = x[i] * 2 + r` at 1,024 elements 0.285 to 0.151 and, at speed, 0.154 to 0.076; a sum of squares at speed 0.437 to 0.067.
+- x64, this against main, the least of 5 rounds (loop-probes 50918263927 and 50922274282 on an EPYC 9V45, 50918260008 on an EPYC 7763, 50922278481 on a Xeon 8573C), the default level and speed:
+
+  | | default | speed |
+  |---|---|---|
+  | 16 taps by a remainder each (summed, and summed and adapted) | 0.78 to 0.83 | 0.81 to 0.90 |
+  | 64 taps by a remainder each | 0.57 to 0.65 | 0.39 to 0.55 |
+  | taps in two runs written by hand | 0.98 to 1.03 | 0.96 to 1.01 |
+  | a ring rotated, 64 and up | 0.18 to 0.47 | 0.21 to 0.47 |
+  | a ring rotated, 32 | 0.66 to 1.01 | 0.66 to 1.01 |
+  | **a ring rotated, 16** | **1.00 to 1.21** | **0.98 to 1.22** |
+  | a polygon's area, 16 to 4,096 | 0.62 to 1.03 | 0.33 to 0.91 |
+  | a ring correlated at a lag that jumps, 32 and up | 0.63 to 1.00 | 0.21 to 0.87 |
+  | **a ring correlated at a lag that jumps, 16** | **1.12 to 1.27** | **1.17 to 1.33** |
+  | a ring correlated at each lag in turn, 16 | 0.70 to 0.82 | 0.78 to 0.87 |
+  | a ring correlated at each lag in turn, 32 and up | 0.56 to 0.98 | 0.25 to 0.65 |
+
+  The M4 on the same set: every kernel 0.15 to 0.89 but a ring of 16 rotated (1.03 to 1.07).
+- No bench case's bytes move (115 cases at three tiers): the corpus holds no loop of the split's form, and no loop inside a stepped copy. No bench probe.
+- On CI, the five commits pushed as a probe (`6417f055a`): the self-compile 50922197685 green (kernel, recursive, bootstrap, the ten hosted slices), test262 50922197816 green, the battery's `test` 50922197437 green but `claims` (the reference dataset).
+- Main's battery on the rc landing (`b5440aa08`), read whole: `test` 50915115975 green but `claims` (the reference dataset); `bench` 50915116044 red in `gate rest` on its two known items (the Porffor evidence's age, the w2c2 smoke); `self-compile` 50915115992, `test262` 50915115938, `examples-perf` 50915115945 and `pages` 50915116029 green.
+
+### Found and not fixed
+
+- **A ring of 16 whose wrap jumps from round to round is slower in two runs on x64**: 0 to 22% rotated, 12 to 33% correlated (the EPYC 9V45 the most, the Xeon the least; the M4 3 to 7% rotated and 20% faster correlated). Two runs leave by two exits where the stepped loop has one test of the wrap and an exit after the same count every round: an exit that falls elsewhere each round is one the predictor misses, and over 16 elements that is the round's time. At 32 the runs are level or ahead on every processor, and where the wrap moves by one a round (a filter's cursor, an autocorrelation's lag) they lead at 16 too (0.70 to 0.90), and where it stays (a polygon's) they are level or lead (0.81 to 1.03). A test of the passes (the runs from 32 up) was written and taken back: it gave up those wins at 16, the filters' among them, for a loop no program at hand has. A wrap by a test of the sum in one loop (`e - (e >= n ? n : 0)`, by hand on the M4) ran no faster than the stepped loop.
+- **'speed' is slower than the default level at 16 taps by a remainder** (5.14 for 4.61), as the rc record has it for two runs written by hand: the trip test of 32 and the unrolled loop with its remainder.
+- **A `for` with a `continue` is not split**: the loop model drops its counter. **A second remainder of another dividend in the same loop stays a remainder.**
+- **The split's growth**: a ring's taps at speed are 92 KB of WAT text for 32 KB, three copies of the loop (two runs, the stepped copy, the loop as written), each versioned again by its bounds.
+- **A float sum takes no lanes at the default level** (a sum of squares under a round: 0.510 and 0.515): the tier's rule, the order of a float sum is the program's.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
