@@ -3734,3 +3734,10 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           lv       a lane arm that calls runs only where a lane takes it (vectorize/lift.js, test/cond-vectorize.js), and the phase set's kernels. On the five commits; to rebase. Not landed.
           rm2      the wrap's one form for a remainder written back, on lv. Not landed.
 ```
+
+## Branches of the lv landing (2026-12-21)
+
+```
+          lv       the two commits, pushed to main as they stand. Removed.
+          rm2      the wrap's one form for a remainder written back, on main after lv. Not landed.
+```

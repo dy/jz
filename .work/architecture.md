@@ -11449,6 +11449,33 @@ The five commits took movavg to 1.46 to 1.55 times main's time on two EPYC proce
 - **A member's and an element's own write still differ by spelling** where the receiver's kind is unknown: `o.s += x` is not counted as allocating by the frame census (compile/analyze/frame-effects.js), `o.s = o.s + x` is. `x = x + a + b` is no build.
 - **The held-out lane**: fasta-node-3 and fastaredux-node-2, as in the hl record.
 
+## The lv landing: a lane arm that calls runs only where a lane takes it (2026-12-21)
+
+Two commits on main since the sq record.
+
+### What landed
+
+- **A lane arm that calls runs only where a lane takes it** (src/optimize/vectorize/lift.js `liftExprV`, `holdsCall`): the lane form of a value's two arms evaluated both and blended, so an arm lifted to a lane call ran for every pair, taken or not. Where one arm holds a call and the other none, the calling arm now runs under a test of the mask (`v128.any_true`, or `i8x16.all_true` for the else arm) and the other arm's value stands where no lane takes it. The arms are lane-pure, so which runs first is not observable.
+- **The phase set times a remainder in both its spellings, and a remainder of the data stored to an array** (bench/_loops/phase.mjs).
+
+### What it costs, said straight
+
+The guard is one mask test and a branch a pair. Where every pair takes the calling arm it is pure cost: the nine colour cases, whose transfer curves are `a > t ? pow(...) : a / k` over uniform data, are 1 to 2% slower on x64 (bench-probe 50853152854, an EPYC 9V74 and an EPYC 7763, the head against `9ca7067d1`): a98rgb 1.020, 1.015; colorlog 1.045, 1.010; cam16 0.995, 1.001; jzazbz 1.008, 1.009; colorconv 1.002, 1.016; ipt 1.018, 1.013; jzczhz 1.010, 1.008; colorlch 0.990, 1.010; hct 1.003, 1.007. On an M4 Max 0.976 to 1.016. Each still leads its best wasm rival by 27 to 38% in the weekly dataset but hct (0.971 of c-wasm-fast).
+
+It is taken for what it bounds. Without the guard a loop whose calling arm no lane takes pays the call at every pair: `y[i] = (x[i] * 9000) % 7`, whose far arm is the long division for a dividend past 2^53, took 64.3 ns an element on an EPYC 9V74 and takes 0.825 (loop-probe 50811508904), and a user's `x > t ? f(x) : x` with a rare `f` paid `f` at every pair the same way (an sRGB curve over data whose power arm no lane takes, an M4 Max: 3.02 ns an element to 0.34 at 'speed'; with every lane taking it 2.95 and 3.16, and 3.38 and 3.06 at level 2). A bounded 1 to 2% against a loss with no bound. The alternative, guarding only the arms the compiler itself made cold, keeps the colour cases' time and leaves a user's rare arm at every pair: not taken.
+
+### Checks
+
+- test/cond-vectorize.js under the sweep of levels, with test/simd.js: 331 pass.
+- The landing check, 6 jobs, against `9ca7067d1`: green; the bytes of 9 of 115 cases moved, the nine colour cases at the speed tier (+114 each, cam16 +146).
+- The phase set on x64 against the five commits (loop-probe 50811508904): every other kernel within 1%.
+- The branch's battery on CI at `10b531d40`: `test` 50851020079 green in every job but `claims` (main's own, the reference dataset); `self-compile` 50851019887 green.
+- Main's battery on the sq landing (`9ca7067d1`), read whole: `test` 50850338918 green but `claims`; `bench` 50850338869 green in its six case and corpus gates and red in `gate rest` on the Porffor evidence's age, as on the pushes before it; `self-compile`, `test262`, `examples-perf` and `pages` green.
+
+### A note to the sq record
+
+movavg's 1 to 4% on x64 is in the once-a-lap part. The lap's rounds (`$__rl4`) are main's instruction for instruction, the locals' names apart; what differs is the test of the trips and the branch past the lanes ahead of the same scalar sum.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
