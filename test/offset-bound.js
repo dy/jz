@@ -264,6 +264,33 @@ test('offset bound: a nest whose window moves with its outer counter guards the 
   ok(/f64x2\.mul/.test(text), 'the window\'s sum adds in lanes')
 })
 
+// A level's invariant that is arithmetic of the outer counter is the nest's sum of it, the counter's part
+// bounded by its extents (`a[p - j - 1]` under a loop that leaves both alone). One that is no sum of the
+// counter (a remainder, a product, a shift, a function of it) holds, where the nest begins, the value of the
+// first round alone: it lifts no guard. Read there, `a[(p - j) % n]` took the first round's index for every
+// round's, and a later round read past the array unchecked: 0 for the NaN a miss gives.
+const terms = (idx) => `export let f = (n, p, q) => { const a = new Float64Array(n); for (let k = 0; k < n; k++) a[k] = k * 1.5 + 1
+  let s = 0
+  for (let j = 0; j < n; j++) { for (let t = 0; t < q; t++) s += a[${idx}] * (t + 1) }
+  return s }`
+const TERMS = ['(p - j) % n', '(p - j + n) % n', '(j + p) % n', 'j * j - p', 'j * p', '(p - j) >> 1', '(p - j) & 7', 'Math.abs(p - j)', 'p - j - 1', 'j + p', 'p - 2 * j', 'n - 1 - j']
+
+test('offset bound: a level\'s invariant that is no sum of the outer counter lifts no guard', () => {
+  for (const idx of TERMS) {
+    const src = terms(idx), host = oracle(src)
+    // (with the loops of a remainder as written too: the copies of compile/loop-divmod.js take some of these)
+    for (const optimize of [...levels(0, 2, 3, 'speed'), { level: 2, loopIVDivMod: false }, { level: 'speed', loopIVDivMod: false }]) {
+      const m = run(src, { optimize })
+      let bad = null
+      for (const n of [0, 1, 2, 3, 8, 17]) for (const p of [0, 1, 2, n - 1, n, n + 3, -1, -2, -n, 2 * n, 0.5, NaN, -0]) for (const q of [3, 1, 0, 5]) {
+        const got = m.f(n, p, q), want = host.f(n, p, q)
+        if (!Object.is(got, want)) bad ??= `f(${n}, ${p}, ${q}): ${got} for ${want}`
+      }
+      ok(bad == null, `a[${idx}] at ${typeof optimize === 'object' ? JSON.stringify(optimize) : optimize}${bad ? ': ' + bad : ''}`)
+    }
+  }
+})
+
 // The tightest arrays: each nest reads every element of its array and none past it, so its guard holds,
 // and with the checked arms made traps (`checkedTrap`, a diagnostic) every call runs the fast arm. Read each term at its
 // own most, the guard asked `x[i + lag]` for m - 1 + 63 and `x[i - j]` for -(m - 1), and failed.

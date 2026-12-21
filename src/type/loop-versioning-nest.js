@@ -72,6 +72,7 @@ export const declaredEntry = (stmts, k) => {
 // fewer, a string's most, a cursor held under a length of no known count. A table of
 // 2^26 elements and more read through a mask is the one receiver that would pass.)
 const NO_REAL_LENGTH = 2 ** 26
+const NO_VALS = new Map()
 
 // The same byte-count ceiling applies to both owned storage and views.
 const lengthCeiling = (recv, locals) => {
@@ -336,12 +337,15 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
   const substSlots = (c, vals) => {
     const held = typeof c.recv === 'string' ? vals.get(c.recv) : undefined
     if (typeof held === 'string') c = { ...c, recv: held, as: c.as ?? c.recv }
-    if (!c.slots?.some(t => typeof t.e === 'string' && vals.has(t.e))) return c
+    // (a term that is arithmetic of the top counter, `p - j` under a level that leaves both alone, is
+    // the level's own invariant and the nest's sum: read as its terms, the counter's bounded by its extents)
+    const ofTop = (t) => typeof t.e !== 'string' && topIv != null && someDeep(t.e, n => n === topIv)
+    if (!c.slots?.some(t => typeof t.e === 'string' ? vals.has(t.e) : ofTop(t))) return c
     const slots = []
     let bConst = c.bConst
     for (const t of c.slots) {
-      const s = typeof t.e === 'string' && !t.wrap && vals.has(t.e) ? termsOf(vals.get(t.e)) : null
-      if (s == null) { if (typeof t.e === 'string' && vals.has(t.e)) return c; slots.push({ ...t }); continue }
+      const s = t.wrap ? null : typeof t.e === 'string' ? (vals.has(t.e) ? termsOf(vals.get(t.e)) : null) : ofTop(t) ? termsOf(substVals(t.e, vals)) : null
+      if (s == null) { if (typeof t.e === 'string' ? vals.has(t.e) : ofTop(t)) return c; slots.push({ ...t }); continue }
       bConst += t.k * s.c
       for (const u of s.terms) {
         const hit = typeof u.e === 'string' && slots.find(o => o.e === u.e && !o.wrap)
@@ -377,7 +381,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
       if (!L.rangeOnly && L.startC == null && (L.start = L.startE == null ? null : termsOf(L.startE)) == null) return false
       // (a stride's last value is the entry's: one the rounds move has none the guard knows)
       if (L.start?.terms.some(t => t.e === topIv) && L.stepBy && L.stepBy.lit !== 1) return false
-      if (L.vals?.size) L.cands = L.cands.map(c => substSlots(c, L.vals))
+      L.cands = L.cands.map(c => substSlots(c, L.vals ?? NO_VALS))
       const n0 = L.cands.length
       // an induction whose ENTRY is a static init literal (`for (let j=0, k=0; …)`)
       // lifts like any extent — only runtime-entry cursors are per-inner-entry
@@ -434,7 +438,14 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
       // (an induction of a static entry is bounded from that entry and its slope, not read)
       else if (c.ind != null) { if (c.entryC == null) read.push(c.ind); if (typeof c.slope === 'string') read.push(c.slope) }
       else if (c.cursor != null) { read.push(c.cursor); if (c.Kw) read.push(c.Kw) }
-      else for (const t of c.slots) { if (typeof t.e === 'string') read.push(t.e); else exprNames(t.e, read) }
+      // (a term that is arithmetic is read where the nest begins, the top counter in it at its entry
+      // value alone: one substSlots could not read as a sum of the counter, `(p - j) % n`, lifts no guard)
+      else for (const t of c.slots) {
+        if (typeof t.e === 'string') { read.push(t.e); continue }
+        const inside = []
+        exprNames(t.e, inside)
+        if (!inside.every(stableTop)) return false
+      }
       return read.every(stableFor(c))
     })
   }
