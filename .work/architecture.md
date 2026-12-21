@@ -11476,6 +11476,28 @@ It is taken for what it bounds. Without the guard a loop whose calling arm no la
 
 movavg's 1 to 4% on x64 is in the once-a-lap part. The lap's rounds (`$__rl4`) are main's instruction for instruction, the locals' names apart; what differs is the test of the trips and the branch past the lanes ahead of the same scalar sum.
 
+## The rm2 landing: a wrap is one program however its step and remainder are written (2026-12-21)
+
+One commit on main since the lv record. It closes the sq record's "a remainder has two emitters still".
+
+### What landed
+
+- **A step of a binding and at once its remainder by a number is the remainder of the sum** (src/normalize.js `wrap`): `x += v; x %= m`, `x -= v; x = x % m` and a Number's `++x; x %= m` are `x = (x + v) % m`, the divisor a literal, a constant's name or a Number's, so it reads nothing the step wrote. The sum then stands in the dividend, where the wrap's reader looks for it (emit/shared.js `wrapsOf`) and where the binding's magnitude bounds it.
+- **`%=` emits as `x = x % v` does** (src/compile/emit/assignment.js `ownWrite`): `remainderAssign`, the last compound with an emitter of its own, is gone, and with it the compound's `f64rem` call where the binary operator has the remainder by one, the wrap and the truncation form.
+
+### Checks
+
+- test/normalize.js: the tree's form (three kinds of binding, both spellings of the remainder, a Number's step by one, a constant's and a Number's name as divisor; kept for a divisor of unknown kind, the binding itself, a call, a statement between, a string's `++`, a product, another binding); the spellings of three wraps one function at levels 0, 2 and speed with no `__rem` call; six programs against Node (a phase from NaN, 1e300, 2^53 and -0, a remainder by zero, a string's sum, a constant's name). Under the sweep of levels 15 pass; with test/specialize.js at level 2, 50 pass.
+- The landing check, 6 jobs, against the lv landing: green; no bench case's bytes moved.
+- The phase set, ns an element. An M4 Max, before and after: `ph += inc; ph %= 1` 0.775 and 0.605; `ph += 3.7; ph = ph % 4096` 0.689 and 0.617; `ph += 3.7; ph %= 4096` 0.657 and 0.635. On x64 (loop-probe 50813531760, an EPYC 7763, against lv): `ph += 3.7; ph = ph % 4096` 1.260 to 1.006 (0.799), every other kernel within 3%. The three spellings by 4096 are one function, as the two by one.
+- The branch's battery on CI (the commit on `10b531d40`, the lv landing less its record): `test` 50860406519 green in every job but `claims` (main's own, the reference dataset); `self-compile` 50860406528 green.
+- Main's battery on the lv landing (`2a2a3c578`), read whole: `test` 50865196987 green but `claims`; `bench` 50865196945 red in `gate rest` on the Porffor evidence's age alone; `self-compile` 50865196942, `test262`, `examples-perf` and `pages` green.
+
+### Found and not fixed
+
+- **A wrap by a divisor that is no number still calls `__rem` each round.**
+- **`x++` on a binding not proven a Number is still its own emitter** (emit/incdec.js), as in the sq record.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

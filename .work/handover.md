@@ -3741,3 +3741,9 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           lv       the two commits, pushed to main as they stand. Removed.
           rm2      the wrap's one form for a remainder written back, on main after lv. Not landed.
 ```
+
+## Branches of the rm2 landing (2026-12-21)
+
+```
+          rm2      the one commit, pushed to main as it stands. Removed.
+```
