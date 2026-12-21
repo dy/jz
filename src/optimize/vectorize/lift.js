@@ -209,6 +209,9 @@ const doubleOf = (n, ctx) => {
   if (ctx.constLocals?.has(n[1])) return { inv: false, value: ctx.constLocals.get(n[1]) }
   return ctx.localKind.get(n[1]) === 'invariant' && ctx.fnLocals?.get(n[1]) === 'f64' ? { inv: true, value: 0 } : null
 }
+/** Whether lifted lane code holds a call. */
+const holdsCall = (n) => isArr(n) && (n[0] === 'call' || n.some(holdsCall))
+
 /** The lane test of the scalar comparison `cond`, to build once what evaluates before it has
  *  been lifted (laneTest), or null where it is not a lane comparison. */
 function laneTestOf(ctx, cond) {
@@ -1115,9 +1118,17 @@ export function liftExprV(expr, ctx) {
     const maskSet = ['local.set', mtmp, intMask ?? testMask]
     const thenSeq = liftArm(thenN, tv); if (ctx.fail) return null
     const elseSeq = liftArm(elseN, ev); if (ctx.fail) return null
-    return ['block', ['result', 'v128'],
-      maskSet, ...thenSeq, ...elseSeq,
-      ['v128.bitselect', ['local.get', tv], ['local.get', ev], ['local.get', mtmp]]]
+    const blend = ['v128.bitselect', ['local.get', tv], ['local.get', ev], ['local.get', mtmp]]
+    // An arm that calls runs only where a lane takes it. Run for every lane and blended away, a
+    // guard's far arm cost its call at each step: a remainder by a literal keeps the long division
+    // for a dividend past 2^53 (`__rem_v`), and took it for every pair of a loop none of whose
+    // dividends was. The mask is whole lanes of ones or zeros, so its bytes answer for any width.
+    const thenCalls = thenSeq.some(holdsCall), elseCalls = elseSeq.some(holdsCall)
+    if (elseCalls && !thenCalls) return ['block', ['result', 'v128'], maskSet, ...thenSeq,
+      ['if', ['result', 'v128'], ['i8x16.all_true', ['local.get', mtmp]], ['then', ['local.get', tv]], ['else', ...elseSeq, blend]]]
+    if (thenCalls && !elseCalls) return ['block', ['result', 'v128'], maskSet, ...elseSeq,
+      ['if', ['result', 'v128'], ['v128.any_true', ['local.get', mtmp]], ['then', ...thenSeq, blend], ['else', ['local.get', ev]]]]
+    return ['block', ['result', 'v128'], maskSet, ...thenSeq, ...elseSeq, blend]
   }
 
   // Lane-pure op?

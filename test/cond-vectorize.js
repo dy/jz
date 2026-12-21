@@ -12,6 +12,7 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { jz, compile, funcWat } from './util.js'
 import { ownedLevels } from './_matrix.js'
+import parseWat from 'watr/parse'
 
 const runF = (src, o) => jz(src, { optimize: o }).exports.run()
 const watRun = (src) => funcWat(compile(src, { wat: true, optimize: { level: 'speed' } }), 'run')
@@ -199,4 +200,46 @@ test('cond-vectorize: an exact integer store truncates in lanes inside a word', 
     const host = new Function(s.replace('export let go =', 'return'))(), go = jz(s, { optimize: { level: 'speed', relaxedSimd: false } }).exports.go
     for (const a of args) is(go(...a), host(...a), `${T}, relaxedSimd:false: ${JSON.stringify(a)}`)
   }
+})
+
+// An arm that calls runs only where a lane takes it. A remainder by a literal keeps the long
+// division for a dividend past 2^53 (`x - trunc(x / m) * m` rounds there), and in lanes the
+// blend ran that arm, a call a pair, for every pair of a loop none of whose dividends was:
+// `y[i] = x[i] % 7` over 4096 numbers below a thousand ran 171 ms for twenty million elements
+// on an Apple M4 Max, 23 behind the test of the mask. A pair with lanes on both sides blends
+// as before; the test is of the mask's bytes, whole lanes of ones or zeros at any width.
+test('cond-vectorize: an arm that calls runs only where a lane takes it', () => {
+  const VALUES = [0, -0, 0.5, -0.5, 6.5, 7, -7, 13.25, -1e6, 123456.789, 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 2, -(2 ** 60), 1e22, -1e300,
+    NaN, Infinity, -Infinity, 5e-324, 999.5, -999.5]
+  const src = (body) => `const map = (x, y, n) => { for (let i = 0; i < n; i++) y[i] = ${body} }
+  export let go = (n, seed, step) => {
+    const x = new Float64Array(n), y = new Float64Array(n)
+    const vals = [${VALUES.map(v => Object.is(v, -0) ? '-0' : String(v)).join(', ')}]
+    for (let i = 0; i < n; i++) x[i] = vals[(i * step + seed) % vals.length]
+    map(x, y, n)
+    let h = 0; for (let i = 0; i < n; i++) { const v = y[i]; h = (h * 31 + (v !== v ? 7 : v === 0 ? (1 / v > 0 ? 1 : 2) : (v % 1000003 + 1000003) % 1000003)) % 1000000007 } return h }`
+  // (every lane small, every lane far, and pairs of one and the other: `step` walks the values)
+  const args = []
+  for (const n of [0, 1, 2, 3, 44, 45]) for (const [seed, step] of [[0, 1], [3, 7], [9, 0], [10, 0], [14, 0], [5, 11]]) args.push([n, seed, step])
+  // Whether every call of `callee` in `f` stands in an arm of an `if` that tests `test`.
+  const calledBehind = (f, callee, test) => {
+    let calls = 0, guarded = 0
+    const walk = (n, under) => {
+      if (!Array.isArray(n)) return
+      if (n[0] === 'call' && n[1] === callee) { calls++; if (under) guarded++ }
+      const tests = n[0] === 'if' && n.some(c => Array.isArray(c) && c[0] === test)
+      for (const c of n) walk(c, under || (tests && Array.isArray(c) && (c[0] === 'then' || c[0] === 'else')))
+    }
+    walk(parseWat(f), false)
+    return calls > 0 && calls === guarded
+  }
+  // the far arm is the else's: the fast arm alone where every lane takes it
+  const rem = src('x[i] % 7'), fr = funcWatOf(rem, 'go')
+  ok(/f64x2\.trunc/.test(fr) && /call \$__rem_v/.test(fr), 'a remainder by a literal: the form in lanes, the long division its far arm')
+  ok(calledBehind(fr, '$__rem_v', 'i8x16.all_true'), 'the far arm is called behind the test that every lane is near')
+  agree('x % 7', rem, args)
+  // the calling arm is the then's: skipped where no lane takes it
+  const sin = src('x[i] > 100 ? Math.sin(x[i]) : x[i] * 0.5'), fs = funcWatOf(sin, 'go')
+  ok(/call \$math\.sin2/.test(fs) && calledBehind(fs, '$math.sin2', 'v128.any_true'), 'a sine one arm takes: called behind the test that some lane takes it')
+  agree('x > 100 ? sin(x) : x / 2', sin, args)
 })
