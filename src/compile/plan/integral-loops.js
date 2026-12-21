@@ -2578,11 +2578,15 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (entry && atTop != null && atBottom != null) cursorHulls.set(c, [atBottom, atTop])
       cursors.set(c, RING)   // (no terms for a loop around: its ends are the tests' alone)
     }
-    // (a loop around others takes a copy for a bound, for its cursors' words, or
-    // for names the loops inside leave alone: a ring cursor the round steps
-    // between them, `ptr = (ptr + 1) % m` under a refresh loop)
+    // (a loop around others takes a copy for a bound, for its cursors' words, for
+    // names the loops inside leave alone, or for names it steps itself that the
+    // loops inside only read: a ring cursor the round steps between them,
+    // `ptr = (ptr + 1) % m`, a bound, a start or an index of the taps' loops.
+    // A name a loop inside writes is that loop's own copy's to hold.)
     const innerLoops = []; walkAst(loop, { enter: (n) => { if (n[0] === '=>') return false; if (n !== loop && LOOPS.has(n[0])) innerLoops.push(n) } })
-    if (!counterBound && nested && !cursors.size && !box && !(names.length && names.every(n => innerLoops.every(l => !refsName(l, n, REFS_THROUGH_ARROWS))))) continue
+    const leftAlone = names.every(n => innerLoops.every(l => !refsName(l, n, REFS_THROUGH_ARROWS)))
+    const steppedAround = names.some(n => loopWrites.has(n)) && names.every(n => innerLoops.every(l => !isReassigned(l, n)))
+    if (!counterBound && nested && !cursors.size && !box && !(names.length && (leftAlone || steppedAround))) continue
     for (const n of used) names.push(n)
     const presenceTests = needPresence ? presentGlobals.filter(n => !present.includes(n)).map(n => ['!=', n, [null, null]]) : []
     const wordTests = [], seenTests = new Set()

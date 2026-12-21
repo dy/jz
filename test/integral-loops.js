@@ -2813,6 +2813,103 @@ test('integral loops: a ring\'s cursor is a word of the copy, its step a compare
   ok(hot.some(l => /i32\.lt_u/.test(l)), 'the step compares before it divides')
 })
 
+// A filter over a ring reads the cursor in the loops of its taps: as a bound, a start, an index
+// (`for (j <= w) y += c[j] * a[w - j]`, then the run past the wrap), under a round a block's
+// length bounds, which asks no copy of its own. The round's copy holds the cursor as a word
+// though those loops refer to it, since they only read it: as written the cursor stayed a
+// Number, its step a call of the float remainder each sample. A loop inside that writes the
+// cursor is its own copy's to hold. The cursor enters from a literal or from the module's state.
+const taps = (body, enter) => `const M = 96
+const x = new Float64Array(M), o = new Float64Array(M)
+let c = new Float64Array(1), a = new Float64Array(1), at = 0, d = 3
+export let init = (n, p, q) => {
+  c = new Float64Array(n); a = new Float64Array(n); at = p; d = q
+  for (let k = 0; k < n; k++) c[k] = ((k * 7) % 5) - 1.5
+  for (let i = 0; i < M; i++) x[i] = (i & 15) - 6
+}
+export let cursor = () => at
+export let go = () => {
+  const len = c.length
+  let w = ${enter}, s = 0
+  for (let i = 0; i < M; i++) {
+    a[w] = x[i]
+    let y = 0
+    ${body}
+    o[i] = y
+    s += y
+  }
+  at = w
+  return s
+}`
+const TAPS = {
+  'taps in two runs back from the cursor': `for (let j = 0; j <= w; j++) y += c[j] * a[w - j]
+    for (let j = w + 1; j < len; j++) y += c[j] * a[w - j + len]
+    w = (w + 1) % len`,
+  'taps in two runs up from the cursor': `for (let j = w; j < len; j++) y += c[j - w] * a[j]
+    for (let j = 0; j < w; j++) y += c[len - w + j] * a[j]
+    w = (w + 1) % len`,
+  'a cursor stepping down under the taps': `for (let j = 0; j < len - w; j++) y += c[j] * a[w + j]
+    for (let j = len - w; j < len; j++) y += c[j] * a[w + j - len]
+    w = (w - 1 + len) % len`,
+  'a cursor the taps\' loop bounds alone': `for (let j = 0; j < w; j++) y += a[j]
+    w = (w + 1) % len`,
+  'taps by a remainder each': `for (let j = 0; j < len; j++) y += c[j] * a[(w - j + len) % len]
+    w = (w + 1) % len`,
+  'a cursor a loop inside steps': `for (let j = 0; j < d; j++) { y += a[w]; w = (w + 1) % len }
+    w = (w + 1) % len`,
+  'a cursor a distance behind another': `const r = (w + len - d) % len
+    for (let j = 0; j <= r; j++) y += c[j] * a[r - j]
+    w = (w + 1) % len`,
+}
+// (the state's cursor for each, a literal's beside it for the first: the entry a filter declares)
+const ENTERS = Object.keys(TAPS).map(name => [name, 'at']).concat([[Object.keys(TAPS)[0], '0']])
+
+test('integral loops: a ring\'s cursor read by the loops of its taps agrees with JS, whatever the length and where it enters', () => {
+  for (const [name, enter] of ENTERS) {
+    const src = taps(TAPS[name], enter), js = oracle(src)
+    for (const optimize of levels(0, 2, 'speed')) {
+      const m = jz(src, { optimize }).exports
+      // (no cursor entering far past the ring: a run up to it is that many trips as written too)
+      for (const n of [0, 1, 2, 3, 5, 8, 19, 40, 128]) for (const p of [0, 1, n - 1, n, n + 5, -1, -0, 0.5, NaN, 70000]) for (const q of [3, 0, -2, 2.5]) {
+        for (const x of [js, m]) x.init(n, p, q)
+        for (let round = 0; round < 3; round++) {
+          const a = js.go(), b = m.go()
+          if (!Object.is(a, b) || !Object.is(js.cursor(), m.cursor()))
+            ok(false, `${name}, entering from ${enter}, at ${optimize}: a length of ${n}, the state's cursor ${Object.is(p, -0) ? '-0' : p}, d = ${q}, call ${round}: ${b} for ${a}, the cursor ${m.cursor()} for ${js.cursor()}`)
+        }
+      }
+    }
+    ok(true, `${name}, entering from ${enter}`)
+  }
+})
+
+test('integral loops: a ring\'s cursor is a word under the loops of its taps, which take their lanes', () => {
+  if (belowOpt(2)) return
+  // (a loop around loops: the round's)
+  const rounds = (text) => {
+    const loops = []
+    for (let at = text.indexOf('(loop'); at >= 0; at = text.indexOf('(loop', at + 1)) {
+      let depth = 0, end = at
+      do { const c = text[end++]; if (c === '(') depth++; else if (c === ')') depth-- } while (depth && end < text.length)
+      const l = text.slice(at, end)
+      if (/\(loop[\s\S]*\(loop/.test(l)) loops.push(l)
+    }
+    return loops
+  }
+  const FLOAT_REM = /call \$__rem|f64\.copysign|trunc_sat/
+  const LANES = ['taps in two runs back from the cursor', 'taps in two runs up from the cursor', 'a cursor stepping down under the taps', 'a cursor the taps\' loop bounds alone']
+  for (const [name, enter] of ENTERS) {
+    if (!LANES.includes(name)) continue
+    const src = taps(TAPS[name], enter), plain = wat(src, { optimize: 2 })
+    ok(rounds(funcWat(plain, 'go')).some(l => !FLOAT_REM.test(l)), `${name}, entering from ${enter}: a round steps the cursor with no float remainder`)
+    // (the whole module: a round's body may stand in a function of its own there)
+    const fast = wat(src, { optimize: 'speed' })
+    ok(/f64x2\.add/.test(fast), `${name}, entering from ${enter}: the taps are summed in lanes`)
+    // (2^29 - 3: the most a length counts, less one. A guard asking it of the ring fails for any ring.)
+    ok(!/\(i(?:32|64)\.const 536870909\)/.test(fast + plain), `${name}, entering from ${enter}: no guard asks the ring for the most a length counts`)
+  }
+})
+
 // A read that misses is no Number, and a sum of it none: a name stepped by such a sum is NaN from
 // that round on as written, where a word of the copy would step by nothing. The copy takes a step
 // by what is a Number whatever the read finds (a field under a mask, a shift), or by an element its

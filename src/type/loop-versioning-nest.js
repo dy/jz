@@ -67,9 +67,10 @@ export const declaredEntry = (stmts, k) => {
 }
 
 // A length no program's receiver has: 2^26 elements (half a gibibyte of doubles). A
-// guard that asks for more than it, on a hull no fact bounds, is a guard that fails.
-// (The hulls so marked over the gallery and the bench corpus top at 4, 254 and 255, or
-// at 2^27 - 1 and more: a word shifted by five bits or fewer, a string's most.)
+// guard that asks for more than it is a guard that fails. (The hulls past it over the
+// gallery and the bench corpus top at 2^27 - 1 and more: a word shifted by five bits or
+// fewer, a string's most, a cursor held under a length of no known count. A table of
+// 2^26 elements and more read through a mask is the one receiver that would pass.)
 const NO_REAL_LENGTH = 2 ** 26
 
 // The same byte-count ceiling applies to both owned storage and views.
@@ -357,16 +358,15 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     // the full encode/decode kernel, then always execute the checked twin).
     L.cands = L.cands.filter(c => {
       if (!Array.isArray(c.range) || c.range.hiName != null) return true
-      // A hull no fact of the loop bounds (interval-proof.js `noFact`: a word's range,
-      // the most a kind counts) asks a receiver as long as the program could make one:
-      // its guard fails for any other, and its twin runs every pass. No candidate: the
-      // access stays checked, as it is in that twin, and a loop nothing else versions
-      // stays plain, which the passes that copy loops read as any loop.
-      // Only where the hull's top is past any real receiver (NO_REAL_LENGTH): the mark
-      // is the second walk's, which gives a word operator over an unknown value no
-      // numbers, so a hull two tests found after one (`idx = (u * 255) | 0`, clamped to
-      // [0, 255] by two `if`s) opens there too, and its guard passes for a real table.
-      if (c.range.noFact === true && c.range[1] >= NO_REAL_LENGTH) return false
+      // A hull whose top is past any real receiver (NO_REAL_LENGTH) is what its carrier
+      // can hold, no fact of the loop: a word's range (`d[p >>> 3]`: [0, 2^29 - 1]), the
+      // most a kind counts (`out[o++]`), a ring's cursor under a length (`buf[ptr - j]`
+      // after `ptr = (ptr + 1) % N`: [0, 2^29 - 3]). Its guard fails for any receiver a
+      // program makes, and its twin runs every pass. No candidate: the access stays
+      // checked, as it is in that twin, a loop nothing else versions stays plain, which
+      // the passes that copy loops read as any loop, and a loop inside it is versioned
+      // by its own entry.
+      if (c.range[1] >= NO_REAL_LENGTH) return false
       const len = lengthCeiling(c.recv, locals)
       return len == null || c.range[1] < len
     })

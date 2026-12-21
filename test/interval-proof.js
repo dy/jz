@@ -1637,17 +1637,17 @@ test('interval proof: a name a test bounds and then writes is not held to the bo
   }
 })
 
-// A hull no fact of the loop bounds versions no loop (interval-proof.js `noFact`): a word
-// field read through a word operator (`st.p >>> 3`: [0, 2^29 - 1], a bit reader's byte
+// A hull past any real receiver versions no loop (loop-versioning-nest.js NO_REAL_LENGTH): a
+// word field read through a word operator (`st.p >>> 3`: [0, 2^29 - 1], a bit reader's byte
 // offset) asks a receiver of 2^29 elements, so the version's guard failed for every real one
 // and only its checked twin ran. The access stays checked in the one loop left, which answers
 // as the twin did: a read past the end is undefined (`| 0` makes it 0, arithmetic NaN), a
-// store past the end does nothing. A mask's range is a fact (`& 255`): beside it in one loop,
-// its candidate still versions the loop, the field's read checked there. An interval product
-// of values the walk knows (`base[j * stride]`, an FFT plan's twiddle read: [0, 1023 * 1024])
-// is a fact as well, which only a relation the walk keeps no record of (`j * stride < n / 2`)
+// store past the end does nothing. A mask's range is under the limit (`& 255`): beside it in
+// one loop, its candidate still versions the loop, the field's read checked there. So is an
+// interval product of values the walk knows (`base[j * stride]`, an FFT plan's twiddle read:
+// [0, 1023 * 1024]), which only a relation the walk keeps no record of (`j * stride < n / 2`)
 // would tighten: its guard stays as it was.
-test('interval proof: a hull no fact of the loop bounds versions no loop', () => {
+test('interval proof: a hull past any real receiver versions no loop', () => {
   const src = `export let read = (d, st, n) => {
       let s = 0
       for (let c = 0; c < n; c++) { const b = st.p >>> 3; s = (s + (d[b] | 0) + (d[b + 1] | 0) * 256) | 0; st.p += 13 }
@@ -1703,13 +1703,11 @@ test('interval proof: a hull no fact of the loop bounds versions no loop', () =>
   ok(consts('plan').has(1023 * 1024), 'the interval product keeps its guard')
 })
 
-// The mark is the second walk's (carriers off), which gives a word operator over an
-// unknown value no numbers: a hull two tests found after one (`(u * 255.0) | 0` clamped
-// to [0, 255]) opens there too, though no end of it is the word's. Its guard asks a table
-// of 256 and passes, so its nest is versioned as before the mark existed and the lift
-// behind the version stays: the veto holds only for a hull whose top is past any real
-// receiver (loop-versioning-nest.js NO_REAL_LENGTH). examples/plasma, the shape below,
-// lost its whole lift to the mark (585 f64x2 to none, 1.5 times slower).
+// The veto is the top's alone, whatever began the hull: one two tests found after a word
+// operator over an unknown value (`(u * 255.0) | 0` clamped to [0, 255]) asks a table of
+// 256, and its guard passes, so its nest is versioned and the lift behind the version
+// stays. examples/plasma, the shape below, lost its whole lift (585 f64x2 to none, 1.5
+// times slower) to a veto that read where a hull began in place of where it ends.
 test('interval proof: a hull the tests found versions its nest, whatever a word operator began it with', () => {
   const src = `let lut, W = 0, H = 0, buf
     export let resize = (w, h) => { W = w; H = h; buf = new Uint32Array(w * h); lut = new Int32Array(256); let i = 0; while (i < 256) { lut[i] = (i * 3) | 0; i++ } return buf }
