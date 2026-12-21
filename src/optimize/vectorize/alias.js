@@ -453,15 +453,19 @@ export function gateWaits(r, over, about, writes, trips) {
 // as it stands, and pays the wider one: 1.08 to 1.15 at 16 taps of doubles and 1.31 of words,
 // 1.03 and 1.13 at 64.
 //
-// What must hold, each read off the code. The strips' lane loads on the base are whole vectors
-// at `b + (iv << s)` and constants of 16 bytes past it, and the counter starts the loop at a
-// constant that is whole vectors from the base: the lanes stand at multiples of a vector. The
-// store is at `b + (I << s)` of the same element width, ahead of the loop with nothing between
-// that leaves the round or writes the base or the limit. And the vector lies below the loop's
-// limit while the loop takes a trip, so the loop as written reads, this round and with no
-// test, a byte at or past each of the vector's: memory, read and written back as it was. Past
-// the limit, for an index below zero and where the loop takes no trip the element is stored
-// as written.
+// Lanes of fewer bytes are held the same way: two floats made doubles and four shorts made
+// words load 8 bytes, four bytes made words 4, and the element is stored as those 8 or 4, one
+// integer with the element's bits put in their place.
+//
+// What must hold, each read off the code. The strips' lane loads on the base are of one size
+// (a vector, 8 bytes or 4), at `b + (iv << s)` and constants of that size past it, and the
+// counter starts the loop at a constant that is whole loads from the base: the lanes stand at
+// multiples of a load. The store is at `b + (I << s)` of the same element width, ahead of the
+// loop with nothing between that leaves the round or writes the base or the limit. And the
+// load's bytes lie below the loop's limit while the loop takes a trip, so the loop as written
+// reads, this round and with no test, a byte at or past each of them: memory, read and written
+// back as it was. Past the limit, for an index below zero and where the loop takes no trip the
+// element is stored as written.
 
 /** A store's vector: its lanes, the integer lanes of their width, the element's shift and type. */
 const WIDE = {
@@ -469,6 +473,13 @@ const WIDE = {
   'f32.store': ['f32x4', 'i32x4', 2, 'f32'], 'i32.store': ['i32x4', 'i32x4', 2, 'i32'],
   'i32.store16': ['i16x8', 'i16x8', 1, 'i32'], 'i32.store8': ['i8x16', 'i8x16', 0, 'i32'],
 }
+/** A lane load's bytes: a whole vector, or the 8 or 4 a lane form widens (two floats made doubles, four shorts made words). */
+const UNIT = {
+  'v128.load': 16, 'v128.load64_zero': 8, 'v128.load32_zero': 4,
+  'v128.load8x8_s': 8, 'v128.load8x8_u': 8, 'v128.load16x4_s': 8, 'v128.load16x4_u': 8, 'v128.load32x2_s': 8, 'v128.load32x2_u': 8,
+}
+/** The bits of 8 bytes or 4 above their first element's, by the element's shift. */
+const OTHERS = { i64: ['0xffffffffffffff00', '0xffffffffffff0000', '0xffffffff00000000'], i32: ['0xffffff00', '0xffff0000'] }
 const LEAVES = new Set(['loop', 'br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'rethrow', 'call', 'call_indirect', 'call_ref', 'return_call'])
 /** `addr` as an element of the base local `b`, `b + (I << s)` or `b + I`: { at: I, shift }, or null. */
 const elementOf = (addr, b) => {
@@ -519,8 +530,9 @@ export function widenWaits(r, node, parent, idx, fnLocals, freshIdRef) {
     let a = m.addr, k = m.off
     if (isArr(a) && a[0] === 'i32.add' && a.length === 3 && isI32Const(a[2])) { k += constNum(a[2]); a = a[1] }
     const b = isArr(a) && a[0] === 'i32.add' && a.length === 3 ? isLocalGet(a[1]) && !isLocalGet(a[1], iv) ? a[1][1] : isLocalGet(a[2]) && !isLocalGet(a[2], iv) ? a[2][1] : null : null
-    const e = b && n[0] === 'v128.load' && k % 16 === 0 ? elementOf(a, b) : null
-    if (e && isLocalGet(e.at, iv) && e.shift <= 3 && start % (16 >> e.shift) === 0 && lanes % (16 >> e.shift) === 0 && (grid.get(b) ?? e.shift) === e.shift) grid.set(b, e.shift)
+    const U = UNIT[n[0]], e = b && U && k % U === 0 ? elementOf(a, b) : null, was = grid.get(b)
+    const per = e ? U >> e.shift : 0
+    if (per && isLocalGet(e.at, iv) && start % per === 0 && lanes % per === 0 && (!was || (was.shift === e.shift && was.unit === U))) grid.set(b, { shift: e.shift, unit: U })
     else walkAst(n, { enter: c => { if (c[0] === 'local.get') other.add(c[1]) } })
   }
   for (const b of other) grid.delete(b)
@@ -545,14 +557,26 @@ export function widenWaits(r, node, parent, idx, fnLocals, freshIdRef) {
       if (m.off !== 0 || !isArr(m.addr) || m.addr[0] !== 'i32.add' || m.addr.length !== 3) continue
       const b = isLocalGet(m.addr[1]) && grid.has(m.addr[1][1]) ? m.addr[1][1] : isLocalGet(m.addr[2]) && grid.has(m.addr[2][1]) ? m.addr[2][1] : null
       const e = b ? elementOf(m.addr, b) : null
-      if (!e || e.shift !== shift || grid.get(b) !== shift) continue
-      const L = 16 >> shift, id = freshIdRef.next++
+      const U = b ? grid.get(b).unit : 0, L = U >> shift
+      if (!e || e.shift !== shift || grid.get(b).shift !== shift || L < 2) continue
+      const id = freshIdRef.next++
       const at = `$__wi${id}`, val = `$__wv${id}`, to = `$__wp${id}`
       const get = (x) => ['local.get', x], scaled = (x) => shift ? ['i32.shl', x, ['i32.const', shift]] : x
       const lane = () => ['i32.and', get(at), ['i32.const', L - 1]]
+      // (8 bytes or 4: one integer, the element's bits put in their place by a shift)
+      const word = (T) => {
+        const wide = (x) => T === 'i64' ? ['i64.extend_i32_u', x] : x
+        const raw = type === 'f32' ? ['i32.reinterpret_f32', get(val)] : shift === 2 ? get(val) : ['i32.and', get(val), ['i32.const', shift ? 0xffff : 0xff]]
+        const by = () => wide(['i32.shl', lane(), ['i32.const', 3 + shift]])
+        // (`rotl` of the ones above the first element's bits: the mask of every other element's)
+        return [`${T}.store`, get(to), [`${T}.or`,
+          [`${T}.and`, [`${T}.load`, get(to)], [`${T}.rotl`, [`${T}.const`, OTHERS[T][shift]], by()]],
+          [`${T}.shl`, wide(raw), by()]]]
+      }
       // (a vector of two: the element's lane by a branch, which a ring's step takes in turn; of more, by a mask of the lane)
       const put = (k) => ['v128.store', get(to), [`${vec}.replace_lane`, k, ['v128.load', get(to)], get(val)]]
-      const whole = L === 2 ? ['if', lane(), ['then', put(1)], ['else', put(0)]]
+      const whole = U < 16 ? word(U === 8 ? 'i64' : 'i32')
+        : L === 2 ? ['if', lane(), ['then', put(1)], ['else', put(0)]]
         : ['v128.store', get(to), ['v128.bitselect', [`${vec}.splat`, get(val)], ['v128.load', get(to)],
           [`${ints}.eq`, [`${ints}.splat`, lane()], ['v128.const', ints, ...Array.from({ length: L }, (_, i) => String(i))]]]]
       const narrow = [st[0], ['i32.add', get(b), scaled(get(at))], get(val)]

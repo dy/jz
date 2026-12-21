@@ -6720,7 +6720,7 @@ test('an element stored ahead of strips every round enters is stored as the vect
       for (let i = 0; i < 4096; i++) x[i] = (i * 7 % 13) - 6
       for (let j = 0; j < m; j++) t[j] = (j * 5 % 7) - 3
     }`
-  const sum = (A) => A === 'Int32Array' ? 's = s + Math.imul(t[j], r[j]) | 0' : 's += t[j] * r[j]'
+  const sum = (A) => A.startsWith('Float') ? 's += t[j] * r[j]' : 's = s + Math.imul(t[j], r[j]) | 0'
   // `put`: the round's stores and the ring's step; `from`: where the taps start
   const taps = (A, put, from = 0) => `${head(A)}
     export const run = (n) => {
@@ -6737,6 +6737,10 @@ test('an element stored ahead of strips every round enters is stored as the vect
   const kernels = {
     'a ring of doubles': taps('Float64Array', step),
     'a ring of words': taps('Int32Array', step),
+    // (lanes of 8 bytes and of 4: two floats made doubles, four shorts or bytes made words)
+    'a ring of floats': taps('Float32Array', step),
+    'a ring of shorts': taps('Int16Array', step),
+    'a ring of bytes stepped back': taps('Uint8Array', 'r[p] = x[i]; p = p === 0 ? m - 1 : p - 1'),
     'a ring stepped down': taps('Float64Array', 'r[m - 1 - p] = x[i]; p = (p + 1) % m'),
     'scattered stores': taps('Int32Array', 'v = (Math.imul(v, 1103515245) + 12345) | 0; r[(v >>> 8) % m] = x[i]; r[(v >>> 16) % m] = x[i] + 1'),
     'stores past the ends': taps('Float64Array', `r[p] = x[i]; r[p - 3] = 2; r[p + m - 2] = 3; p = (p + 1) % m`),
@@ -6766,6 +6770,9 @@ test('an element stored ahead of strips every round enters is stored as the vect
   const whole = (w) => /v128\.store/.test(w)
   ok(whole(body('a ring of doubles')) && /f64x2\.replace_lane/.test(body('a ring of doubles')), 'a double is put in its lane of two and the vector stored')
   ok(whole(body('a ring of words')) && /v128\.bitselect/.test(body('a ring of words')) && /i32x4\.eq/.test(body('a ring of words')), 'a word is put in its lane of four by a mask and the vector stored')
+  const word = (why, T) => { const w = body(why); return w.includes(`${T}.rotl`) && w.includes(`${T}.store`) && !whole(w) }
+  ok(word('a ring of floats', 'i64') && word('a ring of shorts', 'i64'), 'a float or a short is put in its place among the 8 bytes its lanes load, and the 8 stored')
+  ok(word('a ring of bytes stepped back', 'i32'), 'a byte is put in its place among the 4 its lanes load, and the 4 stored')
   for (const why of ['a ring stepped down', 'scattered stores', 'stores past the ends', 'a store in an arm']) ok(whole(body(why)), `${why}: stored as vectors`)
   ok(/i32\.gt_s\s*\(local\.get [^)]+\)\s*\(i32\.const 16\)/.test(body('taps from the sixteenth double')), 'taps that start sixteen in: a vector is stored only where the limit is past sixteen')
   ok(!whole(body('taps from the third word')), 'lanes that start two words in stand at no multiple of a vector: the store is as written')
