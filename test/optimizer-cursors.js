@@ -208,7 +208,7 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
   // S1 reads the cursor, S2 the counter; the wrap's work, where there is one, ends the body
   const fn = (ring, { s1 = [], s2 = [], wrap = [set('$s', ['i32.add', g('$s'), k(1000)])], after = [], pre = true } = {}) =>
     ['func', '$f', ['param', '$n', 'i32'], ['param', '$m', 'i32'], ['param', '$p0', 'i32'], ['result', 'i32'],
-      ['local', '$i', 'i32'], ['local', '$p', 'i32'], ['local', '$s', 'i32'], ['local', '$t', 'i32'], ['local', '$u', 'i32'],
+      ['local', '$i', 'i32'], ['local', '$p', 'i32'], ['local', '$s', 'i32'], ['local', '$t', 'i32'], ['local', '$u', 'i32'], ['local', '$q', 'i32'],
       set('$p', g('$p0')),
       ['block', '$B', ...(pre ? [['br_if', '$B', ['i32.ge_s', g('$i'), g('$n')]]] : []),
         // (a ring is the value its cursor takes, or a statement that steps the cursor in its test and wraps it under it)
@@ -248,6 +248,8 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
     // the wrap's work reads the cursor (0 there, not m) and the temporaries the step wrote
     'wrap work reading the cursor and the temporaries': fn(below(g('$m')), { s1: [set('$u', ['i32.mul', g('$i'), k(5)])],
       s2: [set('$s', ['i32.add', g('$s'), g('$t')])], wrap: [set('$s', ['i32.add', ['i32.add', g('$s'), ['i32.mul', g('$p'), k(13)]], g('$u')])] }),
+    // the wrap's work ahead of a pointer's stride (strength reduction sets it there), which the work does not name
+    'wrap work ahead of a step': fn(below(g('$m')), { s1: [set('$s', ['i32.add', g('$s'), g('$q')])], after: [set('$q', ['i32.add', g('$q'), k(8)])] }),
     // a rotated loop no test enters: one pass runs whatever the counter, the laps only where it is below its bound
     'no test before the loop': fn(below(g('$m')), { pre: false }),
   }
@@ -268,7 +270,8 @@ test('ringLaps: a counted loop stepping a cursor around a ring runs a lap at a t
   const kept = (f, why) => { const before = JSON.parse(JSON.stringify(f)); is(one(f), before, why) }
   kept(fn(below(g('$m')), { s2: [set('$s', ['i32.add', g('$s'), g('$p')])] }), 'a cursor read after its step stays')
   kept(fn(below(g('$m')), { wrap: [set('$s', ['i32.add', g('$s'), g('$i')])] }), 'wrap work reading the counter stays')
-  kept(fn(below(g('$m')), { after: [set('$s', ['i32.add', g('$s'), k(1)])] }), 'wrap work that does not end the body stays')
+  kept(fn(below(g('$m')), { after: [set('$s', ['i32.add', g('$s'), k(1)])] }), 'wrap work ahead of a step of a local it names stays')
+  kept(fn(below(g('$m')), { after: [set('$q', ['i32.mul', g('$q'), k(3)])] }), 'wrap work ahead of a statement that is no step stays')
   kept(fn(below(g('$m')), { s1: [['br_if', '$B', ['i32.eq', g('$s'), k(12345)]]] }), 'a branch out of the loop stays')
   kept(fn(below(g('$m')), { s1: [['if', g('$s'), ['then', ['br', '$L']]]] }), 'a continue stays')
   kept(fn(below(g('$m')), { s2: [['drop', ['call', '$g', g('$s')]]] }), 'a call stays')

@@ -50,9 +50,13 @@
  * wrap alone, where the lap wraps (S2, between the two, must leave it alone:
  * the optimizer's local reuse gives a temporary's slot to other values).
  *
+ * The wrap's work is the loop's last statement, or stands ahead of steps alone
+ * (`x = x + k`, a pointer's stride, of locals the work does not name): those
+ * run with S2, the work after them as after the counter's step.
+ *
  * Declined: a counter or cursor written elsewhere in the loop, a ring size or
  * bound the loop writes, a cursor S2 reads (it would see p + 1 where the loop
- * read 0), a ring's work that is not the loop's last statement, a branch by
+ * read 0), a ring's work ahead of anything but such steps, a branch by
  * depth, and a loop past MAX_NODES.
  *
  * @module optimize/ring-laps
@@ -157,6 +161,10 @@ const ringStep = (s) => {
   return { p, m, temps: [], signed: v === null && c[0] === 'i32.ge_s' }
 }
 
+/** Whether `s` steps a local by a constant: `(local.set $x (i32.add (local.get $x) (i32.const k)))`. */
+const step = (s) => isArr(s) && s[0] === 'local.set' && s.length === 3 && typeof s[1] === 'string' && isArr(s[2]) &&
+  (s[2][0] === 'i32.add' || s[2][0] === 'i32.sub') && s[2].length === 3 && getOf(s[2][1], s[1]) && wordOf(s[2][2]) !== null
+
 /** The wrap's work `W` of `(if (p == 0) (then W))`, or null. */
 const wrapOf = (s, p) => {
   if (!isArr(s) || s[0] !== 'if' || s.length !== 3 || !isArr(s[2]) || s[2][0] !== 'then') return null
@@ -200,9 +208,14 @@ const rewriteFunc = (fn) => {
     if (p === i || !invariant(m) || getOf(m, i) || getOf(m, p) || getOf(N, p)) return null
     // the counter steps at the back edge alone, the cursor at its step alone
     if (writes(S.slice(0, -1), i) || writes(S.slice(0, at), p) || writes(S.slice(at + 1), p)) return null
-    const rest = S.slice(at + 1, -1), last = rest[rest.length - 1]
-    const W = last !== undefined ? wrapOf(last, p) : null
-    const S2 = W ? rest.slice(0, -1) : rest
+    // the wrap's work is the last statement, or stands ahead of steps alone (a pointer's stride,
+    // which strength reduction sets after it): locals' own arithmetic, naming nothing the work names
+    const rest = S.slice(at + 1, -1)
+    let w = rest.length - 1
+    while (w >= 0 && step(rest[w])) w--
+    const W = w >= 0 ? wrapOf(rest[w], p) : null
+    if (W && rest.slice(w + 1).some(t => names(W, t[1]))) return null
+    const S2 = W ? [...rest.slice(0, w), ...rest.slice(w + 1)] : rest
     if (reads(S2, p) || W && names(W, i)) return null
     // the step's temporaries: the lap writes the first where the step did; the second, which the
     // step writes at the wrap alone, the lap writes where it wraps, after S2, which must leave it alone
