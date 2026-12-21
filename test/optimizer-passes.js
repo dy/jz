@@ -142,7 +142,7 @@ test('resolveOptimize: levels, booleans, object overrides', () => {
   is(sizePlusVec.scalarTypedArrayLen, 8)
 
   // Pre-analyze loop transforms (compile/index.js) must be OFF at level 0/1 and ON at 2+.
-  for (const n of ['loopIVDivMod', 'loopSquare', 'unrollRecurrence', 'clampPeel']) {
+  for (const n of ['loopIVDivMod', 'loopSquare', 'unrollRecurrence', 'clampPeel', 'wrapRuns']) {
     is(resolveOptimize(0)[n], false, `${n} off at level 0`)
     is(resolveOptimize(1)[n], false, `${n} off at level 1`)
     is(resolveOptimize(2)[n], true, `${n} on at level 2`)
@@ -151,6 +151,8 @@ test('resolveOptimize: levels, booleans, object overrides', () => {
   is(resolveOptimize('speed').unrollRecurrence, true, 'unrollRecurrence on at speed')
   is(resolveOptimize('size').clampPeel, false, 'clampPeel stays off at size (edge-peel triples a stencil loop)')
   is(resolveOptimize('speed').clampPeel, true, 'clampPeel on at speed (vectorizes the clamp-free interior)')
+  is(resolveOptimize('size').wrapRuns, false, 'wrapRuns stays off at size (two loops for one)')
+  is(resolveOptimize('speed').wrapRuns, true, 'wrapRuns on at speed')
   is(resolveOptimize('size').promoteGlobals, false, 'promoteGlobals off at size (global→local snapshot is dead size weight)')
   is(resolveOptimize('speed').promoteGlobals, true, 'promoteGlobals on at speed')
   is(resolveOptimize('size').hoistInvariantLoop, false, 'hoistInvariantLoop off at size (LICM entry temps cost bytes)')

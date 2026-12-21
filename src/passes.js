@@ -50,6 +50,7 @@ export const PASS_NAMES = [
   'loopSquare',               // bounded `i*i < CONST` → Math.imul (i32 product chain)
   'unrollRecurrence',         // unit-stride DP/scan: scalar-replace arr[j-1]/arr[j] recurrence + ×2 unroll
   'clampPeel',                // edge-clamp stencil: split into clamp-free interior (vectorizes) + edges
+  'wrapRuns',                 // a loop of at most w passes reading `E % w`: two runs, one each side of the wrap (compile/loop-divmod.js)
   'hoistGlobalPtrOffset',     // stable typed GLOBALS: __ptr_offset resolve → once per function (post-watr, module-level)
   'hoistGlobalConstLoads',    // immutable fixed global typed cells → function-entry locals
   'maskedSuffixGuard',        // all-false SIMD masks skip large pure producer suffixes

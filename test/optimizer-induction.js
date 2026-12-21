@@ -495,6 +495,79 @@ test('remainder: a word by a positive runtime word tests before it divides, exac
   ok(guarded > 0 && bare > 0, 'the remainder sits in the arm past 2m, behind the tests')
 })
 
+// ── a remainder that crosses its divisor once: two runs (compile/loop-divmod.js splitAtWrap) ──
+// A loop of at most w passes reading `E % w`, E a sum of its counter and invariants: a ring read behind
+// its cursor (an FIR's or an adaptive filter's taps), ahead of it (a rotation), a polygon's next vertex.
+// The copy is two runs, one each side of the wrap, under a guard of the dividend's two ends; every other
+// input runs the loop as written: a ring read twice around, a cursor that is no int32, a divisor not
+// positive. The forms the copy declines answer as they did: a `break`, a write of an operand, a step
+// ahead of the read, a bound that is not the divisor, the pair's quotient read beside it.
+const wrapPre = `const mk = (n) => { const a = new Float64Array(n); for (let k = 0; k < n; k++) a[k] = k * 1.5 + 1; return a }
+const mh = (n) => { const h = new Float64Array(n); for (let k = 0; k < n; k++) h[k] = (k % 5) - 2; return h }`
+const WRAPS = {
+  'taps behind a cursor': `const a = mk(n), h = mh(n); let s = 0; for (let j = 0; j < n; j++) s += h[j] * a[(p - j + n) % n]; return s`,
+  'a rotation': `const a = mk(n), h = mh(n); let s = 0; for (let i = 0; i < n; i++) s += h[i] * a[(i + p) % n]; return s`,
+  'the next vertex': `const a = mk(n); let s = 0; for (let i = 0; i < n; i++) s += a[i] * a[(i + 1) % n]; return s`,
+  'a while from a name': `const a = mk(n), h = mh(n); let s = 0, j = q; while (j < n) { s += h[j] * a[(p - j + n) % n]; j++ } return s + j`,
+  'a dividend the body names': `const a = mk(n), h = mh(n); let s = 0; for (let j = 0; j < n; j++) { const e = p - j + n; s += h[j] * a[e % n] + e } return s`,
+  'a literal ring': `const a = mk(16), h = mh(16); let s = 0; for (let j = 0; j < 16; j++) s += h[j] * a[(p - j + 16) % 16]; return s`,
+  'a remainder that is a value': `let s = 0; for (let i = 0; i < n; i++) s = s * 3 + (i + p) % n; return s`,
+  'a for from a name': `const a = mk(n); let s = 0; for (let j = q; j < n; j++) s += a[(p - j + n) % n] / (j + 0.5); return s`,
+  'a counter whose sign shows': `let s = 0; for (let j = q; j < n; j++) s += 1 / j + (p - j) % n; return s`,
+  'a store through the remainder': `const a = mk(n), o = mk(n); for (let j = 0; j < n; j++) o[(j + p) % n] = a[j] * 2; let s = 0; for (let j = 0; j < n; j++) s = s * 1.01 + o[j]; return s`,
+  'two rings': `const a = mk(n), b = mh(n); let s = 0; for (let j = 0; j < n; j++) s += a[(p - j + n) % n] * b[(q + j) % n]; return s`,
+  'a return in the loop': `const a = mk(n); let s = 0; for (let j = 0; j < n; j++) { if (j === q) return -s; s += a[(p - j + n) % n] } return s`,
+  'a loop inside that breaks': `const a = mk(n); let s = 0; for (let j = 0; j < n; j++) { for (let t = 0; t < 3; t++) { if (t === q) break; s += a[(p - j + n) % n] * t } } return s`,
+  // (declined)
+  'a break': `const a = mk(n); let s = 0; for (let j = 0; j < n; j++) { if (j === q) break; s += a[(p - j + n) % n] } return s`,
+  'a continue': `const a = mk(n); let s = 0; for (let j = 0; j < n; j++) { if (j === q) continue; s += a[(p - j + n) % n] } return s`,
+  'a step ahead of the read': `const a = mk(n); let s = 0, j = q; while (j < n) { j++; s += a[(p - j + n) % n] } return s + j`,
+  'an operand the loop writes': `const a = mk(n); let s = 0; for (let j = 0; j < n; j++) { s += a[(p - j + n) % n]; if (j === q) p = p + 1 } return s`,
+  'a bound that is not the divisor': `const a = mk(n); let s = 0; for (let j = 0; j < q; j++) s += a[(p - j + n) % n]; return s`,
+  'the quotient beside it': `let s = 0; for (let i = 0; i < n; i++) s = s * 3 + (i + p) % n + (((i + p) / n) | 0); return s`,
+}
+const wrapSrc = (name) => `${wrapPre}\nexport let f = (n, p, q) => { ${WRAPS[name]} }`
+
+test('loop-SR: a ring read by a remainder of the counter agrees with JS, in two runs or as written', () => {
+  for (const name of Object.keys(WRAPS)) {
+    const src = wrapSrc(name), js = oracle(src).f
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+      const f = run(src, { optimize }).f
+      let bad = null
+      for (const n of [0, 1, 2, 3, 5, 16, 33]) for (const p of [0, 1, n - 1, n, n + 3, -1, -n, 2 * n, 2 * n - 1, 0.5, NaN, -0, 2 ** 31 - 1, -(2 ** 31), 2 ** 40]) for (const q of [0, 1, 3, -0, -2, 0.5, NaN, n]) {
+        const got = f(n, p, q), want = js(n, p, q)
+        if (!Object.is(got, want)) bad ??= `f(${n}, ${Object.is(p, -0) ? '-0' : p}, ${Object.is(q, -0) ? '-0' : q}): ${got} for ${want}`
+      }
+      ok(bad == null, `${name} at ${optimize}${bad ? ': ' + bad : ''}`)
+    }
+  }
+})
+
+test('loop-SR: a loop of at most w passes reads its ring in two runs, no division a pass and its sum in lanes', () => {
+  if (belowOpt(2) || onKernel()) return
+  const loopsOf = (src, optimize) => {
+    const found = []
+    walk(parse(src, optimize).find(n => n?.[0] === 'func' && n.some(x => x?.[0] === 'export' && x[1] === '"f"')), n => { if (n[0] === 'loop' && !n.some(c => count(c, m => m[0] === 'loop'))) found.push(n) })
+    // (the loops reading the ring)
+    return found.filter(l => count(l, n => n[0] === 'f64.load' || n[0] === 'v128.load'))
+  }
+  const divides = (loop) => count(loop, n => /^(?:f64|i32|i64)\.(?:div|rem)/.test(n[0]) || n[0] === 'call' && /__rem/.test(n[1]))
+  const lanes = (src, optimize) => (compile(src, { optimize, wat: true }).match(/f64x2\.(?:add|mul)/g) || []).length
+  const off = (level) => ({ level, wrapRuns: false })
+  for (const name of ['taps behind a cursor', 'a rotation', 'the next vertex', 'a while from a name', 'a literal ring']) {
+    const src = wrapSrc(name)
+    for (const level of [2, 'speed']) {
+      ok(loopsOf(src, level).filter(l => !divides(l)).length >= 2, `${name} at ${level}: two loops over the ring divide nowhere`)
+    }
+    // (with the runs off a rising dividend has the stepped copy, which carries the remainder by a test a pass: no lanes either)
+    ok(lanes(src, 'speed') > 0 && lanes(src, off('speed')) === 0, `${name}: the runs add in lanes, the loop as written in none`)
+  }
+  // a form the copy declines compiles as it did
+  for (const name of ['a break', 'a continue', 'a step ahead of the read', 'an operand the loop writes', 'a bound that is not the divisor'])
+    for (const level of [2, 'speed']) is(compile(wrapSrc(name), { optimize: level, wat: true }), compile(wrapSrc(name), { optimize: off(level), wat: true }), `${name} at ${level}: as with the runs off`)
+  is(compile(wrapSrc('taps behind a cursor'), { optimize: 'size', wat: true }), compile(wrapSrc('taps behind a cursor'), { optimize: off('size'), wat: true }), 'the size tier keeps one loop')
+})
+
 // ── Array-recurrence unroll (arr[j-1]/arr[j] DP/scan → scalar carry + ×2 unroll) ──
 // src/compile/loop-recurrence.js. Must be bit-exact vs disabled across ALL trip counts
 // (empty range / 1 / odd / even — the guard + 1-cell tail), and bail (ON==OFF) on any shape

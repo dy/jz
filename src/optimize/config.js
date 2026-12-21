@@ -151,6 +151,7 @@ const LEVEL_PRESETS = Object.freeze({
     inlinePush: false,        // a push stores in place beside its growth call: speed-for-size
     forInUnroll: false,       // one body copy per schema key — speed-only
     clampPeel: false,         // edge-clamp peel triples a stencil loop (clamp-free interior + 2 edges) to vectorize — speed-only
+    wrapRuns: false,          // a ring read by a remainder of the counter becomes two loops, one each side of the wrap: speed-for-size
     sentinelGuards: false,    // a sentinel guard copies its loop or block suffix — speed-only
     carryElements: false,     // a carried element adds a read before its loop and a local — speed-only
     loopCells: false,         // held cells keep the loop as written beside the copy that holds them: speed-only

@@ -25,6 +25,20 @@
 // one, r is 0 throughout. A `for` whose counter it declares, and a stride that keeps
 // the counter an int32.
 //
+// A loop of at most w passes (`for (j = 0; j < w; j++)`, a literal start not below
+// zero) moves a dividend of unit slope across the divisor once at most: a ring read
+// behind its cursor (`buf[(ptr - j + N) % N]`, an FIR's or an adaptive filter's
+// taps), a ring read ahead of it (`a[(i + k) % n]`, a rotation), a polygon's next
+// vertex (`p[(i + 1) % n]`). Where the dividend stays within [0, 2w) the remainder
+// is the dividend, less the divisor on the passes at or past it, and the counter
+// where it crosses is known before the loop: the copy is two runs, one each side,
+// whose index is a sum of the counter (`ptr - j`, then `ptr - j + N`). No division,
+// no test a pass, and loops every later pass reads as any counted loop over an
+// array: their bounds one guard, their sums taken in lanes. The dividend is a sum of
+// the counter and any invariants (`linear`); the guard tests them words, the divisor
+// positive, the loop entered and the dividend's two ends. Two loops for one: not at
+// the size tier (`wrapRuns`).
+//
 // The copy runs under an entry guard: a positive int32 divisor, int32 dividend
 // operands (none -0), a dividend that stays an int32 over the counter's range.
 // Other inputs run the loop as written, marked cold. A loop with a `continue` in
@@ -101,6 +115,110 @@ function affineConsts(M) {
     }
   }
   return map
+}
+
+// ── a dividend that crosses the divisor once: two runs ──
+
+/** `e` as a sum of the counter, once, and invariants: { s: the counter's sign, terms: [sign, operand]… },
+ *  or null. An operand is an invariant name or an int32 literal. */
+const linear = (e, M, sign = 1, out = { s: 0, terms: [] }) => {
+  if (e === M.iv) { if (out.s) return null; out.s = sign; return out }
+  if (M.invariant(e)) { out.terms.push([sign, e]); return out }
+  if (!Array.isArray(e)) return null
+  if (e[0] === '()' && e.length === 2) return linear(e[1], M, sign, out)
+  if ((e[0] !== '+' && e[0] !== '-') || e.length !== 3) return null
+  return linear(e[1], M, sign, out) && linear(e[2], M, e[0] === '+' ? sign : -sign, out)
+}
+
+/** A sum of signed operands as source, an operand and its opposite gone and the literals one:
+ *  `p - j + N - N` is `p - j`. A sum of int32s, none -0: no -0 (`0 - x` for a lone negative). */
+const sumOf = (parts) => {
+  const left = []
+  let c = 0
+  for (const [sg, x] of parts) {
+    const v = intLit(x)
+    if (v != null) { c += sg * v; continue }
+    const at = left.findIndex(([t, y]) => t === -sg && y === x)
+    if (at >= 0) left.splice(at, 1); else left.push([sg, x])
+  }
+  if (c) left.push([c > 0 ? 1 : -1, lit(Math.abs(c))])
+  if (!left.length) return lit(0)
+  const lead = left.findIndex(t => t[0] > 0)
+  if (lead > 0) left.unshift(...left.splice(lead, 1))
+  let e = left[0][0] > 0 ? left[0][1] : ['-', lit(0), left[0][1]]
+  for (let k = 1; k < left.length; k++) e = [left[k][0] > 0 ? '+' : '-', e, left[k][1]]
+  return e
+}
+
+// a `break` of THIS loop (not of one nested inside, nor of a `switch`): it would leave the first run for the second
+const hasOuterBreak = (n) => Array.isArray(n) &&
+  (n[0] === 'break' || (n[0] !== 'while' && n[0] !== 'for' && n[0] !== 'do' && n[0] !== 'switch' && n[0] !== '=>' && n.some(hasOuterBreak)))
+
+/**
+ * The arm of two runs for a loop of at most w passes reading `E % w`, E a sum of the counter and
+ * invariants: `[test, stmts]`, or null. The loop is `for (let iv = <literal not below zero or a name>; iv < w; iv++)`
+ * or a `while (iv < w)` stepping its counter once, with no `break` of its own; the body reads no quotient
+ * of the pair (the stepped copy's to carry).
+ */
+function splitAtWrap(L, M, cond, atEntry, inits) {
+  if (!M.iv || !Array.isArray(cond) || cond[0] !== '<' || cond[1] !== M.iv) return null
+  const w = cond[2], wLit = intLit(w)
+  if (wLit == null ? typeof w !== 'string' || !M.invariant(w) || atEntry(w) !== w : wLit <= 0) return null
+  // (a `for` declaring its counter alone, which each run declares; a `while` stepping it last, so every read is the pass's own)
+  if (L.kind === 'for' ? !(L.init?.[0] === 'let' && inits.size === 1 && inits.has(M.iv)) : M.ivIdx !== M.body.length - 1) return null
+  const iv0 = atEntry(M.iv), start = intLit(iv0)
+  if (iv0 == null || (start != null && start < 0) || hasOuterBreak(M.body)) return null
+  // the first `E % w` the body reads, E as written or a constant the body declares from it
+  const consts = new Map()
+  for (let k = 1; k < M.body.length; k++) {
+    const st = M.body[k]
+    if (!Array.isArray(st) || st[0] !== 'const') continue
+    for (let d = 1; d < st.length; d++) { const x = st[d]; if (Array.isArray(x) && x[0] === '=' && typeof x[1] === 'string' && linear(x[2], M)?.s) consts.set(x[1], x[2]) }
+  }
+  const isW = (n) => wLit != null ? intLit(n) === wLit : n === w
+  let key, lin = null
+  walkAst(M.body, { enter: (n) => {
+    if (lin || n[0] === '=>') return false
+    if (n[0] !== '%' || n.length !== 3 || !isW(n[2])) return
+    const l = linear(typeof n[1] === 'string' && consts.has(n[1]) ? consts.get(n[1]) : n[1], M)
+    if (l?.s) { key = n[1]; lin = l }
+  } })
+  if (!lin || lin.terms.some(t => typeof t[1] === 'string' && atEntry(t[1]) !== t[1])) return null
+  const isKey = (n) => nodeEqual(n, key)
+  if (some(M.body, n => n[0] === '/' && n.length === 3 && isKey(n[1]) && isW(n[2]))) return null
+  const { s, terms } = lin
+  // the guard: words (a name the second run starts from not -0), the divisor positive, the loop entered,
+  // the dividend not below zero at its low end and below 2w at its high one
+  const tests = []
+  const names = new Set(terms.map(t => t[1]).filter(x => typeof x === 'string'))
+  if (wLit == null) { names.delete(w); tests.push(word(w), ['>', w, lit(0)]) }
+  if (typeof iv0 === 'string') { names.delete(iv0); tests.push(word(iv0), ['>=', iv0, lit(0)], ...(L.kind === 'for' ? [notNegZero(iv0)] : [])) }
+  for (const x of names) tests.push(word(x))
+  tests.push(['<', iv0, w])
+  const at = (j) => sumOf([[s, j], ...terms])
+  tests.push(s > 0 ? ['>=', at(iv0), lit(0)] : ['<', at(iv0), ['+', w, w]], s > 0 ? ['<=', at(w), ['+', w, w]] : ['>=', at(w), lit(-1)])
+  // where the dividend crosses: below w for the counters below `w - E(0)` where it rises, at or past w
+  // for those below `E(0) - w + 1` where it falls; the first run ends there, within the loop's range
+  includeModule('math')
+  const id = freshLoopId(), k = `${T}lsk${id}`
+  const cross = s > 0 ? sumOf([[1, w], ...terms.map(t => [-t[0], t[1]])]) : sumOf([...terms, [-1, w], [1, lit(1)]])
+  const seed = ['let', ['=', k, ['|', ['()', 'math.max', [',', iv0, ['()', 'math.min', [',', w, cross]]]], lit(0)]]]
+  // the remainder each side: the dividend below w, the dividend less w at or past it
+  const past = typeof key === 'string' ? ['-', key, w] : sumOf([[s, M.iv], ...terms, [-1, w]])
+  const run = (wrapped) => {
+    const walk = (n) => {
+      if (!Array.isArray(n) || n[0] === '=>') return n
+      if (n[0] === '%' && n.length === 3 && isKey(n[1]) && isW(n[2])) return wrapped ? past : key
+      let out = null
+      for (let i = 1; i < n.length; i++) { const c = walk(n[i]); if (c !== n[i]) (out ??= n.slice())[i] = c }
+      return out ?? n
+    }
+    return walk(M.body)
+  }
+  const first = run(s < 0), second = run(s > 0)
+  const loops = L.kind === 'while' ? [['while', ['<', M.iv, k], first], ['while', cond, second]]
+    : [['for', L.init, ['<', M.iv, k], L.step, first], ['for', ['let', ['=', M.iv, k]], cond, L.step, second]]
+  return [and(tests), [seed, ...copyLoop([';', loops[0]], 'dm').slice(1), ...copyLoop([';', loops[1]], 'dm').slice(1)]]
 }
 
 const DIVS = new Set(['%', '/'])
@@ -240,6 +358,7 @@ function reduce(stmt, at) {
   }
   const tests = [], steps = [], afterInc = [], seeds = []
   let body = M.body, stride = null
+  const split = ctx.transform.optimize?.wrapRuns === true ? splitAtWrap(L, M, L.cond, atEntry, inits) : null
 
   // an affine dividend of the counter: needs a `<`/`<=` test of the counter against an invariant bound
   const cond = L.cond
@@ -302,7 +421,9 @@ function reduce(stmt, at) {
       }
     }
   }
-  if (!tests.length) return null
+  // (the two runs alone leave the loop as written as any loop: their guard turns away a ring read
+  // more than once around, no rare input)
+  if (!tests.length) return split ? { arms: [split] } : null
 
   // the copy: what it declares (a `for` init's declarations too) under names of its own
   // (a `for` keeps its header as written, the form its counter's range is read from:
@@ -312,7 +433,7 @@ function reduce(stmt, at) {
   // (the copy first: it shares the body's loops with the loop as written, and a clone carries the mark)
   const copy = copyLoop(fast, 'dm').slice(1)
   coldLoops(stmt)
-  return { arms: [[and(tests), copy]] }
+  return { arms: [...(split ? [split] : []), [and(tests), copy]] }
 }
 
 /** Strength-reduce the loops of every function body (a plan pass: the summary reads the copies' fresh names). */
