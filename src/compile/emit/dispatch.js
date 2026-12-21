@@ -2466,7 +2466,7 @@ let staging = 0
 const writes = (n) => some(n, m => MUTATE_OPS.has(m[0]) || m[0] === 'delete')
 /** Whether `[op, left, right]` must evaluate both operands before it converts either: the program
  *  converts through a method of its own, the left may be no primitive, and the right runs code or writes. */
-export function evaluatedFirst(node) {
+function evaluatedFirst(node) {
   if (!ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number)) return false
   const view = ctx.summary?.at(ctx.func.current)
   return !primitiveKind(view, node[1]) && (!runsNothing(view, node[2]) || writes(node[2]))

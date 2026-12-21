@@ -20,6 +20,9 @@
  *     `*` and `/`. Both read the binding, evaluate v, combine the two and write, so
  *     the two spellings are one program to every reader. (A word operation's
  *     compound is written out by prepare, `x |= v` as `x = x | v`: one form already.)
+ *   - A step of a binding and at once its remainder by a number, `x += v; x %= m`
+ *     (`x = x % m`), is the remainder of the sum, `x = (x + v) % m`: the wrap in
+ *     its one form, the sum in the dividend where its readers look for it.
  *   - A loop test with a counter on the right and none on the left is mirrored:
  *     `n > i` is `i < n`. Converting a Number calls nothing, so the order of the
  *     two conversions cannot be seen.
@@ -331,12 +334,25 @@ export function normalize(node, isNumber, valueOf = () => null, isReal = isNumbe
     while (isArr(s) && s[0] === 'label' && s.length === 3) s = s[2]
     return isArr(s) && (s[0] === 'while' && s.length === 3 || s[0] === 'for' && s.length === 5 && s[1] == null && s[3] == null) ? s : null
   }
+  /** A step of a binding and, at once, the binding's remainder (`ph += inc; ph %= 1`, a phase stepped
+   *  and wrapped) as the remainder of the sum, `ph = (ph + inc) % 1`: the divisor, a number, reads
+   *  nothing the step wrote. → the one statement, else null. */
+  const wrap = (a, b) => {
+    if (!isArr(a) || !isArr(b) || b.length !== 3 || typeof b[1] !== 'string' || a[1] !== b[1]) return null
+    const x = b[1], m = b[0] === '%=' ? b[2] : b[0] === '=' && isArr(b[2]) && b[2][0] === '%' && b[2].length === 3 && b[2][1] === x ? b[2][2] : null
+    if (m == null || !(num(m) != null || typeof m === 'string' && m !== x && (isNumber(m) || valueOf(m) != null))) return null
+    const sum = a.length === 2 && (a[0] === '++' || a[0] === '--') && isNumber(x) ? [a[0] === '++' ? '+' : '-', x, [null, 1]]
+      : a.length === 3 && (a[0] === '+=' || a[0] === '-=') ? [a[0] === '+=' ? '+' : '-', x, a[2]] : null
+    return sum && note(b, ['=', x, ['%', sum, m]])
+  }
   const block = (list) => {
     for (let k = 1; k < list.length; k++) {
       // (a do-while the whole of `if (c)` with the same test: it holds on entry)
       const s = list[k], g = isArr(s) && s[0] === 'if' && s.length === 3 && !hasArrow(s[1]) ? only(s[2]) : null
       if (isArr(g) && g[0] === 'do' && g.length === 3 && same(g[2], s[1])) list[k] = note(s, ['while', g[2], g[1]])
       list[k] = stmt(list[k], k > 1 ? list[k - 1] : null)
+      const wrapped = k > 1 ? wrap(list[k - 1], list[k]) : null
+      if (wrapped) list.splice(--k, 2, wrapped)
       // (a countdown in the test of a loop that declares nothing: from the counter's declaration back along the
       // statements, none between naming it: they run with the counter a step on, and none of them can tell)
       const w = stepless(list[k]), t = w ? stepTest(w[w[0] === 'for' ? 2 : 1]) : null

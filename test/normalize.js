@@ -73,6 +73,55 @@ test('normalize: a binding written from its own value first is the compound writ
     show(['if', 'c', ['+=', 't', 'y'], ['*=', 'v', 'y']]), 'the arms of an if')
 })
 
+test('normalize: a step and at once the binding\'s remainder by a number is the remainder of the sum', () => {
+  // (t a string, x a parameter, i a Number by syntax; N a constant the reading names)
+  const body = (...s) => ['{}', [';', ['let', ['=', 't', ['str', 'a']]], ['let', ['=', 'i', lit(0)]], ...s]]
+  const out = (b, valueOf) => show(norm(b, valueOf)[1].slice(3))
+  const wrap = (x, sum, m) => show([['=', x, ['%', sum, m]]])
+  for (const x of ['t', 'x', 'i']) {
+    is(out(body(['+=', x, 'y'], ['%=', x, lit(8)])), wrap(x, ['+', x, 'y'], lit(8)), `${x} += y; ${x} %= 8`)
+    is(out(body(['-=', x, 'y'], ['=', x, ['%', x, lit(8)]])), wrap(x, ['-', x, 'y'], lit(8)), `${x} -= y; ${x} = ${x} % 8`)
+    is(out(body(['=', x, ['+', x, 'y']], ['%=', x, lit(1)])), wrap(x, ['+', x, 'y'], lit(1)), `${x} = ${x} + y; ${x} %= 1`)
+  }
+  // a Number's step by one is `++i`: its sum is read back
+  is(out(body(['+=', 'i', lit(1)], ['%=', 'i', lit(8)])), wrap('i', ['+', 'i', lit(1)], lit(8)), 'i += 1; i %= 8')
+  is(out(body(['=', 'i', ['-', 'i', lit(1)]], ['%=', 'i', lit(8)])), wrap('i', ['-', 'i', lit(1)], lit(8)), 'i = i - 1; i %= 8')
+  // a divisor that is a constant's name, or a Number's
+  is(out(body(['+=', 't', 'y'], ['%=', 't', 'N']), x => x === 'N' ? 64 : null), wrap('t', ['+', 't', 'y'], 'N'), 'by a constant')
+  is(out(body(['+=', 't', 'y'], ['%=', 't', 'i'])), wrap('t', ['+', 't', 'y'], 'i'), 'by a Number')
+  const kept = [
+    [['+=', 't', 'y'], ['%=', 't', 'y']],                       // a divisor of a kind the run alone knows may convert by a call
+    [['+=', 'i', 'y'], ['%=', 'i', 'i']],                       // the binding itself: the remainder reads what the step wrote
+    [['+=', 't', 'y'], ['%=', 't', ['()', 'g']]],               // a divisor that calls
+    [['+=', 't', 'y'], ['=', 'u', lit(1)], ['%=', 't', lit(8)]], // a statement between
+    [['++', 't'], ['%=', 't', lit(8)]],                         // a string's `++` converts: no sum of a string and one
+    [['*=', 't', 'y'], ['%=', 't', lit(8)]],                    // a product is no step
+    [['+=', 't', 'y'], ['%=', 'u', lit(8)]],                    // another binding's remainder
+    [['+=', 't', 'y'], ['=', 't', ['%', 'u', lit(8)]]],
+  ]
+  for (const pair of kept) is(out(body(...pair)), show(pair), `${show(pair)} stays`)
+})
+
+// The wrap in three spellings is one function, and its far arm calls nothing: the binding stays below
+// its divisor, so the sum is below 2^53 and the remainder's exact form past it (`__rem`) is not asked
+// (a call in the loop, taken or not, spills the loop's floats around it on x64: the statement pair
+// `ph += 3.7; ph = ph % 4096` read 2.09 ns a round against 1.18 on a Xeon 8370C).
+test('normalize: a wrap is one function however its step and remainder are written', () => {
+  const src = (st) => `export function f(n) { let ph = 0, s = 0; for (let i = 0; i < n; i++) { s += ph; ${st} } return s }`
+  const FORMS = [
+    ['ph = (ph + 3.7) % 4096', 'ph += 3.7; ph %= 4096', 'ph += 3.7; ph = ph % 4096', 'ph = ph + 3.7; ph %= 4096'],
+    ['ph = (ph + 0.3) % 1', 'ph += 0.3; ph %= 1', 'ph += 0.3; ph = ph % 1'],
+    ['ph = (ph - 0.3) % 1', 'ph -= 0.3; ph %= 1'],
+  ]
+  for (const optimize of levels(0, 2, 'speed')) for (const [one, ...others] of FORMS) {
+    const fused = funcWat(wat(src(one), { optimize }), 'f')
+    for (const st of others) ok(funcWat(wat(src(st), { optimize }), 'f') === fused, `\`${st}\` as \`${one}\` at ${optimize}`)
+    ok(!fused.includes('call $__rem'), `\`${one}\` calls no remainder at ${optimize}`)
+    const host = oracle(src(one)).f
+    for (const st of [one, ...others]) { const f = jz(src(st), { optimize }).exports.f; for (const n of [0, 1, 7, 2000]) is(f(n), host(n), `${st} over ${n} rounds at ${optimize}`) }
+  }
+})
+
 test('normalize: the two spellings of a binding\'s own write compile to one module', () => {
   // A string, a value the run alone knows (a field of a parameter), a Number and a module's
   // binding, each written from its own value in a loop: `x = x op v` beside `x op= v`.
@@ -262,6 +311,13 @@ test('normalize: once kinds are known, a counter declared from a parameter is in
 
 // Programs on the edges, each against Node at every level.
 const CASES = [
+  // a step and its remainder, fused: a phase from any start, a remainder by zero and by a fraction, a string's sum
+  ['export let f = (n) => { let ph = n, s = 0; for (let i = 0; i < 40; i++) { ph += 3.7; ph %= 8; s += ph } return s }', [0, -5, 2.5, NaN, undefined, 1e300, 2 ** 53, -0, Infinity]],
+  ['export let f = (n) => { let ph = n, s = 0; for (let i = 0; i < 40; i++) { ph -= 0.3; ph = ph % 1; s += ph } return s }', [0, -5, 2.5, NaN, 1e300, -(2 ** 53), -0]],
+  ['export let f = (n) => { let p = 0, s = 0; for (let i = 0; i < 9; i++) { p += 3; p %= n; s += p } return s }', [5, 0, -3, 2.5, NaN, Infinity]],
+  ['export let f = (n) => { let p = -4; p += 0; p %= 4; return 1 / p + n }', [0]],
+  ['export let f = (n) => { let t = "" + n, s = 0; for (let i = 0; i < 4; i++) { t += 1; t %= 7; s += t } return s }', [3, 12, 0.5, -2]],
+  ['export let f = (n) => { const N = 16; let p = n | 0, s = 0; for (let i = 0; i < 40; i++) { p += 5; p %= N; s += p } return s }', [0, 3, -7, 100]],
   // a NaN bound: `!(i >= n)` runs where `i < n` would not
   ['export let f = (n) => { let i = 0, s = 0; while (true) { if (i >= n) break; s += i; i++; if (i > 50) break } return s }', [10, NaN, 3.5, -1, undefined, '7']],
   // the test its one exit: a copy over the bound's word reads `i < n` (plan/integral-loops.js), the loop as written the rest
