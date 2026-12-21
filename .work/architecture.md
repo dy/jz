@@ -11365,6 +11365,90 @@ Two commits on main since the sb record: `8db2506d0`, `64ebf6769` (the held-out 
 - **The landing check at 12 jobs takes twice its target**: 28.4 minutes here. Its budgets are recorded at 6 processes; at 12 on 14 cores each test process runs past one core, the legs read over (quick 1,548 CPU s against 771 recorded) and four of them were run again on the base's tree. At 6 the record's own walls are shorter (quick 81 s against 164). The touched leg's 9.1 minutes is compact-stress, one file at a time.
 - **The held-out lane after the string build** (run 50688258986 at `9f1cbef84`): clbg-2 fasta-node-3 reads 15.6 times V8 and fastaredux-node-2 21.4, as before the build. Their cause is not a binding's `s += x`. Not named yet.
 
+## The sq landing: a binding's own write is one program in every spelling, and strips that wait for the stores ahead of them (2026-12-21)
+
+Eight commits on main since the hl record: `ROT`, `NORM`, `LIST`, `EMIT`, `CNT`, then the resum loop set, `WAIT` and `LAPS`.
+
+### A correction to the sb record
+
+I was wrong about the cause of movavg's two speeds. The sb record says the written-out sum "loses the ring-run copy of the main loop, in a function at its growth budget", and names "a budget spent on the short loop before the hot one". The ring's laps (optimize/ring-laps.js) have no budget. Measured, the causes were two:
+
+- **The rotation passed by any loop holding a v128 instruction**, a kernel's own loop and a loop about it alike. The written-out sum's resum was lifted to lanes inside the hot loop, the hot loop then kept its test at the top, and the ring's laps, which ask a bottom test, passed it by. The compound's resum was not lifted, so its loop rotated and took the copy: the faster form was the one with the weaker analysis.
+- **The two spellings reached every reader as two trees**: an assignment of a sum and a compound, with two sets of rules. Where the rules differed the same loop compiled twice.
+
+### A correction of this landing's own
+
+I was wrong that the normal form (`NORM`) was ready when I first sent it to the landing check on 2026-12-20: I had run the quick tier and the test file at the ambient level, not the file under the sweep and nothing at level 2. The branch's battery on CI found what that missed: `s **= v` on a binding of unknown kind at level 0 (the handler dropped the statement's expectation), and in the hosted suite, which compiles at level 2, test/specialize.js's stack kernel truncating its pointer in each arm. No native leg runs level 2: `JZ_TEST_OPTIMIZE=2 node test/index.js <file>` is the check for a change to a plan.
+
+The stack kernel had three causes, each a reader that read one spelling better, and the third was a second emitter:
+
+- the block driver published a flow fact after `x = v` alone, so reads after `sp -= 1` called `__to_num`;
+- the integral copy's plan called a name "counted" by the compound and `++` spellings alone, and left a loop whose written indices are all counted without its copy: a stack pointer written `sp = sp + 1` took the copy, written `sp += 1` it took none;
+- the compound's own emitter guarded each step against NaN where the assignment's did not.
+
+I tried the other direction of the normal form too (every own write as `x = x op v`, on one tree by a switch): it moved 18 of 230 bench builds against the compound direction's 8, and failed four tests of the quick tier that read a compound (an inliner budget, features.external twice, a sum in lanes). The compound direction stays; the patch is kept outside the tree.
+
+### Corrections from the x64 probes of the five commits
+
+The five commits took movavg to 1.46 to 1.55 times main's time on two EPYC processors (9V45, 9V74) and 1.12 on a Xeon 8573C, with its time on the M4 unchanged. I was wrong five times on the way to the cause, and each was settled by a probe:
+
+- **That the rotation commit might be the cause.** `ROT` alone moves movavg 1.000. The stack without `ROT` is 1.35 to 1.39. Two effects, not one.
+- **That my first resum kernels reproduced movavg's change.** On main their sums were in lanes already, in both spellings, so what they showed was the rotation alone. Counting `v128.load` by kernel on both trees found it.
+- **That what is left of a shut strip costs nothing.** A first form of the rule shut only the strips' limit: the accumulators' start and merge still ran, on the sum's own chain, and movavg stayed at 1.07 to 1.17.
+- **That a lane assembled from two narrow loads is nearly free.** It takes movavg to 0.90 and 1.05, and costs 43 to 100% on the M4's taps kernels and 44% at 64 taps on a Xeon 6975P-C.
+- **That the loop as written beats waiting lanes at 16 trips on every x64 processor.** A filter's 16 taps are 9 to 23% slower as written on the Xeon 6975P-C.
+
+**The cause.** With the compound in one spelling and one emitter, movavg's resum (`sum = 0; for (j < m) sum += mem[j]`, once a lap of 16) is lifted to lanes; main's second emitter guarded each step against NaN, which hid the sum from the reducer. A lane load reads 16 bytes that the lap stored 8 at a time. A processor forwards a store to a load only where one store holds all the load's bytes, so the lane load waits for the last of those stores to retire, and the sum with it, where the loop as written reads each element forwarded and runs beside the rounds that stored. The bench's own lanes show it: `jz` against `jz-exact` (the same build with scalar float sums) on `sp`, 1.550 and 1.462 on the same machines. GCC models the same hazard by distance (`--param x86-stlf-window-ninsns`).
+
+**The rotation's own cost (F1).** A top-tested loop whose body ends in a one-armed `if` is laid out by V8 (`--turbo-loop-rotation`) with the arm's skip merged into the back branch: one taken branch a round. The same loop rotated by jz to a bottom test takes two. A hand kernel on the M4: 0.487 ns a round bottom-tested, 0.312 to 0.409 top-tested, both 0.487 with V8's rotation off. So `ROT` alone made a ring's kernels with a lanes arm 1.18 to 1.34 times slower on the M4 and up to 1.6 on a Xeon 6975P-C, until the ring's laps took them (`LAPS`).
+
+**Branch hints (F2).** V8 14.1 honours `metadata.code.branch_hint`: an "unlikely" hint on the arm takes the bottom-tested hand kernel from 0.487 to 0.343 ns. watr 5.13.9 writes the section after the code section and gives a folded `if` the offset of its condition, so V8 ignores what jz would emit today. Not fixed.
+
+### What landed
+
+- **A loop around a vector kernel rotates** (`ROT`; src/optimize/rotate-loops.js): only an innermost loop with a v128 instruction is left as it is. test/optimizer-induction.js pins a running sum refreshed from a 64-element ring once a lap (a ring of 16 no longer takes lanes, `WAIT`).
+- **`x = x op v` is `x op= v` ahead of every reader** (`NORM`; src/normalize.js `own`, `OWN_OPS`), for `+`, `-`, `*` and `/`, whatever the binding holds, in each place a statement stands and in each part of a comma statement. The word operations keep prepare's form, the other way round (`x |= v` is written out): one form each. `**` and `%` are left as written.
+- **A compound write has one emitter, the binary operation's written back** (`EMIT`; src/compile/emit/assignment.js `ownWrite`): `+=`, `-=`, `*=` and a Number's `++` emit as `x = x op v` does, as `/=`, `**=`, the word operations and a string's `+=` already did. The compound's own emitter (its i32 gate, its float path, its BigInt arm for sums and products) is gone; a remainder keeps its own (`remainderAssign`). Over the bench corpus as written this alone moves 4 of 230 builds, each smaller. A compound statement publishes its flow fact as an assignment does (emit/dispatch.js); `COMPOUND_OPS` (src/ast.js) is the one table of a compound's operation.
+- **A name stepped both ways is no counter** (`CNT`; src/compile/plan/integral-loops.js `counts`, `stepBy`): the copy's exclusion of counted indices holds for a name stepped one way. A pointer pushed and popped in a dispatch's arms takes the copy in every spelling of its steps.
+- **The listing** (`LIST`; test/silent-cliffs.json): one of webaudio's dpss specializations is numbered a place later.
+- **A loop set for a sum taken again from a short array** (bench/_loops/resum.mjs): a ring's running sum refreshed once a lap at lengths 8 to 512 known at run time, both spellings, from the ring or from a table the lap never wrote, a typed array or an Array; a table's sum nothing writes; a filter's taps over a ring.
+- **Strips that wait for the stores ahead of them run at 32 trips or more** (`WAIT`; src/optimize/vectorize/alias.js `gateWaits`, called by the chooser in vectorize/index.js): the lift of a loop in an arm of a round, with a lane load on a base the round stores to in narrower pieces ahead of it, runs whole under a test of its trips, and is not made where the trips are known fewer. Two limits, each by measurement. Strips every round enters are left in lanes: a filter's 16 taps over its ring as written take 0.52 times the lanes' time on an EPYC 9V45, 1.23 on a Xeon 6975P-C and 1.49 on the M4, a trade between processors. Stores that follow the strips in the round are not counted, being a round away when next read: decode-tta's weights, stepped in an arm from a history the round then rewrites, took 1.03 and 1.02 times its time without their lanes (an EPYC 9V74, a Xeon 8573C). Two narrower rules were tried for that second limit and dropped (stores of values read from memory; stores at a place that moves with the rounds): both still caught decode-tta, whose channel state moves with the sample.
+- **A ring's laps where the wrap's work stands ahead of steps** (`LAPS`; src/optimize/ring-laps.js `step`): strength reduction sets a pointer's stride after the wrap's arm, so the arm was not the loop's last statement and the pass declined. The work may stand ahead of statements that step a local by a constant, of locals it does not name.
+
+### Checks
+
+- test/normalize.js: the tree's form; the two spellings compiling to one module over six kinds of binding at levels 0, 2 and speed; a counter that may hold a missing value (one function in both spellings, one NaN test at level 0 where the old emitter had two, answers Node's in five spellings); four programs against Node.
+- test/specialize.js: the stack kernel in three spellings of the pointer's steps, a head test and no truncation in the copy in each. At level 2 the function is 233,013 characters and the copy 27,792 in all eight mixes of `sp = sp ± 1` / `sp ±= 1` / `s = s + st[sp]` / `s += st[sp]`.
+- `s = s + w[i & 1]` in a loop: 117,357 characters of WAT at level 2 with 22 `__gc_*` functions on main, 27,674 in both spellings now.
+- stackvm, whose pointers are all written out (`pc = pc + 1`, `sp = sp - 2`): 4.5% slower with the normal form and the compound's own emitter (12,918 us against 12,366, eleven rounds, an M4 Max); main's module byte for byte with the one emitter.
+- `npm test` at 6 jobs on the five commits before the rebase onto `bfe099706`: 8,343 tests pass, 2 skipped.
+- The landing check, 6 jobs, against `bfe099706`: green in 14.2 of 15 minutes, the listings unmoved; the bytes of 53 of 115 cases moved, 46 of them by 16 bytes or fewer at the speed tier (size 2,722,180 to 2,722,094 in all, speed 6,090,068 to 6,093,227; movavg +1,723, webaudio +2,539, tokenizer -721, decode-wav -244, jessie -218).
+- test/simd.js: six kernels against Node at four levels and six ring lengths; at speed the ring's sum holds lanes under a test of 32 trips, a table's sum and a sum that stands ahead of the round's store hold lanes and no test, a filter's taps keep their lanes, a ring of 16 holds none, a ring of 64 lanes and no test. test/optimizer-cursors.js: the wrap's work ahead of a step laps; ahead of a step of a local it names, or of a statement that is no step, it stays.
+- The touched test files under the sweep of levels and at level 3 armed: 397 pass.
+- An M4 Max, seven rounds in turn, main's build then the head's (us, the head's ratio): movavg 262, 265 (1.011); decode-tta 5,698, 5,702 (1.001); decode-alac 1,334, 1,345 (1.008); stdlib-dists 88,666, 88,684 (1.000); stackvm 12,431, 12,485 (1.004); tokenizer 36, 38; decode-wav 381, 379 (0.995); webaudio 2,221, 2,234 (1.006); blur 501, 501.
+- x64, the head against `bfe099706`, seven paired rounds (bench-probe 50840021625; a Xeon 6975P-C, an EPYC 7763, an EPYC 9V45): movavg 1.012, 1.041, 1.022 (from 1.12 to 1.55 on the five commits alone); decode-tta 1.000, 1.002, 1.007; decode-alac 0.990, 1.001, 0.978; stdlib-dists 1.000, 0.999, 1.001; stackvm 1.000, 1.004, 1.004; tokenizer 0.980, 1.000, 1.029; jessie 1.004, 1.007, 1.001; decode-wav 1.000, 0.994, 1.012; webaudio 1.002, 1.001, 0.997; watr 0.997, 1.011, 1.013.
+- x64, the other 44 cases whose bytes moved (bench-probe 50843251965 on an EPYC 9V74 and a Xeon 6975P-C, 50843257207 on two Xeon 6975P-C): each within 3% on both machines but three: dict 1.001 and 0.820, sort 0.992 and 1.036, arraynumeric 0.944 and 1.072 (its rounds spread 0.81 to 1.20).
+- x64, the resum set against `bfe099706` (loop-probe 50840026786, an EPYC 7763, ns an element): a ring's sum again once a lap 0.52 to 0.67 of main's time at the default level and 0.56 to 0.93 at 'speed' over the six lengths, the same with a table's sum; a table summed with nothing writing it and the taps within 5%; the Array ring unmoved. On an EPYC 9V45 (50833503353, the commit before the gate's last narrowing): 0.53 to 0.67 and 0.47 to 0.87.
+- The gate's own evidence: movavg on the five commits with the first gate against the five alone, 0.659 on an EPYC 9V74 and 0.909 on a Xeon 8573C (50836716149); decode-tta in the same run 1.030 and 1.018, which the last narrowing takes back.
+- The branch's battery on CI at `f3c9314b6`: `test` 50839939488 green in every job but `claims`, which is red on main too (it reads the reference dataset); `self-compile` 50839939614 green.
+
+### Found and not fixed
+
+- **movavg is 1 to 4% behind main on x64** (1.041 on the EPYC 7763, every round), level on the M4. Its function is now two (a specialization the one spelling splits off): not looked into.
+- **A filter's taps over its ring wait every round**, and stay in lanes: the loop as written is twice as fast on an EPYC 9V45 and a quarter to a half slower on a Xeon 6975P-C and the M4. Open: lanes assembled from two narrow loads below a trips threshold and plain lanes above (better than the test on the Xeon and the M4 for short trips, at the cost of a second copy of the lift), and several accumulators for a short scalar sum under `relaxedFloat` (the M4 runs 16 taps as written in 14.5 cycles).
+- **Branch hints**: fix watr's section order and the `if`'s offset, then hint the arms the compiler knows cold (a lap's wrap, a bounds miss, a remainder's far arm). Measured 28% on the hand kernel.
+- **A store that follows the strips in a short round** is a few instructions from the next round's lane load and is not counted. No case measured.
+- **Stores inside a sibling loop of the round** are not counted either.
+- **In the ring kernel under the guard `m - 1 < len`, the read `r[p]` keeps its bounds test.**
+- **A module-level Array used as a ring** compiles to a 129 KB function without lanes (2.8 ns a round against 0.6 for the typed ring).
+- **A remainder has two emitters still.** On x64 (loop-probe 50789391256, a Xeon 8370C, ns an element): `ph = (ph + 3.7) % 4096` 1.178 (the wrap's compares), `ph += 3.7; ph %= 4096` 1.266 (the call), `ph += 3.7; ph = ph % 4096` 2.092 (the truncation form on a carried binding). A remainder written back to the binding it reads should take the wrap's form in each spelling. Branch `lv` holds the kernels (bench/_loops/phase.mjs), and `rm2` the wrap's one form (0.799 on its kernel, an EPYC 7763, loop-probe 50813531760).
+- **The record of 2026-12-20's draft said a call in a loop's far arm costs about twice.** It did not repeat (42.3 ms as emitted and with the call replaced by a constant, one script, an M4 Max): withdrawn.
+- **A guarded remainder's lane form calls `__rem_v` at every pair** (`y[i] = (x[i] * 9000) % 7`: 66.9 ns an element on x64 against 2.4 for a remainder by 4096). Branch `lv` runs the arm that calls only where a lane takes it; not landed.
+- **`x++` on a binding not proven a Number is still its own emitter** (emit/incdec.js): the kernel above with `pc++` is 8,845 characters at level 0 against 7,324 for `pc += 1`.
+- **Readers of the plan that still read a step's spelling**: `writesIn` (a compound's amount alone), `asWord` (refuses a name with any compound write). No case measured.
+- **A member's and an element's own write still differ by spelling** where the receiver's kind is unknown: `o.s += x` is not counted as allocating by the frame census (compile/analyze/frame-effects.js), `o.s = o.s + x` is. `x = x + a + b` is no build.
+- **The held-out lane**: fasta-node-3 and fastaredux-node-2, as in the hl record.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
