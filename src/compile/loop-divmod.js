@@ -309,8 +309,10 @@ function reduce(stmt, at) {
   // the seeds go before it, from the counter's entry value, the steps end its body)
   const b = afterInc.length ? [';', ...body.slice(1, M.ivIdx + 1), ...afterInc, ...body.slice(M.ivIdx + 1)] : steps.length ? [...body, ...steps] : body
   const fast = [';', ...(seeds.length ? [['let', ...seeds]] : []), ...(stride ?? [L.kind === 'while' ? ['while', L.cond, b] : ['for', L.init, L.cond, L.step, b]])]
+  // (the copy first: it shares the body's loops with the loop as written, and a clone carries the mark)
+  const copy = copyLoop(fast, 'dm').slice(1)
   coldLoops(stmt)
-  return { arms: [[and(tests), copyLoop(fast, 'dm').slice(1)]] }
+  return { arms: [[and(tests), copy]] }
 }
 
 /** Strength-reduce the loops of every function body (a plan pass: the summary reads the copies' fresh names). */

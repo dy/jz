@@ -431,6 +431,40 @@ test('loop-SR: a loop guarded by a divisibility test steps from one admitted pas
   }
 })
 
+// The copy shares the body's loops with the loop as written, which is marked cold with every loop in
+// it, and a clone carries the mark: a copy made after the mark held cold loops, and a loop under a
+// round reading `r % n` took no guard of its own and no lanes.
+const roundPre = `let x = new Float64Array(1), y = new Float64Array(1)
+export let init = (n) => { x = new Float64Array(n); y = new Float64Array(n); for (let j = 0; j < n; j++) x[j] = j * 0.5 - 3 }`
+const ROUNDS = {
+  'a for round': `const n = x.length; let acc = 0; for (let r = 0; r < q; r++) { for (let i = 0; i < n; i++) y[i] = x[i] * 2 + r; acc += y[r % n] } return acc`,
+  'a while round': `const n = x.length; let acc = 0, r = 0; while (r < q) { for (let i = 0; i < n; i++) y[i] = x[i] * 2 + r; acc += y[r % n]; r++ } return acc`,
+  'a round reading both': `const n = x.length; let acc = 0; for (let r = 0; r < q; r++) { for (let i = 0; i < n; i++) y[i] = x[i] - r; acc += y[r % n] + ((r / n) | 0) } return acc`,
+}
+const roundSrc = (name) => `${roundPre}\nexport let f = (q) => { ${ROUNDS[name]} }`
+
+test('loop-SR: a loop inside the stepped copy agrees with JS', () => {
+  for (const name of Object.keys(ROUNDS)) {
+    const src = roundSrc(name), js = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+      const m = run(src, { optimize })
+      let bad = null
+      for (const n of [1, 2, 5, 64]) {
+        js.init(n); m.init(n)
+        for (const q of [0, 1, 7, 200, -1, 0.5, NaN]) { const got = m.f(q), want = js.f(q); if (!Object.is(got, want)) bad ??= `n ${n}, f(${q}): ${got} for ${want}` }
+      }
+      ok(bad == null, `${name} at ${optimize}${bad ? ': ' + bad : ''}`)
+    }
+  }
+})
+
+test('loop-SR: a loop inside the stepped copy is no cold loop: it takes its lanes', () => {
+  if (belowOpt(2) || onKernel()) return
+  const lanes = (src, optimize) => (compile(src, { optimize, wat: true }).match(/f64x2\.(?:add|sub|mul)/g) || []).length
+  for (const name of Object.keys(ROUNDS)) for (const level of [2, 'speed'])
+    ok(lanes(roundSrc(name), level) > 0, `${name} at ${level}: the loop under the round in lanes`)
+})
+
 test('loop-SR: a for loop with continue, a written divisor or a closure keeps its divisions (ON==OFF)', () => {
   for (const src of [
     `export let f=(n,w)=>{ let a=0; for(let i=0;i<n;i++){ if((i&3)===1) continue; a=(a*31+i%w+~~(i/w))|0 } return a|0 }`,
