@@ -1,0 +1,40 @@
+// A sum taken again from a short array: a running sum over a ring refreshed once a lap (the ring's
+// elements each stored a round at a time just before the sum reads them), the same sum of a table
+// nothing writes, and a filter's taps over a ring a sample a round. The lengths are the run's
+// (8 to 512), so each sum's trips are tested where it runs; the sum is written both ways
+// (`s += v` and `s = s + v`), the ring is a typed array or an Array, and a lap's sum is the ring's
+// or that of a table the lap never wrote. 4,096 rounds a call.
+const add = (own, v) => own ? `s += ${v}` : `s = s + ${v}`
+const lap = (r, own = true, from = r) => `const m = ${r}.length; let p = 0, s = 0
+  for (let i = 0; i < N; i++) { s += x[i] - ${r}[p]; ${r}[p] = x[i]; p = (p + 1) % m; y[i] = s; if (p === 0) { s = 0; for (let j = 0; j < m; j++) ${add(own, `${from}[j]`)} } }
+  return y[N - 1]`
+const table = (r, own = true) => `const m = ${r}.length; let acc = 0
+  for (let i = 0; i < N; i += m) { let s = 0; for (let j = 0; j < m; j++) ${add(own, `${r}[j]`)}; acc += s * x[i] }
+  return acc`
+const taps = (r, h) => `const m = ${r}.length; let p = 0
+  for (let i = 0; i < N; i++) { ${r}[p] = x[i]; p = (p + 1) % m; let s = 0; for (let j = 0; j < m; j++) s += ${h}[j] * ${r}[j]; y[i] = s }
+  return y[N - 1]`
+const SIZES = [8, 16, 32, 64, 128, 512]
+export default {
+  n: 4096, reps: 400,
+  pre: `const N = 4096
+const x = new Float64Array(N), y = new Float64Array(N)
+${SIZES.map(k => `let r${k} = new Float64Array(1), t${k} = new Float64Array(1)`).join('\n')}
+let g16 = [0]
+export let init = () => {
+  let none = 0
+  for (let i = 0; i < N; i++) { x[i] = (i * 7 % 13) - 6; if (x[i] > 100) none++ }
+  ${SIZES.map(k => `r${k} = new Float64Array(${k} + none); t${k} = new Float64Array(${k} + none); for (let j = 0; j < ${k}; j++) t${k}[j] = (j * 5 % 7) / 8`).join('\n  ')}
+  g16 = new Array(16 + none).fill(0)
+}`,
+  kernels: {
+    ...Object.fromEntries(SIZES.map(k => [`a ring of ${k}, its sum again once a lap`, lap(`r${k}`)])),
+    ...Object.fromEntries([16, 64].map(k => [`a ring of ${k}, its sum again written out`, lap(`r${k}`, false)])),
+    ...Object.fromEntries([16, 64].map(k => [`a ring of ${k}, a table's sum once a lap`, lap(`r${k}`, true, `t${k}`)])),
+    'an Array ring of 16, its sum again once a lap': lap('g16'),
+    'an Array ring of 16, its sum again written out': lap('g16', false),
+    ...Object.fromEntries([16, 64].map(k => [`a table of ${k} summed, nothing writing it`, table(`t${k}`)])),
+    ...Object.fromEntries([16, 64].map(k => [`a table of ${k} summed, written out`, table(`t${k}`, false)])),
+    ...Object.fromEntries([16, 64].map(k => [`${k} taps over a ring a sample a round`, taps(`r${k}`, `t${k}`)])),
+  },
+}
