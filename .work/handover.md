@@ -3753,3 +3753,9 @@ The tsn session said specialize.js and int-range.js are this session's and asked
 ```
           wg       the four commits, pushed to main as they stand. Removed, with ws, wd, we and wf before it.
 ```
+
+## Branches of the rc landing (2026-12-21)
+
+```
+          rc       the three commits, pushed to main as they stand. Removed, with probe/x/rc.
+```

@@ -11540,6 +11540,47 @@ Four commits on main since the rm2 record. They close the sq record's "not held:
 - **The M4's cost is largest at four elements to a load** (words 1.28 to 1.32, shorts 1.24 to 1.34): the bytes are read back from the store of the round before for four rounds running.
 - **The bench corpus holds no filter over a ring a sample a round**, the commonest loop of a DSP program: the widening moves no case, and no claim holds it.
 
+## The rc landing: a ring's cursor is a word under the loops of its taps (2026-12-21)
+
+Three commits on main since the wg record. The class is the owner's own adaptive filters (digital-filter's lms.js, nlms.js, rls.js): a ring a sample a round, the taps read behind the cursor.
+
+### What landed
+
+- **A round takes the integral copy for a name it steps itself that the loops inside only read** (src/compile/plan/integral-loops.js, the rule on a loop around others). The plan gave such a loop a copy for a bound, for its cursors' words, or for names the loops inside leave alone. A filter's cursor is read by the loops of its taps as a bound, a start and an index (`for (j <= p) s += h[j] * r[p - j]`, then `r[p - j + m]`), so under a round a block's length bounds, which asks no copy for another reason, the cursor stayed a Number: its step (`p = (p + 1) % m`) a call of the float remainder each sample. A name a loop inside writes is still that loop's own copy's.
+- **A hull past any real length asks no guard, whatever began it** (src/type/loop-versioning-nest.js `keepLevel`, `NO_REAL_LENGTH` = 2^26 elements). A word cursor under a length of no known count has the hull [0, 2^29 - 3], and the nest lift asked the ring for 2^29 - 2 elements: the checked twin ran every sample. The veto read the mark `noFact`, which a remainder by a length does not carry. It reads the hull's top alone. The one receiver whose guard would have passed and now stays checked: a table of 2^26 elements and more read through a mask.
+- **The interval proof walks a function once** (src/type/interval-proof.js): the second walk that set `noFact`, with its `carriers` and `unfounded` options and their wrappers, had no reader left and is removed.
+- **The taps loop set** (bench/_loops/taps.mjs): taps in two runs back from the cursor and up from it at 16, 64 and 512, a remainder a tap, an adaptive filter's sum and update.
+
+### Checks
+
+- test/integral-loops.js: seven filters over a ring (two runs back, two runs up, a cursor stepping down, a cursor a bound alone, a remainder a tap, a cursor a loop inside steps, a second cursor a distance behind), the cursor entering from the module's state and from a literal, against Node at levels 0, 2 and speed, nine lengths (0 to 128), ten cursors on entry (-1, -0, 0.5, NaN, past the ring) and four distances; the round's step with no float remainder at level 2, the taps' lanes at speed, no guard of 2^29 - 3. 86 pass. With the plan's rule taken back the step's assertion fails; with the nest's, the guard's.
+- test/interval-proof.js, its two tests of the veto unchanged in what they assert. Both files: under the sweep of levels 154 pass; at level 2, with loop-versions, optimizer-versioning and optimizer-typed-bounds, 218; at level 3 with the invariants armed 154.
+- The quick tier at 6 jobs: 1,387 pass. The landing check against the wg landing: green (13.2 of 15 minutes); no listing moved; **one bench case's bytes moved**: decode-dsd, 315 more at 'speed' (a guard that never held is gone and its inner loops versioned by their own entry).
+- An Apple M4 Max, the least of 3 rounds, ns a sample (the wg landing, this, Node 25.9):
+
+  | | default: main | this | Node | speed: main | this |
+  |---|---|---|---|---|---|
+  | 16 taps, two runs back | 13.5 | 5.2 | 8.3 | 13.7 | 7.8 |
+  | 64 taps, two runs back | 45.0 | 14.7 | 31.6 | 43.8 | 18.2 |
+  | 512 taps, two runs back | 369 | 210 | 315 | 372 | 120 |
+  | 64 taps, two runs up | 46.1 | 14.0 | 32.4 | 45.1 | 9.5 |
+  | 512 taps, two runs up | 361 | 216 | 311 | 365 | 47 |
+  | 64 taps by a remainder each | 33.4 | 31.8 | 61.6 | 33.6 | 31.8 |
+  | 64 taps summed and adapted | 91.4 | 45.9 | 69.7 | 93.2 | 31.0 |
+
+  Main lost to V8 on every form in two runs; this leads it by 1.4 to 2.3 times at the default level.
+- x64, this against main, the least of 5 rounds (loop-probes 50906194105, 50906190007 and 50906185616: all three drew an EPYC 9V74, so one processor): two runs back 0.35 to 0.51 at the default level and 0.29 to 0.49 at speed; two runs up 0.33 to 0.51 and 0.11 to 0.35; the adaptive filter 0.38 to 0.39 and 0.30 to 0.45; a remainder a tap 0.83 to 0.93. The 72 kernels of resum, ring and ringlen within 5% but three single draws (0.89, 0.91, 1.10), none repeated on another machine.
+- The bench's cases on x64 (bench-probe 50906261885, an EPYC 7763 and an EPYC 9V74, 7 paired rounds): decode-dsd 0.996 and 1.001, delayline, biquad and fftplan 0.995 to 1.000.
+- The self-compile of the three commits on CI: run 50906097032 green (kernel, recursive, bootstrap, the ten hosted slices).
+- Main's battery on the wg landing (`fa9fd7ddb`), read whole: `test` 50892523549 green but `claims` (the reference dataset); `bench` 50892523878 red in `gate rest` on its two known items (the Porffor evidence's age, the w2c2 smoke); `self-compile` 50892523471, `test262` 50892523914, `examples-perf` 50892523665 and `pages` 50892523704 green.
+
+### Found and not fixed
+
+- **A remainder a tap is as it was** (`r[(p - j + m) % m]`, as lms.js, nlms.js and rls.js write it): 31.8 ns at 64 taps where the same filter in two runs takes 14.7, and no lanes. The loop is not split at the wrap; the strength reduction of src/compile/loop-divmod.js reads a dividend of one invariant operand, and a falling one only under a test of its sign. Next.
+- **'speed' is slower than the default level at 16 and 64 taps in two runs back** (7.8 for 5.2, 18.2 for 14.7 on the M4; 14.1 for 10.8 at 16 taps on the EPYC): the lanes stand under the trip test of 32 (`gateWaits`, the element stored just ahead), and the loop left for shorter runs is the unrolled one with its remainder.
+- **The loops of the taps keep their own copies inside the round's**: each run enters through tests of a word against itself (`i32.ne p (local.tee alias p)`) and a typed-bounds guard of three 64-bit compares, a sample. The hull the nest lift would need is the cursor's under the length's name (`p < m`), which the interval proof holds only for `x += K; if (x >= C) x = 0`.
+- **A descending lane load over the element just stored is not widened** (the wg record's store widening reads ascending strips).
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
