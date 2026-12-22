@@ -2194,6 +2194,14 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     if (link.v % 4 === 0) out.push(p)
     return p[1] + pair(link.next, out)
   }
+  // a loop's place past an entry in its arm: inside the frame by then
+  function rows(b, i) {
+    if (i % 6 === 0) {
+      const c = new Cell(i); c.next = b.head; b.head = c
+      for (let k = 0; k < i % 4; k++) { const t = new Float64Array(k + 1); t[0] = k; b.sum += t[0] + t.length }
+    }
+    return b.sum
+  }
   // a place under a handler
   const risky = (i) => { if (i % 11 === 0) throw new Error('eleven'); return i }
   function tried(b, i) {
@@ -2215,14 +2223,14 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
       s = (s + step(bag, i)) | 0
       if (i % 2 === 0) s = (s + link(bag, i)) | 0
       if (i % 50 === 0) { list = new Link(i, list); s = (s + pair(list, some)) | 0 }
-      if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + tried(bag, i)) | 0
+      if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + rows(bag, i) + tried(bag, i)) | 0
     }
     return s + walk(bag)
   }
   // the receiver told with no test around it, in a function the host calls
   export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
   // (a second site each: a function called from one place is written into it)
-  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + pair(list, some) + tried(bag, i)`
+  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + tried(bag, i)`
 test('frame effects: a frame whose places all stand behind a test enters at them', () => {
   if (onKernel()) return
   // where a function's frame enters: 'late' at its places behind a test of the mark, 'moved' whole past a return,
@@ -2244,14 +2252,16 @@ test('frame effects: a frame whose places all stand behind a test enters at them
     is(entry('chain'), 'top', `chain at ${level}: a place in a loop`)
     is(entry('far'), 'moved', `far at ${level}: a place of the body past a return, a loop after it`)
     is(entry('pair'), 'moved', `pair at ${level}: the body's first place inside an expression`)
+    is(entry('rows'), 'late', `rows at ${level}: a loop's place past an entry in its arm`)
     is(entry('tried'), 'top', `tried at ${level}: a place under a handler`)
     is(entry('keep'), 'top', `keep at ${level}: the receiver told on every call, ahead of the value`)
   }
   const small = entries('size')
-  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
+  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'rows', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } }), step = funcWat(wat2, 'step')
   ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*esc_save0\s*\(global\.get \$__esc\)\)\s*\(local\.set \$\S*esc_base0\s*\(global\.get \$__base\)\)\s*\(local\.set \$\S*heap_save0\s*\(call \$__frame_late\)\)\s*\)/.test(step), 'a place enters where the mark is not yet taken')
   ok(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then\s*\(if\s*\(i32\.gt_u/.test(step), 'the return gives back and puts the flag back only where the frame entered')
+  is((step.match(/call \$__frame_late/g) ?? []).length, 1, 'one entry an arm: the places after it in the arm take none')
   const far = funcWat(wat2, 'far'), enters = far.search(/\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)/)
   ok(enters > 0 && far.slice(0, enters).includes('(return') && !/local\.get \$\S*heap_save0|__frame_give/.test(far.slice(0, enters)), 'a return ahead of the entry leaves as written')
   ok(/__frame_give/.test(far.slice(enters)) && !/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then/.test(far), 'a return past it gives back with no test of the mark')

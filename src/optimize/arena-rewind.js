@@ -1138,13 +1138,14 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   }
   // A conditional frame all of whose such places stand behind a test enters there, not at its
   // top: the statements ahead of which it saves the mark and clears the flag, in the text's
-  // order. The first that every later instruction runs past (`passedBy`: the body past an early
-  // return) ends them: the entry moves there whole, and the places after it are inside the
-  // frame, a loop's and a handler's with them. A call that leaves ahead of every entry then
-  // pays nothing, and one that takes no arm's entry one test of the mark as it returns, where
-  // it saved the flag, cleared it and put it back, and the store that followed found the flag
-  // clear and lowered it again (a method moving a disk between piles, which allocates to throw
-  // and where a key names no element).
+  // order, one a sequence (the places after an entry in its arm are inside the frame). The first
+  // that every later instruction runs past (`passedBy`: the body past an early return) ends
+  // them: the entry moves there whole, and the places after it are inside the frame, a loop's
+  // and a handler's with them. A call that leaves ahead of every entry then pays nothing, and
+  // one that takes no arm's entry one test of the mark as it returns, where it saved the flag,
+  // cleared it and put it back, and the store that followed found the flag clear and lowered it
+  // again (a method moving a disk between piles, which allocates to throw and where a key names
+  // no element).
   // Until it enters it runs as its caller's code does, in the frame around or in none: it has
   // made nothing, what a frame it called kept was kept by an escape its caller's flag holds, and
   // a lowering it ran told of a value older than its mark (`notesAhead` is a place for that).
@@ -1173,11 +1174,15 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     if (rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
-    const at = new Set()
+    // (`within`: the sequences an entry stands in. A place under a later statement of one, or in the
+    // entry's own statement, runs past that entry: it takes none, and a loop or a handler between
+    // them begins inside the frame)
+    const at = new Set(), within = new Set()
     let late = true, passed = NONE
     eachBody(rec.f, (id) => {
       if (!late || passed !== NONE) return false
       if (!makesAt(rec, id) && !notesAhead(id)) return
+      for (let n = id; n < up.length && up[n] >= 0; n = up[n]) if (within.has(up[n])) return
       // the statement the place stands in, and no loop or handler around it
       let top = NONE
       for (let n = id; ; n = up[n]) {
@@ -1192,6 +1197,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       at.add(top)
       // (the frame has entered wherever a later instruction runs)
       if (passedBy(top)) passed = top
+      else within.add(up[top])
     })
     return late && at.size > 0 ? { at, passed } : null
   }
