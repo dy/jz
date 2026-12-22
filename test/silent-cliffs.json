@@ -376,7 +376,7 @@
  "watr/instr.s4": {
   "typed_idx_tagged?": 1
  },
- "watr/align.s4": {
+ "watr/align.s5": {
   "typed_get_idx?": 2
  },
  "watr/~closure98$s0": {
