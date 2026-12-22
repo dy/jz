@@ -2250,11 +2250,18 @@ test('frame effects: a frame whose places all stand behind a test enters at them
   const small = entries('size')
   for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } }), step = funcWat(wat2, 'step')
-  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(call \$__frame_late\)/.test(step), 'a place enters where the mark is not yet taken')
+  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*esc_save0\s*\(global\.get \$__esc\)\)\s*\(local\.set \$\S*esc_base0\s*\(global\.get \$__base\)\)\s*\(local\.set \$\S*heap_save0\s*\(call \$__frame_late\)\)\s*\)/.test(step), 'a place enters where the mark is not yet taken')
   ok(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then\s*\(if\s*\(i32\.gt_u/.test(step), 'the return gives back and puts the flag back only where the frame entered')
   const far = funcWat(wat2, 'far'), enters = far.search(/\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)/)
   ok(enters > 0 && far.slice(0, enters).includes('(return') && !/local\.get \$\S*heap_save0|__frame_give/.test(far.slice(0, enters)), 'a return ahead of the entry leaves as written')
   ok(/__frame_give/.test(far.slice(enters)) && !/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then/.test(far), 'a return past it gives back with no test of the mark')
+  // (watr 5.13.9 removes a dead `local.set` fed from the stack and leaves its value there: the kernel yields one
+  // result, each local set by an operand of its own, whatever the tail makes of the frame around it)
+  for (const level of [2, 'speed']) {
+    const text = compile(LATE, { wat: true, optimize: level })
+    const calls = (text.match(/\(call \$__frame_late\)/g) ?? []).length
+    ok(calls > 0 && calls === (text.match(/\(local\.set \$\S+\s*\(call \$__frame_late\)\)/g) ?? []).length, `every entry's mark is its call's one result at ${level}`)
+  }
 })
 
 test('frame effects: a frame entered late keeps what it stored and gives back the rest', () => {

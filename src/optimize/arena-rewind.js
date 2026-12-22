@@ -992,19 +992,22 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const outerKernel = () => outer ??= (kernels.push(['func', OUTER,
     ...(reach ? [['call', ROOT_RESET]] : []), ...(folds ? [['global.set', ESC_LOW, ['i32.const', -1]]] : []),
     ...(globals.has(IBASE) ? [['global.set', IBASE, ['i32.const', 0]]] : [])]), OUTER)
-  // `$__frame_late()`: a conditional frame's entry where it stands at a place and not at the
-  // function's top (`lateEntries`), every such place one call of it: the mark, the flag it found
-  // and cleared, and the base it found, as the entry at a top sets them.
+  // `$__frame_late()`: a conditional frame's entry where it stands in an arm and not at the
+  // function's top (`lateEntries`), every such place one call of it: it clears the flag, sets
+  // the base as the entry at a top does and yields the mark. The site reads the flag and the
+  // base it found ahead of the call: one result, so each of the frame's three locals is set by
+  // an operand of its own (watr 5.13.9 removes a dead `local.set` that takes its value from the
+  // stack and leaves the value there).
   let late = null
-  const lateKernel = () => late ??= (kernels.push(['func', LATE, ['result', 'i32', 'i32', 'i32'],
-    ['local', '$save', 'i32'], ['local', '$esave', 'i32'], ['local', '$bsave', 'i32'],
-    ['local.set', '$save', heapAt()], ['local.set', '$esave', ['global.get', '$__esc']],
-    ...(folds ? [['if', ['i32.lt_u', ['local.get', '$esave'], ['global.get', ESC_LOW]], ['then', ['global.set', ESC_LOW, ['local.get', '$esave']]]]] : []),
+  const lateKernel = () => late ??= (kernels.push(['func', LATE, ['result', 'i32'],
+    ['local', '$save', 'i32'], ['local', '$bsave', 'i32'],
+    ['local.set', '$save', heapAt()],
+    ...(folds ? [['if', ['i32.lt_u', ['global.get', '$__esc'], ['global.get', ESC_LOW]], ['then', ['global.set', ESC_LOW, ['global.get', '$__esc']]]]] : []),
     ['global.set', '$__esc', ['i32.const', -1]],
     ['if', ['i32.lt_u', ['local.get', '$save'], ['local.tee', '$bsave', ['global.get', '$__base']]],
       ['then', ...(reach || folds ? [['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', ['call', outerKernel()]]]] : []),
         ['global.set', '$__base', ['local.get', '$save']]]],
-    ['local.get', '$save'], ['local.get', '$esave'], ['local.get', '$bsave']]), LATE)
+    ['local.get', '$save']]), LATE)
   const restore = (save, esave, bsave, ask = null, bump = false) => {
     let gives
     if (esave == null) gives = unlessMade(ask, save, back(save))
@@ -1235,8 +1238,8 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       else {
         const unentered = node(EQZ); push(unentered, localGet(save))
         const iff = node(IF); push(iff, unentered)
-        const then = push(iff, node(THEN)), call = push(then, node(CALL)); push(call, str(lateKernel()))
-        for (const name of [bsave, esave, save]) push(push(then, node(LOCAL_SET)), str(name))
+        const then = push(iff, node(THEN)), call = node(CALL); push(call, str(lateKernel()))
+        for (const n of [localSet(esave, escGet()), localSet(bsave, baseGet()), localSet(save, call)]) push(then, n)
         nodes = [iff]
       }
       for (const n of nodes) { insertAfter(parent, prev, n); prev = n }
