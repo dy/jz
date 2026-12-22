@@ -1135,13 +1135,13 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   }
   // A conditional frame all of whose such places stand behind a test enters there, not at its
   // top: the statements ahead of which it saves the mark and clears the flag, in the text's
-  // order. The first on the function's own sequence (the body past an early return) ends them:
-  // every later instruction runs past it, so the entry moves there whole and the places after it
-  // are inside the frame, a loop's and a handler's with them. A call that leaves ahead of every
-  // entry then pays nothing, and one that takes no arm's entry one test of the mark as it
-  // returns, where it saved the flag, cleared it and put it back, and the store that followed
-  // found the flag clear and lowered it again (a method moving a disk between piles, which
-  // allocates to throw and where a key names no element).
+  // order. The first that every later instruction runs past (`passedBy`: the body past an early
+  // return) ends them: the entry moves there whole, and the places after it are inside the
+  // frame, a loop's and a handler's with them. A call that leaves ahead of every entry then
+  // pays nothing, and one that takes no arm's entry one test of the mark as it returns, where
+  // it saved the flag, cleared it and put it back, and the store that followed found the flag
+  // clear and lowered it again (a method moving a disk between piles, which allocates to throw
+  // and where a key names no element).
   // Until it enters it runs as its caller's code does, in the frame around or in none: it has
   // made nothing, what a frame it called kept was kept by an escape its caller's flag holds, and
   // a lowering it ran told of a value older than its mark (`notesAhead` is a place for that).
@@ -1152,14 +1152,28 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // protocol of its own the outermost frame's entry resets (a released loop's floor, a scope of
   // the log).
   const LOOP = intern('loop'), TRY_TABLE = intern('try_table'), TRY = intern('try'), EQZ = intern('i32.eqz')
+  // Whether every later instruction of the function runs past a statement: no arm, loop or
+  // handler stands around it, and nothing ahead of it in a block around it may branch past it
+  // (an operand is evaluated wherever its instruction runs; a constructor written in line leaves
+  // its allocation in a block of its own).
+  const passedBy = (stmt) => {
+    for (let n = stmt; ;) {
+      const p = up[n]
+      if (p === NONE) return true
+      const op = T.op[p]
+      if (op === THEN || op === ELSE || op === LOOP || op === TRY_TABLE || op === TRY) return false
+      for (let c = T.a[p]; c !== n && c !== NONE; c = T.next[c]) if (leaves(c)) return false
+      n = p
+    }
+  }
   const lateEntries = (rec) => {
     if (rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
     const at = new Set()
-    let late = true, passed = false
+    let late = true, passed = NONE
     eachBody(rec.f, (id) => {
-      if (!late || passed) return false
+      if (!late || passed !== NONE) return false
       if (!makesAt(rec, id) && !notesAhead(id)) return
       // the statement the place stands in, and no loop or handler around it
       let top = NONE
@@ -1173,10 +1187,10 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       }
       if (!guarded(rec, top)) { late = false; return false }
       at.add(top)
-      // (every later instruction runs past a statement of the function's own sequence: the frame has entered by then)
-      if (up[top] === NONE) passed = true
+      // (the frame has entered wherever a later instruction runs)
+      if (passedBy(top)) passed = top
     })
-    return late && at.size > 0 ? at : null
+    return late && at.size > 0 ? { at, passed } : null
   }
   phase(() => { for (const frame of frames) {
     const f = frame.f, name = frame.name, rec = frame.rec, types = frame.types, resultType = frame.resultType, cond = frame.cond, bump = frame.bump, tails = frame.tails
@@ -1206,15 +1220,14 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     // last first, and yield them in order past the restore.
     const taken = () => rets.map((r) => { const s = node(LOCAL_SET); push(s, str(r)); return s }).reverse()
     // A late frame's entries, in the text's order. One in an arm tests the mark and calls the
-    // kernel. The first on the function's own sequence is where every later instruction has
-    // passed: the entry moves there whole, as it stands at a top (behind the mark's test where
-    // an arm ahead of it may have entered), and no entry follows it. `entered` reads, as the
+    // kernel. At the one every later instruction runs past, the last, the entry stands whole as
+    // it does at a top (behind the mark's test where an arm ahead of it may have entered). `entered` reads, as the
     // walk below goes: 0 no entry ahead, 1 one that may have run, 2 one that has.
     const enter = () => [localSet(save, heapGet()), localSet(esave, escGet()), ...(folds ? [handOver(esave)] : []), escSet(i32c(-1)), baseEnter(save, bsave, reach || folds)]
     const entries = new Set()
     let passed = NONE
-    if (lateAt !== null) for (const stmt of lateAt) {
-      const own = up[stmt] === NONE, parent = own ? f : up[stmt]
+    if (lateAt !== null) for (const stmt of lateAt.at) {
+      const own = stmt === lateAt.passed, parent = up[stmt] === NONE ? f : up[stmt]
       let prev = NONE
       for (let c = T.a[parent]; c !== stmt; c = T.next[c]) { if (c === NONE) throw new Error(`arena-rewind: ${name} enters ahead of a statement its parent does not hold`); prev = c }
       let nodes

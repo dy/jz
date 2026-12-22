@@ -2185,6 +2185,15 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     for (let k = 0; k < i % 5; k++) { const t = new Float64Array(k + 1); t[0] = i; b.sum += t[0] + t.length }
     return b.n
   }
+  // the body's first place inside an expression: a pair made at every link of a list but its end
+  class Link { constructor(v, next) { this.v = v; this.next = next } }
+  let list = null, some = []
+  function pair(link, out) {
+    if (link === null) return 0
+    const p = [link.v, link.v + 1]
+    if (link.v % 4 === 0) out.push(p)
+    return p[1] + pair(link.next, out)
+  }
   // a place under a handler
   const risky = (i) => { if (i % 11 === 0) throw new Error('eleven'); return i }
   function tried(b, i) {
@@ -2197,6 +2206,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     for (let c = b.head, k = 0; c !== null && k < 100000; c = c.next, k++) s = (s * 31 + c.v) | 0
     for (let k = 0; k < b.items.length; k++) { const c = b.items[k]; s = (s * 17 + c.v + (c.next === null ? 0 : c.next.v)) | 0 }
     for (let k = 0; k < kept.length; k++) s = (s * 13 + (kept[k] === null ? 1 : kept[k].v)) | 0
+    for (let k = 0; k < some.length; k++) s = (s * 7 + some[k][0] + some[k][1]) | 0
     return s + b.n + b.sum + (b.last === null ? 0 : b.last.next.v)
   }
   export let run = (n) => {
@@ -2204,6 +2214,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     for (let i = 1; i <= n; i++) {
       s = (s + step(bag, i)) | 0
       if (i % 2 === 0) s = (s + link(bag, i)) | 0
+      if (i % 50 === 0) { list = new Link(i, list); s = (s + pair(list, some)) | 0 }
       if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + tried(bag, i)) | 0
     }
     return s + walk(bag)
@@ -2211,7 +2222,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   // the receiver told with no test around it, in a function the host calls
   export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
   // (a second site each: a function called from one place is written into it)
-  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + tried(bag, i)`
+  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + pair(list, some) + tried(bag, i)`
 test('frame effects: a frame whose places all stand behind a test enters at them', () => {
   if (onKernel()) return
   // where a function's frame enters: 'late' at its places behind a test of the mark, 'moved' whole past a return,
@@ -2232,11 +2243,12 @@ test('frame effects: a frame whose places all stand behind a test enters at them
     is(entry('loop'), 'top', `loop at ${level}: a loop whose iterations are released`)
     is(entry('chain'), 'top', `chain at ${level}: a place in a loop`)
     is(entry('far'), 'moved', `far at ${level}: a place of the body past a return, a loop after it`)
+    is(entry('pair'), 'moved', `pair at ${level}: the body's first place inside an expression`)
     is(entry('tried'), 'top', `tried at ${level}: a place under a handler`)
     is(entry('keep'), 'top', `keep at ${level}: the receiver told on every call, ahead of the value`)
   }
   const small = entries('size')
-  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
+  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } }), step = funcWat(wat2, 'step')
   ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(call \$__frame_late\)/.test(step), 'a place enters where the mark is not yet taken')
   ok(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then\s*\(if\s*\(i32\.gt_u/.test(step), 'the return gives back and puts the flag back only where the frame entered')
