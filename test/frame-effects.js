@@ -2278,3 +2278,36 @@ test('frame effects: a frame entered late keeps what it stored and gives back th
     is(got, want, `what the frames kept reads as Node's at ${optimize}`)
   }
 })
+
+// The host's own call of a frame that enters late: it sets the base around the call and reads the flag after it
+// (link/sections.js `jz:release`), whether the frame entered or left ahead of its entry.
+const LATE_HOST = `let views = [], cells = []
+  class Cell { constructor(v) { this.v = v; this.next = null } }
+  export let maybe = (n) => { if (n % 2 === 0) return views.length; views.push(new Float64Array(n)); return views.length }
+  export let arm = (n) => {
+    let s = n
+    if (n % 3 === 0) { const c = new Cell(n); cells.push(c); s += cells.length }
+    else if (n % 3 === 1) { const t = new Float64Array(n % 5 + 1); t[0] = n; s += t[0] + t.length }
+    return s
+  }
+  export let sum = () => { let s = 0; for (let i = 0; i < views.length; i++) s += views[i].length; for (let i = 0; i < cells.length; i++) s += cells[i].v; return s }`
+test('frame effects: a frame the host calls enters late, keeps what it stored and gives back the rest', () => {
+  if (onKernel()) return
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const host = oracle(LATE_HOST), { exports: m, memory } = jz(LATE_HOST, { optimize })
+    for (let n = 1; n <= 40; n++) {
+      const before = memory.used
+      is(m.maybe(n), host.maybe(n), `maybe(${n}) at ${optimize}`)
+      const kept = memory.used - before
+      ok(n % 2 === 0 ? kept === 0 : kept >= n * 8, `maybe(${n}) keeps ${n % 2 === 0 ? 'nothing' : 'its view'} at ${optimize}: ${kept} bytes`)
+      const mid = memory.used
+      is(m.arm(n), host.arm(n), `arm(${n}) at ${optimize}`)
+      const made = memory.used - mid
+      ok(n % 3 === 0 ? made > 0 : made === 0, `arm(${n}) ${n % 3 === 0 ? 'keeps its cell' : 'gives back what it made'} at ${optimize}: ${made} bytes`)
+    }
+    is(m.sum(), host.sum(), `what the host's calls kept reads as Node's at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const text = compile(LATE_HOST, { wat: true, optimize: 2 })
+  ok(/call \$__frame_late/.test(text), 'the exports enter late at the default level')
+})
