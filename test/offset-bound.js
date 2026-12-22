@@ -319,3 +319,56 @@ test('offset bound: a nest whose window moves with its outer counter takes its f
     }
   }
 })
+
+// An index that sums its counter with any count of names the loop does not write (`x[p - (q + i) + r]`, the
+// second run of a ring's taps once its start is taken out of the counter) is one sum to the guard
+// (type/loop-versioning.js affineIdxOfIV): each name read once at entry, the sum held to the array at the
+// counter's two ends. Past two names with the counter among them it had been no candidate, each read testing
+// its index, and at 'speed' the lanes gathered element by element. The other side is the loop as written:
+// a window past the array, a fraction, NaN, an infinity, names that cancel past 2^31 and 2^53.
+const sums = `const x = new Float64Array(64); for (let i = 0; i < 64; i++) x[i] = ((i * 37) % 101) / 8 - 6.3
+export let up = (n, p, q, r) => { let s = 0; for (let i = 0; i < n; i++) s += x[i + p + q + r] * (i + 1); return s }
+export let back = (n, p, q, r) => { let s = 0; for (let i = 0; i < n; i++) s += x[p - (q + i) + r] * (i + 1); return s }
+export let twice = (n, p, q, r) => { const t = q + 1; let s = 0; for (let i = 0; i < n; i++) s += x[p + q - (r - i) + t] * (i + 2); return s }
+export let scaled = (n, p, q, r) => { let s = 0; for (let i = 0; i < n; i++) s += x[2 * p + i - q + 3 * r] * (i + 1); return s }
+export let put = (n, p, q, r) => { const y = new Float64Array(64); for (let i = 0; i < n; i++) y[p - (q + i) + r] = x[i] * 2
+  let s = 0; for (let i = 0; i < 64; i++) s += y[i] * (i + 1); return s }`
+const SUMS = ['up', 'back', 'twice', 'scaled', 'put']
+
+test('offset bound: an index summing three names and the counter agrees with the host on either side of its guard', () => {
+  const host = oracle(sums)
+  const P = [[16, 3, 4, 5], [16, 20, 4, 0], [8, 60, -30, 2], [16, 40, 4, 20], [16, 0, 0, 0], [16, -3, 1, 1], [16, 2.5, 4, 5], [16, 3, 4.5, 5],
+    [16, 3, 4, NaN], [16, Infinity, 4, 5], [16, 2 ** 31, -(2 ** 31), 20], [16, 2 ** 31 - 1, 2 ** 31 - 1, 20], [16, 2 ** 53, 2 ** 53, 20],
+    [16, 2 ** 53, -(2 ** 53), 20], [0, 3, 4, 5], [64, 0, 0, 0], [65, 0, 0, 0], [16, 1e300, 1e300, 5], [16, 30, 2, 3], [-0, 1, 1, 1], [2.5, 20, 4, 0]]
+  const close = (a, b) => Object.is(a, b) || Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b))
+  for (const optimize of levels(0, 2, 3, 'speed')) {
+    const m = run(sums, { optimize })
+    // (a float sum may add in lanes at level 3 and at 'speed', in another order: README, "Float results at 'speed'")
+    const same = optimize === 3 || optimize === 'speed' ? close : Object.is
+    for (const f of SUMS) for (const a of P) ok(same(m[f](...a), host[f](...a)), `${f}(${a}) at ${optimize}`)
+  }
+})
+
+test('offset bound: an index summing three names and the counter takes its fast arm', () => {
+  if (belowOpt(2)) return
+  const host = oracle(sums)
+  const close = (a, b) => Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b))
+  // (windows within the array: with the checked arms made traps, `checkedTrap`, each call runs the fast arm)
+  const IN = { up: [[16, 3, 4, 5], [64, 2, -1, -1], [1, 60, 2, 1]], back: [[16, 20, 4, 0], [16, 40, 4, 20], [64, 60, 2, 5]],
+    twice: [[16, 3, 4, 5], [8, 60, -30, -2]], scaled: [[16, 3, 4, 5], [16, 2 ** 30, 2 ** 29 - 5, -(2 ** 29)]], put: [[16, 20, 4, 0], [64, 70, 9, 2]] }
+  for (const level of [2, 'speed']) {
+    const m = run(sums, { optimize: { level, checkedTrap: true } })
+    for (const f of SUMS) for (const a of IN[f]) ok(close(m[f](...a), host[f](...a)), `${f}(${a}) at ${level} runs its fast arm`)
+  }
+  // (the arm they ran: an innermost loop whose element access compares no index with a length)
+  const text = wat(sums, { optimize: 2 })
+  const inner = (f) => { const out = [], w = funcWat(text, f)
+    for (let at = w.indexOf('(loop'); at >= 0; at = w.indexOf('(loop', at + 1)) {
+      let d = 0, e = at
+      do { const c = w[e++]; if (c === '(') d++; else if (c === ')') d-- } while (d && e < w.length)
+      if (!w.slice(at + 5, e).includes('(loop')) out.push(w.slice(at, e))
+    }
+    return out }
+  const bare = (op) => (l) => l.includes(op) && !/i(32|64)\.(lt|le|gt|ge)_u/.test(l)
+  for (const f of SUMS) ok(inner(f).some(bare(f === 'put' ? 'f64.store' : 'f64.load')), `${f}: a loop reads its elements with no test`)
+})

@@ -162,13 +162,13 @@ export function typedIdxProven(recv, idx, node = null) {
 
 
 
-/** Decompose `idx` as `a*iv + bName + bConst`: literal iv-coefficient a ≥ 0, at most
- *  one symbolic body-invariant name (coefficient 1), an int constant. `env` maps
- *  single-def body-let names to their own affine forms (`const j = 3*i` → uses of
- *  `j`, `j+1` resolve through it). Additive combine over `+`/`-`/literal-`*`; two
- *  symbolic names, a scaled name, or a negative final iv-coefficient reject. The
- *  kernel shapes: `i`, `3*i+1` (AoS), `j+half` via env (butterfly), `irow+kx`
- *  (conv), plain invariant `base` (a = 0). */
+/** Decompose `idx` as `a*iv + Σ k·slot + bConst`: a literal iv-coefficient, any
+ *  count of body-invariant terms each with a literal coefficient (`slots`), an
+ *  int constant. `env` maps single-def body-let names to their own affine forms
+ *  (`const j = 3*i` → uses of `j`, `j+1` resolve through it). Additive combine
+ *  over `+`/`-`/literal-`*`. The kernel shapes: `i`, `3*i+1` (AoS), `i+j+half`
+ *  via env (butterfly), `irow+kx` (conv), `p-(a+i)+m` (a ring's second run),
+ *  plain invariant `base` (a = 0). */
 export function affineIdxOfIV(idx, iv, body, env) {
   // Each guard admits integer terms within ±2^31. Reassociation is valid
   // only while every intermediate is exact in Number arithmetic: a later
@@ -176,7 +176,6 @@ export function affineIdxOfIV(idx, iv, body, env) {
   const exact = r => Number.isSafeInteger(Math.abs(r.bConst) + 2147483648 *
     (Math.abs(r.a) + r.slots.reduce((sum, t) => sum + Math.abs(t.k), 0))) ? r : null
   const slotEq = (p, q) => p === q || (typeof p !== 'string' && typeof q !== 'string' && nodeEqual(p, q))
-  const MAX_SLOTS = 2   // butterfly's `b = i + j + half` carries two symbolic terms
   const addSlots = (A, B, s) => {
     const out = A.map(t => ({ k: t.k, e: t.e }))
     for (const t of B) {
@@ -248,9 +247,9 @@ export function affineIdxOfIV(idx, iv, body, env) {
       const l = aff(x), r = aff(y)
       if (l && r) {
         const s = op === '+' ? 1 : -1
-        const slots = addSlots(l.slots, r.slots, s)
-        if (slots.length <= MAX_SLOTS)
-          return exact({ a: l.a + s * r.a, slots, bConst: l.bConst + s * r.bConst })
+        // (any count of terms: `exact` bounds their sum, and the guard adds each once)
+        const t = exact({ a: l.a + s * r.a, slots: addSlots(l.slots, r.slots, s), bConst: l.bConst + s * r.bConst })
+        if (t) return t
       }
       // fall through to the whole-expr slot
     }
