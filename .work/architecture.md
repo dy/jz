@@ -11643,6 +11643,50 @@ Five commits on main since the rc record. The class is the rc record's first ope
 - **The split's growth**: a ring's taps at speed are 92 KB of WAT text for 32 KB, three copies of the loop (two runs, the stepped copy, the loop as written), each versioned again by its bounds.
 - **A float sum takes no lanes at the default level** (a sum of squares under a round: 0.510 and 0.515): the tier's rule, the order of a float sum is the program's.
 
+## The sl landing: an index summing any count of names is one sum to the typed-bounds guard (2026-12-22)
+
+One commit. The class is the rc and sw records' open item, "'speed' is slower than the default level at 16 and 64 taps", for a filter over a ring written as two runs back from the cursor.
+
+### What it was
+
+- Two probes of 'speed' with a pass off (loop-probes 50931357222 on a Xeon 8573C, 50931352822 on an EPYC 9V45) cleared the three suspects: with `unrollRounds` off the taps run 0.97 to 1.18 of speed (the rounds help), with `ringLaps` off 0.94 to 1.04, and without the 32-trip gate 1.17 to 1.60 at 16 taps (the gate is right).
+- A bisect of the 54 flags that differ between level 2 and 'speed', each at its level-2 value in turn (loop-probes 50961048276 and 50961044417, both on an EPYC 9V74): `relaxedFloat` alone moves it (16 taps back 0.77, 64 back 0.94). `keepLocations` read 0.68 at 64 taps back on one machine only: unconfirmed.
+- Read off the WAT: the second run, `for (j = p + 1; j < m; j++) s += h[j] * r[p - j + m]`, is rebased to a counter from zero, and its ring index becomes `p - (a + k) + m`: three names. `affineIdxOfIV` capped a sum at two (`MAX_SLOTS`, the butterfly's `i + j + half`), so the access was no typed-bounds candidate and stayed checked. With `relaxedFloat` the sum takes lanes, and lanes over a checked load are a gather: eight bounds tests and eight single loads a strip, with no trip gate.
+
+### What landed
+
+- **The cap goes** (src/type/loop-versioning.js `affineIdxOfIV`). The magnitude check that makes the reassociation exact (`exact`: every term within 2^31, their weighted sum a safe integer) and the guard's sum of slots (compile/emit/control-flow.js `slotSum`, in i64) are both generic in the count. A sum that fails the magnitude check falls through to the whole-expression slot, as a sum past the cap did. The cap bit only where the counter stands among three or more names: with the counter last (`p + q - r + t + i`) the names were already one whole-expression slot.
+
+### Checks
+
+- test/offset-bound.js: five kernels (`x[i + p + q + r]`, `x[p - (q + i) + r]`, a name of the body's among them, literal coefficients, a store) against Node at levels 0, 2, 3 and speed over 21 inputs (windows past the array, fractions, NaN, an infinity, names that cancel past 2^31 and 2^53); with the checked arms made traps (`checkedTrap`) every window within the array runs its fast arm at 2 and speed, and at level 2 each kernel holds an innermost loop whose access compares no index with a length (with the cap back that assertion fails at `up`).
+- The versioning tests (loop-versions, optimizer-versioning, optimizer-typed-bounds, offset-bound, integral-loops, interval-proof, element-bounds, optimizer-array-bounds): 243 pass. Under the sweep of levels, offset-bound, loop-versions and optimizer-typed-bounds: 36 pass. The quick tier: 1,390 pass.
+- The taps loop set against Node: all twelve kernels agree at levels 0 and 2; at speed two differ in the last digit (-2.9999999999999996 for -3, the tier's reordered float sum; "64 taps summed and adapted in two runs" is new to that list with this change).
+- x64, this against main, the least of 5 rounds (loop-probes 51022585627 on an EPYC 9V74, 51022581542 on an EPYC 7763):
+
+  | | default | speed |
+  |---|---|---|
+  | 16 taps in two runs back | 1.01 to 1.06 | 0.81 to 0.83 |
+  | 64 taps in two runs back | 1.01 to 1.04 | 0.72 to 0.73 |
+  | 512 taps in two runs back | 1.00 | 0.46 |
+  | 16 taps summed and adapted in two runs | 1.05 to 1.06 | 0.93 to 0.95 |
+  | 64 taps summed and adapted in two runs | 0.96 to 0.97 | 0.77 to 0.78 |
+  | taps in two runs up, and by a remainder each | 1.00 to 1.01 | 0.98 to 1.02 |
+
+  'speed' against the default level after it, two runs back: 16 taps 11.41 for 11.45 and 14.65 for 14.70 (level), 64 taps 27.2 for 35.7 and 33.6 for 48.1, 512 taps 105 for 391 and 125 for 459. The other rows of taps, resum, ring, ringlen and wrap stay within 5% either way but two single readings on one machine each (a ring of 256 rotated at speed 0.66, a ring of 4,096 correlated 0.67). The sets nests, rows, blocks, terms, family, delay and steps (loop-probe 51022604603, an EPYC 7763): every row within 5% but `histo`, 0.96 at the default level and 1.06 at speed.
+- The landing check, 6 jobs, against `f4d326d9c`: green, the listings unmoved (20.2 of 15 minutes on battery in low power mode: the legs past their budget ran again on the base's tree and took the same). Two runs before it died on the machine asleep, their test processes killed by the wall-clock limit.
+- Bench bytes: 2 of 115 cases moved, the speed tier only: sdf +161, trace +137; the size tier 0. In trace the loop that moved is the bitmap's fill, outside the timed region. x64, seven paired rounds against main (bench-probe 51099696590; an EPYC 9V45, two EPYC 9V74): sdf 1.001, 0.995, 1.002; trace 1.028, 1.000, 1.000 (the kernel's code is the same, placed 137 bytes further on).
+- On CI, the commit pushed as a probe (`5c5eec753`): the bench gate 51022486214 green but `rest` (the Porffor evidence's age), the self-compile 51022486230 green, test262 51022486215 green, the battery's `test` 51022486182 green but `claims` (the reference dataset).
+- Main's battery on the sw landing (`70580dfd9`), read whole: `test` 50929932066 green but `claims`; `bench` 50929932443 red in `gate rest` on its known items (the Porffor evidence's age); `self-compile` 50929932370, `test262` 50929932351, `examples-perf` 50929932210 and `pages` 50929932433 green.
+
+### Found and not fixed
+
+- **The default level pays 1 to 6% at 16 taps in two runs back** (and 1 to 4% at 64): the second run now takes a guard a sample, three comparisons in i64, where it had two bounds tests a tap, and at the default level a float sum takes no lanes, so the unchecked loads buy nothing: the sum's chain of additions is the loop's time. Any short loop versioned by its bounds around a float sum has this cost; the version is what the lanes at 'speed' stand on.
+- **'speed' at 16 taps is level with the default, not ahead**: the trip gate of 32 sends both runs to the scalar loop.
+- **Not measured on the Apple M4**: the machine was on battery in low power mode and asleep.
+- **The reference run 51058373884 on `f4d326d9c`** (before this landing; every lane, the claim lanes in six paired rounds): 44 of 47 claims tests pass, one skipped, two red, so `bench/results.json` stays as it was. The strict wasm class: dict 1.081× of zig-wasm on a Xeon 6975P-C (the band 1.08; 1.076 in the fast class, a tie; c-wasm 0.958, rust-wasm 1.073). bun/JSC: webaudio 1.125× of JSC on an EPYC 9V45 (bun 1.016, V8 0.63). Held within their bands: vm, dict, crc32, watr 1.388, jessie 1.198 and jz 1.300 against JSC, polytri, webaudio's RSS, arraydowngrade's bytes. dict trails on Intel alone (the land-6 record's table); webaudio trails JSC on every x64 runner drawn so far, 1.04 to 1.21.
+- **Two mistakes of mine on CI**: a push, its cancel and two dispatches in one command stalled when the machine slept, so a throwaway probe's whole battery ran (about 800 job-minutes), and on waking the command dispatched two loop probes a second time (cancelled: 50963992761, 50963988148). A cancel goes in a command of its own, right after the push.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

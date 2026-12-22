@@ -3766,3 +3766,10 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           sw       the four commits and the record, pushed to main as they stand. Removed, with probe/x/sw.
           wg       the reference tree of the wg landing. Removed.
 ```
+
+## Branches of the sl landing (2026-12-22)
+
+```
+          sp       the commit and the record, pushed to main as they stand. Removed, with probe/x/sp.
+          spx      the flag bisect's throwaway tree (pseudo-levels in the loop probe). Removed, with probe/x/spx.
+```
