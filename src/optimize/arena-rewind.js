@@ -1154,8 +1154,24 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // holds the base it began with and its handler puts that back, a mark this frame's entry
   // inside it would lose with the flag's reader still running); and where the function holds a
   // protocol of its own the outermost frame's entry resets (a released loop's floor, a scope of
-  // the log).
+  // the log). Each entry's statement maps to whether its place is the runtime's own.
   const LOOP = intern('loop'), TRY_TABLE = intern('try_table'), TRY = intern('try'), EQZ = intern('i32.eqz')
+  const LEAVING = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')])
+  // Whether a sequence ends in a throw or a trap: an arm taken rarely by construction.
+  const endsLeaving = (seq) => {
+    let last = NONE
+    for (let c = T.a[seq]; c !== NONE; c = T.next[c]) if (T.op[c] >= 0) last = c
+    return last !== NONE && (LEAVING.has(T.op[last]) || (T.op[last] === DROP && T.a[last] !== NONE && T.op[T.a[last]] === UNREACHABLE))
+  }
+  // Whether a place is the runtime's own and not the program's work: a note of the flag, or a
+  // call of a helper that is no allocator (the slow path of an operation: a coercion, a key
+  // that names no element, an addition of what may be strings).
+  const slowPath = (id) => {
+    if (T.op[id] === GLOBAL_SET) return true
+    if (!callsDirect(T.op[id])) return false
+    const c = text(T.a[id])
+    return c.startsWith('$__') && !c.startsWith('$__alloc')
+  }
   // Whether every later instruction of the function runs past a statement: no arm, loop or
   // handler stands around it, and nothing ahead of it in a block around it may branch past it
   // (an operand is evaluated wherever its instruction runs; a constructor written in line leaves
@@ -1177,7 +1193,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     // (`within`: the sequences an entry stands in. A place under a later statement of one, or in the
     // entry's own statement, runs past that entry: it takes none, and a loop or a handler between
     // them begins inside the frame)
-    const at = new Set(), within = new Set()
+    const at = new Map(), within = new Set()
     let late = true, passed = NONE
     eachBody(rec.f, (id) => {
       if (!late || passed !== NONE) return false
@@ -1194,7 +1210,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         if (op === LOOP || op === TRY_TABLE || op === TRY) { late = false; return false }
       }
       if (!guarded(rec, top)) { late = false; return false }
-      at.add(top)
+      at.set(top, slowPath(id))
       // (the frame has entered wherever a later instruction runs)
       if (passedBy(top)) passed = top
       else within.add(up[top])
@@ -1228,14 +1244,20 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     // many expressions made them (a call may yield all): the locals take them
     // last first, and yield them in order past the restore.
     const taken = () => rets.map((r) => { const s = node(LOCAL_SET); push(s, str(r)); return s }).reverse()
-    // A late frame's entries, in the text's order. One in an arm tests the mark and calls the
-    // kernel. At the one every later instruction runs past, the last, the entry stands whole as
-    // it does at a top (behind the mark's test where an arm ahead of it may have entered). `entered` reads, as the
+    // A late frame's entries, in the text's order. One in an arm tests the mark; at the one every
+    // later instruction runs past, the last, the entry stands whole as it does at a top (behind
+    // the mark's test where an arm ahead of it may have entered). Behind the test the entry is
+    // written in line, as at a top, where the place is the program's work (an allocation, a call
+    // of its function): an arm most calls take then pays two tests over the frame it had, where
+    // the kernel's call cost more than the frame a call skips (jessie's `expr` enters on 250
+    // thousand of 293 thousand calls). Where the place is the runtime's (`slowPath`) or the arm
+    // ends in a throw or a trap, taken rarely by construction, it calls the kernel: half the
+    // bytes for a path not run, and such arms are many (three.js's Quaternion.slerpFlat: 76). `entered` reads, as the
     // walk below goes: 0 no entry ahead, 1 one that may have run, 2 one that has.
     const enter = () => [localSet(save, heapGet()), localSet(esave, escGet()), ...(folds ? [handOver(esave)] : []), escSet(i32c(-1)), baseEnter(save, bsave, reach || folds)]
     const entries = new Set()
     let passed = NONE
-    if (lateAt !== null) for (const stmt of lateAt.at) {
+    if (lateAt !== null) for (const [stmt, slow] of lateAt.at) {
       const own = stmt === lateAt.passed, parent = up[stmt] === NONE ? f : up[stmt]
       let prev = NONE
       for (let c = T.a[parent]; c !== stmt; c = T.next[c]) { if (c === NONE) throw new Error(`arena-rewind: ${name} enters ahead of a statement its parent does not hold`); prev = c }
@@ -1244,8 +1266,11 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       else {
         const unentered = node(EQZ); push(unentered, localGet(save))
         const iff = node(IF); push(iff, unentered)
-        const then = push(iff, node(THEN)), call = node(CALL); push(call, str(lateKernel()))
-        for (const n of [localSet(esave, escGet()), localSet(bsave, baseGet()), localSet(save, call)]) push(then, n)
+        const then = push(iff, node(THEN))
+        if (!own && (slow || endsLeaving(parent))) {
+          const call = node(CALL); push(call, str(lateKernel()))
+          for (const n of [localSet(esave, escGet()), localSet(bsave, baseGet()), localSet(save, call)]) push(then, n)
+        } else for (const n of enter()) push(then, n)
         nodes = [iff]
       }
       for (const n of nodes) { insertAfter(parent, prev, n); prev = n }

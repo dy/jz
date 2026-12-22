@@ -2202,6 +2202,12 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     }
     return b.sum
   }
+  // an arm that ends in a throw, and one that runs on
+  function check(b, i) {
+    if (i % 97 === 0) throw new RangeError('ninety-seven')
+    if (i % 7 === 0) { const c = new Cell(-i); c.next = b.head; b.head = c }
+    return b.n
+  }
   // a place under a handler
   const risky = (i) => { if (i % 11 === 0) throw new Error('eleven'); return i }
   function tried(b, i) {
@@ -2222,6 +2228,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     for (let i = 1; i <= n; i++) {
       s = (s + step(bag, i)) | 0
       if (i % 2 === 0) s = (s + link(bag, i)) | 0
+      try { s = (s + check(bag, i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
       if (i % 50 === 0) { list = new Link(i, list); s = (s + pair(list, some)) | 0 }
       if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + rows(bag, i) + tried(bag, i)) | 0
     }
@@ -2230,18 +2237,19 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   // the receiver told with no test around it, in a function the host calls
   export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
   // (a second site each: a function called from one place is written into it)
-  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + tried(bag, i)`
+  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i)`
 test('frame effects: a frame whose places all stand behind a test enters at them', () => {
   if (onKernel()) return
   // where a function's frame enters: 'late' at its places behind a test of the mark, 'moved' whole past a return,
   // 'top', or 'none' with no flag to read
+  const TESTED = /\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)/g, KERNEL = /\(call \$__frame_late\)/g
   const entries = (level) => {
     const text = compile(LATE, { wat: true, optimize: { level, watr: false, sourceInline: false, inlineFns: false } })
     return (name) => {
       const f = funcWat(text, name)
       if (!/esc_save/.test(f)) return 'none'
-      const top = f.search(/global\.set \$__esc\s*\(i32\.const -1\)/), late = /call \$__frame_late/.test(f)
-      return late && top >= 0 ? 'both' : late ? 'late' : f.slice(0, top).includes('(return') ? 'moved' : 'top'
+      if (f.match(TESTED)) return 'late'
+      return f.slice(0, f.search(/global\.set \$__esc\s*\(i32\.const -1\)/)).includes('(return') ? 'moved' : 'top'
     }
   }
   for (const level of [2, 3, 'speed']) {
@@ -2253,15 +2261,22 @@ test('frame effects: a frame whose places all stand behind a test enters at them
     is(entry('far'), 'moved', `far at ${level}: a place of the body past a return, a loop after it`)
     is(entry('pair'), 'moved', `pair at ${level}: the body's first place inside an expression`)
     is(entry('rows'), 'late', `rows at ${level}: a loop's place past an entry in its arm`)
+    is(entry('check'), 'late', `check at ${level}: an arm that throws and one that runs on`)
     is(entry('tried'), 'top', `tried at ${level}: a place under a handler`)
     is(entry('keep'), 'top', `keep at ${level}: the receiver told on every call, ahead of the value`)
   }
   const small = entries('size')
-  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'rows', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
+  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'rows', 'check', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } }), step = funcWat(wat2, 'step')
-  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*esc_save0\s*\(global\.get \$__esc\)\)\s*\(local\.set \$\S*esc_base0\s*\(global\.get \$__base\)\)\s*\(local\.set \$\S*heap_save0\s*\(call \$__frame_late\)\)\s*\)/.test(step), 'a place enters where the mark is not yet taken')
+  // the entry's two forms behind the mark's test: written in line where the place is the program's work, the
+  // kernel's call where it is the runtime's own (a note of the flag) or the arm ends in a throw
+  const count = (f, re) => (f.match(re) ?? []).length
+  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)\)/.test(step) && count(step, KERNEL) === 0, 'an allocation in an arm enters in line where the mark is not yet taken')
+  const note = funcWat(wat2, 'note'), check = funcWat(wat2, 'check')
+  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*esc_save0\s*\(global\.get \$__esc\)\)\s*\(local\.set \$\S*esc_base0\s*\(global\.get \$__base\)\)\s*\(local\.set \$\S*heap_save0\s*\(call \$__frame_late\)\)\s*\)/.test(note), 'a note of the flag enters by the kernel')
+  is([count(check, TESTED), count(check, KERNEL)], [2, 1], 'of two arms, the one that throws enters by the kernel')
   ok(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then\s*\(if\s*\(i32\.gt_u/.test(step), 'the return gives back and puts the flag back only where the frame entered')
-  is((step.match(/call \$__frame_late/g) ?? []).length, 1, 'one entry an arm: the places after it in the arm take none')
+  is(count(step, TESTED), 1, 'one entry an arm: the places after it in the arm take none')
   const far = funcWat(wat2, 'far'), enters = far.search(/\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)/)
   ok(enters > 0 && far.slice(0, enters).includes('(return') && !/local\.get \$\S*heap_save0|__frame_give/.test(far.slice(0, enters)), 'a return ahead of the entry leaves as written')
   ok(/__frame_give/.test(far.slice(enters)) && !/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then/.test(far), 'a return past it gives back with no test of the mark')
