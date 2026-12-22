@@ -248,7 +248,7 @@ const PARK_CALLS = /^\$__(park_(mark|enter|low_enter|base_enter|worth|end)|durab
 // What asks of a frame's result whether the frame made it (module/core.js).
 const MADE = '$__made'
 // The protocol's cold paths, out of line: a conditional frame's release and the outermost frame's entry.
-const GIVE = '$__frame_give', OUTER = '$__frame_outer'
+const GIVE = '$__frame_give', OUTER = '$__frame_outer', LATE = '$__frame_late'
 const ESC_MARK = 'esch'
 // jz's interop imports that hand the host nothing it could keep: they read.
 const EXT_READS = new Set(['$__ext_get', '$__ext_method', '$__ext_has', '$__ext_has_iterator', '$__ext_enum', '$__ext_json', '$__ext_json_omits'])
@@ -274,6 +274,7 @@ const EXT_READS = new Set(['$__ext_get', '$__ext_method', '$__ext_has', '$__ext_
  *  @param keepsNothing Set of `$name`: runtime imports that keep nothing they are handed
  *  @param optimize   the resolved optimize config: `arenaRewind: false` proves the functions without rewriting
  *                    them (the returned set only); `rewindGuard: false` (the size tier) leaves out the comparison before a release
+ *                    and the late entry (`lateEntries`)
  *  @returns `releasable` (the rewindable functions whose frames keep nothing, allocating or
  *    not), `rewound` (those rewritten), and per function whether it allocates and why not */
 export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked = NO_NAMES, heapAddr, unsafe = NO_NAMES, keeps = NO_NAMES, entry = NO_NAMES, exported = NO_NAMES, exportInner = null, report = null, scalarGlobals = NO_NAMES, closureTargets = null, closureNames = NO_NAMES, conditional = NO_NAMES, censused = NO_NAMES, userGlobals = NO_NAMES, keepsNothing = NO_NAMES, optimize = null, phase = run => run() }) {
@@ -991,6 +992,19 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const outerKernel = () => outer ??= (kernels.push(['func', OUTER,
     ...(reach ? [['call', ROOT_RESET]] : []), ...(folds ? [['global.set', ESC_LOW, ['i32.const', -1]]] : []),
     ...(globals.has(IBASE) ? [['global.set', IBASE, ['i32.const', 0]]] : [])]), OUTER)
+  // `$__frame_late()`: a conditional frame's entry where it stands at a place and not at the
+  // function's top (`lateEntries`), every such place one call of it: the mark, the flag it found
+  // and cleared, and the base it found, as the entry at a top sets them.
+  let late = null
+  const lateKernel = () => late ??= (kernels.push(['func', LATE, ['result', 'i32', 'i32', 'i32'],
+    ['local', '$save', 'i32'], ['local', '$esave', 'i32'], ['local', '$bsave', 'i32'],
+    ['local.set', '$save', heapAt()], ['local.set', '$esave', ['global.get', '$__esc']],
+    ...(folds ? [['if', ['i32.lt_u', ['local.get', '$esave'], ['global.get', ESC_LOW]], ['then', ['global.set', ESC_LOW, ['local.get', '$esave']]]]] : []),
+    ['global.set', '$__esc', ['i32.const', -1]],
+    ['if', ['i32.lt_u', ['local.get', '$save'], ['local.tee', '$bsave', ['global.get', '$__base']]],
+      ['then', ...(reach || folds ? [['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', ['call', outerKernel()]]]] : []),
+        ['global.set', '$__base', ['local.get', '$save']]]],
+    ['local.get', '$save'], ['local.get', '$esave'], ['local.get', '$bsave']]), LATE)
   const restore = (save, esave, bsave, ask = null, bump = false) => {
     let gives
     if (esave == null) gives = unlessMade(ask, save, back(save))
@@ -1045,6 +1059,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const localSet = (name, value) => { const s = node(LOCAL_SET); push(s, str(name)); push(s, value); return s }
   const localTee = (name, value) => { const s = node(LOCAL_TEE); push(s, str(name)); push(s, value); return s }
 
+  // The frames to rewrite, each decided before any is written: where one enters asks which of
+  // its callees are frames (`lateEntries`).
+  const frames = []
   phase(() => { for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
     const name = text(T.a[f])
@@ -1086,6 +1103,78 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     // nothing back on any call: the rewind would only test it.
     if (asked.has(name) && !numberResult.has(name) && types.length === 1 && resultMade(f)) { report?.(name, 'result: always storage the frame made'); continue }
     if (heapless) continue
+    rewound.add(name)
+    frames.push({ f, name, rec, types, resultType, cond, bump, tails })
+  } })
+  // Where a frame may first make something of its own to give back: an allocator's call, a call
+  // of a function that allocates and gives nothing back itself, a call through a table that holds
+  // one. A callee that is a frame leaves only what an escape kept, written into memory older
+  // than its own mark: in a caller that has made nothing yet that is older than the caller's
+  // too, and nothing the caller could free (one asked for its result's age leaves what it made
+  // to its caller, and is such a place).
+  const leavesMade = (c) => info.get(c)?.allocs === true && !(rewound.has(c) && !asked.has(c) && !numberResult.has(c))
+  let tableMakes = null
+  const makesAt = (rec, id) => {
+    const op = T.op[id]
+    if (callsTable(op)) return rec.resolved ? rec.targets.some(leavesMade) : (tableMakes ??= [...table].some(leavesMade))
+    if (!callsDirect(op)) return false
+    const c = text(T.a[id])
+    return ALLOCATES.has(c) || (rec.allocCalls.has(c) && !neverReturns(c, id) && leavesMade(c))
+  }
+  // A lowering told ahead of the value it stands for: a store's receiver is noted before its
+  // operand is made (`kept.push(new Float64Array(n))` lowers the flag to `kept`, then allocates),
+  // so the frame has entered by then, as at a place. One that takes the value (`__esc_put…`)
+  // tells of a value made already: a frame that has not entered made none of its own.
+  const TELLS_MADE = new Set(['$__esc_put', '$__esc_put_elem'])
+  const notesAhead = (id) => {
+    const op = T.op[id]
+    if (op === GLOBAL_SET) return text(T.a[id]) === '$__esc' && !clearsFlag(id)
+    if (!callsDirect(op)) return false
+    const c = text(T.a[id])
+    return LOWERS.has(c) && !TELLS_MADE.has(c)
+  }
+  // A conditional frame all of whose such places stand behind a test enters there, not at its
+  // top: the statements ahead of which it saves the mark and clears the flag. A call that makes
+  // nothing then pays one test of the mark as it returns, where it saved the flag, cleared it and
+  // put it back, and the store that followed found the flag clear and lowered it again (a method
+  // moving a disk between piles, which allocates to throw and where a key names no element).
+  // Until it enters it runs as its caller's code does, in the frame around or in none: it has
+  // made nothing, what a frame it called kept was kept by an escape its caller's flag holds, and
+  // a lowering it ran told of a value older than its mark (`notesAhead` is a place for that).
+  // null, the frame entering at its top, where a place runs on every call; where one stands in a
+  // loop or under a handler, whose own protocols bracket it (a `try` holds the base it began
+  // with and its handler puts that back, a mark this frame's entry inside it would lose with the
+  // flag's reader still running); and where the function holds a protocol of its own the
+  // outermost frame's entry resets (a released loop's floor, a scope of the log).
+  const LOOP = intern('loop'), TRY_TABLE = intern('try_table'), TRY = intern('try'), EQZ = intern('i32.eqz')
+  const lateEntries = (rec) => {
+    if (rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)) return null
+    // (the parents as `guarded` fills them, before anything of the function is rewritten)
+    guarded(rec, bodyStart(rec.f))
+    const at = new Set()
+    let late = true
+    eachBody(rec.f, (id) => {
+      if (!late) return false
+      if (!makesAt(rec, id) && !notesAhead(id)) return
+      // the statement the place stands in, and no loop or handler around it
+      let top = NONE
+      for (let n = id; ; n = up[n]) {
+        const p = n < up.length ? up[n] : -2
+        if (p === -2) { late = false; return false }
+        if (top === NONE && (p === NONE || SEQUENCE.has(T.op[p]))) top = n
+        if (p === NONE) break
+        const op = T.op[p]
+        if (op === LOOP || op === TRY_TABLE || op === TRY) { late = false; return false }
+      }
+      if (!guarded(rec, top)) { late = false; return false }
+      at.add(top)
+    })
+    return late && at.size > 0 ? at : null
+  }
+  phase(() => { for (const frame of frames) {
+    const f = frame.f, name = frame.name, rec = frame.rec, types = frame.types, resultType = frame.resultType, cond = frame.cond, bump = frame.bump, tails = frame.tails
+    // (a test at each place and one at each return: bytes for speed, as the comparison before a release is)
+    const lateAt = cond && optimize?.rewindGuard !== false ? lateEntries(rec) : null
     // `(return_call $k args…)` → `(return (call $k args…))`: the children move
     // under a new call node, and the return wrapping below treats it like any
     // other `return X`.
@@ -1109,6 +1198,24 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     // many expressions made them (a call may yield all): the locals take them
     // last first, and yield them in order past the restore.
     const taken = () => rets.map((r) => { const s = node(LOCAL_SET); push(s, str(r)); return s }).reverse()
+    // (a frame that enters late holds no mark until it has: nothing to give back, no flag to put back)
+    const leave = () => {
+      const gives = restore(save, esave, bsave, ask, bump)
+      if (lateAt === null) return gives
+      const iff = node(IF); push(iff, localGet(save))
+      const then = push(iff, node(THEN)); for (const n of gives) push(then, n)
+      return [iff]
+    }
+    if (lateAt !== null) for (const stmt of lateAt) {
+      const parent = up[stmt] === NONE ? f : up[stmt]
+      let prev = NONE
+      for (let c = T.a[parent]; c !== stmt; c = T.next[c]) { if (c === NONE) throw new Error(`arena-rewind: ${name} enters ahead of a statement its parent does not hold`); prev = c }
+      const unentered = node(EQZ); push(unentered, localGet(save))
+      const iff = node(IF); push(iff, unentered)
+      const then = push(iff, node(THEN)), call = push(then, node(CALL)); push(call, str(lateKernel()))
+      for (const name of [bsave, esave, save]) push(push(then, node(LOCAL_SET)), str(name))
+      insertAfter(parent, prev, iff)
+    }
 
     // The last instruction (a trailing comment atom is not it).
     let last = NONE, beforeLast = NONE
@@ -1127,7 +1234,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       if (T.op[id] !== RETURN || T.a[id] === NONE) return
       if (types.length > 1) {
         for (const n of taken()) push(id, n)
-        for (const n of restore(save, esave, bsave, ask, bump)) push(id, n)
+        for (const n of leave()) push(id, n)
         for (const r of rets) push(id, localGet(r))
         return
       }
@@ -1136,7 +1243,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       push(push(block, node(RESULT)), str(resultType))
       T.next[value] = NONE
       push(block, localSet(ret, value))
-      for (const n of restore(save, esave, bsave, ask, bump)) push(block, n)
+      for (const n of leave()) push(block, n)
       for (const r of rets) push(block, localGet(r))
       T.a[id] = block
     })
@@ -1147,7 +1254,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         T.next[last] = NONE
         push(f, localSet(ret, last))
       } else for (const n of taken()) push(f, n)
-      for (const n of restore(save, esave, bsave, ask, bump)) push(f, n)
+      for (const n of leave()) push(f, n)
       for (const r of rets) push(f, localGet(r))
     }
     // Declarations and the save at the top of the body.
@@ -1155,11 +1262,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     while (T.next[at] !== NONE && isHeader(T.next[at])) at = T.next[at]
     const results = rets.map((r, i) => local(r, types[i]))
     const entry = esave == null ? [local(save, 'i32'), ...results, localSet(save, heapGet())]
-      : [local(save, 'i32'), local(esave, 'i32'), local(bsave, 'i32'), ...results, localSet(save, heapGet()), localSet(esave, escGet()),
-        ...(folds ? [handOver(esave)] : []), escSet(i32c(-1)),
-        baseEnter(save, bsave, reach || folds)]
+      : [local(save, 'i32'), local(esave, 'i32'), local(bsave, 'i32'), ...results,
+        ...(lateAt !== null ? [] : [localSet(save, heapGet()), localSet(esave, escGet()), ...(folds ? [handOver(esave)] : []), escSet(i32c(-1)), baseEnter(save, bsave, reach || folds)])]
     for (const n of entry) { insertAfter(f, at, n); at = n }
-    rewound.add(name)
     if (esave != null) { flagged.add(name); readers.add(name); report?.(name, 'kept on a call that runs an escape: ' + (conditional.get?.(name) ?? rec.tapeFlagWhy)) }
   } })
   // The flag is read by the conditional frames rewound here, through the

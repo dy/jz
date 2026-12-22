@@ -2138,3 +2138,108 @@ test('frame effects: the reset takes back a field stored again in a later round'
     }
   }
 })
+
+// A conditional frame all of whose places to make something stand behind a test enters at
+// them, not at its top (optimize/arena-rewind.js `lateEntries`): a call that makes nothing saves
+// no mark and clears no flag, and tests the mark once as it returns. A place is an allocation,
+// a call of what allocates and gives nothing back, and a lowering told ahead of its value (a
+// store's receiver is noted before its operand is made). The frame enters at its top where a
+// place runs on every call, stands in a loop or under a handler, and at the size tier.
+const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
+  const bag = { head: null, n: 0, sum: 0, last: null, items: [] }
+  let kept = [], views = []
+  // makes nothing on most calls; keeps a cell on some, a scratch array on others
+  function step(b, i) {
+    if (i % 7 === 0) { const c = new Cell(i); c.next = b.head; b.head = c; b.n++ }
+    else if (i % 5 === 0) { const t = [i, i + 1, i + 2]; b.sum += t[0] + t[2] }
+    else b.sum += i
+    return b.sum
+  }
+  // a frame it calls keeps a cell; it enters after, and stores what it makes into that cell
+  function add(b, i) { const c = new Cell(i); b.items.push(c); return b.items.length }
+  function link(b, i) {
+    const v = add(b, i), c = b.items[v - 1]
+    if (i % 3 === 0) { const d = new Cell(-i); c.next = d; b.last = c }
+    if (i % 4 === 0) { const s = [c.v, i]; b.sum += s[0] - s[1] + 1 }
+    return v
+  }
+  // the receiver is told before the value is made: the frame has entered by then
+  function note(b, i) { if (i % 2 === 0) kept.push(i % 3 === 0 ? new Cell(i) : b.head); return kept.length }
+  // a loop whose iterations are released
+  function loop(b, n) { for (let i = 0; i < n; i++) if (i % 3 === 0) { const c = new Cell(i + n); if (i % 2 === 0) { c.next = b.head; b.head = c } else b.sum += c.v } return b.sum }
+  // a place in a loop: scratch each turn, by a function that keeps a cell on some calls
+  function chain(b, n) {
+    let s = 0
+    for (let i = 0; i < n; i++) if (i % 3 === 0) { const t = new Float64Array(i % 4 + 1); t[0] = i + n; s += t[0] + t.length }
+    if (n % 5 === 0) { const c = new Cell(s); c.next = b.head; b.head = c }
+    return s
+  }
+  // a place under a handler
+  const risky = (i) => { if (i % 11 === 0) throw new Error('eleven'); return i }
+  function tried(b, i) {
+    try { if (i % 3 === 0) { const t = new Float64Array(i % 7 + 1); b.sum += t.length } b.sum += risky(i) } catch (e) { b.n += e.message.length }
+    return b.sum
+  }
+  const walk = (b) => {
+    let s = 0
+    // (a bound: a list read out of memory given back may close on itself)
+    for (let c = b.head, k = 0; c !== null && k < 100000; c = c.next, k++) s = (s * 31 + c.v) | 0
+    for (let k = 0; k < b.items.length; k++) { const c = b.items[k]; s = (s * 17 + c.v + (c.next === null ? 0 : c.next.v)) | 0 }
+    for (let k = 0; k < kept.length; k++) s = (s * 13 + (kept[k] === null ? 1 : kept[k].v)) | 0
+    return s + b.n + b.sum + (b.last === null ? 0 : b.last.next.v)
+  }
+  export let run = (n) => {
+    let s = 0
+    for (let i = 1; i <= n; i++) {
+      s = (s + step(bag, i)) | 0
+      if (i % 2 === 0) s = (s + link(bag, i)) | 0
+      if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + tried(bag, i)) | 0
+    }
+    return s + walk(bag)
+  }
+  // the receiver told with no test around it, in a function the host calls
+  export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
+  // (a second site each: a function called from one place is written into it)
+  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + tried(bag, i)`
+test('frame effects: a frame whose places all stand behind a test enters at them', () => {
+  if (onKernel()) return
+  // where a function's frame enters: 'late' at its places, 'top', or 'none' with no flag to read
+  const entries = (level) => {
+    const text = compile(LATE, { wat: true, optimize: { level, watr: false, sourceInline: false, inlineFns: false } })
+    return (name) => {
+      const f = funcWat(text, name)
+      if (!/esc_save/.test(f)) return 'none'
+      const top = /global\.set \$__esc\s*\(i32\.const -1\)/.test(f), late = /call \$__frame_late/.test(f)
+      return late && top ? 'both' : late ? 'late' : 'top'
+    }
+  }
+  for (const level of [2, 3, 'speed']) {
+    const entry = entries(level)
+    for (const name of ['step', 'link', 'note']) is(entry(name), 'late', `${name} at ${level}: every place behind a test`)
+    is(entry('add'), 'top', `add at ${level}: a place on every call`)
+    is(entry('loop'), 'top', `loop at ${level}: a loop whose iterations are released`)
+    is(entry('chain'), 'top', `chain at ${level}: a place in a loop`)
+    is(entry('tried'), 'top', `tried at ${level}: a place under a handler`)
+    is(entry('keep'), 'top', `keep at ${level}: the receiver told on every call, ahead of the value`)
+  }
+  const small = entries('size')
+  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
+  const step = funcWat(compile(LATE, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } }), 'step')
+  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(call \$__frame_late\)/.test(step), 'a place enters where the mark is not yet taken')
+  ok(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then\s*\(if\s*\(i32\.gt_u/.test(step), 'the return gives back and puts the flag back only where the frame entered')
+})
+
+test('frame effects: a frame entered late keeps what it stored and gives back the rest', () => {
+  if (onKernel()) return
+  const host = oracle(LATE)
+  const want = [host.run(3000), host.once(12), host.once(35), host.once(42), host.keep(16), host.run(700)]
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const { exports: m, memory } = jz(LATE, { optimize })
+    const got = [m.run(3000), m.once(12), m.once(35), m.once(42)]
+    const used = memory.used
+    got.push(m.keep(16))
+    ok(memory.used - used >= 16 * 8, `a view the host's call kept counts at ${optimize}`)
+    got.push(m.run(700))
+    is(got, want, `what the frames kept reads as Node's at ${optimize}`)
+  }
+})

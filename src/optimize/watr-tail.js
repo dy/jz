@@ -81,7 +81,7 @@ import { ERR, errorCodeLiteral } from '../../err-codes.js'
 // `new Array(n)` of a program it is the loop the function keeps out of its caller.
 const OUT_OF_LINE = ['$__arr_holes', '$__rem_div', '$__len_tail', '$__length_tail', '$__length.value_tail', '$__typed_idx_tail',
   '$__typed_idx_tagged_tail', '$__arr_typed_set_idx_tail', '$__arr_typed_obj_set_idx_tail', '$__typed_set_idx_tagged_tail',
-  '$__str_eq_tail', '$__rec_set_tail', '$__static_str', '$__frame_give', '$__frame_outer', '$__iter_take', '$__to_num', '$__ink_note']
+  '$__str_eq_tail', '$__rec_set_tail', '$__static_str', '$__frame_give', '$__frame_outer', '$__frame_late', '$__iter_take', '$__to_num', '$__ink_note']
 
 /**
  * Compute the watr optimizer options for a resolved jz `optimize` config (see
