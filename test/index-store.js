@@ -343,3 +343,30 @@ test('index store: a name that may hold a fraction names a property, whatever in
     for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) is([0, 1, 2].map(run(source, { optimize }).run), want, `${name} at ${optimize}`)
   }
 })
+
+// A key that is an integer wherever it is finite and that no range bounds (a floor's result in a
+// local, a parameter every call gives an integer: `piles[pile]` under `3 - from - to`), against
+// the host wherever it falls: an element, one near the length, a negative, NaN, an infinity, and
+// past the word, where 2^32 and 1e21 name properties.
+const WHOLE = `const A = [10, 20, 30]
+const P = [0, 0, 0]
+const side = (v) => v === undefined ? -1 : v !== v ? -2 : v
+const sum = (a) => side(a[0]) + side(a[1]) * 3 + side(a[2]) * 7 + side(a[3]) * 11 + side(a[5]) * 13 + side(a[-1]) * 17 + side(a[-3]) * 19 +
+  side(a[NaN]) * 23 + side(a[Infinity]) * 29 + side(a[-Infinity]) * 31 + side(a[4294967295]) * 37 + side(a[4294967296]) * 41 + side(a[1e21]) * 43 + a.length * 1000
+export let read = (x) => { const k = Math.floor(x); return side(A[k]) }
+export let store = (x, v) => { const k = Math.floor(x); const before = side(A[k]); A[k] = v; return before * 1e6 + side(A[k]) * 1e3 + sum(A) }
+const move = (n, from, to) => { if (n === 1) { P[to] += 1; P[from] -= 1 } else { const other = 3 - from - to; move(n - 1, from, other); P[to] += 2; move(n - 1, other, to) } }
+export let towers = (d, a, b) => { move(d, Math.floor(a), Math.floor(b)); return sum(P) }`
+
+test('index store: an integral key no range bounds reads and stores what the host does', () => {
+  const reads = [0, 1, 2, 2.9, 3, 5, -1, -3, -0, NaN, Infinity, -Infinity, 2 ** 31 - 1, 2 ** 31, 3e9, 4294967294, 4294967295, 2 ** 32, 1e21, -(2 ** 31), -(2 ** 31) - 1]
+  // (an index an array cannot reach throws: the test above; these name elements near the length or properties)
+  const stores = [1, -1, NaN, 4, Infinity, -3, 4294967295, 2 ** 32, 0.5, -Infinity, 1e21, 2, -0, 6]
+  const moves = [[1, 0, 1], [3, 0, 1], [4, 2, 0], [2, -1, 1], [3, 1, 5], [2, NaN, 1], [2, 0, Infinity], [3, 2 ** 32, 0], [5, 1, 2]]
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    const host = oracle(WHOLE), wasm = run(WHOLE, { optimize })
+    for (const x of reads) is(wasm.read(x), host.read(x), `read(${x}) at ${optimize}`)
+    stores.forEach((x, i) => { is(wasm.store(x, 50 + i), host.store(x, 50 + i), `store(${x}) at ${optimize}`); for (const y of reads) is(wasm.read(y), host.read(y), `read(${y}) past store(${x}) at ${optimize}`) })
+    for (const [d, a, b] of moves) is(wasm.towers(d, a, b), host.towers(d, a, b), `towers(${d}, ${a}, ${b}) at ${optimize}`)
+  }
+})
