@@ -32,7 +32,7 @@ import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
   usesDynProps, needsDynShadow, mkPtrIR, undefExpr,
-  freshId, boxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR,
+  freshId, boxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { REP_EDGE_REJECT, representationStorageWriteAction } from './representation-plan.js'
@@ -197,7 +197,7 @@ function storeArrayPayload(arrExpr, idxNode, valueExpr, persist, inBounds = fals
     if (inBounds && saved.length) body.push(...saved, ctx.abi.array.ops.store(baseG, idxG, valG))
     // (the arm that grows the array or names a property is the runtime's: a specialized loop's
     // copy leaves there, `slowElse`, optimize/specialize.js, and stores in place alone)
-    else if (!inBounds) body.push(Object.assign(['if', ['i32.lt_u', idxG, ['i32.load', ['i32.sub', baseG, ['i32.const', 8]]]],
+    else if (!inBounds) body.push(Object.assign(['if', ['i32.lt_u', idxG, lenWord(baseG)],
         ['then', ...saved, ctx.abi.array.ops.store(baseG, idxG, valG)],
         ['else', ...slow()]], { slowElse: true }))
   }
@@ -235,7 +235,6 @@ function storeFixedElement(arr, index, valueExpr, nullable) {
  *  length it must not take back). The block is the function's own and never moves. */
 function storeFilledElement(arr, index, valueExpr) {
   const base = tempI32('fb'), at = tempI32('fi')
-  const len = ['i32.sub', ['local.get', `$${base}`], ['i32.const', 8]]
   // (an array made at its built length, numeric-arrays.js builtCount: the cell's store alone)
   if (builtCount(arr) != null) return withTemp(valueExpr, t => [
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(arr))], ['i64.const', LAYOUT.OFFSET_MASK]]]],
@@ -245,8 +244,8 @@ function storeFilledElement(arr, index, valueExpr) {
     ['local.set', `$${base}`, ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(arr))], ['i64.const', LAYOUT.OFFSET_MASK]]]],
     ['local.set', `$${at}`, index],
     markElem(ctx.abi.array.ops.store(['local.get', `$${base}`], ['local.get', `$${at}`], ['local.get', `$${t}`]), arr, index),
-    ['if', ['i32.ge_u', ['local.get', `$${at}`], ['i32.load', len]],
-      ['then', ['i32.store', len, ['i32.add', ['local.get', `$${at}`], ['i32.const', 1]]]]],
+    ['if', ['i32.ge_u', ['local.get', `$${at}`], lenWord(['local.get', `$${base}`])],
+      ['then', storeLen(['local.get', `$${base}`], ['i32.add', ['local.get', `$${at}`], ['i32.const', 1]])]],
     ['local.get', `$${t}`]])
 }
 
@@ -544,7 +543,7 @@ function tryStructInlineReplaceStore(arr, idx, val) {
       : ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${boxT}`]]]],
   ]
   const inBounds = ['i32.lt_u', ['local.get', `$${cT}`],
-    ['i32.load', ['i32.sub', ['local.get', `$${bT}`], ['i32.const', 8]]]]
+    lenWord(['local.get', `$${bT}`])]
   const stores = [
     ['local.set', `$${aT}`, ['i32.add', ['local.get', `$${bT}`], ['i32.shl', ['local.get', `$${cT}`], ['i32.const', 3]]]],
     ...fields.map((v, i) => ops.store(['local.get', `$${aT}`], i, ['local.get', `$${vTs[i]}`])),

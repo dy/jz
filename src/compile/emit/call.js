@@ -13,7 +13,7 @@ import {
 } from '../../ast.js'
 import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity } from '../../ctx.js'
 import {
-  MAX_CLOSURE_ARITY, allocPtr, asF64, freshId, isBoundName, isNumericIR, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr,
+  MAX_CLOSURE_ARITY, allocPtr, asF64, freshId, isBoundName, isNumericIR, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, lenWord, capWord,
 } from '../../ir.js'
 import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -101,7 +101,7 @@ const refreshGrown = (func, argNodes) => {
     inc('__ptr_offset_fwd')
     const get = [local ? 'local.get' : 'global.get', `$${x}`], set = local ? 'local.set' : 'global.set'
     const bits = ['i64.reinterpret_f64', get], off = ['i32.wrap_i64', bits]
-    const stmt = ['if', ['i32.eq', ['i32.load', ['i32.sub', off, ['i32.const', 4]]], ['i32.const', -1]],
+    const stmt = ['if', ['i32.eq', capWord(off), ['i32.const', -1]],
       ['then', [set, `$${x}`, ['f64.reinterpret_i64', ['i64.or',
         ['i64.and', bits, ['i64.const', '0xFFFFFFFF00000000']],
         ['i64.extend_i32_u', ['call', '$__ptr_offset_fwd', off]]]]]]]
@@ -239,7 +239,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
       const callIR = typed(['block', ['result', ...func.sig.results],
         ['local.set', `$${aVal}`, asF64(buildArrayWithSpreads(combined))],
         ['local.set', `$${aOff}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${aVal}`]]]],
-        ['local.set', `$${aLen}`, ['i32.load', ['i32.sub', ['local.get', `$${aOff}`], ['i32.const', 8]]]],
+        ['local.set', `$${aLen}`, lenWord(['local.get', `$${aOff}`])],
         ['local.set', `$${rLen}`, ['select',
           ['i32.sub', ['local.get', `$${aLen}`], ['i32.const', fixedParamCount]],
           ['i32.const', 0],
@@ -280,7 +280,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
     const setup = [
       ['local.set', `$${aVal}`, asF64(buildArrayWithSpreads(combined))],
       ['local.set', `$${aOff}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${aVal}`]]]],
-      ['local.set', `$${aLen}`, ['i32.load', ['i32.sub', ['local.get', `$${aOff}`], ['i32.const', 8]]]]]
+      ['local.set', `$${aLen}`, lenWord(['local.get', `$${aOff}`])]]
     if (func.sig.results.length > 1)
       return typed(['block', ['result', 'f64'], ...setup, materializeMultiIR(callIR, func.sig.results.length, callee)], 'f64')
     return attachSigMeta(typed(['block', ['result', resultType], ...setup, callIR], resultType), func.sig)

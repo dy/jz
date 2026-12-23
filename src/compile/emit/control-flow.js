@@ -16,6 +16,7 @@ import {
   asF64, asI32, freshId, isBoundName, isGlobal, isLit, isNullish, litVal, ptrOffsetIR, readVar, temp, tempI32, tempI64, truthyIR, typed, undefExpr,
 } from '../../ir.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
+import { markHeader } from '../../ir/mem-alias.js'
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
 import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift, typedElemWidth } from '../../static.js'
 import { loopFacts, counterRefinements, testRefinements } from '../loop-model.js'
@@ -1084,7 +1085,7 @@ export const controlFlowOps = {
             ? ['select', base, ['i32.sub', ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', asF64(emit(recv))], ['i64.const', LAYOUT.OFFSET_MASK]]], ['i32.const', 8]],
               ['i32.and', ['i32.wrap_i64', ['i64.shr_u', ['i64.reinterpret_f64', asF64(emit(recv))], ['i64.const', 32]]], ['i32.const', TYPED_ELEM_VIEW_FLAG]]]
             : isView ? base : ['i32.sub', base, ['i32.const', 8]]
-          return checked(['i64.extend_i32_u', ['i32.shr_u', ['i32.load', lenAt], ['i32.const', shift]]])
+          return checked(['i64.extend_i32_u', ['i32.shr_u', markHeader(['i32.load', lenAt]), ['i32.const', shift]]])
         }
         // one guard covers the whole NEST — each level contributes its own max-iv
         // and extent conjuncts (nested recognizers need the BARE nest in the fast

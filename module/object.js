@@ -17,7 +17,7 @@
 import print from 'watr/print'
 import { enterActiveFunction, restoreActiveFunction } from '../src/compile/active-function.js'
 import { dataAlign, dataPush, dataLen, dataRecord, pushStaticSlots } from '../src/static-data.js'
-import { staticArrayPtr, typed, asF64, asI64, asI32, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, temp, tempI32, tempI64, block64, ptrTypeEq, dispatchByPtrType, allocPtr, walk, needsDynShadow, mkPtrIR, extractF64Bits, slotAddr, elemStore, freshId, undefExpr, isNullish } from '../src/ir.js'
+import { staticArrayPtr, typed, asF64, asI64, asI32, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, temp, tempI32, tempI64, block64, ptrTypeEq, dispatchByPtrType, allocPtr, walk, needsDynShadow, mkPtrIR, extractF64Bits, slotAddr, elemStore, freshId, undefExpr, isNullish, lenWord, capWord, storeLen } from '../src/ir.js'
 import { emit, storedValue, storedFieldValue, withIgnoredArgs, deps } from '../src/bridge.js'
 import { NUMBER } from '../src/summary/kind.js'
 import { valTypeOf, shapeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
@@ -1123,7 +1123,7 @@ const viewRowIR = (sid, src, sn, map, table = '__schema_view') => {
   return ['if', ['i32.and', ['i32.ne', ['global.get', `$${table}`], ['i32.const', 0]], ['i32.lt_u', ['local.get', `$${sid}`], ['global.get', `$${schemaRows()}`]]], ['then',
     ['if', ['i64.ne', at(0), ['i64.const', 0]], ['then',
       ['local.set', `$${src}`, off(0)],
-      ['local.set', `$${sn}`, ['i32.load', ['i32.sub', ['local.get', `$${src}`], ['i32.const', 8]]]],
+      ['local.set', `$${sn}`, lenWord(['local.get', `$${src}`])],
       ['local.set', `$${map}`, off(8)]]]]]
 }
 
@@ -1882,8 +1882,8 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
         ['if', ['i32.eqz', ['call', '$__is_nullish', ['local.get', `$${props}`]]],
           ['then',
             ['local.set', `$${poffG}`, ['call', '$__ptr_offset', ['local.get', `$${props}`]]],
-            ['local.set', `$${pcapG}`, ['i32.load', ['i32.sub', ['local.get', `$${poffG}`], ['i32.const', 4]]]],
-            ['local.set', `$${dnG}`, ['i32.load', ['i32.sub', ['local.get', `$${poffG}`], ['i32.const', 8]]]]]]]]
+            ['local.set', `$${pcapG}`, capWord(['local.get', `$${poffG}`])],
+            ['local.set', `$${dnG}`, lenWord(['local.get', `$${poffG}`])]]]]]
   ] : []
   const hasHeader = () => indexed == null ? ['i32.const', 1] :
     ['i32.and',
@@ -1918,7 +1918,7 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
         ['local.set', `$${src}`, ['i32.wrap_i64', ['i64.and',
           ['i64.load', ['i32.add', ['global.get', '$__schema_tbl'], ['i32.shl', ['local.get', `$${sid}`], ['i32.const', 3]]]],
           ['i64.const', LAYOUT.OFFSET_MASK]]]],
-        ['local.set', `$${sn}`, ['i32.load', ['i32.sub', ['local.get', `$${src}`], ['i32.const', 8]]]]]]]),
+        ['local.set', `$${sn}`, lenWord(['local.get', `$${src}`])]]]]),
     ...(map ? [['local.set', `$${map}`, ['i32.const', 0]], ...(dynOnly ? [] : [viewRowIR(sid, src, sn, map, viewTable)])] : []),
     // Dyn-props: heap OBJECTs carry a HASH propsPtr either at base-16
     // (populated by an init-time write, or by any write at all on an
@@ -1945,8 +1945,8 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
             // Resolve forward chain — HASH may have forwarded on grow; the raw
             // propsPtr offset would point at the forward record, not live slots.
             ['local.set', `$${poffS}`, ['call', '$__ptr_offset', ['local.get', `$${props}`]]],
-            ['local.set', `$${pcapS}`, ['i32.load', ['i32.sub', ['local.get', `$${poffS}`], ['i32.const', 4]]]],
-            ['local.set', `$${dnS}`, ['i32.load', ['i32.sub', ['local.get', `$${poffS}`], ['i32.const', 8]]]]]],
+            ['local.set', `$${pcapS}`, capWord(['local.get', `$${poffS}`])],
+            ['local.set', `$${dnS}`, lenWord(['local.get', `$${poffS}`])]]],
         ...roHit],
       ...(hasDynProps ? [['else',
         // Sidecar (init-time keys, if any) — only for genuinely heap-allocated
@@ -1966,8 +1966,8 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
             ['i32.const', PTR.HASH]],
           ['then',
             ['local.set', `$${poffS}`, ['call', '$__ptr_offset', ['local.get', `$${props}`]]],
-            ['local.set', `$${pcapS}`, ['i32.load', ['i32.sub', ['local.get', `$${poffS}`], ['i32.const', 4]]]],
-            ['local.set', `$${dnS}`, ['i32.load', ['i32.sub', ['local.get', `$${poffS}`], ['i32.const', 8]]]]]]]],
+            ['local.set', `$${pcapS}`, capWord(['local.get', `$${poffS}`])],
+            ['local.set', `$${dnS}`, lenWord(['local.get', `$${poffS}`])]]]]],
         ...roHit,
         // Global (runtime-written keys, if any) — NO heap_start gate: __dyn_set
         // routes writes on STATIC-SEGMENT receivers here too (they have no
@@ -2011,7 +2011,7 @@ function emitEnumerateObject(t, emitStaticStore, emitDynStore, ro, dynOnly = fal
       () => [...emitStaticStore(env), ['local.set', `$${o}`, ['i32.add', ['local.get', `$${o}`], ['i32.const', 1]]]],
       () => [...emitDynStore(env), ['local.set', `$${o}`, ['i32.add', ['local.get', `$${o}`], ['i32.const', 1]]]],
       (name, type) => type === 'i64' ? tempI64(name) : tempI32(name)),
-    ['i32.store', ['i32.sub', ['local.get', `$${out}`], ['i32.const', 8]], ['local.get', `$${o}`]],
+    storeLen(['local.get', `$${out}`], ['local.get', `$${o}`]),
     ...(site ? fillSite(mkPtrIR(PTR.ARRAY, 0, ['local.get', `$${out}`])) : []),
     mkPtrIR(PTR.ARRAY, 0, ['local.get', `$${out}`])]
 }

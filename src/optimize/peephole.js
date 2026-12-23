@@ -11,7 +11,7 @@
 import { simplifyCast } from 'watr/optimize'
 import { LAYOUT, FORWARDING_MASK, atomNanHex, STR_INTERN_BIT } from '../../layout.js'
 import { nanboxF64 } from '../abi/index.js'
-import { findBodyStart, isPureIR, hasExpensiveOp, f64Range, cloneIR, valueTruthyIR, numberNanIR } from '../ir.js'
+import { findBodyStart, isPureIR, hasExpensiveOp, f64Range, cloneIR, valueTruthyIR, numberNanIR, capWord } from '../ir.js'
 import { foldIntCompare, narrowI32, int32Operand, guardedInt32Operand } from '../ir/numeric.js'
 import { isLeaf, walkAst, nodeEqual } from '../ast.js'
 import { clearFlowRanges, tagFlowRanges } from './int-range.js'
@@ -249,7 +249,7 @@ export function inlinePtrOffsetFastPass(fn) {
                 ['i64.le_u', ['i64.extend_i32_u', offGet], ['global.get', '$__heap_end64']]],
               ['then',
                 ['if', ['result', 'i32'],
-                  ['i32.eq', ['i32.load', ['i32.sub', offGet, ['i32.const', 4]]], ['i32.const', -1]],
+                  ['i32.eq', capWord(offGet), ['i32.const', -1]],
                   ['then', ['call', '$__ptr_offset_fwd', offGet]],
                   ['else', offGet]]],
               ['else', offGet]]],

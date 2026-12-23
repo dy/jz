@@ -9,7 +9,7 @@
 import { ctx, inc, PTR } from '../ctx.js'
 import { typed } from './tag.js'
 import { temp, tempI32, freshId } from './locals.js'
-import { mkPtrIR, fwdOffsetIR } from './pointers.js'
+import { mkPtrIR, fwdOffsetIR, lenWord } from './pointers.js'
 import { asF64 } from './numeric.js'
 import { isPureIR } from './classify.js'
 import { UNDEF_NAN, TOMB_NAN } from './sentinels.js'
@@ -103,7 +103,7 @@ export function arrayLoop(arrExpr, bodyFn, lenLocal, ptrLocal, reverse, from, ca
   if ((!ptrLocal || refresh) && lean) inc('__ptr_offset')
   if (!ptrLocal) setup.push(resolve())
   if (!lenLocal) setup.push(
-    ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]])
+    ['local.set', `$${len}`, lenWord(['local.get', `$${ptr}`])])
   // Forward: i 0→len-1. Reverse (findLast*): i len-1→0, same elem indices.
   // Optional `from`: an i32 expression for the first index (indexOf's
   // fromIndex, already resolved against the length by the caller).
@@ -115,7 +115,7 @@ export function arrayLoop(arrExpr, bodyFn, lenLocal, ptrLocal, reverse, from, ca
       ['i64.ne', ['i64.reinterpret_f64', ['local.get', `$${item}`]], ['i64.const', TOMB_NAN]],
       ['then', ...body], ...(callbacks.onMissing ? [['else', ...callbacks.onMissing(i)]] : [])]])]
     const present = ['i32.lt_u', ['local.get', `$${i}`],
-      ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]]
+      lenWord(['local.get', `$${ptr}`])]
     if (callbacks.visitMissing) {
       const value = callbacks.dense ? elemLoad(ptr, i) : arrayValue(elemLoad(ptr, i))
       visit = [...(refresh ? [resolve()] : []), ['local.set', `$${item}`, refresh

@@ -18,7 +18,7 @@
  * @module array
  */
 
-import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR } from '../src/ir.js'
+import { throwCodeIR, numberCarrierIR, canonicalNumberIR, isNumberIR, typed, asF64, asI64, asI32, keyIndex, exactWord, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, staticArrayPtr, walk, arrayLoop, arrayValue, deferBigintBox, elemStore, throwTypeErrorIR, truthyIR, extractF64Bits, slotAddr, isLiteralStr, resolveValType, isGlobal, undefExpr, ptrTypeEq, boxedPtrTypeEq, isPureIR, freshId, isNullish, isUndef, toStrI64, fwdOffsetIR, ptrOffsetIR, cloneIR, lenWord, capWord, storeLen } from '../src/ir.js'
 import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js'
 import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
@@ -49,7 +49,7 @@ import { plannedTypedStorageCtor } from '../src/compile/typed-storage-plan.js'
 import { scanBindingUses, USE, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_KEY } from '../src/compile/analyze-scans.js'
 import { restViewRead } from '../src/compile/rest-view.js'
 import { core, hasTag, isNullable, K, NUMBER, tagOf, valOf } from '../src/summary/kind.js'
-import { markElem } from '../src/ir/mem-alias.js'
+import { markElem, markHeader } from '../src/ir/mem-alias.js'
 import { activeBoundsAssumption } from '../src/type/canonical-bounds.js'
 import { hasExternalIngress } from '../src/compile/func-exports.js'
 import { callbackLoop, hoistArrayValue, makeCallback, callbackElem, callbackArgReps, idxArg, arrArg, callbackReadsArray, sortComparator } from './array/callback.js'
@@ -108,7 +108,7 @@ function allocArray(len, cap) {
   return { local: a.local, setup: [a.init], ptr: a.ptr }
 }
 
-const arrayLenFromPtr = ptr => ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]
+const arrayLenFromPtr = ptr => lenWord(['local.get', `$${ptr}`])
 
 const needsArrayDynMove = () => (ctx.core.includes.has('__dyn_set') || ctx.core.includes.has('__dyn_set_own'))
 // Head slack exists only where a shift can make it (see arrBaseWat): a program
@@ -1369,11 +1369,11 @@ export default (ctx) => {
       if (proven) return ['block', ['result', 'f64'],
         ['local.set', `$${ix}`, index],
         ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', receiver]]],
-        ['if', ['i32.eq', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 4]]], ['i32.const', -1]],
+        ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
           ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
         inBounds ? arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)
         : ['if', ['result', 'f64'],
-          ['i32.lt_u', ['local.get', `$${ix}`], ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]],
+          ['i32.lt_u', ['local.get', `$${ix}`], lenWord(['local.get', `$${off}`])],
           ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)],
           ['else', undefExpr()]]]
       return ['block', ['result', 'f64'],
@@ -1382,10 +1382,10 @@ export default (ctx) => {
           ['i32.and', ptrTypeEq(receiver, PTR.ARRAY),
             ['i32.ge_u', ['local.tee', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', receiver]]], ['i32.const', 8]]],
           ['then',
-            ['if', ['i32.eq', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 4]]], ['i32.const', -1]],
+            ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
               ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
             ['if', ['result', 'f64'],
-              ['i32.lt_u', ['local.get', `$${ix}`], ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]],
+              ['i32.lt_u', ['local.get', `$${ix}`], lenWord(['local.get', `$${off}`])],
               ['then', arrayValue(markElem(ctx.abi.array.ops.load(['local.get', `$${off}`], ['local.get', `$${ix}`]), arr, index), holeFree)],
               ['else', undefExpr()]]],
           ['else', slow(['local.get', `$${ix}`])]]]
@@ -1575,7 +1575,7 @@ export default (ctx) => {
         // The header counts physical eight-byte cells. Keep absence boxed until
         // a projection requires an object; merely saving an OOB cursor is valid.
         const len = fixedLen != null ? ['i32.const', fixedLen]
-          : ['i32.div_u', ['i32.shl', ['i32.load', ['i32.sub', base, ['i32.const', 8]]], ['i32.const', 3]], ['i32.const', strideB]]
+          : ['i32.div_u', ['i32.shl', lenWord(base), ['i32.const', 3]], ['i32.const', strideB]]
         // A read whose absence throws (`throwAbsent`) yields the cell itself:
         // a raw cursor stores it, a boxed one boxes it as any cell.
         if (node != null && node === ctx.func.throwAbsent)
@@ -1672,7 +1672,7 @@ export default (ctx) => {
         const rd = typed(['if', ['result', 'f64'],
           ['i32.lt_u',
             ['local.tee', `$${idxI32}`, index],
-            fixedLen != null ? ['i32.const', fixedLen] : ['i32.load', ['i32.sub', arrBase(), ['i32.const', 8]]]],
+            fixedLen != null ? ['i32.const', fixedLen] : lenWord(arrBase())],
           ['then', hit],
           ['else', throwing ? throwTypeErrorIR() : undefExpr()]], 'f64')
         if (throwing && dense) rd.presentRead = true
@@ -1714,7 +1714,7 @@ export default (ctx) => {
             const at = tempI32('ai'), load = markElem(ctx.abi.array.ops.load(arrBase(), ['local.get', `$${at}`]), arr)
             const nums = dense ? ctx.summary?.at(ctx.func.current)?.elemNumsOfExpr(arr) : null
             return ['if', ['result', 'f64'],
-              ['i32.lt_u', ['local.tee', `$${at}`, keyI32], ['i32.load', ['i32.sub', arrBase(), ['i32.const', 8]]]],
+              ['i32.lt_u', ['local.tee', `$${at}`, keyI32], lenWord(arrBase())],
               ['then', numHullOf(value(load), nums ?? elemHull(arr, false), nums ? null : load)],
               ['else', undefExpr()]]
           })], 'f64')
@@ -2014,7 +2014,7 @@ export default (ctx) => {
       writeBack(body)
       if (void_) return typed(['block', ...body], 'void')
       body.push(['f64.convert_i32_s', ['i32.div_u',
-        ['i32.shl', ['i32.load', ['i32.sub', fwdOffsetIR(typed(['local.get', `$${t}`], 'f64')), ['i32.const', 8]]], ['i32.const', 3]],
+        ['i32.shl', lenWord(fwdOffsetIR(typed(['local.get', `$${t}`], 'f64'))), ['i32.const', 3]],
         ['i32.const', strideB]]])
       return typed(['block', ['result', 'f64'], ...body], 'f64')
     }
@@ -2106,13 +2106,13 @@ export default (ctx) => {
       const cold = [
         ['local.set', `$${t}`, ['call', '$__arr_room', ['i64.reinterpret_f64', ['local.get', `$${t}`]], ['i32.const', pushCells]]],
         ['local.set', `$${pushBase}`, ['call', '$__ptr_offset_fwd', rawOffset()]],
-        ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${pushBase}`], ['i32.const', 8]]]],
+        ['local.set', `$${len}`, lenWord(['local.get', `$${pushBase}`])],
         ...rebindSlot()]
       writeBack(cold)
       body.push(
         ['local.set', `$${pushBase}`, rawOffset()],
         ['local.set', `$${len}`, ['i32.wrap_i64', ['local.tee', `$${hdr}`,
-          ['i64.load', ['i32.sub', ['local.get', `$${pushBase}`], ['i32.const', 8]]]]]],
+          markHeader(['i64.load', ['i32.sub', ['local.get', `$${pushBase}`], ['i32.const', 8]]])]]],
         ['if',
           ['i64.lt_s', ['i64.shr_s', ['local.get', `$${hdr}`], ['i64.const', 32]],
             ['i64.add', ['i64.extend_i32_u', ['local.get', `$${len}`]], ['i64.const', pushCells]]],
@@ -2124,13 +2124,12 @@ export default (ctx) => {
       // alloc may have relocated the buffer.
       body.push(
         ['local.set', `$${pushBase}`, baseOf()],
-        ['local.set', `$${len}`,
-          ['i32.load', ['i32.sub', ['local.get', `$${pushBase}`], ['i32.const', 8]]]],
+        ['local.set', `$${len}`, lenWord(['local.get', `$${pushBase}`])],
       )
       if (!reserved) body.push(
         ['if',
           ['i32.lt_s',
-            ['i32.load', ['i32.sub', ['local.get', `$${pushBase}`], ['i32.const', 4]]],
+            capWord(['local.get', `$${pushBase}`]),
             ['i32.add', ['local.get', `$${len}`], ['i32.const', pushCells]]],
           ['then',
             ['local.set', `$${t}`, ['call', `$${grow}`, ['i64.reinterpret_f64', ['local.get', `$${t}`]],
@@ -2209,7 +2208,7 @@ export default (ctx) => {
     // Update length header (write directly via the offset we already hold —
     // skips __set_len's tag/forward dispatch), update source variable (pointer
     // may have changed from grow), return new length
-    body.push(['i32.store', ['i32.sub', ['local.get', `$${pushBase}`], ['i32.const', 8]], ['local.get', `$${len}`]])
+    body.push(storeLen(['local.get', `$${pushBase}`], ['local.get', `$${len}`]))
     // (a builder's binding holds the block its literal reserved: nothing to write back)
     if (!reserved && !(inlineLen && inPlace)) writeBack(body)
     if (void_) return typed(['block', ...body], 'void')
@@ -2242,9 +2241,9 @@ export default (ctx) => {
         ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]],
         ['if', ['i32.and', ['i32.ge_u', ['local.get', `$${off}`], ['i32.const', 8]],
                  ['i32.and', ['i64.le_u', ['i64.extend_i32_u', ['local.get', `$${off}`]], ['global.get', '$__heap_end64']],
-                             ['i32.eq', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 4]]], ['i32.const', -1]]]],
+                             ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]]]],
           ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
-        ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]],
+        ['local.set', `$${len}`, lenWord(['local.get', `$${off}`])],
         ['if', ['result', 'f64'], ['i32.eqz', ['local.get', `$${len}`]],
           ['then', undefExpr()],
           ['else',
@@ -2253,7 +2252,7 @@ export default (ctx) => {
             // would read the tag and chase the forward again), a durable
             // header saved first as `__set_len` saves it
             durableArrSnapNode(off, ['i64.reinterpret_f64', ['local.get', `$${t}`]], arr),
-            ['i32.store', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]], ['local.get', `$${len}`]],
+            storeLen(['local.get', `$${off}`], ['local.get', `$${len}`]),
             arrayValue(['f64.load', ['i32.add', ['local.get', `$${off}`], ['i32.shl', ['local.get', `$${len}`], ['i32.const', 3]]]])]]], 'f64')
     }
     const rawLen = ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]
@@ -2380,7 +2379,7 @@ export default (ctx) => {
     // Known ARRAY → fuse len with offset (__len would re-compute __ptr_offset + dispatch).
     const svt = typeof arr === 'string' ? lookupValType(arr) : valTypeOf(arr)
     const lenInit = svt === VAL.ARRAY
-      ? ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]]
+      ? ['local.set', `$${len}`, lenWord(['local.get', `$${off}`])]
       : ['local.set', `$${len}`, ['call', '$__len', ['i64.reinterpret_f64', va]]]
     const body = [
       recv.setup,
@@ -2432,7 +2431,7 @@ export default (ctx) => {
           ['i32.sub', ['i32.sub', ['local.get', `$${len}`], ['local.get', `$${s}`]], ['local.get', `$${cnt}`]],
           ['i32.const', 3]]],
       // update length (write directly via the offset we already hold)
-      ['i32.store', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]], ['i32.sub', ['local.get', `$${len}`], ['local.get', `$${cnt}`]]],
+      storeLen(['local.get', `$${off}`], ['i32.sub', ['local.get', `$${len}`], ['local.get', `$${cnt}`]]),
     ]
     return unread ? typed(['block', ...body], 'void') : typed(['block', ['result', 'f64'], ...body, out.ptr], 'f64')
   }
@@ -2625,7 +2624,7 @@ export default (ctx) => {
         ['local.set', `$${maxLen}`, arrayLenFromPtr(base)],
         out.init, ['local.set', `$${count}`, ['i32.const', 0]],
         ...loop,
-        ['i32.store', ['i32.sub', ['local.get', `$${out.local}`], ['i32.const', 8]], ['local.get', `$${count}`]],
+        storeLen(['local.get', `$${out.local}`], ['local.get', `$${count}`]),
         out.ptr], 'f64')
     }
     const recv = hoistArrayValue(arr)
@@ -2671,7 +2670,7 @@ export default (ctx) => {
         ['local.set', `$${maxLen}`, arrayLenFromPtr(base)],
         out.init, ['local.set', `$${count}`, ['i32.const', 0]],
         ...loop,
-        ['i32.store', ['i32.sub', ['local.get', `$${out.local}`], ['i32.const', 8]], ['local.get', `$${count}`]],
+        storeLen(['local.get', `$${out.local}`], ['local.get', `$${count}`]),
         out.ptr], 'f64')
     }
     const recv = hoistArrayValue(arr)
@@ -2694,7 +2693,7 @@ export default (ctx) => {
       ['local.set', `$${count}`, ['i32.const', 0]],
       ...loop,
       // Patch actual length into header (data start - 8).
-      ['i32.store', ['i32.sub', ['local.get', `$${out.local}`], ['i32.const', 8]], ['local.get', `$${count}`]],
+      storeLen(['local.get', `$${out.local}`], ['local.get', `$${count}`]),
       out.ptr], 'f64')
   }
 
@@ -2893,7 +2892,7 @@ export default (ctx) => {
       ['local.set', `$${arrTmp}`, value],
       ['local.set', `$${base}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${arrTmp}`]]]],
       made ? ['nop'] : durableArrSnapNode(base, ['i64.reinterpret_f64', ['local.get', `$${arrTmp}`]]),
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${base}`], ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(['local.get', `$${base}`])],
       ['local.set', `$${i}`, ['i32.const', 0]],
       ['local.set', `$${j}`, ['i32.sub', ['local.get', `$${len}`], ['i32.const', 1]]],
       ['block', exit,
@@ -2969,7 +2968,7 @@ export default (ctx) => {
       cmpSetup,
       ['local.set', `$${arrTmp}`, value],
       ['local.set', `$${base}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', get(arrTmp)]]],
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', get(base), ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(get(base))],
       ['if', ['i32.gt_s', get(len), ['i32.const', 1]], ['then',
         ...scratch.take,
         ['local.set', `$${tmp}`, ['i32.add', get(buf), ['i32.shl', get(len), ['i32.const', shift]]]],
@@ -3018,7 +3017,7 @@ export default (ctx) => {
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${c}`, typed(['call', '$' + copy, asI64(emit(arr))], 'f64')],
       ['local.set', `$${base}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${c}`]]]],
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${base}`], ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(['local.get', `$${base}`])],
       // ToIntegerOrInfinity position arg (23.1.3.42 step 3) through positionArgs:
       // a string converts, a BigInt throws, ±Infinity saturates so the range
       // check below throws instead of wrapping to a valid negative index.
@@ -3123,7 +3122,7 @@ export default (ctx) => {
       ['local.set', `$${value}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(['local.get', `$${ptr}`])],
       ...from.setup,
       ['local.set', `$${result}`, ['i32.const', -1]],
       ['block', exit, ...loop],
@@ -3172,7 +3171,7 @@ export default (ctx) => {
       ['local.set', `$${vv}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(['local.get', `$${ptr}`])],
       ...from.setup,
       ['local.set', `$${result}`, ['i32.const', 0]],
       ['block', exit, ...loop],
@@ -3200,7 +3199,7 @@ export default (ctx) => {
       ['local.set', `$${value}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(['local.get', `$${ptr}`])],
       ...from.setup,
       ['local.set', `$${result}`, ['i32.const', -1]],
       ['block', exit, ...loop],
@@ -3260,7 +3259,7 @@ export default (ctx) => {
       recv.setup,
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
-      ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],
+      ['local.set', `$${len}`, lenWord(['local.get', `$${ptr}`])],
       ['local.set', `$${s}`, rawStart],
       ['if', ['i32.lt_s', ['local.get', `$${s}`], ['i32.const', 0]],
         ['then', ['local.set', `$${s}`, ['i32.add', ['local.get', `$${s}`], ['local.get', `$${len}`]]]]],

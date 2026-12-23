@@ -22,7 +22,7 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, isPlanTaggedBigint, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, isPlanTaggedBigint, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
 import { emit, emitReference, emitIdentitySafe, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf, shapeOf, hasAmbiguousBoolMerge } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey } from '../src/ast.js'
@@ -56,7 +56,7 @@ import { hasTag, isNullable, onlyMissing, K, NUMBER, tagOf as summaryTagOf, core
 import { unbounded, unboundedPresent } from '../src/summary/contract.js'
 import { kindInBounds } from '../src/type/canonical-bounds.js'
 import { sidecarOverride } from '../src/compile/emit/own-method.js'
-import { markField, markHeader } from '../src/ir/mem-alias.js'
+import { markField } from '../src/ir/mem-alias.js'
 
 const NAN_BITS = nanPrefixHex()
 // The RangeError of an allocation linear memory cannot hold: the code goes to
@@ -2011,7 +2011,7 @@ export default (ctx) => {
     }
     if (vt === VAL.ARRAY) {
       const off = ptrOffsetIR(va, vt)
-      return typed(['f64.convert_i32_s', ['i32.load', ['i32.sub', off, ['i32.const', 8]]]], 'f64')
+      return typed(['f64.convert_i32_s', lenWord(off)], 'f64')
     }
     // Set/Map have no .length in JS — their count is `.size`. (The former
     // shared-layout __len shortcut returned the entry count here.)
@@ -2059,9 +2059,9 @@ export default (ctx) => {
         ['i32.and', ptrTypeEq(['local.get', `$${t}`], PTR.ARRAY),
           ['i32.ge_u', ['local.tee', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]], ['i32.const', 8]]],
         ['then',
-          ['if', ['i32.eq', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 4]]], ['i32.const', -1]],
+          ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
             ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
-          ['f64.convert_i32_s', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]]]]],
+          ['f64.convert_i32_s', lenWord(['local.get', `$${off}`])]],
         ['else', ['call', `$${helper}`, ['i64.reinterpret_f64', ['local.get', `$${t}`]]]]]], 'f64')
     const node = arm('__length.value')
     // A numeric consumer (src/ir/coerce.js toNumF64) takes the same arms
@@ -3260,7 +3260,7 @@ export default (ctx) => {
           if (isView && ctx.features.resizable) inc('__view_bytes')
           const byteLen = isView
             ? ctx.features.resizable ? ['call', '$__view_bytes', off] : ['i32.load', off]
-            : ['i32.load', ['i32.sub', off, ['i32.const', 8]]]
+            : lenWord(off)
           const lenI32 = shift === 0
             ? typed(byteLen, 'i32')
             : typed(['i32.shr_u', byteLen, ['i32.const', shift]], 'i32')
@@ -3277,7 +3277,7 @@ export default (ctx) => {
       const inlSid = inlineArraySid(obj)
       const inlU = inlSid == null ? inlineArrayUnion(obj) : null
       if (inlSid != null || inlU != null) {
-        const physLen = markHeader(['i32.load', ['i32.sub', arrayBaseIR(obj), ['i32.const', 8]]])
+        const physLen = lenWord(arrayBaseIR(obj))
         // Union arrays are BYTE-STRIDE (stride·4 B/record, header len in
         // physical 8-byte cells): logical = ⌊len·8 / strideB⌋ — exact for
         // every stride ≥ 2 (ceil(n·s/8)·8 < (n+1)·s always holds there).
@@ -3303,7 +3303,7 @@ export default (ctx) => {
       // A never-relocated or own-name-current array binding reads its header
       // off the raw offset (no forwarding follow).
       if (vt === VAL.ARRAY && typeof obj === 'string' && liveArrayBinding(obj))
-        return typed(['f64.convert_i32_s', markHeader(['i32.load', ['i32.sub', arrayBaseIR(obj), ['i32.const', 8]]])], 'f64')
+        return typed(['f64.convert_i32_s', lenWord(arrayBaseIR(obj))], 'f64')
       // A typed array whose element kind the plan knows, whatever the receiver
       // expression (`c.b.length` of a field): the byte length's word, shifted.
       if (vt === VAL.TYPED || vt == null) { const n = ctx.core.emit['__typed_len']?.(obj); if (n) return n }

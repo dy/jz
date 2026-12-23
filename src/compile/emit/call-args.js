@@ -13,7 +13,7 @@ import { demandHostReceiver } from '../func-exports.js'
 import { INTRINSIC_ARITY, INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
 import { storedValue } from '../../bridge.js'
 import {
-  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, block64, deferBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, materializeDeferredBigint, multiCount, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, walk,
+  TOMB_NAN, throwTypeErrorIR, allocPtr, asF64, block64, deferBigintBox, dispatchByPtrType, flat, freshId, isNumericIR, isPureIR, materializeDeferredBigint, multiCount, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, typed, undefExpr, walk, lenWord,
 } from '../../ir.js'
 import { valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
@@ -413,7 +413,7 @@ function emitArraySpreadMutation(objArg, parsed, method) {
   // Old length: inline as `i32.load (off-8)` if obj is known ARRAY (matches .push handler).
   if (objIsArr) {
     ir.push(['local.set', `$${ol}`,
-      ['i32.load', ['i32.sub', ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${o}`]]], ['i32.const', 8]]]])
+      lenWord(['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${o}`]]])])
   } else {
     ir.push(['local.set', `$${ol}`, ['call', '$__len', ['i64.reinterpret_f64', ['local.get', `$${o}`]]]])
   }

@@ -13,7 +13,7 @@ import { T, ACCESSOR_GET, isLeaf, isReassigned, argList } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
 import { LAYOUT, PTR, ctx, emitArity, err, strictCode, inc, setLinkDemand, warnDeopt, holds, exprText } from '../../ctx.js'
 import {
-  BOXED_MUTATORS, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, cloneIR, deferBigintBox, dispatchByPtrType, freshId, isBoolAtom, isGlobal, isNullish, isNumberIR, materializeDeferredBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, throwTypeErrorIR, typed, undefExpr, usesDynProps,
+  BOXED_MUTATORS, TRUE_NAN, UNDEF_NAN, allocPtr, asF64, asI32, asI64, block64, boolBoxIR, cloneIR, deferBigintBox, dispatchByPtrType, freshId, isBoolAtom, isGlobal, isNullish, isNumberIR, materializeDeferredBigint, ptrOffsetIR, ptrTypeEq, reconstructArgsWithSpreads, temp, tempI32, throwTypeErrorIR, typed, undefExpr, usesDynProps, lenWord, storeLen,
 } from '../../ir.js'
 import { censusMaybeUndefined, valTypeOf } from '../../kind.js'
 import { hostResultAs, methodValType } from '../../kind-traits.js'
@@ -179,11 +179,11 @@ function trySpliceInsert(callee, obj, method, parsed) {
       const toIndex = (f64) => { const t = temp('spv'); return ['block', ['result', 'i32'], ['local.set', `$${t}`, f64],
         ['i32.trunc_sat_f64_s', ['if', ['result', 'f64'], ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]], ['then', ['local.get', `$${t}`]],
           ['else', ['call', '$__to_num', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]]]]] }
-      const recvLen = ['i32.load', ['i32.sub', ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${recv}`]]], ['i32.const', 8]]]
+      const recvLen = lenWord(['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${recv}`]]])
       return typed(['block', ['result', 'f64'],
         ['local.set', `$${recv}`, asF64(emit(obj))],
         ['local.set', `$${args}`, asF64(buildArrayWithSpreads(combined))],
-        ['local.set', `$${n}`, ['i32.load', ['i32.sub', ['local.tee', `$${off}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${args}`]]]], ['i32.const', 8]]]],
+        ['local.set', `$${n}`, lenWord(['local.tee', `$${off}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', ['local.get', `$${args}`]]]])],
         ['local.set', `$${start}`, ['if', ['result', 'i32'], ['i32.eqz', ['local.get', `$${n}`]], ['then', ['i32.const', 0]], ['else', toIndex(arg(0))]]],
         ['if', ['i32.lt_s', ['local.get', `$${start}`], ['i32.const', 0]],
           ['then', ['local.set', `$${start}`, ['i32.add', ['local.get', `$${start}`], recvLen]],
@@ -199,8 +199,8 @@ function trySpliceInsert(callee, obj, method, parsed) {
         ['if', ['i32.gt_s', ['local.get', `$${n}`], ['i32.const', 2]],
           ['then',
             ['memory.copy', ['local.get', `$${off}`], ['i32.add', ['local.get', `$${off}`], ['i32.const', 16]], ['i32.shl', ['i32.sub', ['local.get', `$${n}`], ['i32.const', 2]], ['i32.const', 3]]],
-            ['i32.store', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]], ['i32.sub', ['local.get', `$${n}`], ['i32.const', 2]]]],
-          ['else', ['i32.store', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 8]], ['i32.const', 0]]]],
+            storeLen(['local.get', `$${off}`], ['i32.sub', ['local.get', `$${n}`], ['i32.const', 2]])],
+          ['else', storeLen(['local.get', `$${off}`], ['i32.const', 0])]],
         ['call', '$__arr_splice', ['i64.reinterpret_f64', ['local.get', `$${recv}`]], ['local.get', `$${start}`], ['local.get', `$${count}`], ['i64.reinterpret_f64', ['local.get', `$${args}`]]]], 'f64')
     }
     if (inserts.length) {

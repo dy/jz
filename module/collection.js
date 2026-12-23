@@ -20,7 +20,7 @@
 
 import print from 'watr/print'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
-import { ptrOffsetIR, staticArrayPtr, throwCodeIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr } from '../src/ir.js'
+import { ptrOffsetIR, staticArrayPtr, throwCodeIR, throwTypeErrorIR, typed, asF64, asI64, asI32, UNDEF_NAN, TOMB_NAN, temp, tempI32, tempI64, allocPtr, walk, mkPtrIR, ptrTypeEq, boxedPtrTypeEq, elemStore, arrayValue, elemLoad, boolBoxIR, freshId, callWithArgs, numberNanIR, undefExpr, lenWord, capWord } from '../src/ir.js'
 import { emit, deps, call, general, storedValue, withIgnoredArgs } from '../src/bridge.js'
 import { valTypeOf } from '../src/kind.js'
 import { NUMBER, K as KIND, hasTag, tagOf, core } from '../src/summary/kind.js'
@@ -838,7 +838,7 @@ export default (ctx) => {
 
   // `.size` on a PROVEN Set/Map: entry count at off-8.
   const sizeLen = (vt) => (expr) => typed(['f64.convert_i32_s',
-    ['i32.load', ['i32.sub', ptrOffsetIR(asF64(emit(expr)), vt), ['i32.const', 8]]]], 'f64')
+    lenWord(ptrOffsetIR(asF64(emit(expr)), vt))], 'f64')
   registerGetter(`.${VAL.SET}:size`, sizeLen(VAL.SET))
   registerGetter(`.${VAL.MAP}:size`, sizeLen(VAL.MAP))
   // `.size` on an unproven receiver: in JS only Set/Map expose an entry count —
@@ -956,12 +956,12 @@ export default (ctx) => {
   // table's stub hops once inline (collection/upsert.js liveTable), a longer
   // chain through the cold loop.
   const tableOf = (recv, off) => {
-    const at = ['local.get', `$${off}`], stub = () => ['i32.eq', ['i32.load', ['i32.sub', at, ['i32.const', 4]]], ['i32.const', -1]]
+    const at = ['local.get', `$${off}`], stub = () => ['i32.eq', capWord(at), ['i32.const', -1]]
     const chase = ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', at]]
     return [
       ['local.set', `$${off}`, ['i32.wrap_i64', ['i64.reinterpret_f64', recv]]],
       ['if', stub(), ['then',
-        ['local.set', `$${off}`, ['i32.load', ['i32.sub', at, ['i32.const', 8]]]],
+        ['local.set', `$${off}`, lenWord(at)],
         ['if', stub(), ['then', chase]]]]]
   }
   ctx.core.emit['__coll_start'] = (src, id) => {
@@ -990,8 +990,8 @@ export default (ctx) => {
     const entry = (i) => ['i32.add', g(c.off), ['i32.mul', i, ['i32.const', E]]]
     return typed(['block', label, ['result', 'i32'],
       ...tableOf(recv, c.off),
-      ['local.set', `$${c.used}`, ['i32.load', ['i32.sub', ['i32.add', g(c.off),
-        ['i32.mul', ['i32.load', ['i32.sub', g(c.off), ['i32.const', 4]]], ['i32.const', ordStride(E)]]], ['i32.const', 4]]]],
+      ['local.set', `$${c.used}`, capWord(['i32.add', g(c.off),
+        ['i32.mul', capWord(g(c.off)), ['i32.const', ordStride(E)]]])],
       ['if', ['i32.and', ['i32.ne', g(c.i), ['i32.const', 0]],
           ['i32.or', ['i32.gt_u', g(c.i), g(c.used)],
             ['i32.ne', ['i32.load', 'offset=4', entry(['i32.sub', g(c.i), ['i32.const', 1]])], g(c.s)]]],

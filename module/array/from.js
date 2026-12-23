@@ -9,7 +9,7 @@
  *
  * @module array/from
  */
-import { typed, asF64, asI64, temp, tempI32, allocPtr, walk, elemStore, resolveValType, ptrTypeEq, freshId, throwTypeErrorIR, cloneIR } from '../../src/ir.js'
+import { typed, asF64, asI64, temp, tempI32, allocPtr, walk, elemStore, resolveValType, ptrTypeEq, freshId, throwTypeErrorIR, cloneIR, storeLen } from '../../src/ir.js'
 import { emit } from '../../src/bridge.js'
 import { valTypeOf } from '../../src/kind.js'
 import { staticPropertyKey } from '../../src/static.js'
@@ -150,7 +150,7 @@ export const arrayFromEmit = (src, mapFn, thisArg) => {
         ['local.set', `$${i}`, ['i32.add', ['local.get', `$${i}`], ['i32.const', 1]]],
         ['local.set', `$${pos}`, ['i32.add', ['local.get', `$${pos}`], ['select', ['i32.const', 2], ['i32.const', 1], ['i32.gt_u', ['local.get', `$${cp}`], ['i32.const', 65535]]]]],
         ['br', `$loop${id}`]]],
-      ['i32.store', ['i32.sub', ['local.get', `$${out.local}`], ['i32.const', 8]], ['local.get', `$${i}`]],
+      storeLen(['local.get', `$${out.local}`], ['local.get', `$${i}`]),
       out.ptr], 'f64')
   }
 
@@ -195,7 +195,7 @@ export const arrayFromEmit = (src, mapFn, thisArg) => {
           : [elemStore(out.local, i, value)])]),
       // (a source the mapper shrank: the result ends where the walk did)
       ...(live ? [['if', ['i32.lt_s', ['local.get', `$${i}`], ['local.get', `$${len}`]],
-        ['then', ['i32.store', ['i32.sub', ['local.get', `$${out.local}`], ['i32.const', 8]], ['local.get', `$${i}`]]]],
+        ['then', storeLen(['local.get', `$${out.local}`], ['local.get', `$${i}`])]],
         typed(['local.get', `$${r}`], 'f64')] : [out.ptr])], 'f64')
   }
 

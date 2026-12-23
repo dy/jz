@@ -9,7 +9,7 @@
  */
 import { LAYOUT } from '../../layout.js'
 import { VAL } from '../reps.js'
-import { findBodyStart, shareFacts, cloneIR, localsWritten } from '../ir.js'
+import { findBodyStart, shareFacts, cloneIR, localsWritten, lenWord } from '../ir.js'
 import { walkAst } from '../ast.js'
 import { linear, memop, keyOf } from './address.js'
 import { readExit, readStep } from './vectorize/addr-model.js'
@@ -188,7 +188,7 @@ export function hoistGlobalPtrOffset(fn, stablePtrGlobals, fx) {
       // safe for zero-trip loops; the original receiver check still throws
       // if the program actually reaches a read or write through it.
       snaps.push(['local.set', len, ['if', ['result', 'i32'], ['local.get', name],
-        ['then', ['i32.load', ['i32.sub', ['local.get', name], ['i32.const', 8]]]],
+        ['then', lenWord(['local.get', name])],
         ['else', ['i32.const', 0]]]])
     }
   }

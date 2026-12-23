@@ -16,6 +16,7 @@ import { VAL } from '../reps.js'
 import { ptrBoxPrefixBigInt, ptrBits, i64Hex } from '../../layout.js'
 import { typed } from './tag.js'
 import { tempI32 } from './locals.js'
+import { markHeader } from './mem-alias.js'
 
 /** Build f64 NaN-boxed pointer IR from an i32 offset node of known kind.
  *  `aux` is the 15-bit secondary tag (schema ID for OBJECT, element type for TYPED, etc.).
@@ -142,6 +143,13 @@ export function ptrOffsetIR(valIR, valType) {
   return ['call', '$__ptr_offset', ['i64.reinterpret_f64', valIR]]
 }
 
+/** The words of a container's header, below its data at `base`: its length or size at -8 (a typed
+ *  array's in bytes; the new offset of one that moved), `storeLen` its store, and its capacity at -4,
+ *  -1 once it moved. Marked a header's (ir/mem-alias.js), which no store of an element or a field changes. */
+export const lenWord = (base) => markHeader(['i32.load', ['i32.sub', base, ['i32.const', 8]]])
+export const capWord = (base) => markHeader(['i32.load', ['i32.sub', base, ['i32.const', 4]]])
+export const storeLen = (base, len) => markHeader(['i32.store', ['i32.sub', base, ['i32.const', 8]], len])
+
 /** Data offset of a growable container (ARRAY/SET/MAP/HASH) known present:
  *  the payload offset with one forwarding hop inline (growth leaves `cap =
  *  -1` at -4 and the new offset at -8); a longer chain stays outlined in
@@ -157,13 +165,13 @@ export function fwdOffsetIR(valIR) {
   // (optimize/licm.js) where a block with its own set would stay put.
   const leaf = variableRead(valIR)
   if (leaf) return typed(['if', ['result', 'i32'],
-    ['i32.eq', ['i32.load', ['i32.sub', raw, ['i32.const', 4]]], ['i32.const', -1]],
+    ['i32.eq', capWord(raw), ['i32.const', -1]],
     ['then', ['call', '$__ptr_offset_fwd', raw]],
     ['else', raw]], 'i32')
   const off = tempI32('fo')
   return typed(['block', ['result', 'i32'],
     ['local.set', `$${off}`, raw],
-    ['if', ['i32.eq', ['i32.load', ['i32.sub', ['local.get', `$${off}`], ['i32.const', 4]]], ['i32.const', -1]],
+    ['if', ['i32.eq', capWord(['local.get', `$${off}`]), ['i32.const', -1]],
       ['then', ['local.set', `$${off}`, ['call', '$__ptr_offset_fwd', ['local.get', `$${off}`]]]]],
     ['local.get', `$${off}`]], 'i32')
 }

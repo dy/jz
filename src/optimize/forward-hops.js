@@ -55,7 +55,7 @@
  * @module optimize/forward-hops
  */
 import { walkAst, nodeEqual } from '../ast.js'
-import { findBodyStart, nextLocalId } from '../ir.js'
+import { findBodyStart, nextLocalId, capWord } from '../ir.js'
 import { LAYOUT } from '../../layout.js'
 import { linear } from './address.js'
 
@@ -251,7 +251,7 @@ export function hoistForwardHops(fn, fx, globalTypes = null) {
   // without the guards).
   const present = fn.presentArrays ?? null
   const enter = (root) => {
-    const hop = ['if', ['result', 'i32'], ['i32.eq', ['i32.load', ['i32.sub', raw(root), ['i32.const', 4]]], ['i32.const', -1]],
+    const hop = ['if', ['result', 'i32'], ['i32.eq', capWord(raw(root)), ['i32.const', -1]],
       ['then', resolve(root)], ['else', raw(root)]]
     return present?.has(root) ? hop : ['if', ['result', 'i32'],
       ['i32.and', ['i32.ge_u', raw(root), ['i32.const', 8]], ['i64.le_u', ['i64.extend_i32_u', raw(root)], ['global.get', '$__heap_end64']]],

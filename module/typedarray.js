@@ -17,7 +17,7 @@ import print from 'watr/print'
  * @module typed
  */
 
-import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
+import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { markTyped, markHeader } from '../src/ir/mem-alias.js'
@@ -516,7 +516,7 @@ export default (ctx) => {
         ['local.set', `$${src}`, asF64(emit(buf))],
         ['local.set', `$${parentOff}`, ptrOffsetIR(['local.get', `$${src}`], typeof buf === 'string' ? lookupValType(buf) : valTypeOf(buf))]]),
       ...(at ? [['local.set', `$${at}`, off == null ? ['i32.const', 0] : asI32(emit(off))],
-        ['local.set', `$${byteLen}`, ['i32.sub', ['i32.load', ['i32.sub', ['local.get', `$${parentOff}`], ['i32.const', 8]]], ['local.get', `$${at}`]]]]
+        ['local.set', `$${byteLen}`, ['i32.sub', lenWord(['local.get', `$${parentOff}`]), ['local.get', `$${at}`]]]]
         : [['local.set', `$${byteLen}`, bytes(asI32(emit(len)))]]),
       ['local.set', `$${dst}`, ['call', '$__alloc', ['i32.const', 16]]],
       ['i32.store', ['local.get', `$${dst}`], ['local.get', `$${byteLen}`]],
@@ -1573,7 +1573,7 @@ export default (ctx) => {
         ['local.set', `$${s}`, srcIR],
         ...callbackSetup(cb),
         ['local.set', `$${list}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', listIR]]],
-        ['local.set', `$${n}`, ['i32.load', ['i32.sub', ['local.get', `$${list}`], ['i32.const', 8]]]],
+        ['local.set', `$${n}`, lenWord(['local.get', `$${list}`])],
         out.init,
         ...walk(i, ['local.get', `$${n}`], [elemStoreIR(fl, dst, mapped)]),
         out.ptr], 'f64')
@@ -1860,7 +1860,7 @@ export default (ctx) => {
     inc('__view_bytes')
     return isView ? ['call', '$__view_bytes', typedBase(objIR)]
       : anyView(objIR, (base, view) => ['if', ['result', 'i32'], view(),
-        ['then', ['call', '$__view_bytes', base()]], ['else', markHeader(['i32.load', ['i32.sub', base(), ['i32.const', 8]]])]])
+        ['then', ['call', '$__view_bytes', base()]], ['else', lenWord(base())]])
   }
 
   // A typed array's length where its element kind is known (resolveElem: a
@@ -3817,8 +3817,8 @@ export default (ctx) => {
             ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]]),
         // Patch byte-count header exactly like the static path below — __alloc_hdr_n
         // wrote the worst-case srcLen; the true passed count is only known now.
-        ['i32.store', ['i32.sub', ['local.get', `$${dstOff}`], ['i32.const', 8]],
-          ['i32.shl', ['local.get', `$${count}`], ['local.get', `$${shift}`]]],
+        storeLen(['local.get', `$${dstOff}`],
+          ['i32.shl', ['local.get', `$${count}`], ['local.get', `$${shift}`]]),
         ['local.get', `$${dstLoc}`]], 'f64')
     }
     const { et, isView } = r
@@ -3853,8 +3853,8 @@ export default (ctx) => {
           ['local.set', `$${count}`, ['i32.add', ['local.get', `$${count}`], ['i32.const', 1]]]]]]),
       // Patch byte-count header — __len reads from -8 then __typed_shift's by
       // the typed-elem stride, so we store `count * stride` bytes here.
-      ['i32.store', ['i32.sub', ['local.get', `$${dst.local}`], ['i32.const', 8]],
-        ['i32.shl', ['local.get', `$${count}`], ['i32.const', SHIFT[et]]]],
+      storeLen(['local.get', `$${dst.local}`],
+        ['i32.shl', ['local.get', `$${count}`], ['i32.const', SHIFT[et]]]),
       dst.ptr], 'f64')
   }
 
