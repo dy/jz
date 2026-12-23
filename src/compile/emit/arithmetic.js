@@ -468,6 +468,13 @@ export const arithmeticOps = {
     const missA = kindA === VAL.STRING && stringMayMiss(a), missB = kindB === VAL.STRING && stringMayMiss(b)
     const vtA = missA && !(kindB === VAL.STRING && !missB) ? null : kindA
     const vtB = missB && !(kindA === VAL.STRING && !missA) ? null : kindB
+    // So does an array, or an object, that may be missing: beside no value that joins as text
+    // and is there the sum is the runtime's (`rows[i] + 1` past the end is NaN).
+    const heapA = kindA === VAL.OBJECT || STRINGISH_KINDS.has(kindA), heapB = kindB === VAL.OBJECT || STRINGISH_KINDS.has(kindB)
+    if (heapA || heapB) {
+      const textA = heapA ? !stringMayMiss(a) : kindA === VAL.STRING && !missA, textB = heapB ? !stringMayMiss(b) : kindB === VAL.STRING && !missB
+      if (!textA && !textB) return genericAdd(a, b, true)
+    }
     // mayBeUndefined join (Slice 3, .work/archive/todo.md §deletion-sweep
     // §4 — the "NEWLY added" `+` STRING-concat gap): a STRING claim whose only
     // proof is a maybeUndefined-flagged dict/Map census read (or a bare name

@@ -944,16 +944,7 @@ const cmpOp = (i32op, f64op, fn) => (a, b) => {
   if (vta === VAL.STRING && vtb === VAL.STRING) {
     return typed([`i32.${i32op}`, stringOps(a).cmp(asF64(va), asF64(vb), ctx), ['i32.const', 0]], 'i32')
   }
-  if (vta === VAL.DATE || vtb === VAL.DATE) {
-    const dateNum = (node, v, vt) => {
-      if (vt !== VAL.DATE) return toNumF64(node, v)
-      const ptr = v.ptrKind === VAL.DATE
-        ? v
-        : ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(v)]]
-      return typed(['f64.load', ptr], 'f64')
-    }
-    return typed([`f64.${f64op}`, dateNum(a, va, vta), dateNum(b, vb, vtb)], 'i32')
-  }
+  if (vta === VAL.DATE || vtb === VAL.DATE) return typed([`f64.${f64op}`, toNumF64(a, va), toNumF64(b, vb)], 'i32')
   // A numeric partner rules out lexicographic comparison. Coercion belongs
   // to the value contract, regardless of whether it came from a parameter,
   // call, or property read. toNumF64 already elides proven numeric carriers.

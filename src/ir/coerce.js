@@ -79,15 +79,16 @@ export const cloneIR = (n) => {
 /** ToNumber for a runtime value that may carry a nullish sentinel: null→+0, undefined→NaN,
  *  anything else → itself. `valIR` must be side-effect-free (a local read) — it is duplicated,
  *  so each occurrence gets a fresh clone. Used for bindings flagged in ctx.func.maybeNullish;
- *  a real number isn't either sentinel, so it falls through the `else` unchanged. */
-export const coerceNullishToNum = (valIR) => typed(
+ *  a real number isn't either sentinel, so it falls through the `else` unchanged (`there`: what
+ *  a value that is no nullish converts to, itself unless said). */
+export const coerceNullishToNum = (valIR, there = cloneIR(valIR)) => typed(
   ['if', ['result', 'f64'],
     ['i64.eq', ['i64.reinterpret_f64', cloneIR(valIR)], ['i64.const', NULL_NAN]],
     ['then', ['f64.const', 0]],
     ['else', ['if', ['result', 'f64'],
       ['i64.eq', ['i64.reinterpret_f64', cloneIR(valIR)], ['i64.const', UNDEF_NAN]],
       ['then', ['f64.const', 'nan']],
-      ['else', cloneIR(valIR)]]]],
+      ['else', there]]]],
   'f64')
 
 // Runtime helpers whose result is a number whatever they read.
@@ -244,6 +245,23 @@ const coerceNullishToStr = (valIR, nullable = false) => {
     'i64')
 }
 
+// ToNumber of a Date or an object that is there: a Date no conversion of the program's
+// answers for is its time. An OBJECT operand coerces through the `OrdinaryToPrimitive`
+// method chain [valueOf, toString] (number hint): `valueOf` is tried first, and when it
+// yields a non-primitive `toString` is tried; if both yield non-primitives a TypeError
+// is thrown. The chosen primitive still flows through `__to_num` so a string return
+// ("−7") is parsed. An abrupt completion (throwing method) propagates through the
+// closure call.
+const heapToNum = (vt, v) => {
+  if (vt === VAL.DATE && !ctx.funcs.runtimeRoots.has(TO_PRIMITIVE.number))
+    return typed(['f64.load', v.ptrKind === VAL.DATE ? v : ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(v)]]], 'f64')
+  // A user conversion can return any primitive, including BigInt or an
+  // undefined/boolean atom. Module presence is not a numeric proof.
+  ctx.module.include('number')
+  inc('__to_num')
+  return typed(['call', '$__to_num', objectToPrimitive(v, 'number')], 'f64')
+}
+
 /** Coerce an emitted IR value to a plain f64 Number per JS `ToNumber`.
  *  Skips coercion when static type proves the value is already numeric
  *  (i32 node, compile-time literal, known VAL.NUMBER). BigInt is rejected.
@@ -397,27 +415,11 @@ export function toNumF64(node, v, word = false) {
       return word ? asF64(asStored(v)) : cellAsNumber(node, v) || missToNaN(v)
     return asF64(v)
   }
-  if (vt === VAL.DATE && !ctx.funcs.runtimeRoots.has(TO_PRIMITIVE.number)) {
-    const ptr = v.ptrKind === VAL.DATE
-      ? v
-      : ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(v)]]
-    return typed(['f64.load', ptr], 'f64')
-  }
-  // ToPrimitive (number hint): an OBJECT operand coerces through the
-  // `OrdinaryToPrimitive` method chain [valueOf, toString] — `valueOf` is tried
-  // first, and when it yields a non-primitive `toString` is tried; if both
-  // yield non-primitives a TypeError is thrown. The chosen primitive still
-  // flows through `__to_num` so a string return ("−7") is parsed. An abrupt
-  // completion (throwing method) propagates through the closure call.
-  if (vt === VAL.OBJECT || vt === VAL.DATE) {
-    const prim = objectToPrimitive(v, 'number')
-    if (prim) {
-      // A user conversion can return any primitive, including BigInt or an
-      // undefined/boolean atom. Module presence is not a numeric proof.
-      ctx.module.include('number')
-      inc('__to_num')
-      return typed(['call', '$__to_num', prim], 'f64')
-    }
+  if (vt === VAL.DATE || vt === VAL.OBJECT) {
+    if (v.ptrKind != null || !mayMissValue(node, v)) return heapToNum(vt, v)
+    // One that may be missing converts where it is there: null is 0, undefined NaN.
+    const t = temp('obj'), get = () => typed(['local.get', `$${t}`], 'f64')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)], coerceNullishToNum(get(), heapToNum(vt, get()))], 'f64')
   }
   // Integer-valued definitions may include booleans. Identity-observed locals
   // retain their atoms and still need ToNumber at a numeric use.

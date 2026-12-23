@@ -540,7 +540,8 @@ VT['u-'] = VT['~'] = numericVT(true)
 VT['>>>'] = VT['u+'] = () => VAL.NUMBER
 VT.nan = () => VAL.NUMBER   // parse.js's self-describing `NaN` marker
 
-/** Whether an operand of string kind may be missing instead: a hole of a string
+/** Whether an operand of string kind, or of a heap value's that joins as text, may
+ *  be missing instead: a hole of a string
  *  array, an index past its end or past a string's, a Map's miss, a field one
  *  shape lacks, a binding that holds one of these. The element or slot kind
  *  names what was stored; undefined is no string. An index the loop around it
@@ -565,9 +566,10 @@ VT['+'] = (args) => {
   // Object coercion can produce a string, number or BigInt. Consumers such
   // as String() must inspect the result rather than assume a numeric carrier.
   if (CONVERTING_KINDS.has(ta) || CONVERTING_KINDS.has(tb)) return null
-  // Any other heap value joins as text, whatever stands beside it: an array, a typed array, a
-  // Map, a function (`[] + []` is '', `[1] + 2` is '12').
-  if (STRINGISH_KINDS.has(ta) || STRINGISH_KINDS.has(tb)) return VAL.STRING
+  // Any other heap value joins as text where it is there, whatever stands beside it: an array, a
+  // typed array, a Map, a function (`[] + []` is '', `[1] + 2` is '12').
+  if (STRINGISH_KINDS.has(ta) || STRINGISH_KINDS.has(tb))
+    return STRINGISH_KINDS.has(ta) && !stringMayMiss(args[0]) || STRINGISH_KINDS.has(tb) && !stringMayMiss(args[1]) ? VAL.STRING : null
   // Beside a BigInt, a side that may be a string joins it as text: the sum is
   // the run's to decide, the emitter's generic one (compile/emit/bigint.js joinsBigint).
   if (ta === VAL.BIGINT && tb === VAL.BIGINT) return VAL.BIGINT
