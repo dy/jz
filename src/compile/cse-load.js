@@ -383,7 +383,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
         const lhs = node[1]
         reads(lhs[1], lhs, 1, si)
         if (lhs[0] === '[]') { reads(lhs[2], lhs, 2, si); flush() }
-        else { invalidateField(isName(lhs[2]) ? lhs[2] : null, lhs[1]); invalidateArrays() }
+        else { invalidateField(isName(lhs[2]) ? lhs[2] : null, lhs[1]); invalidateArrays(); if (runsUserCode?.(lhs)) flush() }
         return
       }
       // A field of an object: cached like an element, its receiver the binding.

@@ -43,7 +43,7 @@ const PURE_OPS = opsBut(NUMBER_OPERATORS, ['u-', 'u+', '?:'])
 const shape = (e) => e == null || isName(e) || (isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' ||
   (e[0] === '.' && isName(e[1]) && isName(e[2])) || (e[0] === '[]' && isName(e[1]) && isName(e[2])) ||
   (PURE_OPS.has(e[0]) && e.slice(1).every(shape))))
-const effectFree = (e, view) => shape(e) && runsNothing(view, e, true)
+const effectFree = (e, view) => shape(e) && runsNothing(view, e)
 
 /** The literal keys and values of an object literal (`[':', key, value]`
  *  properties only: no spreads, computed keys or methods), or null. */

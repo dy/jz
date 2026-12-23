@@ -20,7 +20,7 @@ import { intLiteralValue, constIntExpr, intExprRange, counterInit, affineIn } fr
 import { K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
 
 const ABSENT_BIT = bitOf(K.ABSENT)
-import { runsAccessor, runsConversion, primitiveKind } from '../evaluation-effects.js'
+import { runsImplicitly, primitiveKind } from '../evaluation-effects.js'
 import { frameNode } from '../function.js'
 
 /** Structural key for a `recv[idx]` site — the assumedBounds channel between the
@@ -253,7 +253,7 @@ function collectBoundedArrIdx(node, form, idxVar, set, nodes) {
 // strings are immutable, but their bindings can be replaced by called closures.
 export function preservesLoopBounds(root, view, bindings, callees = new Map(), mutable = true) {
   return !some(root, n => {
-    if (runsAccessor(view, n, true) || runsConversion(view, n)) return true
+    if (runsImplicitly(view, n)) return true
     const op = n[0]
     if (op === '()' || op === '?.()' || op === 'new') {
       const callee = n[1]

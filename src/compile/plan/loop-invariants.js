@@ -41,7 +41,7 @@ import { K, tagOf, core } from '../../summary/index.js'
 import { normalizeLoop, rewriteBlocks, closureMutatedVars, loopHazards } from '../loop-model.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
-import { NUMBER_OPERATORS, opsBut, pureMath, runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { NUMBER_OPERATORS, opsBut, pureMath, runsImplicitly } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const LOOPS = new Set(['for', 'while', 'do'])
@@ -71,7 +71,7 @@ export const pureNames = (n, out = new Set(), reads = null) => {
  *  iteration, an accessor, a conversion). */
 const RUNS = new Set(['=>', 'new', '?.()', '__tp_call', 'yield', 'await', 'delete', 'for-in', 'for-of'])
 const stirs = (view, n) => RUNS.has(n[0]) || n[0] === '()' && n.length === 3 && !pureMath(n[1]) ||
-  MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string' || runsAccessor(view, n, true) || runsConversion(view, n, true)
+  MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string' || runsImplicitly(view, n)
 
 // (a declaration's own count of operators: a name or a literal alone saves nothing moved)
 export const ops = (n) => !isArr(n) || n[0] == null ? 0 : 1 + n.slice(1).reduce((k, c) => k + ops(c), 0)

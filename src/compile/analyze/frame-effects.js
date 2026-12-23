@@ -121,8 +121,7 @@
  */
 import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
 import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
-import { TO_PRIMITIVE, runsAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
-export { runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { TO_PRIMITIVE, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
 import { frameRoots } from '../../function.js'
 import { viewsOn } from '../../../module/schema.js'
@@ -164,7 +163,7 @@ export function allocatesNothing(view, e) {
   const op = e[0]
   if (op == null || op === 'bool' || op === 'str') return true
   if (e.length === 1) return op !== '[' && op !== '{}'
-  if (op === '++' || op === '--' || !scalarKind(view, e) || runsConversion(view, e) || runsAccessor(view, e)) return false
+  if (op === '++' || op === '--' || !scalarKind(view, e) || runsImplicitly(view, e)) return false
   if (op === '[]' && e.length === 3) {
     let k
     try { k = view.kindOfExpr(e[1]) } catch { return false }
@@ -697,9 +696,8 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
   const reach = (name) => { noise++; out.callees.add(name); if (guarded === 0) out.unguarded.add(name) }
   // What the emitter can read again where a site runs: a name, or a path of
   // members and keys below one that runs no accessor and converts no key.
-  const readable = (e) => isName(e) || (isArr(e) && readable(e[1]) && !runsAccessor(view, e) && !runsConversion(view, e) &&
-    (e[0] === '.' ? isName(e[2]) && accessorFunctions(e[2], e[1], e[2] + ACCESSOR_GET) === NO_FUNCTIONS
-      : e[0] === '[]' && e.length === 3 && (isName(e[2]) || (isArr(e[2]) && e[2][0] == null))))
+  const readable = (e) => isName(e) || (isArr(e) && readable(e[1]) && !runsImplicitly(view, e) &&
+    (e[0] === '.' ? isName(e[2]) : e[0] === '[]' && e.length === 3 && (isName(e[2]) || (isArr(e[2]) && e[2][0] == null))))
   const spell = (e) => isName(e) ? e : '<expr>'
   // A read or store of a property named like an accessor: the class getters
   // or setters it reaches on this receiver (none where the summary rules an
@@ -774,9 +772,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     const read = local ? (params.has(val) || writtenNested.has(val) ? undefined : reads.get(val)) : val
     if (!isArr(read) || (read[0] !== '.' && read[0] !== '[]') || read.length !== 3) return false
     if (!readable(recv) || !sameSpelling(read[1], recv)) return false
-    if (runsAccessor(view, read) || runsConversion(view, read)) return false
-    const prop = read[0] === '.' ? read[2] : isArr(read[2]) && read[2][0] == null && typeof read[2][1] === 'string' ? read[2][1] : null
-    if (prop !== null && accessorFunctions(prop, recv, prop + ACCESSOR_GET) !== NO_FUNCTIONS) return false
+    if (runsImplicitly(view, read)) return false
     let root = recv
     while (isArr(root)) root = root[1]
     if (local) return isName(recv) && !assigned.has(root) && !writtenNested.has(root) && (params.has(root) || decl.has(root))
@@ -1079,7 +1075,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       return
     }
     if (op === '.') { const fns = accessorFunctions(n[2], n[1], n[2] + ACCESSOR_GET); if (fns === null) unknownCall('accessor ' + n[2]); else reaches(fns) }
-    if (runsAccessor(view, op === '__data_key' ? ['[]', n[1], n[2]] : n)) { out.runsAccessor = true; unknownCall('accessor') }
+    if (runsHeldAccessor(view, op === '__data_key' ? ['[]', n[1], n[2]] : n)) { out.runsAccessor = true; unknownCall('accessor') }
     // A raw keyed fallback can also reach a host getter. Public parameter
     // carriers are not settled here; only a concrete receiver kind rules it out.
     if (op === '__data_key' && ctx.transform.targetProfile.envImports) {

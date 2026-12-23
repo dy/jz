@@ -100,7 +100,7 @@ export const schemaRows = () => {
 /** WAT: whether layout id `sid` (an i32 expression) has a side-table row. */
 export const hasSchemaRow = (sid) => `(i32.lt_u ${sid} (global.get $${schemaRows()}))`
 
-export const viewsOn = () => ctx.schema.views
+export const viewsOn = () => ctx.schema.views === true
 
 /** Whether enumeration may meet a view: an accessor's (viewsOn) or a layout's
  *  hidden slots, which an Error the program constructs or catches carries.

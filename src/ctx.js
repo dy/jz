@@ -617,7 +617,7 @@ export function reset(proto, globals, bridge) {
     //    function survives treeshake (checked by name post-treeshake,
     //    src/compile/index.js — a plain equality check, not a re-parse).
     namedUses: [],
-    views: false,          // code the program lowers builds an object literal with an accessor (module/schema.js viewsOn)
+    views: null,           // code the program lowers builds an object literal with an accessor (module/schema.js viewsOn); null until the plan is done
     hidden: new Map(),     // a registered name list → the slots its layout owns but does not enumerate (module/schema.js enumView)
     inherited: new Map(),  // a registered name list → the slots its layout holds that are no own property: a prototype's members, a promise's state (module/schema.js ownKeys)
     unread: new Set(),     // the name lists of the layouts whose private names no reader of a view table meets (module/schema.js rowView)
@@ -841,14 +841,14 @@ export function reset(proto, globals, bridge) {
     userConversions: null, // whether the source defines a `toString`/`valueOf` (src/member-uses.js definesToPrimitive): assemble's
                          // census ahead of the first summary, before any conversion helper is synthesized; null until then
     accessorNames: null, // Set of property names some class or object literal defines an accessor
-    dynamicAccessorNames: null, // the subset a derived class installs dynamically (jzify/classes.js recordAccessor)
-    classMembers: null,  // a class kept as closures: its instance brand → the member slots enumeration hides (jzify/classes.js)
-    literalAccessorNames: null, // the subset an object literal defines (jzify/classes.js lowerObjectLiteralAccessors):
-                         // own enumerable properties, which enumeration lists by name (module/schema.js enumView)
                          // for (jzify/classes.js records `get x`/`set x` as it lowers them to the
                          // `x__get`/`x__set` slots; every module is lowered before emit). The `.`
                          // reader and the property store dispatch these names on OBJECT/unknown
                          // receivers (module/core.js, src/compile/emit-assign.js).
+    dynamicAccessorNames: null, // the subset a derived class installs dynamically (jzify/classes.js recordAccessor)
+    literalAccessorNames: null, // the subset an object literal defines (jzify/classes.js lowerObjectLiteralAccessors):
+                         // own enumerable properties, which enumeration lists by name (module/schema.js enumView)
+    classMembers: null,  // a class kept as closures: its instance brand → the member slots enumeration hides (jzify/classes.js)
     compactCollections: false, // self-compile artifact build profile only: omit the redundant
                                // Set/Map/HASH i32 probe lane and probe the entry-resident hash.
                                // Ordinary user outputs keep the faster lane layout.

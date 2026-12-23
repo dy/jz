@@ -30,7 +30,7 @@ import { ctx } from '../../ctx.js'
 import { T, MUTATE_OPS, isBlockBody, alwaysLeaves } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { K, tagsOf, bitOf } from '../../summary/kind.js'
-import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { runsImplicitly } from '../../evaluation-effects.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { paramNumericArrayLike } from '../param-numeric.js'
@@ -74,7 +74,7 @@ const inert = (body, view, site, numbers, arrays) => {
     if (!Array.isArray(n)) return false
     const op = n[0]
     if (op == null) return typeof n[1] === 'number' || typeof n[1] === 'boolean' || n[1] === undefined
-    if (runsAccessor(view, n, true) || runsConversion(view, n, true)) return false
+    if (runsImplicitly(view, n)) return false
     if (op === '()') {
       if (n.length === 2) return expr(n, 1, loop)
       if (typeof n[1] !== 'string' || !n[1].startsWith('math.') || n.length !== 3) return false

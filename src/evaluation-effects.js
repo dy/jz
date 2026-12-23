@@ -8,10 +8,11 @@
  * (over any operands, or over Numbers and booleans, whose kinds the reader proves), which Math
  * calls are pure, and whether an expression runs no code at all.
  */
-import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, callArgs } from './ast.js'
+import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, callArgs, isLiteralStr } from './ast.js'
 import { ctx } from './ctx.js'
 import { COMPOUND_NUMERIC_OPS } from './kind-traits.js'
 import { K, tagOf, tagsOf, hasTag, bitOf, NUMBER_OPS } from './summary/kind.js'
+import { plainMember } from './member-uses.js'
 
 // The default hint's own function exists only where a `[Symbol.toPrimitive]`
 // can tell it from the number hint (compile/emit/to-primitive.js).
@@ -38,36 +39,55 @@ export const opsBut = (ops, but) => new Set([...ops].filter(op => !but.includes(
 export const pureMath = (callee) => isName(callee) && callee.startsWith('math.') && callee !== 'math.random'
 
 /** Whether evaluating `n` runs no code of the program's: no call, no construction, no
- *  suspension, no accessor, no conversion method. `beforeEmit`: asked by a source pass. */
-export function runsNothing(view, n, beforeEmit = false) {
+ *  suspension, no accessor, no conversion method. */
+export function runsNothing(view, n) {
   if (!isArr(n)) return true
   const op = n[0]
   if (op === '()' || op === '?.()' || op === 'new' || op === 'yield' || op === 'await' || op === '__tp_call') return false
-  if (runsAccessor(view, n, beforeEmit) || runsConversion(view, n, beforeEmit)) return false
-  for (let i = 1; i < n.length; i++) if (!runsNothing(view, n[i], beforeEmit)) return false
+  if (runsImplicitly(view, n)) return false
+  for (let i = 1; i < n.length; i++) if (!runsNothing(view, n[i])) return false
   return true
 }
 
-/** Whether evaluating `node` itself may run a getter or a setter an object
- *  holds: an object literal's, in a program whose lowered code builds one
- *  (module/schema.js viewsOn), by a member read or store of an accessor's name,
- *  a computed key, or a spread, over a receiver the summary does not prove
- *  holds no object; or one a derived class installed on its instance, by a
- *  read or store of its name on a receiver not proven a primitive. */
-export function runsAccessor(view, node, beforeEmit = false) {
+/** Whether evaluating `node` itself, once its operands are values, may run code of the program's
+ *  where no call stands: an accessor, or a conversion's method. */
+export const runsImplicitly = (view, node) => runsAccessor(view, node) || runsConversion(view, node)
+
+/** Whether evaluating `node` itself may run a getter or a setter of the program's: one an object
+ *  holds (`runsHeldAccessor`), or a class's, by a read or a store of its name (as `o.x` or
+ *  `o['x']`) on a receiver the summary does not list to layouts that have none of the name
+ *  (member-uses.js plainMember). A class's accessor under a key named at run time is unsupported
+ *  (README), and enumeration and a spread list own properties, which it is not. */
+export function runsAccessor(view, node) {
+  if (!isArr(node)) return false
+  if (runsHeldAccessor(view, node)) return true
+  const op = node[0], prop = op === '.' || op === '?.' ? node[2]
+    : (op === '[]' || op === '?.[]') && node.length === 3 && isLiteralStr(node[2]) ? node[2][1] : null
+  return isName(prop) && ctx.transform.accessorNames?.has(prop) === true &&
+    mayHoldObject(view, node[1]) && !plainMember(view, layoutsOf(view, node[1]), prop)
+}
+
+/** Whether evaluating `node` itself may run a getter or a setter an object holds, a closure no
+ *  census names: an object literal's, in a program whose lowered code builds one
+ *  (module/schema.js viewsOn; any the source has, until the plan settles it), by a member read or
+ *  store of an accessor's name, a computed key, or a spread, over a receiver the summary does not
+ *  prove holds no object; or one a derived class installed on its instance, by a read or store of
+ *  its name on a receiver not proven a primitive. */
+export function runsHeldAccessor(view, node) {
   if (!isArr(node)) return false
   const op = node[0]
   // An accessor a derived class installs on its base's instance (jzify/classes.js recordAccessor) is a
   // closure the instance holds, called by a read or a store of its name whether or not any literal has one.
   if ((op === '.' || op === '?.') && ctx.transform.dynamicAccessorNames?.has(node[2]) && !primitiveKind(view, node[1])) return true
-  // Source planning precedes settleViews; its accessor census is already complete.
-  if (!(beforeEmit ? ctx.transform.literalAccessorNames?.size : ctx.schema.views)) return false
+  if (ctx.schema.views === false || !ctx.transform.literalAccessorNames?.size) return false
   if (op === '.' || op === '?.') return ctx.transform.literalAccessorNames.has(node[2]) && mayHoldObject(view, node[1])
   if (op === '[]' || op === '?.[]') return node.length === 3 && mayHoldObject(view, node[1])
   if (op === '{}') return node.some((p, i) => i > 0 && isArr(p) && (p[0] === '...' ? mayHoldObject(view, p[1])
     : p[0] === ',' && p.some((q, j) => j > 0 && isArr(q) && q[0] === '...' && mayHoldObject(view, q[1]))))
   return false
 }
+
+const layoutsOf = (view, e) => { try { return view?.shapesOfExpr(e) ?? null } catch { return null } }
 
 /** The summary does not prove the expression holds no object. */
 function mayHoldObject(view, e) {
@@ -102,11 +122,10 @@ export function primitiveKind(view, e) {
 /** Whether evaluating `node` itself, once its operands are values, may run a user
  *  toString/valueOf: a converting operator (or key conversion) over an operand the
  *  summary cannot prove primitive, in a program that defines those methods. */
-export function runsConversion(view, node, beforeEmit = false) {
-  // Source planning precedes synthesis of the runtime conversion functions: the
-  // plan's census of the source answers there (compile/plan/index.js), where it
-  // was taken; a program defining no `toString`/`valueOf` converts through none.
-  if (!isArr(node) || (beforeEmit ? ctx.transform.userConversions === false : !ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number))) return false
+export function runsConversion(view, node) {
+  // The conversion functions are synthesized before the first summary (compile/emit/to-primitive.js):
+  // a program defining no `toString`/`valueOf` converts through none.
+  if (!isArr(node) || !ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number)) return false
   const op = node[0]
   if (CONVERTING_OPS.has(op)) { for (let i = 1; i < node.length; i++) if (!primitiveKind(view, node[i])) return true; return false }
   // (a call of Math's converts each argument to a Number)

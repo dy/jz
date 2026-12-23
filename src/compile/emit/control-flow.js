@@ -31,7 +31,7 @@ import { fuseProbeIf } from './fuse-probes.js'
 import { loopGuardHi } from './i32-bounds.js'
 import { emitFinalizers } from './statements.js'
 import { isNullable, core, valOf } from '../../summary/kind.js'
-import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { runsImplicitly } from '../../evaluation-effects.js'
 
 
 // Flow-sensitive type refinement moved to ./flow-types.js (extractRefinements,
@@ -919,7 +919,7 @@ export const controlFlowOps = {
           // calls/writes. A module snapshot must also survive implicit user code.
           if (global) {
             const view = ctx.summary?.at(ctx.func.current)
-            implicitEffects ??= [cond, step, body].some(root => some(root, n => runsAccessor(view, n) || runsConversion(view, n)))
+            implicitEffects ??= [cond, step, body].some(root => some(root, n => runsImplicitly(view, n)))
             if (implicitEffects) return false
           }
           return true

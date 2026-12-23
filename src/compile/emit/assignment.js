@@ -21,7 +21,7 @@ import { representationBindingWriteAction } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
-import { runsAccessor, runsConversion } from '../../evaluation-effects.js'
+import { runsImplicitly, runsConversion } from '../../evaluation-effects.js'
 import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
 
 
@@ -31,7 +31,7 @@ import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
 // index representation; temps retain the receiver's type/layout facts.
 const implicitEffect = (n, view) => {
   if (!Array.isArray(n)) return false
-  if (runsAccessor(view, n, true) || runsConversion(view, n, true)) return true
+  if (runsImplicitly(view, n)) return true
   for (let i = 1; i < n.length; i++) if (implicitEffect(n[i], view)) return true
   return false
 }
@@ -145,7 +145,7 @@ function stagedReference(name, update = true, rhs) {
   const keyKind = name[0] === '[]' ? valTypeOf(name[2]) : null
   const coercingKey = update && name[0] === '[]' && (keyKind == null ||
     ![VAL.NUMBER, VAL.STRING, VAL.BOOL, VAL.BIGINT].includes(keyKind))
-  const rhsEffect = disturbs(rhs) || !update && runsConversion(ctx.summary?.at(ctx.func.current), ['=', name, rhs], true)
+  const rhsEffect = disturbs(rhs) || !update && runsConversion(ctx.summary?.at(ctx.func.current), ['=', name, rhs])
   // A key with an effect may reassign the receiver's binding: the receiver is
   // taken first, whatever it is. A key with a call in it is held for the call's
   // cost, whatever the call.

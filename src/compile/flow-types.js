@@ -28,7 +28,7 @@ import { constIntExpr, intExprRange } from '../static.js'
 import { isNullishLit } from '../ir/classify.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
-import { runsAccessor, runsConversion } from '../evaluation-effects.js'
+import { runsImplicitly } from '../evaluation-effects.js'
 import { K, hasTag } from '../summary/kind.js'
 
 // `bigint`: BigInt is the one VAL kind with no runtime NaN-box tag (see
@@ -50,7 +50,7 @@ const typeofVal = (code, k) => code === TYPEOF.function && mayHoldHostValue(k) ?
  *  in place; returns the same Map for chaining. */
 // Whether evaluating `n` may run code of the program's own: a call, a construction,
 // an accessor, or a conversion that calls a method.
-const runsCode = (n, view) => some(n, x => x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || runsAccessor(view, x) || runsConversion(view, x))
+const runsCode = (n, view) => some(n, x => x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || runsImplicitly(view, x))
 const HEAP_VALS = new Set([VAL.ARRAY, VAL.OBJECT, VAL.TYPED, VAL.MAP, VAL.SET, VAL.BUFFER, VAL.CLOSURE, VAL.HASH, VAL.DATE, VAL.REGEX])
 const PRESENT = { notNullish: true }
 const isParam = (name) => { const ps = ctx.func.current?.params; if (ps) for (const p of ps) if (p.name === name) return true; return false }

@@ -37,7 +37,7 @@ import { isRecordWat, orRecordWat } from './collection/record.js'
 import { recordsOn } from '../src/compile/array-records.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { requireReceiverWat, requireObjectWat } from './core/error-object.js'
-import { runsAccessor, runsConversion } from '../src/evaluation-effects.js'
+import { runsImplicitly, runsConversion } from '../src/evaluation-effects.js'
 import { DATA_VIEW_FLAG, nanPrefixHex, ATOM, atomNanHex, numTypedElemWat, ptrIsWat, arrBaseWat } from '../layout.js'
 
 const NAN_BITS = nanPrefixHex()
@@ -1012,7 +1012,7 @@ export default (ctx) => {
     const changing = typeof arr === 'string' && (isReassigned(idx, arr) ||
       (ctx.func.boxed?.has(arr) || isGlobal(arr)) &&
         (runsConversion(scope, ['[]', arr, idx]) || some(idx, n =>
-          n[0] === 'new' || n[0] === '?.()' || n[0] === '()' && n.length > 2 || runsAccessor(scope, n) || runsConversion(scope, n))))
+          n[0] === 'new' || n[0] === '?.()' || n[0] === '()' && n.length > 2 || runsImplicitly(scope, n))))
     // Hoist non-identifier arr so side-effecting sources (e.g. `foo.shift()[i]`) execute once.
     // The rest of the handler inlines `emit(arr)` into multiple IR positions, which would
     // otherwise re-execute the source expression per use at runtime.
@@ -2570,7 +2570,7 @@ export default (ctx) => {
       if (!pure || !Array.isArray(node)) return
       const op = node[0]
       if (op === '=>') return
-      if (runsAccessor(view, node) || runsConversion(view, node)) { pure = false; return }
+      if (runsImplicitly(view, node)) { pure = false; return }
       if (op === '()' || op === '?.()' || op === 'new') { pure = false; return }
       if (op === '++' || op === '--' || op === 'delete' || op === 'throw' || op === 'await' || op === 'yield') { pure = false; return }
       if (ASSIGN_OPS.has(op)) {

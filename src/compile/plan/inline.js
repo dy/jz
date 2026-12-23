@@ -43,7 +43,7 @@
  */
 
 import { ctx, holds } from '../../ctx.js'
-import { runsAccessor, runsConversion, CONVERTS_NOTHING, NUMBER_ARITH, NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
+import { runsImplicitly, CONVERTS_NOTHING, NUMBER_ARITH, NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
   callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, CLASS_T, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
@@ -132,7 +132,7 @@ let loopStack = []
 let loopsDeep = 0
 
 let callerView = null
-const implicitEffect = (n, view = callerView) => runsAccessor(view, n, true) || runsConversion(view, n, true)
+const implicitEffect = (n, view = callerView) => runsImplicitly(view, n)
 
 // The names the closures of `body` bind, renamed with the spliced body.
 const closureBindings = (body) => {

@@ -12,7 +12,8 @@
  * reads and never writes (`params._out`, or `const s = params._sub` in the
  * loop): the record it holds is the same through every iteration. The local
  * stands for the field only where nothing else in the loop can reach it: the
- * loop calls nothing but Math, allocates and deletes nothing, holds no
+ * loop calls nothing but Math, runs no accessor and no conversion's method,
+ * allocates and deletes nothing, holds no
  * closure, and cannot throw part way (every receiver it reads through is
  * present, and no value it computes with can be a BigInt), so the stores
  * back after it are the only ones anything can see; no other receiver in the
@@ -87,7 +88,7 @@ import { K, core, tagOf, paramOf, isNullable, hasTag } from '../../summary/kind.
 import { TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
 import { invalidateBodies } from '../analyze.js'
 import { plainMember } from '../../member-uses.js'
-import { pureMath } from '../../evaluation-effects.js'
+import { pureMath, runsImplicitly } from '../../evaluation-effects.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { LOOP_OPS, collectBindings, nodeSize } from './common.js'
 import { fitting } from '../fp-registers.js'
@@ -201,7 +202,7 @@ const censusOf = (loop, view) => {
     if (op == null || op === 'str') return
     // a literal's key is a name, not a read
     if (op === ':') { visit(n[2], n, 2); return }
-    if (BARRIERS.has(op) || (LOOP_OPS.has(op) && n !== loop)) { open = true; return }
+    if (BARRIERS.has(op) || (LOOP_OPS.has(op) && n !== loop) || runsImplicitly(view, n)) { open = true; return }
     if (op === '()') {
       if (!pureMath(n[1])) { open = true; return }
       for (let i = 2; i < n.length; i++) visit(n[i], n, i)

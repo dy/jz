@@ -58,7 +58,7 @@ import { freshId } from '../ir.js'
 import { intLiteralValue } from '../static.js'
 import { cloneWithSubst } from '../type/clone.js'
 import { intervalMisses } from '../type/interval-proof.js'
-import { runsAccessor, runsConversion } from '../evaluation-effects.js'
+import { runsImplicitly } from '../evaluation-effects.js'
 import { invalidateRewrittenBody } from './analyze/body-facts.js'
 import { withBodyTypedFacts } from './flow-state.js'
 
@@ -102,7 +102,7 @@ const stepsOnly = (n, c) => isReassigned(n, c) && !collectAllBoundNames(n).has(c
 /** Whether evaluating `n` writes nothing and runs no code of the program's (a call, a
  *  getter, a valueOf): a second evaluation reads what the first read. */
 const pure = (n, view) => !some(n, x => MUTATE_OPS.has(x[0]) || x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || x[0] === '=>'
-  || runsAccessor(view, x) || runsConversion(view, x), { skipArrow: false })
+  || runsImplicitly(view, x), { skipArrow: false })
 
 /** The `&&` conjuncts of a test. */
 const conjuncts = (c) => isArr(c) && c[0] === '&&' ? c.slice(1).flatMap(conjuncts) : [c]

@@ -36,7 +36,7 @@ import { typedIdxProven, receiverMayBeAbsent } from '../type/loop-versioning.js'
 import { invalidateIntervalProof, bindingFlows, flowNumbers, WORD_VALUE, WHOLE_VALUE } from '../type/interval-proof.js'
 import { arraySliceViews } from './array-view.js'
 import { invalidateLocalsCache } from './analyze/body-facts.js'
-import { runsConversion } from './analyze/frame-effects.js'
+import { runsImplicitly } from '../evaluation-effects.js'
 import { frameNode } from '../function.js'
 import { viewsOn } from '../../module/schema.js'
 import { K, NUMBER, bitOf, tagsOf, tagOf, core, hasTag, TAGS } from '../summary/kind.js'
@@ -331,7 +331,7 @@ export function analyzeFuncForEmit(func, programFacts) {
   // The pass mutates the body in place; a shared load binds a new local, so a
   // body-facts entry cached before it (a plan-time walk) no longer lists the
   // body's locals: drop it (the seam doc above invalidateLocalsCache). A body
-  // that may run an object literal's accessor keeps its loads: the accessor may
+  // that may run an accessor an object holds keeps its loads: the accessor may
   // store the element (analyze/frame-effects.js runsAccessor; a closure has no
   // census of its own).
   const cseReads = []
@@ -377,7 +377,7 @@ export function analyzeFuncForEmit(func, programFacts) {
   }
   const readonlyCall = n => n[0] === '()' && typeof n[1] === 'string' && (ctx.funcs.map.get(n[1])?.frame?.writesOuter === false ||
     n[1].startsWith('math.') && callArgs(n).every(a => valTypeOf(a) === VAL.NUMBER))
-  const userCode = n => runsConversion(summary, n)
+  const userCode = n => runsImplicitly(summary, n)
   // An element store into an array, a typed array or a string (or a primitive
   // or nullish receiver) writes no field: by its val type or, where the emitter
   // has none (a method's result), by every kind the summary names.

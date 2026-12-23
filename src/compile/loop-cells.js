@@ -68,7 +68,7 @@ import { cloneWithSubst } from '../type/clone.js'
 import { valTypeOf } from '../kind.js'
 import { VAL } from '../reps.js'
 import { K, hasTag } from '../summary/kind.js'
-import { runsAccessor, runsConversion } from '../evaluation-effects.js'
+import { runsImplicitly } from '../evaluation-effects.js'
 import { typedIdxProven } from '../type/loop-versioning.js'
 import { invalidateIntervalProof } from '../type/interval-proof.js'
 import { withBodyTypedFacts } from './flow-state.js'
@@ -167,7 +167,7 @@ function quietLoop(L, view) {
     if (!ok || !isArr(n)) return
     const op = n[0]
     if (op == null || op === 'str' || op === 'bool') return   // a literal
-    ok = QUIET.has(op) && (op !== '()' || pureMath(n)) && !runsAccessor(view, n) && !runsConversion(view, n) &&
+    ok = QUIET.has(op) && (op !== '()' || pureMath(n)) && !runsImplicitly(view, n) &&
       !((op === 'break' || op === 'continue') && n.length > 1 && n[1] != null)
     if (!ok) return
     if (op === 'let' || op === 'const') {
@@ -184,7 +184,7 @@ function quietLoop(L, view) {
     if (big && op === '=' && BIG.test(bigArray(n[1]) ?? '')) { ok = false; return }
     const write = MUTATE_OPS.has(op), t = write ? n[1] : n
     // (a store's target is visited through its store: a setter, a key's conversion)
-    if (write && isArr(t) && (runsAccessor(view, t) || runsConversion(view, t))) { ok = false; return }
+    if (write && isArr(t) && runsImplicitly(view, t)) { ok = false; return }
     if (isArr(t) && t[0] === '[]' && t.length === 3) {
       const r = recv(t[1])
       if (r < 0) { ok = false; return }
