@@ -155,7 +155,13 @@ export function receiverless(ast, to) {
   return walk(ast, null, 0)
 }
 
-/** How many times `name` stands as an identifier in the tree (a shorthand property counts once). */
+/** How many times each name stands as an identifier in the tree, added to `out` (a shorthand property counts once). */
+export const identifiers = (node, out, stmt = true) => {
+  const add = (k) => { out.set(k, (out.get(k) ?? 0) + 1) }
+  renameNode(node, { get: (k) => { add(k) }, has: (k) => { add(k); return false } }, stmt)
+  return out
+}
+/** How many times `name` stands as an identifier in the tree. */
 export const occurs = (node, name, stmt = true) => {
   let n = 0
   const seen = { get: (k) => { if (k === name) n++ }, has: (k) => { if (k === name) n++; return false } }

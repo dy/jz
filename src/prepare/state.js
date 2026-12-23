@@ -258,8 +258,11 @@ const LANGUAGE_GLOBALS = new Set(['Reflect', 'Proxy', 'Intl', 'Temporal', 'Final
 // The compiler's own names (`__x`, a module's `prefix$name`) never are, nor a
 // reserved word, which no IdentifierReference is.
 export const hostGlobalName = (name) => typeof name === 'string' && !!ctx.transform.targetProfile?.envImports && !ctx.transform.strict &&
-  (/^[A-Za-z_][\w]*$/.test(name) || /^\$[A-Za-z0-9]*$/.test(name)) && !name.startsWith('__') && !reservedWord(name) && !GLOBAL_TYPEOF[name] && !(name in CONSTANTS) && !(name in F64_CONSTANTS) &&
-  !STD_GLOBALS[name] && !HOST_GLOBALS.has(name) && !TIMER_NAMES.has(name) && !LANGUAGE_GLOBALS.has(name) && !CTORS.includes(name) && name !== 'URL'
+  (/^[A-Za-z_][\w]*$/.test(name) || /^\$[A-Za-z0-9]*$/.test(name)) && !name.startsWith('__') && !reservedWord(name) && !isGlobalName(name)
+
+/** Whether the language, jz or its host gives a value of that name where no declaration takes it. */
+export const isGlobalName = (name) => !!GLOBAL_TYPEOF[name] || name in CONSTANTS || name in F64_CONSTANTS ||
+  !!STD_GLOBALS[name] || HOST_GLOBALS.has(name) || TIMER_NAMES.has(name) || LANGUAGE_GLOBALS.has(name) || CTORS.includes(name) || name === 'URL'
 
 /** The builtin global a resolved bare name denotes, or null: the name itself,
  *  or the namespace whose module it names (`math` is Math). */
