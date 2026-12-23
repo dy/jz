@@ -373,7 +373,7 @@ export const logicalOps = {
       const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
       const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
       return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], truthyIR(teed0),
+        ['if', ['result', 'i64'], valueTruthyIR(a, teed0),
           ['then', ['i64.reinterpret_f64', fb0]],
           ['else', ['i64.reinterpret_f64', faBoxed]]]], 'f64')
     }
@@ -508,7 +508,7 @@ export const logicalOps = {
       const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
       const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
       return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], truthyIR(teed0),
+        ['if', ['result', 'i64'], valueTruthyIR(a, teed0),
           ['then', ['i64.reinterpret_f64', faBoxed]],
           ['else', ['i64.reinterpret_f64', fb0]]]], 'f64')
     }

@@ -112,6 +112,32 @@ for (const optimize of levels(0, 1, 2, 3, 'size'))
     for (const name of Object.keys(want)) for (const n of [0, 1, 2, 3]) is(got[name](n), want[name](n), `${name}(${n}) at ${optimize}`)
   })
 
+// A name the program's summary gives no BigInt takes no BigInt's carrier, and a join that may hold one asks its left
+// side by that side's own kind. A handler read from a table is a function or nothing, whatever the handlers answer
+// (a parser's `(fn = table[c]) && fn(a, p) || null`): the reader is the same code beside a handler that answers a
+// BigInt, and only the join's own value is asked for a BigInt's zero.
+const HANDLERS = (v) => `const table = []
+table[40] = (a, p) => a ? null : ['x', p]
+table[41] = (a, p) => a ? ${v} : null
+const pair = (n) => n > 40 ? [n] : null
+const big = (a, p) => a ? ${v} : null
+export let step = (a, p, c, fn) => ((fn = table[c]) && fn(a, p)) || null
+export let read = (a, p, c) => { let fn; return ((fn = table[c | 0]) && fn(a, p)) || null }
+export let left = (a, p, c) => { const h = pair(c); return (h && big(a, p)) || h }
+export let other = (a, p, c) => { const h = pair(c); return (h || big(a, p)) && h }`
+for (const optimize of levels(0, 1, 2, 3, 'size'))
+  test(`bigint slots: a handler beside handlers that answer a BigInt at ${optimize}`, () => {
+    const src = HANDLERS('BigInt(p)'), want = oracle(src), got = run(src, { optimize }), said = (v) => `${typeof v} ${v}`
+    for (const name of Object.keys(want)) for (const a of [0, 1]) for (const p of [0, 5]) for (const c of [40, 41, 42])
+      is(said(got[name](a, p, c)), said(want[name](a, p, c)), `${name}(${a}, ${p}, ${c}) at ${optimize}`)
+  })
+test('bigint slots: a handler holds no BigInt, and the test of one asks for nothing alone', () => {
+  const text = (v, name) => funcWat(wat(HANDLERS(v), { optimize: 0 }), name, name + '$exp')
+  is(text('BigInt(p)', 'step').length, text('[p]', 'step').length, 'the reader is the same code whatever the handlers answer')
+  for (const name of ['read', 'left', 'other'])
+    is(text('BigInt(p)', name).split('call $__is_truthy').length - 1, 1, `${name}: the join's own value alone takes the generic test`)
+})
+
 // A literal's fields and elements that hold BigInts alone keep the raw
 // payload: no box is made for them, read or written (the values stay
 // within jz's 64-bit BigInt, README FAQ).

@@ -12,7 +12,7 @@ import {
   bigintRepBits, bigintRepIsClosed, bitOfKind, callMember, canBeBigint, collectDefs, collectLocalClosures, contractRep, defaultWrites,
   definiteBigint, edgeAction, excludesBigint, isBigintOrigin, isExported, joinRep, joinSem, memberReceiver, representationGlobalCarrier,
   noBigintSemantic, packSemantic, programPlanRecord, returnEdgeAction, sameSem, semAll, semBottom, semKind,
-  semanticClosed, semanticFromRep, semanticObserved, targetRepFor, valueSource,
+  semanticClosed, semanticFromRep, semanticObserved, semanticWithoutBigint, targetRepFor, valueSource,
 } from './common.js'
 import { boundaryDataOf, ensureBoundary } from './boundaries.js'
 import { deriveLocalProvenance } from './provenance.js'
@@ -266,7 +266,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
       if (census) out = semKind(census, true)
       else if (vt) out = semKind(vt,
         vt === VAL.BIGINT && summary?.mayBeNullishExpr(node) === true)
-      else out = semAll()
+      else out = semanticWithoutBigint(summaryKind) ?? semAll()
     }
     nodeSemantic.set(node, out)
     return out
@@ -295,11 +295,16 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     if (!semanticObserved(sem)) semanticNames.set(name, semanticFromRep(localReps?.get(name)))
     // The program summary is the kind authority. Preserve its BigInt tag and
     // its separate presence bit when the older provenance walk under-classifies
-    // a checked storage read (for-of lowering is the canonical case).
+    // a checked storage read (for-of lowering is the canonical case), and its word
+    // that a name holds none: a closure read from a table beside a BigInt's box.
     const sk = summary?.kindOf(name)
     if (summaryTagOf(sk ?? 0) === SUMMARY_KIND.BIGINT)
       semanticNames.set(name, semKind(VAL.BIGINT,
         summaryHasTag(sk, SUMMARY_KIND.NULLISH) || summaryHasTag(sk, SUMMARY_KIND.ABSENT)))
+    else if (canBeBigint(semanticNames.get(name))) {
+      const none = semanticWithoutBigint(sk ?? 0)
+      if (none !== null) semanticNames.set(name, none)
+    }
   }
   nodeSemantic.clear()
 

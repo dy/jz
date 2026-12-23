@@ -1,7 +1,7 @@
 import { ASSIGN_OPS, MUTATE_OPS, commaList, walkAst } from '../../ast.js'
 import { KIND_UNIVERSE, VAL } from '../../reps.js'
 import { CARRIER } from '../../summary/contract.js'
-import { K as SUMMARY_K, core as summaryCore, hasTag as summaryHasTag, isNullable as summaryNullable, tagOf as summaryTagOf } from '../../summary/kind.js'
+import { K as SUMMARY_K, core as summaryCore, hasTag as summaryHasTag, isNullable as summaryNullable, kind as summaryKind, tagOf as summaryTagOf, valOf as summaryVal } from '../../summary/kind.js'
 import { isExportedIn } from '../func-exports.js'
 
 // RepresentationPlan v2 uses compact scalar facts. The low two bits describe
@@ -109,6 +109,17 @@ export const semanticFromRep = (rep, coverage = null) => {
     )
   }
   return semAll()
+}
+
+// (each of the summary's tags as this plan's bit for its kind; the nullish pair is presence, no kind)
+const TAG_KIND_BITS = Array.from({ length: SUMMARY_K.ANY }, (_, tag) => bitOfKind(summaryVal(summaryKind(tag))))
+/** What the summary's kind `k` says where it holds no BigInt: every kind it lists, and presence. Null where a BigInt
+ *  may be among them, or the summary never saw the value. */
+export const semanticWithoutBigint = k => {
+  if (!k || summaryHasTag(k, SUMMARY_K.BIGINT)) return null
+  let kinds = 0
+  for (let tag = SUMMARY_K.NUMBER; tag < SUMMARY_K.ANY; tag++) if (summaryHasTag(k, tag)) kinds |= TAG_KIND_BITS[tag]
+  return packSemantic(kinds, true, summaryHasTag(k, SUMMARY_K.NULLISH) || summaryHasTag(k, SUMMARY_K.ABSENT))
 }
 
 export const targetRepFor = (sem, current) => {
