@@ -11944,6 +11944,32 @@ Each against Node, over generated programs at levels 0, 2, size and speed (main'
 - `super.x` as a value is refused; `typeof ns` ahead of its `import * as ns` answers 'undefined'; a `typeof` of a module's `let` ahead of its declaration answers its kind where JavaScript throws.
 - **Mistakes of mine.** A test of mine bounded a walk's growth without asking for the compaction switch, and turned main red once (`56277f758` put it right). I called `fw` "decode-tta's class" in the sel record; it is not. The first vacuum guard was landed on the branch before I read what it cost. Both regressions above were mine, and it was the probe that said so, not a test: no gate of the repository reads time before a landing.
 
+## The cv landing: what a module's declaration says of a name is no fact where a function writes it, and a function held as a value takes every argument (2026-12-23)
+
+Seven commits, on the way to the factory class (`fc`): its populations asked questions no test had asked of module code and of functions held as values, and main answered some of them wrong at the default tier. `src/`, `module/` and `jzify/`: 18 files, 190 lines more and 133 fewer. No speed was looked for, and the bench corpus says so: 2 of 115 cases moved, the size tier's bytes the same, the speed tier's 4 fewer.
+
+### What landed, and the wrong answers of main it closes
+
+- **A name of the module that a function or a closure writes** (`969b11a0d`). `let s = 0; const fill = () => { … s = … % 1000 }; fill(); const text = s + ' '` printed `s` as one digit. The module's own statements were analyzed as a body whose every write is in it, so the range, the sign, the word and the typed constructor of the declaration stood past a call that writes the name: an index read past its array's end, a product wrapped in a word, a store into the array the name had held. The frame of the module's statements now carries the names code elsewhere writes (`ctx.func.writtenElsewhere`), asked wherever a body asks whether it writes a name again. 68 of the 750 programs of test/module-writes-population.js differ on main, 0 here.
+- **A function held as a value takes every argument its call passes** (`76532aa84`). A builtin that takes every argument (`Math.max`, `Math.min`, `Math.hypot`, `Array.of`) took two; a rest parameter lost what a spread call or an `apply` passed past the closure call's slots. The trampoline and the closure's prologue pack the rest by one helper (rest-view.js `packRest`). With it: `call` and `apply` with a spread on a member (`o.m.call(o, ...xs)`), a method lent off a literal (`[].slice.call`), a method that writes its array borrowed on the array itself. 60 of the 74 programs of test/rest-population.js differ on main (some throw, some answer), 0 here.
+- **Two functions alike but for the module's variable each keeps** (`7a16e65ad`), the fault the tn record named: watr's `dedupe` reads a global by its text, as the local of the same name. A local whose name the module has takes its own ahead of watr's rounds (src/optimize/vacuum.js `namesApart`). watr has the fix (`ae7f34c` on `vacuum-flat-drop`, unpublished), and the guard goes with that release.
+- **A name that may hold either of two regular expressions** (`e9c4f9dcf`) is refused by `match`, `replace`, `search` and `split`, as by `test`, `exec` and `matchAll`: they looked for the text of an expression no one literal gives, and answered as for no match.
+- **A literal's own property is its own** (`16aae2ba5`). A regression of mine from `76532aa84`, never on main: the fold that lends a prototype's method off a literal took every member of one, and `let n = 'hello'.length` was refused.
+- **The landing check has a CI form** (`8fed65a5e`): a branch pushed as `probe/land/<name>` runs its legs a job each (`.github/workflows/landing.yml`), every budgeted leg beside the base's tree, since the recorded budgets are another machine's. `scripts/battery.mjs landing` takes `--leg=<name>,…` and `--beside`.
+- Two tests adapted (`c218949fa`): a function's own name past the module's of the same spelling.
+
+### Checks
+
+- The whole battery at `969b11a0d` (runs 51431621291, 51431621391, 51431621244; test262 and examples-perf green): red in the core and hosted slices that hold three tests, the three causes the last two commits put right, and in `claims` and `gate rest`, which are red on main.
+- The landing check on CI at `c218949fa` (run 51439704533), green, six jobs: listings none moved; 9 touched files under the sweep and under WASI; 115 bench cases to one checksum each at three tiers. CPU seconds beside the base's: listings 1,738 for 1,730, quick 2,358 for 2,294, quick armed 2,999 for 3,061, the bench corpus 2,053 for 2,051.
+
+### Found and not fixed
+
+- A function that reads a module's `let` or `const` before its declaration has run gets the value or `undefined`, where JavaScript throws a ReferenceError (eight forms, at 0, 2 and speed). The README does not say so.
+- Refused, each a gap of the language: `await` at the module's level; `startsWith` and `endsWith` with a position (ECMA-262 22.1.3.24, 22.1.3.7); a regular expression passed as a parameter, or held by a name of two literals (its layout would tell which); `String.fromCharCode` held as a value, and `.length` of a builtin; a direct call of a closure value with more arguments than the closure call's eight slots.
+- `A.prototype.m.call(a, …)` outside a deriving class throws.
+- Closed by the next branch (`fc`), wrong on main at the default tier: a block of the module's statements that hides a module's name (refused, or in an imported module the name taken over: `let j = 1; for (let j = 0; j < 4; j++) k += j` leaves `j` at 4); a module's typed array a function replaces with a shorter one, read by the first one's length; an array made in a loop of the module's statements and pushed to in a nested one, read past its end.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

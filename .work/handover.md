@@ -3829,3 +3829,13 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           dx       open: dict on other keys, until its exception is entered.
           bh, pb   open: the loop probe's V8 lane and Node version are to land, the rest is a prototype.
 ```
+
+## Branches of the cv landing (2026-12-23)
+
+```
+          cv       the seven commits and the record, pushed to main as they stand. Removed, with the probes land/cv and land/cv2.
+          fc       open, on cv: a function that runs once written where it is called, a module's loops in functions, a block's names its own, and what CI's battery on it found.
+          nx       open, on tn: settled tests as a use of the one numbering (S4f).
+          an2, lens, dx, bh, pb   open, as the tn landing left them.
+          watr     vacuum-flat-drop holds two fixes now (9c5c65d, ae7f34c), unpublished.
+```
