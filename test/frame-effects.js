@@ -404,6 +404,20 @@ test('frame effects: a call that ran an escape keeps what the escape reaches', (
   }
 })
 
+test('frame effects: a block that many words name waits once on the walk', () => {
+  // One object in every slot of an array the call files. The walk kept a word on its stack, above the heap's top, for
+  // each slot that named the object (1.6 MB for 200,000) and the memory grew by it: a block met before does not wait again.
+  const src = `let kept = null
+    export function f(n) { const one = { v: n }, a = new Array(200000).fill(one); kept = a; return a.length }
+    export let read = () => kept.length + ':' + kept[0].v + ':' + kept[199999].v + ':' + (kept[7] === kept[123456])`
+  for (const optimize of levels(2, 3)) {
+    const { exports: m, memory } = jz(src, { optimize }), js = oracle(src), size = memory.buffer.byteLength, used = memory.used
+    for (let i = 1; i <= 2; i++) { is(m.f(i), js.f(i), `the call at ${optimize}`); is(m.read(), js.read(), `what it filed at ${optimize}`) }
+    const grown = memory.buffer.byteLength - size, held = memory.used - used
+    ok(grown - held < 1 << 20, `two calls hold ${held} bytes and the memory grew ${grown} at ${optimize}: no word of the walk's stack for a slot`)
+  }
+})
+
 test('frame effects: a block with no payload, the last its call made, stays with what names it', () => {
   // an empty typed array is a header alone: its pointer names the heap's top as the call returns
   const src = `let a

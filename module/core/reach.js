@@ -254,7 +254,10 @@ export const registerReach = () => {
     (global.set $__r_lim (select (i32.const -8) (i32.wrap_i64 (local.get $have)) (i64.gt_u (local.get $have) (i64.const 0xFFFFFFF8))))
     (i32.const 1))`
 
-  // A word that reads as a pointer into the frame's memory waits on the stack.
+  // A word that reads as a pointer into the frame's memory waits on the stack,
+  // the first that names its block alone: a block a thousand words name is walked
+  // once and waits once (the jobs kernel of bench/_loops/frames.mjs, one job in
+  // every slot of an array: 46 of its 98 operators an element were the walk's).
   // An array's record (module/collection/record.js) is a block of the heap's too.
   ctx.core.stdlib['__reach_see'] = () => `(func $__reach_see (param $w i64)
     (local $t i32) (local $off i32) (local $sp i32)
@@ -267,6 +270,8 @@ export const registerReach = () => {
     (local.set $off (i32.wrap_i64 (local.get $w)))
     ;; a block with no payload starts where it ends: the last one made, at the top
     (if (i32.or (i32.lt_u (local.get $off) (global.get $__r_mark)) (i32.gt_u (local.get $off) (global.get $__r_top))) (then (return)))
+    ;; and once: a block met before, walked or waiting, does not wait again
+    (if (i32.eqz (call $__reach_new (local.get $off))) (then (return)))
     (local.set $sp (global.get $__r_sp))
     (if (i32.eqz (local.get $sp)) (then (return)))
     (if (i32.gt_u (i32.add (local.get $sp) (i32.const 8)) (global.get $__r_lim))
@@ -338,6 +343,8 @@ export const registerReach = () => {
   // memory of the frame's but hold what the frame stored. The end of a block
   // counts whatever its start: an array made before the frame that stood at
   // the heap's top grew in place, past the frame's mark (module/array.js).
+  // A block of the frame's own comes here off the stack, met once (`__reach_see`);
+  // called directly, the value names memory older than the frame.
   ctx.core.stdlib['__reach_in'] = () => {
     const lane = collectionLaneBytes()
     // the table the runtime keeps for receivers with no header of their own, keyed by their address
@@ -360,8 +367,6 @@ export const registerReach = () => {
             (i32.const 1))))))` : ''}
       (return)))
     (if (i32.gt_u (local.get $off) (global.get $__r_top)) (then (return)))
-    (if (i32.ge_u (local.get $off) (global.get $__r_mark))
-      (then (if (i32.eqz (call $__reach_new (local.get $off))) (then (return)))))
     (if (local.get $old) (then ${keyed('(local.get $off)')}))
     (local.set $p (local.get $off))
     ;; a block that moved left its header behind, naming where it went: the header stays, the walk goes on
@@ -602,7 +607,7 @@ export const REACH_DEPS = {
   __root_drop: [],
   __esc_cell: ['__esc_at', '__root'],
   __esc_root: ['__root'],
-  __reach_see: ['__reach_room'],
+  __reach_see: ['__reach_room', '__reach_new'],
   __reach_cells: ['__reach_see', '__reach_end'],
   __reach_props: ['__reach_see', '__reach_in'],
   __reach_in: () => ['__reach_new', '__reach_end', '__reach_fit', '__reach_cells', '__reach_see', '__reach_props', ...(keyedProps() ? ['__ihash_get_local'] : [])],
