@@ -2441,6 +2441,8 @@ test('a method borrowed through call and apply answers as Node', () => {
     export const writers = () => { const xs = made(); const n = Array.prototype.push.apply(xs, [7, 8]); [].push.call(xs, 9); Array.prototype.unshift.apply(xs, [1, 0]); [].reverse.call(xs); const last = [].pop.call(xs); return xs.join() + ' ' + n + ' ' + last }
     export const held = () => { const xs = made(); push.apply(xs, [7, 8]); push.call(xs, 9); return [slice.call(xs, 1).join(), slice.apply(xs, [4]).join(), has.call({ k: 1 }, 'k'), kind.call(xs), trim.call(' b '), most.apply(null, xs), most.call(null, 4, ...xs)].join() }
     export const args = () => (function () { return slice.call(arguments, 1).join() + [].slice.call(arguments, 2).length })(1, 2, 3)
+    const word = 'hello'.length, none = [].length
+    export const own = () => { let n = ''.length; n = 'ab'.length + n; const lacks = [].size; return [word, none, n, lacks === undefined, ({}).size === undefined].join() }
     export const refused = () => { const o = { length: 0 }; try { Array.prototype.push.call(o, 1); return 'pushed' } catch (e) { return 'threw' } }`
   const js = oracle(src)
   for (const optimize of levels(0, 2, 3)) {

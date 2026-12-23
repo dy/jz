@@ -7,6 +7,7 @@ import {
   handlerArgs, rewriteChildren, bindingOf, cloneNode, nodeEqual, descriptorProps,
   literalString, collectBareRefs, moduleStmts, someDeep, isZeroLiteral, extractParams, withLoc, noted,
 } from '../src/ast.js'
+import { ARRAY_METHODS, OBJECT_PROTO_METHODS } from '../src/summary/kind.js'
 
 export function foldStaticExportHelpers(ast) {
   const body = moduleStmts(ast)
@@ -287,11 +288,12 @@ function replaceStaticExportReadsNode(node, rewrites) {
   return noted(node, node.map((part, i) => i === 0 ? part : replaceStaticExportReads(part, rewrites)))
 }
 
-// The constructor of an empty array, an empty object or a string written out, or null.
-const literalCtor = (n) => {
+// The constructor whose prototype gives an empty array, an empty object or a string written out its method `name`, or null.
+const lender = (n, name) => {
   while (Array.isArray(n) && n[0] === '()' && n.length === 2) n = n[1]
   if (!Array.isArray(n) || n.length !== 2) return null
-  return n[0] === '[]' && n[1] == null ? 'Array' : n[0] === '{}' && n[1] == null ? 'Object' : n[0] == null && typeof n[1] === 'string' ? 'String' : null
+  if (n[0] == null) return typeof n[1] === 'string' && name !== 'length' ? 'String' : null
+  return n[1] != null ? null : n[0] === '[]' && ARRAY_METHODS.has(name) ? 'Array' : n[0] === '{}' && OBJECT_PROTO_METHODS.has(name) ? 'Object' : null
 }
 
 export function canonicalizeObjectIdioms(node) {
@@ -303,7 +305,7 @@ export function canonicalizeObjectIdioms(node) {
 
   // a method read off a literal, to be lent or kept, is its prototype's: `[].slice.call(xs, 1)`, `var has = {}.hasOwnProperty`
   const lent = out[0] === '.' && (out[2] === 'call' || out[2] === 'apply') ? 1 : out[0] === '=' ? 2 : 0
-  const ctor = lent && Array.isArray(out[lent]) && out[lent][0] === '.' ? literalCtor(out[lent][1]) : null
+  const ctor = lent && Array.isArray(out[lent]) && out[lent][0] === '.' ? lender(out[lent][1], out[lent][2]) : null
   if (ctor) out[lent] = withLoc(['.', ['.', ctor, 'prototype'], out[lent][2]], out[lent])
 
   const toStringCall = objectPrototypeToStringCall(out)
