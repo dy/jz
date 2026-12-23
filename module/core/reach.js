@@ -38,6 +38,7 @@ import { recordsOn } from '../../src/compile/array-records.js'
 
 // JZ_DEBUG_POISON=1: what the walk frees is overwritten, as a frame's restore does.
 const DBG_POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISON === '1'
+const X_SURV = typeof process !== 'undefined' && process.env?.JZ_X_SURV === '1'   // TEMP-PROBE: the walk ends where the top block is reached
 
 /** Whether a frame that ran an escape walks from what it wrote into: the
  *  pass is on, and so is the rewind it refines. */
@@ -284,6 +285,7 @@ export const registerReach = () => {
     (local.set $e (i32.add (local.get $p) (i32.shl (local.get $n) (i32.const 3))))
     (block $done (loop $cell
       (br_if $done (i32.ge_u (local.get $p) (local.get $e)))
+      ${X_SURV ? '(br_if $done (i32.ge_u (global.get $__r_end) (global.get $__r_top)))' : ''}
       (local.set $w (i64.load (local.get $p)))
       (local.set $c (i32.wrap_i64 (local.get $w)))
       (if (i32.and
@@ -492,6 +494,7 @@ export const registerReach = () => {
     (local.set $e (i32.add (local.get $p) (i32.const ${ROOT_LOG_BYTES})))
     (block $walked (loop $root
       (br_if $walked (i32.ge_u (local.get $p) (local.get $e)))
+      ${X_SURV ? '(br_if $walked (i32.ge_u (global.get $__r_end) (global.get $__r_top)))' : ''}
       (local.set $b (i64.load (local.get $p)))
       (if (i64.ne (local.get $b) (i64.const 0)) (then
       (if (i64.eqz (i64.shr_u (local.get $b) (i64.const 32)))
@@ -504,6 +507,7 @@ export const registerReach = () => {
       (br $root)))
     (block $done (loop $next
       (br_if $done (i32.le_u (global.get $__r_sp) (local.get $s0)))
+      ${X_SURV ? '(br_if $done (i32.ge_u (global.get $__r_end) (global.get $__r_top)))' : ''}
       (global.set $__r_sp (i32.sub (global.get $__r_sp) (i32.const 8)))
       (call $__reach_in (i64.load (global.get $__r_sp)) (i32.const 0))
       (br $next)))

@@ -985,7 +985,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       ['then', ...(DBG_POISON ? [['memory.fill', ['local.get', '$save'], ['i32.const', 255], ['i32.sub', heapAt(), ['local.get', '$save']]]] : []), heapTo(['local.get', '$save'])],
       ...(reach ? [['else', ['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', heapTo(['call', SURVIVE, ['local.get', '$save']])]]]] : [])],
     // the log's entries naming what went back go with it (module/core/reach.js `__root_drop`)
-    ...(reach && info.has(ROOT_DROP) ? [['call', ROOT_DROP, heapAt()]] : [])]), GIVE)
+    ...(reach && info.has(ROOT_DROP) ? [typeof process !== 'undefined' && process.env.JZ_X_GIVE === '1'   // TEMP-PROBE: the prune behind its two tests
+      ? ['if', ['i32.or', ['i32.ge_u', ['global.get', '$__root_hi'], heapAt()], ['i32.add', ['global.get', '$__root_lost'], ['i32.const', 1]]], ['then', ['call', ROOT_DROP, heapAt()]]]
+      : ['call', ROOT_DROP, heapAt()]] : [])]), GIVE)
   // `$__frame_outer()`: the outermost frame reading the flag starts the log
   // empty and the lowest flag clear, no loop's floor raised.
   let outer = null

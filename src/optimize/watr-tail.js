@@ -171,6 +171,7 @@ export function resolveWatrOpts(cfg, { funcCount = 0, boundaryPins = [] } = {}) 
   // policy lives here in jz — watr just honours the `pin` list (no jz names hardcoded in watr).
   if (watrOpts === true) watrOpts = {}
   const pins = cfg.vectorizeLaneLocal ? [...SIMD_PINNED, ...LANE_PINS, ...OUT_OF_LINE] : [...SIMD_PINNED, ...OUT_OF_LINE]
+  if (typeof process !== 'undefined' && process.env.JZ_X_PIN) pins.push(...process.env.JZ_X_PIN.split(',').map(n => n[0] === '$' ? n : '$' + n))   // TEMP-PROBE
   watrOpts.pin = watrOpts.pin ? [...watrOpts.pin, ...pins] : pins
   // Partial unrolling overlaps branch latency in compact codecs, but duplicates
   // too many cold compiler/parser loops in large module graphs and loses the
@@ -748,6 +749,16 @@ export const TAIL = [
   ['watrOptions', (t, cfg, x) => {
     t.watrOpts = resolveWatrOpts(cfg, x)
     if (t.watrOpts) t.watrOpts.pure = t.m.filter(n => Array.isArray(n) && n[0] === 'func' && mathKernel(n[1])).map(n => n[1])
+    // TEMP-PROBE: a function past JZ_X_ONCE nodes is not spliced into its sole caller (JZ_X_ONCE_RT=1: the runtime's alone)
+    if (t.watrOpts && typeof process !== 'undefined' && process.env.JZ_X_ONCE) {
+      const N = +process.env.JZ_X_ONCE, rt = process.env.JZ_X_ONCE_RT === '1', calls = new Map(), size = new Map()
+      const count = (n) => { if (!Array.isArray(n)) return 0; let c = 1; if ((n[0] === 'call' || n[0] === 'return_call') && typeof n[1] === 'string') calls.set(n[1], (calls.get(n[1]) || 0) + 1); for (let i = 1; i < n.length; i++) c += count(n[i]); return c }
+      for (const n of t.m) if (Array.isArray(n) && n[0] === 'func' && typeof n[1] === 'string') size.set(n[1], count(n))
+      const extra = []
+      for (const [name, sz] of size) if (calls.get(name) === 1 && sz > N && (!rt || (name.startsWith('$__') && !t.user(name)))) extra.push(name)
+      t.watrOpts.pin = [...(t.watrOpts.pin || []), ...extra]
+      if (process.env.JZ_X_ONCE_LOG) console.error('once-pins', extra.length, extra.map(e => e.replace(/[\ue000-\ue0ff]/g, '') + ':' + size.get(e)).join(' '))
+    }
     // The runtime's functions (`$__…`) are the same text in every program that links them: watr keeps what
     // its per-function passes make of each from compile to compile (`x.kept`, optimize/stage-memo.js
     // watrKept), and where the host is armed (`x.keptCheck`) makes every kept tree again to compare.
