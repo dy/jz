@@ -7,7 +7,7 @@
 // for-of/for-in bodies over values not known to be generators.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { oracle, batch, jz, compile } from './util.js'
+import { oracle, batch, jz, compile, run } from './util.js'
 import { parse } from '../src/parse.js'
 import jzify from '../jzify/index.js'
 import { ownedLevels } from './_matrix.js'
@@ -144,6 +144,25 @@ test('generators: expression form + nested generator for-of', () => {
         function* outer() { yield 0; for (const v of inner()) yield v * 10 }
         export let f = () => { let r = ''; for (const x of outer()) r += x + ','; return r }`),
     '0,10,20,')
+})
+
+test('generators: a class keeps its methods where one of them yields inside a loop over values', () => {
+  // The machine such a method becomes places statements of its own while the class is still being lowered.
+  const bodies = {
+    loop: '*items() { for (const x of this.list) yield x * this.scale }',
+    delegated: '*items() { yield* this.list }',
+    nested: '*items() { for (const x of this.list) for (const y of [x, x + 1]) if (y > 1) yield y }',
+  }
+  for (const [name, items] of Object.entries(bodies)) for (const [where, members] of [['last', ['twice() { return this.total() * 2 }', items]], ['first', [items, 'twice() { return this.total() * 2 }']]]) {
+    const src = `class Bag {
+        constructor(list) { this.list = list; this.scale = 3 }
+        total() { let t = 0; for (const x of this.list) t += x; return t }
+        ${members.join('\n        ')}
+        static of(...list) { return new Bag(list) }
+      }
+      export const f = () => { const b = Bag.of(1, 2, 3); let s = ''; for (const v of b.items()) s += v + ','; return s + b.total() + '/' + b.twice() }`
+    is(run(src).f(), oracle(src).f(), `${name}, the generator ${where}`)
+  }
 })
 
 test('generators: v1 rejections are precise', () => {

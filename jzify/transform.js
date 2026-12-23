@@ -121,7 +121,12 @@ export function createTransform(opts) {
   // hoists those functions to the module's statement list; the class value
   // itself stays where the class was.
   const classHoists = []
-  const lowerClass = (name, heritage, body, trailers) => opts.lowerClass()(name, heritage, body, classHoists, trailers)
+  // (into a list of its own until it is lowered: a statement list inside a member, a generator's machine, places what the shared one holds)
+  const lowerClass = (name, heritage, body, trailers) => {
+    const own = [], value = opts.lowerClass()(name, heritage, body, own, trailers)
+    classHoists.push(...own)
+    return value
+  }
   /** A class declaration's statements: its hoisted functions, the binding, then its static members. */
   const lowerClassDecl = (name, heritage, body) => {
     const trailers = []
