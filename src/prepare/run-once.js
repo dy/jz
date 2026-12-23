@@ -122,8 +122,9 @@ const partsOf = (s) => {
   return s.length < 3 ? null : s[0] === ',' ? s.slice(1) : isDecl(s) ? s.slice(1).map(d => withLoc([s[0], d], s)) : null
 }
 
-/** The module's statements, the frame of each function that runs once as the module starts among them. */
-export function runOnce(ast) {
+/** The module's statements, the frame of each function that runs once as the module starts among them.
+ *  `named`: one called by its name too (a bundler's helper is asked for by the pass that links its modules first). */
+export function runOnce(ast, named = true) {
   const list = moduleStmts(ast)
   if (!list || !list.some(s => firstCall(s, c => c) || partsOf(s)?.some(p => firstCall(p, c => c)))) return ast
 
@@ -155,7 +156,7 @@ export function runOnce(ast) {
     let callee = bare(call[1]), args = commaList(call[2]), at = null
     if (isArr(callee) && callee[0] === '.' && callee[2] === 'call' && (args[0] === 'this' || nothing(args[0]))) { callee = callee[1]; args = args.slice(1) }
     let fn = fnOf(callee)
-    if (typeof bare(callee) === 'string') {
+    if (typeof bare(callee) === 'string' && named) {
       // (spelled where it is declared and here; a function's declaration may stand after)
       const decl = spelled.get(bare(callee)) === 2 ? fns.get(bare(callee)) : null
       if (!decl || decl.at !== decl.fn && list.indexOf(decl.at) > i) return null

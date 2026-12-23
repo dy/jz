@@ -123,7 +123,7 @@ function writtenIn(f) {
 
 export function liftIIFEs(ast) {
   if (!Array.isArray(ast)) return ast
-  ast = runOnce(ast)
+  ast = runOnce(ast, false)
   const lifted = []        // hoisted `['let', ['=', name, arrow]]` decls
   let uid = 0
 

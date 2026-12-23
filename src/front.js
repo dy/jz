@@ -23,6 +23,7 @@ import { parse } from './parse.js'
 import { ctx } from './ctx.js'
 import { markSource } from './ast.js'
 import { liftIIFEs } from './prepare/lift-iife.js'
+import { runOnce } from './prepare/run-once.js'
 import { moduleCode } from './prepare/module-code.js'
 import { liftCalled } from './prepare/lift-called.js'
 import { prepareImports, programModuleAsts, importedBinding } from './prepare/handlers.js'
@@ -45,6 +46,7 @@ export function frontHalf(code, { strict, sourceType = 'jz', jzify, time = (n, f
   // path. A no-op when there are none.
   parsed = time('liftIIFE', () => liftIIFEs(parsed))
   if (!strict && jzify) { time('prepare', () => { jzify.witness?.(programModuleAsts(parsed)); prepareImports(parsed) }); parsed = time('jzify', () => jzify(parsed, { importedBinding })) }
+  else parsed = runOnce(parsed)
   // The module's own statements: their loops in functions, the names of their blocks the module's.
   parsed = time('moduleCode', () => moduleCode(parsed))
   // The functions a function declares and only calls, module functions with their captures
