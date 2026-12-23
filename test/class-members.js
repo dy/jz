@@ -304,6 +304,24 @@ test('class members: an override among the receiver\'s classes is a test per fun
   }
 })
 
+// A name that holds an object wherever it is read passes that test before it runs: the call is the function's alone,
+// and an object nothing else reads is not there (a factory's `{ tick, reset }`, a library's `{ mix }`).
+test('class members: a call through an object that is always there leaves nothing of the object', () => {
+  const src = `const make = (rate) => { let phase = 0; const step = 440 / rate; return { tick: () => { phase += step; if (phase >= 1) phase -= 1; return phase }, reset() { phase = 0 } } }
+    const voice = make(48000), lib = (function () { const words = new Int32Array(8); return { mix: (n) => { for (let i = 0; i < n; i++) words[i & 7] += i; return words[3] } } })()
+    let late = null
+    const start = () => { late = { up: (x) => x + 1 } }
+    export const run = (n) => { let s = 0; for (let i = 0; i < n; i++) s += voice.tick(); return s + lib.mix(n) }
+    export const again = (n) => { voice.reset(); return run(n) }
+    export const open = (n) => { if (n > 1) start(); try { return late.up(n) } catch (e) { return e instanceof TypeError ? 'missing' : 'other' } }`
+  for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+    for (const [name, args] of [['run', [9]], ['again', [5]], ['open', [1]], ['open', [2]]]) agree(src, name, args, { optimize }, `${name}(${args}) at ${optimize}`)
+    if (optimize === 0) continue
+    const w = compile(src, { wat: true, optimize })
+    is((w.match(/\(global \$(voice|lib)\b/g) || []).join(' '), '', `neither object is in the module at ${optimize}`)
+  }
+})
+
 // A field every constructor sets to one function of the module, or a property every literal of a
 // shape gives it, holds that function wherever it is read (the summary's heldCallee): the call
 // through it is the call of the function, past the test the member read makes of its receiver

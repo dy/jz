@@ -680,10 +680,12 @@ export const devirtHeldCalls = () => {
     if (out[0] !== '()' || out.length !== 3) return out
     if (isSeq(out[2]) && !isSeq(n[2])) out[2] = argList([out[2]])
     if (!Array.isArray(out[1]) || out[1][0] !== '.' || typeof out[1][2] !== 'string') return out
-    const held = view.heldCallee(out[1][1], out[1][2])
+    const recv = out[1][1], held = view.heldCallee(recv, out[1][2])
     if (!held) return out
     changed = true
-    return [',', ['()', '__present', out[1][1]], ['()', held, out[2]]]
+    const call = withLoc(['()', held, out[2]], n)
+    // (a name that holds an object wherever it is read leaves nothing of the member read to do)
+    return typeof recv === 'string' && view.mayBeNullishExpr(recv) === false ? call : [',', ['()', '__present', recv], call]
   }
   for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = rewrite(f.body, ctx.summary.at(f.sig))
   return changed
