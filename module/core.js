@@ -22,13 +22,13 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, isPlanTaggedBigint, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
-import { emit, emitReference, emitIdentitySafe, storedValue, deps, general, wat } from '../src/bridge.js'
-import { valTypeOf, shapeOf, hasAmbiguousBoolMerge } from '../src/kind.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
+import { emit, emitReference, storedValue, deps, general, wat } from '../src/bridge.js'
+import { valTypeOf, shapeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey } from '../src/ast.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
-import { copyReceiverFacts, isPresentArrayElement } from '../src/compile/emit/shared.js'
+import { copyReceiverFacts, isPresentArrayElement, typeofKind, typeofOperand } from '../src/compile/emit/shared.js'
 import { restViewLength } from '../src/compile/rest-view.js'
 import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
@@ -3588,10 +3588,11 @@ export default (ctx) => {
   ctx.core.emit['typeof'] = (a) => {
     // A known typeof result does not make its operand effect-free. Sequence
     // the operand once, including calls or throws inside comma expressions.
-    if (!isPlanTaggedBigint(a) && valTypeOf(a) === VAL.BIGINT) return emit([',', a, ['str', 'bigint']])
+    const vt = typeofKind(a)
+    if (vt === VAL.BIGINT) return emit([',', a, ['str', 'bigint']])
     // VAL.BOOL covers boolean literals, comparisons, `!` and bindings inferred
     // boolean; isBoolExpr additionally catches `Boolean(x)` and parenthesized forms.
-    if (valTypeOf(a) === VAL.BOOL || isBoolExpr(a)) return emit([',', a, ['str', 'boolean']])
+    if (vt === VAL.BOOL || isBoolExpr(a)) return emit([',', a, ['str', 'boolean']])
     if (ctx.summary?.at(ctx.func.current).kindOfExpr(a) === NUMBER) return emit([',', a, ['str', 'number']])
     if (!ctx.runtime.typeofStrs) {
       // 'bigint': CARRIER PROGRAM Slice 3 (.work/archive/carrier-representation-design.md
@@ -3613,7 +3614,7 @@ export default (ctx) => {
     // deliberate BOOL∪NUMBER-stays-raw rule), which $__typeof's dynamic dispatch
     // then reads as "number" even on the branch that's really `false`/`true`.
     // emitIdentitySafe re-emits the merge with that arm boxed to its atom first.
-    const av = hasAmbiguousBoolMerge(a) ? emitIdentitySafe(a) : emit(a)
+    const av = typeofOperand(a)
     // (a read the emitter proved present is a Number, whatever bits its NaN spells)
     if (av.presentNumRead) return typed(['block', ['result', 'f64'], ['drop', asF64(av)], asF64(emit(['str', 'number']))], 'f64')
     // A host value: the host answers whether it can call it (interop `__ext_callable`).

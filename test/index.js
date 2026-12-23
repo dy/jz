@@ -368,6 +368,7 @@ const TESTS = [
   'row-shapes-population',
   'accessor-reach-population',
   'implicit-code-population',
+  'bigint-values-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',

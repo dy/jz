@@ -689,29 +689,15 @@ export function initSchema(ctx) {
     // Lost shapes and copied fields admit readers without the original slot
     // identity. Store a self-describing BigInt even for declaration literals.
     if (ctx.summary?.opaqueSchema(sid) || ctx.summary?.copiedSchema(sid)) return true
-    // DECL-LITERAL-ONLY slot → RAW, not boxed (bigint retirement §4: the boxed
-    // pairing exists only for the UNPROVEN case). A prop name never NAMED-
-    // written anywhere in the program means every write to this slot is an
-    // object-literal decl initializer; each receiver's read then resolves
-    // through VT['.']'s decl-literal fold (the sid-veto fix) with the
-    // receiver's OWN kind, so raw bits stay straight per receiver even if two
-    // literals sharing the sid seed different kinds. The store writes raw
-    // bits (fieldStoredValue → storedValueNarrow → asF64), and
-    // slotBigintProvenBySid — which requires this predicate — flips false in
-    // lockstep, so unconditional unbox-reads stop: both sides re-pair on the
-    // raw representation. Same computed-access envelope the landed read fold
-    // already accepted (writtenProps — the discipline slotTypedCtorAt
-    // trusts). The census's own kind lattice can't carry this proof — it
-    // blanket-nulls under pointsTo='ALL' (LAYOUT.NAN_PREFIX_BITS is the live
-    // case: decl-literal-only, uniformly BIGINT, kind census null).
-    // A dynamic-key reader (`o[k]`, for-in) has no receiver kind to fold: it
-    // reads the slot as a self-describing value, so a schema it reaches boxes.
-    if (!ctx.types?.writtenProps?.has(prop)) return ctx.schema.schemaDynReach(sid)
-    // A heterogeneous/unknown named-written slot must self-describe each
-    // BigInt value even without dynamic-key reach. A raw i64 payload cannot be
-    // distinguished from an ordinary Number loaded from the same fixed slot.
+    // A slot that holds a BigInt beside another kind (`{ n: c ? 5n : 1.5 }`, two
+    // literals of one layout, a store of null) describes each of its values: a
+    // raw i64 payload cannot be told from the Number of the same bits.
     if (ctx.schema.slotVTBySid(sid, prop) !== VAL.BIGINT) return true
-    return schemaShadowed(sid) || ctx.schema.schemaDynReach(sid)
+    // A BigInt alone keeps its raw bits, each receiver's read knowing the kind,
+    // but for a reader of a key named at run time (`o[k]`, for-in), which has no
+    // receiver kind to fold, and a slot stored through a name other than a
+    // literal's where another layout may stand in for this one.
+    return ctx.schema.schemaDynReach(sid) || ctx.types?.writtenProps?.has(prop) === true && schemaShadowed(sid)
   }
   /** varName convenience form — resolves sid via idOf (precise path only,
    *  same discipline as slotVT/slotI32CertainAt: a poisoned/structural name

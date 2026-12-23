@@ -1,5 +1,5 @@
 import { DBG_INVARIANTS } from '../../debug.js'
-import { ASSIGN_OPS, commaList, isLiteralStr, returnExprs } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, commaList, isLiteralStr, returnExprs } from '../../ast.js'
 import { staticPropertyKey } from '../../static.js'
 
 import { BIGINT_JOINT_BINARY_OPS, censusMaybeUndefinedKind, isPresentNumber, nullishArm, valTypeOf } from '../../kind.js'
@@ -11,8 +11,8 @@ import {
   RAW_BIGINT, REP_EDGE_BOX, REP_EDGE_HOST_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX, REP_EDGE_UNBOX, STORAGE_READ_METHODS,
   bigintRepBits, bigintRepIsClosed, bitOfKind, callMember, canBeBigint, collectDefs, collectLocalClosures, contractRep, defaultWrites,
   definiteBigint, edgeAction, excludesBigint, isBigintOrigin, isExported, joinRep, joinSem, memberReceiver, representationGlobalCarrier,
-  noBigintSemantic, onlyBigintKind, packSemantic, programPlanRecord, returnEdgeAction, sameSem, semAll, semBottom, semKind,
-  semanticClosed, semanticFromRep, semanticObserved, targetRepFor,
+  noBigintSemantic, packSemantic, programPlanRecord, returnEdgeAction, sameSem, semAll, semBottom, semKind,
+  semanticClosed, semanticFromRep, semanticObserved, targetRepFor, valueSource,
 } from './common.js'
 import { boundaryDataOf, ensureBoundary } from './boundaries.js'
 import { deriveLocalProvenance } from './provenance.js'
@@ -224,6 +224,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     // store rejects (`a[i] = v` into a BigInt64Array completes with a BigInt);
     // any other assignment is its right side.
     else if (node[0] === '=') out = semanticOf(node[2])
+    else if (CONDITIONAL_ASSIGN_OPS.has(node[0])) out = joinSem(semanticOf(node[1]), semanticOf(node[2]))
     else if (!mayCarryBigint(node) && !NUMERIC_VALUE_OPS.has(node[0])) {
       const vt = valTypeOf(node) ?? closureCalleeKind(node)
       out = vt ? semKind(vt) : noBigintSemantic()
@@ -336,8 +337,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     if (isBigintOrigin(node)) out = RAW_BIGINT
     else if (node[0] === '()' && calleeNameOf(node) && directCallBoundary(ctx, calleeNameOf(node)))
       out = directCallRep(calleeNameOf(node))
-    else if ((node[0] === ',' || node[0] === '(')) out = currentOf(node[node.length - 1])
-    else if (node[0] === '=') out = memberReceiver(node[1]) != null ? memberStorageRep(ctx, node[1]) : currentOf(node[2])
+    else if (valueSource(node) !== node) out = currentOf(valueSource(node))
     else {
       const recv = memberReceiver(node)
       const cm = callMember(node)
@@ -361,6 +361,10 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     nodeCurrent.set(node, out)
     return out
   }
+  // What a write takes in before it converts it: a compound assignment or a step stands for its own
+  // result (collectDefs), a BigInt fresh from its operation; any other write takes its right side.
+  const isComputed = def => def[DEF_RHS] === def[DEF_OWNER]
+  const definedRep = def => !isComputed(def) ? currentOf(def[DEF_RHS]) : excludesBigint(semanticOf(def[DEF_RHS])) ? NO_BIGINT : RAW_BIGINT
 
   let representationChanged = true
   while (representationChanged) {
@@ -369,7 +373,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     for (const [name, list] of bindings) {
       let out = params.has(name) ? (currentNames.get(name) ?? ANY_BIGINT) : null
       for (const def of list) {
-        const next = def[DEF_RHS] == null ? NO_BIGINT : currentOf(def[DEF_RHS])
+        const next = def[DEF_RHS] == null ? NO_BIGINT : definedRep(def)
         out = out == null ? next : joinRep(out, next)
       }
       out ??= ANY_BIGINT
@@ -410,10 +414,10 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     } else {
       const recv = memberReceiver(node)
       const cm = callMember(node)
-      const written = node[0] === '=' && memberReceiver(node[1]) != null ? node[1] : null
-      if (recv != null || written) {
-        target = memberStorageRep(ctx, written ?? node)
-        normalizedElsewhere = true // storage's write edge owns the carrier
+      const written = MUTATE_OPS.has(node[0]) ? node[1] : null
+      if (recv != null || written != null) {
+        target = written != null ? plannedOf(written) : memberStorageRep(ctx, node)
+        normalizedElsewhere = true // the binding's or the storage's write edge owns the carrier
       // Shape #6 layer 1 (mirrors currentOf's identical fix above): the full
       // STORAGE_READ_METHODS set, not just 'get'.
       } else if (cm && STORAGE_READ_METHODS.has(cm[2])) {
@@ -556,10 +560,9 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
   }
   const isStorageReadProducer = node => {
     if (!Array.isArray(node)) return false
-    const recv = memberReceiver(node)
-    // A semantically proven BigInt slot (possibly absent) has the carrier
-    // memberStorageRep names even when its receiver is another expression.
-    if (recv != null) return onlyBigintKind(semanticOf(node)) || isTrackedStorage(recv)
+    // (a member slot has the carrier memberStorageRep names, whatever its receiver: raw where it holds
+    // BigInts alone, tagged beside any other kind)
+    if (memberReceiver(node) != null) return true
     const cm = callMember(node)
     return !!cm && STORAGE_READ_METHODS.has(cm[2]) && isTrackedStorage(cm[1])
   }
@@ -606,7 +609,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
       // physical construction (taggedStoredValue) — sourceReady lets a
       // BOXED→BOXED KEEP through without waiting on some OTHER producer's
       // own materialization to prove the same physical fact twice.
-      return edgeMaterializable(currentOf(def[DEF_RHS]), target, def[DEF_RHS], isStorageReadProducer(def[DEF_RHS]))
+      return edgeMaterializable(definedRep(def), target, def[DEF_RHS], isStorageReadProducer(def[DEF_RHS]))
     })
     if (ready) materializedNames.add(name)
   }
@@ -637,7 +640,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
   const materializedJoins = new WeakSet()
   const emittedCandidate = node => {
     // Match semanticOf/currentOf: discarded operands cannot erase readiness.
-    while (Array.isArray(node) && (node[0] === ',' || node[0] === '(')) node = node[node.length - 1]
+    node = valueSource(node)
     if (typeof node === 'string') {
       if (materializedNames.has(node)) return ((targetNames.get(node) ?? ANY_BIGINT) | PRODUCER_READY)
       const carrier = globalCarrierOf(node)
@@ -677,6 +680,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     }
     return currentOf(node)
   }
+  const definedCandidate = def => isComputed(def) ? definedRep(def) : emittedCandidate(def[DEF_RHS])
   // A definite-BigInt arithmetic result is a fresh raw i64 once its operands'
   // carriers are decided: an origin, a ready producer, a materialized name,
   // or the name this def writes (`value = value | rhs()`: the write is the
@@ -715,7 +719,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
       if (op !== '=' && !CONDITIONAL_ASSIGN_OPS.has(op) && !NUMERIC_VALUE_OPS.has(op)) return false
       if (typeof rhs === 'string' && copies.has(rhs)) return true
       if (freshBigintProducer(rhs, name, copies)) return true
-      const source = emittedCandidate(rhs)
+      const source = definedCandidate(def)
       return edgeMaterializable(source & PRODUCER_REP, BOXED_BIGINT, rhs, !!(source & PRODUCER_READY))
     })) { copies.delete(name); changed = true }
   }
@@ -814,7 +818,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
         if (materializedNames.has(name) || ctx.scope.globals?.has(name)) continue
         const paramIndex = params.get(name)
         if (paramIndex != null && boundary.covered !== true && !exportedIdentity && !valueAbiParamCandidates.has(paramIndex)) continue
-        if (!list.some(def => def[DEF_RHS] != null && (emittedCandidate(def[DEF_RHS]) & PRODUCER_READY))) continue
+        if (!list.some(def => def[DEF_RHS] != null && (definedCandidate(def) & PRODUCER_READY))) continue
         const target = targetNames.get(name) ?? ANY_BIGINT
         if (list.every(def => {
           if (def[DEF_RHS] == null) return true
@@ -822,7 +826,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
           // (`v += 1n`) reads the current carrier and writes a fresh raw result.
           const ownerOp = def[DEF_OWNER]?.[0]
           if (ownerOp !== '=' && !CONDITIONAL_ASSIGN_OPS.has(ownerOp) && !NUMERIC_VALUE_OPS.has(ownerOp)) return false
-          const source = freshBigintProducer(def[DEF_RHS], name) ? (RAW_BIGINT | PRODUCER_READY) : emittedCandidate(def[DEF_RHS])
+          const source = freshBigintProducer(def[DEF_RHS], name) ? (RAW_BIGINT | PRODUCER_READY) : definedCandidate(def)
           return edgeMaterializable(source & PRODUCER_REP, target, def[DEF_RHS], !!(source & PRODUCER_READY) || isStorageReadProducer(def[DEF_RHS]))
         })) {
           materializedNames.add(name)

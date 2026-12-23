@@ -3,7 +3,7 @@ import { VAL } from '../../reps.js'
 import {
   BIGINT_REP_BOXED, BOXED_BIGINT, JOIN_OPS, NO_BIGINT, RAW_BIGINT, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX,
   REP_EDGE_UNBOX, bigintRepBits, bigintRepIsClosed, callContractOf, canBeBigint, contractRep,
-  definiteBigint, edgeAction, isBigintOrigin, programPlanRecord, representationGlobalCarrier, returnEdgeAction,
+  definiteBigint, edgeAction, isBigintOrigin, programPlanRecord, representationGlobalCarrier, returnEdgeAction, valueSource,
 } from './common.js'
 import { memberStorageRep } from './body-data.js'
 import { boundaryDataOf } from './boundaries.js'
@@ -139,8 +139,8 @@ export function representationProvesBigint(ctx, node) {
 
 /** Materialized representation of a stable parameter or normalized local. */
 export function representationActiveMaterializedRep(ctx, name) {
-  // A sequence forwards its final producer's carrier, not just its kind.
-  while (Array.isArray(name) && (name[0] === ',' || name[0] === '(')) name = name[name.length - 1]
+  // A sequence forwards its final producer's carrier, not just its kind; an assignment, its target's.
+  name = valueSource(name)
   const active = activeBody(ctx, 'representationActiveMaterializedRep')
   if (!active) return NO_BIGINT
   // A module binding holds its program-wide carrier in every body.

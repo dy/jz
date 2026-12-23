@@ -15,7 +15,7 @@ import { isPresentNumber } from '../kind.js'
 import { ctx, err, inc, PTR } from '../ctx.js'
 import { VAL } from '../reps.js'
 import { valTypeOf } from '../kind.js'
-import { BIGINT_REP_BOXED, BIGINT_REP_CLOSED, BIGINT_REP_RAW, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX, REP_EDGE_UNBOX, STORAGE_READ_METHODS, callContractOf, representationActiveMaterializedRep, representationGlobalMayBox, representationProvesBigint } from '../compile/representation-plan.js'
+import { BIGINT_REP_BOXED, BIGINT_REP_CLOSED, BIGINT_REP_RAW, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX, REP_EDGE_UNBOX, STORAGE_READ_METHODS, callContractOf, representationActiveMaterializedRep, representationGlobalMayBox, representationProvesBigint, valueSource } from '../compile/representation-plan.js'
 import { CARRIER } from '../summary/contract.js'
 import { typed } from './tag.js'
 import { temp, tempI32, blockTyped } from './locals.js'
@@ -339,8 +339,8 @@ export const isTaggedElemRead = node => {
 const isBoxedGlobal = name => ctx.scope.globals.has(name) && representationGlobalMayBox(ctx, name)
 
 export const readI64MayUnbox = node => {
-  // Groups and sequences forward the final value's storage or call carrier.
-  while (Array.isArray(node) && (node[0] === ',' || node[0] === '(')) node = node[node.length - 1]
+  // Groups, sequences and assignments forward the final value's storage or call carrier.
+  node = valueSource(node)
   return (typeof node === 'string' && (isTaggedLocal(node) || isBoxedGlobal(node))) ||
     isPlanTaggedBigint(node) || isSchemaSlotBigintPossible(node) || isBoxedStorageMethodRead(node) ||
     isTaggedElemRead(node) || isTaggedFlatRead(node) || isTaggedCallResult(node)

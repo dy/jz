@@ -3,7 +3,7 @@
  * A parameter assigned anywhere, including by a closure, cannot supply its incoming hull to another
  * call.
  */
-import { ACCESSOR_GET, ACCESSOR_SET, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
 import { encodeTypedElemAux, ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
@@ -514,9 +514,14 @@ export function summaryQueries(facts, internal = false) {
         const r = kindOfExpr(t[1])
         return tagOf(r) === K.TYPED && typedElementKey(t[2], kindOfExpr(t[2]) === NUMBER) ? typedStore(typedElemKind(r), v) : v
       }
-      // `a ??= b` is `a` where it is not nullish, else `b` (the solver's assign).
-      if (op === '??=') return merge(core(kindOfExpr(n[1])), kindOfExpr(n[2]))
-      if (op === '||=' || op === '&&=') return merge(kindOfExpr(n[1]), kindOfExpr(n[2]))
+      // `a ??= b` is `a` where it is not nullish, else `b`, and `a` alone where the store never runs (the solver's assign).
+      if (op === '??=' || op === '||=' || op === '&&=') {
+        const kept = kindOfExpr(n[1])
+        return facts.decisions?.get(n) === false ? kept : merge(op === '??=' ? core(kept) : kept, kindOfExpr(n[2]))
+      }
+      // (`a += b` is the sum it stores)
+      const compound = COMPOUND_OPS.get(op)
+      if (compound) return compound === '+' ? plus(kindOfExpr(n[1]), kindOfExpr(n[2])) : arith(compound, kindOfExpr(n[1]), kindOfExpr(n[2]))
       if (op === '?' || op === '?:') return merge(kindOfExpr(n[2]), kindOfExpr(n[3]))
       if (logical) return merge(selectedExpr(n[1], mask & logical), selectedExpr(n[2], mask))
       if (op === ',') return kindOfExpr(n[n.length - 1])

@@ -10,20 +10,20 @@ import { ACCESSOR_GET, T, TYPEOF } from '../../ast.js'
 import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isNullishLit, isPlanRawBigint, isPlanTaggedBigint, isUndef, litVal, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
+  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isNullishLit, isPlanRawBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
 } from '../../ir.js'
-import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'
-import { VAL, lookupValType, repOf, repOfGlobal, intCertainOf } from '../../reps.js'
+import { VAL, lookupValType, intCertainOf } from '../../reps.js'
 import { foldIntCompare } from '../../ir/numeric.js'
 import { nonNegIntLiteral, intExprRange } from '../../static.js'
-import { typedIdxProven, exprType } from '../../type.js'
+import { exprType } from '../../type.js'
 import { numLiteralNode } from './bigint.js'
 import { emit, emitIdentitySafe, emitIdentitySafeArms } from './dispatch.js'
 import { numberOrMissing } from './arithmetic.js'
 import { emitInstanceof } from './instanceof.js'
-import { representationProgramHasBigint, representationProvesBigint, representationStorageWriteAction } from '../representation-plan.js'
-import { REF_EQ_KINDS, foldOperandPure, stringOps } from './shared.js'
+import { representationProgramHasBigint, representationStorageWriteAction } from '../representation-plan.js'
+import { REF_EQ_KINDS, foldOperandPure, nullableOperand, nullableSide, stringOps, typeofKind, typeofOperand } from './shared.js'
 import { positionArgs } from '../../bridge.js'
 import { unbounded } from '../../summary/contract.js'
 import { withRefinements } from '../flow-types.js'
@@ -69,8 +69,8 @@ function emitTypeofCmp(a, b, cmpOp) {
   // checks below (and the general typeof dispatch, module/core.js $__typeof)
   // read the correct per-branch representation instead of a raw collapsed bit.
   const ambiguous = hasAmbiguousBoolMerge(typeofExpr)
-  const planTaggedBigint = isPlanTaggedBigint(typeofExpr)
-  const va = asF64(ambiguous ? emitIdentitySafe(typeofExpr) : emit(typeofExpr))
+  const vt = typeofKind(typeofExpr)
+  const va = asF64(vt === VAL.BIGINT ? emit(typeofExpr) : typeofOperand(typeofExpr))
   const eq = cmpOp === 'eq'
   // Trailing eqz-wrapper for atomic checks: `check` if eq, `!check` if ne.
   const wrap = check => typed(eq ? check : ['i32.eqz', check], 'i32')
@@ -87,8 +87,6 @@ function emitTypeofCmp(a, b, cmpOp) {
   const foldConst = (k) => foldOperandPure(typeofExpr)
     ? typed(['i32.const', k], 'i32')
     : typed(['block', ['result', 'i32'], ['drop', va], ['i32.const', k]], 'i32')
-  const vt = ambiguous ? null : representationProvesBigint(ctx, typeofExpr) ? VAL.BIGINT
-    : planTaggedBigint ? null : resolveValType(typeofExpr, valTypeOf, lookupValType)
   // Raw Boolean/BigInt carriers can look like Numbers or any pointer tag.
   // Their proven semantic kind decides ALL typeof comparisons, not just the
   // matching one. Keep the already-emitted operand's effects in every fold.
@@ -359,37 +357,6 @@ export const numericVal = vt => vt === VAL.BOOL ? VAL.NUMBER : vt
 // path instead, which already resolves distinct pointers to `false`.
 const STRICT_PRIM = new Set([VAL.NUMBER, VAL.BOOL, VAL.STRING, VAL.BIGINT])
 
-// Presence is independent of payload kind. Bounds, array holes and census
-// nullish facts keep sentinel equality live even when present values are numeric.
-const nullableOperand = (n) => {
-  if (typeof n === 'string' && (repOf(n)?.nullable || repOfGlobal(n)?.nullable)) return true
-  // A construct-then-fill numeric array (`new Array(n)`, `a[i] = expr`): an unwritten
-  // slot is a hole that reads undefined, whatever the element claim.
-  if (Array.isArray(n) && n[0] === '[]' && typeof n[1] === 'string' && repOf(n[1])?.arrayHoles) return true
-  if (Array.isArray(n) && n[0] === '[]' && n.length === 3
-      && typeof n[1] === 'string' && lookupValType(n[1]) === VAL.TYPED) {
-    // A statically in-range OUTER access can still miss when its direct index
-    // is itself a checked typed read (`out[count[d]]`, d OOB). Keep identity
-    // tests live so the propagated miss bit can produce `undefined`.
-    if (Array.isArray(n[2]) && n[2][0] === '[]' && typeof n[2][1] === 'string' &&
-        lookupValType(n[2][1]) === VAL.TYPED && !typedIdxProven(n[2][1], n[2][2], n[2])) return true
-    return !typedIdxProven(n[1], n[2], n)
-  }
-  if (censusMaybeUndefined(n)) return true
-  // The summary carries presence beside the kind: an element or slot read
-  // whose producers include a nullish (`xs.map(v => bits(v))`, bits
-  // returning null or a string) is nullable whatever its present kind.
-  return ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(n) === true
-}
-
-// A side of a relational comparison that may be null or undefined where it
-// stands: one a guard proves present or of a kind (`typeof n === 'bigint' &&
-// n > 0x7fffffffffffffffn`) is neither.
-const nullableSide = (n) => {
-  const r = typeof n === 'string' ? ctx.func.refinements?.get(n) : null
-  return !(r?.notNullish || r?.val != null) && nullableOperand(n)
-}
-
 // A boolean that may be nullish is not statically boolean: its nullish member
 // equals no boolean and no number, so the exact-kind arms must not claim it.
 // Its carrier (the atom or the sentinel) keeps the identity for `===`; loose
@@ -397,45 +364,52 @@ const nullableSide = (n) => {
 const boolOrNullish = (n) => resolveValType(n, valTypeOf, lookupValType) === VAL.BOOL && nullableOperand(n)
 
 // A BigInt carrier: its kind, or the plan's closed raw carrier of a binding
-// the body cannot kind; readI64 reads either (a box, a raw i64) as its
-// payload. A nullable one (a Map read that may miss) reads its sentinel's
-// bits, which equal no payload.
+// the body cannot kind; readI64 reads either (a box, a raw i64) as its payload.
 const bigintCarrier = (n, vt) => vt === VAL.BIGINT || isPlanRawBigint(n)
 
 // A Number's payload can spell any tag; require the complete BigInt box prefix.
 const boxTest = (get) => typed(boxedPtrTypeEq(get, PTR.BIGINT), 'i32')
 
-// Equality with a BigInt carrier on at least one side. Two carriers compare
-// their payloads. One beside a partner of another kind (IsLooselyEqual
-// steps 8-14): a Number or a boolean mathematically, a string through
-// StringToBigInt, an unkinded carrier through __bigint_eq's own dispatch.
-// Strictly, only a box of the same payload; a Number's raw bits are never
-// evidence of a BigInt. Both operands evaluate once, in source order. Null
-// when neither side is a BigInt carrier.
+// Equality with a BigInt carrier on at least one side. A side that may be
+// missing is asked before its carrier is read as a payload, for null and
+// undefined have none: missing, it equals the same of them, loosely either.
+// Two carriers compare their payloads. One beside a partner of another kind
+// (IsLooselyEqual steps 8-14): a Number or a boolean mathematically, a string
+// through StringToBigInt, an unkinded carrier through __bigint_eq's own
+// dispatch. Strictly, only a box of the same payload; a Number's raw bits are
+// never evidence of a BigInt. Both operands evaluate once, in source order.
+// Null when neither side is a BigInt carrier.
 function emitBigintEq(a, b, va, vb, vta, vtb, negate, strict) {
   const bigA = bigintCarrier(a, vta), bigB = bigintCarrier(b, vtb)
   if (!bigA && !bigB) return null
-  const fin = r => negate ? typed(['i32.eqz', r], 'i32') : r
-  if (bigA && bigB) return fin(typed(['i64.eq', readI64(a, va), readI64(b, vb)], 'i32'))
-  const big = bigA ? a : b, bigV = bigA ? va : vb
-  const other = bigA ? b : a, otherV = bigA ? vb : va, otherVt = bigA ? vtb : vta
-  const payload = tempI64('beq'), partner = temp('beq')
-  const setPayload = ['local.set', `$${payload}`, readI64(big, bigV)]
-  const setPartner = ['local.set', `$${partner}`, asF64(otherV)]
-  const p = ['local.get', `$${payload}`], o = typed(['local.get', `$${partner}`], 'f64')
-  const known = otherVt != null && !nullableOperand(other)
-  let cmp
-  if (strict) cmp = ['if', ['result', 'i32'], boxTest(o),
-    ['then', ['i64.eq', p, unboxBigInt(o)]],
-    ['else', ['i32.const', 0]]]
-  else if (known && (otherVt === VAL.NUMBER || otherVt === VAL.BOOL)) { inc('__bigint_eq_num'); cmp = ['call', '$__bigint_eq_num', p, toNumF64(other, o)] }
-  else if (known && otherVt === VAL.STRING) { inc('__bigint_eq_str'); cmp = ['call', '$__bigint_eq_str', p, ['i64.reinterpret_f64', o]] }
-  else {
+  const answer = (sets, r) => {
+    const v = negate ? ['i32.eqz', r] : r
+    return typed(sets.length ? ['block', ['result', 'i32'], ...sets, v] : v, 'i32')
+  }
+  const missA = nullableOperand(a), missB = nullableOperand(b)
+  if (bigA && bigB && !missA && !missB) return answer([], ['i64.eq', readI64(a, va), readI64(b, vb)])
+  const hold = v => {
+    const t = temp('beq')
+    return [['local.set', `$${t}`, asF64(materializeDeferredBigint(v))], typed(['local.get', `$${t}`], 'f64')]
+  }
+  const [setA, x] = hold(va), [setB, y] = hold(vb)
+  const payload = (n, v, held) => typeof v.bigintBox === 'function' ? maybeUnboxBigInt(held) : readI64(n, held)
+  const present = () => {
+    if (bigA && bigB) return ['i64.eq', payload(a, va, x), payload(b, vb, y)]
+    const p = bigA ? payload(a, va, x) : payload(b, vb, y)
+    const other = bigA ? b : a, o = bigA ? y : x, vt = bigA ? vtb : vta
+    if (strict) return ['if', ['result', 'i32'], boxTest(o), ['then', ['i64.eq', p, unboxBigInt(o)]], ['else', ['i32.const', 0]]]
+    if (vt === VAL.NUMBER || vt === VAL.BOOL) { inc('__bigint_eq_num'); return ['call', '$__bigint_eq_num', p, toNumF64(other, o)] }
+    if (vt === VAL.STRING) { inc('__bigint_eq_str'); return ['call', '$__bigint_eq_str', p, ['i64.reinterpret_f64', o]] }
     ctx.module.include('string')
     inc('__bigint_eq')
-    cmp = ['call', '$__bigint_eq', p, ['i64.reinterpret_f64', o]]
+    return ['call', '$__bigint_eq', p, ['i64.reinterpret_f64', o]]
   }
-  return fin(typed(['block', ['result', 'i32'], ...(bigA ? [setPayload, setPartner] : [setPartner, setPayload]), cmp], 'i32'))
+  if (!missA && !missB) return answer([setA, setB], present())
+  const missing = missA && missB ? ['i32.or', isNullish(x), isNullish(y)] : isNullish(missA ? x : y)
+  const same = !(missA && missB) ? ['i32.const', 0]
+    : strict ? ['i64.eq', ['i64.reinterpret_f64', x], ['i64.reinterpret_f64', y]] : ['i32.and', isNullish(x), isNullish(y)]
+  return answer([setA, setB], ['if', ['result', 'i32'], missing, ['then', same], ['else', present()]])
 }
 
 function effectFoldSeq(operands, constIR) {

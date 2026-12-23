@@ -7,11 +7,14 @@
 import { MUTATE_OPS, REFS_THROUGH_ARROWS, some, walkAst } from '../../ast.js'
 import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
+import { emit, emitIdentitySafe } from '../../bridge.js'
 import { pureMath } from '../../evaluation-effects.js'
-import { dataDependentFlag, hasExpensiveOp, isPureIR, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
-import { valTypeOf } from '../../kind.js'
-import { VAL, lookupValType, repOf } from '../../reps.js'
+import { dataDependentFlag, hasExpensiveOp, isPlanTaggedBigint, isPureIR, materializeDeferredBigint, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
+import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
+import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
+import { representationProvesBigint } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
+import { typedIdxProven } from '../../type.js'
 import { isNullable } from '../../summary/index.js'
 import { inBoundsElemKind } from '../../type/canonical-bounds.js'
 
@@ -33,6 +36,50 @@ export function copyReceiverFacts(source, target) {
     : Array.isArray(source) && source[0] === '//' ? source : null
   if (regex) ctx.runtime.regex.hold(target, regex)
 }
+
+// Presence is independent of payload kind. Bounds, array holes and census
+// nullish facts keep sentinel equality live even when present values are numeric.
+export const nullableOperand = (n) => {
+  if (typeof n === 'string' && (repOf(n)?.nullable || repOfGlobal(n)?.nullable)) return true
+  // A construct-then-fill numeric array (`new Array(n)`, `a[i] = expr`): an unwritten
+  // slot is a hole that reads undefined, whatever the element claim.
+  if (Array.isArray(n) && n[0] === '[]' && typeof n[1] === 'string' && repOf(n[1])?.arrayHoles) return true
+  if (Array.isArray(n) && n[0] === '[]' && n.length === 3
+      && typeof n[1] === 'string' && lookupValType(n[1]) === VAL.TYPED) {
+    // A statically in-range OUTER access can still miss when its direct index
+    // is itself a checked typed read (`out[count[d]]`, d OOB). Keep identity
+    // tests live so the propagated miss bit can produce `undefined`.
+    if (Array.isArray(n[2]) && n[2][0] === '[]' && typeof n[2][1] === 'string' &&
+        lookupValType(n[2][1]) === VAL.TYPED && !typedIdxProven(n[2][1], n[2][2], n[2])) return true
+    return !typedIdxProven(n[1], n[2], n)
+  }
+  if (censusMaybeUndefined(n)) return true
+  // The summary carries presence beside the kind: an element or slot read
+  // whose producers include a nullish (`xs.map(v => bits(v))`, bits
+  // returning null or a string) is nullable whatever its present kind.
+  return ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(n) === true
+}
+
+// A side of a relational comparison that may be null or undefined where it
+// stands: one a guard proves present or of a kind (`typeof n === 'bigint' &&
+// n > 0x7fffffffffffffffn`) is neither.
+export const nullableSide = (n) => {
+  const r = typeof n === 'string' ? ctx.func.refinements?.get(n) : null
+  return !(r?.notNullish || r?.val != null) && nullableOperand(n)
+}
+
+/** What `typeof e` answers without the run: a BigInt or a Boolean that is there, whose raw carrier spells
+ *  any tag, or another kind the operand's type names. Null where the plan tags it, or it may be missing. */
+export const typeofKind = (e) => {
+  if (representationProvesBigint(ctx, e)) return VAL.BIGINT
+  if (isPlanTaggedBigint(e) || hasAmbiguousBoolMerge(e)) return null
+  const vt = resolveValType(e, valTypeOf, lookupValType)
+  return (vt === VAL.BIGINT || vt === VAL.BOOL) && nullableSide(e) ? null : vt
+}
+
+/** The operand of `typeof` in a carrier that says its kind: a Boolean beside a Number keeps its atom, a
+ *  checked read of a BigInt its box. */
+export const typeofOperand = (e) => hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : materializeDeferredBigint(emit(e))
 
 export const stringOps = (node) => {
   const rep = typeof node === 'string' ? repOf(node) : null

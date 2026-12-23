@@ -52,6 +52,7 @@ export {
   JOIN_OPS,
   STORAGE_READ_METHODS,
   callContractOf,
+  valueSource,
 } from './representation-plan/common.js'
 
 export { solveRepresentationBoundaries } from './representation-plan/boundaries.js'

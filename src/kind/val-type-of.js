@@ -172,8 +172,11 @@ VT['?:'] = (args) => {
 // Only a Number: its one carrier is the f64 either operand yields as it is.
 // A fused read's value is a temp the summary never saw (compile/slot-update.js).
 const slotRead = (n) => ctx.func.slotReads?.get(n) ?? n
-const logicalVT = op => (args) => {
-  const ta = valTypeOf(args[0]), tb = valTypeOf(args[1])
+// A left operand the summary holds to one answer leaves the right unread.
+const logicalVT = op => (args, node) => {
+  const ta = valTypeOf(args[0])
+  if (ctx.summary?.decisionOf(node) === false) return ta
+  const tb = valTypeOf(args[1])
   if (ta && ta === tb) return ta
   if (ta === VAL.BOOL && tb === VAL.NUMBER || tb === VAL.BOOL && ta === VAL.NUMBER) return VAL.NUMBER
   if (ctx.summary && (ta == null || tb == null) && ta !== VAL.BOOL && tb !== VAL.BOOL &&
@@ -677,6 +680,8 @@ const compoundNumericVT = (args) => {
   return ta === VAL.BIGINT || valTypeOf(args[1]) === VAL.BIGINT ? VAL.BIGINT : VAL.NUMBER
 }
 for (const op of COMPOUND_NUMERIC_OPS) VT[op] = compoundNumericVT
+// A logical assignment yields the operand it keeps or stores.
+for (const op of ['&&', '||', '??']) VT[op + '='] = VT[op]
 
 VT['('] = args => valTypeOf(args[0])
 

@@ -1,4 +1,4 @@
-import { ASSIGN_OPS, commaList, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, commaList, walkAst } from '../../ast.js'
 import { KIND_UNIVERSE, VAL } from '../../reps.js'
 import { CARRIER } from '../../summary/contract.js'
 import { K as SUMMARY_K, core as summaryCore, hasTag as summaryHasTag, isNullable as summaryNullable, tagOf as summaryTagOf } from '../../summary/kind.js'
@@ -202,6 +202,16 @@ export function collectLocalClosures(body) {
   return closures
 }
 
+/** The expression whose carrier `node`'s value comes in: a sequence's or a group's last, and the
+ *  reference an assignment wrote, whose stored value it hands back (`(o.v = x)`, `(n ??= x)`, `++n`). */
+export const valueSource = node => {
+  while (Array.isArray(node)) {
+    if (node[0] === ',' || node[0] === '(') node = node[node.length - 1]
+    else if (MUTATE_OPS.has(node[0])) node = node[1]
+    else break
+  }
+  return node
+}
 export const memberReceiver = node => Array.isArray(node) && (node[0] === '[]' || node[0] === '.') ? node[1] : null
 export const callMember = node => Array.isArray(node) && node[0] === '()' && Array.isArray(node[1]) &&
   (node[1][0] === '.' || node[1][0] === '?.') ? node[1] : null

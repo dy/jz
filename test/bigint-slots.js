@@ -79,6 +79,39 @@ for (const optimize of levels(0, 1, 2, 3, 'size'))
       is(got[name](n), want[name](n), `${name}(${n}) at ${optimize}`)
   })
 
+// Two BigInts that may both be missing: null equals null, strictly the same of
+// null and undefined, loosely either (7.2.15 IsStrictlyEqual, 7.2.14
+// IsLooselyEqual steps 2-3), and neither a BigInt whose bits spell the sentinel.
+const EQUAL = `const mk = (n, m) => n > 1 ? m : 6n
+export let same = (n) => { const e = n > 1 ? null : 6n, q = n > 1 ? null : 6n; return [e === q, e !== q, e == q, e != q].join() }
+export let either = (n) => { const e = n > 1 ? null : 6n, q = n > 1 ? undefined : 6n; return [e === q, e !== q, e == q, e != q].join() }
+export let one = (n) => { const e = n > 1 ? null : 6n, q = BigInt(n) + 6n; return [e === q, q === e, e == q, q != e].join() }
+export let field = (n) => { const o = { a: n > 1 ? null : 6n, b: n > 2 ? undefined : n > 1 ? null : 6n }; return [o.a === o.b, o.a == o.b].join() }
+export let argument = (n) => { const eq = (a, b) => [a === b, a == b].join(); return eq(n > 1 ? null : 6n, n > 2 ? undefined : 6n) }
+export let assigned = (n) => { let q = 5n; const e = (q = (n > 1 ? null : 6n)); return [e === q, e == q].join() }
+export let typed = (n) => { const a = new BigInt64Array([1n, 2n]), b = new BigInt64Array([1n, 3n]); return [a[n] === b[n], a[n] == b[n], a[n] !== b[n]].join() }
+export let sentinel = (n) => { const e = n > 1 ? null : 0x7FF8000100000000n, q = n > 2 ? undefined : 0x7FF8000100000000n + BigInt(n); return [e === q, e == q].join() }`
+for (const optimize of levels(0, 1, 2, 3, 'size'))
+  test(`bigint slots: two BigInts that may be missing compare as JavaScript at ${optimize}`, () => {
+    const want = oracle(EQUAL), got = run(EQUAL, { optimize })
+    for (const name of Object.keys(want)) for (const n of [0, 1, 2, 3]) is(got[name](n), want[name](n), `${name}(${n}) at ${optimize}`)
+  })
+
+// An assignment's value is what its target holds, in the target's carrier
+// (13.15.2), and typeof asks an expression that may be missing at run time
+// (every place and producer: bigint-values-population.js).
+const VALUES = `let Q = 5n
+export let set = (n) => { let q = 5n; return typeof (q = n > 1 ? null : 6n) + String(q = n > 1 ? null : 6n) }
+export let sum = (n) => { let q = 5n; return String(q += 2n) + String(q++) + String(--q) + \`\${q *= 3n}\` }
+export let logical = (n) => { const o = { v: n > 1 ? null : 5n }, a = [5n, 0]; return String(o.v ??= 7n) + typeof (a[0] ??= n > 1 ? null : 6n) + String(a[0] &&= 8n) + String(Q ||= 9n) }
+export let read = (n) => { const a = new BigInt64Array([5n, 6n]), l = n > 1 ? [] : [7n]; return typeof a[n] + typeof a.at(n) + typeof l.pop() + String(a[n]) }
+export let stored = (n) => { const o = { v: n > 1 ? 1.5 : BigInt(n), w: n > 2 ? 'x' : 3n }; const e = o.v, d = o.w; return typeof e + String(e) + typeof d + String(d) }`
+for (const optimize of levels(0, 1, 2, 3, 'size'))
+  test(`bigint slots: the value of an assignment, a read that may miss and a slot of two kinds at ${optimize}`, () => {
+    const want = oracle(VALUES), got = run(VALUES, { optimize })
+    for (const name of Object.keys(want)) for (const n of [0, 1, 2, 3]) is(got[name](n), want[name](n), `${name}(${n}) at ${optimize}`)
+  })
+
 // A literal's fields and elements that hold BigInts alone keep the raw
 // payload: no box is made for them, read or written (the values stay
 // within jz's 64-bit BigInt, README FAQ).
