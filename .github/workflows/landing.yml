@@ -1,0 +1,41 @@
+name: landing
+# The landing check (npm run test:landing, scripts/battery.mjs), a leg a job, for a change whose machine should not
+# spend the quarter of an hour: on every push of a branch named probe/land/…, against main. The recorded budgets are
+# another machine's, so each leg that has one runs beside the base's tree and is held to its CPU seconds.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: the commit or branch the change lands on
+        default: origin/main
+  push:
+    branches: ['probe/land/**']
+concurrency:
+  group: landing-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  leg:
+    name: ${{ matrix.legs }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        legs: ['listings,lint,audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-base,bench-bytes']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm rebuild esbuild
+      - run: test -x /usr/bin/time || sudo apt-get install -y time
+      - run: npm run test:landing -- --leg=${{ matrix.legs }} --beside --jobs=4 --base=${{ inputs.base || 'origin/main' }}
+        env:
+          # (a leg beside its base has half the processes, and the machine is another's)
+          JZ_TEST_TIMEOUT: '5000000'
+      - name: what the leg moved
+        if: failure()
+        run: git status --short; git diff | head -300

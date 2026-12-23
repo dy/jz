@@ -13,18 +13,23 @@ import { runTasks, runBeside, matrixTasks, extendedTasks, landingTasks, timed, c
 
 const LEG_TIMEOUT = 14_400_000
 const args = process.argv.slice(2)
-let mode = 'full', list = false, recordArg = false, base = 'main'
+let mode = 'full', list = false, recordArg = false, base = 'main', only = null, beside = false
 for (const arg of args) {
   if (arg === 'fast' || arg === 'landing') mode = arg
   else if (arg === '--list') list = true
   else if (arg === '--record') recordArg = true
   // the ref the landing check's hosted and bench legs read the change against
   else if (arg.startsWith('--base=') && arg.length > 7) base = arg.slice(7)
+  // the landing check a part at a time (.github/workflows/landing.yml): the legs named, and
+  // each leg that has a budget read beside the base's tree at once, no record being this machine's
+  else if (arg.startsWith('--leg=') && arg.length > 6) only = arg.slice(6).split(',')
+  else if (arg === '--beside') beside = true
   // the processes each suite leg spreads its files over; the legs run in turn
   else if (arg.startsWith('--jobs=')) process.env.JZ_TEST_JOBS = String(positiveInteger(arg.slice(7), 'jobs'))
-  else throw new Error(`Unknown battery argument '${arg}'; use [fast|landing] [--jobs=N] [--list] [--record] [--base=<ref>]`)
+  else throw new Error(`Unknown battery argument '${arg}'; use [fast|landing] [--jobs=N] [--list] [--record] [--base=<ref>] [--leg=<name>,…] [--beside]`)
 }
-if ((recordArg || base !== 'main') && mode !== 'landing') throw new Error('--record and --base belong to the landing check: use them with landing')
+if ((recordArg || base !== 'main' || only || beside) && mode !== 'landing') throw new Error('--record, --base, --leg and --beside belong to the landing check: use them with landing')
+if (recordArg && (only || beside)) throw new Error('--record writes a whole run: use it without --leg and --beside')
 
 if (mode === 'landing') await landing()
 else await battery()
@@ -61,7 +66,7 @@ async function landing() {
   process.env.JZ_TEST_JOBS ||= String(suiteJobs(undefined, Infinity, availableParallelism(), 1))
   process.env.JZ_TEST_SAMPLE ??= '4'
   const jobs = process.env.JZ_TEST_JOBS, sample = process.env.JZ_TEST_SAMPLE
-  const tasks = landingTasks({ base })
+  const all = landingTasks({ base }), tasks = only ? only.map(name => all.find(t => t.name === name) ?? raise(`no leg '${name}': ${all.map(t => t.name).join(', ')}`)) : all
   if (list) return tasks.forEach(t => console.log(`${t.name}: ${t.command || 'node'} ${t.args.join(' ')}`))
   if (!existsSync('/usr/bin/time')) throw new Error('the landing check times its legs with /usr/bin/time, which this machine lacks')
   const COSTS = new URL('../test/native-costs.json', import.meta.url)
@@ -75,6 +80,7 @@ async function landing() {
   process.on('SIGINT', stop); process.on('SIGTERM', stop)
   for (const task of tasks) {
     if (stopped || refused) { legs.push({ name: task.name, code: 1, wall: 0, cpu: null, skipped: true }); continue }
+    if (beside && !task.free && !task.refuses) { legs.push({ name: task.name, code: 0, wall: 0, cpu: null }); continue }
     // (a leg has the four hours a bootstrap task has; each process within it keeps JZ_TEST_TIMEOUT)
     let [r] = await runTasks([timed(task)], { logDir, timeout: LEG_TIMEOUT }), again = false
     // a wall-time gate's failure under load, run again alone before it is believed
@@ -90,7 +96,7 @@ async function landing() {
     process.exitCode = 1
     return
   }
-  const over = landingVerdict(legs, record, { jobs, sample }).rows.filter(r => r.state === 'OVER')
+  const over = beside ? legs.filter(l => !l.free && !l.skipped) : landingVerdict(legs, record, { jobs, sample }).rows.filter(r => r.state === 'OVER')
   if (over.length && !stopped) await againBesideBase(over.map(r => legs.find(l => l.name === r.name)), tasks, { logDir, git, jobs })
   const { rows, wall, reasons, targets } = landingVerdict(legs, record, { jobs, sample })
   const cell = (v, w) => String(v).padStart(w)
@@ -98,11 +104,11 @@ async function landing() {
   for (const r of rows) console.log(`${r.name.padEnd(18)}${cell(r.wall.toFixed(0), 9)}${cell(r.recordedWall?.toFixed(0) ?? '-', 7)}${cell(r.cpu?.toFixed(0) ?? '-', 9)}${cell(r.budget?.toFixed(0) ?? '-', 9)}  ${r.state}${r.again ? ' (its second run: the first failed)' : ''}`)
   console.log(`${'total'.padEnd(18)}${cell(wall.toFixed(0), 9)}${cell('', 7)}${cell(legs.reduce((s, l) => s + (l.cpu ?? 0), 0).toFixed(0), 9)}${cell('', 9)}  ${(wall / 60).toFixed(1)} of ${LANDING_SECONDS / 60} min`)
   const at = `JZ_TEST_JOBS=${jobs}, JZ_TEST_SAMPLE=${sample}, load average ${Math.round(load)} at the start and ${Math.round(loadavg()[0])} at the end`
-  const scaled = [...new Set(rows.filter(r => r.from != null && String(r.from) !== jobs).map(r => r.from))]
-  if (scaled.length) console.log(`budgets: ${rows.filter(r => r.from != null && String(r.from) !== jobs).map(r => r.name).join(', ')} from the record${scaled.length > 1 ? 's' : ''} at ${scaled.join(', ')} processes, scaled by ${LANDING_PER_PROCESS * 100}% a process to ${jobs}`)
+  const other = rows.filter(r => !r.beside && r.from != null && String(r.from) !== jobs), scaled = [...new Set(other.map(r => r.from))]
+  if (scaled.length) console.log(`budgets: ${other.map(r => r.name).join(', ')} from the record${scaled.length > 1 ? 's' : ''} at ${scaled.join(', ')} processes, scaled by ${LANDING_PER_PROCESS * 100}% a process to ${jobs}`)
   // what the legs that report more than a verdict say: the listings, the hosted files, the bench bytes, the examples
   for (const t of tasks) if (t.report) {
-    const log = join(logDir, `${t.name}${legs.find(l => l.name === t.name)?.again ? '-again' : ''}.log`)
+    const log = join(logDir, `${t.name}${legs.find(l => l.name === t.name)?.again ? '-again' : beside && !t.free ? '-beside' : ''}.log`)
     const line = existsSync(log) ? readFileSync(log, 'utf8').replace(/\x1b\[[0-9;]*m/g, '').split('\n').filter(l => t.report.test(l)).at(-1) : null
     if (line) console.log(`${t.name}: ${line.trim()}`)
   }
@@ -120,12 +126,14 @@ async function landing() {
   process.exitCode = reasons.length ? 1 : 0
 }
 
+function raise(message) { throw new Error(message) }
+
 // Each leg in `over` run again beside the base's tree, the two readings kept as the leg's
 // `beside`. A leg either run of which fails keeps none: it stays held to the record.
 async function againBesideBase(over, tasks, { logDir, git, jobs }) {
   const sha = git('merge-base', 'HEAD', base)
   if (!sha) return console.log(`no merge base with ${base}: the legs over their budget are held to the record`)
-  console.log(`${over.map(l => l.name).join(', ')}: over the budget, run again beside the base's tree ${sha.slice(0, 9)}`)
+  console.log(`${over.map(l => l.name).join(', ')}: ${beside ? 'run' : 'over the budget, run again'} beside the base's tree ${sha.slice(0, 9)}`)
   const root = fileURLToPath(new URL('..', import.meta.url))
   const pairs = await runBeside(over.map(l => timed(tasks.find(t => t.name === l.name))), sha, { root, logDir, timeout: LEG_TIMEOUT, jobs })
   for (const [i, leg] of over.entries()) {

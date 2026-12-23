@@ -83,6 +83,9 @@ test('test suites: explicit files and full sweeps remain available; invalid opti
   ok(battery([]).includes('integration-invariants') && !battery([]).includes('integration-opt3'), 'the full battery runs integration at level 3 armed only')
   is(battery(['landing']), ['listings', 'lint', 'audit', 'quick', 'quick-invariants', 'touched', 'touched-wasi', 'bench-base', 'bench-bytes'],
     'the landing check: the listings, lint, the file audit, the quick tier at the default level and at level 3 armed, the change\'s own files under the levels and under WASI, the base\'s bench bytes, the bench bytes')
+  is(battery(['landing', '--leg=quick,lint', '--beside']), ['quick', 'lint'], 'the landing check a part at a time (.github/workflows/landing.yml)')
+  const legsOf = readFileSync(join(root, '.github/workflows/landing.yml'), 'utf8').match(/legs: \[(.*)\]/)[1].split(/[',\s]+/).filter(Boolean)
+  is(legsOf.toSorted(), battery(['landing']).toSorted(), 'CI\'s form of the landing check runs every leg of it')
   // the legs' names, the keys of test/native-costs.json
   is([...matrixTasks(), invariantTask()].map(t => legOf(t.env)), ['default', 'opt0', 'opt3', 'wasi', 'opt3-invariants'])
   is(legOf({ JZ_TEST_OPTIMIZE: '0', JZ_TEST_HOST: 'wasi', JZ_TEST_SWEEP: '1' }), 'opt0-wasi-sweep')
