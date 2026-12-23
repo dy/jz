@@ -1575,6 +1575,22 @@ test('statements: a labelled item is checked in the slot its label fills', () =>
     ok(!/Early error/.test((() => { try { compile(src, { jzify: true }) } catch (e) { return e.message } return '' })()), src)
 })
 
+// What a loop's head declares, or a catch's pattern, may not be a `var` of what it binds over (ECMA-262 14.7.4.1,
+// 14.7.5.1, 14.15.1; B.3.4 lets a catch's plain name be one): refused where JavaScript refuses it, and nowhere else.
+test('statements: a var is no name the head of its loop or its catch declares', () => {
+  const sources = ['for (let x; n > 9; ) { var x }', 'for (const x = 1; n > 9; ) var x', 'for (let x of []) { { if (n) for (var x of []) ; } }',
+    'for (const x in {}) { var [x] = [1] }', 'for (let [a, { b: x }] of []) { var x = 1 }', 'for (let i = 0, x = 1; i < 0; i++) for (var x = 0; x < 1; x++) ;',
+    'try {} catch ([x]) { var x }', 'try {} catch ({ x }) { for (;n > 9;) { var x } }',
+    'for (let x of []) { let x = 1 }', 'for (var x of []) { var x }', 'for (let x of []) { const g = () => { var x = 1; return x }; g() }', 'try {} catch (x) { var x }',
+    'for (let x of []) ; { var x }', 'for (let y of []) { var x }', 'for (let x = 0; x < 1; x++) { var y = x }']
+  for (const body of sources) for (const src of [`export const f = (n) => { ${body}; return 1 }`, `const n = 1; ${body}; export const f = () => 1`]) {
+    let valid = true
+    try { oracle(src) } catch (e) { valid = false }
+    if (valid) is(run(src).f(1), 1, src)
+    else throws(() => compile(src), /Early error/, src)
+  }
+})
+
 // The '{}' node is OVERLOADED: `['{}',[':',…]]` is both a single-prop literal
 // and a single-labeled-statement block. Labels of blocks are recognized ONLY
 // in statement positions — an object prop whose value is a literal must never

@@ -1101,6 +1101,22 @@ const validateScopeNames = (body, cx, scopeKind, paramNames = []) => {
   for (const name of lexical) checkBindingName(name, { ...cx, lexical: true })
 }
 
+// What a loop's head declares for its rounds, or a catch for its block, may not be a `var` in what it binds over:
+// that `var` is the function's (ECMA-262 14.7.4.1, 14.7.5.1; 14.15.1, which lets a catch's plain name be one, B.3.4).
+const checkOverVar = (names, body, binder) => {
+  const vars = []
+  if (names.length) collectVarNames(body, vars, 'block', false)
+  for (const name of names) if (vars.includes(name)) fail(`'${name}' of ${binder} conflicts with a var declaration in its body`)
+}
+const headNames = head => {
+  let decl = isNode(head) && (head[0] === ';' || head[0] === 'in' || head[0] === 'of') ? head[1] : head
+  if (isNode(decl) && decl[0] === 'await') decl = decl[1]
+  const names = []
+  if (isNode(decl) && (decl[0] === 'let' || decl[0] === 'const' || decl[0] === 'using'))
+    for (let i = 1; i < decl.length; i++) boundNames(isNode(decl[i]) && decl[i][0] === '=' ? decl[i][1] : decl[i], names)
+  return names
+}
+
 // A yield expression is an AssignmentExpression: as an operand (`void yield`,
 // `3 + yield 4`, `yield\n* 1`, `yield.x`) it stands only in parentheses.
 const YIELD_UNARY = new Set(['void', 'typeof', 'delete', '!', '~', 'await', '++', '--'])
@@ -2053,6 +2069,7 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
         }
       } else walk(head, cx)
       if (declaration(node[2])) needsLexical = true
+      checkOverVar(headNames(head), node[2], "a loop's head")
       walk(node[2], next, true, true)
       return
     }
@@ -2077,6 +2094,7 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
         if (isNode(part) && part[0] === 'catch') {
           const names = checkPattern(part[1], { ...cx, lexical: true, unique: true })
           validateScopeNames(part[2], cx, 'block', names)
+          if (typeof part[1] !== 'string') checkOverVar(names, part[2], "a catch's pattern")
           walk(part[2], cx, true)
         } else walk(part, cx, true)
       }
