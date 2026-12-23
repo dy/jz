@@ -849,22 +849,34 @@ export const analyzeFreshTypedGlobals = (ast) => {
   for (const root of roots) scan(root)
   for (const func of ctx.funcs.list) scan(func.body)
   ctx.scope.freshTypedGlobals = fresh.size ? new Set([...fresh].map(n => `$${n}`)) : null
-  // Of them, those made before any function of the program can run: every function finds its array there.
-  const view = ctx.summary?.at(null), present = new Set()
+  // Of them, those made ahead of every function that may name them: such a function finds its array there.
+  // (`ran`: the functions the statements so far call, by name; `named`: the words of their bodies)
+  const present = new Set(), named = new Set(), ran = new Set(), byName = new Map(ctx.funcs.list.map(f => [f.name, f]))
+  const call = (name) => {
+    const f = byName.get(name)
+    if (!f?.body || ran.has(f)) return !f?.body
+    ran.add(f)
+    const code = [';', f.body, ...Object.values(f.defaults ?? {})]
+    strings(code, named)
+    return runsUnnamed(ctx.summary?.at(f.sig), code, call)
+  }
+  const view = ctx.summary?.at(null)
   made: for (const s of order) for (const d of Array.isArray(s) && (s[0] === 'let' || s[0] === 'const') ? s.slice(1) : [s]) {
-    if (runsProgram(view, d)) break made
-    if (Array.isArray(d) && d[0] === '=' && fresh.has(d[1])) present.add(`$${d[1]}`)
+    if (runsUnnamed(view, d, call)) break made
+    if (Array.isArray(d) && d[0] === '=' && fresh.has(d[1]) && !named.has(d[1])) present.add(`$${d[1]}`)
   }
   ctx.scope.presentTypedGlobals = present.size ? present : null
 }
-// Whether running `n` may run a function of the program: it calls one, or a value, or hands a
+// Whether running `n` may run code of the program no name tells: it calls a value, or hands a
 // builtin something besides primitives (a callback, an object a conversion or an iteration asks).
+// A function called by its name is for `call` to read, which answers the same of its body.
 const RUNNERS = new Set(['?.()', 'new', 'yield', 'await', '__tp_call', '...', 'of'])
-const runsProgram = (view, n) => {
+const runsUnnamed = (view, n, call) => {
   if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return false
-  if (n[0] !== '()') return RUNNERS.has(n[0]) || runsImplicitly(view, n) || n.some((c, i) => i > 0 && runsProgram(view, c))
-  const f = n[1], plain = (a) => primitiveKind(view, a) && !runsProgram(view, a)
-  const builtin = typeof f === 'string' ? ctx.core.emit[f] !== undefined && !ctx.funcs.names.has(f) && !ctx.scope.globals.has(f)
+  if (n[0] !== '()') return RUNNERS.has(n[0]) || runsImplicitly(view, n) || n.some((c, i) => i > 0 && runsUnnamed(view, c, call))
+  const f = n[1], plain = (a) => primitiveKind(view, a) && !runsUnnamed(view, a, call)
+  if (typeof f === 'string' && ctx.funcs.names.has(f)) return callArgs(n).some(a => runsUnnamed(view, a, call)) || call(f)
+  const builtin = typeof f === 'string' ? ctx.core.emit[f] !== undefined && !ctx.scope.globals.has(f)
     : Array.isArray(f) && f[0] === '.' && typeof f[2] === 'string' && plain(f[1])
   return !builtin || callArgs(n).some(a => Array.isArray(a) && a[0] === '[' ? !a.every((e, i) => i === 0 || plain(e)) : !plain(a))
 }

@@ -77,3 +77,23 @@ test('buffer alias: a loop storing to one array reads the invariant elements of 
   const inner = loops.filter(l => !l.slice(1).some(c => has(c, 'loop')))
   ok(inner.length && inner.every(l => !has(l, 'f64.load')), 'no element of th is read in a row loop')
 })
+
+test('buffer alias: an array the module makes past its own loop and its own calls is there for a function that runs after', () => {
+  const src = `const table = new Float64Array(8)
+    for (let i = 0; i < 8; i++) table[i] = i / 3
+    const early = (n) => later === undefined ? -1 : later[n & 3]
+    export const before = early(1)
+    const gain = new Float64Array(4), out = new Float64Array(8)
+    var later = new Float64Array(4)
+    export const set = (k, v) => { gain[k & 3] = v; later[k & 3] = v + 1; return early(k) }
+    export const f = (k, n) => { for (let i = 0; i < n; i++) out[i] = gain[k & 3] * i + table[k & 7]; return out[3] }
+    export const g = (k, n) => { for (let i = 0; i < n; i++) out[i] = later[k & 3] * i; return out[5] }`
+  for (const optimize of levels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports, host = oracle(src)
+    is(+got.before, host.before, 'read before it was made')
+    for (const [k, v] of [[1, 2.5], [2, 7]]) for (const m of ['set', 'f', 'g']) is(got[m](k, v), host[m](k, v), `${m}(${k}, ${v}) at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  // (the address of an array's header is asked whether there is one: `out - 8 != -8`)
+  is([...funcWat(wat(src, { optimize: 'speed' }), 'f').matchAll(/i32\.const -8\)/g)].length, 0, 'no array is asked whether it is there')
+})
