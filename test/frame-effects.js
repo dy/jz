@@ -2144,9 +2144,11 @@ test('frame effects: the reset takes back a field stored again in a later round'
 // its value (a store's receiver is noted before its operand is made). The program's place enters where the entry
 // is free, every return its path reaches past it: the body past an early return, an arm that leaves the function,
 // an arm past which only the function's tail runs (the arm runs a copy and leaves by it); no test stands anywhere.
-// The runtime's place (a note of the flag, a helper that is no allocator) enters in its arm by the kernel's call,
-// and a return the paths meet ahead of tests the mark. The frame keeps its top where the program's arm runs on
-// into more of the body, where a place runs on every call, stands in a loop or under a handler, and at the size tier.
+// The runtime's place, one in an arm that does nothing of the program's (an operation's slow path, a barrier's note
+// of a store outside it), enters in its arm by the kernel's call, and a return the paths meet ahead of tests the
+// mark. The frame keeps its top where the program's arm runs on into more of the body (a store it wrote and the
+// note at its head are the program's), where a place runs on every call, stands in a loop or under a handler, and
+// at the size tier.
 const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   const bag = { head: null, n: 0, sum: 0, last: null, items: [] }
   let kept = [], views = []
@@ -2157,7 +2159,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     else b.sum += i
     return b.sum
   }
-  // a place on every call, past the runtime's in an arm: the frame enters at its top
+  // a place on every call, past a store in an arm: the frame enters at its top
   function add(b, i) {
     if (i % 6 === 0) kept.push(null)
     const c = new Cell(i); b.items.push(c); return b.items.length
@@ -2213,11 +2215,14 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   const make = (b, i) => { const c = new Cell(i); if (i % 2 === 0) { c.next = b.head; b.head = c } return c }
   function via(b, i) { let s = b.sum; if (i % 3 === 0) s += make(b, i).v; return s }
   function strict(b, i) { if (i % 89 === 0) throw make(b, -i); return b.n }
-  // the runtime's place in an arm, then an arm that throws: the second entry behind the mark's test
+  // the program's store in an arm that runs on, the note at its head: as often as the data has it
   function both(b, i) { if (i % 2 === 0) kept.push(b.head); if (i % 97 === 0) throw new RangeError('ninety-seven'); return kept.length }
-  // a branch past the runtime's place: the paths meet where the block ends
+  // and past a branch
   function skip(b, i) { out: { if (i % 3 === 0) break out; kept.push(null) } if (i % 95 === 0) throw new RangeError('ninety-five'); return kept.length }
-  // the runtime's place in a loop
+  // an arm that throws, then two stores of an older cell, each barrier's note in an arm of the runtime's: an
+  // entry by the kernel in each, the second behind the mark's test
+  function hang(b, cell, i) { if ((cell.v + i) % 89 === 0) throw new RangeError('eighty-nine'); cell.next = b.head; b.last = cell; return cell.v }
+  // a store in a loop
   function many(b, n) { for (let k = 0; k < n % 4; k++) kept.push(null); if (n % 91 === 0) throw new RangeError('ninety-one'); return kept.length }
   // an arm that returns, and more of the body than a tail past it
   function leaf(b, i) {
@@ -2265,7 +2270,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
       if (i % 5 === 0) {
         try { s = (s + both(bag, i) + many(bag, i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
         s = (s + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)) | 0
-        try { s = (s + skip(bag, i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
+        try { s = (s + skip(bag, i) + hang(bag, bag.items[i % 3], i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
       }
       if (i % 50 === 0) { list = new Link(i, list); s = (s + pair(list, some)) | 0 }
       if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + rows(bag, i) + tried(bag, i) + via(bag, i)) | 0
@@ -2275,7 +2280,7 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   // the receiver told with no test around it, in a function the host calls
   export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
   // (a second site each: a function called from one place is written into it)
-  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i) + via(bag, i) + strict(bag, i) + both(bag, i) + skip(bag, i) + many(bag, i) + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)`
+  export let once = (i) => hang(bag, bag.items[i % 3], i) + step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i) + via(bag, i) + strict(bag, i) + both(bag, i) + skip(bag, i) + many(bag, i) + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)`
 // How a function's frame enters: 'none' with no flag to read, 'top', or the count of its entries written in line,
 // of the kernel's calls, of the entries behind the mark's test and of the returns that test the mark.
 const lateEntry = (text, name) => {
@@ -2290,9 +2295,9 @@ test('frame effects: a frame enters where it first has work', () => {
   if (onKernel()) return
   const WANT = {
     step: '1/0/0/0',     // the program's arm, then the function's tail: the arm leaves by a copy of it
-    add: 'top',          // a place on every call, past the runtime's in an arm
+    add: 'top',          // a place on every call, past a store in an arm
     link: 'top',         // the program's arm runs on into more of the body
-    note: 'top',         // so does one whose first place is the runtime's note
+    note: 'top',         // so does one whose first place is its store's note
     loop: 'top',         // a loop whose iterations are released
     chain: 'top',        // a place in a loop
     far: '1/0/0/0',      // the body past an early return, a loop after the entry
@@ -2301,8 +2306,10 @@ test('frame effects: a frame enters where it first has work', () => {
     check: '2/0/0/0',    // an arm that throws, and one the tail follows
     via: '1/0/0/0',      // the arm's place a call of the program's function
     strict: '1/0/0/0',   // an arm that throws what such a call made
-    both: '0/2/1/1',     // the runtime's place in an arm, then an arm that throws: the second entry and the return test the mark
-    many: 'top',         // the runtime's place in a loop
+    both: 'top',         // a store in an arm that runs on: the program's, as often as the data has it
+    skip: 'top',         // and past a branch
+    hang: '1/2/1/1',     // an arm that throws, then two barriers' notes: by the kernel, the second and the return testing the mark
+    many: 'top',         // a store in a loop
     leaf: '1/0/0/0',     // an arm that returns
     mixed: '1/0/0/0',    // past the entry, the program's place in one arm of two
     wide: 'top',         // the function's last statement too long to copy
@@ -2318,8 +2325,6 @@ test('frame effects: a frame enters where it first has work', () => {
   const small = compile(LATE, { wat: true, optimize: { level: 'size', ...flags } })
   for (const name in WANT) is(lateEntry(small, name), 'top', `${name} at the size tier`)
   const wat2 = compile(LATE, { wat: true, optimize: { level: 2, ...flags } })
-  // (the levels above 2 write the block as arms)
-  is(lateEntry(wat2, 'skip'), '1/1/1/1', 'a branch past the runtime\'s place: the paths meet where the block ends, and what follows tests the mark')
   const count = (f, re) => (f.match(re) ?? []).length
   const step = funcWat(wat2, 'step')
   is(count(step, /__frame_give/g), 1, 'the arm that entered gives back as it leaves')
@@ -2388,10 +2393,11 @@ test('frame effects: a frame the host calls enters late, keeps what it stored an
 // The same rule on functions written by hand, the tape pass alone: each a conditional frame of two parameters.
 test('arena rewind on the tape: where a conditional frame enters', () => {
   const c = ['local.get', '$c'], d = ['local.get', '$d']
-  // the program's place, with the escape that makes the frame a conditional one; the escape alone, its note the
-  // runtime's place; the runtime's helper that allocates
-  const P = [['drop', alloc], ['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c]]
-  const E = [['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c]], G = ['drop', ['call', '$__grow']]
+  // a note of the flag and the store it is of, the escape that makes the frame a conditional one: `E`, the
+  // program's store with the note at its head; `N` alone in an arm, a barrier's note of a store `S` outside it;
+  // `P`, an allocation and its store; `G`, the runtime's helper that allocates
+  const N = ['global.set', '$__esc', ['i32.const', 0]], S = ['global.set', '$__tab', c], E = [N, S]
+  const P = [['drop', alloc], ...E], G = ['drop', ['call', '$__grow']]
   const ret = (v) => ['return', ['i32.const', v]], zero = ['i32.const', 0], work = ['local.set', '$d', ['i32.add', d, ['i32.const', 1]]]
   const more = ['loop', '$l', work, ['br_if', '$l', d]]   // more of the body than a tail
   const long = (n) => n === 0 ? d : ['i32.add', long(n - 1), ['i32.const', n]]
@@ -2404,16 +2410,25 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     ['a tail too long to copy', [['if', c, ['then', ...P]], long(9)], 'top'],
     ['the body past an early return', [['if', c, ['then', ret(1)]], ...P, zero], '1/0/0/0'],
     ['a place on every call', [work, ...P, zero], 'top'],
-    ['the runtime\'s places in an arm', [['if', c, ['then', G, ...E]], more, zero], '0/1/0/1'],
-    ['the runtime\'s arm, then one that traps', [['if', c, ['then', ...E]], ['if', d, ['then', ['drop', alloc], ['unreachable']]], more, zero], '0/2/1/1'],
-    ['the runtime\'s arm, then a place on every call', [['if', c, ['then', ...E]], ['drop', alloc], zero], 'top'],
-    ['the runtime\'s place first in the program\'s arm', [['if', c, ['then', ...E, ['drop', alloc]]], more, zero], 'top'],
+    ['the runtime\'s places in an arm', [['if', c, ['then', G, N]], S, more, zero], '0/1/0/1'],
+    ['the runtime\'s arm, then one that traps', [['if', c, ['then', N]], S, ['if', d, ['then', ['drop', alloc], ['unreachable']]], more, zero], '0/2/1/1'],
+    ['the runtime\'s arm, then a place on every call', [['if', c, ['then', N]], S, ['drop', alloc], zero], 'top'],
+    ['each arm of two the runtime\'s inside the program\'s arm, its place after', [['if', c, ['then', ['if', d, ['then', G], ['else', N]], S, ['drop', alloc]]], more, zero], 'top'],
+    ['an arm of the runtime\'s and one of the program\'s: entered either way', [['if', c, ['then', G], ['else', ...P]], more, zero], '1/1/0/0'],
+    ['each arm of two the runtime\'s, then the program\'s place: entered by then', [['if', c, ['then', G], ['else', N]], S, ['drop', alloc], more, zero], '0/2/0/0'],
+    ['the program\'s store in an arm that runs on, the note at its head and a helper\'s call ahead', [['if', c, ['then', G, ...E]], more, zero], 'top'],
+    ['the program\'s store in an arm the function\'s tail follows', [['if', c, ['then', G, ...E]], work, zero], '1/0/0/0'],
+    ['an allocation alone in an arm that runs on: the program\'s', [['if', c, ['then', ['drop', alloc]]], ['if', d, ['then', N]], S, more, zero], 'top'],
+    ['the runtime\'s arm inside an arm of the program\'s', [['if', c, ['then', ['i32.store', ['i32.const', 64], d], ['if', d, ['then', G, N]]]], S, more, zero], '0/1/0/1'],
+    ['a helper\'s call beside a store to memory in one arm: the program\'s', [['if', c, ['then', G, ['i32.store', ['i32.const', 64], d]]], ['if', d, ['then', N]], S, more, zero], 'top'],
     ['past the entry, the program\'s place in one arm of two', [['if', c, ['then', ret(1)]], ...E, ['if', d, ['then', ['drop', alloc]], ['else', work]], more, zero], '1/0/0/0'],
-    ['a branch past the runtime\'s places', [['block', '$b', ['br_if', '$b', c], G, ...E], more, zero], '1/0/0/1'],
+    ['a branch past the runtime\'s arm', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G, N]], S], more, zero], '0/1/0/1'],
+    ['a branch past two arms of the runtime\'s: entered or not where the block ends', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G], ['else', N]], S], more, zero], '0/2/0/1'],
+    ['a branch past the program\'s store', [['block', '$b', ['br_if', '$b', c], G, ...E], more, zero], 'top'],
     ['past the entry, the program\'s place in one arm of two, the tail after', [['if', c, ['then', ret(1)]], ...E, ['if', d, ['then', ['drop', alloc]], ['else', work]], zero], '1/0/0/0', 1],
-    ['a loop that passes the program\'s place on a turn, left ahead of it on a later one', [['block', '$b', ['br_if', '$b', c], G, ...E, ['loop', '$l', ['br_if', '$b', d], ['drop', alloc], work, ['br', '$l']]], more, zero], 'top'],
+    ['a loop that passes the program\'s place on a turn, left ahead of it on a later one', [['block', '$b', ['br_if', '$b', c], ['if', d, ['then', G], ['else', N]], S, ['loop', '$l', ['br_if', '$b', d], ['drop', alloc], work, ['br', '$l']]], more, zero], 'top'],
     ['a branch past the program\'s place', [['block', '$b', ['br_if', '$b', c], ...P], more, zero], 'top'],
-    ['the runtime\'s arm in a loop', [['loop', '$l', ['if', c, ['then', G, ...E]], work, ['br_if', '$l', d]], zero], 'top'],
+    ['the runtime\'s arm in a loop', [['loop', '$l', ['if', c, ['then', G, N]], S, work, ['br_if', '$l', d]], zero], 'top'],
     ['an arm that returns, in a loop', [['loop', '$l', ['if', c, ['then', ...P, ret(1)]], work, ['br_if', '$l', d]], zero], '1/0/0/0'],
     ['an arm that returns, under a handler', [['block', '$h', ['try_table', ['catch_all', '$h'], ['if', c, ['then', ...P, ret(1)]], work]], more, zero], 'top'],
   ]

@@ -1,9 +1,11 @@
 // Calls whose frame has work on some paths only (optimize/arena-rewind.js, where a conditional frame enters): a
-// call that takes none of them neither saves the heap's mark and the flag nor puts them back. Three shapes, each a
+// call that takes none of them neither saves the heap's mark and the flag nor puts them back. Four shapes, each a
 // recursion so the calls stay calls: disks moved between piles, whose only allocation is the error of a rule broken
-// and whose other places are the runtime's own (a key that names no element); keys put into a search tree, a node
-// made where the descent ends, in an arm only the function's tail follows; and a list walked making a pair at
-// every link but the last, the body past an early return, where the entry moves whole and nothing is saved.
+// and whose other places are the runtime's own (a key that names no element, the note of a store's barrier); keys
+// put into a search tree, a node made where the descent ends, in an arm only the function's tail follows; a list
+// walked making a pair at every link but the last, the body past an early return, where the entry moves whole and
+// nothing is saved; and jobs queued, a store of the program's own in the arm nearly every call takes, where the
+// frame has work either way and an entry by the kernel there would be the frame's top again and a call.
 export default {
   n: 8191, reps: 60,
   pre: `class Disk { constructor(size) { this.size = size; this.next = null } }
@@ -40,6 +42,14 @@ const pairs = (link, out) => {
   if (link.v % 64 === 0) out.push(pair)
   return pair[1] + pairs(link.next, out)
 }
+class Job { constructor(v) { this.v = v } }
+let jobs = [], held = []
+const post = (k, v, n) => {
+  let r = 0
+  if (k === null) { held.push(new Job(v)); r = 1 }
+  else jobs.push(k)
+  return n === 0 ? r : r + post(n % 512 === 0 ? null : jobs[0], v + 1, n - 1)
+}
 const N = 8191
 const keys = new Int32Array(N)
 export let init = () => { let s = 12345; for (let i = 0; i < N; i++) { s = (s * 1103515245 + 12345) | 0; keys[i] = (s >> 8) & 0xfffff } }`,
@@ -56,5 +66,7 @@ export let init = () => { let s = 12345; for (let i = 0; i < N; i++) { s = (s * 
     let t = 0
     for (let r = 0; r < 8; r++) { const out = []; t = (t + pairs(list, out) + out.length) | 0 }
     return t`,
+    'jobs queued, a store in the arm nearly every call takes': `jobs = []; held = []
+    return post(new Job(0), 0, 4095) + jobs.length + held.length`,
   },
 }

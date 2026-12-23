@@ -1145,8 +1145,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // frame entered on one and not on another is entered on some, and a return or the function's
   // end so reached tests the mark before it gives back. Two kinds of place, by what an entry
   // there costs:
-  // - **the program's** (an allocation, a call of its function, a table call) enters where the
-  //   entry is free: every return its path reaches is past it, so no test stands anywhere and a
+  // - **the program's** (an allocation, a call of its function, a table call, the note ahead of
+  //   a store it wrote) enters where the entry is free: every return its path reaches is past
+  //   it, so no test stands anywhere and a
   //   call pays the frame it had or none. The body past an early return; an arm that leaves the
   //   function (`if (node === null) return new Node(key)`, an error made to be thrown); an arm
   //   past which only the function's tail runs, a few statements of no control (`tailOf`), which
@@ -1156,11 +1157,16 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   //   operator handler, whose arms parse the right operand on 250 thousand of 293 thousand
   //   calls, read 0.5 to 2.3% behind on six x64 machines with the tests of such entries, for
   //   0.14% more operators run.
-  // - **the runtime's** (a note of the flag, a helper that is no allocator: the slow path of an
-  //   operation, a coercion, a key that names no element, an addition of what may be strings)
-  //   enters in its arm behind the tests: rare by construction (a method moving a disk between
-  //   piles, where a key names no element), and a call that takes no such arm pays one test of
-  //   the mark as it returns.
+  // - **the runtime's**, a place in an arm that does nothing of the program's (`ownArm`: no
+  //   store to memory or to a binding of the module, no call but of the runtime's helpers): the
+  //   slow path of an operation (a coercion, a key that names no element, an addition of what
+  //   may be strings), a barrier's note of a store that stands outside it. It enters in its arm
+  //   behind the tests: rare, or a helper's work the entry's call is small beside (a method
+  //   moving a disk between piles, where a key names no element), and a call that takes no such
+  //   arm pays one test of the mark as it returns. A note at the head of the program's own
+  //   store is not that (`if (k != null) { jobs.push(k, v); return none }`, taken on nearly
+  //   every call of a promise's completion: entered there by the kernel, its work was the
+  //   frame's top again and a call).
   // Until it enters a frame runs as its caller's code does, in the frame around or in none: it
   // has made nothing, what a frame it called kept was kept by an escape its caller's flag
   // holds, and a lowering it ran told of a value older than its mark (`notesAhead` is a place
@@ -1176,12 +1182,18 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const LOOP = intern('loop'), TRY_TABLE = intern('try_table'), TRY = intern('try'), EQZ = intern('i32.eqz')
   const BR = intern('br'), BR_TABLE = intern('br_table')
   const TRAPS = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')])
-  // Whether a place is the runtime's own and not the program's work.
-  const runtimes = (id) => {
-    if (T.op[id] === GLOBAL_SET) return true
-    if (!callsDirect(T.op[id])) return false
-    const c = text(T.a[id])
-    return c.startsWith('$__') && !c.startsWith('$__alloc')
+  // Whether an arm is the runtime's own: nothing of the program's is done in it.
+  const ownArm = (arm) => {
+    let own = true
+    walk(arm, (id) => {
+      if (!own) return false
+      const op = T.op[id]
+      if (op < 0) return
+      if (isStore(id) || callsTable(op) || callsRef(op)) own = false
+      else if (op === GLOBAL_SET) { const g = text(T.a[id]); own = g.startsWith('$__') && !userGlobals.has(g.slice(1)) }
+      else if (callsDirect(op)) { const c = text(T.a[id]); own = c.startsWith('$__') && !c.startsWith('$__alloc') }
+    })
+    return own
   }
   // The statements a frame's places stand in, each with whether a place of the program's is
   // among them (PROG) and whether a handler stands around it (INSIDE); null where the function
@@ -1191,12 +1203,12 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     if (rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
-    const stmts = new Map()
+    const stmts = new Map(), arms = new Map()
     let known = true
     eachBody(rec.f, (id) => {
       if (!known) return false
       if (!makesAt(rec, id) && !notesAhead(id)) return
-      let top = NONE, inside = 0
+      let top = NONE, inside = 0, arm = NONE
       for (let n = id; ; n = up[n]) {
         const p = n < up.length ? up[n] : -2
         if (p === -2) { known = false; return false }
@@ -1204,8 +1216,10 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         if (p === NONE) break
         const op = T.op[p]
         if (op === TRY_TABLE || op === TRY) inside = INSIDE
+        else if (arm === NONE && (op === THEN || op === ELSE)) arm = p
       }
-      stmts.set(top, (stmts.get(top) ?? 0) | inside | (runtimes(id) ? 0 : PROG))
+      if (arm !== NONE && !arms.has(arm)) arms.set(arm, ownArm(arm))
+      stmts.set(top, (stmts.get(top) ?? 0) | inside | (arm !== NONE && arms.get(arm) ? 0 : PROG))
     })
     return known && stmts.size > 0 ? stmts : null
   }
