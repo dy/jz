@@ -34,6 +34,7 @@ export function bindingsOf(root, all = false) {
   const frames = new Map()       // arrow → the function it is
   const inits = new Map()        // scope → name → what a `let` or a `const` of a function declares the name with
   const shorthand = new Set()    // the lists of an object literal's members: a name in one is a key too
+  const members = []    // the functions an object literal holds under a name: { name, arrow, node }, `node` the pair
   const scoped = (up, fn) => ({ names: new Set(), up, fn })
   const module = scoped(null, null)
   const declare = (stmts, scope) => { for (let s of stmts) {
@@ -59,7 +60,11 @@ export function bindingsOf(root, all = false) {
     // (jzify's node for the receiver, where it kept one)
     if (SELF.has(op)) { if (scope.fn) refs.push({ name: op, scope, parent, at }); return }
     if (op === '.' || op === '?.') { walk(n[1], scope, n, 1); return }
-    if (op === ':' && typeof n[1] === 'string') { walk(n[2], scope, n, 2); return }
+    if (op === ':' && typeof n[1] === 'string') {
+      if (isArr(n[2]) && n[2][0] === '=>' && (parent[0] === '{}' || shorthand.has(parent))) members.push({ name: n[1], arrow: n[2], node: n })
+      walk(n[2], scope, n, 2)
+      return
+    }
     if (op === 'label') { walk(n[2], scope, n, 2); return }
     if (op === '=>') {
       const frame = { up: scope.fn }, inner = scoped(scope, frame)
@@ -115,5 +120,5 @@ export function bindingsOf(root, all = false) {
   }
   declare(root.slice(1), module)
   for (let i = 1; i < root.length; i++) { starts.push(refs.length); walk(root[i], module, root, i) }
-  return { refs, starts, module, cands, written, frames, inits, shorthand }
+  return { refs, starts, module, cands, members, written, frames, inits, shorthand }
 }

@@ -1,9 +1,18 @@
 import { T } from './ast.js'
+import { asciiPart, isSpace } from './unicode.js'
 
 /** A loop of the module's own statements stands in a function of its own, called once, where the loop stood
  *  (prepare/module-code.js), and what it does the start does: its name tells it, a record's as a WAT node's. */
 export const START_LOOP = `${T}loop`
 export const isStartLoop = (name) => name.includes(START_LOOP)
+
+/** A property's key as part of its function's name, one key to a name: what no identifier holds (a space, a quote,
+ *  a bracket, which end a name in WAT text) is written by its code. */
+export const keyName = (key) => {
+  let out = ''
+  for (let i = 0; i < key.length; i++) { const c = key.charCodeAt(i); out += asciiPart(c) || c > 127 && !isSpace(c) ? key[i] : `${T}${c < 16 ? '0' : ''}${c.toString(16)}` }
+  return out
+}
 
 // Prepared, synthesized and specialized functions share one record layout.
 // Late result facts start empty; variants inherit them from their source.

@@ -9,8 +9,9 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { onWasi, onKernel, OPT_LEVEL, levels, ownedLevels } from './_matrix.js'
-import { oracle, jz, compile as compileWat, funcWat } from './util.js'
+import { oracle, jz, compile as compileWat, funcWat, run, wat } from './util.js'
 import { instantiate } from '../interop.js'
+import encodeWat from 'watr/compile'
 
 const compile = (src) => jz(src, { jzify: true }).exports
 // every export, called without arguments, answers as the same program run by node
@@ -53,6 +54,19 @@ test('class: field order and member scope', () => {
     class C { a = x; constructor(x) { this.b = x } }
     class D { a = y; constructor() { const y = 'local'; this.b = y } }
     export let module = () => { const c = new C('param'), d = new D(); return [c.a, c.b, d.a, d.b].join() }`)
+})
+
+// A key no identifier spells is written into its function's name by its characters' codes: a space or a bracket
+// would end the name in WAT text, and two keys of one class are two names.
+test('class: a member under a key no identifier spells has a name WAT text can hold', () => {
+  const src = `class A { constructor() { this.k = 1 } 'a b'(x) { return x + this.k } 'a_b'(x) { return x * 3 } '(;'(x) { return x - this.k } }
+    const o = { 'a b': (x) => x + 10, 'a"b'(x) { return x * 7 }, '\\n': (x) => x - 7, ',': null }
+    const keys = ['a b', 'a"b', '\\n']
+    export const f = (n) => { const a = new A(), out = [a['a b'](n), a['a_b'](n), a['(;'](n), o['a b'](n)]; for (const key of keys) out.push(o[key](n)); return out.join() }`
+  for (const optimize of levels(0, 2, 'speed')) {
+    is(run(src, { optimize }).f(5), oracle(src).f(5), `at ${optimize}`)
+    ok(encodeWat(wat(src, { optimize })).length > 0, `the text of level ${optimize} parses`)
+  }
 })
 
 // An object literal's computed key is a property key before its value is

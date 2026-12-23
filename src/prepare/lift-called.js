@@ -32,35 +32,42 @@
  * `super`, a capture the body declares again somewhere inside, and a declaration
  * that is no statement of a statement list.
  *
+ * A function an object literal holds under a name (`{ tick: () => …, reset() { phase = 0 } }`)
+ * that reads nothing of the functions around it, nor a receiver, is a module function too:
+ * the property holds its name, and a call through the object is a call of it wherever the
+ * object is known (plan/scope.js devirtHeldCalls).
+ *
  * Runs after jzify, on its one form of a function (`const f = (…) => …`) and its
  * block-scoped declarations (bindings.js).
  *
  * @module prepare/lift-called
  */
 import { T, extractParams, collectAllBoundNames, isBlockBody } from '../ast.js'
+import { keyName } from '../function.js'
 import { bindingsOf, find, within, SELF } from './bindings.js'
 import { inlinableLambdaBody, hoistableLambdaBody } from '../compile/plan/inline.js'
 
 const isArr = Array.isArray
 const commaList = (items) => items.length === 0 ? null : items.length === 1 ? items[0] : [',', ...items]
 
-/** Whether a function declares a function by name: the pass has work only then. */
-const declaresNested = (n, inside) => {
+/** Whether a function declares a function by name, or an object holds one: the pass has work only then. */
+const holdsFunctions = (n, inside) => {
   if (!isArr(n)) return false
+  if (n[0] === ':' && isArr(n[2]) && n[2][0] === '=>') return true
   if (inside && (n[0] === 'let' || n[0] === 'const'))
     for (let i = 1; i < n.length; i++) if (isArr(n[i]) && n[i][0] === '=' && typeof n[i][1] === 'string' && isArr(n[i][2]) && n[i][2][0] === '=>') return true
   const deeper = inside || n[0] === '=>'
-  for (let i = 1; i < n.length; i++) if (declaresNested(n[i], deeper)) return true
+  for (let i = 1; i < n.length; i++) if (holdsFunctions(n[i], deeper)) return true
   return false
 }
 
 export function liftCalled(ast) {
-  if (!isArr(ast) || !declaresNested(ast, false)) return ast
+  if (!isArr(ast) || !holdsFunctions(ast, false)) return ast
   // (a module of one statement is that statement)
   const root = ast[0] === ';' ? ast : [';', ast]
 
-  const { refs, cands, written, frames, inits, shorthand } = bindingsOf(root)
-  if (!cands.length) return ast
+  const { refs, cands, members, written, frames, inits, shorthand } = bindingsOf(root)
+  if (!cands.length && !members.length) return ast
 
   // What each binding is used for. A binding is its scope and its name.
   const key = new Map()   // scope → name → { uses, assigned, cand }
@@ -154,7 +161,10 @@ export function liftCalled(ast) {
     const kept = live.filter(ok)
     if (kept.length !== live.length) { for (const c of live) if (!kept.includes(c)) bound(c.scope, c.name).cand = false; live = kept; again = true }
   }
-  if (!live.length) return ast
+  // The functions that read a name of the functions around them, or a receiver.
+  if (members.length) for (const r of refs) for (let f = r.scope.fn; f; f = f.up) if (SELF.has(r.name) || r.to && !within(r.to.scope.fn, f)) f.open = true
+  const held = members.filter(m => !frames.get(m.arrow).open)
+  if (!live.length && !held.length) return ast
 
   // Each a module function under a name of its own, its captures its first parameters;
   // each call names it and hands the captures over; the declaration goes.
@@ -182,5 +192,6 @@ export function liftCalled(ast) {
     const i = c.list.indexOf(d)
     if (rest.length > 1) { d.length = 0; for (const x of rest) d.push(x) } else if (i > 0) c.list.splice(i, 1)
   }
+  for (const m of held) out.push(['const', ['=', m.node[2] = `${keyName(m.name)}${T}lf${uid++}`, m.arrow]])
   return [';', ...out, ...root.slice(1)]
 }

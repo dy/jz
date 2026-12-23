@@ -8,6 +8,7 @@
  */
 
 import { extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
+import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
 import { isAccessor } from './generators.js'
@@ -501,7 +502,7 @@ const resolveClass = (name, depth = 0) => {
   for (const e of ctx.transform.classes?.values() ?? []) if (e.module === module && e.name === local) return e
   return null
 }
-const methodFn = (cls, m) => `${cls}${CLASS_T}${m}`
+const methodFn = (cls, m) => `${cls}${CLASS_T}${keyName(m)}`
 /** The statics a class the name denotes holds and passes on: a schema class's
  *  entry, or what a class of closures of the scope recorded; null otherwise. */
 const staticsOf = (name) => resolveClass(name) ?? localStatics.get(classBindingScope(name))?.get(name) ?? null

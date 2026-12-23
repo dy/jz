@@ -16,7 +16,7 @@ const ONE_BITS = '0x3FF0000000000000'
 import { ctx, inc, PTR, LAYOUT, setLinkDemand } from '../../ctx.js'
 import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
-import { createFunction } from '../../function.js'
+import { createFunction, keyName } from '../../function.js'
 import { memberUses } from '../../member-uses.js'
 import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, argList } from '../../ast.js'
 import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
@@ -428,7 +428,7 @@ function defineOwnProbe() {
 // the summary cannot name, so every such site is one call and the schema-id
 // compares exist once per member rather than once per site.
 const DISPATCH = CLASS_T + 'dispatch' + CLASS_T
-const dispatcherName = (key, use) => DISPATCH + key + (use === 'call' ? '' : CLASS_T + use)
+const dispatcherName = (key, use) => DISPATCH + keyName(key) + (use === 'call' ? '' : CLASS_T + use)
 /** Whether the function being emitted is a dispatcher (its signature says so): class dispatch is off inside it. */
 const inDispatcher = () => !!ctx.func?.current?.dispatcher
 
