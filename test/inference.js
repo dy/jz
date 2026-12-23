@@ -337,10 +337,11 @@ test('call-site argument kind: compound BigInt-local call-site arg no longer fol
   // Pre-fix: paramReps val=NUMBER let emitStrictEq's differing-primitive-class
   // fold constant-fold `n === 8n` to `false` at COMPILE TIME — wrong, since `n`
   // is genuinely 8n at runtime.
+  // (watr's rounds off: they splice a function called once, and `f` is one)
   const wat = compile(`
     let f = (n) => n === 8n
     export let main = (x, y) => { let a = BigInt(x), b = BigInt(y); return f(a + b) }
-  `, { wat: true, optimize: { sourceInline: false } })
+  `, { wat: true, optimize: { sourceInline: false, watr: false } })
   const fnBody = wat.match(/\(func \$f\b[\s\S]*?\n  \)/)[0]
   ok(/\$__eq_strict\b|i64\.eq\b/.test(fnBody), 'expected a real i64 runtime compare, not a compile-time-folded constant')
   const main = run(`
