@@ -1151,3 +1151,30 @@ test('specialize: a product is tested where the copy asks an integer of it, and 
     }
   }
 })
+
+test('specialize: no way into a copy stands between a call of two values and what takes them', () => {
+  // The call leaves both results on the stack; the loop as written is entered after the statement that
+  // takes the last of them (a set with no value of its own, or a drop where a pattern skips one).
+  const uses = {
+    both: 'const [r, size] = decode(s, at); q.v = q.v + r + w[at]; at = at + size',
+    second: 'const [, size] = decode(s, at); q.v = q.v + w[at]; at = at + size',
+    first: 'const [r] = decode(s, at); q.v = q.v + r + w[at]; at = at + 1',
+  }
+  for (const [name, use] of Object.entries(uses)) agree(`const decode = (s, at) => {
+      const c = s[at], bad = (k) => at + k >= s.length || (s[at + k] & 192) !== 128
+      if (c < 128) return [c, 1]
+      if (c < 224) return bad(1) ? [-1, 1] : [((c & 31) << 6) | (s[at + 1] & 63), 2]
+      if (bad(1) || bad(2) || (c === 224 && s[at + 1] < 160)) return [-1, 1]
+      return [((c & 15) << 12) | ((s[at + 1] & 63) << 6) | (s[at + 2] & 63), 3]
+    }
+    const scan = (s, w, q, end) => { let at = 0; while (at < end) { ${use} } return q.v }
+    const count = (s) => { let at = 0, n = 0; while (at < s.length) { at += decode(s, at)[1]; n++ } return n }
+    const max = (s) => { let m = 0; for (let i = 0; i < s.length; i++) { const [r] = decode(s, i); if (r > m) m = r } return m }
+    export const f = (n) => {
+      const s = [], w = []
+      for (let i = 0; i < 80; i++) { s.push(i % 3 === 0 ? 0xC3 : i % 3 === 1 ? 0x80 + i % 60 : 65); w.push(i * 3) }
+      let h = count(s) + decode(s, 3)[0] + max(s)
+      for (let k = 0; k < n; k++) h = h * 31 + scan(s, w, { v: k }, 57 - k) | 0
+      return h
+    }`, 'f', [5], undefined, name)
+})

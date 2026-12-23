@@ -407,6 +407,10 @@ const loopsOf = (node) => {
   return out
 }
 
+/** Whether `x` takes its operand off the stack, where the statement before left it (a multi-value
+ *  result taken apart): no way in stands between the two. */
+const stackFed = x => (x[0] === 'local.set' && x.length < 3) || (x[0] === 'drop' && x.length < 2)
+
 /** The statements of a loop, a block or an arm: what a read can leave to. A
  *  block that only groups them and a conditional's arms hold their own; a
  *  loop inside is one statement, the one a test at the head of its rounds leaves to. */
@@ -997,7 +1001,7 @@ export function specializeLoops(fn, left = null) {
         const x = list[i]
         if (!isArr(x)) continue
         if (x[0] === 'loop') { within(x, list, here); rg = null; continue }   // a loop inside has a copy of its own; what follows starts anew
-        if (rg && rg.st.dirty) rg = null
+        if (rg && rg.st.dirty && !stackFed(x)) rg = null
         if (x[0] === 'block' && !typed(x)) {
           rg = statements(x, isLabel(x[1]) ? 2 : 1, here, rg)
           if (isLabel(x[1])) rg = null   // a branch to its end arrives from another stretch
