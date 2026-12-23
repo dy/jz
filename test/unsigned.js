@@ -837,10 +837,11 @@ test('agreeing-SIGNED `&&` / `||` arms keep the branchless i32-if fast path (no 
   // common case) must still compile through the single i32-if-then-single-widen
   // fast path for both handlers — the sign-agreement check must cost nothing when
   // there's nothing to disagree about. WAT-shape control, same style as the '?:'
-  // control above.
+  // control above. (The join is the emitter's `if` or the select the tail makes of
+  // it, optimize/wrap-branches.js selectOf: one i32 value either way.)
   const srcAnd = `export let f = (x, y) => { let a = x | 0; let b = y | 0; let picked = a && b; return picked + 0 }`
   const wAnd = compileSrc(srcAnd, { wat: true, optimize: 0 })
-  is(/local\.set \$picked\s*\(if/.test(wAnd), true, '&&: join is a single i32 if (fast path)')
+  is(/local\.set \$picked\s*\((if|select)\b/.test(wAnd), true, '&&: join is a single i32 if (fast path)')
   is((wAnd.match(/f64\.convert_i32_[su]/g) || []).length, 1, '&&: single widen at the return, not per-arm')
   is(/f64\.convert_i32_u/.test(wAnd), false, '&&: signed arms convert signed, not unsigned')
   const { f: fAnd } = run(srcAnd)
@@ -849,7 +850,7 @@ test('agreeing-SIGNED `&&` / `||` arms keep the branchless i32-if fast path (no 
 
   const srcOr = `export let f = (x, y) => { let a = x | 0; let b = y | 0; let picked = a || b; return picked + 0 }`
   const wOr = compileSrc(srcOr, { wat: true, optimize: 0 })
-  is(/local\.set \$picked\s*\(if/.test(wOr), true, '||: join is a single i32 if (fast path)')
+  is(/local\.set \$picked\s*\((if|select)\b/.test(wOr), true, '||: join is a single i32 if (fast path)')
   is((wOr.match(/f64\.convert_i32_[su]/g) || []).length, 1, '||: single widen at the return, not per-arm')
   is(/f64\.convert_i32_u/.test(wOr), false, '||: signed arms convert signed, not unsigned')
   const { f: fOr } = run(srcOr)

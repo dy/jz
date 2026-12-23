@@ -61,6 +61,20 @@
  * branch where the test fails, which a NaN does. A site that is none of these is
  * left as it was.
  *
+ * And a test of the data is a select (`selectOf`). watr leaves a conditional of two
+ * small values a branch where its test writes a local the values read, a select
+ * running its test last:
+ *
+ *   let j = (v[i] * 255) | 0; if (j < 0) j = 0; else if (j > 255) j = 255; … lut[j]
+ *
+ * is `(if (result i32) (i32.lt_s (local.tee $j X) 0) (then 0) (else (select 255 $j
+ * …)))`, the lower bound a branch the data decides and the upper a select. The write
+ * moves to the values' first read of the local, which the select runs before its
+ * test, and the conditional is the select the rest of a clamp is. On data that leaves
+ * the table one read in four the lookup ran 0.49 to 0.93 of its time on four x64
+ * processors and 0.74 to 0.87 on an Apple M4, and on data that never leaves it 1.01 to
+ * 1.19 (bench/_loops/fold.mjs).
+ *
  * A word stepped by constants wraps as the constants say (`often`): a wrap no
  * oftener than a pass in eight is the branch's to predict whatever its period; where
  * they do not say, a step of one (a ring's). Oftener, the select stays.
@@ -274,6 +288,47 @@ const branchOf = (sel, t) => {
   return [['if', ['result', t], test, ['then', yes], ['else', no]], step]
 }
 
+const GLOBAL_WRITES = new Set(['global.set', 'call', 'call_indirect', 'call_ref'])
+const nodes = (n) => { if (!isArr(n)) return 0; let k = 1; for (let i = 1; i < n.length; i++) k += nodes(n[i]); return k }
+// (what a select may run whether or not it is chosen: at most this many operators, none that traps, reads memory or writes)
+const SPECULATED = 6
+const idle = (n) => !isArr(n) || n[0] !== 'local.tee' && scalarOp(n[0], false) && !traps(n) && n.every((x, i) => i === 0 || idle(x))
+
+/**
+ * `(if (result t) C (then A) (else B))` as `(select A' B' C')`, or null: C's first evaluation is a write of a local
+ * the arms read (what kept the conditional a branch), and the write moves to the arms' first read of it. A select
+ * runs A, B and C in turn where the branch ran C and one arm: the arms are idle and small, and but for that local
+ * they read nothing C writes.
+ */
+const selectOf = (n) => {
+  const [c, a, b] = choiceOf(n), t = n[1][1]
+  if (n[1].length !== 2 || t !== 'i32' && t !== 'i64' && t !== 'f32' && t !== 'f64') return null
+  if (!idle(a) || !idle(b) || nodes(a) > SPECULATED || nodes(b) > SPECULATED) return null
+  // (operands run left to right: down the first operands of C's operators, what runs before the write is inside it)
+  let step = c
+  while (isArr(step) && !tee(step)) step = scalarOp(step[0]) ? step[1] : null
+  if (!tee(step)) return null
+  const s = step[1], wrote = new Set()
+  let globals = false, again = false
+  const writes = (m, inside) => {
+    if (!isArr(m)) return
+    if (m !== step && (m[0] === 'local.set' || m[0] === 'local.tee')) { if (m[1] === s && !inside) again = true; wrote.add(m[1]) }
+    else if (GLOBAL_WRITES.has(m[0])) globals = true
+    for (let i = 1; i < m.length; i++) writes(m[i], inside || m === step)
+  }
+  writes(c, false)
+  wrote.delete(s)
+  const arms = ['block', a, b]
+  if (again || has(arms, m => m[0] === 'local.get' && wrote.has(m[1]) || globals && m[0] === 'global.get')) return null
+  // (the first read of the local, A's then B's, takes the write)
+  let at = null
+  const first = (m) => { if (at || !isArr(m)) return; if (getOf(m, s)) { at = m; return } for (let i = 1; i < m.length; i++) first(m[i]) }
+  first(a); first(b)
+  if (!at) return null
+  const swap = (m, from, to) => m === from ? to : isArr(m) ? m.map(x => swap(x, from, to)) : m
+  return ['select', swap(a, at, step), swap(b, at, step), swap(c, step, ['local.get', s])]
+}
+
 /**
  * The statement `(local.set x S)`, S now `br`: where an arm reads the step back (and nothing after the step reads
  * or writes x), x takes the step in the test, through the temporary where something else reads it (`lone(s)`:
@@ -402,6 +457,11 @@ const rewriteFunc = (fn, fixed, gtypes) => {
     for (let j = 1; j < n.length; j++) {
       let s = n[j]
       if (!isArr(s)) continue
+      // a conditional of two values the data decides (outside a loop, any) is a select
+      if (s[0] === 'if' && choiceOf(s) && !(w && (w.facts ??= regularOf(w.loop, w, w.fixedGlobal)).regular(s[2]))) {
+        const sel = selectOf(s)
+        if (sel) n[j] = s = sel
+      }
       if (w && s[0] === 'local.set' && s.length === 3 && typeof s[1] === 'string' && isArr(s[2]) && s[2][0] === 'select' && s[2].length === 4) {
         const br = branch(s[2], w, s[1])
         if (br) {

@@ -305,3 +305,92 @@ test('branchWraps: a test the loop\'s own steps decide is a branch, a test of da
   const size = String(compile(src, { wat: true, optimize: 'size' }))
   ok(body(size, 'phase').includes('(select'), 'the size tier keeps the phase\'s select')
 })
+
+// The converse (selectOf): a conditional of two small values whose test the data decides is a select, the write its
+// test opens with moved to the values' first read of the local.
+test('branchWraps: a conditional of two values under a test of data is a select, its test\'s write moved to the first read', () => {
+  const g = (n) => ['local.get', n], k = (v) => ['i32.const', v], set = (x, v) => ['local.set', x, v], tee = (x, v) => ['local.tee', x, v]
+  // the data: the table's own words, -150 to 449
+  const X = ['i32.sub', ['i32.rem_u', ['i32.load', ['i32.shl', ['i32.and', g('$i'), k(63)], k(2)]], k(600)], k(150)]
+  // f(n): n values of `choice` hashed, `$j` and `$t` read after each
+  const fn = (choice, loop = true) => {
+    const pass = [set('$s', ['i32.add', ['i32.mul', g('$s'), k(31)], choice]), set('$s', ['i32.xor', g('$s'), ['i32.add', g('$j'), ['i32.shl', g('$t'), k(3)]]])]
+    const step = ['local.tee', '$i', ['i32.add', g('$i'), k(1)]]
+    return ['func', '$f', ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$i', 'i32'], ['local', '$j', 'i32'], ['local', '$s', 'i32'], ['local', '$t', 'i32'],
+      ...(loop ? [['block', '$B', ['br_if', '$B', ['i32.ge_s', g('$i'), g('$n')]], ['loop', '$L', ...pass, ['br_if', '$L', ['i32.lt_s', step, g('$n')]]]]] : [set('$i', g('$n')), ...pass]),
+      g('$s')]
+  }
+  const mod = (f) => ['module', ['memory', '$m', ['export', '"m"'], 1], ['global', '$g', ['mut', 'i32'], k(5)],
+    ['func', '$bump', ['param', '$v', 'i32'], ['result', 'i32'], ['global.set', '$g', ['i32.add', ['global.get', '$g'], g('$v')]], g('$v')],
+    [...f.slice(0, 2), ['export', '"f"'], ...f.slice(2)]]
+  const one = (f) => branchWraps(['module', JSON.parse(JSON.stringify(f))])[1]
+  const exec = (f, n) => {
+    const m = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(mod(JSON.parse(JSON.stringify(f))))))
+    const mem = new Int32Array(m.exports.m.buffer, 0, 64)
+    for (let i = 0; i < 64; i++) mem[i] = (i * 7919 + 13) >>> 0
+    return m.exports.f(n)
+  }
+  const count = (f, op) => JSON.stringify(f).split(`"${op}"`).length - 1
+  const cond = (c, a, b) => ['if', ['result', 'i32'], c, ['then', a], ['else', b]]
+  const below = ['i32.lt_s', tee('$j', X), k(0)], past = ['i32.gt_s', g('$j'), k(255)]
+  const taken = {
+    'a table index held to its table: the lower bound over the upper\'s select': cond(below, k(0), ['select', k(255), g('$j'), past]),
+    'a value held at zero': cond(below, k(0), g('$j')),
+    'the test denied': cond(['i32.eqz', below], g('$j'), k(0)),
+    'both arms read the local: the first takes the write': cond(below, ['i32.sub', k(0), g('$j')], g('$j')),
+    'the step writes a temporary no arm reads': cond(['i32.lt_s', tee('$j', ['i32.add', tee('$t', X), k(1)]), k(0)], k(0), g('$j')),
+    'a call in the step, no global read in an arm': cond(['i32.lt_s', tee('$j', ['call', '$bump', X]), k(0)], k(0), g('$j')),
+  }
+  for (const [name, choice] of Object.entries(taken)) for (const loop of [true, false]) {
+    const before = fn(choice, loop), after = one(before), where = loop ? 'in a loop' : 'outside one'
+    is(count(after, 'if'), 0, `${name}, ${where}: no branch left`)
+    for (const n of [0, 1, 2, 40, 200]) is(exec(after, n), exec(before, n), `${name}, ${where}: f(${n})`)
+  }
+  const kept = (choice, why) => { const f = fn(choice); is(JSON.stringify(one(f)), JSON.stringify(f), why) }
+  kept(cond(['i32.ge_s', tee('$t', ['i32.add', g('$t'), k(1)]), k(16)], k(0), g('$t')), 'a test the loop\'s steps decide stays a branch')
+  kept(cond(['i32.lt_s', tee('$j', ['i32.add', tee('$t', X), k(1)]), k(0)], g('$t'), g('$j')), 'an arm that reads a local written inside the step stays')
+  kept(cond(['i32.gt_s', k(0), tee('$j', X)], k(0), g('$j')), 'a write that is not the test\'s first evaluation stays')
+  kept(cond(['i32.and', below, ['i32.ne', tee('$j', ['i32.add', g('$j'), k(1)]), k(7)]], k(0), g('$j')), 'a second write of the local in the test stays')
+  kept(cond(below, k(0), ['i32.add', ['i32.mul', ['i32.xor', g('$j'), k(5)], k(3)], ['i32.shl', g('$j'), k(1)]]), 'an arm past six operators stays')
+  kept(cond(below, k(0), ['i32.load', ['i32.shl', ['i32.and', g('$j'), k(63)], k(2)]]), 'an arm that reads memory stays')
+  kept(cond(below, k(1), ['i32.div_s', k(1000), g('$j')]), 'an arm that may trap stays')
+  kept(cond(['i32.lt_s', tee('$j', ['call', '$bump', X]), k(0)], ['global.get', '$g'], g('$j')), 'an arm that reads a global the test\'s call may write stays')
+  kept(cond(['i32.lt_s', g('$j'), k(0)], k(0), g('$j')), 'a test that writes nothing was the optimizer\'s to take')
+
+})
+
+// On programs: a table index of data held to its table and a value of data held at zero are selects at the levels
+// that optimize for time; each against Node at every level, the data inside the table, outside it, past a word and
+// no number (under 2^63, where `| 0` is exact: README, "Bitwise operands under 2^63"). A walk and a ramp the loop's
+// own steps move, held at both ends, answer as Node does whichever way each bound is taken.
+test('branchWraps: a clamp of data is selects', () => {
+  const src = `const v = new Float64Array(64), lut = new Float64Array(256)
+    export const fill = (k) => { let s = 12345; for (let i = 0; i < 64; i++) { s = (s * 1103515245 + 12345) | 0; v[i] = ((s >>> 8) & 1023) / 768 - 0.166 } for (let i = 0; i < 256; i++) lut[i] = i * 0.5; v[5] = k }
+    export function table(n) { let s = 0; for (let i = 0; i < n; i++) { let j = (v[i & 63] * 255) | 0; if (j < 0) j = 0; else if (j > 255) j = 255; s += lut[j] } return s }
+    export function low(n) { let s = 0; for (let i = 0; i < n; i++) { let j = (v[i & 63] * 255) | 0; if (j < 0) j = 0; s += j } return s }
+    export function walk(n, x0) { let x = x0 | 0, s = 0; for (let i = 0; i < n; i++) { x += (i * 37 & 63) - 31; if (x > 255) x = 255; if (x < 0) x = 0; s += lut[x] } return s }
+    export function ramp(n, rate, l0) { let lvl = l0, s = 0; for (let i = 0; i < n; i++) { lvl += rate; if (lvl > 1) lvl = 1; if (lvl < 0) lvl = 0; s += lvl } return s }`
+  const ns = [0, 1, 7, 64, 300]
+  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+    const m = run(src, { optimize }), want = oracle(src)
+    const same = (name, ...args) => is(m[name](...args), want[name](...args), `${name}(${args.join(', ')}) at ${optimize}`)
+    for (const k of [0.5, -0.5, 2, NaN, Infinity, -Infinity, 1e10, -1e10, 3e16, -3e16, 2 ** 31 / 255, -(2 ** 31) / 255]) {
+      m.fill(k); want.fill(k)
+      for (const n of ns) { same('table', n); same('low', n) }
+    }
+    for (const n of ns) for (const x0 of [0, 128, 255, 1000, -1000, NaN]) same('walk', n, x0)
+    for (const n of ns) for (const rate of [0.01, -0.01, 0.4, -3, 0, NaN, Infinity]) for (const l0 of [0, 0.5, 1, 7, -7, NaN]) same('ramp', n, rate, l0)
+  }
+  if (belowOpt(2) || onWasi()) return
+  const body = (wat, name) => { const at = wat.indexOf(`(func $${name}`), end = wat.indexOf('\n  (func ', at + 5); return wat.slice(at, end < 0 ? undefined : end) }
+  // the conditionals of values that test their own type's order: a hold at a bound taken as a branch
+  const held = (text, t) => text.split(new RegExp(`\\(if\\s+\\(result ${t}\\)\\s*\\(${t}\\.[lg]t(?:_s)?\\s`)).length - 1
+  const selects = (text) => text.split(/\(select\s+\((?:i32|i64)\.const /).length - 1
+  for (const optimize of [2, 'speed']) {
+    const wat = String(compile(src, { wat: true, optimize: optimize === 2 ? true : optimize }))
+    ok(selects(body(wat, 'table')) >= 2 && !held(body(wat, 'table'), 'i32'), `table at ${optimize}: both bounds are selects`)
+    ok(selects(body(wat, 'low')) >= 1 && !held(body(wat, 'low'), 'i32'), `low at ${optimize}: the bound is a select`)
+  }
+  const off = String(compile(src, { wat: true, optimize: { level: 'speed', branchWraps: false } }))
+  ok(held(body(off, 'table'), 'i32'), 'table with the pass off: the lower bound is the branch the optimizer left')
+})

@@ -2,7 +2,10 @@
 // test: `select` evaluates both arms first, so a test that assigns what an arm
 // reads (`(t = h + n - 1) >= D ? t - D : t`, a ring index) must stay an
 // `if`/`else` (compile/emit/shared.js selectOK). A test without writes keeps
-// the branchless form.
+// the branchless form. Where the tail may write a branch in a select's place
+// (not the size tier) it takes that `if` back: the write moves to the arms'
+// first read of the local, which runs ahead of the test
+// (optimize/wrap-branches.js selectOf).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
@@ -35,9 +38,14 @@ for (const optimize of levels(0, 2, 3, 'size'))
   })
 
 test('select order: only a writing test forfeits the branchless select', () => {
-  const text = wat(`export let writes = (h, n, D) => { let t, o = 3; return o + ((t = h + n - 1) >= D ? t - D : t) }
-    export let reads = (h, D) => { let o = 3; return o + (h >= D ? h - D : h) }`, { optimize: 0 })
+  const two = `export let writes = (h, n, D) => { let t, o = 3; return o + ((t = h + n - 1) >= D ? t - D : t) }
+    export let reads = (h, D) => { let o = 3; return o + (h >= D ? h - D : h) }`
+  const text = wat(two, { optimize: { level: 0, branchWraps: false } })
   // The assignment's own NaN canon is a select too: probe the ternary's `if`.
   ok(/\(if\s+\(result f64\)/.test(funcWat(text, 'writes')), 'the arms wait for the assignment')
   ok(!/\(if\b/.test(funcWat(text, 'reads')) && /select/.test(funcWat(text, 'reads')), 'a pure test keeps the select')
+  // the tail's select: the write is the first arm's read, the test reads the local
+  const moved = funcWat(wat(two, { optimize: 0 }), 'writes')
+  ok(!/\(if\b/.test(moved) && /\(select\s+\(f64\.sub\s+\(local\.tee /.test(moved), 'the write moves to the first read')
+  ok(!/\(select\b/.test(funcWat(wat(two, { optimize: 'size' }), 'writes')), 'the size tier keeps the emitter\'s form')
 })
