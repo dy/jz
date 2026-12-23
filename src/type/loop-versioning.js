@@ -16,7 +16,7 @@
 import { isReassigned, ASSIGN_OPS as WRITE_OPS, walkAst, some, someDeep, callArgs, nodeKey, nodeEqual } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { isNullable, core, NUMBER, K, tagOf } from '../summary/kind.js'
-import { repOf, repOfGlobal, intCertainOf } from '../reps.js'
+import { repOf, frozenLen, intCertainOf } from '../reps.js'
 import { typedStorageNameCtor } from '../typed-context.js'
 import { typedElemCtor } from '../typed-provenance.js'
 import { intLiteralValue, intExprRange, constIntExpr, counterInit } from '../static.js'
@@ -147,7 +147,7 @@ export function typedIdxProven(recv, idx, node = null) {
   const ip = intervalProvenIdx(ctx)
   if (ownNode && ip.has(node) || ip.has(idxKey(recv, idx))) return true
   const len = ctx.func.typedLen?.get(recv) ?? ctx.scope?.globalTypedLen?.get(recv)
-    ?? ctx.func.localReps?.get(recv)?.arrayLen ?? repOfGlobal(recv)?.arrayLen ?? heldElemLen(recv)
+    ?? ctx.func.localReps?.get(recv)?.arrayLen ?? frozenLen(recv) ?? heldElemLen(recv)
   if (len == null) return false
   // 7. refined-range proof: an i32-typed index whose closed hull (branch-local
   //    compare refinements ∩ ranged decl reps ∩ const chains) fits [0, len).

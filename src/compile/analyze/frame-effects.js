@@ -1312,6 +1312,9 @@ function frameEffectsOf(func, loops) {
   // A frame that lends a value it made to a record older than itself keeps
   // it, though the census counts no site there: the frame restores nothing.
   if (SCRATCH.has(func.name) && !out.keeps) { out.keeps = true; out.keepsWhy = 'lends what it made to a record' }
+  // What the start makes stays, in a loop of the module's own as in its other statements, and no frame
+  // stands around it: none of its stores is an escape.
+  if (func.start) { out.keeps = true; out.keepsWhy = 'runs once, at the start'; out.unsited = false; out.sites.clear(); loops = false }
   out.madeResult = returnsMade(body)
   out.foundResult = !func.rest && returnsFound(body, params, func.defaults, view)
   // a loop's scope declares nothing of the function's: its parameters are

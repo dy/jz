@@ -27,7 +27,8 @@ const src = `const a = [], b = [], out = [0, 0, 0, 0], grown = []
   const big = (p, q) => { let s = 0; for (let k = 0; k < 4; k++) { s += p[k] * q[k]; s -= p[k] / (q[k] + 1); s *= 1.0001; s += p[3 - k] - q[3 - k] } out[0] = s; out[1] = s * 2; out[2] = s * 3; return s + out[1] }
   const pushed = (x) => { a.push([x,0,0,0]); grown.push(x); return grown.length }
   export const viaCall = (n) => { let acc = 0; for (let i = 0; i < n; i++) acc += big(a[i], b[i]); return acc }
-  export const viaPush = (n) => { let acc = 0; for (let i = 0; i < n; i++) acc += pushed(a[i][0]); return acc }`
+  export const viaPush = (n) => { let acc = 0; for (let i = 0; i < n; i++) acc += pushed(a[i][0]); return acc }
+  export const left = (k) => out[k & 3]`
 
 // Each executed loop excludes the next guarded arm's preheader.
 const loopBody = (fn) => innermost(fn).join('\n')
@@ -87,7 +88,9 @@ test('header hoist: a reset restores the array the loop stored into', () => {
     const { exports, memory } = jz(src, { optimize })
     const first = exports.run(64)
     is(exports.run(64), first, 'a second call sees no difference: out is overwritten each pass')
+    ok(exports.left(2) > 0, 'the last round\'s product stands in out')
     memory.reset()
+    is(exports.left(2), 0, 'out is what module init left')
     is(exports.run(64), first, 'round 2 answers the same')
   }
 })

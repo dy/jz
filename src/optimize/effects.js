@@ -28,6 +28,7 @@ import { leftLabels } from '../ir.js'
 import { globalBaseAliases, memGlobal } from './globals.js'
 import { HEADER_STORE_FREE, headerStore } from './address.js'
 import { INDIRECT } from './op-sets.js'
+import { isStartLoop } from '../function.js'
 
 const isArr = Array.isArray
 const THROWS = new Set(['throw', 'rethrow', 'throw_ref'])
@@ -169,7 +170,7 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
       const aliases = globalBaseAliases(fn)
       for (const s of stores) { const g = memGlobal(s, aliases).global; if (g) typed.add(g); else { flags |= MEM; break } }
     }
-    for (const g of sets ?? []) { if (!gIds.has(g)) gIds.set(g, gIds.size); if (names[f] !== '$__start') afterStart.add(g) }
+    for (const g of sets ?? []) { if (!gIds.has(g)) gIds.set(g, gIds.size); if (names[f] !== '$__start' && !isStartLoop(names[f])) afterStart.add(g) }
     if (!(flags & MEM)) for (const g of typed) if (!tIds.has(g)) tIds.set(g, tIds.size)
     const more = later?.get(names[f])
     if (more) for (const m of more) if (ids.has(m)) (calls ??= new Set()).add(m); else flags |= foreign(m)

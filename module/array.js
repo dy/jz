@@ -27,7 +27,7 @@ import { arrayKeysOn } from './collection/identity.js'
 import { isPresentNumber, typedNumberOrMissingKey, valTypeOf } from '../src/kind.js'
 import { extractParams, classifyParam, PARAM_NAME, ASSIGN_OPS, isArrayIndexKey, isReassigned, some } from '../src/ast.js'
 import { staticPropertyKey, staticObjectProps, inlineArraySid, inlineArrayUnion, staticIndexKey, intLiteralValue, structLiteralFields, intExprRange } from '../src/static.js'
-import { VAL, lookupValType, lookupNotString, isDisjointFrom, KIND_UNIVERSE, mayBeUndefined, repOf, repOfGlobal, builderCapacity } from '../src/reps.js'
+import { VAL, lookupValType, lookupNotString, isDisjointFrom, KIND_UNIVERSE, mayBeUndefined, repOf, frozenLen, builderCapacity } from '../src/reps.js'
 import { structInline } from '../src/abi/index.js'
 import { stubLogIR } from './core/stub-log.js'
 import { ctx, inc, err, strictCode, warnDeopt, holds, exprText, PTR, LAYOUT, followForwardingWat, setLinkDemand } from '../src/ctx.js'
@@ -1519,12 +1519,12 @@ export default (ctx) => {
       // is built at one count and nothing in the program resizes any of them)
       // never relocates either, whatever names reach it: its base is the raw
       // offset, its length the count.
-      // A module const frozen after init (plan/scope.js) knows its length the same way.
-      const rep = typeof arr === 'string' ? ctx.func.localReps?.get(arr) ?? repOfGlobal(arr) : null
+      // A module const frozen after init (reps.js frozenLen) knows its length the same way.
+      const rep = typeof arr === 'string' ? ctx.func.localReps?.get(arr) : null, frozen = typeof arr === 'string' ? frozenLen(arr) : null
       const dense = ctx.summary?.at(ctx.func.current).arrayDenseOfExpr(arr) === true
       const value = load => dense ? load : arrayValue(load)
       const holeNumber = !dense && ctx.summary?.at(ctx.func.current).arrayNumberElemsOfExpr(arr) === true
-      const fixedLen = ctx.summary?.at(ctx.func.current)?.fixedLenOfExpr(arr) ?? (rep?.neverGrown === true ? rep.arrayLen ?? null : null)
+      const fixedLen = ctx.summary?.at(ctx.func.current)?.fixedLenOfExpr(arr) ?? frozen ?? (rep?.neverGrown === true ? rep.arrayLen ?? null : null)
       const neverGrown = fixedLen != null || rep?.neverGrown === true
       const arrBase = (pointer = ptrExpr, current = true) => neverGrown || (current && typeof arr === 'string' && currentBinding(arr))
         ? ['i32.wrap_i64', ['i64.and', ['i64.reinterpret_f64', pointer], ['i64.const', LAYOUT.OFFSET_MASK]]]
@@ -1541,7 +1541,7 @@ export default (ctx) => {
         && (range => range != null && range[0] >= 0 && range[1] < fixedLen)(rangeHere(idx))
       const idxProvenInBounds = fixedProven || keyIsNum && typeof arr === 'string' && (staticProven || summaryPresent ||
         (typeof idx === 'string' && inBoundsArrIdx(ctx).has(arr + '\x00' + idx)) ||
-        (rep?.arrayLen != null && typedIdxProven(arr, idx)))
+        ((frozen ?? rep?.arrayLen) != null && typedIdxProven(arr, idx)))
       // structInline Array<S>: element i is K consecutive inline f64 schema
       // cells — no per-row heap object, no stored element pointer. `arr[i]` is
       // the byte address of the element's first cell, returned as a first-class

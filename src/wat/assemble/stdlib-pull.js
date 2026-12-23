@@ -14,6 +14,7 @@
 import parseWat from 'watr/parse'
 import { ctx, inc, resolveIncludes, err, declGlobal } from '../../ctx.js'
 import { walkAst, some } from '../../ast.js'
+import { isStartLoop } from '../../function.js'
 import { dataAlign, dataPush, dataLen, strPoolLen } from '../../static-data.js'
 import { MEM_OPS, findBodyStart } from '../../ir.js'
 import { catchErrorFunc } from '../../ir/sentinels.js'
@@ -444,7 +445,7 @@ export function pullStdlib(sec) {
       // durable slab slot per candidate (allocated at `__start` tail — BEFORE the
       // `__heap_reset` capture, so the slab sits under the watermark), store each
       // global's post-init value there, and re-load it in `__clear`. Only globals the
-      // write-scan sees mutated OUTSIDE `__start` participate (read-only globals cannot
+      // write-scan sees mutated OUTSIDE `__start` and its loops participate (read-only globals cannot
       // dangle, and rooting them here would defeat watr's dead-global pruning); with no
       // `__start` a global's post-init value IS its declared init — restore the constant
       // directly, no slot. Excluded: the runtime-protocol globals (each has its own
@@ -466,7 +467,7 @@ export function pullStdlib(sec) {
         const scanSet = (node) => {
           if (node[0] === 'global.set' && typeof node[1] === 'string' && node[1][0] === '$') runtimeWritten.add(node[1].slice(1))
         }
-        for (const fn of sec.funcs) walkAst(fn, { enter: scanSet })
+        for (const fn of sec.funcs) if (!isStartLoop(fn[1])) walkAst(fn, { enter: scanSet })
         // stdlib bodies are still WAT text here (parseWat runs later) — scan textually.
         // Helpers write registry globals too: collection's __seq, json's __jbuf/__jstack….
         // Thunked templates expand ONCE by contract (expansion-time ctx reads) — memoize

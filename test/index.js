@@ -187,6 +187,7 @@ const TESTS = [
   'elem-heads',
   'offset-bound',
   'module-ends',
+  'module-code',
   'select-order',
   'pointer-join',
   'union-kinds',

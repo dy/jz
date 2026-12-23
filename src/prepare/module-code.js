@@ -38,7 +38,8 @@
  *
  * @module prepare/module-code
  */
-import { T, moduleStmts, collectParamNames, withLoc } from '../ast.js'
+import { moduleStmts, collectParamNames, withLoc } from '../ast.js'
+import { START_LOOP } from '../function.js'
 import { bindingsOf, find } from './bindings.js'
 import { rename } from './rename.js'
 import { isGlobalName } from './state.js'
@@ -151,7 +152,7 @@ function loopFunctions(ast) {
     for (; i <= run.to; i++) if (!moved.has(i)) (fnAt[i] ? out : body).push(stmts[i])
     i--
     k++
-    const name = `${T}loop${uid++}`
+    const name = START_LOOP + uid++
     out.push(withLoc(['const', ['=', name, withLoc(['=>', ['()', null], ['{}', [';', ...body]]], at)]], at), withLoc(['()', name, null], at))
   }
   return withLoc([';', ...out], ast)

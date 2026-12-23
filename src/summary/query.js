@@ -7,6 +7,7 @@ import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_B
 import { encodeTypedElemAux, ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
+import { isStartLoop } from '../function.js'
 import { typedElementKey } from '../typed-provenance.js'
 import { NONE_CONTRACT, readContract } from './contract.js'
 import { SPAN_BINARY, spanBinary } from './span.js'
@@ -330,6 +331,8 @@ export function summaryQueries(facts, internal = false) {
   // A cache hit needs no closure environment. Keep the closures in a separate
   // factory so repeated queries do not allocate its captured locals at entry.
   const createView = scope => {
+    // The start's own code, a loop of it in its function: it meets a module's array as it grows.
+    const starting = scope === '' || typeof scope === 'string' && isStartLoop(scope)
     // A name's key in this scope, resolved once: the demand pass and the
     // emitters ask at every read.
     const keys = new Map()   // name → key, or null for a name from outside the program
@@ -858,6 +861,7 @@ export function summaryQueries(facts, internal = false) {
       // null when anything else resized it, the pushes went through another name,
       // or a function the initializers run before the last push holds it.
       frozenLenOf: name => {
+        if (starting) return null
         const k = readKind(name)
         if (tagOf(core(k)) !== K.ARRAY || paramOf(k) === UNKNOWN) return null
         const c = cell(paramOf(k)), n = built[c], g = grown.get(c)
@@ -871,7 +875,7 @@ export function summaryQueries(facts, internal = false) {
       builtLenOf: e => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init ? null : st.len },
       // The same with the module's arrays, for the code of this scope: the module's functions meet one
       // built, where none runs ahead of its last push (index.js steadyAt); its own statements meet it as it grows.
-      steadyLenOf: e => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init && scope === '' ? null : st.len },
+      steadyLenOf: e => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init && starting ? null : st.len },
       // The finite interval each parameter of a function receives over every
       // call the walk binds (index.js `argRanges`), null per position a call
       // leaves unbounded; null for a function the host or a dispatcher may call.
@@ -892,7 +896,8 @@ export function summaryQueries(facts, internal = false) {
       // (or inside the length its array was built to, for the code that meets it built: a loop saves such an array
       // for the reset once, ahead of itself, where it has no range of its counter yet, emit/control-flow.js durableLoopArrays)
       builtArrayStore: n => steadyStores.has(n),
-      // A store that is its array's own build: `x[i] = v` in the loop that fills, from 0, an array its function builds (index.js fillSites).
+      // A store that is its array's own build: `x[i] = v` in the loop that fills, from 0, an array its function builds (index.js fillSites)
+      // or the module makes (`grown`).
       arrayFill: n => facts.fillStores?.has(n) === true,
       // The elements the array a name builds will hold once built (index.js builds): what its literal reserves. Its pushes and
       // its fill are counted, through this name alone and in its builder alone, so each of them lands in that room.

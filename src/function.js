@@ -1,3 +1,10 @@
+import { T } from './ast.js'
+
+/** A loop of the module's own statements stands in a function of its own, called once, where the loop stood
+ *  (prepare/module-code.js), and what it does the start does: its name tells it, a record's as a WAT node's. */
+export const START_LOOP = `${T}loop`
+export const isStartLoop = (name) => name.includes(START_LOOP)
+
 // Prepared, synthesized and specialized functions share one record layout.
 // Late result facts start empty; variants inherit them from their source.
 // `loc` is the body's source position when the record is made: a pass that
@@ -5,6 +12,7 @@
 export function createFunction(name, body, sig, exported = false, defaults = null, rest = null) {
   return {
     name, body, sig, exported, defaults, rest, loc: Array.isArray(body) ? body.loc ?? null : null,
+    start: isStartLoop(name),
     valResult: null, valResultMayBeUndefined: false,
     arrayElemSchema: null, arrayElemSchemaSet: null,
     // the function a copy for the facts a group of its sites proves was made from (narrow/specialize.js)

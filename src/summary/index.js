@@ -978,7 +978,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   /** The length the array of cell `c` has for the code being walked, where the solve was given one (`steady`); -1 otherwise. */
   const steadyAt = (c) => {
     const st = c < 0 ? undefined : steady.get(c)
-    return st === undefined || st.init && current === null ? -1 : st.len
+    return st === undefined || st.init && atStart() ? -1 : st.len
   }
   // The integers an index can be, `[lo, hi]`: a literal, a constant, the
   // counter of a counted loop while its body is walked, and sums, products,
@@ -1666,7 +1666,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // Such a loop at the module's top level, counted, run whole, under no other branch and with no push
     // of its own through the name, leaves the array as long as its rounds where it was shorter: a known
     // number of elements added once, at init, as counted pushes add theirs (`grown`; a name there is the module's).
-    const counted = appends && node !== null && current === null && countedDepth === 1 && branch === countedDepth
+    const counted = appends && node !== null && atStart() && countedDepth === 1 && branch === countedDepth && bindingScope[keyOf(recvName) ?? -1] === MODULE
       && exactTrips[0] >= 0 && appendCounters.get(idx).get(recvName) === true
     if (counted) {
       const g = grown.get(c), more = exactTrips[0] - built[c] - (g?.n ?? 0)
@@ -1680,7 +1680,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // may make it longer by a number no push counts (`const ps = []; ps[3] = 1` and four pushes leave
     // eight elements): the round's end takes the count of such an array back (`initStored`, fixpoint).
     // (one at an index the walk cannot bound opens the array below, for good)
-    else if (current === null && span && !(span[1] < built[c])) initStored.add(c)
+    else if (atStart() && span && !(span[1] < built[c])) initStored.add(c)
     // A store can skip positions beyond the constructed count. Those cells
     // are absent even when every value explicitly stored is a Number/object.
     // (but the store that fills it: that one makes the length)
@@ -1729,7 +1729,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const met = steadyAt(c)
     if (met >= 0) return met
     wanted.add(c)
-    if (current !== null || branch !== 0 || !(built[c] >= 0) || unknown.has(c)) return -1
+    if (!atStart() || branch !== 0 || !(built[c] >= 0) || unknown.has(c)) return -1
     const len = built[c] + (grown.get(c)?.n ?? 0)
     return stores.get(c) >= len ? -1 : len
   }
@@ -3612,11 +3612,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const v = only[2], moving = typeof count === 'string' && !ints.has(count) && !stable(count, current ?? MODULE)
     return !some(v, m => (typeof target === 'string' ? m.includes(target) : nodeEqual(m, target)) || moving && m.includes(count), REFS_THROUGH_ARROWS)
   }
-  // (`bound` null: the loop's own bound is the count's, countBound)
+  // (`bound` null: the loop's own bound is the count's, countBound; a loop of the module's own is its function's first statement)
   const covers = (d, list, i) => {
-    const target = d[1], count = d[2][2], next = list[i + 1]
+    const target = d[1], count = d[2][2], loop = startLoop(list[i + 1]), next = loop !== null ? loop.body[1] : list[i + 1]
     if (!Array.isArray(next)) return false
-    if (next[0] === 'for') return stepsStoring(next, target, null, count, true)
+    const first = next[0] === ';' ? next[1] : next
+    if (Array.isArray(first) && first[0] === 'for') return stepsStoring(first, target, null, count, true)
     const at = next[0] === ';' ? 1 : i + 1, seq = next[0] === ';' ? next : list
     const decl = seq[at], main = seq[at + 1], tail = seq[at + 2]
     const bound = Array.isArray(tail) && tail.splitFrom === 0 && Array.isArray(decl) && decl[0] === 'const' && decl.length === 2 ? decl[1] : null
@@ -3896,7 +3897,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // A push at a module's top level, through a module binding's name, inside
       // counted loops alone, adds a known number of elements once, at init.
       if (name === 'push') {
-        const via = node && Array.isArray(node[1]) && typeof node[1][1] === 'string' && current === null && branch === countedDepth
+        const via = node && Array.isArray(node[1]) && typeof node[1][1] === 'string' && atStart() && branch === countedDepth
           && bindingScope[keyOf(node[1][1]) ?? -1] === MODULE && spreadAt(base, n) === n ? node[1][1] : null
         const c = lenCell(recv)
         // through the name a function builds its array in (`ownBuilds`): counted, or the cell open for the round
@@ -5370,6 +5371,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
 
   let current = null  // the scope (and result key) of the function being walked; null at module scope
+  // A loop of the module's own statements stands in a function of its own (prepare/module-code.js), called once, where
+  // it stood. What it does the module does, before any function runs: the walk takes it there (`walkStart`), under the
+  // function's names.
+  const startLoop = (n) => { const f = Array.isArray(n) && n[0] === '()' && typeof n[1] === 'string' ? funcByName.get(n[1]) : undefined; return f !== undefined && f.start ? f : null }
+  let starting = false
+  const atStart = () => current === null || starting
   // A global the plan declared without a declaration statement (a function
   // property flattened to a module global, plan/scope.js flattenFuncNamespaces)
   // is a module binding named by its writes: undefined until the first one,
@@ -5997,7 +6004,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (op === 'break' || op === 'continue') return
     if (op === 'export') { for (let i = 1; i < n.length; i++) stmt(n[i]); return }
-    selectedExpr(n, 0)
+    const loop = current === null ? startLoop(n) : null
+    if (loop !== null) walkStart(loop); else selectedExpr(n, 0)
   }
   // `['{}', …]` is an object literal when every child is a property (`[':', k, v]`,
   // a shorthand name, a spread); a block holds statements.
@@ -6573,6 +6581,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const defaultNames = new Map()   // a defaults record → its parameter names, listed once
   const defaultNamesOf = (defaults) => { let l = defaultNames.get(defaults); if (!l) defaultNames.set(defaults, l = Object.keys(defaults)); return l }
   const reset = () => { pre.clear(); refined.clear(); tested.clear(); tagged.clear(); constNums.clear(); post.clear(); closureAssigned.clear(); constRanges.clear(); constSpans.clear(); lengthAliases.clear(); leastAliases.clear(); branch = 0; flowPath = 0; rtop = 0; pathDepth = 0; loopNotes.length = 0; loopBases.length = 0; flowStack.length = 0; exitStack.length = 0 }
+  // A loop of the module's own statements (`startLoop`), at its call: the module's walk goes on in it, under the
+  // function's names. (What it follows of a binding, a function's walk alone does, ends with it.)
+  const walkStart = (f) => {
+    reach(f.name)
+    const mark = rtop
+    current = f.name; starting = true
+    stmt(f.body)
+    raiseResult(f.name, NULLISH)
+    current = null; starting = false
+    unwind(mark); pre.clear(); post.clear()
+  }
   const walkFunction = (key, body, params, defaults) => {
     current = key
     reset()
@@ -7085,6 +7104,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     retainSeen.clear(); hostSeen.clear()   // the walks' records, afresh each round (retain)
     spreadSources.clear() // join the source kinds from this round's reachable contexts
     for (const f of funcs) {
+      if (f.start) continue   // walked where the module's statements call it
       if (exportedNames.has(f.name) || hostClosures.has(f.name) || escaped.has(f.name) || f.sig.dispatcher) reach(f.name)   // a dispatcher is called by emitted code
       if (!reached.has(f.name)) continue
       // A caller the walk never sees (the host, an escape) hands a rest array of anything.
@@ -7155,9 +7175,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
   }
   const initOrderOf = () => {
-    const stmts = []
-    const flatten = (n) => { if (Array.isArray(n) && n[0] === ';') for (let i = 1; i < n.length; i++) flatten(n[i]); else if (n != null) stmts.push(n) }
-    for (const top of tops) flatten(top)
+    const stmts = [], scopes = []     // each statement, and the scope of its names (a loop's function holds the loop's)
+    const flatten = (n, scope) => {
+      const loop = scope === MODULE ? startLoop(n) : null
+      if (loop !== null) flatten(loop.body[1], loop.name)
+      else if (Array.isArray(n) && n[0] === ';') for (let i = 1; i < n.length; i++) flatten(n[i], scope)
+      else if (n != null) { stmts.push(n); scopes.push(scope) }
+    }
+    for (const top of tops) flatten(top, MODULE)
     // The first statement storing each global on every run: itself, a sequence's
     // part, a declarator's value, a chained value (`id = parse.id = c => …`).
     const firstStore = new Map()
@@ -7446,7 +7471,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const early = []
       for (let at = 0; at < stmts.length; at++) {
         const u = { reads: new Set(), held: new Set(), dynamic: false, wild: false, makes: new Set(), runs: new Set() }
-        scan(stmts[at], u, MODULE)
+        scan(stmts[at], u, scopes[at])
         u.held.clear()   // the statement's own mentions are the module's
         absorb(u)
         // (what one of these runs may make more, or call what nothing names: until none is new)
@@ -7572,6 +7597,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   queryFacts.buildCaps = new Map()
   for (const st of builtLens.values()) if (st.key != null) queryFacts.buildCaps.set(st.key, st.len)
   for (const st of builtLens.values()) if (st.fills) for (const node of st.fills) queryFacts.fillStores.add(node)
+  for (const g of grown.values()) for (const node of g.sites) queryFacts.fillStores.add(node)
   // Publish settled hull records, not a closure over the solver and mutable
   // function inputs. No later round writes these buffers; queries borrow them.
   for (const f of funcs) if (openCaller(f.name, f)) argRanges.delete(f.name)
