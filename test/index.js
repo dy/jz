@@ -371,6 +371,8 @@ const TESTS = [
   'bigint-values-population',
   'rest-population',
   'module-writes-population',
+  'run-once-population',
+  'module-loops-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',

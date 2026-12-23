@@ -1839,7 +1839,7 @@ test('closure-table call-site param lattice, IMPERATIVE-CONSTRUCTION class: FAIL
   // lattice (result stays correct — no false proof — just generic codegen):
   const moduleTouch = `let tbl = []
 function writer() { tbl[0] = (x, k) => (x + k) | 0; tbl[1] = (x, k) => x ^ k }
-writer()
+writer(), writer()
 let seed = tbl[0](1, 2)
 export let f = (n) => { let h = seed; for (let i = 0; i < n; i++) h = tbl[i & 1](h, i); return h }`
   is(run(moduleTouch).f(4), 7)
@@ -2752,8 +2752,8 @@ test('closure: a small function a returned callback calls in its loop is spliced
 test('closure: a kernel a returned callback calls keeps its own function', () => {
   const src = `function gain (d, p) { for (let i = 0; i < d.length; i++) d[i] = d[i] * p.g + p.o; return d }
     const make = () => { const p = { g: 0.5, o: 0 }; return (d, g) => { p.g = g; p.o = 0.25; gain(d, p); return d[0] } }
-    const cb = make()
-    export let f = (n, g) => { const d = new Float64Array(n).fill(2); return cb(d, g) + d[n - 1] }`
+    const cb = make(), other = make()
+    export let f = (n, g) => { const d = new Float64Array(n).fill(2); return cb(d, g) + other(d, 1) + d[n - 1] }`
   const js = oracle(src)
   for (const optimize of levels(0, 2, 3)) for (const [n, g] of [[1, 0.5], [7, -2]]) is(jz(src, { optimize }).exports.f(n, g), js.f(n, g), `f(${n}, ${g}) at ${optimize}`)
   if (belowOpt(2)) return
