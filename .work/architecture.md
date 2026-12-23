@@ -11811,6 +11811,65 @@ The loop probe on `bh` gained a V8 lane (the kernel's own source run as JavaScri
 - **A placeless function called from frameless code makes each frame it calls the outermost** (`$__frame_outer` a call), where its own frame made them inner. Not measured apart.
 - **Three mistakes of mine.** The first commit's message counted 33 kernel functions for 31; made again (`d7f2e19b2`). I chose these two rules by paid operators at level 2, which no public setting runs, having withdrawn the operator ratchet on 2026-12-10 for the same reason; the x64 probe said so before the landing, not after. And watr's vacuum fault (a tuple call's unread results: wrong answers at the default tier, the land-id1 record of 2026-12-13) stood for nine days as one of some twenty-five open questions to the owner; it is a miscompile on main and goes first.
 
+## The sel landing: a block the walk met waits once, a conditional of two values under a test of data is a select, the chain unroll pairs Numbers alone (2026-12-23)
+
+Five commits. Three (`019699c62`, `6e7989bc4`, `8ebcf622d`) are each a cause the loop probe's V8 lane named on x64, each measured there before the landing; two (`a8c8b5f84`, `42f553c3d`) are the landing check's. The survey they came from is below: 45 of 250 small numeric loops trail V8 on x64, where the claims gate sees none of them.
+
+### What landed
+
+- **The walk marks a block at the push** (module/core/reach.js `__reach_see`, `__reach_in`). A word naming a block the walk has met no longer waits on the walk's stack: `__reach_see` asks the mark bitmap (`__reach_new`) before it pushes, and `__reach_in` loses its own test for what lies at or above the mark. A record that 200,000 slots name went on the stack 200,000 times; it goes once (test/frame-effects.js, the stack's growth under 1 MB at 2 and 3).
+- **A conditional of two values under a test of data is a select** (src/optimize/wrap-branches.js `selectOf`). The emitter keeps `(t = …) >= D ? t - D : t` an `if`, since a select runs its arms ahead of its test (compile/emit/shared.js `selectOK`), and watr's `branch` rule refuses it for the same reason. The tail takes it back where a loop's own steps do not decide the test: the write the test opens with moves to the arms' first read of the local, which runs first. Held to arms of at most six operators that neither trap, read memory nor write, a test that writes the local once and nothing the arms read, no global write where an arm reads a global. So a clamp of a truncated value (`let j = (v[i] * 255) | 0; if (j < 0) j = 0; else if (j > 255) j = 255`) is two selects, as a clamp of a plain local already was. Off at the size tier with the pass.
+- **The chain unroll pairs a body that declares Numbers and booleans alone and calls nothing** (src/compile/loop-recurrence.js `tryUnrollScalarChain`, `hasUnsafe`; src/compile/analyze-for-emit.js). The pass runs after the summary, and a name its second copy makes anew has no kind there: a record read as any value (`__dyn_get`, `__add_slow`, `__str_concat_fresh` in a loop that adds two fields), and a Number drawn from a call the same. A declared name the summary holds as a record, an array, a string or a closure declines the pairing, and so does a body with a call. A name an earlier rewrite made (`carryKeys`' temporaries, of no kind in the summary) is kept, or no hash loop pairs.
+- **A landing leg over its CPU budget runs again beside the base's tree** (scripts/landing.mjs): both at once, each process with the leg's own time, and it is red where this tree costs more than the base's does beside it by the margin the budget has. A budget recorded on another day reads the machine: the listings took 600 CPU seconds and 853 an hour apart on one tree.
+
+### What it bought on x64 (loop probes, each run one machine, the least of five rounds, the default and speed)
+
+- **The stack against `2c922a822`** (as probed `a1dbd912a`, the same compiler; runs 51281962606 an EPYC 7763, 51281975366 an EPYC 9V45; texts tools/own/wbrec/loop-probe-<run>.txt):
+  - family, a Number drawn from a call in a paired loop: 0.313 and 0.312, 0.307 and 0.318, 0.309 and 0.306 on the 7763; 0.344 and 0.343, 0.376 and 0.377, 0.379 and 0.391 on the 9V45. The walked kernels 0.999 to 1.001.
+  - fold, a table index one read in four outside its table: 0.803 and 0.805; 0.487 and 0.489. **Every value inside: 1.009 and 1.006; 1.186 and 1.187.** A border: 1.029 and 1.027; 1.059 and 1.062. The torus and the walk level.
+  - frames, the jobs: 0.829 and 0.831; 0.868 and 0.897. Disks and tree 0.986 to 1.004. The list 0.995 and 1.194 on the 9V45: its two states (8.2 and 9.8 ns), which either tree draws.
+- **The walk alone** against `2c922a822` (runs 51276773291 an EPYC 7763, 51276784457 an EPYC 9V45): jobs 0.823 and 0.829, 0.888 and 0.874; tree 0.993 and 0.994, 0.996 and 0.991; disks 1.004 and 1.003, 1.006 and 0.999; list 1.041 and 1.019, 0.840 and 1.203 (the two states again).
+- **The select on three more machines**, from a tree that also held the nested step below (runs 51276343756 an EPYC 7763, 51276357305 an EPYC 9V74, 51276370333 a Xeon 6975P-C): one read in four outside 0.80, 0.93, 0.71 to 0.74; every value inside 1.01, 1.02, 1.08; a border 1.03, 0.95, 0.88.
+- **So the select's price is the data's**: 0.49 to 0.93 where one read in four leaves the range, 1.01 to 1.19 where none does (1.19 on Zen 5 alone, 0.83 ns an element to 0.99). The compiler does not know which data it will meet, and a mispredicted branch costs up to twice what the select does. Clang 19.1.6 at -O3 for wasm32 writes the same clamp as two selects (checked on this source). An owner's question.
+- **The M4** (local, not x64 evidence): one read in four 0.738 and 0.873, every value inside 1.039 and 1.024, a border 1.035; drawn one of 2 0.498 and 0.495, one of 5 0.467 and 0.419, one of 16 0.802 and 0.817 (229.8 us a call to 103.9, Node 152.5).
+- **Bytes.** 51 of 115 bench cases moved: the size tier 2,714,555 to 2,714,382 (-173, the walk's), the speed tier 6,117,073 to 6,111,752 (-5,321).
+- Not measured: any of the three against V8 after the landing (main's loop probe has no V8 lane), and no case of the bench corpus by time.
+
+### Checks
+
+- The landing check on the stack: red once, on test/select-order.js's shape test alone, which read the emitter's `if` at level 0 where the tail now writes the select. `npm test` on the stack then: 8,368 of 8,369, the one failure test/unsigned.js's shape test of `a && b`, the same reading. Both tests take the emitter's form with the pass off or either form of the one join; the compiler did not change after that run but for a comment. Then the landing check again: 
+  - Twice on `8ebcf622d`: every leg's tests passed both times, no listing moved. The first was red on the CPU budget alone (listings 853 of 762 CPU seconds, quick 1,341 of 1,237; the base's own tree an hour later 602 and 982), the second was cut off with the session. Instructions retired by `node test/data-forms.js`: this tree 913.4 and 910.2 G, main's compiler 933.0 and 920.0 G, so the overrun was the machine's.
+  - On `a8c8b5f84`, with the paired rerun: every leg passed, four over the budget; beside the base's tree listings 284.4 s for 283.8, quick 240.1 for 240.6. The armed quick leg then failed on both trees by the quick tier's limit of five minutes a process, which half the processes had doubled: the second landing commit gives each process the leg's own time.
+  - On `42f553c3d`: **green.** Listings none moved; quick, quick at level 3 armed, 6 touched files under the sweep and under WASI; 115 bench cases to one checksum each at three tiers. Three legs over the budget, beside the base's tree 1,417 CPU seconds for 1,404, 1,737 for 1,739, 1,038 for 1,027. I ran single processes of other work beside it (operator counts of webaudio, two test files, a tree of the next stack).
+- Under the sweep of levels: test/unsigned.js, test/select-order.js and test/wrap-branches.js 118 of 118 (51,688 assertions), test/optimizer-unroll.js 37 of 37 (21,872).
+- The walk alone, before the stack: landing check green, `npm test` 8,366 of 8,366 (625,747 assertions). The eleven frame and memory files under `JZ_DEBUG_POISON=1` were run on a tree that also held the arm prune below (385 of 390, the five shape failures main has), not on the landed commit.
+
+### Tried and not landed
+
+- **A walk held at both ends as two branches** (the write inside a step travelling with it, in `branchOf`). fold's walk 0.96 (EPYC 7763), 1.05 (EPYC 9V74), 0.75 (Xeon 6975P-C); steps' "held at 20 and -20" 0.94, 0.93, 1.15; on the M4 0.97 to 1.00 and **1.55 to 1.59**. Not a class win. The walk stays add, compare and conditional move on the carried path, 1.45 of V8, which branches.
+- **A prune of the walk under a guard, and in the giving arms**: 18 to 40% slower on the list kernel on an EPYC 9V74.
+- **The out-of-line pins for the growth helpers** (watr-tail.js `OUT_OF_LINE`): bench probe 51265423566, 36 cases on a Xeon 8573C and a Xeon 6975P-C, five rounds against `c0413eff3`: every case within 0.944 to 1.069, none moved on both machines. Their evidence is the list kernel alone (0.78 on two x64 processors, 0.98 on a third), whose timing has two states.
+
+### The survey: small numeric loops against V8 on x64
+
+All 25 sets of bench/_loops at speed with the V8 lane of branch `bh` (Node 24; runs 51269483208 an EPYC 9V45, 51269496114 and 51269507720 two Xeon 6975P-C): **250 kernels, the geomean of jz over V8 0.412, 45 past 1.0, 64 past 0.92.** By cause, jz over V8:
+
+- fold, a table index: 4.13 one read in four outside, 1.67 every value inside. The lower bound was a branch (the select above); the rest is ToInt32's form, which no scalar wasm writes in the three instructions V8 gives JavaScript (bench/lowering.mjs).
+- family, drawn: 2.50 to 2.82. The chain unroll's second copy (above).
+- records, 2.87 (6.7 ns against 2.35): an integer field of a record is an f64 slot. Each read makes a word of a float, each write a float of a word; `ch.s + v - (ch.s >>> 4) >>> 0` runs in floats with two guarded truncations. I called it decode-tta's class, and it is not: on branch `fw` the kernel takes 0.52 to 0.56 of its time on x64 and decode-tta does not move (0.997 to 0.999 on three machines). To land with `fw`.
+- fold, a walk held to its table: 1.45 (above).
+- flip, a plain array reversed: 1.49 to 1.58. Cause not found; not split-funcs (the default tier, which does not split, reads the same).
+- Not read: family "walked, one of 1" 2.06; resum "an Array ring of 16" 1.50; steps bounce 1.48 and `if (q[i] < m) m = q[i]` 1.35; promote "N rings, the write indices in locals" 1.30 to 1.39; misses 1.37; toint 1.26 to 1.28; blocks compressor 1.17 and histo 1.12; delay 1.06 to 1.10. steps "an LCG's sign flips x" 1.07: both pay the mispredicted flip.
+
+### Found and not fixed
+
+- **The chain unroll belongs in the plan**, followed by `summarize()`: its copies would have their facts, and a walk over records would pair too. It runs after `carryKeys` in `analyzeFuncForEmit`, so the move takes `carryKeys` with it or crc32 loses its carried key.
+- **A product by a literal of 22 bits and more** in the specialized copy is tested and left (`exactProduct`): an LCG in doubles leaves the copy on its first pass. It could run as the float it is.
+- **ToInt32's far arm** as exact bit arithmetic: exact past 2^63, no 64-bit truncation.
+- **Integer fields of records as word slots**: written, on branch `fw`.
+- **The tree's `__root` evictions**: a full log takes nothing at or above the innermost site's floor.
+- **Mistakes of mine.** The select rule went to the landing check without a run of the whole suite: the check caught one shape test and the suite a second, each a rebuild of the stack. Two causes I named for the drawn kernel were wrong before the measured one (ToInt32 of a product past 2^51; the specialized copy's leave at a product past 2^52): the small-multiplier variant as slow and `unrollScalarChain: false` fast named the unroll. I took the flip kernel's cost for split-funcs' call; the default tier reads the same.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

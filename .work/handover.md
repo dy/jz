@@ -3794,3 +3794,21 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           pb       a tree of main at 2eb92e9f3 for baselines. Kept while branch bh is measured against it.
           bh       open: a prototype of branch hints on the runtime's arms behind an environment switch (never to land as it is); the pt record says what it measured.
 ```
+
+## Branches of the sel landing (2026-12-23)
+
+Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 heads, verified); what lay uncommitted in the worktrees bt1, pts, rb, vac1 and p12 is in tools/own/branches-2026-12-23/.
+
+```
+          sel, sel2, sel3   the stack's earlier builds (a shape test, then a second, then a comment). Superseded by sel4. Removed.
+          sel4     the five commits and the record, pushed to main as they stand.
+          a4, ab1, dbl, eq, hd1, hv1, kb1, lc1, lp2, lw1, nf2-exact, pg1, pts, rb, vac1   landed, superseded or declined in the records above. Removed, with the worktrees m0, p12 and wfjz and the probes hd1 and ts1.
+          fw       open: a record's field that holds words is read as its low word. On this stack, measured on x64, next to land.
+          mk       open, on fw: a location a loop stores in captured variables or a plain array lives in a local. Next to land with it.
+          tu       open, on mk: a test of an object's tag narrows its layouts in the solver and the emitter.
+          bt1      superseded by mk: goes when mk lands.
+          lens     open: an array's length beside its forwarding hop, 6% on one spelling of one kernel. Measured again or dropped.
+          analogs  open: nineteen programs of the held-out classes, phase 15's corpus.
+          dx       open: dict on other keys, until its exception is entered.
+          bh, pb   open: the loop probe's V8 lane and Node version are to land, the rest is a prototype.
+```
