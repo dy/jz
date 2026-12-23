@@ -11,8 +11,8 @@
 // turn round after round, and each kernel's figure is its least of the rounds. `.github/workflows/loop-probe.yml`
 // runs it on CI's processors: a timing claimed for x64 is one read there.
 import { spawnSync } from 'node:child_process'
-import { readdirSync } from 'node:fs'
-import { cpus } from 'node:os'
+import { readdirSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { cpus, tmpdir } from 'node:os'
 import { join, resolve, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -24,10 +24,24 @@ if (process.argv.includes('--one')) {
   const tree = resolve(arg('tree')), level = arg('level')
   const { default: jz } = await import(pathToFileURL(join(tree, 'index.js')))
   const set = (await import(pathToFileURL(join(SETS, arg('set') + '.mjs')))).default
+  // TEMP-PROBE: this tree's compile under switches (JZ_X_OPT, the speed tier), and the source as V8 runs it (level `js`)
+  const x = process.env.JZ_X_OPT && tree === HERE ? JSON.parse(process.env.JZ_X_OPT) : null
+  const inner = x ? (await import(pathToFileURL(join(tree, 'test/util.js')))).jz : null
   const out = {}
+  let nth = 0
   for (const [name, body] of Object.entries(set.kernels)) {
-    const { exports } = jz(`${set.pre}\nexport let run = () => { ${body} }`, { optimize: level === '2' ? true : level })
-    exports.init?.()
+    const src = `${set.pre}\nexport let run = () => { ${body} }`
+    let exports
+    if (level === 'js') {
+      const f = join(mkdtempSync(join(tmpdir(), 'loop-')), `k${nth++}.mjs`)
+      writeFileSync(f, src)
+      exports = await import(pathToFileURL(f))
+      exports.init?.()
+      for (let w = 0; w < 30; w++) exports.run()
+    } else {
+      exports = (x ? inner(src, { ...x, optimize: { level: 'speed', ...(x.optimize || {}) } }) : jz(src, { optimize: level === '2' ? true : level })).exports
+      exports.init?.()
+    }
     let best = Infinity
     for (let batch = 0; batch < 11; batch++) {
       const t0 = performance.now()
@@ -52,12 +66,12 @@ const one = (tree, set, level) => {
 const rev = (dir) => spawnSync('git', ['-C', dir, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
 console.log(`loop-probe: ${cpus()[0].model}; this tree ${rev(HERE)} against ${rev(resolve(base))}; the least of ${rounds} rounds, ns an element`)
 for (const set of sets) for (const level of levels) {
-  const least = { base: {}, head: {} }
-  for (let r = 0; r < rounds; r++) for (const [which, tree] of [['base', resolve(base)], ['head', HERE]])
-    for (const [name, ns] of Object.entries(one(tree, set, level))) least[which][name] = Math.min(least[which][name] ?? Infinity, ns)
-  console.log(`\n${set} at ${level === '2' ? 'the default' : `'${level}'`}`.padEnd(46) + 'base     this    this/base')
+  const least = { base: {}, head: {}, v8: {} }
+  for (let r = 0; r < rounds; r++) for (const [which, tree, lv] of [['base', resolve(base), level], ['head', HERE, level], ['v8', HERE, 'js']])
+    for (const [name, ns] of Object.entries(one(tree, set, lv))) least[which][name] = Math.min(least[which][name] ?? Infinity, ns)
+  console.log(`\n${set} at ${level === '2' ? 'the default' : `'${level}'`}`.padEnd(46) + 'base     this    this/base      V8   base/V8   this/V8')
   for (const name of Object.keys(least.head)) {
-    const b = least.base[name], h = least.head[name]
-    console.log(`  ${name.padEnd(42)} ${b == null ? '    -' : b.toFixed(3).padStart(6)}  ${h.toFixed(3).padStart(6)}    ${b == null ? '-' : (h / b).toFixed(3)}`)
+    const b = least.base[name], h = least.head[name], v = least.v8[name]
+    console.log(`  ${name.padEnd(42)} ${b == null ? '    -' : b.toFixed(3).padStart(6)}  ${h.toFixed(3).padStart(6)}    ${b == null ? '-' : (h / b).toFixed(3)}   ${v.toFixed(3).padStart(7)}   ${b == null ? '-' : (b / v).toFixed(2)}   ${(h / v).toFixed(2)}`)
   }
 }
