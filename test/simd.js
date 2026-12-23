@@ -4161,6 +4161,23 @@ test('memop: zero-fill and byte-fill loops lift to memory.fill', () => {
   ok(/memory\.fill/.test(wat(srcB, SIMD_OPT)), 'byte fill → memory.fill')
 })
 
+test('memop: a fill takes any constant whose stored bytes are one, a table emptied with -1', () => {
+  // (a module's array has its zeros in the module: no fill of its own)
+  const fill = (Type, v) => `const a = new ${Type}(70)
+    export const main = () => {
+      for (let i = 3; i < 67; i++) a[i] = ${v}
+      let s = 1
+      for (let i = 0; i < 70; i++) s = (Math.imul(s, 31) + a[i]) | 0
+      return s
+    }`
+  for (const [type, v, one] of [['Int32Array', -1, true], ['Uint32Array', 0xffffffff, true], ['Int32Array', 0x7f7f7f7f, true], ['Int16Array', -1, true], ['Uint16Array', 0x0202, true], ['Uint16Array', 65535, true],
+    ['Int8Array', -1, true], ['Uint8Array', 300, true], ['Int32Array', 1, false], ['Uint16Array', 255, false], ['Int32Array', 0x7f7f7f7e, false], ['Float32Array', -1, false], ['Float64Array', -0, false]]) {
+    const src = fill(type, Object.is(v, -0) ? '-0' : v), at = `${Object.is(v, -0) ? '-0' : v} in ${type}`
+    is(runVec(src, SIMD_OPT).main(), oracle(src).main(), `${at}: as Node`)
+    is(/memory\.fill/.test(wat(src, SIMD_OPT)), one, one ? `${at}: memory.fill` : `${at}: lanes`)
+  }
+})
+
 test('memop: overlapping same-buffer copy keeps exact forward-loop semantics', () => {
   // dst strictly inside (src, src+len): forward loop re-reads bytes it already
   // wrote — memmove would differ, so the guard must take the loop fallback.
