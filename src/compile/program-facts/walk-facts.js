@@ -3,7 +3,7 @@
  * escapes): `observeNodeFacts` (single-node observer, also called directly
  * by prepare/index.js) and `collectProgramFacts` (the orchestrator —
  * sweeps `ast` + every function body + module inits, then conditionally
- * triggers slot-constants.js / slot-int-census.js). See
+ * triggers slot-int-census.js). See
  * `../program-facts.js` for the full module map and build order.
  * @module program-facts/walk-facts
  */

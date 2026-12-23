@@ -202,7 +202,7 @@ const isExportedName = (name) => {
 // TOP-LEVEL walk itself reaches the name). A `function`/`=>` subtree is
 // therefore never descended into: its body doesn't execute just because it's
 // textually nested inside a topRoot (same skip flow-types.js's
-// constPropAliases uses for the same reason). See
+// heldTags uses for the same reason). See
 // scanImperativeClosureTableLatticeCandidates's "early-mergeable" doc for why
 // that distinction is the imperative table's version of the literal array's
 // module-init-order guarantee.

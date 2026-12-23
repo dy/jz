@@ -30,7 +30,7 @@ import { ctx, checkpointed, getFactStore } from '../../ctx.js'
 import { clearBodyFacts } from '../analyze.js'
 import { checkStaticCopies } from '../analyze/func-namespaces.js'
 import {
-  collectProgramFacts, collectSlotConstants, analyzeSchemaSlotIntCertain, collectSlotWriteHazards, analyzeParamNeverGrown,
+  collectProgramFacts, analyzeSchemaSlotIntCertain, collectSlotWriteHazards, analyzeParamNeverGrown,
   synthesizeComputedDispatchCallSites, synthesizeMemberDispatchCallSites, readonlyParamReps, freezeCallSites,
   assertProgramFactsShape,
 } from '../program-facts.js'
@@ -438,7 +438,6 @@ export default function plan(ast, profiler, summarize) {
   t('applyExportTypedArrayAbi', () => applyExportTypedArrayAbi(programFacts.paramReps, programFacts.callSites, programFacts.programIndex.addressTaken))
   // The program the sweeps rewrote (inlined calls, scalar-replaced literals),
   // with the export contract: narrowing reads the parameter kinds from it.
-  t('collectSlotConstants', () => collectSlotConstants(ast))
   ctx.summary = summarize()
   // the numbers the rewritten program's names hold for good: a call through a name that holds a builtin is the builtin's now
   holdModuleNumbers()

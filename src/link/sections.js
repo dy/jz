@@ -85,13 +85,12 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
       for (let sid = 0; sid < schemas.length; sid++) {
         const row = used.has(sid) ? fieldContracts[sid] : []
         varint(fields, row.length)
-        for (const [mask, detail, integer, value] of row) {
-          // The low three bits mark optional refinements; ordinary tagged
-          // fields need only their family mask.
-          varint(fields, mask * 8 + (detail >= 0 ? 1 : 0) + (integer ? 2 : 0) + (value != null ? 4 : 0))
+        for (const [mask, detail, integer] of row) {
+          // The low bits mark optional refinements (the third is a module's of 1.0,
+          // a tag's constant); ordinary tagged fields need only their family mask.
+          varint(fields, mask * 8 + (detail >= 0 ? 1 : 0) + (integer ? 2 : 0))
           if (detail >= 0) varint(fields, detail)
           if (integer) varint(fields, integer)
-          if (value != null) encStr(fields, String(value))
         }
       }
       custom('jz:fields', fields)

@@ -389,7 +389,7 @@ function createFactStore() {
     // a mutation seam (compile/analyze/body-facts.js, program-facts/cache.js), so a fact
     // derived from the whole program is fresh while the revision it was built at is current.
     revision: 0,
-    programFacts: { gen: 0, walkCache: new WeakMap(), moduleInitSlot: new WeakMap(), slotWalks: new WeakMap(), hazard: null },
+    programFacts: { gen: 0, walkCache: new WeakMap(), slotWalks: new WeakMap(), hazard: null },
     bodyFacts: new Map(),
     bindingUses: new WeakMap(),
     mutationNames: new WeakMap(),
@@ -407,7 +407,7 @@ function createFactStore() {
     aiLitBounds: new WeakMap(),       // src/type.js inBoundsArrIdx/litBoundArrIdx
     ipProven: new WeakMap(),          // src/type.js intervalProvenIdx
     ipRanges: new WeakMap(),          // src/type.js intervalProvenIdx/intervalIdxRanges/stampClonedIdxProof
-    constPropAliases: new WeakMap(),  // src/compile/flow-types.js constPropAliases
+    heldTags: new WeakMap(),  // src/compile/flow-types.js heldTags
     boolEager: new WeakMap(),         // src/compile/emit.js boolEagerBody
     typedBundleGuards: new WeakMap(), // module/typedarray.js typedBundleGuard
     // A loop versioned in the source (compile/twin-locals.js): the typed
@@ -644,13 +644,7 @@ export function reset(proto, globals, bridge) {
     dateSid: null,
     ensureDateSid: null,
     targetStack: [],
-    slotConstInts: new Map(), // schemaId → Array<int | null | undefined>
-                              //   integer discriminants observed at every source
-                              //   literal construction of a schema. null means
-                              //   conflicting/non-constant; consumed only for
-                              //   branch refinement, never as a value substitute.
     slotRawBigint: new Map(), // schemaId → Set<slot>: actual untagged BigInt stores
-    slotConstUsed: new Map(), // schemaId → Set<slot>: discriminant proofs consumed by lowering
     slotIntLevels: new Map(),   // schemaId → Array<0|1|2|3 | undefined> — the int
                                 //   census's WORKING state (1 integral, 2 a word
                                 //   of either sign, 3 strict-int32). Consumers read

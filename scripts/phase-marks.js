@@ -37,7 +37,7 @@ export const PHASE_NAMES = [
   'plan:promoteIntArrayLiterals', 'plan:scalarizeTypedArrays', 'plan:adoptLoopCounters', 'plan:forwardConditions', 'plan:unswitchLoops', 'plan:splitLoopKinds', 'plan:splitLoopStrings', 'plan:unitCodes', 'plan:versionIntegralLoops', 'plan:wordStarts', 'plan:synthesizeComputedDispatchCallSites',
   'plan:synthesizeMemberDispatchCallSites', 'plan:releaseLiftedAddressTakenNames', 'plan:buildProgramIndex', 'plan:dropUnreadGlobals', 'plan:dropUnreachedStores',
   'plan:materializeAutoBoxSchemas', 'plan:resolveClosureWidth', 'plan:applyExportTypedArrayAbi', 'plan:splitByListKinds',
-  'plan:collectSlotConstants', 'plan:narrowSignatures', 'plan:analyzeParamDistinctness', 'plan:analyzeFreshTypedGlobals', 'plan:refineSlotWriteHazards',
+  'plan:narrowSignatures', 'plan:analyzeParamDistinctness', 'plan:analyzeFreshTypedGlobals', 'plan:refineSlotWriteHazards',
   'plan:analyzeParamNeverGrown', 'plan:scanInplaceStores', 'plan:specializeBimorphicTyped', 'plan:specializeValKindDichotomy',
   'plan:speculateTypedParams', 'plan:refineDynKeys', 'plan:refineSlotIntCensus',
   'optMod:specializeMkptr', 'optMod:volatileGlobals', 'optMod:effects', 'optMod:hoistGlobalPtr',

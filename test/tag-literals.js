@@ -144,3 +144,100 @@ export let two = (i) => { const b = box(i); if (b.kind !== 'full') return b.item
 export let set = (i) => { const b = box(i); return b.kind === 'full' || b.kind === 'half' ? b.item.r : b.kind }`,
   [[0], [1], [2], [3], [5]], 'in locals')
 })
+
+// What a test of a tag leaves (summary/index.js `tagged`, flow-types.js refineTag): past it the object is one of the
+// layouts that may pass, for the solver and the emitter alike, so an arm reads its fields in place, a field of the
+// object is a Number where every layout left holds one, and an arm no layout reaches is not compiled.
+const shapesOf = `const mk = (i) => {
+  const k = i % 4
+  if (k === 0) return { type: 'circle', r: i + 1 }
+  if (k === 1) return { w: i + 1, type: 'box', h: 2 }
+  if (k === 2) return { h: i, w: 3, depth: 1, type: 'slab' }
+  return { type: 'line', a: i, r: 'none' }
+}
+`
+const tagForms = {
+  'arms': `export let f = (i) => { const s = mk(i); if (s.type === 'circle') return s.r * 3; else if (s.type === 'box') return s.w * s.h; else if (s.type === 'slab') return s.w * s.h - s.depth; return s.a + s.r }`,
+  'guards': `export let f = (i) => { const s = mk(i); if (s.type === 'line') return s.r + s.a; if (s.type !== 'circle' && s.type !== 'box') return s.depth + s.h; if (s.type === 'box') return s.w + s.h; return s.r + 0.5 }`,
+  'a choice': `export let f = (i) => { const s = mk(i); if (s.type === 'box' || s.type === 'slab') return s.w * s.h; return s.type + s.r }`,
+  'a switch': `export let f = (i) => { const s = mk(i); switch (s.type) { case 'circle': return s.r; case 'box': case 'slab': return s.w + s.h; default: return s.a } }`,
+  'a held tag': `export let f = (i) => { const s = mk(i), t = s.type; if (t === 'circle') return s.r; if (t === 'line') return s.a + s.r; return s.w }`,
+  'a held tag of another': `export let f = (i) => { let s = mk(i); const t = s.type; s = mk(i + 1); if (t === 'circle') return s.w + s.h; if (t === 'box') return s.h; return typeof s.r }`,
+  'an arm that takes another': `export let f = (i) => { let s = mk(i), out = ''; if (s.type === 'circle') { out += s.r; s = mk(i + 1); out += s.w + ':' + s.r } return out + s.type }`,
+  'a loop that takes another': `export let f = (i) => { let s = mk(i), out = ''; for (let n = 0; n < 5; n++) { if (s.type === 'line') { out += s.a; s = mk(n); continue } out += s.type + s.w; s = mk(n + 3) } return out }`,
+  'a test that takes another': `export let f = (i) => { let s = mk(i); if (s.type === 'circle' && (s = mk(i + 1)).w > 0) return s.type + s.w + s.r; return s.type }`,
+  'one the arm writes': `export let f = (i) => { const s = mk(i); if (s.type === 'circle') { s.type = 'line'; if (s.type === 'line') return s.r + 'x' + s.a; return 1 } return s.type === 'line' ? s.a : 2 }`,
+  'one a closure writes': `export let f = (i) => { let s = mk(i); const next = () => { s = mk(i + 1) }; if (s.type === 'circle') { next(); return s.type + s.w + s.r } return s.type }`,
+  'missing': `export let f = (i) => { const s = i > 5 ? null : mk(i); try { if (s.type === 'circle') return s.r; return s === null ? 1 : 2 } catch { return s === null ? -1 : -2 } }`,
+  'optional': `export let f = (i) => { const s = i > 5 ? null : mk(i); if (s?.type === 'circle') return s.r; return s === null ? 'none' : s.type }`,
+  'none it may be': `export let f = (i) => { const s = mk(i); if (s.type === 'sphere') return s.radius.x.y; return s.type }`,
+  'a field stored later': `export let f = (i) => { const s = mk(i); if (s.type === 'circle') s.r = 'big' + i; return s.type === 'circle' ? s.r : typeof s.r }`,
+}
+
+test('tag narrowing: the forms of a test read as JavaScript does', () => {
+  for (const [name, form] of Object.entries(tagForms)) agrees(shapesOf + form, [[0], [1], [2], [3], [4], [6], [7]], name)
+})
+
+// What a tag may be read of or held by, beside a literal of its own: each program is one an unsound narrowing answers wrong.
+const tagHazards = {
+  'a tag a branch holds': `export let f = (i) => { const s = mk(i); let t; if (i > 3) t = s.type; if (t !== 'circle') return s.w + ':' + s.r; return s.r }`,
+  'a tag of the last round': `export let f = (i) => { let out = '', t; for (let n = 0; n < 6; n++) { const s = mk(i + n); if (t === 'circle') out += s.r + ':' + s.w; else out += s.type; t = s.type } return out }`,
+  'a tag no layout holds, of nothing': `export let f = (i) => { const s = i > 5 ? null : mk(i); try { if (s.type === 'sphere') return 1; return 2 } catch { return 3 } }`,
+  'a tag every layout holds, of nothing': `export let f = (i) => { const s = i > 5 ? null : { type: 'x', v: i }; try { if (s.type === 'x') return s.v; return -1 } catch { return 3 } }`,
+  'a spread over it': `export let f = (i) => { const o = { type: 'mine', ...mk(i) }; if (o.type === 'mine') return 'never'; return o.type === 'circle' ? o.r : o.type }`,
+  'a spread that may hold it': `export let f = (i) => { const o = { ...mk(i), ...(i > 2 ? { type: 'late' } : {}) }; if (o.type === 'late') return 'late' + o.w; return o.type === 'box' ? o.w : o.r }`,
+  'a constructor that asks first': `let log = ''
+class A { constructor(i) { this.probe(); this.kind = 'a'; this.v = i; this.probe() } probe() { log += this.kind === 'a' ? 'set' : 'unset' } }
+class B { constructor(i) { this.w = i; this.kind = 'b' } }
+export let f = (i) => { log = ''; const o = i % 2 ? new A(i) : new B(i); return log + (o.kind === 'a' ? o.v : o.w) }`,
+  'a base that asks first': `class Base { constructor() { this.see() } see() { this.note = this.kind === 'sub' ? 'early' : 'late' } }
+class Sub extends Base { constructor(i) { super(); this.kind = 'sub'; this.i = i } }
+export let f = (i) => { const s = new Sub(i); return s.note + (s.kind === 'sub' ? s.i : -1) }`,
+  'a caught one': `export let f = (i) => { try { throw mk(i) } catch (e) { if (e.type === 'circle') return e.r; return e.type === 'line' ? e.a : e.w } }`,
+  'one taken apart': `export let f = (i) => { const s = mk(i), { type, r } = s; if (type === 'circle') return s.r + r; if (type === 'line') return r + s.a; return s.w + ':' + r }`,
+  'a loose choice of two types': `const tag = (i) => i % 4 === 0 ? { k: '1', x: i } : i % 4 === 1 ? { k: 'a', y: i } : i % 4 === 2 ? { k: 1, z: i } : { k: 'b', x: 'n' }
+export let f = (i) => { const o = tag(i); if (o.k == 'a' || o.k == 1) return 'hit' + o.x + o.y + o.z; return 'miss' + o.x }`,
+  'zeros, halves and words past 32 bits': `const tag = (i) => i % 4 === 0 ? { k: -0, a: i } : i % 4 === 1 ? { k: 0.5, b: i } : i % 4 === 2 ? { k: 4294967296, c: i } : { k: 0, d: i }
+export let f = (i) => { const o = tag(i); if (o.k === 0) return 'zero' + o.a + o.d + 1 / o.k; if (o.k === 0.5) return o.b; return o.k === 4294967296 ? o.c : 'never' }`,
+}
+
+test('tag narrowing: a tag held on one path, read before it is stored, spread over, thrown, or loose', () => {
+  for (const [name, form] of Object.entries(tagHazards)) agrees(shapesOf + form, [[0], [1], [2], [3], [4], [5], [6], [7]], name)
+})
+
+test('tag narrowing: integer tags, held in constants, missing in a layout, copied, joined and changed', () => {
+  agrees(`const LEAF = 0, SLOT = 1, NEG = 2
+const leaf = (v) => ({ op: LEAF, v }), slot = (at) => ({ at, op: SLOT }), neg = (a) => ({ op: NEG, a }), both = (a, b, how) => ({ how, op: 3, a, b })
+const build = (d, s) => d === 0 ? (s & 1 ? slot(s & 3) : leaf(s)) : s % 5 === 0 ? neg(build(d - 1, s + 1)) : both(build(d - 1, s * 2 + 1), build(d - 1, s * 3), s % 3)
+const calc = (n, env) => {
+  if (n.op === LEAF) return n.v
+  if (n.op === SLOT) return env[n.at]
+  if (n.op === NEG) return -calc(n.a, env)
+  const l = calc(n.a, env), r = calc(n.b, env)
+  return n.how === 0 ? l + r : n.how === 1 ? l - r : l * r
+}
+export let walk = (n) => calc(build(n + 1, n * 7 + 3), [1.5, 2, -3])
+export let word = (n) => calc(build(n, n + 1), ['a', 2, true, null]) + ''`, [[0], [1], [2], [3], [4]], 'a tree')
+  agrees(`const mk = (i) => i % 3 === 0 ? { k: 0, x: i } : i % 3 === 1 ? { k: 1, y: i } : { z: i, x: 'none' }
+export let missing = (i) => { const o = mk(i); if (o.k === 0) return o.x + 1; if (o.k !== 1) return o.k + ':' + o.x + o.z; return o.y }
+export let loose = (i) => { const o = mk(i); if (o.k == '1') return o.y; if (o.k == null) return o.x; return o.k == false ? o.x + 2 : -1 }
+export let copied = (i) => { const o = { ...mk(i), more: 1 }; return o.k === 1 ? o.y : o.x }
+export let joined = (i) => { const o = mk(i); Object.assign(o, mk(i + 1)); return o.k === 1 ? o.y : o.k === 0 ? o.x : 'other' }
+export let keyed = (i) => { const o = mk(i), key = i > 2 ? 'k' : 'x'; o[key] = 1; return o.k === 1 ? '' + o.y + o.x : '' + o.x }
+export let removed = (i) => { const o = mk(i), key = i > 2 ? 'k' : 'x'; delete o[key]; return o.k === 0 ? 'zero' + o.x : o.k === undefined ? 'gone' + o.x : o.y }
+export let counted = (i) => { const o = mk(i); if (o.k === 0) { o.k++; return o.k === 1 ? 'one' + o.x : 'zero' } return o.k === 1 ? o.y : 'none' }`, [[0], [1], [2], [3], [4], [5]], 'integers')
+})
+
+test('tag narrowing: past a test a field is a slot in place, and a walk of the variants returns Numbers', () => {
+  if (belowOpt(2)) return
+  const src = `const leaf = (v) => ({ op: 'leaf', v }), neg = (a) => ({ a, op: 'neg' }), add = (a, b) => ({ op: 'add', b, a })
+const build = (d, s) => d === 0 ? leaf(s + 0.5) : s % 3 === 0 ? neg(build(d - 1, s + 1)) : add(build(d - 1, s + 1), build(d - 1, s + 2))
+const calc = (n) => { if (n.op === 'leaf') return n.v; if (n.op === 'neg') return -calc(n.a); return calc(n.a) + calc(n.b) }
+const tree = build(6, 1)
+export let f = () => calc(tree)`
+  for (const optimize of levels(2, 3)) {
+    ok(oracle(src).f() === jz(src, { optimize }).exports.f(), `the tree at ${optimize}`)
+    const body = funcWat(wat(src, { optimize, sourceInline: false, inlineFns: false }), 'calc')
+    ok(body && !/br_table|\$__dyn_get|\$__str_|\$__add_slow|\$__to_num|\$__frame/.test(body), `calc asks no layout, no property by name and no string at ${optimize}`)
+  }
+})

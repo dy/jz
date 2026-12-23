@@ -293,7 +293,7 @@ Outside the dialect differences the README lists, accepted programs must preserv
 
 Strings use UTF-16 code units; UTF-8 belongs at encoding and I/O boundaries.
 `memory.Object()` and `memory.write()` enforce compiled field kinds, typed
-storage, nested schemas, integer refinements and discriminants used by lowering.
+storage, nested schemas and integer refinements.
 Incompatible replacements throw `TypeError`. Nullable fields admit their value
 family and nullish values. Modules sharing memory must agree on existing schema
 contracts and bind their schemas at the same ids: a pointer carries the id its

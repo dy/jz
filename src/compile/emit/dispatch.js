@@ -29,7 +29,7 @@ import {
   BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_OPTIONAL, BINDING_USE_USES, USE, multiCall, scanBindingUses,
 } from '../analyze-scans.js'
 import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view.js'
-import { extractRefinements, withRefinements, heldOver } from '../flow-types.js'
+import { bothFacts, extractRefinements, withRefinements, heldOver } from '../flow-types.js'
 import {
   JOIN_OPS, REP_EDGE_BOX, REP_EDGE_REJECT, REP_EDGE_UNBOX, representationBindingWriteAction, representationCallArgAction,
 } from '../representation-plan.js'
@@ -1557,9 +1557,7 @@ export function emitBlockBody(node) {
       const b = tempI32('bsb'), bits = () => ['i64.reinterpret_f64', asF64(emit(name))]
       out.push(['local.set', `$${b}`, ['i32.wrap_i64', bits()]], durableArrSnapNode(b, bits()))
       inc('__durable_arr_snap')
-      const cur = ctx.func.refinements?.get(name)
-      accumulated.push([name, cur])
-      ;(ctx.func.refinements ??= new Map()).set(name, { ...cur, saved: true })
+      prove(name, { saved: true })
     }
   }
   const prevValOverlay = frame.localValTypesOverlay
@@ -1577,10 +1575,15 @@ export function emitBlockBody(node) {
   const loopBlocked = new Set()
   const flatWrites = stmts.map(s => nestedWritesOf(s, loopBlocked))
   frame.flowValBlocked = loopBlocked
-  // A name this block proves present reads so to the summary's consumers too
-  // (the query layer's `present` mark, as flow-types.js withRefinements sets it).
-  const view = ctx.summary?.at(frame.current), presented = []
-  const markPresent = (name) => { if (view?.present && !view.isPresent(name)) { view.present(name); presented.push(name) } }
+  // What a statement proves of a name holds for the rest of this block, to the summary's
+  // consumers too (the query layer's `hold`, as flow-types.js withRefinements).
+  const view = ctx.summary?.at(frame.current)
+  const prove = (name, fact) => {
+    const refinements = ctx.func.refinements ??= new Map(), cur = refinements.get(name)
+    const held = view && (fact.notNullish || fact.schemaIds) ? view.hold(name, fact) : null
+    accumulated.push([name, cur, held])
+    refinements.set(name, cur ? bothFacts(cur, fact) : fact)
+  }
   // Whether a statement after the i-th writes `name` (isReassigned of each), and
   // the statements after it, made once each: asked statement by statement and
   // copied for each name a guard refines, a run of n guarded exits (a switch of
@@ -1628,9 +1631,7 @@ export function emitBlockBody(node) {
         if (!keep && (cur?.notNullish || !checked?.includes(name))) continue
         const bound = isGlobal(name) ? ctx.scope.consts?.has(name) : !frame.boxed?.has(name) && !isReassigned(frame.body, name)
         if (!bound) continue
-        accumulated.push([name, cur])
-        ;(ctx.func.refinements ??= new Map()).set(name, { ...cur, notNullish: true, ...(keep ? { saved: true } : null) })
-        markPresent(name)
+        prove(name, keep ? { notNullish: true, saved: true } : { notNullish: true })
       }
       // A declaration initialized from a present element or pointer (emitDecl)
       // holds a present value in this block while nothing below assigns it.
@@ -1640,10 +1641,7 @@ export function emitBlockBody(node) {
           if (!declared) continue
           if (writtenAfter(name, i)) continue
           if (heldOver(name, PRESENT_INIT, () => [';', ...after(i)]) === null) continue
-          const refinements = ctx.func.refinements ??= new Map()
-          const cur = refinements.get(name)
-          accumulated.push([name, cur])
-          refinements.set(name, cur ? { ...cur, notNullish: true } : { notNullish: true })
+          prove(name, PRESENT_INIT)
         }
       }
       // Constant branch folding may expose a return or throw that the source
@@ -1677,10 +1675,9 @@ export function emitBlockBody(node) {
       // statement implies ¬cN for every level whose then-arm terminates, up to
       // the first non-terminator arm (control can fall out of that one, but any
       // such path still passed the falsy tests above it, so facts collected
-      // BEFORE it stay sound). Negative discriminant facts stack level by level
-      // (excludeIntegerDiscriminant reads the accumulating map first), so a
-      // closed-union receiver narrows to the trailing singleton — the canonical
-      // tag-dispatch-with-trailing-fallback shape.
+      // BEFORE it stay sound). The tests of a tag stack level by level (refineTag
+      // reads the accumulating map first), so an object of a few layouts narrows to
+      // the trailing one: the canonical tag-dispatch-with-trailing-fallback shape.
       // Skip names that are reassigned later — refinement would be unsound past
       // the assignment — or inside the fall-through tail arm.
       if (Array.isArray(s) && s[0] === 'if' && isTerminator(s[2])) {
@@ -1696,14 +1693,9 @@ export function emitBlockBody(node) {
           if (writtenAfter(name, i)) continue
           // (what the statements below run may assign a captured cell or a module binding)
           fact = heldOver(name, fact, () => rest ??= [';', tail, ...after(i)])
-          if (fact === null) continue
-          const refinements = ctx.func.refinements ??= new Map()
-          const cur = refinements.get(name)
-          accumulated.push([name, cur])
-          // Merge so sibling early-returns layering on the same name compose
-          // (e.g. `if (typeof x === 'string') return; if (Array.isArray(x)) return;`
-          // leaves both `notString: true` and would-be array exclusion stacked).
-          refinements.set(name, cur ? { ...cur, ...fact } : fact)
+          // (sibling early returns layer on one name: `if (typeof x === 'string') return;
+          // if (Array.isArray(x)) return` leaves what both exclude)
+          if (fact !== null) prove(name, fact)
         }
       }
       // An `if` that fills a missing binding: past it the binding holds a value
@@ -1712,22 +1704,16 @@ export function emitBlockBody(node) {
       if (filled != null && !frame.boxed?.has(filled) && !isGlobal(filled)) {
         let reassigned = false
         for (let j = i + 1; j < stmts.length; j++) if (isReassigned(stmts[j], filled)) { reassigned = true; break }
-        if (!reassigned) {
-          const refinements = ctx.func.refinements ??= new Map()
-          const cur = refinements.get(filled)
-          accumulated.push([filled, cur])
-          refinements.set(filled, cur ? { ...cur, notNullish: true } : { notNullish: true })
-          markPresent(filled)
-        }
+        if (!reassigned) prove(filled, PRESENT_INIT)
       }
     }
   } finally {
     frame.localValTypesOverlay = prevValOverlay
     frame.flowValBlocked = prevFlowBlocked
-    for (const name of presented) view.unpresent(name)
     // Restore prior refinements on block exit.
     for (let i = accumulated.length - 1; i >= 0; i--) {
-      const [name, prev] = accumulated[i]
+      const [name, prev, held] = accumulated[i]
+      if (held !== null) view.release(name, held)
       if (prev === undefined) ctx.func.refinements.delete(name); else ctx.func.refinements.set(name, prev)
     }
   }

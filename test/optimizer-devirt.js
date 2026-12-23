@@ -126,7 +126,8 @@ test('devirtSchemaReads: stable receiver hoists one sid; proven discriminant fie
   // through a mixed array (rows[i] — the shapes-bench shape), so emit can't
   // specialize and the reads reach the pass tagged. `x` sits at DIFFERENT slots
   // across schemas (slot 1 vs slot 2), forcing a real br_table; `t` is first
-  // everywhere → collapse.
+  // everywhere → collapse. (The arm is a selector's: a test of `o.t` leaves one
+  // layout, whose fields are read in place, test/tag-literals.js.)
   const src = `const mkRows = () => {
     const rows = []
     for (let i = 0; i < 9; i++) {
@@ -137,8 +138,8 @@ test('devirtSchemaReads: stable receiver hoists one sid; proven discriminant fie
     }
     return rows
   }
-  const geo = (o) => { const s = o.t; return s === 0 ? o.x * 2 + o.y : s === 1 ? o.r * 3 + o.x : o.w * o.h }
-  export let f = () => { const rows = mkRows(); let acc = 0; for (let i = 0; i < rows.length; i++) acc += geo(rows[i]); return acc }`
+  const geo = (o, sel) => { const s = o.t; return sel === 0 ? o.x * 2 + o.y + s : sel === 1 ? o.r * 3 + o.x + s : o.w * o.h + s }
+  export let f = () => { const rows = mkRows(); let acc = 0; for (let i = 0; i < rows.length; i++) acc += geo(rows[i], i % 3); return acc }`
   // `geo` is a hot leaf the speed tier would splice into f's loop; the pass
   // under test needs it as its own function, so keep it out of the inliner.
   const w = compile(src, { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false } })
@@ -166,9 +167,9 @@ test('devirtSchemaReads: stable receiver hoists one sid; proven discriminant fie
     }
     return rows
   }
-  const geoJs = (o) => { const s = o.t; return s === 0 ? o.x * 2 + o.y : s === 1 ? o.r * 3 + o.x : o.w * o.h }
+  const geoJs = (o, sel) => { const s = o.t; return sel === 0 ? o.x * 2 + o.y + s : sel === 1 ? o.r * 3 + o.x + s : o.w * o.h + s }
   const rowsJs = mkRowsJs(); let ref = 0
-  for (let i = 0; i < rowsJs.length; i++) ref += geoJs(rowsJs[i])
+  for (let i = 0; i < rowsJs.length; i++) ref += geoJs(rowsJs[i], i % 3)
   const { f } = run(src, { optimize: 'speed' })
   is(f(), ref, 'refined reads bit-match the generic path')
 })
@@ -195,7 +196,7 @@ test('schema discriminant hint narrows one guard but preserves alien-schema fall
 })
 
 test('devirtSchemaReads: duplicate read of the same (receiver, prop) reuses one dispatch', () => {
-  // The shapes-bench k=1/6 residual: `o.r * (o.r + 3)` paid TWO full
+  // The shapes-bench k=1/6 residual: two reads of `o.r` paid TWO full
   // sid-dispatch blocks. Two schemas carry r so the reads exercise dispatch
   // memoization.
   const mkSrc = (body) => `const mkRows = () => {
@@ -208,25 +209,26 @@ test('devirtSchemaReads: duplicate read of the same (receiver, prop) reuses one 
     }
     return rows
   }
-  const geo = (o) => { const s = o.t; return s === 0 ? o.x * 2 + o.y : s === 1 ? ${body} : o.w * o.h }
-  export let f = () => { const rows = mkRows(); let acc = 0; for (let i = 0; i < rows.length; i++) acc += geo(rows[i]); return acc }`
-  const src = mkSrc('o.r * (o.r + 3)')
-  const w = compile(src, { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false } })
-  const geoWat = funcWat(w, 'geo')
+  const geo = (o, sel) => { const s = o.t; return sel === 0 ? o.x * 2 + o.y + s : sel === 1 ? ${body} + s : o.w * o.h + s }
+  export let f = () => { const rows = mkRows(); let acc = 0; for (let i = 0; i < rows.length; i++) acc += geo(rows[i], i % 3); return acc }`
+  const src = mkSrc('(o.r === o.r ? 3 : 4)')
   // (the memo local may share a slot with another i64 temp once locals coalesce:
-  // count the dispatches, one a read of `t`, `x`-or-`r`, `w`… each)
-  const dispatches = (geoWat.match(/call \$__dyn_get/g) || []).length
-  ok(dispatches <= 3, `the duplicated read reuses the first one's dispatch (${dispatches} dispatches)`)
-  is((geoWat.match(/0x7ffa4400000000/g) || []).length <= 3, true,
-    'one dispatch per distinct prop key (t, x-or-r…), not per occurrence')
-  const geoJs = (o) => { const s = o.t; return s === 0 ? o.x * 2 + o.y : s === 1 ? o.r * (o.r + 3) : o.w * o.h }
+  // count the dispatches, and the keys they pass, against those of one read of `r`)
+  const geoOf = (body) => funcWat(compile(mkSrc(body), { wat: true, optimize: { level: 'speed', watr: false, sourceInline: false } }), 'geo')
+  const twice = geoOf('(o.r === o.r ? 3 : 4)'), once = geoOf('(o.r === sel ? 3 : 4)')
+  for (const [what, re] of [['dispatches', /call \$__dyn_get/g], ['keys', /0x7ffa4400000000/g]]) {
+    const n = (once.match(re) || []).length
+    is((twice.match(re) || []).length, n, `the duplicated read reuses the first one's dispatch (${n} ${what})`)
+  }
+  ok(/call \$__dyn_get/.test(once), 'a read of an unproven layout dispatches')
+  const geoJs = (o, sel) => { const s = o.t; return sel === 0 ? o.x * 2 + o.y + s : sel === 1 ? (o.r === o.r ? 3 : 4) + s : o.w * o.h + s }
   const rows = []
   for (let i = 0; i < 9; i++) {
     const k = i % 3
     rows.push(k === 0 ? { t: k, x: i + 1, y: i + 2 } : k === 1 ? { t: k, r: i + 1, x: i + 2 } : { t: k, w: i + 1, h: i + 2 })
   }
   let ref = 0
-  for (let i = 0; i < rows.length; i++) ref += geoJs(rows[i])
+  for (let i = 0; i < rows.length; i++) ref += geoJs(rows[i], i % 3)
   const { f } = run(src, { optimize: 'speed' })
   is(f(), ref, 'memoized read bit-matches the generic path')
   const size = compile(src, { wat: true, optimize: { level: 'size', watr: false, sourceInline: false } })

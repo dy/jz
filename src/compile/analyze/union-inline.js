@@ -216,11 +216,12 @@ export function unionInlinePass(programFacts) {
         const al = aliasOf(t)
         if (!al || al.obj !== oName) continue
         out = out.filter(sid => {
-          const slot = propsOf(sid).indexOf(al.prop)
-          if (slot < 0) return typeof v !== 'number'   // missing prop reads undefined ≠ any int
-          const cv = ctx.schema.slotConstant(sid, slot)
-          if (cv == null) return true                  // unknown const — keep (superset-sound)
-          return typeof v === 'number' ? cv === v : !v.has(cv)
+          if (propsOf(sid).indexOf(al.prop) < 0) return typeof v !== 'number'   // missing prop reads undefined ≠ any int
+          const lits = ctx.summary?.fieldLiterals(sid, al.prop)
+          if (!lits) return true                  // unknown: keep (superset-sound)
+          if (typeof v === 'number') return lits.has(v)
+          for (const lit of lits) if (!v.has(lit)) return true
+          return false
         })
       }
       return out

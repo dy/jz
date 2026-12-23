@@ -322,7 +322,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const closureSets = [], closureSetIds = new Map(), closureSetNext = []
   const singles = []             // closure id → [id], the one-member list, allocated once
   const membersOf = (id) => id >= SET_BASE ? closureSets[id - SET_BASE] : singles[id] ?? (singles[id] = [id])
-  const closureSet = (ids) => {
+  // (`lent`: the list is the caller's own, copied where the set is new)
+  const closureSet = (ids, lent = false) => {
     // Named singletons keep their direct lookup. Other sets use a numeric
     // bucket, with exact member equality so collisions cannot join identities.
     let key = ids.length === 1 && typeof ids[0] === 'string' ? ids[0] : ids.length
@@ -344,7 +345,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (SET_BASE + closureSets.length >= UNKNOWN) { for (const member of ids) escapeId(member); return UNKNOWN }
     id = SET_BASE + closureSets.length
-    closureSetNext.push(head); closureSets.push(ids); closureSetIds.set(key, id)
+    closureSetNext.push(head); closureSets.push(lent ? ids.slice() : ids); closureSetIds.set(key, id)
     return id
   }
   const namedClosure = name => closureSetIds.get(name) ?? closureSet([name])
@@ -590,13 +591,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // ToPrimitive's) runs where no call names it: its callers are unknown, as an escaped one's.
   const raiseSlot = (sid, i, k, shape = null, lit) => { if (tagOf(k) === K.CLOSURE && CONVERSION_CALLS.has(schemas[sid][i])) escape(k); noteLits(sid, i, k, lit); raiseSlotShape(sid, i, k, shape); if (hostSchemas.has(sid)) { if (retainedSchemas.has(sid)) retain(k); escapeToHost(k) } if ((opaqueSchemas.has(sid) || hostSchemas.has(sid)) && !lostReadPrecise(schemas[sid][i])) losingAs('stored into an object whose shape is lost', escape, k); const a = slots(sid), old = a[i]; let nk = mixedJoinAt(mixedSlots, sid, i, old, k) ? join(old, k) : merge(old, k); if (a[i] !== old) nk = merge(a[i], nk, true); if (nk !== a[i]) { a[i] = nk; changed = true; forFolded(sid, s => raiseSlot(s, i, k, null, lit)) } }
   // A store of nothing (a definite initializer's placeholder) leaves the set;
-  // a string literal joins it; any other value ends it. A folded layout's
-  // sites hold one set, whether or not the store changed the slot's kind.
+  // a literal string or integer joins it, up to SET_MAX of them; any other value ends it. A folded
+  // layout's sites hold one set, whether or not the store changed the slot's kind.
   const noteLit = (sid, i, k, lit) => {
     if (k === K.NONE) return
     const row = slotLits[sid] ??= [], cur = row[i]
     if (cur === null) return
-    if (typeof lit !== 'string') row[i] = null
+    if (cur !== undefined && cur.has(lit)) return
+    changed = true   // (the walks read the sets: a test of a tag, `mayPass`)
+    if (lit == null || cur !== undefined && cur.size >= SET_MAX) row[i] = null
     else if (cur === undefined) row[i] = new Set([lit])
     else cur.add(lit)
   }
@@ -1773,6 +1776,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const canon = (k) => celled(k) ? (k & ~UNKNOWN) | cell(paramOf(k)) : k
   // A string literal key (`o['k']`, or a folded `o[KEY]`) names a slot.
   const literalKeyOf = (idx) => Array.isArray(idx) && (idx[0] == null || idx[0] === 'str') && typeof idx[1] === 'string' ? idx[1] : null
+  // A string or an integer written there, or by a name that holds one for good; null for any other.
+  const literalOf = (e) => { const v = Array.isArray(e) && e[0] == null ? e[1] : typeof e === 'string' ? ints.get(e) : e; return typeof v === 'number' && Number.isInteger(v) ? v : literalKeyOf(e) }
+  // What a store writes, where it is one literal: what a tag holds (noteLit). A name a test left one integer
+  // holds that one there (`if (k === 0) rows.push({ k })`, the last arm of a ladder over `s & 3`).
+  const storedLiteral = (e) => {
+    const left = typeof e === 'string' && tested.size ? tested.get(keyOf(e)) : undefined
+    return left !== undefined && left[0] === left[1] ? left[0] : literalOf(e)
+  }
   const elemOf = (k) => {
     if (!celled(k)) return ANY
     const id = cell(paramOf(k)), elem = elems[id]
@@ -3233,6 +3244,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     return tags === 0 ? undefined : tags
   }
+  // A test of a tag, by the kind's objects: decided where every site's slot, or none's, may hold a literal of the test's.
+  const tagDecided = (test) => {
+    const k = testKind(test.read[1])
+    if (typeof k !== 'number') return k
+    if (tagOf(core(k)) !== K.OBJECT || paramOf(k) === UNKNOWN) return undefined
+    let may = false, miss = false
+    for (const site of shapesOf(paramOf(k))) { may ||= mayPass(site, test, true); miss ||= mayPass(site, test, false) }
+    return may && miss ? undefined : may === test.is
+  }
   // `x == null` of a name's value here, or of a name's field: true where it is
   // only ever nullish, false where it never is.
   const nullishTags = (tags) => (tags & TAGS) === TAGS ? undefined : (tags & NULL_BITS) === 0 ? false : (tags & ~NULL_BITS) === 0 ? true : undefined
@@ -3246,6 +3266,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const op = c[0]
     if (op === '()' && c.length === 2) return decided(c[1])   // grouping
     if (op === '!') { const t = decided(c[1]); return typeof t === 'boolean' ? !t : t }
+    const tag = tagTestOf(c)
+    if (tag !== null) return tagDecided(tag)
     // `&&` false where either operand is, `||` true where either is: the other
     // operand only decides which falsy (truthy) value the test sees
     if (op === '&&' || op === '||') {
@@ -4270,7 +4292,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       let name, value
       if (typeof p === 'string') { name = p; value = expr(p) }
       else { if (isBrand(p[1])) continue; name = p[1]; value = init?.has(p[1]) && isNullishLit(p[2]) ? K.NONE : expr(p[2]) }
-      if (sid === NO_SID) { foreignProps.add(name); escape(value) } else raiseSlot(sid, schemas[sid].indexOf(name), value, hasTag(value, K.TYPED) ? typedShapeOf(current ?? MODULE, typeof p === 'string' ? p : p[2]) : null, typeof p !== 'string' ? literalKeyOf(p[2]) ?? undefined : undefined)
+      if (sid === NO_SID) { foreignProps.add(name); escape(value) } else raiseSlot(sid, schemas[sid].indexOf(name), value, hasTag(value, K.TYPED) ? typedShapeOf(current ?? MODULE, typeof p === 'string' ? p : p[2]) : null, typeof p !== 'string' ? storedLiteral(p[2]) : null)
     }
     // A static literal has its own shape even when the registry has not named it.
     if (sid === NO_SID) return kind(K.OBJECT)
@@ -4477,17 +4499,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (isInit(bindingScope[key])) joinContexts(bindingScope[key])
       }
       // A binding this walk models is bottom until the fixpoint reaches its assignments.
-      const p = post.get(key), mask = refined.get(key)
+      const p = post.get(key), mask = refined.get(key), tag = tagged.size ? tagged.get(key) : undefined
       if (p !== undefined && !funcByName.has(n)) {
         // a declaration copying a binding's candidates takes them (bindMixed)
         if (Array.isArray(p) && n === mixedTarget && mask === undefined) { mixedCopy = p; return postRead(p, mask) }
-        return mixedRead(key, postRead(p, mask))
+        return mixedRead(key, ofTag(postRead(p, mask), tag))
       }
       const k = (pre.has(key) ? incoming[key] : kinds[key]) ?? K.NONE
       // A top-level `let f = (…) => …` is the function `f` (prepare registers
       // it): the binding reads as that function until an assignment rebinds it.
       if (funcByName.has(n) && (tagOf(k) === K.NONE || (tagOf(k) === K.CLOSURE && paramOf(k) === UNKNOWN))) return kind(K.CLOSURE, namedClosure(n))
-      return mixedRead(key, mask === undefined ? k : refine(k, mask))
+      return mixedRead(key, ofTag(mask === undefined ? k : refine(k, mask), tag))
     }
     if (!Array.isArray(n)) return ANY
     if (op == null) return literalKind(n[1])
@@ -4820,7 +4842,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // A store through a nullish receiver throws before storing.
       if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return v
       if (typeof prop !== 'string') { poisonAll(recv, expr(prop), v); escape(v); return v }
-      storeThrough(recv, prop, v, op === '=' ? literalKeyOf(value) ?? undefined : undefined)
+      storeThrough(recv, prop, v, op === '=' ? storedLiteral(value) : null)
       return v
     }
     if (Array.isArray(target) && target[0] === '[]') {
@@ -5881,7 +5903,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         let throws = false
         if (missingCount !== from) { missingFrom = from; throws = onEveryPath(st, missingSince) }
         if (throws || throwing.size) noteThrowing(st, throws)
-        if (Array.isArray(st) && st[0] === 'if' && st[3] == null && exits(st[2])) proves(st[1], false)
+        // (past a ladder of guards that leave, a switch's clauses, none of its tests held; what a later one writes is not what an earlier one tested)
+        for (let g = st; Array.isArray(g) && g[0] === 'if' && exits(g[2]); g = g[3]) { proves(g[1], false); if (g[3] != null) rewritten(g[3]) }
       }
       unwind(mark)
       return
@@ -6032,28 +6055,96 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // the prior masks in reverse.
   const refined = new Map() // binding id or member path → the tag bits its kind is read within
   // The integers a test leaves a name of integers on the path it guards (`n !== 0` of 0 to 6: 1 to 6;
-  // `c < 6`: 5 down), by binding. Pushed on the kinds' stack under the key's complement and unwound
-  // with it. Nothing assigns a name that has such numbers: a parameter with a hull, a frame's const,
-  // a counter in its loop's body.
+  // `c < 6`: 5 down), by binding. Nothing assigns a name that has such numbers: a parameter with a
+  // hull, a frame's const, a counter in its loop's body.
   const tested = new Map()
-  const rKeys = [], rPriors = []
+  // The tests of its tag an object passed on the path, by the binding that holds it: the last one's place on the
+  // stack (`~place` where the test failed), the one before it there as what the map held.
+  const tagged = new Map()
+  // The stack: each proof's map, its key, what the map held before, and the test of a tag it is.
+  const rMaps = [], rKeys = [], rPriors = [], rTests = []
   let rtop = 0, pathDepth = 0
+  const pushProof = (map, key, value, test) => {
+    const prior = map.get(key)
+    if (rtop === rKeys.length) { rMaps.push(map); rKeys.push(key); rPriors.push(prior); rTests.push(test) }
+    else { rMaps[rtop] = map; rKeys[rtop] = key; rPriors[rtop] = prior; rTests[rtop] = test }
+    rtop++
+    map.set(key, value)
+  }
   const refineName = (name, mask) => refineKey(keyOf(name), mask)
   const refineKey = (key, mask) => {
     if (key === null || callAssigned(key)) return
-    const prior = refined.get(key)
-    if (rtop === rKeys.length) { rKeys.push(key); rPriors.push(prior) } else { rKeys[rtop] = key; rPriors[rtop] = prior }
-    rtop++
     if (typeof key === 'string') pathDepth++
-    refined.set(key, (prior ?? (TAGS | UNKNOWN)) & mask)
+    pushProof(refined, key, (refined.get(key) ?? (TAGS | UNKNOWN)) & mask, null)
   }
   // An assignment ends every proof of the name, those of the tests around it too: the
   // mask a test saved, to restore where its arm ends, is of the value the name held
   // before (`if (o == null) return; if (typeof o === 'number') o = null`: the second
   // test's arm ends by restoring "not nullish").
-  const endProofs = (key) => { refined.delete(key); for (let i = 0; i < rtop; i++) if (rKeys[i] === key) rPriors[i] = undefined }
+  const endProofs = (key) => { refined.delete(key); tagged.delete(key); for (let i = 0; i < rtop; i++) if (rKeys[i] === key && rMaps[i] !== tested) rPriors[i] = undefined }
   // What a later part writes is not what an earlier one tested: `x != null && (x = next()) !== undefined` leaves x null.
   const rewritten = (n) => { for (const name of assignedIn(n)) { const key = keyOf(name); if (key !== null) endProofs(key) } }
+  // A test of a tag, `x.p === C` with C a string or an integer, or a choice of several of one read (`x.p === 'a' ||
+  // x.p === 'b'`; the negations under `&&`), or null: the read, the literals, whether it holds where the tag `is` one of
+  // them, whether every test is strict. The tag may be held by a binding nothing assigns again (`const t = x.p`, a
+  // switch's discriminant), while `x` too is assigned no more. One record per node (a visit must not allocate).
+  const tagTests = new Map()
+  const settled = (key) => key !== null && definitions[ctxBase[key] ?? key] !== null
+  const tagReadOf = (e) => {
+    if (typeof e === 'string') {
+      const key = keyOf(e), def = key === null ? null : definitions[ctxBase[key] ?? key]
+      e = def ? def[1] : null
+      if (!Array.isArray(e) || e[0] !== '.' || typeof e[1] !== 'string') return null
+      const held = keyOf(e[1], def[0])
+      if (!settled(held) || held !== keyOf(e[1])) return null
+    }
+    return Array.isArray(e) && e[0] === '.' && typeof e[1] === 'string' && typeof e[2] === 'string' && dataProperty(e[2]) ? e : null
+  }
+  const tagTestOf = (c) => {
+    if (!Array.isArray(c) || c.length !== 3) return null
+    const op = c[0], choice = op === '||' || op === '&&'
+    if (!choice && op !== '===' && op !== '!==' && op !== '==' && op !== '!=') return null
+    const known = tagTests.get(c)
+    if (known !== undefined) return known
+    let test = null
+    if (choice) {
+      const a = tagTestOf(c[1]), b = a === null || a.is !== (op === '||') ? null : tagTestOf(c[2])
+      if (b !== null && b.is === a.is && a.read[1] === b.read[1] && a.read[2] === b.read[2]) test = { read: a.read, lits: [...a.lits, ...b.lits], is: a.is, strict: a.strict && b.strict }
+    } else {
+      const right = literalOf(c[2]), lit = right ?? literalOf(c[1]), read = lit === null ? null : tagReadOf(right !== null ? c[1] : c[2])
+      if (read !== null) test = { read, lits: [lit], is: op === '===' || op === '==', strict: op.length === 3 }
+    }
+    if (test !== null) tagTests.set(c, test)   // (a miss is a few looks at its shape)
+    return test
+  }
+  // Whether an object of a construction site may hold one of the test's literals (`is`), or something else, in the slot it reads:
+  // by the literals ever stored there, all where nothing else was. The sets only grow, and so does what may pass.
+  const mayPass = (site, test, is) => {
+    const i = schemas[site].indexOf(test.read[2]), lits = i < 0 || lostSchema(site) ? null : slotLits[site]?.[i]
+    if (lits === null) return true
+    if (lits === undefined) return !is   // nothing stored: undefined, or a store no walk has met yet
+    if (!test.strict) for (const lit of lits) for (const want of test.lits) if (typeof lit !== typeof want) return true   // (`1 == '1'`)
+    if (is) { for (const lit of test.lits) if (lits.has(lit)) return true; return false }
+    for (const lit of lits) if (!test.lits.includes(lit)) return true
+    return false
+  }
+  // The kind of an object past the tests of its tag on the path (`tag`, `tagged`): there, as the read of the tag throws
+  // for a missing one, and of the sites that may pass every test; nothing where none may.
+  const passing = []
+  const ofTag = (k, tag) => {
+    if (tag === undefined || tagOf(core(k)) !== K.OBJECT || paramOf(k) === UNKNOWN) return k
+    const sites = shapesOf(paramOf(k))
+    passing.length = 0
+    for (const site of sites) {
+      let may = true
+      for (let at = tag; may && at !== undefined; at = rPriors[at < 0 ? ~at : at]) may = mayPass(site, rTests[at < 0 ? ~at : at], at >= 0)
+      if (may) passing.push(site)
+    }
+    if (!passing.length) return K.NONE
+    k &= ~NULL_BITS
+    if (passing.length === sites.length || passing.length > 1 && SET_BASE + closureSets.length >= UNKNOWN) return k
+    return (k & ~UNKNOWN) | (passing.length === 1 ? passing[0] : closureSet(passing, true))
+  }
   const narrows = (c, when) => {
     let op = c[0], x = c[1], k = c[2]
     if (typeof x !== 'string') { if (typeof k !== 'string') return; x = c[2]; k = c[1]; op = FLIPPED[op] ?? op }
@@ -6072,10 +6163,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     else if (lo === K) lo = K + 1
     else if (hi === K) hi = K - 1
     if (lo > hi || lo === nums.lo && hi === nums.hi) return
-    const prior = tested.get(key)
-    if (rtop === rKeys.length) { rKeys.push(~key); rPriors.push(prior) } else { rKeys[rtop] = ~key; rPriors[rtop] = prior }
-    rtop++
-    tested.set(key, [lo, hi])
+    pushProof(tested, key, [lo, hi], null)
   }
   // A name a store (`p.rate = 0.1`, `p[i] += v`) or a method call (`p.m()`)
   // went through holds no nullish value after it: either throws where `p` is
@@ -6093,10 +6181,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const unwind = (mark) => {
     while (rtop > mark) {
       rtop--
-      const key = rKeys[rtop], prior = rPriors[rtop]
-      if (typeof key === 'number' && key < 0) { if (prior === undefined) tested.delete(~key); else tested.set(~key, prior); continue }
+      const map = rMaps[rtop], key = rKeys[rtop], prior = rPriors[rtop]
       if (typeof key === 'string') pathDepth--
-      if (prior === undefined) refined.delete(key); else refined.set(key, prior)
+      if (prior === undefined) map.delete(key); else map.set(key, prior)
     }
   }
   // A part of the walk that may not run where what encloses it does: what it
@@ -6227,6 +6314,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === '!') { proves(c[1], !when); return }
     if ((op === '(' || op === '()' && c.length === 2)) { proves(c[1], when); return }
     if ((op === '&&' && when) || (op === '||' && !when)) { proves(c[1], when); rewritten(c[2]); proves(c[2], when); return }
+    const tag = tagTestOf(c)
+    if (tag !== null) {
+      const key = keyOf(tag.read[1])
+      if (key !== null && !callAssigned(key)) pushProof(tagged, key, tag.is === when ? rtop : ~rtop, tag)
+    }
     // `x.p` as a condition (`if (x.isVector3)`): true, `x` is no nullish
     // value; false, `x` is none of its objects when every object it may hold
     // answers `p` with a literal true, the class flag a getter of the literal
@@ -6357,10 +6449,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return out ?? K.NONE
   }
   const readKey = (key) => {
-    const p = post.get(key), mask = refined.get(key)
-    if (p !== undefined) return postRead(p, mask)
+    const p = post.get(key), mask = refined.get(key), tag = tagged.size ? tagged.get(key) : undefined
+    if (p !== undefined) return ofTag(postRead(p, mask), tag)
     const k = (pre.has(key) ? incoming[key] : kinds[key]) ?? K.NONE
-    return mask === undefined ? k : refine(k, mask)
+    return ofTag(mask === undefined ? k : refine(k, mask), tag)
   }
   // an arm's exit: the candidates it leaves, as the read above but unjoined
   const exitOf = (key) => {
@@ -6475,7 +6567,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   const defaultNames = new Map()   // a defaults record → its parameter names, listed once
   const defaultNamesOf = (defaults) => { let l = defaultNames.get(defaults); if (!l) defaultNames.set(defaults, l = Object.keys(defaults)); return l }
-  const reset = () => { pre.clear(); refined.clear(); tested.clear(); constNums.clear(); post.clear(); closureAssigned.clear(); constRanges.clear(); constSpans.clear(); lengthAliases.clear(); leastAliases.clear(); branch = 0; flowPath = 0; rtop = 0; pathDepth = 0; loopNotes.length = 0; loopBases.length = 0; flowStack.length = 0; exitStack.length = 0 }
+  const reset = () => { pre.clear(); refined.clear(); tested.clear(); tagged.clear(); constNums.clear(); post.clear(); closureAssigned.clear(); constRanges.clear(); constSpans.clear(); lengthAliases.clear(); leastAliases.clear(); branch = 0; flowPath = 0; rtop = 0; pathDepth = 0; loopNotes.length = 0; loopBases.length = 0; flowStack.length = 0; exitStack.length = 0 }
   const walkFunction = (key, body, params, defaults) => {
     current = key
     reset()

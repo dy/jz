@@ -23,12 +23,13 @@
 
 import { ctx, getFactStore } from '../ctx.js'
 import { VAL, lookupValType, repOf } from '../reps.js'
-import { isReassigned, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
+import { isReassigned, isLiteralStr, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
 import { constIntExpr, intExprRange } from '../static.js'
 import { isNullishLit } from '../ir/classify.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
 import { runsAccessor, runsConversion } from '../evaluation-effects.js'
+import { K, hasTag } from '../summary/kind.js'
 
 // `bigint`: BigInt is the one VAL kind with no runtime NaN-box tag (see
 // kind.js VT['?:']'s own comment on this), but `typeof x === 'bigint'` still
@@ -72,6 +73,13 @@ export const heldOver = (name, fact, code, view = ctx.summary?.at(ctx.func.curre
 // The name a loose comparison with `null` or `undefined` tests (`x == null`, `undefined != x`)
 const nullish = (n) => isNullishLit(n) || n === 'undefined' || n === 'null'
 const missingOf = (c) => typeof c[1] === 'string' && nullish(c[2]) ? c[1] : typeof c[2] === 'string' && nullish(c[1]) ? c[2] : null
+// (a strict one tells the two apart: `x !== undefined` leaves a null, which the summary may hold x never to be)
+const undefinedLit = (n) => n === 'undefined' || Array.isArray(n) && n[0] == null && n[1] === undefined
+const strictlyMissing = (c) => {
+  const name = typeof c[1] === 'string' && undefinedLit(c[2]) ? c[1] : typeof c[2] === 'string' && undefinedLit(c[1]) ? c[2] : null
+  const k = name === null ? null : ctx.summary?.at(ctx.func.current)?.kindOfExpr(name)
+  return k != null && !hasTag(k, K.NULLISH) ? name : null
+}
 // a call, a construction, a closure or a write inside a condition
 const effectful = (n) => Array.isArray(n) && (n[0] === '()' || n[0] === '?.()' || n[0] === 'new' || n[0] === '=>' || MUTATE_OPS.has(n[0]) || n.slice(1).some(effectful))
 // What the later side of a condition writes is no longer what the earlier side tested:
@@ -99,6 +107,20 @@ export function extractRefinements(cond, out, sense = true) {
   if (op === '&&' && !sense) {
     const rejected = numberRangeTest(cond)
     if (rejected) mergeRefinement(out, rejected.name, { excludedNumberRange: rejected.range })
+  }
+  // The other sense holds by one of two ways, the first operand's or, past it, the second's: what both prove holds.
+  if (op === '&&' && !sense || op === '||' && sense) {
+    let second = null
+    for (const [name, fact] of extractRefinements(cond[1], new Map(out), sense)) {
+      if (fact === out.get(name)) continue
+      if (!second) {
+        second = extractRefinements(cond[1], new Map(out), !sense)
+        moved(cond[2], second)
+        extractRefinements(cond[2], second, sense)
+      }
+      const other = second.get(name), either = other ? eitherFact(fact, other) : null
+      if (either) mergeRefinement(out, name, either)
+    }
     return out
   }
   // (an eager conjunction or disjunction of comparisons, plan/inline.js: the same truth, both sides
@@ -117,12 +139,11 @@ export function extractRefinements(cond, out, sense = true) {
     return out
   }
   if ((op === '==' || op === '===' || op === '!=' || op === '!==')) {
-    const positiveEq = (op === '==' || op === '===') ? sense : !sense
-    if (positiveEq) refineIntegerDiscriminant(cond[1], cond[2], out)
-    else excludeIntegerDiscriminant(cond[1], cond[2], out)
+    const positiveEq = (op === '==' || op === '===') ? sense : !sense, strict = op.length === 3
+    refineTag(cond[1], cond[2], out, positiveEq, strict)
     refineBitField(cond[1], cond[2], out, positiveEq)
     // `x != null` on its arm, `x == null` off it: x is neither undefined nor null
-    const missing = !positiveEq && (op === '==' || op === '!=') ? missingOf(cond) : null
+    const missing = positiveEq ? null : strict ? strictlyMissing(cond) : missingOf(cond)
     if (missing) mergeRefinement(out, missing, { notNullish: true })
     const tp = typeofPredicate(cond)
     if (tp) {
@@ -220,132 +241,80 @@ function numberRangeTest(cond) {
   return Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi ? { name, range: [lo, hi] } : null
 }
 
-/** When an exact integer comparison uses an immutable `obj.tag` alias,
- * select the matching censused schema as a guarded fast-path hint. The runtime
- * sid guard remains the proof; the census only orders speculation. */
-// The discriminant of `tag === C`: an immutable `const k = o.k` alias, or the
-// read `o.k` itself, either way {obj, prop}.
-const discriminantOf = (a, b) => {
-  const lit = n => typeof n === 'number' && Number.isInteger(n) ? n
-    : Array.isArray(n) && n[0] == null && Number.isInteger(n[1]) ? n[1]
-    : null
-  const readOf = n => typeof n === 'string' ? constPropAliases().get(n)
-    : Array.isArray(n) && n[0] === '.' && n.length === 3 && typeof n[1] === 'string' && typeof n[2] === 'string'
-      ? { obj: n[1], prop: n[2] } : null
-  const bv = lit(b), av = lit(a)
-  const alias = bv != null ? readOf(a) : av != null ? readOf(b) : null
-  if (!alias || ctx.module.writtenProps?.has(alias.prop)) return null
-  return { alias, value: bv != null ? bv : av }
+/** The test of a tag, `o.k === C`: its object's name, the property and the constant, a string or an integer; null where it is
+ *  none. The tag is read there, or held by a cache of the read (compile/cse-load.js) or by a binding of it (heldTags). */
+const tagTest = (a, b) => {
+  const lit = n => isLiteralStr(n) ? n[1] : typeof n === 'number' && Number.isInteger(n) ? n : Array.isArray(n) && n[0] == null && Number.isInteger(n[1]) ? n[1] : null
+  const right = lit(b), value = right ?? lit(a), tag = right != null ? a : b
+  if (value == null) return null
+  const read = typeof tag === 'string' ? ctx.func.fieldCaches?.get(tag) ?? heldTags().get(tag) : tag
+  return Array.isArray(read) && read[0] === '.' && read.length === 3 && typeof read[1] === 'string' && typeof read[2] === 'string'
+    ? { obj: read[1], prop: read[2], value } : null
 }
 
-function refineIntegerDiscriminant(a, b, out) {
-  const d = discriminantOf(a, b)
-  if (!d) return
-  const { alias, value } = d
-
-  // CLOSED-UNION PROOF channel: the receiver provably holds one of a closed
-  // schema set (`const o = rows[i]` over a censused heterogeneous stream —
-  // rep.schemaIdSet, or an enclosing refinement's narrowed set). Inside
-  // `tag === C`, members whose censused const tag differs from C cannot reach
-  // this branch, and members LACKING the tag prop read `undefined` (≠ C) — both
-  // excluded. A member whose tag isn't censused-const stays in (superset-sound).
-  // The result is a PROOF — schemaId/schemaIds refinement, raw slot reads, NO
-  // runtime guard — because the union's closure already excludes host/foreign
-  // objects. Without a closed set, fall back to the speculation hint below.
-  const closedSet = ctx.func.refinements?.get(alias.obj)?.schemaIdSet
-    ?? ctx.func.localReps?.get(alias.obj)?.schemaIdSet
-  if (closedSet?.length) {
-    const matches = []
-    for (const sid of closedSet) {
-      const slot = ctx.schema.list[sid]?.indexOf(alias.prop) ?? -1
-      if (slot < 0) continue
-      const cv = ctx.schema.slotConstant(sid, slot)
-      if (cv === value || cv == null) matches.push(sid)
-    }
-    if (matches.length) {
-      // Agreeing-slot map across the narrowed members: singleton → the full
-      // schema; union → every prop laid at one shared slot in all members.
-      const schemaSlots = new Map()
-      for (const prop of ctx.schema.list[matches[0]] || []) {
-        let slot = ctx.schema.list[matches[0]].indexOf(prop)
-        for (let i = 1; i < matches.length && slot >= 0; i++)
-          if (ctx.schema.list[matches[i]]?.indexOf(prop) !== slot) slot = -1
-        if (slot >= 0) schemaSlots.set(prop, slot)
-      }
-      const fact = { val: VAL.OBJECT, schemaIds: matches, schemaIdSet: matches, schemaSlots }
-      if (matches.length === 1) fact.schemaId = matches[0]
-      mergeRefinement(out, alias.obj, fact)
-      return
-    }
-    return
+/** An object that is there, of one of the layouts `ids`: a property all of them hold in one slot reads that slot. */
+const layoutFact = (ids) => {
+  const list = ctx.schema.list, first = list[ids[0]] ?? [], schemaSlots = new Map()
+  for (let slot = 0; slot < first.length; slot++) {
+    let shared = true
+    for (let i = 1; shared && i < ids.length; i++) shared = list[ids[i]]?.indexOf(first[slot]) === slot
+    if (shared) schemaSlots.set(first[slot], slot)
   }
+  const fact = { val: VAL.OBJECT, notNullish: true, schemaIds: ids, schemaIdSet: ids, schemaSlots }
+  if (ids.length === 1) fact.schemaId = ids[0]
+  return fact
+}
 
-  const matches = []
+/** The layouts a test of a tag leaves its object, where it held (`eq`) or failed. The object is one of a closed set: an enclosing
+ *  test's, the union a record stream's cursor is of (rep `schemaIdSet`), or the layouts of every construction site the summary
+ *  lists. A layout whose slot never held the constant cannot pass the test, one whose slot held it alone cannot fail it: what a
+ *  slot held is every literal the summary saw stored there. What is left is a proof, not a guess: the reads the test guards are
+ *  slots in place. The read of the tag threw for a missing object, so past it the object is there. */
+function refineTag(a, b, out, eq, strict) {
+  const test = tagTest(a, b)
+  if (!test) return
+  const { obj, prop, value } = test, stored = ctx.summary?.at(ctx.func.current)?.slotLiteralsOfExpr(obj, prop)
+  const closed = out.get(obj)?.schemaIdSet ?? ctx.func.refinements?.get(obj)?.schemaIdSet ?? ctx.func.localReps?.get(obj)?.schemaIdSet ?? (stored ? [...stored.keys()] : null)
+  if (closed?.length) {
+    // whether the slot of layout `sid` holds the constant: 1 it alone, 0 never, -1 it among others
+    const holds = sid => {
+      const lits = stored?.get(sid) ?? ctx.summary?.fieldLiterals(sid, prop)
+      if (!lits) return -1
+      // (a loose test converts: `1 == '1'`)
+      if (!strict) for (const l of lits) if (typeof l !== typeof value) return -1
+      return !lits.has(value) ? 0 : lits.size === 1 ? 1 : -1
+    }
+    const left = closed.filter(sid => holds(sid) !== (eq ? 0 : 1))
+    if (left.length) mergeRefinement(out, obj, layoutFact(left))
+    if (left.length < 2) return
+  }
+  // Where the test leaves several, or any object: the one layout whose slot holds the constant alone orders the
+  // speculation of emitBranch, whose guard and general copy stay the proof (another object may hold the same tag).
+  if (!eq) return
+  let hint = -1, matches = 0
   for (let sid = 0; sid < ctx.schema.list.length; sid++) {
-    if (ctx.schema.externSlotSids?.has(sid)) continue
-    const slot = ctx.schema.list[sid]?.indexOf(alias.prop) ?? -1
-    if (slot >= 0 && ctx.schema.slotConstant(sid, slot) === value) matches.push(sid)
+    const lits = ctx.schema.list[sid]?.includes(prop) ? ctx.summary?.fieldLiterals(sid, prop) : null
+    if (lits?.size === 1 && lits.has(value)) { hint = sid; matches++ }
   }
-  // This is a speculation hint, never a proof: host/external objects or a
-  // construction site with a dynamic tag may share the same runtime value.
-  // emitBranch must retain an exact-sid guard and the original dynamic fallback.
-  if (matches.length === 1) mergeRefinement(out, alias.obj, { schemaHint: matches[0] })
+  if (matches === 1) mergeRefinement(out, obj, { schemaHint: hint })
 }
 
-/** Negative-sense twin: inside the ELSE of `tag === C` (or the then of !==),
- *  a CLOSED-union receiver excludes the members whose censused tag const IS C
- *  — the chained else-if ladder then narrows level by level until the trailing
- *  else holds a singleton (the verifier's exclusion mirror; unknown-const
- *  members are kept — superset-sound). Open receivers get nothing (a hint
- *  would be speculation with no guard to back it). */
-function excludeIntegerDiscriminant(a, b, out) {
-  const d = discriminantOf(a, b)
-  if (!d) return
-  const { alias, value } = d
-  const closedSet = out.get(alias.obj)?.schemaIdSet
-    ?? ctx.func.refinements?.get(alias.obj)?.schemaIdSet
-    ?? ctx.func.localReps?.get(alias.obj)?.schemaIdSet
-  if (!closedSet?.length) return
-  const rest = closedSet.filter(sid => {
-    const slot = ctx.schema.list[sid]?.indexOf(alias.prop) ?? -1
-    if (slot < 0) return true                       // missing prop reads undefined ≠ C — stays
-    const cv = ctx.schema.slotConstant(sid, slot)
-    return cv == null || cv !== value
-  })
-  if (!rest.length || rest.length === closedSet.length) return
-  const schemaSlots = new Map()
-  for (const prop of ctx.schema.list[rest[0]] || []) {
-    let slot = ctx.schema.list[rest[0]].indexOf(prop)
-    for (let i = 1; i < rest.length && slot >= 0; i++)
-      if (ctx.schema.list[rest[i]]?.indexOf(prop) !== slot) slot = -1
-    if (slot >= 0) schemaSlots.set(prop, slot)
-  }
-  const fact = { val: VAL.OBJECT, schemaIds: rest, schemaIdSet: rest, schemaSlots }
-  if (rest.length === 1) fact.schemaId = rest[0]
-  mergeRefinement(out, alias.obj, fact)
-}
-
-/** Map immutable `const tag = obj.kind` aliases in the current function.
- *  Memoised per body (AdHocMemo retirement — .work/archive/ctxfunc-survey.md §2/§5: WeakMap
- *  on body identity, getFactStore().constPropAliases, same idiom as
- *  type.js's inBoundsCharCodeAt). A non-array body (no active function) can't
- *  be a WeakMap key and can't contain any alias anyway — returns a fresh
- *  empty Map, uncached, matching the walk's own no-op on a non-array root. */
-function constPropAliases() {
+/** The bindings of the function that hold a tag for good: `const k = o.kind`, a switch's discriminant (`let`, never
+ *  assigned again) → the read, while `o` too is a binding nothing assigns again: a test of `k` is one of `o`'s layout.
+ *  Kept by the body (getFactStore().heldTags); a body that is no node has none. */
+function heldTags() {
   const body = ctx.func.body
   if (!Array.isArray(body)) return new Map()
-  const cache = getFactStore().constPropAliases
+  const cache = getFactStore().heldTags
   const hit = cache.get(body)
   if (hit) return hit
   const out = new Map()
+  const steady = name => !isReassigned(body, name) && (ctx.func.locals?.has(name) || isParam(name) || ctx.scope.consts?.has(name) === true)
   walkAst(body, { enter: (n, parent) => {
     if (parent !== null && n[0] === '=>') return false
-    if (n[0] === 'const') for (let i = 1; i < n.length; i++) {
-      const d = n[i]
-      if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' &&
-          Array.isArray(d[2]) && d[2][0] === '.' &&
-          typeof d[2][1] === 'string' && typeof d[2][2] === 'string')
-        out.set(d[1], { obj: d[2][1], prop: d[2][2] })
+    if (n[0] === 'const' || n[0] === 'let') for (let i = 1; i < n.length; i++) {
+      const d = n[i], read = Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? d[2] : null
+      if (Array.isArray(read) && read[0] === '.' && typeof read[1] === 'string' && typeof read[2] === 'string' && steady(read[1]) && !isReassigned(body, d[1])) out.set(d[1], read)
     }
   } })
   cache.set(body, out)
@@ -431,7 +400,25 @@ function boundBy(name, other, upper, d, names, out) {
  *  fields union. Keeps the call-side simple (always assign through this). */
 export function mergeRefinement(out, name, fact) {
   const cur = out.get(name)
-  out.set(name, cur ? { ...cur, ...fact } : fact)
+  out.set(name, cur ? bothFacts(cur, fact) : fact)
+}
+/** What `f` and a later `g` prove of a name together: `g`'s word where both have one, a range within each. */
+export const bothFacts = (f, g) => {
+  const fact = { ...f, ...g }
+  if (f.rlo > g.rlo) fact.rlo = f.rlo
+  if (f.rhi < g.rhi) fact.rhi = f.rhi
+  return fact
+}
+/** What holds of a name where `f` or `g` does, or null: an object of either's layouts, a range over both. */
+const eitherFact = (f, g) => {
+  let fact = null
+  if (f.schemaIds && g.schemaIds) fact = layoutFact([...f.schemaIds, ...g.schemaIds.filter(id => !f.schemaIds.includes(id))])
+  if (f.notNullish && g.notNullish) fact = { ...fact, notNullish: true }
+  if (f.val && f.val === g.val) fact = { ...fact, val: f.val }
+  if (f.notString && g.notString) fact = { ...fact, notString: true }
+  if (f.rlo != null && g.rlo != null) fact = { ...fact, rlo: Math.min(f.rlo, g.rlo) }
+  if (f.rhi != null && g.rhi != null) fact = { ...fact, rhi: Math.max(f.rhi, g.rhi) }
+  return fact
 }
 
 /**
@@ -444,9 +431,10 @@ export function mergeRefinement(out, name, fact) {
  * the fallback. The runtime guard, not this census, is the soundness proof.
  *
  * Returns the best `{ name, schemaIds, schemaSlots, accesses }`, or null. Nested closures are
- * excluded: they may run after the guarded branch and outlive its refinement.
+ * excluded: they may run after the guarded branch and outlive its refinement. A receiver whose
+ * layouts a test proved (`refs`, the branch's own, or an enclosing one) needs no guess.
  */
-export function inferSchemaBranch(body) {
+export function inferSchemaBranch(body, refs) {
   const schemas = ctx.schema?.list
   if (!schemas?.length) return null
   const byName = new Map()
@@ -466,14 +454,16 @@ export function inferSchemaBranch(body) {
     // when a single guard amortizes over multiple dynamic accesses.
     if (row.accesses < 2 || isReassigned(body, name)) continue
     if (ctx.schema.idOf?.(name) != null) continue
+    // (of the layouts a test left it: where all of them carry the fields there is nothing to guard)
+    const left = (refs.get(name) ?? ctx.func.refinements?.get(name))?.schemaIds
     const candidates = []
     for (let sid = 0; sid < schemas.length; sid++) {
       const schema = schemas[sid]
-      let carriesAll = true
+      let carriesAll = !left || left.includes(sid)
       for (const prop of row.props) if (schema.indexOf(prop) < 0) { carriesAll = false; break }
       if (carriesAll) candidates.push(sid)
     }
-    if (!candidates.length) continue
+    if (!candidates.length || candidates.length === left?.length) continue
     // A bounded schema UNION is just as direct when every candidate lays each
     // accessed field at the same slot. Guard membership once, then all reads
     // share fixed offsets (e.g. {r} and {r,s}, or {w,h} and {w,h,d}).
@@ -496,12 +486,13 @@ export function inferSchemaBranch(body) {
   return best
 }
 
+const NOT_HELD = null   // (what `hold` returns is a kind, or undefined)
 /** Apply refinements for the duration of `fn()`. Restores prior state on return/throw. */
 export function withRefinements(refs, body, fn) {
   if (!refs || refs.size === 0) return fn()
   const cur = ctx.func.refinements ??= new Map()
   // Drop names that are reassigned in the body — refinement would be unsound.
-  const saved = [], aliased = []
+  const saved = []
   const view = ctx.summary?.at(ctx.func.current)
   for (let [name, val] of refs) {
     if (isReassigned(body, name)) continue
@@ -515,17 +506,20 @@ export function withRefinements(refs, body, fn) {
         for (const param of ctx.func.current.params) if (param.name === name) { local = true; break }
       if (!local || ctx.scope.globals?.has(name) || ctx.func.boxed?.has(name)) continue
     }
-    saved.push([name, cur.get(name)])
-    cur.set(name, val)
-    // A name a guard proved present reads, for every summary consumer, as its
-    // kind without the nullish part (the query layer's `present` mark).
-    if (val.notNullish && view?.present && !view.isPresent?.(name)) { view.present(name); aliased.push(name) }
+    // (an enclosing guard's fact holds here too: its arm holds this one)
+    const outer = cur.get(name)
+    // Every summary consumer reads the name as the guard leaves it, its kind without the
+    // nullish part, of the layouts a tag left (the query layer's `hold`).
+    const held = view && (val.notNullish || val.schemaIds) ? view.hold(name, val) : NOT_HELD
+    saved.push(name, outer, held)
+    cur.set(name, outer ? bothFacts(outer, val) : val)
   }
   try { return fn() }
   finally {
-    for (const name of aliased) view.unpresent(name)
-    for (const [name, prev] of saved) {
-      if (prev === undefined) cur.delete(name); else cur.set(name, prev)
+    for (let i = saved.length - 3; i >= 0; i -= 3) {
+      const name = saved[i], outer = saved[i + 1]
+      if (saved[i + 2] !== NOT_HELD) view.release(name, saved[i + 2])
+      if (outer === undefined) cur.delete(name); else cur.set(name, outer)
     }
   }
 }

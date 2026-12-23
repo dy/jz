@@ -746,7 +746,7 @@ export const controlFlowOps = {
       // emitter recurse and speculate only the eventual leaf bodies.
       let spec = ctx.transform.optimize?.speculateSchemaBranches !== false &&
         !(Array.isArray(branch) && branch[0] === 'if')
-        ? inferSchemaBranch(branch) : null
+        ? inferSchemaBranch(branch, refs) : null
       // A sanctioned union CURSOR (unionInlinePass) already reads through
       // the packed carrier under discriminant-refinement PROOFS — the union's
       // closure is the guard. Speculating here clones the body into two

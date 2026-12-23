@@ -3182,10 +3182,9 @@ export default (ctx) => {
         // Past the test a name is present: the read takes its present kind
         // (`d.length` of a typed array that may be missing reads the header).
         const same = typeof obj === 'string' && value[0] === 'local.get' && value[1] === `$${obj}`
-        const view = typeof obj === 'string' ? ctx.summary?.at(ctx.func.current) : null, mark = view?.present && !view.isPresent(obj)
-        if (mark) view.present(obj)
+        const view = typeof obj === 'string' ? ctx.summary?.at(ctx.func.current) : null, held = view?.hold(obj, { notNullish: true })
         let read
-        try { read = readHoistedProp(obj, prop, same ? obj : t, raw, receiver) } finally { if (mark) view.unpresent(obj) }
+        try { read = readHoistedProp(obj, prop, same ? obj : t, raw, receiver) } finally { view?.release(obj, held) }
         const test = same ? [['if', missing(value), ['then', ['drop', throwTypeErrorIR()]]]]
           : [['local.set', `$${t}`, value], ['if', missing(typed(['local.get', `$${t}`], 'f64')), ['then', ['drop', throwTypeErrorIR()]]]]
         const float = typed(['block', ['result', 'f64'], ...test, asF64(read)], 'f64')

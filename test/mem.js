@@ -1229,14 +1229,26 @@ test('host fields: shared shapes keep BigInts and numbers distinct', () => {
   }
 })
 
-test('host fields: only consumed discriminants constrain replacement values', () => {
-  for (const optimize of levels(0, 2, 3)) {
-    const m = jz('const a={tag:0,x:3};const b={tag:1,y:4};export const get=()=>a;export const value=n=>{const o=n?a:b;return o.tag===0?o.x:o.y}', { optimize })
-    const p = m.instance.exports.get()
-    throws(() => m.memory.write(p, { tag: 1 }), /discriminant/)
-    m.memory.write(p, { tag: 0, x: 8 })
-    is(m.exports.value(true), 8)
-    is(m.exports.value(false), 4)
+// An object the host holds may take another tag: a test of the tag names no shape of it, and what the test guards reads as JavaScript does.
+test('host fields: a tag the host writes anew is the one a test reads', () => {
+  const programs = {
+    'two bindings': "const a={tag:0,x:3};const b={tag:1,y:4};export const get=()=>a;export const value=()=>{const o=get();return (o.tag===0?o.x:o.y)+(b.tag===1?b.y:0)}",
+    'a string': ["const a={tag:'p',x:3};const b={tag:'q',y:4};export const get=()=>a;export const value=()=>{let s=0;for(const o of [a,b])s+=o.tag==='p'?o.x:o.y;return s}", 'q'],
+    'a stream': "const rows=[];for(let i=0;i<4;i++)rows.push(i&1?{tag:1,y:i}:{tag:0,x:i+1});export const get=()=>rows[0];export const value=()=>{let s=0;for(let i=0;i<rows.length;i++){const o=rows[i];if(o.tag===0)s+=o.x;else s+=o.y*10}return s}",
+    'a parameter': "const make=(i)=>i&1?{tag:1,y:i}:{tag:0,x:i+1};const kept=make(0),other=make(1);const read=(o)=>{switch(o.tag){case 0:return o.x;case 1:return o.y}return -1};export const get=()=>kept;export const value=()=>read(kept)*10+read(other)",
+  }
+  for (const [name, program] of Object.entries(programs)) {
+    const [src, tag] = Array.isArray(program) ? program : [program, 1]
+    const js = new Function(src.replaceAll('export ', '') + '\nreturn { get, value }')()
+    const before = js.value()
+    Object.assign(js.get(), { tag })
+    const after = js.value()
+    for (const optimize of levels(0, 2, 3)) {
+      const m = jz(src, { optimize })
+      is(m.exports.value(), before, name)
+      m.memory.write(m.instance.exports.get(), { tag })
+      is(m.exports.value(), after, `${name}, written`)
+    }
   }
 })
 

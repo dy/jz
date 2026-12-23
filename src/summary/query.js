@@ -17,6 +17,7 @@ import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind,
   TYPED_CTOR, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, continuesOptional, primArray, primitiveLacks, ABSENT } from './kind.js'
+const NO_LITERALS = new Set()
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
   '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', '__proto__', 'length'])
@@ -70,6 +71,16 @@ export function summaryQueries(facts, internal = false) {
   const membersOf = id => id >= SET_BASE ? closureSets[id - SET_BASE] : singles[id] ?? (singles[id] = [id])
   // A shape set (index.js unionShapes) shares the closure sets' records.
   const shapesOf = membersOf
+  // The set of the construction sites a guard leaves of a binding's (`hold`): interned
+  // beside the solver's sets, whose work is done. A pair it is one of, no join named: unknown.
+  let heldSets = null
+  const siteSet = sites => {
+    if (sites.length === 1) return sites[0]
+    const key = sites.join(',')
+    let id = (heldSets ??= new Map()).get(key)
+    if (id === undefined) heldSets.set(key, id = SET_BASE + closureSets.length < UNKNOWN ? SET_BASE + closureSets.push(sites) - 1 : UNKNOWN)
+    return id
+  }
   /** The one shape of an object kind, or UNKNOWN for a set or an unknown shape. */
   const sidOf = k => tagOf(k) === K.OBJECT && paramOf(k) < SET_BASE ? paramOf(k) : UNKNOWN
   /** Project construction identities to a layout; sets retain a layout only when all agree. */
@@ -333,11 +344,15 @@ export function summaryQueries(facts, internal = false) {
     // optional chain's guarded head): its kind is the expression's, without
     // the nullishness the guard excluded.
     const aliases = new Map()   // an emission temp → { e, present, key }: the expression it holds, present or as it is, or the parameter binding of key ≥ 0
-    // Names a guard proved present on the path being emitted (flow-types.js
-    // withRefinements): their kind reads without its nullish part.
-    const present = new Set()
+    // What a guard proved of a name on the path being emitted (flow-types.js
+    // withRefinements): the kind it reads there, without its nullish part where it
+    // is present, of the construction sites a test of its tag left.
+    const guarded = new Map()
     const aliasKind = a => a.key >= 0 ? readKey(a.key) : a.present ? core(kindOfExpr(a.e)) : kindOfExpr(a.e)
-    const readKind = name => aliases.has(name) ? aliasKind(aliases.get(name)) : present.has(name) ? core(readKey(keyOfAnywhere(name))) : readKey(keyOfAnywhere(name))
+    const readKind = name => guarded.get(name) ?? (aliases.has(name) ? aliasKind(aliases.get(name)) : readKey(keyOfAnywhere(name)))
+    const release = (name, prev) => { if (prev === undefined) guarded.delete(name); else guarded.set(name, prev) }
+    // (a temp named anew holds another value: what a guard proved of the last waits till `unalias`)
+    const aliased = (name, e, present, key) => { aliases.set(name, { e, present, key, prev: aliases.get(name), held: guarded.get(name) }); guarded.delete(name) }
     const kindOfExpr = n => selectedExpr(n, 7)
     // The numbers of a dense numeric array's elements (index.js `elemNums`).
     const elemNumsOf = (node, present = false) => {
@@ -390,10 +405,10 @@ export function summaryQueries(facts, internal = false) {
       const logical = Array.isArray(n) ? logicalMask(n[0]) : 0
       if (mask !== 7 && !logical) return selectKind(kindOfExpr(n), mask)
       if (typeof n === 'string') {
-        if (aliases.has(n)) return aliasKind(aliases.get(n))
+        if (aliases.has(n)) return readKind(n)
         const key = keyOfAnywhere(n)
         if (key === null) return funcNames.has(n) ? kind(K.CLOSURE, closureSetIds.get(n) ?? UNKNOWN) : outsideKind(n)
-        const k = present.has(n) ? core(readKey(key)) : readKey(key)
+        const k = guarded.get(n) ?? readKey(key)
         // a top-level `let f = (…) => …` is the function `f` (the walker's rule)
         return funcNames.has(n) && (tagOf(k) === K.NONE || (tagOf(k) === K.CLOSURE && paramOf(k) === UNKNOWN)) ? kind(K.CLOSURE, closureSetIds.get(n) ?? UNKNOWN) : k
       }
@@ -627,6 +642,19 @@ export function summaryQueries(facts, internal = false) {
     // Public emission helpers close over this scope too; create them only for
     // published readers, after the solver has settled the facts.
     if (internal) return { kindOfExpr, calleeOf, keyOfName: keyOf }
+    // No object of the site ever holds the name: a plain literal (no class, no accessor, no iterator
+    // record) the summary keeps whole, whose layout lacks it and which no store under it, under a
+    // computed name or from code the summary cannot see reaches; nor does an object inherit it.
+    const siteLacks = (site, prop) => !INHERITED.has(prop) && !memberMayBeOwn(prop) &&
+      !schemas[site].includes(prop) && !schemas[site].includes(getterOf(prop)) &&
+      !methods.get(site)?.size && !methods.get(layouts[site])?.size && !iterRecord(site) && !lostSchema(site) &&
+      !indexedSchemas?.has(site) && !openSchemas.has(site) && tagOf(sideOf(site, prop)) === K.NONE && !facts.foldedLayouts.has(layouts[site])
+    // The literals every store into the slot a site's objects hold the name in was, a Set (none where they never hold it); null where one was no literal.
+    const siteLiterals = (site, prop) => {
+      const i = schemas[site]?.indexOf(prop) ?? -1
+      return i < 0 ? siteLacks(site, prop) ? NO_LITERALS : null : lostSchema(site) ? null : slotLits?.[site]?.[i] ?? null
+    }
+    const bothLiterals = (a, b) => a === null || b === null ? null : a === b || b.size === 0 ? a : a.size === 0 ? b : new Set([...a, ...b])
     const presentTyped = n => Array.isArray(n) && n[0] === '[]' && tagOf(kindOfExpr(n[1])) === K.TYPED && typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) && (typedReadPresent(scope, n, keyOf) || presentReads.has(n))
     return {
       kindOf: name => pub(readKind(name)), kindOfExpr: e => pub(kindOfExpr(e)), calleeOf, keyOfName: keyOf,
@@ -644,7 +672,7 @@ export function summaryQueries(facts, internal = false) {
       // callback's element parameter), for the span of its continuation: temp
       // names recur across the closure bodies this scope covers, so an alias
       // never outlives its use.
-      alias: (name, e, present = true) => { aliases.set(name, { e, present, key: -1, prev: aliases.get(name) }) },
+      alias: (name, e, present = true) => { aliased(name, e, present, -1) },
       // (the expression a temp holds, for a rule read off the expression itself: kind/payload.js)
       heldBy: (name) => aliases.get(name)?.e ?? null,
       // An emission temp holding parameter `p` of the closure with parameter
@@ -653,7 +681,7 @@ export function summaryQueries(facts, internal = false) {
       aliasParam: (name, params, p) => {
         const s = scopeOfParams.get(params), key = s === undefined ? undefined : declared.get(s)?.get(p)
         if (typeof key !== 'number' || !paramKeys.has(key) || readKey(key) === K.NONE) return false
-        aliases.set(name, { e: null, present: false, key, prev: aliases.get(name) })
+        aliased(name, null, false, key)
         return true
       },
       // A binding the body of that closure declares, read where the body runs in
@@ -661,18 +689,34 @@ export function summaryQueries(facts, internal = false) {
       aliasDeclared: (name, params) => {
         const s = scopeOfParams.get(params), key = s === undefined ? undefined : declared.get(s)?.get(name)
         if (typeof key !== 'number') return false
-        aliases.set(name, { e: null, present: false, key, prev: aliases.get(name) })
+        aliased(name, null, false, key)
         return true
       },
       elemTypedLenOf,
       /** The expression the emission temp `name` holds (`alias`), else null. */
       heldExpr: (name) => aliases.get(name)?.e ?? null,
       // (an alias nests: a temp an inner callback reads as its parameter reads as before once that callback is emitted)
-      unalias: (name) => { const a = aliases.get(name); if (a?.prev) aliases.set(name, a.prev); else aliases.delete(name) },
-      /** The name is present on the path being emitted (a guard proved it): its reads drop the nullish part. */
-      present: (name) => { present.add(name) },
-      unpresent: (name) => { present.delete(name) },
-      isPresent: (name) => present.has(name),
+      unalias: (name) => {
+        const a = aliases.get(name)
+        if (a === undefined) return
+        if (a.prev) aliases.set(name, a.prev); else aliases.delete(name)
+        release(name, a.held)
+      },
+      /** On the path being emitted `name` is what a guard proved (`fact`, flow-types.js): present
+       *  (`notNullish`), an object of the layouts `schemaIds`. Its reads take the kind that leaves.
+       *  Returns what `release` puts back when the path ends. */
+      hold: (name, fact) => {
+        const prev = guarded.get(name)
+        let k = readKind(name)
+        if (fact.notNullish) k = core(k)
+        if (fact.schemaIds && tagOf(core(k)) === K.OBJECT && paramOf(k) !== UNKNOWN) {
+          const all = shapesOf(paramOf(k)), left = all.filter(site => fact.schemaIds.includes(layouts[site])), set = left.length && left.length < all.length ? siteSet(left) : UNKNOWN
+          if (set !== UNKNOWN) k = (k & ~UNKNOWN) | set
+        }
+        guarded.set(name, k)
+        return prev
+      },
+      release,
       // The result contract of the callable a call reaches, or null (contract.js).
       calleeContract: n => { const c = calleeOf(n); return c === null ? null : resultContract(c) },
       sidOf: name => { const k = readKind(name); return tagOf(k) === K.OBJECT && !isNullable(k) && publicSid(k) !== UNKNOWN ? publicSid(k) : null },
@@ -699,20 +743,27 @@ export function summaryQueries(facts, internal = false) {
         return as.every(x => bs.every(y => x !== y &&
           (layouts[x] !== layouts[y] || !foldedLayouts.has(layouts[x]))))
       },
-      // The string literals `e.prop` reads, by layout: a Set where every store
-      // into the slot of each construction site of `e` was one, null for a
-      // layout whose slot took another value. Null where `e` may hold anything
-      // but objects of named sites, or a layout of them has no slot `prop`.
+      // The literals `e.prop` reads, strings and integers, by layout: a Set where
+      // every store into the slot of each construction site of `e` was one, none
+      // where its objects never hold the name, null for a layout whose slot took
+      // another value. Null where `e` may hold anything but objects of named
+      // sites, or a layout of them may hold the name beside its slots.
       slotLiteralsOfExpr: (e, prop) => {
         const k = kindOfExpr(e)
         if (tagOf(core(k)) !== K.OBJECT || paramOf(k) === UNKNOWN) return null
         const out = new Map()
         for (const site of shapesOf(paramOf(k))) {
-          const i = schemas[site]?.indexOf(prop) ?? -1
-          if (i < 0) return null
-          const layout = layouts[site], lits = lostSchema(site) ? null : slotLits?.[site]?.[i] ?? null, prev = out.get(layout)
-          out.set(layout, prev === undefined ? lits && new Set(lits) : prev && lits ? (lits.forEach(l => prev.add(l)), prev) : null)
+          if (!schemas[site]?.includes(prop) && !siteLacks(site, prop)) return null
+          const layout = layouts[site], lits = siteLiterals(site, prop)
+          out.set(layout, out.has(layout) ? bothLiterals(out.get(layout), lits) : lits)
         }
+        return out
+      },
+      // Those of a layout's slot, over every site that builds it; null where one of its objects may hold another value there.
+      fieldLiterals: (sid, prop) => {
+        if (!(sid < facts.layoutCount) || facts.untracked.has(sid)) return null
+        let out = NO_LITERALS
+        for (const site of sitesByLayout.get(sid) ?? [sid]) if ((out = bothLiterals(out, siteLiterals(site, prop))) === null) break
         return out
       },
       // The values of an expression that may be a primitive or an object of a
@@ -755,26 +806,17 @@ export function summaryQueries(facts, internal = false) {
         }
         return [...keys]
       },
-      // A member no object the receiver may be ever holds: every construction
-      // site is a plain literal (no class, no accessor, no iterator record) the
-      // summary keeps whole, whose layout lacks the name and which no store
-      // under it, under a computed name or from code the summary cannot see
-      // reaches, and the name is none an object inherits. The read is undefined.
+      // A member no object the receiver may be ever holds (siteLacks): the read is undefined.
       absentMember: (e, prop) => {
-        if (typeof prop !== 'string' || INHERITED.has(prop) || memberMayBeOwn(prop)) return false
+        if (typeof prop !== 'string') return false
         const k = kindOfExpr(e)
         if (tagOf(k) !== K.OBJECT || paramOf(k) === UNKNOWN || isNullable(k)) return false
-        return shapesOf(paramOf(k)).every(site => !schemas[site].includes(prop) && !schemas[site].includes(getterOf(prop)) &&
-          !methods.get(site)?.size && !methods.get(layouts[site])?.size && !iterRecord(site) && !lostSchema(site) &&
-          !indexedSchemas?.has(site) && !openSchemas.has(site) && tagOf(sideOf(site, prop)) === K.NONE && !facts.foldedLayouts.has(layouts[site]))
+        return shapesOf(paramOf(k)).every(site => siteLacks(site, prop))
       },
       // absentMember's test of a layout: no object of any site of it ever
       // holds the name (a layout registered after the summary may hold any).
-      layoutLacks: (sid, prop) => typeof prop === 'string' && !INHERITED.has(prop) && !memberMayBeOwn(prop) &&
-        sid < facts.layoutCount && !facts.untracked.has(sid) && (sitesByLayout.get(sid) ?? [sid]).every(site =>
-          !schemas[site].includes(prop) && !schemas[site].includes(getterOf(prop)) &&
-          !methods.get(site)?.size && !methods.get(layouts[site])?.size && !iterRecord(site) && !lostSchema(site) &&
-          !indexedSchemas?.has(site) && !openSchemas.has(site) && tagOf(sideOf(site, prop)) === K.NONE && !facts.foldedLayouts.has(layouts[site])),
+      layoutLacks: (sid, prop) => typeof prop === 'string' &&
+        sid < facts.layoutCount && !facts.untracked.has(sid) && (sitesByLayout.get(sid) ?? [sid]).every(site => siteLacks(site, prop)),
       openSidOfExpr: e => { const k = kindOfExpr(e), sid = publicSid(k); return tagOf(core(k)) === K.OBJECT && sid !== UNKNOWN && (isNullable(k) || shapesOf(paramOf(k)).some(site => openSchemas.has(site))) ? sid : null },
       typedCtorOf: name => { const k = readKind(name); return tagOf(k) === K.TYPED && typedAux(k) !== UNKNOWN && !isNullable(k) ? ctorFromElemAux(typedAux(k)) : null },
       // The fixed length of the array a name or an expression holds; null when it may change or differ.

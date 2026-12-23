@@ -448,12 +448,13 @@ function effectFoldSeq(operands, constIR) {
 const HEAP_EQ_KINDS = new Set([VAL.ARRAY, VAL.OBJECT, VAL.TYPED, VAL.MAP, VAL.SET, VAL.HASH, VAL.DATE, VAL.CLOSURE, VAL.BUFFER])
 const PRIM_EQ_KINDS = new Set([VAL.NUMBER, VAL.STRING, VAL.BOOL])
 // `o.p === 'lit'` where each object `o` may hold is of a construction site
-// whose slot `p` only ever took string literals (summary slotLiteralsOfExpr):
-// a discriminated union's tag test. A layout whose sites stored only 'lit'
+// whose slot `p` only ever took literals (summary slotLiteralsOfExpr): a
+// discriminated union's tag test. A layout whose sites stored only 'lit'
 // answers true and one that never stored it false, by the schema id the
-// pointer carries; a layout that stored 'lit' beside other strings keeps the
-// comparison, its slot read direct. Loose equality of two strings is strict
-// equality. The read of a nullish `o` still throws; a cached read
+// pointer carries; a layout that stored 'lit' beside others keeps the
+// comparison, its slot read direct, and so does a layout that stored an
+// integer where the test is loose (`1 == '1'`: two strings compare the same
+// loosely as strictly). The read of a nullish `o` still throws; a cached read
 // (compile/cse-load.js) threw where it was loaded.
 let tagFoldOff = false
 // The member read a tag test compares (`o.p`, or the field cache that holds it), or null.
@@ -464,7 +465,7 @@ const tagRead = (operand) => {
 }
 function emitSlotLiteralEq(a, b, negate, strict) {
   const [operand, lit] = isLiteralStr(b) ? [a, b] : isLiteralStr(a) ? [b, a] : []
-  return lit ? slotLiteralTest(operand, [lit[1]], negate, () => emitLooseEq(a, b, negate, strict)) : null
+  return lit ? slotLiteralTest(operand, [lit[1]], negate, strict, () => emitLooseEq(a, b, negate, strict)) : null
 }
 // `o.p === 'a' || o.p === 'b'`, an `||` of tag tests of one read (after
 // inlining, a guard of guards: `isA(e) || isB(e)`), or an `&&` of their
@@ -473,9 +474,11 @@ function emitSlotLiteralEq(a, b, negate, strict) {
 export function emitTagSet(node, or) {
   if (tagFoldOff) return null
   const tests = []
+  let strict = true
   const walk = (n) => {
     if (Array.isArray(n) && n[0] === (or ? '||' : '&&')) return walk(n[1]) && walk(n[2])
     if (!Array.isArray(n) || !(or ? n[0] === '===' || n[0] === '==' : n[0] === '!==' || n[0] === '!=')) return false
+    if (n[0].length === 2) strict = false
     const [x, l] = isLiteralStr(n[2]) ? [n[1], n[2]] : isLiteralStr(n[1]) ? [n[2], n[1]] : []
     if (!l) return false
     tests.push([x, l[1]])
@@ -486,34 +489,33 @@ export function emitTagSet(node, or) {
   if (!first || !tests.every(([x]) => { const r = tagRead(x); return r && r.read[1] === first.read[1] && r.read[2] === first.read[2] && !r.cached === !first.cached })) return null
   // the layouts that keep a compare test the chain as written (a boolean: two compares joined)
   const asWritten = () => { const r = emit(node); return r?.type === 'i32' ? r : null }
-  return slotLiteralTest(tests[0][0], tests.map(([, l]) => l), !or, asWritten)
+  return slotLiteralTest(tests[0][0], tests.map(([, l]) => l), !or, strict, asWritten)
 }
 // The test of `operand` (a tag read) against the literals `lits` (true where it
 // is one of them, or the reverse under `negate`); `compare` emits the test as
 // written for the layouts that stored one of them beside other strings.
-function slotLiteralTest(operand, lits, negate, compare) {
+function slotLiteralTest(operand, lits, negate, strict, compare) {
   if (tagFoldOff) return null
   const at = tagRead(operand)
   if (!at) return null
   const { read, cached } = at, [, recv, prop] = read
-  const held = ctx.func.refinements?.get(recv)
   // (an object taken apart into locals has no layout to ask: its field is one of them)
-  if (held?.schemaIds?.length || ctx.transform.dynamicAccessorNames?.has(prop) || ctx.func.flatObjects?.has(recv)) return null
+  if (ctx.transform.dynamicAccessorNames?.has(prop) || ctx.func.flatObjects?.has(recv)) return null
   const view = ctx.summary?.at(ctx.func.current), byLayout = view?.slotLiteralsOfExpr(recv, prop)
   if (!byLayout?.size) return null
   // a layout that holds a getter of the name reads through it (core.js accessorRead)
   const getter = prop + ACCESSOR_GET
   for (const layout of byLayout.keys())
     if (ctx.schema.list[layout]?.includes(getter) || ctx.transform.classes?.get(ctx.schema.brandOf?.(layout))?.methods.has(getter)) return null
-  const v = emit(recv)
-  if (v?.type !== 'f64' || v.ptrKind != null || v.cellI32) return null
   const yes = [], no = [], test = []
   for (const [layout, stored] of byLayout)
-    (stored && !lits.some(l => stored.has(l)) ? no : stored && [...stored].every(l => lits.includes(l)) ? yes : test).push(layout)
+    (!stored || !strict && [...stored].some(l => typeof l !== 'string') ? test : !lits.some(l => stored.has(l)) ? no : [...stored].every(l => lits.includes(l)) ? yes : test).push(layout)
   // no layout answers: the compare as it was, one for all
   if (!yes.length && !no.length) return null
+  const v = emit(recv)
+  if (v?.type !== 'f64' || v.ptrKind != null || v.cellI32) return null
   const k = view.kindOfExpr(recv), setup = []
-  if (!cached && isNullable(k) && !held?.notNullish)
+  if (!cached && isNullable(k) && !ctx.func.refinements?.get(recv)?.notNullish)
     setup.push(['if', (hasTag(k, K.NULLISH) ? isNullish : isUndef)(typed(emit(recv), 'f64')), ['then', ['drop', throwTypeErrorIR()]]])
   const answer = r => typed(['i32.const', r === negate ? 0 : 1], 'i32')
   const done = r => setup.length ? typed(['block', ['result', 'i32'], ...setup, r], 'i32') : r
@@ -521,10 +523,9 @@ function slotLiteralTest(operand, lits, negate, compare) {
   const sid = tempI32('lsid')
   setup.push(['local.set', `$${sid}`, ['i32.and', ['i32.wrap_i64', ['i64.shr_u', asI64(v), ['i64.const', LAYOUT.AUX_SHIFT]]], ['i32.const', LAYOUT.AUX_MASK]]])
   const among = ids => ids.map(id => ['i32.eq', ['local.get', `$${sid}`], ['i32.const', id]]).reduce((x, y) => ['i32.or', x, y])
-  // The closed union's remaining layouts take the larger constant class.
+  // The closed union's remaining layouts take the larger constant class: the test is of the other's.
   const [rest, other] = no.length >= yes.length ? [false, yes] : [true, no]
-  let chain = answer(rest)
-  if (other.length) chain = ['if', ['result', 'i32'], among(other), ['then', answer(!rest)], ['else', chain]]
+  let chain = !other.length ? answer(rest) : rest === negate ? among(other) : ['i32.eqz', among(other)]
   if (test.length) {
     // one compare for the layouts that hold the literal beside others; one such layout's slot reads direct
     const one = test.length === 1 && !cached ? test[0] : null

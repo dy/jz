@@ -1,7 +1,7 @@
 /**
- * program-facts split — fact-store cache lifecycle (the `gen`/`walkCache`/
- * `moduleInitSlot`/`slotWalks` WeakMaps every other program-facts
- * module reads through `getFactStore().programFacts`). See
+ * program-facts split — fact-store cache lifecycle (the `gen`, `walkCache`
+ * and `slotWalks` every other program-facts module reads through
+ * `getFactStore().programFacts`). See
  * `../program-facts.js` for the full module map and build order.
  * @module program-facts/cache
  */
@@ -14,7 +14,6 @@ export function invalidateProgramFactsCache(...roots) {
   for (const r of roots) {
     if (r == null || typeof r !== 'object') continue
     pf.walkCache.delete(r)
-    pf.moduleInitSlot.delete(r)
     pf.slotWalks.delete(r)
   }
 }

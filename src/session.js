@@ -131,9 +131,6 @@ export function targetProfileFor(host) {
  *                                (b) invalidateProgramFactsCache(root) for an
  *                                    in-place AST rewrite of one root (plan's
  *                                    flattenFuncNamespaces and friends).
- *   programFacts.moduleInitSlot per-module-init-node slot-observation memo
- *                                (collectSlotConstants). Same DEPS as walkCache —
- *                                shares its `gen` counter and reset call.
  *   programFacts.slotWalks       per-flow-root interval-proof values of the slot
  *                                census's early mode, with the slot levels each
  *                                walk read (analyzeSchemaSlotIntCertain). Same

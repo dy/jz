@@ -274,7 +274,7 @@ const moduleTables = (mod) => {
   const regexes = bySid('jz:regexp', r => [JSON.parse(r.str()), r.str()])
   const fields = list('jz:fields', r => Array.from({ length: r.varint() }, () => {
     const header = r.varint()
-    return [header >>> 3, header & 1 ? r.varint() : -1, header & 2 ? r.varint() : 0, header & 4 ? Number(r.str()) : null]
+    return [header >>> 3, header & 1 ? r.varint() : -1, header & 2 ? r.varint() : 0]
   }))
   const prop = (r) => {
     const t = r.u8()
@@ -581,7 +581,7 @@ const codec = (mem, src) => {
       : rule && (rule[0] & (1 << PTR.TYPED)) && ArrayBuffer.isView(value) && KINDS[value.constructor.name]
         ? S[value.constructor.name](value) : S.wrapVal(value)
     if (!rule) return wrapped
-    const [mask, detail, integer, constant] = rule
+    const [mask, detail, integer] = rule
     if (detail >= 0 && (mask & (1 << PTR.TYPED)) && typeof wrapped === 'bigint' && type(wrapped) === PTR.TYPED &&
         (aux(wrapped) & ~TYPED_ELEM_VIEW_FLAG) === (detail & ~TYPED_ELEM_VIEW_FLAG) && aux(wrapped) !== detail) {
       if (detail & TYPED_ELEM_VIEW_FLAG) {
@@ -600,9 +600,9 @@ const codec = (mem, src) => {
     const nested = family === (1 << PTR.OBJECT), typed = family === (1 << PTR.TYPED)
     const badDetail = (nested || typed) && detail >= 0 && aux(wrapped) !== detail
     const badNumber = family === FIELD.NUMBER && ((integer && (!Number.isInteger(value) || Object.is(value, -0))) ||
-      (integer === 2 && (value < -2147483648 || value > 2147483647)) || (constant !== null && !Object.is(value, constant)))
+      (integer === 2 && (value < -2147483648 || value > 2147483647)))
     if (!(mask & family) || badDetail || badNumber)
-      throw new TypeError(`jz: field ${S.schemas[sid][i]} violates its compiled representation contract${constant !== null ? ': expected discriminant ' + constant : (mask & (1 << PTR.TYPED)) && detail >= 0 ? ': expected ' + (ctorFromElemAux(detail) || 'DataView') : integer === 2 ? ': expected an int32 without negative zero' : ''}`)
+      throw new TypeError(`jz: field ${S.schemas[sid][i]} violates its compiled representation contract${(mask & (1 << PTR.TYPED)) && detail >= 0 ? ': expected ' + (ctorFromElemAux(detail) || 'DataView') : integer === 2 ? ': expected an int32 without negative zero' : ''}`)
     return integer === 4 ? dv().getBigInt64(offset(wrapped), true) : wrapped
   }
 
