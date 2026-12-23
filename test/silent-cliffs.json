@@ -39,7 +39,7 @@
  "decode-wav/decodeMsWav.s0": {
   "dyn_get?": 4
  },
- "decode-wav/decodeMsWav.s1": {
+ "decode-wav/decodeMsWav.s2": {
   "dyn_get?": 8
  },
  "jessie/parse.asi": {
@@ -48,17 +48,8 @@
  "jessie/dispatch": {
   "arr_prop?": 1
  },
- "jessie/parseBody": {
-  "dyn_get?": 2
- },
- "jessie/caseBody": {
-  "dyn_get?": 1
- },
  "jessie/wrapBody": {
   "typed_idx_tagged?": 1
- },
- "jessie/switchBody": {
-  "dyn_get?": 2
  },
  "jessie/decl": {
   "typed_idx_tagged?": 1
@@ -370,7 +361,7 @@
  "watr/instr.s1": {
   "typed_idx_tagged?": 1
  },
- "watr/instr.s2": {
+ "watr/instr.s3": {
   "typed_idx_tagged?": 1
  },
  "watr/instr.s4": {
@@ -438,9 +429,6 @@
  "webaudio/DspObject._tick": {
   "to_num?": 2,
   "typed_idx_tagged?": 2
- },
- "webaudio/AudioParam._tick": {
-  "typed_idx_tagged?": 3
  },
  "webaudio/AudioScheduledSourceNode._tick": {
   "typed_set_idx_tagged?": 19
@@ -542,13 +530,12 @@
   "ext_invoke?": 2,
   "ext_method?": 2,
   "to_num?": 2,
-  "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
  },
  "webaudio/AudioInput._tick.s1": {
   "dyn_get_expr?": 1
  },
- "webaudio/AudioInput._tick.s3": {
+ "webaudio/AudioInput._tick.s2": {
   "to_num?": 1
  },
  "webaudio/AudioScheduledSourceNode._tick.s0": {
@@ -620,7 +607,27 @@
   "dyn_get_any_t_h?": 1,
   "dyn_set?": 2,
   "to_num?": 14,
-  "typed_idx_tagged?": 6
+  "typed_idx_tagged?": 10
+ },
+ "webaudio/DelayNode._deferredWrite.s1": {
+  "dyn_get_any?": 2,
+  "dyn_set?": 1,
+  "to_num?": 1,
+  "typed_idx_tagged?": 4
+ },
+ "webaudio/BiquadFilterNode._tick.s0": {
+  "is_str_key?": 63,
+  "typed_idx_tagged?": 1,
+  "typed_set_idx_tagged?": 1
+ },
+ "webaudio/BiquadFilterNode._tick.s1": {
+  "is_str_key?": 42,
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 2
+ },
+ "webaudio/BiquadFilterNode._tick.s2": {
+  "typed_idx_tagged?": 2,
+  "typed_set_idx_tagged?": 2
  },
  "webaudio/makeEnumerable.s0": {
   "dyn_get_any?": 5,
@@ -674,6 +681,18 @@
   "to_str?": 1,
   "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
+ },
+ "webaudio/AudioNode.disconnect.s1$s0": {
+  "typed_get_idx?": 4
+ },
+ "webaudio/AudioParam._tick.s0$s0": {
+  "typed_idx_tagged?": 1
+ },
+ "webaudio/AudioParam._tick.s0$s1": {
+  "typed_idx_tagged?": 1
+ },
+ "webaudio/AudioParam._tick.s0$s2": {
+  "typed_idx_tagged?": 1
  },
  "webaudio/DelayNode._tick.s0$s0": {
   "cmp?": 1,
