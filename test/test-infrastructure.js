@@ -106,11 +106,11 @@ test('landing check: a leg runs again in a copy of a commit\'s tree, its node_mo
     is([r.cpu, bad.cpu], [null, null], 'an untimed task, a failed one: no CPU seconds')
     // beside the base: each waits for the other's file, so in turn neither would pass
     const meet = `const fs = require('fs'), own = fs.existsSync('.git') ? 'ours' : 'base', other = own === 'ours' ? 'base' : 'ours', at = n => ${JSON.stringify(logDir)} + '/met-' + n
-fs.writeFileSync(at(own), process.env.JZ_TEST_JOBS); const end = Date.now() + 20000
+fs.writeFileSync(at(own), process.env.JZ_TEST_JOBS + ' of ' + process.env.JZ_TEST_TIMEOUT); const end = Date.now() + 20000
 while (!fs.existsSync(at(other))) if (Date.now() > end) process.exit(5); else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)`
     const [met, half] = await runBeside([timed({ name: 'meet', args: ['-e', meet] }), timed({ name: 'half', args: ['-e', "process.exit(require('fs').existsSync('.git') ? 0 : 2)"] })], sha, { root, logDir, timeout: 60_000, jobs: '6' })
     ok(met.every(s => s > 0), `the two trees at the same time, each with its CPU seconds: ${met}`)
-    is(['ours', 'base'].map(n => readFileSync(join(logDir, `met-${n}`), 'utf8')), ['3', '3'], 'half the processes each')
+    is(['ours', 'base'].map(n => readFileSync(join(logDir, `met-${n}`), 'utf8')), ['3 of 60000', '3 of 60000'], 'half the processes each, a process with the leg\'s own time')
     ok(half[0] > 0 && half[1] === null, 'a run that failed on one tree leaves no CPU seconds')
   } finally { rmSync(logDir, { recursive: true, force: true }) }
 })

@@ -234,10 +234,12 @@ const cpuOf = r => !r.code && r.log ? cpuSeconds(readFileSync(r.log, 'utf8')) : 
 // processes each: battery.mjs runs a leg over its budget again so. Each task's CPU seconds and
 // the base's, null where a run failed. The machine moves within minutes (one tree's listings
 // spent 600 CPU s and, an hour later, 853), so two runs in turn read the machine and two at
-// once read the trees.
+// once read the trees. At half the processes each run of files is twice as long, past the
+// quick tier's five minutes on a loaded machine: a process has the leg's own `timeout` here, a
+// hang being what the leg's first run, which passed, was watched for.
 export async function runBeside(tasks, sha, { root, logDir, timeout, jobs }) {
   const half = String(Math.max(1, Math.floor(jobs / 2)))
-  const on = tree => tasks.map(t => ({ ...t, name: `${t.name}-${tree}`, env: { ...t.env, JZ_TEST_JOBS: half } }))
+  const on = tree => tasks.map(t => ({ ...t, name: `${t.name}-${tree}`, env: { ...t.env, JZ_TEST_JOBS: half, JZ_TEST_TIMEOUT: String(timeout) } }))
   const [ours, theirs] = await Promise.all([runTasks(on('beside'), { logDir, timeout, cwd: root }), runOnTree(on('base'), sha, { root, logDir, timeout })])
   return ours.map((r, i) => [cpuOf(r), theirs[i].cpu])
 }
