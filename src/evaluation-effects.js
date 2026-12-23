@@ -64,7 +64,7 @@ export function runsAccessor(view, node) {
   const op = node[0], prop = op === '.' || op === '?.' ? node[2]
     : (op === '[]' || op === '?.[]') && node.length === 3 && isLiteralStr(node[2]) ? node[2][1] : null
   return isName(prop) && ctx.transform.accessorNames?.has(prop) === true &&
-    mayHoldObject(view, node[1]) && !plainMember(view, layoutsOf(view, node[1]), prop)
+    mayHoldObject(view, node[1]) && !plainMember(view, view?.shapesOfExpr(node[1]), prop)
 }
 
 /** Whether evaluating `node` itself may run a getter or a setter an object holds, a closure no
@@ -87,22 +87,15 @@ export function runsHeldAccessor(view, node) {
   return false
 }
 
-const layoutsOf = (view, e) => { try { return view?.shapesOfExpr(e) ?? null } catch { return null } }
-
 /** The summary does not prove the expression holds no object. */
 function mayHoldObject(view, e) {
-  if (!view) return true
-  let k
-  try { k = view.kindOfExpr(e) } catch { return true }
+  const k = view?.kindOfExpr(e)
   return k == null || tagOf(k) === K.ANY || tagOf(k) === K.NONE || hasTag(k, K.OBJECT)
 }
 
 /** An array or typed array the summary proves holds only primitives. */
 export function primitiveElements(view, e) {
-  if (!view) return false
-  let k
-  try { k = view.kindOfExpr(e) } catch { return false }
-  const t = k == null ? null : tagOf(k)
+  const k = view?.kindOfExpr(e), t = k == null ? null : tagOf(k)
   if (t === K.TYPED) return true
   if (t !== K.ARRAY) return false
   const el = view.elemOfKind(k)
@@ -113,9 +106,7 @@ export function primitiveElements(view, e) {
 export function primitiveKind(view, e) {
   if (!isArr(e) && !isName(e)) return true   // a number or bigint literal
   if (isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool')) return true
-  if (!view) return false
-  let k
-  try { k = view.kindOfExpr(e) } catch { return false }
+  const k = view?.kindOfExpr(e)
   return k != null && tagsOf(k) !== 0 && (tagsOf(k) & ~PRIMITIVE_BITS) === 0
 }
 
@@ -150,8 +141,7 @@ export function runsConversion(view, node) {
 // Only strings and non-primitives can name an array's length property.
 function nonStringPrimitive(view, key) {
   if (!view) return typeof key === 'number'
-  let k
-  try { k = view.kindOfExpr(key) } catch { return false }
+  const k = view.kindOfExpr(key)
   return k != null && tagsOf(k) !== 0 && (tagsOf(k) & ~(PRIMITIVE_BITS & ~bitOf(K.STRING))) === 0
 }
 
@@ -169,8 +159,6 @@ export function storeMayReject(view, node) {
 export function mayBeTyped(view, recv) { return mayHaveTag(view, recv, K.TYPED) }
 
 function mayHaveTag(view, recv, tag) {
-  if (!view) return true
-  let k
-  try { k = view.kindOfExpr(recv) } catch { return true }
+  const k = view?.kindOfExpr(recv)
   return k == null || tagOf(k) === K.ANY || tagOf(k) === K.NONE || hasTag(k, tag)
 }

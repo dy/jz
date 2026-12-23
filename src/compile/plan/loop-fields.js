@@ -85,6 +85,7 @@ import { MUTATE_OPS, T, isBlockBody, isReassigned, some, someDeep, walkAst } fro
 import { frameRoots } from '../../function.js'
 import { freshId } from '../../ir.js'
 import { K, core, tagOf, paramOf, isNullable, hasTag } from '../../summary/kind.js'
+import { viewThrough } from '../../summary/query.js'
 import { TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
 import { invalidateBodies } from '../analyze.js'
 import { plainMember } from '../../member-uses.js'
@@ -544,18 +545,9 @@ const unrollInner = (loop, countOf) => {
   return { loop: out, back }
 }
 
-/** `view` answering for the names of written-out copies as for the names they copy:
- *  a copy's binding holds what the binding it copies holds on some pass. */
-const copiesView = (view, back) => {
-  const orig = (e) => isName(e) ? back.get(e) ?? e : Array.isArray(e) && e[0] != null && e[0] !== 'str' ? e.map((c, i) => i === 0 ? c : orig(c)) : e
-  return {
-    kindOfExpr: e => view.kindOfExpr(orig(e)), sitesOfExpr: e => view.sitesOfExpr(orig(e)), shapesOfExpr: e => view.shapesOfExpr(orig(e)),
-    typedPayloadCtorOfExpr: e => view.typedPayloadCtorOfExpr(orig(e)), fixedLenOfExpr: e => view.fixedLenOfExpr(orig(e)),
-    arrayDenseOfExpr: e => view.arrayDenseOfExpr(orig(e)), arrayCellOf: e => view.arrayCellOf(orig(e)),
-    layoutSlot: (sid, p) => view.layoutSlot(sid, p), layoutMember: (sid, p) => view.layoutMember(sid, p),
-    layoutSide: (sid, p) => view.layoutSide(sid, p), elemOfKind: k => view.elemOfKind(k),
-  }
-}
+/** An expression of a written-out copy in the names it copies. */
+const uncopied = (e, back) => isName(e) ? back.get(e) ?? e
+  : Array.isArray(e) && e[0] != null && e[0] !== 'str' ? e.map((c, i) => i === 0 ? c : uncopied(c, back)) : e
 
 /** Whether some innermost loop of the program stores a field or an element at a constant index: the pass has anything to look at. */
 export const loopFieldCandidates = () => ctx.transform.optimize?.promoteLoopFields !== false && ctx.funcs.list.some(f => f.body && !f.raw &&
@@ -579,7 +571,7 @@ export const promoteLoopFields = (ast) => {
       if (some(st, n => n !== st && LOOP_OPS.has(n[0]))) {
         const u = unrolling ? unrollInner(st, counts ??= countsOf(func.body, view)) : null
         if (!u) return
-        loop = u.loop; at = copiesView(view, u.back)
+        loop = u.loop; at = viewThrough(view, e => uncopied(e, u.back))
       }
       const plan = planLoop(loop, at, shared)
       if (!plan) return

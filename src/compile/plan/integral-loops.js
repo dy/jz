@@ -247,6 +247,7 @@ import { MAX_SMALL_FOR_UNROLL } from '../../type/loop-unroll.js'
 import { maxAdvanceBudget, minAdvanceBudget, maxMovementBudget } from '../../type/canonical-bounds.js'
 import { runsImplicitly, pureMath } from '../../evaluation-effects.js'
 import { K, core, hasTag, tagOf, NUMBER } from '../../summary/kind.js'
+import { viewThrough } from '../../summary/query.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 
@@ -775,7 +776,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
   // (the summary names a constructor as `new.Int32Array`)
   const ctorOf = (e) => (view?.typedPayloadCtorOfExpr(unrenamed(e)) ?? '').replace(/^new\./, '')
   const intArray = (e) => typeof e === 'string' && INT_ELEMENTS.test(ctorOf(e))
-  const kindOf = (n) => view?.kindOf(unrenamed(n)) ?? 0, kindOfExpr = (e) => view?.kindOfExpr(unrenamed(e)) ?? 0
+  const origins = viewThrough(view, unrenamed), kindOfExpr = origins.kindOfExpr, kindOf = (n) => view?.kindOf(unrenamed(n)) ?? 0
   let bodyWrites = null   // the body's writes, indexed once; a copy adds its own
   let bare = null         // the names the body declares with no value
   const declaredBare = () => { const out = new Set(); walkAst(body, { enter: (n) => { if (n[0] === 'let') for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') out.add(n[i]) } }); return out }
@@ -1065,12 +1066,12 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const quietNames = () => {
       if (quiet !== undefined) return quiet
       // (an operator's result is a primitive, so are a typed element and a local of the body
-      // only operators write: converting one runs no user code, which is all this view answers)
+      // only operators write: converting one runs no user code)
       const operated = n => locals.has(n) && !params.has(n) && !captured.has(n) &&
         !!bodyWrites.get(n)?.every(v => Array.isArray(v) && (v[0] == null || OPERATED.has(v[0])))
       const primitive = e => typeof e === 'string' ? g.has(e) || fresh.has(e) || operated(e)
         : Array.isArray(e) && (OPERATED.has(e[0]) || e[0] === '[]' && e.length === 3 && tagOf(core(kindOfExpr(e[1]))) === K.TYPED)
-      const g = new Set(), view = { kindOfExpr: e => primitive(e) ? NUMBER : kindOfExpr(e) }
+      const g = new Set(), held = viewThrough(view, unrenamed, primitive)
       const guardable = x => typeof x === 'string' && !g.has(x) && !loopWrites.has(x) && !inner.has(x) && mayBeNumber(x) &&
         (outerOk(x) || ctx.scope.globals.has(x) && !locals.has(x) && !captured.has(x))
       for (;;) {
@@ -1079,7 +1080,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           const call = e[0] === '?.()' || e[0] === '()' && e.length > 2
           const math = call && e[0] === '()' && typeof e[1] === 'string' && e[1].startsWith('math.')
           if (e[0] === 'new' || call && !math) { found = false; return true }
-          if (math ? callArgs(e).every(arg => core(view.kindOfExpr(arg)) === NUMBER) : !runsImplicitly(view, e)) return false
+          if (math ? callArgs(e).every(arg => core(held.kindOfExpr(arg)) === NUMBER) : !runsImplicitly(held, e)) return false
           found = (math ? callArgs(e) : e.slice(1)).filter(guardable)
           return true
         })
@@ -2319,7 +2320,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const impure = (st, target = null) => some(st, n => n[0] === '=>' || n[0] === 'new' || n[0] === '?.()' || n[0] === 'yield' || n[0] === 'await' || n[0] === 'delete' ||
       n[0] === '()' && n.length === 3 && !pureMath(n[1]) ||
       MUTATE_OPS.has(n[0]) && n !== target && !(typeof n[1] === 'string' && inner.has(n[1])) ||
-      ALL_LOOPS.has(n[0]) || LEAVES.has(n[0]) || runsImplicitly(view, n))
+      ALL_LOOPS.has(n[0]) || LEAVES.has(n[0]) || runsImplicitly(origins, n))
     const FULL = () => [lit(I32_MIN), lit(I32_MAX)]
     // an int32 as every write leaves it: a literal, an element of an int array the guard proves
     // present (one read before the loop at a literal index), a bit operation, a conditional, a

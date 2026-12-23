@@ -22,6 +22,18 @@ const NO_LITERALS = new Set()
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
   '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', '__proto__', 'length'])
 
+/** `view` answering in a rewritten body's names: `orig(e)` is the expression as the summary saw it (a copy's binding
+ *  holds what the binding it copies holds on some pass), and `number(e)`, where given, says what the reader itself
+ *  holds to a Number. */
+export const viewThrough = (view, orig, number = null) => ({
+  kindOfExpr: e => number !== null && number(e) ? NUMBER : view?.kindOfExpr(orig(e)) ?? 0,
+  shapesOfExpr: e => view?.shapesOfExpr(orig(e)) ?? null, sitesOfExpr: e => view?.sitesOfExpr(orig(e)) ?? null,
+  typedPayloadCtorOfExpr: e => view?.typedPayloadCtorOfExpr(orig(e)) ?? null, fixedLenOfExpr: e => view?.fixedLenOfExpr(orig(e)) ?? null,
+  arrayDenseOfExpr: e => view?.arrayDenseOfExpr(orig(e)) ?? false, arrayCellOf: e => view?.arrayCellOf(orig(e)) ?? null,
+  layoutSlot: (sid, p) => view.layoutSlot(sid, p), layoutMember: (sid, p) => view.layoutMember(sid, p),
+  layoutSide: (sid, p) => view.layoutSide(sid, p), elemOfKind: k => view.elemOfKind(k),
+})
+
 export function summaryQueries(facts, internal = false) {
   const { kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, joinedCalls,
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,

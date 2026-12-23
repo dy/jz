@@ -2692,6 +2692,36 @@ test('integral loops: a loop stepped by a literal counts its trips, a cursor of 
   ok([...names].some(n => n.startsWith('slice') && n.includes('int')), 'the slice loop is copied')
 })
 
+test('integral loops: an accessor of a field\'s name, on a class elsewhere, takes no copy from a loop over records', () => {
+  // three.js's Quaternion has `get x()`, its Vector3 a field `x`: the culling loop reads a Vector3's, and its layouts say
+  // so. Asked through a view that answered kinds and no layouts, every such read may have run code: the loop over the
+  // spheres lost its copy, and the case ran 1.14 to 1.17 times as long on three x64 processors.
+  const src = (turn) => `
+    class Vec { constructor (x, y, z) { this.x = x; this.y = y; this.z = z } dot (o) { return this.x * o.x + this.y * o.y + this.z * o.z } }
+    class Ball { constructor (center, r) { this.center = center; this.r = r } }
+    class Plane { constructor (normal, constant) { this.normal = normal; this.constant = constant } distance (p) { return this.normal.dot(p) + this.constant } }
+    class Frustum { constructor (a, b, c, d) { this.planes = [a, b, c, d] }
+      meets (ball) { const planes = this.planes, center = ball.center, least = -ball.r
+        for (let i = 0; i < 4; i++) if (planes[i].distance(center) < least) return false
+        return true } }
+    ${turn ? `class Turn { constructor (x) { this._x = x; this.n = 0 } get x () { return this._x } set x (v) { this._x = v; this.n++ } }
+    const turn = new Turn(1)
+    export const read = () => { turn.x = turn.x + 1; return turn.x + turn.n }` : ''}
+    const plane = (i) => new Plane(new Vec(i, 1 - i, 0.5), i * 0.25 + 1), fr = new Frustum(plane(0), plane(1), plane(2), plane(3))
+    const BALLS = 1000, balls = []
+    for (let i = 0; i < 64; i++) balls.push(new Ball(new Vec(i % 7 - 3, i % 5 - 2, i % 3 - 1), i % 4))
+    export const seen = () => {
+      let visible = 0
+      for (let k = 0; k < 40; k++) { fr.planes[0].constant = k * 0.01; for (let i = 0; i < BALLS; i++) if (fr.meets(balls[i & 63])) visible++ }
+      return visible
+    }`
+  for (const optimize of levels(0, 2, 3)) { const m = jz(src(true), { optimize }).exports, host = oracle(src(true)); is([m.seen(), m.read(), m.seen()], [host.seen(), host.read(), host.seen()], `O${optimize}`) }
+  if (belowOpt(3)) return
+  const copies = (turn) => new Set(wat(src(turn), { optimize: 'speed' }).match(new RegExp(`\\$visible${T}int\\d+`, 'g'))).size
+  is(copies(true), copies(false), 'the copies of the loop, with the class and without it')
+  ok(copies(false) > 1, 'the nest\'s copy and the loop\'s')
+})
+
 test('integral loops: a cursor near 2^31 - 1 stepped in a nest keeps its value past the word', () => {
   // `p` enters an int32 and steps past 2^31 - 1: by a counted inner loop, whose landing `p = clc
   // + 2 * (trips | 0)` is an integer of integers (plan/counted-loops.js), and by an arm (`if (v
