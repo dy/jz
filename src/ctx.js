@@ -859,6 +859,7 @@ export function reset(proto, globals, bridge) {
                                // Set/Map/HASH i32 probe lane and probe the entry-resident hash.
                                // Ordinary user outputs keep the faster lane layout.
     loopXformId: 0,     // monotonic id for the per-function loop transforms' generated locals
+    cellScopeId: 0,     // monotonic id of the functions whose cells are marked (ir/mem-alias.js markCell)
     cseId: 0,           // monotonic id for CSE temps (freshCseName) — per-compile, so warm-process WAT text is deterministic
                         // (loop-model freshLoopId). Per-compile (reset here), not a module-global —
                         // so compile(P) is deterministic regardless of prior compiles in the process.

@@ -28,8 +28,9 @@
  *    loop found it or as an earlier exit wrote it back, which jz promises nothing of
  *    (a merged store, a packed pair leave the same).
  *  - A location: one address, a sum of literals, locals and globals the loop does not
- *    write (optimize/address.js `linear`, the memarg's offset in it), its subtree
- *    writing nothing; accessed at one full width and one type (i32, i64, f32, f64: no
+ *    write (optimize/address.js `linear`, the memarg's offset in it), read through a
+ *    temporary the loop writes once with such a sum ahead of the access (an access's base,
+ *    staged: `(local.tee $b (local.get $p))`); accessed at one full width and one type (i32, i64, f32, f64: no
  *    narrow access, no lane); stored at least once; reached by every round before
  *    anything can leave it (the statements up to the first that may branch, of an
  *    `if` its test), so the read ahead reads where the first round would have, and the
@@ -45,9 +46,7 @@
  *    bindings holding buffers of their own, a root through pure arithmetic and locals
  *    written once), a local the loop steps by a literal read as
  *    the root every other write of it shares (a counter its literal writes start, no
- *    root: a number); a field of an object of its own
- *    layout (a mark `f…`) against an element of such a typed array, an object's slots
- *    never a buffer's bytes. Anything else, a moving access on the same root, an access
+ *    root: a number). Anything else, a moving access on the same root, an access
  *    of no root, keeps the location in memory.
  *  - Every way out writes back: the end of the block the head test leaves to (the
  *    loop's branches to it renamed to a block of the pass's own, whose end the writes
@@ -65,8 +64,9 @@
  * @module optimize/keep-locations
  */
 import { findBodyStart, nextLocalId, buildRefcount } from '../ir.js'
-import { memop, linear, accessAt, mayAlias, carry, roots } from './address.js'
-import { quiet, quietScalar, LISTS } from './op-sets.js'
+import { memop, linear, resolve, accessAt, mayAlias, carry, roots } from './address.js'
+import { quiet, scalarOp, LISTS } from './op-sets.js'
+import { localGetCounts } from './vectorize/access.js'
 import { CARRIED_ALL, CARRIED_FIRST } from '../compile/fp-registers.js'
 
 const isArr = Array.isArray
@@ -120,17 +120,19 @@ function keepLoop(loop, list, at, ctx) {
   if (!L || typed(loop)) return 0
   if (some(loop, n => typeof n[0] === 'string' && (OPAQUE.has(n[0]) || n[0].startsWith('memory.') || n[0].includes('.atomic')))) return 0
   // the labels inside, the locals and globals the loop writes; a branch by depth declines
-  const inner = new Set(), written = new Set(), set = new Set()
+  const inner = new Set(), written = new Map(), set = new Set()
   let byDepth = false
   some(loop, n => {
     if (LABELLED.has(n[0]) && label(n)) inner.add(n[1])
-    if (isWrite(n)) written.add(n[1])
+    if (isWrite(n)) written.set(n[1], (written.get(n[1]) ?? 0) + 1)
     if (n[0] === 'global.set') set.add(n[1])
     if ((n[0] === 'br' || n[0] === 'br_if' || n[0] === 'br_table') && n.some((c, i) => i > 0 && !isArr(c) && !(typeof c === 'string' && c[0] === '$'))) byDepth = true
     return false
   })
   if (byDepth) return 0
-  const look = (n) => n[0] === 'local.get' ? (written.has(n[1]) ? null : undefined) : (set.has(n[1]) ? null : undefined)
+  // (`held`: a local the loop writes once, with a sum fixed over the loop → that sum, where the write has run)
+  const held = new Map()
+  const look = (n) => n[0] !== 'local.get' ? (set.has(n[1]) ? null : undefined) : held.has(n[1]) ? { e: held.get(n[1]), look } : written.has(n[1]) ? null : undefined
   // the head test, the loop the last statement of the block it leaves to (no label inside shadows it)
   const B = list[0] === 'block' && at === list.length - 1 && !typed(list) ? label(list) : null
   const head = loop[2]
@@ -148,17 +150,29 @@ function keepLoop(loop, list, at, ctx) {
   for (let k = guard ? 3 : 2; k < loop.length && !some(loop[k], m => BRANCHES.has(m[0])); k++) always(loop[k])
   if (!every.size) return 0
   // every access, in the order the body reaches it
-  // (an address is fixed where it reads nothing the loop writes: `linear` answers a sum for a
-  // number of unknown operands too, a truncation of the counter an atom of its own)
-  const still = (e) => quietScalar(e, false) && !some(e, m => m[0] === 'local.get' ? written.has(m[1]) : m[0] === 'global.get' && set.has(m[1]))
-  const sites = []
-  some(loop, n => {
+  // (an address is fixed where it reads nothing the loop writes but what `held` answers: `linear` answers
+  // a sum for a number of unknown operands too, a truncation of the counter an atom of its own)
+  const still = (e) => !isArr(e) ? typeof e === 'number' || typeof e === 'string'
+    : e[0] === 'local.get' ? held.has(e[1]) || !written.has(e[1])
+      : e[0] === 'global.get' ? !set.has(e[1])
+        : e[0] === 'local.tee' ? held.has(e[1])
+          : scalarOp(e[0], false) && e.every((x, i) => i === 0 || still(x))
+  const sites = [], order = []
+  const site = (n, m) => {
+    const lin = still(m.addr) ? linear(m.addr, look) : null, staged = lin && some(m.addr, x => x[0] === 'local.tee' || x[0] === 'local.get' && held.has(x[1]))
+    sites.push({ node: n, m, acc: accessAt(m, lin, n.mem), fixed: !!lin, at: staged ? resolve(m.addr, look) : m.addr, root: undefined })
+  }
+  const visit = (n) => {
+    if (!isArr(n)) return
+    // (what an arm, a round of an inner loop or a block a branch leaves wrote holds inside it alone)
+    const scope = n[0] === 'then' || n[0] === 'else' || LABELLED.has(n[0]) && label(n) ? order.length : -1
+    // (a store's address is what it is before the store's value is evaluated, whatever that writes)
     const m = memop(n)
-    if (!m) return false
-    const lin = still(m.addr) ? linear(m.addr, look) : null
-    sites.push({ node: n, m, acc: accessAt(m, lin, n.mem), fixed: !!lin, root: undefined })
-    return false
-  })
+    for (let k = 1; k < n.length; k++) { visit(n[k]); if (m && k === m.ai) site(n, m) }
+    if (isWrite(n) && written.get(n[1]) === 1 && ctx.types.get(n[1]) === 'i32' && still(n[2])) { held.set(n[1], n[2]); order.push(n[1]) }
+    if (scope >= 0) while (order.length > scope) held.delete(order.pop())
+  }
+  for (let k = 2; k < loop.length; k++) visit(loop[k])
   // the locations: fixed full-width accesses of one sum, of one type
   const slots = new Map()
   for (const s of sites) {
@@ -167,7 +181,7 @@ function keepLoop(loop, list, at, ctx) {
     if (!slots.has(k)) slots.set(k, { type: s.m.op.slice(0, 3), sites: [], store: false, load: false, every: false, ok: true })
     const g = slots.get(k)
     // (one type; an access of a shape the rewrite cannot take, or shared with code outside the loop, keeps it in memory)
-    if (g.type !== s.m.op.slice(0, 3) || s.node.length !== s.m.ai + (s.m.store ? 2 : 1) || (ctx.refs.get(s.node) ?? 0) > 1) g.ok = false
+    if (g.type !== s.m.op.slice(0, 3) || s.node.length !== s.m.ai + (s.m.store ? 2 : 1) || (ctx.refs.get(s.node) ?? 0) > 1 || !s.at) g.ok = false
     g.sites.push(s)
     if (s.m.store) g.store = true; else g.load = true
     if (every.has(s.node)) g.every = true
@@ -190,8 +204,8 @@ function keepLoop(loop, list, at, ctx) {
   first(loop)
   const chosen = []
   for (const float of [true, false]) {
-    const same = kept.filter(g => (g.type[0] === 'f') === float), held = carried[float ? 'f' : 'i']
-    const taken = same.length + held > CARRIED_ALL ? same.slice(0, Math.max(0, CARRIED_FIRST - held)) : same
+    const same = kept.filter(g => (g.type[0] === 'f') === float), has = carried[float ? 'f' : 'i']
+    const taken = same.length + has > CARRIED_ALL ? same.slice(0, Math.max(0, CARRIED_FIRST - has)) : same
     for (const g of taken) chosen.push(g)
   }
   if (!chosen.length) return 0
@@ -218,18 +232,20 @@ function keepLoop(loop, list, at, ctx) {
   // the rewrite: each access of a kept location a read or a write of its local (the test ahead of
   // the loop copied first: it reads the memory a kept location of the head test holds there)
   const test = guard && clone(guard)
+  ctx.read ??= localGetCounts(ctx.fn)
   const reads = [], backs = []
   for (const g of chosen) {
     // (the read and the writes carry the mark of a site that has one: what they replace)
     const rep = g.sites.find(x => x.node.mem != null) ?? g.sites[0]
-    const local = ctx.fresh(g.type), n = rep.node, ai = rep.m.ai
-    const memarg = n.slice(1, ai), addr = n[ai]
+    const local = ctx.fresh(g.type), n = rep.node, addr = rep.at
+    const memarg = n.slice(1, rep.m.ai)
     if (g.load) reads.push(['local.set', local, carry(n, [g.type + '.load', ...memarg, clone(addr)])])
     backs.push(carry(n, [g.type + '.store', ...memarg, clone(addr), ['local.get', local]]))
     for (const s of g.sites) {
-      const x = s.node, v = s.m.store ? x[s.m.ai + 1] : null
+      const x = s.node, v = s.m.store ? x[s.m.ai + 1] : null, base = stagedBy(s.m.addr, ctx)
+      const access = v ? ['local.set', local, v] : ['local.get', local]
       x.length = 0
-      if (v) x.push('local.set', local, v); else x.push('local.get', local)
+      if (base.length) x.push('block', ...(v ? [] : [['result', g.type]]), ...base, access); else x.push(...access)
     }
   }
   const back = () => backs.map(n => carry(n, clone(n)))
@@ -257,10 +273,16 @@ function apart(s, o, loop, ctx) {
   if (o.fixed && s.acc.key != null && s.acc.key === o.acc.key) return false
   const rs = rootOf(s, loop, ctx), ro = rootOf(o, loop, ctx)
   const own = (r) => r != null && !!ctx.distinct?.has(r)
-  if (own(rs) && own(ro) && rs !== ro) return true
-  // (an object's field against an element of a typed array of its own)
-  const field = (x) => typeof x.node.mem === 'string' && x.node.mem[0] === 'f'
-  return own(ro) && field(s) || own(rs) && field(o)
+  return own(rs) && own(ro) && rs !== ro
+}
+
+// The temporaries address `e` stages that something reads, as the writes that leave them set
+// where the access goes. (`ctx.read`: a local's reads in the function before its first loop was
+// rewritten, all the rewrites ever read: a copy of an address reads what the address read.)
+function stagedBy(e, ctx) {
+  const out = []
+  some(e, n => { if (n[0] === 'local.tee' && ctx.read.get(n[1])) out.push(['local.set', n[1], n[2]]); return false })
+  return out.reverse()
 }
 
 // The root of a site's address (optimize/address.js roots), a pointer the loop steps by a literal

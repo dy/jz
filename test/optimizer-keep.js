@@ -35,6 +35,9 @@ const inLoops = (src, name, optimize) => {
   const named = (n) => { const f = String(n).replace(/[^ -~]/g, ''); return f === '$' + name || f === '$' + name + '$exp' }
   const fn = parse(src, optimize).find(n => Array.isArray(n) && n[0] === 'func' && named(n[1]))
   if (!fn) throw new Error(`no function $${name}`)
+  return loopAccesses(fn)
+}
+const loopAccesses = (fn) => {
   const out = { load: 0, store: 0 }
   const leaves = (n) => (n[0] === 'then' || n[0] === 'else') && Array.isArray(n[n.length - 1]) && (n[n.length - 1][0] === 'return' || n[n.length - 1][0] === 'br')
   const visit = (n, inLoop) => {
@@ -46,6 +49,9 @@ const inLoops = (src, name, optimize) => {
   visit(fn, false)
   return out
 }
+// The same of every function whose name matches `re`, with how many loops it holds.
+const fnsOf = (src, optimize, re) => parse(src, optimize).filter(n => Array.isArray(n) && n[0] === 'func' && re.test(String(n[1]).replace(/[^ -~]/g, '')))
+  .map(fn => ({ ...loopAccesses(fn), loops: (JSON.stringify(fn).match(/\["loop"/g) || []).length }))
 // `name`'s loops, the pass on and off
 const both = (src, name) => [inLoops(src, name, ON), inLoops(src, name, OFF)]
 
@@ -244,6 +250,220 @@ test('keep: more locations than the registers hold, the first the body reaches',
   is(on.store, 1 + 32 - CARRIED_FIRST, `the first ${CARRIED_FIRST} of more than ${CARRIED_ALL} kept`)
 })
 
+// A filter's state in an object's fields, its samples in typed arrays it is handed: no buffer
+// of its own (address.js roots says nothing of them), so only what an access touches tells the
+// fields apart from the elements (src/ir/mem-alias.js `t`, `f`). The fields live in locals
+// across the sample loop, one array passed as both input and output among the calls.
+test('keep: a filter\'s state in fields, its samples in typed arrays it is handed', () => {
+  const src = `const N = 64
+const x = new Float64Array(N), out = new Float64Array(N), x2 = new Float64Array(N)
+export let init = () => { let s = 7; for (let i = 0; i < N; i++) { s = (s * 1103515245 + 12345) | 0; x[i] = ((s >>> 8) & 1023) / 512 - 1; x2[i] = x[i] * 0.5 } }
+const fa = { b0: 0.3, a1: 0.25, z1: 0, z2: 0 }, fb = { b0: 0.6, a1: -0.15, z1: 0, z2: 0 }
+const filt = (f, xs, ys, ns) => {
+  for (let i = 0; i < xs.length; i++) {
+    let v = xs[i]
+    for (let k = 0; k < ns; k++) { const y = f.b0 * v + f.z1; f.z1 = y * f.a1 - f.z2; f.z2 = y; v = y }
+    ys[i] = v
+  }
+  return ys[N - 1]
+}
+export let one = () => filt(fa, x, out, 2)
+export let two = () => filt(fb, x2, x, 3)
+export let same = () => filt(fa, out, out, 1)
+export let zs = () => fa.z1 * 1000 + fa.z2 + fb.z1 * 7 + fb.z2
+export let at = (k) => x[k] + out[k] * 3
+`
+  agrees(src, [['init'], ['one'], ['two'], ['one'], ['zs'], ['same'], ['zs'], ['at', 0], ['at', 37], ['at', 63]])
+  if (onKernel()) return
+  const [on, off] = both(src, 'filt')
+  is([on.load, on.store], [1, 1], 'a round reads its sample and stores its output alone')
+  ok(off.load > on.load && off.store > on.store, `with the pass off, the fields too (${off.load}/${off.store})`)
+})
+
+// The state in what a closure captured, one filter a channel, and in a plain array at literal
+// indices, the coefficients in another: a round reads its sample and stores its output, and what
+// it reads of the coefficients. Two closures of one variable, called in turn.
+test('keep: a filter\'s state in captured variables and in a plain array', () => {
+  const src = `const N = 64
+const x = new Float64Array(N), a = new Float64Array(N), b = new Float64Array(N)
+export let init = () => { let s = 7; for (let i = 0; i < N; i++) { s = (s * 1103515245 + 12345) | 0; x[i] = ((s >>> 8) & 1023) / 512 - 1 } }
+const svf = (g) => { let s1 = 0, s2 = 0
+  return [(xs, ys) => { for (let i = 0; i < xs.length; i++) { const v = (xs[i] - s2) * g, bp = v + s1; s1 = bp + v; const lp = bp * g + s2; s2 = lp + bp * g; ys[i] = lp } },
+    () => s1 * 3 + s2, (v) => { s1 = v; s2 = -v }] }
+const [L, Ls, Lset] = svf(0.3), [R, Rs, Rset] = svf(0.4)
+export let left = () => { L(x, a); return a[N - 1] }
+export let right = () => { R(a, b); return b[N - 1] }
+export let same = () => { L(a, a); return a[N - 1] }
+export let cells = () => Ls() * 100 + Rs()
+export let reset = (v) => { Lset(v); Rset(v * 0.5) }
+const z = [0, 0, 0, 0], c = [0.2, 0.4, 0.2, -0.3, 0.1]
+const df1 = (xs, ys) => { for (let i = 0; i < xs.length; i++) { const v = xs[i], y = c[0] * v + c[1] * z[0] + c[2] * z[1] - c[3] * z[2] - c[4] * z[3]; z[1] = z[0]; z[0] = v; z[3] = z[2]; z[2] = y; ys[i] = y } }
+export let direct = () => { df1(x, a); return a[N - 1] }
+export let again = () => { df1(a, b); return b[N - 1] }
+export let hist = (k) => z[k]
+`
+  agrees(src, [['init'], ['left'], ['cells'], ['right'], ['cells'], ['reset', 0.25], ['left'], ['right'], ['cells'], ['same'], ['cells'],
+    ['direct'], ['hist', 0], ['hist', 1], ['hist', 2], ['hist', 3], ['again'], ['hist', 0], ['hist', 3]])
+  if (onKernel()) return
+  const [on, off] = both(src, 'df1')
+  is(on.store, 1, 'the plain array\'s state: a round stores its output alone')
+  is(off.store, 5, 'with the pass off, the four elements too')
+  is(off.load - on.load, 4, 'and reads them no more')
+  // (two loops: one past the test that every index is inside the output, one that tests each against its length)
+  const [held, asWritten] = [ON, OFF].map(o => fnsOf(src, { ...o, unrollRounds: false }, /^\$closure/).filter(f => f.loops > 0))
+  is(held.map(f => [f.loops, f.load, f.store]), [[2, 3, 2]], 'the captured variables: a round reads its sample and stores its output')
+  is(asWritten.map(f => [f.loops, f.load, f.store]), [[2, 7, 6]], 'with the pass off, it reads and stores the two variables too')
+})
+
+// Where the variables or the elements are one another's: a variable another closure writes in the
+// loop, two arrays that are one, an index that moves over the state, a state array replaced.
+test('keep: state something else in the loop may write', () => {
+  const src = `const N = 32
+const x = new Float64Array(N)
+export let init = () => { for (let i = 0; i < N; i++) x[i] = ((i * 37) % 11) / 8 - 0.5 }
+const pair = () => { let s = 0, t = 1; return [(v) => { s = s * 0.5 + v; return t }, (v) => { t = t * 0.25 + s; return v + t }, () => s * 10 + t] }
+const [p, q, r] = pair()
+export let shared = () => { let k = 0; for (let i = 0; i < N; i++) { k += p(x[i]); k = k * 0.5 + q(x[i]) } return k + r() }
+const st = [0, 0, 0, 0], also = st, other = [1, 2, 3, 4]
+const run = (u, w) => { for (let i = 0; i < N; i++) { u[0] = u[0] * 0.5 + x[i]; w[0] = w[0] + u[0] * 0.25; u[1] = w[0] - w[1] } return u[1] }
+export let one = () => run(st, also)
+export let two = () => run(st, other)
+export let moving = () => { for (let i = 0; i < N; i++) { st[0] = st[0] * 0.5 + st[i & 3]; st[(i * 3) & 3] += x[i] } return st[0] }
+let cur = [0, 0]
+export let replaced = () => { for (let i = 0; i < N; i++) { cur[0] = cur[0] * 0.5 + x[i]; if ((i & 7) === 7) cur = [cur[1], cur[0]]; cur[1] = cur[0] - x[i] } return cur[0] * 3 + cur[1] }
+export let hist = (k) => st[k] * 100 + other[k]
+`
+  agrees(src, [['init'], ['shared'], ['shared'], ['one'], ['hist', 0], ['hist', 1], ['two'], ['hist', 0], ['hist', 1], ['moving'], ['hist', 0], ['hist', 2], ['hist', 3], ['replaced'], ['replaced']])
+})
+
+// A bit reader (bench/decode-alac's `read`): n bits at a cursor, the three bytes of a Uint8Array
+// at `cursor >> 3`, the cursor a record's field, a class instance's, a nested record's, read back
+// after the calls.
+test('keep: a bit reader\'s cursor in a record\'s field, an instance\'s, a nested record\'s', () => {
+  const src = `const N = 512
+const data = new Uint8Array(1536), widths = new Int32Array(N)
+export let init = () => { let s = 12345
+  for (let i = 0; i < 1536; i++) { s = (s * 1103515245 + 12345) | 0; data[i] = (s >>> 16) & 255 }
+  for (let i = 0; i < N; i++) { s = (s * 1103515245 + 12345) | 0; widths[i] = 1 + ((s >>> 16) & 15) } }
+const bb = { data, pos: 0 }
+const read = (bb, n) => { let p = bb.pos, o = p >> 3, d = bb.data
+  let v = (d[o] << 16 | d[o + 1] << 8 | d[o + 2]) << (p & 7) & 16777215
+  bb.pos = p + n
+  return v >>> 24 - n }
+export let record = (start) => { bb.pos = start; let s = 0; for (let i = 0; i < N; i++) s = (s + read(bb, widths[i])) | 0; return s }
+export let recordPos = () => bb.pos
+class Reader {
+  constructor(d) { this.d = d; this.pos = 0 }
+  read(n) { const p = this.pos, o = p >> 3, d = this.d
+    const v = (d[o] << 16 | d[o + 1] << 8 | d[o + 2]) << (p & 7) & 16777215
+    this.pos = p + n
+    return v >>> 24 - n }
+}
+const rd = new Reader(data)
+export let instance = (start) => { rd.pos = start; let s = 0; for (let i = 0; i < N; i++) s = (s + rd.read(widths[i])) | 0; return s }
+export let instancePos = () => rd.pos
+const st = { bits: { pos: 0, data } }
+export let nested = (start) => { st.bits.pos = start; let s = 0
+  for (let i = 0; i < N; i++) { const n = widths[i], p = st.bits.pos, o = p >> 3, d = st.bits.data
+    const v = (d[o] << 16 | d[o + 1] << 8 | d[o + 2]) << (p & 7) & 16777215
+    st.bits.pos = p + n; s = (s + (v >>> 24 - n)) | 0 }
+  return s }
+export let nestedPos = () => st.bits.pos
+`
+  agrees(src, [['init'], ['record', 0], ['recordPos'], ['record', 7], ['recordPos'], ['instance', 0], ['instancePos'], ['instance', 13], ['instancePos'],
+    ['nested', 0], ['nestedPos'], ['nested', 100], ['nestedPos']])
+})
+
+// What JavaScript lets a field and a typed array's elements share: the field holds the typed
+// array and is replaced in the loop, the field is read by a key the loop computes (through
+// Object.keys), the record is replaced in the loop. Each answers what Node answers.
+test('keep: a field and a typed array\'s elements related as JavaScript lets them', () => {
+  const src = `const N = 32
+const data = new Float64Array(N)
+export let init = () => { for (let i = 0; i < N; i++) data[i] = i * 0.25 }
+const rec = { buf: new Float64Array(4), pos: 0 }
+export let held = (n) => { let s = 0
+  for (let i = 0; i < n; i++) { rec.buf[i & 3] = rec.pos; if ((i & 7) === 7) rec.buf = new Float64Array(4); rec.pos += rec.buf[(i + 1) & 3] + data[i & 31]; s += rec.buf[i & 3] }
+  return s + rec.pos }
+const cur = { pos: 1, step: 2 }, keys = Object.keys(cur)
+export let keyed = (n) => { let s = 0
+  for (let i = 0; i < n; i++) { const k = keys[i & 1]; s += cur[k] * data[i & 31]; cur.pos = cur.pos + data[(i + 3) & 31]; data[i & 31] = cur[k] }
+  return s + cur.pos }
+const ra = { pos: 0 }, rb = { pos: 100 }
+export let replaced = (n) => { let r = ra, s = 0
+  for (let i = 0; i < n; i++) { r.pos = r.pos + data[i & 31]; data[(i + 1) & 31] = r.pos; if ((i & 3) === 3) r = r === ra ? rb : ra; s += r.pos }
+  return s + ra.pos + rb.pos }
+export let at = (k) => data[k]
+`
+  agrees(src, [['init'], ['held', 20], ['held', 9], ['keyed', 17], ['keyed', 6], ['replaced', 13], ['replaced', 4], ['at', 1], ['at', 9], ['at', 30]])
+})
+
+// A struct-inlined array's records (their fields in the array's cells) and a union's packed
+// cells beside a typed array: neither's fields carry a mark (src/ir/mem-alias.js markField),
+// the typed array's elements do. Each answers what Node answers. (The records stay inlined
+// where nothing reads the typed array: a read of it anywhere leaves them objects.)
+test('keep: a struct-inlined array\'s records and a union\'s packed cells beside a typed array', () => {
+  const inlined = `const t = new Int32Array(24)
+const init = () => {
+  const ps = []
+  let s = 0x9e3779b9 | 0
+  for (let i = 0; i < 24; i++) {
+    s = (s ^ (s << 7)) | 0
+    s = (s ^ (s >>> 9)) | 0
+    ps.push({ x: (s >>> 2) & 255, y: (s >>> 5) & 255, vx: (1 + (s & 3)) | 0, vy: (1 + ((s >>> 9) & 3)) | 0 })
+  }
+  return ps
+}
+const step = (ps) => {
+  let h = 0
+  for (let it = 0; it < 5; it++) {
+    for (let i = 0; i < 24; i++) {
+      const p = ps[i]
+      const nx = (p.x + p.vx) & 1023, ny = (p.y + p.vy) & 1023
+      const wx = (p.vx ^ it) | 0, wy = (p.vy + 1) | 0
+      t[i] = nx
+      ps[i] = { x: nx, y: ny, vx: wx, vy: wy }
+      h = Math.imul(h ^ (nx + ny * 31), 16777619)
+    }
+  }
+  return h >>> 0
+}
+export let main = () => { let cs = step(init()); const ps = init(); return (cs + step(ps) + ps.length) | 0 }
+`
+  const union = `const u = new Float64Array(64)
+export let main = () => {
+  const rows = []
+  let s = 0x1234abcd | 0
+  for (let i = 0; i < 64; i++) {
+    s ^= s << 13; s ^= s >>> 17; s ^= s << 5
+    const k = s & 3, a = (s >>> 3) & 255, b = (s >>> 13) & 255
+    if (k === 0) rows.push({ k: k, x: a, y: b })
+    else if (k === 1) rows.push({ k: k, r: a })
+    else if (k === 2) rows.push({ k: k, w: a, h: b })
+    else rows.push({ k: k, n: a, s: b })
+  }
+  let h = 0
+  for (let it = 0; it < 4; it++) {
+    let sum = it | 0
+    for (let i = 0; i < rows.length; i++) {
+      const o = rows[i], k = o.k
+      let m = 0
+      if (k === 0) m = (o.x + o.y) | 0
+      else if (k === 1) m = Math.imul(o.r, 3)
+      else if (k === 2) m = Math.imul(o.w, o.h)
+      else m = Math.imul(o.n, o.s)
+      u[i] = u[i] * 0.5 + m
+      sum = (sum + m + (u[(i + 1) & 63] | 0)) | 0
+    }
+    h = (Math.imul(h, 31) + sum) | 0
+  }
+  return h + u[7]
+}
+`
+  agrees(inlined, [['main'], ['main']])
+  agrees(union, [['main'], ['main']])
+})
+
 // The pass on its own, over functions written in WAT: each run beside the function as written on
 // a memory of its own, the answers and the memory after equal. The head test runs once more ahead
 // of the loop from memory, a location it reads among them; a location only stored is read nowhere;
@@ -272,7 +492,6 @@ test('keep: on WAT, the head test ahead of the loop, a return, a branch out, a l
         (br_if $L (i32.lt_s (local.get $i) (local.get $n))))))`
   const plain = parseWat(text), kept = parseWat(text)
   for (const fn of kept) if (Array.isArray(fn) && fn[0] === 'func') keepLocations(fn)
-  const count = (fn, op) => { let c = 0; const w = (n, inL) => { if (!Array.isArray(n)) return; const here = inL || n[0] === 'loop'; if (here && n[0] === op) c++; for (const x of n) w(x, here) }; w(fn, false); return c }
   for (const fn of kept) if (Array.isArray(fn) && fn[0] === 'func') {
     is(count(fn, 'f64.load'), 0, `${fn[1]}: no load in the loop`)
     // (a store in the loop only where an arm leaves it: the write back of a return and of a branch out)
@@ -281,12 +500,74 @@ test('keep: on WAT, the head test ahead of the loop, a return, a branch out, a l
   // (the test ahead of the loop reads the memory, the one in the loop the local)
   const head = kept.find(n => Array.isArray(n) && n[1] === '$head'), text2 = JSON.stringify(head)
   ok(/"br_if","\$__kpb\d+",\["f64.ge",\["f64.load"/.test(text2), 'the test ahead of the loop reads the memory')
-  const make = (m) => new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports
   for (const [name, args, at, v] of [['head', [8, 5], 1, 7], ['head', [8, 5], 1, 0], ['head', [8, 0.5], 1, 0.25], ['leave', [64, 10], 8, 0], ['leave', [64, 1000], 8, 3],
     ['leave', [64, 0], 8, 99.5], ['only', [0, 0], 2, 5], ['only', [0, 9], 2, 5]]) {
-    const run = (m) => { const e = make(m), f = new Float64Array(e.m.buffer, 0, 32); f[at] = v; const r = e[name](...args); return [r, [...f]] }
-    is(run(kept), run(plain), `${name}(${args}) from ${v}`)
+    is(ran(kept, name, args, at, v), ran(plain, name, args, at, v), `${name}(${args}) from ${v}`)
   }
+})
+// How many of `op` stand in the loops of `fn`, and what `name` of module `m` answers and leaves in its memory from one double set.
+const count = (fn, op) => { let c = 0; const w = (n, inL) => { if (!Array.isArray(n)) return; const here = inL || n[0] === 'loop'; if (here && n[0] === op) c++; for (const x of n) w(x, here) }; w(fn, false); return c }
+const ran = (m, name, args, at, v) => { const e = new WebAssembly.Instance(new WebAssembly.Module(encodeWat(m))).exports, f = new Float64Array(e.m.buffer, 0, 32); f[at] = v; const r = e[name](...args); return [r, [...f]] }
+
+// An access through a temporary the loop writes once with an address it does not change (an
+// access's base, staged) is of that address where the write has run: kept, the temporary written
+// still where something else reads it. Not ahead of the write: a store's address read before its
+// value writes the temporary, a write in an arm, a temporary of two writes.
+test('keep: on WAT, an address through a temporary the loop writes once', () => {
+  const STEP = `(br_if $L (i32.lt_s (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $n)))`
+  const text = `(module (memory (export "m") 1)
+    (func $staged (export "staged") (param $p i32) (param $q i32) (param $n i32) (result i32) (local $i i32) (local $b i32) (local $s i32)
+      (loop $L
+        (f64.store (local.tee $b (local.get $p)) (f64.add (f64.load (local.get $b)) (f64.const 1.5)))
+        (f64.store offset=8 (local.get $b) (f64.add (f64.load offset=8 (local.get $b)) (f64.load (local.get $b))))
+        (local.set $s (i32.add (local.get $s) (local.get $b)))
+        ${STEP})
+      (i32.add (local.get $s) (local.get $b)))
+    (func $late (export "late") (param $p i32) (param $q i32) (param $n i32) (result i32) (local $i i32) (local $b i32)
+      (local.set $b (local.get $q))
+      (loop $L
+        (f64.store (local.get $b) (f64.add (f64.load (local.tee $b (local.get $p))) (f64.const 1)))
+        ${STEP})
+      (local.get $b))
+    (func $arm (export "arm") (param $p i32) (param $q i32) (param $n i32) (result i32) (local $i i32) (local $b i32)
+      (local.set $b (local.get $q))
+      (loop $L
+        (if (i32.and (local.get $i) (i32.const 1)) (then (local.set $b (local.get $p))))
+        (f64.store (local.get $b) (f64.add (f64.load (local.get $b)) (f64.const 1)))
+        ${STEP})
+      (local.get $b))
+    (func $two (export "two") (param $p i32) (param $q i32) (param $n i32) (result i32) (local $i i32) (local $b i32)
+      (loop $L
+        (local.set $b (local.get $p))
+        (f64.store (local.get $b) (f64.add (f64.load (local.get $b)) (f64.const 1)))
+        (local.set $b (local.get $q))
+        (f64.store (local.get $b) (f64.add (f64.load (local.get $b)) (f64.const 2)))
+        ${STEP})
+      (local.get $b))
+    (func $nest (export "nest") (param $q i32) (param $r i32) (param $n i32) (result i32) (local $i i32) (local $j i32) (local $p i32) (local $b i32)
+      (loop $O
+        (f64.store offset=8 (local.tee $p (local.get $q)) (f64.convert_i32_s (local.get $j)))
+        (local.set $i (i32.const 0))
+        (loop $L
+          (f64.store (local.get $p) (f64.add (f64.load (local.get $p)) (f64.const 1)))
+          (f64.store (local.tee $b (local.get $r)) (f64.convert_i32_s (local.get $i)))
+          ${STEP})
+        (f64.store offset=64 (i32.add (local.get $r) (i32.shl (local.get $j) (i32.const 3))) (f64.const 9))
+        (br_if $O (i32.lt_s (local.tee $j (i32.add (local.get $j) (i32.const 1))) (i32.const 3))))
+      (local.get $j)))`
+  const plain = parseWat(text), kept = parseWat(text)
+  const of = (m, name) => m.find(n => Array.isArray(n) && n[0] === 'func' && n[1] === name)
+  // (the nest's three locations are three objects' fields, as the emitter would mark them: the inner
+  // loop keeps two, what it reads of the first ahead of it reads $p, which the outer loop, keeping
+  // the third, still writes; a store of the first's field at an index holds it in the outer's memory)
+  const mark = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'f64.store' || n[0] === 'f64.load') n.mem = n[1] === 'offset=8' ? 'f1:0' : JSON.stringify(n[1]).includes('$r') ? 'f0:1' : 'f0:0'; n.forEach(mark) }
+  mark(of(kept, '$nest'))
+  for (const fn of kept) if (Array.isArray(fn) && fn[0] === 'func') keepLocations(fn)
+  for (const [name, is0] of [['$staged', true], ['$nest', true], ['$late', false], ['$arm', false], ['$two', false]])
+    is(count(of(kept, name), 'f64.store') < count(of(plain, name), 'f64.store'), is0, `${name}: ${is0 ? 'kept' : 'in memory'}`)
+  is([count(of(kept, '$staged'), 'f64.load'), count(of(kept, '$staged'), 'f64.store')], [0, 0], '$staged: no access in the loop')
+  for (const name of ['staged', 'late', 'arm', 'two', 'nest']) for (const n of [1, 2, 5]) for (const [at, v] of [[1, 7], [4, 0.5]])
+    is(ran(kept, name, [8, 32, n], at, v), ran(plain, name, [8, 32, n], at, v), `${name}(8, 32, ${n}) from ${v} at ${at}`)
 })
 
 // The address reader the pass asks (optimize/address.js): a box made of a pointer and its tag and read

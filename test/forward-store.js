@@ -38,9 +38,9 @@ const chain = `const out = [0, 0, 0], a = [1, 2, 3], b = [4, 5, 6]
 test('store forwarding: a chain through an out parameter reloads nothing and keeps only the last stores', () => {
   for (const optimize of levels(0, 2, 3)) agree(chain, 'f', [7], { optimize }, `the chain at ${optimize}`)
   if (belowOpt(2)) return
-  // (without sinkStores, which moves the round's last stores past the loop)
+  // (without sinkStores and keepLocations, which move the round's last stores past the loop,)
   // (and without the rounds, which hold each round's reads four times over)
-  const text = wat(chain, { optimize: { level: 3, sinkStores: false, unrollRounds: false } })
+  const text = wat(chain, { optimize: { level: 3, sinkStores: false, keepLocations: false, unrollRounds: false } })
   const body = funcWat(text, 'f$exp', 'f')
   let loops=0
   walk(parseWat(body),n=>{

@@ -830,7 +830,8 @@ const extract = (n) => {
   }
   return null
 }
-const narrow = (e, w) => [`i32.load${e.width === 1 ? 8 : 16}_${e.signed ? 's' : 'u'}`, ...(w[0] + e.at ? [`offset=${w[0] + e.at}`] : []), w[1]]
+// (bytes of the word's own: the narrow load reads the region `load`, the word's, is marked with)
+const narrow = (e, w, load) => carry(load, [`i32.load${e.width === 1 ? 8 : 16}_${e.signed ? 's' : 'u'}`, ...(w[0] + e.at ? [`offset=${w[0] + e.at}`] : []), w[1]])
 const same = (a, b) => a.width === b.width && a.signed === b.signed && a.at === b.at
 export function narrowByteLoads(fn) {
   if (!isArr(fn) || fn[0] !== 'func') return false
@@ -860,7 +861,7 @@ export function narrowByteLoads(fn) {
     if (types.get(name) !== 'i32' || defs.length !== 1 || !reads.length) continue
     const w = word(defs[0][2]), e = reads[0].e
     if (!w || !e || !reads.every(r => r.e && same(r.e, e))) continue
-    defs[0][2] = narrow(e, w)
+    defs[0][2] = narrow(e, w, defs[0][2])
     for (const r of reads) r.parent[r.idx] = r.e.x
     did = true
   }
@@ -868,7 +869,7 @@ export function narrowByteLoads(fn) {
   const visit = (n) => {
     if (!isArr(n)) return n
     const e = extract(n), w = e && word(e.x)
-    if (w) { did = true; const r = narrow(e, w); r[r.length - 1] = visit(r[r.length - 1]); return r }
+    if (w) { did = true; const r = narrow(e, w, e.x); r[r.length - 1] = visit(r[r.length - 1]); return r }
     for (let i = 1; i < n.length; i++) n[i] = visit(n[i])
     return n
   }

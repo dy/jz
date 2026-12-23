@@ -46,6 +46,7 @@ export function createActiveFunction({
     lenBoundOf: null,
     boxed: new Map(),
     cellTypes: null,
+    cellScope: null,     // what the marks of its cells name them within (ir/mem-alias.js markCell)
     flatObjects: null,
     fieldCaches: null,   // cse temp → the field read it holds (compile/cse-load.js); a push rebinds the field
     cacheGuards: null,   // `$temp` of a field cache → what its read does besides the load, kept where nothing reads the cache (emit-func.js dropUnreadFieldCaches)

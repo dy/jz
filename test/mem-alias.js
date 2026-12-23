@@ -1,15 +1,17 @@
 // What memory an access reaches (src/ir/mem-alias.js) and the passes that ask: a store
 // forgets only what it may overwrite (src/optimize/numbering.js).
-// The emitter marks an element access with its array's allocation cell and a field
-// access with its slot and the receiver's layouts; arrays of two cells, an array and
-// an object, and two fields at two slots or of two layouts never share bytes. Every
-// kernel answers what the host answers; what may be one memory keeps the round trip.
+// The emitter marks an element access with its array's allocation cell, a field access
+// with its slot and the receiver's layouts, a typed array's element as one, a variable
+// closures share with its name; arrays of two cells, an array and an object, two fields
+// at two slots or of two layouts, a buffer's bytes and any of these never share bytes.
+// Every kernel answers what the host answers; what may be one memory keeps the round trip.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { agree, funcWat, oracle, run, wat } from './util.js'
 import { marksMeet as mayAlias } from '../src/optimize/address.js'
-import { numberValues, STORED, LOAD_AT } from '../src/optimize/numbering.js'
+import { numberValues, STORED, LOAD_AT, narrowByteLoads } from '../src/optimize/numbering.js'
+import { fusedRewrite } from '../src/optimize/peephole.js'
 const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
 import { hoistInvariantLoop } from '../src/optimize/licm.js'
@@ -34,6 +36,15 @@ test('alias: the marks', () => {
   ok(mayAlias('e1@4', 'e1@4'), 'one literal index of one cell')
   ok(mayAlias('e1', 'e1@4') && mayAlias('e1@4', 'e1'), 'an index the emitter could not name may be any')
   ok(!mayAlias('e1@0', 'e2@0') && !mayAlias('e1@0', 'f0:3'), 'two cells, an object')
+  // a typed array's element: a byte of some buffer, which two views may share
+  ok(mayAlias('t', 't'), 'two typed arrays\' elements')
+  for (const other of ['e1', 'e1@0', 'f0:3,4', 'h', 'c0:x']) ok(!mayAlias('t', other) && !mayAlias(other, 't'), `a typed array's element and ${other}`)
+  // a variable closures share: a cell of its own, under a name of the function that reads it
+  ok(mayAlias('c0:x', 'c0:x') && !mayAlias('c0:x', 'c0:y'), 'two variables of one function')
+  ok(mayAlias('c0:x', 'c1:y') && mayAlias('c0:x', 'c1:x'), 'a name says nothing in another function')
+  for (const other of ['e1', 'f0:3', 'h']) ok(!mayAlias('c0:x', other) && !mayAlias(other, 'c0:x'), `a variable's cell and ${other}`)
+  ok(mayAlias('h', 'h'), 'two headers')
+  ok(mayAlias(undefined, 't') && mayAlias('c0:x', undefined), 'an unmarked access may reach either')
 })
 
 // A method writes an object's elements, the next one reads them back through another name
@@ -168,7 +179,7 @@ const FN = (body) => parseWat(`(func $f (param $a i32) (param $b i32) (result f6
 
 test('alias: forwarding keeps a load across a store the marks keep apart, and forgets it across one they do not', () => {
   const body = `(local.set $x (f64.load (local.get $a))) (f64.store (local.get $b) (f64.const 1)) (local.set $y (f64.load (local.get $a))) (f64.add (local.get $x) (local.get $y))`
-  for (const [store, kept] of [['e2', true], ['f0:3', true], ['e1', false], [undefined, false]]) {
+  for (const [store, kept] of [['e2', true], ['f0:3', true], ['t', true], ['c0:x', true], ['e1', false], [undefined, false]]) {
     const fn = FN(body), [l1, l2] = nodes(fn, 'f64.load'), [st] = nodes(fn, 'f64.store')
     l1.mem = l2.mem = 'e1'
     if (store) st.mem = store
@@ -196,12 +207,77 @@ test('alias: forwarding reads through a local one write copies from another', ()
 
 test('alias: a load is reused across a store the marks keep apart', () => {
   const body = `(local.set $x (f64.load (local.get $a))) (f64.store (local.get $b) (f64.const 1)) (local.set $y (f64.load (local.get $a))) (f64.add (local.get $x) (local.get $y))`
-  for (const [store, reused] of [['e2', true], ['f0:4', true], ['f1:4', false], [undefined, false]]) {
+  for (const [load, stores] of [
+    ['f1:4', [['e2', true], ['f0:4', true], ['t', true], ['c0:x', true], ['f1:4', false], [undefined, false]]],
+    ['t', [['f0:4', true], ['e2', true], ['h', true], ['c0:x', true], ['t', false], [undefined, false]]],
+    ['c0:x', [['c0:y', true], ['t', true], ['e2', true], ['c0:x', false], ['c1:y', false], [undefined, false]]],
+  ]) for (const [store, reused] of stores) {
     const fn = FN(body), [l1, l2] = nodes(fn, 'f64.load'), [st] = nodes(fn, 'f64.store')
-    l1.mem = l2.mem = 'f1:4'
+    l1.mem = l2.mem = load
     if (store) st.mem = store
     reuseLoads(fn)
-    is(count(fn, /"f64\.load"/g), reused ? 1 : 2, `a store marked ${store ?? 'nothing'} ${reused ? 'keeps' : 'forgets'} the load`)
+    is(count(fn, /"f64\.load"/g), reused ? 1 : 2, `a store marked ${store ?? 'nothing'} ${reused ? 'keeps' : 'forgets'} the load marked ${load}`)
+  }
+})
+
+// A pass that makes one access of several, or a narrower one of the same bytes, keeps the mark
+// they carry (optimize/address.js carry): byte stores of one word, byte reads joined into one, the
+// byte of a word load. Accesses of two marks are not joined.
+test('alias: a merged store, a joined read and a narrowed read keep the mark of what they replace', () => {
+  // (as the emitter writes them: numbers its constants)
+  const a = () => ['local.get', '$a'], b = () => ['local.get', '$b'], w = () => ['local.get', '$w']
+  const func = () => ['func', '$f', ['param', '$a', 'i32'], ['param', '$b', 'i32'], ['param', '$w', 'i32'], ['result', 'i32'],
+    ['i32.store8', a(), w()], ['i32.store8', 'offset=1', a(), ['i32.shr_u', w(), ['i32.const', 8]]],
+    ['i32.store', b(), ['i32.or', ['i32.load8_u', a()], ['i32.shl', ['i32.load8_u', 'offset=1', a()], ['i32.const', 8]]]],
+    ['i32.and', ['i32.shr_u', ['i32.load', 'offset=4', a()], ['i32.const', 8]], ['i32.const', 255]]]
+  for (const [second, joined] of [['t', true], ['e1', false], [undefined, false]]) {
+    const fn = func(), stores = nodes(fn, 'i32.store8'), reads = nodes(fn, 'i32.load8_u')
+    stores[0].mem = reads[0].mem = 't'
+    if (second) stores[1].mem = reads[1].mem = second
+    nodes(fn, 'i32.load')[0].mem = 't'
+    fusedRewrite(fn)
+    narrowByteLoads(fn)
+    const [store] = nodes(fn, 'i32.store16'), [read] = nodes(fn, 'i32.load16_u'), bytes = nodes(fn, 'i32.load8_u')
+    is([store?.mem, read?.mem], joined ? ['t', 't'] : [undefined, undefined], `accesses marked t and ${second ?? 'nothing'}: ${joined ? 'one of the mark' : 'two, as they were'}`)
+    is(nodes(fn, 'i32.store8').length, joined ? 0 : 2, 'the stores')
+    is(bytes[bytes.length - 1].mem, 't', 'the byte keeps its word load\'s mark')
+  }
+})
+
+// A field's load reused across a typed array's store, a typed array's element across a field's
+// store: an element is no field. Each a function of two call sites, so it stays one to count its
+// loads in. The last array views what the caller hands it: a buffer the first array has too.
+const REUSE = `class P { constructor(x, y) { this.x = x; this.y = y } }
+const ps = [new P(1, 2), new P(3, 4)]
+const t = new Float64Array(8), w = new Float64Array(t.buffer)
+const reuseT = (p, xs, k, v) => { const a = xs[k]; p.x = v; return a + xs[k] }
+const reuseF = (p, xs, k, v) => { const a = p.y; xs[k] = v; return a + p.y }
+export let rt = (j, k, v) => reuseT(ps[j & 1], t, k & 7, v) + reuseT(ps[1 - (j & 1)], w, k & 7, v)
+export let rf = (j, k, v) => reuseF(ps[j & 1], t, k & 7, v) + reuseF(ps[1 - (j & 1)], w, k & 7, v)
+export let state = () => ps[0].x * 1000 + ps[0].y * 100 + ps[1].x * 10 + ps[1].y + t[3] + w[3] * 7`
+const REUSE_CALLS = [['rt', 0, 3, 5], ['rf', 1, 3, 7], ['state'], ['rt', 1, 11, 2], ['rf', 0, 3, 4], ['state']]
+
+test('alias: a field\'s load reused across a typed array\'s store, an element across a field\'s', () => {
+  const answers = (x) => REUSE_CALLS.map(([f, ...a]) => x[f](...a))
+  const want = answers(oracle(REUSE))
+  for (const optimize of levels(0, 2, 3, 'speed')) is(answers(run(REUSE, { optimize })), want, `at ${optimize}`)
+  for (const optimize of levels('speed')) {
+    const text = wat(REUSE, { optimize }), loads = (name) => (funcWat(text, name).match(/f64\.load/g) || []).length
+    is(loads('reuseF'), 1, 'the field read once, the element stored between')
+    is(loads('reuseT'), 1, 'the element read once, the field stored between')
+  }
+})
+
+// Three arguments over what is no buffer copy it, as in JavaScript: the element written is no
+// slot of the object, no element of the array and no element of the other typed array.
+test('alias: a typed array of three arguments over an array or a typed array is a copy', () => {
+  const src = `const arr = [1, 2, 3, 4], ta = new Float64Array([5, 6, 7, 8])
+  const put = (xs, k, v) => { const a = arr[k]; xs[k] = v; return a + arr[k] }
+  export let f = (k, v) => { const c = new Float64Array(arr, 0, 2), d = new Float64Array(ta, 0, 2), e = new Float64Array(ta.buffer, 0, 2)
+    return [put(c, k & 1, v), put(d, k & 1, v), arr[0], ta[0], put(e, k & 1, v), c[0], d[0], ta[0], ta[1], c.length, d.length, e.length] }`
+  for (const [k, v] of [[0, 9], [1, 11]]) {
+    const want = [...oracle(src).f(k, v)]
+    for (const optimize of levels(0, 2, 3, 'speed')) is([...run(src, { optimize }).f(k, v)], want, `(${k}, ${v}) at ${optimize}`)
   }
 })
 

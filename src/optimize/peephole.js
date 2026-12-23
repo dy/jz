@@ -18,6 +18,7 @@ import { clearFlowRanges, tagFlowRanges } from './int-range.js'
 import { rewriteBy, immediate, WALK, HELPERS, LOADS } from './rules.js'
 import { IR_FULL, irSize } from '../growth.js'
 import { joinByteLoads } from './byte-reads.js'
+import { carry } from './address.js'
 import { TESTS, quietScalar } from './op-sets.js'
 import { foldRangeChecks, foldRangeUnions } from './range-tests.js'
 const TWO_63 = 2 ** 63
@@ -708,7 +709,8 @@ const wordByte = (value, width, k) => {
  *  AFTER_TRAP, optimize/rules.js): where a later byte lies past memory the bytes
  *  before it were written and the wide store writes none. A store jz emits
  *  addresses its object inside memory and does not trap (test/rules-population.js
- *  writes past either end of arrays at every level). */
+ *  writes past either end of arrays at every level). The wide store keeps the region
+ *  the stores are marked with (src/ir/mem-alias.js), and stores of two regions stay. */
 function mergeByteStores(list, start, reads) {
   for (let i = start; i < list.length; i++) {
     const first = storeStmt(list[i])
@@ -725,6 +727,7 @@ function mergeByteStores(list, start, reads) {
       if (!next || next.node[0] !== kind || (next.temp && fixed.has(next.temp))) break
       const a = addrKey(next.parts.addr)
       if (!a || a.key !== head.key || a.offset + next.parts.offset !== head.offset + first.parts.offset + run * width) break
+      if (next.node.mem !== first.node.mem) break
       const w = wordByte(next.parts.value, width, run)
       if (!w || !nodeEqual(w, word)) break
       run++
@@ -734,6 +737,7 @@ function mergeByteStores(list, start, reads) {
     const merged = [bytes === 2 ? 'i32.store16' : 'i32.store']
     if (first.parts.offset) merged.push(`offset=${first.parts.offset}`)
     merged.push(first.parts.addr, unmask(first.parts.value, mask))
+    carry(first.node, merged)
     // A temp read once was read by its store alone: its set goes with the store.
     const rest = []
     for (let k = 1; k < run; k++) { const s = list[i + k]; if (s[0] === 'block' && reads(s[1][1]) !== 1) rest.push(s[1]) }

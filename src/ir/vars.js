@@ -19,6 +19,7 @@ import { numericOnlyNames } from '../compile/analyze-scans.js'
 import { NUMBER } from '../summary/kind.js'
 import { temp, tempI32 } from './locals.js'
 import { asF64, asI32, toI32 } from './numeric.js'
+import { markCell } from './mem-alias.js'
 
 export function usesDynProps(vt) {
   return vt === VAL.ARRAY || vt === VAL.STRING || vt === VAL.CLOSURE
@@ -145,12 +146,12 @@ export function readVar(name) {
     // i32-narrowed cell (closure-capture narrowing — see analyzeFuncForEmit's
     // cellTypes): the cell stores a raw i32, load it directly.
     if (ctx.func.cellTypes?.has(name)) {
-      const node = typed(['i32.load', boxedAddr(name)], 'i32')
+      const node = typed(markCell(['i32.load', boxedAddr(name)], name), 'i32')
       // one holding an unsigned word (uint32Cells) widens as the uint32 local does
       if (repOf(name)?.unsigned) { node.unsigned = true; node.wrapSafe = true }
       return node
     }
-    return typed(['f64.load', boxedAddr(name)], 'f64')
+    return typed(markCell(['f64.load', boxedAddr(name)], name), 'f64')
   }
   if (isGlobal(name)) {
     // A module-level integer const (`const N = 16384`) is an immutable compile-time
@@ -273,14 +274,15 @@ export function writeVar(name, valIR, void_, source) {
     const st = i32Cell ? 'i32.store' : 'f64.store'
     const v = i32Cell ? asI32(valIR) : asF64(valIR)
     const saves = !i32Cell && capturedCellSave(name, valIR)
-    if (void_ && !saves) return typed(['block', [st, addr, v]], 'void')
+    const store = (value) => markCell([st, addr, value], name)
+    if (void_ && !saves) return typed(['block', store(v)], 'void')
     const t = i32Cell ? tempI32() : temp()
     const save = saves ? [cellSnap(ctx.func.boxed.get(name), ['local.get', `$${t}`])] : []
-    if (void_) return typed(['block', ['local.set', `$${t}`, v], ...save, [st, addr, ['local.get', `$${t}`]]], 'void')
+    if (void_) return typed(['block', ['local.set', `$${t}`, v], ...save, store(['local.get', `$${t}`])], 'void')
     return typed(['block', ['result', i32Cell ? 'i32' : 'f64'],
       ['local.set', `$${t}`, v],
       ...save,
-      [st, addr, ['local.get', `$${t}`]],
+      store(['local.get', `$${t}`]),
       ['local.get', `$${t}`]], i32Cell ? 'i32' : 'f64')
   }
   if (isGlobal(name)) {

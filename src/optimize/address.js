@@ -29,11 +29,12 @@
  *
  * What an access touches (`mayAlias`): the emitter's mark where it left one
  * (src/ir/mem-alias.js: an array's elements by allocation cell, an object's fields by slot
- * and layout); bytes, where two accesses have one sum but its constant (a slot's eight
- * bytes against a word four further); a header word against a payload store of a wide
- * type, which jz never writes a header with (HEADER_STORE_FREE);
- * buffers a reader proved apart (a root each, `r:…`, of `distinct`); two constant
- * addresses by their bytes. Anything else may touch anything.
+ * and layout, a typed array's elements, a header's word, the cell of a variable closures
+ * share); bytes, where two accesses have one sum but its constant (a slot's eight bytes
+ * against a word four further); a header word against a payload store of a wide type, which
+ * jz never writes a header with (HEADER_STORE_FREE); buffers a reader proved apart (a root
+ * each, `r:…`, of `distinct`); two constant addresses by their bytes. Anything else may
+ * touch anything.
  *
  * Where a function's buffers start (`roots`), read off its writes in one walk with the
  * compile's facts (`fn.distinctParams`, `fn.arrayParams`, the module bindings holding
@@ -380,7 +381,7 @@ export const markCount = (fn) => {
 export const carry = (from, to) => { if (isArr(from) && isArr(to) && from.mem != null) to.mem = from.mem; return to }
 
 const layoutsOf = (m) => m.slice(m.indexOf(':') + 1).split(',')
-/** Whether two marks (a node's `mem`) may name the same bytes. */
+/** Whether two marks (a node's `mem`) may name the same bytes: never two of two kinds, no two of which are one allocation's. */
 export const marksMeet = (a, b) => {
   if (a == null || b == null) return true
   if (a[0] !== b[0]) return false
@@ -390,6 +391,9 @@ export const marksMeet = (a, b) => {
     if ((ka < 0 ? a : a.slice(0, ka)) !== (kb < 0 ? b : b.slice(0, kb))) return false
     return ka < 0 || kb < 0 || a === b
   }
+  if (a === 't' || a === 'h') return true
+  // (two variables of one function: two cells)
+  if (a[0] === 'c') return a === b || a.slice(0, a.indexOf(':')) !== b.slice(0, b.indexOf(':'))
   if (a.slice(0, a.indexOf(':')) !== b.slice(0, b.indexOf(':'))) return false
   const lb = new Set(layoutsOf(b))
   return layoutsOf(a).some(s => lb.has(s))

@@ -20,6 +20,7 @@ import print from 'watr/print'
 import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef } from '../src/ir.js'
 import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
+import { markTyped, markHeader } from '../src/ir/mem-alias.js'
 import { strHashLiteral, durableLenLogIR } from './collection.js'
 import { hasDurableReset } from './collection/durable.js'
 import { valTypeOf } from '../src/kind.js'
@@ -1017,13 +1018,6 @@ export default (ctx) => {
         ['i32.const', 0], ['i32.const', DATA_VIEW_AUX]]], 'f64')
   }
 
-  // BigInt64Array(buffer) (bare form, legacy): coerce to same data, Float64Array-compatible storage.
-  ctx.core.emit['BigInt64Array'] = (bufExpr) => {
-    setLinkDemand('typedarray')
-    const va = asF64(emit(bufExpr))
-    return mkPtrIR(PTR.TYPED, typedAux('BigInt64Array'), ['call', '$__ptr_offset', ['i64.reinterpret_f64', va]])
-  }
-
   // .buffer — always aliased (zero-copy). BUFFER: passthrough.
   // Owned TYPED: retag as BUFFER at same offset — the byteLen header is shared.
   // TYPED view (incl. DataView): BUFFER at descriptor[8] (root parent data offset).
@@ -1738,16 +1732,18 @@ export default (ctx) => {
   // r is a resolveElem result (or {et,...} with optional flags). f16 rides the
   // u16 slot with a conversion kernel each way; clamped is a u8 with the
   // ToUint8Clamp store. Everything else keeps the exact historical opcodes.
+  // Each access carries the mark of an element's (src/ir/mem-alias.js).
+  const elem = (...access) => markTyped(access)
   const elemLoadIR = (r, off) => {
-    if (r.isBigInt) return ['f64.reinterpret_i64', ['i64.load', off]]
-    if (r.isF16) { inc('__f16_to_f64'); return ['call', '$__f16_to_f64', ['i32.load16_u', off]] }
-    if (r.et === 7) return ['f64.load', off]
-    if (r.et === 6) return ['f64.promote_f32', ['f32.load', off]]
-    return [(r.et & 1) ? 'f64.convert_i32_u' : 'f64.convert_i32_s', [LOAD[r.et], off]]
+    if (r.isBigInt) return ['f64.reinterpret_i64', elem('i64.load', off)]
+    if (r.isF16) { inc('__f16_to_f64'); return ['call', '$__f16_to_f64', elem('i32.load16_u', off)] }
+    if (r.et === 7) return elem('f64.load', off)
+    if (r.et === 6) return ['f64.promote_f32', elem('f32.load', off)]
+    return [(r.et & 1) ? 'f64.convert_i32_u' : 'f64.convert_i32_s', elem(LOAD[r.et], off)]
   }
   const elemStoreIR = (r, off, valF64) => {
-    if (r.isBigInt) return ['i64.store', off, ['i64.reinterpret_f64', valF64]]
-    if (r.isF16) { inc('__f64_to_f16'); return ['i32.store16', off, ['call', '$__f64_to_f16', valF64]] }
+    if (r.isBigInt) return elem('i64.store', off, ['i64.reinterpret_f64', valF64])
+    if (r.isF16) { inc('__f64_to_f16'); return elem('i32.store16', off, ['call', '$__f64_to_f16', valF64]) }
     // ToUint8Clamp (ES2026 §7.1.12) inline: the value clamped to [0, 255] and
     // rounded half to even is `f64.nearest`, whose saturating unsigned
     // truncation takes NaN to 0 as the clamp does; a word (an i32, an integer
@@ -1756,22 +1752,22 @@ export default (ctx) => {
     if (r.isClamped) {
       if (Array.isArray(valF64) && valF64[0] === 'f64.const' && typeof valF64[1] === 'number') {
         const v = valF64[1], f = Math.floor(v)
-        return ['i32.store8', off, ['i32.const', v !== v ? 0 : v <= 0 ? 0 : v >= 255 ? 255 : f + 0.5 < v ? f + 1 : v < f + 0.5 ? f : f % 2 === 0 ? f : f + 1]]
+        return elem('i32.store8', off, ['i32.const', v !== v ? 0 : v <= 0 ? 0 : v >= 255 ? 255 : f + 0.5 < v ? f + 1 : v < f + 0.5 ? f : f % 2 === 0 ? f : f + 1])
       }
       const word = i32Word(valF64)
       if (word) {
         const t = tempI32('clamp')
         // (the tee is the first read of the word: operands evaluate in order)
-        return ['i32.store8', off, ['select', ['i32.const', 0], ['select', ['i32.const', 255], ['local.tee', `$${t}`, word], ['i32.gt_s', ['local.get', `$${t}`], ['i32.const', 255]]], ['i32.lt_s', ['local.get', `$${t}`], ['i32.const', 0]]]]
+        return elem('i32.store8', off, ['select', ['i32.const', 0], ['select', ['i32.const', 255], ['local.tee', `$${t}`, word], ['i32.gt_s', ['local.get', `$${t}`], ['i32.const', 255]]], ['i32.lt_s', ['local.get', `$${t}`], ['i32.const', 0]]])
       }
-      return ['i32.store8', off, ['i32.trunc_sat_f64_u', ['f64.nearest', ['f64.min', ['f64.max', valF64, ['f64.const', 0]], ['f64.const', 255]]]]]
+      return elem('i32.store8', off, ['i32.trunc_sat_f64_u', ['f64.nearest', ['f64.min', ['f64.max', valF64, ['f64.const', 0]], ['f64.const', 255]]]])
     }
-    if (r.et === 7) return ['f64.store', off, valF64]
-    if (r.et === 6) return ['f32.store', off, ['f32.demote_f64', valF64]]
+    if (r.et === 7) return elem('f64.store', off, valF64)
+    if (r.et === 6) return elem('f32.store', off, ['f32.demote_f64', valF64])
     // Integer kinds: exact ES ToIntN — the old plain i32.trunc_f64_* trapped on
     // out-of-range values (`t.set([4e9])`, `.map` results). valF64 may be any
     // node (a user-callback call in .typed:map); the conversion evaluates it once.
-    return [STORE[r.et], off, toInt32(valF64)]
+    return elem(STORE[r.et], off, toInt32(valF64))
   }
 
   // Two element kinds store the same bytes for every element the source holds:
@@ -1860,11 +1856,11 @@ export default (ctx) => {
   // The byte length itself: the word, or where the program resizes buffers, a
   // view's as its buffer bounds it (`$__view_bytes`).
   const byteLenIR = (objIR, isView) => {
-    if (!rz() || isView === false) return ['i32.load', byteLenAddr(objIR, isView)]
+    if (!rz() || isView === false) return markHeader(['i32.load', byteLenAddr(objIR, isView)])
     inc('__view_bytes')
     return isView ? ['call', '$__view_bytes', typedBase(objIR)]
       : anyView(objIR, (base, view) => ['if', ['result', 'i32'], view(),
-        ['then', ['call', '$__view_bytes', base()]], ['else', ['i32.load', ['i32.sub', base(), ['i32.const', 8]]]]])
+        ['then', ['call', '$__view_bytes', base()]], ['else', markHeader(['i32.load', ['i32.sub', base(), ['i32.const', 8]]])]])
   }
 
   // A typed array's length where its element kind is known (resolveElem: a
@@ -2750,7 +2746,7 @@ export default (ctx) => {
     // consumer peels it back to the raw i32 exactly as for a plain read.
     const intElem = et <= 5 && !isBigInt && !r.isF16
     const value = post ? (intElem
-        ? [(et & 1) ? 'f64.convert_i32_u' : 'f64.convert_i32_s', ['block', ['result', 'i32'], ...post.pre, [LOAD[et], off]]]
+        ? [(et & 1) ? 'f64.convert_i32_u' : 'f64.convert_i32_s', ['block', ['result', 'i32'], ...post.pre, elem(LOAD[et], off)]]
         : ['block', ['result', 'f64'], ...post.pre, loadIR])
       : indexPre ? ['block', ['result', 'f64'], indexPre,
           ['if', ['result', 'f64'], indexValid, ['then', hitOf(loadIR)], ['else', undefExpr()]]]
@@ -3038,20 +3034,20 @@ export default (ctx) => {
         const take = [
           ['local.set', `$${vt}`, asF64(valIR)],
           ['local.set', `$${bits}`, ['call', '$__to_bigint_strict', ['i64.reinterpret_f64', get]]],
-          guard(['i64.store', off, ['i64.reinterpret_f64', ['local.get', `$${bits}`]]]),
+          guard(elem('i64.store', off, ['i64.reinterpret_f64', ['local.get', `$${bits}`]])),
         ]
         return typed(void_ ? ['block', ...pre, ...take]
           : ['block', ['result', 'f64'], ...pre, ...take, get], void_ ? 'void' : 'f64')
       }
       if (void_ && (ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(valIR)) return typed(['block', ...pre,
-        guard(['i64.store', off, readI64(val, asF64(valIR))])], 'void')
+        guard(elem('i64.store', off, readI64(val, asF64(valIR))))], 'void')
       const vt = temp('tw')
       return typed(void_ ? ['block', ...pre,
         ['local.set', `$${vt}`, asF64(valIR)],
-        guard(['i64.store', off, readI64(val, typed(['local.get', `$${vt}`], 'f64'))])]
+        guard(elem('i64.store', off, readI64(val, typed(['local.get', `$${vt}`], 'f64'))))]
         : ['block', ['result', 'f64'], ...pre,
         ['local.set', `$${vt}`, asF64(valIR)],
-        guard(['i64.store', off, readI64(val, typed(['local.get', `$${vt}`], 'f64'))]),
+        guard(elem('i64.store', off, readI64(val, typed(['local.get', `$${vt}`], 'f64')))),
         ['local.get', `$${vt}`]], void_ ? 'void' : 'f64')
     }
     if (et === 7) { // Float64Array
@@ -3067,11 +3063,11 @@ export default (ctx) => {
       if (void_) {
         const raw = rawFloat(stored)
         if ((ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(raw)) return typed(['block', ...pre,
-          guard(['f64.store', off, asF64(raw)])], 'void')
+          guard(elem('f64.store', off, asF64(raw)))], 'void')
         const vt = temp('tw')
         return typed(['block', ...pre,
           ['local.set', `$${vt}`, asF64(raw)],
-          guard(['f64.store', off, ['local.get', `$${vt}`]])], 'void')
+          guard(elem('f64.store', off, ['local.get', `$${vt}`]))], 'void')
       }
       const vt = temp('tw')
       const reread = typed(['local.get', `$${vt}`], 'f64')
@@ -3082,7 +3078,7 @@ export default (ctx) => {
       return typed(['block', ['result', 'f64'], ...pre,
         ['local.set', `$${vt}`, asF64(valIR)],
         ...(nt ? [['local.set', `$${nt}`, asF64(storeV)]] : []),
-        guard(['f64.store', off, nt ? ['local.get', `$${nt}`] : asF64(storeV)]),
+        guard(elem('f64.store', off, nt ? ['local.get', `$${nt}`] : asF64(storeV))),
         ['local.get', `$${vt}`]], 'f64')
     }
     if (et === 6) { // Float32Array
@@ -3093,11 +3089,11 @@ export default (ctx) => {
       if (void_) {
         const raw = rawFloat(stored)
         if ((ctx.transform.optFlags & OPTF.leanCheckedIdx) && pureStorable(raw)) return typed(['block', ...pre,
-          guard(['f32.store', off, ['f32.demote_f64', asF64(raw)]])], 'void')
+          guard(elem('f32.store', off, ['f32.demote_f64', asF64(raw)]))], 'void')
         const vt = temp('tw')
         return typed(['block', ...pre,
           ['local.set', `$${vt}`, asF64(raw)],
-          guard(['f32.store', off, ['f32.demote_f64', ['local.get', `$${vt}`]]])], 'void')
+          guard(elem('f32.store', off, ['f32.demote_f64', ['local.get', `$${vt}`]]))], 'void')
       }
       const vt = temp('tw')
       const reread = typed(['local.get', `$${vt}`], 'f64')
@@ -3108,7 +3104,7 @@ export default (ctx) => {
       return typed(['block', ['result', 'f64'], ...pre,
         ['local.set', `$${vt}`, asF64(valIR)],
         ...(nt ? [['local.set', `$${nt}`, asF64(storeV)]] : []),
-        guard(['f32.store', off, ['f32.demote_f64', nt ? ['local.get', `$${nt}`] : asF64(storeV)]]),
+        guard(elem('f32.store', off, ['f32.demote_f64', nt ? ['local.get', `$${nt}`] : asF64(storeV)])),
         ['local.get', `$${vt}`]], 'f64')
     }
     // Integer store: a value the integer ring holds stores its low bits, with no
@@ -3127,8 +3123,8 @@ export default (ctx) => {
       if (rmwCandidate && pureStorable(vi32))
         return typed(['block', ...pre, guard(['block',
           ['local.set', `$${rmwAddr}`, off],
-          ['local.set', `$${rmwValue}`, [LOAD[et], ['local.get', `$${rmwAddr}`]]],
-          [STORE[et], ['local.get', `$${rmwAddr}`], vi32]])], 'void')
+          ['local.set', `$${rmwValue}`, elem(LOAD[et], ['local.get', `$${rmwAddr}`])],
+          elem(STORE[et], ['local.get', `$${rmwAddr}`], vi32)])], 'void')
       // lean (-Os) widens "cheap" to any pure value (inline into the guard, no
       // temp); SPEED tiers keep the narrow form — the temp'd store is the shape
       // the SIMD widening/in-place recognizers pattern-match (battery-caught).
@@ -3137,13 +3133,13 @@ export default (ctx) => {
           ((vi32[0] === 'local.get' && typeof vi32[1] === 'string') ||
            (vi32[0] === 'i32.const' && (typeof vi32[1] === 'number' || typeof vi32[1] === 'string')))
       if (cheap && proven) return typed(pre.length
-        ? ['block', ...pre, [STORE[et], off, vi32]]
-        : [STORE[et], off, vi32], 'void')
-      if (cheap) return typed(['block', ...pre, guard([STORE[et], off, vi32])], 'void')
+        ? ['block', ...pre, elem(STORE[et], off, vi32)]
+        : elem(STORE[et], off, vi32), 'void')
+      if (cheap) return typed(['block', ...pre, guard(elem(STORE[et], off, vi32))], 'void')
       const v32 = tempI32('tw')
       return typed(['block', ...pre,
         ['local.set', `$${v32}`, vi32],
-        guard([STORE[et], off, ['local.get', `$${v32}`]])], 'void')
+        guard(elem(STORE[et], off, ['local.get', `$${v32}`]))], 'void')
     }
     // The conversion reads the value's temp, which knows no range; the value
     // itself may (an integer element's difference, a miss arm's NaN): within
@@ -3153,8 +3149,8 @@ export default (ctx) => {
     const number = numberOf(typed(['local.get', `$${vt}`], 'f64')), nt = number ? temp('twn') : null
     const i32val = toInt32(number ? ['local.get', `$${nt}`] : get)
     const take = [['local.set', `$${vt}`, asF64(valIR)], ...(number ? [['local.set', `$${nt}`, asF64(number)]] : [])]
-    return typed(void_ ? ['block', ...pre, ...take, guard([STORE[et], off, i32val])]
-      : ['block', ['result', 'f64'], ...pre, ...take, guard([STORE[et], off, i32val]), ['local.get', `$${vt}`]], void_ ? 'void' : 'f64')
+    return typed(void_ ? ['block', ...pre, ...take, guard(elem(STORE[et], off, i32val))]
+      : ['block', ['result', 'f64'], ...pre, ...take, guard(elem(STORE[et], off, i32val)), ['local.get', `$${vt}`]], void_ ? 'void' : 'f64')
   }
 
   // An Array's slot as the Number ToNumber makes of it, by what the summary

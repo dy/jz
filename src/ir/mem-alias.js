@@ -17,16 +17,22 @@
  *     object keeps one layout and its fields keep their slots for its life, so two
  *     fields share bytes only at one slot of one object: the same slot, and a layout
  *     both may have.
- *   - `h`: the length word of an array's header, read for `a.length`. A header is no
- *     element and no field, and jz writes one with a word store alone (the allocator's,
- *     a push's, a length's assignment), so a store of a wider type never changes it
- *     (optimize/address.js HEADER_STORE_FREE) wherever its address came from: a loop
- *     that stores Numbers into an array's cells reads the array's length once.
- * An array's elements and an object's fields are never one allocation. Every other
- * access stays unmarked and may touch anything: a header another way, a typed array's
- * buffer (its views may share it), a dictionary's table, a struct-inlined array's cells,
- * the runtime's own memory. A pass that rebuilds a marked node drops its mark,
- * which is the unmarked answer.
+ *   - `h`: the length word of an array's header or a typed array's, a view's own among them,
+ *     read for `a.length`. A header is no element and no field, and jz writes one with a word
+ *     store alone (the allocator's, a push's, a length's assignment), so a store of a wider
+ *     type never changes it (optimize/address.js HEADER_STORE_FREE) wherever its address came
+ *     from: a loop that stores Numbers into an array's cells reads the array's length once.
+ *   - `t`: an element of a typed array, a view of a buffer's bytes and of nothing else
+ *     (module/typedarray.js `$__ta_view`: any other source is copied). Two views may share
+ *     a buffer, so two such accesses may meet.
+ *   - `c<frame>:<name>`: the cell of a variable closures share (ir/vars.js boxedAddr), an
+ *     allocation of its own. Two variables of one function are two cells; a name says
+ *     nothing in another function, where the cell may have come under another.
+ * An array's elements, an object's fields, a buffer's bytes and a cell are never one
+ * allocation. Every other access stays unmarked and may touch anything: a header another
+ * way, a dictionary's table, a struct-inlined array's cells, the runtime's own memory. A
+ * pass that rebuilds a marked access carries its mark over (optimize/address.js `carry`); one
+ * dropped is the unmarked answer, and fails under JZ_DEBUG_INVARIANTS (optimize/driver.js).
  *
  * Whether two accesses may reach the same bytes is optimize/address.js's (`marksMeet`
  * over two marks, `mayAlias` over two accesses), which every memory pass asks.
@@ -54,6 +60,12 @@ const literalIndex = (at) => {
   const v = typeof at === 'number' ? at : isArr(at) && at[0] === 'i32.const' && at.length === 2 ? Number(at[1]) : NaN
   return Number.isInteger(v) && v >= 0 && v <= 0x7fffffff ? v : null
 }
+
+/** Mark `node`, a load or store of a typed array's element; returns `node`. */
+export const markTyped = (node) => { node.mem = 't'; return node }
+
+/** Mark `node`, a load or store of the cell of `name`, a variable closures share; returns `node`. */
+export const markCell = (node, name) => { node.mem = 'c' + (ctx.func.cellScope ??= ctx.transform.cellScopeId++) + ':' + name; return node }
 
 /** Mark `node`, the load of an array's length word; returns `node`. */
 export const markHeader = (node) => { if (isArr(node)) node.mem = 'h'; return node }

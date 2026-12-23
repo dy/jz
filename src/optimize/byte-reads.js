@@ -49,8 +49,9 @@ const teesOf = (n, out = []) => {
 }
 
 /** A read of one or two bytes: its bytes, its sign, and its address as a sum's key and a constant
- *  (`base`, the address expression's own; `at`, with the memarg's), or null. `env` holds the sums
- *  the chain's tees gave their names, and takes this address's. */
+ *  (`base`, the address expression's own; `at`, with the memarg's) and the region it is marked
+ *  with (src/ir/mem-alias.js), or null. `env` holds the sums the chain's tees gave their names, and
+ *  takes this address's. */
 const readOf = (n, env) => {
   if (!isByte(n)) return null
   const look = (g) => g[0] !== 'local.get' || !env.has(g[1]) ? undefined : env.get(g[1]) ? { sum: env.get(g[1]) } : null
@@ -58,7 +59,7 @@ const readOf = (n, env) => {
   if (!a || a.key == null) return null
   const tees = teesOf(a.addr)
   for (const tee of tees) env.set(tee[1], linear(tee[2], look))
-  return { width: BYTES[n[0]], signed: n[0].endsWith('_s'), key: a.key, base: a.at - a.off, at: a.at, addr: a.addr, tee: tees.length > 0 }
+  return { width: BYTES[n[0]], signed: n[0].endsWith('_s'), key: a.key, base: a.at - a.off, at: a.at, addr: a.addr, mem: n.mem, tee: tees.length > 0 }
 }
 /** `read` shifted `shift` bits into a word: a term of the join, or null. */
 const placed = (read, shift) => read && shift >= 0 && shift + 8 * read.width <= 32 &&
@@ -92,7 +93,7 @@ export function joinByteLoads(node) {
     again = false
     for (let i = 0; i < terms.length && !again; i++) for (let j = 0; j < terms.length && !again; j++) {
       const lo = found[i], hi = found[j]
-      if (i === j || !lo || !hi || lo.width !== hi.width || lo.key !== hi.key) continue
+      if (i === j || !lo || !hi || lo.width !== hi.width || lo.key !== hi.key || lo.mem !== hi.mem) continue
       if (hi.at !== lo.at + lo.width || hi.shift !== lo.shift + 8 * lo.width) continue
       const a = i < j ? i : j, b = i < j ? j : i, first = found[a]
       if (found[b].tee || lo.at < first.base) continue
@@ -102,8 +103,9 @@ export function joinByteLoads(node) {
       const wide = [lo.width === 1 ? 'i32.load16_u' : 'i32.load']
       if (lo.at > first.base) wide.push(`offset=${lo.at - first.base}`)
       wide.push(first.addr)
+      if (lo.mem != null) wide.mem = lo.mem
       terms[a] = lo.shift ? ['i32.shl', wide, ['i32.const', lo.shift]] : wide
-      found[a] = { width: lo.width * 2, signed: false, key: lo.key, base: first.base, at: lo.at, addr: first.addr, tee: first.tee, shift: lo.shift }
+      found[a] = { width: lo.width * 2, signed: false, key: lo.key, base: first.base, at: lo.at, addr: first.addr, mem: lo.mem, tee: first.tee, shift: lo.shift }
       terms.splice(b, 1)
       found.splice(b, 1)
       did = again = true
