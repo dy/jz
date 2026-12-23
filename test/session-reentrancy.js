@@ -513,7 +513,10 @@ const recordsLeftBy = async (A, B, opts) => {
   return records.filter(r => r.deref() !== undefined).length
 }
 
-test('session: a compile keeps no function record of the compile before it', async () => {
+// (each collects the whole heap twice a compile it asks about: past tst's five seconds in a process late in its
+// files, on a machine with as many of them as cores)
+const COLLECTS = { timeout: 60000 }
+test('session: a compile keeps no function record of the compile before it', COLLECTS, async () => {
   if (onKernel()) return
   // (emit/call.js kept whether each parameter grows in a module Map keyed by record, never
   // cleared; SPLICED has a helper to splice, so the inliner's run replaces what it holds)
@@ -522,7 +525,7 @@ export let g = (n) => { let s = 0; for (let i = 0; i < n; i++) s += dbl(i); retu
   is(await recordsLeftBy(GROWS, SPLICED, { optimize: 2 }), 0, 'none of GROWS\'s records after SPLICED compiles')
 })
 
-test('session: a compile that runs no inliner keeps no function record of the compile before it', async () => {
+test('session: a compile that runs no inliner keeps no function record of the compile before it', COLLECTS, async () => {
   if (onKernel()) return
   // (plan/inline.js kept its candidates' records and a summary view until a later run with
   // candidates replaced them)
