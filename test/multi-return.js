@@ -358,3 +358,25 @@ test('multi: a spliced tuple helper allocates nothing per iteration', () => {
   ok(loops.length && !/\(func \$svf\b/.test(text), 'the helper is spliced')
   ok(loops.every(l => !/call \$__alloc/.test(l)), 'no loop allocates')
 })
+
+// A tuple call unpacks its results into locals, one set a result, popped in turn. Results nobody reads leave drops, and
+// watr's vacuum took two side by side for a value and its drop (optimize/vacuum.js): over callers that read each
+// subset of two to five results, 337 wrong answers and invalid modules beside 3,174 answers.
+test('multi: a caller reads any of the results of a tuple call, whichever go unread', () => {
+  const NAMES = ['a', 'b', 'c', 'd'], VALUES = ['x + 1', 'y * 2', 'x - y', 'x * y']
+  for (const k of [3, 4]) {
+    const all = NAMES.slice(0, k), make = `const make = (x, y) => [${VALUES.slice(0, k).join(', ')}]`
+    const callers = []
+    for (let s = 0; s < 1 << k; s++) {
+      const read = all.filter((_, i) => s >> i & 1), sum = read.map((n, i) => `${n} * ${i + 2}`).join(' + ') || '1'
+      callers.push(`export const once${s} = (x, y) => { const [${all}] = make(x, y); return ${sum} }`,
+        `export const loop${s} = (x, y) => { let r = 0; for (let i = 0; i < 9; i++) { const [${all}] = make(x + i, y); r += ${sum} } return r }`,
+        `export const two${s} = (x, y) => { const [${all}] = make(x, y), t = make(y, x); return ${sum} + t[${s % k}] }`)
+    }
+    const src = `${make}\n${callers.join('\n')}`, host = oracle(src)
+    for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) {
+      const ex = run(src, { optimize })
+      for (const fn of Object.keys(host)) for (const [x, y] of [[3, 4], [0.5, -2]]) is(ex[fn](x, y), host[fn](x, y), `${k} results, ${fn}(${x}, ${y}) O${optimize}`)
+    }
+  }
+})
