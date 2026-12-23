@@ -25,8 +25,8 @@ export const summaryTypedCtor = (ctx, expr) => ctx.summary?.at(ctx.func.current)
 
 /** A name's typed constructor from the ambient fact channels, in priority order:
  *  the transient overlay (unless `overlay` is false), the function's typed-element
- *  map, its local rep, then — for a non-local, non-dynamically-written name — the
- *  module global's. */
+ *  map, its local rep, then — for a name of the module — the module global's, which
+ *  every write of the name agrees on. */
 export function typedStorageNameCtor(ctx, name, localNames, overlay = true) {
   if (overlay && ctx.func?.localTypedElemsOverlay?.has?.(name)) return ctx.func.localTypedElemsOverlay.get(name) ?? null
   if (ctx.func?.typedElem?.has?.(name)) return ctx.func.typedElem.get(name) ?? null
@@ -34,8 +34,7 @@ export function typedStorageNameCtor(ctx, name, localNames, overlay = true) {
   if (localRep?.typedCtor) return localRep.typedCtor
   const isLocal = localNames?.has?.(name) || ctx.func?.locals?.has?.(name) ||
     ctx.func?.current?.params?.some?.(p => p?.name === name)
-  return !isLocal && !ctx.types?.dynWriteVars?.has?.(name)
-    ? ctx.scope?.globalTypedElem?.get?.(name) ?? null : null
+  return isLocal ? null : ctx.scope?.globalTypedElem?.get?.(name) ?? null
 }
 
 export function typedStorageFactFromName(ctx, expr, resolveName) {

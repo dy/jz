@@ -66,7 +66,7 @@ const FACT_KEYS = new Set([
   'computedCallSites', 'memberCallSites', 'memberDispatchSites', 'memberValueReads',
   'maxDef', 'maxCall', 'maxRestSlots', 'hasRest', 'hasSpread', 'paramReps', 'hasSchemaLiterals',
   'hasBigint', 'hasThrow', 'writtenProps', 'literalWriteKeys', 'arrResized',
-  'nameEscapes', 'typedRedefs', 'literalObjectVars', 'programIndex',
+  'nameEscapes', 'literalObjectVars', 'programIndex',
 ])
 
 /** Read-only view of a `paramReps`-shaped `Map<funcName, Map<paramIdx, rep>>`

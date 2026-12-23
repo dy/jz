@@ -2453,15 +2453,8 @@ export default (ctx) => {
   // complement of the speed tier's loop hoists (drained by collectParamInits,
   // the probeHoist mechanism). Non-params (mid-body inits) and reassigned
   // names keep the inline header load.
-  const staticTypedLen = (arr) => {
-    if (typeof arr !== 'string') return null
-    // globalTypedLen originates at the declaration. A mutable module global may
-    // later receive a same-ctor array of another length inside any function;
-    // until an all-writers length lattice proves otherwise, never substitute
-    // its declaration length into a guard.
-    if (ctx.scope?.globals?.get(arr)?.mut && !ctx.func.locals?.has(arr)) return null
-    return ctx.func.typedLen?.get(arr) ?? ctx.scope?.globalTypedLen?.get(arr) ?? heldElemLen(arr)
-  }
+  const staticTypedLen = (arr) => typeof arr !== 'string' ? null
+    : ctx.func.typedLen?.get(arr) ?? ctx.scope?.globalTypedLen?.get(arr) ?? heldElemLen(arr)
   const leanLen = (arr, et, isView) => {
     const staticLen = staticTypedLen(arr)
     if (staticLen != null) return ['i32.const', staticLen]

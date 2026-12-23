@@ -195,6 +195,8 @@ export const moduleGlobalKinds = (summary) => {
       const ctor = paramOf(k) !== UNKNOWN ? ctorFromElemAux(paramOf(k)) : null
       if (ctor) (ctx.scope.globalTypedElem ||= new Map()).set(name, ctor)
       else ctx.scope.globalTypedElem?.delete(name)
+      // (the declaration's length is the name's where nothing writes the name again)
+      if (!ctx.scope.consts?.has(name) && summary.typedLenOf(name) == null) ctx.scope.globalTypedLen?.delete(name)
     }
     if (vt === VAL.OBJECT && ctx.scope.consts?.has(name) && !ctx.schema.vars.has(name) && !ctx.schema.poisoned?.has(name)) {
       const sid = summary.sidOf(name)

@@ -1,7 +1,8 @@
 // A module's own statements read a name its functions write: what the declaration says of the name (its range,
 // its sign, its constructor, its one regular expression) is no fact of it past a call that runs one of them
 // (src/compile/active-function.js `writtenElsewhere`). Each value a function writes, each way it is called,
-// each way the module reads the name, against Node.
+// each way the module reads the name, against Node. A function that writes the name reads it so too: what its own
+// write gives is no fact of what the name held before (src/compile/analyze/trackers.js).
 import test from 'tst'
 import { population, sampled } from './_population.js'
 
@@ -80,10 +81,44 @@ for (const [list, write] of [[VALUES, (next) => `s = ${next}`], [KEPT, (next) =>
   for (let t = 0; t < 4; t++) others.push(make(first, first, write(next), ways[(v * 5 + k + t * 3) % ways.length], read, places[(v + k + t) % places.length]))
 }))
 
+// A function that writes the name and reads it, before and after.
+const WITHIN = {
+  'in its loop': (W, read) => `let r = ''; for (let k = 0; k < 3; k++) { r += ${read} + ';'; if (k === 1) { ${W} } } return r`,
+  'past an arm': (W, read) => `let r = ''; if (n > 1) { ${W} } r += ${read}; return r`,
+  'on either side of a call': (W, read) => `let r = '' + ${read}; if (n > 1) { ${W}; note(1) } r += ${read}; return r`,
+}
+const within = [], places2 = Object.keys(WITHIN)
+const reads = [...Object.entries(NUMBERS).flatMap(([name, [first, next]]) => Object.values(NUMBER_READS).map((read) => [name, first, `s = ${next}`, read])),
+  ...VALUES.flatMap(([first, next, reads]) => reads.map((read) => [first, first, `s = ${next}`, read])), ...KEPT.flatMap(([first, next, reads]) => reads.map((read) => [first, first, next, read]))]
+reads.forEach(([name, first, W, read], v) => { for (let t = 0; t < 2; t++) {
+  const place = places2[(v + t) % places2.length]
+  within.push({ name: `${name}, written by the function that reads it ${place}: ${read}`, args: [[1], [2], [1], [3]], src: `${HEAD}; let s = ${first}; export const f = (n) => { ${WITHIN[place](W, inline(read))} }; export const g = () => notes.length` })
+} })
+
 const OWN = ['bytes', 'list', 'notes', 'note', 's', 'g', 'h', 'o', 'A', 'r'], AT = { own: OWN, chunk: 40 }
 const all = [...numbers, ...others]
 test(sampled('a module\'s statements read the names its functions write: as Node'), () => {
   population('names functions write', all, { configs: [2], ...AT })
   population('names functions write, the speed tier', all.filter((_, i) => i % 2 === 1), { configs: ['speed'], ...AT })
   population('names functions write, level 0 and the size tier', all.filter((_, i) => i % 3 === 1), { configs: [0, 'size'], ...AT })
+})
+test(sampled('a function reads the module\'s name it writes: as Node'), () => {
+  population('names a function writes', within, { configs: [2], ...AT })
+  population('names a function writes, the other levels', within.filter((_, i) => i % 3 === 1), { configs: [0, 'size', 'speed'], ...AT })
+})
+
+// An array of the module's that a function replaces with a shorter one (`pre`, from the third call on): an index
+// inside the first one's length may be past the second's.
+const READERS = {
+  'a read': 'return s[i & 7]', 'a binding': 'const a = s[i & 7]; return a', 'a binding, then a store': 'const a = s[i & 7]; s[i + 2 & 7] = a + 1; return a',
+  'a helper': 'return at(i & 7)', 'a helper\'s binding': 'const v = at(i & 7); return v === undefined ? -1 : v + 1', 'a loop': 'let n = 0; for (let k = 0; k < 8; k++) n += s[k] === undefined ? 1000 : s[k]; return n',
+  'a loop up to its length': 'let n = 0; for (let k = 0; k < s.length; k++) n += s[k] + 1; return n', 'a sum': 'return s[i & 3] + s[i & 1]', 'a word': 'return s[i & 7] | 0',
+}
+const replaced = []
+for (const type of ['Int16Array', 'Uint8Array', 'Int32Array', 'Float64Array']) for (const [name, body] of Object.entries(READERS)) for (const [how, cut] of [['a function', '{ s = new T(2); s[0] = 9 }'], ['a call', '{ s = make(2); s[0] = 9 }']])
+  replaced.push({ name: `${type}, replaced by ${how}, ${name}`, args: [[1], [5], [10], [11], [13], [2], [7]],
+    src: `const make = (n) => new ${type}(n); let s = new ${type}(8); s[1] = 25; s[5] = 7; const cut = () => ${cut.replace('T', type)}; const at = (p) => s[p]; export const pre = (i) => { if (i > 9) cut() }; export const f = (i) => { ${body} }` })
+test(sampled('an array of the module\'s that a function replaces with a shorter one: as Node'), () => {
+  population('a replaced array', replaced, { configs: [2, 'speed'], own: ['make', 's', 'cut', 'at'], chunk: 24 })
+  population('a replaced array, level 0 and the size tier', replaced.filter((_, i) => i % 2 === 0), { configs: [0, 'size'], own: ['make', 's', 'cut', 'at'], chunk: 24 })
 })
