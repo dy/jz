@@ -1296,7 +1296,7 @@ test('classes: with, an array\'s short of an argument and a class\'s own', () =>
 // factory and added every member at run time: 22 to 35 times Node's time on a
 // kernel of two classes, where the declarations took 2 to 3 (jzify/transform.js
 // classBinding, jzify/hoist-vars.js, jzify/classes.js resolveClass). An expression
-// with a name of its own takes its binding's (jzify/rename.js).
+// with a name of its own takes its binding's (src/prepare/rename.js).
 const BOUND_CLASSES = {
   'const, derived by const': `const B = class { constructor(a) { this.a = a } get() { return this.a } }\nconst D = class extends B { get() { return super.get() + 2 } }\nexport let t0 = (x) => new D(x).get()`,
   'var, derived by var': `var B = class { constructor(a) { this.a = a } get() { return this.a } }\nvar D = class extends B { get() { return super.get() + 2 } }\nexport let t0 = (x) => new D(x).get()`,

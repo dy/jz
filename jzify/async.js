@@ -28,7 +28,7 @@
 
 import { FN_BOUNDARY_OPS, isAccessor, suspendsIn, probe, closingLoop, labeled, bindTo, genMark, K_PARAM } from './generators.js'
 import { usesArguments } from './arguments.js'
-import { usesThis } from './rename.js'
+import { usesThis } from '../src/prepare/rename.js'
 import { ASSIGN_OPS, extractParams, withLoc, collectParamName } from '../src/ast.js'
 
 const DECLS = new Set(['let', 'const', 'var', 'using', 'await using'])

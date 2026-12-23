@@ -11,7 +11,7 @@ import { extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
 import { isAccessor } from './generators.js'
-import { occurs, usesThis, renameThis } from './rename.js'
+import { occurs, usesThis, renameThis } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
 

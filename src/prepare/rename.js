@@ -1,9 +1,9 @@
 /**
  * Renaming a name through a tree.
- * @module jzify/rename
+ * @module prepare/rename
  */
 
-import { withLoc, collectParamNames, extractParams, MUTATE_OPS } from '../src/ast.js'
+import { withLoc, collectParamNames, extractParams, MUTATE_OPS } from '../ast.js'
 
 // Every occurrence of a name as an identifier takes its new name: what binds it
 // (a declaration, a parameter, a function's or a class's own name) and what

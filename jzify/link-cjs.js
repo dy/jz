@@ -30,7 +30,7 @@
 
 import { bindingOf, moduleStmts, nodeEqual, literalString, withLoc, collectParamNames, MUTATE_OPS } from '../src/ast.js'
 import { warn } from '../src/ctx.js'
-import { rename, occurs, free, spells, binds } from './rename.js'
+import { rename, occurs, free, spells, binds } from '../src/prepare/rename.js'
 import { readUndefined } from './hoist-vars.js'
 
 const LIT0 = [, 0]

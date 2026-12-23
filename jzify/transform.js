@@ -13,7 +13,7 @@ import { TYPED_ELEM_NAMES, PTR } from '../layout.js'
 import { hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
 import { isResourceDecl, resourceSteps } from './using.js'
-import { rename, spells } from './rename.js'
+import { rename, spells } from '../src/prepare/rename.js'
 
 const TYPED_ARRAYS = new Set(['Float64Array','Float32Array','Float16Array','Int32Array','Uint32Array',
   'Int16Array','Uint16Array','Int8Array','Uint8Array','Uint8ClampedArray',

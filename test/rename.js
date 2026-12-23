@@ -1,4 +1,4 @@
-// A name renamed through a tree (jzify/rename.js): every identifier of it, in every scope
+// A name renamed through a tree (src/prepare/rename.js): every identifier of it, in every scope
 // alike, and nothing that only spells it (a property, a key, a label, an accessor's or a
 // field's name, a literal, a regex); a shorthand property is its key and a reference.
 // `free` asks whether a tree reads a binding of the name from outside it; `occurs` counts
@@ -7,7 +7,7 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { levels, onKernel } from './_matrix.js'
 import { parse } from '../src/parse.js'
-import { rename, free, occurs, spells } from '../jzify/rename.js'
+import { rename, free, occurs, spells } from '../src/prepare/rename.js'
 import { oracle } from './util.js'
 import { compileInternal } from '../src/compiler.js'
 import jzify from '../jzify/index.js'
