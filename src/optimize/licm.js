@@ -313,10 +313,11 @@ const placesOf = (fn, bodyStart, distinct, defs, { presentTypedGlobals, typedGlo
   // whose write may not have run.
   const arrayOf = key => {
     let sure = true, at = 0
-    for (; key.startsWith('p:', at) || key[at] === '~'; at += key[at] === '~' ? 1 : 2) if (key[at] === '~') sure = false
+    const tagged = (c) => key[at] === c && key[at + 1] === ':'
+    for (; tagged('p') || key[at] === '~'; at += key[at] === '~' ? 1 : 2) if (key[at] === '~') sure = false
     const name = key.slice(at + 2)
-    if (key.startsWith('g:', at)) return distinct?.has(`global ${name}`) ? { sure: sure && !!made?.has(name), bytes: typedGlobalBytes?.get(name) } : null
-    if (!key.startsWith('l:', at) || (written ??= writtenLocals(fn)).has(name)) return null
+    if (tagged('g')) return distinct?.has(`global ${name}`) ? { sure: sure && !!made?.has(name), bytes: typedGlobalBytes?.get(name) } : null
+    if (!tagged('l') || (written ??= writtenLocals(fn)).has(name)) return null
     return extents?.has(name) ? { sure, bytes: extents.get(name) } : distinct?.has(name) ? { sure: false } : null
   }
   const copies = new Map()
