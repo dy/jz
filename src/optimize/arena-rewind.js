@@ -1114,8 +1114,10 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // one. A callee that is a frame leaves only what an escape kept, written into memory older
   // than its own mark: in a caller that has made nothing yet that is older than the caller's
   // too, and nothing the caller could free (one asked for its result's age leaves what it made
-  // to its caller, and is such a place).
-  const leavesMade = (c) => info.get(c)?.allocs === true && !(rewound.has(c) && !asked.has(c) && !numberResult.has(c))
+  // to its caller, and is such a place; one with no place of its own, `placeless` below, makes
+  // nothing to leave).
+  const placeless = new Set()
+  const leavesMade = (c) => info.get(c)?.allocs === true && !placeless.has(c) && !(rewound.has(c) && !asked.has(c) && !numberResult.has(c))
   let tableMakes = null
   const makesAt = (rec, id) => {
     const op = T.op[id]
@@ -1199,8 +1201,9 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // among them (PROG) and whether a handler stands around it (INSIDE); null where the function
   // holds a protocol of its own, or a place no parent is known of.
   const PROG = 1, INSIDE = 2
+  const holdsProtocol = (rec) => rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)
   const placed = (rec) => {
-    if (rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)) return null
+    if (holdsProtocol(rec)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
     const stmts = new Map(), arms = new Map()
@@ -1223,6 +1226,27 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     })
     return known && stmts.size > 0 ? stmts : null
   }
+  // A frame with no place makes nothing of its own on any call, and gives nothing back on any:
+  // a callee that is a frame leaves something only where an escape lowered the flag below its
+  // mark, and the first to do so in a call began at this frame's mark, so the flag stands below
+  // this frame's too. It takes no frame, and its call is no place of a caller's whatever is
+  // asked of its result (what it returns it did not make); a frame whose only places were such
+  // calls is one too. The host's own keep theirs (the host releases by it), as does a function
+  // holding a protocol of its own, left as it was.
+  phase(() => {
+    const open = frames.filter(fr => !exported.has(fr.name) && !hosted.has(fr.name) && !holdsProtocol(fr.rec))
+    for (let grew = true; grew;) {
+      grew = false
+      for (const fr of open) {
+        if (placeless.has(fr.name)) continue
+        let has = false
+        eachBody(fr.f, (id) => { if (has) return false; if (makesAt(fr.rec, id) || notesAhead(id)) has = true })
+        if (has) continue
+        placeless.add(fr.name); tableMakes = null; grew = true
+        report?.(fr.name, 'no place: what it calls gives back all it made')
+      }
+    }
+  })
   // The frame's state at an instruction: not reached, not entered (0), entered on some paths
   // (1), entered with the runtime's places alone passed (2), entered with one of the program's
   // passed (3).
@@ -1260,6 +1284,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     return { at: body[k - 1], run: body.slice(k) }
   }
   phase(() => { for (const frame of frames) {
+    if (placeless.has(frame.name)) continue
     const f = frame.f, name = frame.name, rec = frame.rec, types = frame.types, resultType = frame.resultType, cond = frame.cond, bump = frame.bump, tails = frame.tails
     const declared = new Set()
     for (let c = T.next[T.a[f]]; c !== NONE; c = T.next[c]) if (T.op[c] === LOCAL) declared.add(text(T.a[c]))

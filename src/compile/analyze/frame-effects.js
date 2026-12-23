@@ -1235,19 +1235,70 @@ function returnsMade(body) {
   if (!isBlockBody(body)) return freshInit(body)
   const stmts = isArr(body[1]) && body[1][0] === ';' ? body[1] : body
   if (stmts[stmts.length - 1]?.[0] !== 'return') return false
-  const once = new Set(), written = new Set(), decls = new Set()
+  const { bound, written } = bindingsOf(body)
+  return returnExprs(body).every(e => freshInit(e) || (isName(e) && freshInit(bound.get(e)) && !written.has(e)))
+}
+
+// A body's locals declared with an initializer (the name's first: name → initializer), and every
+// name written otherwise: assigned, declared again, declared with none or by a pattern.
+function bindingsOf(body) {
+  const bound = new Map(), written = new Set(), decls = new Set()
   const write = (t) => { if (isName(t)) written.add(t); else for (const nm of patternNames(t)) written.add(nm) }
   walkAst(body, { enter: n => {
     if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) {
       const d = n[i]
       decls.add(d)
-      if (isArr(d) && d[0] === '=' && isName(d[1]) && freshInit(d[2]) && !once.has(d[1])) once.add(d[1])
+      if (isArr(d) && d[0] === '=' && isName(d[1]) && !bound.has(d[1])) bound.set(d[1], d[2])
       else if (isArr(d) && d[0] === '=') write(d[1])
       else write(d)
     }
     else if ((ASSIGN_OPS.has(n[0]) || n[0] === '++' || n[0] === '--') && !decls.has(n)) write(n[1])
   } })
-  return returnExprs(body).every(e => freshInit(e) || (isName(e) && once.has(e) && !written.has(e)))
+  return { bound, written }
+}
+
+// Whether every return hands back what the function found: a parameter never written and of
+// no default, a slot or an element read through one, a local bound once to such a read, or
+// what names no heap storage. What a found value names is older than the frame, or was stored
+// into memory reached from what is: an escape the flag holds, and the frame keeps by it. Such
+// a frame asks nothing of its result (compile/index.js), so a caller's call of it is no place
+// of the caller's (optimize/arena-rewind.js leavesMade). Not a value that may be a BigInt: one
+// carried unboxed is boxed where it is returned, which makes it there.
+function returnsFound(body, params, defaults, view) {
+  if (!view) return false
+  const rets = isBlockBody(body) ? returnExprs(body) : [body]
+  if (rets.length === 0) return false
+  let names = null   // (read off the body the first time a name is asked)
+  // A read that loads what its receiver holds: a slot each layout of the receiver declares (the
+  // summary lists them: an object's), under a name no class has an accessor of (a derived
+  // class's stands over its base's slot); an array's element, the one a number names. A method
+  // read as a value is a closure made there, as are a string's character, a typed array's
+  // buffer and what a key of another kind may name.
+  const tag = (e) => { try { const k = view.kindOfExpr(e); return k == null ? K.NONE : tagOf(k) } catch { return K.NONE } }
+  const loads = (e) => e[0] === '.' ? fixedSlot(view, e[1], e[2]) && !ctx.transform?.accessorNames?.has(e[2])
+    : tag(e[1]) === K.ARRAY && tag(e[2]) === K.NUMBER
+  const proving = new Set()
+  const found = (e) => {
+    if (isName(e)) {
+      if (e === 'this') return true
+      names ??= bindingsOf(body)
+      if (names.written.has(e)) return false
+      if (params.has(e)) return defaults?.[e] === undefined
+      if (!names.bound.has(e) || proving.has(e)) return false
+      proving.add(e)
+      const ok = found(names.bound.get(e))
+      proving.delete(e)
+      return ok
+    }
+    if (!isArr(e)) return false
+    if (holdsNone(e)) return true
+    const op = e[0]
+    if ((op === '.' || op === '[]') && e.length === 3) return found(e[1]) && loads(e)
+    if (op === '?:') return found(e[2]) && found(e[3])
+    if (op === '||' || op === '&&' || op === '??') return found(e[1]) && found(e[2])
+    return false
+  }
+  return rets.every(e => found(e) && !mayBeBigint(view, e))
 }
 
 function frameEffectsOf(func, loops) {
@@ -1266,6 +1317,7 @@ function frameEffectsOf(func, loops) {
   // it, though the census counts no site there: the frame restores nothing.
   if (SCRATCH.has(func.name) && !out.keeps) { out.keeps = true; out.keepsWhy = 'lends what it made to a record' }
   out.madeResult = returnsMade(body)
+  out.foundResult = !func.rest && returnsFound(body, params, func.defaults, view)
   // a loop's scope declares nothing of the function's: its parameters are
   // outer storage there (a block kept in one outlives the iteration);
   // `iteration` the same census judged by the escape flag, as a frame's is
@@ -1388,7 +1440,7 @@ export function transitiveFrameEffects(funcs, roots = null, loops = true) {
   const nodes = [...own, ...closureOwn]
   const facts = new Map()
   for (const [name, o] of nodes) facts.set(name, { writesOuter: o.writesOuter, arenaUnsafe: o.arenaUnsafe, keeps: o.keeps, flagged: o.flagged, unsited: o.unsited, callsUnknown: o.callsUnknown, runsAccessor: o.runsAccessor, allocates: o.allocates,
-    why: o.why, keepsWhy: o.keepsWhy, siteWhy: o.siteWhy, callees: o.callees, loops: new Set(), allocLoops: new Set(), releaseLoops: new Set(), releaseAfterTest: new Set(), freshObjects: o.freshObjects ?? null, madeResult: o.madeResult === true })
+    why: o.why, keepsWhy: o.keepsWhy, siteWhy: o.siteWhy, callees: o.callees, loops: new Set(), allocLoops: new Set(), releaseLoops: new Set(), releaseAfterTest: new Set(), freshObjects: o.freshObjects ?? null, madeResult: o.madeResult === true, foundResult: o.foundResult === true })
   const spell = (c) => typeof c === 'number' ? 'closure' + c : c
   // The arena facts of a callee (a function by name, a closure by its key),
   // `every`: reached on every call of the caller. A host's function is

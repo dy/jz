@@ -2454,3 +2454,160 @@ test('arena rewind on the tape: where a conditional frame enters', () => {
     is(entry(run(body, { optimize: { rewindGuard: false } })), 'top', `${what}, at the size tier`)
   }
 })
+
+test('arena rewind on the tape: a frame with no place of its own takes none', () => {
+  const c = ['local.get', '$c'], call = (name) => ['call', name, c]
+  // `E`, an escape in an arm: what makes each of these frames one that restores by the flag
+  const E = ['if', c, ['then', ['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c]]]
+  const fn = (name, ...body) => ['func', name, ['param', '$c', 'i32'], ['result', 'i32'], ...body]
+  const FUNCS = {
+    $overRelay: [['drop', call('$relay')], c],       // what it calls is asked, and has no place: written before its callee
+    $leaf: [E, ['drop', alloc], c],                   // makes, and gives back
+    $asks: [E, ['drop', alloc], c],                   // asked: leaves what it made where its result names it
+    $through: [['drop', call('$leaf')], c],           // calls a frame that gives back
+    $above: [['drop', call('$through')], ['drop', call('$leaf')], c],
+    $round: [['if', c, ['then', ['drop', ['call', '$round', ['i32.sub', c, ['i32.const', 1]]]], ['drop', call('$leaf')]]], c],   // itself, and the frame
+    $overAsked: [['drop', call('$asks')], c],         // a place: the callee leaves what its result names
+    $relay: [['drop', call('$leaf')], c],             // asked, with nothing made to name
+    $noted: [['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c], ['drop', call('$leaf')], c],   // told of a value ahead of it
+    $direct: [['drop', call('$leaf')], ['drop', alloc], c],
+    $byTable: [['drop', ['call_indirect', ['param', 'i32'], ['result', 'i32'], c, ['i32.const', 0]]], c],   // the table holds a function that leaves what it made
+    $shown: [['drop', call('$leaf')], c],             // the host's: it releases by the frame
+    $looped: [['drop', ['call', '$__iter_take', ['i32.const', 0]]], ['drop', call('$leaf')], ['call', '$__iter_leave', ['i32.const', 0]], c],   // a released loop's protocol
+    $bare: [['drop', alloc], c],                      // no frame, in the table
+  }
+  const run = (names, table, opts = {}) => {
+    const frames = names.filter(n => n !== '$bare'), why = new Map()
+    const m = ['module', HEAP,
+      ['global', '$__esc', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__base', ['mut', 'i32'], ['i32.const', -1]],
+      ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
+      ['table', '$t', 2, 'funcref'], ['elem', ['i32.const', 0], 'func', ...table],
+      ['func', '$__iter_take', ['param', '$mark', 'i32'], ['result', 'i32'], ['local.get', '$mark']], ['func', '$__iter_leave', ['param', '$held', 'i32']],
+      ...names.map(n => fn(n, ...FUNCS[n]))]
+    const out = onTape(m, root => arenaRewind(root, { rewindable: new Map(frames.map(n => [n, 'i32'])), asked: new Set(['$asks', '$relay']), heapAddr: null,
+      censused: new Set(frames), conditional: new Map(frames.map(n => [n, 'outer binding tab'])), userGlobals: new Set(['__tab']),
+      exported: new Set(['$shown']), report: (n, r) => why.set(n, r), ...opts }))
+    return { framed: (name) => /heap_save/.test(src(out.find(n => n[1] === name))), why }
+  }
+  const WANT = { $leaf: true, $asks: true, $through: false, $above: false, $round: false, $overAsked: true, $relay: false, $overRelay: false,
+    $noted: true, $direct: true, $byTable: true, $shown: true, $looped: true }
+  for (const [tier, opts] of [['', {}], [' at the size tier', { optimize: { rewindGuard: false } }]]) {
+    const { framed, why } = run(Object.keys(FUNCS), ['$bare', '$leaf'], opts)
+    for (const name in WANT) is(framed(name), WANT[name], `${name}${tier}`)
+    is(why.get('$through'), 'no place: what it calls gives back all it made', 'by name')
+    // a table of a frame that gives back and an asked one with nothing made to name, read before that one is known
+    const own = run(['$byTable', '$leaf', '$relay'], ['$relay', '$leaf'], opts)
+    is([own.framed('$byTable'), own.framed('$leaf'), own.framed('$relay')], [false, true, false], `a call through a table none of whose functions leaves what it made${tier}`)
+  }
+})
+
+// Results a function found and functions that make nothing of their own. Each helper makes storage in its frame
+// (`mk`, whose result is its own making) beside what it returns, so a frame that gives back what its caller
+// goes on to read is read after it.
+const FOUND = `const mk = (n) => { const a = []; a.push(n, n + 1, n + 2, n + 3); return a }
+  class Disk { constructor(size) { this.size = size; this.next = null } }
+  class Box {
+    constructor(v) { this.v = v; this.kids = []; this.last = null; this.name = 'box' + v; this.big = 5n; this.bigs = [7n, 9n]; this.f = new Float64Array(4); this.spare = null }
+    get first() { const pad = mk(this.v); return pad.length ? this.kids[0] : null }
+    twice() { return this.v * 2 }
+  }
+  class Wide extends Box { constructor(v) { super(v); this.w = v } get made() { return mk(this.w) } get spare() { return mk(this.w) } set spare(x) {} }
+  class Holder { constructor(b) { this.buffer = b } }
+  const lit = { n: 3, get g() { return mk(this.n) } }
+  // disks between piles: the one taken off was found on its pile, so the move between makes nothing
+  const push = (piles, disk, k) => { const top = piles[k]; if (top !== null && disk.size >= top.size) throw new Error('a larger disk on a smaller'); disk.next = top; piles[k] = disk }
+  const pop = (piles, k) => { const top = piles[k]; if (top === null) throw new Error('an empty pile'); piles[k] = top.next; top.next = null; return top }
+  const moveTop = (piles, from, to) => { push(piles, pop(piles, from), to); return 1 }
+  const move = (piles, n, from, to) => n === 1 ? moveTop(piles, from, to) : move(piles, n - 1, from, 3 - from - to) + moveTop(piles, from, to) + move(piles, n - 1, 3 - from - to, to)
+  // made in the frame, kept by a store, found again
+  const keepFound = (box, v) => { const made = new Box(v); const junk = mk(v); box.last = made; return junk.length ? box.last : null }
+  // the old value found, a made one put in its place
+  const swap = (box, v) => { const old = box.last; box.last = new Box(v); const junk = mk(v); return junk.length ? old : null }
+  const early = (box, v) => { const was = box.last; const junk = mk(v); box.last = new Box(v + junk.length); return was }
+  // a parameter given back, one of two fields, a view, a string a field holds
+  const same = (box, v) => { const junk = mk(v); return junk[0] === v ? box : null }
+  const either = (a, b, v) => { const junk = mk(v); return junk[0] & 1 ? a.last : b.last }
+  const viewOf = (box, i) => { const junk = mk(i); return junk.length ? box.f : null }
+  const nameOf = (box) => { const junk = mk(box.v); return junk.length ? box.name : '' }
+  // not found: a local written again, a made value in one arm, an accessor's result (a class's, a derived
+  // class's, a literal's), a method read as a value, a character of a string, what a key that is no number names,
+  // a BigInt (boxed where it is returned), a default and a rest. (A receiver its function may keep is passed
+  // whole; one read field by field has the read in its caller, and the value comes as a parameter.)
+  const whole = []
+  const rebound = (box, v) => { let cur = box.last; const junk = mk(v); if (junk.length > 9) cur = new Box(-5); return cur }
+  const fresh = (box, v) => { let cur = box.last; const junk = mk(v); if (junk.length === 4) cur = new Box(v); return cur }
+  const orNew = (box, v) => { const junk = mk(v); return junk.length > 9 ? box.last : new Box(v) }
+  const firstOf = (box) => { const junk = mk(box.v); return junk.length ? box.first : null }
+  const madeOf = (wide) => { const junk = mk(1); return junk.length ? wide.made : null }
+  // a slot of the base's layout a derived class's accessor stands over; one a typed array has a property of
+  const spareOf = (box) => { const junk = mk(1); if (junk.length > 9) whole.push(box); return junk.length ? box.spare : null }
+  const bufOf = (x) => { const junk = mk(1); return junk.length ? x.buffer : null }
+  const litOf = (o) => { const junk = mk(1); return junk.length ? o.g : null }
+  const keyed = (kids, k) => { const junk = mk(1); return junk.length ? kids[k] : null }
+  const method = (box) => { const junk = mk(box.v); if (junk.length > 9) whole.push(box); return junk.length ? box.twice : null }
+  const charOf = (s, i) => { const junk = mk(i); return s[i + junk.length - 4] }
+  const bigOf = (box, i) => { const junk = mk(i); return junk.length > 9 ? box.bigs[0] : box.big }
+  const bigAt = (box, i) => { const junk = mk(i); return box.bigs[junk.length - 4 + (i & 1)] }
+  const dflt = (box, alt = new Box(-1)) => { const junk = mk(box.v); return junk.length ? alt : box }
+  const rest = (...xs) => { const junk = mk(1); return junk.length ? xs : null }
+  // the host's call: the view it was handed, given back
+  export let pass = (buf, n) => { const junk = mk(n); buf[0] = junk.length; return buf }
+  // nothing of their own: each callee gives back, one by a result it found
+  const relay = (box, v) => swap(box, v)
+  const relay2 = (box, v) => { const a = relay(box, v); const b = same(a, v); return b }
+  const chain = (box, n) => { let s = 0; for (let i = 0; i < n; i++) { const o = relay2(box, i); s += o.v + keepFound(box, i).v } return s }
+  export let run = (n) => {
+    const piles = [null, null, null]
+    for (let i = 9; i >= 0; i--) push(piles, new Disk(i), 0)
+    let s = move(piles, 10, 0, 1) * 3 + piles[1].size
+    const a = new Box(1), b = new Box(2), w = new Wide(4)
+    a.last = new Box(10); b.last = new Box(20); a.kids.push(new Box(30))
+    for (let i = 0; i < n; i++) {
+      const k = keepFound(a, i), o = swap(b, i), m = same(a, i), e = early(a, i)
+      const fill = [i, i, i, i, i, i, i, i, i, i]
+      s += k.v + o.v + m.v + e.v + either(a, b, i).v + viewOf(a, i).length + nameOf(b.last).length + fill.length
+      const r = rebound(a, i), fr = fresh(b, i), f1 = firstOf(a), c = charOf('the quick brown fox jumps over', i % 20)
+      const fill2 = [i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7, i + 8, i + 9]
+      s += r.v + fr.v + f1.v + c.charCodeAt(0) + fill2.length + Number(bigOf(a, i) + bigAt(a, i)) + dflt(a).v + dflt(a, b).v + rest(i, 2, 3).length
+      s += (typeof method(a) === 'function' ? 1 : 0) + orNew(a, i).v + madeOf(w).length + litOf(lit).length + keyed(a.kids, 'length')
+      s += spareOf(w).length + (spareOf(a) === null ? 1 : 0) + (typeof bufOf(a.f) === 'object' ? 1 : 0) + bufOf(new Holder(a)).v + pass(a.f, i)[0]
+    }
+    return s + chain(a, n) + b.last.v
+  }`
+test('frame effects: a result the function found is asked nothing, and a function that makes nothing of its own takes no frame', () => {
+  if (onKernel()) return
+  const WANT = {
+    mk: 'none',          // its result is its own making on every return
+    push: 'frame', pop: 'frame',   // an error made to be thrown; the disk taken off was on the pile
+    moveTop: 'none', move: 'none',
+    keepFound: 'frame', swap: 'frame', early: 'frame', same: 'frame', either: 'frame', viewOf: 'frame', nameOf: 'frame',
+    pass: 'frame',
+    rebound: 'asked', fresh: 'asked', orNew: 'asked', firstOf: 'asked', madeOf: 'asked', spareOf: 'asked', bufOf: 'asked', litOf: 'asked', method: 'asked',
+    charOf: 'asked', keyed: 'asked', bigOf: 'asked', bigAt: 'asked', dflt: 'asked', rest: 'asked',
+    relay: 'none', relay2: 'none',
+    chain: 'frame',      // a number, of callees that make
+  }
+  // An address asked against the mark: a comparison whose second operand is the mark.
+  const asksAddress = (f) => {
+    for (let at = f.indexOf('(i32.ge_u'); at >= 0; at = f.indexOf('(i32.ge_u', at + 1)) {
+      let depth = 0, end = at
+      for (; end < f.length; end++) if (f[end] === '(') depth++; else if (f[end] === ')' && --depth === 0) break
+      if (/\(local\.get \$\S*heap_save0\)\s*\)$/.test(f.slice(at, end + 1))) return true
+    }
+    return false
+  }
+  const frameOf = (text, name) => {
+    const f = funcWat(text, name, name + '$lanes')
+    return !/heap_save/.test(f) ? 'none' : /\$__made/.test(f) || asksAddress(f) ? 'asked' : 'frame'
+  }
+  for (const level of [2, 3, 'speed', 'size']) {
+    const text = compile(FOUND, { wat: true, optimize: { level, watr: false, sourceInline: false, inlineFns: false } })
+    for (const name in WANT) is(frameOf(text, name), WANT[name], `${name} at ${level}`)
+  }
+  const seq = (m) => [m.run(3), m.run(40), [...m.pass(new Float64Array([9, 8, 7, 6]), 2)], m.run(500), m.run(7)]
+  const want = seq(oracle(FOUND))
+  for (const optimize of levels(0, 1, 2, 3, 'size', 'speed')) {
+    is(seq(jz(FOUND, { optimize: { level: optimize, sourceInline: false, inlineFns: false } }).exports), want, `what each frame gave back was its own at ${optimize}, its functions out of line`)
+    is(seq(jz(FOUND, { optimize }).exports), want, `and written into their callers at ${optimize}`)
+  }
+})
