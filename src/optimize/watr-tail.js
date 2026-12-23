@@ -749,6 +749,14 @@ export const TAIL = [
   ['watrOptions', (t, cfg, x) => {
     t.watrOpts = resolveWatrOpts(cfg, x)
     if (t.watrOpts) t.watrOpts.pure = t.m.filter(n => Array.isArray(n) && n[0] === 'func' && mathKernel(n[1])).map(n => n[1])
+    // TEMP-PROBE: which of the named helpers have one caller, and its name
+    if (t.watrOpts && typeof process !== 'undefined' && process.env.JZ_X_SOLE) {
+      const want = new Set(process.env.JZ_X_SOLE.split(',').map(n => '$' + n)), by = new Map()
+      const strip = (s) => s.replace(/[\ue000-\ue0ff]/g, '')
+      const walk = (n, f) => { if (!Array.isArray(n)) return; if ((n[0] === 'call' || n[0] === 'return_call') && want.has(n[1])) (by.get(n[1]) ?? by.set(n[1], []).get(n[1])).push(f); for (let i = 1; i < n.length; i++) walk(n[i], f) }
+      for (const n of t.m) if (Array.isArray(n) && n[0] === 'func' && typeof n[1] === 'string') walk(n, strip(n[1]))
+      console.error('sole ' + [...by].filter(([, fs]) => fs.length === 1).map(([n, fs]) => n + '<-' + fs[0]).join(' '))
+    }
     // TEMP-PROBE: a function past JZ_X_ONCE nodes is not spliced into its sole caller (JZ_X_ONCE_RT=1: the runtime's alone)
     if (t.watrOpts && typeof process !== 'undefined' && process.env.JZ_X_ONCE) {
       const N = +process.env.JZ_X_ONCE, rt = process.env.JZ_X_ONCE_RT === '1', calls = new Map(), size = new Map()

@@ -38,6 +38,7 @@ import { recordsOn } from '../../src/compile/array-records.js'
 
 // JZ_DEBUG_POISON=1: what the walk frees is overwritten, as a frame's restore does.
 const DBG_POISON = typeof process !== 'undefined' && process.env?.JZ_DEBUG_POISON === '1'
+const X_SEE = typeof process !== 'undefined' && process.env?.JZ_X_SEE === '1'   // TEMP-PROBE: a word naming a block already met does not wait
 const X_SURV = typeof process !== 'undefined' && process.env?.JZ_X_SURV === '1'   // TEMP-PROBE: the walk ends where the top block is reached
 
 /** Whether a frame that ran an escape walks from what it wrote into: the
@@ -268,6 +269,7 @@ export const registerReach = () => {
     (local.set $off (i32.wrap_i64 (local.get $w)))
     ;; a block with no payload starts where it ends: the last one made, at the top
     (if (i32.or (i32.lt_u (local.get $off) (global.get $__r_mark)) (i32.gt_u (local.get $off) (global.get $__r_top))) (then (return)))
+    ${X_SEE ? '(local.set $sp (i32.shr_u (i32.sub (local.get $off) (global.get $__r_mark)) (i32.const 3))) (if (i32.and (i32.load8_u (i32.add (global.get $__r_bits) (i32.shr_u (local.get $sp) (i32.const 3)))) (i32.shl (i32.const 1) (i32.and (local.get $sp) (i32.const 7)))) (then (return))) (i32.store8 (i32.add (global.get $__r_bits) (i32.shr_u (local.get $sp) (i32.const 3))) (i32.or (i32.load8_u (i32.add (global.get $__r_bits) (i32.shr_u (local.get $sp) (i32.const 3)))) (i32.shl (i32.const 1) (i32.and (local.get $sp) (i32.const 7)))))' : ''}
     (local.set $sp (global.get $__r_sp))
     (if (i32.eqz (local.get $sp)) (then (return)))
     (if (i32.gt_u (i32.add (local.get $sp) (i32.const 8)) (global.get $__r_lim))
@@ -362,8 +364,8 @@ export const registerReach = () => {
             (i32.const 1))))))` : ''}
       (return)))
     (if (i32.gt_u (local.get $off) (global.get $__r_top)) (then (return)))
-    (if (i32.ge_u (local.get $off) (global.get $__r_mark))
-      (then (if (i32.eqz (call $__reach_new (local.get $off))) (then (return)))))
+    ${X_SEE ? '' : `(if (i32.ge_u (local.get $off) (global.get $__r_mark))
+      (then (if (i32.eqz (call $__reach_new (local.get $off))) (then (return)))))`}
     (if (local.get $old) (then ${keyed('(local.get $off)')}))
     (local.set $p (local.get $off))
     ;; a block that moved left its header behind, naming where it went: the header stays, the walk goes on

@@ -979,13 +979,16 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   // result's question. Where no escape wrote below the mark the heap goes back
   // to it; where one did, the outermost frame keeps what the escapes reach and
   // gives back the rest.
+  const X_GIVE2 = typeof process !== 'undefined' && process.env.JZ_X_GIVE === '2'   // TEMP-PROBE: the prune only where memory goes back
   let give = null
   const giveKernel = () => give ??= (kernels.push(['func', GIVE, ['param', '$save', 'i32'], ['param', '$bsave', 'i32'],
     ['if', ['i32.ge_u', ['global.get', '$__esc'], ['local.get', '$save']],
-      ['then', ...(DBG_POISON ? [['memory.fill', ['local.get', '$save'], ['i32.const', 255], ['i32.sub', heapAt(), ['local.get', '$save']]]] : []), heapTo(['local.get', '$save'])],
-      ...(reach ? [['else', ['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', heapTo(['call', SURVIVE, ['local.get', '$save']])]]]] : [])],
+      ['then', ...(DBG_POISON ? [['memory.fill', ['local.get', '$save'], ['i32.const', 255], ['i32.sub', heapAt(), ['local.get', '$save']]]] : []), heapTo(['local.get', '$save']),
+        ...(X_GIVE2 && reach && info.has(ROOT_DROP) ? [['call', ROOT_DROP, ['local.get', '$save']]] : [])],
+      ...(reach ? [['else', ['if', ['i32.eq', ['local.get', '$bsave'], ['i32.const', -1]], ['then', heapTo(['call', SURVIVE, ['local.get', '$save']]),
+        ...(X_GIVE2 && info.has(ROOT_DROP) ? [['call', ROOT_DROP, heapAt()]] : [])]]]] : [])],
     // the log's entries naming what went back go with it (module/core/reach.js `__root_drop`)
-    ...(reach && info.has(ROOT_DROP) ? [typeof process !== 'undefined' && process.env.JZ_X_GIVE === '1'   // TEMP-PROBE: the prune behind its two tests
+    ...(X_GIVE2 ? [] : reach && info.has(ROOT_DROP) ? [typeof process !== 'undefined' && process.env.JZ_X_GIVE === '1'   // TEMP-PROBE: the prune behind its two tests
       ? ['if', ['i32.or', ['i32.ge_u', ['global.get', '$__root_hi'], heapAt()], ['i32.add', ['global.get', '$__root_lost'], ['i32.const', 1]]], ['then', ['call', ROOT_DROP, heapAt()]]]
       : ['call', ROOT_DROP, heapAt()]] : [])]), GIVE)
   // `$__frame_outer()`: the outermost frame reading the flag starts the log
