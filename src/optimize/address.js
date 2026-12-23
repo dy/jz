@@ -181,7 +181,7 @@ const atom = (key, node) => ({ k: 0, terms: new Map([[key, { scale: 1, node }]])
  * The sum an i32 subtree computes, `{ k, terms }` (terms: an atom's key → { scale, node }),
  * read with `look`; null where a load, a call or a local the reader cannot say stands in it.
  */
-export const linear = (n, look = null, depth = 0) => read(n, look, depth, false)
+export const linear = (n, look = null, depth = 0) => read(n, look, depth, false, { m: null })
 /**
  * The sum an i32 subtree computes at one point of the program, as linear reads it but whole:
  * what linear cannot open (a load, a call, a division, a local the reader cannot say) is an
@@ -189,42 +189,50 @@ export const linear = (n, look = null, depth = 0) => read(n, look, depth, false)
  * indices evaluated together (a test of two addresses where a loop opens), never two accesses
  * memory may change between.
  */
-export const index = (n, look = null) => read(n, look, 0, true)
+export const index = (n, look = null) => read(n, look, 0, true, { m: null })
 // (an operand's form, a tee written as the read of its local: one value whichever carries it)
 const form = (n) => !isArr(n) ? n : n[0] === 'local.tee' && n.length === 3 ? ['local.get', n[1]] : n.map(form)
-const opaque = (n) => atom('o:' + nodeKey(form(n)), n)
-
-const read = (n, look, depth, whole) => {
+// (`tees.m`: the locals the subtree has written so far, each with the sum it wrote, null for one the reader did not
+// follow: what is evaluated after a tee reads that, `(i32.add (local.tee $p X) (i32.shl (local.get $p) 2))`)
+const lose = (n, tees) => walkAst(n, { enter: (x) => { if (x[0] === 'local.tee' || x[0] === 'local.set') (tees.m ??= new Map()).set(x[1], null) } })
+const opaque = (n, tees) => { lose(n, tees); return atom('o:' + nodeKey(form(n)), n) }
+const read = (n, look, depth, whole, tees) => {
   if (!isArr(n)) return null
-  if (depth > 24) return whole ? opaque(n) : null
+  if (depth > 24) return whole ? opaque(n, tees) : null
   const op = n[0]
-  if (op === 'i32.const') { const k = wordOf(n); return k !== null ? { k, terms: new Map() } : whole ? opaque(n) : null }
-  if (op === 'local.tee') return typeof n[1] === 'string' ? read(n[2], look, depth + 1, whole) : null
+  if (op === 'i32.const') { const k = wordOf(n); return k !== null ? { k, terms: new Map() } : whole ? opaque(n, tees) : null }
+  if (op === 'local.tee') {
+    if (typeof n[1] !== 'string') return null
+    const v = read(n[2], look, depth + 1, whole, tees)
+    ;(tees.m ??= new Map()).set(n[1], v)
+    return v
+  }
   if (op === 'local.get' || op === 'global.get') {
     if (typeof n[1] !== 'string') return null
+    if (op === 'local.get' && tees.m?.has(n[1])) { const v = tees.m.get(n[1]); return v ? { k: v.k, terms: new Map(v.terms) } : whole ? opaque(n, tees) : null }
     const r = look ? look(n) : undefined
-    if (r === null) return whole ? opaque(n) : null
+    if (r === null) return whole ? opaque(n, tees) : null
     if (r === undefined) return atom((op === 'local.get' ? 'l:' : 'g:') + n[1], n)
     if (typeof r === 'string') return atom(r, n)
     if (r.sum) return { k: r.sum.k, terms: new Map(r.sum.terms) }
-    return read(r.e, r.look, depth + 1, whole) ?? (r.token ? atom(r.token, n) : null)
+    return read(r.e, r.look, depth + 1, whole, { m: null }) ?? (r.token ? atom(r.token, n) : null)
   }
   if ((op === 'i32.add' || op === 'i32.sub') && n.length === 3) {
-    const a = read(n[1], look, depth + 1, whole), b = a && read(n[2], look, depth + 1, whole)
+    const a = read(n[1], look, depth + 1, whole, tees), b = a && read(n[2], look, depth + 1, whole, tees)
     return b && sum(a, b, op === 'i32.add' ? 1 : -1)
   }
   if ((op === 'i32.shl' || op === 'i32.mul') && n.length === 3) {
     const c = constOf(n[2]), d = op === 'i32.mul' && Number.isNaN(c) ? constOf(n[1]) : NaN
     const by = !Number.isNaN(c) ? (op === 'i32.shl' ? 1 << (c & 31) : c) : d
-    if (!Number.isNaN(by)) { const x = read(Number.isNaN(c) ? n[2] : n[1], look, depth + 1, whole); return x && scaled(x, by) }
+    if (!Number.isNaN(by)) { const x = read(Number.isNaN(c) ? n[2] : n[1], look, depth + 1, whole, tees); return x && scaled(x, by) }
   }
   // (a box made of a word and read back is that word; the low word of an i64 sum, the sum of
   // the low words)
   const word = wordOf64(n)
-  if (word) return read(word, look, depth + 1, whole)
+  if (word) return read(word, look, depth + 1, whole, tees)
   const wide = op === 'i32.wrap_i64' && n.length === 2 && isArr(n[1]) && n[1].length === 3 ? n[1] : null
   if (wide && (wide[0] === 'i64.add' || wide[0] === 'i64.sub')) {
-    const a = read(['i32.wrap_i64', wide[1]], look, depth + 1, whole), b = a && read(['i32.wrap_i64', wide[2]], look, depth + 1, whole)
+    const a = read(['i32.wrap_i64', wide[1]], look, depth + 1, whole, tees), b = a && read(['i32.wrap_i64', wide[2]], look, depth + 1, whole, tees)
     return b && sum(a, b, wide[0] === 'i64.add' ? 1 : -1)
   }
   if (op === 'i32.wrap_i64' && constBits(n[1]) != null) return { k: Number(BigInt.asIntN(32, constBits(n[1]))), terms: new Map() }
@@ -233,15 +241,15 @@ const read = (n, look, depth, whole) => {
   const box = unbox(n), bits = box ? null : bitsOf(n)
   if (box || bits) {
     const x = box || bits
-    const r = isArr(x) && (x[0] === 'local.get' || x[0] === 'global.get') ? read(x, look, depth + 1, false) : null
+    const r = isArr(x) && (x[0] === 'local.get' || x[0] === 'global.get') ? read(x, look, depth + 1, false, tees) : null
     const one = r && r.k === 0 && r.terms.size === 1 && [...r.terms.values()][0].scale === 1 ? [...r.terms.keys()][0] : null
-    return one ? atom((box ? 'p:' : 'q:') + one, n) : whole ? opaque(n) : null
+    return one ? atom((box ? 'p:' : 'q:') + one, n) : whole ? opaque(n, tees) : null
   }
   // (the low word of an i64 masked to its low word is the low word of the i64: a field read
   // unboxes a record's pointer without the mask its store spells, and both name one base)
-  if (lowMasked(n)) return read(['i32.wrap_i64', n[1][1]], look, depth + 1, whole)
+  if (lowMasked(n)) return read(['i32.wrap_i64', n[1][1]], look, depth + 1, whole, tees)
   const number = NUMBER.test(op)
-  if (!number && !PURE.has(op)) return whole ? opaque(n) : null
+  if (!number && !PURE.has(op)) return whole ? opaque(n, tees) : null
   // an operation of no add: one atom, keyed by what its operands are (a number of operands no
   // one can say is an atom of its own, equal to no other)
   const parts = [op]
@@ -249,8 +257,8 @@ const read = (n, look, depth, whole) => {
     const c = n[i]
     if (!isArr(c)) { parts.push(String(c)); continue }
     if (c[0].endsWith('.const')) { parts.push(nodeKey(c)); continue }
-    const x = read(c, look, depth + 1, whole)
-    if (!x) return number ? atom('n:#' + fresh++, n) : null
+    const x = read(c, look, depth + 1, whole, tees)
+    if (!x) { if (number) lose(n, tees); return number ? atom('n:#' + fresh++, n) : null }
     parts.push(keyOf(x))
   }
   return atom((number ? 'n:(' : '(') + parts.join(' ') + ')', n)
@@ -300,31 +308,58 @@ const lowMasked = (n) => {
  * masked to its low word as the i64's. Null where the reader cannot say a local, or where
  * anything but register arithmetic stands in it.
  */
-export const resolve = (n, look = null, depth = 0) => {
+export const resolve = (n, look = null, depth = 0, tees = { m: null }) => {
   if (!isArr(n) || depth > 16) return null
   const op = n[0]
-  if (op === 'local.tee') return typeof n[1] === 'string' ? resolve(n[2], look, depth) : null
+  if (op === 'local.tee') {
+    const v = typeof n[1] === 'string' ? resolve(n[2], look, depth, tees) : null
+    ;(tees.m ??= new Map()).set(n[1], v)
+    return v
+  }
   if (op === 'local.get' || op === 'global.get') {
     if (typeof n[1] !== 'string') return null
+    if (op === 'local.get' && tees.m?.has(n[1])) return copy(tees.m.get(n[1]))
     const r = look ? look(n) : undefined
     if (r === undefined) return n
     const named = (s) => typeof s === 'string' && s.startsWith('l:') ? ['local.get', s.slice(2)] : null
     if (r === null || typeof r === 'string' || r.sum) return named(r)
     return (r.e && resolve(r.e, r.look, depth + 1)) ?? named(r.token)
   }
-  if (lowMasked(n)) return resolve(['i32.wrap_i64', n[1][1]], look, depth)
+  if (lowMasked(n)) return resolve(['i32.wrap_i64', n[1][1]], look, depth, tees)
   // (a sum's adds and its atoms' register arithmetic: no load, which memory may change between
   // the accesses a pass compares, no call)
   if (!PURE.has(op) && op !== 'i32.add' && op !== 'i32.sub' && op !== 'i32.const') return null
   const out = [op]
   for (let i = 1; i < n.length; i++) {
     if (!isArr(n[i])) { out.push(n[i]); continue }
-    const r = resolve(n[i], look, depth)
+    const r = resolve(n[i], look, depth, tees)
     if (!r) return null
     out.push(r)
   }
   return out
 }
+
+const holdsWrite = (n) => isArr(n) && (n[0] === 'local.tee' || n[0] === 'local.set' || n.some((c, i) => i > 0 && holdsWrite(c)))
+/** An address as it stands once it has run, for a reader whose `look` is of that time: a tee the read of its
+ *  local, which holds what it wrote. Null where a local the address read was written after the read. */
+export const evaluated = (n) => {
+  if (!holdsWrite(n)) return n
+  const reads = new Set()
+  let lost = false
+  // (`within` a tee's value: what is read there is the tee's local now)
+  const at = (x, within) => {
+    if (!isArr(x)) return x
+    if (x[0] === 'local.get') { if (!within) reads.add(x[1]); return x }
+    const tee = x[0] === 'local.tee' && x.length === 3, out = x.map((c, i) => i ? at(c, within || tee) : c)
+    if ((tee || x[0] === 'local.set') && reads.has(x[1])) lost = true
+    if (!tee) return out
+    if (!within) reads.add(x[1])
+    return ['local.get', x[1]]
+  }
+  const out = at(n, false)
+  return lost ? null : out
+}
+const copy = (n) => isArr(n) ? n.map(copy) : n
 
 /**
  * An access through `look` (or the subtree `pre` resolves its address to, read as it

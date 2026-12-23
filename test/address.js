@@ -5,7 +5,9 @@
 // ask the one answer: a store forgets what it may overwrite and no more.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { addressOf, linear, keyOf, mayAlias, markCount, carry, headerStore, byCounter, index, difference, resolve } from '../src/optimize/address.js'
+import { levels } from './_matrix.js'
+import { oracle, run } from './util.js'
+import { addressOf, evaluated, linear, keyOf, mayAlias, markCount, carry, headerStore, byCounter, index, difference, resolve } from '../src/optimize/address.js'
 import { numberValues, STORED, LOAD_AT, SUBSCRIPT } from '../src/optimize/numbering.js'
 const forwardStores = (fn, fx) => numberValues(fn, STORED, fx)
 const reuseLoads = (fn, fx) => numberValues(fn, LOAD_AT, fx)
@@ -46,6 +48,42 @@ test('address: a sum along a loop\'s counter, read whole, written out', () => {
   const look = (n) => n[0] === 'local.get' && n[1] === '$a' ? { e: ['i32.add', g('$p'), k(16)], look: null } : n[1] === '$w' ? null : undefined
   is(resolve(['i32.add', g('$a'), g('$i')], look), ['i32.add', ['i32.add', g('$p'), k(16)], g('$i')], 'written out, a definition in place')
   ok(resolve(['i32.add', g('$w'), g('$i')], look) === null && resolve(['i32.load', g('$p')]) === null, 'none where the reader cannot say a local, or memory stands in it')
+})
+
+test('address: a tee inside one writes where it stands: what follows it reads what it wrote', () => {
+  const tee = (n, v) => ['local.tee', n, v], sum = (n, look) => { const s = linear(n, look); return s && [s.k, keyOf(s)] }
+  const next = ['i32.add', g('$q'), k(4)]
+  is(sum(['i32.add', tee('$p', next), shl(g('$p'), 2)]), sum(['i32.add', next, shl(next, 2)]), 'a read after the tee is its value')
+  is(sum(['i32.add', shl(g('$p'), 2), tee('$p', next)]), sum(['i32.add', shl(g('$p'), 2), next]), 'a read ahead of it is what the local held')
+  is(sum(['i32.add', tee('$p', next), g('$p')], (n) => n[1] === '$p' ? 'l:$p@7' : undefined), sum(['i32.add', next, next]), 'whatever the reader says of the local')
+  ok(linear(['i32.add', ['i32.and', ['i32.wrap_i64', ['i64.load', tee('$p', next)]], k(7)], g('$p')]) === null, 'a tee under a load is a write the sum does not follow')
+  is(resolve(['i32.add', tee('$p', next), g('$p')]), ['i32.add', next, next], 'written out, the tee\'s value in both places')
+  // read once it has run, a tee is its local, and one that writes what the address read ahead of it leaves nothing to say
+  is(evaluated(['i32.add', tee('$p', next), g('$p')]), ['i32.add', g('$p'), g('$p')])
+  is(evaluated(['i32.add', g('$q'), tee('$p', next)]), ['i32.add', g('$q'), g('$p')])
+  ok(evaluated(['i32.add', g('$p'), tee('$p', next)]) === null, 'the local is another number now')
+  is(evaluated(tee('$p', ['i32.add', g('$p'), k(8)])), g('$p'), 'a step of its own local')
+})
+
+// A store whose address or value writes the index the address reads, and reads after it: `a[i] = i = i + 1`,
+// `a[p += 2] = x`, `a[i / 2] += 3` (whose address one local carries from the load to the store).
+test('address: a store whose operands move its index lands where JavaScript puts it', () => {
+  const BODIES = {
+    'the value sets the index': 'i = i & 7; a[i] = (i = 5); return a[5] * 100 + a[i & 7] + i',
+    'the value steps it': 'i = i & 7; a[i] = (i = i + 1) * 2; return a[i] * 100 + a[i - 1]',
+    'by an increment on either side': 'i = i & 7; a[i] = ++i; a[i] = i++; return a[i] * 100 + a[i - 1] * 10 + a[i - 2 & 15]',
+    'the address sets it': 'i = i & 3; a[i = i + 1] = a[i] + 7; a[i = i + 1] = a[i - 1] + 7; return a[i] * 100 + a[i - 1]',
+    'the address steps it': 'let p = i & 3; const x = a[p]; a[p += 2] = x + 1; const y = a[p]; a[p += 2] = y + 1; return a[p] * 100 + a[p - 2] * 10 + a[p - 4 & 15]',
+    'a half index, read and written': 'a[i / 2] += 3; a[i / 2]++; return a[i / 2]',
+    'the value steps it in a loop': 'let s = 0, p = i & 1; while (p < 12) { a[p] = (p = p + 2); s = s * 3 + a[p] } return s',
+  }
+  for (const [type, by] of [['Float64Array', 1.5], ['Int32Array', 3], ['Float32Array', 0.5], ['Uint8Array', 9]]) for (const [name, body] of Object.entries(BODIES)) {
+    const src = `const a = new ${type}(16)\nfor (let k = 0; k < 16; k++) a[k] = k * ${by} + 1\nexport let f = (i) => { ${body} }`
+    for (const optimize of levels(0, 2, 'speed')) {
+      const host = oracle(src), jz = run(src, { optimize })
+      for (const i of [0, 1, 2, 3, 5, 6, 7]) is(jz.f(i), host.f(i), `${type}, ${name}: f(${i}) at ${optimize}`)
+    }
+  }
 })
 
 test('address: what two accesses may touch', () => {

@@ -53,7 +53,7 @@
 import { findBodyStart, nextLocalId, buildRefcount, leavesTo, leftLabels, localsWritten } from '../ir.js'
 import { NO_MODULE } from './effects.js'
 import { constText } from '../ast.js'
-import { HEADER_STORE_FREE, addressOf, carry, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
+import { HEADER_STORE_FREE, addressOf, carry, evaluated, keyOf, linear, memop, mayAlias, wordOf } from './address.js'
 import { accessOf, clone, deadTees, localGetCounts } from './vectorize/access.js'
 import { normalizeTransparentBlocks } from './vectorize/scaffold.js'
 
@@ -242,7 +242,10 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       if (loop && end) held = end
       return
     }
-    for (let i = 1; i < n.length; i++) walk(n[i], n, i)
+    // (a store's address is read as it stands ahead of the value, which may write what the address read)
+    const at = mem && typeof op === 'string' && memOp(op) === 'store' ? memop(n).ai : 0
+    let acc = null
+    for (let i = 1; i < n.length; i++) { walk(n[i], n, i); if (i === at) acc = mem.at(n) }
     if ((op === 'local.set' || op === 'local.tee') && typeof n[1] === 'string') {
       wrote(n[1])
       const v = n[2]
@@ -252,7 +255,7 @@ export function numberValues(fn, kind, fx = NO_MODULE) {
       return
     }
     if (typeof op !== 'string') return
-    if (mem) return mem.op(n, parent, idx, shared)
+    if (mem) return mem.op(n, parent, idx, shared, acc)
     if (op === 'call' ? fx.header(n[1]) : MOVES.test(op) && !HEADER_STORE_FREE.has(op)) for (const [k, r] of [...open]) if (r.moves) open.delete(k)
   }
   for (let i = bodyStart; i < fn.length; i++) walk(fn[i], fn, i)
@@ -505,7 +508,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     return { e: d.e, look: lookAt(d.at), token: `l:${n[1]}@${d.at}` }
   }
   const now = lookAt(Infinity)
-  const accOf = (n) => addressOf(n, now)
+  const accOf = (n) => addressOf(n, now, evaluated)
   // (CHECKED's numbers: a local's at entry is its own, a global's as of its last write)
   const defVn = (name) => { const d = defIn(defs, name); return d === undefined ? 'l:' + name : (d.vn ??= `l:${name}@${d.at}`) }
   const number = (n) => {
@@ -580,8 +583,7 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     }
     return null
   }
-  const guardedStore = (n, shared) => {
-    const acc = accOf(n)
+  const guardedStore = (n, shared, acc) => {
     mw++
     if (known.m.size) sForget(ownKnown(), acc, kept(n))
     const lop = FULL[n[0]], slot = lop && !shared ? vslot(acc, lop) : null
@@ -622,10 +624,10 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
     while ((list = runs.get(place + j)) && list.some(o => known.m.get(o.slot)?.run === o)) j++
     if (list) list.push(run); else runs.set(place + j, [run])
   }
-  const store = (n, parent, shared) => {
+  const store = (n, parent, shared, acc) => {
     if (runs && !known.m.size) return
     // (a store forwards the f64 it wrote: one of another type, or one several parents hold, is no slot of its own)
-    const acc = accOf(n), slot = !runs && !shared && n[0] === 'f64.store' ? slotOf(acc, 'f64.load') : null
+    const slot = !runs && !shared && n[0] === 'f64.store' ? slotOf(acc, 'f64.load') : null
     if (known.m.size) sForget(ownKnown(), acc, slot)
     if (!slot) return
     const p = pending.m.get(slot)
@@ -724,12 +726,13 @@ const memory = (fn, bodyStart, fx, root, kind, runs) => {
         if (slot && !known.m.has(slot)) sSet(ownKnown(), slot, { value: ['local.get', name], acc: lastAcc })
       }
     },
-    op: (n, parent, idx, shared) => {
+    at: accOf,
+    op: (n, parent, idx, shared, acc) => {
       const k = memOp(n[0])
       if (!k) { if (vns) number(n); return }
       if (k === 'any') { if (!n[0].startsWith('memory.')) setGlobal(null); return forgetAll() }
       if (k === 'load') return load(n, parent, idx, shared)
-      if (k === 'store') return vns ? guardedStore(n, shared) : store(n, parent, shared)
+      if (k === 'store') return vns ? guardedStore(n, shared, acc) : store(n, parent, shared, acc)
       if (k === 'lane') return forgetAll()
       if (k === 'call') return call(n[1])
       if (k === 'global.set') return setGlobal(n[1])
