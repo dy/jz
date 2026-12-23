@@ -538,7 +538,7 @@ export let f = (n) => { const ch = make(); let t = 0; for (let i = 0; i < n; i++
   for (const optimize of levels(0, 2, 3)) for (const n of [0, 30, 500]) is(run(src, { optimize }).f(n), js.f(n), `O${optimize} f(${n})`)
   const [k, s] = slotLevels(src, 'k,s')
   ok(k >= 1, 'the stepped slot is integral')
-  is(s, 2, 'the `| 0` slot is an int32')
+  is(s, 3, 'the `| 0` slot is an int32')
   // the same parameter storing a fraction: observed, not lost
   const frac = `const make = () => ({ x: 1 })
 function set(o, v) { o.x = v * 0.5 }
@@ -575,7 +575,7 @@ export let f = (n, m) => {
   for (const optimize of levels(0, 2, 3, 'speed')) for (const [n, m] of [[0, 1], [30, 2], [500, 3]]) is(run(src, { optimize }).f(n, m), js.f(n, m), `${optimize}: f(${n}, ${m})`)
   const [k, s] = slotLevels(src, 'k,s')
   ok(k >= 1, 'the stepped slot is integral')
-  is(s, 2, 'the `| 0` slot is an int32')
+  is(s, 3, 'the `| 0` slot is an int32')
   // what such a record stores is observed, not lost: a fraction, an integer past a word, a hole's throw
   const wide = `const make = () => ({ x: 1 })
 export let f = (v, m, at) => { const a = new Array(m); for (let i = m - 1; i >= 0; i--) a[i] = make(); const o = a[at]; o.x = v; return o.x << 1 }`
@@ -606,6 +606,46 @@ export let f = (n) => { const o = mk(); let s = 0; for (let i = 0; i < n; i++) s
   ok(b >= 1, 'a read inside the view of 37')
   is(c, 0, 'a read past the view misses')
   is(ctx.summary.typedLenOf('B'), 37, 'the view spans 41 - 4 elements')
+})
+
+// A field every store of which is a word of either sign (`>>> 0` beside `| 0`,
+// bench/decode-tta's `ch.sum0 = ch.sum0 + v - (ch.sum0 >>> 4) >>> 0`) is an integer from
+// -2^31 to 2^32 - 1: its ToInt32 is its low word with no test of its range, and a sum of
+// such under ToInt32 adds words. A word field read past its receiver's test stays a word.
+test('slot-hazards: a field of words of either sign is read as its low word', () => {
+  const round = (step, n = 'n', k = 'k') => `const make = () => ({ e: 0, s: 16, p: 0 })
+const chans = new Array(2)
+for (let c = 0; c < 2; c++) chans[c] = make()
+export let f = (n, k) => { let t = 0
+  for (let i = 0; i < ${n}; i++) { const ch = chans[i & 1], v = (i * ${k} | 0) + (ch.e >> 2) | 0
+    ${step}; ch.e = v; ch.p = v + ((ch.p << 5) - ch.p >> 5) | 0; t = t + (ch.p ^ ch.s) | 0 }
+  return t + chans[0].s / 3 + chans[1].s }`
+  const calls = [[0, 1], [50, 7], [4000, 0x9E3779B1], [4001, 0x7FFFFFFF]]
+  const agrees = (src, list, at = calls) => {
+    const host = oracle(src), js = at.map(([n, k]) => host.f(n, k))
+    for (const optimize of list) { const { f } = run(src, { optimize }); at.forEach(([n, k], i) => is(f(n, k), js[i], `${optimize}: f(${n}, ${k})`)) }
+  }
+  const src = round('ch.s = ch.s + v - (ch.s >>> 4) >>> 0')
+  agrees(src, levels(0, 2, 3, 'speed', 'size'))
+  is(slotLevels(src, 'e,s,p').join(), '3,2,3', 'a word, a word of either sign, a word')
+  // (a round of no Number parameter: what is left to truncate is the fields)
+  for (const optimize of [2, 'speed']) {
+    const text = compile(round('ch.s = ch.s + v - (ch.s >>> 4) >>> 0', '64', '37'), { optimize, wat: true }), body = text.slice(text.indexOf('(export "f")'))
+    ok(!/i64\.const 1075\b|f64\.ne\b|f64\.trunc\b/.test(body.slice(0, body.indexOf('\n  (func '))), `${optimize}: no field's range is tested`)
+  }
+  // a store past either word is an integer and no more: its range is tested as before
+  const past = round('ch.s = ch.s * 3 + (v & 7)')
+  agrees(past, levels(0, 2, 3, 'speed'), [[0, 1], [9, 7], [28, 0x9E3779B1]])
+  is(slotLevels(past, 'e,s,p')[1], 1, 'a product is integral')
+  // -0 is no word of either sign: a float reader divides by it
+  const zero = `const o = { s: -0 }
+export let f = (v, k) => { const r = 1 / o.s; o.s = v * k >>> 0; return r + (o.s >>> 1) }`
+  agrees(zero, levels(0, 2, 3, 'speed'), [[3, 5], [70000, 70000]])
+  is(slotLevels(zero, 's')[0], 1, '-0 beside words is integral')
+  // an array's elements of a wider integer hull are leaves of the same ring
+  const elems = `export let f = (n, k) => { const a = new Array(8); for (let i = 0; i < 8; i++) a[i] = (i * k) >>> 0
+  let t = 0; for (let i = 0; i < n; i++) t = t + a[i & 7] | 0; return t + a[3] }`
+  agrees(elems, levels(0, 2, 3, 'speed'))
 })
 
 // A record an array's element passes may be missing (`step(cs[i & 1], v)`):

@@ -651,10 +651,10 @@ export function reset(proto, globals, bridge) {
                               //   branch refinement, never as a value substitute.
     slotRawBigint: new Map(), // schemaId → Set<slot>: actual untagged BigInt stores
     slotConstUsed: new Map(), // schemaId → Set<slot>: discriminant proofs consumed by lowering
-    slotIntLevels: new Map(),   // schemaId → Array<0|1|2 | undefined> — the int
-                                //   census's WORKING state (type.js lattice:
-                                //   1 integral, 2 strict-int32). Consumers read
-                                //   the two projections below, published when
+    slotIntLevels: new Map(),   // schemaId → Array<0|1|2|3 | undefined> — the int
+                                //   census's WORKING state (1 integral, 2 a word
+                                //   of either sign, 3 strict-int32). Consumers read
+                                //   the three projections below, published when
                                 //   `analyzeSchemaSlotIntCertain`'s rounds settle.
     slotIntCertain: new Map(),  // schemaId → Array<boolean | undefined>
                                 //   undefined: no write observed, true: all observed
@@ -665,7 +665,13 @@ export function reset(proto, globals, bridge) {
                                 //   writes). Read by `ctx.schema.slotIntCertainAt`
                                 //   so Math.floor/toNumF64/intIndexIR consumers fire
                                 //   on `.prop` reads of provably-integer slots.
-    slotI32Certain: new Map(),  // schemaId → Array<boolean> — the strict (=2)
+    slotEitherWord: new Map(),  // schemaId → Array<boolean> — (≥2): every write an
+                                //   integer from -2^31 to 2^32 - 1, never -0, so
+                                //   the slot's ToInt32 is its low word untested and
+                                //   a sum of such under ToInt32 adds words. Read by
+                                //   `ctx.schema.slotEitherWordAt` (module/core.js:
+                                //   the load's `numHull`).
+    slotI32Certain: new Map(),  // schemaId → Array<boolean> — the strict (=3)
                                 //   projection: every write is exactly-int32 and
                                 //   never -0, so `i32.trunc_sat_f64_s` of the slot's
                                 //   f64 is an exact round-trip. Read by

@@ -312,9 +312,15 @@ export const narrowI32 = (x, isRoot) => {
   // (module/array.js numHullOf): a leaf by its truncation, of the hull's own magnitude.
   // `s += a[i]` under ToInt32 then adds words, where the sum's own truncation is a
   // conversion each way, an addition and a rounding between one trip's sum and the next.
+  // An integer of a wider hull, never missing (a field every store of which is a word of
+  // either sign, module/core.js emitSchemaSlotRead): a leaf of the ring by its low word,
+  // which is not its value.
   if (x.numHull) {
+    const h = x.numHull, maxAbs = Math.max(Math.abs(h.lo), Math.abs(h.hi))
     const word = hullWord(x, true)
-    if (word) return { node: word, maxAbs: Math.max(Math.abs(x.numHull.lo), Math.abs(x.numHull.hi)), faithful: true }
+    if (word) return { node: word, maxAbs, faithful: true }
+    const low = h.int && !h.raw && maxAbs < 2 ** 52 ? hullWord(x, false) : null
+    if (low) return { node: low, maxAbs, faithful: false }
   }
   const op = x[0]
   // A signed remainder already has its dividend's sign except at zero. The

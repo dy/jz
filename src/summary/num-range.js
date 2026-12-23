@@ -75,6 +75,9 @@ export const nrEqual = (a, b) => a === b || !!a && !!b && a.lo === b.lo && a.hi 
 /** A word: every value an integer of one signed 32-bit word, never -0 nor NaN. */
 export const nrWord = (r) => !!r && !empty(r) && r.int && r.nz && !r.nan && r.lo >= I32_MIN && r.hi <= I32_MAX
 
+/** The integers of a word of either sign, never -0: what `| 0` and `>>> 0` leave between them. ToInt32 of one is its low word. */
+export const nrEitherWord = (r) => !!r && !empty(r) && r.int && r.nz && !r.nan && r.lo >= I32_MIN && r.hi <= 2 ** 32 - 1
+
 /** The integer hull `[lo, hi]` of a value that is a finite integer and never NaN, or null. */
 export const nrSpan = (r) => r && !empty(r) && r.int && !r.nan && Number.isFinite(r.lo) && Number.isFinite(r.hi) ? [r.lo, r.hi] : null
 

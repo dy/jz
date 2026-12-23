@@ -561,70 +561,39 @@ export function initSchema(ctx) {
    *  for a load's address. */
   ctx.schema.readSidOf = (name) => ctx.schema.idOf(name) ?? (typeof name === 'string' ? ctx.summary?.at(ctx.func.current)?.objectSidOfExpr(name) : null) ?? null
 
-  /** Resolve per-slot intCertain: returns true iff every observed write to
-   *  `varName.prop` is integer-shaped. Precise path only — requires `varName`
-   *  to have a bound `schemaId`. Consumers (Math.floor elision, toNumF64 skip,
-   *  intIndexIR) treat `false`/`null` identically (no narrowing). */
-  ctx.schema.slotIntCertainAt = (varName, prop) => {
-    const ids = ctx.func.refinements?.get(varName)?.schemaIds
-    if (ids?.length) return ids.every(id => {
-      if (slotHazarded(id, prop)) return false
-      const idx = ctx.schema.list[id]?.indexOf(prop)
-      return idx >= 0 && ctx.schema.slotIntCertain.get(id)?.[idx] === true
-    })
-    const id = ctx.schema.readSidOf(varName)
-    if (id != null) {
-      if (slotHazarded(id, prop)) return false
-      const idx = ctx.schema.list[id]?.indexOf(prop)
-      return idx >= 0 && ctx.schema.slotIntCertain.get(id)?.[idx] === true
-    }
-    // CLOSED schema union (rep channel — mirrors slotOf): the receiver provably
-    // holds one of a closed schema set. The claim is per-VALUE, so no slot
-    // agreement needed — but the prop must exist in EVERY member (a miss reads
-    // undefined, whose ToNumber is NaN, not an int).
-    const set = repOf(varName)?.schemaIdSet
-    if (set?.length) return set.every(sid => {
-      if (slotHazarded(sid, prop)) return false
-      const idx = ctx.schema.list[sid]?.indexOf(prop) ?? -1
-      return idx >= 0 && ctx.schema.slotIntCertain.get(sid)?.[idx] === true
-    })
-    return false
-  }
-
-  /** Strict-int32 sibling of slotIntCertainAt: every write is exactly-int32
-   *  and never -0, so `i32.trunc_sat_f64_s(f64.load(slot))` is value-exact.
-   *  Feeds raw i32 slot loads + i32 local typing — a wrong answer here is a
-   *  wrong VALUE (saturation), so it shares every fail-closed belt. */
-  ctx.schema.slotI32CertainAt = (varName, prop) => {
-    const ids = ctx.func.refinements?.get(varName)?.schemaIds
-    if (ids?.length) return ids.every(id => {
-      if (slotHazarded(id, prop)) return false
-      const idx = ctx.schema.list[id]?.indexOf(prop)
-      return idx >= 0 && ctx.schema.slotI32Certain.get(id)?.[idx] === true
-    })
-    const id = ctx.schema.readSidOf(varName)
-    if (id != null) {
-      if (slotHazarded(id, prop)) return false
-      const idx = ctx.schema.list[id]?.indexOf(prop)
-      return idx >= 0 && ctx.schema.slotI32Certain.get(id)?.[idx] === true
-    }
-    // CLOSED schema union (rep channel — mirrors slotOf / slotIntCertainAt):
-    // strict-int32 in every member ⇒ strict for the union value. Prop must
-    // exist in every member (a miss's NaN would trunc_sat-saturate).
-    const set = repOf(varName)?.schemaIdSet
-    if (set?.length) return set.every(sid => {
-      if (slotHazarded(sid, prop)) return false
-      const idx = ctx.schema.list[sid]?.indexOf(prop) ?? -1
-      return idx >= 0 && ctx.schema.slotI32Certain.get(sid)?.[idx] === true
-    })
-    return false
-  }
-  ctx.schema.slotI32CertainBySid = (id, prop) => {
+  /** Whether a fact of the slot census holds of a layout's slot (`mapOf`, the
+   *  projection: schemaId → Array<boolean>), and of `varName.prop`: precise
+   *  path only, a refined set of layouts, the bound one, or a closed union the
+   *  rep names. The claim is per value, so the layouts need not agree on the
+   *  slot, but the prop must exist in every one (a miss reads undefined, no
+   *  integer). A wrong answer is a wrong value: every fail-closed belt applies. */
+  const slotFactBySid = (mapOf) => (id, prop) => {
     if (id == null || slotHazarded(id, prop)) return false
-    const idx = ctx.schema.list[id]?.indexOf(prop)
-    if (idx == null || idx < 0) return false
-    return ctx.schema.slotI32Certain.get(id)?.[idx] === true
+    const idx = ctx.schema.list[id]?.indexOf(prop) ?? -1
+    return idx >= 0 && mapOf().get(id)?.[idx] === true
   }
+  const slotFactAt = (bySid) => (varName, prop) => {
+    const holds = (id) => bySid(id, prop)
+    const ids = ctx.func.refinements?.get(varName)?.schemaIds
+    if (ids?.length) return ids.every(holds)
+    const id = ctx.schema.readSidOf(varName)
+    if (id != null) return holds(id)
+    const set = repOf(varName)?.schemaIdSet
+    return set?.length ? set.every(holds) : false
+  }
+  /** Every observed write to `varName.prop` is integer-shaped. Consumers
+   *  (Math.floor elision, toNumF64 skip, intIndexIR) treat `false`/`null`
+   *  identically (no narrowing). */
+  ctx.schema.slotIntCertainAt = slotFactAt(slotFactBySid(() => ctx.schema.slotIntCertain))
+  /** Every write is an integer of a word of either sign, never -0: the
+   *  slot's ToInt32 is its low word (module/core.js, the load's `numHull`). */
+  ctx.schema.slotEitherWordBySid = slotFactBySid(() => ctx.schema.slotEitherWord)
+  ctx.schema.slotEitherWordAt = slotFactAt(ctx.schema.slotEitherWordBySid)
+  /** Every write is exactly-int32 and never -0, so
+   *  `i32.trunc_sat_f64_s(f64.load(slot))` is value-exact. Feeds raw i32 slot
+   *  loads + i32 local typing. */
+  ctx.schema.slotI32CertainBySid = slotFactBySid(() => ctx.schema.slotI32Certain)
+  ctx.schema.slotI32CertainAt = slotFactAt(ctx.schema.slotI32CertainBySid)
 
   // === CARRIER PROGRAM §15/§16: slotBigintBoxed / slotBigintProven ===
   //

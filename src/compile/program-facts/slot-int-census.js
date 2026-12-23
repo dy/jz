@@ -11,8 +11,8 @@ const isStringKeyIndex = (t) => t[0] === '[]' && Array.isArray(t[2]) && (t[2][0]
 import { ctx, err, getFactStore } from '../../ctx.js'
 import { ANY, K, hasTag, tagOf } from '../../summary/kind.js'
 import { staticObjectProps } from '../../static.js'
-import { scanIntervalIdx, paramEntry, WORD_VALUE, WHOLE_VALUE } from '../../type/interval-proof.js'
-import { nrWord } from '../../summary/num-range.js'
+import { scanIntervalIdx, paramEntry, WORD_VALUE, EITHER_WORD_VALUE, WHOLE_VALUE } from '../../type/interval-proof.js'
+import { nrWord, nrEitherWord } from '../../summary/num-range.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
 import { collectSlotWriteHazards, applySlotWriteHazards } from './slot-write-hazards.js'
 import { collectBodyElemSids } from './shared.js'
@@ -21,9 +21,11 @@ import { mixedBoolKind } from '../../kind.js'
 
 /** Whole-program slot intCertain observation.
  *
- *  A schema slot `(sid, idx)` holds a word (2) where every write to it across
- *  the program is one, an integer wherever finite (1) where each is one of
- *  those, nothing (0) else. Each write's number is the interval proof's in the
+ *  A schema slot `(sid, idx)` holds a word (3) where every write to it across
+ *  the program is one, a word of either sign (2: an integer from -2^31 to
+ *  2^32 - 1, what `| 0` and `>>> 0` leave between them) where each is one of
+ *  those, an integer wherever finite (1) where each is one of those, nothing
+ *  (0) else. Each write's number is the interval proof's in the
  *  flow it runs in (a function, a closure, the module's statements), a field
  *  read answered by the census's current levels: a greatest fixpoint, the
  *  self-referential update (`ps[i] = { x: hit ? p.x : nx }`) reading its own
@@ -44,9 +46,10 @@ import { mixedBoolKind } from '../../kind.js'
  *  (toNumF64 / floor elision / intIndexIR) reads at EMIT time, after this. */
 export function analyzeSchemaSlotIntCertain(ast, opts) {
   if (!ctx.schema?.register) return
-  // Working state is the LEVEL map (0 | 1 integral wherever finite | 2 a
-  // word); the boolean projections slotIntCertain (≥1) and slotI32Certain
-  // (≥2) are published for consumers after the rounds settle.
+  // Working state is the LEVEL map (0 | 1 integral wherever finite | 2 a word
+  // of either sign | 3 a word); the boolean projections slotIntCertain (≥1),
+  // slotEitherWord (≥2) and slotI32Certain (3) are published for consumers
+  // after the rounds settle.
   const slotIntLevels = ctx.schema.slotIntLevels
   if (opts?.paramReps) slotIntLevels.clear()
   const hazards = collectSlotWriteHazards(ast, opts)
@@ -69,7 +72,7 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
       arr[idx] = next
       // Any drop below the optimistic top contradicts reads already resolved
       // through it this round — re-derive (mirrors the old true→false flip).
-      if (next < (cur ?? 2)) flipped = true
+      if (next < (cur ?? 3)) flipped = true
     }
   }
 
@@ -88,10 +91,10 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
   // of the same slot, so a single pessimistic pass poisons every such field.
   // Greatest fixpoint instead: a censused slot read holds its level until some
   // write proves otherwise; each round re-derives every observation and any
-  // drop triggers another round (monotone-down, so it terminates in ≤ 2·slots+1
+  // drop triggers another round (monotone-down, so it terminates in ≤ 3·slots+1
   // rounds). A censused 0 answers definitively.
   // (each walk notes the levels it read: a walk whose reads all stand answers as it did)
-  const levelOf = (sid, idx) => slotIntLevels.get(sid)?.[idx] ?? 2   // unobserved = optimistic top
+  const levelOf = (sid, idx) => slotIntLevels.get(sid)?.[idx] ?? 3   // unobserved = optimistic top
   let reads = null
   const slotNumbers = (e) => {
     const sid = typeof e[1] === 'string' ? sidOfName(e[1]) : null
@@ -99,10 +102,10 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
     if (idx < 0) return null
     const level = levelOf(sid, idx)
     reads.push(sid, idx, level)
-    return level === 2 ? WORD_VALUE : level === 1 ? WHOLE_VALUE : null
+    return level === 3 ? WORD_VALUE : level === 2 ? EITHER_WORD_VALUE : level === 1 ? WHOLE_VALUE : null
   }
   const standing = (r) => { for (let i = 0; i < r.length; i += 3) if (levelOf(r[i], r[i + 1]) !== r[i + 2]) return false; return true }
-  const level = (v) => !v ? 0 : nrWord(v) ? 2 : v.whole ? 1 : 0
+  const level = (v) => !v ? 0 : nrWord(v) ? 3 : nrEitherWord(v) ? 2 : v.whole ? 1 : 0
 
   // LATE mode: body-local element-alias sids (collectBodyElemSids — shared
   // with the hazard scan so receiver resolution stays in lockstep).
@@ -196,19 +199,21 @@ export function analyzeSchemaSlotIntCertain(ast, opts) {
   sweep(true)
   let rounds = 0
   while (flipped && ++rounds <= 64) sweep(false)
-  // Cap exhaustion (never expected — each slot descends ≤2 levels, so `rounds`
+  // Cap exhaustion (never expected — each slot descends ≤3 levels, so `rounds`
   // is bounded by slot count, not this constant) is ALWAYS a compiler bug —
   // never silently fail closed (that's still a silent precision loss for
   // every OTHER slot in the program, just a safe-looking one).
-  if (flipped) err(`internal: analyzeSchemaSlotIntCertain slot-int census failed to converge — still dirty after ${rounds} rounds of its 64-round guard (this is a jz bug — a slot descended more than its 2-level bound allows; please report with a minimal repro)`)
+  if (flipped) err(`internal: analyzeSchemaSlotIntCertain slot-int census failed to converge — still dirty after ${rounds} rounds of its 64-round guard (this is a jz bug — a slot descended more than its 3-level bound allows; please report with a minimal repro)`)
   // Publish the consumer projections: intCertain = integral (≥1) for the
-  // ToNumber-skip / floor-elision family, i32Certain = strict (=2) for raw
+  // ToNumber-skip / floor-elision family, eitherWord (≥2) for the reads whose
+  // low word is their ToInt32 with no test, i32Certain = strict (3) for raw
   // i32 slot loads and i32 local typing.
-  const slotIntCertain = ctx.schema.slotIntCertain, slotI32Certain = ctx.schema.slotI32Certain
-  slotIntCertain.clear(); slotI32Certain.clear()
+  const slotIntCertain = ctx.schema.slotIntCertain, slotEitherWord = ctx.schema.slotEitherWord, slotI32Certain = ctx.schema.slotI32Certain
+  slotIntCertain.clear(); slotEitherWord.clear(); slotI32Certain.clear()
   for (const [sid, arr] of slotIntLevels) {
     slotIntCertain.set(sid, arr.map(l => l === undefined ? undefined : l >= 1))
-    slotI32Certain.set(sid, arr.map(l => l === 2))
+    slotEitherWord.set(sid, arr.map(l => l >= 2))
+    slotI32Certain.set(sid, arr.map(l => l === 3))
   }
   // Invariant tripwire (design .work/archive/carrier-representation-design.md §15/
   // §16): a BIGINT-observed slot must never ALSO be i32Certain — i32Certain

@@ -70,6 +70,7 @@ const opened = (v) => v.lo === -Infinity || v.lo === I32_MIN || v.hi === Infinit
 // A theorem that caps a name from above alone: no fact of its values but the cap.
 const capOnly = (hi) => nrValue(-Infinity, hi, false, false, true)
 const WORD_VALUE = nrInts(I32_MIN, I32_MAX), UWORD_VALUE = nrInts(0, 2 ** 32 - 1)
+export const EITHER_WORD_VALUE = nrInts(I32_MIN, 2 ** 32 - 1)
 export const WHOLE_VALUE = NR_WHOLE
 // A carrier's word holds a number only where the summary holds the value to
 // numbers: a test's word is a Boolean, which no arithmetic reads as its 0 or 1
@@ -90,11 +91,13 @@ const callNumbers = (e, inBounds) => {
 // What a member read's carrier holds: a sized property of a receiver its
 // representation knows (`.length` of a string, `.size`, `.byteLength`: a
 // count, read as the word `__len` gives), a field every store of which is a
-// word, or integral wherever finite, where the summary holds it to numbers (a
-// Boolean field's word is none): the slot census's (`slot`, while it decides).
+// word, a word of either sign, or integral wherever finite, where the summary
+// holds it to numbers (a Boolean field's word is none): the slot census's
+// (`slot`, while it decides).
 const memberNumbers = (e, slot) => {
   if (propValType(e[2], lookupValType(e[1]), e[2] === 'length' ? typedStorageNameCtor(ctx, e[1]) : null) === VAL.NUMBER) return WORD_VALUE
-  const v = slot ? slot(e) : ctx.schema?.slotI32CertainAt?.(e[1], e[2]) ? WORD_VALUE : ctx.schema?.slotIntCertainAt?.(e[1], e[2]) === true ? WHOLE_VALUE : null
+  const v = slot ? slot(e) : ctx.schema?.slotI32CertainAt?.(e[1], e[2]) ? WORD_VALUE : ctx.schema?.slotEitherWordAt?.(e[1], e[2]) ? EITHER_WORD_VALUE
+    : ctx.schema?.slotIntCertainAt?.(e[1], e[2]) === true ? WHOLE_VALUE : null
   return v && numeric(e) ? v : null
 }
 // The one integer a value is, or null; whether a pair is inside one word.
