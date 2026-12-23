@@ -10,6 +10,7 @@
 import { extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
+import { isAccessor } from './generators.js'
 import { occurs, usesThis, renameThis } from './rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
@@ -354,9 +355,14 @@ function objectMethodUsesThis(prop) {
 // list is rewritten in place so the `this` lowering below sees plain methods.
 function lowerObjectLiteralAccessors(args) {
   const props = objectLiteralEntries(args)
-  if (!props.some(p => Array.isArray(p) && (p[0] === 'get' || p[0] === 'set'))) return null
-  const out = props.map(p => {
-    if (!Array.isArray(p) || (p[0] !== 'get' && p[0] !== 'set')) return p
+  if (!props.some(isAccessor)) return null
+  // A data property after an accessor of its name replaces it, in the accessor's place among the keys
+  // (one before it stays a slot, which the accessor hides).
+  const data = new Map()
+  props.forEach((p, i) => { if (typeof p === 'string') data.set(p, i); else if (Array.isArray(p) && p[0] === ':') data.set(constStringKey(p[1], constStrings), i) })
+  const out = props.map((p, i) => {
+    if (!isAccessor(p)) return p
+    if (data.get(constStringKey(p[1], constStrings)) > i) return [':', p[1], []]
     const [slot, params, body] = accessorMethod(p, constStrings)
     ;(ctx.transform.literalAccessorNames ??= new Set()).add(slot.slice(0, -ACCESSOR_GET.length))
     return [':', slot, ['function', null, params, body]]
@@ -553,6 +559,9 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
     }
     entry.methods.set(mname, methodFn(cls, mname))
   }
+  // (nor a base's accessor through a field declared here, nor one of this class through a base's field)
+  entry.declared = new Set([...base?.declared ?? [], ...fields.map(([f]) => f)])
+  for (const f of entry.declared) { entry.methods.delete(f + ACCESSOR_GET); entry.methods.delete(f + ACCESSOR_SET) }
   const localScope = nativeCollection && !atModuleScope() ? classBindingScope(cls) : null
   entry.liftedStatics = !localScope
   if (localScope) {
@@ -798,6 +807,9 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     if (it[0] === 'static') jzifyError(JC.staticMember)
     jzifyError(`unsupported class member shape (jz recognizes fields, methods, and static fields/methods/blocks only): ${JSON.stringify(it).slice(0, 60)}`)
   }
+  // A field declared under an accessor's name is the instance's own property, which no accessor shows through.
+  for (const [f] of fields) if (typeof f === 'string')
+    for (let i = methods.length; i--;) if (methods[i][0] === f + ACCESSOR_GET || methods[i][0] === f + ACCESSOR_SET) methods.splice(i, 1)
   const superMethods = heritage == null ? new Set() : new Set([
     ...collectSuperMethodCalls(ctorBody),
     ...fields.flatMap(([, init]) => init == null ? [] : [...collectSuperMethodCalls(init)]),

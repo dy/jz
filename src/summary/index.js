@@ -7603,6 +7603,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return marked
   })
   const dispatcher = new Set(funcs.filter(f => f.sig?.dispatcher === true).map(f => f.name))
+  // A dispatcher answers for whatever receiver an access hands it, and its last arm takes the access
+  // of one of no class with the member as it is (class-dispatch.js): no call the solve walked shows
+  // that receiver, so what it returns may be anything, whatever kind the classes' members answer.
+  for (const name of dispatcher) results.set(name, ANY)
   // Published readers keep values, never the solver's closures or mutable
   // initializer/function ASTs. Occurrence proofs remain in presentReads;
   // these binding facts also answer fresh constant-index nodes after rewrites.

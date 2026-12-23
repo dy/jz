@@ -31,6 +31,7 @@ const TESTS = [
   'function-props',
   'classes',
   'class-members',
+  'class-accessors',
   'method-receivers',
   'array-methods',
   'array-holes',

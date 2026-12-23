@@ -468,14 +468,17 @@ export function synthesizeClassDispatchers() {
     // each class's own property of the name first, by its layout, an instance owning one taking the
     // access as it is, as a receiver of no class does: one copy of it, after the tests (the size tier
     // asks the generic lookup once, before the tests: one probe, not one a class)
-    const arms = entries.filter(e => arm(e) != null)
+    // (a class without the member whose base has it, a field of the name declared in its place, takes the
+    // access as it is: it is an instance of the base too)
+    const inherits = (e) => { for (let c = classes().get(e.base); c; c = classes().get(c.base)) if (arm(c) != null) return true; return false }
+    const arms = entries.filter(e => arm(e) != null || inherits(e))
     let stmts
     if (ctx.transform.optimize?.leanRuntime) stmts = [['if', owns(), ['return', fallback]],
-      ...arms.map(e => ['if', ['instanceof', R, e.brand], ['return', arm(e)]]), ['return', fallback]]
+      ...arms.map(e => ['if', ['instanceof', R, e.brand], ['return', arm(e) ?? fallback]]), ['return', fallback]]
     else {
       let chain = null
       for (let i = arms.length - 1; i >= 0; i--) {
-        const e = arms[i], own = ['if', ['!', owns(e.brand)], ['return', arm(e)]]
+        const e = arms[i], own = arm(e) == null ? ['return', fallback] : ['if', ['!', owns(e.brand)], ['return', arm(e)]]
         chain = chain ? ['if', ['instanceof', R, e.brand], own, chain] : ['if', ['instanceof', R, e.brand], own]
       }
       stmts = [...(chain ? [chain] : []), ['return', fallback]]
