@@ -188,7 +188,9 @@ function hoistVarsNode(node, names) {
         continue
       }
       const c = hoistVars(child, names)
-      if (c != null) out.push(c)
+      // (an exported `var`'s assignments and its clause are statements of this list)
+      if (Array.isArray(c) && c[0] === op) for (let k = 1; k < c.length; k++) out.push(withLoc(c[k], child))
+      else if (c != null) out.push(c)
     }
     if (out.length === 1) return null
     if (out.length === 2) return out[1]

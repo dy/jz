@@ -59,3 +59,16 @@ const GROWING = {
 test('module code: a loop of the module\'s reads an array as long as it has grown', () => {
   for (const [name, src] of Object.entries(GROWING)) for (const optimize of levels(0, 2, 'speed', 'size')) agree(src, 'f', [], { optimize }, `${name} at ${optimize}`)
 })
+
+// TypeScript's enum, as its compiler writes one: a function called where a `var` the module exports takes its value.
+const ENUM = (mark) => `${mark}var E = (function (E) { E[E["A"] = 0] = "A"; E[E["B"] = 4] = "B"; return E })({})\nvar n = 2, m = n + 1\n${mark}var k = m * 2`
+test('module code: a function called once in the value of an exported var', () => {
+  const use = `export const f = (i) => E[i & 4] + E.B + k`
+  const want = oracle(`${ENUM('')}\n${use}`)
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const own = jz(`${ENUM('export ')}\n${use}`, { optimize }).exports
+    const imported = jz(`import { E, k } from './e.js'\n${use}`, { modules: { './e.js': ENUM('export ') }, optimize }).exports
+    for (const i of [0, 4]) { is(own.f(i), want.f(i), `in the entry at ${optimize}`); is(imported.f(i), want.f(i), `in a module at ${optimize}`) }
+    is(own.k, 6, 'the export itself')
+  }
+})
