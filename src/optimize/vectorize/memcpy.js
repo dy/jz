@@ -1,4 +1,5 @@
 import { cloneNode, walkAst } from '../../ast.js'
+import { wordOf } from '../address.js'
 import { _offsetLocalStride, constNum, isI32Const, matchLaneAddr } from './addr-model.js'
 import { isArr } from './node-utils.js'
 
@@ -46,12 +47,20 @@ const MEMOP_STORES = {
   'i32.store8':  { k: 0, loads: new Set(['i32.load8_u', 'i32.load8_s']) },
 }
 
+// The one byte a stored constant is made of, null where its bytes differ: 0 of any type (−0.0
+// has a sign bit), a word of which the store takes the lowest `bytes`.
+const byteOf = (n, bytes) => {
+  if (n.length !== 2 || !n[0].endsWith('.const')) return null
+  if (n[1] === 0 && !Object.is(n[1], -0)) return 0
+  const w = wordOf(n)
+  return w != null && (Math.imul(w & 255, 0x01010101) ^ w) << 32 - 8 * bytes === 0 ? w & 255 : null
+}
+
 /**
  * Replace whole copy/fill loops with the engine's bulk-memory ops:
  *
  *   for (i < N) a[i] = b[i]   →  memory.copy (overlap-guarded)
- *   for (i < N) a[i] = 0      →  memory.fill 0    (any element width)
- *   for (i < N) u8[i] = C     →  memory.fill C    (byte stores only)
+ *   for (i < N) a[i] = C      →  memory.fill B    (C's bytes all B: 0 of any type, -1, a byte's own)
  *
  * and the same loops counting down to a low end L, inclusive (`i >= L; i--`), or to an end one off
  * a local (`i <= n`, `i > k`: scaffold.js stripScaffold), where the end is the loop's own exit: by the
@@ -72,9 +81,8 @@ const MEMOP_STORES = {
  *    dst ≤ src, same array) is bit-identical. A loop counting down differs from
  *    it where the source starts strictly inside the destination's window (an
  *    insertion's shift up, `a[j] = a[j - 1]` down, is memmove; a shift down is not).
- *  - FILL with 0 is width-agnostic (all-zero bytes; −0.0 is excluded — its
- *    sign bit is not zero). Non-zero fills only for byte stores with a
- *    loop-invariant constant ∈ [0,255].
+ *  - FILL takes a constant every byte of which, as stored, is one (`byteOf`):
+ *    a table emptied with 0 or -1 whatever its element, a byte array with any.
  *  - The induction variable ends at `bound` exactly as the loop would leave
  *    it (one below the low end counting down); a zero-trip range (i ≥ bound,
  *    i < L) leaves everything untouched.
@@ -140,16 +148,15 @@ export function tryMemCopyFill(bl, fnLocals, freshIdRef) {
   if (!entry) return null
 
   // Classify VALUE first (the load side carries the offset tee in the 2-stmt form).
-  let fillByte = null, srcM = null
-  if (isArr(valNode) && valNode.length === 2 && (valNode[0] === 'i32.const' || valNode[0] === 'i64.const' || valNode[0] === 'f64.const' || valNode[0] === 'f32.const') && typeof valNode[1] === 'number') {
-    if (valNode[1] === 0 && !Object.is(valNode[1], -0)) fillByte = 0
-    else if (storeStmt[0] === 'i32.store8' && valNode[0] === 'i32.const' && Number.isInteger(valNode[1]) && valNode[1] >= 0 && valNode[1] <= 255) fillByte = valNode[1]
-    else return null
-  } else if (isArr(valNode) && entry.loads.has(valNode[0]) && memOp(valNode).rest.length === 0) {
+  if (!isArr(valNode)) return null
+  const fillByte = byteOf(valNode, 1 << entry.k)
+  let srcM = null
+  if (fillByte == null) {
+    if (!entry.loads.has(valNode[0]) || memOp(valNode).rest.length !== 0) return null
     const ld = memOp(valNode)
     srcM = laneAddr(ld.addr, ld.off)
     if (!srcM || srcM.strideLog2 !== entry.k) return null
-  } else return null
+  }
 
   const st = memOp(storeStmt)
   const dstM = laneAddr(st.addr, st.off)
