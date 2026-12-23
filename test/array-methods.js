@@ -2430,6 +2430,25 @@ test('Ctor.prototype.method.call(receiver, …) is the method on the receiver', 
   is(exports.d(), '1-2-3')
 })
 
+// A method lent to another receiver, in each spelling a library of before the spread has: off the prototype, off a
+// literal that has it, by a name that holds it, through `call` and through `apply`. `[].slice.call(…)` read a member of
+// a literal and threw; `Array.prototype.push.apply(a, b)` was refused, as every method that writes its array.
+test('a method borrowed through call and apply answers as Node', () => {
+  const src = `var has = {}.hasOwnProperty, kind = {}.toString, slice = [].slice, push = Array.prototype.push, trim = ''.trim, most = Math.max
+    const made = () => [5, 2, 3]
+    export const literals = () => [[].slice.call(made(), 1).join(), [].join.call(made(), '-'), [].indexOf.call(made(), 2), [].map.call(made(), (v) => v + 1).join(), ''.trim.call(' a '), ({}).toString.call([]), ({}).hasOwnProperty.call({ k: 1 }, 'k'), ({}).hasOwnProperty.call({ k: 1 }, 'j')].join()
+    export const lists = () => [[].concat.apply([], [[1], [2, 4]]).length, Array.prototype.concat.apply([], [[1], [2, 4]]).join(), [].concat.call([1], [2], 3).length, Array.prototype.slice.apply(made(), [1, 2]).join()].join()
+    export const writers = () => { const xs = made(); const n = Array.prototype.push.apply(xs, [7, 8]); [].push.call(xs, 9); Array.prototype.unshift.apply(xs, [1, 0]); [].reverse.call(xs); const last = [].pop.call(xs); return xs.join() + ' ' + n + ' ' + last }
+    export const held = () => { const xs = made(); push.apply(xs, [7, 8]); push.call(xs, 9); return [slice.call(xs, 1).join(), slice.apply(xs, [4]).join(), has.call({ k: 1 }, 'k'), kind.call(xs), trim.call(' b '), most.apply(null, xs), most.call(null, 4, ...xs)].join() }
+    export const args = () => (function () { return slice.call(arguments, 1).join() + [].slice.call(arguments, 2).length })(1, 2, 3)
+    export const refused = () => { const o = { length: 0 }; try { Array.prototype.push.call(o, 1); return 'pushed' } catch (e) { return 'threw' } }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 3)) {
+    const ex = jz(src, { optimize }).exports
+    for (const name of Object.keys(js)) is(ex[name](), name === 'refused' ? 'threw' : js[name](), `${name} O${optimize}`)
+  }
+})
+
 // The summary models the array callback methods: `map` collects the callback's
 // results in the call's own cell, presence included, so an element that may be
 // null keeps its `!== null` test, in a read and inside an inlined `every`.

@@ -123,9 +123,9 @@ const wrapBuiltinValues = (ast) => {
     ctx.funcs.builtinMethodReaders.set(null, reader)
     return reader
   }
-  // A console method takes every argument (`p.catch(console.log)`,
-  // `xs.forEach(console.log)`): its wrapper forwards them as a rest parameter.
-  const restValue = (s) => s.startsWith('console.') && INTRINSIC_VARIADIC.has(s)
+  // A builtin that takes every argument (`[Math.max][0](a, b, c)`, `p.catch(console.log)`):
+  // its wrapper forwards them as a rest parameter.
+  const restValue = (s) => INTRINSIC_VARIADIC.has(s)
   const isBuiltinValue = (s) => typeof s === 'string' && s.indexOf('.') > 0
     && ctx.core.emit[s] != null && (emitArity(ctx.core.emit[s], s) > 0 || restValue(s)) && !ctx.funcs.names.has(s)
   const wrapperFor = (name) => {

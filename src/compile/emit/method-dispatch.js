@@ -905,10 +905,10 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod, optional = fa
     // after the receiver and the property read (JS order), and each leg
     // reads the temps: the array is built inside the host leg alone.
     const setup = []
-    let closureArgs, extArrayIR
+    let closureArgs, extArrayIR, arrTmp
     if (parsed.hasSpread) {
       const arrayIR = buildArrayWithSpreads(reconstructArgsWithSpreads(parsed.normal, parsed.spreads))
-      const arrTmp = temp('margs')
+      arrTmp = temp('margs')
       setup.push(['local.set', `$${arrTmp}`, asF64(arrayIR)])
       closureArgs = [typed(['local.get', `$${arrTmp}`], 'f64')]
       extArrayIR = ['local.get', `$${arrTmp}`]
@@ -935,12 +935,15 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod, optional = fa
     let dispatch = ['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${propTmp}`], PTR.CLOSURE),
       ['then', ctx.closure.call(typed(['local.get', `$${propTmp}`], 'f64'), closureArgs, parsed.hasSpread, false, typed(['local.get', `$${objTmp}`], 'f64'))],
       ['else', fallback]]
-    // Method closures observe the explicit receiver; lexical arrows ignore it.
-    const borrow = !parsed.hasSpread && (method === 'call' || (method === 'apply' && closureArgs.length <= 2))
-    if (borrow) {
-      const apply = method === 'apply' && closureArgs.length === 2
+    // Method closures observe the explicit receiver; lexical arrows ignore it. A spread call's
+    // arguments are one array: the receiver is its first, and the arguments the rest of it for
+    // `call`, the list its second for `apply`.
+    if (method === 'call' || method === 'apply' && closureArgs.length <= 2) {
+      const at = (i) => { inc('__arr_idx'); return typed(['call', '$__arr_idx', asI64(closureArgs[0]), ['i32.const', i]], 'f64') }
+      const list = !parsed.hasSpread ? method === 'apply' && closureArgs.length === 2 ? closureArgs[1] : null
+        : method === 'apply' ? at(1) : ctx.core.emit['.slice'](arrTmp, [, 1])
       const own = ctx.closure.call(typed(['local.get', `$${objTmp}`], 'f64'),
-        apply ? [closureArgs[1]] : closureArgs.slice(1), apply, false, closureArgs[0])
+        list ? [list] : closureArgs.slice(1), !!list, false, parsed.hasSpread ? at(0) : closureArgs[0])
       dispatch = ['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${objTmp}`], PTR.CLOSURE),
         ['then', own],
         ['else', dispatch]]

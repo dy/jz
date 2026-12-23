@@ -26,6 +26,7 @@ import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummary
 import { paramAllUsesNumeric } from './param-numeric.js'
 import { unbounded } from '../summary/index.js'
 import { arraySliceViews } from './array-view.js'
+import { countRest, packRest } from './rest-view.js'
 import { frameNode } from '../function.js'
 
 const normalizeClosureBody = cb => {
@@ -276,7 +277,7 @@ export function emitClosureBody(cb, functionPlan) {
   // Rest param: the helper locals precede the body, whose slot-view reads
   // name them. A rest that never escapes (analysis: `restView`) is a view of
   // the argument slots (rest-view.js); any other packs them into an array.
-  let restOff, restLen, restIdx, view = null
+  let restOff, restLen, view = null
   if (cb.rest) {
     restLen = `${T}restLen${freshId(ctx)}`
     ctx.func.locals.set(restLen, 'i32')
@@ -286,9 +287,7 @@ export function emitClosureBody(cb, functionPlan) {
       ctx.func.restView = new Map([[cb.rest, view], ...[...aliases].map(a => [a, view])])
     } else {
       restOff = `${T}restOff${freshId(ctx)}`
-      restIdx = `${T}restIdx${freshId(ctx)}`
       ctx.func.locals.set(restOff, 'i32')
-      ctx.func.locals.set(restIdx, 'i32')
       inc('__alloc_hdr', '__mkptr')
     }
   }
@@ -372,49 +371,17 @@ export function emitClosureBody(cb, functionPlan) {
     }
   }
 
-  // Rest param: len = max(argc - fixedParams, 0). A view reads the argument
-  // slots in place; past the inline slots it reads the spread site's spill
-  // array, whose offset is taken here, before any call the body makes
-  // republishes it. Otherwise pack args a[fixedParams..argc-1] into a fresh
-  // array: the first `restSlots = width - fixedParams` from the inline slots,
-  // any overflow (argc > width, only reachable via a spread call) straight
-  // from the spill array. This gives unbounded variadic arity.
+  // Rest param: a view reads the argument slots in place; past the inline slots
+  // it reads the spread site's spill array, whose offset is taken here, before
+  // any call the body makes republishes it. Otherwise the arguments are packed
+  // into an array (rest-view.js).
   if (cb.rest) {
-    const fixedN = fixedParamN
-    const restSlots = W - fixedN
-    declGlobal('__closure_spill', 'i32')
-    fn.push(['local.set', `$${restLen}`,
-      ['select',
-        ['i32.sub', ['local.get', '$__argc'], ['i32.const', fixedN]],
-        ['i32.const', 0],
-        ['i32.gt_s', ['local.get', '$__argc'], ['i32.const', fixedN]]]])
     if (view) {
+      declGlobal('__closure_spill', 'i32')
+      fn.push(countRest(restLen, fixedParamN))
       if (view.spillUsed) fn.push(['local.set', `$${view.spill}`, ['global.get', '$__closure_spill']])
     } else {
-      fn.push(['local.set', `$${restOff}`,
-        ['call', '$__alloc_hdr',
-          ['local.get', `$${restLen}`], ['local.get', `$${restLen}`]]])
-      for (let i = 0; i < restSlots; i++) {
-        fn.push(['if', ['i32.gt_s', ['local.get', `$${restLen}`], ['i32.const', i]],
-          ['then', ['f64.store',
-            ['i32.add', ['local.get', `$${restOff}`], ['i32.const', i * 8]],
-            ['local.get', `$__a${fixedN + i}`]]]])
-      }
-      // Overflow beyond the inline slots: copy args[width..argc-1] from the spill array
-      // (set by the spread-call site). rest[i] = spill[(fixedN+i)*8] for i in [restSlots, restLen).
-      const rid = freshId(ctx)
-      fn.push(['if', ['i32.gt_s', ['local.get', `$${restLen}`], ['i32.const', restSlots]],
-        ['then',
-          ['local.set', `$${restIdx}`, ['i32.const', restSlots]],
-          ['block', `$restEnd${rid}`,
-            ['loop', `$restLoop${rid}`,
-              ['br_if', `$restEnd${rid}`, ['i32.ge_s', ['local.get', `$${restIdx}`], ['local.get', `$${restLen}`]]],
-              ['f64.store',
-                ['i32.add', ['local.get', `$${restOff}`], ['i32.mul', ['local.get', `$${restIdx}`], ['i32.const', 8]]],
-                ['f64.load', ['i32.add', ['global.get', '$__closure_spill'],
-                  ['i32.mul', ['i32.add', ['local.get', `$${restIdx}`], ['i32.const', fixedN]], ['i32.const', 8]]]]],
-              ['local.set', `$${restIdx}`, ['i32.add', ['local.get', `$${restIdx}`], ['i32.const', 1]]],
-              ['br', `$restLoop${rid}`]]]]])
+      fn.push(...packRest(restLen, restOff, fixedParamN, W))
       const restValue = ['call', '$__mkptr', ['i32.const', PTR.ARRAY], ['i32.const', 0], ['local.get', `$${restOff}`]]
       if (boxedParamNames.has(cb.rest)) {
         fn.push(

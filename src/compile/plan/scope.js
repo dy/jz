@@ -1103,12 +1103,15 @@ export const resolveHeldMethods = (ast) => {
     for (let i = 1; i < n.length; i++) { const c = rewrite(n[i]); if (c !== n[i]) { if (out === n) out = copyNode(n); out[i] = c } }
     const argsOf = (a) => Array.isArray(a) && a[0] === ',' ? a.slice(1) : a == null ? [] : [a]
     const list = argList
-    // `name.call( recv, …args )`: a prototype method on the receiver, a function of the target on the args
-    // (`name` a held name, or a member of a held namespace the walk named in place)
-    const target = out[0] === '()' && out.length === 3 && Array.isArray(out[1]) && out[1][0] === '.' && out[1][2] === 'call'
-      ? (typeof out[1][1] === 'string' ? held.get(out[1][1]) : heldBuiltin(out[1][1])) : undefined
+    // `name.call( recv, …args )`: a prototype method on the receiver, a function of the target on the args,
+    // which `apply` has in one list (`name` a held name, or a member of a held namespace the walk named in place)
+    const by = out[0] === '()' && out.length === 3 && Array.isArray(out[1]) && out[1][0] === '.' && (out[1][2] === 'call' || out[1][2] === 'apply') ? out[1][2] : null
+    const target = by ? (typeof out[1][1] === 'string' ? held.get(out[1][1]) : heldBuiltin(out[1][1])) : undefined
     if (target != null && target.namespace === undefined) {
-      const b = target, args = argsOf(out[2])
+      const b = target, given = argsOf(out[2]), spread = (a) => Array.isArray(a) && a[0] === '...'
+      // (a spread that holds the receiver, or `apply`'s list, is read where the call runs)
+      if (spread(given[0]) || by === 'apply' && spread(given[1])) return out
+      const args = by === 'apply' && given.length > 1 ? [given[0], ['...', given[1]]] : given
       if (b.proto === 'Object' && b.method === 'toString' && args.length === 1) { includeForNamedCall('__object_toString'); changed = true; return ['()', '__object_toString', args[0]] }
       if (b.proto === 'Object' && b.method === 'hasOwnProperty' && args.length === 2) { includeForGenericMethod('hasOwnProperty'); changed = true; return ['()', ['.', args[0], 'hasOwnProperty'], args[1]] }
       if (b.proto !== undefined && b.proto !== 'Object' && args.length >= 1) { includeForGenericMethod(b.method); changed = true; return ['()', ['.', args[0], b.method], list(args.slice(1))] }

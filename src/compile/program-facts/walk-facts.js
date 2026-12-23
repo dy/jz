@@ -234,7 +234,8 @@ export function observeNodeFacts(node, f) {
     if (rest && fixedN + 1 > f.maxRestSlots) f.maxRestSlots = fixedN + 1
   } else if (op === '()') {
     const cargs = commaList(args[1])
-    if (cargs.some(x => Array.isArray(x) && x[0] === '...')) f.hasSpread = true
+    // (`f.apply(null, xs)` of a value hands its list on as a spread does)
+    if (cargs.some(x => Array.isArray(x) && x[0] === '...') || Array.isArray(args[0]) && args[0][0] === '.' && args[0][2] === 'apply') f.hasSpread = true
     if (cargs.length > f.maxCall) f.maxCall = cargs.length
 
   }
@@ -436,8 +437,9 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
         // slot in every case, so it is always a root.
         if (!calleeMembers.has(node) && typeof node[2] === 'string')
           acc.memberValueReads.push({ objName: node[1], prop: node[2], test: testMembers.has(node) })
-        // `fn.bind(…)` hands fn on, the bound function's target (module/function.js `__bound`): a value use.
-        if (node[2] === 'bind') acc.addressTakenNames.add(node[1])
+        // `fn.bind(…)` hands fn on, the bound function's target (module/function.js `__bound`), and a `call` or
+        // an `apply` prepare left as it stands (handlers.js foldFnCallApply) reads it: value uses.
+        if (node[2] === 'bind' || node[2] === 'call' || node[2] === 'apply') acc.addressTakenNames.add(node[1])
         return
       }
       if (op === 'let' || op === 'const') {

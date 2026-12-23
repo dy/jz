@@ -29,6 +29,7 @@ import {
   BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_OPTIONAL, BINDING_USE_USES, USE, multiCall, scanBindingUses,
 } from '../analyze-scans.js'
 import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view.js'
+import { packRest } from '../rest-view.js'
 import { bothFacts, extractRefinements, withRefinements, heldOver } from '../flow-types.js'
 import {
   JOIN_OPS, REP_EDGE_BOX, REP_EDGE_REJECT, REP_EDGE_UNBOX, representationBindingWriteAction, representationCallArgAction,
@@ -2535,25 +2536,10 @@ function emitNode(node, expect) {
         const paramDecls = ['(param $__env f64)', '(param $__argc i32)']
         for (let i = 0; i < W; i++) paramDecls.push(`(param $__a${i} f64)`)
         if (ctx.closure.receiver) paramDecls.push('(param $__this f64)')
-        // A rest param (always last) must be packed into a fresh array from the
-        // overflow inline slots — the direct-call path does this via
-        // buildArrayWithSpreads, and `=>` closures via emitClosureBody. Without
-        // it here an indirect caller's single array arg arrives AS the rest array
-        // (spread one level) instead of `[arg]`. len = clamp(argc-restIdx, 0, restSlots).
+        // A rest parameter (always last) takes what the call passes past the others, as a closure's does.
         const restIdx = func?.rest ? sigParams.length - 1 : -1
-        let restLocals = '', restPrelude = ''
-        if (restIdx >= 0) {
-          const restSlots = W - restIdx
-          const stores = []
-          for (let i = 0; i < restSlots; i++)
-            stores.push(`(if (i32.gt_s (local.get $__rlen) (i32.const ${i})) (then (f64.store (i32.add (local.get $__roff) (i32.const ${i * 8})) (local.get $__a${restIdx + i}))))`)
-          restLocals = '(local $__rlen i32) (local $__roff i32) '
-          restPrelude =
-            `(local.set $__rlen (select (i32.sub (local.get $__argc) (i32.const ${restIdx})) (i32.const 0) (i32.gt_s (local.get $__argc) (i32.const ${restIdx})))) ` +
-            `(if (i32.gt_s (local.get $__rlen) (i32.const ${restSlots})) (then (local.set $__rlen (i32.const ${restSlots})))) ` +
-            `(local.set $__roff (call $__alloc_hdr (local.get $__rlen) (local.get $__rlen))) ` +
-            stores.join(' ') + ' '
-        }
+        const restLocals = restIdx < 0 ? '' : '(local $__rlen i32) (local $__roff i32) '
+        const restPrelude = restIdx < 0 ? '' : packRest('__rlen', '__roff', restIdx, W).map(n => print(n)).join(' ') + ' '
         // The closure ABI carries boxed values. Use the direct-call coercion:
         // an i32 parameter can be a pointer offset, not just an integer.
         const fwd = sigParams.map((p, i) =>

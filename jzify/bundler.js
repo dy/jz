@@ -287,12 +287,24 @@ function replaceStaticExportReadsNode(node, rewrites) {
   return noted(node, node.map((part, i) => i === 0 ? part : replaceStaticExportReads(part, rewrites)))
 }
 
+// The constructor of an empty array, an empty object or a string written out, or null.
+const literalCtor = (n) => {
+  while (Array.isArray(n) && n[0] === '()' && n.length === 2) n = n[1]
+  if (!Array.isArray(n) || n.length !== 2) return null
+  return n[0] === '[]' && n[1] == null ? 'Array' : n[0] === '{}' && n[1] == null ? 'Object' : n[0] == null && typeof n[1] === 'string' ? 'String' : null
+}
+
 export function canonicalizeObjectIdioms(node) {
   if (node == null || typeof node !== 'object' || !Array.isArray(node)) return node
 
   const out = rewriteChildren(node, canonicalizeObjectIdioms)
 
   if (out[0] === ';') return builtLiterals(out)
+
+  // a method read off a literal, to be lent or kept, is its prototype's: `[].slice.call(xs, 1)`, `var has = {}.hasOwnProperty`
+  const lent = out[0] === '.' && (out[2] === 'call' || out[2] === 'apply') ? 1 : out[0] === '=' ? 2 : 0
+  const ctor = lent && Array.isArray(out[lent]) && out[lent][0] === '.' ? literalCtor(out[lent][1]) : null
+  if (ctor) out[lent] = withLoc(['.', ['.', ctor, 'prototype'], out[lent][2]], out[lent])
 
   const toStringCall = objectPrototypeToStringCall(out)
   if (toStringCall) return ['()', '__object_toString', toStringCall.obj]

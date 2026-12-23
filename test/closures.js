@@ -2510,6 +2510,27 @@ test('call and apply on a closure value invoke it with the remaining arguments',
   for (const optimize of levels(0, 2, 3)) is(runHost(src, { optimize }).go(), 2311, `O${optimize}`)
 })
 
+// A spread among the arguments of `call` or `apply`: the receiver and the arguments are read off the one
+// array it makes (compile/emit/method-dispatch.js). `o.m.call(o, ...xs)` threw "is not a function".
+test('closures: call and apply with a spread, on a value and by name', () => {
+  const src = `const o = { k: 5, m(a, b, c) { return this.k * 1000 + a * 100 + (b ?? 0) * 10 + (c ?? 0) }, count: (...xs) => xs.length }
+    const own = { call: (...a) => a.length * 100 + a[1], apply: (a, b) => a + b.length }
+    const named = (p, q) => p * 10 + q
+    let made = 0
+    const at = (k) => (made = made * 10 + k, { k })
+    export const receiver = (x) => { const xs = [x, 2, 3]; return [o.m.call(o, ...xs), o.m.call({ k: 7 }, 1, ...xs), o.m.call(at(1), ...xs, at(2).k), made] }
+    export const inTheList = (x) => [o.m.call(...[{ k: 8 }, x, 2, 3]), o.m.apply(...[{ k: 9 }, [x, 5, 6]]), named.call(...[null, x, 5]), named.apply(...[null, [x, 6]])]
+    export const written = (x) => { const xs = [x, 2]; return [(function (a, b) { return a - b }).call(null, ...xs), named.call(null, ...xs), named.apply(null, xs)] }
+    export const lengths = (x) => [o.count.call(null, ...[x, x]), o.count.call(null, ...[], x), o.count.call(...[]), o.count.call(...[1]), o.count.apply(...[1])]
+    const max = Math.max, only = (p, q) => p - q
+    export const names = (x) => [max.call(null, x, 2), max.apply(null, [x, 3]), only.call(...[null, x, 5])]
+    export const ownOnes = (x) => { const pick = x > 2 ? own : o.m; return x > 2 ? [pick.call(1, ...[x, 2]), pick.apply(...[x, [1, 2]])] : [pick.call(o, ...[x, 2])] }`
+  for (const optimize of levels(0, 2, 3)) {
+    const got = run(src, { optimize }), js = oracle(src)
+    for (const name of Object.keys(js)) for (const x of [1, 4]) is([...got[name](x)].join(), js[name](x).join(), `O${optimize} ${name}(${x})`)
+  }
+})
+
 test('closures: a rest-parameter arrow stored as a function property packs its arguments when called', () => {
   const src = 'let C = () => 1; C.s = (...a) => a.length + 4; export let f = () => C.s() * 100 + C.s(1, 2)'
   is(jz(src).exports.f(), 406)

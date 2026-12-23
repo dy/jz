@@ -2859,26 +2859,34 @@ function dispatchConstructorCall(callee, args) {
 // method call on the receiver: a typed constructor's method on its own kind,
 // or an Array method applied to a copy (`Array.prototype.slice.call(typed)`
 // returns a plain array, so the receiver copies through Array.from first).
-// Mutating Array methods on a copy would lose the write; they keep the reject.
+// A method that writes its array would write the copy: it is the method on the
+// receiver itself, which is an array or the call throws. `apply`'s list is a spread.
 // A primitive's prototype method borrowed onto a value of its kind (`Number.prototype.toString.call( n, 16 )`,
 // `String.prototype.slice.call( s, 1 )`, `Boolean.prototype.toString.call( b )`) is the method on the receiver.
 const PRIMITIVE_CTORS = new Set(['String', 'Number', 'Boolean'])
 const BORROW_CTORS = new Set(['Array', ...TYPED_ELEM_NAMES, ...PRIMITIVE_CTORS])
 const ARRAY_COPY_SAFE = new Set(['slice', 'map', 'filter', 'join', 'indexOf', 'lastIndexOf', 'includes',
   'reduce', 'reduceRight', 'forEach', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'concat', 'at', 'flat', 'flatMap', 'entries', 'keys', 'values', 'toString'])
+const ARRAY_WRITERS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
 function foldPrototypeBorrow(callee, args) {
-  if (!Array.isArray(callee) || callee[0] !== '.' || callee[2] !== 'call') return undefined
+  if (!Array.isArray(callee) || callee[0] !== '.' || callee[2] !== 'call' && callee[2] !== 'apply') return undefined
   const method = callee[1]
   if (!Array.isArray(method) || method[0] !== '.' || typeof method[2] !== 'string') return undefined
   const proto = method[1]
   if (!Array.isArray(proto) || proto[0] !== '.' || proto[2] !== 'prototype' || typeof proto[1] !== 'string') return undefined
   const ctor = proto[1]
   if (!BORROW_CTORS.has(ctor) || shadowsBuiltin(ctor) || (scopes.length && isDeclared(ctor))) return undefined
-  const [recv, ...rest] = handlerArgs(args)
-  if (recv == null) return undefined
-  if (ctor === 'Array' && !ARRAY_COPY_SAFE.has(method[2])) return undefined
+  const [recv, ...given] = handlerArgs(args), spread = (a) => Array.isArray(a) && a[0] === '...'
+  if (recv == null || spread(recv) || callee[2] === 'apply' && (given.length > 1 || spread(given[0]))) return undefined
+  const rest = callee[2] === 'apply' ? given.map(list => ['...', list]) : given
   if (PRIMITIVE_CTORS.has(ctor)) includeForGenericMethod(method[2])
-  const base = ctor === 'Array' ? ['()', ['.', 'Array', 'from'], recv] : recv
+  let base = recv
+  if (ctor === 'Array') {
+    if (ARRAY_COPY_SAFE.has(method[2])) base = ['()', ['.', 'Array', 'from'], recv]
+    // (named: read twice)
+    else if (ARRAY_WRITERS.has(method[2]) && typeof recv === 'string') base = ['?', ['()', ['.', 'Array', 'isArray'], recv], recv, [, undefined]]
+    else return undefined
+  }
   return prep(['()', ['.', base, method[2]], rest.length === 0 ? null : rest.length === 1 ? rest[0] : [',', ...rest]])
 }
 // The builtins whose static functions read no receiver: `String.fromCharCode.apply(null, codes)` and
@@ -2899,7 +2907,9 @@ function foldFnCallApply(callee, args) {
     const fnName = hasFunc(key) ? key : hasFunc(ctx.scope.chain[key]) ? ctx.scope.chain[key] : null
     if (fnName == null && !isFuncValueLocal(key)) return undefined
   }
-  const [thisArg, ...rest] = handlerArgs(args)
+  const [thisArg, ...rest] = handlerArgs(args), spread = (a) => Array.isArray(a) && a[0] === '...'
+  // (a receiver, or `apply`'s list, that a spread holds is known where the call runs)
+  if (spread(thisArg) || meth === 'apply' && spread(rest[0])) return undefined
   const trivialThis = thisArg == null || typeof thisArg === 'string' ||
     (Array.isArray(thisArg) && thisArg[0] == null)
   const seq = (node) => trivialThis ? prep(node) : prep([',', thisArg, node])

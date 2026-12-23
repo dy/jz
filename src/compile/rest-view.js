@@ -10,7 +10,7 @@
  *
  * @module compile/rest-view
  */
-import { ctx } from '../ctx.js'
+import { ctx, declGlobal } from '../ctx.js'
 import { typed, tempI32, undefExpr } from '../ir.js'
 import { idx as emitIndex } from '../bridge.js'
 import { intLiteralValue } from '../static.js'
@@ -21,6 +21,27 @@ export const restViewLength = (view) => typed(['f64.convert_i32_s', ['local.get'
 // Only a spread call passes more arguments than the inline slots hold
 // (module/function.js: it publishes its array's offset in $__closure_spill).
 const spilled = () => ctx.closure.spread !== false
+
+/** The count of a rest, in the local `len`: what a call passes past `fixedN` parameters. */
+export const countRest = (len, fixedN) => ['local.set', `$${len}`,
+  ['select', ['i32.sub', ['local.get', '$__argc'], ['i32.const', fixedN]], ['i32.const', 0], ['i32.gt_s', ['local.get', '$__argc'], ['i32.const', fixedN]]]]
+
+/** The rest packed into an array: what follows `fixedN` parameters of a call through the closure ABI of
+ *  `W` slots, its count in the local `len`, the array's offset in `off`. A spread call's arguments past the
+ *  slots are read off its own array, for a rest as long as the call is. */
+export function packRest(len, off, fixedN, W) {
+  const slots = W - fixedN, out = [countRest(len, fixedN),
+    ['local.set', `$${off}`, ['call', '$__alloc_hdr', ['local.get', `$${len}`], ['local.get', `$${len}`]]]]
+  for (let i = 0; i < slots; i++) out.push(['if', ['i32.gt_s', ['local.get', `$${len}`], ['i32.const', i]],
+    ['then', ['f64.store', ['i32.add', ['local.get', `$${off}`], ['i32.const', i * 8]], ['local.get', `$__a${fixedN + i}`]]]])
+  if (!spilled()) return out
+  declGlobal('__closure_spill', 'i32')
+  out.push(['if', ['i32.gt_s', ['local.get', `$${len}`], ['i32.const', slots]],
+    ['then', ['memory.copy', ['i32.add', ['local.get', `$${off}`], ['i32.const', slots * 8]],
+      ['i32.add', ['global.get', '$__closure_spill'], ['i32.const', W * 8]],
+      ['i32.shl', ['i32.sub', ['local.get', `$${len}`], ['i32.const', slots]], ['i32.const', 3]]]]])
+  return out
+}
 
 // The spill array's offset, taken at entry once a read names it (closure-emit.js).
 const spillIR = (view) => { view.spillUsed = true; return ['local.get', `$${view.spill}`] }
