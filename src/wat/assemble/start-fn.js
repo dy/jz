@@ -16,7 +16,7 @@ import { DBG_INVARIANTS, assertCtxInvariants } from '../../debug.js'
 import { ctx, inc, resolveIncludes, PTR, declGlobal } from '../../ctx.js'
 import { T, walkAst, collectAssignedNames, beginAssignedMemo, endAssignedMemo } from '../../ast.js'
 import { frameRoots } from '../../function.js'
-import { analyzeValTypes, analyzeBody, findMutations } from '../../compile/analyze.js'
+import { analyzeValTypes, analyzeBody } from '../../compile/analyze.js'
 import { closureAssignedNames } from '../../compile/analyze-scans.js'
 import { enterActiveFunction, restoreActiveFunction } from '../../compile/active-function.js'
 import { enterPreparedFunction, functionPlanOf, publishPreparedFunctionPlan, retireFunctionPlan } from '../../compile/function-plan.js'
@@ -54,18 +54,6 @@ function analyzeStartForEmit(ast) {
   })
   try {
     analyzeValTypes(ast)
-    // ES per-iteration module-loop bindings captured by closures are genuine
-    // __start locals. The mutated subset needs the same shared heap cell as a
-    // function-loop capture; ordinary module globals must never be boxed here.
-    if (ctx.scope.moduleLoopCaptured.size) {
-      const mutated = new Set()
-      findMutations(ast, ctx.scope.moduleLoopCaptured, mutated)
-      if (ctx.module.moduleInits)
-        for (const mi of ctx.module.moduleInits)
-          findMutations(mi, ctx.scope.moduleLoopCaptured, mutated)
-      for (const name of mutated)
-        if (!ctx.func.boxed.has(name)) ctx.func.boxed.set(name, `${T}cell_${name}`)
-    }
     // Build the cumulative module-init fact state in source order. BindingIds
     // make later-unit facts disjoint from earlier locals; the byte-identity
     // gate pins that planning all units first does not change prior emission.

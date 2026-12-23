@@ -1,15 +1,15 @@
 /**
  * Scope-chain machinery: resolveScope/isDeclared/prescanBlockDecls/pushScope/popScope,
- * plus binding-name collection, loop-local tracking, and identifier substitution used
- * while expanding destructuring and rewriting loop bodies.
+ * plus binding-name collection and identifier substitution used while expanding
+ * destructuring and rewriting loop bodies.
  *
  * @module prepare/scope
  */
 
-import { REFS_THROUGH_ARROWS, T, refsName, walkAst } from '../ast.js'
+import { REFS_THROUGH_ARROWS, T, refsName } from '../ast.js'
 import { ctx, declGlobal, err } from '../ctx.js'
 import { mintLocal } from './ident-purity.js'
-import { freshPrepareId, funcLocalNames, loopLocalNames, prepState, scopes, staticConstScopes } from './state.js'
+import { prepState, scopes, staticConstScopes } from './state.js'
 
 
 
@@ -25,28 +25,18 @@ export function isDeclared(name) {
   return scopes.some(s => s.has(name))
 }
 
-/** Pre-register a block's immediate plain `let`/`const` binding names in the
- *  just-pushed scope frame (JS block hoisting): a closure textually BEFORE the
- *  decl must capture the BLOCK's binding, not an outer same-named one — the
- *  rename decision has to exist before the block's statements are traversed
- *  (`let x = 100; { let f = () => x; let x = 5; f() }` returns 5, not 100's
- *  bits). Rename policy is identical to prepDecl's traversal-time rule; the
- *  decl handler then consumes the mapping instead of minting its own.
- *  Destructure patterns keep their traversal-time registration (they never
- *  rename today; totality is the Stage-1a follow-up). Direct forward READS
- *  of a block `let` are TDZ errors in JS — invalid inputs, unconstrained. */
+/** The names a block declares, in the scope just pushed, before its statements are
+ *  read: a closure standing ahead of a declaration captures the block's binding, not
+ *  an outer one of the name (`let x = 100; { let f = () => x; let x = 5; f() }` is 5).
+ *  The declaration then takes the name given here. (Read ahead of its declaration
+ *  outside a closure, such a name is an error in JavaScript.) */
 export function prescanBlockDecls(node) {
   const top = scopes[scopes.length - 1]
   if (!top) return
-  const fnNames = funcLocalNames[funcLocalNames.length - 1]
   for (const name of blockDeclNames(node)) {
     if (typeof name !== 'string' || top.has(name) || name.includes(T)) continue
-    // loopLocalNames: a depth-0 loop-body binding a nested closure captures
-    // (see its declaration) — mint it exactly like a depth!==0 local instead
-    // of letting it fall through to the single-instance global spelling.
-    const isLL = loopLocalNames.has(name)
-    top.set(name, (prepState.depth !== 0 || isLL) ? mintForScope(name, isLL)
-      : (isDeclared(name) || fnNames?.has(name)) ? `${name}${T}${freshPrepareId()}` : name)
+    // (the module's own blocks hold no name twice: module-code.js)
+    top.set(name, prepState.depth !== 0 ? mintLocal(name) : name)
   }
 }
 
@@ -96,19 +86,6 @@ export function bindingNames(pattern, out = new Set()) {
   return out
 }
 
-/** Mint `name`'s local spelling and, if minting is because of loopLocalNames
- *  (a module-scope per-iteration capture — see its own declaration), record
- *  the FINAL minted spelling in the compile-persistent
- *  ctx.scope.moduleLoopCaptured (assemble.js's buildStartFn matches against
- *  the post-rename ast, so the pre-rename source name it was marked under is
- *  useless there). depth!==0 (an ordinary function-scope mint unrelated to
- *  this mechanism) leaves moduleLoopCaptured untouched. */
-export function mintForScope(name, isLoopLocal) {
-  const m = mintLocal(name)
-  if (isLoopLocal) ctx.scope.moduleLoopCaptured.add(m)
-  return m
-}
-
 /** Does any arrow inside `node` reference `name`, in its body or a parameter
  *  default? The capture test for the per-iteration for-head `let` lowering
  *  (pay only when actually captured). */
@@ -117,63 +94,6 @@ export function bodyCapturesName(node, name) {
   if (node[0] === '=>') return refsName(node, name, REFS_THROUGH_ARROWS)
   for (let i = 1; i < node.length; i++) if (bodyCapturesName(node[i], name)) return true
   return false
-}
-
-/** Names bound by a `let`/`const` anywhere inside `node`, stopping at nested
- *  arrow boundaries (their own decls are that arrow's locals, irrelevant
- *  here). Feeds the module-scope per-iteration-binding scan in the `for`
- *  handler: every loop-body-declared name (the for-of/for-in desugared bind,
- *  the for-head captured-let copy-in, or an ordinary body-scoped `let`) is a
- *  candidate for loopLocalNames — checked against bodyCapturesName before
- *  actually being marked, so an uncaptured loop var still takes the cheaper
- *  single-instance global path. */
-export function collectLoopDeclNames(node, out = new Set()) {
-  walkAst(node, {
-    enter: (n) => {
-      if (n[0] === '=>') return false
-      if (n[0] === 'let' || n[0] === 'const') {
-        for (let i = 1; i < n.length; i++) {
-          const d = n[i]
-          bindingNames(Array.isArray(d) && d[0] === '=' ? d[1] : d, out)
-        }
-      }
-      // Catch bindings lower to handler-local declarations during prepare.
-      // Include them before lowering so module loops allocate fresh cells too.
-      else if (n[0] === 'catch' && n.length === 3) bindingNames(n[1], out)
-    },
-  })
-  return out
-}
-
-/** Mark `nm` loop-local for the CURRENT loop (loopLocalNames — scoped,
- *  popped when that loop's body finishes prepping) AND record it in the
- *  compile-persistent ctx.scope.moduleLoopCaptured, which assemble.js's
- *  buildStartFn consults once, after prepare is done, to box the (rare)
- *  subset of these names ALSO mutated after capture. See loopLocalNames'
- *  own declaration. */
-export function markLoopLocal(nm) {
-  loopLocalNames.add(nm)
-}
-
-/** Module-scope (depth 0) per-iteration binding scan for a loop body: mark
- *  every body-declared let/const a nested closure captures in loopLocalNames
- *  (pay-per-capture — an uncaptured loop var keeps the cheaper single-
- *  instance global) for the duration of `run()`, then restore. Shared by
- *  'for' (for-of/for-in/for-head-capture all funnel through the classic ';'
- *  branch after desugaring), 'while' and 'do' (prepare/handlers.js loopBody). See
- *  loopLocalNames' own declaration for the full rationale. */
-export function withLoopLocalNames(body, run) {
-  let added = null
-  if (prepState.depth === 0) {
-    for (const nm of collectLoopDeclNames(body)) {
-      if (!loopLocalNames.has(nm) && bodyCapturesName(body, nm)) {
-        (added ||= []).push(nm)
-        markLoopLocal(nm)
-      }
-    }
-  }
-  try { return run() }
-  finally { if (added) for (const nm of added) loopLocalNames.delete(nm) }
 }
 
 /** Rename bare identifiers per `map` — literal nodes and non-computed property
@@ -197,7 +117,7 @@ export const inlineArrayLen = (e) =>
     ? e.length - 1 : null
 
 export function declareGlobal(name, user = true) {
-  if (prepState.depth !== 0 || typeof name !== 'string' || loopLocalNames.has(name)) return name
+  if (prepState.depth !== 0 || typeof name !== 'string') return name
   if (ctx.scope.globals.has(name)) err(`'${name}' conflicts with a compiler internal — choose a different name`)
   declGlobal(name, 'f64')
   if (user) ctx.scope.userGlobals.add(name)

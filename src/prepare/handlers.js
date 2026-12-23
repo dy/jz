@@ -35,7 +35,7 @@ import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
 import { hasFunc, isFuncValueLocal, isUnresolvableBareIdent, renameFunc, shadowsBuiltin } from './closure-lift.js'
 import { liftIIFEs } from './lift-iife.js'
-import { loopFunctions } from './module-loops.js'
+import { moduleCode } from './module-code.js'
 import { liftCalled } from './lift-called.js'
 import { STD_HOST_EXPORTS, STD_PRIMITIVE_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
@@ -45,8 +45,8 @@ import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedCons
 import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
 import { importEdge, namespaceValue } from './module-eval.js'
-import { bindingNames, blockDeclNames, bodyCapturesName, collectLoopDeclNames, declareGlobal, inlineArrayLen, isDeclared, markLoopLocal, mintForScope, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope, withLoopLocalNames } from './scope.js'
-import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, loopLocalNames, mutatedArrayNames, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
+import { bindingNames, blockDeclNames, bodyCapturesName, declareGlobal, inlineArrayLen, isDeclared, namesAny, popScope, prescanBlockDecls, pushScope, resolveScope } from './scope.js'
+import { CONSTANTS, ERR_CLASS_SET, F64_CONSTANTS, GLOBALS, INSTANCEOF_ALLOW, NS_CTORS, NS_OBJECTS, SIMD_NS, STATIC_CONSTS, arrowWrites, assignedStaticGlobals, builtinMemberKey, freshPrepareId, funcLocalNames, funcValueNames, mutatedArrayNames, ownerStack, prepState, promiseRecvNames, renameSerial, scopes, staticConstScopes, withResolversRecvNames, BUILTIN_FNS, GLOBAL_TYPEOF, builtinGlobalOf, builtinValueMessage, heldName, hostGlobalName } from './state.js'
 
 
 // Avoid materializing `node.slice(1)` at every recursive dispatch. Nearly all
@@ -615,15 +615,9 @@ const handlers = {
       const scope = new Map()
       if (typeof cParam === 'string') {
         const fnNames = funcLocalNames[funcLocalNames.length - 1]
-        if (prepState.depth !== 0) {
-          const renamed = mintLocal(cParam)
-          scope.set(cParam, renamed)
-          cParam = renamed
-        } else if (isDeclared(cParam) || fnNames?.has(cParam)) {
-          const renamed = `${cParam}${T}${freshPrepareId()}`
-          scope.set(cParam, renamed)
-          cParam = renamed
-        } else scope.set(cParam, cParam)
+        const own = prepState.depth !== 0 ? mintLocal(cParam) : cParam
+        scope.set(cParam, own)
+        cParam = own
         fnNames?.add(cParam)
       }
       pushScope(scope)
@@ -1460,24 +1454,6 @@ const handlers = {
     }
     let r
     if (Array.isArray(head) && head[0] === ';') {
-      // ES §14.7.4.7 module-scope per-iteration bindings: a depth-0 loop's OWN
-      // body-declared let/const (the for-of/for-in desugared bind landed in
-      // `body` by the branches below, or the for-head captured-let copy-in
-      // above, or an ordinary body-scoped `let`) that a nested closure
-      // captures must NOT take declareGlobal's single-instance global path —
-      // see loopLocalNames' declaration for the full rationale. Detected and
-      // marked BEFORE prescanBlockDecls (which consults the set to decide
-      // mint-vs-identity), pay-per-capture like the for-head sibling above:
-      // an uncaptured loop var keeps the cheaper global.
-      let addedLoopLocals = null
-      if (prepState.depth === 0) {
-        for (const nm of collectLoopDeclNames(body)) {
-          if (!loopLocalNames.has(nm) && bodyCapturesName(body, nm)) {
-            (addedLoopLocals ||= []).push(nm)
-            markLoopLocal(nm)
-          }
-        }
-      }
       prescanBlockDecls(body)
       let [, init, cond, step] = head
       cond = stripBoolNot(cond)
@@ -1501,7 +1477,6 @@ const handlers = {
         }
       }
       r = ['for', init ? prep(init) : null, cond ? prep(cond) : null, step ? dropDeadPostfix(prepStatement(step)) : null, dropDeadPostfix(prepStatement(body))]
-      if (addedLoopLocals) for (const nm of addedLoopLocals) loopLocalNames.delete(nm)
     } else if (Array.isArray(head) && head[0] === 'of') {
       // Capture the iterable once, then read its current length each step.
       // Array iterators observe appended entries and stop after a shrink.
@@ -2030,12 +2005,10 @@ function prepBraces(node) {
   } finally { popScope(); ctx.error.loc = outer }
 }
 
-// A `while`'s or a `do`'s body in a scope of its own: see loopLocalNames' declaration,
-// a module-scope loop body's own captured let/const needs the per-iteration (not
-// global) treatment a for-loop's body gets.
+// A `while`'s or a `do`'s body in a scope of its own.
 function loopBody(body) {
   pushScope()
-  try { return withLoopLocalNames(body, () => { prescanBlockDecls(body); return dropDeadPostfix(prepStatement(body)) }) }
+  try { prescanBlockDecls(body); return dropDeadPostfix(prepStatement(body)) }
   finally { popScope() }
 }
 
@@ -2502,7 +2475,7 @@ function prepDecl(op, ...inits) {
 
     if (!Array.isArray(i) || i[0] !== '=') {
       let declName = i
-      if (prepState.depth === 0 && typeof declName === 'string' && !loopLocalNames.has(declName)) {
+      if (prepState.depth === 0 && typeof declName === 'string') {
         if (ctx.module.currentPrefix) {
           declName = `${ctx.module.currentPrefix}$${declName}`
           ctx.scope.chain[i] = declName
@@ -2520,11 +2493,11 @@ function prepDecl(op, ...inits) {
         if (scopes.length > 0) {
           const top = scopes[scopes.length - 1]
           if (top.has(declName)) declName = top.get(declName)
-          else if ((prepState.depth !== 0 || loopLocalNames.has(declName)) && !declName.includes(T)) {
-            const m = mintForScope(declName, loopLocalNames.has(declName))
+          else {
+            const m = declName.includes(T) ? declName : mintLocal(declName)
             top.set(declName, m)
             declName = m
-          } else top.set(declName, declName)
+          }
         }
         if (fnNames) fnNames.add(declName)
       }
@@ -2626,15 +2599,11 @@ function prepDecl(op, ...inits) {
       const patRenames = new Map()
       for (const n of bindingNames(name)) {
         let declName = n
-        // loopLocalNames: see its declaration — a depth-0 destructured loop
-        // target a nested closure captures mints like any depth!==0 local
-        // instead of taking the single-instance global path below.
-        const isLoopLocal = typeof n === 'string' && loopLocalNames.has(n)
-        if ((prepState.depth !== 0 || isLoopLocal) && typeof n === 'string' && scopes.length > 0) {
+        if (prepState.depth !== 0 && typeof n === 'string' && scopes.length > 0) {
           const top = scopes[scopes.length - 1]
           if (top.has(n)) declName = top.get(n)
           else if (!n.includes(T)) {
-            declName = mintForScope(n, isLoopLocal)
+            declName = mintLocal(n)
             top.set(n, declName)
           } else if (isDeclared(n) || fnNames?.has(n)) {
             declName = `${n}${T}${freshPrepareId()}`
@@ -2645,18 +2614,18 @@ function prepDecl(op, ...inits) {
         // A depth-0 target in a bundled module takes the module prefix like a
         // plain declaration, so two modules destructuring the same name keep
         // distinct globals.
-        if (prepState.depth === 0 && !isLoopLocal && ctx.module.currentPrefix && typeof n === 'string') {
+        if (prepState.depth === 0 && ctx.module.currentPrefix && typeof n === 'string') {
           declName = `${ctx.module.currentPrefix}$${n}`
           ctx.scope.chain[n] = declName
           patRenames.set(n, declName)
         }
-        if (!isLoopLocal) declareGlobal(declName)
+        declareGlobal(declName)
         // Destructure targets hold source-prop values of unknown shape — census
         // as non-literal binding sites (raw + module-prefixed key for depth-0
         // globals; whichever spelling later consumers resolve through is barred).
         censusUnknownInitDecl(declName)
-        if (prepState.depth === 0 && !isLoopLocal && ctx.module.currentPrefix && typeof n === 'string') censusUnknownInitDecl(n)
-        if ((prepState.depth !== 0 || isLoopLocal) && typeof declName === 'string' && fnNames) fnNames.add(declName)
+        if (prepState.depth === 0 && ctx.module.currentPrefix && typeof n === 'string') censusUnknownInitDecl(n)
+        if (prepState.depth !== 0 && typeof declName === 'string' && fnNames) fnNames.add(declName)
       }
       if (patRenames.size) name = substPattern(name, patRenames)
       name = prepPatternKeys(name)
@@ -2684,11 +2653,6 @@ function prepDecl(op, ...inits) {
 
     if (!defFunc(name, normed)) {
       let declName = name
-      // loopLocalNames: see its declaration — a depth-0 loop-body let/const a
-      // nested closure captures takes the local (mintLocal) path below instead
-      // of the single-instance global path further down. Read from `name`
-      // (pre-rename) since loopLocalNames holds source spellings.
-      const isLoopLocal = typeof name === 'string' && loopLocalNames.has(name)
       // Block scope: the block's own decls are pre-registered (with their
       // rename decision) by prescanBlockDecls at scope entry — consume that
       // mapping. Synthetic decls minted mid-prep (do-flags, loop temps) miss
@@ -2699,10 +2663,10 @@ function prepDecl(op, ...inits) {
       if (typeof name === 'string' && scopes.length > 0) {
         const top = scopes[scopes.length - 1]
         if (top.has(name)) declName = top.get(name)
-        else if ((prepState.depth !== 0 || isLoopLocal) && !name.includes(T)) {
-          declName = mintForScope(name, isLoopLocal)
+        else if (prepState.depth !== 0 && !name.includes(T)) {
+          declName = mintLocal(name)
           top.set(name, declName)
-        } else if (isDeclared(name) || fnNames?.has(name)) {
+        } else if (prepState.depth !== 0 && (isDeclared(name) || fnNames?.has(name))) {
           declName = `${name}${T}${freshPrepareId()}`
           top.set(name, declName)
         } else top.set(name, name)
@@ -2734,7 +2698,7 @@ function prepDecl(op, ...inits) {
       if (op === 'const' && typeof declName === 'string' && scopes.length)
         (staticConstScopes[staticConstScopes.length - 1][STATIC_CONSTS] ||= new Set()).add(declName)
       // Track const for reassignment checks — only module-scope consts (depth 0)
-      if (typeof declName === 'string' && prepState.depth === 0 && !isLoopLocal) {
+      if (typeof declName === 'string' && prepState.depth === 0) {
         if (ctx.module.currentPrefix) {
           declName = `${ctx.module.currentPrefix}$${declName}`
           ctx.scope.chain[name] = declName
@@ -2800,10 +2764,8 @@ function prepDecl(op, ...inits) {
       // the merged schema the literal adopts at construction), not a foreign
       // object — censusUnknownInitDecl's `ownLiteral`.
       else censusUnknownInitDecl(declName, Array.isArray(normed) && normed[0] === '{}' && normed.length === 1)
-      // Module-scope variable → WASM global (mark as user-declared). Skipped
-      // for a captured loop-local (isLoopLocal): it already minted a fresh
-      // local above and must stay one — see loopLocalNames' declaration.
-      if (prepState.depth === 0 && !isLoopLocal && typeof declName === 'string') {
+      // Module-scope variable → WASM global (mark as user-declared).
+      if (prepState.depth === 0 && typeof declName === 'string') {
         if (ctx.scope.globals.has(declName)) err(`'${declName}' conflicts with a compiler internal — choose a different name`)
         declGlobal(declName, 'f64')
         ctx.scope.userGlobals.add(declName)
@@ -3096,11 +3058,6 @@ function defFunc(name, node) {
   if (!Array.isArray(node) || node[0] !== '=>') return false
   // Only extract top-level functions, not nested (closures stay as values)
   if (prepState.depth > 0) return false
-  // A module-scope loop's per-iteration binding a closure in it captures is a
-  // local of the module's start (loopLocalNames, mintForScope), not a global:
-  // an arrow that reads one stays a closure value, which captures it each
-  // iteration. Lifted, it named a binding no function scope holds.
-  for (const m of ctx.scope.moduleLoopCaptured ?? []) if (refsName(node, m, REFS_THROUGH_ARROWS)) return false
   // A reassigned binding must stay a mutable closure-valued global — lifting it
   // into a fixed named function froze callers onto the first value (see
   // reassignedTopLevel). 'default' can't be reassigned (export default).
@@ -3365,7 +3322,7 @@ function prepareModule(specifier, source) {
     ast = parseModule(specifier, source)
   }
   if (ctx.transform.jzify) { prepareImports(ast); ast = ctx.transform.jzify(ast, { importedBinding, std: ctx.module.inStd }) }
-  ast = loopFunctions(ast)
+  ast = moduleCode(ast)
   // (a program's module takes the lift the entry takes, front.js: the functions its functions only call)
   if (!specifier.startsWith('jz:')) ast = liftCalled(ast)
   ast = hoistIndexedConstLiterals(ast)

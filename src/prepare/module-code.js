@@ -1,5 +1,6 @@
 /**
- * A loop among a module's own statements is a function the module calls there.
+ * A module's own statements, in the form the compiler takes: each loop a function
+ * called there, and every name a block declares a name of the module.
  *
  *   const TABLE = new Uint32Array(256)
  *   let c = 0
@@ -25,12 +26,22 @@
  * a name whose uses lie on both sides of a statement that must stay, and it is then
  * read and written in the loop as the global it is.
  *
+ *   let j = 1                                 let j = 1
+ *   if (at) { let j = 5; next = () => j++ }   if (at) { let j_0 = 5; next = () => j_0++ }
+ *
+ * What is left are blocks that run once at most, so what one declares is one binding, a
+ * module's like the others: a global a function reads, a function called by its name. A
+ * module has one binding of a name, so a name spelled anywhere outside its block, or one
+ * the language gives, takes a spelling of its own in it.
+ *
  * Runs after jzify, on its one form of a function and of a declaration.
  *
- * @module prepare/module-loops
+ * @module prepare/module-code
  */
 import { T, moduleStmts, collectParamNames, withLoc } from '../ast.js'
 import { bindingsOf, find } from './bindings.js'
+import { rename } from './rename.js'
+import { isGlobalName } from './state.js'
 
 const isArr = Array.isArray
 const LOOPS = new Set(['for', 'while', 'do'])
@@ -50,8 +61,10 @@ const holds = (n, ops) => {
   return false
 }
 
+export const moduleCode = (ast) => blockNames(loopFunctions(ast))
+
 /** The module's statements with each that holds a loop in a function of its own. */
-export function loopFunctions(ast) {
+function loopFunctions(ast) {
   const list = moduleStmts(ast)
   if (!list || !list.some(s => holds(s, LOOPS))) return ast
   // each declarator a statement: what one name needs, the others do not
@@ -142,4 +155,45 @@ export function loopFunctions(ast) {
     out.push(withLoc(['const', ['=', name, withLoc(['=>', ['()', null], ['{}', [';', ...body]]], at)]], at), withLoc(['()', name, null], at))
   }
   return withLoc([';', ...out], ast)
+}
+
+// Each word of a tree, its names among them, counted into `out`.
+const words = (n, out = new Map()) => {
+  if (typeof n === 'string') out.set(n, (out.get(n) ?? 0) + 1)
+  else if (isArr(n)) for (let i = 1; i < n.length; i++) words(n[i], out)
+  return out
+}
+/** What a block or a handler declares for itself. */
+const declaredIn = (n) => {
+  if (n[0] === 'catch') return collectParamNames([n[1]])
+  const out = new Set()
+  if (n[0] === '{}' || n[0] === ';') for (const s of n[0] === '{}' && isArr(n[1]) && n[1][0] === ';' ? n[1] : n) if (isDecl(s)) collectParamNames(s, out, 1)
+  return out
+}
+
+/** The module's statements with no name of a block's spelled outside the block. */
+function blockNames(ast) {
+  let spelled = null
+  const own = (n) => {
+    if (leaf(n) || FNS.has(n[0])) return n
+    const map = new Map(), names = declaredIn(n)
+    if (names.size) {
+      spelled ??= words(ast)
+      const here = words(n)
+      for (const name of names) {
+        if (spelled.get(name) === here.get(name) && !isGlobalName(name)) continue
+        let to, i = 0
+        do to = `${name}_${i++}`; while (spelled.has(to))
+        map.set(name, to)
+        spelled.set(to, here.get(name))
+      }
+    }
+    let out = map.size ? rename(n, map) : n
+    for (let i = 1; i < out.length; i++) { const c = own(out[i]); if (c !== out[i]) { if (out === n) out = withLoc(n.slice(), n); out[i] = c } }
+    return out
+  }
+  const list = moduleStmts(ast)
+  if (!list) return ast
+  const out = list.map(s => isArr(s) && MODULE_FORMS.has(s[0]) || isDecl(s) ? s : own(s))
+  return out.some((s, i) => s !== list[i]) ? withLoc([';', ...out], ast) : ast
 }

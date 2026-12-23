@@ -102,7 +102,7 @@ export let arrowWrites
 // SPECIFIC receivers as function-valued too, alongside the existing bound-name
 // case. FLAT (not a per-scope stack like funcValueNames): safe because it's
 // keyed by the SAME post-rename-unique spelling every OTHER name-based fact in
-// this file already relies on (mintForScope never reuses a spelling across
+// this file already relies on (mintLocal never reuses a spelling across
 // live scopes; a module-level name is unique by construction). Populated once,
 // at decl-processing time, right where funcValueNames gets its own entries.
 export let promiseRecvNames  // `.then`/`.catch`/`.finally` are function-valued
@@ -119,28 +119,6 @@ export let ownerStack     // arrow-nesting ids: [0] = module scope; '=>' pushes 
                    // any binding whose owner id is on the assignment's stack (shadows are
                    // renamed by prep, so reachable-same-name ⇒ same binding).
 export let renameSerial   // per-arrow mint counters for BindingId names (parallel to ownerStack)
-// ES §14.7.4.7 per-iteration bindings at MODULE scope (depth 0): names of
-// let/const declared directly in a loop BODY (for/for-of/for-in's desugared
-// bind, or the for-head captured-let copy-in) that a nested closure inside
-// THAT loop captures. `depth` alone can't gate this — it only tracks
-// function/arrow nesting, not loop nesting, so a module-top-level loop is
-// still "depth 0" and its body-lets would otherwise take the single-instance
-// global fast path (declareGlobal) that every OTHER depth-0 binding correctly
-// wants (module init runs once). A loop body doesn't: each iteration is its
-// own lexical environment, so a captured loop-local needs the SAME per-
-// binding-instance treatment a function-scope loop already gets for free
-// (its body-lets are always wasm locals, never globals). Pushed/popped
-// around a loop's body in the 'for' handler; consulted by declareGlobal,
-// prescanBlockDecls, and prepDecl's depth-0 promotion checks so a marked
-// name mints a fresh local (mintLocal) instead of a shared global — routing
-// it through the EXACT mechanism a function-scope loop-let already uses
-// (mintLocal's per-arrow ownerStack id defaults to 0 = module scope, so it
-// mints safely with no function context). Once local, the existing emit-time
-// per-iteration-cell machinery (emitLoopFreshBoxed/emitDecl, gated on
-// ctx.func.boxed) takes over exactly as it does inside a function — value-
-// capture-at-closure-creation already gives correct per-iteration semantics
-// for the common (unmutated) case with zero extra machinery.
-export let loopLocalNames
 
 export const resetPrepState = () => {
   prepState.depth = 0
@@ -159,7 +137,6 @@ export const resetPrepState = () => {
   ownerStack = [0]
   prepState.ownerUniq = 0
   renameSerial = [0]
-  loopLocalNames = new Set()
   prepState.typedCtorSites = []
   prepState.moduleDecls = new Map()
   prepState.moduleNames = new Map()
