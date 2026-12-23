@@ -380,3 +380,11 @@ test('multi: a caller reads any of the results of a tuple call, whichever go unr
     }
   }
 })
+
+// (the rounds run without the pass only where they left a result and its pop apart: the runtime's helpers pop results
+// they all read, and a module that links them kept every `nop` the rounds write)
+test('multi: a module whose helpers pop results is as clean as any', () => {
+  if (belowOpt(2)) return
+  for (const optimize of levels(2, true, 3, 'size', 'speed'))
+    ok(!/\(nop\)/.test(wat('export let f = (x) => Number(x) + 1; export let g = (x) => String(x)', { optimize })), `no nop at ${optimize}`)
+})

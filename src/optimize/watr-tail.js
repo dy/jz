@@ -14,8 +14,8 @@ import { foldWrappedWords, narrowBoxedLocals, narrowFlagLocals } from './int-nar
  * @module optimize/watr-tail
  */
 import { shareSplitSlots } from './split-slots.js'
-import watOptimize, { mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, normalize as watrPasses } from 'watr/optimize'
-import { popsResults, vacuum } from './vacuum.js'
+import { mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, normalize as watrPasses } from 'watr/optimize'
+import { vacuum, watOptimize } from './vacuum.js'
 import { constWords, hexHalf } from '../static-data.js'
 import {
   SIMD_PINNED, LANE_PINS, solveEffects,
@@ -748,7 +748,6 @@ export const TAIL = [
   // and scheduling treat its calls like arithmetic.
   ['watrOptions', (t, cfg, x) => {
     t.watrOpts = resolveWatrOpts(cfg, x)
-    if (t.watrOpts && popsResults(t.m)) t.watrOpts.vacuum = false
     if (t.watrOpts) t.watrOpts.pure = t.m.filter(n => Array.isArray(n) && n[0] === 'func' && mathKernel(n[1])).map(n => n[1])
     // The runtime's functions (`$__…`) are the same text in every program that links them: watr keeps what
     // its per-function passes make of each from compile to compile (`x.kept`, optimize/stage-memo.js
