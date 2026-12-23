@@ -185,8 +185,10 @@ export default (ctx) => {
     const { op, x, d, nonNegative } = rq, k = Math.log2(d), vx = emit(x)
     // (an integral word exprType names, emitted as a float: its exact word)
     const w = vx.type === 'i32' ? vx : typed(['i32.trunc_sat_f64_s', toNumF64(x, vx)], 'i32')
-    if (Number.isInteger(k) && k >= 0 && k < 31 && (op === 'f64.floor' || nonNegative)) return k === 0 ? w : typed(['i32.shr_s', w, ['i32.const', k]], 'i32')
-    if (Number.isInteger(d) && d < 2 ** 31 && nonNegative && op !== 'f64.ceil') return typed(['i32.div_s', w, ['i32.const', d]], 'i32')
+    // (a ceiling of a dividend that is no negative is the floor of it and d - 1 more, below 2^32 unsigned)
+    const up = op === 'f64.ceil', n = up ? ['i32.add', w, ['i32.const', d - 1]] : w
+    if (Number.isInteger(k) && k >= 0 && k < 31 && (op === 'f64.floor' || nonNegative)) return k === 0 ? w : typed([up ? 'i32.shr_u' : 'i32.shr_s', n, ['i32.const', k]], 'i32')
+    if (Number.isInteger(d) && d < 2 ** 31 && nonNegative) return typed([up ? 'i32.div_u' : 'i32.div_s', n, ['i32.const', d]], 'i32')
     return typed(['i32.trunc_sat_f64_s', [op, ['f64.div', ['f64.convert_i32_s', w], ['f64.const', d]]]], 'i32')
   }
   const WORD_ROUNDING_OPS = { 'math.floor': 'f64.floor', 'math.ceil': 'f64.ceil', 'math.trunc': 'f64.trunc' }

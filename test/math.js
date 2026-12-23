@@ -101,6 +101,24 @@ test('Math.ceil', async () => {
   is(await evaluate('Math.ceil(5)'), 5)
 })
 
+test('Math.ceil of a word over a literal is the ceiling, a power of two or not', () => {
+  // ECMA-262 21.3.2.10: the smallest integer not below the quotient. The dividend a constant, a counter
+  // and a masked parameter (each a word the compiler knows to be no negative), and a parameter of any sign.
+  for (const d of [1, 2, 3, 4, 7, 8, 1024, 2 ** 30, 2 ** 31 - 1]) {
+    const src = `export const constant = () => { let n = 5; return Math.ceil(n / ${d}) }
+      export const counter = (n) => { let s = 0; for (let i = 0; i < n; i++) s = s * 3 + Math.ceil(i / ${d}) | 0; return s }
+      export const masked = (n) => Math.ceil((n & 0x7fffffff) / ${d})
+      export const signed = (n) => Math.ceil((n | 0) / ${d})`
+    const { constant, counter, masked, signed } = run(src), want = oracle(src)
+    is(constant(), want.constant(), `5 / ${d}`)
+    is(counter(40), want.counter(40), `0 to 39 / ${d}`)
+    for (const n of [0, 1, 2, 3, 7, 8, 9, 1023, 1025, 2 ** 30 - 1, 2 ** 30 + 1, 2 ** 31 - 1, -1, -2, -5, -(2 ** 31)]) {
+      is(masked(n), want.masked(n), `(${n} & 0x7fffffff) / ${d}`)
+      ok(Object.is(signed(n), want.signed(n)), `${n} / ${d}`)
+    }
+  }
+})
+
 test('Math.trunc', async () => {
   is(await evaluate('Math.trunc(3.7)'), 3)
   is(await evaluate('Math.trunc(-3.7)'), -3)
