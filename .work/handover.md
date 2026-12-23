@@ -3784,3 +3784,13 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           wd       the record's commit made again: I had marked it `[skip ci]`, which would have kept main's battery from the push. Pushed to main. Removed.
           wm       a tree of main at 26b4b0bbf for baselines. Removed.
 ```
+
+## Branches of the pt landing (2026-12-23)
+
+```
+          ps       the two rules' first commit: its message counted 33 kernel functions for 31. Superseded by pt. Removed.
+          pt       the commit made again (d7f2e19b2, the tree every check ran on). Superseded by pu. Removed, with probe/x/pt.
+          pu       pt rebased over the lane's record (d68591e64) and the record, pushed to main as they stand. Removed.
+          pb       a tree of main at 2eb92e9f3 for baselines. Kept while branch bh is measured against it.
+          bh       open: a prototype of branch hints on the runtime's arms behind an environment switch (never to land as it is); the pt record says what it measured.
+```
