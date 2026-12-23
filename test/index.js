@@ -374,6 +374,7 @@ const TESTS = [
   'module-writes-population',
   'run-once-population',
   'module-code-population',
+  'object-keys-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',

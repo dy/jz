@@ -660,14 +660,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // the stored value, and of any schema that joins either set later
   // (`poisonLost`); a schema every holder of which the summary still names is
   // untouched. `wildStore.values` joins every value stored under a computed key
-  // through such a receiver, `wildProps` the values stored under a literal
-  // name: a read through a receiver of unknown shape sees them (`member`).
+  // through such a receiver, `wildStore.indexed` those and what it stored under a
+  // number, `wildProps` the values stored under a literal name, `wildStore.any` all of
+  // them: a read through a receiver of unknown shape, or of a lost object, sees them
+  // (`member`).
   // Propagate each new effect once; newly lost sites replay it in poisonLost.
   // Poisoning is monotone within a run; the seeded rerun clears it all.
   // (`wildStore`: whether such a store ran, and the join of what it stored, a record
   // the readers keep by reference and the walk changes in place: published
   // before the solve runs, a value copied out would stay the first one)
-  const wildStore = { all: false, values: K.NONE }
+  const wildStore = { all: false, values: K.NONE, indexed: K.NONE, any: K.NONE, beside: K.NONE }
   let pendingIndexed = false
   // The shapes a `delete` can reach: a known receiver's, and every lost shape
   // once a delete goes through a receiver of unknown shape. A field store on
@@ -699,7 +701,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const sideWild = new Map()     // sid → kind stored under an unknown name
   const sideByProp = new Map()   // name → kind stored beside any shape's slots
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
-  const anySideOf = (sid) => { let k = sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
+  const anySideOf = (sid) => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
   const sideLost = (sid, k) => { if (hostSchemas.has(sid)) { if (retainedSchemas.has(sid)) retain(k); escapeToHost(k) } if (lostSchema(sid)) losingAs('stored into an object whose shape is lost', escape, k) }
   const raiseSide = (sid, prop, k) => {
     sideLost(sid, k)
@@ -707,16 +709,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const old = m.get(prop) ?? K.NONE, nk = mixedJoinAt(mixedSides, sid, prop, old, k) ? join(old, k) : merge(old, k); if (nk !== old) { m.set(prop, nk); changed = true; forFolded(sid, s => raiseSide(s, prop, k)) }
     const oldAll = sideByProp.get(prop) ?? K.NONE, nkAll = merge(oldAll, k); if (nkAll !== oldAll) { sideByProp.set(prop, nkAll); changed = true }
   }
-  const raiseSideWild = (sid, k) => { sideLost(sid, k); const old = sideWild.get(sid) ?? K.NONE, nk = merge(old, k); if (nk !== old) { sideWild.set(sid, nk); changed = true; forFolded(sid, s => raiseSideWild(s, nk)) } }
+  // (`wildStore.beside`: the join of every shape's, as `sideByProp` a name's)
+  const raiseSideWild = (sid, k) => { sideLost(sid, k); const old = sideWild.get(sid) ?? K.NONE, nk = merge(old, k); if (nk !== old) { sideWild.set(sid, nk); wildStore.beside = merge(wildStore.beside, nk); changed = true; forFolded(sid, s => raiseSideWild(s, nk)) } }
   const poisonProp = (prop, v = ANY) => {
     const k = merge(wildProps.get(prop) ?? K.NONE, v)
     if (k === wildProps.get(prop)) return
-    wildProps.set(prop, k); changed = true
+    wildProps.set(prop, k); wildStore.any = merge(wildStore.any, k); changed = true
     for (const [sid, i] of byProp.get(prop) ?? NO_SLOTS) if (lostSchema(sid)) raiseSlot(sid, i, k)
   }
   const poisonLost = (sid) => {
     if (wildStore.all) raiseAllSlots(sid, wildStore.values)
-    if (pendingIndexed) poisonIndexed(sid)
+    if (pendingIndexed) storeIndexed(sid, wildStore.indexed, false)
     if (wildProps.size) schemas[sid].forEach((p, i) => { const k = wildProps.get(p); if (k !== undefined) raiseSlot(sid, i, k) })
   }
   // An object of a shape the registry never named: a JSON value, or a literal
@@ -1776,6 +1779,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const canon = (k) => celled(k) ? (k & ~UNKNOWN) | cell(paramOf(k)) : k
   // A string literal key (`o['k']`, or a folded `o[KEY]`) names a slot.
   const literalKeyOf = (idx) => Array.isArray(idx) && (idx[0] == null || idx[0] === 'str') && typeof idx[1] === 'string' ? idx[1] : null
+  // The name a number written as a key spells (ToPropertyKey); null for any other key.
+  const numberName = (idx) => { const v = Array.isArray(idx) && idx[0] == null ? idx[1] : idx; return typeof v === 'number' ? String(v) : null }
   // A string or an integer written there, or by a name that holds one for good; null for any other.
   const literalOf = (e) => { const v = Array.isArray(e) && e[0] == null ? e[1] : typeof e === 'string' ? ints.get(e) : e; return typeof v === 'number' && Number.isInteger(v) ? v : literalKeyOf(e) }
   // What a store writes, where it is one literal: what a tag holds (noteLit). A name a test left one integer
@@ -4317,7 +4322,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const lostObjectRead = (prop, members = true) => {
     if (!isPrivate(prop) && (foreignObjects || foreignProps.has(prop) || memberMayBeOwn(prop)) || (members && (membersByName.has(prop) || membersByName.has(getterOf(prop))))) return ANY
     let k = merge(ABSENT, merge(wildProps.get(prop) ?? K.NONE, sideByProp.get(prop) ?? K.NONE))
-    if (wildStore.all) k = merge(k, wildStore.values)
+    k = merge(k, merge(wildStore.beside, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values))
     for (const [sid, i] of byProp.get(prop) ?? NO_SLOTS) { k = merge(k, slots(sid)[i]); for (const a of (mixedSlots.get(sid) ?? NO_MIX).get(i) ?? NO_ARRAYS) escape(a) }
     for (const sides of mixedSides.values()) for (const a of sides.get(prop) ?? NO_ARRAYS) escape(a)
     return k
@@ -4395,7 +4400,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // `Object.assign` from a host value: `sideWild`, escapeObject).
       const side = merge(NULLISH, mixedReadIn(mixedSides.get(paramOf(recv)) ?? NO_MIX, prop, sideOf(paramOf(recv), prop)))
       if (!lostSchema(paramOf(recv))) return optionalResult(op, recv, side)
-      return optionalResult(op, recv, memberMayBeOwn(prop) ? ANY : wildStore.all ? merge(side, wildStore.values) : side)
+      return optionalResult(op, recv, memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values))
     }
     if (unknownReceiver(recv)) {
       callCandidates(recv, getterOf(prop), 0, 0)
@@ -4575,9 +4580,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       return optionalResult(cop, recv, (() => {
       const idx = n[2], t = tagOf(recv)
       if (literalKeyOf(idx) !== null) return member(cop === '?.' ? '?.' : '.', recv, literalKeyOf(idx))
-      // `o[1]` on an object is the property "1" (ToPropertyKey of a number literal)
-      if (t === K.OBJECT && (typeof idx === 'number' || Array.isArray(idx) && idx[0] == null && typeof idx[1] === 'number'))
-        return member('.', recv, String(typeof idx === 'number' ? idx : idx[1]))
+      // `o[1]` on an object is the property "1"
+      if (t === K.OBJECT && numberName(idx) !== null) return member('.', recv, numberName(idx))
       const ik = keyExpr(idx, cop)
       if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
       if (primArray(recv)) {
@@ -4864,6 +4868,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       const recv = receiver(target[1]), idx = target[2], t = tagOf(recv)
       if (literalKeyOf(idx) !== null) return assign(op, ['.', target[1], literalKeyOf(idx)], value)
+      // `o[1] = v` on an object stores the property "1", as `o[1]` reads it
+      const name = t === K.OBJECT && paramOf(recv) !== UNKNOWN ? numberName(idx) : null
+      if (name !== null) { for (const sid of shapesOf(paramOf(recv))) indexSchema(sid); storeThrough(recv, name, v, op === '=' ? storedLiteral(value) : null); return v }
       const ik = expr(idx)
       if (ik !== K.NONE && hasTag(recv, K.TYPED) && !typedElementKey(idx, ik === NUMBER)) raise(elems, typedPropsCellOf(recv), v)
       if (t === K.ARRAY) { if (paramOf(recv) !== UNKNOWN) { storeAt(recv, idx, typeof target[1] === 'string' ? target[1] : null, target); raiseEntry(recv, ik, v, idx, hasTag(v, K.NUMBER) ? nums() : NR_NONE, op === '=' && hasTag(v, K.TYPED) ? typedShapeOf(current ?? MODULE, value) : null) } else escape(v) }
@@ -4883,10 +4890,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return v
   }
   // A computed-key store may reach any slot; one with a number key only a
-  // slot whose name is a number's string form. A key or receiver of bottom kind is not known
-  // yet: a later round decides. Only an object has slots: a dictionary, an
-  // array or a builtin receiver stores beside them. A receiver of unknown
-  // shape reaches the lost schemas (`poisonLost`).
+  // slot whose name is a number's string form; either may stand beside them. A key or
+  // receiver of bottom kind is not known yet: a later round decides. Only an object has
+  // slots: a dictionary, an array or a builtin receiver stores beside them. A receiver
+  // of unknown shape reaches the lost schemas (`poisonLost`).
   const indexSlots = []   // sid → slots reachable by number keys, including NaN/Infinity
   const indexSlotsOf = (sid) => {
     let l = indexSlots[sid]
@@ -4896,23 +4903,26 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (let i = 0; i < props.length; i++) if (canonicalNumeric(props[i])) l.push(i)
     return indexSlots[sid] = l
   }
-  const poisonIndexed = (sid) => { openSchema(sid); indexSchema(sid); for (const i of indexSlotsOf(sid)) raiseSlot(sid, i, ANY) }
+  // (`beside` false: what a receiver of unknown shape stored, which the reads of a lost shape take from `wildStore`)
+  const storeIndexed = (sid, v, beside) => { openSchema(sid); indexSchema(sid); for (const i of indexSlotsOf(sid)) raiseSlot(sid, i, v); if (beside) raiseSideWild(sid, v) }
   const poisonAll = (recv, key = ANY, v = ANY) => {
     if (tagOf(key) === K.NONE || !hasTag(recv, K.OBJECT)) return
     const numeric = key === NUMBER
-    if (tagOf(recv) === K.OBJECT && paramOf(recv) !== UNKNOWN) { for (const sid of shapesOf(paramOf(recv))) if (numeric) poisonIndexed(sid); else { raiseAllSlots(sid, v); raiseSideWild(sid, v) } return }
+    if (tagOf(recv) === K.OBJECT && paramOf(recv) !== UNKNOWN) { for (const sid of shapesOf(paramOf(recv))) if (numeric) storeIndexed(sid, v, true); else { raiseAllSlots(sid, v); raiseSideWild(sid, v) } return }
     if (numeric) {
-      if (pendingIndexed) return
+      const k = merge(wildStore.indexed, v)
+      if (pendingIndexed && k === wildStore.indexed) return
+      if (k !== wildStore.indexed) { wildStore.indexed = k; wildStore.any = merge(wildStore.any, k); changed = true }
       pendingIndexed = true
-      for (const sid of opaqueSchemas) poisonIndexed(sid)
-      for (const sid of hostSchemas) poisonIndexed(sid)
+      for (const sid of opaqueSchemas) storeIndexed(sid, k, false)
+      for (const sid of hostSchemas) storeIndexed(sid, k, false)
       return
     }
     const first = !wildStore.all
     wildStore.all = true
     const k = merge(wildStore.values, v)
     if (!first && k === wildStore.values) return
-    if (k !== wildStore.values) { wildStore.values = k; changed = true }
+    if (k !== wildStore.values) { wildStore.values = k; wildStore.indexed = merge(wildStore.indexed, k); wildStore.any = merge(wildStore.any, k); changed = true }
     for (const sid of opaqueSchemas) raiseAllSlots(sid, wildStore.values)
     for (const sid of hostSchemas) raiseAllSlots(sid, wildStore.values)
   }
@@ -7492,7 +7502,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   if (opens) opens.length = 0
   kinds.length = 0; incoming.length = 0; internalIncoming.length = 0; fields.length = 0; slotLits.length = 0; objectKinds.clear(); decisions.clear(); opaqueSchemas.clear(); hostSchemas.clear(); retainedSchemas.clear(); hostArrays.clear(); absentStored.clear(); retainedArrays.clear(); hostClosures.clear(); results.clear(); escaped.clear(); certainKeys.clear(); boolKeys.clear(); for (let i = 0; i < elems.length; i++) { elems[i] = K.NONE; ownElems[i] = K.NONE; cellUp[i] = i }
   tuples.clear(); lens.length = 0; stores.clear(); elemNums.length = 0; elemShapes.length = 0; elemNumRaises.clear(); paramNums.clear(); paramNumRaises.clear(); built.length = 0; grown.clear(); unknown.clear(); resizedElsewhere.clear(); initStored.clear(); multiSite.clear(); presentReads.clear(); builtReads.clear(); presentStores.clear(); steadyStores.clear(); missingReads.clear(); throwing.clear(); cellLenAlias.clear(); for (const [id, count] of ownCount) cellLenAlias.set(id, count); spreadSources.clear(); argRanges.clear(); roundArgs.clear(); argumentEntries.length = 0; moved.clear(); jumped.clear(); shapeMoves.clear(); moduleConstRanges.clear(); numsStrict = false
-  wildStore.all = false; pendingIndexed = false; wildStore.values = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
+  wildStore.all = false; pendingIndexed = false; wildStore.values = wildStore.indexed = wildStore.any = wildStore.beside = K.NONE; wildProps.clear(); sideProps.clear(); sideWild.clear(); closureProps.clear(); closureWild.clear(); sideByProp.clear();
   // (what a cell holds beside its elements, under a Number that may name none, a name, a key of no known
   // kind, and a Map's keys: joins of this solve's kinds, as the elements above are. Kept, what was stored
   // while a parameter was not yet seeded a Number stayed in the seeded solve: an element read past a proven

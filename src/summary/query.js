@@ -17,7 +17,7 @@ import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind,
-  TYPED_CTOR, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, continuesOptional, primArray, primitiveLacks, ABSENT } from './kind.js'
+  TYPED_CTOR, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, continuesOptional, primArray, primitiveLacks, ABSENT, canonicalNumeric } from './kind.js'
 const NO_LITERALS = new Set()
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
@@ -228,7 +228,7 @@ export function summaryQueries(facts, internal = false) {
   const lostSchema = sid => facts.opaqueSchemas.has(sid) || facts.hostSchemas.has(sid)
   // Names stored beside a shape's slots: the solver's sideOf/anySideOf.
   const sideOf = (sid, prop) => merge(sideProps.get(sid)?.get(prop) ?? K.NONE, sideWild.get(sid) ?? K.NONE)
-  const anySideOf = sid => { let k = sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
+  const anySideOf = sid => { let k = lostSchema(sid) ? merge(wildStore.any, sideWild.get(sid) ?? K.NONE) : sideWild.get(sid) ?? K.NONE; for (const pk of sideProps.get(sid)?.values() ?? []) k = merge(k, pk); return k }
   const builtinReceiverMayHaveOwn = (t, prop) => (t === K.ARRAY || t === K.TYPED || t === K.MAP || t === K.SET || t === K.REGEX || t === K.CLOSURE) && ((builtinOwnProps.get(prop) ?? 0) & (kind(t) & ~UNKNOWN)) !== 0
   // The named properties a typed receiver may carry: its element type's cell
   // and the cell of receivers of unknown type; an unknown type joins every cell.
@@ -573,7 +573,7 @@ export function summaryQueries(facts, internal = false) {
         // a lost shape also holds what receivers the summary cannot name stored (the solver's `member`)
         const side = merge(NULLISH, sideOf(paramOf(r), prop))
         if (!lostSchema(paramOf(r))) return side
-        return memberMayBeOwn(prop) ? ANY : wildStore.all ? merge(side, wildStore.values) : side
+        return memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
       }
       if (t === K.HASH) return orAbsent(hashPropOf(r, prop))
       if (dictOrObject(r)) {
