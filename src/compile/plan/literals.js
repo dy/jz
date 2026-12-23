@@ -47,6 +47,7 @@ import { isExported } from '../func-exports.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { frameRoots } from '../../function.js'
 import { SOURCE_FULL, nodeSize } from '../../growth.js'
+import { primitiveKind, runsImplicitly } from '../../evaluation-effects.js'
 
 // === Loop unrolling & scalarization ===
 
@@ -818,7 +819,10 @@ export const analyzeFreshTypedGlobals = (ast) => {
   const names = [...ctx.scope.globals.keys()].filter(n => ctx.scope.userGlobals.has(n))
   const fresh = new Set(names), strings = (n, out) => { if (typeof n === 'string') out.add(n); else if (Array.isArray(n)) for (const c of n) strings(c, out); return out }
   const lose = (n) => { for (const x of strings(n, new Set())) fresh.delete(x) }
-  const top = new Set(Array.isArray(ast) && ast[0] === ';' ? ast.slice(1).flatMap(s => Array.isArray(s) && s[0] === 'export' ? [s, s[1]] : [s]) : [ast])
+  // the modules' statements in the order they run: an imported module's, then the entry's
+  const roots = [...ctx.module.moduleInits ?? [], ast]
+  const order = roots.flatMap(r => Array.isArray(r) && r[0] === ';' ? r.slice(1) : [r]).map(s => Array.isArray(s) && s[0] === 'export' ? s[1] : s)
+  const top = new Set(order)
   // (a module declaration's own `name = init`, which the walk meets again as an assignment)
   const declared = new Set()
   const scan = (root) => walkAst(root, { enter: (n) => {
@@ -842,9 +846,27 @@ export const analyzeFreshTypedGlobals = (ast) => {
       else if (Array.isArray(t) && (t[0] === '{}' || (t[0] === '[]' && t.length === 2) || t[0] === '()')) lose(t)
     }
   } })
-  scan(ast)
+  for (const root of roots) scan(root)
   for (const func of ctx.funcs.list) scan(func.body)
   ctx.scope.freshTypedGlobals = fresh.size ? new Set([...fresh].map(n => `$${n}`)) : null
+  // Of them, those made before any function of the program can run: every function finds its array there.
+  const view = ctx.summary?.at(null), present = new Set()
+  made: for (const s of order) for (const d of Array.isArray(s) && (s[0] === 'let' || s[0] === 'const') ? s.slice(1) : [s]) {
+    if (runsProgram(view, d)) break made
+    if (Array.isArray(d) && d[0] === '=' && fresh.has(d[1])) present.add(`$${d[1]}`)
+  }
+  ctx.scope.presentTypedGlobals = present.size ? present : null
+}
+// Whether running `n` may run a function of the program: it calls one, or a value, or hands a
+// builtin something besides primitives (a callback, an object a conversion or an iteration asks).
+const RUNNERS = new Set(['?.()', 'new', 'yield', 'await', '__tp_call', '...', 'of'])
+const runsProgram = (view, n) => {
+  if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return false
+  if (n[0] !== '()') return RUNNERS.has(n[0]) || runsImplicitly(view, n) || n.some((c, i) => i > 0 && runsProgram(view, c))
+  const f = n[1], plain = (a) => primitiveKind(view, a) && !runsProgram(view, a)
+  const builtin = typeof f === 'string' ? ctx.core.emit[f] !== undefined && !ctx.funcs.names.has(f) && !ctx.scope.globals.has(f)
+    : Array.isArray(f) && f[0] === '.' && typeof f[2] === 'string' && plain(f[1])
+  return !builtin || callArgs(n).some(a => Array.isArray(a) && a[0] === '[' ? !a.every((e, i) => i === 0 || plain(e)) : !plain(a))
 }
 
 // The slots of a literal split into names, declared where the literal was. A slot

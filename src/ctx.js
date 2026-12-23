@@ -558,6 +558,7 @@ export function reset(proto, globals, bridge) {
     globalReps: null, // Map<name, ValueRep> — module-level pointer reps (TYPED const globals stored as raw i32 offset, etc.)
     consts: null,
     freshTypedGlobals: null, // Set<$name> — module bindings that only hold typed arrays of their own, pairwise distinct buffers (plan/literals.js), for optimize/licm.js
+    presentTypedGlobals: null, // Set<$name> — those of them made before any function of the program can run (the same scan)
     constInts: null,      // Map<name, int> — module const folded to an integer literal (prepare/plan seed; static/ir read)
     constStrs: null,      // Map<name, string> — module const folded to a string literal
     shapeStrs: null,      // Map<expr, string> / shapeStrArrays: Map<name, string[]> — schema-shape string folds

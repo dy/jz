@@ -23,6 +23,34 @@ test('buffer alias: a binding assigned another array, or a view of its buffer, i
   }
 })
 
+// The statements of an imported module bind as the program's own do. (Before the walk read them, every array
+// an imported module made counted as a buffer of its own: 72 of 160 answers of programs like these were wrong,
+// at the default tier, at level 2 and at 'speed', a sum of 0 for 45.)
+test('buffer alias: two arrays an imported module exports over one buffer are one buffer', () => {
+  const MADE = {
+    'a subarray': 'b = new Float64Array(8); export const a = b.subarray(0, 4)',
+    'two views of a buffer': 'b = new Float64Array(w); export const a = new Float64Array(w)',
+    'views at a byte offset': 'b = new Float64Array(w, 0, 8); export const a = new Float64Array(w, 0, 4)',
+    'another name': 'b = new Float64Array(8); export const a = b',
+    'a choice': 'b = new Float64Array(8); export const a = b.length > 4 ? b : new Float64Array(8)',
+    'an answer': 'b = new Float64Array(8); export const a = same(b)',
+    'words over a buffer': 'b = new Int32Array(w); export const a = new Int32Array(w)',
+  }
+  const LOOPS = {
+    first: 'b[i & 3] = s + 10; s += a[2]', second: 'a[i & 3] = s + 10; s += b[2]', named: 'b[2] += 1; s += a[k]',
+    kept: 'b[1] = b[1] * 0.5 + i; s += a[i & 3]', keptBack: 'a[1] = a[1] * 0.5 + i; s += b[i & 3]',
+  }
+  const run = Object.entries(LOOPS).map(([name, body]) => `export const ${name} = (n, k) => { let s = 0; for (let i = 0; i < n; i++) { ${body} } return s }`).join('\n')
+  for (const [name, made] of Object.entries(MADE)) {
+    const m = `const w = new ArrayBuffer(128), same = (x) => x\nexport const ${made}`
+    for (const optimize of levels(0, 2, true, 'size')) {
+      const got = jz(`import { a, b } from './m.js'\n${run}`, { modules: { './m.js': m }, optimize }).exports
+      const host = oracle(`${m.replaceAll('export ', '')}\n${run}`)
+      for (const f of Object.keys(LOOPS)) is(got[f](9, 2), host[f](9, 2), `${name}, ${f}, at ${optimize}`)
+    }
+  }
+})
+
 test('buffer alias: a loop storing to one array reads the invariant elements of another once', () => {
   // (a palette over a row-major image, as a gallery page shades its cells)
   const src = `let W = 0, H = 0, px, cell, th = new Float64Array(6)
