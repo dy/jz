@@ -6013,8 +6013,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (MUTATE_OPS.has(n[0]) && typeof n[1] === 'string') out.add(n[1])
     for (let i = 1; i < n.length; i++) assignsIn(n[i], out)
   }
-  const assigned = new Map()   // loop, closure or guarded arm → the names it assigns
-  const assignedIn = (n) => { let l = assigned.get(n); if (!l) { const out = new Set(); assignsIn(n, out); assigned.set(n, l = [...out]) } return l }
+  const assigned = new Map(), NO_ASSIGNED = []   // loop, closure, guarded arm or a condition's later operand → the names it assigns
+  const assignedIn = (n) => { let l = assigned.get(n); if (!l) { const out = new Set(); assignsIn(n, out); assigned.set(n, l = out.size ? [...out] : NO_ASSIGNED) } return l }
   const loopAssigns = (n) => {
     for (const name of assignedIn(n)) {
       const key = keyOf(name)
@@ -6052,6 +6052,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // before (`if (o == null) return; if (typeof o === 'number') o = null`: the second
   // test's arm ends by restoring "not nullish").
   const endProofs = (key) => { refined.delete(key); for (let i = 0; i < rtop; i++) if (rKeys[i] === key) rPriors[i] = undefined }
+  // What a later part writes is not what an earlier one tested: `x != null && (x = next()) !== undefined` leaves x null.
+  const rewritten = (n) => { for (const name of assignedIn(n)) { const key = keyOf(name); if (key !== null) endProofs(key) } }
   const narrows = (c, when) => {
     let op = c[0], x = c[1], k = c[2]
     if (typeof x !== 'string') { if (typeof k !== 'string') return; x = c[2]; k = c[1]; op = FLIPPED[op] ?? op }
@@ -6224,7 +6226,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === '=' && typeof c[1] === 'string') { if (when) refineName(c[1], NOT_NULLISH); return }
     if (op === '!') { proves(c[1], !when); return }
     if ((op === '(' || op === '()' && c.length === 2)) { proves(c[1], when); return }
-    if ((op === '&&' && when) || (op === '||' && !when)) { proves(c[1], when); proves(c[2], when); return }
+    if ((op === '&&' && when) || (op === '||' && !when)) { proves(c[1], when); rewritten(c[2]); proves(c[2], when); return }
     // `x.p` as a condition (`if (x.isVector3)`): true, `x` is no nullish
     // value; false, `x` is none of its objects when every object it may hold
     // answers `p` with a literal true, the class flag a getter of the literal

@@ -174,6 +174,20 @@ const TRUTHY_FORMS = { '&&': 'p = p && make()', '&&=': 'p &&= make()' }
 const answer = (f, ...args) => { try { return f(...args) } catch (e) { return `throws ${e?.constructor?.name}` } }
 const refusal = (src, optimize) => { try { compile(src, { optimize, memory: { fixed: ['process'] } }); return null } catch (e) { return e.message.split('\n')[0] } }
 
+test('kind tests: a proof ends where a later part of its condition writes the name', () => {
+  const src = `const g = (i) => i % 3 === 0 ? undefined : i % 3 === 1 ? null : { a: i }
+export let both = (i) => { let x = g(i + 2); if (x != null && (x = g(i)) !== undefined) return x === null ? -1 : x.a; return -2 }
+export let either = (i) => { let x = g(i + 2); if (x == null || (x = g(i)) === undefined) return -2; return x === null ? -1 : x.a }
+export let kinds = (i) => { let x = i % 2 ? 'a' : 1; if (typeof x === 'number' && (x = g(i)) !== undefined) return x === null ? 'null' : x.a; return typeof x }
+export let ladder = (i) => { let x = g(i); if (x == null) return 'none'; else if ((x = g(i + 1)) === undefined) return 'gone'; return x === null ? 'null' : x.a }
+export let loop = (i) => { let x = g(i), s = ''; while (x !== undefined && s.length < 12) { s += x === null ? 'n' : x.a; if (x !== null && (x = g(i + s.length)) != null) s += x.a; else x = g(i + 1 + s.length) } return s }`
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const mod = jz(src, { optimize }).exports
+    for (const name of Object.keys(host)) for (let i = 0; i < 7; i++) is(mod[name](i), host[name](i), `${name}(${i}) at ${optimize}`)
+  }
+})
+
 test('kind tests: a test of a parameter every call passes alike folds', () => {
   for (const optimize of levels(0, 2, 3, 'size')) {
     for (const [name, form] of Object.entries(NULLISH_FORMS)) {
