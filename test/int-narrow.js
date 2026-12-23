@@ -5,8 +5,8 @@
 // differential against the host; the WAT shows where the arithmetic runs.
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { agree, jzWat, oracle, run, wat } from './util.js'
-import { belowOpt, ownedLevels } from './_matrix.js'
+import { agree, funcWat, jzWat, oracle, run, wat } from './util.js'
+import { belowOpt, levels, ownedLevels } from './_matrix.js'
 import parseWat from 'watr/parse'
 import encodeWat from 'watr/compile'
 import { narrowInts, narrowWrappedWords, narrowBoxedLocals } from '../src/optimize/int-narrow.js'
@@ -1374,5 +1374,22 @@ test('int-range: a length declared one loop out bounds the counter it limits', (
     if (belowOpt(2)) continue
     for (const optimize of ['speed', { level: 'speed', loopInvariants: false }])
       is(count(wat(code, { optimize }), 'i64.mul'), 0, `${label} at ${JSON.stringify(optimize)}: the sample's shift in an i32`)
+  }
+})
+
+// A helper that reads a word of an array at an index every caller keeps inside it returns a word: the callers'
+// ranges stand while its result is told (compile/narrow/results.js), as they do in the body it compiles to.
+test('int-narrow: a word read at an index the callers bound is returned as one', () => {
+  const src = (index) => `const words = new Int32Array(64)
+    const at = (p, by) => { const w = words[p]; words[p] = w + by | 0; return w }
+    export const f = (n, seed) => { let h = seed | 0; for (let i = 0; i < n; i++) h = Math.imul(h, 31) + at(${index}, h) | 0; return h }`
+  const kept = { level: 2, sourceInline: false, inlineFns: false }
+  for (const [index, word] of [['i & 63', true], ['i % 64', true], ['i & 127', false]]) {
+    const code = src(index)
+    for (const optimize of [...levels(0, 2, 'speed'), kept]) {
+      const g = run(code, { optimize }), host = oracle(code)
+      for (const [n, seed] of [[0, 1], [70, 3], [200, -5]]) is(g.f(n, seed), host.f(n, seed), `at(${index}): f(${n}, ${seed}) at ${JSON.stringify(optimize)}`)
+    }
+    if (!belowOpt(2)) is(/\(result i32\)/.test(funcWat(wat(code, { optimize: kept }), 'at')), word, `at(${index}) returns ${word ? 'a word' : 'a number that may be missing'}`)
   }
 })

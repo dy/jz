@@ -193,13 +193,16 @@ export function narrowI32Results(funcs, paramReps) {
       anyUnclassifiable: exprs.some(e => isUnclassifiableTail(e, unsignedLocals)),
     }
     }
-    const savedTL = ctx.func.typedLen
+    const savedTL = ctx.func.typedLen, savedReps = ctx.func.localReps
     const lengths = new Map(ctx.scope.globalTypedLen)
     for (const p of func.sig.params) lengths.set(p.name, null)
     if (paramReps) for (const [name, len] of paramFactsOf(paramReps, func, 'typedLen') || []) lengths.set(name, len)
     ctx.func.typedLen = lengths
+    // (the numbers every call passes: `words[p]` is there wherever each `p` is an index of it)
+    const ranges = paramReps && paramFactsOf(paramReps, func, 'range')
+    if (ranges) { ctx.func.localReps = new Map(); for (const [name, range] of ranges) ctx.func.localReps.set(name, { range }) }
     try { return te ? withTypedElems(te, classify) : classify() }
-    finally { ctx.func.typedLen = savedTL }
+    finally { ctx.func.typedLen = savedTL; ctx.func.localReps = savedReps }
   })
   // A pointer result is not a number, though an unboxed pointer parameter or
   // call reads as i32 to exprType: a result the summary proves a pointer kind
