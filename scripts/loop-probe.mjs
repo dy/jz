@@ -58,8 +58,10 @@ const base = arg('base')
 if (!base) throw new Error('loop-probe: --base=<a checkout of the compiler to time against> is required')
 const sets = arg('sets', 'all') === 'all' ? readdirSync(SETS).filter(f => f.endsWith('.mjs')).map(f => basename(f, '.mjs')).sort() : arg('sets').split(',')
 const levels = arg('levels', '2,speed').split(','), rounds = Number(arg('rounds', '3'))
+// TEMP-PROBE: JZ_X_BASE_OFF names the switches the base's processes run without (the base then this tree's own commit)
+const baseEnv = () => { const e = { ...process.env }; for (const n of (process.env.JZ_X_BASE_OFF || '').split(',')) delete e[n]; return e }
 const one = (tree, set, level) => {
-  const r = spawnSync(process.execPath, [import.meta.filename, '--one', `--tree=${tree}`, `--set=${set}`, `--level=${level}`], { encoding: 'utf8' })
+  const r = spawnSync(process.execPath, [import.meta.filename, '--one', `--tree=${tree}`, `--set=${set}`, `--level=${level}`], { encoding: 'utf8', env: process.env.JZ_X_BASE_OFF && tree === resolve(base) ? baseEnv() : process.env })
   if (r.status !== 0) throw new Error(`loop-probe: ${set} at ${level} by ${tree} failed:\n${r.stderr.slice(-2000)}`)
   return JSON.parse(r.stdout.trim().split('\n').pop())
 }
