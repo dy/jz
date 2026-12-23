@@ -73,6 +73,7 @@ export const prepState = {
   typedCtorSites: undefined,      // one-argument typed-array constructions (`new Uint8Array(x)`), which a
                                   // program that resizes buffers views from offset 0 (prepare/entry.js)
   moduleDecls: undefined,         // module AST → every name a declaration of it binds (handlers.js moduleDeclares)
+  moduleNames: undefined,         // module AST → the names it declares at its own level (handlers.js moduleBinds)
 }
 export let scopes         // block scope stack: [{names: Set, renames: Map}]
 export let staticConstScopes  // lexical const facts: [[strings?, arrays?, consts?]]
@@ -161,6 +162,7 @@ export const resetPrepState = () => {
   loopLocalNames = new Set()
   prepState.typedCtorSites = []
   prepState.moduleDecls = new Map()
+  prepState.moduleNames = new Map()
 }
 registerResetHook(resetPrepState)
 

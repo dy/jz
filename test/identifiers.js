@@ -134,3 +134,21 @@ test('identifiers: export names, modules, the host and WAT', () => {
   const names = WebAssembly.Module.customSections(new WebAssembly.Module(compile(src, { names: true })), 'name')[0]
   ok(new TextDecoder().decode(names).includes('fµ'), 'the name section holds its UTF-8')
 })
+
+// `typeof` of a name the module binds, from every place that may stand before its declaration:
+// the module's names are visible to every function of it (ECMA-262 9.1.1.4 module scope), and a
+// name nothing binds is 'undefined' (13.5.3).
+test('identifiers: typeof of a module name answers its kind wherever it is read and declared', () => {
+  const declared = { number: 'let q = 1.5', constant: `const q = 'x'`, object: 'const q = { a: 1 }', function: 'function q() { return 1 }', arrow: 'const q = (x) => x', class: 'class q { constructor() { this.a = 1 } }', exported: 'export let q = 1.5', pattern: 'const { q } = { q: true }', bigint: 'const q = 5n' }
+  const reads = `const helper = () => typeof q
+function later() { return typeof q }
+const o = { m() { return typeof q }, get g() { return typeof q } }
+export let body = () => typeof q
+export let through = () => helper() + later() + o.m() + o.g
+export let called = () => (() => typeof q)() + [1].map(() => typeof q)[0]
+export let tested = () => typeof q === 'number' ? 'n' : typeof q === 'undefined' ? 'u' : 'z'
+export let unbound = () => typeof nothing + (() => typeof nowhere)()
+export let shadowed = () => { const q = null; return typeof q + ((q) => typeof q)('s') }`
+  for (const decl of Object.values(declared)) for (const src of [`${decl}\n${reads}`, `${reads}\n${decl}`])
+    both(src, ['body', 'through', 'called', 'tested', 'unbound', 'shadowed'].map(name => [name]))
+})

@@ -50,13 +50,14 @@ export function prescanBlockDecls(node) {
   }
 }
 
-/** The names a block declares for itself, in source order: its immediate plain
- *  `let`/`const` bindings. */
+/** The names a block or a module declares for itself, in source order: its immediate
+ *  plain `let`/`const` bindings, a module's exported ones among them. */
 export function blockDeclNames(node, out = new Set()) {
   if (!Array.isArray(node)) return out
   // a nested bare [';' …] list is the SAME block scope (only {} creates one) —
   // the for-of lowering wraps bodies as [';', bindStmt, origBody]
   if (node[0] === ';') for (let i = 1; i < node.length; i++) blockDeclNames(node[i], out)
+  else if (node[0] === 'export') blockDeclNames(node[1], out)
   else if (node[0] === 'let' || node[0] === 'const') for (let i = 1; i < node.length; i++) {
     const d = node[i]
     bindingNames(Array.isArray(d) && d[0] === '=' ? d[1] : d, out)

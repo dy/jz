@@ -1814,6 +1814,13 @@ const handlers = {
     return ['instanceof', prep(lhs), name]
   }
 }
+// A name the module itself declares, visible to every function of it wherever the declaration stands.
+const moduleBinds = (name) => {
+  const ast = ctx.module.ast
+  let names = prepState.moduleNames.get(ast)
+  if (!names) prepState.moduleNames.set(ast, names = blockDeclNames(ast))
+  return names.has(name)
+}
 // A name the program's module never declares and the target does not resolve:
 // under the JS host, the host's global of that name (state.js hostGlobalName).
 const moduleDeclares = (name) => {
@@ -1906,7 +1913,7 @@ function staticTypeofNamed(x) {
   // for), whether or not its module is in yet.
   if (typeof x === 'string' && isNamedCallee(x) && !shadowsBuiltin(x)) { includeForNamedCall(x); return 'function' }
   // Spec §13.5.3: unresolvable bare ref → 'undefined'. The host's global answers at run time.
-  if (isUnresolvableBareIdent(x) && !hostFree(x)) return 'undefined'
+  if (isUnresolvableBareIdent(x) && !moduleBinds(x) && !hostFree(x)) return 'undefined'
   if (Array.isArray(x) && (x[0] === '.' || x[0] === '[]') &&
       typeof x[1] === 'string' && !shadowsBuiltin(x[1])) {
     const member = x[0] === '.' ? x[2] : staticPropertyKey(x[2])
