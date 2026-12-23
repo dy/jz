@@ -115,7 +115,7 @@ export function analyzeFuncForEmit(func, programFacts) {
     const cm = closureMutatedVars(frameNode(func))
     if (_o.loopSquare !== false) func.body = narrowBoundedSquare(func.body, cm)
     if (_o.carryKeys === true) func.body = carryKeys(func.body, cm, numberArrays(func, paramReps), new Set(sigParamNames(func)))
-    if (_o.unrollScalarChain === true) func.body = unrollScalarChains(func.body, cm)
+    if (_o.unrollScalarChain === true) func.body = unrollScalarChains(func.body, cm, ctx.summary?.at(func.sig))
     if (_o.selectArmUpdates === true) func.body = selectArmUpdatesIn(func.body, cm)
   }
 

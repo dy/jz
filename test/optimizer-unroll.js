@@ -675,6 +675,41 @@ export let crc = (len) => {
   ok(paired, 'a loop body carries two chained table lookups (×2 unroll engaged)')
 })
 
+// The second copy of a paired body names its declarations anew, and a name made after the summary has no record,
+// array or closure there: a body that declares anything but Numbers, or calls, stays one loop. A walk over records
+// through an index read its second node as any value (a dynamic read of each field, an addition that may join
+// strings); a task drawn by a generator and called through its field ran its second call unresolved.
+test('serial-chain unroll: a body that binds a record or calls is not paired', () => {
+  const src = `class Nd { constructor(next, v) { this.next = next; this.v = v } }
+    class Task { constructor(fn, v) { this.fn = fn; this.v = v } }
+    const N = 64, nodes = [], tasks = [], names = []
+    export const init = () => {
+      const one = (t) => t.v + 1, two = (t) => t.v * 2
+      for (let i = 0; i < N; i++) { nodes.push(new Nd((i * 37 + 11) & (N - 1), i & 255)); tasks.push(new Task(i % 3 ? one : two, i)); names.push('k' + (i % 7)) }
+    }
+    export const walk = (n) => { let cur = 0, acc = 0; for (let i = 0; i < n; i++) { const nd = nodes[cur]; cur = nd.next; acc += nd.v } return acc }
+    export const drawn = (n, seed) => { let acc = 0, s = seed; for (let i = 0; i < n; i++) { s = (s * 69069 + 12345) >>> 0; const t = tasks[(s >>> 16) & (N - 1)]; acc += t.fn(t) } return acc }
+    export const named = (n) => { let cur = 0, acc = 0; for (let i = 0; i < n; i++) { const k = names[cur]; cur = (cur * 5 + k.length + i) & (N - 1); acc += k.charCodeAt(1) } return acc }
+    export const hash = (n) => { let h = 7; const t = new Int32Array(64); for (let i = 0; i < 64; i++) t[i] = i * 2654435 | 0; for (let i = 0; i < n; i++) { const k = (h ^ i) & 63; h = t[k] ^ (h >>> 3) } return h }`
+  for (const optimize of levels(0, 2, 'speed', 'size')) {
+    const m = run(src, { optimize }), want = oracle(src)
+    m.init(); want.init()
+    for (const n of [0, 1, 2, 7, 64, 301]) {
+      is(m.walk(n), want.walk(n), `walk(${n}) at ${optimize}`)
+      is(m.named(n), want.named(n), `named(${n}) at ${optimize}`)
+      is(m.hash(n), want.hash(n), `hash(${n}) at ${optimize}`)
+      for (const seed of [1, 12345, 4000000000]) is(m.drawn(n, seed), want.drawn(n, seed), `drawn(${n}, ${seed}) at ${optimize}`)
+    }
+  }
+  if (belowOpt(2)) return
+  const body = (wat, name) => { const at = wat.indexOf(`(func $${name}`), end = wat.indexOf('\n  (func ', at + 5); return wat.slice(at, end < 0 ? undefined : end) }
+  const on = String(compile(src, { wat: true, optimize: 'speed' })), off = String(compile(src, { wat: true, optimize: { level: 'speed', unrollScalarChain: false } }))
+  const loops = (text) => text.split('(loop ').length - 1
+  for (const name of ['walk', 'drawn', 'named']) is(loops(body(on, name)), loops(body(off, name)), `${name}: as many loops as with the pass off`)
+  ok(loops(body(on, 'hash')) > loops(body(off, 'hash')), 'hash, its body declaring a Number alone, is paired')
+  for (const name of ['walk', 'drawn']) ok(!/__add_slow|__str_concat|__dyn_get|__ext_call/.test(body(on, name)), `${name}: no dynamic read, call or addition`)
+})
+
 test('an unrolled strided kernel spliced through a closure takes its canonical counted form', () => {
   // stdlib's ddot shape (an offset helper, a remainder loop, a main loop
   // unrolled by a module constant) spliced into a closure that is itself

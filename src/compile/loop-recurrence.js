@@ -37,7 +37,7 @@ import { setFuncBody } from './analyze.js'
 import { frameNode } from '../function.js'
 import { cloneIR } from '../ir.js'
 import { walkAst, some, isBlockBody, MUTATE_OPS, T } from '../ast.js'
-import { K, core, tagOf } from '../summary/kind.js'
+import { K, ANY, core, tagOf } from '../summary/kind.js'
 import { SOURCE_FULL, nodeSize } from '../growth.js'
 import { counterInit } from '../static.js'
 
@@ -49,7 +49,7 @@ const isIvMinus1 = (n, iv) => isArr(n) && n[0] === '-' && n[1] === iv && litN(n[
 // (a `break` leaves the pair loop as it leaves the loop: no cell after it runs either way)
 const REJECT = new Set(['for', 'while', 'continue', 'return',
   'throw', 'catch', 'finally', '=>', 'label'])
-const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || (node[0] === '()' && typeof node[1] === 'string'))   // function call `f(args)`
+const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || node[0] === '()' || node[0] === '?.()' || node[0] === 'new')   // a call of any form: `f(a)`, `o.m(a)`, `new C(a)`
 // The recurrence's cells: a `Math` function (prepare names it `math.<name>`) reaches no array.
 const hasUnsafeCell = (n) => some(n, node => REJECT.has(node[0]) || (node[0] === '()' && typeof node[1] === 'string' && !node[1].startsWith('math.')))
 
@@ -274,9 +274,17 @@ export const unrollRecurrences = () => sweepFuncs(pairRecurrence)
 //   let i = LO, …; while (i < HI-1) { body; body[i+1]; i += 2 } ; if (i </<= HI) body
 // Each copy is a verbatim iteration (checked reads and all), so values are
 // exact for every input incl. OOB — only the iteration grouping changes.
+// The second copy names the body's declarations anew, and a name made here has
+// no place in the summary, where a binding's record, array, string or closure is
+// kept: the body declares Numbers and booleans alone. A walk over records through an index (`const
+// nd = nodes[cur]; cur = nd.next; acc += nd.v`) read its second node as any
+// value, a dynamic read of each field and an addition that may join strings; a
+// task drawn by a generator and called through its field (`t.fn(t)`, a call of
+// a form `hasUnsafe` did not hold) ran 1.5 times Node's time on an Apple M4 and
+// 2.5 to 2.8 times V8's on an EPYC 9V45, 0.68 as one loop (bench/_loops/family.mjs).
 // (the chain's tail copy of the body stands after the loop: a `break` there has no loop to leave)
 const hasBreak = (n) => some(n, node => node[0] === 'break')
-function tryUnrollScalarChain(stmt, cm) {
+function tryUnrollScalarChain(stmt, cm, view) {
   const DBG = typeof process !== 'undefined' && process.env?.JZ_DBG_USC
   // (a loop a version left as written runs cold: no pair of it)
   if (!isArr(stmt) || stmt.cold) return null
@@ -308,6 +316,10 @@ function tryUnrollScalarChain(stmt, cm) {
   const declared = new Set()
   for (const s of stmts) if (isArr(s) && (s[0] === 'let' || s[0] === 'const'))
     for (let k = 1; k < s.length; k++) if (isArr(s[k]) && s[k][0] === '=' && typeof s[k][1] === 'string') declared.add(s[k][1])
+  // (what the summary holds of a name the second copy names anew is lost with the name: it holds nothing, of a
+  // name a rewrite made after it, or a Number or a boolean, which the declaration's own operators say again)
+  const kept = (name) => { const k = view?.kindOfExpr(name), t = k == null || k === ANY ? K.NUMBER : tagOf(core(k)); return t === K.NUMBER || t === K.BOOL }
+  if (some(body, n => (n[0] === 'let' || n[0] === 'const') && n.slice(1).some(d => !(isArr(d) && d[0] === '=' && typeof d[1] === 'string' && kept(d[1]))), { skipArrow: false })) return null
   const carried = new Set()
   walkAst(body, { enter: n => {
     if (typeof n[1] === 'string' && n[1] !== iv && !declared.has(n[1])
@@ -361,8 +373,8 @@ function tryUnrollScalarChain(stmt, cm) {
 }
 
 /** Speed-tier pass: ×2-unroll every serial-chain scan loop in `body`. */
-export function unrollScalarChains(body, cm) {
-  return rewriteBlocks(body, stmt => tryUnrollScalarChain(stmt, cm))
+export function unrollScalarChains(body, cm, view) {
+  return rewriteBlocks(body, stmt => tryUnrollScalarChain(stmt, cm, view))
 }
 
 // ── Keyed recurrence: the next key mixes off the chain (speed tier) ─────────
