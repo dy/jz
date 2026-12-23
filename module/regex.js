@@ -20,6 +20,7 @@ import { TOMB_NAN, TRUE_NAN, FALSE_NAN } from '../src/ir/sentinels.js'
 import { replacementHasPatterns } from './string.js'
 import { memberUses } from '../src/member-uses.js'
 import { REGEX_FLAG_PROPS } from '../src/evaluation-effects.js'
+import { K, core, tagOf } from '../src/summary/kind.js'
 
 const fullUnicode = flags => flags.includes('u') || flags.includes('v')
 const nextIndex = (str, index, unicode) => {
@@ -1022,8 +1023,11 @@ export default (ctx) => {
     const was = r.vars.get(name)
     if (was === undefined) { r.vars.set(name, re); return }
     if (was[1] === re[1] && (was[2] ?? '') === (re[2] ?? '')) return
-    r.vars.delete(name)
-    r.open.add(name)
+    r.leave(name)
+  }
+  ctx.runtime.regex.leave = (name) => {
+    ctx.runtime.regex.vars.delete(name)
+    ctx.runtime.regex.open.add(name)
   }
 
   // SSO → heap normalizer: returns data offset (i32) for direct byte access.
@@ -1137,6 +1141,15 @@ export default (ctx) => {
       return compileRegexToStdlib(ast[1], ast[2])
     }
     return null
+  }
+
+  /** The matcher of a string method's pattern, null for a string. An expression no one literal gives is
+   *  refused, as `test` and `exec` refuse one: the method would look for its text. */
+  const patternId = (search, method) => {
+    const id = resolveRegex(search)
+    if (id == null && tagOf(core(ctx.summary?.at(ctx.func.current)?.kindOfExpr(search) ?? K.NONE)) === K.REGEX)
+      err(`${method}: a regex must be a literal /pattern/flags or a variable assigned one directly: jz resolves regexes at compile time`)
+    return id
   }
 
   // Matcher code is shared by pattern; every evaluated literal owns fresh state.
@@ -1343,7 +1356,7 @@ export default (ctx) => {
 
   // str.search(/re/) → first match position or -1
   ctx.core.emit['.string:search'] = (str, search) => {
-    const id = resolveRegex(search)
+    const id = patternId(search, 'search')
     if (id == null) return ctx.core.emit['.search'](str, search)
     const s = temp('ss'), ms = tempI32('ssms'), me = tempI32('ssme')
     return typed(['block', ['result', 'f64'],
@@ -1355,7 +1368,7 @@ export default (ctx) => {
 
   // str.match(/re/) → [match_text] or 0
   ctx.core.emit['.string:match'] = (str, search) => {
-    const id = resolveRegex(search)
+    const id = patternId(search, 'match')
     if (id == null) return ctx.core.emit['.match'](str, search)
     const nGroups = ctx.runtime.regex.groups.get(id) || 0
     const groupNames = ctx.runtime.regex.groupNames.get(id) || []
@@ -1416,7 +1429,7 @@ export default (ctx) => {
   // str.replace(/re/, repl) → replaced string. With the `g` flag every match is
   // replaced (a per-regex loop, mirroring split); otherwise only the first.
   ctx.core.emit['.string:replace'] = (str, search, repl) => {
-    const id = resolveRegex(search)
+    const id = patternId(search, 'replace')
     if (id == null) return ctx.core.emit['.replace'](str, search, repl)
     const isFn = valTypeOf(repl) === VAL.CLOSURE && ctx.closure?.call
     // ToString(fn(match, p1..pn, offset, string)) → i64 string (ES 22.1.3.19:
@@ -1644,7 +1657,7 @@ export default (ctx) => {
 
   // str.split(/re/) → array of substrings
   ctx.core.emit['.string:split'] = (str, sep, limit) => {
-    const id = resolveRegex(sep)
+    const id = patternId(sep, 'split')
     if (id == null) return ctx.core.emit['.split'](str, sep, limit)
 
     // Generate a split-by-regex WAT function for this regex

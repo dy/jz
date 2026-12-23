@@ -1212,7 +1212,7 @@ export const holdModuleRegexes = (ast) => {
   }
   let any = false
   // a name with a second store holds no one expression, whatever a store of it registers
-  for (const name of open) { if (vars.delete(name)) any = true; ctx.runtime.regex.open.add(name) }
+  for (const name of open) { if (vars.has(name)) any = true; ctx.runtime.regex.leave(name) }
   for (const name of defs.keys()) {
     if (open.has(name) || vars.has(name)) continue
     const re = literal(name, new Set(), false)

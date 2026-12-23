@@ -1,6 +1,6 @@
 /** Project settled value and presence facts; derive physical storage constraints. */
 import { OPTF, ctx } from '../../ctx.js'
-import { ASSIGN_OPS, MUTATE_OPS, refsName, REFS_IN_EXPR, nodeEqual } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, refsName, REFS_IN_EXPR, nodeEqual, walkAst } from '../../ast.js'
 import { VAL, meetRange, updateRep } from '../../reps.js'
 import { valTypeOf, shapeOf } from '../../kind.js'
 import { intExprRange, objLiteralSchemaId } from '../../static.js'
@@ -208,9 +208,13 @@ export function analyzeValTypes(body) {
     const s = facts.arrElemSchemaSets?.get(name)
     return s != null && s.size >= 2 ? [...s].sort((a, b) => a - b) : null
   }
+  let heldRegexes = null
   function trackRegex(name, rhs) {
     const re = typeof rhs === 'string' ? ctx.runtime.regex?.vars.get(rhs) : rhs
-    if (ctx.runtime.regex && Array.isArray(re) && re[0] === '//') ctx.runtime.regex.hold(name, re)
+    if (!ctx.runtime.regex || !Array.isArray(re) || re[0] !== '//') return false
+    ctx.runtime.regex.hold(name, re)
+    ;(heldRegexes ??= new Set()).add(name)
+    return true
   }
   // ctx.func.typedElem slice (lazily created on first write, as before — readers
   // tolerate null). Disagreeing decls poison the name (jz hoists `let` to function
@@ -434,6 +438,13 @@ export function analyzeValTypes(body) {
     for (let i = 1; i < node.length; i++) walk(node[i])
   }
   walk(body)
+  // (a closure's store, which the walk does not meet, of anything but the literal the name holds)
+  const stores = (n) => {
+    if (!Array.isArray(n)) return
+    if (MUTATE_OPS.has(n[0]) && heldRegexes.has(n[1]) && !(n[0] === '=' && trackRegex(n[1], n[2]))) ctx.runtime.regex.leave(n[1])
+    for (let i = 1; i < n.length; i++) stores(n[i])
+  }
+  if (heldRegexes) walkAst(body, { enter: n => { if (n[0] !== '=>') return; stores(n); return false } })
   dropDisagreeingTypedDefs(body, n => ctx.func.typedElem?.get(n), n => ctx.func.typedElem?.delete(n),
     n => ctx.func.typedLen?.delete(n), n => paramSeeds.get(n) ?? null)
   joinReassignedTypedLens(body, n => ctx.func.typedElem?.has(n) ?? false,

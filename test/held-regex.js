@@ -66,6 +66,13 @@ test('held regex: a name that may hold another, or a cursor a call makes anew, i
     'a store in an arm': 'function reName() { return /a/ }\nvar RE\nif (reName) RE = reName()\nexport let f = (s) => RE.test(s)',
     'a function of a parameter': 'function reName(i) { return i ? /a/ : /b/ }\nvar RE = reName(1)\nexport let f = (s) => RE.test(s)',
     'a pattern with a cursor a function returns': 'function reName() { return /a/g }\nvar RE = reName()\nexport let f = (s) => RE.test(s)',
+    'a second literal, stored by a closure': 'export let f = (s, c) => { let r = /a/; const set = () => { r = /b/ }; if (c) set(); return r.test(s) }',
+    // a string's method looked for the text of the expression, and answered as for no match
+    'a second literal, matched': 'export let f = (s, c) => { let r = /a/; if (c) r = /b/; return String(s.match(r)) }',
+    'a second literal, replaced': 'export let f = (s, c) => { let r = /a/; if (c) r = /b/; return s.replace(r, "-") }',
+    'a second literal, searched': 'export let f = (s, c) => { let r = /a/; if (c) r = /b/; return s.search(r) }',
+    'a second literal, split at': 'export let f = (s, c) => { let r = /a/; if (c) r = /b/; return s.split(r).join() }',
+    'a second literal at the module, matched': 'let RE = /a/\nconst set = () => { RE = /b/ }\nset()\nconst was = String("abc".match(RE))\nexport let f = (s) => was',
   }
   for (const [name, src] of Object.entries(open)) throws(() => compile(src), /regex|literal/, name)
   // the same literal stored again is the expression the name held
