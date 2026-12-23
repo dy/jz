@@ -10,6 +10,7 @@ import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
 import { oracle, wat, jz } from './util.js'
+import { population, sampled } from './_population.js'
 
 const res = (f) => { try { return f() } catch (e) { return 'throws ' + e.constructor.name } }
 const agrees = (src, calls) => {
@@ -73,4 +74,26 @@ export let f = (k) => { const a = mk(k); let r = 0; for (let i = 0; i < a.length
   agrees(`const mk = (k) => { const a = [0, 1, 2]; a[1] = k ? JSON.parse('{"value": 9}') : { value: 7 }; a[2] = 'payload'; return a }
 export let f = (k) => { const a = mk(k); let r = 0; for (let i = 0; i < a.length; i++) { const e = a[i].value; if (e !== undefined) r += e } return r }`,
   [['f', 1], ['f', 0]])
+})
+
+// An element by an index, or under a key named at run time, of a value that is a string, a number, a Boolean, a
+// record or an array: a string's character is among what it reads, whatever stands beside the string.
+const HELD = {
+  numbers: `i, 'payload'`, records: `{ v: i }, 'payload'`, both: `i, { v: i }, 'payload'`, arrays: `[i, i + 1], 'payload'`, rows: `i, [i, 'x'], 'payload'`, booleans: `i > 1, 'payload'`, plain: `i, { v: i }`,
+}
+const KEYS = { literal: '[0]', index: '[j & 1]', far: '[j + 9]', half: '[j + 0.5]', name: '[k]', digit: '[d]' }
+const USES = {
+  joined: `let s = ''; for (let j = 0; j < a.length; j++) { const c = a[j]@; if (c !== undefined) s += c } return s`,
+  told: `let s = ''; for (let j = 0; j < a.length; j++) { const c = a[j]@; s += typeof c } return s`,
+  loose: `let s = ''; for (let j = 0; j < a.length; j++) { const c = a[j]@; if (c != null) s = s + '|' + c } return s`,
+  equal: `let s = 0; for (let j = 0; j < a.length; j++) { const c = a[j]@; if (c === 'p') s += 100; if (c !== undefined && c !== 'a') s += 1 } return s`,
+  length: `let s = 0; for (let j = 0; j < a.length; j++) { const c = a[j]@; if (c !== undefined && c.length === 1) s++ } return s`,
+}
+const indexedMixed = Object.entries(HELD).flatMap(([of, list]) => Object.entries(KEYS).flatMap(([by, key]) => Object.entries(USES).map(([does, body]) => ({
+  name: `${of}, by ${by}, ${does}`, src: `const mk = (i) => { const a = []; for (const e of [${list}]) a.push(e); return a }\nexport const f = (i, k, d) => { const a = mk(i); ${body.replaceAll('@', key)} }`,
+  args: [[1, 'v', '0'], [3, 'length', '1']],
+}))))
+
+test(sampled('mixed read: an index into a string beside other values reads a character'), () => {
+  population('mixed', indexedMixed, { configs: levels(0, 2, true, 'size'), own: ['mk'], chunk: 30 })
 })

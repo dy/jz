@@ -4627,6 +4627,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         for (const sid of shapesInCell(c)) k = merge(k, merge(keyedSlots(sid), anySideOf(sid)))
         // a typed array beside them: an element or an own property by a Number key, any member by another
         if (hasTag(recv, K.TYPED) && ik !== K.NONE) k = merge(k, core(ik) === NUMBER ? merge(typedElemKind(kind(K.TYPED)), typedPropsOf(kind(K.TYPED))) : ANY)
+        // a string beside them: a character by a Number key; by another, a primitive's own prototype may answer
+        if (hasTag(recv, K.STRING)) k = merge(k, STRING)
+        if (recv & PRIM_BITS && ik !== K.NONE && core(ik) !== NUMBER) k = ANY
         return orAbsent(k)
       }
       if (hasTag(recv, K.OBJECT)) escapeLostFields(ik === NUMBER)
