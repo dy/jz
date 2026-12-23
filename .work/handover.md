@@ -3812,3 +3812,20 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           dx       open: dict on other keys, until its exception is entered.
           bh, pb   open: the loop probe's V8 lane and Node version are to land, the rest is a prototype.
 ```
+
+## Branches of the tn landing (2026-12-23)
+
+```
+          tn       the twenty-nine commits and the record, pushed to main as they stand. Removed.
+          fw, mk, tu   the stack's three parts, contained in tn. Removed, with the probes fw, mk and tu.
+          bt1      superseded by mk. Removed.
+          ld       a temporary workflow that ran the landing check on CI, a leg a job (landing-probe.yml: about twenty minutes, and no load on the machine at hand). Removed, with the probes ld and ld2.
+          analogs  the analogs on an older main, superseded by an2. Removed.
+          sel4, ex   main's tree and the stack's at c19cccf78, for comparisons. Removed.
+          fc       open, on tn: the names a merge of equal functions confused, a function that runs once at the module's level, a module's loops in functions, a rest longer than a closure call's slots.
+          nx       open, on tn: settled tests as a use of the one numbering (S4f).
+          an2      open: twenty-two programs of the held-out classes on tn, phase 15's corpus and phase 12's ledger (its x64 figures are in the tn record).
+          lens     open: an array's length beside its forwarding hop, 6% on one spelling of one kernel. Measured again or dropped.
+          dx       open: dict on other keys, until its exception is entered.
+          bh, pb   open: the loop probe's V8 lane and Node version are to land, the rest is a prototype.
+```
