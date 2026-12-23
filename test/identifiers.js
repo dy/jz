@@ -152,3 +152,14 @@ export let shadowed = () => { const q = null; return typeof q + ((q) => typeof q
   for (const decl of Object.values(declared)) for (const src of [`${decl}\n${reads}`, `${reads}\n${decl}`])
     both(src, ['body', 'through', 'called', 'tested', 'unbound', 'shadowed'].map(name => [name]))
 })
+
+// watr's merge of equal functions read a name by its text: the module's `a` in a function that has a local `a`
+// too was the local, and `up` and `down`, alike but for the variable each keeps, were one function (src/optimize/vacuum.js).
+test('identifiers: a function that hides a name of the module and reads it too is no copy of its like', () => {
+  const src = `let a = 3, b = 40
+    export const up = (x) => { for (const a of [1, 2]) x += a; return a += x * 2 + 1 }
+    export const down = (x) => { for (const b of [1, 2]) x += b; return b += x * 2 + 1 }
+    export const state = () => a * 1000 + b`
+  for (const optimize of [true, false, 'size', 'speed'])
+    both(src, [['up', [2]], ['down', [2]], ['state'], ['down', [5]], ['state'], ['up', [7]], ['state']], { optimize })
+})

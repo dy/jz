@@ -13,7 +13,7 @@
  * @module optimize/vacuum
  */
 import optimize, { mergeBlocks, vacuum as pass } from 'watr/optimize'
-import { walkAst } from '../ast.js'
+import { T, walkAst } from '../ast.js'
 
 const isArr = Array.isArray
 // a statement whose value comes from the stack, by its length as a node
@@ -41,9 +41,26 @@ const popsMeet = (m) => {
   return m.every(fn => !own(fn) || meet(fn))
 }
 
-/** watr's `optimize`, its rounds right by every result a call leaves. */
+// watr's dedupe reads a name by its text: a function's `$n` that is the module's (`global.get $n`) as the local `$n`
+// the function has too, and two functions alike but for the global each reads as one. A local whose name the module
+// has takes another. (The fix is ae7f34c, on the same branch.)
+const LOCAL = new Set(['param', 'local', 'local.get', 'local.set', 'local.tee'])
+const namesApart = (m) => {
+  const names = new Set()
+  for (const n of m) {
+    const name = !isArr(n) ? null : n[0] === 'import' && isArr(n[3]) ? n[3][1] : n[1]
+    if (typeof name === 'string' && name.startsWith('$')) names.add(name)
+  }
+  for (const fn of m) {
+    if (!isArr(fn) || fn[0] !== 'func' || !fn.some(c => isArr(c) && (c[0] === 'param' || c[0] === 'local') && names.has(c[1]))) continue
+    walkAst(fn, { enter: n => { if (LOCAL.has(n[0]) && names.has(n[1])) n[1] += T + 'own' } })
+  }
+  return m
+}
+
+/** watr's `optimize`, its rounds right by every result a call leaves and by a name of two kinds. */
 export const watOptimize = (m, opts) => {
-  const out = optimize(m, opts)
+  const out = optimize(namesApart(m), opts)
   if (!opts || !m.some(fn => own(fn) && pops(fn)) || popsMeet(out)) return out
   return mergeBlocks(vacuum(optimize(m, { ...opts, vacuum: false })))
 }
