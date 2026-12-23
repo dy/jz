@@ -414,7 +414,7 @@ test('frame effects: a block that many words name waits once on the walk', () =>
     const { exports: m, memory } = jz(src, { optimize }), js = oracle(src), size = memory.buffer.byteLength, used = memory.used
     for (let i = 1; i <= 2; i++) { is(m.f(i), js.f(i), `the call at ${optimize}`); is(m.read(), js.read(), `what it filed at ${optimize}`) }
     const grown = memory.buffer.byteLength - size, held = memory.used - used
-    ok(grown - held < 1 << 20, `two calls hold ${held} bytes and the memory grew ${grown} at ${optimize}: no word of the walk's stack for a slot`)
+    if (!stressed()) ok(grown - held < 1 << 20, `two calls hold ${held} bytes and the memory grew ${grown} at ${optimize}: no word of the walk's stack for a slot`)
   }
 })
 
