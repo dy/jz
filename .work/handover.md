@@ -3773,3 +3773,14 @@ The tsn session said specialize.js and int-range.js are this session's and asked
           sp       the commit and the record, pushed to main as they stand. Removed, with probe/x/sp.
           spx      the flag bisect's throwaway tree (pseudo-levels in the loop probe). Removed, with probe/x/spx.
 ```
+
+## Branches of the wc landing (2026-12-22)
+
+```
+          wa       one truncation for an integral key: read on x64 (no gain, two losses), taken back, never landed. Removed.
+          wb       the late entry's first five forms. Superseded by wc. Removed, with probe/x/wk.
+          wc       the thirteen commits and the record, pushed to main as they stand. Removed, with probe/x/wb.
+          wo       a tree of the form before the last, for one count. Removed.
+          wd       the record's commit made again: I had marked it `[skip ci]`, which would have kept main's battery from the push. Pushed to main. Removed.
+          wm       a tree of main at 26b4b0bbf for baselines. Removed.
+```
