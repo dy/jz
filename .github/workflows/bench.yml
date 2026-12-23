@@ -236,8 +236,9 @@ jobs:
       # Competitor toolchains + binaryen (provides wasm-opt), in one install: a
       # second --no-save install would prune this one's packages. jco builds the
       # ComponentizeJS lane, componentize-qjs its QuickJS twin; js2wasm is
-      # @loopdive/js2 (its wasm-opt pass takes binaryen ^132).
-      - run: npm install --ignore-scripts --no-save assemblyscript@${{ needs.plan.outputs.asc || '~0.28.0' }} binaryen @bytecodealliance/jco@1.42.0 @bytecodealliance/componentize-js@0.23.0 componentize-qjs@0.6.0 @loopdive/js2@0.71.0
+      # @loopdive/js2 (its wasm-opt pass takes binaryen ^132: binaryen is named
+      # by its release, since npm refuses the install once a later one is out).
+      - run: npm install --ignore-scripts --no-save assemblyscript@${{ needs.plan.outputs.asc || '~0.28.0' }} binaryen@132.0.0 @bytecodealliance/jco@1.42.0 @bytecodealliance/componentize-js@0.23.0 componentize-qjs@0.6.0 @loopdive/js2@0.71.0
       # Porffor's npm 0.61.x is the frozen pre-rewrite engine (npm's
       # 0.0.0-alpha.N are these releases, by the commit each names). The author's
       # install is the release binary (porffor.dev/install.sh); pin the tested

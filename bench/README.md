@@ -994,7 +994,7 @@ and set `QJS_WASI` to it; `npm install @bytecodealliance/jco@1.42.0
 @bytecodealliance/componentize-js@0.23.0 componentize-qjs@0.6.0` supplies `jco`
 and `componentize-qjs`, whose components run on `wasmtime` (`WASMTIME_BIN`; the
 lanes need a current release: wasmtime 25 ran QuickJS's mandelbrot 5–8× slower
-than 50 does). js2wasm is `npm install @loopdive/js2@0.71.0 binaryen`.
+than 50 does). js2wasm is `npm install @loopdive/js2@0.71.0 binaryen@132.0.0`.
 CI installs all of them. Not wired:
 
 - Static Hermes to WASI, tmikov's `shermes-wasm` branch: no release. A fork
