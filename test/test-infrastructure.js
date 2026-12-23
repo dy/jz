@@ -9,7 +9,7 @@ import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
 import { compareRows, sizeBands, tiersApart } from '../scripts/bench-bytes.mjs'
-import { runTasks, runOnTree, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
+import { runTasks, runOnTree, runBeside, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
 const clean = env => Object.fromEntries(Object.entries({ ...process.env, ...legEnv(env) }).filter(([, v]) => v != null))
@@ -104,6 +104,14 @@ test('landing check: a leg runs again in a copy of a commit\'s tree, its node_mo
     const [r, bad, asks] = await runOnTree([{ name: 'probe', args: ['-e', probe] }, { name: 'bad', args: ['-e', 'process.exit(2)'] }, { name: 'asks', args: ['-e', ref] }], sha, { root, logDir, timeout: 60_000 })
     is([r.code, bad.code, asks.code], [0, 2, 0], 'the commit\'s files, the checkout\'s modules, no repository, a ref answered by the checkout\'s')
     is([r.cpu, bad.cpu], [null, null], 'an untimed task, a failed one: no CPU seconds')
+    // beside the base: each waits for the other's file, so in turn neither would pass
+    const meet = `const fs = require('fs'), own = fs.existsSync('.git') ? 'ours' : 'base', other = own === 'ours' ? 'base' : 'ours', at = n => ${JSON.stringify(logDir)} + '/met-' + n
+fs.writeFileSync(at(own), process.env.JZ_TEST_JOBS); const end = Date.now() + 20000
+while (!fs.existsSync(at(other))) if (Date.now() > end) process.exit(5); else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)`
+    const [met, half] = await runBeside([timed({ name: 'meet', args: ['-e', meet] }), timed({ name: 'half', args: ['-e', "process.exit(require('fs').existsSync('.git') ? 0 : 2)"] })], sha, { root, logDir, timeout: 60_000, jobs: '6' })
+    ok(met.every(s => s > 0), `the two trees at the same time, each with its CPU seconds: ${met}`)
+    is(['ours', 'base'].map(n => readFileSync(join(logDir, `met-${n}`), 'utf8')), ['3', '3'], 'half the processes each')
+    ok(half[0] > 0 && half[1] === null, 'a run that failed on one tree leaves no CPU seconds')
   } finally { rmSync(logDir, { recursive: true, force: true }) }
 })
 
@@ -139,9 +147,9 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   is(at('6', 'a', 1).rows[0].recordedWall, null, 'a wall recorded at another count is no target')
   is(at('4', 'a', 1, '1').reasons, ['a has no budget at JZ_TEST_SAMPLE=1: the records at 4, 8 processes are of another'])
   throws(() => landingVerdict([], record, {}), /JZ_TEST_JOBS/)
-  // a leg over its budget that ran again on the base's tree is held to that run, not the record
-  const based = landingVerdict([{ name: 'b', code: 0, wall: 60, cpu: 136, baseCpu: 120 }, { name: 'a', code: 0, wall: 60, cpu: 200, baseCpu: 100 }], record, at4)
-  is(based.rows.map(r => [r.state, r.budget]), [['PASS', 160], ['OVER', 135]], 'the base measured beside it, a quarter over and ten seconds')
+  // a leg over its budget that ran again beside the base's tree is read there: neither the record nor its own first run
+  const based = landingVerdict([{ name: 'b', code: 0, wall: 60, cpu: 300, beside: [136, 120] }, { name: 'a', code: 0, wall: 60, cpu: 136, beside: [200, 100] }], record, at4)
+  is(based.rows.map(r => [r.state, r.cpu, r.budget]), [['PASS', 136, 160], ['OVER', 200, 135]], 'the base measured beside it, a quarter over and ten seconds')
   is(based.reasons, ['a is over its budget, 200 of 135 CPU s (the base\'s tree beside it: 100)'])
   // --record writes a run whose every leg passed, at its count, and keeps the other counts
   const passed = [{ name: 'a', code: 0, wall: 61.04, cpu: 99.96, whole: true }]

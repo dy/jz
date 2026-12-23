@@ -9,7 +9,7 @@ import { availableParallelism, cpus, loadavg, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { runTasks, runOnTree, matrixTasks, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, formatCosts, legEnv, positiveInteger, suiteJobs, LANDING_PER_PROCESS, LANDING_SECONDS } from './test-tasks.mjs'
+import { runTasks, runBeside, matrixTasks, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, formatCosts, legEnv, positiveInteger, suiteJobs, LANDING_PER_PROCESS, LANDING_SECONDS } from './test-tasks.mjs'
 
 const LEG_TIMEOUT = 14_400_000
 const args = process.argv.slice(2)
@@ -52,9 +52,9 @@ async function battery() {
 // CPU seconds move less with another program's load than wall time does, but they move: on
 // an Apple M4, whose work spreads over performance and efficiency cores, one unchanged tree's
 // armed quick tier spent 1,028 CPU s at load 7, 1,055 at 14 and 1,122 at 30, against 975.8
-// recorded on a quiet machine. So a leg over its budget runs again on the base's tree (the
-// merge base with --base), and is held to that run's CPU seconds in place of the record's:
-// red only where the change costs more than its base measured beside it. Each leg spends JZ_TEST_JOBS
+// recorded on a quiet machine. So a leg over its budget runs again beside the base's tree (the
+// merge base with --base; both at once, half the processes each), and is held to the base's
+// CPU seconds in place of the record's: red only where the change costs more than its base. Each leg spends JZ_TEST_JOBS
 // processes, the cores less two unless it is set; the populations and the core's dear sweeps
 // run at one program in 4 (JZ_TEST_SAMPLE, unless it is set), whole on CI on every push.
 async function landing() {
@@ -91,7 +91,7 @@ async function landing() {
     return
   }
   const over = landingVerdict(legs, record, { jobs, sample }).rows.filter(r => r.state === 'OVER')
-  if (over.length && !stopped) await againOnBase(over.map(r => legs.find(l => l.name === r.name)), tasks, { logDir, git })
+  if (over.length && !stopped) await againBesideBase(over.map(r => legs.find(l => l.name === r.name)), tasks, { logDir, git, jobs })
   const { rows, wall, reasons, targets } = landingVerdict(legs, record, { jobs, sample })
   const cell = (v, w) => String(v).padStart(w)
   console.log(`\n${'leg'.padEnd(18)}${cell('wall s', 9)}${cell('was', 7)}${cell('CPU s', 9)}${cell('budget', 9)}  state`)
@@ -120,17 +120,17 @@ async function landing() {
   process.exitCode = reasons.length ? 1 : 0
 }
 
-// Each leg in `over` run again on the base's tree, its CPU seconds kept as the leg's
-// `baseCpu`. A leg that fails there keeps none: it stays held to the record.
-async function againOnBase(over, tasks, { logDir, git }) {
+// Each leg in `over` run again beside the base's tree, the two readings kept as the leg's
+// `beside`. A leg either run of which fails keeps none: it stays held to the record.
+async function againBesideBase(over, tasks, { logDir, git, jobs }) {
   const sha = git('merge-base', 'HEAD', base)
   if (!sha) return console.log(`no merge base with ${base}: the legs over their budget are held to the record`)
-  console.log(`${over.map(l => l.name).join(', ')}: over the budget, run again on the base's tree ${sha.slice(0, 9)}`)
+  console.log(`${over.map(l => l.name).join(', ')}: over the budget, run again beside the base's tree ${sha.slice(0, 9)}`)
   const root = fileURLToPath(new URL('..', import.meta.url))
-  const results = await runOnTree(over.map(l => timed({ ...tasks.find(t => t.name === l.name), name: `${l.name}-base` })), sha, { root, logDir, timeout: LEG_TIMEOUT })
+  const pairs = await runBeside(over.map(l => timed(tasks.find(t => t.name === l.name))), sha, { root, logDir, timeout: LEG_TIMEOUT, jobs })
   for (const [i, leg] of over.entries()) {
-    const r = results[i]
-    console.log(`${leg.name} on the base's tree: ${((r.ms ?? 0) / 1000).toFixed(1)} s wall, ${r.cpu?.toFixed(1) ?? 'no'} CPU s${r.code ? `, failed: held to the record (log ${r.log})` : ''}`)
-    if (r.cpu != null) leg.baseCpu = r.cpu
+    const [cpu, held] = pairs[i], whole = cpu != null && held != null
+    console.log(`${leg.name}: ${cpu?.toFixed(1) ?? 'no'} CPU s, the base's tree beside it ${held?.toFixed(1) ?? 'no'}${whole ? '' : ': a run failed, held to the record'}`)
+    if (whole) leg.beside = pairs[i]
   }
 }
