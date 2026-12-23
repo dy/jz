@@ -170,9 +170,7 @@ test('forward hops: a receiver asks once between calls that may move its block',
 // (`__str_hash`, a memo of code units that never change), which moves no block. The walk asks
 // for its list's hop once, before the loop, where it asked at every element.
 test('forward hops: a walk calling a dynamic read asks before the loop', () => {
-  const src = `const isHold = (e) => e.type === 'hold'
-    const isRamp = (e) => e.type === 'ramp'
-    const timeOf = (e) => { if (isHold(e)) return e.cancelTime; if (isRamp(e)) return e.endTime; return e.startTime }
+  const src = `const timeOf = (e) => { if (e.cancelTime !== undefined) return e.cancelTime; if (e.endTime !== undefined) return e.endTime; return e.startTime }
     class List {
       constructor() { this.events = [] }
       add(e) { this.events.push(e) }

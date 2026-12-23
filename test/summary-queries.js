@@ -998,7 +998,8 @@ test('summary contract: a direct-only BigInt result crosses raw; an export, a va
   is(direct.abi.results, ['f64'], 'the ABI half stays the signature\'s')
   for (const name of ['exported', 'valued', 'dispatcher']) {
     const c = summary.resultContract(name)
-    is(c.kind, kind(K.BIGINT), name); is(c.carrier, CARRIER.BOXED, `${name}: callers unknown, the BigInt crosses boxed`)
+    // (a dispatcher's last arm takes the access of a receiver of no class as it is: it may return anything)
+    is(c.kind, kind(name === 'dispatcher' ? K.ANY : K.BIGINT), name); is(c.carrier, CARRIER.BOXED, `${name}: callers unknown, the BigInt crosses boxed`)
   }
   const closure = summary.resultContract(closureParams)
   is(closure.kind, kind(K.BIGINT)); is(closure.carrier, CARRIER.BOXED, 'a closure result crosses its any slot boxed')

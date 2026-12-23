@@ -36,7 +36,7 @@ test('integral loops: rejected Number ranges stay scoped to unchanged private bi
     }
     withRefinements(refs,['=', 'n', [null,3]],()=>is(ctx.func.refinements.get('n'),undefined,'a later assignment invalidates the exclusion'))
     withRefinements(refs,body,()=>{
-      withRefinements(new Map([['n',{rlo:0}]]),body,()=>is(ctx.func.refinements.get('n').excludedNumberRange,undefined,'a later positive refinement may conservatively replace the exclusion'))
+      withRefinements(new Map([['n',{rlo:0}]]),body,()=>is(ctx.func.refinements.get('n').excludedNumberRange,get(range),'a later refinement of a name nothing writes keeps the exclusion'))
       is(ctx.func.refinements.get('n').excludedNumberRange,get(range),'nested branch restores the outer exclusion')
     })
     ctx.func.boxed.set('n','cell')

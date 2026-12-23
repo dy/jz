@@ -344,7 +344,8 @@ const placesOf = (fn, bodyStart, distinct, defs, { presentTypedGlobals, typedGlo
     }
     return array && { array, k: lin.k, index }
   }
-  const isHeader = p => !!p && !p.index.length && (p.k === -8 || p.k === -4)
+  // (a header's words are read as words, at no offset of the memarg's)
+  const isHeader = (node, p) => node[0] === 'i32.load' && !!p && !p.index.length && (p.k === -8 || p.k === -4) && !memop(node).off
   const spanAt = (n, loop) => {
     if (n[0] === 'i32.and') { const m = wordOf(n[2]) ?? wordOf(n[1]); return m >= 0 && m != null ? { lo: 0, hi: m } : null }
     if (n[0] !== 'local.get') return null
@@ -361,7 +362,7 @@ const placesOf = (fn, bodyStart, distinct, defs, { presentTypedGlobals, typedGlo
       const m = memop(node), p = placeOf(m.addr)
       if (!p) return false
       const { sure, bytes } = p.array
-      if (isHeader(p)) return sure && !m.off
+      if (isHeader(node, p)) return sure
       if (bytes == null) return false
       let lo = p.k + m.off, hi = lo + m.bytes
       for (const { node: n, scale } of p.index) {
@@ -374,7 +375,7 @@ const placesOf = (fn, bodyStart, distinct, defs, { presentTypedGlobals, typedGlo
     },
     tested: node => {
       const { addr, bytes } = memop(node), p = placeOf(addr)
-      return isHeader(p) ? ['i32.ne', cloneNode(addr), ['i32.const', p.k]]
+      return isHeader(node, p) ? ['i32.ne', cloneNode(addr), ['i32.const', p.k]]
         : ['i32.le_u', cloneNode(addr), ['i32.sub', ['i32.shl', ['memory.size'], ['i32.const', 16]], ['i32.const', bytes]]]
     },
   }

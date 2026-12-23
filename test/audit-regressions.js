@@ -1423,7 +1423,7 @@ test('audit: cached global typed lengths survive empty, nullish and replacement 
     const body = funcWat(compile(src, { optimize: { level: 'speed', sourceInline: false, watr: false, unrollRounds: false }, wat: true }), 'write')
     ok(body.includes('(loop'), 'the fixture retains its write loop')
     const loop = body.slice(body.indexOf('(loop'))
-    is((loop.match(/\(i32\.load/g) || []).length, 2, 'both loop versions load only elements, not the allocation header')
+    is((loop.match(/\(i32\.load/g) || []).length, 1, 'the checked loop loads the element alone, not the allocation header; the other holds the element in a local')
   }
 })
 

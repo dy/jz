@@ -77,7 +77,7 @@ export const HEADER_STORE_FREE = new Set(['f64.store', 'f32.store', 'i64.store',
  *  from no pointer.) */
 export const headerStore = (n) => {
   const m = memop(n), a = m && m.addr
-  const k = isArr(a) && a.length === 3 && isArr(a[2]) && a[2][0] === 'i32.const' ? Number(a[2][1]) : null
+  const k = isArr(a) && a.length === 3 ? wordOf(a[2]) : null
   const at = k == null ? null : a[0] === 'i32.sub' ? m.off - k : a[0] === 'i32.add' && k < 0 ? m.off + k : null
   return at != null && at < 0 && at + m.bytes > -8
 }
@@ -95,7 +95,7 @@ const WORD = /^[-+]?(?:0x[0-9a-f]+|\d+)$/i
 /** A constant i32 subtree's value, folding the arithmetic jz leaves in a constant index; NaN when it is not one. */
 export const constOf = (n) => {
   if (!isArr(n)) return NaN
-  if (n[0] === 'i32.const') return Number(n[1]) | 0
+  if (n[0] === 'i32.const') return wordOf(n) ?? NaN
   if (n.length !== 3) return NaN
   const a = constOf(n[1]), b = constOf(n[2])
   if (Number.isNaN(a) || Number.isNaN(b)) return NaN
@@ -198,7 +198,7 @@ const read = (n, look, depth, whole) => {
   if (!isArr(n)) return null
   if (depth > 24) return whole ? opaque(n) : null
   const op = n[0]
-  if (op === 'i32.const') return { k: Number(n[1]) | 0, terms: new Map() }
+  if (op === 'i32.const') { const k = wordOf(n); return k !== null ? { k, terms: new Map() } : whole ? opaque(n) : null }
   if (op === 'local.tee') return typeof n[1] === 'string' ? read(n[2], look, depth + 1, whole) : null
   if (op === 'local.get' || op === 'global.get') {
     if (typeof n[1] !== 'string') return null
