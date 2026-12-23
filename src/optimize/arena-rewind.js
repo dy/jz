@@ -92,7 +92,7 @@
  *
  * @module optimize/arena-rewind
  */
-import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, insertAfter, remove, fromWat } from '../ir/tape.js'
+import { T, NONE, OP_NUM, intern, text, walk, node, str, num, push, clone, insertAfter, remove, fromWat } from '../ir/tape.js'
 import { T as MARK } from '../ast.js'
 
 // JZ_DEBUG_POISON=1: a rewound frame overwrites what it frees, so a pointer
@@ -274,7 +274,7 @@ const EXT_READS = new Set(['$__ext_get', '$__ext_method', '$__ext_has', '$__ext_
  *  @param keepsNothing Set of `$name`: runtime imports that keep nothing they are handed
  *  @param optimize   the resolved optimize config: `arenaRewind: false` proves the functions without rewriting
  *                    them (the returned set only); `rewindGuard: false` (the size tier) leaves out the comparison before a release
- *                    and the late entry (`lateEntries`)
+ *                    and the late entry (`placed`)
  *  @returns `releasable` (the rewindable functions whose frames keep nothing, allocating or
  *    not), `rewound` (those rewritten), and per function whether it allocates and why not */
 export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked = NO_NAMES, heapAddr, unsafe = NO_NAMES, keeps = NO_NAMES, entry = NO_NAMES, exported = NO_NAMES, exportInner = null, report = null, scalarGlobals = NO_NAMES, closureTargets = null, closureNames = NO_NAMES, conditional = NO_NAMES, censused = NO_NAMES, userGlobals = NO_NAMES, keepsNothing = NO_NAMES, optimize = null, phase = run => run() }) {
@@ -993,7 +993,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     ...(reach ? [['call', ROOT_RESET]] : []), ...(folds ? [['global.set', ESC_LOW, ['i32.const', -1]]] : []),
     ...(globals.has(IBASE) ? [['global.set', IBASE, ['i32.const', 0]]] : [])]), OUTER)
   // `$__frame_late()`: a conditional frame's entry where it stands in an arm and not at the
-  // function's top (`lateEntries`), every such place one call of it: it clears the flag, sets
+  // function's top (`placed`), every such place one call of it: it clears the flag, sets
   // the base as the entry at a top does and yields the mark. The site reads the flag and the
   // base it found ahead of the call: one result, so each of the frame's three locals is set by
   // an operand of its own (watr 5.13.9 removes a dead `local.set` that takes its value from the
@@ -1063,7 +1063,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
   const localTee = (name, value) => { const s = node(LOCAL_TEE); push(s, str(name)); push(s, value); return s }
 
   // The frames to rewrite, each decided before any is written: where one enters asks which of
-  // its callees are frames (`lateEntries`).
+  // its callees are frames (`placed`).
   const frames = []
   phase(() => { for (let f = T.a[root]; f !== NONE; f = T.next[f]) {
     if (T.op[f] !== FUNC) continue
@@ -1136,101 +1136,117 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     const c = text(T.a[id])
     return LOWERS.has(c) && !TELLS_MADE.has(c)
   }
-  // A conditional frame all of whose such places stand behind a test enters there, not at its
-  // top: the statements ahead of which it saves the mark and clears the flag, in the text's
-  // order, one a sequence (the places after an entry in its arm are inside the frame). The first
-  // that every later instruction runs past (`passedBy`: the body past an early return) ends
-  // them: the entry moves there whole, and the places after it are inside the frame, a loop's
-  // and a handler's with them. A call that leaves ahead of every entry then pays nothing, and
-  // one that takes no arm's entry one test of the mark as it returns, where it saved the flag,
-  // cleared it and put it back, and the store that followed found the flag clear and lowered it
-  // again (a method moving a disk between piles, which allocates to throw and where a key names
-  // no element).
-  // Until it enters it runs as its caller's code does, in the frame around or in none: it has
-  // made nothing, what a frame it called kept was kept by an escape its caller's flag holds, and
-  // a lowering it ran told of a value older than its mark (`notesAhead` is a place for that).
-  // null, the frame entering at its top, where a place runs on every call; where one no entry
-  // stands ahead of is in a loop or under a handler, whose own protocols bracket it (a `try`
-  // holds the base it began with and its handler puts that back, a mark this frame's entry
-  // inside it would lose with the flag's reader still running); and where the function holds a
-  // protocol of its own the outermost frame's entry resets (a released loop's floor, a scope of
-  // the log). Each entry's statement maps to whether its place is the runtime's own.
+  // Where a conditional frame enters. Its places (above) are where it may first make something
+  // of its own or be told of it, and the frame's state at an instruction is read off the text
+  // as it runs (`flow`, in each frame's rewrite): not entered, entered on some of the paths
+  // that reach it, entered on all, or not reached. A place met before the frame has surely
+  // entered takes an entry ahead of its statement, and the instructions after that in its
+  // sequence are inside the frame, a loop's and a handler's with them. Where paths meet, a
+  // frame entered on one and not on another is entered on some, and a return or the function's
+  // end so reached tests the mark before it gives back. Two kinds of place, by what an entry
+  // there costs:
+  // - **the program's** (an allocation, a call of its function, a table call) enters where the
+  //   entry is free: every return its path reaches is past it, so no test stands anywhere and a
+  //   call pays the frame it had or none. The body past an early return; an arm that leaves the
+  //   function (`if (node === null) return new Node(key)`, an error made to be thrown); an arm
+  //   past which only the function's tail runs, a few statements of no control (`tailOf`), which
+  //   then runs a copy of them and leaves by it. Where such an entry would meet a path that has
+  //   not entered (an arm that runs on into the body) the frame keeps its top: how often the arm
+  //   is taken is the data's. A parser's
+  //   operator handler, whose arms parse the right operand on 250 thousand of 293 thousand
+  //   calls, read 0.5 to 2.3% behind on six x64 machines with the tests of such entries, for
+  //   0.14% more operators run.
+  // - **the runtime's** (a note of the flag, a helper that is no allocator: the slow path of an
+  //   operation, a coercion, a key that names no element, an addition of what may be strings)
+  //   enters in its arm behind the tests: rare by construction (a method moving a disk between
+  //   piles, where a key names no element), and a call that takes no such arm pays one test of
+  //   the mark as it returns.
+  // Until it enters a frame runs as its caller's code does, in the frame around or in none: it
+  // has made nothing, what a frame it called kept was kept by an escape its caller's flag
+  // holds, and a lowering it ran told of a value older than its mark (`notesAhead` is a place
+  // for that).
+  // The frame keeps its top where a place that needs an entry runs on every call; where it
+  // stands under a handler, whose own protocol brackets it (a `try` holds the base it began
+  // with and its handler puts that back, a mark this frame's entry inside it would lose with
+  // the flag's reader still running); where a loop would come round with the frame entered on
+  // a turn and not as it began (an entry in a loop stands only in an arm that leaves the
+  // function: a rule checked each turn, its error made to be thrown); and where the function
+  // holds a protocol of its own the outermost frame's entry resets (a released loop's floor, a
+  // scope of the log).
   const LOOP = intern('loop'), TRY_TABLE = intern('try_table'), TRY = intern('try'), EQZ = intern('i32.eqz')
-  const LEAVING = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')])
-  // Whether a sequence ends in a throw or a trap: an arm taken rarely by construction.
-  const endsLeaving = (seq) => {
-    let last = NONE
-    for (let c = T.a[seq]; c !== NONE; c = T.next[c]) if (T.op[c] >= 0) last = c
-    return last !== NONE && (LEAVING.has(T.op[last]) || (T.op[last] === DROP && T.a[last] !== NONE && T.op[T.a[last]] === UNREACHABLE))
-  }
-  // Whether a place is the runtime's own and not the program's work: a note of the flag, or a
-  // call of a helper that is no allocator (the slow path of an operation: a coercion, a key
-  // that names no element, an addition of what may be strings).
-  const slowPath = (id) => {
+  const BR = intern('br'), BR_TABLE = intern('br_table')
+  const TRAPS = new Set([UNREACHABLE, intern('throw'), intern('throw_ref')])
+  // Whether a place is the runtime's own and not the program's work.
+  const runtimes = (id) => {
     if (T.op[id] === GLOBAL_SET) return true
     if (!callsDirect(T.op[id])) return false
     const c = text(T.a[id])
     return c.startsWith('$__') && !c.startsWith('$__alloc')
   }
-  // Whether every later instruction of the function runs past a statement: no arm, loop or
-  // handler stands around it, and nothing ahead of it in a block around it may branch past it
-  // (an operand is evaluated wherever its instruction runs; a constructor written in line leaves
-  // its allocation in a block of its own).
-  const passedBy = (stmt) => {
-    for (let n = stmt; ;) {
-      const p = up[n]
-      if (p === NONE) return true
-      const op = T.op[p]
-      if (op === THEN || op === ELSE || op === LOOP || op === TRY_TABLE || op === TRY) return false
-      for (let c = T.a[p]; c !== n && c !== NONE; c = T.next[c]) if (leaves(c)) return false
-      n = p
-    }
-  }
-  const lateEntries = (rec) => {
+  // The statements a frame's places stand in, each with whether a place of the program's is
+  // among them (PROG) and whether a handler stands around it (INSIDE); null where the function
+  // holds a protocol of its own, or a place no parent is known of.
+  const PROG = 1, INSIDE = 2
+  const placed = (rec) => {
     if (rec.reader || rec.logReader || rec.refs || rec.calls.has(ITER_TAKE) || rec.calls.has(ITER_LEAVE)) return null
     // (the parents as `guarded` fills them, before anything of the function is rewritten)
     guarded(rec, bodyStart(rec.f))
-    // (`within`: the sequences an entry stands in. A place under a later statement of one, or in the
-    // entry's own statement, runs past that entry: it takes none, and a loop or a handler between
-    // them begins inside the frame)
-    const at = new Map(), within = new Set()
-    let late = true, passed = NONE
+    const stmts = new Map()
+    let known = true
     eachBody(rec.f, (id) => {
-      if (!late || passed !== NONE) return false
+      if (!known) return false
       if (!makesAt(rec, id) && !notesAhead(id)) return
-      for (let n = id; n < up.length && up[n] >= 0; n = up[n]) if (within.has(up[n])) return
-      // the statement the place stands in, and no loop or handler around it
-      let top = NONE
+      let top = NONE, inside = 0
       for (let n = id; ; n = up[n]) {
         const p = n < up.length ? up[n] : -2
-        if (p === -2) { late = false; return false }
+        if (p === -2) { known = false; return false }
         if (top === NONE && (p === NONE || SEQUENCE.has(T.op[p]))) top = n
         if (p === NONE) break
         const op = T.op[p]
-        if (op === LOOP || op === TRY_TABLE || op === TRY) { late = false; return false }
+        if (op === TRY_TABLE || op === TRY) inside = INSIDE
       }
-      if (!guarded(rec, top)) { late = false; return false }
-      at.set(top, slowPath(id))
-      // (the frame has entered wherever a later instruction runs)
-      if (passedBy(top)) passed = top
-      else within.add(up[top])
+      stmts.set(top, (stmts.get(top) ?? 0) | inside | (runtimes(id) ? 0 : PROG))
     })
-    return late && at.size > 0 ? { at, passed } : null
+    return known && stmts.size > 0 ? stmts : null
+  }
+  // The frame's state at an instruction: not reached, not entered (0), entered on some paths
+  // (1), entered with the runtime's places alone passed (2), entered with one of the program's
+  // passed (3).
+  const DEAD = -1
+  // The state where two paths meet; APART where one has passed the program's place and the
+  // other may not have entered: an entry that is no longer free.
+  const APART = -2
+  const meet = (a, b) => a === DEAD ? b : b === DEAD ? a : a === b ? a : a >= 2 && b >= 2 ? 3 : a === 3 || b === 3 ? APART : 1
+  // The nodes of a statement of no control, -1 for another: one a copy of which runs as the
+  // statement does wherever it stands (`last`: the function's last, which may be its return).
+  const CONTROL = new Set([BLOCK, LOOP, IF, THEN, ELSE, TRY_TABLE, TRY, RETURN, RETURN_CALL, RETURN_CALL_INDIRECT, RETURN_CALL_REF])
+  const plain = (id, last) => {
+    let n = 0
+    walk(id, (c) => {
+      if (n < 0) return false
+      if ((CONTROL.has(T.op[c]) || BRANCHES.has(T.op[c])) && !(last && c === id && T.op[c] === RETURN)) { n = -1; return false }
+      n++
+    })
+    return n
+  }
+  // A function's tail: its last statements, of no control and TAIL nodes at most, behind an
+  // `if`, the last of them its result. `{ at, run }`: the `if`, and the statements past it;
+  // null for none.
+  const TAIL = 16
+  const tailOf = (f) => {
+    const body = []
+    for (let c = bodyStart(f); c !== NONE; c = T.next[c]) if (T.op[c] >= 0) body.push(c)
+    let k = body.length, size = 0
+    while (k > 0) {
+      const n = plain(body[k - 1], k === body.length)
+      if (n < 0 || size + n > TAIL) break
+      size += n; k--
+    }
+    if (k === 0 || k === body.length || T.op[body[k - 1]] !== IF) return null
+    return { at: body[k - 1], run: body.slice(k) }
   }
   phase(() => { for (const frame of frames) {
     const f = frame.f, name = frame.name, rec = frame.rec, types = frame.types, resultType = frame.resultType, cond = frame.cond, bump = frame.bump, tails = frame.tails
-    // (a test at each place and one at each return: bytes for speed, as the comparison before a release is)
-    const lateAt = cond && optimize?.rewindGuard !== false ? lateEntries(rec) : null
-    // `(return_call $k args…)` → `(return (call $k args…))`: the children move
-    // under a new call node, and the return wrapping below treats it like any
-    // other `return X`.
-    for (const id of tails) {
-      const call = node(CALL)
-      T.a[call] = T.a[id]
-      T.a[id] = call
-      T.op[id] = RETURN
-    }
-
     const declared = new Set()
     for (let c = T.next[T.a[f]]; c !== NONE; c = T.next[c]) if (T.op[c] === LOCAL) declared.add(text(T.a[c]))
     let id = 0
@@ -1244,75 +1260,25 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     // many expressions made them (a call may yield all): the locals take them
     // last first, and yield them in order past the restore.
     const taken = () => rets.map((r) => { const s = node(LOCAL_SET); push(s, str(r)); return s }).reverse()
-    // A late frame's entries, in the text's order. One in an arm tests the mark; at the one every
-    // later instruction runs past, the last, the entry stands whole as it does at a top (behind
-    // the mark's test where an arm ahead of it may have entered). Behind the test the entry is
-    // written in line, as at a top, where the place is the program's work (an allocation, a call
-    // of its function): an arm most calls take then pays two tests over the frame it had, where
-    // the kernel's call cost more than the frame a call skips (jessie's `expr` enters on 250
-    // thousand of 293 thousand calls). Where the place is the runtime's (`slowPath`) or the arm
-    // ends in a throw or a trap, taken rarely by construction, it calls the kernel: half the
-    // bytes for a path not run, and such arms are many (three.js's Quaternion.slerpFlat: 76). `entered` reads, as the
-    // walk below goes: 0 no entry ahead, 1 one that may have run, 2 one that has.
     const enter = () => [localSet(save, heapGet()), localSet(esave, escGet()), ...(folds ? [handOver(esave)] : []), escSet(i32c(-1)), baseEnter(save, bsave, reach || folds)]
-    const entries = new Set()
-    let passed = NONE
-    if (lateAt !== null) for (const [stmt, slow] of lateAt.at) {
-      const own = stmt === lateAt.passed, parent = up[stmt] === NONE ? f : up[stmt]
-      let prev = NONE
-      for (let c = T.a[parent]; c !== stmt; c = T.next[c]) { if (c === NONE) throw new Error(`arena-rewind: ${name} enters ahead of a statement its parent does not hold`); prev = c }
-      let nodes
-      if (own && entries.size === 0) nodes = enter()
-      else {
-        const unentered = node(EQZ); push(unentered, localGet(save))
-        const iff = node(IF); push(iff, unentered)
-        const then = push(iff, node(THEN))
-        if (!own && (slow || endsLeaving(parent))) {
-          const call = node(CALL); push(call, str(lateKernel()))
-          for (const n of [localSet(esave, escGet()), localSet(bsave, baseGet()), localSet(save, call)]) push(then, n)
-        } else for (const n of enter()) push(then, n)
-        nodes = [iff]
-      }
-      for (const n of nodes) { insertAfter(parent, prev, n); prev = n }
-      if (own) { passed = prev; break }
-      entries.add(prev)
-    }
-    const holdsEntry = (id) => { let holds = false; walk(id, (n) => { if (holds) return false; if (entries.has(n)) { holds = true; return false } }); return holds }
-    let entered = lateAt === null ? 2 : 0
-    // (a frame that may not have entered holds no mark: nothing to give back, no flag to put back)
-    const leave = () => {
+    // (a frame entered on some paths holds a mark on those alone: nothing to give back on the others, no flag to put back)
+    const leave = (s) => {
       const gives = restore(save, esave, bsave, ask, bump)
-      if (entered === 2) return gives
+      if (s !== 1) return gives
       const iff = node(IF); push(iff, localGet(save))
       const then = push(iff, node(THEN)); for (const n of gives) push(then, n)
       return [iff]
     }
-
-    // The last instruction (a trailing comment atom is not it).
-    let last = NONE, beforeLast = NONE
-    for (let c = T.a[f], prev = NONE; c !== NONE; prev = c, c = T.next[c]) if (T.op[c] >= 0) { beforeLast = prev; last = c }
-    const endsWithReturn = T.op[last] === RETURN || T.op[last] === RETURN_CALL
-
-    // Every `return X` yields X through the result local after the restore.
+    // `return X` yields X through the result local after the restore.
     // Several results stay under the `return` itself, its operands in a row
     // (a block of several results names a type, which the encoder indexes
-    // wrongly past the 64th). A return inside X leaves before the one around
-    // it (a dispatched tail call: each arm returns its call), and takes the
-    // same path: the walk goes on into X. The restore stands at each return,
+    // wrongly past the 64th). The restore stands at each return,
     // not once past a block every return leaves for: a branch to it merges
     // every path's values there, which measured slower on V8 than the copies.
-    // A return no entry of a late frame stands ahead of, nor within, leaves
-    // a frame that never entered, and stays as written; one past the entry
-    // on the function's own sequence restores with no test (the walk is in
-    // the text's order, and no entry stands in a loop: `lateEntries`).
-    eachBody(f, (id) => {
-      if (id === passed) { entered = 2; return false }
-      if (entries.has(id)) { if (entered === 0) entered = 1; return false }
-      if (T.op[id] !== RETURN || T.a[id] === NONE) return
-      if (entered === 0 && !holdsEntry(id)) return
+    const yields = (id, s) => {
       if (types.length > 1) {
         for (const n of taken()) push(id, n)
-        for (const n of leave()) push(id, n)
+        for (const n of leave(s)) push(id, n)
         for (const r of rets) push(id, localGet(r))
         return
       }
@@ -1321,18 +1287,165 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
       push(push(block, node(RESULT)), str(resultType))
       T.next[value] = NONE
       push(block, localSet(ret, value))
-      for (const n of leave()) push(block, n)
+      for (const n of leave(s)) push(block, n)
       for (const r of rets) push(block, localGet(r))
       T.a[id] = block
-    })
-    // The fall-through value takes the same path.
-    if (!endsWithReturn) {
+    }
+    // The walk of the frame's states (the rule above `placed`), run twice where the frame may
+    // enter late: once to ask whether it does (`keepsTop`: a place that needs an entry in a
+    // loop, under a handler or on every call; the program's entry meeting a path that has not
+    // entered), then writing. `stmts` null is a frame entered at its top: every return gives
+    // back, as does the function's end.
+    let stmts = cond && optimize?.rewindGuard !== false ? placed(rec) : null   // (the tests are bytes for speed, as the comparison before a release is)
+    const tail = stmts !== null && types.length === 1 ? tailOf(f) : null
+    let write = false, keepsTop = false, entries = 0, names = [], joined = []
+    // An arm the frame has entered in leaves by a copy of the function's tail.
+    const leaveByTail = (arm) => {
+      const run = tail.run, n = run.length - 1
+      for (let i = 0; i < n; i++) push(arm, clone(run[i]))
+      let r = clone(run[n])
+      if (T.op[r] !== RETURN) { const value = r; r = node(RETURN); push(r, value) }
+      push(arm, r)
+      yields(r, 3)
+    }
+    const met = (a, b) => {
+      const m = meet(a, b)
+      if (m !== APART) return m
+      keepsTop = true
+      return 1
+    }
+    const branch = (label, s) => {
+      const name = text(label)
+      let k = names.length - 1
+      if (name === null) k -= T.imm[label]
+      else if (name.charCodeAt(0) === 36) while (k >= 0 && names[k] !== name) k--
+      else k -= +name
+      if (k < 0) keepsTop = true
+      else joined[k] = met(joined[k], s)
+    }
+    // The state past an instruction, from the state ahead of it; for a sequence, past its
+    // statements (`ends`: the function ends where the sequence does). An entry goes ahead of a
+    // place's statement: whole and in line outside an arm, and in one for the program's place
+    // where the frame has not entered; else the kernel's call, few bytes for a path few calls
+    // run (such arms are many: three.js's Quaternion.slerpFlat holds 76); behind the mark's
+    // test where the frame may have entered. A return inside a return's operand leaves before
+    // the one around it (a dispatched tail call: each arm returns its call) and is written
+    // first. A return reached before any entry leaves a frame that never entered, and stays as
+    // written.
+    const flow = (id, s, ends, sequence) => {
+      if (sequence) {
+        const parent = id
+        let prev = NONE, last = NONE
+        if (id === f) { prev = T.a[f]; while (T.next[prev] !== NONE && isHeader(T.next[prev])) prev = T.next[prev] }
+        const first = prev === NONE ? T.a[id] : T.next[prev]
+        if (id === f) last = tail !== null ? tail.at : NONE
+        else if (ends) for (let c = first; c !== NONE; c = T.next[c]) if (T.op[c] >= 0) last = c
+        for (let c = first; c !== NONE; prev = c, c = T.next[c]) {
+          if (T.op[c] < 0) continue
+          const flags = stmts !== null && s >= 0 && s < 3 ? stmts.get(c) : undefined
+          if (flags !== undefined && s === 2) { if ((flags & PROG) !== 0) s = 3 }
+          else if (flags !== undefined) {
+            if (!write && ((flags & INSIDE) !== 0 || !guarded(rec, c))) { keepsTop = true; return s }
+            entries++
+            if (write) {
+              let nodes
+              if ((T.op[parent] === THEN || T.op[parent] === ELSE) && (s === 1 || (flags & PROG) === 0)) {
+                const call = node(CALL); push(call, str(lateKernel()))
+                nodes = [localSet(esave, escGet()), localSet(bsave, baseGet()), localSet(save, call)]
+              } else nodes = enter()
+              if (s === 1) {
+                const unentered = node(EQZ); push(unentered, localGet(save))
+                const iff = node(IF); push(iff, unentered)
+                const then = push(iff, node(THEN)); for (const n of nodes) push(then, n)
+                nodes = [iff]
+              }
+              for (const n of nodes) { insertAfter(parent, prev, n); prev = n }
+            }
+            s = (flags & PROG) !== 0 ? 3 : 2
+          }
+          s = flow(c, s, c === last, false)
+          if (keepsTop && !write) return s
+        }
+        return s
+      }
+      const op = T.op[id]
+      if (op === IF) {
+        names.push(text(T.a[id])); joined.push(DEAD)
+        let then = NONE, other = NONE
+        for (let c = T.a[id]; c !== NONE; c = T.next[c]) {
+          if (T.op[c] === THEN) then = c
+          else if (T.op[c] === ELSE) other = c
+          else if (T.op[c] >= 0) s = flow(c, s, false, false)
+        }
+        let a = then === NONE ? s : flow(then, s, ends, true), b = other === NONE ? s : flow(other, s, ends, true)
+        names.pop()
+        const own = joined.pop()
+        // Only the function's tail runs past the `if`, and one arm has the program's entry where
+        // the other path has none: that arm leaves by its own copy of the tail, and nothing meets.
+        if (ends && meet(a, b) === APART) {
+          if (write) leaveByTail(a === 3 ? then : other)
+          if (a === 3) a = DEAD
+          else b = DEAD
+        }
+        return met(met(a, b), own)
+      }
+      if (op === BLOCK || op === LOOP || op === TRY_TABLE || op === TRY) {
+        // (a handler of the older form runs from wherever its body threw: not read here)
+        if (op === TRY) keepsTop = true
+        // (a turn of a loop inside the frame that passes the program's place: every turn has, as far as this reads)
+        if (op === LOOP && s === 2) walk(id, (c) => { if (s === 2 && ((stmts.get(c) ?? 0) & PROG) !== 0) s = 3 })
+        names.push(text(T.a[id])); joined.push(DEAD)
+        const out = flow(id, s, false, true)
+        names.pop()
+        const own = joined.pop()
+        if (op !== LOOP) return met(out, own)
+        // A branch to a loop's label goes back into it: the frame as entered there as where the loop began.
+        if (own !== DEAD && own !== s && !(own >= 2 && s >= 2)) keepsTop = true
+        return out
+      }
+      for (let c = T.a[id]; c !== NONE; c = T.next[c]) if (T.op[c] >= 0) s = flow(c, s, false, false)
+      if (BRANCHES.has(op)) {
+        for (let c = TAGGED.has(op) ? T.next[T.a[id]] : T.a[id]; c !== NONE && T.op[c] < 0; c = T.next[c]) branch(c, s)
+        return op === BR || op === BR_TABLE ? DEAD : s
+      }
+      if (op === RETURN) {
+        if (write && T.a[id] !== NONE && (s > 0 || (s === DEAD && stmts === null))) yields(id, s)
+        return DEAD
+      }
+      if (EXITS.has(op) || TRAPS.has(op) || (callsDirect(op) && neverReturns(text(T.a[id]), id))) return DEAD
+      return s
+    }
+    // The body from its first instruction: the state its end is reached in.
+    const body = () => flow(f, stmts === null ? 3 : 0, false, true)
+    if (stmts !== null) {
+      body()
+      if (keepsTop || entries === 0) stmts = null
+      keepsTop = false; names = []; joined = []
+    }
+    // `(return_call $k args…)` → `(return (call $k args…))`: the children move
+    // under a new call node, and the return wrapping treats it like any
+    // other `return X`.
+    for (const id of tails) {
+      const call = node(CALL)
+      T.a[call] = T.a[id]
+      T.a[id] = call
+      T.op[id] = RETURN
+    }
+    write = true
+    const end = body()
+
+    // The last instruction (a trailing comment atom is not it).
+    let last = NONE, beforeLast = NONE
+    for (let c = T.a[f], prev = NONE; c !== NONE; prev = c, c = T.next[c]) if (T.op[c] >= 0) { beforeLast = prev; last = c }
+    const endsWithReturn = T.op[last] === RETURN || T.op[last] === RETURN_CALL
+    // The fall-through value takes the same path, where the end is reached with the frame entered.
+    if (!endsWithReturn && (stmts === null || end > 0)) {
       if (types.length === 1) {
         T.next[beforeLast] = NONE
         T.next[last] = NONE
         push(f, localSet(ret, last))
       } else for (const n of taken()) push(f, n)
-      for (const n of leave()) push(f, n)
+      for (const n of leave(end)) push(f, n)
       for (const r of rets) push(f, localGet(r))
     }
     // Declarations and the save at the top of the body.
@@ -1341,7 +1454,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
     const results = rets.map((r, i) => local(r, types[i]))
     const entry = esave == null ? [local(save, 'i32'), ...results, localSet(save, heapGet())]
       : [local(save, 'i32'), local(esave, 'i32'), local(bsave, 'i32'), ...results,
-        ...(lateAt !== null ? [] : enter())]
+        ...(stmts !== null ? [] : enter())]
     for (const n of entry) { insertAfter(f, at, n); at = n }
     if (esave != null) { flagged.add(name); readers.add(name); report?.(name, 'kept on a call that runs an escape: ' + (conditional.get?.(name) ?? rec.tapeFlagWhy)) }
   } })

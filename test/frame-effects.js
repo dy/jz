@@ -2139,12 +2139,14 @@ test('frame effects: the reset takes back a field stored again in a later round'
   }
 })
 
-// A conditional frame all of whose places to make something stand behind a test enters at
-// them, not at its top (optimize/arena-rewind.js `lateEntries`): a call that makes nothing saves
-// no mark and clears no flag, and tests the mark once as it returns. A place is an allocation,
-// a call of what allocates and gives nothing back, and a lowering told ahead of its value (a
-// store's receiver is noted before its operand is made). The frame enters at its top where a
-// place runs on every call, stands in a loop or under a handler, and at the size tier.
+// Where a conditional frame enters (optimize/arena-rewind.js `placed`, the walk of its states in each frame's
+// rewrite). A place is an allocation, a call of what allocates and gives nothing back, and a lowering told ahead of
+// its value (a store's receiver is noted before its operand is made). The program's place enters where the entry
+// is free, every return its path reaches past it: the body past an early return, an arm that leaves the function,
+// an arm past which only the function's tail runs (the arm runs a copy and leaves by it); no test stands anywhere.
+// The runtime's place (a note of the flag, a helper that is no allocator) enters in its arm by the kernel's call,
+// and a return the paths meet ahead of tests the mark. The frame keeps its top where the program's arm runs on
+// into more of the body, where a place runs on every call, stands in a loop or under a handler, and at the size tier.
 const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
   const bag = { head: null, n: 0, sum: 0, last: null, items: [] }
   let kept = [], views = []
@@ -2155,10 +2157,9 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     else b.sum += i
     return b.sum
   }
-  // a frame it calls keeps a cell; it enters after, and stores what it makes into that cell
-  // (a place on every call, past one in an arm: the frame enters at its top)
+  // a place on every call, past the runtime's in an arm: the frame enters at its top
   function add(b, i) {
-    if (i % 6 === 0) { const t = new Float64Array(i % 5 + 1); t[0] = i; b.sum += t[0] + t.length }
+    if (i % 6 === 0) kept.push(null)
     const c = new Cell(i); b.items.push(c); return b.items.length
   }
   function link(b, i) {
@@ -2208,6 +2209,37 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
     if (i % 7 === 0) { const c = new Cell(-i); c.next = b.head; b.head = c }
     return b.n
   }
+  // an arm that runs on and whose place is a call of the program's function; one that throws what such a call made
+  const make = (b, i) => { const c = new Cell(i); if (i % 2 === 0) { c.next = b.head; b.head = c } return c }
+  function via(b, i) { let s = b.sum; if (i % 3 === 0) s += make(b, i).v; return s }
+  function strict(b, i) { if (i % 89 === 0) throw make(b, -i); return b.n }
+  // the runtime's place in an arm, then an arm that throws: the second entry behind the mark's test
+  function both(b, i) { if (i % 2 === 0) kept.push(b.head); if (i % 97 === 0) throw new RangeError('ninety-seven'); return kept.length }
+  // a branch past the runtime's place: the paths meet where the block ends
+  function skip(b, i) { out: { if (i % 3 === 0) break out; kept.push(null) } if (i % 95 === 0) throw new RangeError('ninety-five'); return kept.length }
+  // the runtime's place in a loop
+  function many(b, n) { for (let k = 0; k < n % 4; k++) kept.push(null); if (n % 91 === 0) throw new RangeError('ninety-one'); return kept.length }
+  // an arm that returns, and more of the body than a tail past it
+  function leaf(b, i) {
+    if (i % 6 === 0) { const c = new Cell(i); c.next = b.head; b.head = c; return b.n }
+    let s = 0
+    for (let k = 0; k < i % 3; k++) s += k
+    return s + b.sum
+  }
+  // past the entry, an arm with the program's place and one without meet inside the frame
+  function mixed(b, i) {
+    if (i % 4 === 0) return 0
+    b.items.push(i % 3 === 0 ? new Cell(i) : b.items[0])
+    const t = new Float64Array(i % 3 + 1); t[0] = i
+    return b.items.length + t[0] + t.length
+  }
+  // the function's last statement too long for an arm to copy
+  function wide(b, i) { if (i % 6 === 0) { const c = new Cell(i); c.next = b.head; b.head = c } return b.n * 3 + b.sum * 5 + b.items.length * 7 + kept.length * 11 + 13 }
+  // an arm that throws under the function's own handler
+  function caught(b, i) {
+    try { if (i % 13 === 0) throw new RangeError('thirteen'); b.sum += risky(i) } catch (e) { b.n += e.message.length }
+    return b.sum
+  }
   // a place under a handler
   const risky = (i) => { if (i % 11 === 0) throw new Error('eleven'); return i }
   function tried(b, i) {
@@ -2229,57 +2261,72 @@ const LATE = `class Cell { constructor(v) { this.v = v; this.next = null } }
       s = (s + step(bag, i)) | 0
       if (i % 2 === 0) s = (s + link(bag, i)) | 0
       try { s = (s + check(bag, i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
+      try { s = (s + strict(bag, i)) | 0 } catch (e) { s = (s + e.v) | 0 }
+      if (i % 5 === 0) {
+        try { s = (s + both(bag, i) + many(bag, i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
+        s = (s + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)) | 0
+        try { s = (s + skip(bag, i)) | 0 } catch (e) { s = (s + e.message.length) | 0 }
+      }
       if (i % 50 === 0) { list = new Link(i, list); s = (s + pair(list, some)) | 0 }
-      if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + rows(bag, i) + tried(bag, i)) | 0
+      if (i % 9 === 0) s = (s + note(bag, i) + loop(bag, i % 13) + chain(bag, i % 17) + far(bag, i) + rows(bag, i) + tried(bag, i) + via(bag, i)) | 0
     }
     return s + walk(bag)
   }
   // the receiver told with no test around it, in a function the host calls
   export let keep = (n) => { views.push(new Float64Array(n)); return views.length }
   // (a second site each: a function called from one place is written into it)
-  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i)`
-test('frame effects: a frame whose places all stand behind a test enters at them', () => {
+  export let once = (i) => step(bag, i) + link(bag, i) + add(bag, i) + note(bag, i) + loop(bag, i) + chain(bag, i) + far(bag, i) + rows(bag, i) + pair(list, some) + check(bag, i) + tried(bag, i) + via(bag, i) + strict(bag, i) + both(bag, i) + skip(bag, i) + many(bag, i) + leaf(bag, i) + mixed(bag, i) + wide(bag, i) + caught(bag, i)`
+// How a function's frame enters: 'none' with no flag to read, 'top', or the count of its entries written in line,
+// of the kernel's calls, of the entries behind the mark's test and of the returns that test the mark.
+const lateEntry = (text, name) => {
+  const f = funcWat(text, name), count = (re) => (f.match(re) ?? []).length
+  if (!/esc_save/.test(f)) return 'none'
+  // (a later pass may give the mark another local's name: the entry at a top reads the heap or the flag first)
+  if (/^\s*\(local\.(set|tee) \$\S+\s*\(global\.get \$__(heap|esc)\)\)/.test(f.replace(/^\s*\(func[^\n]*\n(\s*\((param|result|local) [^\n]*\n)*/, ''))) return 'top'
+  return [count(/\(global\.set \$__esc\s*\(i32\.const -1\)\)/g), count(/\(call \$__frame_late\)/g),
+    count(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)/g), count(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then/g)].join('/')
+}
+test('frame effects: a frame enters where it first has work', () => {
   if (onKernel()) return
-  // where a function's frame enters: 'late' at its places behind a test of the mark, 'moved' whole past a return,
-  // 'top', or 'none' with no flag to read
-  const TESTED = /\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)/g, KERNEL = /\(call \$__frame_late\)/g
-  const entries = (level) => {
-    const text = compile(LATE, { wat: true, optimize: { level, watr: false, sourceInline: false, inlineFns: false } })
-    return (name) => {
-      const f = funcWat(text, name)
-      if (!/esc_save/.test(f)) return 'none'
-      if (f.match(TESTED)) return 'late'
-      return f.slice(0, f.search(/global\.set \$__esc\s*\(i32\.const -1\)/)).includes('(return') ? 'moved' : 'top'
-    }
+  const WANT = {
+    step: '1/0/0/0',     // the program's arm, then the function's tail: the arm leaves by a copy of it
+    add: 'top',          // a place on every call, past the runtime's in an arm
+    link: 'top',         // the program's arm runs on into more of the body
+    note: 'top',         // so does one whose first place is the runtime's note
+    loop: 'top',         // a loop whose iterations are released
+    chain: 'top',        // a place in a loop
+    far: '1/0/0/0',      // the body past an early return, a loop after the entry
+    pair: '1/0/0/0',     // the body's first place inside an expression
+    rows: '1/0/0/0',     // a loop in the arm, past its entry
+    check: '2/0/0/0',    // an arm that throws, and one the tail follows
+    via: '1/0/0/0',      // the arm's place a call of the program's function
+    strict: '1/0/0/0',   // an arm that throws what such a call made
+    both: '0/2/1/1',     // the runtime's place in an arm, then an arm that throws: the second entry and the return test the mark
+    many: 'top',         // the runtime's place in a loop
+    leaf: '1/0/0/0',     // an arm that returns
+    mixed: '1/0/0/0',    // past the entry, the program's place in one arm of two
+    wide: 'top',         // the function's last statement too long to copy
+    caught: 'top',       // an arm that throws under the function's own handler
+    tried: 'top',        // a place under a handler
+    keep: 'top',         // the receiver told on every call, ahead of the value
   }
+  const flags = { watr: false, sourceInline: false, inlineFns: false }
   for (const level of [2, 3, 'speed']) {
-    const entry = entries(level)
-    for (const name of ['step', 'link', 'note']) is(entry(name), 'late', `${name} at ${level}: every place behind a test`)
-    is(entry('add'), 'top', `add at ${level}: a place on every call`)
-    is(entry('loop'), 'top', `loop at ${level}: a loop whose iterations are released`)
-    is(entry('chain'), 'top', `chain at ${level}: a place in a loop`)
-    is(entry('far'), 'moved', `far at ${level}: a place of the body past a return, a loop after it`)
-    is(entry('pair'), 'moved', `pair at ${level}: the body's first place inside an expression`)
-    is(entry('rows'), 'late', `rows at ${level}: a loop's place past an entry in its arm`)
-    is(entry('check'), 'late', `check at ${level}: an arm that throws and one that runs on`)
-    is(entry('tried'), 'top', `tried at ${level}: a place under a handler`)
-    is(entry('keep'), 'top', `keep at ${level}: the receiver told on every call, ahead of the value`)
+    const text = compile(LATE, { wat: true, optimize: { level, ...flags } })
+    for (const name in WANT) is(lateEntry(text, name), WANT[name], `${name} at ${level}`)
   }
-  const small = entries('size')
-  for (const name of ['step', 'link', 'note', 'add', 'loop', 'chain', 'far', 'pair', 'rows', 'check', 'tried', 'keep']) is(small(name), 'top', `${name} at the size tier`)
-  const wat2 = compile(LATE, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } }), step = funcWat(wat2, 'step')
-  // the entry's two forms behind the mark's test: written in line where the place is the program's work, the
-  // kernel's call where it is the runtime's own (a note of the flag) or the arm ends in a throw
+  const small = compile(LATE, { wat: true, optimize: { level: 'size', ...flags } })
+  for (const name in WANT) is(lateEntry(small, name), 'top', `${name} at the size tier`)
+  const wat2 = compile(LATE, { wat: true, optimize: { level: 2, ...flags } })
+  // (the levels above 2 write the block as arms)
+  is(lateEntry(wat2, 'skip'), '1/1/1/1', 'a branch past the runtime\'s place: the paths meet where the block ends, and what follows tests the mark')
   const count = (f, re) => (f.match(re) ?? []).length
-  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)\)/.test(step) && count(step, KERNEL) === 0, 'an allocation in an arm enters in line where the mark is not yet taken')
-  const note = funcWat(wat2, 'note'), check = funcWat(wat2, 'check')
-  ok(/\(if\s*\(i32\.eqz\s*\(local\.get \$\S*heap_save0\)\)\s*\(then\s*\(local\.set \$\S*esc_save0\s*\(global\.get \$__esc\)\)\s*\(local\.set \$\S*esc_base0\s*\(global\.get \$__base\)\)\s*\(local\.set \$\S*heap_save0\s*\(call \$__frame_late\)\)\s*\)/.test(note), 'a note of the flag enters by the kernel')
-  is([count(check, TESTED), count(check, KERNEL)], [2, 1], 'of two arms, the one that throws enters by the kernel')
-  ok(/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then\s*\(if\s*\(i32\.gt_u/.test(step), 'the return gives back and puts the flag back only where the frame entered')
-  is(count(step, TESTED), 1, 'one entry an arm: the places after it in the arm take none')
+  const step = funcWat(wat2, 'step')
+  is(count(step, /__frame_give/g), 1, 'the arm that entered gives back as it leaves')
+  ok(!/__frame_give|heap_save0/.test(step.slice(step.lastIndexOf('(return'))), 'and the function\'s own end, reached with no frame, stays as written')
   const far = funcWat(wat2, 'far'), enters = far.search(/\(local\.set \$\S*heap_save0\s*\(global\.get \$__heap\)/)
   ok(enters > 0 && far.slice(0, enters).includes('(return') && !/local\.get \$\S*heap_save0|__frame_give/.test(far.slice(0, enters)), 'a return ahead of the entry leaves as written')
-  ok(/__frame_give/.test(far.slice(enters)) && !/\(if\s*\(local\.get \$\S*heap_save0\)\s*\(then/.test(far), 'a return past it gives back with no test of the mark')
+  ok(/__frame_give/.test(far.slice(enters)), 'a return past it gives back')
   // (watr 5.13.9 removes a dead `local.set` fed from the stack and leaves its value there: the kernel yields one
   // result, each local set by an operand of its own, whatever the tail makes of the frame around it)
   for (const level of [2, 'speed']) {
@@ -2333,6 +2380,62 @@ test('frame effects: a frame the host calls enters late, keeps what it stored an
     is(m.sum(), host.sum(), `what the host's calls kept reads as Node's at ${optimize}`)
   }
   if (belowOpt(2)) return
-  const text = compile(LATE_HOST, { wat: true, optimize: 2 })
-  ok(/call \$__frame_late/.test(text), 'the exports enter late at the default level')
+  const text = compile(LATE_HOST, { wat: true, optimize: { level: 2, watr: false, sourceInline: false, inlineFns: false } })
+  is(lateEntry(text, 'maybe'), '1/0/0/0', 'an export enters past its early return at the default level')
+  ok(/^0\/\d+\/\d+\/1$/.test(lateEntry(text, 'arm')), 'and one in the arms a number of any kind sends it to')
+})
+
+// The same rule on functions written by hand, the tape pass alone: each a conditional frame of two parameters.
+test('arena rewind on the tape: where a conditional frame enters', () => {
+  const c = ['local.get', '$c'], d = ['local.get', '$d']
+  // the program's place, with the escape that makes the frame a conditional one; the escape alone, its note the
+  // runtime's place; the runtime's helper that allocates
+  const P = [['drop', alloc], ['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c]]
+  const E = [['global.set', '$__esc', ['i32.const', 0]], ['global.set', '$__tab', c]], G = ['drop', ['call', '$__grow']]
+  const ret = (v) => ['return', ['i32.const', v]], zero = ['i32.const', 0], work = ['local.set', '$d', ['i32.add', d, ['i32.const', 1]]]
+  const more = ['loop', '$l', work, ['br_if', '$l', d]]   // more of the body than a tail
+  const long = (n) => n === 0 ? d : ['i32.add', long(n - 1), ['i32.const', n]]
+  const CASES = [
+    ['an arm that returns', [['if', c, ['then', ...P, ret(1)]], more, zero], '1/0/0/0'],
+    ['an arm that traps', [['if', c, ['then', ...P, ['unreachable']]], more, zero], '1/0/0/0'],
+    ['an arm the function\'s tail follows', [['if', c, ['then', ...P]], work, zero], '1/0/0/0'],
+    ['an arm in an arm, the tail past both', [['if', c, ['then', work, ['if', d, ['then', ...P], ['else', work]]], ['else', work]], zero], '1/0/0/0'],
+    ['the program\'s arm running on into more of the body', [['if', c, ['then', ...P]], ['if', d, ['then', work]], zero], 'top'],
+    ['a tail too long to copy', [['if', c, ['then', ...P]], long(9)], 'top'],
+    ['the body past an early return', [['if', c, ['then', ret(1)]], ...P, zero], '1/0/0/0'],
+    ['a place on every call', [work, ...P, zero], 'top'],
+    ['the runtime\'s places in an arm', [['if', c, ['then', G, ...E]], more, zero], '0/1/0/1'],
+    ['the runtime\'s arm, then one that traps', [['if', c, ['then', ...E]], ['if', d, ['then', ['drop', alloc], ['unreachable']]], more, zero], '0/2/1/1'],
+    ['the runtime\'s arm, then a place on every call', [['if', c, ['then', ...E]], ['drop', alloc], zero], 'top'],
+    ['the runtime\'s place first in the program\'s arm', [['if', c, ['then', ...E, ['drop', alloc]]], more, zero], 'top'],
+    ['past the entry, the program\'s place in one arm of two', [['if', c, ['then', ret(1)]], ...E, ['if', d, ['then', ['drop', alloc]], ['else', work]], more, zero], '1/0/0/0'],
+    ['a branch past the runtime\'s places', [['block', '$b', ['br_if', '$b', c], G, ...E], more, zero], '1/0/0/1'],
+    ['past the entry, the program\'s place in one arm of two, the tail after', [['if', c, ['then', ret(1)]], ...E, ['if', d, ['then', ['drop', alloc]], ['else', work]], zero], '1/0/0/0', 1],
+    ['a loop that passes the program\'s place on a turn, left ahead of it on a later one', [['block', '$b', ['br_if', '$b', c], G, ...E, ['loop', '$l', ['br_if', '$b', d], ['drop', alloc], work, ['br', '$l']]], more, zero], 'top'],
+    ['a branch past the program\'s place', [['block', '$b', ['br_if', '$b', c], ...P], more, zero], 'top'],
+    ['the runtime\'s arm in a loop', [['loop', '$l', ['if', c, ['then', G, ...E]], work, ['br_if', '$l', d]], zero], 'top'],
+    ['an arm that returns, in a loop', [['loop', '$l', ['if', c, ['then', ...P, ret(1)]], work, ['br_if', '$l', d]], zero], '1/0/0/0'],
+    ['an arm that returns, under a handler', [['block', '$h', ['try_table', ['catch_all', '$h'], ['if', c, ['then', ...P, ret(1)]], work]], more, zero], 'top'],
+  ]
+  const m = (body) => ['module', HEAP,
+    ['global', '$__esc', ['mut', 'i32'], ['i32.const', -1]], ['global', '$__base', ['mut', 'i32'], ['i32.const', -1]],
+    ['global', '$__tab', ['mut', 'i32'], ['i32.const', 0]],
+    ['func', '$__grow', ['result', 'i32'], alloc],
+    ['func', '$f', ['param', '$c', 'i32'], ['param', '$d', 'i32'], ['result', 'i32'], ...body]]
+  const entry = (f) => {
+    const s = src(f), count = (re) => (s.match(re) ?? []).length
+    if (!/esc_save/.test(s)) return 'none'
+    const first = f.find((n, i) => i > 1 && Array.isArray(n) && !['param', 'result', 'local'].includes(n[0]))
+    if (/^\["local\.(set|tee)","\$[^"]*(heap_save0|esc_save0)"/.test(src(first))) return 'top'
+    return [count(/\["global\.set","\$__esc",\["i32\.const",-1\]\]/g), count(/\["call","\$__frame_late"\]/g),
+      count(/\["if",\["i32\.eqz",\["local\.get","\$[^"]*heap_save0"\]\]/g), count(/\["if",\["local\.get","\$[^"]*heap_save0"\],\["then"/g)].join('/')
+  }
+  const run = (body, opts = {}) => onTape(m(body), root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null, censused: new Set(['$f']),
+    conditional: new Map([['$f', 'outer binding tab']]), userGlobals: new Set(['__tab']), ...opts })).find(n => n[1] === '$f')
+  for (const [what, body, want, returns] of CASES) {
+    const f = run(body)
+    is(entry(f), want, what)
+    if (returns !== undefined) is((src(f).match(/\["return"/g) ?? []).length, returns, `${what}: no copy of the tail where the paths may meet`)
+    is(entry(run(body, { optimize: { rewindGuard: false } })), 'top', `${what}, at the size tier`)
+  }
 })

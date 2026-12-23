@@ -1,9 +1,9 @@
-// Calls whose frame has work on some paths only: a function that allocates behind a test (a node made at a leaf, an
-// error made to be thrown), or that may let a value escape there, enters its frame at those places
-// (optimize/arena-rewind.js, the late entry), and a call that takes none of them neither saves the heap's mark and
-// the flag nor puts them back. Three shapes, each a recursion so the calls stay calls: disks moved between piles,
-// whose only allocation is the error of a rule broken; keys put into a search tree, a node made where the descent
-// ends; and a list walked making a pair at every link but the last, the shape the late entry costs a test on.
+// Calls whose frame has work on some paths only (optimize/arena-rewind.js, where a conditional frame enters): a
+// call that takes none of them neither saves the heap's mark and the flag nor puts them back. Three shapes, each a
+// recursion so the calls stay calls: disks moved between piles, whose only allocation is the error of a rule broken
+// and whose other places are the runtime's own (a key that names no element); keys put into a search tree, a node
+// made where the descent ends, in an arm only the function's tail follows; and a list walked making a pair at
+// every link but the last, the body past an early return, where the entry moves whole and nothing is saved.
 export default {
   n: 8191, reps: 60,
   pre: `class Disk { constructor(size) { this.size = size; this.next = null } }
