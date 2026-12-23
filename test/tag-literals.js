@@ -135,3 +135,12 @@ export let probe = (n) => { const l = [mk(1), mk(2), mk(4)]; try { return isRamp
     }
   }
 })
+
+test('tag literals: an object taken apart into locals is asked its field', () => {
+  agrees(`const mk = (i) => i % 2 ? { type: 'circle', r: i + 1 } : { type: 'line', a: i, r: 'none' }
+const box = (i) => ({ kind: i % 2 ? 'full' : 'empty', item: i % 2 ? mk(i >> 1) : null })
+export let one = (i) => { const b = box(i); if (b.kind === 'full') return b.item.type; return 'nothing' }
+export let two = (i) => { const b = box(i); if (b.kind !== 'full') return b.item === null ? 'nothing' : 'never'; return b.item.type === 'circle' ? b.item.r : b.item.a }
+export let set = (i) => { const b = box(i); return b.kind === 'full' || b.kind === 'half' ? b.item.r : b.kind }`,
+  [[0], [1], [2], [3], [5]], 'in locals')
+})

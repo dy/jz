@@ -497,7 +497,8 @@ function slotLiteralTest(operand, lits, negate, compare) {
   if (!at) return null
   const { read, cached } = at, [, recv, prop] = read
   const held = ctx.func.refinements?.get(recv)
-  if (held?.schemaIds?.length || ctx.transform.dynamicAccessorNames?.has(prop)) return null
+  // (an object taken apart into locals has no layout to ask: its field is one of them)
+  if (held?.schemaIds?.length || ctx.transform.dynamicAccessorNames?.has(prop) || ctx.func.flatObjects?.has(recv)) return null
   const view = ctx.summary?.at(ctx.func.current), byLayout = view?.slotLiteralsOfExpr(recv, prop)
   if (!byLayout?.size) return null
   // a layout that holds a getter of the name reads through it (core.js accessorRead)
