@@ -652,7 +652,9 @@ export function summaryQueries(facts, internal = false) {
     // The literals every store into the slot a site's objects hold the name in was, a Set (none where they never hold it); null where one was no literal.
     const siteLiterals = (site, prop) => {
       const i = schemas[site]?.indexOf(prop) ?? -1
-      return i < 0 ? siteLacks(site, prop) ? NO_LITERALS : null : lostSchema(site) ? null : slotLits?.[site]?.[i] ?? null
+      if (i < 0) return siteLacks(site, prop) ? NO_LITERALS : null
+      // (a getter of the name answers in the slot's place)
+      return lostSchema(site) || schemas[site].includes(getterOf(prop)) || getterAt(site, prop) ? null : slotLits?.[site]?.[i] ?? null
     }
     const bothLiterals = (a, b) => a === null || b === null ? null : a === b || b.size === 0 ? a : a.size === 0 ? b : new Set([...a, ...b])
     const presentTyped = n => Array.isArray(n) && n[0] === '[]' && tagOf(kindOfExpr(n[1])) === K.TYPED && typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) && (typedReadPresent(scope, n, keyOf) || presentReads.has(n))

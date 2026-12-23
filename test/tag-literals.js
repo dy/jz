@@ -7,9 +7,11 @@
 // A store of any other value, a computed-key store, a copy into the object, a
 // getter of the name and a host that sees the objects each keep the compare.
 import test from 'tst'
-import { ok, throws } from 'tst/assert.js'
+import { is, ok, throws } from 'tst/assert.js'
 import { belowOpt, levels, onWasi } from './_matrix.js'
-import { funcWat, oracle, wat, jz, compile } from './util.js'
+import { funcWat, oracle, wat, jz, compile, compileInProcess } from './util.js'
+import { ctx } from '../src/ctx.js'
+import { NUMBER } from '../src/summary/kind.js'
 
 const agrees = (src, args, label) => {
   const host = oracle(src)
@@ -226,6 +228,48 @@ export let joined = (i) => { const o = mk(i); Object.assign(o, mk(i + 1)); retur
 export let keyed = (i) => { const o = mk(i), key = i > 2 ? 'k' : 'x'; o[key] = 1; return o.k === 1 ? '' + o.y + o.x : '' + o.x }
 export let removed = (i) => { const o = mk(i), key = i > 2 ? 'k' : 'x'; delete o[key]; return o.k === 0 ? 'zero' + o.x : o.k === undefined ? 'gone' + o.x : o.y }
 export let counted = (i) => { const o = mk(i); if (o.k === 0) { o.k++; return o.k === 1 ? 'one' + o.x : 'zero' } return o.k === 1 ? o.y : 'none' }`, [[0], [1], [2], [3], [4], [5]], 'integers')
+})
+
+test('tag narrowing: an accessor of the tag\'s name is asked of the object\'s own sites', () => {
+  // (an oscillator's `get type()` beside events told apart by a `type` of theirs)
+  const node = `class Node { #t; constructor(t) { this.#t = t } get type() { return this.#t } set type(t) { this.#t = t + '!' } }
+class Late extends Node { get type() { return 'box' } }
+`
+  const list = `${node}const timeOf = (e) => { if (e.type === 'ramp') return e.end; return e.start }
+class List {
+  constructor() { this.all = [] }
+  add(e) { const t = timeOf(e); this.all.push(e.type === 'ramp' ? { end: t, type: 'ramp', at: 0 } : { start: t, type: 'set', was: t }) }
+  sum() { let s = 0; for (const e of this.all) s += timeOf(e); return s }
+}
+export let f = (n) => { const o = new Node('saw'), l = new List(); if (n > 3) o.type = 'sine'; for (let i = 0; i < n; i++) l.add(i % 2 ? { start: i, type: 'set' } : { end: i + 0.5, type: 'ramp' }); return o.type + l.sum() }`
+  agrees(list, [[0], [1], [5]], 'beside a class')
+  compileInProcess(list, {})
+  for (const [sid, props] of ctx.schema.list.entries()) for (const p of props) if (/^(end|start|was)$/.test(p))
+    is(ctx.summary.fieldKind(sid, p), NUMBER, `${props.join()}: ${p} is a Number`)
+  // an object that answers by a getter may answer anything
+  agrees(`${node}const mk = (i) => i % 5 === 0 ? { type: 'circle', r: i } : i % 5 === 1 ? { w: i, type: 'box' } : i % 5 === 2 ? new Node(i % 2 ? 'circle' : 'box') : i % 5 === 3 ? new Late('box') : { get type() { return i % 2 ? 'circle' : 'box' }, w: -i }
+export let f = (i) => { const s = mk(i); if (s.type === 'circle') return 'c' + s.r; if (s.type === 'box') return 'b' + s.w; return s.type }
+export let g = (i) => { const s = mk(i), t = s.type; s.r = 7; switch (t) { case 'circle': return s.r; case 'box': return s.w; default: return t + s.r } }`,
+  [[0], [1], [2], [3], [4], [7], [9], [12]], 'getters in the union')
+})
+
+test('tag narrowing: a union whose tag one of its objects answers by a getter', () => {
+  const NAMES = `const nameOf = (o) => { if (o.type === 'x') return 'X' + o.q + o.r; if (o.type === 'y') return 'Y' + o.q + o.r; return 'never' }`
+  const unions = {
+    'a setter the constructor stores through': `class B { constructor(i) { this.v = 0; this.type = 'x'; this.r = i } get type() { return 'y' } set type(v) { this.v = v } }
+const mk = (i) => i % 2 ? new B(i) : { type: 'x', q: i }`,
+    'a derived class\'s getter over its base\'s store': `class P { constructor(i) { this.type = 'x'; this.r = i } }
+class C extends P { get type() { return 'y' } set type(v) { this.q = v } }
+const mk = (i) => i % 3 === 0 ? new P(i) : i % 3 === 1 ? new C(i) : { type: 'x', r: -i }`,
+    'an inherited getter': `class P { get type() { return 'y' } }
+class C extends P { constructor(i) { super(); this.r = i } }
+const mk = (i) => i % 2 ? new C(i) : { type: 'x', q: -i }`,
+    'a literal\'s getter': `const mk = (i) => i % 2 ? { get type() { return 'y' }, r: i } : { type: 'x', q: i }`,
+  }
+  for (const [name, mk] of Object.entries(unions)) agrees(`${mk}\n${NAMES}\nexport let f = (i) => nameOf(mk(i))\nexport let g = (i) => { const o = mk(i); return o.type === 'x' ? o.q : o.r }`, [[0], [1], [2], [3], [4], [5]], name)
+  agrees(`class P { constructor(i) { this.kind = 3; this.r = i } get kind() { return 1 } set kind(v) { this.k = v } }
+const mk = (i) => i % 2 ? new P(i) : { kind: 3, r: -i }
+export let f = (i) => { const o = mk(i); if (o.kind === 1) return 'P' + o.r + o.k; if (o.kind === 3) return 'Q' + o.r; return 'never' }`, [[0], [1], [2], [3]], 'an integer tag')
 })
 
 test('tag narrowing: past a test a field is a slot in place, and a walk of the variants returns Numbers', () => {

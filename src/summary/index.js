@@ -3427,6 +3427,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // holds the own property that shadows the member.
   if (classes) for (const e of classes.values()) for (const f of e.fields ?? []) if (e.methods.has(f)) dynamicProps.add(f)
   const dataProperty = prop => typeof prop === 'string' && !byProp.has(getterOf(prop)) && !membersByName.has(getterOf(prop))
+  // an object of the site answers the name by a getter, its literal's own or its class's
+  const runsGetter = (site, prop) => schemas[site].includes(getterOf(prop)) || classOfSid(site)?.methods.has(getterOf(prop)) === true
   const NO_MEMBERS = []
   // The receiver a class function sees through a receiver the summary cannot
   // name: the dispatcher tests `instanceof` per class before calling it
@@ -6098,7 +6100,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const held = keyOf(e[1], def[0])
       if (!settled(held) || held !== keyOf(e[1])) return null
     }
-    return Array.isArray(e) && e[0] === '.' && typeof e[1] === 'string' && typeof e[2] === 'string' && dataProperty(e[2]) ? e : null
+    return Array.isArray(e) && e[0] === '.' && typeof e[1] === 'string' && typeof e[2] === 'string' ? e : null
   }
   const tagTestOf = (c) => {
     if (!Array.isArray(c) || c.length !== 3) return null
@@ -6120,7 +6122,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // Whether an object of a construction site may hold one of the test's literals (`is`), or something else, in the slot it reads:
   // by the literals ever stored there, all where nothing else was. The sets only grow, and so does what may pass.
   const mayPass = (site, test, is) => {
-    const i = schemas[site].indexOf(test.read[2]), lits = i < 0 || lostSchema(site) ? null : slotLits[site]?.[i]
+    const prop = test.read[2], i = schemas[site].indexOf(prop), lits = i < 0 || lostSchema(site) || !dataProperty(prop) && runsGetter(site, prop) ? null : slotLits[site]?.[i]
     if (lits === null) return true
     if (lits === undefined) return !is   // nothing stored: undefined, or a store no walk has met yet
     if (!test.strict) for (const lit of lits) for (const want of test.lits) if (typeof lit !== typeof want) return true   // (`1 == '1'`)
