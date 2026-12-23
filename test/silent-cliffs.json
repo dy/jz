@@ -532,12 +532,6 @@
   "to_num?": 2,
   "typed_idx_tagged?": 2
  },
- "webaudio/AudioInput._tick.s1": {
-  "dyn_get_expr?": 1
- },
- "webaudio/AudioInput._tick.s2": {
-  "to_num?": 1
- },
  "webaudio/AudioScheduledSourceNode._tick.s0": {
   "arr_prop?": 1,
   "typed_idx_tagged?": 2,
