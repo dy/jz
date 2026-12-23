@@ -19,7 +19,7 @@
 import { ctx } from '../../ctx.js'
 
 const isArr = Array.isArray
-const isLit = (e) => isArr(e) && (e[0] == null || e[0] === 'str')
+const isLit = (e) => isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' || e[0] === 'nan')
 const isNullishLit = (e) => isArr(e) && e[0] == null && e[1] == null
 // `(a, b)` as one value: a bare comma where a call's sole argument stood
 // would read as two arguments (`h(x.isV ? 1 : 2)` passing `x.isV` and 2)
@@ -46,8 +46,8 @@ const folded = (c, runs) => {
 // call's effect, the throw of a member read through a missing receiver.
 const inert = (e) => {
   if (!isArr(e)) return true
+  if (isLit(e)) return true
   const op = e[0]
-  if (op == null || op === 'str') return true
   if (op === 'typeof') return typeof e[1] === 'string'
   if (op === 'instanceof') return typeof e[1] === 'string' && typeof e[2] === 'string'
   if (op === '()') return e.length === 2 ? inert(e[1]) : e[1] === 'Array.isArray' && e.length === 3 && typeof e[2] === 'string'

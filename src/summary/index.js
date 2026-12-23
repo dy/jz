@@ -68,6 +68,7 @@ import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
+import { literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
 import { assignedByCalls, definitelyAssigned } from './definite.js'
@@ -3268,7 +3269,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const decided = (c) => {
     if (typeof c === 'string') return truthyTest(c)
     if (!Array.isArray(c)) return undefined
-    const op = c[0]
+    const op = c[0], literal = literalTruthiness(c)
+    if (literal !== null) return literal
     if (op === '()' && c.length === 2) return decided(c[1])   // grouping
     if (op === '!') { const t = decided(c[1]); return typeof t === 'boolean' ? !t : t }
     const tag = tagTestOf(c)
@@ -3379,10 +3381,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // a parameter every call passes an object (`states ??= coefs.map(make)`,
   // `opts || {}`) never runs it. True where it runs on every walk.
   // A field decides as a name does (`params._glide ??= new Float64Array(1)`
-  // where every object `params` holds is made with the array: fieldTags).
+  // where every object `params` holds is made with the array: fieldTags; and a
+  // literal, `true || x`, by itself).
   const rightRuns = (op, left) => {
-    if (op === '??' || op === '??=') return nullishName(left)
-    const t = typeof left === 'string' ? truthyTest(left) : truthyField(left)
+    const literal = Array.isArray(left) ? literalTruthiness(left) : null
+    if (op === '??' || op === '??=') return literal !== null ? isNullishLiteral(left) : nullishName(left)
+    const t = literal ?? (typeof left === 'string' ? truthyTest(left) : truthyField(left))
     return typeof t === 'boolean' ? (op === '&&' || op === '&&=') === t : t
   }
   // What each test decided on every walk: its truth where all agree, null

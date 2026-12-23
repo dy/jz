@@ -39,11 +39,15 @@ const canonArm = (node, value, other, otherValue) =>
 // side is then the value (`opts.tolerance || EPS` over a literal that declares no tolerance,
 // its read `undefined` once the literal is scalarized).
 const nullishConst = (v) => Array.isArray(v) && v[0] === 'f64.const' && (v[1] === `nan:${UNDEF_NAN}` || v[1] === `nan:${NULL_NAN}`)
-// the right side where the left is such a literal: a truth value carries its atom, as beside any value of another kind
-const rightOf = (a, b, sense) => {
-  const vb = withRefinements(extractRefinements(a, new Map(), sense), b, () => emit(b))
-  return resolveValType(b, valTypeOf, lookupValType) === VAL.BOOL ? boolBoxIR(vb) : vb
+// The one side a settled choice leaves, as the whole carries it: a truth value is
+// its atom where the whole is of no one kind, and its ToNumber where it is a Number.
+const settled = (self, side, ir) => {
+  if (resolveValType(side, valTypeOf, lookupValType) !== VAL.BOOL) return ir
+  const whole = resolveValType(self, valTypeOf, lookupValType)
+  return whole === VAL.BOOL ? ir : whole === VAL.NUMBER ? numericBoolArm(ir) : boolBoxIR(ir)
 }
+// the right side of a settled left one, under what the left proves
+const rightOf = (self, a, b, sense) => settled(self, b, withRefinements(extractRefinements(a, new Map(), sense), b, () => emit(b)))
 
 // One arm of a plan-materialized join, a tagged carrier: the plan's action
 // normalized its BigInt member; a boolean arm still carries its atom, the
@@ -213,7 +217,7 @@ export const logicalOps = {
       const v = litVal(ca), truthy = v !== 0 && v === v, arm = truthy ? b : c
       markDropped(truthy ? c : b)
       const action = representationJoinArmAction(ctx, self, arm)
-      if (action === REP_EDGE_REJECT) return emit(arm)
+      if (action === REP_EDGE_REJECT) return settled(self, arm, emit(arm))
       return taggedArm(arm, applyBigintRepresentationAction(emit(arm), arm, action))
     }
     const cond = ca
@@ -389,16 +393,12 @@ export const logicalOps = {
     const tags = emitTagSet(self, false)
     if (tags) return tags
     const va = emit(a)
-    // Constant-folded literal: pre-bind under truthy refinements (b runs only when a was truthy).
+    // Constant-folded literal: b runs only when a was truthy.
     if (isLit(va)) {
       const v = litVal(va)
-      if (v !== 0 && v === v) {
-        const refs = extractRefinements(a, new Map(), true)
-        const vb = withRefinements(refs, b, () => emit(b))
-        return resolveValType(b, valTypeOf, lookupValType) === VAL.BOOL && resolveValType(a, valTypeOf, lookupValType) === VAL.NUMBER ? numericBoolArm(vb) : vb
-      }
+      if (v !== 0 && v === v) return rightOf(self, a, b, true)
       markDropped(b)
-      return va
+      return settled(self, a, va)
     }
     // a is truthy in the right-arm — narrow b accordingly. Matches `?:`'s then-arm threading
     // (`Array.isArray(x) && x[0]` → x[0] sees x as ARRAY, eliding union-rep fallbacks).
@@ -520,15 +520,13 @@ export const logicalOps = {
     const tags = emitTagSet(self, true)
     if (tags) return tags
     const va = emit(a)
-    // Constant-folded literal: pre-bind under falsy refinements (b runs only when a was falsy).
+    // Constant-folded literal: b runs only when a was falsy.
     if (isLit(va)) {
       const v = litVal(va)
-      if (v !== 0 && v === v) { markDropped(b); return va }
-      const refs = extractRefinements(a, new Map(), false)
-      const vb = withRefinements(refs, b, () => emit(b))
-      return resolveValType(b, valTypeOf, lookupValType) === VAL.BOOL && resolveValType(a, valTypeOf, lookupValType) === VAL.NUMBER ? numericBoolArm(vb) : vb
+      if (v !== 0 && v === v) { markDropped(b); return settled(self, a, va) }
+      return rightOf(self, a, b, false)
     }
-    if (nullishConst(va)) return rightOf(a, b, false)
+    if (nullishConst(va)) return rightOf(self, a, b, false)
     // a is falsy in the right-arm — `x == null || ...` proves x is null/undefined in b;
     // De Morgan'd via the sense=false branch of extractRefinements (mirrors the ?: else-arm).
     const rightRefs = extractRefinements(a, new Map(), false)
@@ -624,7 +622,7 @@ export const logicalOps = {
           ['else', ['i64.reinterpret_f64', fb0]]]], 'f64')
     }
     let va = emit(a)
-    if (nullishConst(va)) return rightOf(a, b, false)
+    if (nullishConst(va)) return rightOf(self, a, b, false)
     let vb = emit(b)
     const t = temp()
     const vtA = resolveValType(a, valTypeOf, lookupValType)
