@@ -8,7 +8,8 @@
 // a read of memory the loop stores to (through the same name or another), moved ahead of a loop
 // that runs no round; a sum regrouped; -0, infinities, NaN, denormals and words past 2^31 as
 // operands. `n` is the trip count, 0 among them. A NaN's payload is held apart, below: to jz with
-// no hoist, since JavaScript leaves it to the engine.
+// no hoist, since JavaScript leaves it to the engine. Then the loads whose address is good only
+// where the loop reaches them: of an array no one has made yet, at an index past its end.
 import test from 'tst'
 import { is } from 'tst/assert.js'
 import { jz } from './util.js'
@@ -113,3 +114,37 @@ test(`licm population: a hoisted product keeps a NaN operand's payload as the le
     args.forEach((a, i) => is(norm(got.f(...a)), want[i], `payload (${a.map(norm).join(', ')}) at ${JSON.stringify(optimize)}`))
   }
 })
+
+// A load that leaves its loop runs where the loop would not have: in no round at all, or ahead of
+// the test it stood behind. There the module's array may not have been made, and the index may lie
+// gigabytes past the end (`k` of 4e8): jz trapped out of bounds where JavaScript answers. An array
+// declared at the top, one made later (`m`), or two a function is handed; a word of it read at an
+// index the loop holds fixed or at the counter, bare, under its own length, past a leave, under a
+// test few rounds pass, or its length alone; the loop storing to another array, or to this one.
+const READS = {
+  bare: 's += xs[at] || 0',
+  counted: 's += xs[i & 7] || 0',
+  underLength: 'if (at < xs.length) s += xs[at]',
+  pastBreak: 'if (at >= xs.length) break; s += xs[at]',
+  pastContinue: 'if (at >= xs.length) continue; s += xs[at]',
+  rarely: 'if (i > 100) s += xs[at] || 0',
+  lengthRarely: 'if (i > 100) s += xs.length',
+  bothTests: 'if (i > 1 && at < xs.length) s += xs[at] * 2',
+  update: 'if (i > 100 && at < xs.length) xs[at] += 1',
+  countedUpdate: 'if (i > 100) xs[i & 7] += 1',
+}
+const rounds = (read, end) => `let s = 0; for (let j = 0; j < 3; j++) { const at = j * k; for (let i = 0; i < ${end}; i++) { ys[i & 7] = i; ${read} } } return s + ys[1]`
+const FILL = 'for (let i = 0; i < 16; i++) xs[i] = i * 3 + 1'
+const FROM = {
+  declared: (T, body) => `const xs = new ${T}(16), ys = new Float64Array(8)\n${FILL}\nexport const f = (k, n, m) => { ${body} }`,
+  madeLater: (T, body) => `let xs, ys = new Float64Array(8)\nconst make = () => { xs = new ${T}(16); ${FILL} }\nexport const f = (k, n, m) => { if (m && !xs) make(); ${body} }`,
+  handed: (T, body) => `const walk = (xs, ys, k, n) => { ${body} }
+export const f = (k, n, m) => { const a = new ${T}(16), b = new Float64Array(8), c = new ${T}(9), d = new Float64Array(8)
+  for (let i = 0; i < 9; i++) { a[i] = i * 3 + 1; c[i] = 9 - i } return walk(a, b, k, n) + walk(c, d, k, n) * 2 }`,
+}
+const ahead = []
+for (const [from, module] of Object.entries(FROM)) for (const T of ['Float64Array', 'Float32Array', 'Int32Array', 'Uint8Array']) for (const [name, read] of Object.entries(READS))
+  for (const end of name === 'bare' || name === 'rarely' ? ['n', 'xs.length'] : ['n'])
+    ahead.push({ name: `${name} of ${T} ${from}, to ${end}`, src: module(T, rounds(read, end)), args: [[1, 0, 0], [1, 3, 0], [4e8, 3, 0], [4e8, 0, 0], [1, 0, 1], [1, 200, 1], [7, 3, 1], [4e8, 200, 1], [4e8, 3, 1]] })
+test(sampled(`licm population: ${ahead.length} loads whose address holds only where their loop reaches them, ${CONFIGS.length} configurations`), () =>
+  population('licm addresses', ahead, { configs: CONFIGS, own: ['xs', 'ys', 'make', 'walk'], chunk: 22 }))

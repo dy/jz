@@ -20,7 +20,7 @@ import { ctx, checkpointed, eachChecked, declGlobal, warn, registerResetHook } f
 import { walkAst } from '../../ast.js'
 import {
   optimizeFunc, solveEffects, lazyEffects,
-  hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, hasIROp, stablePtrGlobalNames,
+  hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths, hasIROp, stablePtrGlobalNames,
   specializeMkptr, scalarizeStaticScratch, dropStaticRoots, foldStaticArrays, buildPureFuncMap, inlinePureFnsInFn,
 } from '../../optimize/index.js'
 import { stage, on } from '../../optimize/pass-table.js'
@@ -61,8 +61,8 @@ export const passFacts = (cfg) => ({
   shared: ctx.memory.shared, memoryMax: ctx.memory.max,
   staticData: dataBytes,
   globals: ctx.scope.globals, globalTypes: ctx.scope.globalTypes, globalValTypes: ctx.scope.globalValTypes,
-  globalTypedLen: ctx.scope.globalTypedLen, globalTypedElem: ctx.scope.globalTypedElem,
-  freshTypedGlobals: ctx.scope.freshTypedGlobals, consts: ctx.scope.consts, userGlobals: ctx.scope.userGlobals,
+  typedGlobalBytes: typedGlobalByteLengths(ctx.scope.globalTypedLen, ctx.scope.globalTypedElem),
+  freshTypedGlobals: ctx.scope.freshTypedGlobals, presentTypedGlobals: ctx.scope.presentTypedGlobals, consts: ctx.scope.consts, userGlobals: ctx.scope.userGlobals,
   // promoteGlobals' types, by `$name`, of the bindings as the stage starts
   globalRefTypes: cfg?.promoteGlobals !== false && ctx.scope.globalTypes
     ? new Map([...ctx.scope.globalTypes].map(([k, v]) => [`$${k}`, v])) : null,
@@ -98,8 +98,8 @@ export const GLOBAL_PTR = [
   ['hoistLoopGlobalPtrOffset', (fn, cfg, facts, st) => hoistLoopGlobalPtrOffset(fn, facts.stableGlobals, facts.effects, st.snapshots ?? null)],
 ]
 export const GLOBAL_LOADS = [
-  ['hoistStableGlobalConstLoads', (fn, cfg, facts) => { if (facts.globalTypedLen?.size) hoistStableGlobalConstLoads(fn, facts.effects, facts) }],
-  ['guardMaskedVectorSuffix', (fn, cfg, facts) => { if (facts.masked.has(fn)) guardMaskedVectorSuffix(fn, facts.effects) }],
+  ['hoistStableGlobalConstLoads', (fn, cfg, facts) => { if (facts.typedGlobalBytes.size) hoistStableGlobalConstLoads(fn, facts.effects, facts) }],
+  ['guardMaskedVectorSuffix', (fn, cfg, facts) => { if (facts.masked.has(fn)) guardMaskedVectorSuffix(fn, facts.effects, facts) }],
 ]
 const GLOBAL_PTR_STEPS = stage('globalPtr', GLOBAL_PTR), GLOBAL_LOADS_STEPS = stage('globalLoads', GLOBAL_LOADS)
 
@@ -210,7 +210,7 @@ export const MODULE = [
     for (const fn of [...sec.funcs, ...sec.stdlib, ...sec.start]) hoistForwardHops(fn, fx, facts.globalTypes)
   })],
   ['hoistGlobalConstLoads', (sec, cfg, facts, ms) => ms.t('hoistGlobalConstLoads', () => {
-    const wantLoads = cfg.hoistGlobalConstLoads !== false && !!facts.globalTypedLen?.size
+    const wantLoads = cfg.hoistGlobalConstLoads !== false && facts.typedGlobalBytes.size > 0
     // The guarded form necessarily writes a declared v128 local. Keep scalar
     // programs on the old allocation-free path; only SIMD functions pay for
     // the DAG-safe deep opcode probe.

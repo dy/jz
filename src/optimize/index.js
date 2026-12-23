@@ -42,7 +42,7 @@ export { PASS_NAMES, TUNING_KEYS, resolveOptimize, optimizes } from './config.js
 export { solveEffects, lazyEffects } from './effects.js'
 export {
   stablePtrGlobalNames,
-  hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix,
+  hoistGlobalPtrOffset, hoistLoopGlobalPtrOffset, hoistStableGlobalConstLoads, guardMaskedVectorSuffix, typedGlobalByteLengths,
 } from './globals.js'
 
 export { specializeMkptr } from './specialize-mkptr.js'

@@ -2737,9 +2737,11 @@ export default (ctx) => {
     const loadIR = loadOf(off)
     // This guard proves the cell throughout its owning loop body. Motion may
     // leave an inner loop, but must stop inside this exact emitted owner.
-    if (et === 6 && !indexValid && boundsOwner) {
+    // (the loads optimize/licm.js moves: a word's, a float's)
+    if (et >= 4 && !isBigInt && !indexValid && boundsOwner) {
       ctx.func.boundsMotion = boundsOwner.boundsMotion = true
-      loadIR[1].boundsOwner = boundsOwner.loop
+      const load = et === 7 ? loadIR : loadIR[1]
+      load.boundsOwner = boundsOwner.loop
     }
     // A post-increment read of an integer element keeps the convert outermost
     // (`convert(block (result i32) pre… load)`), so an integer store or `|0`

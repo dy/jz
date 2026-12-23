@@ -202,7 +202,9 @@ export function hoistGlobalPtrOffset(fn, stablePtrGlobals, fx) {
 // This is load-CSE across the call/loop boundary: ordinary CSE cannot retain a
 // memory value past an unrelated store (for example, writes to an output
 // buffer), even when both bases are proven-distinct module allocations.
-const typedGlobalByteLengths = (globalTypedLen, globalTypedElem) => {
+/** The bytes each module binding's typed array holds, by `$name`, where its length is settled: a
+ *  binding declared with its array and written nowhere else. */
+export const typedGlobalByteLengths = (globalTypedLen, globalTypedElem) => {
   const widths = new Map([
     ['new.Int8Array', 1], ['new.Uint8Array', 1], ['new.Uint8ClampedArray', 1],
     ['new.Int16Array', 2], ['new.Uint16Array', 2],
@@ -273,14 +275,13 @@ export const memGlobal = (n, aliases) => {
   return { global: found.size === 1 ? [...found][0] : null, offset: m ? m.off : 0, exact: false }
 }
 
-// Facts: the module's fixed typed-array globals, their lengths and kinds (`globalTypedLen`,
-// `globalTypedElem`), and those holding buffers of their own (`freshTypedGlobals`).
-export function hoistStableGlobalConstLoads(fn, fx, { globalTypedLen = null, globalTypedElem = null, freshTypedGlobals: own = null } = {}) {
+// Facts: the bytes of the module's fixed typed arrays (`typedGlobalBytes`) and the bindings holding
+// buffers of their own (`freshTypedGlobals`).
+export function hoistStableGlobalConstLoads(fn, fx, { typedGlobalBytes: byteLens = null, freshTypedGlobals: own = null } = {}) {
   if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string') return
   const aliases = globalBaseAliases(fn)
   if (!aliases.size) return
-  const byteLens = typedGlobalByteLengths(globalTypedLen, globalTypedElem)
-  if (!byteLens.size) return
+  if (!byteLens?.size) return
   const writes = fx ? fx.memOf(fn[1]) : new Set(['*'])
   if (writes.has('*')) return
   // A store through one global leaves another's elements alone only when both
@@ -399,9 +400,9 @@ export function hoistStableGlobalConstLoads(fn, fx, { globalTypedLen = null, glo
 // earlier convergence loop. If every lane selects the fallback, none of the
 // expensive producer (normal/shadow/AO-style vector work) needs to run. Mixed
 // groups retain the exact original bitselect and lane semantics.
-export function guardMaskedVectorSuffix(fn, fx) {
+export function guardMaskedVectorSuffix(fn, fx, { typedGlobalBytes: byteLens = null } = {}) {
   if (!Array.isArray(fn) || fn[0] !== 'func' || !hasIROp(fn, 'v128.bitselect')) return
-  const aliases = globalBaseAliases(fn), byteLens = typedGlobalByteLengths()
+  const aliases = globalBaseAliases(fn)
   const memoryWrites = fx ? fx.memOf(fn[1]) : new Set(['*'])
   const safeLoad = n => {
     if (memoryWrites.has('*')) return false
@@ -411,7 +412,7 @@ export function guardMaskedVectorSuffix(fn, fx) {
     const width = op.startsWith('v128.') ? 16 : op.startsWith('f64.') || op.startsWith('i64.') ? 8
       : op.includes('load8') ? 1 : op.includes('load16') ? 2 : 4
     return global && exact && !memoryWrites.has(global) && Number.isInteger(offset) &&
-      offset >= 0 && offset + width <= (byteLens.get(global) ?? -1)
+      offset >= 0 && offset + width <= (byteLens?.get(global) ?? -1)
   }
   const reads = (n, out = new Set()) => {
     walkAst(n, { enter: x => { if (x[0] === 'local.get' && typeof x[1] === 'string') out.add(x[1]) } })

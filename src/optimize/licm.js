@@ -17,7 +17,8 @@ import { T, cloneNode, walkAst } from '../ast.js'
 import { hoistInvariants, isMemWrite } from 'watr/optimize'
 import { NO_MODULE } from './effects.js'
 import { trapsOp, PURE_LICM_OPS } from './op-sets.js'
-import { addressOf, carry, mayAlias, memop, roots } from './address.js'
+import { addressOf, carry, constOf, linear, mayAlias, memop, roots, wordOf } from './address.js'
+import { boundOf, fitsI32, intRanges } from './int-range.js'
 import { loopWrites } from './numbering.js'
 
 /**
@@ -286,56 +287,102 @@ const stableBase = (n, names, present) => {
   return Array.isArray(n) && n[0] === 'local.get' && typeof n[1] === 'string' && names.has(n[1]) && (!boxed || present?.has(n[1]) === true)
 }
 
-// Unlike invariance, speculation safety needs the whole access inside a live
-// allocation. Only unchanged owned parameters with a settled byte extent and
-// a literal byte displacement qualify. Following local definitions here would
-// additionally need dominance (a conditional initializer is not an address).
-// The word an i32 tree of constants holds, or null.
-const constant = n => {
-  if (!Array.isArray(n)) return null
-  if (n[0] === 'i32.const') {
-    const value = Number(n[1])
-    return Number.isInteger(value) && value >= -0x80000000 && value <= 0xffffffff ? value | 0 : null
-  }
-  if (n.length !== 3) return null
-  const a = constant(n[1]), b = constant(n[2])
-  if (a == null || b == null) return null
-  if (n[0] === 'i32.add') return (a + b) | 0
-  if (n[0] === 'i32.sub') return (a - b) | 0
-  if (n[0] === 'i32.mul') return Math.imul(a, b)
-  if (n[0] === 'i32.shl') return a << b
-  return null
-}
-
-function fixedTypedLoad(fn) {
-  const extents = fn.fixedTypedBytes
-  if (!extents?.size) return null
-  const changed = writtenLocals(fn)
-  const address = n => {
-    if (!Array.isArray(n)) return null
-    if (n[0] === 'local.get' && extents.has(n[1]) && !changed.has(n[1])) return { name: n[1], offset: 0 }
-    if (n[0] !== 'i32.add' || n.length !== 3) return null
-    const a = constant(n[1]), b = constant(n[2])
-    const base = a != null ? address(n[2]) : b != null ? address(n[1]) : null
-    if (!base) return null
-    const offset = base.offset + (a ?? b)
-    return offset >= 0 && offset <= 0xffffffff ? { name: base.name, offset } : null
-  }
-  return n => {
-    let i = 1, offset = 0
-    for (; typeof n[i] === 'string'; i++) {
-      if (n[i].startsWith('offset=')) offset += Number(n[i].slice(7))
-      else if (!n[i].startsWith('align=')) return false
+// Unlike invariance, reading ahead of a loop needs the whole access inside memory there, whatever
+// test inside the loop the read stood behind. What says so of an address: the array it stands in, by
+// the sum it is (optimize/address.js), a parameter or a module binding whose array has a settled
+// length, at an index the numbers held where the loop opens keep inside it (optimize/int-range.js,
+// asked once a function and only here); or the word it is of the header of an array that is there.
+//   inside(node, loop)  whether load `node` reads memory wherever `loop` opens
+//   tested(node)        the test of its address for one nothing says it of
+// A binding that holds nothing yet is a pointer of nought (ir/pointers.js), and so is a local whose
+// one write has not run: an array read through one counts to the memory's first page, and its header
+// is no word of memory.
+const PAGE = 65536
+const placesOf = (fn, bodyStart, distinct, defs, { presentTypedGlobals, typedGlobalBytes }) => {
+  const extents = fn.fixedTypedBytes, made = fn[1] === '$__start' ? null : presentTypedGlobals
+  let written = null, early = null, entries = null
+  // (the locals a statement of the function's own list writes ahead of every loop)
+  const settled = name => {
+    if (!early) {
+      early = new Set()
+      for (let i = bodyStart; i < fn.length && !holdsLoop(fn[i]); i++) if (fn[i][0] === 'local.set') early.add(fn[i][1])
     }
-    if (i !== n.length - 1) return false
-    const a = address(n[i])
-    return !!a && Number.isInteger(offset) && offset >= 0 && a.offset + offset + 4 <= extents.get(a.name)
+    return early.has(name)
+  }
+  // The array a sum's atom is the pointer of, `{ sure, bytes }`, or null: `~` one read through a local
+  // whose write may not have run.
+  const arrayOf = key => {
+    let sure = true, at = 0
+    for (; key.startsWith('p:', at) || key[at] === '~'; at += key[at] === '~' ? 1 : 2) if (key[at] === '~') sure = false
+    const name = key.slice(at + 2)
+    if (key.startsWith('g:', at)) return distinct?.has(`global ${name}`) ? { sure: sure && !!made?.has(name), bytes: typedGlobalBytes?.get(name) } : null
+    if (!key.startsWith('l:', at) || (written ??= writtenLocals(fn)).has(name)) return null
+    return extents?.has(name) ? { sure, bytes: extents.get(name) } : distinct?.has(name) ? { sure: false } : null
+  }
+  const copies = new Map()
+  const look = n => {
+    if (n[0] !== 'local.get') return undefined
+    const name = n[1]
+    if (!copies.has(name)) {
+      copies.set(name, undefined)   // (a cycle of copies holds no array)
+      const def = defs().get(name), lin = Array.isArray(def) && def !== MULTI ? linear(def, look) : null
+      const [key, term] = lin?.k === 0 && lin.terms.size === 1 ? [...lin.terms][0] : []
+      if (term?.scale === 1 && arrayOf(key)) copies.set(name, settled(name) ? key : '~' + key)
+    }
+    return copies.get(name)
+  }
+  // `{ array, k, index }`: the array, the constant and the atoms its address adds to the pointer.
+  const placeOf = addr => {
+    const lin = linear(addr, look), index = []
+    let array = null
+    if (lin) for (const [key, term] of lin.terms) {
+      const a = arrayOf(key)
+      if (!a) index.push(term)
+      else if (array || term.scale !== 1) return null
+      else array = a
+    }
+    return array && { array, k: lin.k, index }
+  }
+  const isHeader = p => !!p && !p.index.length && (p.k === -8 || p.k === -4)
+  const spanAt = (n, loop) => {
+    if (n[0] === 'i32.and') { const m = wordOf(n[2]) ?? wordOf(n[1]); return m >= 0 && m != null ? { lo: 0, hi: m } : null }
+    if (n[0] !== 'local.get') return null
+    if (!entries) {
+      const loops = new Set()
+      walkAst(fn, { enter: x => { if (x[0] === 'loop') loops.add(x) } })
+      entries = intRanges(fn, bodyStart, null, loops, false, true, false)?.entry ?? new Map()
+    }
+    const env = entries.get(loop), v = env ? boundOf(env, n[1]) : null
+    return fitsI32(v) ? v : null
+  }
+  return {
+    inside: (node, loop) => {
+      const m = memop(node), p = placeOf(m.addr)
+      if (!p) return false
+      const { sure, bytes } = p.array
+      if (isHeader(p)) return sure && !m.off
+      if (bytes == null) return false
+      let lo = p.k + m.off, hi = lo + m.bytes
+      for (const { node: n, scale } of p.index) {
+        const v = spanAt(n, loop)
+        if (!v) return false
+        lo += Math.min(v.lo * scale, v.hi * scale)
+        hi += Math.max(v.lo * scale, v.hi * scale)
+      }
+      return lo >= 0 && hi <= (sure ? bytes : Math.min(bytes, PAGE))
+    },
+    tested: node => {
+      const { addr, bytes } = memop(node), p = placeOf(addr)
+      return isHeader(p) ? ['i32.ne', cloneNode(addr), ['i32.const', p.k]]
+        : ['i32.le_u', cloneNode(addr), ['i32.sub', ['i32.shl', ['memory.size'], ['i32.const', 16]], ['i32.const', bytes]]]
+    },
   }
 }
+const holdsLoop = n => Array.isArray(n) && (n[0] === 'loop' || n.some(holdsLoop))
 
 // What ends the run of operands an opening test computes on every entry: an arm, a branch, a call.
 const CONTROL = new Set(['if', 'block', 'loop', 'br', 'br_if', 'br_table', 'return', 'call', 'call_indirect', 'call_ref', 'try', 'try_table'])
-function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_MODULE, allowPrivateSets = false, stableHeaderNames = null, presentArrays = null, presentTyped = null, defs = null, views = null, fixedLoad = null, scopedLoad = null }) {
+function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_MODULE, allowPrivateSets = false, stableHeaderNames = null, presentArrays = null, presentTyped = null, defs = null, views = null, inside = null, scopedLoad = null, unproven = null }) {
   const presentNames = presentArrays || stableHeaderNames
     ? new Set([...(presentArrays ?? []), ...(stableHeaderNames ?? [])]) : null
   const locals = new Set(), globals = new Set()
@@ -416,7 +463,7 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
       if (name) return pureGiven(['local.get', name], bound)
     }
     if (op === 'i32.load') { const view = viewWord(node, views); if (view) return pureGiven(view, bound) }
-    if (((op === 'f64.load' || op === 'i32.load') && node.length === 2) || (op === 'f32.load' && (fixedLoad?.(node) || scopedLoad?.(node)))) {
+    if (((op === 'f64.load' || op === 'i32.load') && node.length === 2) || (op === 'f32.load' && (scopedLoad?.(node) || inside?.(node)))) {
       // An address a hoist left in a local of its own (`$__li = ptr - 8`) is
       // the address its one write computes.
       const addr = node[node.length - 1]
@@ -434,8 +481,9 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
           Array.isArray(a[2]) && a[2][0] === 'i32.const' && Number(a[2][1]) === 8 &&
           pureGiven(node[1], bound)) return true
       // Every other load moves where no write of the loop may reach its bytes (`reaches`) and it is
-      // one of these, which a read ahead of a loop that runs no round cannot make trap:
-      //   - a fixed or scoped single (`fixedLoad`, `scopedLoad`: inside a live allocation);
+      // one of these. A read ahead of a loop that runs no round, or of the test it stood behind,
+      // cannot make the first ones trap; the last is noted `unproven`, and moves under a test:
+      //   - a single inside its array there (`scopedLoad`, `inside`);
       //   - a cell's value (`$cell_x`, its variable's own);
       //   - an array's length word the emitter marked (`h`, ir/mem-alias.js), read in the test the
       //     loop opens with: whatever is known of the array, the test's first read is the one taken
@@ -443,16 +491,19 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
       //   - any header word (the forwarding tag at -4, the length at -8) of a present array: the
       //     element stores of the kernel it guards cannot move it (the read-side of `arr[i]` on a
       //     module array in a loop that writes another, `quat.multiply(out, a[i], b[i])`);
-      //   - an element of a buffer a distinct parameter roots, which no buffer the loop writes is
-      //     (rust and clang hoist read-only input arrays out of a write loop alike: raytrace's
-      //     spheres against the framebuffer).
+      //   - a word of a buffer a distinct parameter or a module binding roots, which no buffer the
+      //     loop writes is (rust and clang hoist read-only input arrays out of a write loop alike:
+      //     raytrace's spheres against the framebuffer). That settles its value, not its address: the
+      //     binding may hold nothing yet, the index be past an end a test inside the loop holds it to.
       const cell = Array.isArray(a) && a[0] === 'local.get' && typeof a[1] === 'string' && a[1].startsWith(CELL_PREFIX)
       const word = op === 'i32.load' && (node.mem === 'h' && entry.has(node) || Array.isArray(a) && a[0] === 'i32.sub' && a.length === 3 &&
           Array.isArray(a[2]) && a[2][0] === 'i32.const' && (Number(a[2][1]) === 8 || Number(a[2][1]) === 4) && presentPtr(a[1], presentNames, defs))
       const base = op !== 'f32.load' && !cell && !word && distinctParams ? baseParamOf(a) : null
       const rooted = !!base && distinctParams.has(base)
       if (op !== 'f32.load' && !cell && !word && !rooted) return false
-      return pureGiven(rooted ? a : addr, bound) && !reaches(access(node, a, word))
+      if (!pureGiven(rooted ? a : addr, bound) || reaches(access(node, a, word))) return false
+      if (rooted && unproven && !entry.has(node) && !scopedLoad?.(node) && !inside(node)) unproven.add(node)
+      return true
     }
     if (op === 'call') {
       // What the call reads (optimize/effects.js HELPERS: none of them writes or traps).
@@ -483,6 +534,8 @@ function computeLoopInvariance(loopNode, { distinctParams, baseParamOf, fx = NO_
     // pure — the tag-dispatch idiom `(if (result f64) tag-check (then read-A)
     // (else read-B))` that wraps read-only element access.
     if (op === 'if') {
+      // (a load an inner loop's hoist put under its test: the address is as good here as there)
+      if (unproven?.has(node)) return pureGiven(node[3][1], bound)
       for (let i = 1; i < node.length; i++) {
         const c = node[i]
         if (!Array.isArray(c)) continue
@@ -739,8 +792,8 @@ const doesWork = (n) => {
   if (!Array.isArray(n) || typeof n[0] !== 'string') return false
   const op = n[0]
   if (op === 'local.get' || op.endsWith('.const')) return false
-  if (n.length === 3 && IDENTITY_RIGHT.has(op) && constant(n[2]) === 0) return doesWork(n[1])
-  if (n.length === 3 && IDENTITY_LEFT.has(op) && constant(n[1]) === 0) return doesWork(n[2])
+  if (n.length === 3 && IDENTITY_RIGHT.has(op) && constOf(n[2]) === 0) return doesWork(n[1])
+  if (n.length === 3 && IDENTITY_LEFT.has(op) && constOf(n[1]) === 0) return doesWork(n[2])
   if (!TEST_OP.test(op) && !VIEW_OP.has(op)) return true
   return n.slice(1).some(doesWork)
 }
@@ -926,15 +979,16 @@ function hoistLoopGuards(fn, bodyStart, invarianceOf, fx) {
 
 // Watr owns traversal, private-local checks, extraction, deduplication and typing.
 // Facts: the module bindings that hold typed arrays of their own (`freshTypedGlobals`,
-// plan/literals.js) and the functions a loop may call without a header changing
-// (`effects`, optimize/effects.js).
+// plan/literals.js), those of them made before any function runs (`presentTypedGlobals`), the bytes
+// of those of a settled length (`typedGlobalBytes`) and the functions a loop may call without a
+// header changing (`effects`, optimize/effects.js).
 // What a run takes: a subtree holding a HARD_OP, out of any loop; plain arithmetic out of a loop
 // that holds no vector code, from a loop nested in another in the runs before the lane lifts, and
 // from every loop with `everyLoop`, the run after them (pass-table.js `hoistInvariantLoop.post`).
 // The lifts read the arithmetic in place: an unrolled dot's `acc += a * b` steps are the pattern
 // of its pair lift and of the relaxed tier's regrouping of its invariant terms
 // (vectorize/dot-slp.js), and a product moved into a local first is a term neither matches.
-export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_MODULE } = {}, everyLoop = false) {
+export function hoistInvariantLoop(fn, { freshTypedGlobals = null, presentTypedGlobals = null, typedGlobalBytes = null, effects = NO_MODULE } = {}, everyLoop = false) {
   const bodyStart = findBodyStart(fn)
   if (bodyStart < 0) return
   const { distinct: distinctParams, rootOf: baseParamOf } = roots(fn, freshTypedGlobals)
@@ -943,7 +997,9 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
   let defs = presentArrays || stableHeaderNames ? singleDefs(fn, bodyStart) : null
   const hardOpCache = new Map()
   const consts = constLocals(fn, bodyStart)
-  const fixedLoad = fixedTypedLoad(fn)
+  const places = placesOf(fn, bodyStart, distinctParams, () => defs ??= singleDefs(fn, bodyStart), { presentTypedGlobals, typedGlobalBytes })
+  // the loads whose address nothing proves (computeLoopInvariance), and each `if` one was put under
+  const unproven = new Set()
   let types = null
   // Parent links are an occurrence proof, not a function-wide load license.
   // A moved read can climb inner loops only while its owning loop remains a
@@ -963,7 +1019,7 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
   }
   // (the tests that leave their loops first, and the arrays each proves there: `presentOf`)
   const proven = hoistLoopGuards(fn, bodyStart, (loop) => {
-    const { pureGiven } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays, presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, fixedLoad })
+    const { pureGiven } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays, presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, inside: node => places.inside(node, loop) })
     return (c, mine) => pureGiven(c, mine)
   }, effects)
   if (proven?.size && !defs) defs = singleDefs(fn, bodyStart)
@@ -978,7 +1034,7 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
           if (at.boundsOwner === node.boundsOwner) return true
         return false
       } : null
-      const { pureGiven, hasV128 } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays: presentOf(loop), presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, fixedLoad, scopedLoad })
+      const { pureGiven, hasV128 } = computeLoopInvariance(loop, { distinctParams, baseParamOf, fx: effects, stableHeaderNames, presentArrays: presentOf(loop), presentTyped: fn.presentTyped || null, defs, views: fn.viewNames || null, inside: node => places.inside(node, loop), scopedLoad, unproven })
       const arith = !hasV128 && (nested || everyLoop)
       // A forward chase (`__ptr_offset_fwd`, the cold arm of a hop, ir/pointers.js fwdOffsetIR)
       // moves with its hop or stays. Taken alone it runs ahead of every entry and leaves the hop's
@@ -996,18 +1052,32 @@ export function hoistInvariantLoop(fn, { freshTypedGlobals = null, effects = NO_
       const taken = new Set()
       return (node, bound) => {
         if (!moves(node, bound)) return false
-        if (node[0] !== 'f64.load' && node[0] !== 'f32.load') return true
-        const key = keyOf(node)
-        if (taken.has(key)) return true
-        room ??= HELD_NUMBERS - heldNumbers(loop, types ??= localTypes(fn, bodyStart))
-        if (room <= 0) return false
-        room--
-        taken.add(key)
+        if (node[0] === 'f64.load' || node[0] === 'f32.load') {
+          const key = keyOf(node)
+          if (!taken.has(key)) {
+            room ??= HELD_NUMBERS - heldNumbers(loop, types ??= localTypes(fn, bodyStart))
+            if (room <= 0) return false
+            room--
+            taken.add(key)
+          }
+        }
+        if (unproven.size) testAddresses(node, unproven, places.tested)
         return true
       }
     },
   })
 }
+// The loads in `node`, about to leave their loop, that nothing keeps inside memory there: each in
+// place under a test of its address (`tested`), nought where that fails: the round that reads it is
+// not reached.
+const testAddresses = (node, unproven, tested) => {
+  if (!Array.isArray(node) || node[0] === 'if' && unproven.has(node)) return
+  if (!unproven.has(node)) { for (let i = 1; i < node.length; i++) testAddresses(node[i], unproven, tested); return }
+  const [op, addr] = node, type = op.slice(0, 3), test = tested(node), load = carry(node, [op, addr])
+  node.mem = null
+  node[0] = 'if'; node[1] = ['result', type]; node.push(test, ['then', load], ['else', [`${type}.const`, 0]])
+}
+
 // The Numbers a loop may hold in registers before a load taken out of it stops paying: V8 allocates
 // 28 float registers on arm64 and 15 on x64, less what a round's own arithmetic takes. The narrower
 // file is the budget: a module runs on both.

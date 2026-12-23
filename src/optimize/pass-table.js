@@ -87,7 +87,7 @@ export const PASSES = [
   P('narrowLoopBound', 'func', 'narrowLoopBound', { why: 'the snapped i32 bound is a hoistable subtree for the LICM after it', drops: 'irange' }),
   P('hoistInvariantLoop', 'func', 'hoistInvariantLoop', {
     after: [['narrowLoopBound', 'the snapped bound is a hard-op subtree an outer loop lifts']],
-    takes: 'freshTypedGlobals effects', reads: 'boundsOwner mem', why: 'the raw ToInt32, offset and arithmetic shapes, before the fused walk', drops: 'schemaSid irange provenWord' }),
+    takes: 'freshTypedGlobals presentTypedGlobals typedGlobalBytes effects', reads: 'boundsOwner mem', why: 'the raw ToInt32, offset and arithmetic shapes, before the fused walk', drops: 'schemaSid irange provenWord' }),
   P('fusedRewrite', 'func', 'fusedRewrite', {
     after: [['hoistPtrType', 'its locals in their final form'], ['hoistInvariantLoop', 'the raw shapes it folds are hoisted first']],
     takes: 'hasBigint loweringLinks', reads: 'loweringLinks rest0', drops: 'schemaSid irange unsigned' }),
@@ -97,7 +97,7 @@ export const PASSES = [
   P('hoistAddrBase', 'func', 'hoistAddrBase', { drops: 'irange' }),
   P('hoistInvariantLoop.late', 'func', 'hoistInvariantLoop', {
     after: [['hoistAddrBase', 'the cell loads it stages'], ['fusedRewrite', 'idempotent, at the second maturity point']],
-    takes: 'freshTypedGlobals effects', reads: 'boundsOwner mem' }),
+    takes: 'freshTypedGlobals presentTypedGlobals typedGlobalBytes effects', reads: 'boundsOwner mem' }),
   P('forwardStores', 'func', 'forwardStores', {
     after: [['hoistAddrBase', 'after the address hoists: a chained kernel\'s out-parameter results stay in the locals that staged them'], ['hoistPtrOffset', 'the same']],
     takes: 'effects', reads: 'mem', drops: 'irange presentNumRead' }),
@@ -149,7 +149,7 @@ export const PASSES = [
   P('hoistInvariantLoop.post', 'func', 'hoistInvariantLoop', {
     after: [['vectorizeLaneLocal', 'plain arithmetic out of every loop, once the lifts have read it in place'], ['specializeLoops', 'its copies speculate on the values a loop reads'],
       ['wideAccumulator', 'its accumulator reads the loop as written'], ['splitLoopPrivateScratch', 'its moved invariants ride the LICM once more']],
-    takes: 'freshTypedGlobals effects', reads: 'boundsOwner mem', lost: 'boundsOwner mem', drops: 'schemaSid irange provenWord' }),
+    takes: 'freshTypedGlobals presentTypedGlobals typedGlobalBytes effects', reads: 'boundsOwner mem', lost: 'boundsOwner mem', drops: 'schemaSid irange provenWord' }),
   P('inlinePtrOffsetFast', 'func', '+inlinePtrOffsetFast', {
     last: true, why: 'the helper call is the form every pass above reasons about (LICM hoists it, unswitch and devirt recognize it); its inline fast path is lowering' }),
   // -- module, after the function walk ----------------------------------------------------------------
@@ -166,9 +166,9 @@ export const PASSES = [
     after: [['quietCopies', 'no compaction around a quiet copy']],
     takes: 'compactLoopLabels shared memoryMax globals quietLoops compactSlack', why: 'the write closure counts its kernels as written before it goes in' }),
   P('forwardHops', 'module', 'hoistForwardHops', { after: [['loopCompacts', 'a compacted loop is re-entered past the set before it']], takes: 'globalTypes', makes: 'effects' }),
-  P('hoistGlobalConstLoads', 'module', 'hoistGlobalConstLoads|maskedSuffixGuard', { takes: 'globalTypedLen', makes: 'effects masked' }),
-  P('hoistStableGlobalConstLoads', 'globalLoads', 'hoistGlobalConstLoads', { takes: 'effects globalTypedLen globalTypedElem freshTypedGlobals' }),
-  P('guardMaskedVectorSuffix', 'globalLoads', 'maskedSuffixGuard', { takes: 'masked effects' }),
+  P('hoistGlobalConstLoads', 'module', 'hoistGlobalConstLoads|maskedSuffixGuard', { takes: 'typedGlobalBytes', makes: 'effects masked' }),
+  P('hoistStableGlobalConstLoads', 'globalLoads', 'hoistGlobalConstLoads', { takes: 'effects typedGlobalBytes freshTypedGlobals' }),
+  P('guardMaskedVectorSuffix', 'globalLoads', 'maskedSuffixGuard', { takes: 'masked effects typedGlobalBytes' }),
   P('outlineToInt32', 'module', '?leanRuntime'),
   P('appendLateStdlib', 'module', '+vectorizeLaneLocal', { after: [['vectorizeLaneLocal', 'the f64x2 mirrors the lift named']] }),
   // -- link, on the tape -----------------------------------------------------------------------------------
