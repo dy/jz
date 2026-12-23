@@ -284,6 +284,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   }
   const collectNames = (n, set) => someDeep(n, x => { if (typeof x === 'string') set.add(x); return false })
   collectClosureWrites(body, false)
+  for (const name of ctx.func?.writtenElsewhere ?? []) closureWrites.add(name)
   // Whether a loop writes a name it does not declare itself.
   const outerWrites = new Map()
   const writesOuter = (loop) => {

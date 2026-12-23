@@ -26,6 +26,7 @@ export function createActiveFunction({
   directClosures = null,
   exported = false,
   moduleScope = false,
+  writtenElsewhere = null,
   closure = false,
 } = {}) {
   return {
@@ -36,6 +37,7 @@ export function createActiveFunction({
     body,
     exported: !!exported,
     atModuleScope: !!moduleScope,
+    writtenElsewhere,    // the names its code declares that other code writes: the module's, a function's or a closure's writes of them (wat/assemble/start-fn.js); null for a function
     closure: !!closure,  // a closure body's frame (closure-emit.js), entered for its analysis and again for its emission
     freshObjects: null,  // frame-census literal origins; no reset save for direct field writes
 
@@ -165,7 +167,7 @@ export function isInactiveFunction(ctx) {
   // first writer created it, the record is no longer the session frame.
   const unallocated = value => value === null
   return frame.current === null && frame.body === null && frame.exported === false &&
-    frame.atModuleScope === false && frame.closure === false && frame.freshObjects === null && emptyMap(frame.locals) && frame.localReps === null &&
+    frame.atModuleScope === false && frame.writtenElsewhere === null && frame.closure === false && frame.freshObjects === null && emptyMap(frame.locals) && frame.localReps === null &&
     frame.typedElem === null && frame.typedLen === null &&
     frame.lenBoundOf === null &&
     emptyMap(frame.boxed) &&

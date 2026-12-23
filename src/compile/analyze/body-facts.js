@@ -34,7 +34,7 @@
  * @module compile/analyze/body-facts
  */
 import { ctx, getFactStore } from '../../ctx.js'
-import { ASSIGN_OPS, effectiveWriteValue, commaList, collectAssignedNames, collectParamNames, walkAst, some, takeScratchSet, releaseScratchSet, nodeEqual } from '../../ast.js'
+import { ASSIGN_OPS, effectiveWriteValue, commaList, collectParamNames, walkAst, some, takeScratchSet, releaseScratchSet, nodeEqual, T } from '../../ast.js'
 import { withValueOverlay, withTypedElemOverlay } from '../flow-state.js'
 import { makeMapOverlay } from '../map-overlay.js'
 import { VAL, meetRange, updateRep } from '../../reps.js'
@@ -46,7 +46,7 @@ import { ctorFromElemAux, typedElemAux } from '../../../layout.js'
 import {
   findMutations, collectI32SafeIndexVars, collectF64StridedIndexVars, collectCellSums, collectBareEscapes, narrowUint32, narrowWordLocals,
   scanObjectArrayFacts, isFreshArrayCtor, stampLoopCounterRanges, stampCountdowns,
-  scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_STORE, BINDING_USE_OP, BINDING_USE_MISS,
+  scanBindingUses, hasSingleInitializer, isWritten, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_STORE, BINDING_USE_OP, BINDING_USE_MISS,
   invalidateBindingUsesCache, resetMutationNamesCache,
 } from '../analyze-scans.js'
 import { makeTypedTracker, joinReassignedTypedLens } from './trackers.js'
@@ -217,7 +217,7 @@ function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBli
   // retyped decl may feed the next). Initializers processDecl types by
   // their own shape (`>>>`, a typed read) are left as they are.
   if (unsignedLocals.size) {
-    let narrowed = new Set(unsignedLocals), assigned = null   // the names the body writes, gathered once: these walks rewrite nothing
+    let narrowed = new Set(unsignedLocals)
     while (narrowed.size) {
       const next = new Set()
       walkAst(body, { enter: n => {
@@ -229,7 +229,7 @@ function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBli
           const [name, rhs] = [d[1], d[2]]
           if (locals.get(name) !== 'f64' || rhs[0] === '>>>' || rhs[0] === '[]' || unsignedLocals.has(name)) continue
           if (!some(rhs, x => x.some(c => typeof c === 'string' && narrowed.has(c)))) continue
-          if (n[0] === 'let' && (assigned ??= collectAssignedNames(body, new Set())).has(name)) continue
+          if (n[0] === 'let' && isWritten(body, name)) continue
           // a proven SIGNED hull only: a bare uint32 name flowing through (`c ? h : h2`)
           // keeps its magnitude in f64 storage
           const r = intExprRange(rhs)
@@ -244,6 +244,9 @@ function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBli
 
 function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
   const locals = new Map()
+  // (a name of the module's own statements is a global, whose storage the plan gave it: no local of theirs)
+  const hold = ctx.func.atModuleScope ? (name, type) => { if (name.includes(T) || !ctx.scope.globals.has(name)) locals.set(name, type) }
+    : (name, type) => { locals.set(name, type) }
   // A bare `let x` assigned on every path before it is read (summary/definite.js)
   // never holds its declared undefined: its first assignment types it, as an
   // initializer would, and the later ones widen it. Any other bare binding may
@@ -356,12 +359,8 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
   // copy of the loop): one initializer in every declaration and no assignment,
   // so its hull is the initializer's wherever it is read.
   const declInits = new Map()
-  // The names the body writes, gathered once: this walk rewrites nothing.
-  let assigned = null
-  const reassigned = (name) => (assigned ??= collectAssignedNames(body, new Set())).has(name)
-  const singleInitializer = (name) => scanBindingUses(body).get(name)?.[BINDING_USE_DECLS] === 1 && !reassigned(name)
   const sameInitializers = (name) => {
-    if (reassigned(name)) return false
+    if (isWritten(body, name)) return false
     if (!declInits.size) walkAst(body, { enter: n => {
       if (n[0] === '=>') return false
       if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) { const d = n[i]; if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') { let l = declInits.get(d[1]); if (!l) declInits.set(d[1], l = []); l.push(d[2]) } }
@@ -382,7 +381,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     const shr = Array.isArray(rhs) && rhs[0] === '>>>'
     const shrFitsI32 = shr && unsignedShiftFitsI32(rhs[2])
     const wt = (shr && !shrFitsI32) ? 'f64' : exprType(rhs, locals)
-    if (!locals.has(name)) locals.set(name, wt)
+    if (!locals.has(name)) hold(name, wt)
     else if (locals.get(name) === 'i32' && wt === 'f64') locals.set(name, 'f64')
     // Stamp the closed integer hull EARLY (mirrors analyzeValTypes's own later
     // declRange stamping below in this file, same predicate: a never-reassigned
@@ -409,8 +408,8 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     const hull = summary?.hullOf?.(name)
     // (an end at -0 is a value that may be -0, which no integer hull holds)
     if (hull && Number.isInteger(hull[0]) && Number.isInteger(hull[1]) && !Object.is(hull[0], -0) && !Object.is(hull[1], -0))
-      declRange = declRange && !reassigned(name) ? [Math.max(declRange[0], hull[0]), Math.min(declRange[1], hull[1])] : hull
-    if (declRange && Number.isFinite(declRange[0]) && Number.isFinite(declRange[1]) && declRange[0] <= declRange[1] && (hull || singleInitializer(name) || sameInitializers(name)))
+      declRange = declRange && !isWritten(body, name) ? [Math.max(declRange[0], hull[0]), Math.min(declRange[1], hull[1])] : hull
+    if (declRange && Number.isFinite(declRange[0]) && Number.isFinite(declRange[1]) && declRange[0] <= declRange[1] && (hull || hasSingleInitializer(body, name) || sameInitializers(name)))
       updateRep(name, { range: declRange })
 
     // val type (valTypes slice)
@@ -517,11 +516,11 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
       for (let i = 1; i < node.length; i++) {
         const a = node[i]
         // analyzeBody: bare-name decl
-        if (typeof a === 'string') { if (!locals.has(a)) { if (definite.has(a)) pending.add(a); else locals.set(a, 'f64') } continue }
+        if (typeof a === 'string') { if (!locals.has(a)) { if (definite.has(a)) pending.add(a); else hold(a, 'f64') } continue }
         if (!Array.isArray(a) || a[0] !== '=') continue
         // analyzeBody: destructuring decl — set destructured names to f64, walk rhs only
         if (typeof a[1] !== 'string') {
-          for (const n of collectParamNames([a[1]])) if (!locals.has(n)) locals.set(n, 'f64')
+          for (const n of collectParamNames([a[1]])) if (!locals.has(n)) hold(n, 'f64')
           walk(a[2])
           continue
         }
@@ -565,7 +564,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
       markEscape(name)
       markEscapeValue(rhs)
       const wt = exprType(rhs, locals)
-      if (!locals.has(name) && pending.delete(name)) locals.set(name, wt)
+      if (!locals.has(name) && pending.delete(name)) hold(name, wt)
       else if (locals.has(name) && locals.get(name) === 'i32' && wt === 'f64') locals.set(name, 'f64')
       trackVal(name)
       trackTyped(name, rhs)
@@ -618,7 +617,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     walk(body)
     // (a definite name no assignment of this body typed, one a closure assigns or
     // none reads: declared as any other bare binding)
-    for (const a of pending) if (!locals.has(a)) locals.set(a, 'f64')
+    for (const a of pending) if (!locals.has(a)) hold(a, 'f64')
     joinReassignedTypedLens(body, n => typedElems.has(n), n => typedLens?.get(n) ?? ctx.func.typedLen?.get(n) ?? ctx.scope.globalTypedLen?.get(n) ?? null,
       (n, l) => { (typedLens ||= new Map()).set(n, l) })
     // Existing typed-read presence walks collect scalar hulls in the same walk.

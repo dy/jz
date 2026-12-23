@@ -14,8 +14,10 @@ import { DBG_INVARIANTS, assertCtxInvariants } from '../../debug.js'
  */
 
 import { ctx, inc, resolveIncludes, PTR, declGlobal } from '../../ctx.js'
-import { T, walkAst, beginAssignedMemo, endAssignedMemo } from '../../ast.js'
+import { T, walkAst, collectAssignedNames, beginAssignedMemo, endAssignedMemo } from '../../ast.js'
+import { frameRoots } from '../../function.js'
 import { analyzeValTypes, analyzeBody, findMutations } from '../../compile/analyze.js'
+import { closureAssignedNames } from '../../compile/analyze-scans.js'
 import { enterActiveFunction, restoreActiveFunction } from '../../compile/active-function.js'
 import { enterPreparedFunction, functionPlanOf, publishPreparedFunctionPlan, retireFunctionPlan } from '../../compile/function-plan.js'
 import { mintRepresentationPlan, representationProgramHasBigint } from '../../compile/representation-plan.js'
@@ -41,10 +43,14 @@ function analyzeStartForEmit(ast) {
   // that representation call/write edges are keyed by. No expression cloning.
   const body = ctx.module.moduleInits?.length ? ['{}', [';', ...ctx.module.moduleInits, ast]] : ast
   const start = { name: '__start', body }
+  // What a declaration says of a module's name is no fact where a function or a closure writes the name.
+  const writtenElsewhere = closureAssignedNames(body)
+  for (const f of ctx.funcs.list) if (f.body && !f.raw) for (const root of frameRoots(f)) collectAssignedNames(root, writtenElsewhere)
   const previousFrame = enterActiveFunction(ctx, {
     sig: { name: '__start', params: [], results: [] },
     body,
     moduleScope: true,
+    writtenElsewhere,
   })
   try {
     analyzeValTypes(ast)

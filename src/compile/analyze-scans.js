@@ -318,12 +318,16 @@ const boolTest = (op) => {
 export const BINDING_USE_DECLS = 0
 export const BINDING_USE_INIT = 1
 export const BINDING_USE_USES = 2
-/** A binding's initializer can describe its whole lifetime only when it has
- * one declaration and no later write, including writes through closures. The
+/** Whether a name `body` declares may be written after: by the body, by a closure
+ * in it and, the body being the module's own statements, by any function. The
  * writes are the body's memo, as the census is: a body of n declarations asks
  * n times, and a walk of the body each time was quadratic. */
+export const isWritten = (body, name) =>
+  Array.isArray(body) && assignedNames(body).has(name) || !!ctx.func.writtenElsewhere?.has(name)
+/** A binding's initializer can describe its whole lifetime only when it has
+ * one declaration and no later write. */
 export const hasSingleInitializer = (body, name) =>
-  scanBindingUses(body).get(name)?.[BINDING_USE_DECLS] === 1 && !(Array.isArray(body) && assignedNames(body).has(name))
+  scanBindingUses(body).get(name)?.[BINDING_USE_DECLS] === 1 && !isWritten(body, name)
 
 // Self-compile-only: see resetProgramFactsCache (program-facts.js) — a fresh
 // factStore (src/session.js) swaps in a fresh WeakMap each session so a
@@ -1376,7 +1380,7 @@ function dominatingLoopInit(root, loop, name) {
 // A name written inside any closure of `body` can change at any call: the
 // names every outermost closure writes, gathered in one walk for a body the
 // caller does not rewrite while it asks.
-const closureAssignedNames = (body) => {
+export const closureAssignedNames = (body) => {
   const out = new Set()
   const visit = (n) => {
     if (!Array.isArray(n)) return
@@ -1386,14 +1390,11 @@ const closureAssignedNames = (body) => {
   visit(body)
   return out
 }
-// The census's queries of one body that no caller rewrites while it asks:
-// which names a closure writes, and which hold their one initializer for good.
-const bodyQueries = (body) => {
-  let closures = null, assigned = null
-  return {
-    closureWrites: (name) => (closures ??= closureAssignedNames(body)).has(name),
-    singleInitializer: (name) => scanBindingUses(body).get(name)?.[BINDING_USE_DECLS] === 1 && !(assigned ??= collectAssignedNames(body, new Set())).has(name),
-  }
+// Which names a call may write: a closure's writes, and in the module's own
+// statements every function's. Of one body no caller rewrites while it asks.
+const callWrites = (body) => {
+  let closures = null
+  return (name) => (closures ??= closureAssignedNames(body)).has(name) || !!ctx.func.writtenElsewhere?.has(name)
 }
 
 // More writes of `name` in an element counter's test than its read's own step.
@@ -1408,7 +1409,7 @@ const writesBeside = (cond, name) => {
  *  interval proof refines no arm of `||`, so its hull is stamped here. From a
  *  start of at least 1 a prefix step ends at 0; from 0 a postfix one at -1. */
 export function stampCountdowns(body) {
-  const { closureWrites } = bodyQueries(body)
+  const closureWrites = callWrites(body)
   const regions = [body], loops = new Set(['for', 'while', 'do'])
   walkAst(body, { enter: node => {
     if (node[0] === '=>') return false
@@ -1435,7 +1436,7 @@ export function stampCountdowns(body) {
  *  on. Stamped before the body is typed, so its declarations see the bound. */
 export function stampLoopCounterRanges(body) {
   let decls = null
-  const { closureWrites, singleInitializer } = bodyQueries(body)
+  const closureWrites = callWrites(body)
   walkAst(body, { enter: node => {
     if (node[0] === '=>') return false   // a closure's loops are typed with its own body
     if (node[0] !== 'for' || node.length !== 5) return
@@ -1466,7 +1467,7 @@ export function stampLoopCounterRanges(body) {
     if (!own && entry == null) return
     const rangeOf = e => intExprRange(e, n => {
       const binding = scanBindingUses(body).get(n)
-      return singleInitializer(n) ? intExprRange(binding[BINDING_USE_INIT]) : null
+      return hasSingleInitializer(body, n) ? intExprRange(binding[BINDING_USE_INIT]) : null
     })
     if (exit) {
       // From its start the counter only rises, to the element bound at most; the
@@ -1590,7 +1591,7 @@ function stampStoreCursors(body) {
   if (!names.size) return
   // (a landing is the writes of its loop as written, which the walk read where it stands in the body)
   for (const n of landings) if (!loops.has(n.landing)) bad.add(n[1])
-  const { closureWrites } = bodyQueries(body)
+  const closureWrites = callWrites(body)
   const uses = scanBindingUses(body)
   // (a start of a cursor's own value, a loop copy's word declared from it: its hull once stamped, so again till none is new)
   const todo = [...names].filter(name => !bad.has(name) && uses.get(name)?.[BINDING_USE_DECLS] === 1 && !ctx.scope.globals?.has(name) && !closureWrites(name))

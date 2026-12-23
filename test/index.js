@@ -370,6 +370,7 @@ const TESTS = [
   'implicit-code-population',
   'bigint-values-population',
   'rest-population',
+  'module-writes-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',

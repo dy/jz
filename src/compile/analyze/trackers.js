@@ -24,7 +24,8 @@ export const makeTypedTracker = (get, set, del, getLen, setLen, delLen, body) =>
   const resolveName = (n) =>
     get(n) ?? ctx.func.typedElem?.get(n) ?? ctx.scope.globalTypedElem?.get(n) ?? null
   return (name, rhs) => {
-    if (poison?.has(name)) return
+    // (the constructor of a module's name another function writes is the program's fact, globalTypedElem)
+    if (poison?.has(name) || ctx.func.writtenElsewhere?.has(name)) return
     const setOrInvalidate = (c) => {
       if (c === TYPED_CTOR_CONFLICT) return invalidate(name)
       // Module-level alias fact: a `.view` ctor (subarray / buffer-backed) is the ONLY
