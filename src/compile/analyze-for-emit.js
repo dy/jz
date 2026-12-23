@@ -526,6 +526,15 @@ export function analyzeFuncForEmit(func, programFacts) {
       for (const [n, kind] of unbox) {
         const fields = { ptrKind: kind }
         if (kind === VAL.DATE) fields.ptrAux = ctx.schema.ensureDateSid()
+        // An object is boxed again by its layout, which its one initializer gives. A name whose
+        // assignments disagreed answers none by name (module/schema.js idOf), and its first version
+        // keeps the name once they are split (prepare/split-bindings.js). A union's cursor has no one
+        // layout, and is never boxed; any other object without one stays boxed.
+        if (kind === VAL.OBJECT && ctx.schema.idOf(n) == null && !ctx.schema.inlineUnionCursors?.get(ctx.func.current)?.has(n)) {
+          const sid = ctx.func.localReps?.get(n)?.schemaId
+          if (sid == null) continue
+          fields.ptrAux = sid
+        }
         if (kind === VAL.TYPED) {
           // The body's own ctor, else the program summary's (a typed field
           // read through a parameter): recorded so the emitter's raw loads see it.

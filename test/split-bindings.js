@@ -579,3 +579,22 @@ test('split bindings: a body of 8,000 lines of two writes compiles in a time in 
   if (!(s <= 1 / 3)) s = Math.min(s, share())
   ok(s <= 1 / 3, `the analysis took ${(s * 100).toFixed(0)}% of the compile, at most a third`)
 })
+
+test('split bindings: the first version of an object keeps the layout it was made with', () => {
+  // The name's assignments disagree, so it names no layout, and its first version keeps the name: a raw
+  // pointer, boxed again where a value of any layout is read. Another class is declared first (layout 0).
+  const uses = ['JSON.stringify(s)', 'Object.keys(s).join()', 'names(s)', 'String(sum(s))', 'String(s[KEYS[n & 1]])', '("q" in s) + "" + ("a" in s)', 'String(s instanceof B)']
+  const values = { call: ['make(n)', 'next(s)'], instance: ['new B(n, n + 1)', '{ p: 7, q: s.q }'], literal: ['{ p: n, q: n + 1 }', '{ z: 1, p: s.p + 9, q: 4 }'] }
+  for (const [kind, [first, then]] of Object.entries(values)) {
+    const src = `class A { constructor(a) { this.a = a } }
+      class B { constructor(p, q) { this.p = p; this.q = q } }
+      const KEYS = ['p', 'q'], make = (n) => new B(n, n + 1), next = (s) => new B(s.p + 1, s.q)
+      const sum = (o) => o.a !== undefined ? -1 : o.p * 10 + o.q
+      const names = (o) => { let r = ''; for (const k in o) r += k + o[k]; return r }
+      export const other = () => sum(new A(3))
+      ${uses.map((use, i) => `export const f${i} = (n) => { let s = ${first}; let r = ${use}; s = ${then}; for (let i = 0; i < n; i++) { r += ${use}; s = ${then} } return r + s.p }`).join('\n')}`
+    const got = run(src), want = oracle(src)
+    is(got.other(), want.other())
+    uses.forEach((use, i) => { for (const n of [0, 5]) is(got[`f${i}`](n), want[`f${i}`](n), `${kind}, ${use}, ${n}`) })
+  }
+})
