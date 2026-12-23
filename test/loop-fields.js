@@ -5,6 +5,7 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { belowOpt, levels } from './_matrix.js'
 import { oracle, wat, jz } from './util.js'
+import { population, sampled } from './_population.js'
 import { FP_REGISTERS, FP_RESERVE } from '../src/compile/fp-registers.js'
 
 const loopsOf = (text) => {
@@ -218,4 +219,49 @@ test('loop fields: a box grown point by point holds its vectors in locals, as Nu
     // (an undefined test reads the bits: `i64.eq (i64.reinterpret_f64 …) undefined`)
     ok(loops.some(l => !/f64\.(load|store)|i64\.reinterpret_f64/.test(l)), `at ${optimize}: a loop reads the points alone, no field and no undefined test`)
   }
+})
+
+// An array the loop indexes through the object's field (`this.stack[this.sp++] = v`): what the class makes in
+// `a` and `b`, by what a method does with them and with the number beside them.
+const ARRAYS = {
+  numbers: ['[1, 2, 3, 4]', '[5, 6, 7, 8]'], grown: ['[]', '[5]'], doubles: ['new Float64Array(6)', 'new Float64Array(4)'], words: ['new Int32Array(6)', 'new Int32Array(4)'],
+  absent: ['k > 4 ? null : [1, 2, 3, 4]', '[5, 6, 7, 8]'], unset: ['k > 4 ? undefined : [1, 2, 3, 4]', '[5, 6, 7, 8]'],
+}
+const INDEXED = {
+  push: 'for (let j = 0; j < i; j++) o.a[o.n++] = j * 1.5; return o.n',
+  pop: 'let s = 0; o.n = i; for (let j = 0; j < 3; j++) s += o.a[--o.n]; return s',
+  machine: 'o.n = 0; for (let j = 0; j < i * 2; j++) { if (j % 3 === 2) { const v = o.a[--o.n] + o.a[--o.n]; o.a[o.n++] = v } else o.a[o.n++] = j } return o.a[o.n - 1]',
+  swap: 'let s = 0; for (let j = 0; j < i; j++) { const q = o.a; o.a = o.b; o.b = q; o.a[0] = o.a[0] + j; o.n += o.b[0]; s = s * 3 + o.a[0] } return s',
+  other: 'const r = o; let s = 0; for (let j = 0; j < i; j++) { r.a[o.n & 3] = r.a[o.n & 3] + 1; o.n = o.n + r.a[r.n & 3]; s = s * 3 + r.n } return s',
+  two: 'const p = i > 2 ? o : w; for (let j = 0; j < i; j++) { o.a[o.n & 3] = j; p.a[p.n & 3] = p.a[p.n & 3] + o.n; o.n++; p.n += 2 } return p.n * 100 + o.n',
+  half: 'let s = 0; for (let j = 0; j < i; j++) { o.a[o.n + 0.5] = j; o.n++; const v = o.a[o.n - 0.5]; s = s * 3 + (v === undefined ? 7 : v) } return s',
+  count: 'let s = 0; for (let j = 0; j < i; j++) { o.a[o.n] = o.a.length; o.n++; s = s * 3 + o.a.length } return s',
+  cut: 'let s = 0; for (let j = 0; j < i; j++) { if (j === 2) o.b.length = 1; const v = o.b[o.n]; o.n++; s = s * 3 + (v === undefined ? 7 : v) } return s',
+  seek: 'o.n = 0; while (o.n < 9) { if (o.a[o.n] > i) break; o.n++ } return o.n',
+  copy: 'let s = 0; for (let j = 0; j < i; j++) { const q = o.a; q[j] = o.n; o.n += 2; s = s * 3 + o.a[j] } return s',
+  held: 'let s = 0; for (let j = 0; j < i; j++) { if (o.a) { o.a[j] = o.n; o.n++; s += o.a[0] } } return s',
+  replaced: 'for (let j = 0; j < i; j++) { o.a[o.n] = j; o.n++; if (j === 2) o.a = o.b } return o.a[0] + o.n',
+  literal: 'let s = 0; for (let j = 0; j < i; j++) { const v = o.a[0] * 0.5 + o.b[1]; o.a[0] = v; o.n = o.n + v; s = s * 0.5 + o.b[1] } return s',
+}
+const indexed = Object.entries(ARRAYS).flatMap(([of, [a, b]]) => Object.entries(INDEXED).filter(([does]) => does !== 'cut' || of === 'numbers' || of === 'grown').map(([does, body]) => ({
+  name: `${of}, ${does}`,
+  src: `class R { constructor(k) { this.n = 0; this.a = ${a}; this.b = ${b} } m(i, w) { const o = this; ${body} } t(i, w) { ${body.replace('const r = o; ', '').replace(/\br\./g, 'this.').replace('? o : w', '? this : w').replace(/\bo\./g, 'this.')} } all() { let s = 0; if (this.a) for (let j = 0; j < this.a.length; j++) s = s * 0.7 + this.a[j]; for (let j = 0; j < this.b.length; j++) s = s * 0.7 + this.b[j]; return s * 10 + this.n } }
+export const f = (i) => { const x = new R(i), y = new R(1), u = new R(i), r = x.m(i, y), q = u.t(i, y); return [r, q, x.all(), y.all(), u.all()] }`,
+  args: [[0], [1], [3], [4], [6]],
+})))
+
+test(sampled('loop fields: an array indexed through its field, and the number beside it, agree with JS'), () => {
+  population('fields', indexed, { configs: levels(0, 2, true, 'size', 'speed'), own: ['R'], chunk: 16 })
+})
+
+test('loop fields: a stack machine keeps its pointer in a local, its array read once', () => {
+  if (belowOpt(2)) return
+  const src = `class M { constructor() { this.stack = [0, 0, 0, 0, 0, 0, 0, 0]; this.sp = 0 }
+  push(v) { this.stack[this.sp++] = v } pop() { return this.stack[--this.sp] }
+  run(code, x) { this.sp = 0; for (let pc = 0; pc < code.length; pc++) { const op = code[pc]; if (op === 0) this.push(x); else if (op === 1) this.push(this.pop() + this.pop()); else this.push(op) } return this.pop() } }
+const m = new M(), code = [0, 3, 1, 0, 1, 5, 1]
+export let run = (n) => { let s = 0; for (let i = 0; i < n; i++) s += m.run(code, i & 7); return s }`
+  agrees(src, [['run', 0], ['run', 1], ['run', 40]])
+  const inner = loopsOf(wat(src, { optimize: 'speed' })).filter(l => (l.match(/\(loop/g) || []).length === 1 && /__arr_set_num/.test(l))
+  ok(inner.length > 0 && inner.every(l => !/f64\.store\s+offset=\d+/.test(l)), 'no field is stored in the loop that runs the code')
 })

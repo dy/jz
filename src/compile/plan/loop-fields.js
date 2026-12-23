@@ -183,8 +183,8 @@ const numberStore = (st, view) => {
 const censusOf = (loop, view) => {
   const declared = new Set(), written = new Set(), stored = new Set(), bare = new Set()
   const accesses = []               // [node, isWrite, store]: every static field access, a write with its store
-  const elements = new Set()        // receivers of element accesses
-  const slots = []                  // [node, isWrite, value]: every element access at a constant index
+  const elements = new Map()        // receivers of element accesses, a name or a field of one (`this.stack[i]`): each by its key → the expression
+  const slots = []                  // [node, isWrite, value]: every element access of a name at a constant index
   const indexed = new Set()         // receivers read or written at an index the loop computes
   const aliases = new Map()         // `const s = r.q` or `const s = r[0]` in the loop: s → r.q, r[0]
   const elementStores = new Set()   // receivers of the element stores
@@ -223,7 +223,7 @@ const censusOf = (loop, view) => {
       else if (Array.isArray(t) && t[0] === '[]') {
         if (!ELEMENT_KINDS.has(tagOf(core(view.kindOfExpr(t[1]) ?? 0))) && !numberKey(t[2], view)) { open = true; return }
         elementStores.add(t[1])
-        if (slotIndex(t[2]) != null) slots.push([t, true, COUNT_OPS.has(op) ? null : n[2]])
+        if (isName(t[1]) && slotIndex(t[2]) != null) slots.push([t, true, COUNT_OPS.has(op) ? null : n[2]])
       }
       else { open = true; return }
     }
@@ -235,10 +235,11 @@ const censusOf = (loop, view) => {
       return
     }
     if (op === '[]') {
-      if (!isName(n[1])) { open = true; return }
-      elements.add(n[1])
-      if (slotIndex(n[2]) == null) indexed.add(n[1])
-      else if (!(MUTATE_OPS.has(parent?.[0]) && slot === 1)) slots.push([n, false])
+      const named = isName(n[1])
+      if (!named && !(isField(n[1]) && isName(n[1][1]))) { open = true; return }
+      elements.set(named ? n[1] : chainKey(n[1]), n[1])
+      if (named && slotIndex(n[2]) == null) indexed.add(n[1])
+      else if (named && !(MUTATE_OPS.has(parent?.[0]) && slot === 1)) slots.push([n, false])
       if (!ELEMENT_KINDS.has(tagOf(core(view.kindOfExpr(n[1]) ?? 0))) && !numberKey(n[2], view)) computedRead = true
     }
     for (let i = 1; i < n.length; i++) visit(n[i], n, i)
@@ -349,7 +350,7 @@ const planLoop = (loop, view, shared) => {
     slotsOf.set(r, e)
   }
   const ownF64 = (r) => { const k = view.kindOfExpr(r); return tagOf(core(k ?? 0)) === K.TYPED && ctorName(view.typedPayloadCtorOfExpr(r)) === 'Float64Array' && !(paramOf(k) & VIEW_FLAGS) }
-  const apartFrom = (r) => [...elements].every(r2 => {
+  const apartFrom = (r) => [...elements.values()].every(r2 => {
     if (r2 === r) return true
     const k2 = view.kindOfExpr(r2), t2 = tagOf(core(k2 ?? 0))
     return t2 === K.ARRAY || (t2 === K.TYPED && ctorName(view.typedPayloadCtorOfExpr(r2)) != null && ctorName(view.typedPayloadCtorOfExpr(r2)) !== 'Float64Array' && !(paramOf(k2) & VIEW_FLAGS) && !shared())
@@ -377,7 +378,7 @@ const planLoop = (loop, view, shared) => {
     if (!typed) { const cell = view.arrayCellOf(r), group = plain.get(cell); if (group) group.push(el); else plain.set(cell, [el]) }
   }
   for (const [cell, group] of plain) {
-    const others = cell == null || group.length > MAX_DISTINCT || [...elements].some(r2 => !group.some(el => el.recv === r2) && tagIn(r2) === K.ARRAY && view.arrayCellOf(r2) === cell)
+    const others = cell == null || group.length > MAX_DISTINCT || [...elements.values()].some(r2 => !group.some(el => el.recv === r2) && tagIn(r2) === K.ARRAY && view.arrayCellOf(r2) === cell)
     if (others) { for (const el of group) elems.splice(elems.indexOf(el), 1); plain.delete(cell) }
   }
   if (!held.some(f => f.written) && !elems.some(e => e.written.size)) return null
@@ -396,10 +397,14 @@ const planLoop = (loop, view, shared) => {
     else if (mayBeMissing(view.kindOfExpr(r.key))) bases.add(r.key)
   }
   for (const e of elems) if (e.chain) chained(e.chain)
-  for (const r of elements) if (mayBeMissing(view.kindOfExpr(r)) && !elems.some(e => e.recv === r && e.chain)) {
-    if (!steady(r)) return null
-    bases.add(r)
+  for (const r of elements.values()) if (mayBeMissing(view.kindOfExpr(r)) && !elems.some(e => e.recv === r && e.chain)) {
+    const c = isName(r) ? null : chainOf(r)
+    if (c) chained(c)
+    else if (steady(r)) bases.add(r)
+    else return null
   }
+  // (a field whose record the copy reads ahead of the loop is that record's local)
+  for (let i = held.length - 1; i >= 0; i--) if (!held[i].written && !held[i].recv.expr && chains.has(held[i].recv.key + '.' + held[i].p)) held.splice(i, 1)
   const distinct = [...plain.values()].filter(group => group.length > 1)
   return { held, elems, distinct, objects: [...distinctObjects.values()], bases: [...bases], chains: [...chains.values()], aliases, view }
 }
@@ -434,6 +439,8 @@ const substitute = (loop, plan, locals, records) => {
     if (isName(n)) return rename.get(n) ?? n
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return n
     if (isField(n)) {
+      const own = isName(n[1]) ? records.get(chainKey(n)) : null
+      if (own) return own.local
       const rec = recordOf(n[1])
       const local = locals.get((rec ? rec.key : n[1]) + '|' + n[2])
       if (local) return local
