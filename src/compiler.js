@@ -59,6 +59,7 @@ import { normalizeOptions, foldOptions } from './options.js'
 import compile, { tailFacts } from './compile/index.js'
 import { emitter, emissionHooks } from './compile/emit.js'
 import { watrTail } from './optimize/watr-tail.js'
+import { hintBranches } from './optimize/branch-hints.js'
 import { adviseDynamicLoops } from './compile/plan/advise.js'
 import { watrKept } from './optimize/stage-memo.js'
 
@@ -367,6 +368,7 @@ const compilePipeline = (code, opts = {}, jzify) => {
   const optimized = watrTail(module, cfg, { ...facts, time, kept: watrKept(cfg, !!(ctx.transform.phaseEach || ctx.transform.phaseCheckpoint)), keptCheck: DBG_INVARIANTS })
   // The loops of the module as it ships that ask the runtime each round what a value is (compile/plan/advise.js).
   adviseDynamicLoops(optimized)
+  hintBranches(optimized)   // TEMP-PROBE
   // Snapshot the final, optimized module: run hermetic init once, bake its
   // globals/heap, and remove the spent start. With stable function indices the
   // probe's encoded bodies become the final binary; otherwise the baked AST

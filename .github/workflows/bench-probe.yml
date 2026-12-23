@@ -35,6 +35,12 @@ on:
       cpu:
         description: a pattern (grep -E) the runner's processor name must match; a runner of another measures nothing
         default: ''
+      node:
+        description: the Node version the lanes run in
+        default: '24'
+      env:
+        description: the compiler's environment, space-separated NAME=value (a probe's switches)
+        default: ''
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -75,7 +81,15 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.machine.outputs.run
         with:
-          node-version: 24
+          node-version: ${{ inputs.node || '24' }}
+      - name: the probe's switches
+        if: steps.machine.outputs.run
+        env:
+          SET: ${{ inputs.env }}
+        run: |
+          for kv in $SET; do echo "$kv" >> "$GITHUB_ENV"; done
+          node -p "process.version + ' V8 ' + process.versions.v8"
+          node --v8-options | grep -A1 "wasm-branch-hinting" || true
       - run: npm ci --ignore-scripts
         if: steps.machine.outputs.run
       - run: npm rebuild esbuild
