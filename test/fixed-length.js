@@ -364,6 +364,38 @@ test('frozen length: the length is a constant, and a store inside it the element
     }
 })
 
+// The count is of the passes that push, not of the counter's reach: a pass a `break` or a `continue` cuts, a
+// step, a start or an end of several values each make fewer. Counted as many as the bound allows, an element
+// past the end was read out of memory, and the length answered so many.
+const PASSES = {
+  'a break': ['for (let i = 0; i < 6; i++) { if (i > 3) break; s.push(i + 10) }', null],
+  'a continue': ['for (let i = 0; i < 6; i++) { if (i > 3) continue; s.push(i + 10) }', null],
+  'a step of two': ['for (let i = 0; i < 7; i += 2) s.push(i + 10)', 4],
+  'a step of three, to its end': ['for (let i = 1; i <= 7; i += 3) s.push(i)', 3],
+  'a step of a half': ['for (let i = 0; i < 2; i += 0.5) s.push(i)', null],
+  'a start by an outer counter': ['for (let j = 0; j < 3; j++) for (let i = j; i < 3; i++) s.push(i * 10 + j)', null],
+  'an end a function moves': ['let n = 6; const to = (v) => { n = v }; to(4); for (let i = 0; i < n; i++) s.push(i + 10)', null],
+  'one loop in another': ['for (let j = 0; j < 2; j++) for (let i = 0; i < 3; i++) s.push(i * 10 + j)', 6],
+  'the break of a loop inside': ['for (let j = 0; j < 4; j++) { let k = 0; for (let i = 0; i < 9; i++) { if (i > j) break; k += i } s.push(k) }', 4],
+  'a push under that break': ['for (let j = 0; j < 2; j++) { for (let i = 0; i < 9; i++) { if (i > j) break; s.push(i) } s.push(j) }', null],
+  'a continue of the loop outside': ['a: for (let j = 0; j < 4; j++) { for (let i = 0; i < 3; i++) { if (i === j) continue a } s.push(j) }', null],
+  'a break of the loop outside': ['a: for (let j = 0; j < 4; j++) { for (let i = 0; i < 3; i++) { if (i + j === 4) break a } s.push(j) }', null],
+  'a block left': ['for (let i = 0; i < 5; i++) { b: { if (i & 1) break b; s.push(i) } }', null],
+  'a switch': ['for (let i = 0; i < 5; i++) { let v; switch (i % 3) { case 0: v = 1; break; case 1: v = 2; break; default: v = 3 } s.push(v) }', 5],
+  'no pass': ['for (let i = 5; i < 3; i++) s.push(i)', 0],
+}
+test('frozen length: the pushes are as many as the passes that made them', () => {
+  const read = 'export const f = (x) => { let t = s.length + ":" + typeof s[x] + ":" + s[s.length - 1]; for (let i = 0; i < 9; i++) t += " " + s[i]; for (const v of s) t += "/" + v; return t }'
+  for (const [name, [loop, count]] of Object.entries(PASSES)) {
+    is(frozenLen(`const s = []\n${loop}\n${read}`, 's'), count, name)
+    for (const [where, src] of [['in the module', `const s = []\n${loop}\n${read}`], ['in what builds it', `const make = () => { const s = []; ${loop}\nreturn s }\nconst s = make()\n${read}`]])
+      for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+        const { f } = run(src, { optimize }), host = oracle(src).f
+        for (const x of [0, 3, 5]) is(f(x), host(x), `${name}, ${where}, of ${x} at ${optimize}`)
+      }
+  }
+})
+
 // The count is the pushes' own: a store of the module's own statements at or past what the array
 // was constructed with may make it longer by a number no push counts (summary `initStored`). Read
 // by the constructed count, not by what the pushes gave so far: a loop's pushes are counted whole
@@ -483,12 +515,14 @@ const built = [
     ${use}\nexport const f = () => use(make(4))`, 25],
   ['a bound the module holds', `const N = 6\nconst make = () => { const out = []; for (let i = 0; i <= N; i++) out.push(i); return out }
     ${use}\nexport const f = () => use(make())`, 7],
+  ['a stride', `const make = (n) => { const out = []; for (let i = 0; i < n; i += 2) out.push(i); return out }\n${use}\nexport const f = () => use(make(5))`, 3],
+  ['the break of a loop inside', `const make = (n) => { const out = []; for (let i = 0; i < n; i++) { let j = 0; for (; j < 9; j++) if (j > i) break; out.push(j) } return out }\n${use}\nexport const f = () => use(make(5))`, 5],
 ]
 const unbuilt = [
   ['a push under a condition', `const make = (n) => { const out = []; for (let i = 0; i < n; i++) if (i % 2) out.push(i); return out }\n${use}\nexport const f = () => use(make(5))`],
   ['a loop that may leave early', `const make = (n) => { const out = []; for (let i = 0; i < n; i++) { if (i > 2) break; out.push(i) } return out }\n${use}\nexport const f = () => use(make(5))`],
   ['a loop that may skip a push', `const make = (n) => { const out = []; for (let i = 0; i < n; i++) { if (i === 1) continue; out.push(i) } return out }\n${use}\nexport const f = () => use(make(5))`],
-  ['a stride', `const make = (n) => { const out = []; for (let i = 0; i < n; i += 2) out.push(i); return out }\n${use}\nexport const f = () => use(make(5))`],
+  ['a stride of two sizes', `const make = (n, by) => { const out = []; for (let i = 0; i < n; i += by) out.push(i); return out }\n${use}\nexport const f = () => use(make(5, 2)) + use(make(5, 1))`],
   ['calls passing two counts', `const make = (n) => { const out = []; for (let i = 0; i < n; i++) out.push(i); return out }\n${use}\nexport const f = () => use(make(5)) + use(make(6))`],
   ['a count reassigned in the body', `const make = (n) => { const out = []; for (let i = 0; i < n; i++) { out.push(i); n = n - 1 } return out }\n${use}\nexport const f = () => use(make(6))`],
   ['named before it is whole', `let held = null\nconst peek = () => held ? held.length : -1\nconst make = (n) => { const out = []; held = out; for (let i = 0; i < n; i++) out.push(peek()); return out }\n${use}\nexport const f = () => use(make(4))`],

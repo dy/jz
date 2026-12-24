@@ -871,14 +871,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const unknown = new Set()      // cell roots resized in a way no count follows
   const resizedElsewhere = new Set()   // the same but for the pushes of a function building the array (`builds`)
   const initStored = new Set()   // cell roots the module's own statements store to at or past the count they were constructed with
-  const trips = []               // the trip counts of the counted loops being walked
   let countedDepth = 0           // how many of the paths `branch` counts are counted loops
   // An array a function builds: a literal declared `const` among the
   // function's own statements, named by nothing but pushes until the last
   // statement that pushes (`ownBuilds`), each push through that name inside
   // counted loops of an exact trip count and on no other path (`exactTrips`:
-  // a start and an end of one value each, a step of one, no `break`,
-  // `continue` or `return` in the body). Nothing else can see it before it is
+  // a start, an end and a step of one value each, no `break`, `continue`
+  // or `return` that cuts a pass short). Nothing else can see it before it is
   // whole, so wherever it is read, by its builder past the pushes or by
   // another function, it has its literal's count
   // plus the pushes, where nothing else resizes the cell (`resizedElsewhere`:
@@ -1481,13 +1480,21 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const lo = Math.floor(to[0]) + (test[0] === '>' ? 1 : 0)   // (a fractional bound's floor is at most the least integer the test admits)
     return lo <= from[1] && lo >= -Number.MAX_SAFE_INTEGER ? [name, lo, from[1]] : null
   }
-  // The trips a counted loop runs on every entry: -1 where its start or its end
-  // may be several values, it strides, or its body may leave or skip a pass.
+  /** Whether a pass of a loop may end short in `m`, part of its body: a `return`, a `break` or a `continue`.
+   *  One of a loop inside (`inner`) is that loop's own, but for one with a label, which may be any loop's. */
+  const cutsPass = (m, inner) => {
+    if (!Array.isArray(m) || m[0] === '=>') return false
+    if (m[0] === 'return' || (m[0] === 'break' || m[0] === 'continue') && (!inner || m[1] != null)) return true
+    const within = inner || m[0] === 'for' || m[0] === 'while'
+    for (let i = 1; i < m.length; i++) if (cutsPass(m[i], within)) return true
+    return false
+  }
+  // The trips a counted loop runs on every entry, each of them whole: -1 where its start, its end or its
+  // step may be several values, or its body may cut a pass short.
   const exactTrip = (n) => {
-    const c = loopCounter(n), to = c && spanOf(c.test[2])
-    if (!to || c.from[0] !== c.from[1] || to[0] !== to[1] || n[3][0] !== '++') return -1
-    if (some(n[4], m => m[0] === 'break' || m[0] === 'continue' || m[0] === 'return')) return -1
-    return Math.max(0, (c.test[0] === '<' ? to[0] : to[0] + 1) - c.from[0])
+    const c = loopCounter(n), to = c && spanOf(c.test[2]), by = c && (n[3][0] === '++' ? [1, 1] : spanOf(n[3][2], current, true))
+    if (!to || c.from[0] !== c.from[1] || to[0] !== to[1] || by[0] !== by[1] || cutsPass(n[4], false)) return -1
+    return Math.max(0, Math.ceil(((c.test[0] === '<' ? to[0] : to[0] + 1) - c.from[0]) / by[0]))
   }
   /** A loop `for (let i = a; i < x.length; i += c)`, `a` at least 0, whose body leaves
    *  `i` and `x` alone: the counter and the array whose count bounds it. */
@@ -3907,10 +3914,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (t === K.ARRAY) {
       if (name === 'pop' || name === 'shift' || name === 'sort' || name === 'reverse' || name === 'splice' || name === 'copyWithin') invalidateTuple(recv)
       // A push at a module's top level, through a module binding's name, inside
-      // counted loops alone, adds a known number of elements once, at init.
+      // counted loops alone, each of exact trips, adds a known number of elements once, at init.
       if (name === 'push') {
-        const via = node && Array.isArray(node[1]) && typeof node[1][1] === 'string' && atStart() && branch === countedDepth
-          && bindingScope[keyOf(node[1][1]) ?? -1] === MODULE && spreadAt(base, n) === n ? node[1][1] : null
+        const counted = branch === countedDepth && spreadAt(base, n) === n && exactTrips.every(t => t >= 0) ? exactTrips.reduce((p, t) => p * t, n) : -1
+        const via = counted >= 0 && node && Array.isArray(node[1]) && typeof node[1][1] === 'string' && atStart()
+          && bindingScope[keyOf(node[1][1]) ?? -1] === MODULE ? node[1][1] : null
         const c = lenCell(recv)
         // through the name a function builds its array in (`ownBuilds`): counted, or the cell open for the round
         const own = via === null && current !== null && node && Array.isArray(node[1]) && typeof node[1][1] === 'string' ? keyOf(node[1][1]) : null
@@ -3918,15 +3926,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const building = site !== undefined && c >= 0 && cells.has(site) && cell(cells.get(site)) === c
         openLen(recv, 'resized by push', via !== null, building)
         if (building) {
-          const b = builds.get(c), exact = branch === countedDepth && spreadAt(base, n) === n && exactTrips.every(t => t >= 0)
-          if (!exact || b === null || (b && (b.key !== own || b.filled))) builds.set(c, null)
+          const b = builds.get(c)
+          if (counted < 0 || b === null || (b && (b.key !== own || b.filled))) builds.set(c, null)
           else {
-            const count = exactTrips.reduce((p, t) => p * t, n), pushes = b?.pushes ?? new Map(), was = pushes.get(node)
-            if (was !== undefined && was !== count) builds.set(c, null)
-            else { pushes.set(node, count); if (!b) builds.set(c, { key: own, pushes }) }
+            const pushes = b?.pushes ?? new Map(), was = pushes.get(node)
+            if (was !== undefined && was !== counted) builds.set(c, null)
+            else { pushes.set(node, counted); if (!b) builds.set(c, { key: own, pushes }) }
           }
         }
-        if (c >= 0 && via !== null) growAtStart(c, trips.reduce((p, t) => p * t, n), via, node)
+        if (c >= 0 && via !== null) growAtStart(c, counted, via, node)
       } else if (name === 'unshift' || name === 'pop' || name === 'shift' || name === 'splice') openLen(recv, onOpen ? `resized by ${name}` : null)
       if (node && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
       if (name === 'push' || name === 'unshift') { for (let i = 0; i < n; i++) raiseElem(recv, ks[base + i], false, false, false, kspread[base + i] || !node ? null : storedNums(argAt(node[2], i)), kspread[base + i] || !node || !hasTag(ks[base + i], K.TYPED) ? null : typedShapeOf(current ?? MODULE, argAt(node[2], i))); return NUMBER }
@@ -5947,7 +5955,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const mark = rtop, counted = countedLoop(n), bounded = !counted || typeof wordOf(n[2]?.[2]) === 'string' && leastAliasesOf(wordOf(n[2][2])) ? lengthBoundedLoop(n) : null
       const ranged = counted || bounded ? null : boundedCounter(n) ?? descendingCounter(n), appending = appendReceivers(n), counter = appending && loopCounter(n).name
       if (n[2] != null) proves(n[2], true)
-      if (counted) { spans.set(counted[0], [counted[1], counted[2]]); trips.push(Math.max(0, counted[2] - counted[1] + 1)); exactTrips.push(exactTrip(n)); countedDepth++ }
+      if (counted) { spans.set(counted[0], [counted[1], counted[2]]); exactTrips.push(exactTrip(n)); countedDepth++ }
       if (ranged) spans.set(ranged[0], [ranged[1], ranged[2]])
       if (appending) appendCounters.set(counter, appending)
       if (bounded) {
@@ -5957,7 +5965,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (kept.size) lenStable.set(name, kept)
       }
       stmt(n[4])
-      if (counted) { spans.delete(counted[0]); trips.pop(); exactTrips.pop(); countedDepth-- }
+      if (counted) { spans.delete(counted[0]); exactTrips.pop(); countedDepth-- }
       if (ranged) spans.delete(ranged[0])
       if (appending) appendCounters.delete(counter)
       if (bounded) { lenBounds.delete(bounded[0]); if (!counted) spans.delete(bounded[0]); loopBodies.delete(bounded[0]); loopPure.delete(bounded[0]); lenStable.delete(bounded[0]) }
