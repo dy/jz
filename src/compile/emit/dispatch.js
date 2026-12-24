@@ -71,6 +71,8 @@ const SELF_AWARE_OPS = new Set(['u-', '~', '[]', '[', 'postfix', ...BIGINT_JOINT
 // also depends on staying canonical.
 const isHoistTemp = (name) => typeof name === 'string' && name.startsWith(T + 'inl') && name.endsWith('_h')
 
+const SPLIT_BINDING = new RegExp(`${T}s\\d+$`)
+
 /** Stringify a boolean through the shared conversion, preserving a checked
  *  read's missing value. Present booleans select the two interned literals. */
 export const emitBoolStr = (node) =>
@@ -1315,7 +1317,8 @@ export function emitDecl(...inits) {
       // The binding stores the normalized Number, not the initializer's absence.
       ctx.func.localValTypesOverlay?.set(name, NUMBER)
     }
-    const zeroInit = isLit(coerced) && coerced[1] === 0 && !Object.is(coerced[1], -0) && !ctx.func.stack.length
+    // A split binding can reuse the slot of the previous one (optimize/split-slots.js), which may not be zero.
+    const zeroInit = isLit(coerced) && coerced[1] === 0 && !Object.is(coerced[1], -0) && !ctx.func.stack.length && !SPLIT_BINDING.test(name)
     if (!zeroInit || ctx.func.zeroInitSeen?.has(name)) {
       result.push(['local.set', `$${name}`, coerced])
       // A string never written again decodes here, once, where a read of its units asks

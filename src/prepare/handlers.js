@@ -40,7 +40,7 @@ import { liftCalled } from './lift-called.js'
 import { STD_HOST_EXPORTS, STD_PRIMITIVE_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
-import { mintLocal, scanReassignedTopLevel, writtenNames } from './ident-purity.js'
+import { mintLocal, reassignedNames } from './ident-purity.js'
 import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedConstLiterals, invalidateMutatedArray, staticString, staticStringArrayValues, staticStringExpr, stringArrayValues } from './literals.js'
 import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
@@ -849,7 +849,7 @@ const handlers = {
     // Imports bind ahead of the rest of the list, as ES hoists them: a
     // constant aliasing an imported function then pre-binds to the function.
     const isImport = (s) => Array.isArray(s) && (s[0] === 'import' || (s[0] === ',' && Array.isArray(s[1]) && s[1][0] === 'import'))
-    const imports = stmts.filter(isImport).map(prepStatement), rest = stmts.filter(s => !isImport(s))
+    const imports = stmts.filter(isImport).map(prepStatement), rest = stmts.filter(s => !isImport(s)).flatMap(splitCommaAlias)
     preRegisterBuiltinAliases(rest)
     return [';', ...truncateUnreachable([...imports, ...rest.map(prepStatement)].filter(x => x != null).map(dropDeadPostfix).map(foldConstIf).filter(x => x != null))]
   },
@@ -2242,7 +2242,7 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
 function bindingWritten(name) {
   if (prepState.depth === 0) return !!prepState.reassignedTopLevel?.has(name)
   const top = arrowWrites[arrowWrites.length - 1]
-  return (top.names ||= writtenNames(top.body, writtenNames(top.params))).has(name)
+  return (top.names ||= reassignedNames([';', top.params, top.body])).has(name)
 }
 
 /** An alias is a name substitution and holds no value, so only a binding
@@ -2327,7 +2327,7 @@ function registerBuiltinAlias(name, key) {
   // declared beside it, whose body is prepared first, read it before the scan could bind
   // it) keeps its storage: the read stands, and an alias would leave it nothing to read.
   if (prepState.depth === 0 && ctx.scope.early.has(name)) return false
-  if (ctx.funcs.exports[name]) {
+  if (prepState.depth === 0 && ctx.funcs.exports[name]) {
     // A CONSTANT member (Math.PI — an arity-0 value emitter) exported by name
     // needs real storage, not a wrapper function: `Math.max(1, …)` used to
     // synthesize `(a) => math.PI(a)` here, so importers doing arithmetic on PI
@@ -2356,6 +2356,22 @@ function registerBuiltinAlias(name, key) {
     if (scopes.length > 0) scopes[scopes.length - 1].set(name, key)
   }
   return true
+}
+
+/** Minifiers write `mul = (f(), Math.imul)`. Move `f()` to its own statement, so that `mul` can still be an alias. */
+function splitCommaAlias(stmt) {
+  if (!Array.isArray(stmt) || (stmt[0] !== 'let' && stmt[0] !== 'const')) return [stmt]
+  const list = []
+  let split = false
+  for (const decl of stmt.slice(1)) {
+    const seq = Array.isArray(decl) && decl[0] === '=' ? ungroup(decl[2]) : null
+    const last = Array.isArray(seq) && seq[0] === ',' ? ungroup(seq[seq.length - 1]) : null
+    if (Array.isArray(last) && last[0] === '.' && memberRecvMod(last[1]) != null) {
+      split = true
+      list.push(...seq.slice(1, -1).map(e => ['()', e]), [stmt[0], copyLoc(decl, ['=', decl[1], last])])
+    } else list.push([stmt[0], decl])
+  }
+  return split ? list.map(n => copyLoc(stmt, n)) : [stmt]
 }
 
 // jzify hoists top-level `function` declarations to the front of their
@@ -3330,7 +3346,7 @@ function prepareModule(specifier, source) {
   ast = hoistIndexedConstLiterals(ast)
   const savedDepth = prepState.depth; prepState.depth = 0
   const savedReassigned = prepState.reassignedTopLevel
-  prepState.reassignedTopLevel = scanReassignedTopLevel(ast)
+  prepState.reassignedTopLevel = reassignedNames(ast)
   const savedAst = ctx.module.ast
   ctx.module.ast = ast
   const moduleInit = prepStatement(ast)

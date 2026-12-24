@@ -623,6 +623,21 @@ test('destruct: a written function member is called through its value', () => {
   is(f(-4), 4)
 })
 
+test('destruct: another variable with the same name as an alias', () => {
+  const g = 'const g = () => { { let w = 1; n += w } w = Math.max; return n }'
+  for (const optimize of levels(0, 2, 3)) for (const src of [
+    `export let f = (n) => { let w = Math.min; ${g}; return g() + w(7, 9) }`,
+    `let n = 4, w = Math.min; ${g}; export let f = () => g() + w(7, 9)`,
+  ]) is(run(src, { optimize }).f(4), oracle(src).f(4), `${src} at ${optimize}`)
+  const src = `export let f = (n) => {
+      let w = Math.imul
+      const hash = (n) => { let h = 1; for (let i = 0; i < n; i++) h = w(h, 16777619) ^ i; return h }
+      const other = (n) => { let w = 3; w = w + n | 0; return w }
+      return hash(n) + other(n)
+    }`
+  ok(!/call_indirect/.test(compile(src, { wat: true })), 'Math.imul is not called through a pointer')
+})
+
 test('destruct: an alias of an alias resolves through the key, written or not', () => {
   for (const src of [
     `const b = Math.fround\nconst fr = b\nexport let f = (x) => fr(x)`,
@@ -631,6 +646,21 @@ test('destruct: an alias of an alias resolves through the key, written or not', 
     `export let f = (x) => { const b = Math.fround; const fr = b; return fr(x) }`,
   ]) is(jz(src).exports.f(1.1), Math.fround(1.1), src.replace(/\s+/g, ' '))
   is(jz(`const P = Math.PI\nconst Q = P\nexport let f = (x) => Q * x`).exports.f(2), Math.PI * 2, 'a constant through two names')
+})
+
+test('destruct: a builtin after a comma is still an alias', () => {
+  const src = `let log = 0
+    const note = (n) => log = log * 10 + n
+    const make = () => {
+      var a = note(1), mul = (note(2), { x: note(3) }, Math.imul), b = note(4)
+      function hash(n) { let h = a + b; for (let i = 0; i < n; i++) h = mul(h, 16777619) ^ i; return h }
+      return { hash }
+    }
+    const m = make()
+    export let mul = (a, b) => a - b
+    export let f = (n) => m.hash(n) + mul(n, 2) + log`
+  for (const optimize of levels(0, 2, 3, 'size')) is(run(src, { optimize }).f(9), oracle(src).f(9), `at ${optimize}`)
+  ok(!/call_indirect/.test(compile(src, { wat: true })), 'Math.imul is not called through a pointer')
 })
 
 test('destruct: writing a const bound to a builtin member is a compile error', () => {

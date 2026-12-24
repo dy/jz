@@ -9,10 +9,10 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { T } from '../src/ast.js'
 import { splitReassigned } from '../src/prepare/split-bindings.js'
-import { scanReassignedTopLevel, writtenNames } from '../src/prepare/ident-purity.js'
+import { reassignedNames } from '../src/prepare/ident-purity.js'
 import { parse } from '../src/parse.js'
 import { belowOpt, levels, onKernel, ownedLevels } from './_matrix.js'
-import { foldWords, funcWat, oracle, run, wat, compile } from './util.js'
+import { agree, foldWords, funcWat, oracle, run, wat, compile } from './util.js'
 import { parse as probeParse, walk as probeWalk } from '../scripts/wat-probe.mjs'
 import { shareSplitSlots } from '../src/optimize/split-slots.js'
 import encodeWat from 'watr/compile'
@@ -31,16 +31,24 @@ test('binding census: nested lexical frames preserve shadowing and parameter-def
     ['const f=()=>{try{throw 1}catch(a){a=2}};a=3', ['a']],
     ['const f=({x:a},...b)=>{[a,b,c]=[1,2,3]}', ['c']],
     ['const f=()=>{(a)=2;obj.a=3;obj[0]=4}', ['a']],
+    ['let a=1;[a,b]=[2,3];a++', ['a', 'b']],
+    ['const f=()=>{{let a=1;a=2}}', []],
+    ['const f=()=>{{let a=1}a=2}', ['a']],
+    ['const f=()=>{for(let a=0;a<3;a++)b=a}', ['b']],
+    ['const f=()=>{for(let a of b)a=1}', []],
+    ['const f=()=>{for(let a of b);a=2}', ['a']],
+    ['for(a of b);for([c] in d);e in f', ['a', 'c']],
+    ['const f=()=>{let {a,b:[c]}=d;a=c=2}', []],
+    ['{let a=1;a=2}', ['a']],
   ]
   let retained
   for (const [src, expected] of [...inputs, ...inputs.slice(0, 3)]) {
-    const result = scanReassignedTopLevel(parse(src))
+    const result = reassignedNames(parse(src))
     is([...result].sort(), expected, src || 'empty module')
     if (expected.length && !retained) retained = result
     if (retained) is([...retained], ['a'], 'later scans leave prior answers intact')
   }
-  is([...scanReassignedTopLevel(null)], [], 'zero-work scan')
-  is([...writtenNames(parse('let a=1;[a,b]=[2,3];a++'))].sort(), ['a', 'b'], 'unscoped write collector shares target handling')
+  is([...reassignedNames(null)], [], 'zero-work scan')
   const src = `let target=()=>1;
     export function f(mode){
       const local=target=>{const nested=()=>{target=9};nested();return target};
@@ -175,6 +183,13 @@ test('split bindings: a binding of its predecessor\'s type takes its slot', () =
     }
     is(compile(src, { optimize: 'size' }).length, compile(src, { optimize: { level: 'size', splitBindings: false } }).length, `${name}: the bytes of the binding left whole`)
   }
+})
+
+test('split bindings: a name set to zero does not keep its previous value', () => {
+  const src = `const m = new Int32Array(8)
+    const f = (a, n) => { m[1] = a; a = 0; while (n > 0) { a = 3; n-- } return a }
+    export let g = (i, n) => { m[0] = i; return f(m[0], n) }`
+  for (const optimize of ownedLevels(false, 1, 2, 3, 'size')) for (const n of [0, 1]) agree(src, 'g', [40, n], { optimize })
 })
 
 // A chain of bindings each continuing the one before is one slot, found by the slot's last access:

@@ -1,11 +1,11 @@
 /**
  * BindingId renaming and call purity predicates: `mintLocal` (the
- * function-local rename minter), `scanReassignedTopLevel`.
+ * function-local rename minter), `reassignedNames`.
  *
  * @module prepare/ident-purity
  */
 
-import { MUTATE_OPS, T, collectParamNames, extractParams, walkAst } from '../ast.js'
+import { MUTATE_OPS, T, collectParamNames, extractParams } from '../ast.js'
 import { ownerStack, renameSerial } from './state.js'
 
 
@@ -23,7 +23,7 @@ export const mintLocal = (name) => `${name}${T}f${ownerStack[ownerStack.length -
 const addWriteTargets = (n, out, bound) => {
   let t = n[1]
   while (Array.isArray(t) && t[0] === '()' && t.length === 2) t = t[1]
-  if (typeof t === 'string' || n[0] === '=' && isPattern(t)) addPatternNames(t, out, bound)
+  if (typeof t === 'string' || isPattern(t)) addPatternNames(t, out, bound)
 }
 // `['[]', items]` is a pattern; `['[]', obj, index]` is an element, which
 // names no binding.
@@ -39,73 +39,38 @@ const addPatternNames = (p, out, bound) => {
   else if (isPattern(p) || p[0] === ',' || p[0] === ';') for (let i = 1; i < p.length; i++) addPatternNames(p[i], out, bound)
 }
 
-/** Every bare name written anywhere under `node`, nested arrows included (a
- *  closure writes the binding it captures). By spelling, so a write to a
- *  shadowing binding counts too: the answer may say "written" of a binding
- *  nothing writes, never the reverse. A declarator's own `=` binds. */
-export const writtenNames = (node, out = new Set()) => {
-  if (!Array.isArray(node)) return out
-  const op = node[0]
-  if ((op === 'let' || op === 'const' || op === 'var') && node.length >= 2) {
-    for (let i = 1; i < node.length; i++) {
-      const d = node[i]
-      if (Array.isArray(d) && d[0] === '=') writtenNames(d[2], out)
-      else writtenNames(d, out)
-    }
-    return out
-  }
-  if (MUTATE_OPS.has(op)) addWriteTargets(node, out)
-  for (let i = 1; i < node.length; i++) writtenNames(node[i], out)
-  return out
-}
+const DECLS = new Set(['let', 'const', 'var']), SCOPES = new Set([';', '{}', 'for', 'for await', 'catch'])
 
-// Bare-name write targets across a module root, scope-tracked: a write to a
-// same-named LOCAL (arrow param, or a let/const anywhere in the enclosing
-// function body — the function-scope approximation the sibling scans use)
-// does not count. Over-demotion is sound but taxes a lifted function with the
-// closure convention for nothing, so shadowed writes are excluded.
-export const scanReassignedTopLevel = (root) => {
+/** The names a module or a function writes, itself or in its inner functions.
+ *  An inner function can have its own variable with the same name, and writing to that one doesn't count. */
+export const reassignedNames = (root) => {
   const out = new Set()
-  const declaredIn = (body, bound) => {
-    walkAst(body, { enter: n => {
-      if (n[0] === '=>') return false
-      if ((n[0] === 'let' || n[0] === 'const' || n[0] === 'var') && n.length >= 2) {
-        for (let i = 1; i < n.length; i++) {
-          const d = n[i]
-          if (typeof d === 'string') bound.add(d)
-          else if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') bound.add(d[1])
-        }
-      }
-      if (n[0] === 'catch' && typeof n[1] === 'string') bound.add(n[1])
-    } })
-  }
   const walk = (n, bound) => {
     if (!Array.isArray(n)) return
     if (n[0] === '=>') {
-      // defaults run where the parameters are bound, before the body's declarations
       // A lexical frame owns only its declarations. Copying every ancestor's
       // names into both parameter and body sets makes nested scopes quadratic.
       const inner = { names: collectParamNames(extractParams(n[1])), parent: bound }
       walk(n[1], inner)
-      declaredIn(n[2], inner.names)
       walk(n[2], inner)
       return
     }
-    // A declarator's own `=` is the DECLARATION, not a reassignment — descend
-    // only into each declarator's init expression.
-    if ((n[0] === 'let' || n[0] === 'const' || n[0] === 'var') && n.length >= 2) {
-      for (let i = 1; i < n.length; i++) {
-        const d = n[i]
-        if (Array.isArray(d) && d[0] === '=') walk(d[2], bound)
-        else if (Array.isArray(d)) walk(d, bound)
-      }
+    // `let x = 1` declares `x`, it doesn't reassign it.
+    if (DECLS.has(n[0])) {
+      for (const d of n.slice(1)) walk(Array.isArray(d) && d[0] === '=' ? d[2] : d, bound)
       return
     }
     if (MUTATE_OPS.has(n[0])) addWriteTargets(n, out, bound)
+    const head = n[0] === 'for' || n[0] === 'for await' ? n[1] : null
+    if (head && (head[0] === 'of' || head[0] === 'in')) addWriteTargets(head, out, bound)
+    // Outside of inner functions, the declared names are the ones we are looking for.
+    if (bound && SCOPES.has(n[0])) {
+      const names = collectParamNames(n[0] === 'catch' ? [n[1]] : [])
+      for (const c of head ?? n) if (Array.isArray(c) && DECLS.has(c[0])) collectParamNames(c.slice(1), names)
+      bound = { names, parent: bound }
+    }
     for (let i = 1; i < n.length; i++) walk(n[i], bound)
   }
-  // Top-level declarations don't shadow — they ARE the bindings being tested;
-  // a top-level `g = …` after `let g = …` is exactly the reassignment case.
   walk(root, null)
   return out
 }
