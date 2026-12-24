@@ -357,35 +357,29 @@ function checkpointPhase(run) {
 
 /**
  * A loop over items whose work keeps nothing of its own but what it stores into
- * the program (ctx.transform.phaseEach, src/ctx.js eachChecked: the module
- * optimizer's pass over each function, optimize-module.js optimizeFuncs): run
- * as phases (checkpointPhase), each taking items until the heap grew by a
- * budget past the phase's mark, so what an item made and nothing reaches goes
- * before the next phase, where one phase held the garbage of every item to its
- * end. The budget is a quarter of the address space left above the phase's mark,
- * so a phase ends with room for the next and for the walk's scratch, and never
- * under PHASE_MIN, below which a phase keeps its memory in place: a compile far
- * from the end of memory runs the loop as one phase, as before, and pays no walk
- * more (a walk is of all the compile holds: watr's compile ran 1.05× its time
- * where the budget was also half the memory below the mark). The phases'
- * results are the item counts.
+ * the program (ctx.transform.phaseEach, src/ctx.js eachChecked: the plan's
+ * steps, compile/plan/index.js, and the module optimizer's pass over each
+ * function, optimize-module.js optimizeFuncs). Between two items this frame
+ * holds nothing made since the loop began, so there the memory can be compacted
+ * to the loop's own mark: what an item left for a later one, dead since (a
+ * summary taken again, a body a pass rewrote), goes with what it left for none,
+ * where a phase of an item, ended at its own mark, holds the first to the loop's
+ * end. It is, once the heap grew by a budget since the last time: a quarter of
+ * the address space left, so an item begins with room for itself and for the
+ * walk's scratch, and never under PHASE_MIN. A compile far from the end of
+ * memory pays no walk (a walk is of all the compile holds: watr's compile ran
+ * 1.05× its time where the budget was also half the memory below the mark).
  */
 const ADDRESS_SPACE = 4294967296
 function phaseEach(list, each) {
-  let i = 0
-  while (i < list.length) {
-    const from = i
-    i = checkpointPhase(() => {
-      const mark = __heap_mark() >>> 0
-      const budget = Math.max(PHASE_MIN, (ADDRESS_SPACE - mark) / 4)
-      let j = from
-      while (j < list.length) {
-        each(list[j])
-        j++
-        if (__heap_since(mark) >= budget) break
-      }
-      return j
-    })
+  const mark = __heap_mark()
+  let top = mark >>> 0
+  for (let i = 0; i < list.length; i++) {
+    each(list[i])
+    if (i + 1 === list.length || __heap_since(top) < Math.max(PHASE_MIN, (ADDRESS_SPACE - top) / 4)) continue
+    __gc_phase(mark, undefined, [list, each])
+    recordPhase('checkpoint:compacted')
+    top = __heap_mark() >>> 0
   }
 }
 

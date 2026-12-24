@@ -1132,6 +1132,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (const name of cellProps.get(c)?.keys() ?? []) if (canonicalNumeric(name)) return deferNums(null)
     return elemNums[c] === undefined ? NR_NONE : elemNums[c]
   }
+  const rangesOf = (args, scope, env) => args.map(a => numRangeOf(a, scope, env))
   const numsOf = (e, scope, env) => {
     if (typeof e === 'number') return nrPoint(e)
     if (typeof e === 'string') {
@@ -1163,7 +1164,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === '()' && e.length === 3 && typeof e[1] === 'string') {
       const callee = e[1], args = numArgs(e[2])
       if (args.some(a => Array.isArray(a) && a[0] === '...')) return null
-      if (callee.startsWith('math.')) return nrMath(callee.slice(5), args.map(a => numRangeOf(a, scope, env)), powRuntime)
+      if (callee.startsWith('math.')) return nrMath(callee.slice(5), rangesOf(args, scope, env), powRuntime)
       if (funcByName.has(callee) && keyOf(callee, scope ?? MODULE) === null) return inlineNums(callee, args, scope, env)
       return null
     }
@@ -1439,8 +1440,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // the counter is the declaration the test bounds; any other is a binding made once before the
     // loop (`let i = 0, l = data.length`) that writes nothing and runs no code of the program's:
     // `cut = (i = -1)` would move the counter, `cut = (a.length = 0)` the length a name holds
-    const decl = init.find((d, k) => k > 0 && Array.isArray(d) && d[0] === '=' && d[1] === test[1])
-    if (!decl) return null
+    let decl = null
+    for (let k = 1; decl === null && k < init.length; k++) if (Array.isArray(init[k]) && init[k][0] === '=' && init[k][1] === test[1]) decl = init[k]
+    if (decl === null) return null
     for (let k = 1; k < init.length; k++) if (init[k] !== decl && (!Array.isArray(init[k]) || init[k][0] !== '=' || writesIn(init[k][2]) || bodyRunsCode(init[k][2]))) return null
     const name = decl[1], from = spanOf(decl[2], current, true)
     if (!from) return null
@@ -2813,6 +2815,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (tagOf(k) !== K.OBJECT || paramOf(k) === UNKNOWN) return
     for (const sid of shapesOf(paramOf(k))) { const f = promiseSites.get(sid); if (f !== undefined) losingAs('handed to a promise\'s handler', escape, f) }
   }
+  /** The async runtime's function `f` over a call's arguments, the program's value among them, the `at`th, without its identity (opaque). */
+  const bindOpaque = (callee, f, at, base, n) => {
+    const b = sp
+    for (let i = 0; i < n; i++) pushK(i === at ? opaque(ks[base + i]) : ks[base + i], kspread[base + i])
+    bind(callee, paramNamesOf(f), b, n, f.defaults)
+    sp = b
+  }
   const call = (callee, base, n, node = null) => {
     if (typeof callee === 'string') {
       if (callee.startsWith('new.')) {
@@ -2882,12 +2891,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // `__awaited` runs over kinds without identity.
       if (node && (REJECT.test(callee) || DONE.test(callee) || ASYNC_P.test(callee) || ASYNC_RET.test(callee) || AWAIT.test(callee) || COMBINED.test(callee) || AWAITED.test(callee)) && funcByName.has(callee)) {
         const f = funcByName.get(callee)
-        // the runtime's body runs over these arguments, the values among them without their identities (opaque)
-        const bindOpaque = (values) => { const b = sp; for (let i = 0; i < n; i++) pushK(values.includes(i) ? opaque(ks[base + i]) : ks[base + i], kspread[base + i]); bind(callee, paramNamesOf(f), b, n, f.defaults); sp = b }
         let r
         if (AWAIT.test(callee)) {
           // an await's operand: its settled value resumes the machine, typed off the operand (`__awaited`)
-          bindOpaque([0])
+          bindOpaque(callee, f, 0, base, n)
           r = resultAt(callee, base, n, node)
         } else if (COMBINED.test(callee)) {
           // Promise.all fulfills with an array of its inputs' settled values, race and any with one of them
@@ -2899,7 +2906,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         } else if (ASYNC_RET.test(callee)) {
           // what an async function's machine resolves its promise with: the
           // value every promise site the first argument names fulfills with
-          bindOpaque([1])
+          bindOpaque(callee, f, 1, base, n)
           const p = n ? ks[base] : K.NONE, v = awaited(n > 1 ? ks[base + 1] : NULLISH)
           if (tagOf(p) === K.OBJECT && paramOf(p) !== UNKNOWN) for (const sid of shapesOf(paramOf(p))) {
             const fl = promiseSites.get(sid)
@@ -2913,7 +2920,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           if (escaped.has(callee)) escapeArgs(base, n)
           else { const b = sp; for (let i = 0; i < n; i++) pushK(ks[base + i] | UNKNOWN, kspread[base + i]); bind(callee, paramNamesOf(f), b, n, f.defaults); sp = b }
         } else {
-          if (DONE.test(callee)) bindOpaque([0])
+          if (DONE.test(callee)) bindOpaque(callee, f, 0, base, n)
           else bind(callee, paramNamesOf(f), base, n, f.defaults)
           const own = resultAt(callee, base, n, node)
           // an async function that never awaits returns `__p_done(v)`: the promise resolved with v, a thenable adopted
@@ -3643,12 +3650,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return Array.isArray(bound) && bound[0] === '=' && typeof bound[1] === 'string' &&
       stepsStoring(main, target, bound[1], count, true) && stepsStoring(tail, target, null, count, false)
   }
+  const fillsIn = (n, r) => some(n, m => fillsAll(m, r))
   // a list's statement before it is walked: a construction it fills, or what follows does
   const markFilled = (list, i) => {
     const d = countDecl(list[i])
     if (!d) return
     const next = list[i + 1]
-    if (covers(d, list, i) || typeof d[1] === 'string' && d[1].startsWith(SEP + 'site') && Array.isArray(next) && some(next, m => fillsAll(m, d[1]))) filledSites.add(d[2])
+    if (covers(d, list, i) || typeof d[1] === 'string' && d[1].startsWith(SEP + 'site') && Array.isArray(next) && fillsIn(next, d[1])) filledSites.add(d[2])
   }
   const arrayCtor = (node, base, n) => {
     const fresh = !cells.has(node)
@@ -3734,6 +3742,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       else if (Array.isArray(e) && e[0] === '.' && e[1] === name && typeof e[2] === 'string') (at ??= new Array(n))[j] = e[2]
     }
     return at
+  }
+  // The primitives beside a shape answer a member call with their own builtin (a string's
+  // `toUpperCase`), and a typed array with its own (a name it does not answer is a call of
+  // undefined, which throws): `r`, what the shape answers, with theirs.
+  const methodBeside = (r, recv, name, base, n, node) => {
+    for (const tag of PRIMITIVE_TAGS) if (hasTag(recv, tag)) r = merge(r, method(kind(tag), name, base, n, node))
+    if (hasTag(recv, K.TYPED) && tagOf(core(typedMember(name))) !== K.NONE) r = merge(r, method(kind(K.TYPED), name, base, n, node))
+    return r
   }
   const method = (recv, name, base, n, node = null) => {
     const t = tagOf(recv)
@@ -3821,18 +3837,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // closure its shapes hold under the name, as a read of it answers (`member`).
     if (dictOrObject(recv)) {
       const fk = member('.', recv, name)
-      // The primitives beside the shape answer with their own builtin (a string's
-      // `toUpperCase`), and a typed array with its own (a name it does not answer
-      // is a call of undefined, which throws).
-      const beside = (r) => {
-        for (const tag of PRIMITIVE_TAGS) if (hasTag(recv, tag)) r = merge(r, method(kind(tag), name, base, n, node))
-        if (hasTag(recv, K.TYPED) && tagOf(core(typedMember(name))) !== K.NONE) r = merge(r, method(kind(K.TYPED), name, base, n, node))
-        return r
-      }
-      if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) return beside(merge(candidates, callClosure(paramOf(fk), base, n, node, recv)))
+      if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) return methodBeside(merge(candidates, callClosure(paramOf(fk), base, n, node, recv)), recv, name, base, n, node)
       // A typed array's member (`fill`, `subarray`) beside shapes that hold none
       // of the name: called on one of the shapes it throws.
-      if (hasTag(recv, K.TYPED) && tagOf(core(mixedMember(recv, name))) === K.NONE) return beside(candidates)
+      if (hasTag(recv, K.TYPED) && tagOf(core(mixedMember(recv, name))) === K.NONE) return methodBeside(candidates, recv, name, base, n, node)
     }
     // A proven builtin receiver still permits an own data property to shadow
     // its prototype method. The packed summary does not retain per-instance
@@ -4487,6 +4495,70 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!sameCands(post.get(key))) post.set(key, cands.length === 1 ? cands[0] : cands.slice())
   }
   const mixedRead = (key, k) => mixedReadIn(mixed, key, k)
+  /** The element `n` (`recv[idx]`) reads of a receiver of kind `recv`, `cop` the access it continues. */
+  const elementOf = (n, recv, cop) => {
+    const idx = n[2], t = tagOf(recv)
+    if (literalKeyOf(idx) !== null) return member(cop === '?.' ? '?.' : '.', recv, literalKeyOf(idx))
+    // `o[1]` on an object is the property "1"
+    if (t === K.OBJECT && numberName(idx) !== null) return member('.', recv, numberName(idx))
+    const ik = keyExpr(idx, cop)
+    if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
+    if (primArray(recv)) {
+      let k = orAbsent(entryOf(arrayPart(recv), ik))
+      if (hasTag(recv, K.STRING)) k = merge(k, orAbsent(STRING))
+      if (recv & PRIM_BITS & ~bitOf(K.STRING)) k = merge(k, core(ik) === NUMBER ? ABSENT : ANY)
+      return k
+    }
+    if (t === K.TYPED) return ik === K.NONE ? K.NONE : !typedElementKey(idx, ik === NUMBER) ? core(ik) === NUMBER ? orAbsent(merge(typedElemKind(recv), typedPropsOf(recv))) : ANY
+      : typedPresentAt(n) || !runs(current) ? typedElemKind(recv) : orAbsent(typedElemKind(recv))
+    if (t === K.HASH) return orAbsent(elemOf(recv))
+    if (t === K.ARRAY) {
+      // (an array its call is still building reads what the program stored: buildingRead)
+      const own = paramOf(recv) !== UNKNOWN && buildingRead(n[1])
+      if (own) builtReads.add(n); else builtReads.delete(n)
+      const row = paramOf(recv) === UNKNOWN ? null : tuples.get(cell(paramOf(recv)))
+      const i = typeof idx === 'number' ? idx : Array.isArray(idx) && idx[0] == null ? idx[1] : null
+      if (row && Number.isInteger(i) && i >= 0) return row[i] ?? ABSENT
+      // An index the fixed length holds reads an element, never past the end.
+      const span = spanOf(idx, current, true)
+      if (span && span[0] >= 0 && span[1] < fixedLen(recv)) { presentReads.add(n); noteSpan(n, recv); return elemRead(recv, own) }
+      // (or the length the array was built to, for a reader that meets it built)
+      if (span && span[0] >= 0) {
+        const c = lenCell(recv)
+        if (span[1] < steadyAt(c)) { presentReads.add(n); noteSpan(n, recv); return elemRead(recv, own) }
+        if (c >= 0) wanted.add(c)
+      }
+      // So does a counter the loop bounds by the array's own length (`c < inp.length`),
+      // the length fixed or left alone by the loop (lenStable: no call reaches the array, no store to its length).
+      // (a binding reassigned elsewhere still bounds the loop that reads it: the alias of its length survived every assignment before the loop)
+      if (typeof idx === 'string' && typeof n[1] === 'string' && lenBounds.get(idx)?.has(keyOf(n[1])) && (fixedLen(recv) >= 0 && stable(n[1], current ?? MODULE) || lenStable.get(idx)?.has(keyOf(n[1])))) { presentReads.add(n); return elemRead(recv, own) }
+      // (a cell constructed with the count the loop's bound aliases, `state = new Array(n)` read under `i < n`: inside it, where the loop leaves its length alone;
+      // a receiver of no cell has no count: `cell` of an unknown parameter would write past the table)
+      if (typeof idx === 'string' && typeof n[1] === 'string' && loopBodies.has(idx) && celled(recv) && countBounds(cell(paramOf(recv)), idx) && !lengthMayChange(idx, loopBodies.get(idx), n[1])) { presentReads.add(n); return elemRead(recv, own) }
+      presentReads.delete(n); readSpans.delete(n)
+      // (in a function no call has bound yet the read has not run, as its stores have not: a parameter's hull
+      // comes a round after its kind, and "absent" joined before it is for good)
+      return runs(current) ? orAbsent(entryRead(recv, ik, own)) : entryRead(recv, ik, own)
+    }
+    // A string's character, or nothing past its end.
+    if (t === K.STRING) return orAbsent(STRING)
+    // A computed key on a known shape reads one of its slots (a dispatch table's member), or misses.
+    if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(recv))) k = merge(k, merge(keyedSlots(sid), anySideOf(sid))); return orAbsent(k) }
+    if (dictOrObject(recv)) {
+      const c = cell(paramOf(recv))
+      if (cellLostObject.has(c)) { escapeLostFields(ik === NUMBER); return ANY }
+      let k = elemOf(recv)
+      for (const sid of shapesInCell(c)) k = merge(k, merge(keyedSlots(sid), anySideOf(sid)))
+      // a typed array beside them: an element or an own property by a Number key, any member by another
+      if (hasTag(recv, K.TYPED) && ik !== K.NONE) k = merge(k, core(ik) === NUMBER ? merge(typedElemKind(kind(K.TYPED)), typedPropsOf(kind(K.TYPED))) : ANY)
+      // a string beside them: a character by a Number key; by another, a primitive's own prototype may answer
+      if (hasTag(recv, K.STRING)) k = merge(k, STRING)
+      if (recv & PRIM_BITS && ik !== K.NONE && core(ik) !== NUMBER) k = ANY
+      return orAbsent(k)
+    }
+    if (hasTag(recv, K.OBJECT)) escapeLostFields(ik === NUMBER)
+    return ANY
+  }
   /** The kind of an expression, with its effects: calls bind parameters, stores raise slots. */
   const expr = n => selectedExpr(n, 7)
   // Mask zero visits effects without retaining the value. Conditions and
@@ -4589,69 +4661,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       const recv = receiver(n[1]), cop = chainOp(op, n[1])
       if (n.length === 3) noteMissing(n, recv, cop)
-      return optionalResult(cop, recv, (() => {
-      const idx = n[2], t = tagOf(recv)
-      if (literalKeyOf(idx) !== null) return member(cop === '?.' ? '?.' : '.', recv, literalKeyOf(idx))
-      // `o[1]` on an object is the property "1"
-      if (t === K.OBJECT && numberName(idx) !== null) return member('.', recv, numberName(idx))
-      const ik = keyExpr(idx, cop)
-      if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
-      if (primArray(recv)) {
-        let k = orAbsent(entryOf(arrayPart(recv), ik))
-        if (hasTag(recv, K.STRING)) k = merge(k, orAbsent(STRING))
-        if (recv & PRIM_BITS & ~bitOf(K.STRING)) k = merge(k, core(ik) === NUMBER ? ABSENT : ANY)
-        return k
-      }
-      if (t === K.TYPED) return ik === K.NONE ? K.NONE : !typedElementKey(idx, ik === NUMBER) ? core(ik) === NUMBER ? orAbsent(merge(typedElemKind(recv), typedPropsOf(recv))) : ANY
-        : typedPresentAt(n) || !runs(current) ? typedElemKind(recv) : orAbsent(typedElemKind(recv))
-      if (t === K.HASH) return orAbsent(elemOf(recv))
-      if (t === K.ARRAY) {
-        // (an array its call is still building reads what the program stored: buildingRead)
-        const own = paramOf(recv) !== UNKNOWN && buildingRead(n[1])
-        if (own) builtReads.add(n); else builtReads.delete(n)
-        const row = paramOf(recv) === UNKNOWN ? null : tuples.get(cell(paramOf(recv)))
-        const i = typeof idx === 'number' ? idx : Array.isArray(idx) && idx[0] == null ? idx[1] : null
-        if (row && Number.isInteger(i) && i >= 0) return row[i] ?? ABSENT
-        // An index the fixed length holds reads an element, never past the end.
-        const span = spanOf(idx, current, true)
-        if (span && span[0] >= 0 && span[1] < fixedLen(recv)) { presentReads.add(n); noteSpan(n, recv); return elemRead(recv, own) }
-        // (or the length the array was built to, for a reader that meets it built)
-        if (span && span[0] >= 0) {
-          const c = lenCell(recv)
-          if (span[1] < steadyAt(c)) { presentReads.add(n); noteSpan(n, recv); return elemRead(recv, own) }
-          if (c >= 0) wanted.add(c)
-        }
-        // So does a counter the loop bounds by the array's own length (`c < inp.length`),
-        // the length fixed or left alone by the loop (lenStable: no call reaches the array, no store to its length).
-        // (a binding reassigned elsewhere still bounds the loop that reads it: the alias of its length survived every assignment before the loop)
-        if (typeof idx === 'string' && typeof n[1] === 'string' && lenBounds.get(idx)?.has(keyOf(n[1])) && (fixedLen(recv) >= 0 && stable(n[1], current ?? MODULE) || lenStable.get(idx)?.has(keyOf(n[1])))) { presentReads.add(n); return elemRead(recv, own) }
-        // (a cell constructed with the count the loop's bound aliases, `state = new Array(n)` read under `i < n`: inside it, where the loop leaves its length alone;
-        // a receiver of no cell has no count: `cell` of an unknown parameter would write past the table)
-        if (typeof idx === 'string' && typeof n[1] === 'string' && loopBodies.has(idx) && celled(recv) && countBounds(cell(paramOf(recv)), idx) && !lengthMayChange(idx, loopBodies.get(idx), n[1])) { presentReads.add(n); return elemRead(recv, own) }
-        presentReads.delete(n); readSpans.delete(n)
-        // (in a function no call has bound yet the read has not run, as its stores have not: a parameter's hull
-        // comes a round after its kind, and "absent" joined before it is for good)
-        return runs(current) ? orAbsent(entryRead(recv, ik, own)) : entryRead(recv, ik, own)
-      }
-      // A string's character, or nothing past its end.
-      if (t === K.STRING) return orAbsent(STRING)
-      // A computed key on a known shape reads one of its slots (a dispatch table's member), or misses.
-      if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) { let k = K.NONE; for (const sid of shapesOf(paramOf(recv))) k = merge(k, merge(keyedSlots(sid), anySideOf(sid))); return orAbsent(k) }
-      if (dictOrObject(recv)) {
-        const c = cell(paramOf(recv))
-        if (cellLostObject.has(c)) { escapeLostFields(ik === NUMBER); return ANY }
-        let k = elemOf(recv)
-        for (const sid of shapesInCell(c)) k = merge(k, merge(keyedSlots(sid), anySideOf(sid)))
-        // a typed array beside them: an element or an own property by a Number key, any member by another
-        if (hasTag(recv, K.TYPED) && ik !== K.NONE) k = merge(k, core(ik) === NUMBER ? merge(typedElemKind(kind(K.TYPED)), typedPropsOf(kind(K.TYPED))) : ANY)
-        // a string beside them: a character by a Number key; by another, a primitive's own prototype may answer
-        if (hasTag(recv, K.STRING)) k = merge(k, STRING)
-        if (recv & PRIM_BITS && ik !== K.NONE && core(ik) !== NUMBER) k = ANY
-        return orAbsent(k)
-      }
-      if (hasTag(recv, K.OBJECT)) escapeLostFields(ik === NUMBER)
-      return ANY
-      })())
+      return optionalResult(cop, recv, elementOf(n, recv, cop))
     }
     // `o?.[k]`: its key runs only past a receiver that is not nullish
     if (op === '?.[]' && n.length === 3) { expr(n[1]); keyExpr(n[2], '?.'); return ANY }
@@ -5916,6 +5926,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const span = spanOf(idx) ?? (Number.isInteger(i) ? pointRange(i) : null)
     return span !== null && span[0] >= 0 && span[1] < len
   }
+  const keySet = (names) => { const keys = new Set(); for (const name of names) { const key = keyOf(name); if (key !== null) keys.add(key) } return keys }
+  const lengthsKept = (counter, body, arrs) => arrs.filter(a => !lengthMayChange(counter, body, a))
   const stmt = (n) => {
     site = n
     if (n == null) return
@@ -5959,9 +5971,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (ranged) spans.set(ranged[0], [ranged[1], ranged[2]])
       if (appending) appendCounters.set(counter, appending)
       if (bounded) {
-        const [name, arrs, from] = bounded, keys = (as) => new Set(as.map(a => keyOf(a)).filter(k => k !== null))
-        lenBounds.set(name, keys(arrs)); if (!counted) spans.set(name, [from, LENGTH_BOUND]); loopBodies.set(name, n[4]); loopPure.set(name, !bodyRunsCode(n[4]))
-        const kept = keys(arrs.filter(a => !lengthMayChange(name, n[4], a)))
+        const [name, arrs, from] = bounded
+        lenBounds.set(name, keySet(arrs)); if (!counted) spans.set(name, [from, LENGTH_BOUND]); loopBodies.set(name, n[4]); loopPure.set(name, !bodyRunsCode(n[4]))
+        const kept = keySet(lengthsKept(name, n[4], arrs))
         if (kept.size) lenStable.set(name, kept)
       }
       stmt(n[4])
@@ -6607,7 +6619,23 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   const defaultNames = new Map()   // a defaults record → its parameter names, listed once
   const defaultNamesOf = (defaults) => { let l = defaultNames.get(defaults); if (!l) defaultNames.set(defaults, l = Object.keys(defaults)); return l }
-  const reset = () => { pre.clear(); refined.clear(); tested.clear(); tagged.clear(); constNums.clear(); post.clear(); closureAssigned.clear(); constRanges.clear(); constSpans.clear(); lengthAliases.clear(); leastAliases.clear(); branch = 0; flowPath = 0; rtop = 0; pathDepth = 0; loopNotes.length = 0; loopBases.length = 0; flowStack.length = 0; exitStack.length = 0 }
+  // What the walk of one function follows. (A table cleared is made anew, empty as it was: most functions leave
+  // most of these empty, and clearing them all twice a function was a seventh of what a solve allocated.)
+  const reset = () => {
+    if (pre.size) pre.clear()
+    if (refined.size) refined.clear()
+    if (tested.size) tested.clear()
+    if (tagged.size) tagged.clear()
+    if (constNums.size) constNums.clear()
+    if (post.size) post.clear()
+    if (closureAssigned.size) closureAssigned.clear()
+    if (constRanges.size) constRanges.clear()
+    if (constSpans.size) constSpans.clear()
+    if (lengthAliases.size) lengthAliases.clear()
+    if (leastAliases.size) leastAliases.clear()
+    branch = flowPath = rtop = pathDepth = 0
+    loopNotes.length = loopBases.length = flowStack.length = exitStack.length = 0
+  }
   // A loop of the module's own statements (`startLoop`), at its call: the module's walk goes on in it, under the
   // function's names. (What it follows of a binding, a function's walk alone does, ends with it.)
   const walkStart = (f) => {
