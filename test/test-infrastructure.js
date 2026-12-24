@@ -8,7 +8,7 @@ import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_sui
 import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
-import { compareRows, sizeBands, tiersApart } from '../scripts/bench-bytes.mjs'
+import { compareRows, memoryGrown, sizeBands, tiersApart } from '../scripts/bench-bytes.mjs'
 import { runTasks, runOnTree, runBeside, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
@@ -188,6 +188,12 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   is(tiersApart(new Map(Object.entries({ same: { answers: { size: '7', 2: '7', speed: '7' } }, failed: { answers: { size: '7', 2: 'ERR exit 1: boom', speed: '7' } },
     other: { answers: { size: '8', 2: '7', speed: '7' } }, unrun: {} }))),
   ['failed: size answers 7, level 2 ERR exit 1: boom, speed 7', 'other: size answers 8, level 2 7, speed 7'], 'a tier whose run failed, a tier that answers otherwise; not a case that was not run')
+  // the memory a pass wrote against the base's: a quarter more and a megabyte is a line, at either tier
+  const MB = 1 << 20, wrote = o => new Map(Object.entries(o).map(([id, [size, speed]]) => [id, { id, memory: { size, speed } }]))
+  is(memoryGrown(wrote({ kept: [4 * MB, 4 * MB], small: [65536, 65536], large: [40 * MB, 40 * MB], less: [9 * MB, 9 * MB], failed: [] }),
+    wrote({ kept: [4 * MB, 36 * MB], small: [4 * 65536, 65536], large: [48 * MB, 51 * MB], less: [2 * MB, 9 * MB], failed: [MB, 9 * MB], fresh: [90 * MB, 90 * MB] })),
+  ["kept: a pass at speed writes 36.0 MB of memory, the base's 4.0", "large: a pass at speed writes 51.0 MB of memory, the base's 40.0"],
+  'not one that grew by less than either bound, one the base did not run, a new one')
   // the record: one a count of processes, each of a sample. (A leg it lacks is the landing
   // check's own red, "has no recorded budget", and --record writes it: held here as well, a
   // new leg would fail the core leg the record has to pass.)

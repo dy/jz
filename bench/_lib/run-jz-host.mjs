@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { instantiate } from '../../interop.js'
 import { passes } from './passes.js'
+import { touched } from './touched.mjs'
 
 const file = process.argv[2]
 if (!file) { console.error('usage: run-jz-host.mjs <case.wasm>'); process.exit(2) }
@@ -27,11 +28,15 @@ for (const { module: m, name, kind } of WebAssembly.Module.imports(module)) {
   ;(imports[m] ??= {})[name] = () => undefined
 }
 // a pass is a fresh instance of the one compiled module: its code stays, its memory starts over
+let memory = null
 await passes(() => {
-  const { exports } = instantiate(module, { imports })
+  const { exports, instance } = instantiate(module, { imports })
   if (typeof exports.main !== 'function') {
     console.error('wasm has no exported main()')
     process.exit(2)
   }
+  memory = instance.exports.memory
   return exports.main()
 })
+// JZ_BENCH_MEMORY=1: the bytes of memory the last pass wrote (scripts/bench-bytes.mjs)
+if (process.env.JZ_BENCH_MEMORY && memory) console.log(`memory=${touched(memory)}`)

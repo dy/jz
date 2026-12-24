@@ -14,6 +14,9 @@
 // (bench/_lib/run-jz-host.mjs, one pass): the three answer one checksum, or it exits 1. The bench
 // times the speed tier alone, and webaudio's level-2 build ended on an exception no gate ran
 // (land-c90: a dictionary allocated an object, which the speed tier's inliner happened to hide).
+// The memory each pass wrote is held to the base's build of the case, at 'size' and at 'speed': one that
+// writes a quarter more and a megabyte is red. What a build stops releasing executes no operator more
+// and moves no byte that says so (watr's runs once kept 752 KB each, 1.25 to 1.39 of its time on x64).
 //
 //   node scripts/bench-bytes.mjs [--base=<ref>] [--cases=a,b]   the report (--cases: those alone, the base not cached)
 //   node scripts/bench-bytes.mjs --base-rows [--base=<ref>]     the base's hashes into the cache, nothing else
@@ -32,31 +35,33 @@ const only = args.find(a => a.startsWith('--cases='))?.slice(8).split(',')
 
 const cases = dir => readdirSync(join(dir, 'bench')).sort().filter(id => id !== 'jz' && existsSync(join(dir, 'bench', id, `${id}.js`)) && (!only || only.includes(id)))
 
-// (`run`: the tiers each case is also run at, its checksum of one pass in `row.answers`)
+// (each build's one pass: the memory it wrote in `row.memory`; `run`: level 2's too, and each tier's checksum in `row.answers`)
 async function hash(dir, ids, run = false) {
   const { compileJzAt } = await import(pathToFileURL(join(dir, 'bench/_lib/compile.js')))
-  const tmp = run ? mkdtempSync(join(tmpdir(), 'jz-bench-run-')) : null
-  const answer = (w) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'jz-bench-run-'))
+  const answer = (row, level, w) => {
     const file = join(tmp, 'case.wasm')
     writeFileSync(file, w)
-    const r = spawnSync(process.execPath, [join(dir, 'bench/_lib/run-jz-host.mjs'), file], { encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26, env: { ...process.env, JZ_BENCH_PASSES: 'first' } })
-    const line = (r.stdout || '').split('\n').filter(l => l.startsWith('median_us=')).pop()
-    return r.status === 0 && line ? line.match(/checksum=(\S+)/)[1] : `ERR exit ${r.status}: ${(r.stderr || '').trim().split('\n').pop()?.slice(0, 80)}`
+    // (this tree's runner for either build: the base's own may not tell its memory)
+    const r = spawnSync(process.execPath, [join(root, 'bench/_lib/run-jz-host.mjs'), file], { encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26, env: { ...process.env, JZ_BENCH_PASSES: 'first', JZ_BENCH_MEMORY: '1' } })
+    const lines = (r.stdout || '').split('\n'), line = lines.filter(l => l.startsWith('median_us=')).pop()
+    if (r.status === 0 && line) row.memory[level] = +(lines.filter(l => l.startsWith('memory=')).pop()?.slice(7) ?? 0)
+    if (run) row.answers[level] = r.status === 0 && line ? line.match(/checksum=(\S+)/)[1] : `ERR exit ${r.status}: ${(r.stderr || '').trim().split('\n').pop()?.slice(0, 80)}`
   }
   for (const id of ids) {
-    const row = { id }, c = { id, js: join(dir, 'bench', id, `${id}.js`) }
+    const row = { id, memory: {} }, c = { id, js: join(dir, 'bench', id, `${id}.js`) }
     if (run) row.answers = {}
     for (const level of ['size', 'speed']) {
       try {
         const w = compileJzAt(c, { level })
         row[level] = `${w.length}:${createHash('sha1').update(w).digest('hex').slice(0, 12)}`
-        if (run) row.answers[level] = answer(w)
+        answer(row, level, w)
       } catch (e) { row[level] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
     }
-    if (run) try { row.answers[2] = answer(compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
+    if (run) try { answer(row, 2, compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
     console.log(JSON.stringify(row))
   }
-  if (tmp) rmSync(tmp, { recursive: true, force: true })
+  rmSync(tmp, { recursive: true, force: true })
 }
 
 // Every case of `dir`, over JZ_TEST_JOBS worker processes: a Map of id to row.
@@ -81,7 +86,7 @@ const git = (...a) => {
 const baseRef = () => args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
 // The base commit's rows: from the cache, else hashed in a copy of its tree.
 async function baseRows(ref) {
-  const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-bytes-${sha}.jsonl`)
+  const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-rows-${sha}.jsonl`)
   if (existsSync(cache) && !only) return { sha, cached: true, rows: new Map(readFileSync(cache, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(r => [r.id, r])) }
   // (at its real path: bench/_lib/compile.js swaps the bench library into a case's module graph by its own real
   // path and the graph holds each file by the path it was entered through, so under a linked path, as the
@@ -145,6 +150,17 @@ export function tiersApart(here) {
   return lines
 }
 
+/** The cases whose pass wrote a quarter more memory than the base's build of them, and a megabyte
+ *  (`row.memory`: a tier to the bytes one pass wrote), a line each; a build that did not run is none. */
+export function memoryGrown(base, here) {
+  const lines = [], MB = 1 << 20
+  for (const [id, row] of here) for (const level of ['size', 'speed']) {
+    const was = base.get(id)?.memory?.[level], now = row.memory?.[level]
+    if (was != null && now > was * 1.25 && now > was + MB) lines.push(`${id}: a pass at ${level} writes ${(now / MB).toFixed(1)} MB of memory, the base's ${(was / MB).toFixed(1)}`)
+  }
+  return lines
+}
+
 if (args[0] === '--hash' || args[0] === '--hash-run') await hash(args[1], args.slice(2), args[0] === '--hash-run')
 else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--base-rows')) {
   const ref = baseRef(), t0 = performance.now()
@@ -168,10 +184,11 @@ else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--
     held = `; ${[...here.keys()].filter(id => as.get(id) > 0).length} cases against AssemblyScript's size, ${past.length} not smaller or past a band`
   }
   console.log(`bench bytes against ${sha.slice(0, 9)} (${ref}): ${here.size} cases, moved ${moved}, ${broken} no longer compiling; size ${sum.size[0]} -> ${sum.size[1]} (${sum.size[1] - sum.size[0]}), speed ${sum.speed[0]} -> ${sum.speed[1]} (${sum.speed[1] - sum.speed[0]}); ${Math.round((performance.now() - t0) / 1000)} s${held}`)
-  const apart = tiersApart(here)
-  console.log(`  ${here.size} cases run at size, level 2 and speed: ${apart.length} with tiers apart`)
+  const apart = tiersApart(here), grown = memoryGrown(base, here)
+  console.log(`  ${here.size} cases run at size, level 2 and speed: ${apart.length} with tiers apart, ${grown.length} in more memory than the base's`)
   for (const l of lines) console.log(`  ${l}`)
   for (const l of past) console.log(`  ${l}`)
   for (const l of apart) console.log(`  ${l}`)
-  process.exitCode = broken || past.length || apart.length ? 1 : 0
+  for (const l of grown) console.log(`  ${l}`)
+  process.exitCode = broken || past.length || apart.length || grown.length ? 1 : 0
 }

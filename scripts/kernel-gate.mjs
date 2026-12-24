@@ -95,6 +95,7 @@ if (flag('--worker')) {
   if (!kernelPath) usage('--worker needs --kernel')
   const { instantiate } = await import('../interop.js')
   const { readMarks } = await import('./kernel-marks.mjs')
+  const { touched } = await import('../bench/_lib/touched.mjs')
   const { resolveSelfCompileBuild } = await import('./build-profile.mjs')
   const { resolveModuleGraph } = await import('../src/resolve.js')
   // the internal entry: the gate's levels are the numeric ones
@@ -111,21 +112,11 @@ if (flag('--worker')) {
   }
   const heap = (k) => k.instance.exports.__jz_heap.value >>> 0
   const memBytes = (k) => k.instance.exports.memory.buffer.byteLength
-  // The bytes the compile wrote, by 64 KiB page: the heap a bump allocator never
-  // frees below its high-water mark, the park lane, the compaction's scratch.
-  // A page released by a rewind holds its fill of ones; a page never written
-  // reads zero. The phase records hold the heap as a phase ends, not within
-  // it, and the memory's size reads 4 GiB once a park reserved the lane: this
-  // is the high-water a compile reached, what the address space must hold.
-  const touchedBytes = (k) => {
-    const words = new BigUint64Array(k.instance.exports.memory.buffer), page = 8192
-    let pages = 0
-    for (let p = 0; p < words.length; p += page) {
-      const end = Math.min(p + page, words.length)
-      for (let i = p; i < end; i++) if (words[i] !== 0n) { pages++; break }
-    }
-    return pages * 65536
-  }
+  // The bytes the compile wrote (bench/_lib/touched.mjs): the heap's high-water
+  // mark, the park lane, the compaction's scratch. The phase records hold the
+  // heap as a phase ends, not within it, and the memory's size reads 4 GiB once
+  // a park reserved the lane: this is what the address space must hold.
+  const touchedBytes = (k) => touched(k.instance.exports.memory)
   const optJSON = (k, optimize) => k.memory.String(JSON.stringify(typeof optimize === 'number' ? { level: optimize } : optimize))
   // One compile through a kernel: the bytes copied out at once, validated, with the
   // diagnostics after it (after a trap or a thrown error too) and the failure phase.
