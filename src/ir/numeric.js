@@ -228,18 +228,11 @@ export const asPtrOffset = (n, ptrKind) => {
 
 /** Coerce emitted IR to a target WASM param type ('i32' | 'i64' | 'f64'). */
 
-// i32 target: toI32 (not asI32) — same reasoning as writeVar's i32-local
-// coercion: a strict superset of the `|0` wrap
-// contract that ALSO tries narrowI32's ring recovery first. Covers BOTH of
-// asParamType's consumers safely: call-ARGUMENT coercion (target is the
-// callee's own i32-typed param cell — a consistent-wrap "storage" write,
-// exactly like a local assignment) and RETURN coercion (target is the
-// caller-observed function result — but `t==='i32'` there is only ever
-// reached once narrowI32Results has ALREADY strictly proven the return
-// tail's own magnitude fits, via the identical exprType(strict) proof
-// tryI32Arith consults — so the value toI32 recovers here is faithful by
-// construction, never an unproven wrap escaping bare).
-export const asParamType = (n, t) => t === 'i32' ? toI32(n) : t === 'i64' ? asI64(n) : t === 'v128' ? n : asF64(n)
+// i32 target: a word (not asI32), as writeVar's i32 local. An argument and a result
+// are words by one of two proofs: every value given is one (the call-site lattice,
+// narrowI32Results), and the conversion is of what the ring recovers; or every read
+// takes the word alone (compile/narrow/words.js), and it is the reads' own.
+export const asParamType = (n, t, stored) => t === 'i32' ? toWord(n, stored) : t === 'i64' ? asI64(n) : t === 'v128' ? n : asF64(n)
 
 // Sound upper bound on the value of a masking expr (`&` / `>>>`), so a product
 // against it can be proven < 2^53 and narrow to i32.mul instead of the guarded f64
@@ -809,6 +802,10 @@ export const toInt32 = n => {
   }
   return typed(['call', '$__to_int32', n], 'i32')
 }
+
+/** The word of a binding, a parameter or a result held as one: the conversion its reads would
+ *  make, `| 0`'s or, where one is an integer element's store (`stored`), that store's. */
+export const toWord = (n, stored) => stored ? toInt32(n) : toI32(n)
 
 /** Extract i64 from BigInt-as-f64. */
 export const asI64 = n => {

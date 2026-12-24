@@ -1333,8 +1333,8 @@ test('compound-assign on an index-back-propagated local no longer wraps on a lat
 // SAFE-CONTROL structural pin (companion to the fix above): a canonical
 // index-use loop whose counter has NO unresolved bare escape (every use is
 // either the array index itself, the comparison that governs it, or a
-// ToInt32-rooted op) must KEEP i32 local storage — collectBareEscapes must
-// not over-disqualify the hot `for(i=0;i<n;i++) a[i]` shape (perf-ratchet's
+// ToInt32-rooted op) must KEEP i32 local storage: the scan of its reads
+// (compile/number-reads.js) must not over-disqualify the hot `for(i=0;i<n;i++) a[i]` shape (perf-ratchet's
 // hottest class) chasing this fix. Two arms: (1) a plain index-feeder with
 // no escape at all (mirrors test/perf.js's transitively-narrowed nest); (2)
 // an accumulator whose OWN per-iteration op is ToInt32-rooted (`|0`), so
@@ -1442,7 +1442,7 @@ test('bare-escape scan: Math.imul multi-arg list passes idx-mode through its com
 // `inferModuleIntGlobals` — the module-global f64→i32 narrowing fixpoint — shared
 // the EXACT same one-way-storage-commitment flaw as the two local mechanisms
 // fixed above, in a THIRD file/mechanism (a different AST-walk shape, so not
-// reachable via the local collectBareEscapes call sites without duplicating the
+// reachable via the local scan's call sites without duplicating the
 // scanner). Live at HEAD before the fix: `let counter=4; export let
 // bump=()=>{counter*=100000; return counter}` called repeatedly returned `400000,
 // 1345294336, -1827012608`; JS gives `400000, 40000000000, 4000000000000000`

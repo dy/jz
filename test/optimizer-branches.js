@@ -608,18 +608,18 @@ test('guard tables: a dispatch past LEN keeps its table', () => {
   const J = (n, f, sep) => Array.from({ length: n }, (_, i) => f(i)).join(sep)
   const loop = (k, idx = `i % ${k}`) => `\nexport let f = (n) => { let a = 1; for (let i = 0; i < n; i++) a = step(${idx}, a); return a }`
   const arm = i => `(a * ${(i % 5) + 1} + ${i}) % 65521`
+  // (the loop stands twice, a copy for an integer counter and one for any number, and
+  // the switch takes a table in each: its key is a word in both)
   const cases = [
-    ['a switch of 100 returns', `function step(op, a) { switch (op) { ${J(100, i => `case ${i}: return ${arm(i)};`, ' ')} } return a }` + loop(100), 1],
-    ['a switch of 100 breaks and a default', `function step(op, a) { switch (op) { ${J(100, i => `case ${i}: a = ${arm(i)}; break;`, ' ')} default: a = 0 } return a }` + loop(101), 1],
-    ['an else-if of 100 returns', `function step(op, a) { ${J(100, i => `if (op === ${i}) return ${arm(i)}`, '\n else ')}\n return a }` + loop(100), 1],
-    ['an else-if of 100 assignments', `function step(op, a) { ${J(100, i => `if (op === ${i}) a = ${arm(i)}`, '\n else ')}\n else a = 7\n return a }` + loop(103), 1],
-    ['a ?: chain of 100 returned', `function step(op, a) { return ${J(100, i => `op === ${i} ? ${arm(i)} :`, ' ')} a }` + loop(100), 1],
-    ['keys with holes', `function step(op, a) { switch (op) { ${J(100, i => `case ${i + (i >> 1)}: return ${arm(i)};`, ' ')} } return a + 1 }` + loop(150), 1],
-    ['negative keys', `function step(op, a) { switch (op) { ${J(100, i => `case ${i - 50}: return ${arm(i)};`, ' ')} } return a }` + loop(100, 'i % 100 - 50'), 1],
+    ['a switch of 100 returns', `function step(op, a) { switch (op) { ${J(100, i => `case ${i}: return ${arm(i)};`, ' ')} } return a }` + loop(100), 2],
+    ['a switch of 100 breaks and a default', `function step(op, a) { switch (op) { ${J(100, i => `case ${i}: a = ${arm(i)}; break;`, ' ')} default: a = 0 } return a }` + loop(101), 2],
+    ['an else-if of 100 returns', `function step(op, a) { ${J(100, i => `if (op === ${i}) return ${arm(i)}`, '\n else ')}\n return a }` + loop(100), 2],
+    ['an else-if of 100 assignments', `function step(op, a) { ${J(100, i => `if (op === ${i}) a = ${arm(i)}`, '\n else ')}\n else a = 7\n return a }` + loop(103), 2],
+    ['a ?: chain of 100 returned', `function step(op, a) { return ${J(100, i => `op === ${i} ? ${arm(i)} :`, ' ')} a }` + loop(100), 2],
+    ['keys with holes', `function step(op, a) { switch (op) { ${J(100, i => `case ${i + (i >> 1)}: return ${arm(i)};`, ' ')} } return a + 1 }` + loop(150), 2],
+    ['negative keys', `function step(op, a) { switch (op) { ${J(100, i => `case ${i - 50}: return ${arm(i)};`, ' ')} } return a }` + loop(100, 'i % 100 - 50'), 2],
     ['keys too sparse for a table', `function step(op, a) { switch (op) { ${J(100, i => `case ${i * 7}: return ${arm(i)};`, ' ')} } return a + 1 }` + loop(700), 0],
-    // (the loop stands twice, a copy for an integer counter and one for any number:
-    // the inner switch takes a table in each, the outer in the first, as on main)
-    ['a switch in a case of another', `function step(op, a) { switch (op) { ${J(70, i => i === 3 ? `case 3: switch (a & 127) { ${J(80, j => `case ${j}: return ${arm(j)} + 1;`, ' ')} } return 9;` : `case ${i}: return ${arm(i)};`, ' ')} } return a }` + loop(70), 3],
+    ['a switch in a case of another', `function step(op, a) { switch (op) { ${J(70, i => i === 3 ? `case 3: switch (a & 127) { ${J(80, j => `case ${j}: return ${arm(j)} + 1;`, ' ')} } return 9;` : `case ${i}: return ${arm(i)};`, ' ')} } return a }` + loop(70), 4],
   ]
   for (const optimize of [true, 'speed']) for (const [name, src, tables] of cases) {
     const w = compile(src, { optimize, wat: true })

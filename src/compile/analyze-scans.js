@@ -7,14 +7,13 @@ import { ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, commaList, effectiveWriteValue, AC
 import { ctx, getFactStore } from '../ctx.js'
 import {
   staticObjectProps, staticArrayElems, staticIndexKey, staticValue, intExprRange, NO_VALUE,
-  constIntExpr, counterInit, guardCounterName, elementCounter, forCounterBounds, typedCtorRawOf,
+  counterInit, guardCounterName, elementCounter, forCounterBounds,
   unitStep, unitIncVar, counterMove, storeCounterTop, arrayKindOf, ARRAY_LENGTH_TOP,
 } from '../static.js'
 import { exprType } from '../type.js'
 import { K, NUMBER, tagOf, hasTag, typedElemKind } from '../summary/kind.js'
 import { collectStepRange } from '../type/interval-proof.js'
 import { repOf, updateRep } from '../reps.js'
-import { typedElemAux } from '../../layout.js'
 
 export function findFreeVars(node, bound, free, scope) {
   if (node == null) return
@@ -235,12 +234,6 @@ export const BINDING_USE_STORE = 1 // BARE RHS only: initializer/discarded assig
 // comparison answers undefined and zero alike, the step runs only where a
 // test excluded both (checked integer reads, analyze/body-facts.js).
 export const BINDING_USE_MISS = 8
-// An assignment read as a number (`r = (p = x) + 1`, `return (p = x)`,
-// `A[p = x]`): a read of the number assigned, whatever its target keeps of it.
-// Not one whose value a statement discards or a word operator takes.
-export const BINDING_USE_READ = 9
-const READ_WRITE = [USE.REASSIGN]
-READ_WRITE[BINDING_USE_READ] = true
 const SIMPLE_USE = Array.from({ length: 15 }, (_, kind) => [kind])
 // The interned records below are read-only and hold primitives alone, so
 // equal ones are shared as well: a member read or write is one record per
@@ -406,16 +399,14 @@ function collectBindingUses(body, trackNames, bindingUses) {
   // child (let-rhs, assign-rhs, call/index args, closure body, …) must route
   // through here or its use goes unrecorded (a latent miscompile: the binding
   // looks unused and an optimization fires unsoundly).
-  // `unread`: nothing reads the child's value as a number (a statement
-  // discards it, a word operator takes its word).
-  const val = (child, inClosure, discarded = false, unread = discarded) => {
+  const val = (child, inClosure, discarded = false) => {
     if (typeof child === 'string') use(child, inClosure ? USE.CAPTURE : USE.BARE)
-    else walk(child, inClosure, discarded, unread)
+    else walk(child, inClosure, discarded)
   }
 
   // Classify the target of an assignment-like node (`=`, compound, `++`, `--`).
-  const assignTarget = (t, compound, read = false) => {
-    if (typeof t === 'string') { use(t, USE.REASSIGN, read ? READ_WRITE : undefined); return }
+  const assignTarget = (t, compound) => {
+    if (typeof t === 'string') { use(t, USE.REASSIGN); return }
     if (!Array.isArray(t)) return
     const o = t[0]
     if (o === '.' && typeof t[1] === 'string') {
@@ -431,7 +422,7 @@ function collectBindingUses(body, trackNames, bindingUses) {
     walk(t)                                     // some other LHS shape — generic
   }
 
-  function walk(node, inClosure, discarded = false, unread = discarded) {
+  function walk(node, inClosure, discarded = false) {
     if (!Array.isArray(node)) return
     const op = node[0]
     if (typeof op !== 'string') return          // literal node `[null, value]`
@@ -474,17 +465,12 @@ function collectBindingUses(body, trackNames, bindingUses) {
       underGuards(node[2], () => { val(node[3], false, true); val(node[4], false, true) })
       return
     }
-    // (a sequence nothing reads: `i++, p = x` in a loop's step. One that is read may be an argument list.)
-    if (op === ',' && unread) {
-      for (let i = 1; i < node.length; i++) val(node[i], false, false, true)
-      return
-    }
 
     // === precise classification (outside any closure) ===
     if (ASSIGN_OPS.has(op)) {
       if (guardedStep(node[1], (op === '+=' || op === '-=') && isNumLit(node[2]))) { use(node[1], USE.REASSIGN, GUARDED_STEP); return }
       const rhs = node[2], name = node[1]
-      assignTarget(node[1], op !== '=', op === '=' && !unread)
+      assignTarget(node[1], op !== '=')
       if (op === '=' && discarded && typeof node[2] === 'string' && (typeof node[1] === 'string' || node[1]?.[0] === '[]')) {
         use(node[2], USE.BARE, [USE.BARE, node[1]])
       } else val(node[2])
@@ -554,7 +540,7 @@ function collectBindingUses(body, trackNames, bindingUses) {
       for (let i = 1; i < node.length; i++) {
         const c = node[i]
         if (typeof c === 'string') use(c, USE.WORD)
-        else walk(c, false, false, true)
+        else walk(c)
       }
       return
     }
@@ -587,14 +573,13 @@ function collectBindingUses(body, trackNames, bindingUses) {
       if (typeof c === 'string') use(c, USE.BOOL_TEST, boolTest(op))
       else walk(c)
       // the first arm (then, the loop body, the true value) runs where the test held
-      // (a conditional's arm is read as the conditional is)
-      underGuards(c, () => val(node[2], false, op !== '?:', op !== '?:' || unread))
-      for (let i = 3; i < node.length; i++) val(node[i], false, op !== '?:', op !== '?:' || unread)
+      underGuards(c, () => val(node[2], false, op !== '?:'))
+      for (let i = 3; i < node.length; i++) val(node[i], false, op !== '?:')
       return
     }
     if (op === '&&' && node.length === 3) {
       val(node[1])
-      underGuards(node[1], () => val(node[2], false, false, unread))
+      underGuards(node[1], () => val(node[2]))
       return
     }
 
@@ -1100,65 +1085,25 @@ export function uint32Cells(body, names) {
 }
 
 /**
- * Narrow word locals to i32: a number every read of which re-applies ToInt32 or
- * ToUint32. Those conversions are idempotent (ECMA-262 7.1.6, 7.1.7) and agree
- * on the low word, so the word taken at the write is the word each read would
- * have taken from the number, whatever was written: an integer past 2^31 (a
+ * Narrow word locals to i32: a number no read of which takes it as one (`reads`:
+ * compile/number-reads.js), so the word taken at the write is the word each read
+ * would have taken from the number, whatever was written: an integer past 2^31 (a
  * hash seeded `2166136261`, stepped by Math.imul and `^`), a fraction, NaN.
  * narrowUint32 proves its locals by their WRITES and lets every read see the
  * magnitude; this proves them by their READS and needs no fact about a write
  * but its kind (`isNumber`: a string or an object converts by its own rules,
- * once per read).
- *
- * A read qualifies as a bitwise operand, a Math.imul/clz32 argument, the
- * implicit read of a bitwise compound assignment, or the value stored to an
- * integer element of modular width (`wordStore`), or a copy into another such
- * local. Copy chains and cycles share the proof; a rejected destination rejects
- * every name flowing into it. Anything that observes the
- * number keeps the f64: a return, a comparison, a truthiness test, an index
- * (`a[2 ** 32]` is no element), an arithmetic step, a float or clamped store, a
- * capture. One declaration only: a name declared twice is two bindings.
+ * once per read). A local no closure names (its cell keeps the number), declared
+ * once: a name declared twice is two bindings.
  */
-const WORD_ASSIGN_OPS = new Set(['=', '&=', '|=', '^=', '<<=', '>>=', '>>>='])
-const WORD_FNS = new Set(['math.imul', 'math.clz32'])
-export function narrowWordLocals(body, locals, isNumber, wordStore) {
-  let words = null, copies = null
+export function narrowWordLocals(body, locals, isNumber, reads) {
+  let words = null
   for (const [name, s] of scanBindingUses(body)) {
-    const type = locals.get(name)
+    const type = locals.get(name), uses = s[BINDING_USE_USES]
     if ((type !== 'f64' && type !== 'i32') || s[BINDING_USE_DECLS] !== 1 || s[BINDING_USE_INIT] === undefined || !isNumber(name)) continue
-    let reads = 0
-    for (const u of s[BINDING_USE_USES]) {
-      const k = u[BINDING_USE_KIND]
-      // (an assignment read as a number reads the number, which the word is not)
-      if (k === USE.REASSIGN) { if (u[BINDING_USE_READ] === true) { reads = 0; break } continue }
-      if (k === USE.BARE && typeof u[BINDING_USE_STORE] === 'string') {
-        const target = u[BINDING_USE_STORE]
-        let sources = copies?.get(target)
-        if (!sources) (copies ||= new Map()).set(target, sources = [])
-        sources.push(name)
-        reads++
-        continue
-      }
-      if (k !== USE.WORD && !(k === USE.CALL_ARG && WORD_FNS.has(u[BINDING_USE_CALLEE])) && !wordStore(u)) { reads = 0; break }
-      reads++
-    }
-    if (reads) (words ||= new Set()).add(name)
+    if (reads().has(name) || !uses.some(u => u[BINDING_USE_KIND] !== USE.REASSIGN) || uses.some(u => u[BINDING_USE_KIND] === USE.CAPTURE)) continue
+    ;(words ||= new Set()).add(name)
   }
   if (!words) return EMPTY_SCAN_SET
-  // The census records a write without its operator: a step or an arithmetic
-  // compound reads the number it advances.
-  walkAst(body, { enter: n => {
-    if (n[0] === '=>') return false
-    if (typeof n[1] === 'string' && MUTATE_OPS.has(n[0]) && !WORD_ASSIGN_OPS.has(n[0])) words.delete(n[1])
-  } })
-  if (copies) {
-    const pending = []
-    for (const target of copies.keys()) if (!words.has(target)) pending.push(target)
-    while (pending.length) {
-      const sources = copies.get(pending.pop())
-      if (sources) for (const source of sources) if (words.delete(source)) pending.push(source)
-    }
-  }
   for (const name of words) {
     locals.set(name, 'i32')
     // A hull of the numbers written is no hull of their words.
@@ -1173,166 +1118,10 @@ export function narrowWordLocals(body, locals, isNumber, wordStore) {
 // keys, and wrapping such a key can turn a missing read into an in-bounds one.
 const AFFINE_INDEX_OPS = new Set(['+', '-', '*', '<<', 'u-'])
 
-// Word operators consume truncated operands; comparisons consume the original
-// numeric magnitude. The walk distinguishes these two roots below.
-const ESCAPE_SAFE_ROOT_OPS = new Set(['&', '|', '^', '~', '<<', '>>', '>>>', '<', '>', '<=', '>=', '==', '!=', '===', '!=='])
-
-// Copies propagate their destination's demand. Arithmetic also reads the
-// original Number: rounding beyond 2^53 changes even its eventual low word.
-const ESCAPE_EDGE_OPS = new Set(['=', '+=', '-=', '*='])
-
-// Compound-assignment sugar for a ToInt32-rooted binary op — `x ^= y` is
-// exactly `x = x ^ y` (JS ToInt32-coerces both operands identically either
-// way), the SAME root-op exemption ESCAPE_SAFE_ROOT_OPS already grants the
-// expanded binary form (`x ^ y` walks both operands in 'idx' mode, never
-// blaming either). Without this exemption these ops fall through to the
-// generic value-mode walker (they're not affine, not `[]`, not a math-fn
-// call, not in ESCAPE_EDGE_OPS), which walks BOTH node[1] (the target, a
-// bare string) AND node[2] in 'value' mode — misreading the compound-
-// assign's implicit self-read of the target as a bare escape and blaming it
-// (`x ^= x << 7` in a sieve/PRNG-style bitwise kernel: `x` never compared,
-// so blamed on every such statement, disqualifying an otherwise textbook
-// ESCAPE_SAFE_ROOT_OPS var from i32 storage). Target skipped here
-// for the identical reason ESCAPE_EDGE_OPS skips its target: a compound
-// assign's self-read never independently reveals unsoundness (any true
-// divergence needs a DIFFERENT, unguarded bare read elsewhere in the body,
-// which the whole-body scan already catches). RHS gets 'idx' tolerance
-// (behaviorally identical to 'edge' in this walk — see the mode checks
-// below — chosen for the closer semantic match to the binary form).
-const ESCAPE_ROOT_EDGE_OPS = new Set(['^=', '|=', '&=', '<<=', '>>=', '>>>='])
-
-const escapeInRangeI32 = (node) => {
+/** Whether what `node` holds is a signed word: a read of it as a number reads its word. */
+export const inRangeI32 = (node) => {
   const r = intExprRange(node)
   return r != null && r[0] >= -2147483648 && r[1] <= 2147483647
-}
-
-// Math.imul/Math.clz32: JS ToInt32-coerces every argument before computing
-// (spec-defined, unconditionally — same "wrap IS the semantics" contract as
-// the bitwise operators; the table's word rule for them, summary/num-range.js
-// nrMath). Math.floor/ceil/round/trunc are
-// deliberately EXCLUDED — those need the argument's ACTUAL magnitude
-// (floor(NaN) is NaN, not 0), so a wrapped-i32 read there is NOT safe.
-const INT_MATH_FNS_I32 = new Set(['imul', 'clz32'])
-const mathFnName = (callee) =>
-  typeof callee === 'string' && callee.startsWith('math.') ? callee.slice(5)
-    : Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Math' ? callee[2] : null
-
-/** Names whose observed value needs its original Number magnitude. Integer
- *  storage is safe only with a closed i32 hull or when every use applies a
- *  word conversion. Comparisons observe magnitude too: being compared never
- *  proves a counter cannot overflow. Definition edges carry this demand back
- *  to their arithmetic sources; a closure's reads are among the body's. */
-export function collectBareEscapes(body) {
-  return bareEscapeScan(body, null).escaped()
-}
-
-/** One scan per body keeps definition edges scoped; observed module globals
- *  carry their magnitude demand across bodies. Explicitly wide globals cannot
- *  borrow a same-named local's range from the current overlay. */
-export function collectGlobalBareEscapes(bodies, isGlobal, wide) {
-  const scans = bodies.map(body => bareEscapeScan(body, wide))
-  const out = new Set(), queue = []
-  const take = (names) => { for (const name of names) if (isGlobal(name) && !out.has(name)) { out.add(name); queue.push(name) } }
-  for (const scan of scans) take(scan.escaped())
-  for (let i = 0; i < queue.length; i++) for (const scan of scans) take(scan.blame(queue[i]))
-  return out
-}
-
-function bareEscapeScan(body, wide) {
-  let escaped = null
-  const edges = new Map(), queue = []
-  let collecting = true, drained = 0
-  const edge = (name, rhs) => {
-    if (!collecting) return
-    if (!edges.has(name)) edges.set(name, [])
-    edges.get(name).push(rhs)
-  }
-  const escape = name => {
-    if (escaped?.has(name)) return
-    if (!wide?.has(name) && escapeInRangeI32(name)) return
-    ;(escaped ||= new Set()).add(name)
-    queue.push(name)
-  }
-  const walk = (node, mode) => {   // mode: 'idx' | 'cmp' | 'edge' | 'value' | 'stmt'
-    // A closed binding hull can prove a bare use safe even under an operator
-    // the range query cannot model, such as division. Otherwise value uses
-    // propagate back through definitions; word conversions stop that demand.
-    if (typeof node === 'string') { if (mode === 'value' || mode === 'cmp') escape(node); return }
-    if (!Array.isArray(node)) return
-    const op = node[0]
-    // (a closure's reads are reads of what it captures, whenever it runs)
-    if (op === '=>') { walk(node[2], isBlockBody(node[2]) ? 'stmt' : 'value'); return }
-    if (op === ';' || ((op === '{}' || op === ',') && mode === 'stmt')) {
-      for (let i = 1; i < node.length; i++) walk(node[i], 'stmt')
-      return
-    }
-    if (op === 'if') { walk(node[1], 'value'); walk(node[2], 'stmt'); walk(node[3], 'stmt'); return }
-    if (op === 'for') { walk(node[1], 'stmt'); walk(node[2], 'value'); walk(node[3], 'stmt'); walk(node[4], 'stmt'); return }
-    if (op === 'while') { walk(node[1], 'value'); walk(node[2], 'stmt'); return }
-    if (op === 'postfix') { walk(node[1], mode); return }
-    if ((op === '++' || op === '--') && typeof node[1] === 'string') {
-      escape(node[1])
-      return
-    }
-    if (op === '[]' && !isLiteralStr(node[2])) { walk(node[1], 'value'); walk(node[2], 'value'); return }
-    if (op === '=' && mode === 'stmt' && Array.isArray(node[1]) && node[1][0] === '[]' && typeof node[1][1] === 'string'
-        && constIntExpr(node[1][2]) != null) {
-      const target = node[1], aux = typedElemAux(typedCtorRawOf(target[1]))
-      if (aux != null && (aux & 7) <= 5 && !(aux & (32 | 64))) {
-        walk(target[1], 'value'); walk(target[2], 'idx'); walk(node[2], 'idx'); return
-      }
-    }
-    if (op === '?:' && mode !== 'value') {
-      walk(node[1], 'value'); walk(node[2], mode); walk(node[3], mode); return
-    }
-    if (ESCAPE_SAFE_ROOT_OPS.has(op)) {
-      const sink = COMPARE_OPS.has(op) ? 'cmp' : 'idx'
-      for (let i = 1; i < node.length; i++) walk(node[i], sink)
-      return
-    }
-    if (op === '()' && INT_MATH_FNS_I32.has(mathFnName(node[1]))) { walk(node[2], 'idx'); return }
-    if (op === 'let' || op === 'const') {
-      for (let i = 1; i < node.length; i++) {
-        const d = node[i]
-        if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') { edge(d[1], d[2]); walk(d[2], 'edge') }
-        else walk(d, mode)
-      }
-      return
-    }
-    if (ESCAPE_EDGE_OPS.has(op) && typeof node[1] === 'string') {
-      edge(node[1], node[2])
-      // (an assignment's value is the number assigned, which the word kept of it is not: `a = b = k + 1`)
-      if (op !== '=' || mode === 'value' || mode === 'cmp') escape(node[1])
-      walk(node[2], op !== '=' ? 'value' : mode === 'stmt' ? 'edge' : mode)
-      return
-    }
-    if (ESCAPE_ROOT_EDGE_OPS.has(op) && typeof node[1] === 'string') { walk(node[2], 'idx'); return }
-    if ((mode === 'idx' || mode === 'cmp' || mode === 'edge') && (op === ',' || AFFINE_INDEX_OPS.has(op))) {
-      for (let i = 1; i < node.length; i++) walk(node[i], op === ',' ? mode : 'value')
-      return
-    }
-    // Fell out of an idx/edge-affine chain (or already in 'value' mode). A
-    // bounded result excuses no operand: `a % 7` and `a < 0 ? 1 : 0` read a's
-    // whole number, not its word.
-    for (let i = 1; i < node.length; i++) walk(node[i], 'value')
-  }
-  // A value copied through locals still escapes from each arithmetic source.
-  const drain = () => { for (; drained < queue.length; drained++) for (const rhs of edges.get(queue[drained]) || []) walk(rhs, 'value') }
-  walk(body, 'stmt')
-  collecting = false
-  drain()
-  return {
-    escaped: () => escaped || EMPTY_SCAN_SET,
-    // Blame `name` from outside this body; the names that newly escape here.
-    blame: (name) => {
-      if (!edges.has(name) || escaped?.has(name)) return EMPTY_SCAN_SET
-      const from = queue.length
-      ;(escaped ||= new Set()).add(name)
-      queue.push(name)
-      drain()
-      return queue.slice(from + 1)
-    },
-  }
 }
 
 /** Whether `root` writes `name` outside the subtrees in `exclude`: a
@@ -1611,7 +1400,7 @@ export function collectI32SafeIndexVars(body, locals) {
   let safe
   const add = node => {
     if (typeof node === 'string') {
-      if (!escapeInRangeI32(node)) return
+      if (!inRangeI32(node)) return
       ;(safe ||= new Set()).add(node)
       if (locals.get(node) === 'f64' && !ctx.func.boxed?.has(node)) locals.set(node, 'i32')
     } else if (Array.isArray(node) && AFFINE_INDEX_OPS.has(node[0]))

@@ -18,7 +18,7 @@ import { numberCarrierIR } from './sentinels.js'
 import { numericOnlyNames } from '../compile/analyze-scans.js'
 import { NUMBER } from '../summary/kind.js'
 import { temp, tempI32 } from './locals.js'
-import { asF64, asI32, toI32 } from './numeric.js'
+import { asF64, asI32, toWord } from './numeric.js'
 import { markCell } from './mem-alias.js'
 
 export function usesDynProps(vt) {
@@ -288,11 +288,11 @@ export function writeVar(name, valIR, void_, source) {
   if (isGlobal(name)) {
     // Scalar globals are f64 by default, but integer-global inference (plan/scope.js)
     // narrows purpose-focused counters/sizes to i32 — coerce the write to match.
-    // toI32, as a local's gate below: a binding held as a word because every read of
+    // toWord, as a local's gate below: a binding held as a word because every read of
     // it converts holds what the read would have made of the value, 0 for +Infinity;
     // asI32 takes an infinity for -1.
     const gt = ctx.scope.globalTypes.get(name) || 'f64'
-    const v = gt === 'i32' ? toI32(valIR) : asF64(valIR)
+    const v = gt === 'i32' ? toWord(valIR, repOfGlobal(name)?.stored) : asF64(valIR)
     if (void_) return typed(['block', ['global.set', dollar(name), v]], 'void')
     const t = gt === 'i32' ? tempI32() : temp()
     return typed(['block', ['result', gt],
@@ -315,7 +315,8 @@ export function writeVar(name, valIR, void_, source) {
   // asF64 into a local the wasm signature declares i32 — a validation-
   // failing local.set type clash (the narrow.js comment's "generic f64
   // assign path").
-  const t = ctx.func.locals.get(name) || ctx.func.current?.params?.find(p => p.name === name)?.type || 'f64'
+  const local = ctx.func.locals.get(name), param = local ? null : ctx.func.current?.params?.find(p => p.name === name)
+  const t = local || param?.type || 'f64'
   const ptrKind = repOf(name)?.ptrKind
   let coerced
   if (ptrKind != null) {
@@ -325,7 +326,7 @@ export function writeVar(name, valIR, void_, source) {
       ? valIR
       : typed(['i32.wrap_i64', ['i64.reinterpret_f64', asF64(valIR)]], 'i32')
   } else {
-    // i32 target: toI32 (not asI32) — a strict superset (same `|0`/ToInt32
+    // i32 target: toWord (not asI32) — a strict superset (same `|0`/ToInt32
     // wrap contract, ir.js docstrings) that ALSO tries narrowI32's ring-
     // arithmetic recovery first. Needed because
     // tryI32Arith (emit.js) requires a magnitude proof before admitting
@@ -336,7 +337,7 @@ export function writeVar(name, valIR, void_, source) {
     // need tryI32Arith's admission at all: narrowI32's own (looser, ring-safe
     // under 2^53) recovery already re-narrows the resulting f64.add here,
     // right at the one assignment site that's provably safe to wrap.
-    coerced = t === 'v128' ? valIR : t === 'f64' ? asF64(valIR) : toI32(valIR)
+    coerced = t === 'v128' ? valIR : t === 'f64' ? asF64(valIR) : toWord(valIR, repOf(name)?.stored || param?.word === 2)
   }
   if (t === 'f64' && numericStorage(name)) {
     if (!void_) {

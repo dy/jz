@@ -47,7 +47,7 @@ export function emitResult(expr) {
   if (tagged && (ctx.func.boxedResult || val !== VAL.NUMBER || ctx.func.valResultMayBeUndefined)) ir = numberCarrierIR(expr, ir)
   if (pk != null) return asPtrOffset(ir, pk)
   if (mixed) return ir
-  return boxes ? carrierF64Narrow(expr, ir, 'return') : asParamType(ir, ty)
+  return boxes ? carrierF64Narrow(expr, ir, 'return') : asParamType(ir, ty, ctx.func.current?.word === 2)
 }
 
 const BIGINT_THROWING_OPS = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', 'u+',

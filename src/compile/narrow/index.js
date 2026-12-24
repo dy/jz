@@ -37,6 +37,7 @@ import { proveElementBounds } from './element-bounds.js'
 import { jsstringEnabled, applyJsstringBoundaryCarrier } from './jsstring-carrier.js'
 import { isExported } from '../func-exports.js'
 import { inferIntegralParams } from './int-params.js'
+import { narrowWords } from './words.js'
 
 const NO_PRESENT_READS = new Set()
 
@@ -133,6 +134,7 @@ export default function narrowSignatures(programFacts, ast) {
   }
   seedParamKinds(paramReps, addressTaken)
   seedResultKinds()
+  narrowWords(ast, callSites, addressTaken)
   const funcsWithNarrowableResult = narrowableFuncs(addressTaken)
 
   // Per-caller analysis is stable across fixpoint iterations — precompute once.

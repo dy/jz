@@ -44,7 +44,7 @@ import { K, tagOf, paramOf, hasTag, valOf, core, UNKNOWN } from '../../summary/i
 import { definitelyAssigned } from '../../summary/definite.js'
 import { ctorFromElemAux, typedElemAux } from '../../../layout.js'
 import {
-  findMutations, collectI32SafeIndexVars, collectF64StridedIndexVars, collectCellSums, collectBareEscapes, narrowUint32, narrowWordLocals,
+  findMutations, collectI32SafeIndexVars, collectF64StridedIndexVars, collectCellSums, inRangeI32, narrowUint32, narrowWordLocals,
   scanObjectArrayFacts, isFreshArrayCtor, stampLoopCounterRanges, stampCountdowns,
   scanBindingUses, hasSingleInitializer, isWritten, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_STORE, BINDING_USE_OP, BINDING_USE_MISS,
   invalidateBindingUsesCache, resetMutationNamesCache,
@@ -55,6 +55,7 @@ import { typedElementKey } from '../../typed-provenance.js'
 import { isPresentNumber, boolTagged } from '../../kind.js'
 import { scanIntervalIdx, functionLens, paramEntry, invalidateIntervalProof } from '../../type/interval-proof.js'
 import { nrSpan, nrWord } from '../../summary/num-range.js'
+import { collectNumberReads, resultName, ANY_NUMBER, WHOLE, INT32 } from '../number-reads.js'
 import { idxKey, scanBoundedArrIdx } from '../../type/canonical-bounds.js'
 
 // Stage 2 slice 3a: a plain Map, NOT a WeakMap. Lifecycle is explicit — one
@@ -207,9 +208,19 @@ function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBli
   const unsignedLocals = narrowUint32(body, locals, e => e[0] === '[]' &&
     typeof e[1] === 'string' && (typedElemAux(typedStorageNameCtor(ctx, e[1], locals)) & 7) === 5 && presentNodes.has(e))
   for (const nm of unsignedLocals) updateRep(nm, { unsigned: true })
+  let reads = null
+  const readNumbers = () => {
+    if (reads === null) {
+      const { numbers, missing, stored } = bodyNumberReads(body, locals, lifetimes)
+      for (const name of stored) if (locals.has(name) && !numbers.has(name)) updateRep(name, { stored: true })
+      for (const name of missing) numbers.add(name)
+      reads = numbers
+    }
+    return reads
+  }
   const wordLocals = ctx.transform.optimize?.wordLocals
-    ? narrowWordLocals(body, locals, nm => valTypes.get(nm) === VAL.NUMBER, wordStoreOf(body, locals)) : EMPTY_BODY_FACT_SET
-  widenLocalTypes(body, locals, valTypes, presentNodes, unsignedLocals, wordLocals, lifetimes, missBlind)
+    ? narrowWordLocals(body, locals, nm => valTypes.get(nm) === VAL.NUMBER, readNumbers) : EMPTY_BODY_FACT_SET
+  widenLocalTypes(body, locals, valTypes, presentNodes, unsignedLocals, wordLocals, lifetimes, missBlind, readNumbers)
   // A narrowing above retypes a never-reassigned decl whose initializer
   // reads the narrowed name (`const np = 20 + t % 101` over `const t = s
   // >>> 0`): the first pass typed it f64 through t's provisional f64. Re-
@@ -733,6 +744,38 @@ function sigFingerprint(sig) {
   return s + '|' + sig.results.join(',') + '|' + (sig.ptrKind ?? '') + '.' + (sig.ptrAux ?? '') + '.' + (sig.unsignedResult ?? '')
 }
 
+/** The names some read of the body takes as a number (compile/number-reads.js), the slots it passes
+ *  them through being what the signatures and the module's variables are now: a parameter or a result
+ *  its reader takes by its word (narrow/words.js), a word every write of which is one. */
+function bodyNumberReads(body, locals, lifetimes) {
+  const isGlobalWord = (name) => !locals.has(name) && ctx.scope.globals.get(name)?.type === 'i32' && ctx.scope.globalReps?.get(name)?.ptrKind == null
+  // (a query may read another function's body under this frame: a return is the body's own)
+  const sig = ctx.func.current, own = sig?.word && ctx.funcs.list.some(f => f.sig === sig && f.body === body) ? sig.word : null
+  // (a word some call answers: an int32, or an unsigned word)
+  const answers = new Map()
+  return collectNumberReads([{ body, view: ctx.summary?.at(body), own }], {
+    paramKey: (callee, k) => ctx.funcs.map.get(callee)?.sig?.params[k]?.word ?? null,
+    resultKey: (callee) => {
+      const func = ctx.funcs.map.get(callee), sig = func?.sig
+      if (sig?.results.length !== 1 || sig.results[0] !== 'i32' || sig.ptrKind != null) return null
+      const key = resultName(callee)
+      answers.set(key, sig.unsignedResult || func.valResult === VAL.BOOL ? WHOLE : INT32)
+      return key
+    },
+    typedCtorOf: (name) => typedStorageNameCtor(ctx, name, locals),
+    // (a hull says nothing of -0, which its word is not)
+    excused: (name) => isGlobalWord(name) || nrWord(lifetimes?.get(name)),
+    known: (name) => {
+      if (answers.has(name)) return answers.get(name)
+      const span = nrSpan(lifetimes?.get(name)), p = sig?.params.find(p => p.name === name)
+      if (span !== null && span[0] > -4294967296 && span[1] < 4294967296) return WHOLE
+      // (a word parameter's reads were asked over the program: what rests on it reads as its word does)
+      return p ? p.word ? INT32 : p.holds ?? ANY_NUMBER : locals.has(name) ? undefined : ANY_NUMBER
+    },
+    outside: (name) => !locals.has(name) && !sig?.params.some(p => p.name === name),
+  })
+}
+
 /**
  * Post-walk wasm-type widening over `locals`, in place — analyzeBody stage 2.
  *
@@ -741,7 +784,7 @@ function sigFingerprint(sig) {
  * one decision: a local stays a word where the interval proof finds every
  * value it holds over its lifetime one (`lifetimes`, its binding values), or
  * where it holds integers of any size and every read of it re-applies
- * ToInt32 (no bare escape); it is a Number otherwise.
+ * ToInt32 (none takes it as a number); it is a Number otherwise.
  */
 const WIDEN_CMP_OPS = new Set(['<', '>', '<=', '>=', '==', '!='])
 /** A use that is the value stored, its result discarded, to an integer element
@@ -770,7 +813,7 @@ function missBlindReads(body, locals) {
   }
   return out ?? EMPTY_BODY_FACT_SET
 }
-function widenLocalTypes(body, locals, valTypes, readPresent, unsignedLocals, wordLocals, lifetimes, missBlind) {
+function widenLocalTypes(body, locals, valTypes, readPresent, unsignedLocals, wordLocals, lifetimes, missBlind, readNumbers) {
   const i32SafeIdx = collectI32SafeIndexVars(body, locals)
   // Names this scope's own locals map might be reassigned FROM INSIDE A NESTED
   // ARROW — a captured, mutated variable. analyzeBody runs before boxedCaptures
@@ -855,11 +898,10 @@ function widenLocalTypes(body, locals, valTypes, readPresent, unsignedLocals, wo
   // one word and a comparison observes that width just like a returned value.
   // An unsigned or word-only local is its own word (narrowUint32, narrowWordLocals),
   // and a Boolean one its 0 or 1 (no number: Pass E keeps one beside its atoms).
-  let bareEscapes = null
   for (const [name, type] of locals) {
     if (type !== 'i32' || unsignedLocals.has(name) || wordLocals.has(name) || valTypes.get(name) === VAL.BOOL) continue
     const v = numbersOf(name)
-    if (nrWord(v) || v?.int && !(bareEscapes ??= collectBareEscapes(body)).has(name)) continue
+    if (nrWord(v) || v?.int && (inRangeI32(name) || !readNumbers().has(name))) continue
     locals.set(name, 'f64')
   }
   // Pass E: a binding that carries its Booleans as atoms (kind.js boolTagged,

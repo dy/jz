@@ -86,6 +86,8 @@ export const VAL = {
  *   so `arr[i]` is a known typed array and `arr[i][j]` inlines instead of runtime aux-dispatch.
  * @property {string}  [carrier]          abi carrier id override (e.g. 'jsstring').
  * @property {boolean} [unsigned]         i32 carries an unsigned value (`>>>` result).
+ * @property {boolean} [stored]           a number held as its word, an integer element's store among its
+ *   reads: a write converts exactly past 2^63, where `| 0` saturates (compile/number-reads.js).
  * @property {string}  [typedCtor]        TypedArray ctor name (TYPED kind); null = bimorphic.
  * @property {string}  [wasm]             wasm storage type 'i32'|'f64' (narrow.js fixpoint).
  * @property {boolean} [nullable]         summary includes null or a missing value.
@@ -114,7 +116,7 @@ export const VAL = {
  */
 export const REP_FIELDS = new Set([
   'val', 'ptrKind', 'ptrAux', 'schemaId', 'intConst', 'intCertain', 'intOrMiss', 'notString',
-  'arrayElemSchema', 'arrayElemSchemaSet', 'schemaIdSet', 'arrayElemValType', 'arrayHoles', 'arrayElemRange', 'arrayLen', 'arrayCap', 'arrayElemElemValType', 'arrayElemTypedCtor', 'carrier', 'unsigned', 'range',
+  'arrayElemSchema', 'arrayElemSchemaSet', 'schemaIdSet', 'arrayElemValType', 'arrayHoles', 'arrayElemRange', 'arrayLen', 'arrayCap', 'arrayElemElemValType', 'arrayElemTypedCtor', 'carrier', 'unsigned', 'stored', 'range',
   'typedCtor', 'wasm', 'nullable', 'neverGrown', 'ownCurrent', 'recvArrTyped',
   'mayBeUndefined', 'presentVal', 'presence',
 ])

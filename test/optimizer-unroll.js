@@ -706,7 +706,9 @@ test('serial-chain unroll: a body that binds a record or calls is not paired', (
   const on = String(compile(src, { wat: true, optimize: 'speed' })), off = String(compile(src, { wat: true, optimize: { level: 'speed', unrollScalarChain: false } }))
   const loops = (text) => text.split('(loop ').length - 1
   for (const name of ['walk', 'drawn', 'named']) is(loops(body(on, name)), loops(body(off, name)), `${name}: as many loops as with the pass off`)
-  ok(loops(body(on, 'hash')) > loops(body(off, 'hash')), 'hash, its body declaring a Number alone, is paired')
+  // (two lookups to a round, whether or not the loop has an integer copy beside it)
+  const lookups = (text) => Math.max(...text.split('(loop ').slice(1).map(l => (l.match(/i32\.load\b/g) || []).length))
+  ok(lookups(body(on, 'hash')) > lookups(body(off, 'hash')), 'hash, its body declaring a Number alone, is paired')
   for (const name of ['walk', 'drawn']) ok(!/__add_slow|__str_concat|__dyn_get|__ext_call/.test(body(on, name)), `${name}: no dynamic read, call or addition`)
 })
 

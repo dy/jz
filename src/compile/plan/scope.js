@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, argList, lazyWrite, callNode, siteArgs } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing, opsBut, runsImplicitly } from '../../evaluation-effects.js'
@@ -31,7 +31,7 @@ import { typedElemAux, ctorFromElemAux } from '../../../layout.js'
 import { MAX_CLOSURE_ARITY, UNDEF_NAN, freshId } from '../../ir.js'
 import { analyzeFuncNamespaces } from '../analyze.js'
 import { liftedPropOf } from '../analyze/func-namespaces.js'
-import { collectGlobalBareEscapes } from '../analyze-scans.js'
+import { ANY_NUMBER, collectNumberReads } from '../number-reads.js'
 import { bindingFlows, flowNumbers, flowRanges, WORD_VALUE } from '../../type/interval-proof.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { includeForNamedCall, includeForGenericMethod, isNamedCallee } from '../../autoload.js'
@@ -245,9 +245,9 @@ export const unboxConstTypedGlobals = () => {
 
 // Integer-global type inference: a numeric module global is stored as a word
 // (i32) only where every value the program writes to it, anywhere, is one, or
-// where every read of it re-applies ToInt32 (`collectGlobalBareEscapes`: a
-// bitwise or Math.imul/clz32 operand, the value stored to an integer element,
-// a copy into such a binding); a Number otherwise, an integer wherever finite
+// where no read of it takes it as a number (compile/number-reads.js: a bitwise
+// or Math.imul/clz32 operand, the value stored to an integer element, a copy
+// into such a binding); a Number otherwise, an integer wherever finite
 // (`intCertain`: floor elided, a key read whole) where every write is one. The
 // values are the interval proof's at each write, in the flow the write runs
 // in: the module's own statements, each function and each closure, every
@@ -257,8 +257,6 @@ export const unboxConstTypedGlobals = () => {
 // summary and the walk give them, none where they give none. An i32 `width`
 // makes `mem[y*width+x]` a fully-i32 index and an i32 `N` the guard `i < N`
 // pure-i32: where the program proves them.
-// (a read the global census excuses by no range: a module binding's word is the writes' proof)
-const ALL_WIDE = { has: () => true }
 /** The module's mutable numbers (`candidates`): scalar f64 globals, none a function, every value
  *  the program stores in which the summary holds a Number; `missing`, those a read may find
  *  unassigned or nullish, every read of which converts. `words`: those an earlier asking made
@@ -274,6 +272,29 @@ export const moduleNumbers = (words = false) => {
     candidates.add(name)
   }
   return { candidates, missing }
+}
+/** Retype the module's variable `name` a word, its writes converted exactly where a store reads it (`stored`). */
+export const holdWord = (name, stored) => { declGlobal(name, 'i32'); if (stored.has(name)) updateGlobalRep(name, { stored: true }) }
+/** How the program's reads take each name (compile/number-reads.js), the slots its calls pass
+ *  through being `params` (a function's name → its parameters' names, null for one given what no
+ *  call of the program's shows) and `results` (→ the key of its result). A module's variable that is
+ *  a word already is read as one: every value the program writes to it is. A function the summary
+ *  finds no way to runs nothing, and reads nothing. */
+export const programNumberReads = (ast, params = null, results = null) => {
+  const view = ctx.summary.at(null), frames = [{ body: ast, view }], foreign = new Set()
+  for (const body of ctx.module.moduleInits || []) frames.push({ body, view })
+  for (const f of ctx.funcs.list) if (f.body && !f.raw && ctx.summary.reaches(f.name)) {
+    const names = params?.get(f.name)
+    f.sig.params.forEach((p, k) => { if (names?.[k] == null) foreign.add(p.name) })
+    for (const body of frameRoots(f)) frames.push({ body, view: ctx.summary.at(f.sig), own: body === f.body ? results?.get(f.name) ?? null : null })
+  }
+  return collectNumberReads(frames, {
+    paramKey: (callee, k) => params?.get(callee)?.[k] ?? null,
+    resultKey: (callee) => results?.get(callee) ?? null,
+    typedCtorOf: (name, frame) => frame.view.typedCtorOf(name),
+    excused: (name) => ctx.scope.globals.get(name)?.type === 'i32',
+    known: (name) => foreign.has(name) ? ANY_NUMBER : undefined,
+  })
 }
 // Asked again over the bodies the inliners left (`again`): a step through a helper is arithmetic
 // there (`w = wrap(w + 1)`), so a binding gains ends, and a Number left a float the first time may
@@ -314,13 +335,12 @@ export const inferModuleIntGlobals = (ast, again = false) => {
   for (const name of settled) if (!ends.has(name) && float(name)) start.set(name, WORD_VALUE)
   const held = flowNumbers(flows, start)
   for (const name of ends.keys()) held.set(name, WORD_VALUE)
-  const bodies = [ast, ...(ctx.module.moduleInits || []), ...funcs.flatMap(f => frameRoots(f).map(n => isBlockBody(n) ? n : ['return', n]))]
-  const escaped = collectGlobalBareEscapes(bodies, name => ctx.scope.globals.has(name), ALL_WIDE)
+  const { numbers, missing: lacking, stored } = programNumberReads(ast)
   let retyped = false
   for (const name of candidates) {
     if (!float(name)) continue
     if (held.has(name)) updateGlobalRep(name, { intCertain: true })
-    if (held.get(name) === WORD_VALUE || !escaped.has(name)) { declGlobal(name, 'i32'); retyped = true }
+    if (held.get(name) === WORD_VALUE || !numbers.has(name) && !lacking.has(name)) { holdWord(name, stored); retyped = true }
   }
   return retyped
 }

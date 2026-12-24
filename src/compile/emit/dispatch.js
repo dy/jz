@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isNullishLit, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toWord, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -426,8 +426,9 @@ export function toBool(node) {
  *  with a plain `emit(node)` result and branching on hasAmbiguousBoolMerge
  *  AFTER the fact would emit `node` a SECOND time via emitIdentitySafe for
  *  the ambiguous case — a real side-effecting double-eval for an arg like
- *  `f() > 0 && 1`). Callers pass this instead of a bare `emit(a)`. */
-export const argIR = (node) => hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node)
+ *  `f() > 0 && 1`). Callers pass this instead of a bare `emit(a)`. (A word parameter,
+ *  narrow/words.js, takes a number, as an operand of `| 0` does: there is no identity to keep.) */
+export const argIR = (node, param) => !param?.word && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node)
 
 // A plan BOX/UNBOX must preserve the nullish member of a genuine
 // BigInt/nullish ternary. Use AST provenance, never a runtime bit-pattern
@@ -501,6 +502,8 @@ export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = n
   const view = func && ctx.summary?.at(func.sig)
   const generic = view && ir.type !== 'i32' && (view.kindOfExpr(param?.name) !== NUMBER ||
     func.defaults && Object.hasOwn(func.defaults, param?.name) && view.defaultMayRun(param.name))
+  // A word (narrow/words.js) takes ToInt32 of what is given: 1 for a Boolean's atom, 0 for null's.
+  if (param?.word && node !== undefined && ir.type === 'f64' && !isLit(ir)) return toWord(toNumF64(node, ir, true), param.word === 2)
   // A value carrier: an f64 slot, or a host import's i64 box bits. i32 and
   // v128 parameters are numeric positions and keep their representation.
   const carrier = param == null || param.type == null || param.type === 'f64' || param.type === 'i64'
@@ -529,7 +532,7 @@ function padArgs(args, params) {
  *  coercion then arity padding. Used at every direct-call site. */
 export function emitCallArgs(argNodes, params, func) {
   return padArgs(argNodes.map((a, k) =>
-    coerceArg(argIR(a), params[k], a, representationCallArgAction(ctx, a, func, k), func)), params)
+    coerceArg(argIR(a, params[k]), params[k], a, representationCallArgAction(ctx, a, func, k), func)), params)
 }
 
 /** Fuse `a + b` when it tops a string-concat chain of ≥3 leaves: evaluate
@@ -1196,7 +1199,7 @@ export function emitDecl(...inits) {
         if (ctx.scope.consts?.has(name) && !ctx.scope.globals.get(name)?.mut) continue
         const gt = ctx.scope.globalTypes.get(name)
         // (the word a read would make of it, vars.js writeVar: `let top = Infinity` read by `top | 0` holds 0)
-        result.push(['global.set', `$${name}`, gt === 'i32' ? toI32(val) : asF64(val)])
+        result.push(['global.set', `$${name}`, gt === 'i32' ? toWord(val, repOfGlobal(name)?.stored) : asF64(val)])
         continue
       }
       result.push(['global.set', `$${name}`, asF64(val)])
@@ -1270,7 +1273,7 @@ export function emitDecl(...inits) {
       coerced = localType === 'v128' ? val : localType === 'f64' ? asF64(val)
         : val.type === 'i32' ? val
         : valTypeOf(init) === VAL.BOOL ? unboxBoolIR(val)
-        : Array.isArray(init) && I32_INDEX_OP[init[0]] ? (repOf(name)?.provedWord ? provedWord(init) : tryI32Index(init) ?? toI32(val)) : toI32(val)
+        : Array.isArray(init) && I32_INDEX_OP[init[0]] ? (repOf(name)?.provedWord ? provedWord(init) : tryI32Index(init) ?? toWord(val, repOf(name)?.stored)) : toWord(val, repOf(name)?.stored)
     }
     // `let x = 0` at function scope is normally elided — WASM zero-inits locals. But loop
     // unrolling flattens iteration bodies into one scope, so the 2nd+ `let x = 0` are

@@ -118,7 +118,7 @@ function emitSpeculativeCall(callee, spec, argNodes, func) {
   const seq = [], slots = []
   for (let k = 0; k < params.length; k++) {
     if (k < argNodes.length) {
-      const ir = coerceArg(argIR(argNodes[k]), params[k], argNodes[k],
+      const ir = coerceArg(argIR(argNodes[k], params[k]), params[k], argNodes[k],
         representationCallArgAction(ctx, argNodes[k], func, k),
         func)
       // Temp width follows the PARAM's ABI (coerceArg's contract), not the IR
