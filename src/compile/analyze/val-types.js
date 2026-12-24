@@ -263,9 +263,11 @@ export function analyzeValTypes(body) {
   // (literal bindings and destructure tracking) that
   // supersedes the bare-literal one — binding here would shadow the merged
   // schema (rep schemaId wins over `ctx.schema.vars` in `idOf`).
+  // A variable of the module, a function's property made one among them
+  // (plan/scope.js flattenFuncNamespaces), has writes this body does not show.
   function bindObjSchema(name, rhs, expectWrites = 1) {
     if (ctx.func.current?.params?.some(p => p.name === name)) return
-    if (ctx.schema.vars?.has(name)) return
+    if (ctx.schema.vars?.has(name) || ctx.scope.globals.has(name)) return
     const sid = objLiteralSchemaId(rhs)
     if (sid != null && writeCount(body, name, 0) === expectWrites) updateRep(name, { schemaId: sid })
   }
