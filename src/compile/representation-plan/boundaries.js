@@ -10,9 +10,8 @@ import { VAL } from '../../reps.js'
 import { K as SUMMARY_KIND, tagOf as summaryTagOf, isNullable as summaryNullable, CARRIER } from '../../summary/index.js'
 import {
   ANY_BIGINT, BIGINT_DEMAND_RAW_OK, BIGINT_DEMAND_TAG_REQUIRED, BOXED_BIGINT, EDGE_KIND, NO_BIGINT, RAW_BIGINT,
-  REP_EDGE_REJECT, SEM_CLOSED_BIT, bitOfKind, canBeBigint, canBeOther, contractRep, edgeAction, excludesBigint,
-  isExported, noBigintSemantic, onlyBigintKind, packSemantic, programPlanRecord, semAll, semKind, semanticClosed,
-  semanticFromRep, semanticKinds, semanticNullish, targetRepFor,
+  REP_EDGE_REJECT, SEM_CLOSED_BIT, canBeBigint, canBeOther, contractRep, edgeAction, excludesBigint, isExported,
+  noBigintSemantic, onlyBigintKind, programPlanRecord, semAll, semKind, semanticFromRep, semanticNullish, targetRepFor,
 } from './common.js'
 import { solveBigintProvenance } from './provenance.js'
 import { frameNode } from '../../function.js'
@@ -87,21 +86,6 @@ const makeBoundaryData = (ctx, func, paramReps, options = {}) => {
     const bigintOnlyRow = options.provenance && options.provenance.paramBigintOnly
       ? options.provenance.paramBigintOnly.get(func.name) : null
     const provenBigintOnly = !generic && !uncovered && bigintOnlyRow != null && bigintOnlyRow.has(k)
-    // Shape #7 (encode.i64's real watr shape, sibling to layer 5 above): a
-    // param can be body-write bigint-provenant (a genuine typeof-guarded
-    // string/number/bigint normalizer) while its call-site argument is a
-    // storage read on an array that ISN'T bigint-pure (watr's `nodes` holds
-    // parsed WAT syntax; the i64 immediate arrives as text and is BigInt()-
-    // normalized inside the callee) — provenBigintOnly correctly declines
-    // (the argument truly isn't closed-bigint), but the legacy census still
-    // stamps the coarse closed-ALL-kinds answer, whose synthetic BOOL member
-    // widens the semantic even though the value can never actually be a
-    // JS boolean here (it comes from a storage read — self-tagged per
-    // element at the wire). paramNeverBool proves the weaker, sufficient
-    // fact: not kind-purity, only boolean-impossibility.
-    const neverBoolRow = options.provenance && options.provenance.paramNeverBool
-      ? options.provenance.paramNeverBool.get(func.name) : null
-    const provenNeverBool = !generic && !uncovered && neverBoolRow != null && neverBoolRow.has(k)
     // `current` deliberately keeps deriving from the LEGACY (rep-based)
     // semantic even when provenBigintOnly overrides `semantic` itself —
     // regression found live (test/watr.js's uleb-loop pin): currentParamRep's
@@ -132,11 +116,6 @@ const makeBoundaryData = (ctx, func, paramReps, options = {}) => {
     const semantic = mayBigint
       ? (generic ? observed
         : provenBigintOnly ? semKind(VAL.BIGINT, semanticNullish(legacySemantic))
-        : provenNeverBool ? packSemantic(
-            semanticKinds(legacySemantic) & ~bitOfKind(VAL.BOOL),
-            semanticClosed(legacySemantic),
-            semanticNullish(legacySemantic),
-          )
         : legacySemantic)
       : noBigintSemantic()
     const rawRow = options.provenance && options.provenance.paramRawOnly ? options.provenance.paramRawOnly.get(func.name) : null

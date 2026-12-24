@@ -37,7 +37,7 @@ import { propFunctionOf, linkedBase, linkedClasses, escapeOverLinks } from './an
 //   (a non-function value, a compound/`++`/`--` mutation, or two DIFFERING
 //   function values) poisons that property back to unresolved — never
 //   guessed, matching every other producer in this file's family
-//   (paramBigintOnly/paramNeverBool in representation-plan.js) that goes
+//   (paramBigintOnly in representation-plan.js) that goes
 //   sticky-impure on the first disagreement rather than picking a side.
 //
 // Deliberately narrower than a general points-to analysis: property writes

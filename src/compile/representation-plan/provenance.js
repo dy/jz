@@ -167,37 +167,6 @@ const seedBigintTyped = (node, bigintTyped) => {
   for (let i = 1; i < node.length; i++) seedBigintTyped(node[i], bigintTyped)
 }
 
-/** True when `node` is structurally a storage-read shape (a `[]`/`.`-member
- *  read, or a `.get/.pop/.shift/.at` call) — a strictly weaker bar than kind
- *  purity, only "this receiver is tracked, mutation-visible storage". Fully
- *  self-contained (module-level memberReceiver/callMember/STORAGE_READ_METHODS
- *  only), so — like paramNeedsHostTag/seedBigintTyped above — it lives at
- *  module scope rather than closing over solveBigintProvenance's fixpoint
- *  state, which it never needed in the first place. */
-const isStorageReadArgShape = node => {
-  if (!Array.isArray(node)) return false
-  const recv = memberReceiver(node)
-  if (recv != null) return true
-  const cm = callMember(node)
-  return !!cm && STORAGE_READ_METHODS.has(cm[2])
-}
-
-/** True when `programFacts`'s whole-program census already proves param
- *  `idx` of `func` can never be a JS boolean (closed kind coverage excluding
- *  BOOL, or a single non-BOOL kind fact). Depends only on `programFacts`
- *  (solveBigintProvenance's own parameter, threaded through explicitly here
- *  rather than closed over) and its own explicit `func`/`idx` — no fixpoint
- *  state — so it lives at module scope alongside the other three
- *  self-contained provenance helpers. */
-const paramEntryExcludesBool = (programFacts, func, idx) => {
-  const rep = programFacts.paramReps.get(func.name)?.get(idx)
-  if (!rep) return false
-  if (rep.possibleKinds instanceof Set && rep.possibleKinds.size)
-    return rep.kindsCoverage === 'closed' && !rep.possibleKinds.has(VAL.BOOL)
-  const kind = rep.val || rep.presentVal
-  return !!kind && kind !== VAL.BOOL
-}
-
 export function solveBigintProvenance(ctx, programFacts, ast) {
   const namesByFunc = new Map()
   const paramsByFunc = new Map()
@@ -643,107 +612,6 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
     if (!set) { set = new Set(); paramRawOnly.set(calleeName, set) }
     set.add(k)
   }
-  // Shape #7 (encode.i64's real watr shape): a param can be BODY-WRITE
-  // provenant for BigInt (`if (typeof n==='string') n = BigInt(n)`, a
-  // genuine mixed string/number/bigint entry) while its ONLY call-site
-  // argument is a storage read on an array that is NOT bigint-pure (watr's
-  // `nodes` holds parsed WAT syntax — strings, nested arrays — the actual
-  // i64 immediate arrives as text, normalized to BigInt only inside the
-  // callee). paramBigintOnly (above) correctly, conservatively answers NO
-  // for this shape (the argument truly isn't closed-bigint) — but the
-  // boundary semantic that answer feeds still carries the coarse
-  // closed-ALL-14-kinds legacy census (the same "confident but
-  // uninformative" answer layer 5 names, here for a genuinely mixed
-  // receiver rather than an unnarrowable bigint-pure one), whose synthetic
-  // BOOL member widens the semantic, even though the value can never
-  // actually be a JS boolean at this call site: it comes from a storage
-  // READ, which is individually self-tagged per element at the wire, so
-  // any bigint-specific edge this
-  // plan wires up (a bigint-origin WRITE boxes, a definite-bigint READ
-  // unboxes) is gated per-expression by valTypeOf/isBigintOrigin
-  // (ir.js's applyBigintRepresentationAction) and simply never fires for
-  // whatever OTHER kind actually flows through on a given call — narrowing
-  // the SEMANTIC to exclude BOOL specifically (not claiming bigint purity,
-  // only boolean-impossibility) cannot misinterpret a real bool the way
-  // forcing a raw-carrier guess would. `paramNeverBool` earns the mark when
-  // EVERY call-site argument at that index is STRUCTURALLY a storage read
-  // (any receiver, any content-kind — a strictly weaker bar than
-  // paramBigintOnly's kind-purity one) — an arity gap or any non-storage-
-  // read argument marks it impure, permanently, same sticky discipline.
-  const paramNeverBool = new Map()
-  const paramBoolPossible = new Map()
-  const markNeverBoolArg = (calleeName, k, neverBool) => {
-    let poss = paramBoolPossible.get(calleeName)
-    if (!poss) { poss = new Set(); paramBoolPossible.set(calleeName, poss) }
-    if (poss.has(k)) return
-    if (!neverBool) {
-      poss.add(k)
-      const prior = paramNeverBool.get(calleeName)
-      if (prior) prior.delete(k)
-      return
-    }
-    let set = paramNeverBool.get(calleeName)
-    if (!set) { set = new Set(); paramNeverBool.set(calleeName, set) }
-    set.add(k)
-  }
-  // Shape #9 (a bare-name sibling of shape #7's own paramNeverBool gap): a
-  // call argument that is a REASSIGNED CALLER LOCAL (`leb(n)` inside
-  // `function i64(n) { if (typeof n === 'string') n = parseIt(n); return
-  // leb(n) }`) resolves through exprRep/isStorageReadArgShape as neither a
-  // literal/call bigint origin nor a storage read — the legacy whole-program
-  // paramReps census (feeding makeBoundaryData's `rep`) then has no narrower
-  // answer than "any of the 14 kinds, closed" for the CALLEE's param either,
-  // its synthetic BOOL member widening the semantic permanently. Same
-  // root class, same fix shape as storage reads: prove boolean-impossibility
-  // STRUCTURALLY, not kind purity. A name's value at any point in its OWN
-  // function is drawn from its entry (if a parameter) plus every explicit
-  // reassignment RHS (collectDefs is flow-INSENSITIVE — this reasoning
-  // already matches how buildBodyData's own semantic/current fixpoints treat
-  // the identical defs map elsewhere in this file) — proving EVERY one of
-  // those sources excludes boolean is a sound, if conservative,
-  // over-approximation regardless of which one actually reaches this call at
-  // runtime. Recursing one level into a called function's OWN return
-  // tail(s) is pure AST shape inspection (isBigintOrigin), never plan or
-  // provenance data, so it carries no ordering hazard against the
-  // callee-before-caller settling this file's other cross-function facts
-  // rely on.
-  const structurallyNeverBoolExpr = (node, seen) => {
-    if (isBigintOrigin(node)) return true
-    if (isStorageReadArgShape(node)) return true
-    // A NUMBER literal (kind.js's own valTypeOf treats a bare JS number as
-    // exactly this — never a variable reference, see its "Literal forms"
-    // comment) and a STRING literal/concat result (the `['str', …]` tag —
-    // per C5b's hardening sweep, the ONLY producer of this shape) are each
-    // structurally never-bool by their own AST tag, no recursion needed.
-    if (typeof node === 'number') return true
-    if (Array.isArray(node) && node[0] === 'str') return true
-    if (!Array.isArray(node) || node[0] !== '()') return false
-    // Shape #9 sibling: a `.`-member callee ProgramIndex resolves
-    // (Shape #8) is exactly as real a same-module callee as a bare name for
-    // this recursion — without this, `n = i64.parse(n)` (watr's own shape)
-    // can never prove its own reaching def never-bool, so a caller passing
-    // `n` onward never narrows the callee's semantic either.
-    const callee = typeof node[1] === 'string' ? ctx.funcs.map.get(node[1]) : resolveMemberCallee(node[1])
-    if (!callee || !callee.body || seen.has(callee)) return false
-    const tails = Array.isArray(callee.body) && callee.body[0] === '{}' ? returnExprs(callee.body) : [callee.body]
-    if (tails.length === 0) return false
-    const nextSeen = new Set(seen).add(callee)
-    return tails.every(t => t != null && structurallyNeverBoolExpr(t, nextSeen))
-  }
-  const argStructurallyNeverBool = (node, func) => {
-    if (structurallyNeverBoolExpr(node, EMPTY_SEEN)) return true
-    if (typeof node !== 'string' || !func) return false
-    const list = defMapByFunc.get(func)?.get(node)
-    const idx = func.sig?.params?.findIndex(p => p.name === node) ?? -1
-    // A `let`/`const` local's declaration is itself a collected def (collect
-    // Defs adds the initializer), so `list` alone is its complete reaching
-    // set. Only a PARAMETER has an implicit entry value beyond its own
-    // explicit reassignment defs.
-    if (idx >= 0 && !paramEntryExcludesBool(programFacts, func, idx)) return false
-    if (idx < 0 && (!list || list.length === 0)) return false
-    if (!list || list.length === 0) return idx >= 0
-    return list.every(def => def[DEF_RHS] != null && structurallyNeverBoolExpr(def[DEF_RHS], EMPTY_SEEN))
-  }
   const visitCallSites = (node, func, localNames) => {
     if (!Array.isArray(node)) return
     const op = node[0]
@@ -766,7 +634,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
     if (op === '()') {
       // Shape #8: same widening as scan's call-arg block above — a `.`-member
       // call the index resolves is a real, enumerable call site for the
-      // resolved function's paramBigintOnly/paramNeverBool census too.
+      // resolved function's paramBigintOnly census too.
       const callee = typeof node[1] === 'string' ? ctx.funcs.map.get(node[1]) : resolveMemberCallee(node[1])
       if (callee && callee.sig && callee.sig.params) {
         const args = commaList(node[2])
@@ -780,7 +648,6 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
             bigintRepBits(rep) !== BIGINT_REP_NONE && bigintRepBits(rep) !== BIGINT_REP_TOP
           markCallArg(callee.name, k, closedBigint)
           markRawArg(callee.name, k, closedBigint && bigintRepBits(rep) === BIGINT_REP_RAW)
-          markNeverBoolArg(callee.name, k, k < args.length && argStructurallyNeverBool(args[k], func))
         }
       }
     }
@@ -790,7 +657,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
   visitCallSites(ast, null, globals)
   if (ctx.module.moduleInits) for (const init of ctx.module.moduleInits) visitCallSites(init, null, globals)
 
-  return { namesByFunc, paramsByFunc, storage, bigintTyped, globals, globalReps, indirectResult, exprMay, paramBigintOnly, paramRawOnly, paramNeverBool, resolveMemberCallee }
+  return { namesByFunc, paramsByFunc, storage, bigintTyped, globals, globalReps, indirectResult, exprMay, paramBigintOnly, paramRawOnly, resolveMemberCallee }
 }
 
 /** A closure's own provenance: the names that may carry a BigInt (its
