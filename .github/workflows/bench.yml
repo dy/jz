@@ -373,6 +373,12 @@ jobs:
         run: |
           sudo apt-get install -y lld
           sh scripts/install-nish.sh "$RUNNER_TEMP/nish" >> "$GITHUB_ENV"
+      # Blood, a contender run on hand ports (bench/<case>/<case>.blood), like nish: a
+      # native lane, and a wasm lane the fastest-wasm claim names, which the gate times
+      # too. scripts/install-blood.sh fetches the release by its SHA-256 and builds a
+      # program both ways with the apt clang above, the wasm linked by lld's wasm-ld.
+      - name: install Blood 0.0.22
+        run: sh scripts/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_ENV"
       # Static Hermes has no release: build the pinned static_h source, cached by
       # the installer that pins it (shermes records its absolute paths at build).
       - uses: actions/cache@v4
