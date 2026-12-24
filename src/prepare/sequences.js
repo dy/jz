@@ -21,7 +21,7 @@
  *
  * @module prepare/sequences
  */
-import { isUndefinedLiteral, withLoc } from '../ast.js'
+import { T, isUndefinedLiteral, withLoc } from '../ast.js'
 import { mapOperands, binds, spells } from './rename.js'
 
 const isArr = Array.isArray
@@ -49,8 +49,11 @@ export const declarations = (s) => {
 }
 
 // A sequence where one can stand: never a call's arguments or a list's elements, whose comma this is no operand of.
-// (`import a, { b } from 'c'` is spelled with one)
-const isSequence = (n) => isArr(n) && n[0] === ',' && !(isArr(n[1]) && n[1][0] === 'import')
+// `import a, { b } from 'c'` is spelled with one. The parser cuts an expression too deep to walk with another, under a
+// name of its own: as statements its parts are a chain of bindings, as deep again to a walk that follows a name.
+const isImport = (n) => n[0] === 'import' || n[0] === ',' && isArr(n[1]) && n[1][0] === 'import'
+const isCut = (n) => isArr(n[1]) && n[1][0] === '=' && typeof n[1][1] === 'string' && n[1][1][0] === T
+const isSequence = (n) => isArr(n) && n[0] === ',' && !isImport(n) && !isCut(n)
 const isMember = (n) => isArr(n) && (n[0] === '.' || n[0] === '?.' || n[0] === '[]' && n.length === 3)
 const NONE = [null, 0]
 const ahead = (list) => list.slice(0, -1).filter(n => !(isArr(n) && (leaf(n) || isUndefinedLiteral(n))))
@@ -108,7 +111,7 @@ const STATICS = new Set(['Math', 'Number', 'Object', 'Array', 'String', 'JSON', 
 export function sequences(ast) {
   if (!isSequence(ast) && !sequenced(ast)) return ast
   const root = isArr(ast) && ast[0] === ';' ? ast.slice(1) : [ast], bound = new Map()
-  const isForm = (s) => isArr(s) && (s[0] === 'import' || s[0] === ',' && !isSequence(s) || s[0] === 'export' && isArr(s[1]) && (s[1][0] === '{}' || s[1][0] === 'from'))
+  const isForm = (s) => isArr(s) && (isImport(s) || s[0] === 'export' && isArr(s[1]) && (s[1][0] === '{}' || s[1][0] === 'from'))
   // (a namespace the module binds itself is an object of its own)
   const isBound = (name) => {
     if (!bound.has(name)) bound.set(name, root.some(s => isForm(s) ? spells(s, name) : binds(isArr(s) && s[0] === 'export' ? s[1] : s, name)))

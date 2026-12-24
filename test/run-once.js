@@ -10,6 +10,8 @@ import { tmpdir } from 'os'
 import { pathToFileURL } from 'url'
 import { levels, onKernel } from './_matrix.js'
 import { compile, jz, oracle, run } from './util.js'
+import { parse } from '../src/parse.js'
+import { sequences } from '../src/prepare/sequences.js'
 
 const size = (src, opts) => compile(src, { optimize: 2, ...opts }).length
 const host = (src) => { try { return oracle(src) } catch (e) { throw Error(`${e.message} in ${src}`) } }
@@ -63,6 +65,13 @@ const SPELLED = {
   'a list and a template': 'export const f = (a) => { let n = 0; const t = [(n = 1, n), n = 2, (n, 3)]; return t[0] + t[1] * 10 + t[2] * 100 + [a, (0, n)].length + `${n = 1, n + a}|${(2, n)}`.length }',
 }
 test('sequences: the operands ahead of the last run where they ran', () => agree(SPELLED, [[0], [1], [2], [5]]))
+test('sequences: an expression the parser cut for its depth stays one', () => {
+  const chain = (n, at = 'o') => `${at}${'.a'.repeat(n)}`
+  const tree = parse(`export const f = (o) => ${chain(500)}`)
+  ok(JSON.stringify(tree).includes('[",",["=","'), 'the parser cuts it')
+  ok(sequences(tree) === tree, 'and it stands')
+  agree({ 'a sequence in one': `const o = { v: 7 }; o.a = o; let n = 0; export const f = (x) => (n = x, ${chain(500, '(n++, o)')}.v) + n` }, [[1], [5]])
+})
 
 const BODY = 'let n = p; const step = (x) => { n = n + x | 0; return n }; ', MADE = '{ f: step, g: () => n }'
 const FACTORY = `(p) => { ${BODY}return ${MADE} }`, ONCE = `const make = ${FACTORY}; const M = make(3); export const f = (x) => M.f(x)`
