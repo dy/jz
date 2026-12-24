@@ -31,7 +31,7 @@ import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
-import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagsOf, onlyMissing } from '../summary/kind.js'
+import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagOf, tagsOf, paramOf, core, onlyMissing } from '../summary/kind.js'
 import { shapeOf, jsonConstString, spreadMergeResolves } from './shape.js'
 import { spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
@@ -415,16 +415,22 @@ VT['.'] = (args) => {
     if (slotVT) return slotVT
   }
   // The program summary (src/summary): the slot's kind under every construction
-  // and store, with a declared-then-assigned field's `undefined` excluded.
-  if (ctx.summary) { const sv = ctx.summary.at(ctx.func.current).valOfExpr(['.', args[0], args[1]]); if (sv) return sv }
+  // and store, with a declared-then-assigned field's `undefined` excluded. What
+  // it says of an object whose layout it holds is all there is to say.
+  if (ctx.summary) {
+    const view = ctx.summary.at(ctx.func.current), sv = view.valOfExpr(['.', args[0], args[1]])
+    if (sv) return sv
+    const recv = core(view.kindOfExpr(args[0]))
+    if (tagOf(recv) === K.OBJECT && paramOf(recv) !== UNKNOWN) return null
+  }
   // OBJECT `.prop` propagation: when the receiver chain roots at a binding
   // sourced from `JSON.parse(stringConst)`, walk the shape tree to recover the
   // child's val-type. Generic for any compile-time-known JSON literal.
-  // The shape's per-prop kind is a DECL-SITE fact — writes can invalidate it:
+  // The shape's kind is what the text holds; a write may put another there:
   //   - a sid-bound receiver whose schema declares the prop: the slot census
-  //     above (slotVT) is authoritative — it saw every resolvable write and
-  //     answered null on clash/poison, so the stale decl kind must not revive
-  //     (`o.x = 'oops'; o.x + 1` skipped concat dispatch — live miscompile);
+  //     above (slotVT) is authoritative, it saw every resolvable write and
+  //     answered null on clash/poison, so the stale kind must not revive
+  //     (`o.x = 'oops'; o.x + 1` skipped concat dispatch: live miscompile);
   //   - otherwise, the write-hazard sets cover unresolvable-receiver writes
   //     that could reach this object through an alias.
   const sh = shapeOf(args[0])
@@ -433,41 +439,10 @@ VT['.'] = (args) => {
     if (child) {
       const sid = typeof args[0] === 'string'
         ? (repOf(args[0])?.schemaId ?? ctx.schema?.vars?.get(args[0])) : null
-      // Literal-decl scalar whose prop name is NEVER a named write target
-      // anywhere in the program keeps its fold even when sid-bound: the veto
-      // exists for slots the census saw written (`o.x = 'oops'`), but under
-      // the whole-program hazard blanket (slotWriteHazards.pointsTo === 'ALL',
-      // raised by UNRELATED unresolvable writes) slotVT above answers null for
-      // every slot, and the veto then silently erases exactly the const-table
-      // reads the literal skip below exists for — `LAYOUT.NAN_PREFIX_BITS`
-      // stayed unprovable at all 100 self-graph sites, poisoning i64Hex's
-      // cross-site val consensus into a residual boxed param. `writtenProps`
-      // is the same never-written discipline slotTypedCtorAt already trusts
-      // for raw typed loads; a named write to the prop on ANY receiver keeps
-      // the veto (fail-closed).
-      if (ctx.summary?.hostSchema(sid)) return null
-      const litNeverWritten = child.literal && !ctx.types?.writtenProps?.has(args[1])
-      if (sid != null && !litNeverWritten && ctx.schema?.list?.[sid]?.indexOf(args[1]) >= 0) return null
-      // `child.literal` (shapeOfObjectLiteralAst's scalar-leaf fallback):
-      // a compile-time constant drawn straight
-      // from the object literal's own source text has no runtime slot to
-      // write through — the write-hazard census below exists to catch an
-      // ALIASED heap write this analysis can't trace, which cannot apply to
-      // a value that was never a property STORE in the first place. Skip it
-      // ONLY for that flagged case; every other `child` (JSON.parse'd,
-      // propagated through a chain, a nested object) still goes through the
-      // census exactly as before. INVARIANT: this skip is load-bearing — the
-      // unconditional gate below reads `hz.pointsTo === 'ALL'` in the
-      // self-hosted kernel (a whole-program "too many
-      // unresolvable writes to track individually" fallback state), which
-      // would otherwise silently veto `layout.js`'s `LAYOUT.NAN_PREFIX_BITS`
-      // — a `const`, never-written module table — right after the
-      // scalar-leaf handling above already proved its kind.
-      if (!child.literal) {
-        const hz = ctx.schema?.slotWriteHazards
-        if (hz && (hz.pointsTo === 'ALL' || hz.props.has(args[1]) ||
-          (hz.numeric && /^(0|[1-9][0-9]*)$/.test(args[1])))) return null
-      }
+      if (ctx.summary?.hostSchema(sid) || sid != null && ctx.schema?.list?.[sid]?.indexOf(args[1]) >= 0) return null
+      const hz = ctx.schema?.slotWriteHazards
+      if (hz && (hz.pointsTo === 'ALL' || hz.props.has(args[1]) ||
+        (hz.numeric && /^(0|[1-9][0-9]*)$/.test(args[1])))) return null
       return child.val
     }
   }
@@ -853,25 +828,7 @@ export function valTypeOf(expr) {
  *  bindings keep relying on `shapeOf` whose narrower contract (JSON.parse /
  *  traversal only) lets `Object.assign(a, …)` extend `a`'s schema without
  *  locking a static jsonShape onto it.
- *
- *  Scalar-literal property leaf (.work/archive/bigint-
- *  retirement-design.md §5 residual-site rule 1): a property whose VALUE is
- *  itself a compile-time-decidable scalar expression (`NAN_PREFIX_BITS:
- *  0x7FF8000000000000n`, or any other literal/arithmetic form `valTypeOf`
- *  already classifies — NUMBER/STRING/BOOL/BIGINT/…). INVARIANT: this must
- *  be recorded here — the recursive call above only ever returns non-null
- *  for a NESTED `{}`/name-reference child, so without this branch a scalar
- *  leaf's `child` stays null and the property silently drops from `props`,
- *  leaving `VT['.']` nothing to answer a `.prop` read with and forcing every
- *  reader back to the untyped/dynamic path — concretely, `layout.js`'s
- *  `LAYOUT.NAN_PREFIX_BITS` (a plain module-object BigInt-literal property)
- *  would be unprovable at its own read sites, poisoning `i64Hex`'s
- *  cross-call-site `val` consensus and leaving RepresentationPlan without
- *  a raw BigInt provenance proof. General fix, not
- *  layout.js-specific: ANY module-level object literal with a
- *  literal/statically-decidable scalar property now gets that property's
- *  kind recorded, the same way `shapeOfJsonValue` already does for a
- *  JSON.parse'd scalar. */
+ */
 export function shapeOfObjectLiteralAst(expr) {
   if (typeof expr === 'string') return shapeOf(expr)
   if (!Array.isArray(expr) || expr[0] !== '{}') return shapeOf(expr)
@@ -885,29 +842,6 @@ export function shapeOfObjectLiteralAst(expr) {
     names.push(p[1])
     const child = shapeOfObjectLiteralAst(p[2])
     if (child) props[p[1]] = child
-    else {
-      // Scoped to genuine SCALARS only — OBJECT/HASH is deliberately excluded:
-      // VT['.'] dereferences a structured shape's `.props` unguarded
-      // (`sh.props[args[1]]`), so a bare `{val: VAL.OBJECT}` with no `props`
-      // map (the only way a nested `{}`/spread could reach this fallback
-      // instead of the recursive branch above) would throw on the next `.`
-      // step of a chain, not just decline to answer. ARRAY is left out too —
-      // its own `.elem` is read as `parent.elem || null` (safe either way)
-      // but a bare `{val: VAL.ARRAY}` carries no useful element fact, so
-      // there is nothing this fallback would add for it.
-      const vt = valTypeOf(p[2])
-      // `literal: true` marks this as a compile-time CONSTANT scalar, not a
-      // heap reference — VT['.']'s write-hazard gate exists to catch a
-      // property that could be mutated through an ALIAS this analysis can't
-      // trace (a schema-tracked object instance shared/written elsewhere);
-      // that concern is a category error for a scalar drawn directly from
-      // the object literal's OWN source text, which is never itself the
-      // target of a `recv.prop = x`/`recv[k] = x` write (there is no `recv`
-      // to write through — the value comes from parsing this exact literal,
-      // not from a runtime slot). See VT['.']'s own consumption of this flag.
-      if (vt === VAL.NUMBER || vt === VAL.STRING || vt === VAL.BOOL || vt === VAL.BIGINT)
-        props[p[1]] = { val: vt, literal: true }
-    }
   }
   return names.length ? { val: VAL.OBJECT, props, names } : null
 }

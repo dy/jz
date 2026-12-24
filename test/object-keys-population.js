@@ -14,6 +14,8 @@ const OBJECTS = [
   ['one held in an array', 'const all = [{}, { a: 1 }]', 'all[on]'],
   ['one held in a field', 'const holder = { at: { b: 2 } }', 'holder.at'],
   ['an instance', 'class Box { constructor() { this.n = 1 } }\nconst o = new Box()', 'o'],
+  ['one with fields of other kinds', "const o = { a: 'p', b: [7, 8], 0: true }", 'o'],
+  ['one held in a field, its own of other kinds', "const holder = { at: { b: 'q', a: new Float64Array(2) } }", 'holder.at'],
 ]
 // [name, what the module declares, the store of `V` under `K` in `O`]
 const STORES = [
