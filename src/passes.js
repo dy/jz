@@ -99,7 +99,7 @@ export const PASS_NAMES = [
   'nestedSmallConstForUnroll',
   'splitScratch',             // SSA-split scalar scratch from unrolled loop copies, then LICM
   'vectorizeLaneLocal',       // SIMD-128 lift for lane-pure typed-array loops
-  'recursionUnroll',          // inline a single non-tail self-call to depth N (tree-recursion call-overhead)
+  'recursionUnroll',          // splice a small function into its own calls, within one size budget (optimize/recurse.js)
   'arenaRewind',              // per-call heap rewind for functions whose allocations stay in the frame
   'rewindGuard',              // a rewound frame compares the heap with its mark before it asks anything at a return: a call that allocated nothing skips the release (speed-for-size)
   'rawExports',               // the exports the host hands out as the module's own functions are named in jz:release (link/sections.js rawExports), speed-for-size: off at level 0 with every other switch
