@@ -26,6 +26,9 @@ concurrency:
   cancel-in-progress: true
 env:
   JZ_FUZZ_GATE: '0.15'
+  # A build of the compiler by itself: the checkpoint overlay's took 1,106 s on a slow runner
+  # and was killed at the default 1,200 on another (run 51661788118). The limit is for a hang.
+  JZ_SELF_BUILD_TIMEOUT: '2400000'
 jobs:
   # `npm run test:bootstrap -- --full` split over machines, on one build: `kernel` builds the
   # compiler by itself once (test/bootstrap.mjs --build) and hands it on as an artifact, with
