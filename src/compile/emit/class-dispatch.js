@@ -17,7 +17,7 @@ import { ctx, inc, PTR, LAYOUT, setLinkDemand } from '../../ctx.js'
 import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
-import { memberUses } from '../../member-uses.js'
+import { argCount, memberUses } from '../../member-uses.js'
 import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode } from '../../ast.js'
 import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
@@ -139,11 +139,17 @@ export function isOneLayout(x, sids) {
  * Returns undefined when the receiver is no class instance.
  */
 const VIA = '\0dispatcher'   // `fnOf`'s answer for a class whose access is its dispatcher's arm, no function to call
-// A dispatcher the emitter may ask for: one the function table holds. Armed (JZ_DEBUG_INVARIANTS), one the
-// index does not reach is a fault: an access the program writes names its member where the reach reads it
-// (compile/program-index.js), and a read the emitter writes itself asks no class (module/core.js `__stored_prop`).
-const there = (dispatcher) => {
-  if (!ctx.funcs.names.has(dispatcher)) return false
+// A dispatcher the emitter may ask for: one the function table holds. Armed (JZ_DEBUG_INVARIANTS), one it lacks
+// though some class answers the access (`fnOf`) is a fault, the class's function passed over without a word, and so
+// is one the index does not reach: an access the program writes names its member where the census and the reach read
+// it (member-uses.js, compile/program-index.js), and a read the emitter writes itself asks no class (module/core.js
+// `__stored_prop`).
+const there = (dispatcher, fnOf) => {
+  if (!ctx.funcs.names.has(dispatcher)) {
+    if (DBG_INVARIANTS && [...classes().values()].some(e => fnOf(e) != null))
+      throw new Error(`class dispatch: '${dispatcher}' was not made, though a class answers the access`)
+    return false
+  }
   if (DBG_INVARIANTS && ctx.plans?.programIndex?.reachableForLowering(ctx.funcs.map.get(dispatcher)) === false)
     throw new Error(`class dispatch: '${dispatcher}' is asked for where the index does not reach it`)
   return true
@@ -156,10 +162,10 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   // A receiver of one named layout that is no class's is no instance either
   // (an element read `const e = evs[i]` of a literal's shape): a class
   // elsewhere with a member of this name is no reason to dispatch its reads.
-  if (!known) return notAnObject(obj) || knownNonInstance(obj) || !there(dispatcher) ? undefined : dispatcher
+  if (!known) return notAnObject(obj) || knownNonInstance(obj) || !there(dispatcher, fnOf) ? undefined : dispatcher
   const fns = known.entries.map(fnOf), fn = fns[0]
   // (a class that answers the access as only the dispatcher writes it out: a call of what its getter answers)
-  if (fns.includes(VIA)) return there(dispatcher) ? dispatcher : undefined
+  if (fns.includes(VIA)) return there(dispatcher, fnOf) ? dispatcher : undefined
   if (fns.every(f => f == null)) return rest(held ?? obj)
   // The classes resolve the member to different functions (an override among them). They are all the
   // receiver's classes: a compare of its schema id per function but the last, each arm the class's
@@ -168,7 +174,7 @@ function dispatch(obj, name, fnOf, build, rest, dispatcher, held, own) {
   // dispatcher, which tests every class of the program and then takes the access as it is.
   if (fns.some(f => f !== fn)) {
     const closed = fns.every(f => f != null) && !ctx.summary.memberMayBeOwn(name) ? closedArms(known, fns, build, held, obj) : null
-    return closed ?? (there(dispatcher) ? dispatcher : undefined)
+    return closed ?? (there(dispatcher, fnOf) ? dispatcher : undefined)
   }
   // An own property stored under the member's name shadows it: probe it
   // first and take the ordinary path on a hit (the class contract).
@@ -247,14 +253,14 @@ const viaDispatcher = (node, call) => {
 /** `obj.method(args)` through the class's function; `rest(recv)` dispatches any other receiver. */
 export function classMethodCall(obj, method, args, rest) {
   if (!classes()) return undefined
-  const node = callNode(['.', obj, method], ...args)
+  const node = callNode(['.', obj, method], ...args), count = argCount(args)
   // an own property is called as the closure it holds, a spread through the ordinary path
-  const own = ctx.closure.call && !args.some(a => Array.isArray(a) && a[0] === '...')
+  const own = ctx.closure.call && count >= 0
     ? (v, recv) => ctx.closure.call(local(v), args, false, true, local(recv)) : (v, recv) => rest(recv)
   // (a class whose `method` is a getter is called through what the getter answers: the dispatcher's arm)
   const r = dispatch(obj, method, e => e.methods.get(method) ?? (e.methods.has(method + ACCESSOR_GET) ? VIA : null),
-    (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, dispatcherName(method, 'call'), undefined, own)
-  return typeof r === 'string' ? viaDispatcher(node, callNode(r, obj, ...args)) : r
+    (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, callDispatcher(method, count), undefined, own)
+  return typeof r === 'string' ? viaDispatcher(node, callNode(r, obj, ...(count < 0 ? [['[', ...args]] : args))) : r
 }
 
 /** `obj.method` read as a value: the method bound to the receiver. */
@@ -463,6 +469,10 @@ function defineOwnProbe() {
 // compares exist once per member rather than once per site.
 const DISPATCH = CLASS_T + 'dispatch' + CLASS_T
 const dispatcherName = (key, use) => DISPATCH + keyName(key) + (use === 'call' ? '' : CLASS_T + use)
+/** The dispatcher of a member's calls with `count` arguments, taken each in a parameter, or in one array (-1, a
+ *  spread among them). How many there are is part of the call: a rest parameter, a builtin's method and a host's
+ *  function read a missing one apart from one that is undefined. */
+const callDispatcher = (key, count) => DISPATCH + keyName(key) + CLASS_T + (count < 0 ? 'spread' : count)
 /** Whether the function being emitted is a dispatcher (its signature says so): class dispatch is off inside it. */
 const inDispatcher = () => !!ctx.func?.current?.dispatcher
 
@@ -487,9 +497,6 @@ export function synthesizeClassDispatchers() {
   for (const e of entries) for (const k of e.methods.keys()) keys.add(k)
   const R = CLASS_T + 'r', A = (i) => CLASS_T + 'a' + i
   const params = (n) => Array.from({ length: n }, (_, i) => A(i))
-  // a receiver of no class calls what it holds through the closure ABI: more
-  // arguments than it carries inline go as the array a spread builds
-  const closureArgs = (n) => n > MAX_CLOSURE_ARITY ? [['...', ['[', ...params(n)]]] : params(n)
   defineOwnProbe()
   // `arm(e)`: the access through class e's member, null where e has none
   const define = (name, arity, arm, fallback, prop) => {
@@ -533,11 +540,14 @@ export function synthesizeClassDispatchers() {
   // dispatcher of the call answers both, whether or not any class has the method (a name every
   // class answers through a getter is called through it all the same).
   const callOf = (key) => {
-    // every argument a call writes out: a receiver of no class takes them all
-    const arity = Math.max(0, passed.get(key) ?? 0, ...entries.map(e => { const f = byName.get(e.methods.get(key)); return f ? f.sig.params.length - 1 : 0 }))
-    define(dispatcherName(key, 'call'), arity, (e) => e.methods.has(key) ? callNode(e.methods.get(key), R, ...params(arity))
-      : e.methods.has(key + ACCESSOR_GET) ? callNode(['.', callNode(e.methods.get(key + ACCESSOR_GET), R), 'call'], R, ...params(arity)) : null,
-      callNode(['.', R, key], ...closureArgs(arity)), key)
+    for (const count of passed.get(key)) {
+      const args = count < 0 ? [['...', A(0)]] : params(count)
+      define(callDispatcher(key, count), Math.abs(count), (e) => e.methods.has(key) ? callNode(e.methods.get(key), R, ...args)
+        : e.methods.has(key + ACCESSOR_GET) ? callNode(['.', callNode(e.methods.get(key + ACCESSOR_GET), R), 'call'], R, ...args) : null,
+        // (a receiver of no class calls what it holds through the closure ABI: more arguments than it carries inline
+        // go as the array a spread builds)
+        callNode(['.', R, key], ...(count > MAX_CLOSURE_ARITY ? [['...', ['[', ...args]]] : args)), key)
+    }
   }
   for (const key of keys) {
     const isGet = key.endsWith(ACCESSOR_GET), isSet = key.endsWith(ACCESSOR_SET)
@@ -665,10 +675,10 @@ export function classMemberTargets() {
       const prop = m.slice(0, -ACCESSOR_GET.length)
       to(read, prop, [fn, dispatcherName(m, 'call')])
       // (a call of the member reads it too: the call's dispatcher runs the getter, which it reaches, and calls what it answers)
-      to(called, prop, [dispatcherName(prop, 'call')])
+      to(called, prop, [])
     }
     else if (m.endsWith(ACCESSOR_SET)) to(written, m.slice(0, -ACCESSOR_SET.length), [fn, dispatcherName(m, 'call')])
-    else { to(called, m, [fn, dispatcherName(m, 'call')]); to(read, m, [fn, fn + BIND, dispatcherName(m, 'read')]) }
+    else { to(called, m, [fn]); to(read, m, [fn, fn + BIND, dispatcherName(m, 'read')]) }
   }
   return { called, read, written, coerced }
 }
@@ -676,7 +686,7 @@ export function classMemberTargets() {
 /** The class functions the member uses `uses` (src/member-uses.js) reach through `targets`. */
 export function classFunctionsOf(uses, targets) {
   const out = []
-  for (const m of uses.called) { const l = targets.called.get(m); if (l) out.push(...l) }
+  for (const m of uses.called) { const l = targets.called.get(m); if (l) { out.push(...l); for (const count of uses.passed.get(m)) out.push(callDispatcher(m, count)) } }
   for (const m of uses.read) { const l = targets.read.get(m); if (l) out.push(...l) }
   for (const m of uses.written) { const l = targets.written.get(m); if (l) out.push(...l) }
   return out

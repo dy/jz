@@ -13,7 +13,7 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPlanRawBigint, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPlanRawBigint, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi } from '../layout.js'
 import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
 import { isUndefinedLiteral } from '../src/ast.js'
@@ -2356,12 +2356,17 @@ export default (ctx) => {
   const ftoaDefault = (v) => typed(['call', '$__ftoa', v, ['i32.const', 0], ['i32.const', 0]], 'f64')
   // A radix is ToIntegerOrInfinity of its argument, tested against [2, 36] by the kernel
   // (21.1.3.6 step 4, 21.2.3.3 step 4): the word it is tested as saturates, where a wrapped
-  // one (2^32 + 16) passed for the radix it wrapped to.
-  const radixIR = (node, v) => ['i32.trunc_sat_f64_s', asF64(toNumF64(node, v))]
+  // one (2^32 + 16) passed for the radix it wrapped to. An undefined one is 10 (step 2).
+  const radixIR = (node, v) => {
+    const word = (x) => ['i32.trunc_sat_f64_s', asF64(toNumF64(node, x))]
+    if (ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === false) return word(v)
+    const t = temp('rx')
+    return ['if', ['result', 'i32'], isUndef(typed(['local.tee', `$${t}`, asF64(v)], 'f64')), ['then', ['i32.const', 10]], ['else', word(typed(['local.get', `$${t}`], 'f64'))]]
+  }
   const radixWord = (r) => r >= 2 && r < 37 ? Math.trunc(r) : 0
   reg('.number:toString', ['__ftoa', '__num_radix'], (n, radix) => {
     const v = asF64(emit(n))
-    if (radix == null) return ftoaDefault(v)
+    if (radix == null || isUndefinedLiteral(radix)) return ftoaDefault(v)
     const rv = emit(radix)
     // Constant radix folds the 10-vs-other choice at compile time; radix 10 keeps
     // __ftoa's shortest-repr (the radix loop would emit float-noise tail digits).

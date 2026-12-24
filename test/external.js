@@ -298,6 +298,22 @@ test('a host member called through an optional link is read once', () => {
   }
 })
 
+// The host's object answers for its own methods, a builtin's name among them (README, "Host methods named like
+// builtins"): a class of the program with a member of the name, by which a receiver of no known kind is told apart in a
+// function of its own, or a closure anywhere in it, takes none of that away.
+test('a method of a host object runs whatever the program calls by its name', () => {
+  if (onWasi()) return
+  const calls = ['push(7)', 'pop()', 'slice(1, 2)', 'at(-1)', 'concat(...ys)', 'splice(1, 1, 9)', 'get(1)', 'map((q) => q)', 'charCodeAt(0)', 'getTime()', 'toFixed(2)', 'valueOf()', 'm(1, ...ys)']
+  const beside = [['nothing', () => ''], ['a closure', () => 'const add = (a) => (b) => a + b\nexport const g = (a) => add(a)(1)'],
+    ["a class's method", (m) => `class K { constructor(v) { this.v = v } ${m}(a, b, c) { return 5 } }\nconst k = new K(1)\nexport const g = () => k.${m}()`],
+    ["a class's getter", (m) => `class G { constructor(v) { this.v = v } get ${m}() { return (...a) => a.length } }\nconst k = new G(1)\nexport const g = () => k.v`]]
+  for (const call of calls) for (const [what, decl] of beside) {
+    const m = call.slice(0, call.indexOf('(')), src = `${decl(m)}\nconst ys = [1, 9]\nexport const f = (x) => { const r = x.${call}; return r }`
+    const host = () => ({ v: 2, [m](...a) { return this.v * 100 + a.length } })
+    for (const optimize of levels(0, 2, 'size')) is(jz(src, { optimize }).exports.f(host()), oracle(src).f(host()), `O${optimize}: x.${call} beside ${what}`)
+  }
+})
+
 test('a container of a host object is written back to the object it was read off', () => {
   if (onWasi()) return
   const forms = ['o.a.state[k] ||= 5', 'o.a.state[k] = 5', 'o.a.state[k] += 5', 'o.a.state[k]++', 'o.state[(o = p, 0)] ||= 5', 'o.state[(o = p, 0)] ??= 5', 'o.state[(o = p, 0)]++', 'o.state[(o = p, 0)] = 5', 'o.a.state[k] ??= 5']

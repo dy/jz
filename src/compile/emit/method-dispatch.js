@@ -259,7 +259,11 @@ function tryFnPropCall(callee, obj, method, parsed) {
   }
 }
 
-const LEADING_STRATEGIES = [tryFlatObjectMethod, tryConcatBufCharCodeAt, tryCharCodeAtFast, trySpliceInsert, tryToSpliced, tryFnPropCall]
+// (a receiver known an array with no property of its own under the name: another's splice may be a class's, or its own)
+const tryArraySplice = (callee, obj, method, parsed) => method === 'splice' && valTypeOf(obj) === VAL.ARRAY && ctx.summary?.memberMayBeOwnOn('splice', VAL.ARRAY) === false
+  ? trySpliceInsert(callee, obj, method, parsed) : undefined
+
+const LEADING_STRATEGIES = [tryFlatObjectMethod, tryConcatBufCharCodeAt, tryCharCodeAtFast, tryArraySplice, tryToSpliced, tryFnPropCall]
 
 // Strategies 5–12 share the receiver's resolved value type and the
 // `callMethod` shim — packaged once into a dispatch-context record `c` =
@@ -390,7 +394,8 @@ function unresolvedDateMethod(obj, method, parsed) {
 // Parallels the member-READ check in module/core.js emitPropAccess (which
 // stays scoped to known sidecar types). (watr's `str()` attaches
 // `bytes.valueOf = () => s`, recovered via `.valueOf()`.)
-function trySidecarToPrimitive({ obj, method, parsed, vt, callMethod }) {
+function trySidecarToPrimitive(c) {
+  const { obj, method, parsed, vt, callMethod } = c
   if ((method === 'valueOf' || method === 'toString') && ctx.closure.call
       && !parsed.hasSpread && parsed.normal.length === 0
       && (vt === VAL.ARRAY || vt === VAL.TYPED || vt === VAL.OBJECT || !vt)) {
@@ -403,7 +408,7 @@ function trySidecarToPrimitive({ obj, method, parsed, vt, callMethod }) {
       // proven-Date receiver before this fork ever runs — so dateAuxFallback
       // (see its own doc) only ever engages on the `!vt` arm, same carve-out
       // as tryRuntimePtrTypeFork below.
-      const onFallback = (o) => asF64(vt ? callMethod(o, builtin) : dateAuxFallback(o, method, callMethod, callMethod(o, builtin)))
+      const onFallback = (o) => asF64(vt ? callMethod(o, builtin) : orHosts(c, o, dateAuxFallback(o, method, callMethod, callMethod(o, builtin))))
       return sidecarOverride(emit(obj), method,
         (p, o) => ctx.closure.call(typed(['local.get', `$${p}`], 'f64'), [], false, false, typed(['local.get', `$${o}`], 'f64')),  // CALL the override
         onFallback)                                                          // else the builtin method
@@ -601,7 +606,8 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
 // routes to the `.number:` emitter; a NaN-boxed receiver probes the dynamic-prop
 // sidecar (a user's own `.toFixed` closure must win — ES own-property shadowing)
 // and otherwise yields `undefined`, the same result the dynamic path produced.
-function tryRuntimeNumberMethod({ obj, method, parsed, vt, callMethod }) {
+function tryRuntimeNumberMethod(c) {
+  const { obj, method, parsed, vt, callMethod } = c
   const numEmitter = builtinMethod(method, 'number')
   if (vt || !numEmitter || parsed.hasSpread) return
   const t = `${T}rn${freshId(ctx)}`
@@ -632,10 +638,10 @@ function tryRuntimeNumberMethod({ obj, method, parsed, vt, callMethod }) {
       // out of this fix's scope — the pre-existing, unchanged behavior).
       ['else', sidecarOverride(typed(['local.get', `$${t}`], 'f64'), method,
         (p, o) => ctx.closure.call(typed(['local.get', `$${p}`], 'f64'), parsed.normal, false, false, typed(['local.get', `$${o}`], 'f64')),
-        (o) => mayBeUndef ? typed(['if', ['result', 'f64'],
+        (o) => orHosts(c, o, mayBeUndef ? typed(['if', ['result', 'f64'],
           isNullish(typed(['local.get', `$${o}`], 'f64')),
           ['then', throwTypeErrorIR()],
-          ['else', undefExpr()]], 'f64') : undefExpr())]])
+          ['else', undefExpr()]], 'f64') : undefExpr()))]])
 }
 
 // A known own slot or getter precedes builtin methods. Read the property through
@@ -685,6 +691,12 @@ function trySchemaClosureCall(c) {
 // collection op (each needs ≥1 key/value arg) — it is a user/closure
 // method (e.g. `new C().get()`). Skip the collection emitter so it falls
 // through to closure/dynamic dispatch instead of crashing on `emit(key)`.
+// Whether a receiver of no known kind may be an object the host handed the module, whose own method of the name the
+// host then calls.
+const mayBeHosts = ({ obj, vt, hostTested }) => vt == null && !hostTested && !strictCode() && mayHoldHostValue(ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj))
+// `rest`, but for a host object in the local `o` the host's method.
+const orHosts = (c, o, rest) => !mayBeHosts(c) ? rest : typed(['if', ['result', 'f64'], ptrTypeEq(['local.get', `$${o}`], PTR.EXTERNAL),
+  ['then', asF64(externalMethodFallback({ obj: o, method: c.method, parsed: c.parsed, leg: true }))], ['else', asF64(rest)]], 'f64')
 // The receiver evaluated once: a host object takes the host's method call
 // (externalMethodFallback), any other value `rest(receiver)`. A name is read
 // again in each arm (a read is pure), so a global string keeps its own shape.
@@ -720,7 +732,7 @@ function tryGenericEmitter(c) {
     // A receiver of no known kind the host may have handed the module is a host
     // object where its tag says so, whose own method of the name the host calls;
     // any other value takes the builtin below.
-    if (vt == null && !c.hostTested && !strictCode() && mayHoldHostValue(ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj)))
+    if (mayBeHosts(c))
       return hostReceiverFork(c, recv => {
         const value = materializeDeferredBigint(tryGenericEmitter({ ...c, obj: recv, hostTested: true }))
         return methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
@@ -730,7 +742,7 @@ function tryGenericEmitter(c) {
     const generic = builtinMethod(method)
     const callFlat = receiver => generic === builtinMethod(method, 'date')
       ? unresolvedDateMethod(receiver, method, parsed)
-      : callMethod(receiver, generic)
+      : trySpliceInsert(null, receiver, method, parsed) ?? callMethod(receiver, generic)
     // Statically-UNKNOWN receiver: an OWN property named like the builtin shadows it
     // (ES prototype semantics) — the runtime analogue of `objectShadow` above. Without
     // this fork, subscript's `d.map(a)` descriptor mapper (or any user method colliding

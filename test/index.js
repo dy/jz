@@ -382,6 +382,7 @@ const TESTS = [
   'optional-chain-population',
   'logical-assign-population',
   'key-conversion-population',
+  'argument-count-population',
   'boolean-population',
   'comma-population',
   'feature-tests-population',

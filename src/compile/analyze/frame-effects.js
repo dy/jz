@@ -904,7 +904,8 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       // the class functions of a receiver the index does not resolve (one that may be nullish, or of several classes)
       const fns = memberFunctions(view, recv, method, method, true)
       if (fns) { reaches(fns); return }
-      if (accessorFunctions(method, recv, method + ACCESSOR_GET) !== NO_FUNCTIONS) return unknownCall('accessor ' + method)
+      // (a receiver that may be a class's with a getter of the name may be a builtin's too, whose method the rest answers for)
+      if (accessorFunctions(method, recv, method + ACCESSOR_GET) !== NO_FUNCTIONS) unknownCall('accessor ' + method)
       // A method spelling is a builtin proof only on a builtin receiver whose
       // own property cannot override it. Emission uses the same summary query.
       const receiverKind = recvKind(recv)

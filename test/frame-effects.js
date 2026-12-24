@@ -1958,6 +1958,23 @@ test('frame effects: a class function no call reaches asks nothing of the runtim
   }
 })
 
+test('frame effects: an array grows where the receiver may be an instance whose class has a getter of the name', () => {
+  // The census ended at the getter, a call it cannot name, and filed no growth of the array the
+  // same call may meet: the frame gave back the storage the array had just moved to.
+  for (const [what, call] of [['push', 'x.push(7, 8, 9)'], ['unshift', 'x.unshift(7, 8, 9)'], ['splice', 'x.splice(1, 0, 7, 8, 9)']]) {
+    const src = `class K { constructor(v) { this.v = v } ${what}(a, b, c) { return a } }
+      class G { constructor(v) { this.v = v } get ${what}() { return (...a) => a.length + 3000 } }
+      const make = (i) => i === 0 ? [1, 2] : i === 1 ? new K(1) : new G(1)
+      const go = (x) => ${call}
+      export let f = (i) => { const x = make(i), r = go(x), y = [i, i, i, i, i, i]; return String(Array.isArray(x) ? x.join() : r) + y.length }`
+    const want = oracle(src)
+    for (const optimize of levels(0, 2, 3, 'size')) {
+      const { f } = jz(src, { optimize }).exports
+      for (const i of [0, 1, 2, 0]) is(f(i), want.f(i), `O${optimize}: ${what} on receiver ${i}`)
+    }
+  }
+})
+
 // An array's growth moves the array's dynamic properties where the module's table holds them
 // (module/array.js maybeDynMoveIR): a write of that table, which a loop that restores at every
 // iteration may not make. One dynamic property written anywhere in a module put the move into

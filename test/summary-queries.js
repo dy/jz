@@ -1609,3 +1609,32 @@ test('summary objects: exhausted site IDs retain conservative layout storage', (
   is(summary.sidOf('b'), null)
   is(summary.fieldKind(0, 'value'), kind(K.ANY), 'overflow cannot leave a numeric-only physical slot')
 })
+
+// The dispatcher of a member's calls with three arguments has an arm for every class with the
+// member, and no call shows it its receiver: the access that asks it has bound its arguments, and
+// those it lacks, at the functions its receiver may reach. An arm's own call is no call of the
+// program's: a `set` of four parameters is handed no missing one by it.
+test('summary calls: a dispatcher binds nothing of its own at the functions it reaches', () => {
+  // M's member is wide enough to stay a function, so the last summary still walks it as a callee
+  const at = Array.from({ length: 16 }, (_, i) => i), each = (f) => at.map(f).join(', ')
+  const classes = `class V { constructor() { this.x = 0 } set(x, y, z) { this.x = x + y + z; return this } }
+    class M { constructor() { this.e = [${each(i => i % 5 ? 0 : 1)}] }
+      set(${each(i => `p${i}`)}) { const e = this.e; ${at.map(i => `e[${i}] = p${i}`).join('; ')}; return this } }`
+  const apart = `${classes}
+    const m = new M()
+    export let run = (n) => { const v = new V(); m.set(${each(i => i)}); if (n > 1) m.set(${each(i => `n + ${i}`)})
+      return v.set(n, 5, 6).x + m.e[15] }`
+  // the same members called through one receiver: M's is handed three
+  const beside = `${classes}
+    const any = [new V(), new M()]
+    export let run = (n) => { const o = any[n & 1].set(n, 2, 3); return n & 1 ? typeof o.e[3] : o.x }`
+  if (!onKernel()) {
+    compileInProcess(apart, { optimize: 2 })
+    const held = ctx.summary.at(null).kindOfExpr(['[]', ['.', 'm', 'e'], ['|', 'n', lit(0)]])
+    is(hasTag(held, K.NUMBER) && !hasTag(held, K.NULLISH), true, 'the elements hold what the calls of M\'s own hand over')
+  }
+  for (const src of [apart, beside]) for (const optimize of levels(0, 2, 3)) {
+    const { run } = instantiate(compile(src, { optimize })).exports, native = oracle(src).run
+    for (const n of [1, 2, 3]) is(run(n), native(n), `run(${n}) at ${optimize}`)
+  }
+})
