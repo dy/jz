@@ -839,6 +839,14 @@ export const hasBareReturn = (n) => {
   return n.some(hasBareReturn)
 }
 
+/** The values an expression may answer, each handed to `visit`: a choice's arms, the last of a sequence. */
+export const eachAnswer = (e, visit) => {
+  if (!Array.isArray(e)) visit(e)
+  else if (e[0] === '?:') { eachAnswer(e[2], visit); eachAnswer(e[3], visit) }
+  else if (e[0] === ',' || e[0] === '(') eachAnswer(e[e.length - 1], visit)
+  else visit(e)
+}
+
 export const returnExprs = (body) => {
   if (isBlockBody(body)) {
     const out = []

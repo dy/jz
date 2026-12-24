@@ -58,7 +58,7 @@ import { K, tagOf, hasTag, bitOf, paramOf, TAGS, UNKNOWN } from '../summary/kind
 import { typed } from '../ir/tag.js'
 import { mkPtrIR } from '../ir/pointers.js'
 import { frameRoots } from '../function.js'
-import { CLASS_T } from '../ast.js'
+import { CLASS_T, eachAnswer, returnExprs } from '../ast.js'
 
 // The operators an array can be the value of: a name, a member, a call, a
 // choice, an assignment, a sequence, a construction. Any other answers a primitive.
@@ -87,16 +87,10 @@ const args = (a) => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(
 const member = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.')
 const NUMBER_TAG = bitOf(K.NUMBER)
 const BIND = CLASS_T + 'bind'
-// The literals a function returns as lanes: each return's (an arm of a returned choice), or an expression body; a closure's returns are its own.
+// The literals a function returns as lanes: each answer of each return, or of an expression body; a closure's returns are its own.
 const laneLiterals = (body) => {
   const out = []
-  const lit = (e) => { if (!Array.isArray(e)) return; if (e[0] === '[') out.push(e); else if (e[0] === '?:') { lit(e[2]); lit(e[3]) } }
-  const walk = (n) => {
-    if (!Array.isArray(n) || n[0] === '=>') return
-    if (n[0] === 'return') { lit(n[1]); return }
-    for (let i = 1; i < n.length; i++) walk(n[i])
-  }
-  if (Array.isArray(body) && body[0] === '{}') walk(body); else lit(body)
+  for (const e of returnExprs(body)) eachAnswer(e, (v) => { if (Array.isArray(v) && v[0] === '[') out.push(v) })
   return out
 }
 // JZ_NUMERIC_WHY=1: each cell's first generic use, on ctx.runtime.numericWhy (a diagnostic)

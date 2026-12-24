@@ -413,3 +413,62 @@ test('kind tests: a field some object may hold nullish keeps its tests', () => {
     }
   }
 })
+
+// A test settled only where a helper is spliced (`k === 1` with 2.5 passed) drops its arm there, as
+// it does where the source's own kinds settle it: what is left is the program with no such arm.
+test('kind tests: a test the call\'s own argument settles leaves nothing of its arm where the helper is spliced', () => {
+  const program = (arms) => `
+    const rare = (x) => { let s = 0; for (let i = 0; i < 5; i++) s += Math.sin(x + i); return s }
+    const scale = (x, k) => { ${arms} return x * k }
+    export let f = (u) => { let s = 0; for (let i = 0; i < 8; i++) s += scale(u + i, 2.5); return s }`
+  const tested = program('if (x > 3 && k === 1) return rare(x); if (k > 9) return rare(x + 1);'), bare = program('')
+  is(jz(tested, { optimize: 'speed' }).exports.f(0.5), oracle(tested).f(0.5))
+  is(compile(tested, { optimize: 'speed' }).length, compile(bare, { optimize: 'speed' }).length, 'the bytes of the program without the arms')
+})
+
+// A function that returns two to eight values returns them as values (prepare/handlers.js detectResults),
+// each return a literal or a choice of literals; a settled choice whose test must still run (it reads a
+// member of what may be missing) leaves the test ahead of the literal, which was no form the return knew:
+// the module did not validate.
+test('kind tests: a settled choice of tuples returns the tuple past the test that still runs', () => {
+  const events = `
+    const make = (at, v) => ({ type: 'set', at, v })
+    const events = []
+    for (let i = 0; i < 6; i++) events.push(make(i, i * 3))
+    let ran = 0`
+  const pairs = {
+    'a choice under a choice': `(e) => { return e === null ? [5, 6] : e.type === 'set' ? [e.at, e.v] : [e.v, e.at] }`,
+    'an expression body': `(e) => e === null ? [5, 6] : e.type === 'set' ? [e.at, e.v] : [e.v, e.at]`,
+    'a return of its own': `(e) => { if (e === null) return [5, 6]; return e.type === 'set' ? [e.at, e.v] : [e.v, e.at] }`,
+    'a second settled test': `(e) => { if (e === null) return [5, 6]; return e.type === 'ramp' || e.type === 'line' ? [e.v, e.v] : e.type === 'set' ? [e.at, e.v] : [e.v, e.at] }`,
+    'under a finalizer': `(e) => { try { if (e === null) return [5, 6]; return e.type === 'set' ? [e.at, e.v] : [e.v, e.at] } finally { ran++ } }`,
+  }
+  const reads = {
+    'taken apart': 'const [x, y] = pair(e); t += x * 10 + y',
+    'held as an array': 'const p = pair(e); t += p[0] * 10 + p.length + p.map(x => x + 1)[1]',
+  }
+  for (const [form, pair] of Object.entries(pairs)) for (const [read, take] of Object.entries(reads)) {
+    const src = `${events}
+    const pair = ${pair}
+    export let f = () => { let t = 0; for (let i = 0; i < 7; i++) { const e = i < 6 ? events[i] : null; ${take} } return t * 10 + ran }`
+    for (const optimize of levels(0, 2, 'size', 'speed')) is(jz(src, { optimize }).exports.f(), oracle(src).f(), `${form}, ${read}, at ${optimize}`)
+  }
+})
+
+// A function's whole body may be the settled choice: its arm is the body, and an object literal left there is
+// the value returned, no empty block.
+test('kind tests: a settled choice that is a whole body leaves its arm as the value returned', () => {
+  const src = `
+    const named = (a) => typeof a === 'number' ? {} : [a]
+    const counted = (a) => typeof a === 'number' ? a + 1 : [a]
+    const kept = (c) => { const made = (a) => typeof a === 'number' ? {} : [a, c]; return made }
+    const tell = (o) => typeof o + (o === undefined) + Object.keys(o ?? 'none').length
+    export let f = (n) => {
+      const one = kept(2), two = kept(3), mapped = [1, 2, 3].map((a) => typeof a === 'number' ? {} : [a])
+      return [tell(named(n)), tell(named(4)), counted(3) + counted(4), tell(one(n)), tell(two(4)), mapped.length, tell(mapped[0]), tell(mapped[2])].join()
+    }`
+  for (const optimize of levels(0, 2, 'size', 'speed')) is(jz(src, { optimize }).exports.f(3), oracle(src).f(3), `at ${optimize}`)
+  compileInProcess(src, { optimize: 2 })
+  const counted = ctx.funcs.list.find(f => f.name === 'counted')
+  ok(counted == null || counted.body[0] === '+', 'the arm alone is the body')
+})

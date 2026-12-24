@@ -17,6 +17,8 @@
  * @module compile/plan/fold-kind-tests
  */
 import { ctx } from '../../ctx.js'
+import { RELATIONAL_OPS } from '../../ast.js'
+import { primitiveKind, runsImplicitly } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const isLit = (e) => isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' || e[0] === 'nan')
@@ -32,40 +34,46 @@ const LOGICAL_ASSIGN = new Set(['&&=', '||=', '??='])
 // whose right always runs the two in turn; a logical assignment whose store
 // never runs reads its target, one to a name whose store always runs is a
 // store; an optional member of a receiver never nullish is a member.
-const folded = (c, runs) => {
+const folded = (c, runs, view) => {
   if (c[0] === '?.') return runs === false ? ['.', c[1], c[2]] : undefined
-  if (LOGICAL.has(c[0])) return runs === false ? c[1] : inert(c[1]) ? c[2] : seq(c[1], c[2])
+  if (LOGICAL.has(c[0])) return runs === false ? c[1] : inert(c[1], view) ? c[2] : seq(c[1], c[2])
   if (runs === false) return c[1]
   return typeof c[1] === 'string' ? ['=', c[1], c[2]] : undefined
 }
 
-// A test whose evaluation can do nothing: a name, a literal, typeof,
-// instanceof or Array.isArray of names, a strict comparison of such, a loose
-// one that converts nothing (against a nullish literal, or of two strings),
-// and !, && and || of these. Any other still runs where its test stood: a
-// call's effect, the throw of a member read through a missing receiver.
-const inert = (e) => {
-  if (!isArr(e)) return true
-  if (isLit(e)) return true
-  const op = e[0]
+// A test whose evaluation can do nothing: a name, a literal, a field of an
+// object that is there (read by no accessor), typeof, instanceof or
+// Array.isArray of names, a strict comparison of such, a loose one that
+// converts nothing (against a nullish literal, or of two strings) or an order,
+// of primitives, and !, && and || of these. Any other still runs where its test
+// stood: a call's effect, the throw of a member read through a missing receiver.
+const inert = (e, view) => {
+  if (!isArr(e) || isLit(e)) return true
+  const op = e[0], every = (from) => { for (let i = from; i < e.length; i++) if (!inert(e[i], view)) return false; return true }
   if (op === 'typeof') return typeof e[1] === 'string'
   if (op === 'instanceof') return typeof e[1] === 'string' && typeof e[2] === 'string'
-  if (op === '()') return e.length === 2 ? inert(e[1]) : e[1] === 'Array.isArray' && e.length === 3 && typeof e[2] === 'string'
-  if (op === '!' || op === '&&' || op === '||' || op === '===' || op === '!==') return e.slice(1).every(inert)
+  if (op === '()') return e.length === 2 ? inert(e[1], view) : e[1] === 'Array.isArray' && e.length === 3 && typeof e[2] === 'string'
+  if (op === '.') return inert(e[1], view) && view?.mayBeNullishExpr(e[1]) === false && !runsImplicitly(view, e)
+  if (op === '!' || op === '&&' || op === '||' || op === '===' || op === '!==') return every(1)
   if (op === '==' || op === '!=') {
     const strish = (x) => isLit(x) || (isArr(x) && x[0] === 'typeof')
-    return inert(e[1]) && inert(e[2]) && (isNullishLit(e[1]) || isNullishLit(e[2]) || (strish(e[1]) && strish(e[2])))
+    return every(1) && (isNullishLit(e[1]) || isNullishLit(e[2]) || (strish(e[1]) && strish(e[2])))
   }
-  return false
+  return RELATIONAL_OPS.has(op) && every(1) && primitiveKind(view, e[1]) && primitiveKind(view, e[2])
 }
+
+// The arm left standing for a function's whole body, one expression: an object literal there would read as a block.
+const bodyOf = (e) => isArr(e) && e[0] === '{}' ? ['{}', [';', ['return', e]]] : e
 
 /** Fold every decided `if` and `?:` in the program's functions. Returns whether any folded. */
 export const foldKindTests = () => {
   const summary = ctx.summary
   if (!summary?.decisionOf) return false
-  let changed = false
+  let changed = false, view = null
   const walk = (n) => {
     if (!isArr(n)) return
+    const outer = view, arrow = n[0] === '=>'
+    if (arrow) view = summary.at(n[1])
     for (let j = 1; j < n.length; j++) {
       const c = n[j]
       if (!isArr(c)) continue
@@ -76,21 +84,22 @@ export const foldKindTests = () => {
           // after the test where evaluating it may do something; an empty
           // statement leaves a sequence that keeps another
           const arm = (t ? c[2] : c[3]) ?? null
-          const out = inert(c[1]) ? arm : c[0] !== 'if' ? seq(c[1], arm) : arm == null ? c[1] : ['{}', [';', c[1], arm]]
+          const out = inert(c[1], view) ? arm : c[0] !== 'if' ? seq(c[1], arm) : arm == null ? c[1] : ['{}', [';', c[1], arm]]
           if (out == null && n[0] === ';' && n.length > 2) n.splice(j, 1)
-          else n[j] = out
+          else n[j] = arrow && j === 2 ? bodyOf(out) : out
           changed = true
           j--
           continue
         }
       }
       if (c[0] === '?.' || LOGICAL.has(c[0]) || LOGICAL_ASSIGN.has(c[0])) {
-        const t = summary.decisionOf(c), out = t == null ? undefined : folded(c, t)
-        if (out !== undefined) { n[j] = out; changed = true; j--; continue }
+        const t = summary.decisionOf(c), out = t == null ? undefined : folded(c, t, view)
+        if (out !== undefined) { n[j] = arrow && j === 2 ? bodyOf(out) : out; changed = true; j--; continue }
       }
       walk(c)
     }
+    view = outer
   }
-  for (const f of ctx.funcs.list) if (f.body && !f.raw) walk(f.body)
+  for (const f of ctx.funcs.list) if (f.body && !f.raw) { const fn = ['=>', f.sig, f.body]; walk(fn); f.body = fn[2] }
   return changed
 }

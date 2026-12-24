@@ -272,6 +272,9 @@ export default function plan(ast, profiler, summarize) {
   // A store's receiver the census cannot read again is read once into a local before the statement: the site then names it.
   sweep('hoistSiteReceivers', hoistSiteReceivers)
   if (optimizing()) {
+    // A spliced body's tests are of what this site passes: the arm the summary now decides never runs goes, as
+    // before the splice (left standing, it is compiled as code of no known kind, and costs the live one its forms).
+    if (spliced || lambdas) { ctx.summary = summarize(); if (sweep('foldKindTests', foldKindTests)) ctx.summary = summarize() }
     // A loop of a few passes leaving at its first hit, every pass's work free of effects and
     // throws: written out, its tests joined (a frustum's planes over each sphere a scene culls).
     if (exitTestCandidates()) { if (spliced || lambdas) ctx.summary = summarize(); sweep('joinExitTests', joinExitTests) }

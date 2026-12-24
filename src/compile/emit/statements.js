@@ -343,10 +343,12 @@ export const statementOps = {
   },
 
   'return': expr => {
-    // Equal-width conditional tuples use the same lane return as literal
-    // tuples. Branch first so only the selected elements and finalizers run.
-    if (ctx.func.current?.results.length > 1 && Array.isArray(expr) && expr[0] === '?:')
-      return emitVoid(['if', expr[1], ['return', expr[2]], ['return', expr[3]]])
+    // A tuple's every answer (ast.js eachAnswer) returns its own lanes: a choice branches first, so
+    // only the selected elements and finalizers run, and a sequence runs what stands ahead of its last.
+    if (ctx.func.current?.results.length > 1 && Array.isArray(expr)) {
+      if (expr[0] === '?:') return emitVoid(['if', expr[1], ['return', expr[2]], ['return', expr[3]]])
+      if (expr[0] === ',' || expr[0] === '(') return [...expr.slice(1, -1).flatMap(emitVoid), ...emitVoid(['return', expr[expr.length - 1]])]
+    }
     const finalizers = emitFinalizers()
     const finalizerBlock = () => [['block', ...finalizers]]
     if (ctx.func.current?.results.length > 1 && Array.isArray(expr) && expr[0] === '[') {
