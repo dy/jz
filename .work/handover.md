@@ -3855,3 +3855,16 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           an2, lens, dx, bh, pb   open, as the cv landing left them.
           subscript's heads   open: `for (k in a > b …)` and `case a, b:`; waits for a release of subscript.
 ```
+
+## Branches of the l5 landing (2026-12-24)
+
+```
+          l5       the eight commits and the record, pushed to main as they stand. Removed, with the probe land/l5.
+          rw       any word names a member, contained in l5. Removed.
+          fd, mn   main's trees at e4143ce3b and 8c483470a, for comparisons. Removed.
+          bl       open: two rules for recursion (a small self-recursive function spliced into its own calls, a last self-call under an operator a loop).
+          sod      open: the interval walk's labelled blocks, then 64-bit integers kept as two 32-bit halves (libsodium).
+          lo       open, on l5: no optional link and no logical assignment past prepare, a comma expression as an argument, a function's own members, a boolean parameter's carrier. Next to land.
+          nx2      open, on lo: settled tests as a use of the one numbering (S4f), a loop that stores one constant a fill. Supersedes nx and dq, removed.
+          an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
+```

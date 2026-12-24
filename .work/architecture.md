@@ -12040,6 +12040,39 @@ Each against Node at levels 0, 2 and speed, with main's count where a grid count
 - The parser refuses a class field named by a reserved word (`class;`), `for (k in a > b …)` and `case a, b:` (subscript's).
 - **dict's exception, which the tn record announced, is withdrawn.** I had read the rule wrongly: its second clause is for the same machine code ahead on some CPUs and behind on others, and Rust's and Zig's is not jz's. Their 3 to 11% on x64 is this compiler's work.
 
+## The l5 landing: what is live past a node is live by every way out of it, a line of doubling steps compiles in time by its length, any word names a member, and Blood in the bench (2026-12-24)
+
+Eight commits on `58838658b` (branch `l5`): two faults libsodium's compile showed (branch `sod`), the names of members (`rw`), Blood's lanes and ten ports (`bl`). `src/`: six files, 152 lines more and 91 fewer. It ends 61 lines longer: the liveness walk tells what a branch carries to where it lands, which nothing told before.
+
+### What landed
+
+- **What is live past a node counts every way out of it** (`715327da8`, src/optimize/liveness.js). The walk took for live past a statement what follows it in the text: a byte teed in the test a loop goes on by, in a `br_table`'s case or under a handler was the last read of its name, and `joinReads` dropped the tee.
+- **A value a loop nest's guard holds is 64 nodes at most, and one the reductions' recognizer puts in its readers' places 1,024** (`2ed89f0a2`, `nodesWithin` of src/ast.js). A step that reads the last twice, as each round of a cipher written out does, doubled both: 18 steps ran out of memory.
+- **A member's name is any word in every place one stands** (`4f37898e9`, src/parse.js `memberName`): a class's method, field, bare or static field, getter and generator, a literal's method and key. The place is told by the precedence the item is read at, not by the text before it, and the early errors' scan takes the names from the parser. The parser tells a block from a literal by where its brace stands (a statement's start, behind a label, after `static`).
+- **Blood 0.0.22 in the bench** (`bf54a0bb7`, `746f4abc5`, `54b25ec94`, `e7ffe9933`): lanes `blood` (native) and `blood-wasm`, a strict rival of the wasm class, ports of biquad, mandelbrot, sort, matmul, crc32, nqueens, wordcount, dict, tokenizer and treesum, the compiler pinned by its archive's SHA-256. It calls itself pre-alpha and promises no compatibility before 1.0.
+
+### Wrong answers of main that it closes
+
+- **Silent, at level 2 and above**: a decimal reader answered -46 for 10; verifying an argon2 hash string failed at `-O3` (`pwhash_argon2i`, `argon2id`, `argon2id2` of libsodium 1.0.23's own tests).
+- Loud: `class A { class = 5 }`, `static null = 1`, `{ return() {} }`, `{ delete(k) {} }`, `get for() {}`, `o.return / 2 / 3`: of 716 programs of members named by 45 words 232 were refused, of 2,143 of words and blocks in each place 671; now 0, and 60 that are documented refusals (a regex held in an object, a `delete` of a static key) or `async function() {}` as a member's name.
+- A call and a block on the line after it, directly in a bare block, was an early error: two statements now.
+
+### What it bought
+
+- 5 of 115 bench cases' bytes moved, speed 6,053,686 to 6,053,544, size none.
+- Blood against jz, six paired rounds on an M4 Max under load (jz over blood-wasm, speed): biquad 0.91, mandelbrot 0.50, sort 0.70, matmul 0.29, crc32 0.81, wordcount 0.27, dict 0.82, tokenizer 0.94, **nqueens 1.08, treesum 1.22**; geomean 0.66, and 0.76 at JavaScript's float results. No figure on x64 yet: the two that trail are `todo` in the push gate, and two rules for recursion are open on `bl`.
+
+### Checks
+
+The landing check on CI (run 51600356410 at `e7ffe9933`), six jobs, green. CPU seconds beside the base's: the quick tier 2,408 for 2,437, armed at level 3 2,281 for 2,254, the listings 1,364 for 1,366, lint 13 for 13, the file audit 4 for 4, the corpus's bytes 2,423 for 2,442.
+The battery on the same commit: the core's legs, the generated suite, integration, the fuzz, test262, the self-hosted build, its suite and the recursive compile, the examples' timing green. Red: `claims` and `gate rest`, as on main (the reference dataset of 30 September; Porffor's evidence at alpha 13), and `core (default) 3/5` for a missing cost row of the new file `liveness`, which `7e4499e08` writes (test-infrastructure, run by hand on it: 21 of 21).
+Members' names: 716 programs of 45 words and 2,143 of 57 words, blocks and labels, each against Node; test/classes.js holds 57 words in 26 places, swept over the levels. The liveness walk: a population of loops, cases and handlers against Node, and libsodium's own tests, 101 of 103 of which run: three of 202 runs failed before it, each by this fault.
+
+### Found and not fixed
+
+- `get` and the member's name on two lines (`get\nx() {}`) is read as a field and a method: subscript's accessor asks for one line, ECMA-262 15.7 does not.
+- The interval walk forgets every name written inside a labelled block (a range lost, no answer wrong): open on `sod`.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):
