@@ -112,6 +112,12 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y clang lld
           sh scripts/install-nish.sh "$RUNNER_TEMP/nish" >> "$GITHUB_ENV"
+      # Blood's lanes, when asked for (bench.yml installs the same release)
+      - name: install Blood
+        if: ${{ steps.machine.outputs.run && contains(inputs.targets, 'blood') }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld
+          sh scripts/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_ENV"
       - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
         if: steps.machine.outputs.run
       - name: probe rounds
