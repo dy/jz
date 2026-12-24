@@ -2,7 +2,7 @@
 import { OPTF, ctx } from '../../ctx.js'
 import { ASSIGN_OPS, MUTATE_OPS, refsName, REFS_IN_EXPR, nodeEqual, walkAst } from '../../ast.js'
 import { VAL, meetRange, updateRep } from '../../reps.js'
-import { valTypeOf, shapeOf } from '../../kind.js'
+import { valTypeOf } from '../../kind.js'
 import { intExprRange, objLiteralSchemaId } from '../../static.js'
 import { isCondExpr } from '../../type.js'
 import { makeTypedTracker, joinReassignedTypedLens, dropDisagreeingTypedDefs } from './trackers.js'
@@ -251,10 +251,8 @@ export function analyzeValTypes(body) {
   // Bind an object-literal's schemaId onto its holding local's rep so that
   // `o.prop` / `o.method()` dispatch is precise instead of falling back to
   // structural subtyping (which mis-resolves when another in-scope object
-  // shares a member at a different slot). `shapeOf` already covers plain-data
-  // literals on a direct `let o = {…}` decl, but not literals with
-  // function-valued props — and `var o = {…}` is rewritten by jzify into
-  // `let o; o = {…}`, so the schemaId never reaches `o` either way.
+  // shares a member at a different slot). `var o = {…}` is rewritten by jzify
+  // into `let o; o = {…}`.
   // `expectWrites` is the reassignment count that marks `o` single-assignment:
   // 1 for the jzify `=` form (the synthesized assignment IS the only write),
   // 0 for a direct `let`/`const` decl (the initializer is not counted as a
@@ -354,30 +352,8 @@ export function analyzeValTypes(body) {
         // returning null but may still need ctor unification (or poisoning when
         // branches disagree, since jz hoists `let` to function scope).
         if (vt === VAL.TYPED || vt === VAL.BUFFER || isCondExpr(rhs)) trackTyped(a[1], rhs)
-        // JSON-shape propagation. When the RHS resolves to a known JSON shape
-        // (root: `JSON.parse(literal)`; nested: `o.meta`, `items[j]` from a known
-        // root), record it on the binding so subsequent `.prop`/`[i]` accesses
-        // skip dynamic dispatch and propagate VAL kinds. Generic for any
-        // compile-time JSON literal.
-        const sh = shapeOf(rhs)
-        if (sh) {
-          updateRep(a[1], { jsonShape: sh })
-          // Array of fixed-shape OBJECTs: register elem schema so `it = items[j]`
-          // → `it.prop` lowers to slot read via the existing arr-elem-schema path.
-          // The element kind itself is the summary's (a store of another kind
-          // poisons the schema slice: analyzeValueFacts readElemFacts).
-          if (sh.val === VAL.ARRAY && sh.elem?.val === VAL.OBJECT && sh.elem.names && ctx.schema.register && arrElems.get(a[1]) !== null) {
-            const elemSid = ctx.schema.register(sh.elem.names)
-            updateRep(a[1], { arrayElemSchema: elemSid })
-          }
-          if (sh.val === VAL.OBJECT && sh.names && ctx.schema.register) {
-            const sid = ctx.schema.register(sh.names)
-            updateRep(a[1], { schemaId: sid })
-          }
-        }
-        // `shapeOf` misses object literals with function-valued props; bind
-        // their schemaId here so number-hint ToPrimitive (valueOf/toString slot
-        // dispatch) resolves. expectWrites=0: a decl initializer is not a write.
+        // The literal's layout, for number-hint ToPrimitive (valueOf/toString slot
+        // dispatch). expectWrites=0: a decl initializer is not a write.
         if (vt === VAL.OBJECT) bindObjSchema(a[1], rhs, 0)
         // Propagate schemaId from a narrowed call result so subsequent valTypeOf
         // calls in this function body see the precise schema. emitDecl rebinds

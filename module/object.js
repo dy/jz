@@ -20,7 +20,7 @@ import { dataAlign, dataPush, dataLen, dataRecord, pushStaticSlots } from '../sr
 import { staticArrayPtr, typed, asF64, asI64, asI32, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, temp, tempI32, tempI64, block64, ptrTypeEq, dispatchByPtrType, allocPtr, walk, needsDynShadow, mkPtrIR, extractF64Bits, slotAddr, elemStore, freshId, undefExpr, isNullish, lenWord, capWord, storeLen } from '../src/ir.js'
 import { emit, storedValue, storedFieldValue, withIgnoredArgs, deps } from '../src/bridge.js'
 import { NUMBER } from '../src/summary/kind.js'
-import { valTypeOf, shapeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
+import { valTypeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, PTR, LAYOUT, declGlobal, setLinkDemand } from '../src/ctx.js'
 import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf, callNode } from '../src/ast.js'
@@ -1154,10 +1154,6 @@ function resolveSchema(obj) {
     if (props.some(p => Array.isArray(p) && p[0] === '...')) return mergeSpreadNames(props)
     return canonicalKeyOrder(props.filter(p => Array.isArray(p) && p[0] === ':').map(p => p[1]))
   }
-  // JSON-shape inferred: JSON.parse(constStr) call or `.prop`/`[i]` chain
-  // resolving to a known OBJECT shape carries its key list as `names`.
-  const sh = shapeOf(obj)
-  if (sh?.val === VAL.OBJECT && sh.names) return canonicalKeyOrder(sh.names)
   return null
 }
 
@@ -1386,8 +1382,6 @@ function emitStringArray(names) {
   return typed(['block', ['result', 'f64'], ...body], 'f64')
 }
 
-// VAL.HASH covers both literal-typed bindings and JSON-shape inferred chains
-// (e.g. JSON.parse('{...}') → walked via shapeOf for nested `.prop` access).
 // Schema fallback only fires when the static path can't classify the receiver.
 function isHashTyped(obj) {
   if (typeof obj === 'string') return lookupValType(obj) === VAL.HASH

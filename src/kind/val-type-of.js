@@ -8,11 +8,6 @@
  * shape #7-#9: this resolution must stay exactly as landed there) plus
  * method-kind dispatch (`kind-traits.js`'s `methodValType`).
  *
- * `shapeOfObjectLiteralAst` lives here rather than in `kind/shape.js` —
- * relocated during the split, not textually adjacent originally — because
- * it is the one JSON-shape-family function whose scalar-literal-property-leaf
- * branch calls the general `valTypeOf` (.work/archive/kind-split.md §4).
- *
  * Split out of kind.js (pipeline-minimality slice, .work/archive/kind-split.md).
  *
  * @module kind/val-type-of
@@ -32,7 +27,7 @@ import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
 import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, hasTag, tagOf, tagsOf, paramOf, core, onlyMissing } from '../summary/kind.js'
-import { shapeOf, jsonConstString, spreadMergeResolves } from './shape.js'
+import { jsonConstString, spreadMergeResolves } from './shape.js'
 import { COMPOUND_OPS, spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
 
@@ -425,29 +420,6 @@ VT['.'] = (args) => {
     const recv = core(view.kindOfExpr(args[0]))
     if (tagOf(recv) === K.OBJECT && paramOf(recv) !== UNKNOWN) return null
   }
-  // OBJECT `.prop` propagation: when the receiver chain roots at a binding
-  // sourced from `JSON.parse(stringConst)`, walk the shape tree to recover the
-  // child's val-type. Generic for any compile-time-known JSON literal.
-  // The shape's kind is what the text holds; a write may put another there:
-  //   - a sid-bound receiver whose schema declares the prop: the slot census
-  //     above (slotVT) is authoritative, it saw every resolvable write and
-  //     answered null on clash/poison, so the stale kind must not revive
-  //     (`o.x = 'oops'; o.x + 1` skipped concat dispatch: live miscompile);
-  //   - otherwise, the write-hazard sets cover unresolvable-receiver writes
-  //     that could reach this object through an alias.
-  const sh = shapeOf(args[0])
-  if (sh?.val === VAL.OBJECT || sh?.val === VAL.HASH) {
-    const child = sh.props[args[1]]
-    if (child) {
-      const sid = typeof args[0] === 'string'
-        ? (repOf(args[0])?.schemaId ?? ctx.schema?.vars?.get(args[0])) : null
-      if (ctx.summary?.hostSchema(sid) || sid != null && ctx.schema?.list?.[sid]?.indexOf(args[1]) >= 0) return null
-      const hz = ctx.schema?.slotWriteHazards
-      if (hz && (hz.pointsTo === 'ALL' || hz.props.has(args[1]) ||
-        (hz.numeric && /^(0|[1-9][0-9]*)$/.test(args[1])))) return null
-      return child.val
-    }
-  }
   // INVARIANT: NO dict-mode receiver fold here, same as VT['[]'] above
   // (dictValueKindOf is a censusMaybeUndefinedKind-only helper — not wired
   // into VT): `prec['in']` → `['.','prec','in']` rewrite
@@ -809,30 +781,4 @@ export function valTypeOf(expr) {
   const args = takeVtArgs(expr)
   try { return handler(args, expr) ?? null }
   finally { releaseVtArgs(args) }
-}
-
-/** Build a structural shape from a `{}` AST node — recursive for nested
- *  object/array literals + propagating shapes through identifier references
- *  (so `let G = {…}; let H = {x: G}` carries G's shape under H.x). Returns
- *  null when any property breaks the static-shape contract (computed key,
- *  spread, non-shape value). Only called from `recordGlobalRep` — local
- *  bindings keep relying on `shapeOf` whose narrower contract (JSON.parse /
- *  traversal only) lets `Object.assign(a, …)` extend `a`'s schema without
- *  locking a static jsonShape onto it.
- */
-export function shapeOfObjectLiteralAst(expr) {
-  if (typeof expr === 'string') return shapeOf(expr)
-  if (!Array.isArray(expr) || expr[0] !== '{}') return shapeOf(expr)
-  const raw = expr.length === 2 && Array.isArray(expr[1]) && expr[1][0] === ','
-    ? expr[1].slice(1)
-    : expr.slice(1)
-  const props = Object.create(null)
-  const names = []
-  for (const p of raw) {
-    if (!Array.isArray(p) || p[0] !== ':' || typeof p[1] !== 'string') return null
-    names.push(p[1])
-    const child = shapeOfObjectLiteralAst(p[2])
-    if (child) props[p[1]] = child
-  }
-  return names.length ? { val: VAL.OBJECT, props, names } : null
 }

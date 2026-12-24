@@ -1150,7 +1150,7 @@ export function summaryQueries(facts, internal = false) {
     // or constructed past the site capacity, may have any.
     enumerable: sid => sid >= facts.layoutCount || facts.untracked.has(sid) || (sitesByLayout.get(sid) ?? []).some(s =>
       facts.keysSeen.has(s) || facts.deepRead.has(s) || facts.opaqueSchemas.has(s) || facts.hostSchemas.has(s)),
-    keysUnseen: sid => !facts.keysSeen.has(sid) && !facts.opaqueSchemas.has(sid) && !facts.hostSchemas.has(sid) && !facts.deletable.has(sid) &&
+    keysUnseen: sid => !facts.keysSeen.has(sid) && !facts.deepRead.has(sid) && !facts.opaqueSchemas.has(sid) && !facts.hostSchemas.has(sid) && !facts.deletable.has(sid) &&
       !indexedSchemas.has(sid) && (sideWild.get(sid) ?? K.NONE) === K.NONE && !facts.foldedLayouts.has(layouts[sid]),
     sideKeys: sid => [...(sideProps.get(sid)?.keys() ?? [])],
     siteLayout: sid => layouts[sid],
