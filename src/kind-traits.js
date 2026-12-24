@@ -93,6 +93,11 @@ const CALLEE_VAL = {
   'Object.groupBy': VAL.HASH,
   'Map.groupBy': VAL.MAP,
   'RegExp.escape': VAL.STRING,
+  // the text codecs (module/string/base64.js, module/string.js), a code point's string and a UUID
+  atob: VAL.STRING, btoa: VAL.STRING,
+  encodeURI: VAL.STRING, decodeURI: VAL.STRING, encodeURIComponent: VAL.STRING, decodeURIComponent: VAL.STRING,
+  'String.fromCodePoint': VAL.STRING,
+  'crypto.randomUUID': VAL.STRING,
   // the class of a value, `[object X]` (module/object.js; a held `Object.prototype.toString` calls it)
   __object_toString: VAL.STRING,
   // Predicate builtins return booleans (raw 0/1 carrier) — same classification

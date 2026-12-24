@@ -12,12 +12,13 @@
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { belowOpt, onKernel, onWasi, withBigintStrict, levels, ownedLevels } from './_matrix.js'
-import { foldWords, run, oracle, jz, compile, funcWat } from './util.js'
+import { foldWords, run, oracle, jz, compile, compileInProcess, funcWat, wat } from './util.js'
 import parseWat from 'watr/parse'
 import { parse as watTree, callsOutside, walk } from '../scripts/wat-probe.mjs'
 import { dictValueKindOf, mapValueKindOf } from '../src/kind.js'
 import { ctx } from '../src/ctx.js'
 import { VAL } from '../src/reps.js'
+import { builtinCalleeVal } from '../src/kind-traits.js'
 import { constIntExpr, intLiteralValue } from '../src/static.js'
 import { I32_MIN, I32_MAX } from '../src/ast.js'
 import { paramAllUsesNumeric } from '../src/compile/param-numeric.js'
@@ -89,6 +90,21 @@ const count = (wat, re) => (wat.match(re) || []).length
 // inference independently of the final inliner. Runtime parity is pinned below.
 
 // body-walk evidence
+
+// What a builtin answers is read off its name (kind-traits.js builtinCalleeVal): a text codec answers a
+// string, so a table decoded at the module's level is read as one in every function.
+test('a text codec answers a string: a table it decodes is read by no name', () => {
+  const answers = { atob: atob('YWJj'), btoa: btoa('abc'), encodeURI: encodeURI('a b'), decodeURI: decodeURI('a%20b'),
+    encodeURIComponent: encodeURIComponent('a/b'), decodeURIComponent: decodeURIComponent('a%2Fb'),
+    'String.fromCodePoint': String.fromCodePoint(97), 'crypto.randomUUID': crypto.randomUUID() }
+  compileInProcess('export let f = () => 1')
+  for (const [name, value] of Object.entries(answers)) { is(typeof value, 'string', name); is(builtinCalleeVal(name), VAL.STRING, name) }
+  const src = `
+    const TABLE = atob('AQIDBAUG/w==')
+    export let f = (gain) => { let s = 0; for (let i = 0; i < TABLE.length; i++) s += TABLE.charCodeAt(i) * gain; return s }`
+  for (const optimize of levels(0, 2, 'speed')) is(jz(src, { optimize }).exports.f(3), oracle(src).f(3), `at ${optimize}`)
+  ok(!/call \$__(dyn_get|ext_)/.test(funcWat(wat(src, { optimize: 2 }), 'f')), 'no read by name in the loop')
+})
 
 test('notStringEvidence: index-write does not erase ordinary object .length', () => {
   // An index write excludes primitive String, but not OBJECT/HASH/EXTERNAL
