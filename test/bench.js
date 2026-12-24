@@ -37,6 +37,7 @@ import { exceptionsOf } from '../bench/claims.mjs'
 import { WASM_BAND_TOL } from '../bench/claims.mjs'
 import { GATE_UNTIMED, gatePart, gatePlan, joinGateRows } from '../bench/shards.mjs'
 import { NISH_BIN, wasiSysroot, wasmLd } from '../bench/_lib/nish.js'
+import { BLOOD_BIN, bloodCc, bloodWasmLd } from '../bench/_lib/blood.js'
 import { compile } from './util.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -57,10 +58,12 @@ const joined = PART.kind === 'corpus'
   ? joinGateRows(readdirSync(ROWS).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(ROWS, f), 'utf8'))), gatePlan())
   : null
 
-const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo', 'nish-wasm']
+const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo', 'nish-wasm', 'blood-wasm']
 const which = cmd => spawnSync('which', [cmd], { stdio: 'ignore' }).status === 0
-// nish's wasm lane builds with its compiler, a WASI sysroot and wasm-ld (bench/_lib/nish.js).
-const present = t => t === 'nish-wasm' ? which(NISH_BIN) && !!wasiSysroot() && !!wasmLd() : which(t)
+// nish's wasm lane builds with its compiler, a WASI sysroot and wasm-ld (bench/_lib/nish.js),
+// Blood's with its compiler, a clang and wasm-ld (bench/_lib/blood.js).
+const present = t => t === 'nish-wasm' ? which(NISH_BIN) && !!wasiSysroot() && !!wasmLd()
+  : t === 'blood-wasm' ? which(BLOOD_BIN) && !!bloodCc() && !!bloodWasmLd() : which(t)
 // In the corpus part a tool is present when every case part had it.
 const have = cmd => joined ? joined.have[cmd] === true : present(cmd)
 const ascAvailable = have('asc')
@@ -441,7 +444,7 @@ const SIZE_BUDGET = {
 
 // Fastest-wasm claim (AGENTS.md §Performance claims)
 // jz must be the fastest WASM producer on every case — ahead of clang→wasm, rustc→wasm,
-// tinygo→wasm, AssemblyScript, nish→wasm (native clang -O3 is the only allowed-faster target). WASM_RIVALS
+// tinygo→wasm, AssemblyScript, nish→wasm, Blood→wasm (native clang -O3 is the only allowed-faster target). WASM_RIVALS
 // are the wasm-emitting competitors; for each case jz's median must be ≤ the BEST rival's (within
 // tolerance) UNLESS the case is in WASM_TODO — the explicit, shrinking gap list. A case that
 // leaves the lead set (regresses below a rival) trips the gate; closing a WASM_TODO case (jz
@@ -451,8 +454,8 @@ const SIZE_BUDGET = {
 // machines with go but no tinygo). tinygo and zig-wasm are their own rivals: each gates when its
 // toolchain is present; a rival whose build fails produces no row and bestRival skips it — the
 // coverage assertion below keeps that skip from silently zeroing out a whole producer.
-const wasmRivalAvail = { 'c-wasm': have('zig'), 'rust-wasm': have('rustc'), 'go-wasm': have('go'), tinygo: have('tinygo'), 'zig-wasm': have('zig'), as: ascAvailable, 'nish-wasm': have('nish-wasm') }
-const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm'].filter(t => wasmRivalAvail[t])
+const wasmRivalAvail = { 'c-wasm': have('zig'), 'rust-wasm': have('rustc'), 'go-wasm': have('go'), tinygo: have('tinygo'), 'zig-wasm': have('zig'), as: ascAvailable, 'nish-wasm': have('nish-wasm'), 'blood-wasm': have('blood-wasm') }
+const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm'].filter(t => wasmRivalAvail[t])
 // Cases where a wasm rival is currently faster than jz — the gap to close (general techniques,
 // not per-bench tweaks; see AGENTS.md). Each notes who leads and why; delete on overtake.
 // Root causes below are MEASURED, not assumed — each was verified against the emitted WAT, and the
@@ -754,7 +757,7 @@ for (const tid of whole ? ['v8', 'as'] : []) {
   // (CI, or JZ_FULL_RIG=1); on a dev box missing one it prints, so local runs
   // stay usable. This is the counterpart to the coverage floor below: that
   // catches a rival that ran and failed, this catches one that never ran.
-  const REQUIRED_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm']
+  const REQUIRED_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm']
   {
     const missing = REQUIRED_RIVALS.filter(t => !wasmRivalAvail[t])
     const fullRig = process.env.CI || process.env.JZ_FULL_RIG

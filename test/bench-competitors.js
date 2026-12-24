@@ -5,6 +5,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { compile as watr } from 'watr'
+import { LANE_CMDS } from '../bench/claims.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 
@@ -384,6 +386,93 @@ fs.chmodSync(args[3], 0o755)
     is(failed.status, 'fail', 'rejected port records a failure')
     ok(/error: fixture/.test(failed.reason), 'the compiler diagnostic is kept: ' + failed.reason)
     ok(run(join(dir, 'missing')).includes('[skip] nish'), 'missing compiler skips')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('blood bench: ported source only as a package, release flags, the harness\'s home, clang and wasm-ld, cached builds, parity and failures', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jz blood '))
+  try {
+    const tools = join(dir, 'tools'), bin = join(tools, 'blood'), clang = join(tools, 'clang'), ld = join(tools, 'wasm-ld')
+    const mode = join(dir, 'mode'), builds = join(dir, 'builds'), json = join(dir, 'results.json'), wasm = join(dir, 'ready.wasm')
+    const build = join(dir, 'build')
+    mkdirSync(tools)
+    writeFileSync(mode, 'ok')
+    // What the stand-in answers for a wasm build: a module that reads the clock as Blood's
+    // std does, through wasi-libc's wrapper left an import, then prints the port's line.
+    const line = 'median_us=10 checksum=3520419621 samples=65536 stages=256 runs=21\n'
+    writeFileSync(wasm, watr(`(module
+      (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+      (import "env" "__wasi_clock_time_get" (func $clock (param i32 i64 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "\\10\\00\\00\\00\\${line.length.toString(16)}\\00\\00\\00")
+      (data (i32.const 16) "${line.replace('\n', '\\n')}")
+      (func (export "_start")
+        (if (call $clock (i32.const 1) (i64.const 0) (i32.const 256)) (then (unreachable)))
+        (if (i64.eqz (i64.load (i32.const 256))) (then (unreachable)))
+        (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))))`))
+    // Stand-in compiler: its version follows the mode, so each mode is a new identity. It
+    // builds the package it runs in, whose sources are the case's port and the shared
+    // helpers, and answers only the lanes' flags, home and tools.
+    writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs'), { join } = require('node:path'), args = process.argv.slice(2), env = process.env
+const mode = fs.readFileSync(${JSON.stringify(mode)}, 'utf8')
+if (env.HOME !== ${JSON.stringify(join(build, 'blood-home'))} || !env.XDG_CACHE_HOME.startsWith(env.HOME) || !env.XDG_STATE_HOME.startsWith(env.HOME)) process.exit(4)
+if (env.BLOOD_CALLS !== 'off' || env.BLOOD_TOOLCHAIN !== 'local' || env.BLOOD_TOOLCHAIN_AUTO !== '0') process.exit(5)
+if (env.BLOOD_CC !== ${JSON.stringify(clang)}) process.exit(6)
+if (args[0] === '--version') { console.log('blood 0.0.22 (#' + mode + ')'); process.exit(0) }
+const out = args.at(-1), toWasm = args[1] === '--target'
+if (args.join(' ') !== (toWasm ? 'build --target wasm32-wasip1 -o ' : 'build --lto thin -o ') + out) process.exit(2)
+if (toWasm ? env.BLOOD_CPU || env.BLOOD_WASM_LD !== ${JSON.stringify(ld)} : env.BLOOD_CPU !== 'native') process.exit(7)
+const text = f => fs.readFileSync(f, 'utf8'), bench = ${JSON.stringify(join(ROOT, 'bench'))}
+if (fs.readdirSync('.').sort().join() !== 'bench.blood,mandelbrot.blood,package.blood') process.exit(8)
+if (text('mandelbrot.blood') !== text(join(bench, 'mandelbrot/mandelbrot.blood')) || text('bench.blood') !== text(join(bench, '_lib/bench.blood'))) process.exit(9)
+if (!text('package.blood').includes('entry: "bench.main"') || text('package.blood').includes('--allow-undefined') !== toWasm) process.exit(10)
+fs.appendFileSync(${JSON.stringify(builds)}, 'x')
+if (mode === 'fail') { console.error('error[E0001]: fixture'); process.exit(1) }
+if (toWasm) fs.copyFileSync(${JSON.stringify(wasm)}, out)
+else {
+  fs.writeFileSync(out, '#!/bin/sh\\necho median_us=10 checksum=' + (mode === 'wrong' ? 1 : 3520419621) + ' samples=65536 stages=256 runs=21\\n')
+  fs.chmodSync(out, 0o755)
+}
+`)
+    // The C compiler and the linker beside it, which it names as clang does.
+    writeFileSync(clang, `#!/bin/sh\n[ "$1" = -print-prog-name=wasm-ld ] && echo ${JSON.stringify(ld)} || echo "Ubuntu clang version 18.1.3 (1ubuntu1)"\n`)
+    writeFileSync(ld, '#!/bin/sh\necho "Ubuntu LLD 18.1.3"\n')
+    for (const f of [bin, clang, ld]) chmodSync(f, 0o755)
+    const env = { ...process.env, PATH: `${tools}:${process.env.PATH}`, JZ_BENCH_BUILD_DIR: build, JZ_BENCH_WEB_DIR: join(dir, 'web') }
+    for (const k of ['BLOOD_CC', 'BLOOD_WASM_LD', 'BLOOD_CPU', 'BLOOD_CALLS', 'JZ_BENCH_REBUILD', 'JZ_BENCH_PASSES']) delete env[k]
+    const run = (compiler = 'blood') => execFileSync(process.execPath, [
+      join(ROOT, 'bench/bench.mjs'), '--targets=blood,blood-wasm', '--cases=mandelbrot,json', '--no-web', `--json=${json}`,
+    ], { cwd: ROOT, encoding: 'utf8', env: { ...env, BLOOD_BIN: compiler } })
+    const read = () => JSON.parse(readFileSync(json, 'utf8'))
+    const built = () => existsSync(builds) ? readFileSync(builds, 'utf8').length : 0
+    const skips = run()
+    ok(skips.includes('[skip] blood ') && skips.includes('[skip] blood-wasm'), 'a case without a .blood port is skipped')
+    const r = read()
+    for (const lane of ['blood', 'blood-wasm']) {
+      is(r.cases.mandelbrot.targets[lane].parity, 'ok', `${lane}: port checksum matches the corpus oracle`)
+      ok(r.cases.mandelbrot.targets[lane].bytes > 0, `${lane}: artifact size is recorded`)
+      is(r.cases.json?.targets[lane], undefined, `${lane}: unported case has no row`)
+    }
+    is(r.meta.versions.blood, 'blood 0.0.22 (#ok), C compiler Ubuntu clang version 18.1.3 (1ubuntu1)', 'version names the release and the C compiler')
+    is(r.meta.versions['blood-wasm'], 'blood 0.0.22 (#ok), C compiler Ubuntu clang version 18.1.3 (1ubuntu1), wasm-ld Ubuntu LLD 18.1.3', 'the wasm lane\'s names the linker too')
+    ok(r.meta.invocations.blood.startsWith('BLOOD_CPU=native blood build --lto thin'), 'invocation is recorded')
+    is(r.meta.invocations['blood-wasm'], LANE_CMDS['blood-wasm'], 'the wasm lane\'s is the claim\'s')
+    is(built(), 2, 'one build a lane')
+    run()
+    is(built(), 2, 'the same compiler reuses its artifacts')
+    writeFileSync(mode, 'wrong')
+    run()
+    is(built(), 4, 'another compiler identity rebuilds')
+    is(read().cases.mandelbrot.targets.blood.parity, 'DIFF', 'wrong answer is labeled')
+    writeFileSync(mode, 'fail')
+    run()
+    const failed = read().cases.mandelbrot.targets['blood-wasm']
+    is(failed.status, 'fail', 'rejected port records a failure')
+    ok(/fixture/.test(failed.reason), 'the compiler diagnostic is kept: ' + failed.reason)
+    ok(run(join(dir, 'missing')).includes('[skip] blood '), 'missing compiler skips')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

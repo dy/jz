@@ -6,7 +6,7 @@ import { correctBenchmarkRow, timedBenchmarkRow } from '../assets/headline.js'
 
 /** "Fastest wasm": every wasm producer the reference dataset must contest, each built
  *  strict (LANE_FLAGS): no fast-math, no multiply-add contracted to one rounding. */
-export const CLAIM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm']
+export const CLAIM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm']
 /** The rivals' own float relaxation beside jz's: the C ports with -ffast-math. */
 export const FAST_RIVALS = ['c-wasm-fast']
 /** "Outruns the JIT", by engine family. */
@@ -34,7 +34,8 @@ export const SOURCE_SCOPE = ['src', 'module', 'jzify', 'index.js', 'interop.js',
  *  asc with none to offer, nish's build.sh with `-ffp-contract=off` on every unit of
  *  its own. nish's wasm is two steps: the IR its compiler emits for wasm32-wasi
  *  (`emit`, nish's benchmark flag `--allow-panics` with it), then build.sh's link with
- *  its fastest wasm options (`link`). AssemblyScript's bytes are `-Oz --converge`, the expansion
+ *  its fastest wasm options (`link`). Blood's release build has no other flag to give: it
+ *  is -O3 -ffp-contract=off with SIMD and ThinLTO, which its wasm always takes. AssemblyScript's bytes are `-Oz --converge`, the expansion
  *  of its `-Osize` (asc 0.28's options table). */
 export const LANE_FLAGS = {
   jz: { level: 'speed' },
@@ -46,6 +47,7 @@ export const LANE_FLAGS = {
   'zig-wasm': ['-target', 'wasm32-wasi', '-mcpu=generic+simd128', '-O', 'ReleaseFast'],
   tinygo: ['-target=wasip1', '-opt=2', '-no-debug'],
   'nish-wasm': { emit: ['--allow-panics', '--target', 'wasm32-wasi'], link: ['--profile', 'wasi', '--opt', 'speed', '--cpu', 'simd128'] },
+  'blood-wasm': ['--target', 'wasm32-wasip1'],
   as: ['-O3', '--runtime', 'stub', '--noAssert'],
   'as-size': ['-Oz', '--converge', '--runtime', 'stub', '--noAssert'],
 }
@@ -62,6 +64,7 @@ export const LANE_CMDS = {
   tinygo: `tinygo build ${LANE_FLAGS.tinygo.join(' ')} <case>.go → node (V8 wasm)`,
   'go-wasm': 'GOOS=wasip1 GOARCH=wasm go build <case>.go → node (V8 wasm)',
   'nish-wasm': `nish <case>.nish.ts ${LANE_FLAGS['nish-wasm'].emit.join(' ')} -o <ir>/; scripts/build.sh <ir>/*.ll runtime/runtime.c ${LANE_FLAGS['nish-wasm'].link.join(' ')} → node (V8 wasm)`,
+  'blood-wasm': `blood build ${LANE_FLAGS['blood-wasm'].join(' ')} (release default: -O3 -ffp-contract=off, ThinLTO, SIMD; bounds and overflow checked) → node (V8 wasm)`,
   as: `time: asc <case>.as.ts ${LANE_FLAGS.as.join(' ')}; size: asc <case>.as.ts ${LANE_FLAGS['as-size'].join(' ')}`,
 }
 /** Cases the gate does not require a correct JZ timing for: the compiler workloads

@@ -304,6 +304,7 @@ test('claims: the claim lanes build with the pinned flags', () => {
   ok(!nish.some(f => RELAXES.test(f)), `nish-wasm: no float relaxation (${nish.join(' ')})`)
   is(LANE_FLAGS['nish-wasm'].emit, ['--allow-panics', '--target', 'wasm32-wasi'], "nish-wasm: its benchmarks' flag, the IR emitted for wasm32-wasi")
   is(LANE_FLAGS['nish-wasm'].link, ['--profile', 'wasi', '--opt', 'speed', '--cpu', 'simd128'], "nish-wasm: build.sh's fastest wasm (-O2 with LTO, SIMD)")
+  is(LANE_FLAGS['blood-wasm'], ['--target', 'wasm32-wasip1'], 'blood-wasm: its release build (-O3 -ffp-contract=off, ThinLTO, SIMD), which has no float relaxation to turn off')
   ok(LANE_FLAGS['c-wasm'].includes('-ffp-contract=off'), 'c-wasm: no multiply-add contracted')
   is(LANE_FLAGS['c-wasm-fast'].filter(f => f !== '-ffast-math'), LANE_FLAGS['c-wasm'].filter(f => f !== '-ffp-contract=off'), 'c-wasm-fast: c-wasm with -ffast-math for its float mode')
   ok(LANE_FLAGS['c-wasm-fast'].includes('-ffast-math'), 'c-wasm-fast: -ffast-math')
@@ -340,7 +341,7 @@ test('claims: contenders are the fastest stored rivals of each class, with jz an
   is(contenders(c, 1, ['jz', 'jz-w2c', 'nat', 'as', 'tinygo']).join(','), 'jz,as,jz-w2c,nat', 'a selected lane no claim ranks is measured as selected')
   is(contenders({ targets: { ...c.targets, 'c-wasm-fast': row(105) } }, 1, ['jz', 'jz-exact', 'c-wasm', 'c-wasm-fast', 'as']).join(','), 'jz,jz-exact,c-wasm-fast,as',
     'the fast C lane is a wasm rival; the strict class ranks its own nearest')
-  is(contenders(undefined, 2).join(','), 'jz,jz-exact,c-wasm,rust-wasm,go-wasm,tinygo,zig-wasm,as,nish-wasm,c-wasm-fast,v8,deno,bun,jsc,porf-native',
+  is(contenders(undefined, 2).join(','), 'jz,jz-exact,c-wasm,rust-wasm,go-wasm,tinygo,zig-wasm,as,nish-wasm,blood-wasm,c-wasm-fast,v8,deno,bun,jsc,porf-native',
     'a case without evidence measures every rival: no class can rank it')
   is(contenders({ targets: { jz: row(100), 'jz-w2c': row(90), v8: row(200) } }, 1, ['jz', 'jz-w2c', 'c-wasm', 'as', 'v8', 'deno', 'bun', 'porf-native']).join(','),
     'jz,c-wasm,as,v8,bun,porf-native,jz-w2c', 'a class with no timed row measures its selected lanes; a ranked class keeps its nearest')
@@ -351,15 +352,15 @@ test('claims: contenders are the fastest stored rivals of each class, with jz an
 // over the cases the claims cover (the pending ones have no rival at all) that the
 // class has a program for: a wasm producer contests a case only beside its source
 // in that producer's language (bench/<case>/<case>.c, .rs, .go, .zig, .as.ts, .nish.ts,
-// the bench's lanes), which a library's own JavaScript (stdlib, pmndrs/math) has none
+// .blood, the bench's lanes), which a library's own JavaScript (stdlib, pmndrs/math) has none
 // of; an engine or Porffor runs every case's JavaScript.
-const WASM_SOURCES = ['.c', '.rs', '.go', '.zig', '.as.ts', '.nish.ts']
+const WASM_SOURCES = ['.c', '.rs', '.go', '.zig', '.as.ts', '.nish.ts', '.blood']
 const wasmSource = id => WASM_SOURCES.some(ext => existsSync(join(ROOT, 'bench', id, id + ext)))
 // Over only the cases it has a source for, the wasm class must race nearly all of
 // them: COVERAGE_FLOOR sizes one lane's portability, not a class over its own field.
 const SOURCED_FLOOR = 0.95
 // A wasm producer's program for a case, the source its lane compiles.
-const RIVAL_SOURCE = { 'c-wasm': '.c', 'c-wasm-fast': '.c', 'rust-wasm': '.rs', 'go-wasm': '.go', tinygo: '.go', 'zig-wasm': '.zig', as: '.as.ts', 'nish-wasm': '.nish.ts' }
+const RIVAL_SOURCE = { 'c-wasm': '.c', 'c-wasm-fast': '.c', 'rust-wasm': '.rs', 'go-wasm': '.go', tinygo: '.go', 'zig-wasm': '.zig', as: '.as.ts', 'nish-wasm': '.nish.ts', 'blood-wasm': '.blood' }
 test('claims: every named rival is contested (coverage ≥ floor of the corpus)', () => {
   const covered = Object.entries(cases).filter(([id]) => !PENDING_CASES.has(id))
   for (const [label, rivals] of [...CLAIM_CLASSES, ['porffor', ['porf-native']]]) {
