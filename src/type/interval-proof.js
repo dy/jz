@@ -768,6 +768,15 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
     }
   } })
+  // What code the walk does not see may write, a callee's or a handler's way in: the module's variables.
+  const killShared = () => {
+    for (const [name, bd] of boolDefs) {
+      for (const free of bd.free) if (ctx.scope?.globalTypes?.has?.(free)) { boolDefs.delete(name); break }
+    }
+    for (const [k2] of env) if (!closureWrites.has(k2) && (ctx.scope?.globalTypes?.has?.(k2) || ctx.func?.typedElem?.has?.(k2))) {
+      invalidateBool(k2); env.delete(k2)
+    }
+  }
   // A canonical-iv range `iv ∈ [entry, B−1]` is a body-independent THEOREM only
   // while B is invariant: a body-written bound (`while (i < n) { …; n = 12 }`)
   // admits iv past the entry bound — the seed then "proved" raw OOB reads
@@ -783,14 +792,37 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         isReassigned(body, bn) || redeclares(body, bn)) return false
     return true
   }
-  // ABRUPT EDGES. A `break` reaches the loop's exit — and a `continue` its back
-  // edge — carrying the flow state AT the statement, which the fall-through walk
-  // never sees (`if (c) { x = BIG; break } x = 0` exits with x = BIG). Loop walks
-  // push a frame; break/continue snapshot env into it; exits/joins hull the
-  // snapshots in. Bare break binds to the innermost frame; bare continue to the
-  // innermost LOOP frame; labeled forms can cross any number of frames, so they
-  // conservatively feed every open one.
-  const loopStack = []
+  // ABRUPT EDGES. A `break` reaches the end of its statement and a `continue` the
+  // step of its loop carrying the flow state AT the jump, which the fall-through
+  // walk never sees (`if (c) { x = BIG; break } x = 0` exits with x = BIG). The open
+  // loops and labelled statements, innermost last, each hold the states of the jumps
+  // to them, joined where the jumps arrive: at the statement's end, ahead of the step.
+  const targets = []
+  // The finalizers a jump out of here runs on its way, innermost first.
+  let finals = null
+  const openTarget = (label) => { const t = { label, breaks: [], continues: [], finals }; targets.push(t); return t }
+  // A bare jump goes to the innermost loop, `break L` to the end of L's statement,
+  // `continue L` to the outermost loop open in it. (None open: the jump leaves the body walked.)
+  const targetOf = (op, label) => {
+    let k = targets.length - 1
+    while (k >= 0 && targets[k].label !== label) k--
+    if (k < 0 || label === null || op === 'break') return targets[k]
+    return targets.find((t, i) => i > k && t.label === null)
+  }
+  const jump = (op, label) => {
+    const t = targetOf(op, label), at = env
+    if (!t) return
+    env = new Map(at)
+    // (what a finalizer on the way writes is unknown past it)
+    for (let f = finals; f !== t.finals; f = f.up) { killAssigned(f.node); killShared() }
+    ;(op === 'break' ? t.breaks : t.continues).push(env)
+    env = at
+  }
+  // The states of the jumps that arrive where `body` ends: beside the one it falls through with, if it does.
+  const arrive = (states, body) => {
+    if (states.length && alwaysLeaves(body)) env = states.pop()
+    for (const s of states) hullInto(s)
+  }
   const hullInto = (snap) => {
     // A name known on just one edge is unknown at the join. Only the
     // intersection belongs in the map; unknown names remain in the census.
@@ -822,13 +854,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       return true
     }
     const restore = (m) => { env.clear(); for (const [k2, v2] of m) env.set(k2, v2) }
-    // every pass walks under a loop frame: continue edges are back-edges too,
-    // so their snapshots hull into the pass-end state before any join/verify
+    // every pass walks under the loop's own target; the jumps out of the loop are
+    // the last pass's alone, the one that starts from the invariant
+    const held = targets.map(t => [t.breaks.length, t.continues.length])
     const walkPass = () => {
-      const lc = { breaks: [], continues: [] }
-      loopStack.push(lc); walkFn(applyCond); loopStack.pop()
-      for (const s of lc.continues) hullInto(s)
-      return lc
+      targets.forEach((t, k) => { t.breaks.length = held[k][0]; t.continues.length = held[k][1] })
+      const loop = openTarget(null)
+      walkFn(applyCond, loop); targets.pop()
+      return loop
     }
     // A walk from a head state, recording off, leaves what it left the last
     // time it started there (the passes it walks are sound either way): the
@@ -1399,10 +1432,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       for (const [name, h] of budgeted) setEnv(name, h)
     }
     loopFixpoint(seeds,
-      (afterCond) => {
+      (afterCond, loop) => {
         if (cond != null) visit(cond)
         if (seeded) env.set(iv, bodyRange)
-        if (afterCond()) { visit(lbody); if (step != null) visit(step) }
+        if (afterCond()) { visit(lbody); arrive(loop.continues, lbody); if (step != null) visit(step) }
       },
       cond, seeded, tighten)
     for (const [name, prior] of bounded) prior ? activeFacts.set(name, prior) : activeFacts.delete(name)
@@ -1551,10 +1584,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       for (const [nm, r] of wraps) if (!closureWrites.has(nm)) env.set(nm, r)
       for (const [nm, h, incNode] of symWraps) if (!closureWrites.has(nm)) symEnv.set(nm, { h, incNode })
     }
-    loopFixpoint(seeds, (afterCond) => {
+    loopFixpoint(seeds, (afterCond, loop) => {
       visit(c)
       if (iv) env.set(iv, nrInts(entry[0], brange[1] - 1))
-      if (afterCond()) for (let k = 2; k < n.length; k++) visit(n[k])
+      if (afterCond()) { visit(wbody); arrive(loop.continues, wbody) }
     }, c)
     for (const [name] of budgeted) {
       const prior = priorFacts.get(name)
@@ -1607,8 +1640,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // follows reads the value it leaves (the index a scan keeps, a cursor).
     if (needed && !needed.has(n) && (op === 'for' || op === 'while') && !writesOuter(n)) {
       killAssigned(n)
-      for (const name of env.keys()) if (ctx.scope?.globalTypes?.has(name)) { invalidateBool(name); env.delete(name) }
+      killShared()
       symEnv.clear(); coupledEnv.clear()
+      // (a jump out of the loop arrives with what holds all through it)
+      walkAst(n, { enter: m => { if ((m[0] === 'break' || m[0] === 'continue') && typeof m[1] === 'string') jump(m[0], m[1]) } })
       return
     }
     if (op === '[]' && n.length === 3 && typeof n[1] === 'string') {
@@ -1717,31 +1752,30 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       return
     }
     if (op === 'break' || op === 'continue') {
-      if (typeof n[1] === 'string') {   // labeled: may cross frames — feed every open one
-        for (const fr of loopStack) { fr.breaks.push(new Map(env)); fr.continues.push(new Map(env)) }
-      }
-      else if (op === 'break') {
-        loopStack.at(-1)?.breaks.push(new Map(env))
-      }
-      else {
-        loopStack.at(-1)?.continues.push(new Map(env))
-      }
+      jump(op, typeof n[1] === 'string' ? n[1] : null)
       return
     }
     if (op === 'for' && n.length === 5) return visitFor(n)
     if (op === 'while') return visitWhile(n, wrapEntry)
-    if (op === 'label' || op === 'catch' || op === 'finally') {
+    if (op === 'label') {
+      const t = openTarget(n[1])
+      visit(n[2]); targets.pop()
+      arrive(t.breaks, n[2])
+      return
+    }
+    if (op === 'catch' || op === 'finally') {
       // ('try' is the parser shape; prepare lowers it to 'catch'/'finally' nodes,
       // which is what this walk actually receives)
-      killAssigned(n)   // branch selection: no interval survives entry
+      killAssigned(n); killShared()   // no interval survives entry of a name the construct writes, or a callee may
       // Each child walks from the killed entry state and the construct EXITS at
       // it: an exception can leave a `try` child mid-statement — so neither a
       // sibling's nor the last child's flow state is the construct's. In-child
       // straight-line proofs (defined-before-use chains) still record.
       const killed = new Map(env)
-      // label/try: transparent — abrupt edges bind to enclosing frames
+      if (op === 'finally') finals = { node: n[2], up: finals }
       for (let k = 1; k < n.length; k++) {
         visit(n[k])
+        if (op === 'finally' && k === 1) finals = finals.up
         env.clear(); for (const [k2, v2] of killed) env.set(k2, v2)
       }
       return
@@ -1796,12 +1830,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
           calls.set(n, prev ? args.map((v, k) => v && prev[k] ? nrJoin(v, prev[k]) : null) : args)
         }
       } else for (let k = 1; k < n.length; k++) visit(n[k])
-      for (const [name, bd] of boolDefs) {
-        for (const free of bd.free) if (ctx.scope?.globalTypes?.has?.(free)) { boolDefs.delete(name); break }
-      }
-      for (const [k2] of env) if (!closureWrites.has(k2) && (ctx.scope?.globalTypes?.has?.(k2) || ctx.func?.typedElem?.has?.(k2))) {
-        invalidateBool(k2); env.delete(k2)
-      }
+      killShared()
       return
     }
     for (let k = 1; k < n.length; k++) visit(n[k])
