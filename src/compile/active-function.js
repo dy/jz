@@ -22,13 +22,12 @@ import { PTR } from '../../layout.js'
 export function createActiveFunction({
   sig = null,
   body = null,
-  uniq = 0,
   directClosures = null,
   exported = false,
   moduleScope = false,
   writtenElsewhere = null,
   closure = false,
-} = {}) {
+} = {}, uniq = 0) {
   return {
     current: sig,
     loopRewinds: null,    // labels of this function's loops granted a per-iteration rewind (emit/control-flow.js), published under its WAT name once emitted (publishLoopRewinds)
@@ -63,7 +62,7 @@ export function createActiveFunction({
     preboxInits: null,
 
     stack: [],
-    uniq,
+    uniq,                // the number of the next name it mints (enterActiveFunction)
     inTry: false,
     releaseDepth: 0,     // released loops around the code being emitted (emit/control-flow.js iterationRelease)
     logDepth: 0,         // compacting loops around it, each the escape log's scope (emit/control-flow.js logScope)
@@ -117,10 +116,13 @@ export function createActiveFunction({
   }
 }
 
-/** Install a complete active record and return the displaced record. */
-export function enterActiveFunction(ctx, options) {
+/** Install a complete active record and return the displaced record. It numbers its names on from the
+ *  displaced one's, and the session's numbers prepare's and the plan's: a name the tree brings in later (a
+ *  callback's own, spliced into the walk that calls it) is never one the emitter has minted for its own use.
+ *  A frame no code of the program stands in, a runtime helper's, counts from 0. */
+export function enterActiveFunction(ctx, options, uniq = ctx.func.uniq) {
   const previous = ctx.func
-  ctx.func = createActiveFunction(options)
+  ctx.func = createActiveFunction(options, uniq)
   return previous
 }
 
@@ -129,7 +131,7 @@ export function restoreActiveFunction(ctx, previous) {
   ctx.func = previous
 }
 
-/** Mint an id from the current EmitFrame name authority. */
+/** The number of a new name of the current frame. */
 export function freshEmitId(ctx) {
   return ctx.func.uniq++
 }

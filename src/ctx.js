@@ -567,9 +567,7 @@ export function reset(proto, globals, bridge) {
 
   ctx.funcs = createFunctions()
 
-  // Prepare/session synthetic names must not consume the active frame's temp
-  // counter: prepare runs before any function entry and spans bundled modules.
-  ctx.names = { prepare: 0 }
+  ctx.names = {}   // held: Map<private name, the source text it copies> (`holds`)
 
   // Complete active-function analysis/emission authority. Every real function
   // boundary replaces this record by identity through enterActiveFunction();
