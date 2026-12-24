@@ -321,12 +321,12 @@ const foldConst = (va, vb, fn, guard) =>
   isLit(va) && isLit(vb) && !va.unsigned && !vb.unsigned && (!guard || guard(litVal(vb)))
     ? emitNum(fn(litVal(va), litVal(vb))) : null
 
-// A bare name the numeric demand pass denied a number, whose kind admits a
-// string (an unknown kind admits every kind the host may pass).
-const mayBeString = (node) => {
-  if (!numericDenied(node)) return false
-  const k = ctx.summary.at(ctx.func.current).kindOfExpr(node)
-  return hasTag(k, K.STRING) || tagsOf(k) === 0
+// Whether an operand of open kind may join a sum as text: the summary lists a string among its kinds, or
+// a heap value, whose ToPrimitive is one (`[1] + 2` is '12'). A kind nothing bounds is the host's to
+// pass: such a name joins where the numeric demand pass denied it a number.
+const mayJoin = (node) => {
+  const tags = tagsOf(ctx.summary?.at(ctx.func.current)?.kindOfExpr(node) ?? K.NONE)
+  return tags === 0 || tags === TAGS ? numericDenied(node) : (tags & ~(NUMERIC_PRIMITIVE | bitOf(K.BIGINT))) !== 0
 }
 
 // Whether an OBJECT operand may reach a user conversion method: its schema slot or class
@@ -599,9 +599,8 @@ export const arithmeticOps = {
     // a known non-STRING vtype, skip its `__is_str_key` (statically false). Common in
     // chained additions `s + a*b + c.d` — left grows as `+` (=NUMBER), only the new right
     // operand needs the runtime check.
-    // A side the summary cannot prove numeric may be a string the host passed
-    // through an `any` parameter: the string module, then the runtime dispatch.
-    if ((vtA == null && mayBeString(a)) || (vtB == null && mayBeString(b))) ctx.module.include('string')
+    // A side that may join as text takes the string module, then the runtime dispatch.
+    if ((vtA == null && mayJoin(a)) || (vtB == null && mayJoin(b))) ctx.module.include('string')
     if ((vtA == null || vtB == null) && ctx.core.stdlib['__str_concat']) {
       const tA = temp('add'), tB = temp('add')
       inc('__is_str_key')
