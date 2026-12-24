@@ -15,6 +15,7 @@ import { staticObjectProps } from '../../static.js'
 import { analyzeSchemaSlotIntCertain } from './slot-int-census.js'
 import { ARR_RESIZE_METHODS } from './shared.js'
 import { linkedBase, linkedClasses } from '../analyze/func-namespaces.js'
+import { FUNCTION_MEMBERS } from '../../summary/kind.js'
 
 // MUTATE_OPS (ast.js) is the property-write op set: any write op whose first
 // arg is a `.`/`?.` member node feeds `writtenProps` (any prop name ever
@@ -38,10 +39,10 @@ const TEST_SLOTS = { '&&': [1], '||': [1], '!': [1], '?:': [1], 'if': [1], 'whil
 // Per-op slots where a bare string is a name and no value: a member's property,
 // a literal's key or a label, a jump's label. A function of that name is not
 // taken as a value there (`o.lowpass`, `{ lowpass: 1 }`).
-const NAME_SLOTS = { '.': [2], '?.': [2], ':': [1], 'break': [1], 'continue': [1] }
+const NAME_SLOTS = { '.': [2], ':': [1], 'break': [1], 'continue': [1] }
 
 const ESCAPE_SKIP = {
-  '.': true, '?.': true,          // receiver never escapes via the read itself; slot2 is a prop NAME
+  '.': true,                      // receiver never escapes via the read itself; slot2 is a prop NAME
   'str': true,                    // payload
   ':': new Set([0]),              // a literal's key or a label is a name
   'break': true, 'continue': true, // a label
@@ -83,8 +84,8 @@ export function observeNodeFacts(node, f) {
   // nameEscapes: bare names read in a VALUE position — the reference may alias, so
   // mutations through the alias are invisible to per-name facts. Sound direction:
   // over-marking loses a fold; the SAFE (unmarked) positions are only the receiver
-  // slots of '[]'/'.'/'?.', the RHS receiver of `in`, and binding slots.
-  if (op === '()' && Array.isArray(args[0]) && (args[0][0] === '.' || args[0][0] === '?.') &&
+  // slots of '[]'/'.', the RHS receiver of `in`, and binding slots.
+  if (op === '()' && Array.isArray(args[0]) && args[0][0] === '.' &&
       typeof args[0][1] === 'string' && ARR_RESIZE_METHODS.has(args[0][2]))
     f.arrResized.add(args[0][1])
   if (op === 'let' || op === 'const') {
@@ -155,11 +156,11 @@ export function observeNodeFacts(node, f) {
       let root = args[0][1]
       while (Array.isArray(root) && root[0] === '[]') root = root[1]
       if (typeof root === 'string') f.arrResized.add(root)
-    } else if ((args[0][0] === '.' || args[0][0] === '?.') && args[0][2] === 'length' && typeof args[0][1] === 'string')
+    } else if (args[0][0] === '.' && args[0][2] === 'length' && typeof args[0][1] === 'string')
       f.arrResized.add(args[0][1])
   }
   if (MUTATE_OPS.has(op) && Array.isArray(args[0]) &&
-      (args[0][0] === '.' || args[0][0] === '?.') && typeof args[0][2] === 'string') {
+      args[0][0] === '.' && typeof args[0][2] === 'string') {
     f.writtenProps.add(args[0][2])
     // Per-receiver literal-key writes: a key OUTSIDE the receiver's schema lands
     // in the dyn-props sidecar (locals get no propMap/autoBox schema merge), so
@@ -293,7 +294,7 @@ const dispatchLeaves = (node, out = []) => {
 }
 
 /** Whether an assignment target is a property of a linked class, other than its link. */
-const storesIntoLinked = (target, linked) => linked.size > 0 && Array.isArray(target) && (target[0] === '.' || target[0] === '[]' || target[0] === '?.') &&
+const storesIntoLinked = (target, linked) => linked.size > 0 && Array.isArray(target) && (target[0] === '.' || target[0] === '[]') &&
   typeof target[1] === 'string' && linked.has(target[1]) && target[2] !== STATIC_BASE
 
 // Whether a store through `target` may call an accessor of the function it names (a class's static setter).
@@ -330,7 +331,7 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
       acc.memberCallSites.push({ callee: node[1][1], callerFunc: caller ?? null })
     // `f?.(x)` on a named function is the same call site as `f(x)`: the
     // callee is never nullish, so every census below treats both ops alike.
-    const isCallOp = op === '()' || op === '?.()'
+    const isCallOp = op === '()'
     observeNodeFacts(node, acc)
     if (op === '{}' && doSchema) {
       const parsed = staticObjectProps(node.slice(1))
@@ -345,10 +346,10 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
     // A member read consumed only as a truthiness test (`parse.asi && …`,
     // `if (ns.hook)`, `!ns.hook`, `cond ? …`) never hands the callable on.
     if (TEST_SLOTS[op]) for (const i of TEST_SLOTS[op])
-      if (Array.isArray(node[i]) && (node[i][0] === '.' || node[i][0] === '?.')) testMembers.add(node[i])
+      if (Array.isArray(node[i]) && node[i][0] === '.') testMembers.add(node[i])
     // A write target (`ns.p = fn`, `ns.p ??= fn`) stores into the slot; it reads
     // no function value, but the setter a class may have of the name.
-    if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
+    if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && node[1][0] === '.') {
       calleeMembers.add(node[1])
       if (storeCalls(node[1])) acc.memberValueReads.push({ objName: node[1][1], prop: node[1][2] })
     }
@@ -408,20 +409,17 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
       // therefore already a root. Recorded only; the index resolves it at
       // build and retires the census. Additive like the computed-member
       // branch above: no other observation changes.
-      if (isCallOp && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') &&
+      if (isCallOp && Array.isArray(node[1]) && node[1][0] === '.' &&
           typeof node[1][1] === 'string' && typeof node[1][2] === 'string') {
         acc.memberCallSites.push({ objName: node[1][1], prop: node[1][2], callerFunc: caller })
         calleeMembers.add(node[1])
-        // `ns.prop?.(args)` tests the property value before calling it, which
-        // materializes the base and the member as values.
-        if (op === '?.()') acc.memberValueReads.push({ objName: node[1][1], prop: node[1][2] })
       }
       // Member call on a `?:` chain over function references, `ns[k].prop(args)`
       // after prepare lowers the namespace access. Emission devirtualizes it
       // per arm, so each arm's member target is a real direct call: the index
       // synthesizes one call site per resolved arm (synthesizeMemberDispatch-
       // CallSites), feeding both the graph and the parameter lattice.
-      if (isCallOp && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') &&
+      if (isCallOp && Array.isArray(node[1]) && node[1][0] === '.' &&
           Array.isArray(node[1][1]) && node[1][1][0] === '?:' && typeof node[1][2] === 'string') {
         const leaves = dispatchLeaves(node[1][1])
         if (leaves && leaves.length) {
@@ -429,7 +427,7 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
           acc.memberDispatchSites.push({ leaves, prop: node[1][2], argList, callerFunc: caller, node })
         }
       }
-      if ((op === '.' || op === '?.') && isFuncRef(node[1], ctx.funcs.names)) {
+      if (op === '.' && isFuncRef(node[1], ctx.funcs.names)) {
         // A function-property read in callee position resolves through the
         // member table (the site above). A truthiness test reaches the member
         // (a root) without escaping it. Anywhere else the implementation
@@ -438,9 +436,10 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
         // slot in every case, so it is always a root.
         if (!calleeMembers.has(node) && typeof node[2] === 'string')
           acc.memberValueReads.push({ objName: node[1], prop: node[2], test: testMembers.has(node) })
-        // `fn.bind(…)` hands fn on, the bound function's target (module/function.js `__bound`), and a `call` or
-        // an `apply` prepare left as it stands (handlers.js foldFnCallApply) reads it: value uses.
-        if (node[2] === 'bind' || node[2] === 'call' || node[2] === 'apply') acc.addressTakenNames.add(node[1])
+        // `fn.bind(…)` hands fn on, the bound function's target (module/function.js `__bound`), a `call` or an
+        // `apply` prepare left as it stands (handlers.js foldFnCallApply) reads it, and so does any other method a
+        // function inherits: value uses. (Its `length` is a constant.)
+        if (node[2] !== 'length' && FUNCTION_MEMBERS.has(node[2])) acc.addressTakenNames.add(node[1])
         return
       }
       if (op === 'let' || op === 'const') {
@@ -498,7 +497,7 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
         // property bag is keyed by the closure), and a call in the key is a
         // call site.
         const target = node[1]
-        if (Array.isArray(target) && (target[0] === '[]' || target[0] === '.' || target[0] === '?.')) {
+        if (Array.isArray(target) && (target[0] === '[]' || target[0] === '.')) {
           const [, obj, key] = target
           if (target[0] === '[]' && isFuncRef(obj, ctx.funcs.names)) acc.addressTakenNames.add(obj)
           else walkFacts(obj, true, arrow, caller)
@@ -562,16 +561,15 @@ export function collectProgramFacts(ast) {
   const initCalleeMembers = new WeakSet()
   let linked = null
   const initCallSites = (node) => walkAst(node, { enter: node => {
-    const isCallOp = node[0] === '()' || node[0] === '?.()'
+    const isCallOp = node[0] === '()'
     if (isCallOp && isFuncRef(node[1], ctx.funcs.names)) {
       const argList = siteArgs(node)
       f.callSites.push({ callee: node[1], argList, callerFunc: null, node })
     }
-    if (isCallOp && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') &&
+    if (isCallOp && Array.isArray(node[1]) && node[1][0] === '.' &&
         typeof node[1][1] === 'string' && typeof node[1][2] === 'string') {
       f.memberCallSites.push({ objName: node[1][1], prop: node[1][2], callerFunc: null })
       initCalleeMembers.add(node[1])
-      if (node[0] === '?.()') f.memberValueReads.push({ objName: node[1][1], prop: node[1][2] })
     }
     // A function reference in any value position of a module-init statement
     // (`const asi = parse.asi = fn`, `make(double, square)`, `{ parse, compile
@@ -585,14 +583,14 @@ export function collectProgramFacts(ast) {
     // derived class's link to its base reaches the base alone (`linkedBase`).
     if (node[0] != null && node[0] !== 'str') for (let i = 1; i < node.length; i++) {
       if (!isFuncRef(node[i], ctx.funcs.names) || NAME_SLOTS[node[0]]?.includes(i)) continue
-      if (i === 1 && (isCallOp || node[0] === '.' || node[0] === '?.')) continue
+      if (i === 1 && (isCallOp || node[0] === '.')) continue
       f.memberCallSites.push({ callee: node[i], callerFunc: null })
       if (i !== 2 || !linkedBase(node)) addressTakenNames.add(node[i])
     }
-    if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') && !storeCalls(node[1])) initCalleeMembers.add(node[1])
+    if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && node[1][0] === '.' && !storeCalls(node[1])) initCalleeMembers.add(node[1])
     // a store into a linked class at module scope roots the class (walkFacts above)
     if (MUTATE_OPS.has(node[0]) && storesIntoLinked(node[1], linked ??= linkedClasses())) f.memberCallSites.push({ callee: node[1][1], callerFunc: null })
-    if ((node[0] === '.' || node[0] === '?.') && isFuncRef(node[1], ctx.funcs.names) &&
+    if (node[0] === '.' && isFuncRef(node[1], ctx.funcs.names) &&
         typeof node[2] === 'string' && !initCalleeMembers.has(node))
       f.memberValueReads.push({ objName: node[1], prop: node[2] })
   } })
@@ -876,7 +874,7 @@ export function synthesizeComputedDispatchCallSites(programFacts, programIndex) 
       const walkInner = (n) => {
         if (!Array.isArray(n)) return
         if (n[0] === '=>') return   // never descend into a deeper closure for DISCOVERY — same boundary as everywhere else
-        const isCallOp = n[0] === '()' || n[0] === '?.()'
+        const isCallOp = n[0] === '()'
         if (isCallOp && isFuncRef(n[1], ctx.funcs.names)) {
           claimedNodes.add(n)
           innerSite(n, n[1])
@@ -888,7 +886,7 @@ export function synthesizeComputedDispatchCallSites(programFacts, programIndex) 
           // walker registers neither form, so nothing is claimed.
           const callee = n[1]
           const leaves = callee[0] === '?:' ? dispatchLeaves(callee)
-            : (callee[0] === '.' || callee[0] === '?.') && Array.isArray(callee[1]) && callee[1][0] === '?:' &&
+            : callee[0] === '.' && Array.isArray(callee[1]) && callee[1][0] === '?:' &&
               typeof callee[2] === 'string' ? dispatchLeaves(callee[1]) : null
           if (leaves) for (const leaf of leaves) {
             if (callee[0] === '?:') { if (ctx.funcs.names.has(leaf)) innerSite(n, leaf); continue }

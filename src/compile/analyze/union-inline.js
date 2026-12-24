@@ -323,7 +323,7 @@ export function unionInlinePass(programFacts) {
         if (isTern && node.length > 4) for (let i = 4; i < node.length; i++) verify(node[i], refs)
         return
       }
-      if (op === '.' || op === '?.') {
+      if (op === '.') {
         const o = node[1], p = node[2]
         if (typeof o === 'string') {
           if (uArr.has(o)) { if (!(op === '.' && p === 'length')) black.add(uArr.get(o)) }
@@ -391,7 +391,7 @@ export function unionInlinePass(programFacts) {
       }
       if ((op === '++' || op === '--' || ASSIGN_OPS.has(op))) {
         const lhs = node[1]
-        if (Array.isArray(lhs) && (lhs[0] === '.' || lhs[0] === '?.' || lhs[0] === '[]') && typeof lhs[1] === 'string') {
+        if (Array.isArray(lhs) && (lhs[0] === '.' || lhs[0] === '[]') && typeof lhs[1] === 'string') {
           if (uArr.has(lhs[1])) { black.add(uArr.get(lhs[1])); return }   // element replace / length write — v1 reads-only
           if (cursor.has(lhs[1])) { black.add(cursor.get(lhs[1])); return }
         }

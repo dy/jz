@@ -72,7 +72,7 @@ const writes = (node, name) => some(node, n => MUTATE_OPS.has(n[0]) && n[1] === 
 const mentions = (node, name) => {
   if (typeof node === 'string') return node === name
   if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return false
-  if (node[0] === '.' || node[0] === '?.') return mentions(node[1], name)
+  if (node[0] === '.') return mentions(node[1], name)
   for (let i = 1; i < node.length; i++) if (mentions(node[i], name)) return true
   return false
 }
@@ -113,7 +113,7 @@ const guarded = (test, out = new Map()) => {
 const substitute = (node, consts) => {
   if (typeof node === 'string') return consts.has(node) ? lit(consts.get(node)) : node
   if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return node
-  if (node[0] === '.' || node[0] === '?.') {
+  if (node[0] === '.') {
     const recv = substitute(node[1], consts)
     return recv === node[1] ? node : [node[0], recv, ...node.slice(2)]
   }
@@ -342,7 +342,7 @@ const indexOnly = (node, name) => {
       visit(n[1])
       return
     }
-    if (n[0] === '.' || n[0] === '?.') { visit(n[1]); return }
+    if (n[0] === '.') { visit(n[1]); return }
     for (let i = 1; i < n.length; i++) visit(n[i])
   }
   visit(node)
@@ -398,7 +398,7 @@ function reroll(stmts, k, q) {
       scan(n[1], false)
       return
     }
-    if (n[0] === '.' || n[0] === '?.') { scan(n[1], inIndex); return }
+    if (n[0] === '.') { scan(n[1], inIndex); return }
     for (let j = 1; j < n.length; j++) scan(n[j], inIndex)
   }
   for (const st of stmts) scan(st, false)
@@ -477,7 +477,7 @@ function canonicalize(node, parent, idx, live, captured, view) {
       return add(['+', c.entry, scale(c.K, k)], at > c.at ? c.K : 0)
     }
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return n
-    if (n[0] === '.' || n[0] === '?.') return like(n, [n[0], overTrips(n[1], at), ...n.slice(2)])
+    if (n[0] === '.') return like(n, [n[0], overTrips(n[1], at), ...n.slice(2)])
     return like(n, [n[0], ...n.slice(1).map(c => overTrips(c, at))])
   }
   const kept = []
@@ -1002,7 +1002,7 @@ export function occursOutside(root, loop, name) {
     if (n === loop) return
     if (typeof n === 'string') { if (n === name && !declared) seen++; return }
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str') return
-    if (n[0] === '.' || n[0] === '?.') { visit(n[1], false); return }
+    if (n[0] === '.') { visit(n[1], false); return }
     if (n[0] === 'let' || n[0] === 'const') {
       for (let j = 1; j < n.length; j++) {
         const d = n[j]

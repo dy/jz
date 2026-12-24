@@ -1012,7 +1012,7 @@ export default (ctx) => {
     const changing = typeof arr === 'string' && (isReassigned(idx, arr) ||
       (ctx.func.boxed?.has(arr) || isGlobal(arr)) &&
         (runsConversion(scope, ['[]', arr, idx]) || some(idx, n =>
-          n[0] === 'new' || n[0] === '?.()' || n[0] === '()' && n.length > 2 || runsImplicitly(scope, n))))
+          n[0] === 'new' || n[0] === '()' && n.length > 2 || runsImplicitly(scope, n))))
     // Hoist non-identifier arr so side-effecting sources (e.g. `foo.shift()[i]`) execute once.
     // The rest of the handler inlines `emit(arr)` into multiple IR positions, which would
     // otherwise re-execute the source expression per use at runtime.
@@ -2565,7 +2565,7 @@ export default (ctx) => {
       const op = node[0]
       if (op === '=>') return
       if (runsImplicitly(view, node)) { pure = false; return }
-      if (op === '()' || op === '?.()' || op === 'new') { pure = false; return }
+      if (op === '()' || op === 'new') { pure = false; return }
       if (op === '++' || op === '--' || op === 'delete' || op === 'throw' || op === 'await' || op === 'yield') { pure = false; return }
       if (ASSIGN_OPS.has(op)) {
         const target = node[1]

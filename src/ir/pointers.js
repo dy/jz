@@ -253,16 +253,17 @@ export function ptrTypeEq(f64Expr, ptr) {
   return typed(['i32.eq', ['call', '$__ptr_type', ['i64.reinterpret_f64', f64Expr]], ['i32.const', ptr]], 'i32')
 }
 
-const BOXED_TYPE_MASK = i64Hex(LAYOUT.NAN_PREFIX_BITS | (1n << 63n) |
-  (BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT)))
+const BOXED_TYPE_BITS = LAYOUT.NAN_PREFIX_BITS | (1n << 63n) | (BigInt(LAYOUT.TAG_MASK) << BigInt(LAYOUT.TAG_SHIFT))
+const BOXED_TYPE_MASK = i64Hex(BOXED_TYPE_BITS)
 
 /** Kind test for an arbitrary boxed-or-Number carrier. Unlike ptrTypeEq, this
  *  also checks the positive quiet-NaN prefix: finite values and negative NaNs
- *  can have the same tag bits. One masked compare evaluates the operand once. */
-export function boxedPtrTypeEq(f64Expr, ptr) {
+ *  can have the same tag bits. One masked compare evaluates the operand once.
+ *  `auxMask`: the bits of the pointer's aux that must be `aux`'s too. */
+export function boxedPtrTypeEq(f64Expr, ptr, auxMask = 0, aux = 0) {
   return typed(['i64.eq',
-    ['i64.and', ['i64.reinterpret_f64', f64Expr], ['i64.const', BOXED_TYPE_MASK]],
-    ['i64.const', i64Hex(ptrBoxPrefixBigInt(ptr))]], 'i32')
+    ['i64.and', ['i64.reinterpret_f64', f64Expr], ['i64.const', auxMask ? i64Hex(BOXED_TYPE_BITS | BigInt(auxMask) << BigInt(LAYOUT.AUX_SHIFT)) : BOXED_TYPE_MASK]],
+    ['i64.const', i64Hex(ptrBoxPrefixBigInt(ptr, aux))]], 'i32')
 }
 
 /** Dispatch on `__ptr_type(bits)` — emits a right-leaning if/else chain over

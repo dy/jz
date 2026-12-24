@@ -23,6 +23,8 @@ export const typedAux = k => several(paramOf(k)) ? UNKNOWN : paramOf(k)
 const numberAux = aux => several(aux) || aux !== UNKNOWN && !(aux & (TYPED_ELEM_BIGINT_FLAG | DATA_VIEW_FLAG))
 const floatAux = aux => aux === TYPED_FLOAT || numberAux(aux) && !several(aux) && !(aux & (TYPED_ELEM_F16_FLAG | TYPED_ELEM_CLAMPED_FLAG)) &&
   ((aux & 7) === TYPED_ELEM_CODE.Float32Array || (aux & 7) === TYPED_ELEM_CODE.Float64Array)
+/** The values of a TYPED kind are typed arrays, none a DataView. */
+export const isTypedArray = k => several(paramOf(k)) || paramOf(k) !== UNKNOWN && !(paramOf(k) & DATA_VIEW_FLAG)
 /** The typed array constructors a TYPED kind's values may be of, or null where they are unknown. */
 export const typedCtorsOf = k => paramOf(k) === TYPED_FLOAT ? ['Float32Array', 'Float64Array'] : null
 export const bitOf = tag => 1 << (PARAM_BITS + tag - 1)
@@ -56,6 +58,8 @@ export const ANY = kind(K.ANY), NUMBER = kind(K.NUMBER), STRING = kind(K.STRING)
 /** The kind of a name from outside the program: a Math constant (`Math.SQRT1_2`, lowered to `math.SQRT1_2`) is a number, anything else any value. */
 export const outsideKind = name => /^math\.[A-Z][A-Z0-9_]*$/.test(name) ? NUMBER : ANY
 export const core = k => k & ~NULL_BITS
+/** The property key a value of kind `k` converts to: a primitive is itself, an object the string it becomes. */
+export const keyKind = k => (k & TAGS) === TAGS || (k & TAGS_NOT_NULL & ~PRIMITIVE_BITS) === 0 ? k : k & (PRIMITIVE_BITS | NULL_BITS) | STRING
 const withTag = (k, tag) => (k & TAGS_NOT_NULL) === 0 ? (k & TAGS) | bitOf(tag) | UNKNOWN : k | bitOf(tag)
 export const orNull = k => withTag(k, K.NULLISH)
 export const orAbsent = k => withTag(k, K.ABSENT)
@@ -124,6 +128,20 @@ export const PROTO_NAMES = {
   [K.BOOL]: new Set(OBJECT_PROTO_NAMES),
   [K.BIGINT]: new Set(OBJECT_PROTO_NAMES),
 }
+/** The names a function has of its own or inherits (ECMA-262 20.2.3, 20.2.4, 20.1.3): a read of one finds it, stored or not. */
+export const FUNCTION_MEMBERS = new Set([...OBJECT_PROTO_NAMES, '__proto__', 'length', 'name', 'prototype', 'call', 'apply', 'bind', 'caller', 'arguments'])
+const COLLECTION_METHODS = ['has', 'delete', 'clear', 'keys', 'values', 'entries', 'forEach']
+/** Map.prototype's and Set.prototype's methods (ECMA-262 24.1.3, 24.2.4) jz has. */
+export const MAP_METHODS = new Set(['set', 'get', ...COLLECTION_METHODS]), SET_METHODS = new Set(['add', ...COLLECTION_METHODS])
+/** DataView.prototype's element reads and writes (ECMA-262 25.3.4). */
+export const DATA_VIEW_METHODS = new Set(['Int8', 'Uint8', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float16', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap(t => ['get' + t, 'set' + t]))
+// The names a typed array (or a DataView, whose kind it shares) answers through
+// its prototypes: %TypedArray%.prototype's, DataView.prototype's and
+// Object.prototype's. Any other name is an own property of it, or undefined.
+export const TYPED_MEMBERS = new Set(['at', 'copyWithin', 'entries', 'every', 'fill', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'reverse', 'set', 'slice', 'some', 'sort', 'subarray', 'toLocaleString', 'toReversed', 'toSorted', 'toString', 'values', 'with',
+  'buffer', 'byteLength', 'byteOffset', 'length', 'BYTES_PER_ELEMENT', 'constructor', '@@iterator', '@@toStringTag',
+  ...DATA_VIEW_METHODS,
+  'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'valueOf', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 // Object.prototype's accessors and legacy methods, which every primitive inherits too.
 const LEGACY_PROTO_NAMES = new Set(['__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 /** Whether a primitive of `tag` has no property `prop`, own or inherited, so

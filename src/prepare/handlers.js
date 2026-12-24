@@ -24,9 +24,10 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, refsName, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
+import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, refsName, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
+import { anyMethod } from '../kind/methods.js'
 import { REJECT_IDENTS, rejectHandlers } from '../op-policy.js'
 import { recordGlobalRep } from '../compile/infer.js'
 import { definitelyAssigned } from '../summary/definite.js'
@@ -41,6 +42,7 @@ import { STD_HOST_EXPORTS, STD_PRIMITIVE_EXPORTS, STD_RUNTIME_ROOTS } from '../s
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
 import { mintLocal, reassignedNames } from './ident-purity.js'
+import { chainParts, logicalAssign, steppedTarget } from './conditionals.js'
 import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedConstLiterals, invalidateMutatedArray, staticString, staticStringArrayValues, staticStringExpr, stringArrayValues } from './literals.js'
 import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
@@ -304,8 +306,9 @@ function prepNode(node) {
   if (op === 'void' && strictSpelling) err('strict mode: `void` is prohibited — write `undefined`.')
   // jz's `==`/`!=` follow JS loose equality (statically-known mixed types coerce:
   // `1 == "1"` is true), so default mode accepts them for JS parity. strict enforces
-  // the canonical subset, where `===`/`!==` are the one spelling — reject the loose form.
-  if ((op === '==' || op === '!=') && strictSpelling)
+  // the canonical subset, where `===`/`!==` are the one spelling — reject the loose form,
+  // the source's own (it has a position; the test an optional link is lowered to has none).
+  if ((op === '==' || op === '!=') && strictSpelling && node.loc != null)
     err(`strict mode: \`${op}\` is prohibited — use \`${op}=\`. jz's \`${op}\` follows JS loose equality; the canonical subset spells equality \`===\`/\`!==\` only.`)
   // A builtin-namespace member alias (`let sin = Math.sin`, `let {sin} = Math`)
   // carries no storage — writing through it would silently target nothing.
@@ -344,6 +347,9 @@ function prepNode(node) {
   for (let i = 1; i < node.length; i++) out.push(prep(node[i]))
   return copyLoc(node, out)
 }
+
+/** Whether an expression is a member reference, plain or optional. */
+const isMemberRef = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.' || n[0] === '?.[]' || n[0] === '[]' && n.length === 3)
 
 // Grouping preserves both a reference's identity and an expression's value.
 function ungroup(node) {
@@ -410,6 +416,12 @@ const handlers = {
 
   'debugger': () => null,
 
+  // A logical assignment is the join it says (conditionals.js).
+  ...Object.fromEntries(['||=', '&&=', '??='].map(op => [op, (target, value) => {
+    const { held, join } = logicalAssign(op, target, value, PLACES)
+    return withHeld(held, () => prep(join))
+  }])),
+
   // A bare binding's read/modify/write is one ordinary binary expression and
   // assignment. Normalize before summary/representation planning so the write
   // edge and both operand carriers have the same contracts as `x = x | y`.
@@ -426,6 +438,10 @@ const handlers = {
   // Computed-key delete (obj[expr]) — including jessie's `delete ctx[k]` — lowers
   // to runtime __dyn_del against the per-object shadow property store.
   'delete'(target) {
+    const place = ungroup(target)
+    // What is no reference is evaluated, and nothing is deleted (ECMA-262 13.5.1.2).
+    if (Array.isArray(place) && !isMemberRef(place)) return prep([',', target, [null, true]])
+    if (hasOptionalChain(place)) return prepChain(place, () => prep([null, true]), (rest) => ['delete', rest])
     const t = prep(target)
     if (Array.isArray(t) && t[0] === '[]' && t.length === 3) {
       const key = t[2]
@@ -437,7 +453,11 @@ const handlers = {
     }
     err('delete not supported on a static key: object shape is fixed — use a computed key with a variable (`delete obj[k]`) if the key must vary at runtime')
   },
-  'in'(key, obj) { return ['in', prep(key), prep(obj)] },
+  'in'(key, obj) {
+    const k = prep(key)
+    if (Array.isArray(k) && k[0] === 'str') includeForProperty(k[1])   // (a builtin's kind answers for its methods: compile/emit/method-presence.js)
+    return ['in', k, prep(obj)]
+  },
   // A string literal's text and a jump's label are data, never a name to resolve.
   'str'(...data) { return ['str', ...data] },
   'break'(...label) { return ['break', ...label] },
@@ -842,7 +862,13 @@ const handlers = {
     if (typeof pa === 'string' && hasFunc(pa) && !(scopes.length && isDeclared(pa))) return pa
     const pb = prep(b); return alwaysTruthy(pa) ? pa : ['||', pa, pb]
   },
-  '&&'(a, b) { const pa = prep(a), pb = prep(b); return alwaysFalsy(pa) ? pa : ['&&', pa, pb] },
+  '&&'(a, b) {
+    const pa = prep(a), pb = prep(b)
+    if (alwaysFalsy(pa)) return pa
+    // `x && x.slice && x.slice(1)` is `x && (x.slice && x.slice(1))`: a builtin's method stands in the test alone, where its receiver's kind answers for it
+    const name = Array.isArray(pa) && pa[0] === '&&' && isMemberRef(pa[2]) ? PLACES.keyOf(pa[2]) : null
+    return name !== null && PLACES.builtin(name) ? ['&&', pa[1], ['&&', pa[2], pb]] : ['&&', pa, pb]
+  },
 
   // Statements
   ';': (...stmts) => {
@@ -1058,30 +1084,9 @@ const handlers = {
     return err('strict mode: `switch` is not in the canonical subset — use if/else chains (default mode lowers switch)')
   },
 
-  // Optional chaining / typeof — need ptr module. Optional member access pulls
-  // the same modules as plain `.`/`[]` (a method like `includes` needs string +
-  // array for emit's runtime dispatch); the only difference is the nullish guard,
-  // which is emit's concern. Without this, `obj?.m(…)` reaches emit missing the
-  // `.m` emitter and falls to the dynamic path that needs an unincluded module.
-  '?.'(obj, prop) { if (staticMember(obj, prop)) return prep(['.', obj, prop]); includeForProperty(prop); return ['?.', prep(obj), prop] },
-  '?.[]'(obj, idx) {
-    const name = staticStringExpr(idx)
-    if (staticMember(obj, name)) return prep(['.', obj, name])
-    includeForArrayAccess()
-    const key = typeof idx === 'string' ? staticStringExpr(idx) : null
-    return ['?.[]', prep(obj), key != null ? staticString(key) : prep(idx)]
-  },
-  '?.()'(callee, callArgs) {
-    // a function its module serves is there to call: `process.exit?.(1)`
-    if (Array.isArray(callee) && (callee[0] === '.' || callee[0] === '?.') && servedCallee(callee[1], callee[2])) return prep(['()', ['.', callee[1], callee[2]], callArgs])
-    // Parser wraps multi-args in a comma list, like '()'. Unwrap so emit gets flat positional args.
-    const items = callArgs == null ? []
-      : Array.isArray(callArgs) && callArgs[0] === ',' ? callArgs.slice(1)
-      : [callArgs]
-    let target = normalizeMethodCallee(prep(callee))
-    while (Array.isArray(target) && target[0] === '(') target = target[1]
-    return ['?.()', target, ...items.map(prep)]
-  },
+  '?.'(obj, prop) { return prepChain(['?.', obj, prop]) },
+  '?.[]'(obj, idx) { return prepChain(['?.[]', obj, idx]) },
+  '?.()'(callee, args) { return prepChain(['?.()', callee, args]) },
   // Boolean literals NaN-box as f64 — typeof at runtime returns 'number'. Fold here so the JS-spec value survives.
   // Unresolvable bare refs fold to 'undefined' via staticTypeofString (spec §13.5.3) —
   // the only place a stray identifier doesn't ReferenceError.
@@ -1145,18 +1150,8 @@ const handlers = {
   // Ternary: parser emits '?' not '?:'
   '?'(cond, then, els) { return ['?:', prep(stripBoolNot(cond)), prep(then), prep(els)] },
 
-  // Keep postfix distinct from source arithmetic: it saves ToNumeric's old
-  // value before the update, including values whose float increment rounds.
-  '++'(a, _post) {
-    const n = prep(a)
-    const inc = Array.isArray(n) && (n[0] === '.' || n[0] === '[]') ? ['=', n, ['+1', n]] : ['++', n]
-    return _post !== undefined ? ['postfix', inc] : inc
-  },
-  '--'(a, _post) {
-    const n = prep(a)
-    const dec = Array.isArray(n) && (n[0] === '.' || n[0] === '[]') ? ['=', n, ['-1', n]] : ['--', n]
-    return _post !== undefined ? ['postfix', dec] : dec
-  },
+  '++': (a, post) => step('++', '+1', a, post),
+  '--': (a, post) => step('--', '-1', a, post),
 
   // Regex literal: ['//','pattern','flags?'] → include regex module, pass through
   '//'(pattern, flags) {
@@ -1177,21 +1172,19 @@ const handlers = {
   // Function call or grouping parens
 '()'(callee, ...args) {
     // Grouping: (expr) → ['()', expr] with no args. Call: f() → ['()', 'f', null] with null arg.
-    if (args.length === 0) {
-      const boundary = hasOptionalChain(callee), value = prep(callee)
-      return boundary ? ['(', value] : value
-    }
+    if (args.length === 0) return prep(callee)
+    if (hasOptionalChain(callee)) return prepChain(['()', callee, ...args])
+    // `(o?.m)(x)` calls `m` on `o`, and where the chain is cut calls undefined: the arguments run, then the call throws.
+    // (what a grouped call answers, `(o?.m())(x)`, is a value of no receiver)
+    const grouped = ungroup(callee)
+    if (grouped !== callee && isMemberRef(grouped) && hasOptionalChain(grouped))
+      return prepChain(grouped, () => prep(['()', [null, undefined], ...args.map(cloneNode)]), (member) => ['()', ['()', member], ...args])
     // A call through a choice of names is a choice of calls: `(c ? f : g)(x)` evaluates
     // c, the name, then x, as `c ? f(x) : g(x)` does, and a name's call has no receiver
     // either way. Each name is then called directly, never held as a value.
     const chosen = choiceOfCalls(callee, args)
     if (chosen) return prep(chosen)
     if (typeof callee === 'string' && REJECT_IDENTS[callee]) err(REJECT_IDENTS[callee])
-    if (Array.isArray(callee) && (callee[0] === '?.' || callee[0] === '?.[]')) {
-      const prop = callee[0] === '?.' ? callee[2] : staticStringExpr(callee[2])
-      if (staticMember(callee[1], prop)) callee = ['.', callee[1], prop]
-    }
-
     // Compile-time folds: the callee names something resolvable now. Each fold
     // is gated by callee shape, so at most one of the three fires.
     const folded = foldImportMetaResolve(callee, args)
@@ -1261,6 +1254,7 @@ const handlers = {
       if (Array.isArray(inner) && inner[0] === ',') { const items = inner.slice(1); return ['[', ...items.map(item => item == null ? null : prep(item))] }
       return ['[', prep(inner)]
     }
+    if (hasOptionalChain(args[0])) return prepChain(['[]', ...args])
     if (typeof args[0] === 'string' && !shadowsBuiltin(args[0]) && ctx.module.namespaces?.[args[0]]) {
       const members = ctx.module.namespaces[args[0]]
       const literal = Array.isArray(args[1]) && (args[1][0] == null || args[1][0] === 'bool')
@@ -1588,6 +1582,7 @@ const handlers = {
 
   // Property access - resolve namespaces or object/array properties
   '.'(obj, prop) {
+    if (hasOptionalChain(obj)) return prepChain(['.', obj, prop])
     prop = typeof prop === 'string' ? prop : staticPropertyKey(prop)
     // `.caller`/`.callee` on a function value (or `arguments`) are deprecated
     // stack introspection — prohibited as bad practice. On a plain data object
@@ -1604,7 +1599,7 @@ const handlers = {
     // the same silent-wrong-value gap a directly bound closure name's OWN
     // `.length` used to, before hasFunc/isFuncValueLocal below closed THAT
     // case. Resolves obj[1] the same way objKey does, just one level deeper.
-    const isPromiseHelperPropRecv = Array.isArray(obj) && (obj[0] === '.' || obj[0] === '?.') && typeof obj[1] === 'string' && (() => {
+    const isPromiseHelperPropRecv = Array.isArray(obj) && obj[0] === '.' && typeof obj[1] === 'string' && (() => {
       const recv = scopes.length && isDeclared(obj[1]) ? resolveScope(obj[1]) : obj[1]
       return (promiseRecvNames.has(recv) && (obj[2] === 'then' || obj[2] === 'catch' || obj[2] === 'finally')) ||
         (withResolversRecvNames.has(recv) && (obj[2] === 'resolve' || obj[2] === 'reject'))
@@ -2481,7 +2476,9 @@ function prepDecl(op, ...inits) {
       ? [['let', ...collectParamNames([i[1]])], ['=', i[1], i[2]]]
       : [[op, i]])])
   const rest = [], declLoc = ctx.error.loc
-  for (const i of inits) {
+  for (const item of inits) {
+    // (`let yield;` in sloppy code: the parser's operator with no operand is the name it binds)
+    const i = Array.isArray(item) && (item[0] === 'yield' || item[0] === 'await') && item[1] == null ? item[0] : item
     // each declarator is the current position while it lowers (the statement's prep restores the outer one)
     ctx.error.loc = Array.isArray(i) && i.loc != null ? i.loc : declLoc
     if (Array.isArray(i) && i[0] === '()' && typeof i[1] === 'string' && Array.isArray(i[2]) && i[2][0] === '=' && isDestructPattern(i[2][1])) {
@@ -2944,15 +2941,12 @@ function foldJsonReviver(callee, args) {
 let jsonReviveTemplate = null
 
 // A constant computed method name has the same call reference as dot syntax.
-// Keep grouping until the call decides whether it ends an optional chain.
 function normalizeMethodCallee(node) {
-  if (!Array.isArray(node)) return node
-  if (node[0] === '(') return ['(', normalizeMethodCallee(node[1])]
-  if (node[0] !== '[]' && node[0] !== '?.[]') return node
+  if (!Array.isArray(node) || node[0] !== '[]') return node
   const key = staticStringExpr(node[2])
   if (key == null) return node
   includeForProperty(key)
-  return [node[0] === '[]' ? '.' : '?.', node[1], key]
+  return ['.', node[1], key]
 }
 
 /** `ns?.member` of a name the compiler resolves where it is used is `ns.member`: a
@@ -2963,6 +2957,39 @@ const servedCallee = (obj, prop) => typeof obj === 'string' && typeof prop === '
   includeForNamedCall(`${obj}.${prop}`) && ctx.core.emit[`${obj}.${prop}`] !== undefined
 const staticMember = (obj, prop) => typeof obj === 'string' && typeof prop === 'string' && !shadowsBuiltin(obj) &&
   (namespaceModOf(obj) != null || servedCallee(obj, prop))
+
+/** What a prepared expression evaluates first, held in locals of its own, then the expression. */
+const withHeld = (held, build) => { if (!held.length) return build(); const decl = prep(['let', ...held]); return [',', decl, build()] }
+// What conditionals.js asks of the program. `there`: what an optional link always finds, a namespace's member, a
+// function its module serves (`process.exit?.(1)`), a function of the program.
+const programFunc = (name) => hasFunc(name) && !(scopes.length && isDeclared(name))
+const PLACES = {
+  there: (base, link) => typeof base === 'string'
+    ? programFunc(base) || link[0] !== '?.()' && staticMember(base, link[0] === '?.' ? link[2] : staticStringExpr(link[2]))
+    : link[0] === '?.()' && Array.isArray(base) && base[0] === '.' && servedCallee(base[1], base[2]),
+  keyOf: (member) => member[0] === '.' ? member[2] : staticStringExpr(member[2]),
+  builtin: (name) => { includeForProperty(name); return anyMethod(name) },
+  accessor: (name) => ctx.transform.accessorNames?.has(name) === true || ctx.transform.literalAccessorNames?.has(name) === true,
+  // a call, a write, a getter the program names
+  runsCode: (e) => some(e, (n) => n[0] === '()' && n.length > 2 || n[0] === '?.()' || n[0] === 'new' || n[0] === 'delete' || MUTATE_OPS.has(n[0]) ||
+    isMemberRef(n) && PLACES.accessor(PLACES.keyOf(n))),
+  host: (recv) => ctx.transform.targetProfile.envImports && !(typeof recv === 'string' && programFunc(recv)),
+}
+/** A step of a name, or of a member as the store of its own sum. A postfix one stays apart from source arithmetic: its
+ *  value is ToNumeric's old one, a value whose float increment rounds included. */
+const step = (op, by, a, post) => {
+  const { held, target } = steppedTarget(a, PLACES)
+  return withHeld(held, () => {
+    const n = prep(target), next = isMemberRef(n) ? ['=', n, [by, n]] : [op, n]
+    return post !== undefined ? ['postfix', next] : next
+  })
+}
+/** The prepared conditional of an optional chain (conditionals.js). `cut`: what stands where a link cuts it;
+ *  `past`: what the chain past the link is evaluated for. */
+function prepChain(node, cut = () => [, undefined], past = (rest) => rest) {
+  const { held, cut: test, rest } = chainParts(node, PLACES)
+  return withHeld(held, () => test === undefined ? prep(past(rest)) : ['?:', prep(test), cut(), prep(past(rest))])
+}
 
 function resolveCallee(callee, args) {
   if (typeof callee === 'string') {

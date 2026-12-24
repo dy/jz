@@ -24,15 +24,15 @@ export function usesIn(roots) {
   const count = (args) => args == null ? 0 : Array.isArray(args) && args[0] === ',' ? args.length - 1 : 1
   // `o.m` and `o["m"]` name the member alike
   const memberOf = (n) => !Array.isArray(n) ? null
-    : (n[0] === '.' || n[0] === '?.') && typeof n[2] === 'string' ? n[2]
+    : n[0] === '.' && typeof n[2] === 'string' ? n[2]
     : n[0] === '[]' && Array.isArray(n[2]) && (n[2][0] === 'str' || n[2][0] == null) && typeof n[2][1] === 'string' ? n[2][1] : null
   const walk = (n) => {
     if (!Array.isArray(n)) return
     const op = n[0], m = n.length > 1 ? memberOf(n[1]) : null
     if (op === ':' && typeof n[1] === 'string') define(defined, n[1])
-    // a call through a computed key, or an optional call, reads the member as a value first
-    if ((op === '()' || op === '?.()') && m != null) {
-      ;(n[1][0] === '[]' || op === '?.()' ? read : called).add(m)
+    // a call through a computed key reads the member as a value first
+    if (op === '()' && m != null) {
+      ;(n[1][0] === '[]' ? read : called).add(m)
       const k = count(n[2])
       if (k > (passed.get(m) ?? 0)) passed.set(m, k)
       walk(n[1][1]); for (let i = 2; i < n.length; i++) walk(n[i]); return

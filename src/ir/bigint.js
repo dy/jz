@@ -302,7 +302,7 @@ export const isPresentBigint = node => valTypeOf(node) === VAL.BIGINT && !census
  *  carrier from the raw-i64 path before calling readI64. */
 const isBoxedStorageMethodRead = node => {
   if (!Array.isArray(node) || node[0] !== '()' || !Array.isArray(node[1]) ||
-      (node[1][0] !== '.' && node[1][0] !== '?.')) return false
+      node[1][0] !== '.') return false
   if (valTypeOf(node) !== VAL.BIGINT && !hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(node) ?? 0, K.BIGINT)) return false
   const receiver = node[1][1], method = node[1][2], recv = valTypeOf(receiver)
   if (recv === VAL.TYPED) return STORAGE_READ_METHODS.has(method)
@@ -325,7 +325,7 @@ const isTaggedCallResult = node => {
   const contract = callContractOf(ctx, node)
   if (contract) return contract.carrier === CARRIER.BOXED || contract.carrier === CARRIER.ANY
   if (typeof node[1] === 'string') return !ctx.core.emit[node[1]]
-  return !(Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.'))
+  return !(Array.isArray(node[1]) && node[1][0] === '.')
 }
 
 const isTaggedFlatRead = node => { const slot = flatSlotOf(node); return slot != null && !flatSlotRaw(slot.name, slot.key) }

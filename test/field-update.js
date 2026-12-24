@@ -5,6 +5,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { levels, onKernel } from './_matrix.js'
+import { population } from './_population.js'
 import { funcWat, oracle, run, wat } from './util.js'
 
 const walk = `const a = []
@@ -245,3 +246,27 @@ export let f = (n) => { for (let i = 0; i < n; i++) peak[i] = Math.max(peak[i], 
   host.reset(48); m.reset(48)
   for (const n of [1, 7, 16, 33, 48]) is(m.f(n), host.f(n), `the first ${n}`)
 })
+
+// The reference of a step and of a compound update is evaluated once, the receiver ahead of the key (ECMA-262 13.4.2.1,
+// 13.15.2), whatever moves the calls in it: a step stood in the tree as the store of its own sum, and where the speed
+// tier spliced the calls, those of both copies ran.
+const HELD = `let n = 0, xs = [3, 4], ys = [30, 40]
+class C { constructor(w) { this.w = w } }
+const c = new C(3), o = { w: 3, v: 5 }, t = new Float64Array([3, 4]), g = { get o() { n++; return o } }
+const mk = () => { n++; return c }, mo = () => { n++; return o }, at = () => { n++; return 1 }, arr = () => { n++; return xs }, ta = () => { n++; return t }
+const name = (i) => { n++; return i ? 'w' : 'v' }, swap = () => { n++; const q = xs; xs = ys; ys = q; return 0 }
+const reset = () => { n = 0; xs = [3, 4]; ys = [30, 40]; c.w = 3; o.w = 3; o.v = 5; t[0] = 3; t[1] = 4 }
+const all = (v) => [v, n, c.w, o.w, o.v, ...xs, ...ys, ...t].join()
+`
+const REFERENCE = {
+  'a field of a call': 'mk().w', 'a field of a call that answers a literal': 'mo().w', 'an element at a call': 'xs[at()]', 'an element of a call': 'arr()[1]', 'an element of a call at a call': 'arr()[at()]',
+  'a typed element at a call': 't[at()]', 'a typed element of a call': 'ta()[1]', 'a name a call gives': 'o[name(i)]', 'a field behind a getter': 'g.o.w',
+  'an element at a call that moves the array': 'xs[swap()]', 'an element at a key that writes the array\'s name': 'xs[(xs = ys, 0)]', 'an element at what a pop gives': 't[[0, 1].pop()]',
+}
+const UPDATE = {
+  'a step': r => `${r}++; return all(0)`, 'a step in an arm': r => `if (i < 9) ${r}--; return all(0)`, 'a step of each round': r => `for (let k = 0; k < 3; k++) ${r}++; return all(0)`, 'a step as a loop\'s own': r => `for (let k = 0; k < 3; ${r}--) k++; return all(0)`,
+  'an old value': r => `const v = ${r}++; return all(v)`, 'a new value': r => `const v = --${r}; return all(v)`, 'an argument': r => `return all(${r}--)`, 'a sum': r => `${r} += 2; return all(0)`, 'a logical assignment': r => `${r} ||= 2; return all(0)`, 'a logical assignment that stores': r => `${r} &&= 2; return all(0)`,
+}
+const updates = Object.entries(UPDATE).flatMap(([how, update]) => Object.entries(REFERENCE).map(([what, r]) => ({ name: `${how}: ${what}`, args: [[1]], src: `${HELD}export let f = (i) => { reset(); ${update(r)} }` })))
+test('field update: the reference of a step and of a compound update is evaluated once', () =>
+  population('field update, one evaluation', updates, { configs: levels(0, 1, true, 3), own: ['n', 'xs', 'ys', 'C', 'c', 'o', 't', 'g', 'mk', 'mo', 'at', 'arr', 'ta', 'name', 'swap', 'reset', 'all'], chunk: 12 }))

@@ -2,7 +2,8 @@ import { ctx } from '../ctx.js'
 import { enterActiveFunction } from './active-function.js'
 import { nullExpr } from '../ir.js'
 import { VAL, updateRep } from '../reps.js'
-import { refsName, REFS_THROUGH_ARROWS } from '../ast.js'
+import { refsName, some, REFS_THROUGH_ARROWS } from '../ast.js'
+import { analyzeBody } from './analyze/body-facts.js'
 
 // A binding the summary names one exact shape for takes it: the slot reads
 // and stores need the layout. A parameter the call lattice already typed
@@ -44,6 +45,17 @@ export function seedSummaryParam(name, summary) {
 export function enterFunc(sig, body, options = {}) {
   if (options.loc != null && Array.isArray(body) && body.loc == null) body.loc = options.loc
   return enterActiveFunction(ctx, { sig, body, ...options })
+}
+
+/** The locals a frame's parameter defaults declare (`(a, v = o.p?.q) => …` holds `o.p` in one): the frame's as its
+ *  body's are, which the body's analysis does not see. */
+export function declareDefaults(fn) {
+  if (fn.defaults) for (const root of Object.values(fn.defaults)) {
+    if (!some(root, n => n[0] === 'let')) continue
+    const facts = analyzeBody(root)
+    for (const [name, type] of facts.locals) if (!ctx.func.locals.has(name)) ctx.func.locals.set(name, type)
+    for (const [name, val] of facts.valTypes) updateRep(name, { val })
+  }
 }
 
 // Allocate + null-init a heap cell for every boxed local that isn't seeded

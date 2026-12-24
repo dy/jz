@@ -12,7 +12,7 @@
  * @module compile/plan/site-receivers
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, isBlockBody, hasOptionalChain } from '../../ast.js'
+import { T, ASSIGN_OPS, isBlockBody } from '../../ast.js'
 import { freshId } from '../../ir.js'
 
 // The receiver methods the census counts as stores (frame-effects.js
@@ -37,7 +37,7 @@ const storeMember = (expr) => {
 // Operators that evaluate their first operand first, before anything else of
 // theirs runs (ast.js IN_ORDER, the literals, the calls, the tests, the sequences).
 const IN_ORDER = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', '<', '<=', '>', '>=',
-  '==', '!=', '===', '!==', 'u-', 'u+', '!', '~', 'typeof', 'void', '.', '[]', '?.', '[', '{}', ',', '?:', '&&', '||', '??', '()', '...', ':'])
+  '==', '!=', '===', '!==', 'u-', 'u+', '!', '~', 'typeof', 'void', '.', '[]', '[', '{}', ',', '?:', '&&', '||', '??', '()', '...', ':'])
 /** The store a statement runs first, with nothing of its own evaluated
  *  before the store's receiver: the statement itself, or the leftmost
  *  operand the statement's operators and literals reach down to. */
@@ -50,7 +50,7 @@ const firstStore = (e) => {
   const member = storeMember(e)
   if (member !== null) return member
   if (!IN_ORDER.has(op)) return null
-  if (op === '()' && Array.isArray(e[1]) && (e[1][0] === '.' || e[1][0] === '?.' || e[1][0] === '[]')) return firstStore(e[1][1])   // a method's receiver runs first
+  if (op === '()' && Array.isArray(e[1]) && (e[1][0] === '.' || e[1][0] === '[]')) return firstStore(e[1][1])   // a method's receiver runs first
   if (op === '()') return isName(e[1]) ? firstStore(e[2]) : firstStore(e[1])
   if (op === '{}') return e.length > 1 && Array.isArray(e[1]) && e[1][0] === ':' ? firstStore(e[1][2]) : null
   if (op === ':') return firstStore(e[2])
@@ -60,8 +60,7 @@ const firstStore = (e) => {
 /** The member of the store a statement runs first whose receiver is read into a local, or null. */
 const hoistable = (st) => {
   const member = firstStore(st)
-  // (`a?.b.push(x)` runs nothing where `a` is nullish, and `b` in a local of its own would be read of nothing)
-  return member !== null && Array.isArray(member[1]) && !readable(member[1]) && !hasOptionalChain(member[1]) ? member : null
+  return member !== null && Array.isArray(member[1]) && !readable(member[1]) ? member : null
 }
 /** Read every unreadable receiver of a store at a statement's head into a local before it; whether any was. */
 export function hoistSiteReceivers(ast) {

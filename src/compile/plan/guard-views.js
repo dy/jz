@@ -43,8 +43,8 @@ const isArr = Array.isArray
 const VIEW_PROPS = new Set(['length', 'buffer', 'byteOffset', 'byteLength', 'BYTES_PER_ELEMENT'])
 const EXITS = new Set(['throw', 'return'])
 const LOOPS = new Set(['for', 'for-in', 'for-of', 'while', 'do'])
-// `.`/`?.` hold a property name and `:` a key or a label where an expression would be.
-const NAMES_AT_2 = new Set(['.', '?.']), NAMES_AT_1 = new Set([':'])
+// `.` holds a property name and `:` a key or a label where an expression would be.
+const NAMES_AT_2 = new Set(['.']), NAMES_AT_1 = new Set([':'])
 
 /** Whether a statement always leaves the function. */
 const leaves = (n) => isArr(n) && (EXITS.has(n[0]) || ((n[0] === '{}' || n[0] === ';') && n.length > 1 && leaves(n[n.length - 1])))

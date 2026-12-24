@@ -487,7 +487,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     const op = expr[0]
     if (op === 'str') return
     if (op === ':') { markEscapeValue(expr[2]); return }
-    if ((op === '.' || op === '?.') && typeof expr[1] === 'string' && escapes?.has(expr[1])) return
+    if (op === '.' && typeof expr[1] === 'string' && escapes?.has(expr[1])) return
     if (op === '[]' && typeof expr[1] === 'string' && escapes?.has(expr[1])) {
       if (!isStaticIndex(expr[2])) markEscape(expr[1])
       markEscapeValue(expr[2])

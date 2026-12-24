@@ -54,7 +54,6 @@ const ARRAY_TOP = 0x1ffffffe   // the count an array holds at most
 // The operators of a run's expressions: a Number's, a member's and an element's read (what they may
 // run implicitly, the canonical loop's question asks: preservesLoopBounds).
 const PURE = new Set([...NUMBER_OPERATORS, '.', '[]'])
-const LOGICAL_ASSIGN = new Set(['||=', '&&=', '??='])
 const pure = (n) => {
   if (!isArr(n)) return true
   if (n[0] == null || n[0] === 'str') return true
@@ -72,7 +71,7 @@ const pure = (n) => {
 const plain = (s) => {
   if (!isArr(s)) return false
   if (s[0] === 'let' || s[0] === 'const') return s.length > 1 && s.slice(1).every(d => typeof d === 'string' || isArr(d) && d[0] === '=' && typeof d[1] === 'string' && pure(d[2]))
-  if (!ASSIGN_OPS.has(s[0]) || LOGICAL_ASSIGN.has(s[0]) || !pure(s[2])) return false
+  if (!ASSIGN_OPS.has(s[0]) || !pure(s[2])) return false
   const t = s[1]
   if (typeof t === 'string') return true
   if (s[0] !== '=' || !isArr(t)) return false

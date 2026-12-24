@@ -90,7 +90,7 @@ export function boundedSteps(body, names) {
       const c = n[i]
       if (typeof c === 'string') {
         const declTarget = n[0] === '=' && i === 1 && parent?.[0] === 'const'
-        const notRef = (n[0] === '.' || n[0] === '?.') && i === 2 || n[0] === 'str'
+        const notRef = n[0] === '.' && i === 2 || n[0] === 'str'
         if (!declTarget && !notRef && !(n[0] === '()' && i === 1)) escapes.add(c)
       } else visit(c, n)
     }

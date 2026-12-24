@@ -35,7 +35,7 @@
  * path, so runtime aliens stay bit-exact).
  */
 import { ctx } from '../ctx.js'
-import { refsName, hasOptionalChain } from '../ast.js'
+import { refsName } from '../ast.js'
 import { analyzeValueFacts } from './analyze.js'
 import { staticObjectProps, inplaceKey } from '../static.js'
 import { VAL } from '../reps.js'
@@ -153,7 +153,7 @@ export function scanInplaceStores(programFacts) {
       if (typeof op !== 'string') return
       if (op === 'str') return
       if (op === '{}') { for (let i = 1; i < n.length; i++) walkSlotValues(n[i], stmts, stmtIdx); return }
-      if (op === '.' || op === '?.') {
+      if (op === '.') {
         // receiver is a safe atomic read — an element-read receiver is fine,
         // a NAME receiver doesn't alias
         const r = n[1]
@@ -284,9 +284,8 @@ export function scanInplaceStores(programFacts) {
   const projects = (n, name) => {
     if (!Array.isArray(n)) return false
     const op = n[0]
-    if ((op === '.' || op === '[]' || op === '()') && hasOptionalChain(n[1])) return projects(n[1], name)
     if (op === '.' || op === '[]') { if (n[1] === name) return true }
-    if (op === 'if' || op === '?:' || op === '&&' || op === '||' || op === '??' || op === '?.' || op === '?.[]' || op === '?.()') return projects(n[1], name)
+    if (op === 'if' || op === '?:' || op === '&&' || op === '||' || op === '??') return projects(n[1], name)
     if (op === '=>' || op === 'for' || op === 'while' || op === 'do' || op === 'try' || op === 'catch' || op === 'finally' || op === 'switch' || op === 'str') return false
     for (let i = 1; i < n.length; i++) if (projects(n[i], name)) return true
     return false

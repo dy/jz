@@ -526,7 +526,7 @@ export function paramNeverString(body, name, _seen = new Set()) {
     }
     // Member access / method call on the param → it's a pointer, not an f64 number:
     // reject (out of contract). `.`/`?.`/`[]` with the name as receiver.
-    if ((op === '.' || op === '?.' || op === '[]') && node[1] === name) { ok = false; return }
+    if ((op === '.' || op === '[]') && node[1] === name) { ok = false; return }
     // Passed to a module-level function: the value is that function's own
     // parameter, judged by its body (cycle-guarded), as paramAllUsesNumeric
     // forwards. stdlib's `export let f = (x) => fn(x)` and every helper call.
@@ -631,7 +631,7 @@ export function paramValueOnly(body, name) {
     if (op === 'for' && node.length === 5) { walk(node[1]); test(node[2]); walk(node[3]); walk(node[4]); return }
     // A write to the name reads the old value as an operand at most; the assigned value scans.
     if (MUTATE_OPS.has(op) && typeof node[1] === 'string') { for (let i = 2; i < node.length; i++) walk(node[i]); return }
-    if ((op === '.' || op === '?.') && node.length === 3) { walk(node[1]); return }   // the property name is not a use
+    if (op === '.' && node.length === 3) { walk(node[1]); return }   // the property name is not a use
     for (let i = 1; i < node.length; i++) walk(node[i])   // a bare name anywhere else leaves as itself
   }
   walk(body)
@@ -712,7 +712,7 @@ export function countingNames(body, params) {
       return
     }
     if (op === '[]' && n.length === 3) { visit(n[1], false); visit(n[2], true); return }
-    if (op === '.' || op === '?.') { visit(n[1], false); return }
+    if (op === '.') { visit(n[1], false); return }
     if (op === '+' && n.length === 3 && (isStr(n[1]) || isStr(n[2]))) { visit(n[1], false); visit(n[2], false); return }
     if ((NUM_BIN_OPS.has(op) || RELATIONAL_OPS.has(op) || op === '+' || op === '-') && n.length === 3) { operand(n[1]); operand(n[2]); return }
     if (EQUALITY_OPS.has(op) && n.length === 3) { visit(n[1], true); visit(n[2], true); return }
@@ -771,9 +771,9 @@ export function paramArrayLikeList(body, name, _seen = new Set(), params = null,
     }
     if (MUTATE_OPS.has(op) || op === 'delete') {
       const t = n[1]
-      if (t === name || (Array.isArray(t) && (t[0] === '[]' || t[0] === '.' || t[0] === '?.') && t[1] === name)) { ok = false; return n }
+      if (t === name || (Array.isArray(t) && (t[0] === '[]' || t[0] === '.') && t[1] === name)) { ok = false; return n }
     }
-    if ((op === '.' || op === '?.') && n[1] === name) { if (n[2] !== 'length') ok = false; return n }
+    if (op === '.' && n[1] === name) { if (n[2] !== 'length') ok = false; return n }
     if (op === '[]' && n.length === 3 && n[1] === name) { any = true; sub(n[2]); return el }
     return n.map((c, i) => i === 0 ? c : sub(c))
   }
@@ -1029,7 +1029,7 @@ export function paramArrayLike(body, name, _seen = new Set(), params = null, sco
     // `return data` on an in-place kernel returns the storage itself (the host
     // sees a typed array with the same contents; identity is not preserved).
     if (op === 'return' && names.has(node[1])) { used = true; reads = true; returns = true; return }
-    if ((op === '.' || op === '?.') && names.has(node[1])) { if (node[2] !== 'length') ok = false; else used = seen = true; return }
+    if (op === '.' && names.has(node[1])) { if (node[2] !== 'length') ok = false; else used = seen = true; return }
     const callee = op === '()' && typeof node[1] === 'string' ? node[1] : null
     if (callee != null) {
       const args = node.slice(2).flatMap(flat1)
@@ -1121,7 +1121,7 @@ const elemText = (body, elem, summary) => {
     if (text) return false
     const op = n[0]
     if (op === 'strcat' || op === 'template') text = n.some((c, i) => i > 0 && c === elem)
-    else if (op === '.' || op === '?.') text = n[1] === elem
+    else if (op === '.') text = n[1] === elem
     else if (op === '?:') text = n[2] === elem && str(n[3]) || n[3] === elem && str(n[2])
     else if (n.length === 3 && (op === '+' || op === '+=' || EQUALITY_OPS.has(op) || RELATIONAL_OPS.has(op)))
       text = n[1] === elem && str(n[2]) || n[2] === elem && str(n[1])
@@ -1161,7 +1161,7 @@ export function paramArrayWritten(body, name, _seen = new Set()) {
       if (rooted(init) && !names.has(local)) { names.add(local); grew = true }
     } })
   }
-  const isProp = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.') && n.length === 3 && rooted(n[1])
+  const isProp = (n) => Array.isArray(n) && n[0] === '.' && n.length === 3 && rooted(n[1])
   // An operand that is the storage is read where it stands; anything else walks.
   const operand = (n) => { if (rooted(n)) index(n); else walk(n) }
   // The indices of an element chain are ordinary expressions.

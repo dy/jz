@@ -25,6 +25,7 @@ import { assertValKindConsistent } from './caller-ctx.js'
 import { isExported } from '../func-exports.js'
 import { frameNode } from '../../function.js'
 import { scanBindingUses, USE, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_CALLEE } from '../analyze-scans.js'
+import { invalidateBodies } from '../analyze.js'
 
 // A call-site argument's kind is the summary's, read in the caller's scope
 // (src/summary): the typed constructor it holds under every assignment, its value kind.
@@ -146,7 +147,7 @@ const fedSites = () => {
  *  Number at each. Whether any went back: the summary is then stale, and a site
  *  given back may unprove another, so the caller asks again until none goes back. */
 export function confirmFedSites(trusted) {
-  let back = false
+  const back = new Set()
   for (const t of trusted) {
     if (t.back) continue
     let ok = true
@@ -154,9 +155,11 @@ export function confirmFedSites(trusted) {
     if (ok) continue
     t.site.node[1] = t.origin.name
     t.site.callee = t.origin.name
-    t.back = back = true
+    t.back = true
+    back.add(t.site.callerFunc?.body)
   }
-  return back
+  if (back.size) invalidateBodies(back)
+  return back.size > 0
 }
 
 // A presence copy is a callee's body made again for its hot sites: bounded as the

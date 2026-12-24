@@ -79,7 +79,7 @@ export const IR_FULL = 13000
 
 /** Whether a source loop is a kernel's: it calls no function but Math's pure ones
  *  (evaluation-effects.js pureMath). */
-export const kernelLoop = (loop) => !some(loop, n => n[0] === 'new' || n[0] === '?.()' || n[0] === '()' && n.length > 2 && !pureMath(n[1]))
+export const kernelLoop = (loop) => !some(loop, n => n[0] === 'new' || n[0] === '()' && n.length > 2 && !pureMath(n[1]))
 
 // The calls a kernel makes: the math kernels, the integer conversion and
 // remainder, a throw, which never comes back to the loop, and the chase of a

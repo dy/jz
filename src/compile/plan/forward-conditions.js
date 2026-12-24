@@ -20,7 +20,7 @@ const reads = (node, name) => {
   let k = 0
   walkAst(node, { enter: (n) => {
     if (n[0] === 'str') return false
-    for (let i = 1; i < n.length; i++) if (n[i] === name && !((n[0] === '.' || n[0] === '?.') && i === 2) && !(MUTATE_OPS.has(n[0]) && i === 1)) k++
+    for (let i = 1; i < n.length; i++) if (n[i] === name && !(n[0] === '.' && i === 2) && !(MUTATE_OPS.has(n[0]) && i === 1)) k++
   } })
   return k
 }
@@ -36,7 +36,7 @@ const forwardIn = (body) => {
       if (!Array.isArray(next) || next[0] !== 'if' || next[1] !== d[1][1]) continue
       if (reads(body, d[1][1]) !== 1) continue
       // (a condition that calls or writes stays named: the proofs around a named guard fail closed on an effect)
-      if (some(d[1][2], n => n[0] === '()' || n[0] === '?.()' || n[0] === 'new' || n[0] === '=>' || MUTATE_OPS.has(n[0]))) continue
+      if (some(d[1][2], n => n[0] === '()' || n[0] === 'new' || n[0] === '=>' || MUTATE_OPS.has(n[0]))) continue
       next[1] = d[1][2]
       n.splice(i, 1)
       changed = true

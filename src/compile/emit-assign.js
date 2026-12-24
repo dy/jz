@@ -263,7 +263,7 @@ function mayBeDeleted(obj) {
   return !shapes || shapes.some(s => sum.deletableSchema(s))
 }
 // A name, or a member chain over one: reading it twice has no effect.
-const isPureChain = (n) => typeof n === 'string' || (Array.isArray(n) && (n[0] === '.' || n[0] === '?.') && typeof n[2] === 'string' && isPureChain(n[1]))
+const isPureChain = (n) => typeof n === 'string' || (Array.isArray(n) && n[0] === '.' && typeof n[2] === 'string' && isPureChain(n[1]))
 // (`advise` false: a known array under a Number, whose element arm stores
 // inline and whose property arm, the only dynamic one, is out of line)
 function ensureDynSetAllowed(arr, advise = true) {

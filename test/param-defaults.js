@@ -310,3 +310,27 @@ test('param defaults: a module binding a default writes a fraction into keeps it
     }
   }
 })
+
+// What a test in a default holds (an optional link's base, a logical assignment's place: prepare/conditionals.js) is
+// held in a local of the function's own frame, as a name its body declares is.
+test('param defaults: a default holds what it tests in the frame it runs in', () => {
+  const programs = {
+    'a method past a member': [`const o = { p: { at: (k) => k + 1 } }; const f = (a, v = o.p?.at(a)) => v ?? -1
+      export let g = (a) => f(a) * 10 + f(a, 7)`, [['g', 3]]],
+    'a call for a base': [`let c = 0; const mk = (k) => { c++; return k ? { q: k } : null }; const f = (a, v = mk(a)?.q) => v ?? -1
+      export let g = (a) => f(a) * 10 + c`, [['g', 3], ['g', 0]]],
+    'a member another call moves': [`const c = { s: null, k: { c: 5 } }; const f = (a, v = c.s?.at(c.k.c)) => v === undefined ? -1 : v + a
+      export let set = (n) => { c.s = n ? { at: (x) => x * 2 } : null; return 0 }; export let g = (a) => f(a)`, [['g', 1], ['set', 1], ['g', 1], ['set', 0], ['g', 2]]],
+    'a value made once': [`let m = null; const f = (a, v = (m ??= { n: 0 }).n) => { m.n++; return v + a }; export let g = (a) => f(a)`, [['g', 1], ['g', 1], ['g', 5]]],
+    'an exported function': [`const c = { s: { at: (x) => x * 2 } }; export let g = (a, v = c.s?.at(a)) => v`, [['g', 4], ['g', 4, 9]]],
+    'a closure': [`const c = { s: { at: (x) => x * 2 } }; export let g = (a) => { const f = (b, v = c.s?.at(b)) => v + a; return f(3) + f(1, 2) }`, [['g', 4]]],
+    'a default that reads another': [`const c = { s: { at: (x) => x * 2 } }; const f = (b, v = c.s?.at(b), w = c.s?.at(v)) => v * 100 + w; export let g = (a) => f(a) + f(a, 1)`, [['g', 4]]],
+    'a method of a class': [`class A { constructor() { this.o = null } set(n) { this.o = n ? { q: n } : null; return 0 } get(d = this.o?.q) { return d ?? -1 } }
+      const a = new A(); export let set = (n) => a.set(n); export let g = () => a.get()`, [['g'], ['set', 3], ['g']]],
+    'a pattern': [`const o = { p: null }; const f = ({ x = o.p?.q, y } = {}) => (x ?? -1) + (y ?? 10); export let g = (n) => { o.p = n ? { q: n } : null; return f() + f({ y: 1 }) }`, [['g', 0], ['g', 5]]],
+  }
+  for (const [name, [src, calls]] of Object.entries(programs)) for (const optimize of levels(0, 2, 'speed')) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    is(calls.map(([f, ...a]) => String(got[f](...a))), calls.map(([f, ...a]) => String(want[f](...a))), `${name} at ${optimize}`)
+  }
+})

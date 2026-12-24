@@ -85,7 +85,7 @@ const storesIn = (n, out = []) => {
 
 const writesNames = (n, names) => some(n, x => MUTATE_OPS.has(x[0]) && names.has(x[1]), { skipArrow: false })
   || [...collectAllBoundNames(n)].some(x => names.has(x))
-const calls = (n) => some(n, x => x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || x[0] === '=>', { skipArrow: false })
+const calls = (n) => some(n, x => x[0] === '()' || x[0] === 'new' || x[0] === '=>', { skipArrow: false })
 
 /** The constant step `step` moves `q` by (`++q`, `q += 2`: a Number's every spelling of one, src/normalize.js), or null. */
 const stepBy = (step, q) => {

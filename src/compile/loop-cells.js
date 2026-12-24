@@ -226,7 +226,7 @@ const size = (n) => isArr(n) ? n.reduce((s, c, i) => i ? s + size(c) : s, 1) : 1
 const folded = (n, lits) => {
   if (typeof n === 'string') return lits.has(n) ? num(lits.get(n)) : n
   if (!isArr(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return n
-  if (n[0] === '.' || n[0] === '?.') { n[1] = folded(n[1], lits); return n }
+  if (n[0] === '.') { n[1] = folded(n[1], lits); return n }
   if (n[0] === 'let' || n[0] === 'const') {
     for (let i = 1; i < n.length; i++) {
       const d = n[i]

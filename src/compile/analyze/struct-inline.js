@@ -496,7 +496,7 @@ export function structInlinePass(programFacts) {
       }
       if (op === ':') { visitChild(node[2]); return }
 
-      if (op === '.' || op === '?.') {
+      if (op === '.') {
         const o = node[1], p = node[2]
         if (typeof o === 'string') {
           if (arrName.has(o)) { if (!(op === '.' && p === 'length')) black.add(arrName.get(o)) }
@@ -548,7 +548,7 @@ export function structInlinePass(programFacts) {
       // LOGICAL units through the physical-cell header would corrupt the
       // carrier's length semantics. Any dot-target write/update poisons.
       if ((op === '++' || op === '--' || ASSIGN_OPS.has(op)) &&
-          Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') &&
+          Array.isArray(node[1]) && node[1][0] === '.' &&
           typeof node[1][1] === 'string' && arrName.has(node[1][1])) {
         black.add(arrName.get(node[1][1]))
         for (let i = 2; i < node.length; i++) visitChild(node[i])

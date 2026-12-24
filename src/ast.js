@@ -10,12 +10,12 @@
 
 /** Whether a reference is an optional access (`a?.b`, `a?.[i]`, `a?.()`) or a plain one that continues
  *  it (`a?.b.c`, `a?.b[i]`, `a?.b()`): it is undefined where the optional's receiver is nullish, and nothing
- *  to the right of the link runs then. A grouping ends the chain. */
+ *  to the right of the link runs then. A grouping ends the chain, and an array literal is none. */
 export function hasOptionalChain(node) {
   for (let c = node; Array.isArray(c); c = c[1]) {
     const op = c[0]
     if (op === '?.' || op === '?.[]' || op === '?.()') return true
-    if (op !== '.' && op !== '[]' && (op !== '()' || c.length === 2)) return false
+    if (op !== '.' && (op !== '[]' && op !== '()' || c.length < 3)) return false
   }
   return false
 }
@@ -134,13 +134,13 @@ export const TYPEOF = Object.freeze(Object.assign(Object.create(null), {
  *  flow-types.js → infer.js → autoload.js → module/index.js →
  *  module/function.js). ast.js is the shared cycle-free leaf both sides
  *  already import. */
-export function typeofPredicate(node) {
+export function typeofPredicate(node, member = false) {
   if (!Array.isArray(node)) return null
   const op = node[0]
   if (op !== '==' && op !== '===' && op !== '!=' && op !== '!==') return null
   const a = node[1], b = node[2]
-  const typeofSide = Array.isArray(a) && a[0] === 'typeof' && typeof a[1] === 'string' ? a
-    : Array.isArray(b) && b[0] === 'typeof' && typeof b[1] === 'string' ? b : null
+  const asks = (n) => Array.isArray(n) && n[0] === 'typeof' && (typeof n[1] === 'string' || member && Array.isArray(n[1]) && n[1][0] === '.')
+  const typeofSide = asks(a) ? a : asks(b) ? b : null
   if (!typeofSide) return null
   const litSide = typeofSide === a ? b : a
   const code = Array.isArray(litSide) && litSide[0] == null ? litSide[1] : null
@@ -326,13 +326,16 @@ export const MUTATE_OPS = new Set([...ASSIGN_OPS, '++', '--'])
 /** The value a compound assignment / inc-dec effectively stores — synthesized
  *  so census value-analyses (isIntExpr, kind checks) see the real shape:
  *  `o.n++` → `['+', o.n, 1]` (self-referential, resolved by the censuses' own
- *  optimistic fixpoint), `o.f ||= x` → either arm. */
+ *  optimistic fixpoint). */
 export function effectiveWriteValue(op, lhs, rhs) {
   if (op === '=') return rhs
   if (op === '++' || op === '--') return [op === '++' ? '+' : '-', lhs, [null, 1]]
-  if (op === '&&=' || op === '||=' || op === '??=') return ['?:', lhs, lhs, rhs]
   return [op.slice(0, -1), lhs, rhs]
 }
+
+/** The write of a place that is given a value where it has none: `p ?? (p = v)`, `p || (p = v)`, what prepare makes
+ *  of `p ??= v` and `p ||= v` (prepare/conditionals.js). Null for any other node. */
+export const lazyWrite = (n) => Array.isArray(n) && (n[0] === '??' || n[0] === '||') && Array.isArray(n[2]) && n[2][0] === '=' && nodeEqual(n[1], n[2][1]) ? n[2] : null
 
 // === Comparison ===
 
@@ -441,7 +444,7 @@ export function firstRefKind(n, name) {
     if (op === 'while') return walk(m[1]) ?? condRef(m[2])   // cond evaluates ≥ once
     if (op === 'for' && m.length === 5)                      // init + first cond eval run once
       return walk(m[1]) ?? walk(m[2]) ?? condRef(m[3], m[4])
-    if (op === 'catch' || op === 'finally' || op === '?.') return condRef(m)
+    if (op === 'catch' || op === 'finally') return condRef(m)
     for (let k = 1; k < m.length; k++) { const r = walk(m[k]); if (r) return r }
     return null
   }
@@ -531,15 +534,11 @@ export const argList = (args) => args.length === 0 ? null
  *  it was handed, which may itself be a comma expression. */
 export const callNode = (callee, ...args) => ['()', callee, argList(args)]
 
-/** The arguments of a call site: a `()` holds them in one slot (a comma group for several),
- *  an optional call `?.()` holds them flat after its callee (prepare/handlers.js '?.()'). */
-export const siteArgs = (node) => node[0] === '?.()' ? node.slice(2) : commaList(node[2])
+/** The arguments of a call site, held in one slot (a comma group for several). */
+export const siteArgs = (node) => commaList(node[2])
 
-/** Write a call site's arguments back in the node's own form. */
-export function setCallArgs(node, args) {
-  if (node[0] === '?.()') node.splice(2, node.length - 2, ...args)
-  else node[2] = argList(args)
-}
+/** Write a call site's arguments back. */
+export function setCallArgs(node, args) { node[2] = argList(args) }
 
 /** Unwrap handler/rest `args` when the sole element is a comma-group. */
 function spreadArgs(args) {
@@ -608,8 +607,8 @@ export function every(node, pred, opts) {
 }
 
 // The operators that evaluate their first operand alone on some path: an arm,
-// a right side that may not run, an optional chain's rest.
-const FIRST_ALONE = new Set(['if', '?:', '?', '&&', '||', '??', '?.', '?.()', '?.[]', 'while', '&&=', '||=', '??='])
+// a right side that may not run.
+const FIRST_ALONE = new Set(['if', '?:', '&&', '||', '??', 'while'])
 // Nothing in these runs on every path through the statement that holds them,
 // or what runs there leaves the statement's list: a closure, a statement that
 // leaves, a `do` (a `break` in its body completes it), a `try`, a label.

@@ -70,6 +70,6 @@ export function planNumericShadows(body, params) {
 // Names a destructuring target binds: excluded, their writes take other paths.
 function markBound(n, out) {
   if (typeof n === 'string') { out.add(n); return }
-  if (!Array.isArray(n) || n[0] === '.' || n[0] === '[]' || n[0] === '?.') return
+  if (!Array.isArray(n) || n[0] === '.' || n[0] === '[]') return
   for (let i = 1; i < n.length; i++) markBound(n[i], out)
 }

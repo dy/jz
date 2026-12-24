@@ -23,6 +23,6 @@ export {
 } from './kind/dict-census.js'
 export { shapeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from './kind/shape.js'
 export {
-  hasAmbiguousBoolMerge, valTypeOf, isPresentNumber, typedNumberOrMissingKey, shapeOfObjectLiteralAst, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, stringMayMiss, givenNull,
+  hasAmbiguousBoolMerge, valTypeOf, isPresentNumber, typedNumberOrMissingKey, shapeOfObjectLiteralAst, numericDenied, mixedBoolKind, holdsBoolBeside, boolTagged, takesRawBool, stringMayMiss, givenNull,
 } from './kind/val-type-of.js'
 export { payloadFree } from './kind/payload.js'

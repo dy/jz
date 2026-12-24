@@ -87,7 +87,7 @@ const NOT_PURE_OPS = new Set([
   ';', '{}', 'let', 'const', '=>', 'return', 'throw',
   'if', 'for', 'while', 'break', 'continue',
   'catch', 'finally', '=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
-  '<<=', '>>=', '>>>=', '||=', '&&=', '??=', '++', '--', 'delete', 'yield', 'await',
+  '<<=', '>>=', '>>>=', '++', '--', 'delete', 'yield', 'await',
 ])
 function isPureExpr(node) {
   if (node == null || typeof node !== 'object' || !Array.isArray(node)) return true
@@ -108,7 +108,7 @@ function hasInlineCarriers(node, view) {
   const kind = view.kindOfExpr(node)
   if (!kind || hasTag(kind, K.BIGINT)) return false
   if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return true
-  if (node[0] === '.' || node[0] === '?.') return hasInlineCarriers(node[1], view)
+  if (node[0] === '.') return hasInlineCarriers(node[1], view)
   for (let i = node[0] === '()' && typeof node[1] === 'string' ? 2 : 1; i < node.length; i++)
     if (!hasInlineCarriers(node[i], view)) return false
   return true
@@ -122,7 +122,7 @@ function substExpr(node, mapping) {
   if (!Array.isArray(node)) return node
   const op = node[0]
   if (op == null || op === 'str') return node
-  if (op === '.' || op === '?.') { const o = substExpr(node[1], mapping); return o === node[1] ? node : [op, o, ...node.slice(2)] }
+  if (op === '.') { const o = substExpr(node[1], mapping); return o === node[1] ? node : [op, o, ...node.slice(2)] }
   if (op === ':') { const v = substExpr(node[2], mapping); return v === node[2] ? node : [op, node[1], v] }
   let out = null
   for (let i = 1; i < node.length; i++) {

@@ -43,15 +43,16 @@ test('class accessors: a field and an accessor of one name in one class or one l
 // A step reads and writes one reference (ECMA-262 13.4.2.1): the receiver is evaluated once, whatever the getter and
 // the setter are lowered to, and its value is the old number's.
 const STEP = { statement: r => `${r}.p++; return c.w * 100 + n`, postfix: r => `const v = ${r}.p++; return v * 10000 + c.w * 100 + n`, prefix: r => `const v = --${r}.p; return v * 10000 + c.w * 100 + n`, arm: r => `if (i >= 0) ${r}.p++; return c.w * 100 + n`, added: r => `const v = (${r}.p += 4); return v * 10000 + c.w * 100 + n` }
-const RECEIVER = { name: 'o', member: 'h.o', element: 'xs[i]', 'element past a step': 'xs[n++]', choice: '(i >= 0 ? o : c)' }
+const RECEIVER = { name: 'o', member: 'h.o', element: 'xs[i]', 'element past a step': 'xs[n++]', choice: '(i >= 0 ? o : c)', call: 'mk()', 'call\'s element': 'all()[i]' }
 const steps = Object.entries(STEP).flatMap(([how, step]) => Object.entries(RECEIVER).map(([recv, r]) => ({
   name: `a ${how} step of a ${recv}`, args: [[0]],
   src: `class P { constructor(w) { this.w = w } get p() { return this.w } set p(v) { this.w = v } }
-const c = new P(3), h = { o: c }, xs = [c, new P(50)]
-export let f = (i) => { let n = 0; c.w = 3; const o = c; ${step(r)} }`,
+let n = 0
+const c = new P(3), h = { o: c }, xs = [c, new P(50)], mk = () => { n++; return c }, all = () => { n++; return xs }
+export let f = (i) => { n = 0; c.w = 3; const o = c; ${step(r)} }`,
 })))
 test('class accessors: a step through an accessor evaluates its receiver once', () =>
-  population('class accessors, steps', steps, { configs, own: ['P', 'c', 'h', 'xs'] }))
+  population('class accessors, steps', steps, { configs, own: ['P', 'c', 'h', 'xs', 'n', 'mk', 'all'] }))
 
 // What the getter answers, and the plain field beside it: a dispatcher's answer is either's.
 const GETS = { number: 'return 5', string: `return 'abcdefghijk'`, boolean: 'return this.k > 2', object: 'return { a: this.k, b: 2 }', array: 'return [this.k, 7]', map: 'return new Map([[1, this.k]])', typed: 'return new Float64Array([this.k, 3])', bigint: 'return 5n', missing: 'return null' }

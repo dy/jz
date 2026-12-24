@@ -228,7 +228,7 @@ export function validateIntConstParams(paramReps, addressTaken) {
 // The positions of a node that hold a name without reading a binding: a member's
 // name, a literal key, a string's text. A closure keeps its names: its body is
 // compiled apart, with the constant as a fact of the binding (closure-emit.js).
-const NAME_SLOTS = { '.': 2, '?.': 2, ':': 1 }
+const NAME_SLOTS = { '.': 2, ':': 1 }
 const OPAQUE = new Set(['str', '=>', 'function', 'function*', 'class', 'import', 'export'])
 const replaceReads = (node, subst) => {
   if (!Array.isArray(node) || OPAQUE.has(node[0])) return

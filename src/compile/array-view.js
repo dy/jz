@@ -23,8 +23,8 @@
  *     the statements between are inert, and so is whatever the spread's
  *     statement evaluates before it (literals, names, `===`, `!==`, `!`,
  *     `typeof`, `?:`, `&&`, `||`, `??`, sequences, declarations and writes
- *     of locals, and member reads with a static key no accessor in the
- *     program is named by).
+ *     of locals, a string's character, and member reads with a static key no
+ *     accessor in the program is named by).
  * The emitter keeps the ordinary binding where the local is not a plain f64.
  *
  * @module compile/array-view
@@ -32,6 +32,7 @@
 import { ctx, PTR, inc } from '../ctx.js'
 import { walkAst, commaList } from '../ast.js'
 import { typed, temp, tempI32, asF64, allocPtr, isGlobal, toNumF64 } from '../ir.js'
+import { readsUnit } from '../evaluation-effects.js'
 
 const isArr = Array.isArray
 
@@ -84,17 +85,17 @@ function order(n, target, accessors) {
   if (op === '...') return seq([n[1]], DIRTY)
   // a local's write runs only its value
   if (op === '=' && typeof n[1] === 'string') return seq([n[2]])
-  if (op === '.' || op === '?.') return seq([n[1]], runs(n[2]) ? DIRTY : INERT)
-  if (op === '[]' || op === '?.[]') {
+  if (op === '.') return seq([n[1]], runs(n[2]) ? DIRTY : INERT)
+  if (op === '[]') {
     const k = n[2], key = isArr(k) && k[0] == null ? String(k[1]) : isArr(k) && k[0] === 'str' ? k[1] : null
     return seq([n[1], k], runs(key) ? DIRTY : INERT)
   }
   if (op === '()') {
     // the receiver or callee, the method lookup, the arguments; the call runs last
-    const callee = n[1], member = isArr(callee) && (callee[0] === '.' || callee[0] === '?.')
+    const callee = n[1], member = isArr(callee) && callee[0] === '.'
     const parts = [member ? callee[1] : callee, ...(n.length > 2 && n[2] != null ? commaList(n[2]) : [])]
     if (member && runs(callee[2])) parts.splice(1, 0, DIRTY_MARK)
-    return seq(parts, DIRTY)
+    return seq(parts, readsUnit(ctx.summary?.at(ctx.func.current), n) ? INERT : DIRTY)
   }
   return contains(n, target) ? EFFECT : DIRTY
 }
@@ -139,7 +140,7 @@ export function arraySliceViews(body) {
         if (typeof c !== 'string') continue
         // a definition's target, a member key and a literal are no reads
         if (n[0] === '=' && i === 1) { write(c).writes++; if (depth) write(c).other = true; continue }
-        if ((n[0] === '.' || n[0] === '?.') && i === 2) continue
+        if (n[0] === '.' && i === 2) continue
         if (n[0] === 'str' || n[0] === 'regex' || n[0] == null) continue
         if (n[0] === '...' && i === 1) { note(c, n, parent, depth > 0); continue }
         note(c, n, parent, depth > 0)
@@ -220,7 +221,7 @@ export function emitArrayViewDef(name, D, { emit, toBool }) {
           set(view.count, ['select', ['i32.sub', ['local.get', `$${end}`], ['local.get', `$${view.start}`]], ['i32.const', 0],
             ['i32.gt_s', ['local.get', `$${end}`], ['local.get', `$${view.start}`]]]),
           set(name, ['local.get', `$${base}`])],
-        ['else', ...plain(['()', ['.', base, 'slice'], ...e.slice(2)])]],
+        ['else', ...plain(['()', ['.', base, 'slice'], e[2]])]],
     ]
   }
   return arm(D)

@@ -2915,7 +2915,7 @@ export default (ctx) => {
       if (sameIdx(x)) return true
       const op = x[0]
       if (op === '()' && x.length > 2) return isImulCallee(x[1]) && safeRmwAst(x[2])
-      return !(op === '[]' || op === '.' || op === '?.' || op === 'new' || op === '=>' ||
+      return !(op === '[]' || op === '.' || op === 'new' || op === '=>' ||
         op === '++' || op === '--' || ASSIGN_OPS.has(op))
     }, { boundary: (x) => sameIdx(x) || (x[0] === '()' && x.length > 2) })
     const hasSameRead = (n) => some(n, sameIdx, REFS_THROUGH_ARROWS)

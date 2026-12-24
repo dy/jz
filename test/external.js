@@ -281,6 +281,37 @@ test('logical host field updates write back only on the assignment arm', () => {
   }
 })
 
+// A member read off a host's object runs the host's getter: a call through it reads the member once, by whatever name it
+// goes, and calls what it read on its receiver; and a container written through the object is written back to the object it
+// was read off, whatever the key has made of the name since.
+test('a host member called through an optional link is read once', () => {
+  if (onWasi()) return
+  const forms = ['o.m?.(3)', 'o?.m?.(3)', 'o[k]?.(3)', 'o?.[k]?.(3)', 'o.inner.m?.(3)', 'o.m?.(o.m?.(3))', 'o.m?.(...[3])', 'o.none?.(3)', 'o.m?.(o.none?.(3) ?? 4)', 'o.at?.(3)']
+  for (const own of ['', 'export const other = (i) => ({ get m() { return (v) => v + i } }).m(1)']) for (const E of forms) {
+    const src = `export const f = (o, k) => ${E}\n${own}`
+    for (const optimize of levels(0, 1, 2, 3, 'size')) {
+      const { exports: { f }, memory } = jz(src, { optimize }), want = oracle(src).f
+      const mk = () => { const log = []; const o = { v: 10, get m() { log.push('m'); return function (x) { log.push('c'); return this.v + x } }, at(x) { log.push('at'); return x + this.v }, get inner() { log.push('i'); return o } }; return [o, log] }
+      const [a, la] = mk(), [b, lb] = mk()
+      is([f(codecOf(memory).External(a), 'm'), la.join()], [want(b, 'm'), lb.join()], `O${optimize}: ${E}${own && ', beside an accessor of the name'}`)
+    }
+  }
+})
+
+test('a container of a host object is written back to the object it was read off', () => {
+  if (onWasi()) return
+  const forms = ['o.a.state[k] ||= 5', 'o.a.state[k] = 5', 'o.a.state[k] += 5', 'o.a.state[k]++', 'o.state[(o = p, 0)] ||= 5', 'o.state[(o = p, 0)] ??= 5', 'o.state[(o = p, 0)]++', 'o.state[(o = p, 0)] = 5', 'o.a.state[k] ??= 5']
+  const mk = (z) => ({ state: [z, 7], a: { state: [z, 8] } })
+  for (const E of forms) {
+    const src = `export const f = (o, p, k) => { const r = ${E}; return r }`
+    for (const optimize of levels(0, 1, 2, 3, 'size')) for (const z of [0, null]) {
+      const f = jz(src, { optimize }).exports.f, want = oracle(src).f
+      const a = mk(z), p = mk(z), b = mk(z), q = mk(z)
+      is([f(a, p, 0), a, p], [want(b, q, 0), b, q], `O${optimize}: ${E} over ${z}`)
+    }
+  }
+})
+
 test('staged native field updates preserve getter storage without invoking its setter', () => {
   const src = `export function update(o){return o.state[0] += 2}
     export function f(){let gets=0,sets=0;const a=[3];

@@ -7,9 +7,8 @@
 import { MUTATE_OPS, REFS_THROUGH_ARROWS, some, walkAst } from '../../ast.js'
 import { jsstring } from '../../abi/string.js'
 import { ctx, getFactStore, holds } from '../../ctx.js'
-import { emit, emitIdentitySafe } from '../../bridge.js'
 import { pureMath } from '../../evaluation-effects.js'
-import { dataDependentFlag, hasExpensiveOp, isPlanTaggedBigint, isPureIR, materializeDeferredBigint, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
+import { dataDependentFlag, hasExpensiveOp, isPlanTaggedBigint, isPureIR, resolveValType, tempI32, tempI64, typed } from '../../ir.js'
 import { censusMaybeUndefined, hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
 import { representationProvesBigint } from '../representation-plan.js'
@@ -76,10 +75,6 @@ export const typeofKind = (e) => {
   const vt = resolveValType(e, valTypeOf, lookupValType)
   return (vt === VAL.BIGINT || vt === VAL.BOOL) && nullableSide(e) ? null : vt
 }
-
-/** The operand of `typeof` in a carrier that says its kind: a Boolean beside a Number keeps its atom, a
- *  checked read of a BigInt its box. */
-export const typeofOperand = (e) => hasAmbiguousBoolMerge(e) ? emitIdentitySafe(e) : materializeDeferredBigint(emit(e))
 
 export const stringOps = (node) => {
   const rep = typeof node === 'string' ? repOf(node) : null

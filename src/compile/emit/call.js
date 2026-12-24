@@ -9,7 +9,7 @@ import { storedValue } from '../../bridge.js'
 import { primitiveKind } from '../../evaluation-effects.js'
 import { encodePtrHi, i64Hex } from '../../../layout.js'
 import {
-  PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, hasOptionalChain, isReassigned, walkAst, callNode,
+  PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, isReassigned, walkAst, callNode,
 } from '../../ast.js'
 import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity } from '../../ctx.js'
 import {
@@ -23,7 +23,7 @@ import { recordClosureCallRepresentations, representationCallArgAction } from '.
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
 import { attachSigMeta, buildArrayWithSpreads, builtinArity, callMaybeHost, emitNonCallable, materializeMulti, materializeMultiIR, mayBeHostFn, parseCallArgs, withSurplusArgs } from './call-args.js'
 import { INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
-import { TYPED_HI_MASK, argIR, coerceArg, emit, emitReference, emitGroupedCall, emitCallArgs, emitVoid } from './dispatch.js'
+import { TYPED_HI_MASK, argIR, coerceArg, emit, emitReference, emitCallArgs, emitVoid } from './dispatch.js'
 import { emitMethodCall } from './method-dispatch.js'
 
 
@@ -425,14 +425,14 @@ function recordClosureTableCallSite(arrName, argNodes) {
 
 /** Generic closure call: callee is a value holding a NaN-boxed closure pointer.
  *  Uniform convention: fn.call packs all args into an array and trampolines. */
-function emitGenericClosureCall(callee, parsed, thisArg = null) {
+function emitGenericClosureCall(callee, parsed) {
   let member = callee
   while (Array.isArray(member) && member[0] === '(') member = member[1]
   const kind = ctx.summary.kindOfExpr(callee)
   const open = valTypeOf(callee) !== VAL.CLOSURE && tagOf(core(kind)) !== K.CLOSURE
   // An element read past the end is undefined whatever the elements are, and a
   // call of undefined throws: `ops[k](x)` tests what it read.
-  const nullable = (member !== callee && hasOptionalChain(member)) || censusMaybeUndefined(callee) ||
+  const nullable = censusMaybeUndefined(callee) ||
     (tagOf(core(kind)) === K.CLOSURE && isNullable(kind)) || (Array.isArray(member) && member[0] === '[]')
   const table = Array.isArray(callee) && callee[0] === '[]' && typeof callee[1] === 'string' ? callee[1] : null
   const arrName = parsed.hasSpread ? null : table
@@ -444,8 +444,8 @@ function emitGenericClosureCall(callee, parsed, thisArg = null) {
   if (table && (ctx.scope.closureTableLatticeCandidates?.has(table) ||
       ctx.scope.imperativeClosureTableLatticeCandidates?.has(table)))
     recordClosureTableCallSite(table, open || parsed.hasSpread ? null : parsed.normal)
-  let ir, calleeIR, receiver = thisArg == null ? null : asF64(emit(thisArg))
-  if (thisArg == null && (ctx.closure.receiver || open && ctx.transform.targetProfile.envImports) && Array.isArray(member) && ['.', '[]', '?.', '?.[]'].includes(member[0])) {
+  let ir, calleeIR, receiver = null
+  if ((ctx.closure.receiver || open && ctx.transform.targetProfile.envImports) && Array.isArray(member) && (member[0] === '.' || member[0] === '[]')) {
     const t = temp('recv')
     receiver = typed(['local.get', `$${t}`], 'f64')
     calleeIR = asF64(emitReference(member, t))
@@ -540,7 +540,7 @@ export const callOps = {
 
   // Linear callee-kind dispatcher. Each strategy below is its own named function
   // (extracted to module scope above); this body is just the routing table.
-  '()': (callee, callArgs, thisArg = null, optional = false) => {
+  '()': (callee, callArgs) => {
     const argList = commaList(callArgs)
     const parsed = parseCallArgs(argList)
 
@@ -555,12 +555,7 @@ export const callOps = {
       callee = ctx.funcs.builtinWrapped?.get(callee) ?? callee
     }
 
-    if (thisArg == null && Array.isArray(callee) && callee[0] === '(') {
-      const grouped = emitGroupedCall(callee, callArgs)
-      if (grouped) return grouped
-    }
-
-    if (Array.isArray(callee) && callee[0] === '.')  return emitMethodCall(callee, parsed, callArgs, optional)
+    if (Array.isArray(callee) && callee[0] === '.')  return emitMethodCall(callee, parsed, callArgs)
 
     if (typeof callee === 'string' && ctx.core.emit[callee] && !isBoundName(callee) && !isUserFunc(callee))
       return emitBuiltinCall(callee, parsed)
@@ -577,7 +572,7 @@ export const callOps = {
     if (calleeKind != null && calleeKind !== VAL.CLOSURE &&
         (typeof callee !== 'string' || isBoundName(callee))) return emitNonCallable(callee, parsed)
 
-    if (ctx.closure.call) return emitGenericClosureCall(callee, parsed, thisArg)
+    if (ctx.closure.call) return emitGenericClosureCall(callee, parsed)
 
     // A value in a program that makes no closure (a field a scalarized literal
     // held, plan/literals.js): a host function, or no function at all.

@@ -8,6 +8,7 @@
  */
 import { isFuncRef, MUTATE_OPS, STATIC_BASE, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot } from '../../ast.js'
 import { ctx, err } from '../../ctx.js'
+import { FUNCTION_MEMBERS } from '../../summary/kind.js'
 
 /**
  * A derived class's link to its base (jzify/classes.js STATIC_BASE): the
@@ -128,9 +129,9 @@ export function analyzeFuncNamespaces(ast) {
     if (!r) ns.set(name, r = { disq: false, rebound: false, props: new Set(), valRead: new Set(), writes: new Map(), stored: new Set(), base: null, inherited: null })
     return r
   }
-  // `['.'|'?.', f, P]` member where f is a known function and P a string key.
+  // `['.', f, P]`, a member where f is a known function and P a string key.
   const memberOf = (n) =>
-    Array.isArray(n) && (n[0] === '.' || n[0] === '?.') &&
+    Array.isArray(n) && n[0] === '.' &&
     isFuncRef(n[1], funcNames) && typeof n[2] === 'string' ? n : null
 
   // `atInit` — node is a direct top-level statement (constant-fold candidate);
@@ -191,11 +192,9 @@ export function analyzeFuncNamespaces(ast) {
     // `f(...)` / `f?.(...)` and `f.PROP(...)` / `f.PROP?.(...)` — escape-as-
     // CALLEE, not escape-as-table. Calling f (or a prop of f) hands the host/
     // callee only the invoked function VALUE, never f's property table, so
-    // neither shape disqualifies. `prep()` keeps `?.()` a distinct op from
-    // `()` (same flattened-args shape — see prepare/index.js's `'?.()'`
-    // handler). Mirror both call forms here. `f.hasOwnProperty(k)` and
+    // neither shape disqualifies. `f.hasOwnProperty(k)` and
     // `f.propertyIsEnumerable(k)` read the table by a key: it stays.
-    if (op === '()' || op === '?.()') {
+    if (op === '()') {
       const m = memberOf(node[1])
       if (m && KEY_READS.has(m[2])) rec(m[1]).disq = true
       else if (m) rec(m[1]).props.add(m[2])
@@ -216,7 +215,7 @@ export function analyzeFuncNamespaces(ast) {
 
     // Computed `f[k]` / `f?.[k]` — the key set is no longer static: a genuine
     // table escape (unlike computed CALL args, this reaches arbitrary props).
-    if ((op === '[]' || op === '?.[]') && isFuncRef(node[1], funcNames)) {
+    if (op === '[]' && isFuncRef(node[1], funcNames)) {
       rec(node[1]).disq = true
       for (let i = 2; i < node.length; i++) visit(node[i], false)
       return
@@ -244,8 +243,6 @@ export function analyzeFuncNamespaces(ast) {
 }
 
 const KEY_READS = new Set(['hasOwnProperty', 'propertyIsEnumerable'])
-// a function's own names, a class's distinct from its base's
-const FUNCTION_OWN = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
 const holds = (r, p) => r.stored.has(p) || r.stored.has(p + ACCESSOR_GET) || r.stored.has(p + ACCESSOR_SET)
 
 /** The links between the namespaces' tables (`linkedBase`), each class's
@@ -261,7 +258,7 @@ function linkTables(ns) {
   for (const [f, r] of ns) if (r.base) links.set(f, r.base)
   if (!links.size) return
   for (const r of ns.values()) if (r.base) {
-    if ([...r.props].some(p => FUNCTION_OWN.has(p)) || [...r.stored].some(isAccessorSlot)) r.disq = true
+    if ([...r.props].some(p => FUNCTION_MEMBERS.has(p)) || [...r.stored].some(isAccessorSlot)) r.disq = true
     for (let b = ns.get(r.base), depth = 0; b && !r.disq && depth < 64; b = b.base ? ns.get(b.base) : null, depth++)
       if ([...r.stored].some(p => holds(b, p)) || [...b.stored].some(isAccessorSlot)) r.disq = true
   }

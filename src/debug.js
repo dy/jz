@@ -1,6 +1,7 @@
 /** Developer-only lifecycle checks. Callers gate these with DBG_INVARIANTS;
  * release builds remove the calls and this module. No compiler policy lives here. */
 import { isInactiveFunction } from './compile/active-function.js'
+import { frameRoots } from './function.js'
 
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
 
@@ -30,7 +31,23 @@ export function assertLinkDemandWrite(key) {
   if (_preAssemble) throw new Error(`[ctx invariant] ctx.linkDemand.${key} written after pre-assemble`)
 }
 
-export function assertCtxInvariants(ctx, phase) {
+// What a prepared tree is made of: the operators the emission table answers, and the few a reader takes
+// apart itself (an object literal's braces and members, a label, three literals, the right side of an
+// `instanceof`, a `do`, which normalize makes a loop of another). An optional link, a logical assignment,
+// a class or a pattern is none of them: prepare lowers each, and no pass past it reads one.
+const TAKEN_APART = new Set(['{}', ':', 'bool', 'nan', 'bigint', '__ctor_value', 'do'])
+const assertPrepared = (ctx, ast, fail) => {
+  const walk = (n) => {
+    if (!Array.isArray(n) || n[0] === 'str') return
+    if (typeof n[0] === 'string' && !ctx.core.emit[n[0]] && !TAKEN_APART.has(n[0])) fail(`the prepared tree holds '${n[0]}', which nothing past prepare reads`)
+    if (n[0] != null) for (let i = 1; i < n.length; i++) walk(n[i])
+  }
+  walk(ast)
+  for (const m of ctx.module.moduleInits ?? []) walk(m)
+  for (const f of ctx.funcs.list) for (const r of frameRoots(f)) walk(r)
+}
+
+export function assertCtxInvariants(ctx, phase, ast) {
   const fail = msg => { throw new Error(`[ctx invariant] ${phase}: ${msg}`) }
   const must = (cond, msg) => { if (!cond) fail(msg) }
   const po = PHASE_ORDER.indexOf(phase)
@@ -60,7 +77,10 @@ export function assertCtxInvariants(ctx, phase) {
     must(isInactiveFunction(ctx), 'active function record restored after analysis/emission')
 
   if (phase === 'post-reset') { _featureSnapshot = null; _postAnalyze = false; _preAssemble = false }
-  if (phase === 'post-prepare') _featureSnapshot = snapshotFeatures(ctx, FEATURE_KEYS, {})
+  if (phase === 'post-prepare') {
+    _featureSnapshot = snapshotFeatures(ctx, FEATURE_KEYS, {})
+    assertPrepared(ctx, ast, fail)
+  }
   if (phase === 'post-analyze') { _featureSnapshot ??= snapshotFeatures(ctx, FEATURE_KEYS, {}); _postAnalyze = true }
   if (phase === 'pre-assemble') {
     _preAssemble = true

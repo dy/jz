@@ -108,7 +108,7 @@ const scalarObjectProps = (expr, simple = true) => {
 // turn the assignment TARGET into a literal (`[null, len] = v`).
 const isMemberWriteTarget = (op, node, name) =>
   MUTATE_OPS.has(op)
-  && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') && node[1][1] === name
+  && Array.isArray(node[1]) && node[1][0] === '.' && node[1][1] === name
 
 const safeScalarArrayUse = (node, name, len, parentOp = null) => {
   if (typeof node === 'string') return node !== name
@@ -117,7 +117,7 @@ const safeScalarArrayUse = (node, name, len, parentOp = null) => {
   if (ASSIGN_OPS.has(op) && node[1] === name) return false
   if (isMemberWriteTarget(op, node, name)) return false
   if (declaresName(node, name)) return false
-  if ((op === '.' || op === '?.') && node[1] === name) return node[2] === 'length'
+  if (op === '.' && node[1] === name) return node[2] === 'length'
   // Element write `name[idx] (op)= v` / `name[idx]++`: an out-of-bounds index
   // grows the array (sparse-array semantics), which the fixed scalar slot set
   // can't model — reject unless idx is a literal within the literal's bounds.
@@ -146,7 +146,7 @@ const nameStep = (n) => Array.isArray(n) && n[0] === '=' && typeof n[1] === 'str
 const rewriteScalarArrayUses = (node, arrays) => {
   if (!Array.isArray(node) || !arrays.size) return node
   const op = node[0]
-  if ((op === '.' || op === '?.') && arrays.has(node[1]) && node[2] === 'length') {
+  if (op === '.' && arrays.has(node[1]) && node[2] === 'length') {
     return [, arrays.get(node[1]).length]
   }
   if (op === '[]' && arrays.has(node[1])) {
@@ -227,7 +227,7 @@ const safeScalarObjectUse = (node, name, keys, statement = false, nullish = null
   if (op === 'delete' && refsName(node, name, REFS_IN_EXPR)) return false
   if (op === '=' && statement && node[2] === name && (nullish?.has(node[1]) || aliases?.has(node[1]))) return true
   // a call of a name nothing declares throws: the call stays with its object
-  if ((op === '()' || op === '?.()') && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.' || node[1][0] === '[]') && node[1][1] === name) {
+  if (op === '()' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '[]') && node[1][1] === name) {
     const key = node[1][0] === '[]' ? staticPropertyKey(node[1][2]) : node[1][2]
     if (key == null || !keys.has(key)) return false
   }
@@ -239,11 +239,11 @@ const safeScalarObjectUse = (node, name, keys, statement = false, nullish = null
       && props.values.every(v => safeScalarObjectUse(v, name, keys, false, nullish, aliases))
   }
   if (declaresName(node, name) && !aliases?.has(name)) return false
-  if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.' || node[1][0] === '[]') && node[1][1] === name) {
+  if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '[]') && node[1][1] === name) {
     const key = node[1][0] === '[]' ? staticPropertyKey(node[1][2]) : node[1][2]
     if (key == null || !keys.has(key)) return false   // a store of a name nothing declares adds it
   }
-  if ((op === '.' || op === '?.') && node[1] === name) return readable(node[2], keys)
+  if (op === '.' && node[1] === name) return readable(node[2], keys)
   if (op === '[]' && node[1] === name) {
     const key = staticPropertyKey(node[2])
     return key != null && readable(key, keys)
@@ -271,7 +271,7 @@ const rewriteScalarObjectUses = (node, objects) => {
       ['=', t, rewriteScalarObjectUses(props.values[i], objects)])],
       ...props.names.map((k, i) => ['=', fields.get(k), temps[i]])]]
   }
-  if ((op === '.' || op === '?.') && objects.has(node[1])) {
+  if (op === '.' && objects.has(node[1])) {
     const fields = objects.get(node[1])
     return fields.get(node[2]) ?? [, undefined]
   }
@@ -297,7 +297,7 @@ const safeScalarTypedArrayUse = (node, name, len, coerce = '', discarded = false
   const op = node[0]
   if (declaresName(node, name)) return false
   if (isMemberWriteTarget(op, node, name)) return false
-  if ((op === '.' || op === '?.') && node[1] === name) return node[2] === 'length'
+  if (op === '.' && node[1] === name) return node[2] === 'length'
   if (op === '[]' && node[1] === name) return typedArraySlotIndex(node[2], len) != null
   if ((op === '++' || op === '--') && Array.isArray(node[1]) && node[1][0] === '[]' && node[1][1] === name)
     return !coerce && typedArraySlotIndex(node[1][2], len) != null
@@ -329,7 +329,7 @@ const refsAsValue = (node, name) => {
   if (node === name) return true
   if (!Array.isArray(node)) return false
   if (node[0] === '[]' && node[1] === name) return refsAsValue(node[2], name)   // name[i]: vet the index only
-  if ((node[0] === '.' || node[0] === '?.') && node[1] === name) return false    // name.prop / name.method()
+  if (node[0] === '.' && node[1] === name) return false    // name.prop / name.method()
   if (node[0] === '()') return false                                             // a call RESULT, not name itself
   return node.slice(1).some(e => refsAsValue(e, name))
 }
@@ -359,7 +359,7 @@ const rewriteScalarTypedArrayUses = (node, arrays) => {
     const idx = typedArraySlotIndex(idxNode, entry.len)
     return idx == null ? null : entry.slots[idx]
   }
-  if ((op === '.' || op === '?.') && arrays.has(node[1]) && node[2] === 'length') return [null, arrays.get(node[1]).len]
+  if (op === '.' && arrays.has(node[1]) && node[2] === 'length') return [null, arrays.get(node[1]).len]
   if (op === '[]' && arrays.has(node[1])) return slotFor(node[2], arrays.get(node[1])) ?? node
   if ((op === '++' || op === '--') && Array.isArray(node[1]) && node[1][0] === '[]' && arrays.has(node[1][1])) {
     const slot = slotFor(node[1][2], arrays.get(node[1][1]))
@@ -871,7 +871,7 @@ export const analyzeFreshTypedGlobals = (ast) => {
 // Whether running `n` may run code of the program no name tells: it calls a value, or hands a
 // builtin something besides primitives (a callback, an object a conversion or an iteration asks).
 // A function called by its name is for `call` to read, which answers the same of its body.
-const RUNNERS = new Set(['?.()', 'new', 'yield', 'await', '__tp_call', '...', 'of'])
+const RUNNERS = new Set(['new', 'yield', 'await', '__tp_call', '...', 'of'])
 const runsUnnamed = (view, n, call) => {
   if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return false
   if (n[0] !== '()') return RUNNERS.has(n[0]) || runsImplicitly(view, n) || n.some((c, i) => i > 0 && runsUnnamed(view, c, call))
@@ -1106,9 +1106,9 @@ const foldSafeArrayUse = (node, name, len) => {
   if (ASSIGN_OR_UPDATE(op)) {
     const t = node[1]
     if (t === name) return false
-    if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.' || t[0] === '?.') && t[1] === name) return false
+    if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.') && t[1] === name) return false
   }
-  if ((op === '.' || op === '?.') && node[1] === name) return node[2] === 'length'
+  if (op === '.' && node[1] === name) return node[2] === 'length'
   if (op === '[]' && node[1] === name) return constIntExpr(node[2]) != null
   if (op === '...' && node[1] === name) return false
   for (let i = 1; i < node.length; i++) if (!foldSafeArrayUse(node[i], name, len)) return false
@@ -1124,9 +1124,9 @@ const foldSafeObjectUse = (node, name, keys) => {
   if (ASSIGN_OR_UPDATE(op)) {
     const t = node[1]
     if (t === name) return false
-    if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.' || t[0] === '?.') && t[1] === name) return false
+    if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.') && t[1] === name) return false
   }
-  if ((op === '.' || op === '?.') && node[1] === name) return keys.has(node[2])   // own key only — proto-safe
+  if (op === '.' && node[1] === name) return keys.has(node[2])   // own key only — proto-safe
   if (op === '[]' && node[1] === name) { const k = staticPropertyKey(node[2]); return k != null && keys.has(k) }
   if (op === '...' && node[1] === name) return false
   for (let i = 1; i < node.length; i++) if (!foldSafeObjectUse(node[i], name, keys)) return false
@@ -1439,7 +1439,7 @@ const _disqualifyPromotion = (node, candidates, disqualified, initSet, valTypes)
   // Member write target `name.length = n` / `++name.length` — resize is an
   // ARRAY-only op (TYPED is fixed-size); disqualify.
   if (MUTATE_OPS.has(op) &&
-      Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') &&
+      Array.isArray(node[1]) && node[1][0] === '.' &&
       typeof node[1][1] === 'string' && candidates.has(node[1][1])) {
     disqualified.add(node[1][1])
     for (let i = 2; i < node.length; i++) _disqualifyPromotion(node[i], candidates, disqualified, initSet, valTypes)
@@ -1449,7 +1449,7 @@ const _disqualifyPromotion = (node, candidates, disqualified, initSet, valTypes)
   // Property access `name.prop` / `name?.prop`. Bare property reads only —
   // method calls reach here via the `()` handler below (which intercepts
   // before recursing into its callee).
-  if ((op === '.' || op === '?.') && typeof node[1] === 'string' && candidates.has(node[1])) {
+  if (op === '.' && typeof node[1] === 'string' && candidates.has(node[1])) {
     if (!_TYPED_SAFE_PROPS.has(node[2])) disqualified.add(node[1])
     return  // node[2] is the property name (string), not an expression — done
   }
@@ -1460,7 +1460,7 @@ const _disqualifyPromotion = (node, candidates, disqualified, initSet, valTypes)
   if (op === '()') {
     const callee = node[1]
     // Method call on a candidate receiver.
-    if (Array.isArray(callee) && (callee[0] === '.' || callee[0] === '?.') &&
+    if (Array.isArray(callee) && callee[0] === '.' &&
         typeof callee[1] === 'string' && candidates.has(callee[1])) {
       if (!_TYPED_SAFE_METHODS.has(callee[2])) disqualified.add(callee[1])
       // (what a `.slice`, `.map` or `.filter` makes, and what a map may hold: _derivedUses)
@@ -1567,7 +1567,7 @@ const _DERIVED_ARRAY_METHODS = new Set(['slice', 'map', 'filter'])
 // it (`xs.filter(f).map(g)` is `xs`'s), else null: a value the promotion of
 // that name makes a typed array.
 const _derivedBase = (node, names) => {
-  while (Array.isArray(node) && node[0] === '()' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') &&
+  while (Array.isArray(node) && node[0] === '()' && Array.isArray(node[1]) && node[1][0] === '.' &&
       _DERIVED_ARRAY_METHODS.has(node[1][2])) {
     const recv = node[1][1]
     if (typeof recv === 'string') return names.has(recv) ? recv : null
@@ -1619,7 +1619,7 @@ const _derivedUses = (node, names, roots, disqualified, valTypes, view, callee =
   if (!Array.isArray(node) || node[0] === '=>') return
   const op = node[0]
   // (a chain's callback handed its receiver observes the typed array itself)
-  if (op === '()' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') && _TYPED_CALLBACK_METHODS.has(node[1][2])) {
+  if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.' && _TYPED_CALLBACK_METHODS.has(node[1][2])) {
     const base = _derivedBase(node[1][1], names)
     if (base != null && callbackReadsArray(node[2], node[1][2] === 'reduce' ? 3 : 2)) for (const r of roots(base)) disqualified.add(r)
   }
@@ -1628,7 +1628,7 @@ const _derivedUses = (node, names, roots, disqualified, valTypes, view, callee =
     if (base != null) {
       const safe = op === ';' || op === '{}'
         || op === '=' && i === 2 && typeof node[1] === 'string'
-        || (op === '.' || op === '?.') && i === 1 && (callee ? _TYPED_SAFE_METHODS : _TYPED_SAFE_PROPS).has(node[2])
+        || op === '.' && i === 1 && (callee ? _TYPED_SAFE_METHODS : _TYPED_SAFE_PROPS).has(node[2])
         || op === '[]' && i === 1 && _isNumericKey(node[2], valTypes)
       if (!safe || c[1][2] === 'map' && !nrWord(view?.elemNumsOfExpr(c))) for (const r of roots(base)) disqualified.add(r)
     }

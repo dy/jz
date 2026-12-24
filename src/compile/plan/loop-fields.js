@@ -145,7 +145,7 @@ const mayBeBuffer = (view, a) => {
 const sharesMemory = (ast) => {
   const roots = [[ast, ctx.summary.at('')], ...(ctx.module.moduleInits ?? []).map(m => [m, ctx.summary.at('')]),
     ...ctx.funcs.list.filter(f => f.body && !f.raw).flatMap(f => frameRoots(f).map(r => [r, ctx.summary.at(f.sig)]))]
-  return roots.some(([root, view]) => someDeep(root, n => Array.isArray(n) && (((n[0] === '.' || n[0] === '?.') && n[2] === 'buffer') ||
+  return roots.some(([root, view]) => someDeep(root, n => Array.isArray(n) && ((n[0] === '.' && n[2] === 'buffer') ||
     (n[0] === '()' && typeof n[1] === 'string' && (BUFFER_NEW.has(n[1]) || (TYPED_NEW.test(n[1]) && mayBeBuffer(view, n[2])))))))
 }
 

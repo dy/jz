@@ -42,6 +42,7 @@ import { definitelyAssigned } from '../../summary/definite.js'
 import { setFuncBody } from '../analyze/body-facts.js'
 import { splitReassigned } from '../../prepare/split-bindings.js'
 import { dropUnreadLocals } from './scratch.js'
+import { FUNCTION_MEMBERS } from '../../summary/kind.js'
 
 const isArr = Array.isArray
 // what a declaration with no declarator left stands for
@@ -105,9 +106,6 @@ const decided = (n, test = false) => {
   return decide(copyLoc(n, out), test)
 }
 
-// What a function has of its own or by inheritance: a read of one of these names finds it.
-const FUNCTION_MEMBERS = new Set(['length', 'name', 'prototype', 'call', 'apply', 'bind', 'caller', 'arguments', 'constructor', '__proto__',
-  'toString', 'toLocaleString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable'])
 // The builtins that take a value and keep nothing of it: a lambda passed to one has the members it had.
 const READS_ONLY = new Set(['__iter_arr'])
 
@@ -128,7 +126,7 @@ const lambdaMembers = (body) => {
       if (!made.has(n)) return
       const p = parent?.[0]
       if (p === '()' && at === 1) return
-      if ((p === '.' || p === '?.') && at === 1) { reads.add(n); return }
+      if (p === '.' && at === 1) { reads.add(n); return }
       if (p === 'typeof') return
       if ((p === 'const' || p === 'let' || p === '=') && at === 1) { if (p === '=') made.delete(n); return }
       made.delete(n)
@@ -136,9 +134,9 @@ const lambdaMembers = (body) => {
     }
     if (!isArr(n) || n[0] === 'str' || n[0] == null) return
     const op = n[0]
-    if (op === '.' || op === '?.') { scan(n[1], n, 1); return }
+    if (op === '.') { scan(n[1], n, 1); return }
     if (op === ':') { scan(n[2], n, 2); return }
-    if (MUTATE_OPS.has(op) && isArr(n[1]) && (n[1][0] === '.' || n[1][0] === '?.' || n[1][0] === '[]') && typeof n[1][1] === 'string') made.delete(n[1][1])
+    if (MUTATE_OPS.has(op) && isArr(n[1]) && (n[1][0] === '.' || n[1][0] === '[]') && typeof n[1][1] === 'string') made.delete(n[1][1])
     if (op === '[]' && typeof n[1] === 'string') made.delete(n[1])
     if (op === 'delete' && isArr(n[1]) && typeof n[1][1] === 'string') made.delete(n[1][1])
     if (op === '()' && typeof n[1] === 'string' && READS_ONLY.has(n[1])) { for (let i = 2; i < n.length; i++) if (typeof n[i] !== 'string') scan(n[i], n, i); return }
@@ -152,7 +150,7 @@ const lambdaMembers = (body) => {
   if (!any) return body
   const fold = (n) => {
     if (!isArr(n) || n[0] === 'str' || n[0] == null) return n
-    if ((n[0] === '.' || n[0] === '?.') && typeof n[1] === 'string' && typeof n[2] === 'string' && made.has(n[1]) && reads.has(n[1]) && !FUNCTION_MEMBERS.has(n[2])) return [, undefined]
+    if (n[0] === '.' && typeof n[1] === 'string' && typeof n[2] === 'string' && made.has(n[1]) && reads.has(n[1]) && !FUNCTION_MEMBERS.has(n[2])) return [, undefined]
     let out = n
     for (let i = 1; i < n.length; i++) { const c = fold(n[i]); if (c !== n[i]) { if (out === n) out = n.slice(); out[i] = c } }
     return copyLoc(n, out)
@@ -167,7 +165,7 @@ const substitute = (n, to) => {
   if (!isArr(n) || n[0] === 'str' || n[0] == null) return n
   const op = n[0]
   if (op === '=' && typeof n[1] === 'string' && to.has(n[1])) return substitute(n[2], to)
-  if (op === '.' || op === '?.') { const o = substitute(n[1], to); return o === n[1] ? n : copyLoc(n, [op, o, ...n.slice(2)]) }
+  if (op === '.') { const o = substitute(n[1], to); return o === n[1] ? n : copyLoc(n, [op, o, ...n.slice(2)]) }
   if (op === ':') { const v = substitute(n[2], to); return v === n[2] ? n : copyLoc(n, [op, n[1], v]) }
   if (op === 'let' || op === 'const') {
     const out = [op]
@@ -195,11 +193,11 @@ const substitute = (n, to) => {
     if (out === n) out = n.slice(0, i)
     // A statement left as a bare name or as nothing is no statement of a list. In a
     // sequence a name is a value (an argument); only a declaration left empty goes,
-    // and not from the last place, which is the sequence's value.
+    // and not from the last place, which is the sequence's value: left alone, it is the sequence.
     if (op === ';' ? c === GONE || typeof c === 'string' || decider(c) : op === ',' && c === GONE && i < n.length - 1) continue
     out.push(c === GONE ? [';'] : c)
   }
-  return copyLoc(n, out)
+  return op === ',' && out.length === 2 && n.length > 2 ? out[1] : copyLoc(n, out)
 }
 
 // The nodes a declaration in is scoped to: a block, and a loop's head.
@@ -225,7 +223,7 @@ const aliasesIn = (f) => {
     if (typeof n === 'string') { if (inArrow) captured.add(n); return }
     if (!isArr(n) || n[0] === 'str' || n[0] == null) return
     const op = n[0]
-    if (op === '.' || op === '?.') { scan(n[1], inArrow); return }
+    if (op === '.') { scan(n[1], inArrow); return }
     if (op === ':') { scan(n[2], inArrow); return }
     if (op === '=>') { scan(n[1], true); scan(n[2], true); return }
     if (op === 'let' || op === 'const') {
@@ -289,7 +287,7 @@ const aliasesIn = (f) => {
     if (!isArr(n) || n[0] === 'str' || n[0] == null || n[0] === '=>') return
     const op = n[0], open = opens(n)
     if (open) stack.push(n)
-    if (op === '.' || op === '?.') reads(n[1])
+    if (op === '.') reads(n[1])
     else if (op === ':') reads(n[2])
     else if (op === 'let' || op === 'const') { for (let i = 1; i < n.length; i++) if (isArr(n[i]) && n[i][0] === '=' && typeof n[i][1] === 'string') reads(n[i][2]); else if (typeof n[i] !== 'string') reads(n[i]) }
     else if (op === '=' && typeof n[1] === 'string') reads(n[2])

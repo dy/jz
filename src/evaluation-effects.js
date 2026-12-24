@@ -37,13 +37,16 @@ export const NUMBER_OPERATORS = new Set([...NUMBER_ARITH, ...COMPARE_OPS, '!', '
 export const opsBut = (ops, but) => new Set([...ops].filter(op => !but.includes(op)))
 /** A call of Math's whose answer is a function of its arguments alone: every one but `random`, which keeps a state. */
 export const pureMath = (callee) => isName(callee) && callee.startsWith('math.') && callee !== 'math.random'
+/** A call that reads a string's code unit (`s[0] === ';'` is one, plan/unit-codes.js): a function of the string and the index. */
+export const readsUnit = (view, call) => isArr(call[1]) && call[1][0] === '.' && call[1][2] === 'charCodeAt' &&
+  tagOf(view?.kindOfExpr(call[1][1]) ?? K.ANY) === K.STRING && callArgs(call).every(a => primitiveKind(view, a))
 
 /** Whether evaluating `n` runs no code of the program's: no call, no construction, no
  *  suspension, no accessor, no conversion method. */
 export function runsNothing(view, n) {
   if (!isArr(n)) return true
   const op = n[0]
-  if (op === '()' || op === '?.()' || op === 'new' || op === 'yield' || op === 'await' || op === '__tp_call') return false
+  if (op === '()' || op === 'new' || op === 'yield' || op === 'await' || op === '__tp_call') return false
   if (runsImplicitly(view, n)) return false
   for (let i = 1; i < n.length; i++) if (!runsNothing(view, n[i])) return false
   return true
@@ -61,8 +64,8 @@ export const runsImplicitly = (view, node) => runsAccessor(view, node) || runsCo
 export function runsAccessor(view, node) {
   if (!isArr(node)) return false
   if (runsHeldAccessor(view, node)) return true
-  const op = node[0], prop = op === '.' || op === '?.' ? node[2]
-    : (op === '[]' || op === '?.[]') && node.length === 3 && isLiteralStr(node[2]) ? node[2][1] : null
+  const op = node[0], prop = op === '.' ? node[2]
+    : op === '[]' && node.length === 3 && isLiteralStr(node[2]) ? node[2][1] : null
   return isName(prop) && ctx.transform.accessorNames?.has(prop) === true &&
     mayHoldObject(view, node[1]) && !plainMember(view, view?.shapesOfExpr(node[1]), prop)
 }
@@ -78,10 +81,10 @@ export function runsHeldAccessor(view, node) {
   const op = node[0]
   // An accessor a derived class installs on its base's instance (jzify/classes.js recordAccessor) is a
   // closure the instance holds, called by a read or a store of its name whether or not any literal has one.
-  if ((op === '.' || op === '?.') && ctx.transform.dynamicAccessorNames?.has(node[2]) && !primitiveKind(view, node[1])) return true
+  if (op === '.' && ctx.transform.dynamicAccessorNames?.has(node[2]) && !primitiveKind(view, node[1])) return true
   if (ctx.schema.views === false || !ctx.transform.literalAccessorNames?.size) return false
-  if (op === '.' || op === '?.') return ctx.transform.literalAccessorNames.has(node[2]) && mayHoldObject(view, node[1])
-  if (op === '[]' || op === '?.[]') return node.length === 3 && mayHoldObject(view, node[1])
+  if (op === '.') return ctx.transform.literalAccessorNames.has(node[2]) && mayHoldObject(view, node[1])
+  if (op === '[]') return node.length === 3 && mayHoldObject(view, node[1])
   if (op === '{}') return node.some((p, i) => i > 0 && isArr(p) && (p[0] === '...' ? mayHoldObject(view, p[1])
     : p[0] === ',' && p.some((q, j) => j > 0 && isArr(q) && q[0] === '...' && mayHoldObject(view, q[1]))))
   return false
@@ -121,10 +124,11 @@ export function runsConversion(view, node) {
   if (CONVERTING_OPS.has(op)) { for (let i = 1; i < node.length; i++) if (!primitiveKind(view, node[i])) return true; return false }
   // (a call of Math's converts each argument to a Number)
   if (op === '()' && pureMath(node[1])) return callArgs(node).some(a => !primitiveKind(view, a))
-  if ((op === '[]' || op === '?.[]') && node.length === 3) return !primitiveKind(view, node[2])   // ToPropertyKey
+  if (op === '[]' && node.length === 3) return !primitiveKind(view, node[2])   // ToPropertyKey
+  if (op === '__key') return !primitiveKind(view, node[1])
   if (op === 'delete') return node.length === 3 ? !primitiveKind(view, node[2])
     : node[1]?.[0] === '[]' && !primitiveKind(view, node[1][2])
-  if ((op === '=' || op === '||=' || op === '&&=' || op === '??=') && !primitiveKind(view, node[2])) {
+  if (op === '=' && !primitiveKind(view, node[2])) {
     const lhs = node[1]
     if (lhs?.[0] === '[]' && mayBeTyped(view, lhs[1])) return true
     // ArraySetLength converts its value too, after evaluating the reference

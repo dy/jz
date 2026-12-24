@@ -479,7 +479,7 @@ export function initSchema(ctx) {
   // A chain follows the same settled slot shapes as every other reader.
   ctx.schema.chainSid = (node, resolveBare, depth = 0) => {
     if (typeof node === 'string') return resolveBare(node)
-    if (depth > 32 || !Array.isArray(node) || (node[0] !== '.' && node[0] !== '?.') || typeof node[2] !== 'string') return null
+    if (depth > 32 || !Array.isArray(node) || node[0] !== '.' || typeof node[2] !== 'string') return null
     const parentSid = ctx.schema.chainSid(node[1], resolveBare, depth + 1)
     if (parentSid == null) return null
     return ctx.summary?.fieldSid(parentSid, node[2]) ?? null

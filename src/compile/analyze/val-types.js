@@ -55,7 +55,7 @@ function dictWalkLean(body, name) {
     // OOB (the loop-built-dict trap class). Flag it; the final verdict defers
     // to dictWalkI32, which validates the every-read-coerced property.
     if (op === '[]' && n[1] === name) { plainRead = true; if (n[2] != null) stack.push(n[2]); continue }
-    if ((op === ':' || op === '.' || op === '?.') && n.length >= 3) { stack.push(n[op === ':' ? 2 : 1]); continue }
+    if ((op === ':' || op === '.') && n.length >= 3) { stack.push(n[op === ':' ? 2 : 1]); continue }
     // let/const: the decl values; every other op: all children.
     for (let i = 1; i < n.length; i++) {
       const c = n[i]

@@ -24,7 +24,7 @@ export function cloneWithSubst(node, subst, rename = null, closures = false) {
   // A closure is cloned where the caller names its bindings anew with the body's
   // (a spliced body that makes closures, plan/inline.js); else it is the node itself.
   if (op === '=>' && !closures) return node
-  if (op === '.' || op === '?.') return carrySite(node, [op, cloneWithSubst(node[1], subst, ren, closures), node[2]])
+  if (op === '.') return carrySite(node, [op, cloneWithSubst(node[1], subst, ren, closures), node[2]])
   if (op === ':') return carrySite(node, [op, node[1], cloneWithSubst(node[2], subst, ren, closures)])
   const out = node.map((part, i) => i === 0 ? part : cloneWithSubst(part, subst, ren, closures))
   stampClonedIdxProof(node, out)

@@ -92,7 +92,7 @@ export const declareUnseenKeys = (ast) => {
     }
     // (a closure's names are its own scope's: its literals' entries are not asked)
     for (let i = 1; i < n.length; i++) visit(n[i], n[0] === '=>' ? null : at)
-    if ((n[0] === '=' || n[0] === '??=') && typeof n[1] === 'string') bind(n[1], n[2])
+    if (n[0] === '=' && typeof n[1] === 'string') bind(n[1], n[2])
   }
   const top = view.at('')
   visit(ast, top)

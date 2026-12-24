@@ -79,6 +79,8 @@ for (const op of BOOL_OPS) VT[op] = VT.bool
 VT.bigint = () => VAL.BIGINT
 VT['['] = () => VAL.ARRAY
 VT.str = VT.strcat = () => VAL.STRING
+// A key as the property it names (prepare/conditionals.js): an object's is a string.
+VT.__key = (args) => { const v = valTypeOf(args[0]); return v == null || v === VAL.NUMBER || v === VAL.BOOL || v === VAL.BIGINT ? v : VAL.STRING }
 // `typeof x` names its operand's type: a string whatever the operand.
 VT.typeof = () => VAL.STRING
 VT['=>'] = () => VAL.CLOSURE
@@ -621,6 +623,11 @@ export const boolTagged = (name, view = ctx.summary?.at(ctx.func.current)) => {
     (view.bindingKindOf(name) & TAGS & ~(bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS)) !== 0
   return ctx.func.current?.params?.find(p => p.name === name)?.type !== 'i32'
 }
+
+/** Whether a function's parameter takes a Boolean raw, as 0 or 1: its callers pass Booleans alone
+ *  (`param.val`, the kind they settled) and its body gives it no other kind. `view` is the callee's.
+ *  Any other takes the atom, as boolTagged says of its reads. */
+export const takesRawBool = (param, view) => param.val === VAL.BOOL && !(view && holdsBoolBeside(param.name, view))
 
 // A sequence forwards its final value, including presence. The settled
 // summary declines nullable/mixed kinds; do not fall back from that answer

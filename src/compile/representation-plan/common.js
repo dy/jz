@@ -225,7 +225,7 @@ export const valueSource = node => {
 }
 export const memberReceiver = node => Array.isArray(node) && (node[0] === '[]' || node[0] === '.') ? node[1] : null
 export const callMember = node => Array.isArray(node) && node[0] === '()' && Array.isArray(node[1]) &&
-  (node[1][0] === '.' || node[1][0] === '?.') ? node[1] : null
+  node[1][0] === '.' ? node[1] : null
 
 export const NUMERIC_VALUE_OPS = new Set([
   '+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', 'u-', '~', '+1', '-1',
@@ -236,7 +236,6 @@ export const NUMERIC_VALUE_OPS = new Set([
 // sits at [1]); the three short-circuit ops carry theirs at [1]/[2] (no
 // separate condition slot — the left operand IS the first arm).
 export const JOIN_OPS = new Set(['?:', '&&', '||', '??'])
-export const CONDITIONAL_ASSIGN_OPS = new Set(['&&=', '||=', '??='])
 
 export const DEF_RHS = 0, DEF_OWNER = 1
 /** A parameter default is a write of the parameter, ahead of the body's. */
@@ -270,7 +269,7 @@ export function collectDefs(body, params = [], defaults = null) {
         if (typeof decl === 'string') { if (!initialized.has(decl)) add(decl, null, node, nested) }
       }
     } else if (ASSIGN_OPS.has(op) && typeof node[1] === 'string') {
-      add(node[1], op === '=' || CONDITIONAL_ASSIGN_OPS.has(op) ? node[2] : node, node, nested)
+      add(node[1], op === '=' ? node[2] : node, node, nested)
     } else if ((op === '++' || op === '--') && typeof node[1] === 'string') {
       add(node[1], node, node, nested)
     }

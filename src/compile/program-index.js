@@ -175,7 +175,7 @@ function collectValueEscapes(ast, moduleInits, funcsList, links) {
     // a derived class's link to its base (analyze/func-namespaces.js linkedBase): neither escapes by it
     const base = linkedBase(node)
     if (base) { links.set(node[1][1], base); return }
-    if (op === '.' || op === '?.') { walk(node[1], true); return } // receiver reads without exposing it; prop name is never a value
+    if (op === '.') { walk(node[1], true); return } // receiver reads without exposing it; prop name is never a value
     if (op === '()') { // the callee position is safe; every other slot is an ordinary value position
       // A computed read standing as the callee reads its receiver the same way: the
       // computed-call census (`resolveComputedSourceIds`) names the table's members as the
@@ -366,7 +366,7 @@ function collectNestedEscapes(ast, moduleInits, funcsList, nestedObjects) {
     if (!Array.isArray(node)) return
     const op = node[0]
     if (op === 'import' || op === 'export') return
-    if (op === '.' || op === '?.') { walk(node[1], true); return }
+    if (op === '.') { walk(node[1], true); return }
     if (op === '()' || op === '[]') {
       walk(node[1], true)
       for (let i = 2; i < node.length; i++) walk(node[i], false)

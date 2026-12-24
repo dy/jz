@@ -267,7 +267,7 @@ test('summary queries: declaration census keeps scope, missing writes and cold B
   const options = { schemas: [['HIGH']], brandOf: () => null, imports: new Map(), exported: () => false }
   const build = value => {
     const ast = [';', ['let', 'high'], ['const', ['=', 'limits', ['{}', [':', 'HIGH', lit(typeof value === 'boolean' ? 19 : value)]]]],
-      ['=', 'high', ['.', 'limits', 'HIGH']], ['let', 'flag'], ['??=', 'flag', lit(value)],
+      ['=', 'high', ['.', 'limits', 'HIGH']], ['let', 'flag'], ['??', 'flag', ['=', 'flag', lit(value)]],
       ['const', ['=', 'dict', ['{}']]], ['=', ['[]', 'dict', ['str', 'entry']], lit(value)],
       ['const', ['=', 'copy', ['{}']]], ['()', 'Object.assign', [',', 'copy', 'dict']],
       ['const', ['=', 'fixed', ['[', lit(1), lit(2)]]]]
@@ -846,18 +846,21 @@ test('summary queries: query order does not change retained facts or later answe
 })
 
 test('summary queries: empty programs, missing facts, and nullish optional reads', () => {
+  const options = { funcs: [], schemas: [], brandOf: () => null, imports: new Map(), exported: () => false }
   for (const ast of [null, [';']]) {
-    const summary = summarize(ast, { funcs: [], schemas: [], brandOf: () => null, imports: new Map(), exported: () => false })
+    const summary = summarize(ast, options)
     is(summary.hasTypedFields, false)
     is(summary.resultOf('missing'), K.NONE)
     is(summary.fieldKind(0, 'missing'), K.NONE)
     is(summary.at(null).kindOf('missing'), K.NONE)
     is(summary.kindOfExpr('missing'), kind(K.ANY))
-    for (const value of [null, undefined]) {
-      is(summary.kindOfExpr(lit(value)), kind(K.NULLISH))
-      is(summary.kindOfExpr(['?.', lit(value), 'length']), kind(K.NULLISH))
-      is(summary.kindOfExpr(['()', ['?.', lit(value), 'reduce'], null]), kind(K.NULLISH))
-    }
+    for (const value of [null, undefined]) is(summary.kindOfExpr(lit(value)), kind(K.NULLISH))
+  }
+  // an optional read as prepare spells it: past a test that is always true nothing is read
+  for (const value of [null, undefined]) for (const past of [['.', 'gone', 'length'], ['()', ['.', 'gone', 'reduce'], null]]) {
+    const read = ['?:', ['==', 'gone', lit(null)], lit(undefined), past]
+    const ast = [';', ['const', ['=', 'gone', lit(value)]], ['const', ['=', 'r', read]]]
+    is(summarize(ast, options).at('').kindOfExpr(read), kind(K.NULLISH))
   }
 })
 

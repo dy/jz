@@ -391,7 +391,7 @@ export default (ctx) => {
   // emitted in full at its own (separate, unconditionally-evaluated)
   // declaration or assignment site.
   const hasUnsafeLiteralValueEffect = (n) =>
-    some(n, m => m[0] === '()' || m[0] === '?.()' || m[0] === 'new' || m[0] === '=>' || MUTATE_OPS.has(m[0]))
+    some(n, m => m[0] === '()' || m[0] === 'new' || m[0] === '=>' || MUTATE_OPS.has(m[0]))
   // Shared by Object.keys and __keys_ro. `ro` marks the for-in path: its result
   // is read-only by construction (the lowering only reads ks[i]/ks.length), so
   // the HASH arms may serve the shared enum-cache array (core.js __hash_keys_ro)
