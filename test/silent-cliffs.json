@@ -200,13 +200,13 @@
  "watr/~closure177": {
   "typed_idx_tagged?": 1
  },
+ "watr/~closure190": {
+  "typed_idx_tagged?": 1
+ },
  "watr/~closure192": {
   "typed_idx_tagged?": 1
  },
- "watr/~closure194": {
-  "typed_idx_tagged?": 1
- },
- "watr/~closure195": {
+ "watr/~closure193": {
   "typed_idx_tagged?": 1
  },
  "watr/~closure38": {
@@ -539,6 +539,12 @@
  "webaudio/ConvolverNode._tick.s6": {
   "to_num?": 1
  },
+ "webaudio/OfflineAudioContext._continueRendering.s0": {
+  "dyn_get_expr?": 1
+ },
+ "webaudio/OfflineAudioContext._continueRendering.s5": {
+  "dyn_get_expr?": 1
+ },
  "webaudio/OfflineAudioContext._continueRendering.s6": {
   "dyn_get_expr?": 1
  },
@@ -626,11 +632,5 @@
   "dyn_get_any?": 1,
   "dyn_get_any_t_h?": 1,
   "typed_idx_tagged?": 2
- },
- "webaudio/OfflineAudioContext._continueRendering.s0$s0": {
-  "dyn_get_expr?": 1
- },
- "webaudio/OfflineAudioContext._continueRendering.s5$s0": {
-  "dyn_get_expr?": 1
  }
 }
