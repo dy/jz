@@ -16,6 +16,7 @@ import { STD_GLOBALS } from '../std/index.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { reservedWord } from '../early-errors.js'
+import { freshEmitId } from '../compile/active-function.js'
 
 
 
@@ -145,7 +146,7 @@ export const resetPrepState = () => {
 }
 registerResetHook(resetPrepState)
 
-export const freshPrepareId = () => ctx.names.prepare++
+export const freshPrepareId = () => freshEmitId(ctx)
 
 // Named constants → literal values. Null and undefined keep their JS values.
 // Prototype-less (Object.create(null)): a plain `{}` inherits Object.prototype in V8, so

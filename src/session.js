@@ -223,7 +223,7 @@ export function targetProfileFor(host) {
  * @property {object} module     module graph: imports, resolved sources, module-init blocks
  * @property {object} scope      bindings: globals, consts, typed-elem ctors per global
  * @property {object} funcs      compile-lifetime ProgramFunctions registry: list + indexes + exports
- * @property {object} names      compile-lifetime synthetic-name authorities outside active emission frames
+ * @property {object} names      the source text behind the private names of the tree (src/ctx.js holds)
  * @property {object} func       active function analysis/emission frame: locals, signature, uniq counter
  * @property {object} types      per-function type analysis: typedElem map, dyn-key vars
  * @property {object} schema     object shape inference: var→schema, schema list

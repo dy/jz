@@ -1539,7 +1539,7 @@ function emitRuntimeKeys(obj, ro, own = false) {
 // instructions a site, and a helper called from many sites multiplied them.
 function runtimeEnumCall(name, build, obj, checked = true) {
   if (!ctx.core.stdlib[name]) {
-    const previous = enterActiveFunction(ctx)
+    const previous = enterActiveFunction(ctx, {}, 0)
     try {
       const body = checked ? ['block', ['result', 'f64'], requireEnumReceiver('value'), build('value')] : build('value')
       const locals = [...ctx.func.locals].map(([n, type]) => ['local', '$' + n, type])
@@ -1554,7 +1554,7 @@ function runtimeEnumCall(name, build, obj, checked = true) {
 // this raw helper before schema assembly, under its own complete local frame.
 export function includeCopyKeys() {
   if (ctx.core.stdlib.__copy_keys) return
-  const previous = enterActiveFunction(ctx)
+  const previous = enterActiveFunction(ctx, {}, 0)
   try {
     const body = runtimeKeysFromTemp('value', 'copy', false)
     const locals = [...ctx.func.locals].map(([name, type]) => ['local', '$' + name, type])
