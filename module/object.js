@@ -23,7 +23,7 @@ import { NUMBER } from '../src/summary/kind.js'
 import { valTypeOf, shapeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, PTR, LAYOUT, declGlobal, setLinkDemand } from '../src/ctx.js'
-import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf } from '../src/ast.js'
+import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf, callNode } from '../src/ast.js'
 import { staticObjectProps, dictCapacity } from '../src/static.js'
 import { errorCodeLiteral, ERR, ERR_CLASS_NAMES, ERR_SCHEMA_PROPS } from '../err-codes.js'
 import { deletedMaskIR, deletedSlotIR, HEAP, DATA_VIEW_FLAG, nanPrefixHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../layout.js'
@@ -867,7 +867,7 @@ export default (ctx) => {
     return typed(['block', ['result', 'f64'],
       // The iterable, evaluated once, as the array of its entries: an array as
       // it is, a Map's pairs (module/collection.js `__iter_arr`).
-      ['local.set', `$${src}`, asF64(emit(['()', '__iter_arr', arr]))],
+      ['local.set', `$${src}`, asF64(emit(callNode('__iter_arr', arr)))],
       ['local.set', `$${t}`, ['call', '$__hash_new']],
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', entries()]],
       ['local.set', `$${len}`, ['call', '$__len', entries()]],

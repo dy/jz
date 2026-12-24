@@ -9,7 +9,7 @@
  * @module type/loop-versioning-nest
  */
 import {
-  MUTATE_OPS, walkAst, some, someDeep, nodesWithin, REFS_THROUGH_ARROWS, isReassigned, callArgs,
+  MUTATE_OPS, walkAst, some, someDeep, nodesWithin, REFS_THROUGH_ARROWS, isReassigned, callArgs, callNode, siteArgs,
 } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { core, NUMBER } from '../summary/kind.js'
@@ -117,9 +117,8 @@ const substVals = (e, vals) => {
   if (typeof e === 'string') return vals.get(e) ?? e
   const at = operandsAt(e)
   if (at === undefined) return e
-  if (at === null) return ['()', e[1], substVals(e[2], vals)]
-  const ops = at.map((x, k) => k ? substVals(x, vals) : x)
-  return at === e ? ops : ['()', e[1], ops]
+  if (at !== e) return callNode(e[1], ...siteArgs(e).map(x => substVals(x, vals)))
+  return at.map((x, k) => k ? substVals(x, vals) : x)
 }
 /** Whether `e` reads a name `vals` holds, where substVals would put it. */
 const readsVals = (e, vals) => {

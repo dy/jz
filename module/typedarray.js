@@ -18,7 +18,7 @@ import print from 'watr/print'
  */
 
 import { typed, asF64, asI32, asI32Sat, asI64, toInt32, i32Narrowed, i32Word, f64Range, toNumF64, coerceNullishToNum, coerceAtomsToNum, numberNanIR, canonicalNumberIR, numberOfCanonIR, uncanonIR, NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, allocPtr, walk, boxBigInt, rawBigInt, deferBigintBox, isBigIntBox, mkPtrIR, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, temp, tempI32, tempI64, undefExpr, throwTypeErrorIR, throwCodeIR as throwCodeCall, truthyIR, isLit, isConst, isPureIR, litVal, freshId, readI64, unboxBigInt, maybeUnboxBigInt, fromI64, isNullish, isUndef, lenWord, storeLen } from '../src/ir.js'
-import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey } from '../src/ast.js'
+import { isReassigned, T, ASSIGN_OPS, walkAst, some, every, REFS_THROUGH_ARROWS, nodeKey, callNode } from '../src/ast.js'
 import { emit, storedValue, idx, deps, call, positionArgs } from '../src/bridge.js'
 import { markTyped, markHeader } from '../src/ir/mem-alias.js'
 import { strHashLiteral, durableLenLogIR } from './collection.js'
@@ -756,9 +756,9 @@ export default (ctx) => {
       // A Set or a Map iterates, any other object is an array-like (23.2.5.1
       // steps 6-8); both land in a fresh array the copy takes from there.
       if ((srcType === VAL.SET || srcType === VAL.MAP) && fromArrayOf.has(name))
-        return fromArrayOf.get(name)(['()', '__iter_arr', lenExpr])
+        return fromArrayOf.get(name)(callNode('__iter_arr', lenExpr))
       if ((srcType === VAL.OBJECT || srcType === VAL.HASH) && fromArrayOf.has(name))
-        return fromArrayOf.get(name)(['()', 'Array.from', lenExpr])
+        return fromArrayOf.get(name)(callNode('Array.from', lenExpr))
       if (srcType == null && fromArrayOf.has(name)) return runtimeSource(lenExpr)
       // Normal: allocate fresh typed array (lenExpr is numeric size). Header stores byteLen.
       // The size is ToIndex: NaN is 0, a fraction truncates, and a negative or a
@@ -1707,7 +1707,7 @@ export default (ctx) => {
       if (tagOf(kind) === K.TYPED && !isNullable(kind) && typedElemKind(kind) === (bigint ? BIGINT : NUMBER)) return ctx.core.emit[`new.${name}`](src)
       ctx.module.include('array')
       const t = tagOf(kind)
-      return fromArray(['()', 'Array.from', src], fl, t === K.STRING ? STRING : t === K.TYPED ? view.elemOfKind(kind) : null)
+      return fromArray(callNode('Array.from', src), fl, t === K.STRING ? STRING : t === K.TYPED ? view.elemOfKind(kind) : null)
     }
   }
 

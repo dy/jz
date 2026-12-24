@@ -20,6 +20,7 @@ import { DENSE_MAX } from '../core.js'
 import { makeCallback, idxArg } from './callback.js'
 import { representationProgramHasBigint } from '../../src/compile/representation-plan.js'
 import { K, hasTag } from '../../src/summary/kind.js'
+import { callNode } from '../../src/ast.js'
 
 // Array.from(items, mapfn): spec step 2 — if mapfn is not undefined and
 // IsCallable(mapfn) is false, throw a TypeError before iterating items.
@@ -117,7 +118,7 @@ export const arrayFromEmit = (src, mapFn, thisArg) => {
   // A Set or a Map gives its entries in order: a fresh array of them
   // (module/collection.js `__iter_arr`), taken after the mapper is evaluated.
   const entries = sourceVt === VAL.SET || sourceVt === VAL.MAP
-  if (entries && !mapFn) return asF64(emit(['()', '__iter_arr', src]))
+  if (entries && !mapFn) return asF64(emit(callNode('__iter_arr', src)))
   const staticLength = staticArrayLikeLength(src)
   if ((staticLength != null && valTypeOf(staticLength) === VAL.BIGINT) ||
       ((sourceVt === VAL.OBJECT || sourceVt === VAL.HASH) && valTypeOf(['.', src, 'length']) === VAL.BIGINT))

@@ -527,6 +527,10 @@ export function callArgs(node) {
 export const argList = (args) => args.length === 0 ? null
   : args.length === 1 && !(Array.isArray(args[0]) && args[0][0] === ',') ? args[0] : [',', ...args]
 
+/** The call of `callee` with an expression each for its arguments: how a pass or an emitter makes a call of what
+ *  it was handed, which may itself be a comma expression. */
+export const callNode = (callee, ...args) => ['()', callee, argList(args)]
+
 /** The arguments of a call site: a `()` holds them in one slot (a comma group for several),
  *  an optional call `?.()` holds them flat after its callee (prepare/handlers.js '?.()'). */
 export const siteArgs = (node) => node[0] === '?.()' ? node.slice(2) : commaList(node[2])

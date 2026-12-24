@@ -380,6 +380,7 @@ const TESTS = [
   'instance-fields-population',
   'object-accessors-population',
   'optional-chain-population',
+  'comma-population',
   'operand-population',
   'compact-stress',
   'unswitch-typed-param',

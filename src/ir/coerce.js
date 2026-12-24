@@ -18,7 +18,7 @@ import { valTypeOf, censusMaybeUndefined, censusMaybeUndefinedKind, numericDenie
 import { intExprRange } from '../static.js'
 import { K, bitOf, hasTag, tagOf, NULL_BITS, TAGS, NUMBER_OPS } from '../summary/kind.js'
 import { COMPOUND_NUMERIC_OPS } from '../kind-traits.js'
-import { COMPARE_OPS, literalNumber } from '../ast.js'
+import { COMPARE_OPS, literalNumber, callNode } from '../ast.js'
 import { typed } from './tag.js'
 import { temp, tempI32, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
@@ -54,7 +54,7 @@ export function objectToPrimitive(v, hint) {
   if (!ctx.funcs.runtimeRoots.has(name)) return inheritedObjectString(v, hint)
   const recv = temp('tpr')
   return typed(['block', ['result', 'i64'], ['local.set', `$${recv}`, asF64(v)],
-    asI64(ctx.bridge.emit(['()', name, recv]))], 'i64')
+    asI64(ctx.bridge.emit(callNode(name, recv)))], 'i64')
 }
 
 /** Structural clone of an already-emitted IR node. Two DIFFERENT positions in the

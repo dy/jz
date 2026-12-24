@@ -2443,10 +2443,7 @@ export default (ctx) => {
   // past the first — in the self-compile kernel that broke assemble.js's own
   // `inject.unshift(setBase, ...stores)`, the last byte-parity ordering
   // divergence.)
-  ctx.core.emit['.unshift'] = (arr, ...rawVals) => {
-    // Flatten comma-grouped args: [',', v1, v2] → [v1, v2] (same unwrap as '{}')
-    const vals = rawVals.length === 1 && Array.isArray(rawVals[0]) && rawVals[0][0] === ','
-      ? rawVals[0].slice(1) : rawVals
+  ctx.core.emit['.unshift'] = (arr, ...vals) => {
     if (!vals.length) return emit(['.', arr, 'length'])
     inc('__arr_unshift')
     if (vals.length <= 1) {

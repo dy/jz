@@ -23,7 +23,7 @@
  * @module compile/plan/chosen-calls
  */
 import { ctx } from '../../ctx.js'
-import { ASSIGN_OPS, isBlockBody, walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
+import { ASSIGN_OPS, isBlockBody, walkAst, refsName, REFS_IN_EXPR, callNode, siteArgs } from '../../ast.js'
 import { frameRoots } from '../../function.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
@@ -130,7 +130,7 @@ export const callChosenFunctions = (ast) => {
       // `test ? a : b` of what `wrap` makes of each function's call, a statement's
       // choice an `if` (whose arms the inliner splices), an expression's a `?:`
       const choose = (c, wrap, op) => {
-        const call = (f) => wrap(['()', f, ...c.slice(2).map(clonePlain)])
+        const call = (f) => wrap(callNode(f, ...siteArgs(c).map(clonePlain)))
         let out = call(fns[fns.length - 1])
         for (let i = fns.length - 2; i >= 0; i--) out = [op, ['===', name, [null, i]], call(fns[i]), out]
         return out
