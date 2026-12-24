@@ -255,6 +255,7 @@
     "lean-dict": [33.4, 4, 32],
     "int-narrow": [8.9, 47, 6010],
     "numbering": [1.6, 7, 41],
+    "liveness": [0.9, 3, 3],
     "specialize": [11.9, 22, 504],
     "alias-locals": [5.6, 6, 172],
     "guards": [4.2, 10, 526],
