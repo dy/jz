@@ -3839,3 +3839,19 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           an2, lens, dx, bh, pb   open, as the tn landing left them.
           watr     vacuum-flat-drop holds two fixes now (9c5c65d, ae7f34c), unpublished.
 ```
+
+## Branches of the fd landing (2026-12-24)
+
+```
+          fd       the fifty-one commits and the record, pushed to main as they stand. Removed, with the probes land/fd and land/fc.
+          fc       the same work on cv, superseded by fd. Removed.
+          cv, lv   main's trees at 73da7dedc and e2d10c23a, for comparisons. Removed.
+          bl       open, on fd: Blood's lanes and ten ports, next to land; then two rules for recursion.
+          lo       open, on fd: no optional link and no logical assignment past prepare, a comma expression as an argument, a function's own members, a boolean parameter's carrier. Next to land after bl's lanes.
+          lc       superseded by lo. Goes when lo stands.
+          sod      open, on fd: 64-bit integers kept as two 32-bit halves (libsodium).
+          dq       open, on tn: a loop that stores one constant is a fill wherever its bytes are one.
+          nx       open, on tn: settled tests as a use of the one numbering (S4f).
+          an2, lens, dx, bh, pb   open, as the cv landing left them.
+          subscript's heads   open: `for (k in a > b …)` and `case a, b:`; waits for a release of subscript.
+```
