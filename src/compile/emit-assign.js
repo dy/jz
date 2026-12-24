@@ -32,7 +32,7 @@ import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
   usesDynProps, needsDynShadow, mkPtrIR, undefExpr,
-  freshId, boxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
+  freshId, boxBigInt, fromI64, unboxBigInt, isNullish, isUndef, throwTypeErrorIR, throwErrorIR, throwCodeIR, capturedCellSave, cellSnap, cloneIR, lenWord, storeLen,
 } from '../ir.js'
 import { emit, idx as emitIndex, storedValue, storedValueNarrow, storedFieldValue, flatStoredValue } from '../bridge.js'
 import { REP_EDGE_REJECT, representationStorageWriteAction } from './representation-plan.js'
@@ -1165,8 +1165,12 @@ const lengthWord = (v, val) => {
 }
 
 export function emitPropertyAssign(obj, prop, val, raw = false) {
+  const void_ = ctx.func._expect === 'void'
   const prim = primitiveStore(obj, null, val)
   if (prim) return prim
+  // What a slot's store is worth: the value as a read of the slot answers it, a BigInt's bits where
+  // the slot holds BigInts alone, in boxes (module/schema.js slotBigintProvenBySid).
+  const worth = (sid, held) => !void_ && ctx.schema.slotBigintProvenBySid(sid, prop) ? fromI64(unboxBigInt(held)) : held
   if (!raw && ctx.transform.accessorNames?.has(prop)) {
     // a class's setter is a function of the receiver (class-dispatch.js);
     // any other receiver keeps the slot paths of accessorStore
@@ -1313,7 +1317,7 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
         const boxed = ctx.schema.slotBigintBoxedBySid?.(vaProbe.ptrAux, prop)
         return withTemp(storedFieldValue(val, vaProbe.ptrAux, prop, boxed), t => [
           storeObjectField(ptrOffsetIR(asF64(emit(obj)), VAL.OBJECT), si, ['local.get', `$${t}`], val, vaProbe.ptrAux, obj),
-          ['local.get', `$${t}`]])
+          worth(vaProbe.ptrAux, ['local.get', `$${t}`])])
       }
     }
   }
@@ -1344,7 +1348,7 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
         ['local.set', `$${t}`, vv],
         ...(test ? [test(cloneIR(asF64(va)))] : []),
         storeObjectField(ptrOffsetIR(asF64(va), lookupValType(obj) || VAL.OBJECT), idx, ['local.get', `$${t}`], val, sid, obj),
-        ['local.get', `$${t}`])
+        worth(sid, ['local.get', `$${t}`]))
     }
   }
   // Chained receiver (`a.b.c = v`): resolve the holder's static shape so the
@@ -1381,7 +1385,7 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
           ['local.set', `$${value}`, vv],
           ...(test ? [test(get())] : []),
           storeObjectField(ptrOffsetIR(get(), VAL.OBJECT), i, ['local.get', `$${value}`], val, sid, obj),
-          ['local.get', `$${value}`])
+          worth(sid, ['local.get', `$${value}`]))
       }
     }
   }

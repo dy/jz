@@ -16,15 +16,8 @@ import { intLiteralValue } from '../../static.js'
 import { extractRefinements, withRefinements } from '../flow-types.js'
 import { REP_EDGE_BOX, REP_EDGE_REJECT, representationJoinArmAction } from '../representation-plan.js'
 import { tagFnArrayDispatch } from './call.js'
-import { emit, foldsDrop, markDropped, toBool, kindTruthyIR } from './dispatch.js'
+import { emit, foldsDrop, markDropped, toBool, truthOf } from './dispatch.js'
 import { emitTagSet } from './comparisons.js'
-// The left operand's truth where its value is the result: by the summary's
-// kind of `node` where the IR alone asks the generic test (a closure or
-// nothing tests only for nothing), as a condition's does (toBool).
-const valueTruthyIR = (node, teed) => {
-  const generic = truthyIR(teed)
-  return Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy' ? kindTruthyIR(node, teed) ?? generic : generic
-}
 import { REF_EQ_KINDS, boolEagerBody, eagerSelectOK, i32JoinRep, isCanonicalBoolExpr, isCmp, isNumArm, selectOK } from './shared.js'
 
 
@@ -179,7 +172,7 @@ function combineFusedAnd(gateNode, fusedIR) {
   const numA = isNumArm(vg, gateNode)
   const teed = typed(['local.tee', `$${t}`, canonArm(gateNode, asF64(vg), null, fusedIR)], 'f64')
   if (numA) teed.valKind = VAL.NUMBER
-  return typed(['if', ['result', 'f64'], truthyIR(teed),
+  return typed(['if', ['result', 'f64'], truthOf(gateNode, teed),
     ['then', canonArm(null, asF64(fusedIR), gateNode, vg)],
     ['else', ['local.get', `$${t}`]]], 'f64')
 }
@@ -199,7 +192,7 @@ function combineFusedOr(gateNode, fusedIR) {
   const numA = isNumArm(vg, gateNode)
   const teed = typed(['local.tee', `$${t}`, asF64(vg)], 'f64')
   if (numA) teed.valKind = VAL.NUMBER
-  return typed(['if', ['result', 'f64'], truthyIR(teed),
+  return typed(['if', ['result', 'f64'], truthOf(gateNode, teed),
     ['then', ['local.get', `$${t}`]],
     ['else', canonArm(null, asF64(fusedIR), gateNode, vg)]], 'f64')
 }
@@ -331,7 +324,7 @@ export const logicalOps = {
              z.type === 'i32' && Array.isArray(z) && z[0] === 'i32.const' && z[1] === 0
     }
     if ((isOneZero(vb, vc) || isOneZero(vc, vb)) && !numericB && !numericC) {
-      const condBool = truthyIR(emit(a))
+      const condBool = toBool(a)
       const n = isOneZero(vb, vc)
         ? typed(['f64.convert_i32_s', condBool], 'f64')
         : typed(['f64.convert_i32_s', ['i32.eqz', condBool]], 'f64')
@@ -377,7 +370,7 @@ export const logicalOps = {
       const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
       const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
       return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], valueTruthyIR(a, teed0),
+        ['if', ['result', 'i64'], truthOf(a, teed0),
           ['then', ['i64.reinterpret_f64', fb0]],
           ['else', ['i64.reinterpret_f64', faBoxed]]]], 'f64')
     }
@@ -431,7 +424,7 @@ export const logicalOps = {
         const fb0 = emitRight()
         const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(fb0)
         return typed(['if', ['result', 'f64'],
-          truthyIR(typed(['local.tee', `$${t}`, fa], 'f64')),
+          truthOf(a, typed(['local.tee', `$${t}`, fa], 'f64')),
           ['then', fb],
           ['else', ['local.get', `$${t}`]]], 'f64')
       }
@@ -486,7 +479,7 @@ export const logicalOps = {
     // A numeric left arm tests truthiness by value, including pointer-looking
     // NaN payloads that remain raw in a uniform Number join.
     if (numA) teed.valKind = VAL.NUMBER
-    return typed(['if', ['result', 'f64'], valueTruthyIR(a, teed),
+    return typed(['if', ['result', 'f64'], truthOf(a, teed),
       ['then', canonArm(b, asF64(vb), a, va)],
       ['else', ['local.get', `$${t}`]]], 'f64')
   },
@@ -508,7 +501,7 @@ export const logicalOps = {
       const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
       const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
       return typed(['f64.reinterpret_i64',
-        ['if', ['result', 'i64'], valueTruthyIR(a, teed0),
+        ['if', ['result', 'i64'], truthOf(a, teed0),
           ['then', ['i64.reinterpret_f64', faBoxed]],
           ['else', ['i64.reinterpret_f64', fb0]]]], 'f64')
     }
@@ -541,7 +534,7 @@ export const logicalOps = {
         const fb0 = emitRight()
         const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(fb0)
         return typed(['if', ['result', 'f64'],
-          truthyIR(typed(['local.tee', `$${t}`, fa], 'f64')),
+          truthOf(a, typed(['local.tee', `$${t}`, fa], 'f64')),
           ['then', ['local.get', `$${t}`]],
           ['else', fb]], 'f64')
       }
@@ -596,7 +589,7 @@ export const logicalOps = {
     // as a numeric NaN.
     const teed = typed(['local.tee', `$${t}`, asF64(fa)], 'f64')
     if (numA) teed.valKind = VAL.NUMBER   // numeric left arm: NaN-safe truthiness (see `&&`)
-    return typed(['if', ['result', 'f64'], valueTruthyIR(a, teed),
+    return typed(['if', ['result', 'f64'], truthOf(a, teed),
       ['then', ['local.get', `$${t}`]],
       ['else', canonArm(b, asF64(vb), a, va)]], 'f64')
   },

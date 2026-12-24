@@ -8,7 +8,7 @@
 import { ctx, err, inc } from '../../ctx.js'
 import { isReassigned } from '../../ast.js'
 import {
-  applyBindingWriteAction, asF64, asI32, isBoundName, isConst, isNullish, isNullishLit, readVar, temp, throwTypeErrorIR, toStrI64, truthyIR, typed, writeVar,
+  applyBindingWriteAction, asF64, asI32, isBoundName, isConst, isNullish, isNullishLit, readVar, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
 import { VAL, repOf, builderCapacity } from '../../reps.js'
@@ -19,7 +19,7 @@ import { emitElementAssign, emitPropertyAssign } from '../emit-assign.js'
 import { withInitializerScope } from '../flow-state.js'
 import { representationBindingWriteAction } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
-import { emit, emitIdentitySafe, boolCarrier, toBool, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, buildPlace } from './dispatch.js'
+import { emit, emitIdentitySafe, boolCarrier, toBool, truthOf, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
 import { runsImplicitly, runsConversion } from '../../evaluation-effects.js'
 import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
@@ -276,7 +276,7 @@ export const assignmentOps = {
     const va = readVar(name)
     // Condition: ||= → truthy check, &&= → truthy check, ??= → nullish check
     const lhs = typed(['local.tee', `$${t}`, asF64(va)], 'f64')
-    const cond = op === '??=' ? isNullish(lhs) : truthyIR(lhs)
+    const cond = op === '??=' ? isNullish(lhs) : truthOf(name, lhs)
     // &&= and ??= assign when cond is true (truthy / nullish); ||= assigns when cond is false
     const assigned0 = asF64(bindingStore(name, val))
     const asked = site && ctx.plans.siteAsked?.has(ctx.plans.siteOrigin?.get(site) ?? site)

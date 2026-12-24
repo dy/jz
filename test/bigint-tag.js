@@ -51,6 +51,28 @@ test('bigint tag: callback ABI retains unknown inputs and recovers after coercio
   }
 })
 
+// The bits of a negative BigInt spell a NaN: asked as a Number's they are false, unequal to themselves and
+// missing, and a box's bits are an address. (Whole: bigint-carriers-population.js.)
+test('bigint tag: a raw BigInt is asked as a BigInt, a box is opened before it is read as one', () => {
+  const src = `
+    const show = (v) => typeof v + ' ' + String(v)
+    const run = (g) => g()
+    class C { constructor(w) { this.w = w } get p() { return this.w } set p(v) { this.w = v } }
+    const mk = (i) => new C(BigInt(i)), of = (i) => ({ p: BigInt(i), q: 1 })
+    export const truth = (i) => { const v = BigInt(i); return [v ? 1 : 2, !v, v && 5, v || 5, Boolean(v), [v].filter((x) => x).length] }
+    export const itself = (i) => { const v = BigInt(i); return [v === v, v == v, v !== v, [v].includes(v), v == null] }
+    export const converted = (i) => { const v = BigInt(i), m = new Map([['a', v]]); return [show(BigInt(v)), parseInt(v), parseFloat(v), show(BigInt.asIntN(8, m.get('a'))), show(BigInt.asUintN(8, m.get('a')))] }
+    export const handed = (i) => [String(run(() => BigInt(i))), show(run(() => i > 0 ? BigInt(i) : 's')), String(-run(() => BigInt(i)))]
+    export const field = (i) => { const o = of(i); return [String(o.p), show(-o.p), o.p ? 1 : 2, show({ q: o.p + 4n }.q)] }
+    export const accessor = (i) => { const o = mk(i), a = show(-o.p), b = show(o.p += 4n), c = show((o.p += 4n) + 1n), d = show(o.p++); return [a, b, c, d, show(++o.p), show(o.w), show({ q: o.p * 2n }.q)] }
+    export const missing = (i) => { const m = new Map([[1, 5n]]), v = m.get(i); return [show(-v), show(-m.get(i)), show(-[7n, 8n][i])] }
+  `
+  for (const optimize of levels(0, 1, 2, 3, 'size', true)) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) for (const i of [3, 0, -3, 1]) is(got[name](i), want[name](i), `${name}(${i}), O${optimize}`)
+  }
+})
+
 test('bigint tag: literal destructuring uses tagged storage and planned arithmetic results', () => {
   const src = `
     export function literal() {

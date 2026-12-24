@@ -59,13 +59,20 @@ export const NONE_CONTRACT = readContract(NONE_FROZEN)
 
 /** The frozen half of one contract per function name, closure id and
  *  closure-set id. `funcs` lists [name, sig]; `certain` holds the keys with a BigInt-naming return;
- *  `direct` answers whether a function's callers are all enumerable (not
+ *  `resultOf` is the settled result away from a call site (a wrapper's is unknown, its callers' arguments
+ *  answering for it); `direct` answers whether a function's callers are all enumerable (not
  *  exported, not escaped, not a dispatcher). */
-export function buildResultContracts({ results, funcs, closureCount, closureSets, setBase, membersOf, certain, returns, direct }) {
+export function buildResultContracts({ resultOf, funcs, closureCount, closureSets, setBase, membersOf, certain, returns, direct }) {
   const contracts = new Map()
-  for (const [name, sig] of funcs) contracts.set(name, frozen(results.get(name) ?? K.NONE, bigintLane(results.get(name) ?? K.NONE, false, direct(name), certain.has(name)), sig, false, returns.get(name)?.length === 0))
-  const closureKind = ids => { let k = K.NONE; for (const id of ids) k = join(k, results.get(id) ?? K.NONE); return k }
-  for (let id = 0; id < closureCount; id++) contracts.set(id, frozen(results.get(id) ?? K.NONE, bigintLane(results.get(id) ?? K.NONE, true, false, certain.has(id)), null, true, returns.get(id)?.length === 0))
+  for (const [name, sig] of funcs) {
+    const k = resultOf(name)
+    contracts.set(name, frozen(k, bigintLane(k, false, direct(name), certain.has(name)), sig, false, returns.get(name)?.length === 0))
+  }
+  const closureKind = ids => { let k = K.NONE; for (const id of ids) k = join(k, resultOf(id)); return k }
+  for (let id = 0; id < closureCount; id++) {
+    const k = resultOf(id)
+    contracts.set(id, frozen(k, bigintLane(k, true, false, certain.has(id)), null, true, returns.get(id)?.length === 0))
+  }
   for (let i = 0; i < closureSets.length; i++) {
     const id = setBase + i, members = membersOf(id), k = closureKind(members)
     contracts.set(id, frozen(k, bigintLane(k, true, false, members.some(m => certain.has(m))), null, true, returns.get(id)?.length === 0))

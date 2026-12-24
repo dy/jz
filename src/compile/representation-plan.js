@@ -50,6 +50,7 @@ export {
   REP_EDGE_REJECT,
   REP_EDGE_TAG_BOX,
   JOIN_OPS,
+  RAW_BIGINT,
   STORAGE_READ_METHODS,
   callContractOf,
   valueSource,
@@ -57,7 +58,7 @@ export {
 
 export { solveRepresentationBoundaries } from './representation-plan/boundaries.js'
 
-export { mintRepresentationPlan } from './representation-plan/body-data.js'
+export { memberStorageRep, mintRepresentationPlan } from './representation-plan/body-data.js'
 
 export {
   representationPlanOf,

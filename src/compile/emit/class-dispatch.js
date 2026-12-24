@@ -251,8 +251,10 @@ export function classAccessor(obj, slot, args, rest, held) {
   if (!classes() || !classesWith(slot).length) return undefined
   const prop = slot.endsWith(ACCESSOR_GET) ? slot.slice(0, -ACCESSOR_GET.length) : slot.slice(0, -ACCESSOR_SET.length)
   const node = args.length ? ['=', ['.', obj, prop], args[0]] : ['.', obj, prop]
-  const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => carried(node, ['()', fn, withReceiver(recv, args)]), rest, dispatcherName(slot, 'call'), held)
-  return typeof r === 'string' ? viaDispatcher(node, ['()', r, withReceiver(held ?? obj, args)]) : r
+  // (what an accessor answers is a member's value, a BigInt tagged as any slot's: representation-plan memberStorageRep)
+  const answer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : carried(node, call)
+  const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => answer(['()', fn, withReceiver(recv, args)]), rest, dispatcherName(slot, 'call'), held)
+  return typeof r === 'string' ? emit(['()', r, withReceiver(held ?? obj, args)]) : r
 }
 
 /** `'name' in o` for a class member `name` (a method or an accessor): true of

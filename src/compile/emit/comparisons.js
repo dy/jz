@@ -10,7 +10,7 @@ import { ACCESSOR_GET, T, TYPEOF } from '../../ast.js'
 import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isNullishLit, isPlanRawBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
+  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isNullishLit, isPlanRawBigint, isPresentBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'
@@ -521,14 +521,15 @@ function emitLooseEq(a, b, negate, strict) {
   const subCmp = emitSubstringEqCmp(a, b, negate); if (subCmp) return subCmp
   const tagCmp = emitSlotLiteralEq(a, b, negate, strict); if (tagCmp) return tagCmp
   // A name beside itself is one value, unequal only as a NaN (`x !== x`):
-  // any NaN of a present Number, a numeric NaN of any other carrier.
+  // any NaN of a present Number, a numeric NaN of any other carrier, none of
+  // a BigInt's own bits (a negative one's spell one).
   if (typeof a === 'string' && a === b) {
-    const v = emit(a)
-    if (v.type === 'i32' || v.type === 'i64') return typed(['i32.const', negate ? 0 : 1], 'i32')
+    const v = emit(a), kind = resolveValType(a, valTypeOf, lookupValType)
+    if (v.type === 'i32' || v.type === 'i64' || isPresentBigint(a)) return typed(['i32.const', negate ? 0 : 1], 'i32')
     if (v.type === 'f64') {
       const leaf = Array.isArray(v) && v.length === 2 && (v[0] === 'local.get' || v[0] === 'global.get')
       const t = leaf ? null : temp('self'), get = leaf ? v : ['local.get', `$${t}`]
-      const number = resolveValType(a, valTypeOf, lookupValType) === VAL.NUMBER && !nullableOperand(a)
+      const number = kind === VAL.NUMBER && !nullableOperand(a)
       const nan = number ? ['f64.ne', get, get] : numberNanIR(get), r = negate ? nan : ['i32.eqz', nan]
       return typed(leaf ? r : ['block', ['result', 'i32'], ['local.set', `$${t}`, v], r], 'i32')
     }

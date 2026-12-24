@@ -13,16 +13,17 @@
  */
 
 import print from 'watr/print'
-import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, ptrTypeEq, truthyIR, readI64, isPlanRawBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
+import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPlanRawBigint, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
 import { ssoBitI64Hex, ptrNanHex, encodePtrHi } from '../layout.js'
-import { emit, storedValue, bool, deps, reg } from '../src/bridge.js'
-import { isReassigned, isUndefinedLiteral } from '../src/ast.js'
+import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
+import { isUndefinedLiteral } from '../src/ast.js'
 import { dataPush, dataAlign, dataLen, hexBytes } from '../src/static-data.js'
 import { stringBytes } from '../src/string-data.js'
 import { valTypeOf, censusMaybeUndefined } from '../src/kind.js'
 import { primitiveKind } from '../src/evaluation-effects.js'
 import { VAL } from '../src/reps.js'
-import { K, core, tagOf, isNullable } from '../src/summary/kind.js'
+import { K, core, hasTag, tagOf, isNullable } from '../src/summary/kind.js'
+import { unbounded } from '../src/summary/contract.js'
 import { inc, PTR, LAYOUT, declGlobal, err } from '../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 
@@ -2311,9 +2312,14 @@ export default (ctx) => {
 
   // ToString(arg) for the string-input builtins. A statically-known boolean must
   // render as "true"/"false" (spec step 1: ToString) before parsing — otherwise
-  // its 0/1 carrier bits are fed to the parser as if a string pointer. Other types
+  // its 0/1 carrier bits are fed to the parser as if a string pointer; a BigInt, alone or among
+  // kinds the summary bounds, as its digits. Other types
   // (string already, number/object ToPrimitive) stay out of scope per the runner.
-  const strInputI64 = (x) => valTypeOf(x) === VAL.BOOL ? asI64(bool(x)) : asI64(emit(x))
+  const strInputI64 = (x) => {
+    if (valTypeOf(x) === VAL.BOOL) return asI64(bool(x))
+    const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(x) ?? K.NONE
+    return isPresentBigint(x) || hasTag(k, K.BIGINT) && !unbounded(k) ? toStrI64(x, emit(x)) : asI64(emit(x))
+  }
 
   // Native for EVERY host (formerly host-imported off-wasi): the wasm-side
   // parsers are exact (u64 round-once accumulation / Eisel-Lemire), while a
@@ -2342,9 +2348,7 @@ export default (ctx) => {
   // Boolean(x) → truthiness (non-zero → 1, zero → 0)
   reg('Boolean', ['__is_truthy'], (x) => {
     if (x === undefined) return typed(['f64.const', 0], 'f64')
-    // Via truthyIR so a NUMBER arg gets the NaN-safe f64 test (Boolean(0/0) === false
-    // on every platform); other types fall to __is_truthy inside truthyIR.
-    return typed(['f64.convert_i32_s', truthyIR(emit(x))], 'f64')
+    return typed(['f64.convert_i32_s', toBool(x)], 'f64')
   })
 
   // === Instance method emitters ===
@@ -2451,35 +2455,31 @@ export default (ctx) => {
 
   // BigInt(x): exact Numbers use the integral-number check; other values
   // take ToPrimitive(number), then Boolean, String or BigInt conversion.
+  // A BigInt is itself, its bits.
   ctx.core.emit['BigInt'] = (x) => {
-    // Every BigInt() path can fault: a non-integral Number is a RangeError and
+    if (isPresentBigint(x)) return rawBigInt(fromI64(readI64(x, emit(x))))
+    // Every other path can fault: a non-integral Number is a RangeError and
     // a malformed String is a SyntaxError, both raised via $__jz_err.
     ctx.runtime.throws = true
-    const vt = valTypeOf(x)
-    if (vt === VAL.BIGINT) {
-      if (typeof x === 'bigint' || (typeof x === 'string' && !isReassigned(ctx.func.body, x))) return emit(x)
-      inc('__to_bigint', '__ptr_type')
-      const t = temp('bi')
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${t}`, asF64(emit(x))],
-        ['if', ['result', 'f64'], ['f64.eq', ['local.get', `$${t}`], ['local.get', `$${t}`]],
-          ['then', ['f64.reinterpret_i64', ['i64.trunc_sat_f64_s', ['local.get', `$${t}`]]]],
-          ['else', ['if', ['result', 'f64'],
-            ptrTypeEq(['local.get', `$${t}`], PTR.STRING),
-            ['then', ['call', '$__to_bigint', ['i64.reinterpret_f64', ['local.get', `$${t}`]]]],
-            ['else', ['local.get', `$${t}`]]]]]], 'f64')
-    }
-    if (vt === VAL.NUMBER) {
+    if (valTypeOf(x) === VAL.NUMBER) {
       inc('__num_to_bigint')
       return typed(['call', '$__num_to_bigint', asF64(emit(x))], 'f64')
     }
     inc('__to_bigint')
-    return typed(['call', '$__to_bigint', asI64(emit(x))], 'f64')
+    return typed(['call', '$__to_bigint', asI64(storedValue(x))], 'f64')
+  }
+
+  // ToBigInt of an operand (ES2024 7.1.13), its bits: a Number is refused, as is what is missing.
+  const toBigintI64 = (x) => {
+    if (isPresentBigint(x)) return readI64(x, emit(x))
+    ctx.runtime.throws = true
+    inc('__to_bigint_strict')
+    return typed(['i64.reinterpret_f64', ['call', '$__to_bigint_strict', asI64(storedValue(x))]], 'i64')
   }
 
   // BigInt.asIntN(bits, bigint) — truncate to signed N-bit
   ctx.core.emit['BigInt.asIntN'] = (bits, val) => {
-    const vbits = asI32(emit(bits)), vval = readI64(val, emit(val))
+    const vbits = asI32(emit(bits)), vval = toBigintI64(val)
     // (val << (64 - bits)) >> (64 - bits)  — arithmetic shift for sign extension
     const shift = typed(['i64.sub', ['i64.const', 64], ['i64.extend_i32_s', vbits]], 'i64')
     const t = tempI64('bi')
@@ -2495,7 +2495,7 @@ export default (ctx) => {
   // which also zeroed every bigint *literal* (emit reinterprets `Nn` via
   // BigInt.asUintN(64,·).toString() through this very handler in the self-compile).
   ctx.core.emit['BigInt.asUintN'] = (bits, val) => {
-    const vbits = asI32(emit(bits)), vval = readI64(val, emit(val))
+    const vbits = asI32(emit(bits)), vval = toBigintI64(val)
     const shift = typed(['i64.sub', ['i64.const', 64], ['i64.extend_i32_s', vbits]], 'i64')
     const t = tempI64('bu')
     return typed(['f64.reinterpret_i64', ['block', ['result', 'i64'],

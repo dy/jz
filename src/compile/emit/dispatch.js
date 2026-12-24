@@ -18,7 +18,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
@@ -332,8 +332,10 @@ export function kindTruthyIR(node, ir) {
   if (k == null || k === 0) return null
   const tags = summaryTagsOf(k) & ~SUMMARY_NULL_BITS
   if (tags === 0) return null
-  const once = Array.isArray(ir) && ir[0] === 'local.get' ? null : temp('kt')
-  const get = () => typed(once ? ['local.get', `$${once}`] : ir, 'f64')
+  // (a value kept in a local on its way is read back from it)
+  const kept = Array.isArray(ir) && ir[0] === 'local.tee'
+  const once = Array.isArray(ir) && ir[0] === 'local.get' ? null : kept ? ir[1] : `$${temp('kt')}`
+  const get = () => typed(once ? ['local.get', once] : ir, 'f64')
   // A Boolean rides either carrier: the raw 0/1 (a number by value) or the
   // atom box; a nullish value is a box that is not TRUE.
   // A number, present or not (an element read that may miss), is truthy where it
@@ -350,7 +352,16 @@ export function kindTruthyIR(node, ir) {
       ? ['if', ['result', 'i32'], ['f64.eq', get(), get()], ['then', ['f64.ne', get(), ['f64.const', 0]]], ['else', nonEmpty()]]
     : null
   if (!test) return null
-  return typed(once ? ['block', ['result', 'i32'], ['local.set', `$${once}`, asF64(ir)], test] : test, 'i32')
+  return typed(once ? ['block', ['result', 'i32'], ['local.set', once, asF64(kept ? ir[2] : ir)], test] : test, 'i32')
+}
+
+/** Whether `node`, whose emitted value is `ir`, is truthy, `ir` evaluated once. The raw word of a BigInt is no
+ *  f64 to ask (a negative one spells a NaN): its bits are compared. Any other value by its IR and, where that
+ *  alone asks the generic test, by the summary's kind of `node`. */
+export function truthOf(node, ir) {
+  if (isPresentBigint(node)) return typed(['i64.ne', readI64(node, ir), ['i64.const', 0]], 'i32')
+  const value = materializeDeferredBigint(ir), generic = truthyIR(value)
+  return Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy' ? kindTruthyIR(node, value) ?? generic : generic
 }
 
 /** Coerce an AST node to an i32 boolean, folding && / || at the boolean boundary. */
@@ -440,10 +451,7 @@ export function toBool(node) {
       return typed(['i32.or', la, lb], 'i32')
     return typed(['if', ['result', 'i32'], la, ['then', ['i32.const', 1]], ['else', lb]], 'i32')
   }
-  const emitted = emit(node)
-  const generic = truthyIR(emitted)
-  if (Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy') return kindTruthyIR(node, emitted) ?? generic
-  return generic
+  return truthOf(node, emit(node))
 }
 
 /** Emit a call argument ONCE, choosing emit vs emitIdentitySafe up front — the
@@ -1819,11 +1827,7 @@ export function emitIdentitySafeArms(node) {
         : typed(['if', ['result', 'f64'], cond, ['then', own], ['else', fb]], 'f64')
     }
     const t = temp()
-    const fa = asF64(numberCarrierIR(a, va))
-    const generic = truthyIR(typed(['local.tee', `$${t}`, fa], 'f64'))
-    const teedCond = Array.isArray(generic) && generic[0] === 'call' && generic[1] === '$__is_truthy'
-      ? typed(['block', ['result', 'i32'], ['local.set', `$${t}`, fa], kindTruthyIR(a, typed(['local.get', `$${t}`], 'f64')) ?? typed(['call', '$__is_truthy', ['i64.reinterpret_f64', ['local.get', `$${t}`]]], 'i32')], 'i32')
-      : generic
+    const teedCond = truthOf(a, typed(['local.tee', `$${t}`, asF64(numberCarrierIR(a, va))], 'f64'))
     return op === '&&'
       ? typed(['if', ['result', 'f64'], teedCond, ['then', fb], ['else', ['local.get', `$${t}`]]], 'f64')
       : typed(['if', ['result', 'f64'], teedCond, ['then', ['local.get', `$${t}`]], ['else', fb]], 'f64')

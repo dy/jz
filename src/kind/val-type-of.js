@@ -23,7 +23,7 @@ import { ctx, registerResetHook } from '../ctx.js'
 import { VAL, lookupValType, repOf, mayBeUndefined } from '../reps.js'
 import { intLiteralValue, staticIndexKey, typedCtorRawOf } from '../static.js'
 import {
-  BOOL_OPS, NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS, COMPOUND_NUMERIC_OPS, STRINGISH_KINDS, CONVERTING_KINDS,
+  BOOL_OPS, NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS, STRINGISH_KINDS, CONVERTING_KINDS,
   calleeValType, methodValType, propValType, typedCtorElemValType,
 } from '../kind-traits.js'
 import { summaryTypedCtor, typedStorageCtorFromContext } from '../typed-context.js'
@@ -31,9 +31,9 @@ import { literalTruthiness, nullishArm } from './lattice.js'
 import { censusMaybeUndefinedKind, censusMaybeUndefined } from './dict-census.js'
 import { valOf as summaryVal, contractVal } from '../summary/index.js'
 import { typedIndexKnown, kindInBounds } from '../type/canonical-bounds.js'
-import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, tagOf, tagsOf, paramOf, core, onlyMissing } from '../summary/kind.js'
+import { K, NUMBER, TAGS, NULL_BITS, UNKNOWN, bitOf, hasTag, tagOf, tagsOf, paramOf, core, onlyMissing } from '../summary/kind.js'
 import { shapeOf, jsonConstString, spreadMergeResolves } from './shape.js'
-import { spreadExclusions } from '../ast.js'
+import { COMPOUND_OPS, spreadExclusions } from '../ast.js'
 import { flatSlotRaw } from '../compile/flat-slots.js'
 
 /**
@@ -470,17 +470,14 @@ VT['.'] = (args) => {
 // result is a Number or a BigInt (an element of an array holding both, a
 // parameter both reach): the result is a value of any kind and has no type. The
 // emitter's own test (compile/emit/bigint.js numericByRun), so the two agree.
-// Else a BigInt where an operand is typed one, or where the census below
-// holds (`unary`: of the one operand), and a Number.
+// Else a BigInt where an operand is typed one, or both are where present, and a Number.
 const numericVT = (unary) => (args) => {
   const ta = valTypeOf(args[0]), tb = args[1] != null ? valTypeOf(args[1]) : undefined
   if (ctx.bridge.byRun?.(args[0], args[1], ta, tb) === true) return null
-  const census = unary ? args[1] == null && censusMaybeUndefinedKind(args[0]) === VAL.BIGINT
-    : censusMaybeUndefinedKind(args[0]) === VAL.BIGINT && censusMaybeUndefinedKind(args[1]) === VAL.BIGINT
+  const census = !unary && censusMaybeUndefinedKind(args[0]) === VAL.BIGINT && censusMaybeUndefinedKind(args[1]) === VAL.BIGINT
   return census || ta === VAL.BIGINT || tb === VAL.BIGINT ? VAL.BIGINT : VAL.NUMBER
 }
-// The binary sibling of the unary census below (.work/archive/todo.md
-// §deletion-sweep §14) — generalizes VT['+']'s own both-census-BIGINT branch
+// Both operands' census generalizes VT['+']'s own both-census-BIGINT branch
 // (kept there, unchanged) to the other 8 arithmetic/bitwise ops: emit.js's
 // `bigIntJointDispatch` (see its own doc comment) makes their WASM
 // computation correct for this shape too. Same AND (never OR)
@@ -488,7 +485,7 @@ const numericVT = (unary) => (args) => {
 // operand paired with an unproven/proven-NUMBER other side must NOT
 // upgrade — that combination resolves via `bigIntJointDispatch`'s own
 // runtime branch (may genuinely throw or yield a real Number), never a
-// static BIGINT claim. Excludes `u-` (unary: its own census below).
+// static BIGINT claim. Excludes `u-`, a unary operator.
 for (const op of NUMERIC_BINARY_OPS) if (op !== 'u-') VT[op] = numericVT(false)
 // Member updates preserve BigInt; all other primitive operands become Number.
 // An object may return either numeric kind from its conversion hook.
@@ -510,9 +507,11 @@ VT['++'] = VT['--'] = (args) => {
   }
   return numericUnaryVT(args)
 }
+/** Whether an operand typed a BigInt holds null or undefined too where the program gives it one (what a
+ *  function answers besides): `-v` and `~v` are then a Number or a BigInt by the run. An element past a
+ *  typed array's end is no such value: hashing code pays for none. */
+export const givenNull = (node) => hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(node) ?? K.NONE, K.NULLISH) && !ctx.func.refinements?.get(node)?.notNullish
 // …while `>>>` and unary-plus throw on bigint operands so they always yield Number.
-// Nullable container reads retain their BigInt payload for unary dispatch
-// and strict comparisons; the runtime handles the absent-key arm.
 VT['u-'] = VT['~'] = numericVT(true)
 VT['>>>'] = VT['u+'] = () => VAL.NUMBER
 VT.nan = () => VAL.NUMBER   // parse.js's self-describing `NaN` marker
@@ -642,29 +641,12 @@ VT[','] = (args) => {
 VT['='] = (args) => hasAmbiguousBoolMerge(args[1]) && (typeof args[0] !== 'string' || boolTagged(args[0]))
   ? null : valTypeOf(args[1])
 VT.postfix = (args) => valTypeOf(args[0])
-VT['+='] = (args) => {
-  const ta = typeof args[0] === 'string' ? lookupValType(args[0]) : null
-  const tb = valTypeOf(args[1])
-  if (ta === VAL.STRING || tb === VAL.STRING) return VAL.STRING
-  if (ta === VAL.BIGINT || tb === VAL.BIGINT) return VAL.BIGINT
-  // as for `+`: a side the summary lets be a string or a heap value leaves the sum to the run
-  if (ctx.summary && (ta == null || tb == null)) {
-    const view = ctx.summary.at(ctx.func.current)
-    if (!addsAsNumber(view.kindOfExpr(args[0])) || !addsAsNumber(view.kindOfExpr(args[1]))) return null
-  }
-  return VAL.NUMBER
-}
-const compoundNumericVT = (args) => {
-  const ta = typeof args[0] === 'string' ? lookupValType(args[0]) : null
-  return ta === VAL.BIGINT || valTypeOf(args[1]) === VAL.BIGINT ? VAL.BIGINT : VAL.NUMBER
-}
-for (const op of COMPOUND_NUMERIC_OPS) VT[op] = compoundNumericVT
-// A logical assignment yields the operand it keeps or stores.
-for (const op of ['&&', '||', '??']) VT[op + '='] = VT[op]
+// Any other assignment yields its operator's value: `x += v` what `x + v` does.
+for (const op of [...COMPOUND_OPS.values(), '&&', '||', '??']) VT[op + '='] = VT[op]
 
 VT['('] = args => valTypeOf(args[0])
 
-VT['()'] = (args) => {
+VT['()'] = (args, node) => {
   const callee = args[0]
   // __iter_arr normalizes an iterable to an index-iterable Array: Set→keys,
   // Map→[k,v], while Array/String/TypedArray pass through unchanged. The result
@@ -685,13 +667,13 @@ VT['()'] = (args) => {
   if (callee === '__coll_next' || callee === '__slot_new') return VAL.BOOL
   // a fused Map read types as the read it stands for (compile/emit/fuse-probes.js)
   if (callee === '__slot_get') return valTypeOf(['()', ['.', args[1][1], 'get'], args[1][2]])
-  if ((callee === '__coll_key' || callee === '__coll_val') && ctx.summary) return summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(['()', ...args]))
+  if ((callee === '__coll_key' || callee === '__coll_val') && ctx.summary) return summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(node))
   // Closure-table dispatch `NAME[idx](args)` on a table the lattice scans
   // proved indexed-call-only (dyn-closure-tables.js): the summary's contract of
   // the closure set the table holds, the join of its members' results.
   if (Array.isArray(callee) && callee[0] === '[]' && typeof callee[1] === 'string' && ctx.summary &&
       (ctx.scope.closureTableLatticeCandidates?.has(callee[1]) || ctx.scope.imperativeClosureTableLatticeCandidates?.has(callee[1]))) {
-    const c = ctx.summary.at(ctx.func.current).calleeContract(['()', ...args])
+    const c = ctx.summary.at(ctx.func.current).calleeContract(node)
     const vt = c && contractVal(c)
     if (vt) return vt
   }
@@ -713,6 +695,8 @@ VT['()'] = (args) => {
     } else {
       const vt = calleeValType(callee, args, ctx)
       if (vt != null) return vt
+      // A wrapper (`(g) => g()`) hands back what its argument answers: no contract names it, the call's own kind does.
+      if (ctx.summary) { const vt = summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(node)); if (vt != null) return vt }
     }
   }
   if (Array.isArray(callee) && callee[0] === '.') {
@@ -738,7 +722,7 @@ VT['()'] = (args) => {
     // receiver's class (src/compile/emit/class-dispatch.js), a builtin whose
     // result follows its arguments (`reduce`: its callback's result, not the
     // receiver's element kind), the join of a closure set's returns.
-    if (ctx.summary) { const vt = summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(['()', ...args])); if (vt != null) return vt }
+    if (ctx.summary) { const vt = summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(node)); if (vt != null) return vt }
     // INVARIANT: NO `.get` short-circuit here: mapValueKindOf
     // (kind/dict-census.js) is a censusMaybeUndefinedKind-only helper —
     // VT['()'] must NOT promote a `.get()` read to an exact VT (see
@@ -751,7 +735,7 @@ VT['()'] = (args) => {
   // summary's join of the results of the closures the callee holds, a call of anything else
   // having thrown.
   if (Array.isArray(callee) && callee[0] !== '.' && ctx.summary) {
-    const vt = summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(['()', ...args]))
+    const vt = summaryVal(ctx.summary.at(ctx.func.current).kindOfExpr(node))
     if (vt != null) return vt
   }
   return null

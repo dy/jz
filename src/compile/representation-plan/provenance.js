@@ -224,9 +224,12 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
   const programIndex = programFacts.programIndex
   // A callable's result contract (summary/contract.js) claims a BigInt member
   // when its carrier is the raw or the boxed BigInt one; an unbounded result
-  // with no BigInt-naming return claims nothing.
+  // with no BigInt-naming return claims nothing. A call of a callable whose
+  // contract names no carrier (a wrapper hands back what its argument
+  // answered) is told by the call's own kind.
   const claimsBigint = c => c != null && (c.carrier === CARRIER.RAW_I64 || c.carrier === CARRIER.BOXED)
-  const calleeClaimsBigint = (node, func) => claimsBigint(ctx.summary?.at(func?.sig ?? '').calleeContract(node))
+  const callClaimsBigint = (contract, node, func) => claimsBigint(contract) || contract?.carrier === CARRIER.ANY && summaryMayBigint(node, func)
+  const calleeClaimsBigint = (node, func) => callClaimsBigint(ctx.summary?.at(func?.sig ?? '').calleeContract(node), node, func)
   // The carrier a call's result crosses in: the callee's contract's, which
   // its return edges convert every tail to (open for one naming none).
   const calleeRep = callee => contractRep(programIndex.resultContract(callee)) ?? ANY_BIGINT
@@ -323,14 +326,14 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
         }
         if (BIGINT_TYPED_CTORS.has(node[1])) return false // constructor yields a TYPED pointer, not a BigInt value
         const callee = ctx.funcs.map.get(node[1])
-        if (callee) return claimsBigint(programIndex.resultContract(callee))
+        if (callee) return callClaimsBigint(programIndex.resultContract(callee), node, func)
         // A closure through a name: its contract when the summary names one
         // (as for a member read above), else the summary's kind of the call
         // (a builtin's). Treating an unnamed result as possibly BigInt
         // through `indirectResult` corrupted the kernel's own parser: a
         // materialization defect still to be found.
         const contract = ctx.summary?.at(func?.sig ?? '').calleeContract(node)
-        return contract ? claimsBigint(contract) : summaryMayBigint(node, func)
+        return contract ? callClaimsBigint(contract, node, func) : summaryMayBigint(node, func)
       }
       if (Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
         const method = node[1][2]
@@ -341,13 +344,13 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
         // (`ns.parse(...)`), proven or declined by ProgramIndex; else the
         // callable the summary names (a class method, a closure in a slot).
         const resolved = resolveMemberCallee(node[1])
-        return resolved ? claimsBigint(programIndex.resultContract(resolved)) : calleeClaimsBigint(node, func)
+        return resolved ? callClaimsBigint(programIndex.resultContract(resolved), node, func) : calleeClaimsBigint(node, func)
       }
       // A computed-key dispatch call (`HANDLER[imm](nodes)`): the contract of
       // the closure set the summary names for the table's slot, the join of
       // its members' results. An unnamed callee keeps the indirectResult default.
       const contract = ctx.summary?.at(func?.sig ?? '').calleeContract(node)
-      return contract ? claimsBigint(contract) : indirectResult
+      return contract ? callClaimsBigint(contract, node, func) : indirectResult
     }
     // Arithmetic preserves a BigInt member from a BigInt operand. Object/
     // array/string construction returns a pointer and is not a BigInt value.

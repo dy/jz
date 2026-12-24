@@ -17,6 +17,7 @@ import {
 import { boundaryDataOf, ensureBoundary } from './boundaries.js'
 import { deriveLocalProvenance } from './provenance.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
+import { flatSlotOf, flatSlotRaw } from '../flat-slots.js'
 
 
 const NON_BIGINT_OPS = new Set([
@@ -39,10 +40,14 @@ const rawSchemaRead = (ctx, node) => {
 // The carrier a member slot holds: a typed element or a raw schema slot is
 // raw; every other element/property slot is tagged (module/array.js and
 // collection.js taggedStoredValue, emit-assign.js storedValue). A write's
-// own value is the stored carrier.
-export const memberStorageRep = (ctx, member) =>
-  (member[0] === '[]' && valTypeOf(member[1]) === VAL.TYPED && isPresentNumber(ctx, member[2]) &&
-    plannedTypedStorageCtor(ctx, member[1]) != null) || rawSchemaRead(ctx, member) ? RAW_BIGINT : BOXED_BIGINT
+// own value is the stored carrier. A literal dissolved into locals owns its
+// slots', whatever others of its layout hold (compile/flat-slots.js).
+export const memberStorageRep = (ctx, member) => {
+  const flat = flatSlotOf(member)
+  return (flat ? flatSlotRaw(flat.name, flat.key)
+    : (member[0] === '[]' && valTypeOf(member[1]) === VAL.TYPED && isPresentNumber(ctx, member[2]) &&
+      plannedTypedStorageCtor(ctx, member[1]) != null) || rawSchemaRead(ctx, member)) ? RAW_BIGINT : BOXED_BIGINT
+}
 
 const directCallBoundary = (ctx, name) => {
   const func = ctx.funcs.map.get(name)
@@ -309,20 +314,20 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
   nodeSemantic.clear()
 
   // The carrier a call the plan names no direct callee for crosses in: a
-  // closure's or closure set's contract (every closure result crosses its
-  // any slot boxed; a contract naming no carrier is open), a builtin's is
+  // closure's or closure set's contract, a builtin's is
   // raw (`BigInt(s)`: isBigintOrigin decides first; a typed array method
   // stays in the element domain, `.typed:reduce` normalizing its callback's
   // result), and a callee the summary cannot name (a parameter, a slot of an
-  // unknown shape, a dynamic method) returns through the closure ABI's any
-  // slot: a possible BigInt crosses it boxed, and the caller reads a box,
-  // never raw bits (`value | rhs()`, rhs a closure returning 4n).
+  // unknown shape, a dynamic method), or whose contract names no carrier (a
+  // wrapper hands back what its argument answered), returns through the closure
+  // ABI's any slot: a possible BigInt crosses it boxed, and the caller reads a
+  // box, never raw bits (`value | rhs()`, rhs a closure returning 4n).
   const typedReceiver = recv => valTypeOf(recv) === VAL.TYPED || summary?.valOfExpr(recv) === VAL.TYPED
   const callRep = node => {
     if (node[0] !== '()') return null
     if (typeof node[1] === 'string' && ctx.core.emit[node[1]] && !ctx.funcs.map.get(node[1])?.body) return null
-    const contract = summary?.calleeContract(node)
-    if (contract) return contractRep(contract)
+    const contract = summary?.calleeContract(node), named = contract && contractRep(contract)
+    if (named != null) return named
     if (!canBeBigint(semanticOf(node))) return null
     // An optional call (`recv?.reduce(…)`) joins its result with undefined:
     // the chain's lowering boxes a raw BigInt inside the successful arm

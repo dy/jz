@@ -11,14 +11,16 @@
  * @module ir/bigint
  */
 
-import { isPresentNumber } from '../kind.js'
+import { censusMaybeUndefined, isPresentNumber } from '../kind.js'
 import { ctx, err, inc, PTR } from '../ctx.js'
 import { VAL } from '../reps.js'
 import { valTypeOf } from '../kind.js'
-import { BIGINT_REP_BOXED, BIGINT_REP_CLOSED, BIGINT_REP_RAW, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX, REP_EDGE_UNBOX, STORAGE_READ_METHODS, callContractOf, representationActiveMaterializedRep, representationGlobalMayBox, representationProvesBigint, valueSource } from '../compile/representation-plan.js'
+import { BIGINT_REP_BOXED, BIGINT_REP_CLOSED, BIGINT_REP_RAW, REP_EDGE_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX, REP_EDGE_UNBOX, STORAGE_READ_METHODS, RAW_BIGINT, callContractOf, memberStorageRep, representationActiveMaterializedRep, representationGlobalMayBox, representationProvesBigint, valueSource } from '../compile/representation-plan.js'
 import { CARRIER } from '../summary/contract.js'
+import { K, hasTag } from '../summary/kind.js'
 import { typed } from './tag.js'
 import { temp, tempI32, blockTyped } from './locals.js'
+import { staticPropertyKey } from '../static.js'
 import { mkPtrIR, ptrOffsetIR } from './pointers.js'
 import { asF64, asI64, fromI64 } from './numeric.js'
 import { flatSlotOf, flatSlotRaw } from '../compile/flat-slots.js'
@@ -160,8 +162,11 @@ export function applyBigintRepresentationAction(ir, node, action) {
   // producer that planned representation is its tagged alternate, not the raw
   // hot-path IR returned to immediate consumers such as strict comparison.
   if (ir && typeof ir.bigintBox === 'function' &&
-      (action === REP_EDGE_KEEP || action === REP_EDGE_BOX || action === REP_EDGE_TAG_BOX || isPlanTaggedBigint(node)))
-    return materializeDeferredBigint(ir)
+      (action === REP_EDGE_KEEP || action === REP_EDGE_BOX || action === REP_EDGE_TAG_BOX || isPlanTaggedBigint(node))) {
+    const box = materializeDeferredBigint(ir)
+    // (a binding of raw bits takes the producer's own, and unboxes one that makes none, bigIntUnary's by the run)
+    return action !== REP_EDGE_UNBOX ? box : box !== ir ? ir : fromI64(maybeUnboxBigInt(asF64(ir)))
+  }
   // The edge acts on a BigInt the kind proves, on a carrier the plan itself
   // materialized (edgeMaterializable's ready-producer admission: a join of
   // `typeof v === 'bigint' ? v : BigInt(v)` has no valTypeOf kind, yet its
@@ -171,7 +176,7 @@ export function applyBigintRepresentationAction(ir, node, action) {
   // names one, returned by a function with the other carrier).
   if (ir?.bigintRaw !== true && valTypeOf(node) !== VAL.BIGINT && !isPlanTaggedBigint(node) && !isPlanRawBigint(node) &&
       !representationProvesBigint(ctx, node)) return ir
-  if (action === REP_EDGE_BOX) return boxBigInt(asI64(ir))
+  if (action === REP_EDGE_BOX) return boxBigInt(readI64(node, ir))
   if (action === REP_EDGE_TAG_BOX) return tagBoxBigInt(asF64(ir))
   if (action === REP_EDGE_UNBOX) return fromI64(maybeUnboxBigInt(asF64(ir)))
   return ir
@@ -266,7 +271,9 @@ export function isBigIntBox(f64expr, t = null) {
 export const isSchemaSlotBigintPossible = (node) =>
   Array.isArray(node) && node[0] === '.' && typeof node[2] === 'string' &&
   (typeof node[1] === 'string'
-    ? ctx.schema.slotBigintBoxedAt?.(node[1], node[2]) === true && ctx.schema.slotBigintProvenAt?.(node[1], node[2]) !== true
+    // (a literal dissolved into locals owns its slots' carrier, whatever others of its layout hold)
+    ? flatSlotOf(node) !== null ? isTaggedFlatRead(node)
+      : ctx.schema.slotBigintBoxedAt?.(node[1], node[2]) === true && ctx.schema.slotBigintProvenAt?.(node[1], node[2]) !== true
     // (a receiver that is no name, of several layouts the summary lists: a choice of literals, an inlined argument)
     : ctx.schema.slotBigintBoxedIn?.(node[1], node[2]) === true)
 
@@ -286,13 +293,17 @@ export const isPlanTaggedBigint = node =>
 export const isPlanRawBigint = node =>
   representationActiveMaterializedRep(ctx, node) === (BIGINT_REP_RAW | BIGINT_REP_CLOSED)
 
+/** A BigInt for certain: of that type and never missing, or one whose raw bits the plan holds. Its bits
+ *  (readI64) say all of it; they are no f64 to compare or test (a negative one's spell a NaN). */
+export const isPresentBigint = node => valTypeOf(node) === VAL.BIGINT && !censusMaybeUndefined(node) &&
+  !ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) || isPlanRawBigint(node)
+
 /** Shared proof gate for consumers that need to distinguish a tagged BigInt
  *  carrier from the raw-i64 path before calling readI64. */
 const isBoxedStorageMethodRead = node => {
   if (!Array.isArray(node) || node[0] !== '()' || !Array.isArray(node[1]) ||
       (node[1][0] !== '.' && node[1][0] !== '?.')) return false
-  const result = valTypeOf(node) ?? ctx.summary?.at(ctx.func.current)?.valOfExpr(node)
-  if (result !== VAL.BIGINT) return false
+  if (valTypeOf(node) !== VAL.BIGINT && !hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(node) ?? 0, K.BIGINT)) return false
   const receiver = node[1][1], method = node[1][2], recv = valTypeOf(receiver)
   if (recv === VAL.TYPED) return STORAGE_READ_METHODS.has(method)
   if (recv === VAL.ARRAY || recv === VAL.MAP || recv === VAL.HASH) return true
@@ -332,18 +343,35 @@ export const isTaggedElemRead = node => {
   const slot = flatSlotOf(node)
   if (slot) return !flatSlotRaw(slot.name, slot.key)
   const recv = valTypeOf(node[1])
-  return recv === VAL.TYPED ? !isPresentNumber(ctx, node[2]) : recv !== VAL.OBJECT
+  return recv === VAL.TYPED ? !isPresentNumber(ctx, node[2]) : recv !== VAL.OBJECT || staticPropertyKey(node[2]) == null
 }
+
+/** A member an accessor answers for: what its getter returns, or what was handed to its setter, tagged as
+ *  every slot's value is but a raw one's (representation-plan memberStorageRep). */
+const isTaggedAccess = node => Array.isArray(node) && node[0] === '.' && ctx.transform.accessorNames?.has(node[2]) === true &&
+  memberStorageRep(ctx, node) !== RAW_BIGINT
+
+/** A name of several kinds that a test proves a BigInt (`typeof v === 'bigint'`): the box every slot of several
+ *  kinds holds one in, or the raw bits where the plan settled no carrier for it. */
+const isGuardedBigint = name => ctx.func.refinements?.get(name)?.val === VAL.BIGINT && !isPlanRawBigint(name) &&
+  ctx.summary?.at(ctx.func.current).valOf(name) !== VAL.BIGINT
 
 /** A module binding a write may have stored a box in (representationGlobalMayBox). */
 const isBoxedGlobal = name => ctx.scope.globals.has(name) && representationGlobalMayBox(ctx, name)
 
-export const readI64MayUnbox = node => {
+/** A value whose BigInt is in a box by where it is read from: a slot, a call's result, an accessor's
+ *  answer. Told by the node's own shape, so before the body's plan is built as after. */
+export const isTaggedRead = node => {
   // Groups, sequences and assignments forward the final value's storage or call carrier.
   node = valueSource(node)
-  return (typeof node === 'string' && (isTaggedLocal(node) || isBoxedGlobal(node))) ||
-    isPlanTaggedBigint(node) || isSchemaSlotBigintPossible(node) || isBoxedStorageMethodRead(node) ||
-    isTaggedElemRead(node) || isTaggedFlatRead(node) || isTaggedCallResult(node)
+  return isSchemaSlotBigintPossible(node) || isBoxedStorageMethodRead(node) || isTaggedElemRead(node) ||
+    isTaggedFlatRead(node) || isTaggedCallResult(node) || isTaggedAccess(node)
+}
+
+export const readI64MayUnbox = node => {
+  if (isTaggedRead(node)) return true
+  node = valueSource(node)
+  return (typeof node === 'string' && (isTaggedLocal(node) || isBoxedGlobal(node) || isGuardedBigint(node))) || isPlanTaggedBigint(node)
 }
 
 export function readI64(node, emitted) {

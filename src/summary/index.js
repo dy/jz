@@ -196,10 +196,10 @@ export function summarize(ast, options) {
 function publish({ facts, unnamedLayouts, contract }) {
   const published = summaryQueries(facts)
   published.unnamedLayouts = unnamedLayouts
-  const { keys, funcs, closureCount, certain, returns, exportedNames, dispatcher } = contract
+  const { funcs, closureCount, certain, returns, exportedNames, dispatcher } = contract
   const { closureSets, closureSetIds, escaped } = facts
   facts.contracts = buildResultContracts({
-    results: new Map(keys.map(key => [key, published.resultOf(key)])), funcs, closureCount, closureSets, setBase: SET_BASE,
+    resultOf: published.resultOf, funcs, closureCount, closureSets, setBase: SET_BASE,
     membersOf: id => id >= SET_BASE ? closureSets[id - SET_BASE] : [id], certain, returns,
     direct: name => !exportedNames.has(name) && !escaped.has(name) && !closureSetIds.has(name) && !dispatcher.has(name),
   })
@@ -7788,6 +7788,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // Data alone, nothing of the solver: `publish` builds the readers over it.
   return {
     facts: queryFacts, unnamedLayouts: [...unnamed.values()],
-    contract: { keys: [...results.keys()], funcs: funcs.map(f => [f.name, f.sig]), closureCount: closureBodies.length, certain, returns, exportedNames, dispatcher },
+    contract: { funcs: funcs.map(f => [f.name, f.sig]), closureCount: closureBodies.length, certain, returns, exportedNames, dispatcher },
   }
 }

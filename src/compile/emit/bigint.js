@@ -9,9 +9,9 @@ import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { isReassigned } from '../../ast.js'
 import { ctx, err, inc } from '../../ctx.js'
 import {
-  asF64, asI64, boxBigInt, coerceNullishToNum, deferBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
+  asF64, asI64, boxBigInt, coerceNullishToNum, deferBigintBox, fromI64, rawBigInt, isBigIntBox, isPlanTaggedBigint, isSchemaSlotBigintPossible, isTaggedElemRead, isNullish, isUndef, materializeDeferredBigint, maybeUnboxBigInt, objectToPrimitive, readI64, isTaggedRead, temp, tempI32, tempI64, throwCodeIR, toNumF64, typed,
 } from '../../ir.js'
-import { censusMaybeUndefined, censusMaybeUndefinedKind, valTypeOf } from '../../kind.js'
+import { censusMaybeUndefined, censusMaybeUndefinedKind, givenNull, valTypeOf } from '../../kind.js'
 import { VAL } from '../../reps.js'
 import { K, core, hasTag, tagOf, tagsOf, bitOf, NULL_BITS } from '../../summary/kind.js'
 import {
@@ -141,7 +141,9 @@ function bigIntDomain(node, own) {
   if (summaryTag !== K.NUMBER && (representationBodyBuilt(ctx) && isPlanTaggedBigint(node) ||
       // (the read's shape first: its receiver's type is a walk down a chain for any other node)
       isTaggedElemRead(node) && (valTypeOf(node[1]) === VAL.TYPED || valTypeOf(node[1]) === VAL.ARRAY) ||
-      ((summaryOnlyNumberBigint || hostField) && isSchemaSlotBigintPossible(node)))) return 'tagged'
+      ((summaryOnlyNumberBigint || hostField) && isSchemaSlotBigintPossible(node)) ||
+      // (what a call, an accessor or a slot of several layouts hands over: a BigInt among kinds the summary bounds, in a box)
+      summaryBigint && !summaryExactBigint && !unbounded(summaryKind) && isTaggedRead(node))) return 'tagged'
   if ((vt === VAL.BIGINT || summaryExactBigint) &&
       (censusMaybeUndefinedKind(node) === VAL.BIGINT || view?.mayBeNullishExpr(node))) return 'census'
   if (vt === VAL.BIGINT || summaryExactBigint) return 'bigint'
@@ -177,16 +179,16 @@ function bigIntDomain(node, own) {
 
 const settles = dom => dom === 'bigint' || dom === 'number'
 /** Whether an operator's result is a Number or a BigInt by the run: the emitter
- *  forks on its operands' flags (bigIntUnary's tagged arm, bigIntJointDispatch)
+ *  forks on its operands' flags (bigIntUnary, bigIntJointDispatch)
  *  and no operand settles the domain. Such a result is a value of any kind, its
  *  BigInt a box, and has no type: the type table asks here (ctx.bridge.byRun,
  *  kind/val-type-of.js) with the operands' types, which it has. One operand is a
  *  unary operator's. An operand typed a BigInt settles it whatever its carrier:
  *  an element of an array of BigInts is a box (the tagged domain) and a BigInt
- *  for certain. */
+ *  for certain, but a unary operator's that the program gives null too (givenNull). */
 export const numericByRun = (a, b, ta, tb) => {
   const domA = bigIntDomain(a, ta)
-  if (b == null) return domA === 'tagged' && ta !== VAL.BIGINT
+  if (b == null) return (domA === 'tagged' || domA === 'census') && (ta !== VAL.BIGINT || givenNull(a))
   if (ta === VAL.BIGINT || tb === VAL.BIGINT || settles(domA)) return false
   const domB = bigIntDomain(b, tb)
   return !settles(domB) && domainsCanMix(domA, domB, true)
@@ -484,86 +486,28 @@ export function bigIntOperand(node) {
     bits], 'i64')
 }
 
-// Unary twin of bigIntOperand above — same runtime
-// censusMaybeUndefinedKind + UNDEF_NAN guard on a maybeUndefined-BIGINT
-// operand, but RESOLVES TO A VALUE instead of throwing. ES2024 13.5.6
-// UnaryMinus / 13.5.9 BitwiseNOT: both ToNumeric a SINGLE operand — undefined's
-// ToNumeric is the Number NaN (step: ToPrimitive(undefined)=undefined, not
-// BigInt → ToNumber(undefined)=NaN) — with no second operand to type-mismatch
-// against, so there is no step 6 "Type(lnum) is not Type(rnum)" comparison to
-// throw on; the real value is just NaN (unary '-') or ToInt32(NaN)'s bitwise
-// complement, -1 (unary '~') — a genuine NUMBER, never a BigInt. Both call
-// sites (emitNeg, '~') already carry every emitted BIGINT value in an f64-
-// typed carrier via `fromI64` (BigInt has no NaN-boxed self-description of
-// its own — see fromI64/asI64 — so the caller's static VAL.BIGINT belief is
-// what selects this whole branch to begin with), so substituting a genuine
-// f64 NUMBER NaN/-1.0 bit pattern into that SAME f64 slot is representation-
-// compatible with every existing consumer — no dual-type ABI problem, unlike
-// a hypothetical fix at the bigintMixReject binary sites (that KNOWN NARROWER
-// GAP stays out of scope, this is a different, simpler case). `mkI64` builds
-// the genuine-BIGINT i64 IR from the operand's already-read bits (an IR
-// array, not a full node — reused verbatim in both branches so the two paths
-// can only ever differ in the runtime i32 select, never in what i64 op they
-// compute); `undefF64` is the literal f64 IR substituted when the operand IS
-// the sentinel. Non-maybeUndefined operand (present-key/local BIGINT, the
-// overwhelming common case) takes `mkI64` directly through the untouched
-// `fromI64` path — byte-identical to before (same structural pin as
-// bigIntOperand's own non-maybeUndefined fast path).
-// `box` (funded-deletion item 4, .work/archive/todo.md WALL 2026-08-22): true when
-// RepresentationPlan proved the OUTER node's target BOXED_BIGINT (a real
-// present-key BigInt result crossing a tagged consumer — an export return,
-// chiefly). undefined/false is the untouched, byte-identical default: the
-// "real bigint" branch stays the raw f64.reinterpret_i64 carrier, unboxed —
-// correct for every INTERNAL (non-covered) consumer, which already knows
-// how to read that carrier via readI64/asI64. When boxing, the `select` form
-// is UNSOUND to keep: select eagerly evaluates BOTH operands (no lazy
-// branching), so boxBigInt's own $__alloc call would run on every call —
-// even the UNDEF_NAN (absent) case, allocating and immediately discarding a
-// box on every miss (the exact "double-eval hazard"/wasted-alloc class the
-// '?:' handler's own doc comment already flags for this identical select-
-// vs-if tradeoff) — so boxing switches to the `if`/`else` control-flow form
-// instead, matching that established discipline.
+/** `-x`, `~x` and `~~x` of an operand with a BigInt arm (ECMA-262 13.5.5 and 13.5.6: ToNumeric of the
+ *  one operand, so nothing to mix and nothing to throw). `mkI64` makes the BigInt's result of its bits,
+ *  `mkNumber` a Number's of the operand converted: a missing one is NaN, null 0. An operand that is a
+ *  BigInt for certain takes `mkI64` alone. One of no type is a Number or a BigInt by the run, and so is the
+ *  result (numericByRun): a value of any kind, its BigInt a box, and marked so, an edge of the plan that
+ *  boxes taking it as it is (ir/bigint.js applyBigintRepresentationAction). One typed a BigInt gives a
+ *  BigInt, raw, but where the plan has the result boxed (`box`). */
 export function bigIntUnary(node, mkI64, mkNumber, box) {
-  const undefF64 = mkNumber(typed(['f64.const', 'nan'], 'f64'))
-  if (bigIntDomain(node) === 'tagged') {
-    const t = temp('unaryBig'), get = typed(['local.get', `$${t}`], 'f64')
-    const raw = mkI64(maybeUnboxBigInt(get))
-    // An operand of no type: a Number or a BigInt by the run (numericByRun), a value of any kind,
-    // its BigInt a box, and marked so: an edge of the plan that boxes takes it as it is
-    // (ir/bigint.js applyBigintRepresentationAction). One typed a BigInt gives a BigInt, raw.
-    const byRun = valTypeOf(node) !== VAL.BIGINT
-    const out = typed(['block', ['result', 'f64'],
-      ['local.set', `$${t}`, asF64(materializeDeferredBigint(emit(node)))],
-      ['if', ['result', 'f64'], isBigIntBox(get, t),
-        ['then', box || byRun ? boxBigInt(raw) : rawBigInt(fromI64(raw))],
-        // This arm has already excluded BigInt. The operand's coarse static
-        // kind must not turn its Number result into a BigInt conversion error.
-        ['else', mkNumber(toNumF64(null, coerceNullishToNum(get)))]]], 'f64')
-    return byRun ? deferBigintBox(out, () => out) : out
-  }
-  const emitted = emit(node)
-  const deferred = emitted && typeof emitted.bigintBox === 'function'
-  const maybeAbsent = deferred || censusMaybeUndefinedKind(node) === VAL.BIGINT ||
-    ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) === true
-  if (!maybeAbsent) return rawBigInt(fromI64(mkI64(readI64(node, emitted))))
-  const t = temp('unaryBigU')
-  // Same CARRIER_BOX gap as bigIntOperand's own throw-check branch above,
-  // narrower consequence (a wrong VALUE, not a wrong-address dereference —
-  // this arm is discarded via `select`/`if` whenever `$t` really is
-  // UNDEF_NAN, so running `maybeUnboxBigInt` unconditionally here is sound:
-  // UNDEF_NAN's own ATOM tag never matches PTR.BIGINT, so it falls to the
-  // same plain reinterpret this arm always ran, and its result is discarded
-  // regardless). Off-flag: byte-identical to the prior plain reinterpret.
-  const bits = maybeUnboxBigInt(['local.get', `$${t}`])
-  const setup = ['local.set', `$${t}`, asF64(materializeDeferredBigint(emitted))]
-  const cond = isUndef(['local.get', `$${t}`])
-  if (!box)
-    return typed(['block', ['result', 'f64'], setup,
-      ['select', undefF64, ['f64.reinterpret_i64', mkI64(bits)], cond]], 'f64')
-  return typed(['block', ['result', 'f64'], setup,
-    ['if', ['result', 'f64'], cond,
-      ['then', undefF64],
-      ['else', boxBigInt(mkI64(bits))]]], 'f64')
+  const tagged = bigIntDomain(node) === 'tagged', emitted = emit(node)
+  if (!tagged && typeof emitted?.bigintBox !== 'function' && censusMaybeUndefinedKind(node) !== VAL.BIGINT &&
+    ctx.summary?.at(ctx.func.current)?.mayBeNullishExpr(node) !== true) return rawBigInt(fromI64(mkI64(readI64(node, emitted))))
+  const t = temp('unaryBig'), get = typed(['local.get', `$${t}`], 'f64'), byRun = numericByRun(node, null, valTypeOf(node))
+  const held = ['local.set', `$${t}`, asF64(materializeDeferredBigint(emitted))], bits = mkI64(maybeUnboxBigInt(get))
+  // (typed a BigInt and missing all the same, an element past a typed array's end: no arm to run apart)
+  if (!tagged && !byRun && !box)
+    return typed(['block', ['result', 'f64'], held, ['select', mkNumber(typed(['f64.const', 'nan'], 'f64')), ['f64.reinterpret_i64', bits], isUndef(get)]], 'f64')
+  const out = typed(['block', ['result', 'f64'], held,
+    ['if', ['result', 'f64'], tagged ? isBigIntBox(get, t) : ['i32.eqz', isNullish(get)],
+      ['then', box || byRun ? boxBigInt(bits) : rawBigInt(fromI64(bits))],
+      // (no BigInt here: the operand's kind must not make its Number a conversion error)
+      ['else', mkNumber(toNumF64(null, coerceNullishToNum(get)))]]], 'f64')
+  return byRun ? deferBigintBox(out, () => out) : out
 }
 
 // JS division/remainder by zero throw a catchable RangeError, not a wasm trap

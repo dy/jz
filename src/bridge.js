@@ -20,6 +20,7 @@ export { emitter } from './ctx.js'
 
 export const emit = (...a) => ctx.bridge.emit(...a)
 export const emitReference = (...a) => ctx.bridge.emitReference(...a)
+export const toBool = (...a) => ctx.bridge.toBool(...a)
 // A statement, or a block of them, its value dropped (an inlined callback's body, module/array/callback.js).
 export const emitVoid = (...a) => ctx.bridge.emitVoid(...a)
 // Identity-safe re-emission of an ambiguous BOOL-merge node (kind.js
@@ -88,10 +89,12 @@ export const storedFieldValue = (node, sid, prop, boxed = ctx.schema.slotBigintB
   // host's decoder reads a slot as it lies, so a layout the host sees takes the wide carrier.
   if (!host && ctx.summary?.fieldKind(sid, prop) === NUMBER) return storedValueNarrow(node)
   if (host) boxed = true
-  if (sid != null && !boxed && valTypeOf(node) === VAL.BIGINT) {
+  // (a raw slot, one of BigInts alone, takes the payload whatever carrier its value comes in)
+  if (sid != null && !boxed && (valTypeOf(node) === VAL.BIGINT || ctx.schema.slotVTBySid(sid, prop) === VAL.BIGINT)) {
     let slots = ctx.schema.slotRawBigint.get(sid)
     if (!slots) ctx.schema.slotRawBigint.set(sid, slots = new Set())
     slots.add(ctx.schema.list[sid].indexOf(prop))
+    return typed(['f64.reinterpret_i64', readI64(node, emit(node))], 'f64')
   }
   return asF64(numberCarrierIR(node, (boxed ? storedValue : storedValueNarrow)(node)))
 }

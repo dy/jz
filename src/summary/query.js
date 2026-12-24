@@ -547,7 +547,13 @@ export function summaryQueries(facts, internal = false) {
       const compound = COMPOUND_OPS.get(op)
       if (compound) return compound === '+' ? plus(kindOfExpr(n[1]), kindOfExpr(n[2])) : arith(compound, kindOfExpr(n[1]), kindOfExpr(n[2]))
       if (op === '?' || op === '?:') return merge(kindOfExpr(n[2]), kindOfExpr(n[3]))
-      if (logical) return merge(selectedExpr(n[1], mask & logical), selectedExpr(n[2], mask))
+      if (logical) {
+        // The right side where the left one lets it run, as the solver's walk takes it: told by the left's
+        // kind where the left is no such choice itself (a chain of them would be walked twice a level).
+        const own = !Array.isArray(n[1]) || !logicalMask(n[1][0]), k = own ? kindOfExpr(n[1]) : ANY
+        const left = own ? selectKind(k, mask & logical) : selectedExpr(n[1], mask & logical)
+        return own && selectKind(k, 7 ^ logical) === K.NONE ? left : merge(left, selectedExpr(n[2], mask))
+      }
       if (op === ',') return kindOfExpr(n[n.length - 1])
       if (op === 'postfix') return kindOfExpr(n[1])
       if (op === '+') return plus(kindOfExpr(n[1]), kindOfExpr(n[2]))
@@ -645,6 +651,7 @@ export function summaryQueries(facts, internal = false) {
         else if (t === K.ARRAY && paramOf(r) !== UNKNOWN && ARRAY_CALLBACK_RESULT.has(name)) result = ARRAY_CALLBACK_RESULT.get(name)(r, cells.get(n))
         // (`fill` returns its receiver: the solver's rule, summary/index.js. A reader of the call reads that array.)
         else if (t === K.ARRAY && name === 'fill') result = r
+        else if (t === K.ARRAY && (name === 'pop' || name === 'shift' || name === 'at')) result = orAbsent(elemOf(r))
         else if (t === K.STRING && name === 'at') result = orAbsent(STRING)
         else if (t === K.STRING && name === 'codePointAt') result = orAbsent(NUMBER)
         else result = builtinMethodResult(r, name)

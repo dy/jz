@@ -44,7 +44,7 @@
  * @module emit
  */
 
-import { emit, emitReference, emitVoid, emitIdentitySafe, emitBoolStr, emitIndex } from './emit/dispatch.js'
+import { emit, emitReference, emitVoid, toBool, emitIdentitySafe, emitBoolStr, emitIndex } from './emit/dispatch.js'
 import { buildArrayWithSpreads } from './emit/call-args.js'
 import { numericByRun, joinsBigint } from './emit/bigint.js'
 
@@ -54,5 +54,5 @@ export { emitter } from './emit/index.js'
 
 // Both compiler hosts bind the same bridge after module initialization.
 export function emissionHooks() {
-  return { emit, emitReference, emitVoid, bool: emitBoolStr, idx: emitIndex, spread: buildArrayWithSpreads, emitIdentitySafe, byRun: numericByRun, joinsBigint }
+  return { emit, emitReference, emitVoid, toBool, bool: emitBoolStr, idx: emitIndex, spread: buildArrayWithSpreads, emitIdentitySafe, byRun: numericByRun, joinsBigint }
 }

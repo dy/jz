@@ -2968,13 +2968,15 @@ export default (ctx) => {
     return layouts.filter(sid => ctx.schema.list[sid]?.includes(getter)
       || (brand => brand != null && classes?.get(brand)?.methods.has(getter))(ctx.schema.brandOf?.(sid))).length
   }
+  // (a member's value, a BigInt tagged as any slot's: representation-plan memberStorageRep)
+  const getterAnswer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : emit(call)
   const slotAccessorRead = (obj, getter, prop) => {
     // a schema carrying the slot resolves statically, a binding whose object
     // literal's accessor a `delete` may have removed dynamically (collection.js __view_find)
     if ((typeof obj === 'string' && ctx.schema.idOf(obj) != null && ctx.schema.slotOf(obj, getter) >= 0
           && !(ctx.types.anyDelete && ctx.transform.literalAccessorNames?.has(prop)))
         || (Array.isArray(obj) && ctx.schema.list[literalSid(obj)]?.includes(getter)))
-      return emit(['()', ['.', obj, getter]])
+      return getterAnswer(['()', ['.', obj, getter]])
     // a literal without the slot cannot have gained one, nor can a schema
     // unless a derived class installs the slot dynamically, nor a
     // scalar-replaced literal; anything else probes
