@@ -27,7 +27,7 @@ import { isPresentNumber, valTypeOf, shapeOf } from '../kind.js'
 import { K, NUMBER, kindOfVal, bitOf as summaryBitOf, tagOf as summaryTagOf, tagsOf as summaryTagsOf, NULL_BITS as SUMMARY_NULL_BITS } from '../summary/kind.js'
 import { errorCodeLiteral, ERR } from '../../err-codes.js'
 import { unbounded } from '../summary/contract.js'
-import { VAL, lookupValType, repOf, builderCapacity } from '../reps.js'
+import { VAL, lookupValType, repOf, builderCapacity, keptLen } from '../reps.js'
 import {
   typed, asF64, asI32, asI64, keyIndex, temp, tempI32, tempI64, withTemp, block64,
   ptrOffsetIR, fwdOffsetIR, ptrTypeEq, boxedAddr, writeVar, isGlobal, isBoundName, isLiteralStr,
@@ -827,14 +827,14 @@ function emitElementStore(arr, idx, val, node) {
   // 3. A literal index inside a receiver of fixed length → the cell's own store.
   const litIndex = arrIndex ?? (Array.isArray(idx) && idx[0] == null && Number.isInteger(idx[1]) && idx[1] >= 0 ? idx[1] : null)
   if (litIndex != null) {
-    if (litIndex < view?.fixedLenOfExpr(arr)) return storeFixedElement(arr, litIndex, valueExpr, view.mayBeNullishExpr(arr))
+    if (litIndex < (keptLen(arr) ?? -1)) return storeFixedElement(arr, litIndex, valueExpr, view.mayBeNullishExpr(arr))
   } else if (numericKey && typeof arr === 'string') {
-    // 3a. An index the range solver holds inside the fixed length (a callee's
-    //     `out[offset + stride]` once its arguments' constants flow in): the
+    // 3a. An index held inside the length the array keeps, by the loop around it or by the range
+    //     solver (a callee's `out[offset + stride]` once its arguments' constants flow in): the
     //     cell's own store at the computed offset, no length test.
-    const len = view?.fixedLenOfExpr(arr)
+    const len = keptLen(arr)
     // (or one the summary's walk holds there: a parameter whose every argument is an integer of the length, query.js presentArrayStore)
-    if (len > 0) { const r = intExprRange(idx); if (r && r[0] >= 0 && r[1] < len || node != null && view.presentArrayStore(node)) return storeFixedElement(arr, asI32(emit(idx)), valueExpr, view.mayBeNullishExpr(arr)) }
+    if (len > 0) { const r = intExprRange(idx); if (boundedArray || r && r[0] >= 0 && r[1] < len || node != null && view.presentArrayStore(node)) return storeFixedElement(arr, asI32(emit(idx)), valueExpr, view.mayBeNullishExpr(arr)) }
   }
   // 3c. The store that fills an array its function builds (summary arrayFill), in the room its literal reserved.
   if (numericKey && typeof arr === 'string' && node != null && view?.arrayFill(node) && builderCapacity(arr) != null)

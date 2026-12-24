@@ -17,7 +17,7 @@ import {
 } from '../../ir.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { markHeader } from '../../ir/mem-alias.js'
-import { VAL, lookupValType, repOf, repOfGlobal } from '../../reps.js'
+import { VAL, lookupValType, repOf, repOfGlobal, keptLen } from '../../reps.js'
 import { constIntExpr, constNumExpr, intExprRange, intLiteralValue, counterInit, mulRangesKeepZeroSign, nameShift, typedElemWidth } from '../../static.js'
 import { loopFacts, counterRefinements, testRefinements } from '../loop-model.js'
 import {
@@ -606,7 +606,7 @@ function durableLoopArrays(init, cond, step, body) {
         isReassigned(body, name) || (init != null && isReassigned(init, name)) ||
         (cond != null && isReassigned(cond, name)) || (step != null && isReassigned(step, name))) continue
     if (isGlobal(name) && !ctx.scope.consts?.has(name) && assignedOver(name, [';', init, cond, step, body])) continue
-    if (!view || (view.fixedLenOf(name) == null && !(lookupValType(name) === VAL.ARRAY && inBounds(name))) || isNullable(view.kindOfExpr(name))) continue
+    if (!view || (view.keptLenOf(name) == null && !(lookupValType(name) === VAL.ARRAY && inBounds(name))) || isNullable(view.kindOfExpr(name))) continue
     if (ctx.func.refinements?.get(name)?.saved || madeByCall(name)) continue
     out.push(name)
   }
@@ -1472,8 +1472,8 @@ export const controlFlowOps = {
     const savedArrays = hasDurableReset() ? durableLoopArrays(init, cond, step, body) : []
     const savedRefs = new Map()
     for (const name of savedArrays) {
-      const b = tempI32('lsb'), fixed = ctx.summary.at(ctx.func.current).fixedLenOf(name) != null
-      const at = fixed ? ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(emit(name))]] : ptrOffsetIR(typed(asF64(emit(name)), 'f64'), VAL.ARRAY)
+      const b = tempI32('lsb')
+      const at = keptLen(name) != null ? ['i32.wrap_i64', ['i64.reinterpret_f64', asF64(emit(name))]] : ptrOffsetIR(typed(asF64(emit(name)), 'f64'), VAL.ARRAY)
       result.push(['local.set', `$${b}`, at], durableArrSnapNode(b, ['i64.reinterpret_f64', asF64(emit(name))]))
       inc('__durable_arr_snap')
       ;(ctx.func.savedStores ??= []).push(name)

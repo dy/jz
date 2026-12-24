@@ -8,7 +8,7 @@
  */
 import { I32_MIN, I32_MAX, RELATIONAL_OPS, isBrand, isReassigned, nodeKey, hasOwnContinue, some } from './ast.js'
 import { ctx } from './ctx.js'
-import { repOf, VAL } from './reps.js'
+import { keptLen, repOf, VAL } from './reps.js'
 import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN } from './summary/kind.js'
 import { TYPED_ELEM_CODE, DATA_VIEW_FLAG } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
@@ -236,7 +236,7 @@ export function intExprRange(n, nameRange = null) {
   // that later grows to fill all of memory. Useful (≤ i32 range) for element
   // widths ≥ 2 bytes: a 1-byte element's ceiling is near 2^32, left unbounded.
   if (op === '.' && n.length === 3 && n[2] === 'length' && typeof n[1] === 'string') {
-    const len = ctx.func?.typedLen?.get(n[1]) ?? repOf(n[1])?.arrayLen
+    const len = ctx.func?.typedLen?.get(n[1]) ?? repOf(n[1])?.arrayLen ?? keptLen(n[1])
     if (len != null) return [len, len]
     // An array's elements are eight bytes each in the same 2^32-byte memory:
     // its count is below 2^29, whatever it grows to.

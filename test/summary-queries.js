@@ -115,8 +115,8 @@ test('summary queries: cell lengths preserve zero, joins, init growth and retain
   const decl = (name, value) => ['const', ['=', name, value]]
   const array = n => ['[', ...Array.from({ length: n }, (_, i) => lit(i))]
   const names = ['fixed', 'alias', 'empty', 'grown', 'joined', 'written']
-  // (what a function reads: the module's own statements meet an array as it grows, and are told no frozen length)
-  const lengths = q => names.map(name => [q.fixedLenOf(name), q.at('reader').frozenLenOf(name)])
+  // (what a function reads: the module's own statements meet an array as it grows, and are told none it keeps)
+  const lengths = q => names.map(name => [q.fixedLenOf(name), q.at('reader').keptLenOf(name)])
   let retained
   for (const n of [2, 2, 0, 2]) {
     const q = summarize([';', decl('map', ['()', 'new.Map', null]),

@@ -239,11 +239,10 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   // the arrays the counter indexes, by the form of each index (the counter, or
   // `a·i + d`, literal a ≥ 1 and d ≥ 0, through the body's constants: `const o =
   // i * 6; sol[o + 5]`), each receiver's most d for each a: those the bound does
-  // not already hold the counter below, nor a length the program fixes (a
-  // literal never resized, or the length a module binding's array keeps after
-  // its init, summary/query.js frozenLenOf, which the access proves by) past
+  // not already hold the counter below, nor a length the array keeps
+  // (summary/query.js keptLenOf, which the access proves by) past
   // every index a constant bound gives it, `a·(B − 1) + d`
-  const fixedPast = (r, a, d) => intBound && Math.max(view.fixedLenOfExpr?.(r) ?? -1, view.frozenLenOf?.(r) ?? -1) > a * (constIntExpr(B) - 1) + d
+  const fixedPast = (r, a, d) => intBound && (view.keptLenOf(r) ?? -1) > a * (constIntExpr(B) - 1) + d
   const bodyConsts = new Map()
   walkAst(body, { enter: n => {
     if (n[0] === '=>') return false

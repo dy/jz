@@ -412,7 +412,7 @@ export function analyzeFuncForEmit(func, programFacts) {
     if (s == null && !read && valTypeOf(n) === VAL.TYPED) return TYPED_ANY
     if (s !== ARRAY || !read) return read ? null : s
     const k = summary?.kindOfExpr(read), at = typeof read[2] === 'number' ? read[2] : read[2]?.[1]
-    const tests = k == null || hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH) || summary?.arrayDenseOfExpr(n) !== true || !(summary?.fixedLenOfExpr(n) > at)
+    const tests = k == null || hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH) || summary?.arrayDenseOfExpr(n) !== true || !(summary?.keptLenOf(n) > at)
     return tests && (k != null && tagOf(core(k)) === K.NUMBER || summary?.arrayCellOf(read) != null) ? s : null
   }
   const hoistedFields = loadsCached && fieldRead

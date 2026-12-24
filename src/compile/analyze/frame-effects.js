@@ -359,10 +359,10 @@ function mayBeBigint(view, e) {
 /** A store of `prop` into the receiver writes a slot in place: the summary
  *  lists the receiver's layouts and each declares the property. Any other
  *  property takes storage of its own the first time it is written. */
-/** The index is an integer literal below the fixed length of the array `recv` holds. */
-function withinFixedLen(view, recv, index) {
+/** The index is an integer literal below the length the array `recv` holds keeps. */
+function withinKeptLen(view, recv, index) {
   if (!view || !isArr(index) || index[0] != null || !Number.isInteger(index[1]) || index[1] < 0) return false
-  try { return index[1] < view.fixedLenOfExpr(recv) } catch { return false }
+  try { return index[1] < view.keptLenOf(recv) } catch { return false }
 }
 function fixedSlot(view, recv, prop) {
   if (!view || !isName(prop)) return false
@@ -1023,7 +1023,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         // so does an index a canonical loop holds below the length (`inBounds`: the
         // emitter's in-place store, emit-assign.js storeArrayPayload), and one the summary
         // found a span of integers the fixed length holds (presentArrayStore).
-        const grows = !typedRecv(recv) && !(lit && fixedSlot(view, recv, target[2][1])) && !withinFixedLen(view, recv, target[2]) && !inBounds.has(target) && !view?.presentArrayStore?.(target)
+        const grows = !typedRecv(recv) && !(lit && fixedSlot(view, recv, target[2][1])) && !withinKeptLen(view, recv, target[2]) && !inBounds.has(target) && !view?.presentArrayStore?.(target)
         // A key that is no number names a property, and a property new to the receiver
         // keeps the key's string itself: one a running call made is held as a value it
         // stored is, whatever the value, and a table with room for the entry allocates

@@ -84,7 +84,7 @@ export const speculative = (e, view) => {
     const k = view.kindOfExpr(e[1])
     if (missing(k)) return false
     if (tag(k) === K.TYPED) return true
-    return tag(k) === K.ARRAY && view.arrayDenseOfExpr(e[1]) && (view.fixedLenOfExpr(e[1]) ?? -1) > i
+    return tag(k) === K.ARRAY && view.arrayDenseOfExpr(e[1]) && (view.keptLenOf(e[1]) ?? -1) > i
   }
   if (op === '()') return pureMath(e[1]) &&
     (e.length < 3 || (Array.isArray(e[2]) && e[2][0] === ',' ? e[2].slice(1) : e.slice(2)).every(c => speculative(c, view) && primitive(view.kindOfExpr(c))))

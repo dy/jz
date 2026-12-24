@@ -15,8 +15,8 @@
  */
 import { isReassigned, ASSIGN_OPS as WRITE_OPS, walkAst, some, someDeep, callArgs, nodeKey, nodeEqual } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
-import { isNullable, core, NUMBER, K, tagOf } from '../summary/kind.js'
-import { repOf, frozenLen, intCertainOf } from '../reps.js'
+import { isNullable, core, NUMBER } from '../summary/kind.js'
+import { repOf, keptLen, intCertainOf } from '../reps.js'
 import { typedStorageNameCtor } from '../typed-context.js'
 import { typedElemCtor, keepsTypedLength } from '../typed-provenance.js'
 import { intLiteralValue, intExprRange, constIntExpr, counterInit } from '../static.js'
@@ -145,7 +145,7 @@ export function typedIdxProven(recv, idx, node = null) {
   const ip = intervalProvenIdx(ctx)
   if (ownNode && ip.has(node) || ip.has(idxKey(recv, idx))) return true
   const len = ctx.func.typedLen?.get(recv) ?? ctx.scope?.globalTypedLen?.get(recv)
-    ?? ctx.func.localReps?.get(recv)?.arrayLen ?? frozenLen(recv) ?? heldElemLen(recv)
+    ?? ctx.func.localReps?.get(recv)?.arrayLen ?? keptLen(recv) ?? heldElemLen(recv)
   if (len == null) return false
   // 7. refined-range proof: an i32-typed index whose closed hull (branch-local
   //    compare refinements ∩ ranged decl reps ∩ const chains) fits [0, len).
@@ -464,8 +464,8 @@ const cursorStrideOf = (body, c) => {
 // (`const { x } = cache.get(n)`, `const x = chs[c]`), as the element loads do.
 // One that may be missing is a candidate too: the guard tests its presence.
 const typedRecv = (name) => typedStorageNameCtor(ctx, name) ?? ctx.summary?.at(ctx.func.current).typedPayloadCtorOfExpr(name) ?? null
-// (a plain array of fixed length: its length is the count for good, a bound the guard reads as a typed array's)
-const fixedArray = (name) => { const view = ctx.summary?.at(ctx.func.current); return !!view && tagOf(core(view.kindOfExpr(name) ?? 0)) === K.ARRAY && view.fixedLenOfExpr(name) != null }
+// (a plain array that keeps its length: the count for good, a bound the guard reads as a typed array's)
+const fixedArray = (name) => keptLen(name) != null
 
 export function versionableTypedFor(init, cond, step, body, locals, entryHint = null) {
   // `&&`-cond whiles (`while (len < max && src[j+len] === src[ip+len]) len++`
@@ -695,8 +695,7 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
     // of open length stays as written: the arm would keep each read's test of
     // its bounds, and its loop, unrolled over them, ran slower.)
     if (n[0] === '[]' && n.length === 3 && typeof n[1] === 'string' && n[1] !== iv && !seen.has(n[1] + '\x00present') && stable(n[1])) {
-      const view = ctx.summary?.at(ctx.func.current)
-      if (view && tagOf(core(view.kindOfExpr(n[1]) ?? 0)) === K.ARRAY && receiverMayBeAbsent(n[1], n[2]) && view.fixedLenOfExpr(n[1]) != null) {
+      if (fixedArray(n[1]) && receiverMayBeAbsent(n[1], n[2])) {
         seen.add(n[1] + '\x00present'); cands.push({ recv: n[1], idx: n[2], presence: true })
         return
       }

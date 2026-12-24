@@ -32,7 +32,7 @@ import { copyReceiverFacts, isPresentArrayElement, typeofKind, typeofOperand } f
 import { restViewLength } from '../src/compile/rest-view.js'
 import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
-import { VAL, lookupValType, repOf } from '../src/reps.js'
+import { VAL, lookupValType, repOf, keptLen } from '../src/reps.js'
 import { ctx, err, inc, warnDeopt, holds, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
 import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, HIDDEN_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
 import { nanPrefixHex, nanPrefixMaskHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, i64Hex, ARRAY_RAW } from '../layout.js'
@@ -3172,7 +3172,7 @@ export default (ctx) => {
         // A receiver whose only missing value is absence tests for undefined alone.
         const missing = hasTag(receiverKind, K.NULLISH) ? isNullish : isUndef
         // (past the test the length of a fixed-length array is its count, as the fold below reads it for a name)
-        const count = prop === 'length' && typeof obj === 'string' ? ctx.summary?.at(ctx.func.current)?.fixedLenOfExpr(obj) : null
+        const count = prop === 'length' && typeof obj === 'string' ? keptLen(obj) : null
         if (count != null) return typed(['block', ['result', 'f64'], ['if', missing(value), ['then', ['drop', throwTypeErrorIR()]]], ['f64.const', count]], 'f64')
         // The length of an array a module binding holds or nothing, read through the name as its
         // elements are (module/array.js directArray): captured, the test and the header's read were
@@ -3238,10 +3238,8 @@ export default (ctx) => {
       // the runtime load too, until/unless a cross-function fact propagates
       // it into one of these two maps.
       if (typeof obj === 'string') {
-        // (a plain array of fixed length, the summary's `lens`: every array the name can hold is built at
-        // one count and nothing resizes any of them, the fact its reads' bounds already rest on)
-        const litLen = ctx.func.typedLen?.get(obj) ?? ctx.scope?.globalTypedLen?.get(obj) ?? repOf(obj)?.arrayLen
-          ?? ctx.summary?.at(ctx.func.current)?.fixedLenOfExpr(obj)
+        // (a plain array that keeps its length, the fact its reads' bounds already rest on)
+        const litLen = ctx.func.typedLen?.get(obj) ?? ctx.scope?.globalTypedLen?.get(obj) ?? repOf(obj)?.arrayLen ?? keptLen(obj)
         if (litLen != null) return typed(['f64.const', litLen], 'f64')
       }
       // Fast path: typed-narrowed local (ptrKind=TYPED with known ptrAux) — bypass

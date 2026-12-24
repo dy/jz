@@ -155,7 +155,7 @@ const runIn = (list, from, to, view, held, counted) => {
     for (const k of keys.values()) namesOf(k, read)
     const kind = view.kindOfExpr(recv)
     // (an array of a length that never changes pays a length test alone at each access)
-    if (!kind || tagOf(core(kind)) !== K.ARRAY || view.fixedLenOfExpr(recv) != null) continue
+    if (!kind || tagOf(core(kind)) !== K.ARRAY || view.keptLenOf(recv) != null) continue
     // a path is read ahead of the run: every object on it is one the summary holds present
     let present = true
     for (let e = recv; isArr(e); e = e[1]) if (view.mayBeNullishExpr(e[1]) !== false) present = false

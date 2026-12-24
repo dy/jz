@@ -29,7 +29,7 @@ const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'pr
 export const viewThrough = (view, orig, number = null) => ({
   kindOfExpr: e => number !== null && number(e) ? NUMBER : view?.kindOfExpr(orig(e)) ?? 0,
   shapesOfExpr: e => view?.shapesOfExpr(orig(e)) ?? null, sitesOfExpr: e => view?.sitesOfExpr(orig(e)) ?? null,
-  typedPayloadCtorOfExpr: e => view?.typedPayloadCtorOfExpr(orig(e)) ?? null, fixedLenOfExpr: e => view?.fixedLenOfExpr(orig(e)) ?? null,
+  typedPayloadCtorOfExpr: e => view?.typedPayloadCtorOfExpr(orig(e)) ?? null, fixedLenOfExpr: e => view?.fixedLenOfExpr(orig(e)) ?? null, keptLenOf: e => view?.keptLenOf(orig(e)) ?? null,
   arrayDenseOfExpr: e => view?.arrayDenseOfExpr(orig(e)) ?? false, arrayCellOf: e => view?.arrayCellOf(orig(e)) ?? null,
   layoutSlot: (sid, p) => view.layoutSlot(sid, p), layoutMember: (sid, p) => view.layoutMember(sid, p),
   layoutSide: (sid, p) => view.layoutSide(sid, p), elemOfKind: k => view.elemOfKind(k),
@@ -679,6 +679,20 @@ export function summaryQueries(facts, internal = false) {
       return lostSchema(site) || schemas[site].includes(getterOf(prop)) || getterAt(site, prop) ? null : slotLits?.[site]?.[i] ?? null
     }
     const bothLiterals = (a, b) => a === null || b === null ? null : a === b || b.size === 0 ? a : a.size === 0 ? b : new Set([...a, ...b])
+    // The length a module `const`'s array has once the start has filled it (index.js `built`, `grown`, `unknown`,
+    // `short`): what it was built with plus the elements the start's counted loops pushed through this very name,
+    // which holds the array's last pointer from then on. Null to the start's own code, and where anything else resized
+    // the array, the pushes went through another name, or a function the initializers run before the last push holds it.
+    const frozenLen = name => {
+      const key = starting ? null : keyOf(name)
+      if (key === null || key !== declared.get('')?.get(name)) return null
+      const k = readKind(name)
+      if (tagOf(core(k)) !== K.ARRAY || paramOf(k) === UNKNOWN) return null
+      const c = cell(paramOf(k)), n = built[c], g = grown.get(c)
+      if (!(n >= 0) || unknown.has(c) || short.has(c) || g && !(g.steady && g.name === name)) return null
+      const len = n + (g?.n ?? 0)
+      return stores.get(c) >= len ? null : len
+    }
     const presentTyped = n => Array.isArray(n) && n[0] === '[]' && tagOf(kindOfExpr(n[1])) === K.TYPED && typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) && (typedReadPresent(scope, n, keyOf) || presentReads.has(n))
     return {
       kindOf: name => pub(readKind(name)), kindOfExpr: e => pub(kindOfExpr(e)), calleeOf, keyOfName: keyOf,
@@ -857,20 +871,10 @@ export function summaryQueries(facts, internal = false) {
       // The arrays a receiver may be, for their record layout (compile/array-records.js):
       // its cell, -1 for arrays whose cell is unknown, null for no array.
       arrayRecordOf: e => { const k = kindOfExpr(e); return !hasTag(k, K.ARRAY) ? null : tagOf(k) === K.ARRAY && paramOf(k) !== UNKNOWN ? cell(paramOf(k)) : -1 },
-      // The length a module binding's array has after module init and keeps
-      // (index.js `built`, `grown`, `unknown`, `short`): what it was built with plus the
-      // elements the top level pushed through this very name in counted loops;
-      // null when anything else resized it, the pushes went through another name,
-      // or a function the initializers run before the last push holds it.
-      frozenLenOf: name => {
-        if (starting) return null
-        const k = readKind(name)
-        if (tagOf(core(k)) !== K.ARRAY || paramOf(k) === UNKNOWN) return null
-        const c = cell(paramOf(k)), n = built[c], g = grown.get(c)
-        if (!(n >= 0) || unknown.has(c) || short.has(c) || (g && g.name !== name)) return null
-        const len = n + (g?.n ?? 0)
-        return stores.get(c) >= len ? null : len
-      },
+      // The length the array `e` holds keeps from here on, at the block its pointer names: its fixed length, or
+      // that of a module `const`'s array once the start has filled it (`frozenLen`). Another name may hold a block
+      // such an array left as it grew: what compares two arrays by their bits asks for the fixed length alone.
+      keptLenOf: e => fixedLen(kindOfExpr(e)) ?? (typeof e === 'string' ? frozenLen(e) : null),
       // The length an array has once the function building it has it (index.js
       // `builds`, `steadyOf`): its literal's count plus the pushes, for every mention of
       // it but the pushes' own; null where anything else resizes it.

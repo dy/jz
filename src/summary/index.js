@@ -214,7 +214,7 @@ const BUILTIN_RECEIVERS = new Set([K.STRING, K.NUMBER, K.BOOL, K.BIGINT, K.TYPED
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '||=', '&&=', '??=', '?:'])
 
-function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, conversions = true, byCalls = true }) {
+function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, conversions = true, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -866,7 +866,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // array such a function holds under any name is none of these (`short`,
   // settleInitOrder; the module's own statements read it by what it holds then).
   const built = []               // dense cell root → count | LEN_OPEN
-  const grown = new Map()        // cell root → { n, name, sites }: init pushes' count, the one name they went through, the pushes
+  const grown = new Map()        // cell root → { n, name, steady, sites }: init pushes' count, the one name they went through, whether it is a `const`, the pushes
   const short = new Set()        // cell roots a function may hold before the init pushes end
   const unknown = new Set()      // cell roots resized in a way no count follows
   const resizedElsewhere = new Set()   // the same but for the pushes of a function building the array (`builds`)
@@ -1640,6 +1640,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   // An array holds fewer than 2^32 elements: a counter its length bounds is an index.
   const LENGTH_BOUND = 0xfffffffe
+  /** The array of cell `c` takes `n` elements at the start, by `node` through the module's name `via`: of two names, neither holds the array's last pointer. */
+  const growAtStart = (c, n, via, node) => {
+    const g = grown.get(c)
+    if (!g) grown.set(c, { n, name: via, steady: isConst(via), sites: [node] })
+    else if (g.name === via) { g.n += n; g.sites.push(node) }
+    else { unknown.add(c); resizedElsewhere.add(c) }
+  }
   /** A store at `idx`: an index the count holds leaves the length alone; any other may extend it. */
   const storeAt = (arr, idx, recvName = null, node = null) => {
     const c = lenCell(arr)
@@ -1674,12 +1681,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const counted = appends && node !== null && atStart() && countedDepth === 1 && branch === countedDepth && bindingScope[keyOf(recvName) ?? -1] === MODULE
       && exactTrips[0] >= 0 && appendCounters.get(idx).get(recvName) === true
     if (counted) {
-      const g = grown.get(c), more = exactTrips[0] - built[c] - (g?.n ?? 0)
-      if (more > 0) {
-        if (!g) grown.set(c, { n: more, name: recvName, sites: [node] })
-        else if (g.name === recvName) { g.n += more; g.sites.push(node) }
-        else { unknown.add(c); resizedElsewhere.add(c) }
-      }
+      const more = exactTrips[0] - built[c] - (grown.get(c)?.n ?? 0)
+      if (more > 0) growAtStart(c, more, recvName, node)
     }
     // Any other store of the module's own statements at or past the count the array was constructed with
     // may make it longer by a number no push counts (`const ps = []; ps[3] = 1` and four pushes leave
@@ -3923,10 +3926,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
             else { pushes.set(node, count); if (!b) builds.set(c, { key: own, pushes }) }
           }
         }
-        if (c >= 0 && via !== null) {
-          const g = grown.get(c), count = trips.reduce((p, t) => p * t, n)
-          if (!g) grown.set(c, { n: count, name: via, sites: [node] }); else if (g.name === via) { g.n += count; g.sites.push(node) } else { unknown.add(c); resizedElsewhere.add(c) }
-        }
+        if (c >= 0 && via !== null) growAtStart(c, trips.reduce((p, t) => p * t, n), via, node)
       } else if (name === 'unshift' || name === 'pop' || name === 'shift' || name === 'splice') openLen(recv, onOpen ? `resized by ${name}` : null)
       if (node && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
       if (name === 'push' || name === 'unshift') { for (let i = 0; i < n; i++) raiseElem(recv, ks[base + i], false, false, false, kspread[base + i] || !node ? null : storedNums(argAt(node[2], i)), kspread[base + i] || !node || !hasTag(ks[base + i], K.TYPED) ? null : typedShapeOf(current ?? MODULE, argAt(node[2], i))); return NUMBER }

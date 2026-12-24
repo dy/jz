@@ -279,7 +279,7 @@ test('fixed length: a block saves its durable array where it binds it', () => {
 // Its const binding holds the final pointer, so reads through it after init
 // skip the forwarding follow and know the length.
 // (the module's own statements meet it as it grows: they are told no length)
-const frozenLen = (src, name) => { compile(src, { optimize: 0 }); is(ctx.summary.at(undefined).frozenLenOf(name), null); return ctx.summary.at('f').frozenLenOf(name) }
+const frozenLen = (src, name) => { compile(src, { optimize: 0 }); is(ctx.summary.at(undefined).keptLenOf(name), null); return ctx.summary.at('f').keptLenOf(name) }
 
 test('frozen length: counted top-level pushes through the binding fix the length', () => {
   is(frozenLen(`const ps = []\nfor (let i = 0; i < 100; i++) ps.push([i, i * 2, i * 3])\nexport const f = () => ps[3][1]`, 'ps'), 100)
@@ -323,6 +323,45 @@ test('frozen length: a read through the binding follows no forward and loads no 
     // pointer, as a sum in lanes reads it)
     ok(!/__ptr_offset|i32\.load\s*\(i32\.sub|__throw_property_nullish/.test(body), `only element loads at ${optimize}`)
   }
+})
+
+// The length is a constant to whoever reads it through the binding, and a store a loop over it, a literal
+// index or an index' range holds inside it is the element's own: no header is read and nothing is followed.
+// Before, an element of such an array was read at the raw address while its length and each store of it
+// followed the forward word (two tests and a load an element, in the loop that makes its records anew).
+const FILLED = (n, value) => `const ps = []\nfor (let i = 0; i < ${n}; i++) ps.push(${value})`
+const KEPT = [
+  ['records made anew in a loop over the length', `${FILLED(40, '{ x: i, y: -i }')}\nexport const f = (k) => { for (let i = 0; i < ps.length; i++) ps[i] = { x: k + i, y: k }; let s = 0; for (let i = 0; i < ps.length; i++) s += ps[i].x * ps[i].y; return s }`],
+  ['a literal index and a counted one', `${FILLED(12, 'i')}\nexport const f = (k) => { ps[11] = k; for (let i = 2; i < 9; i++) ps[i] += k; return ps.length * 1000 + ps[11] + ps[8] + ps[2] }`],
+  ['a masked index', `${FILLED(16, 'i')}\nexport const f = (k) => { ps[(k * 7) & 15] = 100; let s = 0; for (let i = 0; i < ps.length; i++) s = s * 3 + ps[i]; return s }`],
+  ['the last element by the length', `${FILLED(9, 'i * 2')}\nexport const f = (k) => { ps[8] = k; return ps.length * 100 + ps[ps.length - 1] - ps[ps.length - 2] }`],
+]
+// Each of these leaves the length open, or reads past it.
+const LEFT_OPEN = [
+  ['an array a function grows', `${FILLED(6, 'i')}\nconst add = (v) => { ps.push(v) }\nexport const f = (k) => { for (let i = 0; i < k; i++) add(i); for (let i = 0; i < ps.length; i++) ps[i] += 1; return ps.length * 100 + ps[ps.length - 1] }`],
+  ['a store at its end', `${FILLED(6, 'i')}\nexport const f = (k) => { ps[ps.length] = k; ps[ps.length] = k + 1; return ps.length * 100 + ps[ps.length - 1] }`],
+  ['a store past its end by an argument', `${FILLED(6, 'i')}\nexport const f = (k) => { ps[k] = k; return ps.length * 100 + (ps[k - 1] === undefined ? 50 : ps[k - 1]) + ps[k] }`],
+  ['its length written', `${FILLED(6, 'i')}\nexport const f = (k) => { ps.length = 2; let s = 0; for (let i = 0; i < k; i++) s += ps[i] === undefined ? 10 : ps[i]; return ps.length * 100 + s }`],
+  ['grown through another name', `${FILLED(6, 'i')}\nconst qs = ps\nexport const f = (k) => { for (let i = 0; i < 40; i++) qs.push(i); ps[3] = k; return ps.length * 100 + qs[3] + ps[45] }`],
+  ['grown as an argument', `${FILLED(6, 'i')}\nconst add = (xs, v) => { xs.push(v) }\nexport const f = (k) => { for (let i = 0; i < 40; i++) add(ps, i); ps[3] = k; return ps.length * 100 + ps[3] + ps[45] }`],
+  ['a binding given another array', `let ps = []\nfor (let i = 0; i < 6; i++) ps.push(i)\nexport const f = (k) => { const n = ps.length; ps = [k, k]; ps[1] = 7; return n * 100 + ps.length * 10 + ps[1] }`],
+  ['a reader the pushes run', `const ps = []\nconst size = () => ps.length\nfor (let i = 0; i < 6; i++) ps.push(size() * 2)\nexport const f = (k) => { ps[2] = k; return ps.length * 100 + ps[5] + ps[2] + size() }`],
+  ['a local of its name', `${FILLED(6, 'i')}\nexport const f = (k) => { const n = ps.length; { const ps = [k]; ps.push(1); ps[1] = 5; return n * 100 + ps.length * 10 + ps[1] } }`],
+]
+test('frozen length: the length is a constant, and a store inside it the element\'s own', () => {
+  for (const [name, src] of KEPT) {
+    ok(frozenLen(src, 'ps') > 0, name)
+    for (const optimize of levels(2, 'speed')) {
+      const body = funcWat(wat(src, { optimize }), 'f')
+      ok(!/__ptr_offset|__arr_set|__arr_grow|i32\.load\s*\(i32\.sub/.test(body), `${name} at ${optimize}`)
+    }
+  }
+  for (const [name, src] of [...KEPT, ...LEFT_OPEN])
+    for (const optimize of levels(0, 2, 3, 'size', 'speed')) {
+      const { f } = run(src, { optimize }), host = oracle(src).f
+      // (twice in one instance: the second call meets the array the first wrote)
+      for (const k of [7, 9]) is(f(k), host(k), `${name} of ${k} at ${optimize}`)
+    }
 })
 
 // The count is the pushes' own: a store of the module's own statements at or past what the array

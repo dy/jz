@@ -96,7 +96,7 @@ const refreshGrown = (func, argNodes) => {
     // length nothing changes never moves)
     const view = ctx.summary?.at(ctx.func.current), kd = view?.kindOfExpr(x)
     if (kd == null || tagOf(kd) !== K.ARRAY || isNullable(kd) || hasTag(kd, K.ABSENT) || view.arrayMayBeKeyExpr(x) ||
-        view.fixedLenOfExpr(x) != null || !paramGrows(func, k)) continue
+        view.keptLenOf(x) != null || !paramGrows(func, k)) continue
     if (out.some(n => n.refreshes === x)) continue
     inc('__ptr_offset_fwd')
     const get = [local ? 'local.get' : 'global.get', `$${x}`], set = local ? 'local.set' : 'global.set'

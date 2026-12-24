@@ -172,9 +172,8 @@ export const updateRep = (name, fields) => {
 
 export const repOfGlobal = name => ctx.scope.globalReps?.get(name)
 
-/** The length of the array a module `const` holds, for code that runs once the start has filled it, or null: the
- *  binding holds the array's last pointer from then on (summary/query.js frozenLenOf). */
-export const frozenLen = name => ctx.scope.consts?.has(name) && !ctx.func.localReps?.has(name) ? ctx.summary?.at(ctx.func.current)?.frozenLenOf(name) ?? null : null
+/** The length the array `e` holds keeps from here on, at the block its pointer names, or null (summary/query.js keptLenOf). */
+export const keptLen = e => ctx.summary?.at(ctx.func.current)?.keptLenOf(e) ?? null
 
 /** Integral wherever finite (an integer, -0, NaN or an infinity, never a box):
  *  what the interval proof found the binding holds over its lifetime (a

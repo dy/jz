@@ -1510,7 +1510,7 @@ const blockSaves = (stmts) => {
       done.add(name)
       if (frame.boxed?.has(name) || frame.flatObjects?.has(name) || frame.refinements?.get(name)?.saved || madeByCall(name)) continue
       if (isGlobal(name) ? !ctx.scope.consts?.has(name) : isReassigned(frame.body, name)) continue
-      if (view.fixedLenOf(name) == null || isNullable(view.kindOfExpr(name))) continue
+      if (view.keptLenOf(name) == null || isNullable(view.kindOfExpr(name))) continue
       const k = declaredAt(name)
       if (k > j) continue
       ;(at.get(k) ?? at.set(k, []).get(k)).push(name)
