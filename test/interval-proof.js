@@ -7,7 +7,7 @@ import { is, ok } from 'tst/assert.js'
 import { onKernel, belowOpt, levels, ownedLevels } from './_matrix.js'
 import { funcWat, oracle, jz, compile } from './util.js'
 import { scanIntervalIdx } from '../src/type/interval-proof.js'
-import { scanBoundedArrIdx } from '../src/type/canonical-bounds.js'
+import { scanBoundedArrIdx, redeclaresName, collectRedeclared } from '../src/type/canonical-bounds.js'
 import { typedIdxProven } from '../src/type/loop-versioning.js'
 import { ctx } from '../src/ctx.js'
 import { createActiveFunction } from '../src/compile/active-function.js'
@@ -18,6 +18,23 @@ import { nrSpan, nrWord } from '../src/summary/num-range.js'
 const hullOf = (v) => v === undefined ? v : v?.nz ? nrSpan(v) : null
 // (each call argument's word hull, as the narrowing reads the walk's values: narrow/summaries.js)
 const wordArgs = (m, call) => m.get(call)?.map(v => nrWord(v) ? [v.lo, v.hi] : null)
+
+test('interval proof: the names a tree declares, collected, are those it is asked of one at a time', () => {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  for (const [tree, expected] of [
+    [[';', ['let', 'a', ['=', 'b', 1]], ['=', 'c', 2]], ['a', 'b']],
+    [['for', ['let', ['=', 'a', 0]], ['<', 'a', 'b'], ['++', 'a'], ['{}', [';', ['const', ['=', 'c', ['[]', 'd', 'a']]]]]], ['a', 'c']],
+    [['let', ['=', 'a', ['()', ['=>', 'b', ['{}', [';', ['let', ['=', 'c', 1]]]]], 'd']]], ['a']],   // (a closure's own are not the tree's)
+    [['=>', 'a', ['{}', [';', ['let', 'b']]]], []],
+    [['let', ['=', ['[]', 'a', 'b'], 'c']], []],
+    ['a', []],
+    [null, []],
+  ]) {
+    const all = collectRedeclared(tree, new Set())
+    is([...all].sort(), expected)
+    for (const name of names) is(redeclaresName(tree, name), all.has(name), `${JSON.stringify(tree)} ${name}`)
+  }
+})
 
 test('interval proof: signed recurrence budgets use whole-loop operands and every prefix', () => {
   const prior = ctx.func

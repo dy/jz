@@ -73,6 +73,22 @@ export function redeclaresName(node, name) {
   })
 }
 
+/** Every name {@link redeclaresName} answers true for, into `out`: for a walk
+ *  that asks one tree about many names. */
+export function collectRedeclared(node, out) {
+  if (!Array.isArray(node) || node[0] === '=>') return out
+  const declares = node[0] === 'let' || node[0] === 'const'
+  for (let k = 1; k < node.length; k++) {
+    const d = node[k]
+    if (declares) {
+      if (typeof d === 'string') out.add(d)
+      else if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') out.add(d[1])
+    }
+    collectRedeclared(d, out)
+  }
+  return out
+}
+
 /** Collect `recv.charCodeAt(idxVar)` callee nodes within `node`. Stops at `=>`:
  *  a closure may run after the loop, when `idxVar` has reached `recv.length`. */
 function collectBoundedCC(node, recv, idxVar, set) {

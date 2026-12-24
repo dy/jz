@@ -26,7 +26,7 @@ import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, staticOb
 import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
-import { idxKey, redeclaresName, collectDecls, isUnitDecrement, maxAdvanceBudget, minAdvanceBudget, maxMovementBudget, scanBoundedLoops } from './canonical-bounds.js'
+import { idxKey, collectRedeclared, collectDecls, isUnitDecrement, maxAdvanceBudget, minAdvanceBudget, maxMovementBudget, scanBoundedLoops } from './canonical-bounds.js'
 import { K, NUMBER, bitOf, TAGS, NULL_BITS, core } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
 import { propValType } from '../kind-traits.js'
@@ -204,6 +204,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // 3^depth.
   let steps = 0, budget = 50000
   walkAst(body, { enter: n => { budget += 512; if (n[0] === 'if' && n.length >= 3) noteExactDivs(n[1], n[2]) } })
+  // The names each tree the walk asks about declares, collected once: a loop's
+  // fixpoint asks its body about every name it steps, at every pass.
+  let declaredBy = null
+  const redeclares = (node, name) => {
+    let names = declaredBy?.get(node)
+    if (!names) (declaredBy ??= new Map()).set(node, names = collectRedeclared(node, new Set()))
+    return names.has(name)
+  }
   const declared = new Set()
   // (a closure's own parameter is none of the function's it shadows)
   const ownNames = own ? new Set(own) : null
@@ -772,7 +780,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (bexpr == null) return false
     const s = new Set(); collectNames(bexpr, s)
     for (const bn of s) if (closureWrites.has(bn) || ctx.scope?.globalTypes?.has(bn) && !ctx.scope?.consts?.has(bn) ||
-        isReassigned(body, bn) || redeclaresName(body, bn)) return false
+        isReassigned(body, bn) || redeclares(body, bn)) return false
     return true
   }
   // ABRUPT EDGES. A `break` reaches the loop's exit — and a `continue` its back
@@ -1230,7 +1238,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         const A = point(env.get(name))
         const Bv = cond[2] != null ? ev(cond[2]) : null, B = point(Bv)
         const delta = down ? null : stepDelta(step, name)
-        const counts = A != null && !loopMutable(name) && !isReassigned(lbody, name) && !redeclaresName(lbody, name)
+        const counts = A != null && !loopMutable(name) && !isReassigned(lbody, name) && !redeclares(lbody, name)
           && (cond[2] == null || boundInvariant(cond[2], lbody))
         if (counts && B != null && (down ? isUnitDecrement(step, name) : delta != null && delta > 0)) {
           iv = name
@@ -1275,7 +1283,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       for (const incNode of stmts) {
         if (!Array.isArray(incNode)) continue
         const name = typeof incNode[1] === 'string' ? incNode[1] : null
-        if (!name || name === iv || loopMutable(name) || redeclaresName(lbody, name)) continue
+        if (!name || name === iv || loopMutable(name) || redeclares(lbody, name)) continue
         let delta = null
         if (incNode[0] === '++') delta = 1
         else if (incNode[0] === '+=') delta = constInt(incNode[2])
@@ -1314,14 +1322,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       for (const name of changedNames) {
         const caps = indexCaps.get(name)
         if (!caps?.length) continue
-        if (name === iv || loopMutable(name) || redeclaresName(lbody, name)) continue
+        if (name === iv || loopMutable(name) || redeclares(lbody, name)) continue
         const entry = nrSpan(env.get(name)), maxAdvance = advanceBudget(lbody, name)
         let h = entry && entry[0] >= 0 && maxAdvance != null && maxAdvance > 0
           ? [entry[0], entry[1] + trips * maxAdvance] : null
         // Try every non-negative changed counter as an amortization credit;
         // keep only a strictly tighter, fully verified potential budget.
         if (h && caps.some(L => h[1] >= L)) for (const credit of changedNames) {
-          if (credit === name || credit === iv || loopMutable(credit) || redeclaresName(lbody, credit)) continue
+          if (credit === name || credit === iv || loopMutable(credit) || redeclares(lbody, credit)) continue
           const ce = nrSpan(env.get(credit))
           if (!ce || ce[0] < 0) continue
           const K = potentialAdvance(lbody, name, credit)
@@ -1346,7 +1354,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const accumulated = []
     if (trips > 0) for (const name of collectAssignedNames(lbody, new Set())) {
       const entry = env.get(name)
-      if (name === iv || name === counter || loopMutable(name) || redeclaresName(lbody, name) || activeFacts.has(name) ||
+      if (name === iv || name === counter || loopMutable(name) || redeclares(lbody, name) || activeFacts.has(name) ||
           isReassigned(step, name) || isReassigned(cond, name) || !entry || entry.nan || !Number.isFinite(entry.lo) || !Number.isFinite(entry.hi)) continue
       walkAst(lbody, { enter: m => {
         if (m[0] === '=>') return false
@@ -1425,7 +1433,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     let iv = null, entry = null, brange = null
     if (Array.isArray(c) && c[0] === '<' && typeof c[1] === 'string' && wbody != null) {
       entry = nrSpan(env.get(c[1])); brange = c[2] != null ? nrSpan(ev(c[2])) : null
-      if (entry && brange && !loopMutable(c[1]) && ivMonotoneInc(wbody, c[1]) && !redeclaresName(wbody, c[1])
+      if (entry && brange && !loopMutable(c[1]) && ivMonotoneInc(wbody, c[1]) && !redeclares(wbody, c[1])
           && boundInvariant(c[2], wbody)) iv = c[1]
     }
     // WRAPPING-CURSOR invariant (`si = si + K; if (si >= C) si = 0` — the ring
@@ -1502,7 +1510,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
           if (!stableRangeExpr(e)) return null
           if (!stepEnv) {
             stepEnv = new Map(env)
-            for (const name of stepEnv.keys()) if (loopMutable(name) || isReassigned(wbody, name) || redeclaresName(wbody, name)) stepEnv.delete(name)
+            for (const name of stepEnv.keys()) if (loopMutable(name) || isReassigned(wbody, name) || redeclares(wbody, name)) stepEnv.delete(name)
             for (const [name, h, whole = h] of wraps) stepEnv.set(name, whole)
             // A dependent write may follow this iteration’s increment. Its
             // operand needs the whole cursor lifetime, including that landing.
@@ -1516,7 +1524,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
           finally { env = saved; recording = wasRecording }
         }
         for (const name of changed) {
-          if (redeclaresName(wbody, name)) continue
+          if (redeclares(wbody, name)) continue
           const start = nrSpan(env.get(name))
           if (!start) continue
           const advance = maxAdvanceBudget(wbody, name, options)
@@ -1588,7 +1596,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         // between consecutive loop phases. Branches and calls drop it.
         else if (prior && Array.isArray(st) && (st[0] === 'let' || st[0] === 'const') &&
             st.slice(1).every(d => typeof d === 'string' || Array.isArray(d) && d[0] === '=' && pureExpr(d[2])) &&
-            prior.every(([name, h]) => !redeclaresName(st, name) && !redeclaresName(st, h.hiName))) continue
+            prior.every(([name, h]) => !redeclares(st, name) && !redeclares(st, h.hiName))) continue
         else prior = null
       }
       return
