@@ -40,7 +40,7 @@ import { liftCalled } from './lift-called.js'
 import { STD_HOST_EXPORTS, STD_PRIMITIVE_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
-import { mintLocal, scanReassignedTopLevel, writtenNames } from './ident-purity.js'
+import { mintLocal, reassignedNames } from './ident-purity.js'
 import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedConstLiterals, invalidateMutatedArray, staticString, staticStringArrayValues, staticStringExpr, stringArrayValues } from './literals.js'
 import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
 import { bindSchema, censusUnknownInitDecl, objLiteralSid } from './schema.js'
@@ -2242,7 +2242,7 @@ function expandDestruct(pattern, source, out, decls = null, srcLen = null) {
 function bindingWritten(name) {
   if (prepState.depth === 0) return !!prepState.reassignedTopLevel?.has(name)
   const top = arrowWrites[arrowWrites.length - 1]
-  return (top.names ||= writtenNames(top.body, writtenNames(top.params))).has(name)
+  return (top.names ||= reassignedNames([';', top.params, top.body])).has(name)
 }
 
 /** An alias is a name substitution and holds no value, so only a binding
@@ -2327,7 +2327,7 @@ function registerBuiltinAlias(name, key) {
   // declared beside it, whose body is prepared first, read it before the scan could bind
   // it) keeps its storage: the read stands, and an alias would leave it nothing to read.
   if (prepState.depth === 0 && ctx.scope.early.has(name)) return false
-  if (ctx.funcs.exports[name]) {
+  if (prepState.depth === 0 && ctx.funcs.exports[name]) {
     // A CONSTANT member (Math.PI — an arity-0 value emitter) exported by name
     // needs real storage, not a wrapper function: `Math.max(1, …)` used to
     // synthesize `(a) => math.PI(a)` here, so importers doing arithmetic on PI
@@ -3330,7 +3330,7 @@ function prepareModule(specifier, source) {
   ast = hoistIndexedConstLiterals(ast)
   const savedDepth = prepState.depth; prepState.depth = 0
   const savedReassigned = prepState.reassignedTopLevel
-  prepState.reassignedTopLevel = scanReassignedTopLevel(ast)
+  prepState.reassignedTopLevel = reassignedNames(ast)
   const savedAst = ctx.module.ast
   ctx.module.ast = ast
   const moduleInit = prepStatement(ast)

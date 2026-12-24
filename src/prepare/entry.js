@@ -37,7 +37,7 @@ import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeMo
 import { T, MUTATE_OPS, walkAst } from '../ast.js'
 import { MUTATING_ARRAY_METHODS } from './const-fold.js'
 import { defineValueExports, prep, prepStatement } from './handlers.js'
-import { scanReassignedTopLevel } from './ident-purity.js'
+import { reassignedNames } from './ident-purity.js'
 import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
 import { validateCoalesceMixing } from './module-resolve.js'
 import { fuseSparseMapReads } from './sparse-map.js'
@@ -215,7 +215,7 @@ export default function prepare(node) {
   fuseSparseMapReads(node)  // AST-level fusion; needs pre-resolution shape — defined at end of file
   seedStaticGlobalAssignments(node)
   node = hoistIndexedConstLiterals(node)
-  prepState.reassignedTopLevel = scanReassignedTopLevel(node)
+  prepState.reassignedTopLevel = reassignedNames(node)
   let ast = prepStatement(node)
   settleModules(prep)
   defineValueExports()

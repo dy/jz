@@ -623,6 +623,21 @@ test('destruct: a written function member is called through its value', () => {
   is(f(-4), 4)
 })
 
+test('destruct: another variable with the same name as an alias', () => {
+  const g = 'const g = () => { { let w = 1; n += w } w = Math.max; return n }'
+  for (const optimize of levels(0, 2, 3)) for (const src of [
+    `export let f = (n) => { let w = Math.min; ${g}; return g() + w(7, 9) }`,
+    `let n = 4, w = Math.min; ${g}; export let f = () => g() + w(7, 9)`,
+  ]) is(run(src, { optimize }).f(4), oracle(src).f(4), `${src} at ${optimize}`)
+  const src = `export let f = (n) => {
+      let w = Math.imul
+      const hash = (n) => { let h = 1; for (let i = 0; i < n; i++) h = w(h, 16777619) ^ i; return h }
+      const other = (n) => { let w = 3; w = w + n | 0; return w }
+      return hash(n) + other(n)
+    }`
+  ok(!/call_indirect/.test(compile(src, { wat: true })), 'Math.imul is not called through a pointer')
+})
+
 test('destruct: an alias of an alias resolves through the key, written or not', () => {
   for (const src of [
     `const b = Math.fround\nconst fr = b\nexport let f = (x) => fr(x)`,
