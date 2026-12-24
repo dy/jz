@@ -369,14 +369,14 @@ test('promoteIntArrayLiterals: .map promotes (.typed:map emits TYPED result; dow
     export const main = () => {
       const xs = [1, 2, 3, 4]
       const ys = xs.map(x => x + 1)
-      return ys.length + ys[0]
+      return ys.length + ys[0] + ys[1]
     }
   `
   const body = compileMain(src)
   ok(!/\(local \$xs f64\)/.test(body), 'xs is consumed as static data; no f64 local')
   ok(/\(local \$ys i32\)/.test(body), 'ys is unboxed i32 TYPED ptr')
   const { main } = run(src)
-  is(main(), 6)
+  is(main(), 9)
 })
 
 test('promoteIntArrayLiterals: .filter promotes (.typed:filter emits same-element-type TYPED)', () => {
