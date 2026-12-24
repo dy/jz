@@ -43,7 +43,7 @@ import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './litera
 import { validateCoalesceMixing } from './module-resolve.js'
 import { fuseSparseMapReads } from './sparse-map.js'
 import { prepState, resetPrepState } from './state.js'
-import { splitReassigned } from './split-bindings.js'
+import { splitReassigned, splitClosures } from './split-bindings.js'
 import { settleModules } from './module-eval.js'
 import { frameNode } from '../function.js'
 
@@ -342,8 +342,11 @@ export default function prepare(node) {
   }
 
   // Last: every scan above reads the bindings as the source wrote them.
-  if (ctx.transform.optimize?.splitBindings !== false)
-    for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = splitReassigned(f)
+  if (ctx.transform.optimize?.splitBindings !== false) {
+    splitClosures(ast)
+    for (const init of ctx.module.moduleInits ?? []) splitClosures(init)
+    for (const f of ctx.funcs.list) if (f.body && !f.raw) { splitClosures(f.body); f.body = splitReassigned(f) }
+  }
 
   return ast
 }

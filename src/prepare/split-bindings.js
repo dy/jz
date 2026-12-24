@@ -25,7 +25,7 @@
  *
  * @module prepare/split-bindings
  */
-import { T, COMPOUND_OPS, noted, copyNode, isBlockBody } from '../ast.js'
+import { T, COMPOUND_OPS, noted, copyNode, isBlockBody, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, PARAM_DEFAULT, PARAM_PATTERN } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { tagsOf, paramOf, UNKNOWN, NUMBER as NUMBER_KIND, K, kind as kindOfTag, isNullable as isNullableKind, core as presentKind } from '../summary/kind.js'
 import { nodeSize } from '../compile/plan/common.js'
@@ -472,6 +472,27 @@ export function splitReassigned(fn, nested = false) {
   }
   const list = split(top, (name) => own.has(name))
   return list === top ? fn.body : ['{}', list]
+}
+
+/**
+ * The closures of `node` split the same way, in place: a closure's own list runs once a call, top
+ * to bottom, and what a closure inside it names is a cell, as in a function (`(p) => { p |= 0; … }`
+ * in a table of handlers: a word from there on, whatever the table's callers pass).
+ */
+export function splitClosures(node) {
+  if (!Array.isArray(node) || node[0] === 'str') return
+  for (let i = 1; i < node.length; i++) splitClosures(node[i])
+  if (node[0] !== '=>') return
+  const params = [], defaults = []
+  let rest = null
+  for (const p of extractParams(node[1])) {
+    const c = classifyParam(p)
+    if (c[PARAM_KIND] === 'rest') rest = c[PARAM_NAME]
+    if (typeof c[PARAM_NAME] === 'string') params.push({ name: c[PARAM_NAME] })
+    if (c[PARAM_DEFAULT] != null) defaults.push(c[PARAM_DEFAULT])
+    if (c[PARAM_PATTERN] != null) defaults.push(c[PARAM_PATTERN])
+  }
+  node[2] = splitReassigned({ body: node[2], sig: { params }, defaults, rest })
 }
 
 /**

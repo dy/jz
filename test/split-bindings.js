@@ -624,3 +624,20 @@ test('split bindings: a name read for nothing is a statement after its write', (
     for (const f of ['text', 'number', 'param']) for (const x of [0, 5, -7.5]) is(got[f](x), want[f](x), `${f}(${x}) at ${optimize}`)
   }
 })
+
+test('split bindings: a closure\'s own list splits as a function\'s does', () => {
+  const src = `const t = [(p, n) => { p |= 0; n &= 7; let s = 0; for (; n > 0; n--) { s = s + p | 0; p = p + 3 | 0 } return s }, (p, n) => { p = p >>> 1; return p + n }]
+    const caught = [(p) => { p |= 0; const g = () => p; p = p + 1; return g() + p }, (p, q = () => p) => { p |= 0; return q() + p }, (p, q = p + 1) => { p |= 0; return q * p }, (p, ...r) => { p |= 0; r = r.length; return p + r }, (s) => (s = s + 1, s = s * 2, s)]
+    const text = [(p) => { p = typeof p === 'string' ? p.length : p; p = p + 1; return p }]
+    class A { constructor(x) { x |= 0; this.x = x } get(y) { y = y * 2; return this.x + y } }
+    export const table = (i, a) => t[i & 1](a, i)
+    export const held = (i, a) => caught[i](a)
+    export const mixed = (i, a) => text[0]('abc') + text[0](a) + i
+    export const inside = (i, a) => { const h = (x) => { x = x * 2; const k = (y) => { y = y + x; y *= 2; return y }; return k(a) + x }; let b = h(i); b += h(a); return b }
+    export const method = (i, a) => new A(a).get(i)`
+  for (const optimize of levels(0, 1, 2, 'size', 'speed')) {
+    const got = run(src, { optimize }), want = oracle(src)
+    for (const f of ['table', 'held', 'mixed', 'inside', 'method']) for (const i of [0, 1, 2, 3, 4]) for (const a of [0, 1, -7.25, 2 ** 31, 2 ** 32 + 3, NaN, Infinity])
+      is(got[f](i, a), want[f](i, a), `${f}(${i}, ${a}) at ${optimize}`)
+  }
+})
