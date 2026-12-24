@@ -6,7 +6,7 @@
 // on its own hot paths (a query view, a dynamic method call).
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { levels } from './_matrix.js'
+import { levels, stressed } from './_matrix.js'
 import { firstRefKind, MUTATE_OPS, extractParams, classifyParam, collectParamName, collectParamNames } from '../src/ast.js'
 import { findFreeVars } from '../src/compile/analyze-scans.js'
 import { numHashLiteral } from '../module/collection.js'
@@ -290,7 +290,8 @@ test('allocation: long numeric strings retain only their final payload', () => {
     const bytes = (4 + text.length * 2 + 7) & ~7
     const out = measure(`let saved; export const read = () => saved
       const run = i => { saved = ${expr}; return saved.length }`, 40, 2)
-    for (const level in out) is(out[level], bytes, `O${level}: formatter retains only the aligned string payload`)
+    // (compacted at every growth, `stressed`, the rounds leave less)
+    for (const level in out) ok(stressed() ? out[level] <= bytes : out[level] === bytes, `O${level}: formatter retains only the aligned string payload (${out[level]} bytes for ${bytes})`)
   }
 })
 
