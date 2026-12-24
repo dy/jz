@@ -20,6 +20,7 @@ import { machineState } from './machine-state.mjs'
 import { releaseBytes } from './_lib/release-bytes.js'
 import { FIRST_MS, SETTLE_MS, settleSource } from './_lib/passes.js'
 import { NISH_BIN, wasiSysroot, wasmLd } from './_lib/nish.js'
+import { BLOOD_BIN, bloodCc, bloodPackage, bloodWasmLd } from './_lib/blood.js'
 
 const BENCH_DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(BENCH_DIR, '..')
@@ -116,6 +117,9 @@ const BEND_BIN = process.env.BEND_BIN || 'bend'
 // clang (NISH_BIN, _lib/nish.js). Its `--link` finds scripts/build.sh and runtime/
 // from the directory it was invoked by: the lanes call it by its resolved path,
 // never by a bare name.
+// Blood (anomalyco/blood): a systems language with ownership and effects, compiled to
+// LLVM IR that clang builds (BLOOD_BIN, _lib/blood.js). The release archive unpacks to
+// blood beside its std-store/ (https://github.com/anomalyco/blood/releases).
 const GRAALJS_BIN = process.env.GRAALJS_BIN || 'graaljs'
 const SPIDERMONKEY_BIN = process.env.SPIDERMONKEY_BIN || ''
 const JSC_BIN = process.env.JSC_BIN || ''
@@ -447,6 +451,23 @@ const nishWasmIdentity = () => _nishWasmIdentity ??= (() => {
   const ldVersion = spawnSync(ld, ['--version'], { encoding: 'utf8' }).stdout?.trim().split('\n')[0]
   return [native, ldVersion && `wasm-ld ${ldVersion}`, `WASI sysroot ${basename(realpathSync(sysroot))}`].filter(Boolean).join(', ')
 })()
+// Blood identity: `blood --version` names the release, its commit and its standard
+// library; the lanes name the clang that builds its IR (_lib/blood.js), and the wasm
+// lane the wasm-ld.
+let _bloodIdentity, _bloodWasmIdentity
+const bloodIdentity = () => _bloodIdentity ??= (() => {
+  const version = spawnSync(BLOOD_BIN, ['--version'], { encoding: 'utf8', env: bloodEnv() }).stdout?.trim().split('\n')[0]
+  const cc = bloodCc()
+  if (!version || !cc) return null
+  const ccVersion = spawnSync(cc, ['--version'], { encoding: 'utf8', env: sdkEnv }).stdout?.trim().split('\n')[0]
+  return [version, ccVersion && `C compiler ${ccVersion}`].filter(Boolean).join(', ')
+})()
+const bloodWasmIdentity = () => _bloodWasmIdentity ??= (() => {
+  const native = bloodIdentity(), ld = bloodWasmLd()
+  if (!native || !ld) return null
+  const ldVersion = spawnSync(ld, ['--version'], { encoding: 'utf8' }).stdout?.trim().split('\n')[0]
+  return [native, ldVersion && `wasm-ld ${ldVersion}`].filter(Boolean).join(', ')
+})()
 // The compilers behind the rust, zig, go and tinygo lanes and their wasm twins
 // (c-wasm is `zig cc`, the clang that zig release bundles; `zig cc --version`
 // would name it and leaves an empty a.o where it runs): what each says it is,
@@ -515,6 +536,7 @@ const discoverCases = () => readdirSync(CASES_DIR, { withFileTypes: true })
       goose: existsSync(join(dir, `${d.name}.goose`)) ? join(dir, `${d.name}.goose`) : null,
       bend: existsSync(join(dir, `${d.name}.bend`)) ? join(dir, `${d.name}.bend`) : null,
       nish: existsSync(join(dir, `${d.name}.nish.ts`)) ? join(dir, `${d.name}.nish.ts`) : null,
+      blood: existsSync(join(dir, `${d.name}.blood`)) ? join(dir, `${d.name}.blood`) : null,
       npy: existsSync(join(dir, `${d.name}.npy.py`)) ? join(dir, `${d.name}.npy.py`) : null,
       wat: existsSync(join(dir, `${d.name}.wat`)) ? join(dir, `${d.name}.wat`) : null,
       watRun: existsSync(join(dir, 'run-wat.mjs')) ? join(dir, 'run-wat.mjs') : null,
@@ -698,7 +720,7 @@ const carriesState = c => {
 // count after the last pass. The native binaries, Wasmtime's ahead-of-time code and
 // CPython run one pass and print one line.
 const RULE_LANES = new Set([...CALL_PASSES, 'jz', 'jz-exact', 'jz-base', 'as', 'wat', 'c-wasm', 'c-wasm-fast',
-  'rust-wasm', 'go-wasm', 'zig-wasm', 'tinygo', 'nish-wasm', 'moonbit', 'jawsm', 'javy', 'js2wasm', 'qjs-wasi'])
+  'rust-wasm', 'go-wasm', 'zig-wasm', 'tinygo', 'nish-wasm', 'blood-wasm', 'moonbit', 'jawsm', 'javy', 'js2wasm', 'qjs-wasi'])
 // A run by the rule printed as many results as its count; a run of one pass, one. A
 // pass whose line went missing, or a process that ended before the rule did, fails
 // here: one line alone would read as a first pass of FIRST_MS or more.
@@ -715,6 +737,7 @@ const tryRun = (id, c, prep, argv, opts = {}) => {
     if (prep && !(PAIRED_REUSE && pairedBuilt.has(key))) {
       const stamp = join(caseBuild(c), `.prep-${id}`)
       const identity = { 'porf-native': porfIdentity, goose: gooseIdentity, bend: bendIdentity, nish: nishIdentity, 'nish-wasm': nishWasmIdentity,
+        blood: bloodIdentity, 'blood-wasm': bloodWasmIdentity,
         rust: rustIdentity, 'rust-wasm': rustIdentity, zig: zigIdentity, 'zig-wasm': zigIdentity, 'c-wasm': zigIdentity, 'c-wasm-fast': zigIdentity,
         go: goIdentity, 'go-wasm': goIdentity, tinygo: tinygoIdentity }[id]?.() || ''
       const cacheable = !process.env.JZ_BENCH_REBUILD && !id.startsWith('jz') &&
@@ -809,6 +832,8 @@ const gooseBinPath = c => join(caseBuild(c), `${c.id}-goose`)
 const bendBinPath = c => join(caseBuild(c), `${c.id}-bend`)
 const nishBinPath = c => join(caseBuild(c), `${c.id}-nish`)
 const nishWasmPath = c => join(caseBuild(c), `${c.id}.nish.wasm`)
+const bloodBinPath = c => join(caseBuild(c), `${c.id}-blood`)
+const bloodWasmPath = c => join(caseBuild(c), `${c.id}.blood.wasm`)
 const rustPath = c => join(caseBuild(c), `${c.id}-rust`)
 const goPath = c => join(caseBuild(c), `${c.id}-go`)
 const zigPath = c => join(caseBuild(c), `${c.id}-zig`)
@@ -1131,6 +1156,12 @@ const gooseEnv = { ...sdkEnv, GOOSE_HOME: process.env.GOOSE_HOME || build('goose
 // A compile on a terminal asks GitHub for a newer nish release once a day unless told
 // not to (its INSTALL.md); a bench run asks nothing of the network.
 const nishEnv = { ...sdkEnv, NISH_NO_UPDATE_CHECK: '1' }
+// blood keeps compiled objects, its state and a log of its calls under the home
+// directory: the bench build directory here, the log off. A package may pin a compiler
+// release, which `blood` then downloads: the lanes run the one they name.
+const bloodEnv = () => ({ ...sdkEnv, HOME: build('blood-home'), XDG_CACHE_HOME: join(build('blood-home'), '.cache'),
+  XDG_STATE_HOME: join(build('blood-home'), '.local', 'state'), BLOOD_CALLS: 'off', BLOOD_TOOLCHAIN: 'local', BLOOD_TOOLCHAIN_AUTO: '0',
+  ...(bloodCc() && { BLOOD_CC: bloodCc() }), ...(bloodWasmLd() && { BLOOD_WASM_LD: bloodWasmLd() }) })
 
 const targets = {
   nat: {
@@ -1395,6 +1426,38 @@ const targets = {
       const modules = readdirSync(ir).filter(f => f.endsWith('.ll')).sort().map(f => join(ir, f))
       execFileSync(join(home, 'scripts', 'build.sh'), [...modules, join(home, 'runtime', 'runtime.c'), '-o', nishWasmPath(c), ...LANE_FLAGS['nish-wasm'].link], opts)
     }, ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), nishWasmPath(c)]),
+  },
+  // Blood is a ported language like Goose. Cases with a `<case>.blood` port (shared
+  // _lib/bench.blood) build in release mode, clang -O3 -ffp-contract=off with every
+  // index checked and overflow trapping where the port does not mark it wrapping, with
+  // the two settings Blood's authors name for speed: `--lto thin`, off by default for an
+  // executable (docs/guide/perf.md), and BLOOD_CPU=native, as their own comparison with
+  // C sets it (bench/scheduler-eval), symmetric with the C and Rust lanes. Its profile-
+  // guided build is left out, as no lane here has one.
+  blood: {
+    name: 'Blood → native (LLVM)',
+    available: c => !!c.blood && has(BLOOD_BIN) && !!bloodCc(),
+    bin: bloodBinPath,
+    run: c => tryRun('blood', c, () => {
+      execFileSync(whichPath(BLOOD_BIN), ['build', '--lto', 'thin', '-o', bloodBinPath(c)], {
+        cwd: bloodPackage(join(caseBuild(c), 'blood-native'), c.blood), stdio: 'pipe',
+        env: { ...bloodEnv(), BLOOD_CPU: 'native' }, timeout: 120_000, killSignal: 'SIGKILL',
+      })
+    }, [bloodBinPath(c)]),
+  },
+  // Blood's wasm: the same port for wasm32-wasip1, run in node's V8 like the other
+  // rivals' wasm. A release build there is always ThinLTO at -O3 with SIMD on, so it
+  // takes no further flag; it links no WASI sysroot.
+  'blood-wasm': {
+    name: 'Blood → wasm (V8)',
+    available: c => !!c.blood && has(BLOOD_BIN) && !!bloodCc() && !!bloodWasmLd(),
+    bin: bloodWasmPath,
+    run: c => tryRun('blood-wasm', c, () => {
+      execFileSync(whichPath(BLOOD_BIN), ['build', ...LANE_FLAGS['blood-wasm'], '-o', bloodWasmPath(c)], {
+        cwd: bloodPackage(join(caseBuild(c), 'blood-wasm'), c.blood, true), stdio: 'pipe',
+        env: bloodEnv(), timeout: 120_000, killSignal: 'SIGKILL',
+      })
+    }, ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), bloodWasmPath(c)]),
   },
   graaljs: {
     name: 'GraalJS',
@@ -1673,6 +1736,7 @@ const TARGET_CMDS = {
   goose: 'goose build <case>.goose -o <case>-goose (release defaults: -O2 inlining, the emitted C built at -O2 by the C compiler goose finds) → run binary',
   bend: 'bend <case>.bend -o <case>-bend (release default: the emitted C built by clang -std=c11 -O3) → <case>-bend +RTS --threads 1 --gpu off -RTS (one core, no GPU)',
   nish: 'nish <case>.nish.ts --allow-panics --link <case>-nish --profile speed (the flags of nish\'s own benchmarks: clang -O3 -flto, a check kept where a range is not proven) → run binary',
+  blood: 'BLOOD_CPU=native blood build --lto thin -o <case>-blood (release default clang -O3 -ffp-contract=off; bounds and overflow checked) → run binary',
   'jz-base': 'the same builds by the checkout at JZ_BASE_ROOT, of its copy of the case (meta.base) → node (V8 wasm)',
   'jz-wasmtime': 'jz --host wasi -O3 <case>.js → wasmtime --invoke main',
   'jz-w2c': 'jz --host wasi -O3 --no-tail-call → wasm2c → native postprocess → clang -O3 -mcpu/-march=native -flto -mllvm -min-jump-table-entries=13 (x86: -mllvm -x86-cmov-converter=false)',
@@ -2380,6 +2444,8 @@ if (JSON_PATH) {
       bend: has(BEND_BIN) && bendIdentity(),
       nish: has(NISH_BIN) && nishIdentity(),
       'nish-wasm': has(NISH_BIN) && nishWasmIdentity(),
+      blood: has(BLOOD_BIN) && bloodIdentity(),
+      'blood-wasm': has(BLOOD_BIN) && bloodWasmIdentity(),
       rust: rustIdentity(),
       zig: zigIdentity(),
       go: goIdentity(),
