@@ -1816,7 +1816,7 @@ test('summary: nothing after a statement that always leaves reaches a kind', () 
   }
   if (belowOpt(2)) return
   const text = compile(src, { optimize: 2, wat: true })
-  const fns = text.split('\n  (func ').filter(b => b.split('\n')[0].endsWith('energy'))
+  const fns = text.split('\n  (func ').filter(b => b.split('\n')[0].includes('energy'))   // (`energy$lanes` where it takes its samples' address)
   ok(fns.length && fns.every(b => !/call \$__(typed_idx|dyn_get|str_idx|is_str_key|add_slow)/.test(b)), 'the kernel reads its samples as a Float32Array')
 })
 
