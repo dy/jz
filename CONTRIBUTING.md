@@ -105,6 +105,8 @@ A WAT pass is an entry of `src/optimize/pass-table.js`: its stage, the steps it 
 
 - No source-plan pass keeps a private call or effect analyzer; where the shared evidence is silent, the optimization declines.
 - A pass that rewrites a body in place calls `invalidateRewrittenBody`: the binding-use census, interval proof and mutation memo are keyed by node identity.
+- Past prepare no tree holds an optional link or a logical assignment: each is a conditional that evaluates its reference once (`src/prepare/conditionals.js`). Armed, `assertPrepared` (`src/debug.js`) refuses a node no emitter takes.
+- A pass or an emitter that calls an expression it was handed makes the call with `callNode` (`src/ast.js`), under which a comma expression stays one argument.
 - A pass that copies a node or puts one in its place carries what the parser noted on it (its position, `loc`) through `copyNode` and `noted` (`src/ast.js`), not `slice`: a statement rewritten without them has no source position.
 
 ## Adding a rewrite rule
