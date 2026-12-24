@@ -24,7 +24,7 @@ import { createFunction, frameRoots } from '../../function.js'
 import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, hasOptionalChain } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
-import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut } from '../../evaluation-effects.js'
+import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut, runsImplicitly } from '../../evaluation-effects.js'
 import { typedStaticLen } from '../../type.js'
 import { K, tagOf, paramOf, isNullable, hasTag, valOf, core, UNKNOWN } from '../../summary/index.js'
 import { typedElemAux, ctorFromElemAux } from '../../../layout.js'
@@ -604,6 +604,18 @@ export const devirtClassCalls = (ast = null, facts = null) => {
   const tested = new Set(), mine = new Set()   // the methods of tested calls, and the calls
   const loops = (name) => { let hit = false; walkAst(ctx.funcs.map?.get(name)?.body, { enter: n => { if (hit || n[0] === '=>') return false; if (n[0] === 'for' || n[0] === 'while' || n[0] === 'do') hit = true } }); return hit }
   const call = (fn, recv, args) => { changed = true; return ['()', fn, args.length ? [',', recv, ...args] : recv] }
+  // A name, or plain members of one: read twice, it is what one read answers.
+  const path = (e, view) => typeof e === 'string' || Array.isArray(e) && e[0] === '.' && typeof e[2] === 'string' && !runsImplicitly(view, e) && path(e[1], view)
+  // A step (prepare: `m = m ± 1`, an op of its own) reads and writes one reference: both sides are the
+  // accessor's calls, or both stay the member, which the emitter evaluates once (emit/assignment.js throughReference).
+  const step = (n, view, stmt) => {
+    const [, obj, prop] = n[1], op = n[2][0], recv = rewrite(obj, view)
+    if (stmt && path(recv, view)) {
+      const get = view.classCallee(recv, prop + ACCESSOR_GET), set = get && view.classCallee(recv, prop + ACCESSOR_SET)
+      if (set) return call(set, recv, [[op, call(get, recv, [])]])
+    }
+    return recv === obj ? n : ['=', ['.', recv, prop], [op, ['.', recv, prop]]]
+  }
   // `stmt`: the node is a statement of a `;` list, its value unused (a setter's result is not the value assigned).
   const rewrite = (n, view, stmt = false) => {
     if (!Array.isArray(n) || n[0] == null) return n   // a literal whole: its NaN is no changed child
@@ -611,6 +623,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
     let out = n
     // A mutated member is no read: its receiver alone rewrites.
     const target = MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && n[1][0] === '.'
+    if (target && n[0] === '=' && typeof n[1][2] === 'string' && Array.isArray(n[2]) && (n[2][0] === '+1' || n[2][0] === '-1')) return step(n, view, stmt)
     for (let i = 1; i < n.length; i++) {
       const c = i === 1 && target ? (r => r === n[1][1] ? n[1] : [n[1][0], r, n[1][2]])(rewrite(n[1][1], view)) : rewrite(n[i], view, n[0] === ';')
       if (c !== n[i]) { if (out === n) out = n.slice(); out[i] = c }
