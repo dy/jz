@@ -1027,7 +1027,7 @@ function classSetterStore(obj, prop, val) {
   // the fallback store is a value here whatever the statement expects; the void form is applied below
   const store = classAccessor(obj, prop + ACCESSOR_SET, [vT], (recv) => { ctx.func._expect = null; return accessorStore(recv, prop, vT) ?? emit(['=', ['__raw_prop', recv, prop], vT]) }, rT)
   if (store === undefined) return undefined
-  const pre = [['local.set', `$${rT}`, asF64(emit(obj))], ['local.set', `$${vT}`, asF64(emit(val))]]
+  const pre = [['local.set', `$${rT}`, asF64(emit(obj))], ['local.set', `$${vT}`, storedValue(val)]]
   if (void_) return typed(['block', ...pre, ['drop', asF64(store)]], 'void')
   return typed(['block', ['result', 'f64'], ...pre, ['drop', asF64(store)], ['local.get', `$${vT}`]], 'f64')
 }
@@ -1070,7 +1070,7 @@ function accessorStore(obj, prop, val) {
   let recv = obj
   if (!known && typeof obj !== 'string') { recv = temp('acc'); pre.push(['local.set', `$${recv}`, asF64(emit(obj))]) }
   const vT = temp('accv')
-  pre.push(['local.set', `$${vT}`, asF64(emit(val))])
+  pre.push(['local.set', `$${vT}`, storedValue(val)])
   const call = ['()', ['.', recv, setter], vT]
   const isFn = (slot) => asI32(emit(['===', ['typeof', ['.', recv, slot]], ['str', 'function']]))
   const plain = () => asF64(emit(['=', ['__raw_prop', recv, prop], vT]))

@@ -266,7 +266,8 @@ export const assignmentOps = {
       return throughReference(name, val, ref => {
         const assign = ['=', ref, val]
         if (site) { ctx.plans.escapeSites.add(assign); (ctx.plans.siteOrigin ??= new WeakMap()).set(assign, ctx.plans.siteOrigin?.get(site) ?? site) }
-        return emit([baseOp, ref, assign])
+        // (its value, where one is read: a Boolean beside a Number stays one, `o.on ||= 1`)
+        return ctx.func._expect === 'void' ? emit([baseOp, ref, assign]) : emitIdentitySafe([baseOp, ref, assign])
       })
     }
     if (isConst(name)) err(`Assignment to const '${name}' — const bindings can't be reassigned after initialization; declare it with let instead`)
