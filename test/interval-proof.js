@@ -6,6 +6,7 @@ import parseWat from 'watr/parse'
 import { is, ok } from 'tst/assert.js'
 import { onKernel, belowOpt, levels, ownedLevels } from './_matrix.js'
 import { funcWat, oracle, jz, compile } from './util.js'
+import { population } from './_population.js'
 import { scanIntervalIdx } from '../src/type/interval-proof.js'
 import { scanBoundedArrIdx, redeclaresName, collectRedeclared } from '../src/type/canonical-bounds.js'
 import { typedIdxProven } from '../src/type/loop-versioning.js'
@@ -1845,4 +1846,51 @@ test('interval proof: an arm a test rules out is not joined, of a stepped test a
     const f = funcWat(compile(src(step), { wat: true, optimize: 2 }), 'f')
     is(/i(?:32|64)\.(?:lt|ge)_u/.test(f), live, `${step}: the read is ${live ? 'tested' : 'inside its array, no test'}`)
   }
+})
+
+// What a name holds where a jump arrives is what it held where the jump left, but for what a finalizer on its
+// way writes: at the end of the statement a `break` names, ahead of the step of the loop a `continue` names.
+// The jump leaves with one value of `V`, the way past it with another, and an element is read there: a walk
+// that hands on the wrong one leaves the read past the array unchecked, or reads the array for a missing element.
+const jumps = () => {
+  const HIT = (jump) => `if ((c = c * 5 + 7 & 63) % 3 === n) { V = 2; ${jump} }`, READ = 's = s * 3 + (a[V] ?? 50) | 0'
+  const AROUND = {
+    block: ['break o', body => `o: { ${body} }`],
+    step: ['break o, continue o, break, continue', body => `o: for (let i = 0; i < 4; i++, V += 5) { ${READ}; ${body} }`],
+    loop: ['break o, continue o, break, continue', body => `o: for (let i = 0; i++ < 4;) { ${READ}; ${body} }`],
+    twice: ['break o, continue p', body => `p: for (let i = 0; i < 3; i++) { o: { ${body} } ${READ} }`],
+  }
+  const WITHIN = {
+    statement: ['', hit => hit],
+    loop: ['break, continue', hit => `for (let j = 0; j < 3; j++) { ${hit}; s++ }`],
+    while: ['break', hit => `let j = 0; while (j < 3) { j++; ${hit}; V = 3 }`],
+    loops: ['break q, continue q', hit => `q: for (let k = 0; k < 2; k++, V++) { for (let j = 0; j < 2; j++) { ${hit}; s++ } V = 3 }`],
+    finalized: ['', hit => `try { ${hit} } finally { V = 90 }`],
+    'finalized twice': ['', hit => `try { try { ${hit} } finally { s++ } } finally { set(90) }`],
+    'a loop finalized': ['break', hit => `try { for (let j = 0; j < 3; j++) { ${hit}; s++ } } finally { V = V + 20 }`],
+    'finalized in a loop': ['break, continue', hit => `for (let j = 0; j < 3; j++) { try { ${hit} } finally { V = 90 } V = 2 }`],
+    handled: ['throw 1', hit => `try { ${hit}; set(2) } catch (e) { s += 7 }`],
+  }
+  // (a label no jump names is left off: a bare `break` leaves a loop under none)
+  const labelled = (text, jump) => ['o', 'p', 'q'].reduce((s, l) => jump.endsWith(` ${l}`) ? s : s.replace(`${l}: `, ''), text)
+  const out = []
+  for (const [around, [outer, open]] of Object.entries(AROUND)) for (const [within, [inner, body]] of Object.entries(WITHIN))
+    for (const jump of new Set([outer, inner].join(', ').split(', '))) for (const V of ['x', 'G']) if (jump)
+      out.push({ name: `${V}: ${jump}, ${within} in ${around}`, args: [[0], [1], [2], [3]], src: `let G = 0
+const set = (v) => { G = v }
+export const f = (n) => { const a = new Int32Array([1, 2, 3, 4, 5, 6, 7]); let x = 0, s = 0, c = n; V = 1; ${labelled(open(body(HIT(jump)) + '; V = 1'), jump)}; ${READ}; return s }`.replaceAll('V', V) })
+  return out
+}
+test('interval proof: a jump arrives with what held where it left, less what a finalizer on its way writes', () => {
+  population('interval jumps', jumps(), { configs: levels(0, 2, 'size', 'speed'), own: ['G', 'set'], chunk: 40 })
+})
+
+test('interval proof: a statement under a label ends with the values its exits hold', () => {
+  if (onKernel()) return
+  const word = `let H = 0
+export const f = (n) => { let k = 0, u = 0; B: { while (1) { if (u > 9) break B; k = k + 1 | 0; if (k === n) break; u = u + 1 | 0 } H = u } return k }
+export const g = () => H`, read = `
+export const f = (n) => { const a = new Int32Array(8); let x = 0; o: { x = 3; for (let j = 0; j < 9; j++) if (j === n) break o; x = 5 } return a[x] | 0 }`
+  ok(/\(global \$H\s*\(mut i32\)/.test(compile(word, { wat: true, optimize: 2 })), 'a module variable written past a loop in the block holds a word')
+  ok(!/i32\.(lt|ge)_u/.test(funcWat(compile(read, { wat: true, optimize: 2 }), 'f')), 'an element read past the block is known to be there')
 })
