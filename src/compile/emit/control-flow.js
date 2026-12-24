@@ -6,13 +6,13 @@
 
 import { compactOn } from '../../../module/core/compact.js'
 import { reachOn } from '../../../module/core/reach.js'
-import { encodePtrHi, i64Hex, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
+import { TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
 import { enumKeys } from '../../../module/schema.js'
 import {
   T, MUTATE_OPS, constLiteralHoistable, hasLabeledContinueTo, hasOwnBreakOrContinue, hasOwnContinue, isConstLiteral, isReassigned, collectBareRefs, some, walkAst,
 isArrayIndexKey, RELATIONAL_OPS, nodeKey, callNode,
 } from '../../ast.js'
-import { HEAP, LAYOUT, PTR, ctx, err, inc, getFactStore } from '../../ctx.js'
+import { HEAP, LAYOUT, ctx, err, inc, getFactStore } from '../../ctx.js'
 import {
   asF64, asI32, freshId, isBoundName, isGlobal, isLit, isNullish, litVal, ptrOffsetIR, readVar, temp, tempI32, tempI64, truthyIR, typed, undefExpr,
 } from '../../ir.js'
@@ -28,6 +28,7 @@ import { assignedOver, extractRefinements, inferSchemaBranch, mergeRefinement, w
 import { plannedTypedStorageCtor, plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { representationCarryCopy } from '../representation-plan.js'
 import { emit, emitVoid, markDropped, provedPresent, toBool } from './dispatch.js'
+import { isOneLayout } from './class-dispatch.js'
 import { fuseProbeIf } from './fuse-probes.js'
 import { loopGuardHi } from './i32-bounds.js'
 import { emitFinalizers } from './statements.js'
@@ -793,14 +794,7 @@ export const controlFlowOps = {
       // An unresolved schema-bearing value uses the boxed f64 carrier. A raw
       // pointer would already carry ptrAux/schemaId and never reach this pass.
       if (raw.type !== 'f64') return slow
-      let schemaGuard = null
-      for (const sid of spec.schemaIds) {
-        const eq = ['i64.eq',
-          ['i64.and', ['i64.reinterpret_f64', readVar(spec.name)], ['i64.const', '0xFFFFFFFF00000000']],
-          ['i64.const', i64Hex(BigInt(encodePtrHi(PTR.OBJECT, sid)) << 32n)]]
-        schemaGuard = schemaGuard == null ? eq : ['i32.or', schemaGuard, eq]
-      }
-      return [['if', schemaGuard, ['then', ...fast], ['else', ...slow]]]
+      return [['if', isOneLayout(() => readVar(spec.name), spec.schemaIds), ['then', ...fast], ['else', ...slow]]]
     }
 
     const thenBody = emitBranch(then, thenRefs)

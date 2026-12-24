@@ -6,7 +6,7 @@
 
 import { ERR_CLASS_NAMES } from '../../../err-codes.js'
 import {
-  OBJECT_SCHEMA_HI_MASK, TYPED_ELEM_NAMES, TYPED_ELEM_VIEW_FLAG, DATA_VIEW_FLAG, encodeTypedElemAux, objectSchemaGuardHex,
+  TYPED_ELEM_NAMES, TYPED_ELEM_VIEW_FLAG, DATA_VIEW_FLAG, encodeTypedElemAux,
 } from '../../../layout.js'
 import { PTR, ctx, inc, err, setLinkDemand } from '../../ctx.js'
 import { asF64, asI64, emitNum, isPureIR, boxedPtrTypeEq, temp, typed } from '../../ir.js'
@@ -16,7 +16,7 @@ import { VAL, repOf } from '../../reps.js'
 import { plannedTypedStorageInfo } from '../typed-storage-plan.js'
 import { emit } from './dispatch.js'
 import { storedValue } from '../../bridge.js'
-import { classInstanceof, valueInstanceof } from './class-dispatch.js'
+import { classInstanceof, isOneLayout, valueInstanceof } from './class-dispatch.js'
 import { isBrand } from '../../ast.js'
 import { hasExternalIngress } from '../func-exports.js'
 
@@ -151,14 +151,10 @@ function emitErrorInstanceof(a, rhs) {
   const own = used && (rhs === 'Error' || used.has(rhs))
   if (!own && !external) return foldInstanceof(emit(a), false)
   const t = temp('einst')
-  const bits = () => ['i64.reinterpret_f64', typed(['local.get', `$${t}`], 'f64')]
-  const tagEq = (sid) => typed(['i64.eq', ['i64.and', bits(), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]], 'i32')
-  let body = !own ? ['i32.const', 0] : rhs === 'Error'
-    // ERR_CLASS_NAMES' fixed order (not Set insertion order — see the ctx.features.errorClasses
-    // ctx.js comment): the emitted OR-chain must depend only on WHICH classes the
-    // program constructs, not the incidental order the AST walk first saw them in.
-    ? ERR_CLASS_NAMES.filter(c => used.has(c)).map(c => tagEq(ctx.schema.errorSid(c))).reduce((x, y) => typed(['i32.or', x, y], 'i32'))
-    : tagEq(ctx.schema.errorSid(rhs))
+  const recv = () => typed(['local.get', `$${t}`], 'f64'), bits = () => ['i64.reinterpret_f64', recv()]
+  // (the classes in ERR_CLASS_NAMES' order, never the order the scan met them in: each takes its schema id here)
+  let body = !own ? ['i32.const', 0]
+    : isOneLayout(recv, (rhs === 'Error' ? ERR_CLASS_NAMES.filter(c => used.has(c)) : [rhs]).map(c => ctx.schema.errorSid(c)))
   if (external) {
     ctx.module.include('collection'); inc('__ext_is_error')
     body = ['if', ['result', 'i32'], boxedPtrTypeEq(['local.get', `$${t}`], PTR.EXTERNAL),

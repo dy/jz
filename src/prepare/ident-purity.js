@@ -1,6 +1,6 @@
 /**
  * BindingId renaming and call purity predicates: `mintLocal` (the
- * function-local rename minter), `reassignedNames`.
+ * function-local rename minter), `reassignedNames`, `moduleFunctions`.
  *
  * @module prepare/ident-purity
  */
@@ -72,5 +72,17 @@ export const reassignedNames = (root) => {
     for (let i = 1; i < n.length; i++) walk(n[i], bound)
   }
   walk(root, null)
+  return out
+}
+
+/** The names a module's level binds to a function literal and nothing writes (`written`): each holds that function
+ *  wherever the module reads it, the function's own body and what stands ahead of the declaration included. */
+export const moduleFunctions = (node, written, out = new Set()) => {
+  if (!Array.isArray(node)) return out
+  if (node[0] === ';' || node[0] === 'export') for (let i = 1; i < node.length; i++) moduleFunctions(node[i], written, out)
+  else if (node[0] === 'let' || node[0] === 'const') for (let i = 1; i < node.length; i++) {
+    const d = node[i]
+    if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && Array.isArray(d[2]) && d[2][0] === '=>' && !written.has(d[1])) out.add(d[1])
+  }
   return out
 }

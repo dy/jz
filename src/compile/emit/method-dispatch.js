@@ -23,6 +23,8 @@ import { inBoundsCharCodeAt } from '../../type.js'
 import { representationProgramHasBigint } from '../representation-plan.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import { buildArrayWithSpreads, callMaybeHost, emitMethodCallSpread, emitNonCallable, mayBeHostFn } from './call-args.js'
+import { isHeldMethod } from '../../function.js'
+import { emitGenericClosureCall } from './call.js'
 import { emit } from './dispatch.js'
 import { classMethodCall } from './class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, stringOps } from './shared.js'
@@ -1118,6 +1120,11 @@ function tryClassMethodCall(c) {
  */
 export function emitMethodCall(callee, parsed, callArgs) {
   const [, obj, method] = callee
+  // (the method a chain read, called on what it was read off: a value's own call, not a member's named `call`)
+  if (method === 'call' && isHeldMethod(obj)) {
+    const [recv, ...normal] = parsed.normal
+    return emitGenericClosureCall(obj, { ...parsed, normal, spreads: parsed.spreads.map(s => ({ ...s, pos: s.pos - 1 })) }, asF64(storedValue(recv)))
+  }
 
   // GetV rejects a nullish receiver before any method strategy or argument.
   // Keep the surviving value present throughout nested fallback dispatch.

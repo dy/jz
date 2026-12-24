@@ -3248,7 +3248,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // summary keeps no binding of the name.
   const testKind = (name) => {
     const key = keyOf(name)
-    if (key === null) return undefined
+    if (key === null) return funcByName.has(name) ? kind(K.CLOSURE, namedClosure(name)) : undefined
     const k = kinds[key]
     if (k == null || tagOf(k) === K.NONE) return paramKeys.has(key) ? 'pending' : undefined
     if (funcByName.has(name)) return k
@@ -3273,6 +3273,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const recv = core(k)
     // (a builtin's method every kind the receiver may be has, under no own property of the name: a function)
     if (hasMethod(recv, n[2]) && ((builtinOwnProps.get(n[2]) ?? 0) & recv & TAGS) === 0) return bitOf(K.CLOSURE)
+    // (a function's own property: what the stores into it left, undefined under a name none reaches)
+    if (tagOf(recv) === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(n[2]) && membersOf(paramOf(recv)).every(id => closureAccessor(id, getterOf(n[2])) === K.NONE))
+      return orAbsent(closurePropOf(recv, n[2])) & TAGS
     if (tagOf(recv) !== K.OBJECT || paramOf(recv) === UNKNOWN) return undefined
     let tags = 0
     for (const sid of shapesOf(paramOf(recv))) {

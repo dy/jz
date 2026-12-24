@@ -17,7 +17,7 @@ import { hasAmbiguousBoolMerge } from '../../kind.js'
 import { alwaysHasMethod, builtinGetter, builtinMethod, objectMethod, viewMethod } from '../../kind/methods.js'
 import { staticPropertyKey } from '../../static.js'
 import { K, NULL_BITS, bitOf, hasTag, kind, tagsOf, valOf } from '../../summary/kind.js'
-import { isLayout, methodHolders } from './class-dispatch.js'
+import { isOneLayout, methodHolders } from './class-dispatch.js'
 import { copyReceiverFacts } from './shared.js'
 
 // The kinds with methods of their own that a pointer's tag tells, and the others by the test that does.
@@ -103,7 +103,7 @@ export function methodRead(node, there, read, type = 'i32') {
     inc('__dyn_has')
     builtin = ['if', ['result', 'i32'], builtin, ['then', ['i32.eqz', ['call', '$__dyn_has', asI64(x()), asI64(emit(['str', name]))]]], ['else', ['i32.const', 0]]]
   }
-  const has = either([...(builtin === null ? [] : [builtin]), ...(byClass?.sids ?? []).map(sid => isLayout(x(), sid))])
+  const has = either([...(builtin === null ? [] : [builtin]), ...(byClass?.sids.length ? [isOneLayout(x, byClass.sids)] : [])])
   return from(has === null ? rest : ['if', ['result', type], has, ['then', there()], ['else', rest]])
 }
 
