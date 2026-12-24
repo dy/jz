@@ -1758,11 +1758,13 @@ export let f = (n) => {
   const { f } = run(src)
   // loop: 0 → 0^1=1 → (1+2)|0=3 → 3^3=0; pick(3,1) = 3^1 = 2
   is(f(4), 2)
-  // FAIL-OPEN pin: `pick = ops[1]` disqualifies `ops` from the closure-table
-  // param lattice, so closure0 (the `(x+k)|0` element) keeps its generic,
-  // kind-dispatching '+' — the string-concat runtime stays reachable.
-  const w = wat(src)
-  ok(w.includes('__str_concat'), 'escaping table: closure body keeps the generic dispatch (no false proof)')
+  ok(!wat(src).includes('__str_concat'), 'numbers at every call, the alias\' own with them: no string path')
+  // FAIL-OPEN pin: an alias of closure0 (the `(x+k)|0` element) hands it a text
+  // no call of the table does, so it keeps its generic, kind-dispatching '+':
+  // the string-concat runtime stays reachable.
+  const texts = src.replace('pick = ops[1]', 'pick = ops[0]').replace('pick(3, 1)', `pick('3', '1')`)
+  is(run(texts).f(4), 31)
+  ok(wat(texts).includes('__str_concat'), 'escaping table: closure body keeps the generic dispatch (no false proof)')
 
   // arity variance across sites of one table: an omitted trailing arg is undefined
   const { g } = run(`const t = [(x, k) => (x + k) | 0]
@@ -1861,8 +1863,8 @@ export let f = (n) => { writer(); let h = 0; for (let i = 0; i < n; i++) h = tbl
   const alias = `let tbl = []
 function writer() { tbl[0] = (x, k) => (x + k) | 0; tbl[1] = (x, k) => x ^ k }
 let pick = null
-export let f = (n) => { writer(); pick = tbl[0]; let h = 0; for (let i = 0; i < n; i++) h = tbl[i & 1](h, i); return h + pick(1, 1) }`
-  is(run(alias).f(4), 2)
+export let f = (n) => { writer(); pick = tbl[0]; let h = 0; for (let i = 0; i < n; i++) h = tbl[i & 1](h, i); return h + pick('1', '1') }`
+  is(run(alias).f(4), 11)
   ok(wat(alias).includes('__str_concat'), 'alias (guarded-idiom shape): fail-open, no false proof')
 })
 
