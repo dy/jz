@@ -9,7 +9,7 @@
  *
  * @module prepare/bindings
  */
-import { extractParams, collectParamName, collectParamNames, isBlockBody, MUTATE_OPS } from '../ast.js'
+import { commaList, extractParams, collectParamName, collectParamNames, isBlockBody, MUTATE_OPS } from '../ast.js'
 
 const isArr = Array.isArray
 export const SELF = new Set(['this', 'arguments', 'super'])
@@ -36,6 +36,7 @@ export function bindingsOf(root, all = false) {
   const shorthand = new Set()    // the lists of an object literal's members: a name in one is a key too
   const members = []    // the functions an object literal holds under a name: { name, arrow, node }, `node` the pair
   const scoped = (up, fn) => ({ names: new Set(), up, fn })
+  const init = (scope, name, value) => { (inits.get(scope) ?? inits.set(scope, new Map()).get(scope)).set(name, value) }
   const module = scoped(null, null)
   const declare = (stmts, scope) => { for (let s of stmts) {
     if (isArr(s) && s[0] === 'export') s = s[1]
@@ -104,9 +105,15 @@ export function bindingsOf(root, all = false) {
       for (let i = 1; i < n.length; i++) {
         const d = n[i]
         if (!isArr(d) || d[0] !== '=') { if (typeof d !== 'string') walk(d, scope, n, i); continue }
-        if (typeof d[1] !== 'string') walk(d[1], scope, d, 1)
-        else if (scope.fn) {
-          (inits.get(scope) ?? inits.set(scope, new Map()).get(scope)).set(d[1], d[2])
+        if (typeof d[1] !== 'string') {
+          walk(d[1], scope, d, 1)
+          // (`{ imul, floor: fl } = Math` declares two names with two members)
+          if (scope.fn && d[1][0] === '{}' && typeof d[2] === 'string') for (const m of commaList(d[1][1])) {
+            const name = typeof m === 'string' ? m : isArr(m) && m[0] === ':' && typeof m[1] === 'string' ? m[2] : null
+            if (typeof name === 'string') init(scope, name, ['.', d[2], typeof m === 'string' ? m : m[1]])
+          }
+        } else if (scope.fn) {
+          init(scope, d[1], d[2])
           if (isArr(d[2]) && d[2][0] === '=>' && parent && parent[0] === ';') cands.push({ name: d[1], scope, arrow: d[2], frame: null, decl: n, at: i, list: parent })
         }
         walk(d[2], scope, d, 2, direct && n.length === 2)

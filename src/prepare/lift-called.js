@@ -42,13 +42,12 @@
  *
  * @module prepare/lift-called
  */
-import { extractParams, collectAllBoundNames, isBlockBody } from '../ast.js'
+import { argList, extractParams, collectAllBoundNames, isBlockBody, refsName, setCallArgs, siteArgs } from '../ast.js'
 import { liftedName } from '../function.js'
 import { bindingsOf, find, within, SELF } from './bindings.js'
 import { inlinableLambdaBody, hoistableLambdaBody } from '../compile/plan/inline.js'
 
 const isArr = Array.isArray
-const commaList = (items) => items.length === 0 ? null : items.length === 1 ? items[0] : [',', ...items]
 
 /** Whether a function declares a function by name, or an object holds one: the pass has work only then. */
 const holdsFunctions = (n, inside) => {
@@ -113,12 +112,19 @@ export function liftCalled(ast) {
   }
 
   // What a capture is declared with decides how it crosses. A Number, a string or a Boolean
-  // written out is written again where the function reads it: it stays a constant of the
-  // function, as it was of the closure. A function, a regex, and a name of the module's or of a
-  // builtin's (`const m = Math`) are what the compiler resolves by the binding, and an argument
-  // is no binding of them: the function that reads one stays a closure. Anything else is a value.
+  // written out, or a member of `Math`, is written again where the function reads it: it stays
+  // a constant of the function, as it was of the closure (`const mul = Math.imul` handed over
+  // as an argument was called through a pointer). A function, a regex, and a name of the module's
+  // or of a builtin's (`const m = Math`) are what the compiler resolves by the binding, and an
+  // argument is no binding of them: the function that reads one stays a closure. Anything else is
+  // a value.
   const initOf = (b) => inits.get(b.scope)?.get(b.name)
-  const written0 = (init) => isArr(init) && (init[0] === 'bool' || init[0] == null && init.length === 2 && (typeof init[1] === 'number' || typeof init[1] === 'string'))
+  const ownMath = root.some(s => isArr(s) && s[0] === 'import' && refsName(s, 'Math'))
+  const written0 = (r) => {
+    const init = initOf(r.to)
+    return isArr(init) && (init[0] === 'bool' || init[0] == null && init.length === 2 && (typeof init[1] === 'number' || typeof init[1] === 'string') ||
+      init[0] === '.' && init[1] === 'Math' && !ownMath && !find('Math', r.scope))
+  }
   const value = (b, deep = 0) => {
     const init = initOf(b)
     if (isArr(init)) return init[0] !== '=>' && init[0] !== '//'
@@ -136,8 +142,8 @@ export function liftCalled(ast) {
       c.caps = new Map()
       // (the constants written out that it reads: each read becomes the constant, but one that is a key as well)
       c.consts = new Set()
-      for (const r of c.reads) if (!r.to.assigned && written0(initOf(r.to))) c.consts.add(r.to)
-      for (const r of c.reads) if (keyed(r)) c.consts.delete(r.to)
+      for (const r of c.reads) if (!r.to.assigned && written0(r)) c.consts.add(r.to)
+      for (const r of c.reads) if (keyed(r) || !written0(r)) c.consts.delete(r.to)
     }
     for (let grew = true; grew;) {
       grew = false
@@ -175,11 +181,11 @@ export function liftCalled(ast) {
   for (const c of live) {
     const caps = [...c.caps.keys()]
     for (const u of bound(c.scope, c.name).uses) {
-      const call = u.parent, args = call[2] == null ? [] : isArr(call[2]) && call[2][0] === ',' ? call[2].slice(1) : [call[2]]
+      const call = u.parent
       call[1] = c.lifted
-      call[2] = commaList([...caps, ...args])
+      setCallArgs(call, [...caps, ...siteArgs(call)])
     }
-    const params = ['()', commaList([...caps, ...extractParams(c.arrow[1])])]
+    const params = ['()', argList([...caps, ...extractParams(c.arrow[1])])]
     // (the marks jzify left on the parameter list stay on it)
     if (isArr(c.arrow[1])) for (const k of Object.keys(c.arrow[1])) if (isNaN(+k)) params[k] = c.arrow[1][k]
     c.arrow[1] = params

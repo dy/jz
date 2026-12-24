@@ -203,6 +203,32 @@ test('a constant written out is written again where the function reads it', () =
   ok(closures(later) > 0, 'a closure is left')
 })
 
+test('a member of Math under a name is written again where the function reads it, and called directly', () => {
+  // (handed over as an argument, `w(h, k)` was a call through a pointer below the levels that splice the function)
+  const hash = (decl, body, rest = '') => `export let f = (n) => {
+    ${decl}
+    const hash = (n) => { let h = 1; for (let i = 0; i < n; i++) ${body}; return h }
+    ${rest}
+    return hash(n) + ${rest ? 'other(n)' : 'hash(n + 1)'}
+  }`
+  const shadow = 'const other = (n) => { let w = 3; w = w + n | 0; return w }'
+  for (const src of [
+    hash('let w = Math.imul', 'h = w(h, 16777619) ^ i'),
+    hash('const w = Math.imul', 'h = w(h, 16777619) ^ i', shadow),
+    hash('const { imul, floor: fl } = Math', 'h = imul(h, 16777619) ^ fl(i / 3)'),
+    hash('const { PI } = Math, half = Math.SQRT1_2', 'h = h * half + PI * i'),
+    hash('const w = Math.imul', 'h = ((g) => g(h, 5) + w(i, 3))(w)'),
+    hash('const imul = Math.imul', '{ const o = { imul }; h = o.imul(h, 3) + 1 | 0 }'),
+  ]) same(src, [[0], [1], [9]])
+  for (const optimize of [false, 'size', 'speed']) for (const src of [
+    hash('let w = Math.imul', 'h = w(h, 16777619) ^ i', shadow),
+    hash('const { imul, floor: fl } = Math', 'h = imul(h, 16777619) ^ fl(i / 3)'),
+  ]) ok(!/call_indirect/.test(text(src, optimize)), `${optimize}: no call through a pointer of ${src}`)
+  // (a `Math` of the program's own, at the declaration or where the function reads the name, is not the builtin)
+  same(hash('const Math = { min: (a, b) => a - b }, w = Math.min', 'h = w(h, i)'), [[0], [4]])
+  same(hash('const w = Math.min', '{ const Math = { min: (a, b) => a + b }; h = w(h, 3) + Math.min(1, i) | 0 }'), [[0], [4]])
+})
+
 test('a function that reads its receiver stays where it is', () => {
   // (jzify leaves a method's receiver as a node of its own, read where the method starts: no arrow
   // inside holds one today, and the lift must not move one that does. `g` is called from `h`.)
