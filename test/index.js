@@ -294,7 +294,7 @@ const TESTS = [
   'inline-pure-leaf',
   'inline-dispatch',
   'lean-dict',
-  'int-narrow', 'numbering',
+  'int-narrow', 'numbering', 'liveness',
   'specialize', 'alias-locals', 'guards', 'inline-args', 'inline-hoist', 'inline-cycles', 'growth', 'push', 'forward-hops',
   'store-int32',
   'present-number',
@@ -513,6 +513,7 @@ const KERNEL_EXCLUDE = new Set(['imports', 'external', 'cli', 'options', 'web-sm
   'never-grown',
   'self-compile-source', 'self-compile-includes', 'self-checkpoint', 'abi', 'examples', 'bench-porffor', 'bench-perry', 'bench-competitors', 'bench-memory',
   'pass-table', // the optimizer's order as data, read in the host: the kernel leg would run it again unchanged
+  'liveness', // the liveness walk, asked in the host on trees made there
   'effects', // the effects summary and the passes that ask it, called in the host on hand-written IR
   'eager-stdlib-parity', 'refactor-oracle',   // native harnesses: opts._eagerStdlib passthrough and scripts/refactor-oracle.mjs drive the Node compile() directly
   'simd', 'slot-hazards', 'struct-inline',
@@ -526,6 +527,7 @@ const KERNEL_EXCLUDE = new Set(['imports', 'external', 'cli', 'options', 'web-sm
   // (about 6 minutes a leg). Naming a file on the command line runs it on any leg.
 const LEG_INVARIANT = new Set([
   'runner', 'test-infrastructure', // host test-runner lifecycle; no compiler inputs
+  'liveness', // compiles nothing
   'bench-build', // fixed host and size options, CLI subprocess
   'source-map', // fixed debug build, V8 debugger and CLI in the JS host
   'pmath', // the benchmark's fixed JS host and speed build on every leg

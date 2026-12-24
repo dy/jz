@@ -46,6 +46,15 @@ test('rules: a Boolean added to -0 gives +0', () => {
   for (const optimize of CONFIGS) for (const args of [[-0, 1, 0], [-0, 0, 1], [0, 1, 0]]) agree(src, 'f', args, { optimize })
 })
 
+test('rules: a byte teed in a test the loop goes on by is the next round\'s', () => {
+  // the digits of a decimal, the next one read by the test that ends them: the join after the optimizer
+  // took the tee out of the test, dead past it, where the loop's head reads it (-46 for 10)
+  const src = `const H = new Uint8Array(64)
+    export const f = (k) => { H[4] = 49; H[5] = 48 + k; H[6] = 44; let p = 4, a = 0, b = H[p], n = 0
+      while (true) { b = (b & 255) - 48 | 0; a = b + a | 0; n = n + 1 | 0; b = H[p + n | 0]; if ((b - 58 & 255) >>> 0 > 245) continue; break } return a }`
+  for (const optimize of CONFIGS) for (const k of [0, 9]) agree(src, 'f', [k], { optimize })
+})
+
 test('rules: a ternary of a Boolean and a Number under a constant condition, compared', () => {
   // the unrolled counter makes `i % 2^32` a literal; the arm taken was compared by its bits unboxed
   const src = 'export let f = (c) => { let r = 0; for (let i = 0; i < 3; i++) { r += (((i % 4294967296) ? (c !== i) : 0.5) !== 1) } return r }'
@@ -524,6 +533,12 @@ const noWrap = (tree) => {
     a('a tee of a byte read later in the statement', ['i32.add', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)], L('$lo')])
     a('a tee of a byte read past the statement', ['block', R, S('$h', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)]), ['i32.add', L('$h'), L('$lo')]])
     a('a name read in a loop the statement stands in', ['block', R, ['loop', '$l', S('$h', ['i32.add', L('$h'), L('$lo')]), S('$lo', b(0)), S('$h', ['i32.add', L('$h'), ['i32.or', L('$lo'), sh(b(1), 8)]]), ['br_if', '$l', ['i32.lt_u', L('$h'), c(9)]]], L('$h')])
+    // (read where a branch of the statement lands, not past the statement: optimize/liveness.js)
+    const less = ['i32.lt_u', L('$h'), c(9)], count = S('$h', ['i32.add', L('$h'), L('$lo')])
+    a('a tee of a byte the next round reads', ['block', R, ['loop', '$l', count, ['br_if', '$l', ['i32.and', less, ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)]]]], L('$h')])
+    a('a tee of a byte a case of the statement\'s table reads', ['block', R, ['block', '$out', ['block', '$one', ['block', '$two', ['br_table', '$two', '$one', '$out', ['i32.or', ['local.tee', '$lo', b(0)], sh(b(1), 8)]]], S('$lo', c(1)), S('$h', L('$lo')), ['br', '$out']], count], L('$h')])
+    a('a tee of a byte the handler of the statement reads', ['block', R, ['block', '$caught', S('$h', ['try_table', R, ['catch_all', '$caught'], ['i32.add', ['local.tee', '$lo', b(0)], ['call', '$may']]]), S('$lo', c(0))], ['i32.add', L('$h'), L('$lo')]])
+    a('a name a branch of its statement reads', ['block', R, ['loop', '$l', count, S('$lo', b(0)), ['br_if', '$l', ['i32.and', less, ['i32.or', L('$lo'), sh(b(1), 8)]]]], L('$h')])
     a('a bound word that is no term of a chain', ['block', R, S('$lo', b(0)), ['i32.mul', L('$lo'), ['i32.or', g(1), sh(b(1), 8)]]])
     // (after the optimizer no walk folds a sum into a memarg: the wide read would stand a byte below the first read's address)
     a('a sum whose first read is the higher', ['i32.or', sh(['i32.load8_u', at(3)], 8), ['i32.load8_u', at(2)]])
