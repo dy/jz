@@ -57,14 +57,14 @@ async function hash(dir, ids, run = false) {
   for (const id of ids) {
     const row = { id, memory: {} }, c = { id, js: join(dir, 'bench', id, `${id}.js`) }
     if (run) row.answers = {}
+    const failed = e => `ERR ${String(e.message).split('\n')[0].slice(0, 100)}`
     for (const level of ['size', 'speed']) {
-      try {
-        const w = compileJzAt(c, { level })
-        row[level] = `${w.length}:${createHash('sha1').update(w).digest('hex').slice(0, 12)}`
-        if (answer(row, level, w) && level === 'speed' && counts) row.work = (await workOf(w, dir, tmp)).paid
-      } catch (e) { row[level] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
+      let w
+      try { w = compileJzAt(c, { level }) } catch (e) { row[level] = failed(e); continue }
+      row[level] = `${w.length}:${createHash('sha1').update(w).digest('hex').slice(0, 12)}`
+      if (answer(row, level, w) && level === 'speed' && counts) try { row.work = (await workOf(w, dir, tmp)).paid } catch (e) { row.work = failed(e) }
     }
-    if (run) try { answer(row, 2, compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
+    if (run) try { answer(row, 2, compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = failed(e) }
     console.log(JSON.stringify(row))
   }
   rmSync(tmp, { recursive: true, force: true })
@@ -178,6 +178,10 @@ export function workGrown(base, here) {
   return lines
 }
 
+/** The cases whose operators could not be counted where the tools are installed (`row.work` an `ERR …`),
+ *  a line each: the comparison above says nothing of them. */
+export const uncounted = here => [...here].filter(([, row]) => err(row.work)).map(([id, row]) => `${id}: its operators were not counted: ${row.work.slice(4)}`)
+
 if (args[0] === '--hash' || args[0] === '--hash-run') await hash(args[1], args.slice(2), args[0] === '--hash-run')
 else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--base-rows')) {
   const ref = baseRef(), t0 = performance.now()
@@ -201,7 +205,7 @@ else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--
     held = `; ${[...here.keys()].filter(id => as.get(id) > 0).length} cases against AssemblyScript's size, ${past.length} not smaller or past a band`
   }
   console.log(`bench bytes against ${sha.slice(0, 9)} (${ref}): ${here.size} cases, moved ${moved}, ${broken} no longer compiling; size ${sum.size[0]} -> ${sum.size[1]} (${sum.size[1] - sum.size[0]}), speed ${sum.speed[0]} -> ${sum.speed[1]} (${sum.speed[1] - sum.speed[0]}); ${Math.round((performance.now() - t0) / 1000)} s${held}`)
-  const apart = tiersApart(here), grown = memoryGrown(base, here), worked = workGrown(base, here)
+  const apart = tiersApart(here), grown = memoryGrown(base, here), worked = workGrown(base, here), untold = uncounted(here)
   const ratios = [...here].map(([id, r]) => r.work / base.get(id)?.work).filter(r => r > 0)
   console.log(`  ${here.size} cases run at size, level 2 and speed: ${apart.length} with tiers apart, ${grown.length} in more memory than the base's`)
   console.log(ratios.length ? `  the operators of ${ratios.length} at speed, over the base's: ${Math.exp(ratios.reduce((s, r) => s + Math.log(r), 0) / ratios.length).toFixed(4)} (geomean), ${worked.length} past a tenth more`
@@ -211,5 +215,6 @@ else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--
   for (const l of apart) console.log(`  ${l}`)
   for (const l of grown) console.log(`  ${l}`)
   for (const l of worked) console.log(`  ${l}`)
-  process.exitCode = broken || past.length || apart.length || grown.length || worked.length ? 1 : 0
+  for (const l of untold) console.log(`  ${l}`)
+  process.exitCode = broken || past.length || apart.length || grown.length || worked.length || untold.length ? 1 : 0
 }

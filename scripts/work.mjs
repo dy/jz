@@ -169,11 +169,16 @@ const classOf = (t, host, konst) => {
 // The ends that follow line `k` of `lines`, how many in a row.
 const endsAfter = (lines, k) => { let n = 0; for (let j = k + 1; j < lines.length && /^end\)*$/.test(lines[j].trim()); j++) n++; return n }
 
+// (what a counted module may use beside wabt's defaults, by name, its custom sections among them (`annotations`): jz's
+// say what the host's glue reads. `--enable-all` takes in what an engine cannot read yet: wabt 1.0.41 writes the
+// imports in the compact form under it, and Node 24 refuses every module with several)
+const FEATURES = ['--enable-exceptions', '--enable-tail-call', '--enable-relaxed-simd', '--enable-extended-const', '--enable-annotations']
+
 /** `wasm` with a counter for each straight run of code: { wasm, names, segs }, `segs[k]` the run's
  *  function and its operators, paid ones, host calls and vector ones. Throws where wabt refuses it. */
 export function instrument(wasm, scratch) {
   writeFileSync(join(scratch, 'in.wasm'), wasm)
-  const wat = spawnSync('wasm2wat', ['--enable-all', join(scratch, 'in.wasm')], { encoding: 'utf8', maxBuffer: 1 << 30 })
+  const wat = spawnSync('wasm2wat', [...FEATURES, join(scratch, 'in.wasm')], { encoding: 'utf8', maxBuffer: 1 << 30 })
   if (wat.status !== 0) throw new Error(`wasm2wat: ${wat.stderr.trim().split('\n')[0]}`)
   const lines = wat.stdout.split('\n'), out = [], names = [], segs = [], host = new Set()
   let nimp = 0, gi = 0
@@ -243,7 +248,7 @@ export function instrument(wasm, scratch) {
   const close = text.lastIndexOf(')')
   text = text.slice(0, close) + segs.map((_, k) => `  (global $__s${k} (export "__s${k}") (mut i64) (i64.const 0))`).join('\n') + '\n' + text.slice(close)
   writeFileSync(join(scratch, 'out.wat'), text)
-  const back = spawnSync('wat2wasm', ['--enable-all', '--debug-names', join(scratch, 'out.wat'), '-o', join(scratch, 'out.wasm')], { encoding: 'utf8' })
+  const back = spawnSync('wat2wasm', [...FEATURES, '--debug-names', join(scratch, 'out.wat'), '-o', join(scratch, 'out.wasm')], { encoding: 'utf8' })
   if (back.status !== 0) throw new Error(`wat2wasm: ${back.stderr.trim().split('\n')[0]}`)
   return { wasm: readFileSync(join(scratch, 'out.wasm')), names, segs }
 }

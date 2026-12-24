@@ -8,7 +8,7 @@ import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_sui
 import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
-import { compareRows, memoryGrown, sizeBands, tiersApart, workGrown } from '../scripts/bench-bytes.mjs'
+import { compareRows, memoryGrown, sizeBands, tiersApart, uncounted, workGrown } from '../scripts/bench-bytes.mjs'
 import { runTasks, runOnTree, runBeside, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
@@ -197,6 +197,9 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
   const ran = (rows) => new Map(Object.entries(rows).map(([id, work]) => [id, { work }]))
   is(workGrown(ran({ more: 1000, near: 1000, less: 1000, uncounted: undefined }), ran({ more: 1101, near: 1100, less: 10, uncounted: 5, fresh: 9 })),
     ["more: a pass at speed runs 1101 operators, 1.101 of the base's 1000"], 'nor one a tenth more or less, one not counted in the base, a new one')
+  // a count that failed is a line of its own (the first form dropped the case from the bytes beside it, unsaid:
+  // 18 of 115 on CI, whose wabt wrote a form of the imports Node does not read)
+  is(uncounted(ran({ counted: 5, failed: 'ERR boom', none: undefined })), ['failed: its operators were not counted: boom'], 'not one that was counted, nor one where no tool counts')
   // the record: one a count of processes, each of a sample. (A leg it lacks is the landing
   // check's own red, "has no recorded budget", and --record writes it: held here as well, a
   // new leg would fail the core leg the record has to pass.)
