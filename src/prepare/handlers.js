@@ -3280,6 +3280,8 @@ function prepareModule(specifier, source) {
     const base = sanitized.replace(/_(js|mjs|jz)$/, '').match(/[a-zA-Z0-9]+$/)?.[0] ?? ''
     prefix = `m${id}_${base.slice(-16)}`
   }
+  // (`jz_iter$` is `jz:iter`'s alone: src/runtime-names.js)
+  if (prefix.startsWith('jz_') && !specifier.startsWith('jz:')) prefix = `_${prefix}`
   // Two specifiers may spell one prefix (`./a-b` and `./a_b`, `./a/b.js` and `./a_b.js`): a
   // specifier comes here once, so a prefix already taken is another module's, and its names.
   const taken = ctx.module.prefixes ??= new Set()   // a message shows `m0_x$name` as written (ctx.js shown)

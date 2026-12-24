@@ -968,27 +968,44 @@ export const through = () => keep[0]({ sr: 'x' }, 3) + ':' + keep[0]({ y: 1, sr:
   }
 })
 
-// What is not copied keeps its one body, held and called by name. A function with a rest parameter: above.
-// One whose result the summary models or answers at the call: the runtime's iterator and promise helpers,
-// named by their module's name for them (summary/index.js answeredAtCall, of which hasModeledResult's names
-// are four), which no program holds; a module of the program's that names a function so is read as one.
-// A raw function is none a program writes: its body is the runtime's WAT text (emit-func.js), no source a copy
-// could be made of.
-test('call boundary: a held function the summary answers at its call keeps one body', () => {
-  const lib = 'export const __awaited = (p, k) => p.x * k\nexport const __it_arr = (p, k) => p.x + k\nexport const scale = (p, k) => p.x - k\n'
-  const src = `import { __awaited, __it_arr, scale } from './h.js'
-export const keep = [__awaited, __it_arr, scale]
-export const run = (n) => __awaited({ x: n }, 2) + __it_arr({ x: n }, 3) + scale({ x: n }, 1)
-export const through = () => keep[0]({ x: '4' }, 2) + ':' + keep[1]({ x: 'a' }, 1) + ':' + keep[2]({ x: 7 }, '2')`
-  const modules = { './h.js': lib }
-  const made = String(compile(src, { wat: true, modules, optimize: { level: 2, sourceInline: false, watr: false } }))
-  ok(/\(func \$\S*scale\$own/.test(made), 'a held scale beside them: its calls by name go to a copy')
-  ok(!/\(func \$\S*__(awaited|it_arr)\$(own|host)/.test(made), 'one named as an answered helper keeps one body')
-  const want = oracle(lib + src.replace(/^import .*\n/, ''))
-  for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
-    const got = jz(src, { optimize, modules }).exports
-    is(got.run(5), want.run(5), `${optimize}: run(5)`)
-    is(got.through(), want.through(), `${optimize}: through()`)
+// What is not copied keeps its one body, held and called by name. A function with a rest parameter: above. A
+// raw function is none a program writes: its body is the runtime's WAT text (emit-func.js), no source a copy
+// could be made of. One whose result the summary answers at the call is of jz's own modules, and no program
+// holds it (src/runtime-names.js). A function of the program's own is another one whatever it is called: named
+// `__awaited`, it was read as an await's settled value and took no copy, and `__it_close` as the pattern protocol's.
+test('call boundary: a function of the program named as one of the runtime\'s helpers is the program\'s own', () => {
+  const lib = `export const __awaited = (p, k) => p.x * k
+export const __it_arr = (p, k) => p.x + k
+export const __it_from = (v) => v.x + ''
+export const __it_mk = (n) => n * 2
+export const __it_drain = (n) => n - 1
+export const __it_open = (xs) => xs.length
+export const __it_step = (n) => n + 0.5
+export const __it_skip = (n) => n * 3
+export const __it_close = (n, m) => n + m
+export const __p_all = (xs) => xs.length + 1
+export const __p_done = (v) => v + 1
+export const __p_reject = (v) => 'no' + v
+export const __await = (v, h) => v * h
+export const __async_ret = (p, v) => p + v
+`
+  const src = `import { __awaited, __it_arr, __it_from, __it_mk, __it_drain, __it_open, __it_step, __it_skip, __it_close, __p_all, __p_done, __p_reject, __await, __async_ret } from './h.js'
+export const sum = (n) => __awaited({ x: n }, 2) + __it_arr({ x: n }, 3) + __it_mk(n) + __it_drain(n) + __p_all([n, n]) + __p_done(n) + __await(n, 3) + __async_ret(n, 1)
+export const kinds = (n) => [typeof __awaited({ x: n }, 2), typeof __it_arr({ x: n }, 3), typeof __it_from({ x: n }), typeof __p_all([n, n]), typeof __p_done(n), typeof __p_reject(n), typeof __await(n, 3)].join()
+export const walk = (n) => { const it = __it_open([n, n, n]); const a = __it_step(it), b = __it_step(it); __it_skip(it); const c = __it_close(it, a); return a + ':' + b + ':' + c + typeof it }`
+  const held = `import { __awaited, __it_arr } from './h.js'
+export const keep = [__awaited, __it_arr]
+export const run = (n) => __awaited({ x: n }, 2) + __it_arr({ x: n }, 3)
+export const through = () => keep[0]({ x: '4' }, 2) + ':' + keep[1]({ x: 'a' }, 1)`
+  const modules = { './h.js': lib }, apart = src => lib + src.replace(/^import .*\n/, '')
+  const made = String(compile(held, { wat: true, modules, optimize: { level: 2, sourceInline: false, watr: false } }))
+  for (const name of ['__awaited', '__it_arr']) ok(new RegExp(`\\(func \\$\\S*${name}\\$(own|host)`).test(made), `${name}, held: its calls by name go to a copy, as another function's do`)
+  for (const [program, calls] of [[src, { sum: [5], kinds: [5], walk: [5] }], [held, { run: [5], through: [] }]]) {
+    const want = oracle(apart(program))
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) {
+      const got = jz(program, { optimize, modules }).exports
+      for (const [name, args] of Object.entries(calls)) is(got[name](...args), want[name](...args), `${optimize}: ${name}(${args})`)
+    }
   }
 })
 

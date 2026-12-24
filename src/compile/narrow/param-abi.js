@@ -19,7 +19,7 @@ import { paramArrayLike, paramArrayLikeList, paramAllUsesNumeric, paramArrayWrit
 import { ensureParamRep } from '../../param-reps.js'
 import { scanBindingUses, USE, BINDING_USE_KIND, BINDING_USE_USES } from '../analyze-scans.js'
 import { K, NUMBER, UNKNOWN, tagOf, paramOf, core, isNullable } from '../../summary/kind.js'
-import { answeredAtCall } from '../../summary/index.js'
+import { answeredAtCall } from '../../runtime-names.js'
 import { walkAst, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { holdsBoolBeside } from '../../kind.js'
 import { frameNode } from '../../function.js'

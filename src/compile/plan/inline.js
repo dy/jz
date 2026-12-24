@@ -52,7 +52,8 @@ import {
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { constIntExpr, constNumExpr } from '../../static.js'
-import { K, kind, core, tagOf, answeredAtCall } from '../../summary/index.js'
+import { K, kind, core, tagOf } from '../../summary/index.js'
+import { answeredAtCall } from '../../runtime-names.js'
 import { analyzeValueFacts } from '../analyze.js'
 import {
   LOOP_OPS, isSimpleArg, mutatesAny, loopDepth, nodeSize, clonePlain, collectBindings,

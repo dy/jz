@@ -37,12 +37,12 @@ import { isReassigned, T } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { invalidateBodies } from '../analyze.js'
+import { CURSOR_CALLS, IT_CLOSE, IT_OPEN, IT_REST, IT_SKIP, IT_STEP } from '../../runtime-names.js'
 import {
   scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES,
   BINDING_USE_KIND, BINDING_USE_KEY, BINDING_USE_OP,
 } from '../analyze-scans.js'
 
-const OPEN = /\$__it_open$/, STEP = /\$__it_step$/, SKIP = /\$__it_skip$/, REST = /\$__it_rest$/, CLOSE = /\$__it_close$/
 const isArr = Array.isArray
 /** The callee name of a call node with a string callee, else null. */
 const calleeOf = (n) => isArr(n) && n[0] === '()' && typeof n[1] === 'string' ? n[1] : null
@@ -63,7 +63,6 @@ const arrayOrMissing = (view, e) => {
 }
 
 const PURE_OPS = opsBut(CONVERTS_NOTHING, ['void'])
-const PROTOCOL = /\$__it_(open|step|skip|rest|close)$/
 
 /** Whether an expression of the pulls runs no code: a name, a literal, one
  *  of the operators that coerce nothing, or the protocol's own call (an open
@@ -73,7 +72,7 @@ const pure = (n, view) => {
   if (!isArr(n)) return true
   const op = n[0]
   if (op == null || op === 'str' || op === 'bool') return true
-  if (op === '()') return typeof n[1] === 'string' && PROTOCOL.test(n[1]) && (!OPEN.test(n[1]) || provenArray(view, n[2])) && pure(n[2], view)
+  if (op === '()') return (CURSOR_CALLS.has(n[1]) || n[1] === IT_OPEN && provenArray(view, n[2])) && pure(n[2], view)
   if (!PURE_OPS.has(op) && op !== ',') return false
   for (let j = 1; j < n.length; j++) if (!pure(n[j], view)) return false
   return true
@@ -111,22 +110,22 @@ const indexPulls = (stmts, it, src, view, test = null) => {
   const pull = (n) => {
     if (!isArr(n)) return true
     if (n[0] === '()' && n[2] === it) {
-      if (SKIP.test(n[1])) return true
+      if (n[1] === IT_SKIP) return true
       return false   // a step or rest as a statement, its value unused: never the lowering's spelling
     }
     for (let j = 1; j < n.length; j++) {
       const c = n[j]
       if (isArr(c) && c[0] === '()' && c[2] === it && typeof c[1] === 'string') {
-        if (STEP.test(c[1])) edits.push([n, j, read(['[]', src, [null, i++]], c)])
-        else if (REST.test(c[1])) { if (sliceMayBeOwn()) return false; edits.push([n, j, read(['()', ['.', src, 'slice'], [null, i]], c)]) }
-        else if (CLOSE.test(c[1]) || OPEN.test(c[1])) return false
+        if (c[1] === IT_STEP) edits.push([n, j, read(['[]', src, [null, i++]], c)])
+        else if (c[1] === IT_REST) { if (sliceMayBeOwn()) return false; edits.push([n, j, read(['()', ['.', src, 'slice'], [null, i]], c)]) }
+        else if (c[1] === IT_CLOSE || c[1] === IT_OPEN) return false
       } else if (!pull(c)) return false
     }
     return true
   }
   for (let s = 1; s < stmts.length; s++) {
     const n = stmts[s], callee = calleeOf(n)
-    if (callee !== null && SKIP.test(callee) && n[2] === it) { i++; skips.push(s); continue }
+    if (callee === IT_SKIP && n[2] === it) { i++; skips.push(s); continue }
     if (!pull(n)) return false
   }
   // Commit only after every pull qualifies: the caller's copy shares its children.
@@ -144,13 +143,12 @@ const assigns = (n, name) => isArr(n) && (((n[0] === '=' || n[0] === 'let' || n[
 /** The protocol's statements at `list[at]` (its open) rewritten in place, or nothing. */
 const indexPattern = (list, at, view, present) => {
   const open = list[at], init = isArr(open) && open[0] === 'let' && isArr(open[1]) && open[1][0] === '=' && typeof open[1][1] === 'string' ? open[1][2] : null
-  const opener = calleeOf(init)
-  if (opener === null || !OPEN.test(opener)) return false
+  if (calleeOf(init) !== IT_OPEN) return false
   const it = open[1][1], src = init[2]
   // the pulls guarded by the close on a throw: prepare's `catch` spelling of the lowering's `try`
   const guard = list[at + 1], pulls = isArr(guard) && guard[0] === 'catch' && isArr(guard[1]) && guard[1][0] === '{}' && isArr(guard[1][1]) && guard[1][1][0] === ';' ? guard[1][1] : null
-  const closeAt = pulls ? at + 2 : at + 1, close = list[closeAt], closer = calleeOf(close)
-  if (closer === null || !CLOSE.test(closer) || !isArr(close[2]) || close[2][1] !== it) return false
+  const closeAt = pulls ? at + 2 : at + 1, close = list[closeAt]
+  if (calleeOf(close) !== IT_CLOSE || !isArr(close[2]) || close[2][1] !== it) return false
   if (!provenArray(view, src, present) && !arrayOrMissing(view, src))
     return ctx.transform.optimize?.versionArrayPatterns !== false && versionPattern(list, at, view, guard, pulls, close)
   const missing = !provenArray(view, src, present)
@@ -167,7 +165,7 @@ const indexPattern = (list, at, view, present) => {
   // a missing source still meets the open, which throws for it; as a test
   // the summary narrows (a statement list can sit in an expression), only a
   // missing value reaches the protocol
-  if (missing) list.splice(at + 1, 0, ['&&', ['==', it, [null, null]], ['()', opener, it]])
+  if (missing) list.splice(at + 1, 0, ['&&', ['==', it, [null, null]], ['()', IT_OPEN, it]])
   return true
 }
 
@@ -184,7 +182,7 @@ const iteratorMayBeOwn = () => ctx.summary?.memberMayBeOwnOn?.('@@iterator', VAL
  * pulls leave alone; the test narrows it to an array in the arm that reads.
  */
 const versionPattern = (list, at, view, guard, pulls, close) => {
-  const open = list[at], it = open[1][1], src = open[1][2][2], opener = open[1][2][1]
+  const open = list[at], it = open[1][1], src = open[1][2][2]
   let k
   try { k = view.kindOfExpr(src) } catch { return false }
   if (k == null || !hasTag(k, K.ARRAY) || iteratorMayBeOwn() || sliceMayBeOwn()) return false
@@ -200,15 +198,15 @@ const versionPattern = (list, at, view, guard, pulls, close) => {
   const guardClose = (n) => {
     if (!isArr(n)) return
     for (let j = 1; j < n.length; j++) {
-      const c = n[j], callee = calleeOf(c)
-      if (callee !== null && CLOSE.test(callee) && isArr(c[2]) && c[2][1] === it) n[j] = ['||', test(), c]
+      const c = n[j]
+      if (calleeOf(c) === IT_CLOSE && isArr(c[2]) && c[2][1] === it) n[j] = ['||', test(), c]
       else guardClose(c)
     }
   }
   if (pulls) { guard[1][1] = copy; guardClose(guard[3]) }
   const closeAt = list.indexOf(close)
   list[closeAt] = ['||', test(), close]
-  open[1][2] = ['?:', test(), [null, undefined], ['()', opener, name]]
+  open[1][2] = ['?:', test(), [null, undefined], ['()', IT_OPEN, name]]
   if (!own) list.splice(at, 0, ['let', ['=', name, src]])
   return true
 }

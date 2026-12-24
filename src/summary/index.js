@@ -72,6 +72,7 @@ import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
 import { assignedByCalls, definitelyAssigned } from './definite.js'
+import { ASYNC_RET, AWAIT, AWAITED, COMBINATORS, CURSOR_CALLS, ITERATORS, IT_ARR, IT_FROM, IT_MK, IT_OPEN, PROMISES, P_ALL, P_DONE } from '../runtime-names.js'
 export { CARRIER, PRESENCE, contractVal, unbounded } from './contract.js'
 
 import {
@@ -112,18 +113,6 @@ const DEEP_READERS = new Set(['JSON.stringify', 'structuredClone'])
 const deepReader = (callee) => DEEP_READERS.has(callee) || callee.startsWith('console.')
 
 const BIND = CLASS_T + 'bind'
-// The runtime's helpers the summary answers at their call nodes: an iterator
-// minted or drained (iterFrom, iterMk, iterDrain), a machine driven, a
-// promise rejected, an await's settled value (promiseAt, awaited). What one
-// returns is read off its call, never its body, so a call of one stays one.
-const ITER_FROM = /\$__it_from$/, ITER_MK = /\$__it_mk$/, ITER_DRAIN = /\$__it_drain$/, ITER_ARR = /\$__it_arr$/
-const AWAITED = /\$__awaited$/, REJECT = /\$__p_reject$/, DONE = /\$__p_done$/
-const ASYNC_P = /\$__p_async$/, ASYNC_RET = /\$__async_ret$/, AWAIT = /\$__await$/
-// the combinators whose promise the summary names at its call: what each fulfills with is its inputs' settled values
-const COMBINED = /\$__p_(all|race|any)$/
-// one pattern, the alternatives above: the compiler compiles itself, which resolves a regex where it is written
-const AT_CALL = /\$__(it_from|it_mk|it_drain|it_arr|awaited|p_reject|p_done|p_async|async_ret|await|p_all|p_race|p_any)$/
-export const answeredAtCall = (name) => AT_CALL.test(name)
 const STRING_METHODS = new Set(['slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toUpperCase', 'toLowerCase', 'padStart', 'padEnd', 'repeat', 'replace', 'replaceAll', 'concat', 'normalize', 'at', 'charAt'])
 const STRING_NUMBER_METHODS = new Set(['charCodeAt', 'codePointAt', 'indexOf', 'lastIndexOf', 'search', 'localeCompare'])
 const STRING_BOOL_METHODS = new Set(['includes', 'startsWith', 'endsWith'])
@@ -152,10 +141,6 @@ const TYPED_MEMBERS = new Set(['at', 'copyWithin', 'entries', 'every', 'fill', '
   'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'valueOf', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 const RANGE_BINARY = new Set(['+', '-', '*', '/', '%'])
 const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'number'
-
-// These helpers carry call-site result facts; keep their call boundary through planning.
-const MODELED_RESULT = /\$__it_(from|mk|drain|arr)$/
-export const hasModeledResult = name => MODELED_RESULT.test(name)
 
 /** Summarize the prepared program: `ast` the entry module's statements and `inits` the bundled
  *  modules' (run first), `funcs` the function records, `schemas` the schema prop lists, `imports`
@@ -583,7 +568,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // The iterator helpers answer at their call nodes (iterFrom, iterDrain):
     // their bodies run over sources without identity, and a return of one
     // whose kind is unknown would lose the record layout every mint shares.
-    if (typeof key === 'string' && hasModeledResult(key)) return
+    if (ITERATORS.has(key)) return
     if (escaped.has(key)) escape(k)
     if (activeCtx !== null && activeCtx.made && activeCtx.fn === key) { const was = activeCtx.result, now = merge(was, k); if (now !== was) { activeCtx.result = now; changed = true } }
     const old = results.get(key) ?? K.NONE, nk = merge(old, k)
@@ -2592,11 +2577,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // protocol's functions still run over the source's kind, without its
   // identity: they read the source and never store into it. A source of
   // another kind runs the protocol alone.
-  const ITER_OPEN = /\$__it_open$/, ITER_STEP = /\$__it_(step|skip|rest|close)$/
   const cursors = new Map()   // cursor binding key → [source, next position, cursor record]
   const cursorAt = new Map()  // a step's call node → its position
   const cursorOpen = (name, init) => {
-    if (!Array.isArray(init) || init[0] !== '()' || init.length !== 3 || typeof init[1] !== 'string' || !ITER_OPEN.test(init[1])) return null
+    if (!Array.isArray(init) || init[0] !== '()' || init.length !== 3 || init[1] !== IT_OPEN) return null
     const key = keyOf(name)
     if (key === null) return null
     const src = expr(init[2]), source = tagOf(src) === K.NONE ? K.NONE : iterArray(init, src)
@@ -2882,12 +2866,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (t === K.MAP) return callee === '__coll_key' ? keysOf(src) : elemOf(src)
         return t === K.SET ? elemOf(src) : ANY
       }
-      if (node && ITER_STEP.test(callee)) { const r = cursorStep(callee, node); if (r !== null) return r }
+      if (node && CURSOR_CALLS.has(callee)) { const r = cursorStep(callee, node); if (r !== null) return r }
       // The iterator helpers' results are the summary's own (above); their
       // bodies still run over the arguments' kinds without their identities,
       // as the pattern protocol's do: the reads they make are the program's.
-      if (ITER_FROM.test(callee) || ITER_MK.test(callee) || ITER_DRAIN.test(callee) || ITER_ARR.test(callee)) {
-        const r = ITER_FROM.test(callee) ? iterFrom(node, base, n) : ITER_MK.test(callee) ? iterMk(node, base, n) : iterDrain(node, base, n, ITER_ARR.test(callee))
+      if (ITERATORS.has(callee)) {
+        const r = callee === IT_FROM ? iterFrom(node, base, n) : callee === IT_MK ? iterMk(node, base, n) : iterDrain(node, base, n, callee === IT_ARR)
         const f = funcByName.get(callee)
         if (f && escaped.has(callee)) escapeArgs(base, n)
         else if (f) { const b = sp; for (let i = 0; i < n; i++) pushK(protocolKind(ks[base + i]), kspread[base + i]); bind(callee, paramNamesOf(f), b, n, f.defaults); sp = b }
@@ -2895,21 +2879,21 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       // The async runtime's answers at its call nodes (promiseAt, awaited):
       // `__awaited` runs over kinds without identity.
-      if (node && (REJECT.test(callee) || DONE.test(callee) || ASYNC_P.test(callee) || ASYNC_RET.test(callee) || AWAIT.test(callee) || COMBINED.test(callee) || AWAITED.test(callee)) && funcByName.has(callee)) {
+      if (node && PROMISES.has(callee) && funcByName.has(callee)) {
         const f = funcByName.get(callee)
         let r
-        if (AWAIT.test(callee)) {
+        if (callee === AWAIT) {
           // an await's operand: its settled value resumes the machine, typed off the operand (`__awaited`)
           bindOpaque(callee, f, 0, base, n)
           r = resultAt(callee, base, n, node)
-        } else if (COMBINED.test(callee)) {
+        } else if (COMBINATORS.has(callee)) {
           // Promise.all fulfills with an array of its inputs' settled values, race and any with one of them
           bind(callee, paramNamesOf(f), base, n, f.defaults)
           const own = resultAt(callee, base, n, node), settled = awaited(n ? elemOf(ks[base]) : K.NONE)
           let v = settled
-          if (/all$/.test(callee)) { v = arrayOf(node, K.NONE); raiseElem(v, settled) }
+          if (callee === P_ALL) { v = arrayOf(node, K.NONE); raiseElem(v, settled) }
           r = escaped.has(callee) ? own : promiseAt(node, v, own)
-        } else if (ASYNC_RET.test(callee)) {
+        } else if (callee === ASYNC_RET) {
           // what an async function's machine resolves its promise with: the
           // value every promise site the first argument names fulfills with
           bindOpaque(callee, f, 1, base, n)
@@ -2921,17 +2905,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
             if (nf !== fl) { promiseSites.set(sid, nf); changed = true }
           }
           r = resultAt(callee, base, n, node)
-        } else if (AWAITED.test(callee)) {
+        } else if (callee === AWAITED) {
           r = awaited(n ? ks[base] : NULLISH)
           if (escaped.has(callee)) escapeArgs(base, n)
           else { const b = sp; for (let i = 0; i < n; i++) pushK(ks[base + i] | UNKNOWN, kspread[base + i]); bind(callee, paramNamesOf(f), b, n, f.defaults); sp = b }
         } else {
-          if (DONE.test(callee)) bindOpaque(callee, f, 0, base, n)
+          if (callee === P_DONE) bindOpaque(callee, f, 0, base, n)
           else bind(callee, paramNamesOf(f), base, n, f.defaults)
           const own = resultAt(callee, base, n, node)
           // an async function that never awaits returns `__p_done(v)`: the promise resolved with v, a thenable adopted
           // (an async function's own promise fulfills with what its `__async_ret`s resolve it with)
-          const v = DONE.test(callee) ? awaited(n ? ks[base] : NULLISH) : K.NONE
+          const v = callee === P_DONE ? awaited(n ? ks[base] : NULLISH) : K.NONE
           r = escaped.has(callee) ? own : promiseAt(node, v, own)
         }
         siteResults.set(node, r)
@@ -4726,7 +4710,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       else if (callee === 'new.Map') r = mapOf(n, base, count)
       else if (callee === 'new.Set') r = setOf(n, base, count)
-      else if (callee === '__iter_arr' || (typeof callee === 'string' && ITER_STEP.test(callee))) r = call(callee, base, count, n)
+      else if (callee === '__iter_arr' || CURSOR_CALLS.has(callee)) r = call(callee, base, count, n)
       else if (callee === 'Object.keys' || callee === 'Object.values' || callee === 'Object.entries') {
         const source = count ? ks[base] : ANY, t = tagOf(source)
         let value = callee === 'Object.keys' ? STRING : ANY
