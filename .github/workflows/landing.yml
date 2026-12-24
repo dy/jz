@@ -32,6 +32,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm rebuild esbuild
       - run: test -x /usr/bin/time || sudo apt-get install -y time
+      # (the operators each case executes are counted through wabt, scripts/work.mjs: the release bench.yml installs)
+      - if: startsWith(matrix.legs, 'bench-base')
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/wabt.tar.gz" https://github.com/WebAssembly/wabt/releases/download/1.0.41/wabt-1.0.41-linux-x64.tar.gz
+          tar xzf "$RUNNER_TEMP/wabt.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/wabt-1.0.41/bin/wasm2wat --version
+          echo "$RUNNER_TEMP/wabt-1.0.41/bin" >> "$GITHUB_PATH"
       - run: npm run test:landing -- --leg=${{ matrix.legs }} --beside --jobs=4 --base=${{ inputs.base || 'origin/main' }}
         env:
           # (a leg beside its base has half the processes, and the machine is another's)

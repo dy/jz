@@ -8,7 +8,7 @@ import { suiteArgs, suiteOf, splits, SUITES, QUICK, dividesLevels } from './_sui
 import { shards, plan, arcs, slices, measured, estimated } from './_jobs.js'
 import { sharedKernel, kernelHash } from './_shared-kernel.js'
 import { collector } from './_gc.js'
-import { compareRows, memoryGrown, sizeBands, tiersApart } from '../scripts/bench-bytes.mjs'
+import { compareRows, memoryGrown, sizeBands, tiersApart, workGrown } from '../scripts/bench-bytes.mjs'
 import { runTasks, runOnTree, runBeside, suiteJobs, matrixTasks, invariantTask, extendedTasks, landingTasks, timed, cpuSeconds, landingVerdict, landingRecord, legEnv, legOf } from '../scripts/test-tasks.mjs'
 
 const root = join(import.meta.dirname, '..')
@@ -194,6 +194,9 @@ test('landing check: a leg fails on its tests, past its budget at its count of p
     wrote({ kept: [4 * MB, 36 * MB], small: [4 * 65536, 65536], large: [48 * MB, 51 * MB], less: [2 * MB, 9 * MB], failed: [MB, 9 * MB], fresh: [90 * MB, 90 * MB] })),
   ["kept: a pass at speed writes 36.0 MB of memory, the base's 4.0", "large: a pass at speed writes 51.0 MB of memory, the base's 40.0"],
   'not one that grew by less than either bound, one the base did not run, a new one')
+  const ran = (rows) => new Map(Object.entries(rows).map(([id, work]) => [id, { work }]))
+  is(workGrown(ran({ more: 1000, near: 1000, less: 1000, uncounted: undefined }), ran({ more: 1101, near: 1100, less: 10, uncounted: 5, fresh: 9 })),
+    ["more: a pass at speed runs 1101 operators, 1.101 of the base's 1000"], 'nor one a tenth more or less, one not counted in the base, a new one')
   // the record: one a count of processes, each of a sample. (A leg it lacks is the landing
   // check's own red, "has no recorded budget", and --record writes it: held here as well, a
   // new leg would fail the core leg the record has to pass.)

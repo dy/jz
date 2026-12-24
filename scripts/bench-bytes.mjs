@@ -17,6 +17,9 @@
 // The memory each pass wrote is held to the base's build of the case, at 'size' and at 'speed': one that
 // writes a quarter more and a megabyte is red. What a build stops releasing executes no operator more
 // and moves no byte that says so (watr's runs once kept 752 KB each, 1.25 to 1.39 of its time on x64).
+// So is the work of the speed build's pass (scripts/work.mjs, the operators it executes but the free ones,
+// counted where wabt is installed): one that runs a tenth more is red. jessie once ran 1.23 and threescene
+// 1.36 of theirs, 1.34 to 1.51 of the time on x64, for 766 and 115 bytes more.
 //
 //   node scripts/bench-bytes.mjs [--base=<ref>] [--cases=a,b]   the report (--cases: those alone, the base not cached)
 //   node scripts/bench-bytes.mjs --base-rows [--base=<ref>]     the base's hashes into the cache, nothing else
@@ -28,6 +31,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runTasks } from './test-tasks.mjs'
+import { workOf } from './work.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const args = process.argv.slice(2)
@@ -38,15 +42,17 @@ const cases = dir => readdirSync(join(dir, 'bench')).sort().filter(id => id !== 
 // (each build's one pass: the memory it wrote in `row.memory`; `run`: level 2's too, and each tier's checksum in `row.answers`)
 async function hash(dir, ids, run = false) {
   const { compileJzAt } = await import(pathToFileURL(join(dir, 'bench/_lib/compile.js')))
-  const tmp = mkdtempSync(join(tmpdir(), 'jz-bench-run-'))
+  const tmp = mkdtempSync(join(tmpdir(), 'jz-bench-run-')), counts = spawnSync('sh', ['-c', 'command -v wasm2wat wat2wasm']).status === 0
   const answer = (row, level, w) => {
     const file = join(tmp, 'case.wasm')
     writeFileSync(file, w)
     // (this tree's runner for either build: the base's own may not tell its memory)
     const r = spawnSync(process.execPath, [join(root, 'bench/_lib/run-jz-host.mjs'), file], { encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26, env: { ...process.env, JZ_BENCH_PASSES: 'first', JZ_BENCH_MEMORY: '1' } })
     const lines = (r.stdout || '').split('\n'), line = lines.filter(l => l.startsWith('median_us=')).pop()
-    if (r.status === 0 && line) row.memory[level] = +(lines.filter(l => l.startsWith('memory=')).pop()?.slice(7) ?? 0)
-    if (run) row.answers[level] = r.status === 0 && line ? line.match(/checksum=(\S+)/)[1] : `ERR exit ${r.status}: ${(r.stderr || '').trim().split('\n').pop()?.slice(0, 80)}`
+    const ran = r.status === 0 && line
+    if (ran) row.memory[level] = +(lines.filter(l => l.startsWith('memory=')).pop()?.slice(7) ?? 0)
+    if (run) row.answers[level] = ran ? line.match(/checksum=(\S+)/)[1] : `ERR exit ${r.status}: ${(r.stderr || '').trim().split('\n').pop()?.slice(0, 80)}`
+    return ran
   }
   for (const id of ids) {
     const row = { id, memory: {} }, c = { id, js: join(dir, 'bench', id, `${id}.js`) }
@@ -55,7 +61,7 @@ async function hash(dir, ids, run = false) {
       try {
         const w = compileJzAt(c, { level })
         row[level] = `${w.length}:${createHash('sha1').update(w).digest('hex').slice(0, 12)}`
-        answer(row, level, w)
+        if (answer(row, level, w) && level === 'speed' && counts) row.work = (await workOf(w, dir, tmp)).paid
       } catch (e) { row[level] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
     }
     if (run) try { answer(row, 2, compileJzAt(c, { level: 2 })) } catch (e) { row.answers[2] = `ERR ${String(e.message).split('\n')[0].slice(0, 100)}` }
@@ -86,7 +92,7 @@ const git = (...a) => {
 const baseRef = () => args.find(a => a.startsWith('--base='))?.slice(7) || git('merge-base', 'HEAD', 'main')
 // The base commit's rows: from the cache, else hashed in a copy of its tree.
 async function baseRows(ref) {
-  const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-rows-${sha}.jsonl`)
+  const sha = git('rev-parse', ref), cache = join(tmpdir(), `jz-bench-work-${sha}.jsonl`)
   if (existsSync(cache) && !only) return { sha, cached: true, rows: new Map(readFileSync(cache, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(r => [r.id, r])) }
   // (at its real path: bench/_lib/compile.js swaps the bench library into a case's module graph by its own real
   // path and the graph holds each file by the path it was entered through, so under a linked path, as the
@@ -161,6 +167,17 @@ export function memoryGrown(base, here) {
   return lines
 }
 
+/** The cases whose pass executes a tenth more operators than the base's build of them, at 'speed'
+ *  (`row.work`), a line each; a build that was not counted is none. */
+export function workGrown(base, here) {
+  const lines = []
+  for (const [id, row] of here) {
+    const was = base.get(id)?.work, now = row.work
+    if (was > 0 && now > was * 1.1) lines.push(`${id}: a pass at speed runs ${now} operators, ${(now / was).toFixed(3)} of the base's ${was}`)
+  }
+  return lines
+}
+
 if (args[0] === '--hash' || args[0] === '--hash-run') await hash(args[1], args.slice(2), args[0] === '--hash-run')
 else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--base-rows')) {
   const ref = baseRef(), t0 = performance.now()
@@ -184,11 +201,15 @@ else if (process.argv[1] === fileURLToPath(import.meta.url) && args.includes('--
     held = `; ${[...here.keys()].filter(id => as.get(id) > 0).length} cases against AssemblyScript's size, ${past.length} not smaller or past a band`
   }
   console.log(`bench bytes against ${sha.slice(0, 9)} (${ref}): ${here.size} cases, moved ${moved}, ${broken} no longer compiling; size ${sum.size[0]} -> ${sum.size[1]} (${sum.size[1] - sum.size[0]}), speed ${sum.speed[0]} -> ${sum.speed[1]} (${sum.speed[1] - sum.speed[0]}); ${Math.round((performance.now() - t0) / 1000)} s${held}`)
-  const apart = tiersApart(here), grown = memoryGrown(base, here)
+  const apart = tiersApart(here), grown = memoryGrown(base, here), worked = workGrown(base, here)
+  const ratios = [...here].map(([id, r]) => r.work / base.get(id)?.work).filter(r => r > 0)
   console.log(`  ${here.size} cases run at size, level 2 and speed: ${apart.length} with tiers apart, ${grown.length} in more memory than the base's`)
+  console.log(ratios.length ? `  the operators of ${ratios.length} at speed, over the base's: ${Math.exp(ratios.reduce((s, r) => s + Math.log(r), 0) / ratios.length).toFixed(4)} (geomean), ${worked.length} past a tenth more`
+    : '  no operators counted: wasm2wat and wat2wasm (wabt) are not installed')
   for (const l of lines) console.log(`  ${l}`)
   for (const l of past) console.log(`  ${l}`)
   for (const l of apart) console.log(`  ${l}`)
   for (const l of grown) console.log(`  ${l}`)
-  process.exitCode = broken || past.length || apart.length || grown.length ? 1 : 0
+  for (const l of worked) console.log(`  ${l}`)
+  process.exitCode = broken || past.length || apart.length || grown.length || worked.length ? 1 : 0
 }
