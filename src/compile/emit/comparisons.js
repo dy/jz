@@ -6,11 +6,11 @@
  */
 
 import { i64Hex, STR_INTERN_BIT } from '../../../layout.js'
-import { ACCESSOR_GET, T, TYPEOF } from '../../ast.js'
+import { ACCESSOR_GET, T, TYPEOF, isNullishLit } from '../../ast.js'
 import { LAYOUT, PTR, ctx, inc, setLinkDemand, ssoBitI64Hex } from '../../ctx.js'
 import { mayHoldHostValue } from '../func-exports.js'
 import {
-  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isNullishLit, isPlanRawBigint, isPresentBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
+  applyBigintRepresentationAction, asF64, asI32, asI64, carrierF64, cloneIR, emitNum, freshId, isBoolAtom, isLit, isLiteralStr, isNull, isNullish, isPlanRawBigint, isPresentBigint, isUndef, litVal, materializeDeferredBigint, maybeUnboxBigInt, nullableBoolBoxIR, numberNanIR, ptrTypeEq, boxedPtrTypeEq, readI64, resolveValType, temp, tempI32, tempI64, throwTypeErrorIR, toNumF64, truthyIR, typed, unboxBigInt,
 } from '../../ir.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from '../../kind.js'
 import { K, NUMBER, core, hasTag, isNullable, tagOf } from '../../summary/kind.js'

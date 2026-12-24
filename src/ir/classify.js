@@ -48,12 +48,6 @@ export const isLit = n => (n[0] === 'i32.const' || n[0] === 'f64.const') && type
 // not emitted-IR, and both validate the literal shape before extracting).
 export const litVal = n => n[1]
 
-const isNullLit = n => Array.isArray(n) && n.length === 2 && n[0] == null && n[1] == null
-
-const isUndefLit = n => Array.isArray(n) && n.length === 0
-
-export const isNullishLit = n => isNullLit(n) || isUndefLit(n)
-
 /** Side-effect-free (safe for WASM select). */
 const PURE_OPS = new Set(['i32.const', 'f64.const', 'local.get', 'global.get',
   'f64.add', 'f64.sub', 'f64.mul', 'f64.div', 'f64.neg', 'f64.abs', 'f64.sqrt',

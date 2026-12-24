@@ -19,10 +19,10 @@
  * @module fs
  */
 
-import { typed, asF64, asI64, asI32, isNullishLit, temp, toInt32, toNumF64, undefExpr, NULL_NAN, UNDEF_NAN } from '../src/ir.js'
+import { typed, asF64, asI64, asI32, temp, toInt32, toNumF64, undefExpr, NULL_NAN, UNDEF_NAN } from '../src/ir.js'
 import { emit, hostImport, storedValue } from '../src/bridge.js'
 import { inc, err, PTR, LAYOUT } from '../src/ctx.js'
-import { ACCESSOR_GET, ACCESSOR_SET, isLiteralStr, isUndefinedLiteral } from '../src/ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, isLiteralStr, isNullishLit, isUndefinedLiteral } from '../src/ast.js'
 import { valTypeOf } from '../src/kind.js'
 import { VAL } from '../src/reps.js'
 import { i64Hex, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'

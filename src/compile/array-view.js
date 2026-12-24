@@ -21,10 +21,9 @@
  *     none is inside a nested function;
  *   - nothing between the definition and each spread can mutate an array:
  *     the statements between are inert, and so is whatever the spread's
- *     statement evaluates before it (literals, names, `===`, `!==`, `!`,
- *     `typeof`, `?:`, `&&`, `||`, `??`, sequences, declarations and writes
- *     of locals, a string's character, and member reads with a static key no
- *     accessor in the program is named by).
+ *     statement evaluates before it (literals, names, operators and member
+ *     reads that run no code of the program's, sequences, declarations and
+ *     writes of locals, a string's character).
  * The emitter keeps the ordinary binding where the local is not a plain f64.
  *
  * @module compile/array-view
@@ -32,7 +31,7 @@
 import { ctx, PTR, inc } from '../ctx.js'
 import { walkAst, commaList } from '../ast.js'
 import { typed, temp, tempI32, asF64, allocPtr, isGlobal, toNumF64 } from '../ir.js'
-import { readsUnit } from '../evaluation-effects.js'
+import { NUMBER_OPERATORS, convertsNothing, readsUnit, runsAccessor, runsImplicitly } from '../evaluation-effects.js'
 
 const isArr = Array.isArray
 
@@ -49,11 +48,11 @@ const hasSliceArm = (e) => !!sliceArm(e) || (isArr(e) && e[0] === '?:' && (hasSl
 // it; EFFECT runs something else first; INERT and DIRTY leave the target out,
 // with no effect or with one.
 const FOUND = 1, EFFECT = 2, INERT = 3, DIRTY = 4
-const LITERALS = new Set(['str', 'regex'])
-const SEQUENTIAL = new Set(['&&', '||', '??', ',', '===', '!==', '!', 'typeof', 'void', '['])
+const LITERALS = new Set(['str', 'bool', 'nan', 'regex'])
+const SEQUENTIAL = new Set([',', '(', '[', 'return', 'throw', 'let', 'const'])
 
-/** Where `target` sits in `n` relative to the effects evaluated before it. */
-function order(n, target, accessors) {
+/** Where `target` sits in `n` relative to the effects evaluated before it, `view` the summary of the function. */
+function order(n, target, view) {
   if (n === target) return FOUND
   if (!isArr(n)) return INERT
   const op = n[0]
@@ -63,39 +62,34 @@ function order(n, target, accessors) {
   const seq = (parts, after = INERT) => {
     let dirty = false
     for (const p of parts) {
-      const r = order(p, target, accessors)
+      const r = order(p, target, view)
       if (r === FOUND) return dirty ? EFFECT : FOUND
       if (r === EFFECT) return EFFECT
       if (r === DIRTY) dirty = true
     }
     return dirty || after === DIRTY ? DIRTY : INERT
   }
-  // a member read runs code only through an accessor its key may name
-  const runs = (key) => !!accessors?.size && (key == null || accessors.has(key))
   if (op === '?:') {
-    const t = order(n[1], target, accessors)
+    const t = order(n[1], target, view)
     if (t === FOUND || t === EFFECT) return t
-    const a = order(n[2], target, accessors), b = order(n[3], target, accessors)
+    const a = order(n[2], target, view), b = order(n[3], target, view)
     if (a === FOUND || b === FOUND) return t === DIRTY ? EFFECT : FOUND
     if (a === EFFECT || b === EFFECT) return EFFECT
     return t === DIRTY || a === DIRTY || b === DIRTY ? DIRTY : INERT
   }
-  if (SEQUENTIAL.has(op) || op === 'return' || op === 'throw' || op === 'let' || op === 'const') return seq(n.slice(1))
+  if (SEQUENTIAL.has(op) || convertsNothing(n)) return seq(n.slice(1))
   // iterating another spread source may run its iterator
   if (op === '...') return seq([n[1]], DIRTY)
   // a local's write runs only its value
   if (op === '=' && typeof n[1] === 'string') return seq([n[2]])
-  if (op === '.') return seq([n[1]], runs(n[2]) ? DIRTY : INERT)
-  if (op === '[]') {
-    const k = n[2], key = isArr(k) && k[0] == null ? String(k[1]) : isArr(k) && k[0] === 'str' ? k[1] : null
-    return seq([n[1], k], runs(key) ? DIRTY : INERT)
-  }
+  // an accessor's body, or a conversion's method, runs once the operands are values
+  if (op === '.' || op === '[]' || NUMBER_OPERATORS.has(op)) return seq(op === '.' ? [n[1]] : n.slice(1), runsImplicitly(view, n) ? DIRTY : INERT)
   if (op === '()') {
     // the receiver or callee, the method lookup, the arguments; the call runs last
     const callee = n[1], member = isArr(callee) && callee[0] === '.'
     const parts = [member ? callee[1] : callee, ...(n.length > 2 && n[2] != null ? commaList(n[2]) : [])]
-    if (member && runs(callee[2])) parts.splice(1, 0, DIRTY_MARK)
-    return seq(parts, readsUnit(ctx.summary?.at(ctx.func.current), n) ? INERT : DIRTY)
+    if (member && runsAccessor(view, callee)) parts.splice(1, 0, DIRTY_MARK)
+    return seq(parts, readsUnit(view, n) ? INERT : DIRTY)
   }
   return contains(n, target) ? EFFECT : DIRTY
 }
@@ -118,7 +112,7 @@ const definition = (s) => {
  */
 export function arraySliceViews(body) {
   if (!isArr(body)) return null
-  const accessors = ctx.transform.accessorNames
+  const view = ctx.summary?.at(ctx.func.current)
   // every occurrence of every name: its parent, and whether it sits in a nested function
   const seen = new Map()
   const note = (name, node, parent, nested) => {
@@ -161,8 +155,8 @@ export function arraySliceViews(body) {
       const ok = r.spreads.every(sp => {
         const j = n.findIndex((s, k) => k > i && contains(s, sp))
         if (j < 0) return false
-        for (let k = i + 1; k < j; k++) if (order(n[k], null, accessors) !== INERT) return false
-        return order(n[j], sp, accessors) === FOUND
+        for (let k = i + 1; k < j; k++) if (order(n[k], null, view) !== INERT) return false
+        return order(n[j], sp, view) === FOUND
       })
       if (ok) (views ??= new Map()).set(name, {})
     }

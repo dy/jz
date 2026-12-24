@@ -24,7 +24,7 @@ import { createFunction, frameRoots } from '../../function.js'
 import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
-import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut, runsImplicitly } from '../../evaluation-effects.js'
+import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing, opsBut, runsImplicitly } from '../../evaluation-effects.js'
 import { typedStaticLen } from '../../type.js'
 import { K, tagOf, paramOf, isNullable, hasTag, valOf, core, UNKNOWN } from '../../summary/index.js'
 import { typedElemAux, ctorFromElemAux } from '../../../layout.js'
@@ -1231,8 +1231,6 @@ export const holdModuleRegexes = (ast) => {
   return any
 }
 
-// The operators that evaluate their operands and nothing else, whatever the operands hold.
-const PLAIN_OPS = new Set([...CONVERTS_NOTHING, '?', ','])
 // The operators that convert an operand: an object's conversion calls its
 // `valueOf`, a BigInt's can throw. Over numbers, strings and booleans they run nothing.
 const CONVERTING_OPS = opsBut(NUMBER_OPERATORS, [...CONVERTS_NOTHING])
@@ -1249,7 +1247,8 @@ const inert = (e, view, calling = new Set()) => {
   if (e[0] === '{}') return e.slice(1).every(p => Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' && inert(p[2], view, calling))
   if (e[0] === '()' && typeof e[1] === 'string') return inertFactory(e[1], view, calling) &&
     (e[2] == null || (Array.isArray(e[2]) && e[2][0] === ',' ? e[2].slice(1) : [e[2]]).every(a => inert(a, view, calling)))
-  if (PLAIN_OPS.has(e[0])) return e.slice(1).every(o => inert(o, view, calling))
+  // (what evaluates its operands and nothing else, whatever they hold)
+  if (e[0] === '?' || e[0] === ',' || convertsNothing(e)) return e.slice(1).every(o => inert(o, view, calling))
   if (!CONVERTING_OPS.has(e[0]) || !view) return false
   return e.slice(1).every(o => inert(o, view, calling) && SCALAR_TAGS.has(tagOf(core(view.kindOfExpr(o)))))
 }

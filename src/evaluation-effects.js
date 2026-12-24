@@ -8,7 +8,7 @@
  * (over any operands, or over Numbers and booleans, whose kinds the reader proves), which Math
  * calls are pure, and whether an expression runs no code at all.
  */
-import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, callArgs, isLiteralStr } from './ast.js'
+import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, callArgs, isLiteralStr, isNullishLit } from './ast.js'
 import { ctx } from './ctx.js'
 import { COMPOUND_NUMERIC_OPS } from './kind-traits.js'
 import { K, tagOf, tagsOf, hasTag, bitOf, NUMBER_OPS } from './summary/kind.js'
@@ -29,6 +29,10 @@ const isName = x => typeof x === 'string'
 /** The operators that run no code and throw nothing whatever their operands hold: they
  *  compare identities, test truth, name a type or choose, and convert nothing. */
 export const CONVERTS_NOTHING = new Set(['===', '!==', '!', 'typeof', 'void', '&&', '||', '??', '?:'])
+/** Whether a node's operator is one of them, or a loose test against null or undefined, which is one of
+ *  identity too (ECMA-262 7.2.14 IsLooselyEqual): the test an optional link is lowered to. */
+export const convertsNothing = (n) => CONVERTS_NOTHING.has(n[0]) ||
+  (n[0] === '==' || n[0] === '!=') && (isNullishLit(n[1]) || isNullishLit(n[2]))
 /** The operators that answer a Number from Numbers alone: no conversion runs, nothing throws. */
 export const NUMBER_ARITH = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', '~', 'u-', 'u+'])
 /** The operators that answer from Numbers and booleans alone: arithmetic, comparison, truth and choice. */
@@ -121,6 +125,7 @@ export function runsConversion(view, node) {
   // a program defining no `toString`/`valueOf` converts through none.
   if (!isArr(node) || !ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number)) return false
   const op = node[0]
+  if (convertsNothing(node)) return false
   if (CONVERTING_OPS.has(op)) { for (let i = 1; i < node.length; i++) if (!primitiveKind(view, node[i])) return true; return false }
   // (a call of Math's converts each argument to a Number)
   if (op === '()' && pureMath(node[1])) return callArgs(node).some(a => !primitiveKind(view, a))

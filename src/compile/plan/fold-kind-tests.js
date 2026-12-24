@@ -22,13 +22,12 @@
  * @module compile/plan/fold-kind-tests
  */
 import { ctx } from '../../ctx.js'
-import { RELATIONAL_OPS } from '../../ast.js'
+import { RELATIONAL_OPS, isNullishLit } from '../../ast.js'
 import { truncateUnreachable } from '../../prepare/const-fold.js'
 import { primitiveKind, runsImplicitly } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
 const isLit = (e) => isArr(e) && (e[0] == null || e[0] === 'str' || e[0] === 'bool' || e[0] === 'nan')
-const isNullishLit = (e) => isArr(e) && e[0] == null && e[1] == null
 // `(a, b)` as one value: a bare comma where a call's sole argument stood
 // would read as two arguments (`h(x.isV ? 1 : 2)` passing `x.isV` and 2)
 const seq = (a, b) => ['(', [',', a, b]]

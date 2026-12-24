@@ -73,6 +73,14 @@ test('array views: a mutation, a call or an accessor before the spread keeps the
     export let run = (n) => { const a = [1, 2, 3]; const it = g(a, n); const t = a.slice(1); return [...it, ...t].join('') }`, [0, 8])
 })
 
+test('array views: a conversion before the spread keeps the copy, a test for null does not', () => {
+  // the operator's operand is an object whose conversion stores into the sliced array
+  const by = (e) => `export let run = (n) => { const a = [1, 2, 3], o = { valueOf() { a[1] = n; return 2 }, toString() { a[1] = n; return 'k' } }
+    const x = n > 9 ? 4 : o, d = { k: 5 }; const t = a.slice(1); return [${e}, ...t].join('') }`
+  for (const e of ['x + 1', 'x < 3', 'x == 2', 'x != "k"', '-x', 'd[x]', '`${x}`']) check(e, by(e), [0, 7, 12])
+  for (const e of ['x == null', 'undefined != x', 'x === 2', '!x', 'typeof x']) check(e, by(e), [0, 7, 12])
+})
+
 // A consumer that does not copy through a range reads the view as a fresh array.
 const MATERIALIZED = {
   unshift: `export let run = (n) => { const a = [1, 2, 3], k = n > 0 ? 1 : 0; const t = a.slice(k); a.unshift(...t); return a.join('') }`,
@@ -90,8 +98,13 @@ test('array views: the view skips the copy', () => {
   const on = compile(src, { optimize: 'speed', wat: true }), off = compile(src, { optimize: OFF, wat: true })
   ok(/\(local \$\S*avs\d+ i32\)/.test(on), 'the view keeps its start in a local')
   ok(!/avs\d+/.test(off), 'views off: no view locals')
-  for (const [name, src] of Object.entries(MATERIALIZED))
+  // an optional link on what may be missing is a test for null, in a program with conversions of its own too
+  const missing = `${JOIN}
+    class K { constructor(v) { this.v = v } valueOf() { return this.v } }
+    export let run = (n) => { let r = 'z'; for (let i = 0; i < n; i++) r = join(i % 3 ? 's' + i : null, r); return r.length + (new K(n) + 1) }`
+  for (const [name, src] of Object.entries({ ...MATERIALIZED, missing }))
     ok(/avs\d+/.test(compile(src, { optimize: 'speed', wat: true })), `${name}: the binding is a view`)
+  check('missing', missing, [0, 1, 4, 9])
   // Measure allocation before automatic reclamation, from a fresh instance.
   const heapAfter = (optimize) => {
     const { instance } = jz(src, { optimize: { ...(typeof optimize === 'object' ? optimize : { level: optimize }), arenaRewind: false } })

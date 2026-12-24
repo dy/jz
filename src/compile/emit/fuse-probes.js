@@ -18,7 +18,7 @@
  */
 import { ctx } from '../../ctx.js'
 import { isBlockBody, isReassigned } from '../../ast.js'
-import { CONVERTS_NOTHING, NUMBER_OPERATORS } from '../../evaluation-effects.js'
+import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing } from '../../evaluation-effects.js'
 import { freshId } from '../../ir.js'
 import { K, tagOf, core } from '../../summary/kind.js'
 import { VAL } from '../../reps.js'
@@ -62,11 +62,10 @@ const quiet = (n, m, k, get, view, top = true) => {
   if (get) { const args = methodCall(n, m, 'get'); if (args && args.length === 1 && sameKey(args[0], k)) { get.push(n); return top || plain(view, n) } }
   if (op === '()' || !PURE_OPS.has(op)) return false
   // these take their operands as they are (no conversion runs code); the rest convert
-  const plainOperands = !KEEPS.has(op)
+  const plainOperands = !convertsNothing(n)
   for (let i = 1; i < n.length; i++) if (!quiet(n[i], m, k, get, view, !plainOperands)) return false
   return true
 }
-const KEEPS = CONVERTS_NOTHING
 
 /** The statements of an arm, and how to put them back. */
 const armStatements = (arm) => {

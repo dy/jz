@@ -49,9 +49,8 @@
  */
 
 import { ctx } from '../ctx.js'
-import { collectParamNames, ASSIGN_OPS, typeofPredicate } from '../ast.js'
+import { collectParamNames, ASSIGN_OPS, isNullishLit, typeofPredicate } from '../ast.js'
 import { analyzeValTypes } from './analyze.js'
-import { isNullishLit } from '../ir.js'
 import { typedStaticLen } from '../type.js'
 import { typedStorageCtorFromContext } from '../typed-context.js'
 import { shapeOfObjectLiteralAst, valTypeOf } from '../kind.js'

@@ -98,6 +98,8 @@ export const isTdzValue = (n) => Array.isArray(n) && n[0] === '()' && n[1] === '
 /** Prepared undefined literal, including the empty literal form. */
 export const isUndefinedLiteral = node =>
   Array.isArray(node) && node[0] == null && node[1] === undefined
+/** Prepared literal null or undefined. */
+export const isNullishLit = node => Array.isArray(node) && node[0] == null && node[1] == null
 
 /** `typeof` comparison codes, keyed by the JS typeof string — negative so they
  *  can't collide with positive user-supplied PTR kinds in the same compare slot
