@@ -160,7 +160,9 @@ const expand = (p, type) => {
   if (isHole(p[0])) return expand(p[1], type)
   const op = p[0]
   if (SPELLED[op] && isHole(p[1])) return SPELLED[op].map(k => [op, k])
-  if (op === 'local.get') return [['$p', type]]
+  // (a local the pattern names twice is one parameter; one it writes, a parameter it may write)
+  if (op === 'local.get') return [['$p', type, p[1]]]
+  if (op === 'local.tee') return expand(p[2], type).map(e => ['$tee', type, p[1], e])
   let out = [[op]]
   for (let i = 1; i < p.length; i++) {
     const c = p[i]
@@ -170,10 +172,15 @@ const expand = (p, type) => {
   }
   return out
 }
-// An instance with its parameters numbered: `$p` placeholders become reads of `$x0`, `$x1`...
+// An instance with its parameters numbered: `$p` placeholders become reads of `$x0`, `$x1`..., those of one named
+// local (`?t`) reads of one, a `$tee` its write.
 const numbered = (inst) => {
-  const params = []
-  const walk = (n) => !Array.isArray(n) ? n : n[0] === '$p' ? (params.push(n[1]), ['local.get', `$x${params.length - 1}`]) : n.map(walk)
+  const params = [], named = new Map()
+  const local = (type, name) => {
+    if (name === undefined || name === '?' || !named.has(name)) { params.push(type); if (name !== undefined) named.set(name, `$x${params.length - 1}`); return `$x${params.length - 1}` }
+    return named.get(name)
+  }
+  const walk = (n) => !Array.isArray(n) ? n : n[0] === '$p' ? ['local.get', local(n[1], n[2])] : n[0] === '$tee' ? ['local.tee', local(n[1], n[2]), walk(n[3])] : n.map(walk)
   return { tree: walk(inst), params }
 }
 // (a copy keeps the emitter's marks a code rule reads: `wordOf`, the operand a truncation
