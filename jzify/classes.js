@@ -109,17 +109,46 @@ const noObject = (v) => v == null || v === 'this' || literal(v) || Array.isArray
 const mayReturnObject = (n) => Array.isArray(n) && !OWN_RETURN.has(n[0]) &&
   (n[0] === 'return' ? !noObject(n[1]) : n.some((c, i) => i > 0 && mayReturnObject(c)))
 
-// The instance fields a body assigns through `this.name = …` (any assignment
-// or update operator), in first-assignment order; nested `function`/`class`
-// rebind `this` and are not crossed. A constructor that assigns `this.buf`
-// without declaring `buf` still gives the instance that field, so the shape
-// declares it up front.
-function assignedThisFields(node, out) {
-  if (!Array.isArray(node)) return out
-  if (node[0] === 'function' || node[0] === 'class') return out
-  if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && node[1][0] === '.' && node[1][1] === 'this' && typeof node[1][2] === 'string' && !out.includes(node[1][2]))
-    out.push(node[1][2])
-  for (let i = 1; i < node.length; i++) assignedThisFields(node[i], out)
+// The instance fields a class makes, in the order its construction makes them: a field declared, or a name
+// assigned through `this` (by any assignment or update operator, by a pattern), each after its value, a call of
+// the class's own method or accessor where it stands; then those its other members assign. The shape declares
+// them all up front, so an instance whose constructor assigns `this.buf`, or leaves that to `this.reset()`, has
+// one shape, its keys in the order JS gives them. A nested `function` or `class` rebinds `this` and is not crossed.
+function instanceFields(fields, ctorBody, methods) {
+  const out = [], entered = new Set()
+  const own = (n) => Array.isArray(n) && n[0] === '.' && n[1] === 'this' && typeof n[2] === 'string'
+  const make = (name) => { if (typeof name === 'string' && !out.includes(name)) out.push(name) }
+  const enter = (name) => {
+    if (entered.has(name)) return
+    entered.add(name)
+    for (const [m, params, body] of methods) if (m === name) { walk(params); walk(body) }
+  }
+  const put = (t) => {
+    if (!Array.isArray(t)) return
+    const op = t[0]
+    if (own(t)) { enter(t[2] + ACCESSOR_SET); make(t[2]) }
+    else if (op === '=') { walk(t[2]); put(t[1]) }
+    else if (op === ':') put(t[2])
+    else if (op === ',' || op === '...' || op === '{}' || op === '[]' && t.length === 2) for (let i = 1; i < t.length; i++) put(t[i])
+    else walk(t)
+  }
+  const walk = (n) => {
+    if (!Array.isArray(n)) return
+    const op = n[0]
+    if (op === 'function' || op === 'class') return
+    if (MUTATE_OPS.has(op) || op === 'of') {
+      if (op !== '=' && own(n[1])) enter(n[1][2] + ACCESSOR_GET)
+      for (let i = 2; i < n.length; i++) walk(n[i])
+      put(n[1])
+    } else if (own(n)) enter(n[2] + ACCESSOR_GET)
+    else {
+      for (let i = 1; i < n.length; i++) walk(n[i])
+      if (op === '()' && own(n[1])) enter(n[1][2])
+    }
+  }
+  for (const [name, init] of fields) { walk(init); make(name) }
+  walk(ctorBody)
+  for (const [m] of methods) enter(m)
   return out
 }
 
@@ -357,13 +386,17 @@ function objectMethodUsesThis(prop) {
 function lowerObjectLiteralAccessors(args) {
   const props = objectLiteralEntries(args)
   if (!props.some(isAccessor)) return null
-  // A data property after an accessor of its name replaces it, in the accessor's place among the keys
-  // (one before it stays a slot, which the accessor hides).
-  const data = new Map()
-  props.forEach((p, i) => { if (typeof p === 'string') data.set(p, i); else if (Array.isArray(p) && p[0] === ':') data.set(constStringKey(p[1], constStrings), i) })
+  // The last definition of a name says what its property is, its first where it stands among the keys: a data
+  // property replaces an accessor and an accessor a data property, whose value is evaluated still (one slot,
+  // whose definitions prepare joins).
+  const nameOf = (p) => typeof p === 'string' ? p : Array.isArray(p) && (p[0] === ':' || isAccessor(p)) ? constStringKey(p[1], constStrings) : null
+  const data = new Map(), slotOf = new Map()
+  props.forEach((p, i) => { if (!isAccessor(p)) data.set(nameOf(p), i) })
+  props.forEach((p, i) => { const key = nameOf(p); if (isAccessor(p) && !(data.get(key) > i) && !slotOf.has(key)) slotOf.set(key, accessorSlot(p[0], key)) })
   const out = props.map((p, i) => {
-    if (!isAccessor(p)) return p
-    if (data.get(constStringKey(p[1], constStrings)) > i) return [':', p[1], []]
+    const key = nameOf(p), slot0 = key == null ? undefined : slotOf.get(key)
+    if (!isAccessor(p)) return slot0 ? [':', slot0, typeof p === 'string' ? p : p[2]] : p
+    if (data.get(key) > i) return [':', slot0 ?? p[1], []]
     const [slot, params, body] = accessorMethod(p, constStrings)
     ;(ctx.transform.literalAccessorNames ??= new Set()).add(slot.slice(0, -ACCESSOR_GET.length))
     return [':', slot, ['function', null, params, body]]
@@ -531,15 +564,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   const brand = BRAND + id
   const self = names.classSelf()
   const UNDEF = []
-  // Every field the class declares or assigns through `this`, after the base's.
-  const own = fields.map(([f]) => f)
-  const assigned = []
-  assignedThisFields(ctorBody, assigned)
-  for (const [, init] of fields) assignedThisFields(init, assigned)
-  for (const [, , mbody] of methods) assignedThisFields(mbody, assigned)
-  for (const f of assigned) if (!own.includes(f)) own.push(f)
-  const allFields = base ? [...base.fields, ...own.filter(f => !base.fields.includes(f))] : own
-  const entry = { brand, name: cls, module: ctx.module.currentPrefix, factory: cls, init: methodFn(cls, INIT), fields: allFields, methods: new Map(base?.methods), base: base?.brand ?? null, staticAccessors: new Set(base?.staticAccessors), statics: [],
+  const entry = { brand, name: cls, module: ctx.module.currentPrefix, factory: cls, init: methodFn(cls, INIT), fields: null, methods: new Map(base?.methods), base: base?.brand ?? null, staticAccessors: new Set(base?.staticAccessors), statics: [],
     staticMembers: inheritedStatics(base), chainStatics: statics.length > 0 || storedOn(cls) || !!base?.chainStatics }
   if (nativeCollection) { entry.nativeCollection = nativeCollection; entry.nominal = CLASS_T + 'instance' + id }
   // An own descriptor replaces the inherited descriptor as a whole. Clear
@@ -563,6 +588,9 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   // (nor a base's accessor through a field declared here, nor one of this class through a base's field)
   entry.declared = new Set([...base?.declared ?? [], ...fields.map(([f]) => f)])
   for (const f of entry.declared) { entry.methods.delete(f + ACCESSOR_GET); entry.methods.delete(f + ACCESSOR_SET) }
+  // Its fields, after the base's. (An assignment under an accessor's name is a call of its setter, and makes none.)
+  const own = instanceFields(fields, ctorBody, methods).filter(f => !entry.methods.has(f + ACCESSOR_GET) && !entry.methods.has(f + ACCESSOR_SET))
+  const allFields = entry.fields = base ? [...base.fields, ...own.filter(f => !base.fields.includes(f))] : own
   const localScope = nativeCollection && !atModuleScope() ? classBindingScope(cls) : null
   entry.liftedStatics = !localScope
   if (localScope) {
@@ -870,39 +898,34 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   // factory makes the instance with a function of the class scope (`members`).
   const members = readsCtorBinding(ctorParams, ctorBody, [...fields.map(([, init]) => init), ...methods.flatMap(([, mparams, mbody]) => [mparams, mbody])])
     ? names.genTemp('cm') : null
-  // Object literal: every declared field, every method as its self-capturing
-  // arrow; declaring all fields up front fixes the object shape. The field
+  // Object literal: every field, every method as its self-capturing arrow;
+  // declaring all fields up front fixes the object shape. The field
   // initializers run in declaration order: inline, up to the first that reads
   // `this` or is named at run time, then assigned below. A field after a
   // computed one is no slot either: the instance's keys keep their order.
-  const litProps = [], deferred = []
+  let litProps = []
+  const deferred = [], placed = new Set()
   const anyComputedField = fields.some(([f]) => typeof f !== 'string')
   let inline = true, named = true
   for (const [fname, init] of fields) {
     if (typeof fname !== 'string') named = false
     if (!named || init != null && usesThis(init)) inline = false
-    if (inline) litProps.push([':', fname, init == null ? UNDEF : transform(init)])
+    if (inline) { litProps.push([':', fname, init == null ? UNDEF : transform(init)]); placed.add(fname) }
     else if (named) { litProps.push([':', fname, UNDEF]); if (init != null) deferred.push([fname, init]) }
     else deferred.push([fname, init])
   }
-  // Fields the constructor, an initializer or a method assigns without a
-  // declaration: declared `undefined` here, in that order, so the instance
-  // keeps one shape and its keys the order JS gives them (after a computed
-  // field, where the fields are no slots, they are added as assigned).
-  if (heritage == null && !anyComputedField) {
-    const assigned = []
-    assignedThisFields(ctorBody, assigned)
-    for (const [, init] of fields) assignedThisFields(init, assigned)
-    for (const [, , mbody] of methods) assignedThisFields(mbody, assigned)
-    for (const fname of assigned) if (!fields.some(([f]) => f === fname)) litProps.push([':', fname, UNDEF])
-  }
+  // Those assigned without a declaration are declared `undefined` here (after a computed field, where the fields
+  // are no slots, they are added as assigned). One under an accessor's name is a call of its setter, and no field.
+  const made = heritage != null || anyComputedField ? [] : instanceFields(fields, ctorBody, methods).filter(f => typeof descriptors.get(f) !== 'object')
+  if (made.length) litProps = made.flatMap(f => { const at = litProps.filter(p => p[1] === f); return at.length ? at : [[':', f, UNDEF]] })
   for (const it of items)
     if (Array.isArray(it) && (it[0] === 'get' || it[0] === 'set'))
       (ctx.transform.literalAccessorNames ??= new Set()).add(typeof it[1] === 'string' ? it[1] : constStringKey(it[1], constStrings))
   // a method named at run time is a hidden property of the instance, as a derived class's methods are
   const installs = []
   for (const [mname, mparams, mbody, kind] of methods)
-    if (typeof mname === 'string') litProps.push([':', mname, methodValue(mparams, mbody, kind, self)])
+    if (placed.has(mname)) continue   // (the field of its name is the instance's own, which hides it)
+    else if (typeof mname === 'string') litProps.push([':', mname, methodValue(mparams, mbody, kind, self)])
     else installs.push(['=', memberRef(self, mname), methodValue(mparams, mbody, kind, self)], hide(self, mname))
   // `o.constructor` is the instance's class: the factory, bound below for the slot to hold.
   const ctorMember = readsConstructor()
@@ -940,7 +963,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   // enumeration hides (module/schema.js ctx.schema.hidden).
   if (heritage == null && (methods.length || ctorMember)) {
     const brand = BRAND + (ctx.transform.classId = (ctx.transform.classId ?? 0) + 1)
-    const slots = methods.map(([mname]) => mname).filter(m => typeof m === 'string')
+    const slots = methods.map(([mname]) => mname).filter(m => typeof m === 'string' && !made.includes(m))
     ;(ctx.transform.classMembers ??= new Map()).set(brand, new Set(ctorMember ? [...slots, 'constructor'] : slots))
     litProps.push([':', brand, UNDEF])
   }
