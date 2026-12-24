@@ -143,17 +143,25 @@ const CLOSURE_LOOP_B = `
     return total + acc + counter
   }`
 
-// The session frame's counter is shared by session-level passes (plan, boundary
-// wrappers: isInactiveFunction), so the source is one only prepare names in.
-test('prepare naming is compile-owned and distinct from EmitFrame names', () => {
+// One counter numbers the private names (compile/active-function.js): prepare and the plan mint by the
+// session frame's, and a frame entered counts on from the one it displaces, so a name the tree brings in is
+// never one the emitter mints for its own use. A runtime helper's frame, where no code of the program
+// stands, counts from 0.
+test('private names: one counter, which each frame carries on and each compile starts anew', () => {
   if (onKernel()) return
-  compile('export let f = ({ x }, ...ys) => x + ys[0] + ys[1]')
-  const firstPrepareCount = ctx.names.prepare
-  ok(firstPrepareCount > 0 && ctx.func.uniq === 0,
-    'prepare consumed its own counter while the restored inactive EmitFrame stayed untouched')
-  compile('export let g = ({ y }) => y')
-  ok(ctx.names.prepare > 0 && ctx.names.prepare <= firstPrepareCount && ctx.func.uniq === 0,
-    'the prepare counter resets per compile independently of function temp names')
+  const src = 'export let f = ({ x }, ...ys) => x + ys[0] + ys[1]'
+  compile(src)
+  const count = ctx.func.uniq
+  ok(count > 0, 'prepare minted its names by the session frame')
+  compile(src)
+  is(ctx.func.uniq, count, 'a compile starts the count anew')
+  const session = enterActiveFunction(ctx, {})
+  is(ctx.func.uniq, count, 'a frame goes on from the one it displaces')
+  const outer = enterActiveFunction(ctx, {}, 0)
+  is(ctx.func.uniq, 0, 'a runtime helper\'s counts from 0')
+  restoreActiveFunction(ctx, outer)
+  restoreActiveFunction(ctx, session)
+  is(ctx.func.uniq, count, 'and leaves the displaced frame\'s count alone')
 })
 
 test('ProgramFunctions authority is distinct from the active function frame', () => {
@@ -194,8 +202,7 @@ test('ActiveFunction swaps and restores record identity, not selected fields', (
   const displaced = enterActiveFunction(ctx, {
     sig: { name: 'probe', params: [], results: [] },
     body: ['{}'],
-    uniq: 17,
-  })
+  }, 17)
   ok(displaced === outer && ctx.func !== outer, 'entry displaces the whole prior record')
   ok(ctx.func.p1Predicted === null && ctx.func.hoistTempDefs === null && ctx.func.uniq === 17,
     'the complete constructor owns prediction, hoist-temp, and temp-name state')
