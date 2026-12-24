@@ -442,53 +442,6 @@ const canonicalHead = (loop) => {
  *  prepared as a block holding the loop) is its statement list there, not a block in a block
  *  (which no emitter reads as a block). */
 const place = (p, i, node) => { p[i] = Array.isArray(p) && p[0] === '{}' && i === 1 && Array.isArray(node) && node[0] === '{}' ? node[1] : node }
-/** Whether every run of `body` steps `counter` up by one or more: a step
- *  (`c++`, `c += k`, k ≥ 1) among the body's own statements, every other write
- *  of it in the body a step too, and no `continue` of this loop's own (one in
- *  an inner loop is that loop's). A loop so stepped runs at most its bound's
- *  count of times. */
-const unitStep = (body, counter) => {
-  const list = Array.isArray(body) && (body[0] === ';' || body[0] === '{}') ? body.slice(1) : [body]
-  const step = (n) => { const st = n?.[0] === 'postfix' ? n[1] : n; return (litStep(st, counter) ?? 0) >= 1 }
-  // (a step every time round: a statement of the body, or inside one's expression, `buf[p++] = f`, outside any branch)
-  const always = (n) => Array.isArray(n) && n[0] !== '=>' && n[0] !== 'if' && n[0] !== '?:' && n[0] !== '&&' && n[0] !== '||' && n[0] !== '??' && !ALL_LOOPS.has(n[0]) &&
-    (step(n) || n.some((c, i) => i > 0 && always(c)))
-  if (!list.some(always)) return false
-  let ok = true
-  const walk = (n, inLoop) => {
-    if (!ok || !Array.isArray(n) || n[0] === '=>') return
-    if (MUTATE_OPS.has(n[0]) && n[1] === counter && !step(n)) ok = false
-    if (n[0] === 'continue' && !inLoop) ok = false
-    for (let i = 1; i < n.length; i++) walk(n[i], inLoop || ALL_LOOPS.has(n[0]))
-  }
-  walk(body, false)
-  return ok
-}
-/** A while's counter stepped down the same way (`c--`, `c -= k`, k ≥ 1): every write
- *  of it a decrement, one among the body's own statements, no `continue` of the
- *  loop's own. Within the body it lies between the loop's bound and its entry. */
-const unitFall = (body, counter) => {
-  const fall = (n) => {
-    const st = n?.[0] === 'postfix' ? n[1] : n
-    if (!Array.isArray(st) || st[1] !== counter) return false
-    if (st[0] === '--' || st[0] === '-1') return true
-    const k = st[0] === '-=' ? st[2] : st[0] === '=' && Array.isArray(st[2]) && st[2][0] === '-' && st[2].length === 3 && st[2][1] === counter ? st[2][2] : null
-    return Array.isArray(k) && k[0] == null && Number.isInteger(k[1]) && k[1] >= 1
-  }
-  const list = Array.isArray(body) && (body[0] === ';' || body[0] === '{}') ? body.slice(1) : [body]
-  const always = (n) => Array.isArray(n) && n[0] !== '=>' && n[0] !== 'if' && n[0] !== '?:' && n[0] !== '&&' && n[0] !== '||' && n[0] !== '??' && !ALL_LOOPS.has(n[0]) &&
-    (fall(n) || n.some((c, i) => i > 0 && always(c)))
-  if (!list.some(always)) return false
-  let ok = true
-  const walk = (n, inLoop) => {
-    if (!ok || !Array.isArray(n) || n[0] === '=>') return
-    if (MUTATE_OPS.has(n[0]) && n[1] === counter && !fall(n)) ok = false
-    if (n[0] === 'continue' && !inLoop) ok = false
-    for (let i = 1; i < n.length; i++) walk(n[i], inLoop || ALL_LOOPS.has(n[0]))
-  }
-  walk(body, false)
-  return ok
-}
 /** The int32 literal `name` holds where `list[at]` runs: its declaration earlier
  *  in the list (`let j = 0, py = 0`), with no statement between writing it. */
 const literalEntry = (list, at, name) => {
@@ -1215,7 +1168,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     }
     const heldRange = (e) => elementRange(e, true)
     // (the round's own test: a nested loop entered under it runs at least once, canonical-bounds.js)
-    const budget = { constInt: constIntExpr, evRange: elementRange, stepRange: heldRange, closureWrites: captured, MUTATE_OPS, roundTest: loop[0] === 'while' ? loop[1] : loop[0] === 'for' ? loop[2] : null }
+    const budget = { constInt: constIntExpr, evRange: elementRange, stepRange: heldRange, closureWrites: captured, roundTest: loop[0] === 'while' ? loop[1] : loop[0] === 'for' ? loop[2] : null }
+    // whether every completed round of the `while` moves its counter by one or more, up or down: it runs
+    // at most its bound's count of times, and within the body lies between its entry and the bound
+    const steps = (loop, counter, down = false) => minAdvanceBudget(loop[2], counter, { ...budget, roundTest: loop[1], down }) >= 1
     // (a counter entering as a literal needs no test of its own word: the copy takes it as read)
     const entryOf = (counter) => typeof counter === 'string' && already(counter) ? literalEntry(parent, idx, counter) : null
     // A bound that is a word as written (`n | 0`, a literal) holds a counter entering from no literal to a
@@ -1242,8 +1198,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           counterBound = { name: n, terms, counter, entry, testAt: 1, comparison: '<', ...(word ? wordLabel(n) : {}),
             bound: ['>>', inclusive ? ['+', rounded, [null, 1]] : rounded, [null, 0]],
             min: -2147483648, max: 2147483647 - advance + (inclusive ? 0 : 1),
-            // (the trips: a literal start, at least a unit step up every time round: literal steps, or a rise of at least one by the budget)
-            trip: entry != null && (unitStep(loop[2], counter) || (minAdvanceBudget(loop[2], counter, budget) ?? 0) >= 1) ? { n, adj: inclusive ? 1 : 0, entry } : null }
+            // (the trips: a literal start, a step up every time round)
+            trip: entry != null && steps(loop, counter) ? { n, adj: inclusive ? 1 : 0, entry } : null }
         }
       }
     }
@@ -1254,7 +1210,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const counter = loop[1][1], n = loop[1][2], inclusive = loop[1][0] === '>='
       const word = wordBound(counter, n), terms = word ? [] : stableTerms(n)
       if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || !intExprRange(n) && !(typeof n === 'string' && readsHeld(n))) &&
-          unitFall(loop[2], counter)) {
+          steps(loop, counter, true)) {
         const descent = maxMovementBudget(loop[2], counter, budget)
         if (descent > 0 && descent <= 2147483647) {
           const rounded = word ? n : callNode(inclusive ? 'math.ceil' : 'math.floor', n)
@@ -1352,8 +1308,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const tripOfLoop = (node, p, i) => {
       if (node[0] === 'while' && (node[1]?.[0] === '<' || node[1]?.[0] === '<=') && typeof node[1][1] === 'string') {
         const c = node[1][1], entry = already(c) ? literalEntry(p, i, c) : null
-        // (a unit step every time round: literal steps, or a rise of at least one by the budget, through a nested loop that runs)
-        return entry != null && !captured.has(c) && (unitStep(node[2], c) || (minAdvanceBudget(node[2], c, { ...budget, roundTest: node[1] }) ?? 0) >= 1)
+        return entry != null && steps(node, c)
           ? { n: node[1][2], adj: node[1][0] === '<=' ? 1 : 0, entry, counter: c } : null
       }
       // (a conjunction runs at most as often as its conjunct on the counter allows: `b < 8 && ip < n`)
@@ -1891,9 +1846,9 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (counterBound) {
         // (to the bound less one, or to the bound itself under `<=`)
         // (counting down: from the bound plus one to its entry)
-        if (counterBound.comparison === '>') return unitFall(loop[2], counter) ? [add(cloneNode(counterBound.bound), lit(1)), counter] : null
+        if (counterBound.comparison === '>') return steps(loop, counter, true) ? [add(cloneNode(counterBound.bound), lit(1)), counter] : null
         if (counterBound.comparison !== '<' && counterBound.comparison !== '<=') return null
-        const entry = counterBound.trip ? lit(counterBound.trip.entry) : loop[0] === 'while' && unitStep(loop[2], counter) ? counter : null
+        const entry = counterBound.trip ? lit(counterBound.trip.entry) : loop[0] === 'while' && steps(loop, counter) ? counter : null
         return entry == null ? null : [entry, counterBound.comparison === '<' ? sub(cloneNode(counterBound.bound), lit(1)) : cloneNode(counterBound.bound)]
       }
       if (!ownTrip) return null

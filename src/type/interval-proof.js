@@ -1119,7 +1119,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // Unknown writes, nested control loops, abrupt edges, or closures reject.
   // (the budgets read integer hulls a word holds, as pairs)
   const evWord = (e) => { const v = ev(e); return v && v.int && !v.nan && v.lo >= I32_MIN && v.hi <= I32_MAX ? [v.lo, v.hi] : null }
-  const advanceBudget = (root, name, upperOnly = false) => maxAdvanceBudget(root, name, { constInt, evRange: evWord, closureWrites, MUTATE_OPS, upperOnly })
+  const advanceBudget = (root, name, upperOnly = false) => maxAdvanceBudget(root, name, { constInt, evRange: evWord, closureWrites, upperOnly })
   // Two-counter amortized budget. Track `cursor + credit` path-sensitively
   // through one loop body. This proves buffered/RLE emitters where a rare
   // path writes K+1 bytes only after `credit > 0` and resets the credit:
@@ -1534,7 +1534,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         if (MUTATE_OPS.has(x[0]) && typeof x[1] === 'string' && x[1] !== iv &&
             env.get(x[1]) && !loopMutable(x[1])) changed.add(x[1])
       } })
-      const options = { constInt, evRange: evWord, closureWrites, MUTATE_OPS }
+      const options = { constInt, evRange: evWord, closureWrites }
       const minimum = changed.size ? minAdvanceBudget(wbody, iv, options) : 0
       const trips = minimum > 0 ? Math.max(0, Math.ceil((brange[1] - entry[0]) / minimum)) : 0
       if (trips > 0) {

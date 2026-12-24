@@ -447,24 +447,35 @@ test('counter width: a parameter the loop never writes takes a word in the guard
 })
 
 test('counter width: companion while cursors need progress on every continuing path', () => {
-  const options = { constInt: x => typeof x === 'number' ? x : null,
-    evRange: x => typeof x === 'number' ? [x, x] : null, closureWrites: new Set(), MUTATE_OPS }
+  const constInt = x => Array.isArray(x) && x[0] == null && Number.isInteger(x[1]) ? x[1] : null
+  const options = { constInt, evRange: x => constInt(x) != null ? [x[1], x[1]] : null, closureWrites: new Set() }
+  // (the least over the ways that complete a round: one a `break`, a `return` or a throw ends bounds none)
   const cases = [
     ['unit', ['++', 'i'], 1],
-    ['sequence', [';', ['++', 'i'], ['+=', 'i', 2]], 3],
-    ['branches', ['if', 'mode', ['++', 'i'], ['+=', 'i', 2]], 1],
+    ['sequence', [';', ['++', 'i'], ['+=', 'i', [null, 2]]], 3],
+    ['branches', ['if', 'mode', ['++', 'i'], ['+=', 'i', [null, 2]]], 1],
     ['conditional skip', ['if', 'mode', ['++', 'i']], 0],
     ['short circuit', ['&&', 'mode', ['++', 'i']], 0],
     ['nullish skip', ['??', 'mode', ['++', 'i']], 0],
     ['optional call, as prepare writes it', ['?:', ['==', 'fn', [null, null]], [], ['()', 'fn', ['++', 'i']]], 0],
-    ['continue skips progress', [';', ['if', 'mode', ['continue']], ['++', 'i']], null],
-    ['break', [';', ['++', 'i'], ['break']], null],
-    ['nested loop', ['while', 'mode', ['++', 'i']], null],
+    ['continue skips progress', [';', ['if', 'mode', ['continue']], ['++', 'i']], 0],
+    ['continue after progress', [';', ['if', 'mode', ['{}', [';', ['+=', 'i', [null, 2]], ['continue']]]], ['++', 'i']], 1],
+    ['break before progress', [';', ['if', 'mode', ['break']], ['++', 'i']], 1],
+    ['every way leaves', [';', ['++', 'i'], ['break']], Infinity],
+    ['a jump past the progress', ['label', 'L', ['{}', [';', ['if', 'mode', ['break', 'L']], ['++', 'i']]]], 0],
+    ['a jump behind the progress', [';', ['++', 'i'], ['label', 'L', ['{}', [';', ['if', 'mode', ['break', 'L']], ['++', 'i']]]]], 1],
+    ['a break of an inner loop', ['do', ['{}', [';', ['if', 'mode', ['break']], ['++', 'i']]], 'mode'], 0],
+    ['an inner loop that runs once at least', ['do', ['++', 'i'], 'mode'], 1],
+    ['nested loop', ['while', 'mode', ['++', 'i']], 0],
+    ['a throw between', ['try', [';', ['()', 'fn', null], ['++', 'i']], ['catch', 'e', [';']]], 0],
     ['decrement', ['--', 'i'], null],
+    ['decrement in a loop that may not run', ['while', 'mode', ['--', 'i']], null],
     ['unknown write', ['=', 'i', 'mode'], null],
   ]
   for (const [label, body, want] of cases)
     is(minAdvanceBudget(body, 'i', options), want, label)
+  is(minAdvanceBudget([';', ['--', 'i'], ['if', 'mode', ['-=', 'i', [null, 3]]]], 'i', { ...options, down: true }), 1, 'the way down')
+  is(minAdvanceBudget(['if', 'mode', ['continue']], 'i', options, ['++', 'i']), 1, 'the step of a for runs past a continue')
   is(maxAdvanceBudget(['??', 'mode', ['++', 'i']], 'i', options), 1, 'optional advance still contributes to the upper budget')
 
   const trial = (advance, start = 0, bound = 4, before = null) => {

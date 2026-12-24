@@ -486,22 +486,172 @@ export function litBoundArrIdx(ctx) {
 }
 const NO_LIT_BOUNDS = new Map()
 
+/** What the names of a round stand for: the `let`/`const` declarations of `root` and of the blocks around
+ *  the place a walk stands at, each from its statement on (a read before it throws, a read outside its block
+ *  sees none; `declared`). A query outside the walk sees the body's own. One nothing else writes stands for
+ *  its initializer, transitively (`np` → `20 + t % 101` → `20 + (s >>> 0) % 101`; `subst`), so a range
+ *  evaluator sees the shapes it knows (`>>>`, masks, moduli) instead of provisional names. */
+const roundDecls = (root, closureWrites) => {
+  const top = new Map(), scopes = []
+  for (const s of Array.isArray(root) && (root[0] === ';' || root[0] === '{}') ? root.slice(1) : [root]) collectDecls(s, top)
+  const declared = (nm) => { for (let k = scopes.length - 1; k >= 0; k--) if (scopes[k].has(nm)) return scopes[k].get(nm); return scopes.length ? undefined : top.get(nm) }
+  const subst = (e, depth = 0) => {
+    if (typeof e === 'string') return depth < 8 && declared(e) !== undefined && !closureWrites.has(e) && !isReassigned(root, e) ? subst(declared(e), depth + 1) : e
+    if (!Array.isArray(e) || e[0] === '=>' || e[0] === '()' ) return e
+    return e.map((c, i) => i === 0 ? c : subst(c, depth))
+  }
+  /** Visit a list's statements in a scope of its own. */
+  const block = (list, visit) => {
+    const own = new Map()
+    scopes.push(own)
+    try { for (let i = 1; i < list.length; i++) { visit(list[i]); collectDecls(list[i], own) } }
+    finally { scopes.pop() }
+  }
+  return { top, declared, subst, block }
+}
+/** The writes of `name` in `root`, each as a node (a declarator's `=` is a binding, not a write). */
+const writesOf = (root, name) => {
+  const out = []
+  const walk = (y) => {
+    if (!Array.isArray(y)) return
+    if (y[0] === 'let' || y[0] === 'const') {
+      for (let i = 1; i < y.length; i++) if (Array.isArray(y[i]) && y[i][0] === '=') walk(y[i][2])
+      return
+    }
+    if (MUTATE_OPS.has(y[0]) && y[1] === name) out.push(y)
+    for (let i = 1; i < y.length; i++) walk(y[i])
+  }
+  walk(root)
+  return out
+}
+// (a step written as its word, `x = (x + c) | 0` — the idiom, and the form a loop
+// version gives a cursor's steps — is the step: the word's own wrap is the cursor's)
+const unwrapped = (n, constInt) => n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '|' && n[2].length === 3 ? (constInt(n[2][2]) === 0 ? ['=', n[1], n[2][1]] : constInt(n[2][1]) === 0 ? ['=', n[1], n[2][2]] : n) : n
+/** What the write `n` steps `name` by, up or `down` (`x += v`, `x = x + v`, `x -= v`; a unit is the literal 1), null where it is no such step. */
+const stepValue = (n, name, down) => {
+  if (n[0] === (down ? '--' : '++')) return [null, 1]
+  if (n[0] === (down ? '-=' : '+=')) return n[2]
+  if (n[0] !== '=' || !Array.isArray(n[2]) || n[2].length !== 3 || n[2][0] !== (down ? '-' : '+')) return null
+  return n[2][1] === name ? n[2][2] : !down && n[2][2] === name ? n[2][1] : null
+}
+
+/**
+ * The least a completed round of a loop moves `name` toward its end, up, or down under `down`: null where a
+ * write of it is no step that way. `body` is what a round runs, `step` what runs after it (a `for`'s).
+ *
+ * Every way through the round is followed with what it has moved so far: one that falls out of the body or
+ * ends at a `continue` completes the round; one a `break` of the loop, a `return` or a throw ends is the
+ * loop's last and bounds no other's advance. What may run nothing moves nothing: an arm that is not there, a
+ * `try` a throw may leave anywhere, a nested loop. A nested loop entered under the round's own test
+ * (`roundTest`, the loop's, `ip < n`), with nothing of the test's names written before it in the round, runs
+ * once at least and moves by its first round's least (`for (let b = 0; b < 8 && ip < n; b++) { … ip += len }`
+ * under `while (ip < n)`). A step by a value moves by the least of its range closed over the loop
+ * (`stepRange`), by the floor a guard `x >= K` holds it above in its arm, and by one where it is a
+ * declaration of the body that starts at one or more and only grows.
+ */
+export function minAdvanceBudget(body, name, { constInt, closureWrites, stepRange = null, roundTest = null, down = false }, step = null) {
+  if (closureWrites.has(name)) return null
+  const { top, subst, block } = roundDecls(body, closureWrites)
+  const testNames = new Set()
+  const collect = (y) => { if (!Array.isArray(y)) return; for (let i = 1; i < y.length; i++) if (typeof y[i] === 'string') testNames.add(y[i]); else collect(y[i]) }
+  if (roundTest) collect(roundTest)
+  // whether something of the round's test may have been written by here
+  let moved = [...testNames].some(x => closureWrites.has(x)), known = true
+  const sameTest = (c) => roundTest != null && nodeEqual(c, roundTest)
+  // whether the nested loop `n` runs at least once where it stands: from a literal start below a literal bound (a `for`), under the round's test
+  const runsOnce = (n) => {
+    if (n[0] === 'do') return true
+    if (moved) return false
+    if (n[0] === 'while') return sameTest(n[1])
+    const decls = new Map()
+    collectDecls(n[1], decls)
+    if (n.length !== 5 || decls.size !== 1) return false
+    const [iv, start] = [...decls][0], A = constInt(start)
+    let own = null, rest = true
+    const conj = (c) => {
+      if (Array.isArray(c) && c[0] === '&&' && c.length === 3) { conj(c[1]); conj(c[2]); return }
+      if (Array.isArray(c) && c.length === 3 && (c[0] === '<' || c[0] === '<=') && c[1] === iv && own == null) { own = c; return }
+      if (!sameTest(c)) rest = false
+    }
+    conj(n[2])
+    const B = own && rest ? constInt(own[2]) : null
+    return A != null && B != null && (own[0] === '<' ? A < B : A <= B)
+  }
+  const floors = new Map()
+  const grows = (v) => {
+    const from = typeof v === 'string' && !closureWrites.has(v) && top.has(v) ? constInt(top.get(v)) : null
+    return from >= 1 && writesOf(body, v).every(y => { const d = stepValue(y, v, false); return d != null && constInt(d) > 0 })
+  }
+  const least = (v) => {
+    const c = constInt(v)
+    if (c != null) return c > 0 ? c : null
+    if (refsName(v, name, REFS_THROUGH_ARROWS)) return null
+    const r = stepRange ? stepRange(subst(v)) : null, low = Math.max(r && Number.isFinite(r[1]) ? r[0] : -Infinity, typeof v === 'string' ? floors.get(v) ?? -Infinity : -Infinity, grows(v) ? 1 : -Infinity)
+    return low >= 0 ? low : null
+  }
+  // The ways of the loop the walk is in that end its round (`ends`) or leave it (`left`), those that jump past a
+  // label (`past`), and those that go on with a loop by its label, taken for this round's end (`jumped`).
+  let ends = Infinity, left = Infinity, jumped = Infinity
+  const past = new Map()
+  // what the ways that fall out of `n` have moved, at the least, from `at`; Infinity where none does
+  const go = (n, at) => {
+    if (!Array.isArray(n) || n[0] === '=>' || !known) return at
+    const op = n[0]
+    if (op === ';' || op === '{}') { block(n, s => { at = go(s, at) }); return at }
+    if (op === 'continue') { if (n[1] == null) ends = Math.min(ends, at); else jumped = Math.min(jumped, at); return Infinity }
+    if (op === 'break') { if (n[1] == null) left = Math.min(left, at); else if (past.has(n[1])) past.set(n[1], Math.min(past.get(n[1]), at)); return Infinity }
+    if (op === 'return' || op === 'throw') { go(n[1], at); return Infinity }
+    if (op === 'label') {
+      past.set(n[1], Infinity)
+      const out = Math.min(go(n[2], at), past.get(n[1]))
+      past.delete(n[1])
+      return out
+    }
+    if (op === 'if' || op === '?:') {
+      const t = n[1], from = go(t, at)
+      // (`if (x >= K)`: the arm holds x at K or above, a floor for a step's rise by x, where the arm writes x nowhere)
+      const floor = op === 'if' && Array.isArray(t) && t.length === 3 && (t[0] === '>=' || t[0] === '>') && typeof t[1] === 'string' && !isReassigned(n[2], t[1]) ? constInt(t[2]) : null
+      const had = floor != null ? floors.get(t[1]) : undefined
+      if (floor != null) floors.set(t[1], Math.max(had ?? -Infinity, t[0] === '>' ? floor + 1 : floor))
+      const a = go(n[2], from)
+      if (floor != null) { if (had === undefined) floors.delete(t[1]); else floors.set(t[1], had) }
+      return Math.min(a, n.length > 3 ? go(n[3], from) : from)
+    }
+    if (op === '&&' || op === '||' || op === '??') { const a = go(n[1], at); return Math.min(a, go(n[2], a)) }
+    if (op === 'for' || op === 'while' || op === 'do') {
+      const once = runsOnce(n), around = [ends, left]
+      ends = left = Infinity
+      let out = at
+      if (op === 'for') out = go(n[2], go(n[1], out))
+      else if (op === 'while') out = go(n[1], out)
+      out = Math.min(go(n[op === 'for' ? 4 : op === 'while' ? 2 : 1], out), ends)
+      out = Math.min(go(op === 'for' ? n[3] : op === 'do' ? n[2] : null, out), left)
+      ends = around[0]; left = around[1]
+      return once ? out : at
+    }
+    // (a `try` in any of its forms may leave a statement of it half run, a loop over a collection runs as many rounds as it holds)
+    if (op === 'try' || op === 'catch' || op === 'finally' || op === 'for-in' || op === 'for-of') { for (let i = 1; i < n.length; i++) go(n[i], at); return at }
+    if (MUTATE_OPS.has(op) && typeof n[1] === 'string') {
+      at = go(n[2], at)
+      if (testNames.has(n[1])) moved = true
+      if (n[1] !== name) return at
+      const d = stepValue(unwrapped(n, constInt), name, down), k = d == null ? null : least(d)
+      if (k == null) known = false
+      return at + k
+    }
+    for (let i = 1; i < n.length; i++) at = go(n[i], at)
+    return at
+  }
+  const end = go(step, Math.min(go(body, 0), ends, jumped))
+  return known ? end : null
+}
+
 /**
  * Maximum advance of the counter `name` over ONE execution of `root` (a loop
  * body), or null when a write to it is not a positive constant step or the
  * control shape is not admitted. Mutually exclusive arms contribute their
- * maximum; a nested counted loop contributes trips × its body's own budget:
- *   `for (iv = A; iv </<= B; iv += c)` with A, c literals and B bounded by
- *   `evRange` (a decl of `root` evaluates through its initializer when nothing
- *   else writes it — `const np = 20 + rnd() % 101`);
- *   `while (x </<= B)` where x starts at a literal (its declaration in `root`,
- *   written nowhere but inside the loop) and every write in the loop is `x++`
- *   or `x += e` with e a literal ≥ 1 or a loop-declared counter that starts
- *   ≥ 1 and only grows — each iteration advances x by at least 1;
- *   `while (x >/>= L)` where x is a `let`/`const` of the body or of an arm in
- *   it with an initializer of a bounded range (a byte read, `let rep =
- *   stream[r++]`) and every write in the loop lowers it by at least 1 — at
- *   most its entry's most above L iterations.
+ * maximum; a nested loop contributes its most rounds (`nestedTrips`) times its
+ * body's own budget.
  * A step by a value of a known nonnegative range (`p += run` over a run read
  * from bytes) rises by at most the range's top, the range closed over the loop
  * by `stepRange` (elements and literals; never a hull of the moment); a
@@ -521,250 +671,78 @@ const NO_LIT_BOUNDS = new Map()
  */
 export const maxAdvanceBudget = (root, name, options) => advanceBudget(root, name, options, false)
 
-// A lower bound counts only advances guaranteed on every normal body path.
-// Nested loops and abrupt edges require their own continuation analysis.
-export const minAdvanceBudget = (root, name, options) => advanceBudget(root, name, options, true)
-
 // Total absolute movement bounds every prefix too, so opposite-signed writes
 // cannot cancel away an intermediate overflow. The caller supplies closed
 // whole-loop ranges, never entry-only facts about a changing operand.
-export const maxMovementBudget = (root, name, options) => advanceBudget(root, name, options, false, true)
+export const maxMovementBudget = (root, name, options) => advanceBudget(root, name, options, true)
 
-function advanceBudget(root, name, { constInt, evRange, closureWrites, MUTATE_OPS, upperOnly = false, stepRange = null, roundTest = null }, minimum, absolute = false) {
-  if (minimum && upperOnly) return null
-  // The round's own test (the loop's, `ip < n`): a nested loop entered under the same test, with
-  // nothing of the test's names written before it in the round, runs at least once, so its
-  // body's least advance counts once (`for (let b = 0; b < 8 && ip < n; b++) { … ip += len }`
-  // under `while (ip < n)`); a guard `x >= K` floors a step's rise by `x` in its arm.
-  const testNames = new Set()
-  if (minimum && roundTest) { const walk = (y) => { if (!Array.isArray(y)) return; for (let i = 1; i < y.length; i++) if (typeof y[i] === 'string') testNames.add(y[i]); else walk(y[i]) }; walk(roundTest) }
-  let testWrites = [...testNames].some(x => closureWrites.has(x)) ? 1 : 0
-  const sameTest = (c) => roundTest != null && nodeEqual(c, roundTest)
-  const floors = new Map()
-  const stmts = Array.isArray(root) && (root[0] === ';' || root[0] === '{}') ? root.slice(1) : [root]
-  const bodyDecls = new Map()
-  for (const st of stmts) collectDecls(st, bodyDecls)
-  // A body decl written nowhere else stands for its initializer, transitively
-  // (`np` → `20 + t % 101` → `20 + (s >>> 0) % 101`), so the range evaluator
-  // sees the shapes it knows (`>>>`, masks, moduli) instead of provisional names.
-  // The `let`/`const` declarations in scope where the walk stands: those of the
-  // body and of the blocks around the position, each from its statement on (a
-  // read before it, or outside its block, sees none). The walk pushes a block's
-  // scope entering it and a declaration once its statement is visited; a query
-  // outside the walk (a nested loop's bound) sees the body's.
-  const scopes = []
-  const declared = (nm) => { for (let k = scopes.length - 1; k >= 0; k--) if (scopes[k].has(nm)) return scopes[k].get(nm); return scopes.length ? undefined : bodyDecls.get(nm) }
-  const stable = (nm) => declared(nm) !== undefined && !closureWrites.has(nm) && !isReassigned(root, nm)
-  const subst = (e, depth = 0) => {
-    if (typeof e === 'string') return stable(e) && depth < 8 ? subst(declared(e), depth + 1) : e
-    if (!Array.isArray(e) || e[0] === '=>' || e[0] === '()' ) return e
-    return e.map((c, i) => i === 0 ? c : subst(c, depth))
-  }
-  const evIn = (e) => evRange(subst(e))
-  const boundHi = (cond, iv) => {
-    // (a conjunction runs at most as often as its conjunct on the counter allows)
-    if (Array.isArray(cond) && cond[0] === '&&' && cond.length === 3) return boundHi(cond[1], iv) ?? boundHi(cond[2], iv)
-    if (!Array.isArray(cond) || cond.length !== 3 || (cond[0] !== '<' && cond[0] !== '<=') || cond[1] !== iv) return null
-    const B = evIn(cond[2])
-    return B ? B[1] + (cond[0] === '<=' ? 1 : 0) : null
-  }
-  // whether the nested loop `n` runs at least once where it stands: entered under the round's own
-  // test, intact so far, from a literal start below a literal bound (a `for`), or under that test alone (a `while`)
-  const runsOnce = (n) => {
-    if (testWrites) return false
-    if (n[0] === 'while' && n.length === 3) return sameTest(n[1])
-    if (n[0] !== 'for' || n.length !== 5) return false
-    const [, init, cond] = n
-    const decls = new Map(); collectDecls(init, decls)
-    if (decls.size !== 1) return false
-    const [iv, initE] = [...decls][0], A = constInt(initE)
-    if (A == null) return false
-    let own = null, rest = true
-    const conj = (c) => {
-      if (Array.isArray(c) && c[0] === '&&' && c.length === 3) { conj(c[1]); conj(c[2]); return }
-      if (Array.isArray(c) && c.length === 3 && (c[0] === '<' || c[0] === '<=') && c[1] === iv && own == null) { own = c; return }
-      if (!sameTest(c)) rest = false
-    }
-    conj(cond)
-    if (!own || !rest) return false
-    const B = constInt(own[2])
-    return B != null && (own[0] === '<' ? A < B : A <= B)
-  }
-  // writes to `nm` in `r`, each as a node — a declarator's `=` is a binding, not a write
-  const writesTo = (r, nm) => {
-    const out = []
-    const walk = (y) => {
-      if (!Array.isArray(y)) return
-      if (y[0] === 'let' || y[0] === 'const') {
-        for (let i = 1; i < y.length; i++) if (Array.isArray(y[i]) && y[i][0] === '=') walk(y[i][2])
-        return
-      }
-      if (MUTATE_OPS.has(y[0]) && y[1] === nm) out.push(y)
-      for (let i = 1; i < y.length; i++) walk(y[i])
-    }
-    walk(r)
-    return out
-  }
-  const countWrites = (r, nm) => writesTo(r, nm).length
+function advanceBudget(root, name, options, absolute) {
+  const { constInt, evRange, closureWrites, upperOnly = false, stepRange = null } = options
+  const { declared, subst, block } = roundDecls(root, closureWrites)
+  const rangeOf = (e) => { const c = constInt(e); return c != null ? [c, c] : evRange(subst(e)) }
+  /** The most rounds the nested loop `n` runs, null where nothing bounds them. A conjunct of its test holds a name
+   *  to an end (`q < B`, `rep > 0`; a conjunction runs at most as often as each part allows) that every completed
+   *  round moves the name toward: the rounds are the distance over the least such move. The name starts where it is
+   *  declared, in the loop's head or in the body around it, and no write of it stands outside the loop. */
   const nestedTrips = (n) => {
-    if (n[0] === 'for' && n.length === 5) {
-      const [, init, cond, step, lb] = n
-      const decls = new Map(); collectDecls(init, decls)
-      if (decls.size !== 1) return null
-      const [iv, initE] = [...decls][0]
-      const A = constInt(initE)
-      const c = Array.isArray(step) && step[1] === iv ? (step[0] === '++' ? 1 : step[0] === '+=' ? constInt(step[2]) : null) : null
-      const H = boundHi(cond, iv)
-      if (A == null || c == null || c <= 0 || H == null || isReassigned(lb, iv) || closureWrites.has(iv)) return null
-      return Math.max(0, Math.ceil((H - A) / c))
+    const [init, test, step, body] = n[0] === 'for' ? n.slice(1) : [null, n[1], null, n[2]]
+    const own = new Map()
+    collectDecls(init, own)
+    const rounds = (c) => {
+      if (!Array.isArray(c) || c.length !== 3) return null
+      if (c[0] === '&&') return rounds(c[1]) ?? rounds(c[2])
+      const x = c[1], down = c[0] === '>' || c[0] === '>='
+      if (!down && c[0] !== '<' && c[0] !== '<=' || typeof x !== 'string') return null
+      const start = own.has(x) ? own.get(x) : declared(x)
+      if (start === undefined || !own.has(x) && writesOf(root, x).length !== writesOf(n, x).length) return null
+      const least = minAdvanceBudget(body, x, { constInt, closureWrites, stepRange, down }, step)
+      const from = least > 0 ? rangeOf(start) : null, to = from ? rangeOf(c[2]) : null
+      const far = to ? (down ? from[1] - to[0] : to[1] - from[0]) + (c[0].length > 1 ? 1 : 0) : NaN
+      // (a round a `break` ends is a round)
+      return far <= 0 ? 0 : Number.isFinite(far) ? Math.max(1, Math.ceil(far / least)) : null
     }
-    if (n[0] === 'while' && n.length === 3 && Array.isArray(n[1]) && (n[1][0] === '<' || n[1][0] === '<=')) {
-      const [, cond, lb] = n
-      const x = cond[1]
-      if (typeof x !== 'string' || !bodyDecls.has(x) || closureWrites.has(x)) return null
-      const A = constInt(bodyDecls.get(x)), H = boundHi(cond, x)
-      if (A == null || H == null) return null
-      const loopDecls = new Map()
-      for (const st of (Array.isArray(lb) && (lb[0] === ';' || lb[0] === '{}') ? lb.slice(1) : [lb])) collectDecls(st, loopDecls)
-      const grows = (e) => {
-        const k = constInt(e)
-        if (k != null) return k >= 1
-        if (typeof e !== 'string' || closureWrites.has(e) || !loopDecls.has(e)) return false
-        const e0 = constInt(loopDecls.get(e))
-        if (e0 == null || e0 < 1) return false
-        const ws = writesTo(lb, e)
-        const mono = ws.every(y => y[0] === '++' || (y[0] === '+=' && constInt(y[2]) > 0))
-        return mono && countWrites(root, e) === ws.length
-      }
-      const ws = writesTo(lb, x)
-      const ok = ws.length > 0 && ws.every(y => y[0] === '++' || (y[0] === '+=' && grows(y[2])))
-      if (!ok || countWrites(root, x) !== ws.length) return null
-      return Math.max(0, H - A)
-    }
-    // `while (x > L)` / `while (x >= L)` over a declaration of the body or of a
-    // block in it whose initializer has a bounded range (a byte read, `let rep =
-    // stream[r++]`), written nowhere but inside the loop, every write a decrement
-    // by at least 1: each iteration lowers x by at least 1, so the trips are at
-    // most its entry's most above L.
-    if (n[0] === 'while' && n.length === 3 && Array.isArray(n[1]) && (n[1][0] === '>' || n[1][0] === '>=')) {
-      const [, cond, lb] = n
-      const x = cond[1]
-      const init = typeof x === 'string' && !closureWrites.has(x) ? declared(x) : null
-      if (init == null) return null
-      const E = evRange(init), L = constInt(cond[2])
-      if (!E || !Number.isFinite(E[1]) || L == null) return null
-      const ws = writesTo(lb, x)
-      const ok = ws.length > 0 && ws.every(y => y[0] === '--' || (y[0] === '-=' && constInt(y[2]) >= 1) ||
-        (y[0] === '=' && Array.isArray(y[2]) && y[2][0] === '-' && y[2][1] === x && constInt(y[2][2]) >= 1))
-      if (!ok || countWrites(root, x) !== ws.length) return null
-      return Math.max(0, E[1] - L + (cond[0] === '>=' ? 1 : 0))
-    }
-    return null
+    return rounds(test)
   }
-  // (a step written as its word, `x = (x + c) | 0` — the idiom, and the form a loop
-  // version gives a cursor's steps — is the step: the word's own wrap is the cursor's)
-  const unwrapped = (n) => n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '|' && n[2].length === 3 ? (constInt(n[2][2]) === 0 ? ['=', n[1], n[2][1]] : constInt(n[2][1]) === 0 ? ['=', n[1], n[2][2]] : n) : n
   const delta = (n0) => {
-    const n = unwrapped(n0)
+    const n = unwrapped(n0, constInt)
     if (absolute) {
-      if (n[0] === '++' || n[0] === '--') return 1
-      let value = n[0] === '+=' || n[0] === '-=' ? n[2] : null
-      if (n[0] === '=' && Array.isArray(n[2])) {
-        const [, a, b] = n[2]
-        if ((n[2][0] === '+' || n[2][0] === '-') && a === name) value = b
-        else if (n[2][0] === '+' && b === name) value = a
-      }
+      const value = stepValue(n, name, false) ?? stepValue(n, name, true)
       if (value == null || refsName(value, name, REFS_THROUGH_ARROWS)) return null
       // A body declaration need not dominate this write. Only facts closed
       // over the whole body may supply an operand; do not substitute its init.
-      const r = evRange(value)
+      const c = constInt(value), r = c != null ? [c, c] : evRange(value)
       return r && Number.isInteger(r[0]) && Number.isInteger(r[1])
         ? Math.max(Math.abs(r[0]), Math.abs(r[1])) : null
     }
-    if (n[0] === '++') return 1
     // (a step by a value of a known nonnegative range, `p += run` over a byte
     // read's run, rises by at most the range's top: a range closed over the
     // loop, `stepRange`, of elements and literals, never a hull of the moment)
-    const rise = (v) => {
-      const d = constInt(v)
+    const up = stepValue(n, name, false)
+    if (up != null) {
+      const d = constInt(up)
       if (d != null) return d > 0 ? d : null
-      const r = stepRange ? stepRange(subst(v)) : null
-      // (the least rise: the floor a guard holds the step's name above, where it is higher)
-      if (minimum && typeof v === 'string' && floors.has(v) && !refsName(v, name, REFS_THROUGH_ARROWS)) return Math.max(floors.get(v), r?.[0] ?? -Infinity)
-      return r && Number.isFinite(r[1]) && r[0] >= 0 && !refsName(v, name, REFS_THROUGH_ARROWS) ? (minimum ? r[0] : r[1]) : null
+      const r = stepRange ? stepRange(subst(up)) : null
+      return r && Number.isFinite(r[1]) && r[0] >= 0 && !refsName(up, name, REFS_THROUGH_ARROWS) ? r[1] : null
     }
-    if (n[0] === '+=') return rise(n[2])
-    if (n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '+') return n[2][1] === name ? rise(n[2][2]) : n[2][2] === name ? rise(n[2][1]) : null
-    if (!upperOnly) return null
-    if (n[0] === '--') return 0
-    if (n[0] === '-=') { const d = constInt(n[2]); return d != null && d >= 0 ? 0 : null }
-    if (n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '-' && n[2][1] === name) {
-      const d = constInt(n[2][2]); return d != null && d >= 0 ? 0 : null
-    }
-    return null
+    const fall = upperOnly ? stepValue(n, name, true) : null
+    return fall != null && (constInt(fall) ?? -1) >= 0 ? 0 : null
   }
-  const leavesRound = (n) => { let out = false; const walk = (y) => { if (out || !Array.isArray(y)) return; if (y[0] === '=>') return; if (((y[0] === 'break' || y[0] === 'continue') && typeof y[1] === 'string') || y[0] === 'return' || y[0] === 'throw') { out = true; return } for (let i = 1; i < y.length; i++) walk(y[i]) }; walk(n); return out }
   const seq = (xs) => { let n = 0; for (const x of xs) { const d = eff(x); if (d == null) return null; n += d } return n }
-  // (a list opens a scope; a declaration in it is in scope from its statement on)
-  const seqScoped = (xs) => {
-    scopes.push(new Map())
-    try {
-      let n = 0
-      for (const x of xs) {
-        const d = eff(x)
-        if (Array.isArray(x) && (x[0] === 'let' || x[0] === 'const')) collectDecls(x, scopes[scopes.length - 1])
-        if (d == null) return null
-        n += d
-      }
-      return n
-    } finally { scopes.pop() }
-  }
   const eff = (n) => {
     if (!Array.isArray(n)) return 0
     const op = n[0]
-    if (op === ';' || op === '{}') return seqScoped(n.slice(1))
+    if (op === ';' || op === '{}') { let sum = 0; block(n, s => { const d = sum == null ? null : eff(s); sum = d == null ? null : sum + d }); return sum }
     if (op === '=>') return closureWrites.has(name) ? null : 0
-    if (absolute && (op === 'for' || op === 'while' || op === 'do' || op === 'switch' || op === 'catch' || op === 'finally'))
+    if (absolute && (op === 'for' || op === 'while' || op === 'do' || op === 'catch' || op === 'finally'))
       return isReassigned(n, name) ? null : 0
-    // (a nested loop writing nothing of the counter advances it by nothing, and
-    // leaves the round only through its own breaks: a labeled jump, a return or
-    // a throw leaves the round's advance uncounted)
-    if (minimum && (op === 'for' || op === 'while' || op === 'do')) {
-      if (leavesRound(n)) return null
-      if (!isReassigned(n, name)) { if ([...testNames].some(x => isReassigned(n, x))) testWrites++; return 0 }
-      // (a nested loop that runs at least once advances by at least one iteration's least; the test's names may be written in it)
-      if (op === 'do' || !runsOnce(n)) { testWrites++; return null }
-      const head = op === 'for' ? eff(n[1]) : 0
-      const per = op === 'for' ? seq([n[2], n[3], n[4]]) : seq([n[1], n[2]])
-      testWrites++
-      return head == null || per == null ? null : head + per
-    }
-    // (a path that leaves the function, by a return or a throw, completes no
-    // round: it bounds no round's advance)
-    if (minimum && (op === 'return' || op === 'throw')) return Infinity
-    if (minimum && (op === 'switch' ||
-        op === 'try' || op === 'catch' || op === 'finally' || op === 'break' ||
-        op === 'continue')) return null
-    if (minimum && MUTATE_OPS.has(op) && typeof n[1] === 'string' && testNames.has(n[1]) && n[1] !== name) testWrites++
-    if (MUTATE_OPS.has(op) && n[1] === name) { if (minimum && testNames.has(name)) testWrites++; return delta(n) }
-    if (op === 'if') {
-      const c = eff(n[1])
-      // (`if (x >= K)`: the arm holds x at K or above, a floor for a step's rise by x, where the arm writes x nowhere)
-      const t = n[1], floor = minimum && Array.isArray(t) && t.length === 3 && (t[0] === '>=' || t[0] === '>') && typeof t[1] === 'string' && !isReassigned(n[2], t[1]) ? constInt(t[2]) : null
-      const had = floor != null ? floors.get(t[1]) : undefined
-      if (floor != null) floors.set(t[1], Math.max(had ?? -Infinity, t[0] === '>' ? floor + 1 : floor))
-      const a = eff(n[2])
-      if (floor != null) { if (had === undefined) floors.delete(t[1]); else floors.set(t[1], had) }
-      const b = n.length > 3 ? eff(n[3]) : 0
-      return c == null || a == null || b == null ? null : c + (minimum ? Math.min(a, b) : Math.max(a, b))
-    }
-    if (op === '?:') {
-      const c = eff(n[1]), a = eff(n[2]), b = eff(n[3])
-      return c == null || a == null || b == null ? null : c + (minimum ? Math.min(a, b) : Math.max(a, b))
+    if (MUTATE_OPS.has(op) && n[1] === name) return delta(n)
+    if (op === 'if' || op === '?:') {
+      const c = eff(n[1]), a = eff(n[2]), b = n.length > 3 ? eff(n[3]) : 0
+      return c == null || a == null || b == null ? null : c + Math.max(a, b)
     }
     if (op === '&&' || op === '||' || op === '??') {
       const a = eff(n[1]), b = eff(n[2])
-      return a == null || b == null ? null : a + (minimum ? Math.min(0, b) : Math.max(0, b))
+      return a == null || b == null ? null : a + Math.max(0, b)
     }
     if ((op === 'for' || op === 'while') && isReassigned(n, name)) {
       const head = op === 'for' ? eff(n[1]) : 0

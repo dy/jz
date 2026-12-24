@@ -383,6 +383,7 @@ const TESTS = [
   'logical-assign-population',
   'key-conversion-population',
   'argument-count-population',
+  'nested-rounds-population',
   'boolean-population',
   'comma-population',
   'feature-tests-population',
