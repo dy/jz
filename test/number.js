@@ -203,6 +203,23 @@ test('Number: radix digits and sign survive reversal', () => {
   }
 })
 
+// (21.1.3.6 step 2: an undefined radix is 10, written so or read off what holds none; null is 0, out of range)
+test('Number: an undefined radix is ten', () => {
+  const src = `const at = [2, 16, undefined, null]
+    export let f = (n) => n.toString(undefined)
+    export let g = (n, i) => { try { return n.toString(at[i]) } catch (e) { return e.name } }
+    export let h = (n, o) => { const r = o ? 8 : undefined; return n.toString(r) }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const ex = jz(src, { optimize }).exports
+    for (const n of [255, -15.5, 0, 2 ** 31]) {
+      is(ex.f(n), want.f(n), `O${optimize}: ${n}, undefined written out`)
+      for (const i of [0, 1, 2, 3, 4]) is(ex.g(n, i), want.g(n, i), `O${optimize}: ${n}, the radix at ${i}`)
+      for (const o of [0, 1]) is(ex.h(n, o), want.h(n, o), `O${optimize}: ${n}, a radix or none ${o}`)
+    }
+  }
+})
+
 test('number formatting: scratch becomes the result without retaining temporary storage', () => {
   const src = `
     export function dec(n) { return n.toString() }

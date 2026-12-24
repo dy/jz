@@ -9,7 +9,7 @@
  */
 import { ctx } from './ctx.js'
 import { frameRoots } from './function.js'
-import { ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, isAccessorSlot } from './ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, commaList, isAccessorSlot } from './ast.js'
 
 const define = (defined, name) => {
   defined.add(name)
@@ -17,11 +17,13 @@ const define = (defined, name) => {
     defined.add(name.slice(0, -ACCESSOR_GET.length))
 }
 
+/** How many arguments a call writes out, or -1 where a spread is among them. */
+export const argCount = (args) => args.some(a => Array.isArray(a) && a[0] === '...') ? -1 : args.length
+
 /** The member names the nodes `roots` use: { called, read, written, defined }, and `passed`:
- *  the most arguments a call of each member writes out (no spread). */
+ *  the argument counts (argCount) each member is called with. */
 export function usesIn(roots) {
   const called = new Set(), read = new Set(), written = new Set(), defined = new Set(), passed = new Map()
-  const count = (args) => args == null ? 0 : Array.isArray(args) && args[0] === ',' ? args.length - 1 : 1
   // `o.m` and `o["m"]` name the member alike
   const memberOf = (n) => !Array.isArray(n) ? null
     : n[0] === '.' && typeof n[2] === 'string' ? n[2]
@@ -33,8 +35,8 @@ export function usesIn(roots) {
     // a call through a computed key reads the member as a value first
     if (op === '()' && m != null) {
       ;(n[1][0] === '[]' ? read : called).add(m)
-      const k = count(n[2])
-      if (k > (passed.get(m) ?? 0)) passed.set(m, k)
+      const counts = passed.get(m), k = argCount(commaList(n[2]))
+      if (counts) counts.add(k); else passed.set(m, new Set([k]))
       walk(n[1][1]); for (let i = 2; i < n.length; i++) walk(n[i]); return
     }
     if (MUTATE_OPS.has(op) && m != null) { written.add(m); if (op !== '=') read.add(m); walk(n[1][1]); for (let i = 2; i < n.length; i++) walk(n[i]); return }

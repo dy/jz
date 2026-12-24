@@ -199,8 +199,19 @@ const HOST_RESULT_AS = new Map([[VAL.NUMBER, 1], [VAL.BOOL, 2], [VAL.STRING, 3]]
  *  Number, 2 a Boolean, 3 a string, 0 none. */
 export const hostResultAs = vt => HOST_RESULT_AS.get(vt) ?? 0
 
+// Whether every class's method of the name answers a value of kind `vt`: a receiver that may be an instance
+// answers as its class's does, whatever the builtin of the name would.
+const classesAnswer = (method, vt, ctx) => {
+  for (const e of ctx.transform.classes?.values() ?? []) {
+    const fn = e.methods.get(method)
+    if (fn !== undefined ? valOf(ctx.summary.resultContract(fn).kind) !== vt : e.methods.has(method + ACCESSOR_GET)) return false
+  }
+  return true
+}
+
 export function methodValType(method, obj, objType, ctx) {
   const vt = builtinMethodValType(method, obj, objType, ctx)
+  if (vt != null && obj != null && ctx?.summary && (objType == null || objType === VAL.OBJECT || objType === VAL.HASH) && !classesAnswer(method, vt, ctx)) return null
   // A receiver of no known kind may be a host object the host handed the
   // module, which may own a method of any name: its result converts to the
   // primitive the builtin returns, and is anything otherwise.

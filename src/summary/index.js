@@ -1318,14 +1318,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // called with its receiver), which opens each position. A channel that
   // skipped this would leave the hull to the direct calls alone, and a store
   // the hull bounds would land past the count the other channel's arguments reach.
-  // A dispatcher forwards what its callers pass (class-dispatch.js: one function a member, called
-  // where an access meets a receiver the summary cannot name): the access that calls it has noted
-  // its arguments at each function it may reach, as it bound their kinds (`bind`: "an argument of
-  // no kind yet"). Its own calls note nothing, or the parameters no call has bound, of any number,
-  // would open every member's hull for good.
   const noteArgs = (name, names, args, n, base) => {
     const f = funcByName.get(name)
-    if (!f || openCaller(name, f) || !runs(current) || typeof current === 'string' && funcByName.get(current)?.sig.dispatcher === true) return
+    if (!f || openCaller(name, f) || !runs(current)) return
     let entry = roundArgs.get(name)
     if (!entry) {
       entry = { name, ranges: names.map(() => undefined), ints: names.map(() => true), shapes: names.map(() => undefined), round: argumentRound }
@@ -2534,8 +2529,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const runDefault = (key) => { if (key != null && !defaultRuns.has(key)) { defaultRuns.add(key); changed = true } }
   const mayBeMissing = (k) => tagOf(k) === K.ANY || hasTag(k, K.NULLISH) || hasTag(k, K.ABSENT)
   const runDefaults = (scope, defaults) => { if (defaults) for (const p in defaults) runDefault(keyIn(scope, p)) }
+  // A dispatcher forwards what its callers pass (class-dispatch.js: one function a member, called
+  // where an access meets a receiver the summary cannot name): the access that calls it has bound
+  // its arguments, and those it lacks, at each function it may reach (callCandidates). The
+  // dispatcher's own calls reach them and bind nothing, or an arm of a class no such receiver is of
+  // (`v.set(x, y, z)` beside a `set` of sixteen parameters) would hand its function thirteen missing.
+  const inDispatcher = () => typeof current === 'string' && funcByName.get(current)?.sig.dispatcher === true
   const bind = (scope, names, base, n, defaults, ctx = null, args = null) => {
     reach(scope)
+    if (inDispatcher()) return
     if (typeof scope === 'string') noteArgs(scope, names, args, n, base)
     // Unknown callers make the parameters ANY. Arguments from known callers
     // still flow through those parameters, including callbacks and their effects.
@@ -2550,7 +2552,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (names[i] == null) continue
       const quiet = passive.has(names[i]), base_ = keyIn(scope, names[i]), key = ctx === null ? base_ : ctxKey(ctx, base_)
       const dflt = defaults?.[names[i]]
-      // an argument of no kind yet (a dispatcher no call reaches forwards its own) is none
+      // an argument of no kind yet is none
       if ((i < s && !kundef[base + i] && tagOf(ks[base + i]) !== K.NONE) || s < n) { bindArg(key); bindArg(base_) }
       if (i < s) { bindParam(key, ks[base + i], quiet); if (closure && hasTag(ks[base + i], K.NUMBER)) raiseParamNums(key, knums[base + i]); if (!dflt || !mayBeMissing(ks[base + i])) continue }
       else if (s < n) { bindParam(key, dflt ? core(tail) : tail, quiet); if (closure) raiseParamNums(key); if (!dflt) continue }
@@ -7688,8 +7690,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const dispatcher = new Set(funcs.filter(f => f.sig?.dispatcher === true).map(f => f.name))
   // A dispatcher answers for whatever receiver an access hands it, and its last arm takes the access
   // of one of no class with the member as it is (class-dispatch.js): no call the solve walked shows
-  // that receiver, so what it returns may be anything, whatever kind the classes' members answer.
-  for (const name of dispatcher) results.set(name, ANY)
+  // that receiver or the arguments beside it, so they may be anything, and so may what it returns,
+  // whatever kind the classes' members answer.
+  for (const name of dispatcher) {
+    results.set(name, ANY)
+    for (const key of declared.get(name)?.values() ?? []) kinds[key] = ANY
+  }
   // Published readers keep values, never the solver's closures or mutable
   // initializer/function ASTs. Occurrence proofs remain in presentReads;
   // these binding facts also answer fresh constant-index nodes after rewrites.
