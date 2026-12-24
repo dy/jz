@@ -275,3 +275,18 @@ test('function properties: an optional call of its own member leaves a function 
   is(jz(main, opts).exports.f(), 195, 'a function of an imported module')
   if (!belowOpt(2)) ok(!/\$__(ext|dyn|to_num)/.test(compile(main, { ...opts, wat: true })), 'an imported module: the text is read as text')
 })
+
+// A property of a function is a variable of the program's, which every module writes: the layout the statements of one
+// give it is no other's. A parser's table of comments, given by one module and emptied by the next, was read as given.
+test('function properties: a record one module keeps on a function, written again by another', () => {
+  const given = { 'as it is': 'P.t = { a: 1, b: 2 }', 'where there is none': 'P.t ??= { a: 1, b: 2 }', 'with a method': 'P.t = { a: () => 1, b: 2 }' }
+  const again = { 'an empty one': '{}', 'one key of it': '{ b: 5 }', 'the keys turned': '{ b: 5, a: 6 }', 'another key': '{ c: 7 }' }
+  const read = "P.keys = () => { let ks = ''; for (const k in P.t) ks += k; return ks }"
+  const ask = "export let f = () => [Object.keys(P.t).join(), P.keys(), typeof P.t.a, P.t.b].join('|')"
+  for (const [how, give] of Object.entries(given)) for (const [what, value] of Object.entries(again)) {
+    const want = oracle(`const P = (x) => x\n${give}\n${read}\nP.t = ${value}\n${ask}`).f()
+    const main = `import { P } from './p.js'\nimport './a.js'\nP.t = ${value}\n${ask}`
+    const modules = { './p.js': 'export const P = (x) => x', './a.js': `import { P } from './p.js'\n${give}\n${read}` }
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(main, { modules, optimize }).exports.f(), want, `given ${how}, then ${what}, at ${optimize}`)
+  }
+})
