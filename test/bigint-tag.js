@@ -765,3 +765,20 @@ test('bigint tag: a BigInt into a generic slot is boxed once', () => {
     for (const optimize of levels(0, 1, 2, 3, 'size')) is(jz(src, { optimize }).exports.f(), want, `${name} at ${optimize}`)
   }
 })
+
+// A parameter every caller hands one kind and the body a BigInt holds either: what the callers read off storage is one of
+// the kinds it holds, a field's boolean as an element's string.
+test('bigint tag: a parameter its callers read off storage and its body makes a BigInt is tagged', () => {
+  const HANDED = { boolean: ['o.p = i > 1', 'o.p', 'true'], string: ["o.p = 'b'", 'o.p', "'b'"], number: ['o.p = i', 'o.p', '3'], element: ['a[1] = i > 1', 'a[1]', 'true'], popped: ['a.push(i > 1)', 'a.pop()', 'true'], mapped: ['m.set(1, i > 1)', 'm.get(1)', 'true'] }
+  const READ = { typeof: 'typeof t', text: 'String(t)', equal: 't === s', itself: 't', truth: 't ? 1 : 2', loose: 't == s' }
+  for (const [handed, [store, read, first]] of Object.entries(HANDED)) for (const [how, R] of Object.entries(READ)) {
+    const src = `const g = (t, i, s) => { if (i > 5) t = 7n; return ${R} }
+const o = { p: ${first}, q: 1 }, a = [${first}, ${first}], m = new Map([[1, ${first}]])
+export let f = (i, s) => { ${store}; return g(${read}, i, s ?? true) }`
+    const want = oracle(src).f
+    for (const optimize of LEVELS) {
+      const { f } = jz(src, { optimize }).exports
+      for (const [i, s] of [[0], [3], [3, 1], [7], [7, 'b']]) is(f(i, s), want(i, s), `${how} of a ${handed}, (${i}, ${s}) at ${optimize}`)
+    }
+  }
+})
