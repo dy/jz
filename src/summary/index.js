@@ -68,7 +68,7 @@ import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
-import { literalTruthiness } from '../kind/lattice.js'
+import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
 import { assignedByCalls, definitelyAssigned } from './definite.js'
@@ -3384,9 +3384,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // where every object `params` holds is made with the array: fieldTags; and a
   // literal, `true || x`, by itself).
   const rightRuns = (op, left) => {
-    const literal = Array.isArray(left) ? literalTruthiness(left) : null
-    if (op === '??' || op === '??=') return literal !== null ? isNullishLiteral(left) : nullishName(left)
-    const t = literal ?? (typeof left === 'string' ? truthyTest(left) : truthyField(left))
+    if (op === '??' || op === '??=') return literalNullish(left) ?? nullishName(left)
+    const t = (Array.isArray(left) ? literalTruthiness(left) : null) ?? (typeof left === 'string' ? truthyTest(left) : truthyField(left))
     return typeof t === 'boolean' ? (op === '&&' || op === '&&=') === t : t
   }
   // What each test decided on every walk: its truth where all agree, null

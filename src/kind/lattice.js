@@ -89,3 +89,16 @@ function literalBool(expr) {
 export const nullishArm = (n) => n === 'undefined' ||
   (Array.isArray(n) && ((n.length === 2 && n[0] == null && n[1] == null) || n.length === 0))
 
+/** Whether a literal is null or undefined, or a choice of literals whichever it takes; null where neither is told.
+ *  (Its truth does not tell: `c ? null : 0` is false both ways, and nullish one.) */
+export function literalNullish(expr) {
+  if (nullishArm(expr)) return true
+  if (!Array.isArray(expr)) return null
+  if (expr[0] == null) return expr[1] == null
+  if (expr[0] !== '?:') return literalTruthiness(expr) === null ? null : false
+  const truthy = literalTruthiness(expr[1])
+  if (truthy !== null) return literalNullish(truthy ? expr[2] : expr[3])
+  const then = literalNullish(expr[2])
+  return then !== null && then === literalNullish(expr[3]) ? then : null
+}
+

@@ -31,7 +31,9 @@ Object.entries(HEAP).forEach(([heap, H], a) => Object.entries(MISSING).forEach((
   missing.push({ name: `${heap} or ${none}, ${held}`, src: `class P { constructor(v) { this.v = v } }\n${D}\n${SHOW}\n` + exps.map((e, i) => `export const f${i} = (i, n) => { ${pre}const x = ${X}; return show(${e}) }`).join('\n') })
 })))
 
-const LEFT = ['true', 'false', '1', '0', 'NaN', "'s'", "''", 'null', 'undefined', '!0', '(1 < 2)', '(2 < 1)', 'YES', 'NO']
+// (a choice of literals: one whose truth is told and whose nullishness is not, and the other way round)
+const CHOICE = ['(n > 1 ? null : 0)', "(n > 1 ? '' : undefined)", "(n > 1 ? 1 : 's')", '(n > 1 ? null : undefined)', "(n > 1 ? 0 : 's')"]
+const LEFT = ['true', 'false', '1', '0', 'NaN', "'s'", "''", 'null', 'undefined', '!0', '(1 < 2)', '(2 < 1)', 'YES', 'NO', ...CHOICE]
 const RIGHT = { 'a number': 'n', 'a truth value': '(n > 1)', text: "('t' + n)", 'an array': '[n]', nothing: 'none[n]', 'one of several kinds': 'mixed[n]', true: 'true', null: 'null' }
 // how the answer is read
 const READ = [e => `return show(${e})`, e => `const v = ${e}; return show(v)`, e => `return typeof (${e})`, e => `const a = [${e}, 5]; return show(a[n - n])`, e => `const o = { p: ${e} }; return show(o.p)`, e => `return (${e}) === true`, e => `return ${e}`]
