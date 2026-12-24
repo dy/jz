@@ -849,7 +849,7 @@ const handlers = {
     // Imports bind ahead of the rest of the list, as ES hoists them: a
     // constant aliasing an imported function then pre-binds to the function.
     const isImport = (s) => Array.isArray(s) && (s[0] === 'import' || (s[0] === ',' && Array.isArray(s[1]) && s[1][0] === 'import'))
-    const imports = stmts.filter(isImport).map(prepStatement), rest = stmts.filter(s => !isImport(s))
+    const imports = stmts.filter(isImport).map(prepStatement), rest = stmts.filter(s => !isImport(s)).flatMap(splitCommaAlias)
     preRegisterBuiltinAliases(rest)
     return [';', ...truncateUnreachable([...imports, ...rest.map(prepStatement)].filter(x => x != null).map(dropDeadPostfix).map(foldConstIf).filter(x => x != null))]
   },
@@ -2356,6 +2356,22 @@ function registerBuiltinAlias(name, key) {
     if (scopes.length > 0) scopes[scopes.length - 1].set(name, key)
   }
   return true
+}
+
+/** Minifiers write `mul = (f(), Math.imul)`. Move `f()` to its own statement, so that `mul` can still be an alias. */
+function splitCommaAlias(stmt) {
+  if (!Array.isArray(stmt) || (stmt[0] !== 'let' && stmt[0] !== 'const')) return [stmt]
+  const list = []
+  let split = false
+  for (const decl of stmt.slice(1)) {
+    const seq = Array.isArray(decl) && decl[0] === '=' ? ungroup(decl[2]) : null
+    const last = Array.isArray(seq) && seq[0] === ',' ? ungroup(seq[seq.length - 1]) : null
+    if (Array.isArray(last) && last[0] === '.' && memberRecvMod(last[1]) != null) {
+      split = true
+      list.push(...seq.slice(1, -1).map(e => ['()', e]), [stmt[0], copyLoc(decl, ['=', decl[1], last])])
+    } else list.push([stmt[0], decl])
+  }
+  return split ? list.map(n => copyLoc(stmt, n)) : [stmt]
 }
 
 // jzify hoists top-level `function` declarations to the front of their

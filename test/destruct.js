@@ -648,6 +648,21 @@ test('destruct: an alias of an alias resolves through the key, written or not', 
   is(jz(`const P = Math.PI\nconst Q = P\nexport let f = (x) => Q * x`).exports.f(2), Math.PI * 2, 'a constant through two names')
 })
 
+test('destruct: a builtin after a comma is still an alias', () => {
+  const src = `let log = 0
+    const note = (n) => log = log * 10 + n
+    const make = () => {
+      var a = note(1), mul = (note(2), { x: note(3) }, Math.imul), b = note(4)
+      function hash(n) { let h = a + b; for (let i = 0; i < n; i++) h = mul(h, 16777619) ^ i; return h }
+      return { hash }
+    }
+    const m = make()
+    export let mul = (a, b) => a - b
+    export let f = (n) => m.hash(n) + mul(n, 2) + log`
+  for (const optimize of levels(0, 2, 3, 'size')) is(run(src, { optimize }).f(9), oracle(src).f(9), `at ${optimize}`)
+  ok(!/call_indirect/.test(compile(src, { wat: true })), 'Math.imul is not called through a pointer')
+})
+
 test('destruct: writing a const bound to a builtin member is a compile error', () => {
   for (const src of [
     `const p = Math.PI; export let f = () => { p = 1; return p }`,
