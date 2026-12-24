@@ -41,7 +41,7 @@ import { liftCalled } from './lift-called.js'
 import { STD_HOST_EXPORTS, STD_PRIMITIVE_EXPORTS, STD_RUNTIME_ROOTS } from '../std/index.js'
 import { MUTATING_ARRAY_METHODS, alwaysFalsy, alwaysTruthy, dropDeadPostfix, foldConstIf, stringValue, stripBoolNot, truncateUnreachable } from './const-fold.js'
 import { arrayLiteralItems, isDestructPattern, patternItems, simpleArrayPatternItems, substPattern } from './destructure.js'
-import { mintLocal, reassignedNames } from './ident-purity.js'
+import { mintLocal, moduleFunctions, reassignedNames } from './ident-purity.js'
 import { chainParts, logicalAssign, steppedTarget } from './conditionals.js'
 import { bindStaticConst, bindStaticGlobal, deleteStaticGlobal, hoistIndexedConstLiterals, invalidateMutatedArray, staticString, staticStringArrayValues, staticStringExpr, stringArrayValues } from './literals.js'
 import { INTRINSIC_CALLEES, addHostImport, builtinAliasKeyOf, bundledSource, foldImportMetaResolve, foldNamespaceIntrospection, importMetaUrl, isBundledModule, isImportMeta, isImportMetaProp, moduleAstFor, namespaceMemberAliases, namespaceMemberAssigns, namespaceModOf, recordModuleInitFacts, resolveImportMeta } from './module-resolve.js'
@@ -439,8 +439,10 @@ const handlers = {
   // to runtime __dyn_del against the per-object shadow property store.
   'delete'(target) {
     const place = ungroup(target)
-    // What is no reference is evaluated, and nothing is deleted (ECMA-262 13.5.1.2).
-    if (Array.isArray(place) && !isMemberRef(place)) return prep([',', target, [null, true]])
+    // What is no reference is evaluated, and nothing is deleted (ECMA-262 13.5.1.2); NaN, Infinity and undefined
+    // are names, of properties the global object keeps (19.1).
+    if (Array.isArray(place) && !isMemberRef(place))
+      return prep([',', target, [null, place.length > 0 && place[0] !== 'nan' && !(place[0] == null && place[1] === Infinity)]])
     if (hasOptionalChain(place)) return prepChain(place, () => prep([null, true]), (rest) => ['delete', rest])
     const t = prep(target)
     if (Array.isArray(t) && t[0] === '[]' && t.length === 3) {
@@ -2962,7 +2964,7 @@ const staticMember = (obj, prop) => typeof obj === 'string' && typeof prop === '
 const withHeld = (held, build) => { if (!held.length) return build(); const decl = prep(['let', ...held]); return [',', decl, build()] }
 // What conditionals.js asks of the program. `there`: what an optional link always finds, a namespace's member, a
 // function its module serves (`process.exit?.(1)`), a function of the program.
-const programFunc = (name) => hasFunc(name) && !(scopes.length && isDeclared(name))
+const programFunc = (name) => !(scopes.length && isDeclared(name)) && (prepState.functions.has(name) || hasFunc(ctx.scope.chain[name] ?? name))
 const PLACES = {
   there: (base, link) => typeof base === 'string'
     ? programFunc(base) || link[0] !== '?.()' && staticMember(base, link[0] === '?.' ? link[2] : staticStringExpr(link[2]))
@@ -3372,13 +3374,15 @@ function prepareModule(specifier, source) {
   if (!specifier.startsWith('jz:')) ast = liftCalled(ast)
   ast = hoistIndexedConstLiterals(ast)
   const savedDepth = prepState.depth; prepState.depth = 0
-  const savedReassigned = prepState.reassignedTopLevel
+  const savedReassigned = prepState.reassignedTopLevel, savedFunctions = prepState.functions
   prepState.reassignedTopLevel = reassignedNames(ast)
+  prepState.functions = moduleFunctions(ast, prepState.reassignedTopLevel)
   const savedAst = ctx.module.ast
   ctx.module.ast = ast
   const moduleInit = prepStatement(ast)
   ctx.module.ast = savedAst
   prepState.reassignedTopLevel = savedReassigned
+  prepState.functions = savedFunctions
   prepState.depth = savedDepth
 
   // Collect exports: rename exported funcs with prefix. `moduleExports` is the

@@ -424,8 +424,9 @@ function recordClosureTableCallSite(arrName, argNodes) {
 }
 
 /** Generic closure call: callee is a value holding a NaN-boxed closure pointer.
- *  Uniform convention: fn.call packs all args into an array and trampolines. */
-function emitGenericClosureCall(callee, parsed) {
+ *  Uniform convention: fn.call packs all args into an array and trampolines.
+ *  `receiver`: the one it is called on, already evaluated, where the callee is no member. */
+export function emitGenericClosureCall(callee, parsed, receiver = null) {
   let member = callee
   while (Array.isArray(member) && member[0] === '(') member = member[1]
   const kind = ctx.summary.kindOfExpr(callee)
@@ -444,7 +445,7 @@ function emitGenericClosureCall(callee, parsed) {
   if (table && (ctx.scope.closureTableLatticeCandidates?.has(table) ||
       ctx.scope.imperativeClosureTableLatticeCandidates?.has(table)))
     recordClosureTableCallSite(table, open || parsed.hasSpread ? null : parsed.normal)
-  let ir, calleeIR, receiver = null
+  let ir, calleeIR
   if ((ctx.closure.receiver || open && ctx.transform.targetProfile.envImports) && Array.isArray(member) && (member[0] === '.' || member[0] === '[]')) {
     const t = temp('recv')
     receiver = typed(['local.get', `$${t}`], 'f64')

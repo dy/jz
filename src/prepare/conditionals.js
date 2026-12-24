@@ -15,7 +15,7 @@
  */
 import { T, argList, cloneNode, commaList, some } from '../ast.js'
 import { PTR, holds } from '../ctx.js'
-import { HOST_FIELD } from '../function.js'
+import { HELD_METHOD, HOST_FIELD } from '../function.js'
 import { BOOL_OPS, NUMBER_OPS } from '../summary/kind.js'
 import { freshPrepareId } from './state.js'
 
@@ -77,13 +77,13 @@ export function chainParts(node, { there, keyOf, builtin, accessor, runsCode, ho
   const name = keyOf(base), runs = name !== null && accessor(name)
   const member = placeOf(base, name, runs || name === null && runsCode(base[2]), held), recv = member()[1]
   const call = (fn, args) => ['()', ['.', fn, 'call'], [',', recv, ...commaList(args)]]
-  if (runs && !builtin(name)) { const fn = local(member(), held); return { held, cut: missing(fn), rest: past(call(fn, link[2]), at - 1) } }
+  if (runs && !builtin(name)) { const fn = local(member(), held, HELD_METHOD); return { held, cut: missing(fn), rest: past(call(fn, link[2]), at - 1) } }
   // An object whose member a getter may answer, the program's own of the name or the host's, has it read once and
   // called by what it held; any other receiver's is called by its name, which asks nothing of a function value.
   const tags = [...(runs ? [PTR.OBJECT] : []), ...(host(recv) ? [PTR.EXTERNAL] : [])]
   if (!tags.length) return { held, cut: missing(member()), rest: past(['()', member(), link[2]], at - 1) }
   const read = () => tags.map((t) => ['__ptr_is', recv, [null, t]]).reduce((a, b) => ['||', a, b])
-  const fn = `${T}d${freshPrepareId()}`, first = [], args = written(link[2], first)
+  const fn = HELD_METHOD + freshPrepareId(), first = [], args = written(link[2], first)
   held.push(fn)
   const split = ['?', read(), call(fn, args), ['()', member(), cloneNode(args)]]
   return { held, cut: ['?', read(), missing(['=', fn, member()]), missing(member())], rest: past(first.length ? [',', ['let', ...first], split] : split, at - 1) }

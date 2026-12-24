@@ -9,7 +9,7 @@
  * @module compile/emit/class-dispatch
  */
 
-import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_VIEW_FLAG, encodeTypedElemAux } from '../../../layout.js'
+import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_VIEW_FLAG, encodePtrHi, encodeTypedElemAux } from '../../../layout.js'
 
 // The bits of the Number 1: a generator mark's value (jzify/generators.js genMark).
 const ONE_BITS = '0x3FF0000000000000'
@@ -109,6 +109,25 @@ export const noOwnProps = (t, val = VAL.OBJECT) => {
 export const isLayout = (x, sid) => ['i64.eq', ['i64.and', ['i64.reinterpret_f64', x], ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]]
 const tagEq = (recv, sid) => isLayout(['local.get', `$${recv}`], sid)
 
+/** The test that the f64 `x()` points at an object of one of the layouts `sids`. Ids within a word's width of the
+ *  first are told together: the high word holds the tag over the id, so its distance from the first one's is below the
+ *  run's span for an object of the ids between alone, and a mask says which of those are of the set. */
+export function isOneLayout(x, sids) {
+  const ids = [...new Set(sids)].sort((a, b) => a - b), tests = []
+  for (let i = 0, j = 0; i < ids.length; i = j) {
+    for (j = i + 1; j < ids.length && ids[j] - ids[i] < 32;) j++
+    const span = ids[j - 1] - ids[i] + 1, whole = span === j - i
+    if (j - i < (whole ? 2 : 3)) { for (let k = i; k < j; k++) tests.push(isLayout(x(), ids[k])); continue }
+    const from = ['i32.sub', ['i32.wrap_i64', ['i64.shr_u', ['i64.reinterpret_f64', x()], ['i64.const', 32]]], ['i32.const', encodePtrHi(PTR.OBJECT, ids[i]) | 0]]
+    if (whole) { tests.push(['i32.lt_u', from, ['i32.const', span]]); continue }
+    const at = tempI32('sid')
+    let mask = 0
+    for (let k = i; k < j; k++) mask |= 1 << (ids[k] - ids[i])
+    tests.push(['i32.and', ['i32.lt_u', ['local.tee', `$${at}`, from], ['i32.const', span]], ['i32.shr_u', ['i32.const', mask], ['local.get', `$${at}`]]])
+  }
+  return typed(tests.reduce((a, b) => ['i32.or', a, b]), 'i32')
+}
+
 /**
  * A member of the receiver's class: `fnOf(entry)` names the function taking
  * the receiver (null when the class lacks the member), `build(fn, recv)` emits
@@ -198,7 +217,7 @@ function closedArms(known, fns, build, held, obj) {
   if (raw && raw < arms.length) return null
   let chain = asF64(arms[arms.length - 1][0])
   for (let i = arms.length - 2; i >= 0; i--)
-    chain = ['if', ['result', 'f64'], arms[i][1].map(sid => tagEq(t, sid)).reduce((a, b) => ['i32.or', a, b]), ['then', asF64(arms[i][0])], ['else', chain]]
+    chain = ['if', ['result', 'f64'], isOneLayout(() => local(t), arms[i][1]), ['then', asF64(arms[i][0])], ['else', chain]]
   const out = typed(['block', ['result', 'f64'], ...(held ? [] : [['local.set', `$${t}`, asF64(emit(obj))]]),
     known.nullable ? ['if', ['result', 'f64'], isNullish(['local.get', `$${t}`]), ['then', throwTypeErrorIR('read')], ['else', chain]] : chain], 'f64')
   return raw ? rawBigInt(out) : out
@@ -275,8 +294,7 @@ export function classMemberIn(obj, name) {
   const sids = [...new Set(holders.map(sidOf).filter(sid => sid != null))]
   if (!sids.length || notAnObject(obj)) return typed(['block', ['result', 'i32'], ['drop', asF64(emit(obj))], ['i32.const', 0]], 'i32')
   const t = temp('inm')
-  const test = sids.map(sid => typed(tagEq(t, sid), 'i32')).reduce((x, y) => typed(['i32.or', x, y], 'i32'))
-  return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(emit(obj))], test], 'i32')
+  return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(emit(obj))], isOneLayout(() => local(t), sids)], 'i32')
 }
 
 /** Where a read of `obj.name` that is only tested finds a class's method: `sids` the layouts of the classes with it,
@@ -316,8 +334,7 @@ export function classInstanceof(a, brand) {
   if (known && !known.nullable && known.entries.every(e => derives(e) === derives(known.entries[0])))
     return typed(['block', ['result', 'i32'], ['drop', asF64(emit(a))], ['i32.const', derives(known.entries[0]) ? 1 : 0]], 'i32')
   if (!sids.length || notAnObject(a)) return typed(['block', ['result', 'i32'], ['drop', asF64(emit(a))], ['i32.const', 0]], 'i32')
-  const test = sids.map(sid => typed(tagEq(t, sid), 'i32')).reduce((x, y) => typed(['i32.or', x, y], 'i32'))
-  return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(emit(a))], test], 'i32')
+  return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(emit(a))], isOneLayout(() => local(t), sids)], 'i32')
 }
 
 /** `v instanceof R` for a constructor a variable or parameter holds (jzify): the

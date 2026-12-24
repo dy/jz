@@ -70,6 +70,7 @@ export const prepState = {
   depth: undefined,               // arrow nesting depth (0=top-level, >0=inside function)
   ownerUniq: undefined,
   reassignedTopLevel: undefined,  // see rationale above
+  functions: undefined,           // the names the module's level binds to a function for good (ident-purity.js)
   typedCtorSites: undefined,      // one-argument typed-array constructions (`new Uint8Array(x)`), which a
                                   // program that resizes buffers views from offset 0 (prepare/entry.js)
   moduleDecls: undefined,         // module AST → every name a declaration of it binds (handlers.js moduleDeclares)
@@ -132,6 +133,7 @@ export const resetPrepState = () => {
   promiseRecvNames = new Set()
   withResolversRecvNames = new Set()
   prepState.reassignedTopLevel = new Set()
+  prepState.functions = new Set()
   assignSid = new Map()
   declInitUnknown = new Set()
   ownerStack = [0]

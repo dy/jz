@@ -38,7 +38,7 @@ import { T, MUTATE_OPS, walkAst } from '../ast.js'
 import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { MUTATING_ARRAY_METHODS } from './const-fold.js'
 import { defineValueExports, prep, prepStatement } from './handlers.js'
-import { reassignedNames } from './ident-purity.js'
+import { moduleFunctions, reassignedNames } from './ident-purity.js'
 import { hoistIndexedConstLiterals, seedStaticGlobalAssignments } from './literals.js'
 import { validateCoalesceMixing } from './module-resolve.js'
 import { fuseSparseMapReads } from './sparse-map.js'
@@ -225,6 +225,7 @@ export default function prepare(node) {
   seedStaticGlobalAssignments(node)
   node = hoistIndexedConstLiterals(node)
   prepState.reassignedTopLevel = reassignedNames(node)
+  prepState.functions = moduleFunctions(node, prepState.reassignedTopLevel)
   let ast = prepStatement(node)
   settleModules(prep)
   defineValueExports()

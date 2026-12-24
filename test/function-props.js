@@ -253,3 +253,25 @@ test('function properties: hasOwnProperty finds a namespace\'s own properties', 
   const want = show(oracle(src).f('a'))
   for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(show(jz(src, { optimize }).exports.f('a')), want, `O${optimize}`)
 })
+
+// A function of the program is no object of the host's, in its own body and ahead of its declaration as after it:
+// asked for one, `parse.enter?.()` inside `parse` took the function as a value, which a caller unseen may call, and
+// the text and the position it stores in the module's names lost their kinds.
+test('function properties: an optional call of its own member leaves a function its callers', () => {
+  const code = 'code = (i) => cur.charCodeAt(idx + i)', use = "export let f = () => parse('ab') + n"
+  const cases = {
+    'in its own body': `let idx, cur, n = 0, parse = s => (idx = 0, cur = s, parse.enter?.(), code(0) + code(1)), ${code}\n${use}`,
+    'one the program stores': `let idx, cur, n = 0, parse = s => (idx = 0, cur = s, parse.enter?.(), code(0) + code(1)), ${code}\nparse.enter = () => { n += 1000 }\n${use}`,
+    'a function declared': `let idx, cur, n = 0\nfunction parse(s) { idx = 0; cur = s; parse.enter?.(); return code(0) + code(1) }\nconst ${code}\n${use}`,
+    'ahead of its declaration': `let idx, cur, n = 0, open = (s) => (idx = 0, cur = s, parse.enter?.(s)), parse = s => (open(s), code(0) + code(1)), ${code}\n${use}`,
+  }
+  for (const [name, src] of Object.entries(cases)) {
+    const want = oracle(src).f()
+    for (const optimize of levels(0, 1, 2, 3, 'speed', 'size')) is(jz(src, { optimize }).exports.f(), want, `${name} at ${optimize}`)
+    if (!belowOpt(2)) ok(!/\$__(ext|dyn|to_num)/.test(compile(src, { wat: true })), `${name}: the text is read as text`)
+  }
+  const m = "let idx, cur\nexport const parse = s => (idx = 0, cur = s, parse.enter?.(), code(0) + code(1)), code = (i) => cur.charCodeAt(idx + i)"
+  const opts = { modules: { './m.js': m } }, main = "import { parse } from './m.js'\nexport let f = () => (parse.leave?.(), parse('ab'))"
+  is(jz(main, opts).exports.f(), 195, 'a function of an imported module')
+  if (!belowOpt(2)) ok(!/\$__(ext|dyn|to_num)/.test(compile(main, { ...opts, wat: true })), 'an imported module: the text is read as text')
+})

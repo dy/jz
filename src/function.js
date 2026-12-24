@@ -11,6 +11,11 @@ export const isStartLoop = (name) => name.includes(START_LOOP)
 export const HOST_FIELD = `${T}host`
 export const isHostField = (name) => name.includes(HOST_FIELD)
 
+/** What a chain read a method as, held for the test and the call that follow it (prepare/conditionals.js): the one
+ *  value a `.call` of it calls, whatever members the value has. */
+export const HELD_METHOD = `${T}held`
+export const isHeldMethod = (name) => typeof name === 'string' && name.includes(HELD_METHOD)
+
 /** A property's key as part of its function's name, one key to a name: what no identifier holds (a space, a quote,
  *  a bracket, which end a name in WAT text) is written by its code. */
 export const keyName = (key) => {
