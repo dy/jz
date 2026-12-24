@@ -25,6 +25,7 @@ import { attachSigMeta, buildArrayWithSpreads, builtinArity, callMaybeHost, emit
 import { INTRINSIC_VARIADIC } from '../../builtin-signatures.js'
 import { TYPED_HI_MASK, argIR, coerceArg, emit, emitReference, emitCallArgs, emitVoid } from './dispatch.js'
 import { emitMethodCall } from './method-dispatch.js'
+import { isHeldMethod } from '../../function.js'
 
 
 // A source-defined function (carries a body) — as opposed to an imported name,
@@ -460,6 +461,13 @@ export function emitGenericClosureCall(callee, parsed, receiver = null) {
   return dvName ? tagFnArrayDispatch(ir, dvName, open, fixedTable ? calleeIR.elemKey : null) : ir
 }
 
+/** The method a chain read, called on what it was read off (`·held.call(recv, …)`, prepare/conditionals.js):
+ *  the value's own call, and no member's named `call`. */
+const emitHeldCall = (held, parsed) => {
+  const [recv, ...normal] = parsed.normal
+  return emitGenericClosureCall(held, { ...parsed, normal, spreads: parsed.spreads.map(s => ({ ...s, pos: s.pos - 1 })) }, asF64(storedValue(recv)))
+}
+
 /** Last-resort fallback: assume `(call $callee args)` against an import / unknown
  *  identifier. Matches arg count to the env-import signature when known — wasm
  *  validates arity strictly, so JS-style "pad missing / drop extra" needs to be
@@ -556,7 +564,10 @@ export const callOps = {
       callee = ctx.funcs.builtinWrapped?.get(callee) ?? callee
     }
 
-    if (Array.isArray(callee) && callee[0] === '.')  return emitMethodCall(callee, parsed, callArgs)
+    if (Array.isArray(callee) && callee[0] === '.') {
+      const [, held, method] = callee
+      return method === 'call' && isHeldMethod(held) ? emitHeldCall(held, parsed) : emitMethodCall(callee, parsed, callArgs)
+    }
 
     if (typeof callee === 'string' && ctx.core.emit[callee] && !isBoundName(callee) && !isUserFunc(callee))
       return emitBuiltinCall(callee, parsed)
