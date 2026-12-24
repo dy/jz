@@ -72,7 +72,9 @@ jobs:
           ln -s "$PWD/node_modules" ../base/node_modules
       - name: time the loops
         if: steps.machine.outputs.run
-        run: node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'all' }} --rounds=${{ inputs.rounds || '5' }} | tee loop-probe.txt
+        run: |
+          if [ "${{ inputs.sets }}" = grp ]; then (node bench/_loops/grp/run2.mjs; node bench/_loops/grp/run.mjs) | tee loop-probe.txt
+          else node scripts/loop-probe.mjs --base=../base --sets=${{ inputs.sets || 'all' }} --rounds=${{ inputs.rounds || '5' }} | tee loop-probe.txt; fi
       - uses: actions/upload-artifact@v4
         if: steps.machine.outputs.run
         with:
