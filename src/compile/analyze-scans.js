@@ -1085,8 +1085,8 @@ export function uint32Cells(body, names) {
 }
 
 /**
- * Narrow word locals to i32: a number no read of which takes it as one (`reads`:
- * compile/number-reads.js), so the word taken at the write is the word each read
+ * Narrow word locals to i32: a number no read of which takes it as one (`reads`, whether
+ * one does: compile/number-reads.js), so the word taken at the write is the word each read
  * would have taken from the number, whatever was written: an integer past 2^31 (a
  * hash seeded `2166136261`, stepped by Math.imul and `^`), a fraction, NaN.
  * narrowUint32 proves its locals by their WRITES and lets every read see the
@@ -1100,7 +1100,7 @@ export function narrowWordLocals(body, locals, isNumber, reads) {
   for (const [name, s] of scanBindingUses(body)) {
     const type = locals.get(name), uses = s[BINDING_USE_USES]
     if ((type !== 'f64' && type !== 'i32') || s[BINDING_USE_DECLS] !== 1 || s[BINDING_USE_INIT] === undefined || !isNumber(name)) continue
-    if (reads().has(name) || !uses.some(u => u[BINDING_USE_KIND] !== USE.REASSIGN) || uses.some(u => u[BINDING_USE_KIND] === USE.CAPTURE)) continue
+    if (reads(name) || !uses.some(u => u[BINDING_USE_KIND] !== USE.REASSIGN) || uses.some(u => u[BINDING_USE_KIND] === USE.CAPTURE)) continue
     ;(words ||= new Set()).add(name)
   }
   if (!words) return EMPTY_SCAN_SET

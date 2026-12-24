@@ -208,10 +208,11 @@ function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBli
   const unsignedLocals = narrowUint32(body, locals, e => e[0] === '[]' &&
     typeof e[1] === 'string' && (typedElemAux(typedStorageNameCtor(ctx, e[1], locals)) & 7) === 5 && presentNodes.has(e))
   for (const nm of unsignedLocals) updateRep(nm, { unsigned: true })
-  let reads = null
+  let reads = null, inRange = null
   const readNumbers = () => {
     if (reads === null) {
-      const { numbers, missing, stored } = bodyNumberReads(body, locals, lifetimes)
+      const { numbers, missing, stored, ranged } = bodyNumberReads(body, locals, lifetimes)
+      inRange = ranged
       for (const name of stored) if (locals.has(name) && !numbers.has(name)) updateRep(name, { stored: true })
       for (const name of missing) numbers.add(name)
       reads = numbers
@@ -219,7 +220,9 @@ function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBli
     return reads
   }
   const wordLocals = ctx.transform.optimize?.wordLocals
-    ? narrowWordLocals(body, locals, nm => valTypes.get(nm) === VAL.NUMBER, readNumbers) : EMPTY_BODY_FACT_SET
+    // (a number its range proves a word is one by its writes, below: read as a number and written by a
+    // float sum, a conversion at each would be all it gained)
+    ? narrowWordLocals(body, locals, nm => valTypes.get(nm) === VAL.NUMBER, nm => readNumbers().has(nm) || inRange.has(nm)) : EMPTY_BODY_FACT_SET
   widenLocalTypes(body, locals, valTypes, presentNodes, unsignedLocals, wordLocals, lifetimes, missBlind, readNumbers)
   // A narrowing above retypes a never-reassigned decl whose initializer
   // reads the narrowed name (`const np = 20 + t % 101` over `const t = s

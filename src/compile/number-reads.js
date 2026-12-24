@@ -58,7 +58,7 @@ const isNumberKind = (kind, beside = 0) => kind != null && (kind & TAGS & ~(NUME
 /**
  * The names of `frames` that some read takes as a number (`numbers`); of the others, those a missing
  * value of which some sum shows (`missing`) and those an integer element's store reads (`stored`);
- * `levelOf`, what a name holds. A frame is `{ body, view, own }`: its statements (or an expression
+ * `ranged`, the excused ones a read takes as a number; `levelOf`, what a name holds. A frame is `{ body, view, own }`: its statements (or an expression
  * body, its value returned), the summary's view of it, and what stands for its result: its name, or
  * how a return converts where it is a word already.
  *
@@ -69,14 +69,15 @@ const isNumberKind = (kind, beside = 0) => kind != null && (kind & TAGS & ~(NUME
  * `outside(name)`: code beside the frames reads it, so what they give it is read as a number.
  */
 export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, excused, known, outside = () => false }) {
-  const numbers = new Set(), missing = new Set(), stored = new Set(), queue = [], given = new Map()
+  const numbers = new Set(), missing = new Set(), stored = new Set(), ranged = new Set(), queue = [], given = new Map()
   const read = new Set(), asked = [], tested = new Set() // the names read as numbers, the sums', and those a test of truth reads
   const unseen = new Set(), lacking = new Set()          // names given values no frame shows, and those a call leaves out
   let frame = null, inner = 0, collecting = true, sum = null
 
   const take = (name) => {
     if (collecting) { read.add(name); return }
-    if (numbers.has(name) || excused(name) || levelOf(name) === INT32) return
+    if (excused(name)) { ranged.add(name); return }
+    if (numbers.has(name) || levelOf(name) === INT32) return
     numbers.add(name)
     queue.push(name, 'number')
   }
@@ -295,5 +296,5 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     const values = given.get(queue[i])
     if (values) for (let j = 0; j < values.length; j += 2) { frame = values[j + 1]; expr(values[j], queue[i + 1]) }
   }
-  return { numbers, missing, stored, levelOf }
+  return { numbers, missing, stored, ranged, levelOf }
 }

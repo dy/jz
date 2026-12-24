@@ -5406,6 +5406,21 @@ test('conv-column i16x8 - a conv over parameter arrays strip-mines through the s
   ok(/i16x8\.mul/.test(w) && /v128\.load64_zero/.test(w), `the column loop vectorizes (${(w.match(/i16x8\.mul/g) || []).length} i16x8.mul)`)
 })
 
+test('conv-column i16x8 - the sum held as a word or as its number, each spelling of its step', () => {
+  const step = 'acc += inp[irow + kx] * wt[wrow + kx]', read = 'acc >> SHIFT', bias = '(x >> 20) & 255'
+  for (const [name, from, to] of [
+    ['a word at each step', step, 'acc = acc + inp[irow + kx] * wt[wrow + kx] | 0'],
+    ['imul', step, 'acc = Math.imul(wt[wrow + kx], inp[irow + kx]) + acc | 0'],
+    ['the number read after the loop', read, 'Math.trunc(acc / 64)'],
+    ['a bias of any size', bias, 'x'],
+  ]) {
+    const src = CONV_PARAM_SRC.replace(from, to), on = runVec(src, CV_ON), host = oracle(src)
+    ok(src !== CONV_PARAM_SRC, `${name}: rewritten`)
+    for (const n of [1, 3, 7]) is(on.run(n), host.run(n), `${name}: ${n} passes`)
+    if (!onKernel()) ok(/i16x8\.mul/.test(wat(src, CV_ON)), `${name}: the column loop vectorizes`)
+  }
+})
+
 // Mirror-lane store: `inp[N−k] = lm` inside a lane-mapped loop targets
 // contiguous DESCENDING addresses — one v128 store at N−k−1 with the f64
 // lanes swapped (i8x16.shuffle).

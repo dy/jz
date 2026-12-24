@@ -2,6 +2,7 @@ import { walkAst, cloneNode } from '../../ast.js'
 import { collectWrites, hasSideEffect, isI32Const, isLocalGet, matchIncN } from './addr-model.js'
 import { LANE_PURE, LOAD_OPS, PPC_CALL2, STORE_OPS } from './lane-tables.js'
 import { isArr } from './node-utils.js'
+import { int32Operand } from '../../ir/numeric.js'
 import { CMP_LANE, buildPivotCoeff, bumpPixelIV, epilogueIsSafe, pixelShared, rampPixelIV, readsVar, writesName } from './outer-scaffold.js'
 import { matchBlockLoop, stripBlock } from './scaffold.js'
 
@@ -475,13 +476,17 @@ export function tryConvColumn(blockNode, fnLocals, freshIdRef, enabled, outer) {
     return ['i16x8.mul', gI16, ['i16x8.splat', inv.load]]      // splat the invariant weight (fits i16)
   }
 
-  // THE accumulator: an f64 local written as `acc = acc + product` (either operand order). Its FIRST
+  // THE accumulator: a local written as `acc = acc + product` (either operand order), its number
+  // (f64) or its word (i32: the sum in either ring, `acc = ToInt32(f64(acc) + product)`). Its FIRST
   // write is the init — a plain invariant `acc = bias`, or (bias folded into the first tap by the
   // reassociator) `acc = bias + product`.
-  const macAddend = (rhs, name) => (isArr(rhs) && rhs[0] === 'f64.add') ? (isLocalGet(rhs[1], name) ? rhs[2] : isLocalGet(rhs[2], name) ? rhs[1] : null) : null
+  const sumOf = (rhs) => { const e = int32Operand(rhs) ?? rhs; return isArr(e) && (e[0] === 'f64.add' || e[0] === 'i32.add') ? e : null }
+  const reads = (e, name) => isLocalGet(e, name) || isArr(e) && e[0] === 'f64.convert_i32_s' && isLocalGet(e[1], name)
+  const macAddend = (rhs, name) => { const e = sumOf(rhs); return !e ? null : reads(e[1], name) ? e[2] : reads(e[2], name) ? e[1] : null }
   let accName = null
-  for (const [name, rhs] of allSets) if (fnLocals.get(name) === 'f64' && macAddend(rhs, name) != null) { if (accName && accName !== name) return null; accName = name }
+  for (const [name, rhs] of allSets) if (fnLocals.get(name) === 'f64' ? macAddend(rhs, name) != null : fnLocals.get(name) === 'i32' && liftProduct(macAddend(rhs, name))) { if (accName && accName !== name) return null; accName = name }
   if (!accName) return null
+  const inWord = fnLocals.get(accName) === 'i32'
   const accIdx = []
   for (let i = 0; i < obody.length; i++) { const s = obody[i]; if (isArr(s) && s[0] === 'local.set' && s[1] === accName && s.length === 3) accIdx.push(i) }
   if (accIdx.length < 4) return null
@@ -491,7 +496,7 @@ export function tryConvColumn(blockNode, fnLocals, freshIdRef, enabled, outer) {
   const id = freshIdRef.next++
   const nm = (s) => `$__cv${id}_${s}`
   const loV = nm('lo'), hiV = nm('hi'), pV = nm('p')
-  const splatI32 = (e) => ['i32x4.splat', (isArr(e) && (e[0] === 'f64.convert_i32_s' || e[0] === 'f64.convert_i32_u')) ? e[1] : ['i32.trunc_sat_f64_s', e]]
+  const splatI32 = (e, word) => ['i32x4.splat', word ? e : (isArr(e) && (e[0] === 'f64.convert_i32_s' || e[0] === 'f64.convert_i32_u')) ? e[1] : ['i32.trunc_sat_f64_s', e]]
   const accStmts = (prod) => [
     ['local.set', pV, prod],
     ['local.set', loV, ['i32x4.add', ['local.get', loV], ['i32x4.extend_low_i16x8_s', ['local.get', pV]]]],
@@ -499,15 +504,16 @@ export function tryConvColumn(blockNode, fnLocals, freshIdRef, enabled, outer) {
   ]
   // Init → lo/hi seeded to the invariant bias, plus the folded first tap (if the bias was fused in).
   const initStmts = () => {
-    if (isArr(initRhs) && initRhs[0] === 'f64.add') {
-      const pA = liftProduct(initRhs[1]), pB = liftProduct(initRhs[2])
-      const bias = pA && !pB ? initRhs[2] : pB && !pA ? initRhs[1] : null
+    const first = sumOf(initRhs)
+    if (first) {
+      const pA = liftProduct(first[1]), pB = liftProduct(first[2])
+      const bias = pA && !pB ? first[2] : pB && !pA ? first[1] : null
       const prod = pA && !pB ? pA : pB && !pA ? pB : null
       if (!prod || isGatherAddr(bias)) return null
-      return [['local.set', loV, splatI32(bias)], ['local.set', hiV, splatI32(bias)], ...accStmts(prod)]
+      return [['local.set', loV, splatI32(bias, first[0] === 'i32.add')], ['local.set', hiV, splatI32(bias, first[0] === 'i32.add')], ...accStmts(prod)]
     }
     if (isGatherAddr(initRhs)) return null                       // plain seed must be loop-invariant
-    return [['local.set', loV, splatI32(initRhs)], ['local.set', hiV, splatI32(initRhs)]]
+    return [['local.set', loV, splatI32(initRhs, inWord)], ['local.set', hiV, splatI32(initRhs, inWord)]]
   }
 
   // Build the SIMD body: keep scalar address setup; init→lo/hi seed; each MAC→i16x8 product → lo/hi.
@@ -537,8 +543,9 @@ export function tryConvColumn(blockNode, fnLocals, freshIdRef, enabled, outer) {
   // The epilogue runs per pixel: what it reads the loop writes must be the pixel's own, the
   // column sum, a pixel counter or its own work, never a value the setup computed for lane 0.
   if (!epilogueIsSafe(epilogue, loopNode, new Map([[accName, true]]), pivType)) return null
+  const lane = (k) => ['i32x4.extract_lane', k & 3, ['local.get', k < 4 ? loV : hiV]]
   const epiLane = (k) => [
-    ['local.set', accName, ['f64.convert_i32_s', ['i32x4.extract_lane', k & 3, ['local.get', k < 4 ? loV : hiV]]]],
+    ['local.set', accName, inWord ? lane(k) : ['f64.convert_i32_s', lane(k)]],
     ...epilogue.map(s => bumpPixelIV(pivType, s, k)),
   ]
 

@@ -7,9 +7,9 @@
 // Every value is a differential against the host running the same source; what holds a slot
 // is read from the WAT.
 import test from 'tst'
-import { is } from 'tst/assert.js'
+import { is, ok } from 'tst/assert.js'
 import { oracle, run, wat, funcWat } from './util.js'
-import { levels } from './_matrix.js'
+import { belowOpt, levels } from './_matrix.js'
 
 // Enough of a body that the call stays one, whose word is the same at every call.
 const LOOP = `let _s = 0; for (let _i = 0; _i < 9; _i++) { _s = _s * 3 + _i | 0; _s ^= _s >>> 5 }`
@@ -114,6 +114,16 @@ test('held words: a module\'s variable, written by a parameter or a result', () 
     [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s << 1; s = b | 0; put(b); return r + (s ^ 1) }`, 'f64'],
     [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s + 1 | 0; s = b | 0; put(b); return r + (s ^ 1) }`, 'f64'],
   ]) { is(held(src, 's'), want, src.slice(-90)); agrees(src) }
+})
+
+// A number its range proves a word but some read takes as a number (`s + 0.5`): a word where each value it is
+// given is one, a number where they are not. A word there took a conversion of each value and gave one back to
+// each read, and the loop's lanes were lost.
+test('held words: a number in a word\'s range that is read as one stays as its values are', () => {
+  const src = `const a = new Float64Array(64); export const f = (n) => { let s = 0; for (let i = 0; i < 64; i++) s += a[i]; return s + n * 0.5 }`
+  if (!belowOpt(2)) for (const optimize of [2, 'size', 'speed']) ok(!/trunc_sat|local \$s\S* i32/.test(funcWat(wat(src, { optimize }), 'f').replace(/\$n\b.*/g, '')), `no conversion in the sum at ${optimize}`)
+  agrees(src.replace('=> { let s', '=> { a[3] = n; let s'))
+  agrees(`const m = new Int32Array(64); export const f = (n) => { let s = 0; for (let i = 0; i < 64; i++) { m[i] = i * n; s = m[i] ^ s } return s + n * 0.5 }`)
 })
 
 // An integer element's store converts exactly where `| 0` saturates past 2^63 (ECMA-262 7.1.6;
