@@ -719,18 +719,24 @@ const shareTemps = (m) => {
   const aside = []
   for (const fn of m) {
     if (!Array.isArray(fn) || fn[0] !== 'func') continue
+    // (each list moved in one pass: a splice a local is the square of a function's locals)
     const own = []
-    for (let i = fn.length - 1; i > 0; i--) {
+    let kept = 1
+    for (let i = 1; i < fn.length; i++) {
       const n = fn[i]
-      if (Array.isArray(n) && n[0] === 'local' && typeof n[1] === 'string' && !n[1].startsWith('$' + T)) { own.push(n); fn.splice(i, 1) }
+      if (Array.isArray(n) && n[0] === 'local' && typeof n[1] === 'string' && !n[1].startsWith('$' + T)) own.push(n)
+      else fn[kept++] = n
     }
-    if (own.length) aside.push([fn, own])
+    if (own.length) { fn.length = kept; aside.push([fn, own]) }
   }
   const out = coalesceLocals(m)
   for (const [fn, own] of aside) {
     let at = 1
     while (at < fn.length && (typeof fn[at] === 'string' || Array.isArray(fn[at]) && HEAD.has(fn[at][0]))) at++
-    for (const n of own) fn.splice(at, 0, n)
+    const rest = fn.slice(at)
+    fn.length = at
+    for (const n of own) fn.push(n)
+    for (const n of rest) fn.push(n)
   }
   return out
 }
