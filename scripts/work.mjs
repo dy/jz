@@ -338,6 +338,12 @@ const classesOf = (segs, counts) => {
   return out
 }
 
+/** The paid operators one pass of a jz build runs, and the checksum it prints. */
+export async function workOf(wasm, dir, scratch) {
+  const { wasm: counted, segs } = instrument(wasm, scratch), { checksum, exports } = await pass('jz', counted, dir, scratch, segs.length)
+  return { checksum, paid: tally(segs, segs.map((_, k) => Number(exports['__s' + k].value))).paid }
+}
+
 async function work(dir, ids) {
   const all = await targets(dir), pick = opt('targets')?.split(',')
   for (const id of ids) {
