@@ -139,6 +139,13 @@ export function summaryQueries(facts, internal = false) {
     for (const b of membersOf(paramOf(base))) k = merge(k, escaped.has(b) ? ANY : closureMemberProp(b, prop, depth + 1))
     return k
   }
+  // The accessor a function's table names, or its base's (the solver's closureAccessor).
+  const closureAccessor = (id, slot, depth = 0) => {
+    const own = closureProps.get(id), base = own?.get(STATIC_BASE)
+    let k = own?.get(slot) ?? K.NONE
+    if (k === K.NONE && base !== undefined && tagOf(base) === K.CLOSURE && paramOf(base) !== UNKNOWN && depth <= 64) for (const b of membersOf(paramOf(base))) if (!escaped.has(b)) k = merge(k, closureAccessor(b, slot, depth + 1))
+    return k
+  }
   // The one named function a function's own property holds (a class's
   // static, a parser's table): every store into it the solver saw stored
   // that function, through the function's name, an alias, a parameter or a
@@ -589,13 +596,17 @@ export function summaryQueries(facts, internal = false) {
       }
       if (isCount(prop, r)) return NUMBER
       if (t === K.ARRAY && paramOf(r) !== UNKNOWN && !ARRAY_METHODS.has(prop)) return orAbsent(propOf(r, prop))
-      // A closure's own property (the solver's closureProps): the join over the
-      // set's members, undefined where none stored it; an escaped member or a
-      // Function.prototype name reads as anything.
+      // A closure's own property (the solver's closureRead): the join over the
+      // set's members, undefined where one stored none, a getter's answer where
+      // its table holds one; an escaped member or a Function.prototype name
+      // reads as anything.
       if (t === K.CLOSURE && paramOf(r) !== UNKNOWN && !FUNCTION_PROTO.has(prop) && !membersOf(paramOf(r)).some(id => escaped.has(id))) {
         let k = K.NONE
-        for (const id of membersOf(paramOf(r))) k = merge(k, closureMemberProp(id, prop))
-        return orAbsent(k)
+        for (const id of membersOf(paramOf(r))) {
+          const own = closureMemberProp(id, prop), g = closureAccessor(id, getterOf(prop))
+          k = merge(k, g === K.NONE ? orAbsent(own) : merge(own, tagOf(g) === K.CLOSURE && paramOf(g) !== UNKNOWN ? closureResult(paramOf(g)) : ANY))
+        }
+        return k
       }
       return prop === 'buffer' && t === K.TYPED ? kind(K.BUFFER) : ANY
     }

@@ -1,4 +1,4 @@
-import { MUTATE_OPS, isFuncRef, isLiteralStr, collectAllBoundNames, walkAst } from '../ast.js'
+import { MUTATE_OPS, isFuncRef, isLiteralStr, collectAllBoundNames, walkAst, ACCESSOR_GET, ACCESSOR_SET } from '../ast.js'
 import { staticObjectProps } from '../static.js'
 import { isExported } from './func-exports.js'
 import { classMemberTargets, classFunctionsOf } from './emit/class-dispatch.js'
@@ -1087,11 +1087,14 @@ export function buildProgramIndex(ctx, programFacts, ast, enrichCallSites) {
   for (const read of programFacts.memberValueReads || []) {
     const baseId = graphNameIds.get(read.objName) ?? -1
     if (baseId >= 0) memberReadRootIds.push(baseId)
-    const sourceId = resolveMemberSourceId(read.objName, read.prop)
-    if (sourceId < 0) continue
-    const targetName = sourceFunctionById(sourceId).name
-    if (read.test) memberReadRootIds.push(graphNameIds.get(targetName))
-    else takeAddress(targetName)
+    // (a name some accessor has may be one of the base's own, which the access then calls)
+    for (const slot of ctx.transform.accessorNames?.has(read.prop) ? [read.prop, read.prop + ACCESSOR_GET, read.prop + ACCESSOR_SET] : [read.prop]) {
+      const sourceId = resolveMemberSourceId(read.objName, slot)
+      if (sourceId < 0) continue
+      const targetName = sourceFunctionById(sourceId).name
+      if (read.test && slot === read.prop) memberReadRootIds.push(graphNameIds.get(targetName))
+      else takeAddress(targetName)
+    }
   }
   const retiredMemberReadsKey = 'memberValueReads'
   delete programFacts[retiredMemberReadsKey]

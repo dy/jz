@@ -16,7 +16,31 @@ import { occurs, usesThis, renameThis } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
 
-export function createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope }) {
+/** A class body's members, as parsed. */
+export const classBodyItems = (body) =>
+  body == null ? [] : Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
+
+/** The text of a string literal, null for any other node. */
+export function literalStringKey(node) {
+  return Array.isArray(node) && node[0] == null && typeof node[1] === 'string' ? node[1] : null
+}
+
+/** The name a member's key spells, null where only the run knows it. */
+export function constStringKey(node, constStrings) {
+  if (typeof node === 'string') return node
+  const lit = literalStringKey(node)
+  if (lit != null) return lit
+  if (Array.isArray(node) && node[0] === '[]') {
+    const inner = literalStringKey(node[1])
+    if (inner != null) return inner
+    // [K] where K is a module-scope `const K = 'name'` — fold the binding
+    // (collected by jzify's entry prepass; const guarantees no reassignment).
+    if (typeof node[1] === 'string') return constStrings?.get(node[1]) ?? null
+  }
+  return null
+}
+
+export function createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic }) {
 // === class lowering ===
 //
 // A class is lowered to a factory arrow. Instance state is a plain object;
@@ -92,9 +116,6 @@ const bodyDefaults = (params, body) => {
   }
   return [['()', names.length === 1 ? names[0] : [',', ...names]], ['{}', [';', ...inits, ...blockStmts(block(body))]]]
 }
-
-const classBodyItems = (body) =>
-  body == null ? [] : Array.isArray(body) && body[0] === ';' ? body.slice(1) : [body]
 
 // A constructor's `return` ends it with the instance, unless the value it names is an
 // Object, which is then what `new` gives (ECMA-262 10.2.2 [[Construct]], steps 9 to 11).
@@ -214,24 +235,6 @@ function hasSuperProp(node) {
 
 function isSuperCall(node) {
   return Array.isArray(node) && node[0] === '()' && node[1] === 'super'
-}
-
-function literalStringKey(node) {
-  return Array.isArray(node) && node[0] == null && typeof node[1] === 'string' ? node[1] : null
-}
-
-function constStringKey(node, constStrings) {
-  if (typeof node === 'string') return node
-  const lit = literalStringKey(node)
-  if (lit != null) return lit
-  if (Array.isArray(node) && node[0] === '[]') {
-    const inner = literalStringKey(node[1])
-    if (inner != null) return inner
-    // [K] where K is a module-scope `const K = 'name'` — fold the binding
-    // (collected by jzify's entry prepass; const guarantees no reassignment).
-    if (typeof node[1] === 'string') return constStrings?.get(node[1]) ?? null
-  }
-  return null
 }
 
 function superMethodName(callee) {
@@ -522,7 +525,10 @@ const resolveClass = (name, depth = 0) => {
   if (own) return own
   // a const of another name's value denotes that name's class (`const B = A; class C extends B`)
   const held = depth < 8 ? aliasOf(name) : null
-  if (held) return resolveClass(held, depth + 1)
+  return held ? resolveClass(held, depth + 1) : importedClass(name)
+}
+/** The class of another module an import of this one binds to the name; null for none. */
+const importedClass = (name) => {
   if (!moduleImports) return null
   let mangled = null
   for (const { spec, names } of moduleImports.list) {
@@ -1095,8 +1101,9 @@ function lowerClass(name, heritage, body, hoists, trailers) {
 
   /** The brand of a class lowered to a schema, by the name this module knows it by; null otherwise. */
   const classBrand = (name) => resolveClass(name)?.brand ?? null
-  /** Whether the class the name denotes has the static accessor slot (`x__get` / `x__set`). */
-  const classStaticAccessor = (name, slot) => resolveClass(name)?.staticAccessors.has(slot) ?? false
+  /** Whether the class the name denotes has the static accessor slot (`x__get` / `x__set`): by its declaration
+   *  in this module, lowered yet or not, up to a base of another module; or as the class lowered under the name. */
+  const classStaticAccessor = (name, slot) => declaresStatic(name, slot, importedClass) || resolveClass(name)?.staticAccessors.has(slot) === true
   /** The module's classes are its own: cleared at every jzify entry, with the
    *  module's imports for the classes of others; `structs` false keeps every class a closure. */
   let structsOn = true

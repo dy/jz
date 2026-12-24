@@ -237,6 +237,8 @@ export function analyzeFuncNamespaces(ast) {
   // inside init code still disqualifies.
   for (const mi of ctx.module.moduleInits || []) visitTop(mi)
   for (const fn of ctx.funcs.list) if (fn.body && !fn.raw) visit(fn.body, false)
+  // (a name the table holds an accessor of is no variable: its read calls the getter, its store the setter)
+  for (const r of ns.values()) if ([...r.props].some(p => r.stored.has(p + ACCESSOR_GET) || r.stored.has(p + ACCESSOR_SET))) r.disq = true
   linkTables(ns)
   return ns
 }

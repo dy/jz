@@ -16,7 +16,7 @@ import { foldStaticExportHelpers, foldStaticBundlerHelpers, canonicalizeObjectId
 import { linkCommonJS } from './link-cjs.js'
 import { runOnce } from '../src/prepare/run-once.js'
 import { createSwitchLowering, normalizeCaseBody } from './switch.js'
-import { createClassLowering, foldPseudoClassical, foldPrototypeStores } from './classes.js'
+import { createClassLowering, foldPseudoClassical, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
 import { hoistVars, prependDecls } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
 import { renameThis, receiverless } from '../src/prepare/rename.js'
@@ -24,7 +24,7 @@ import { createArgumentsLowering } from './arguments.js'
 import { createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn } from './generators.js'
 import { isResourceDecl } from './using.js'
-import { collectParamNames, extractParams, MUTATE_OPS, withLoc } from '../src/ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, collectParamNames, extractParams, MUTATE_OPS, withLoc } from '../src/ast.js'
 import { err } from '../src/ctx.js'
 import { hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
@@ -69,7 +69,7 @@ const addDeclarator = (scope, d) => {
       if (Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' && callableNonCtor(p[2])) keys.add(p[1])
     if (keys.size) scope.nonCtorMembers.set(d[1], keys)
   }
-  else if (init[0] === 'class') addClassMembers(scope, d[1], init[3])
+  else if (init[0] === 'class') { addClassMembers(scope, d[1], init[3]); addStatics(scope, d[1], init) }
 }
 // A class's methods and arrow fields: its own members (`static`) and its
 // instances' (inherited ones are not followed).
@@ -92,6 +92,30 @@ const addClassMembers = (scope, name, body) => {
   for (const k of other) { own.delete(k); proto.delete(k) }
   if (own.size) scope.nonCtorMembers.set(name, own)
   if (proto.size && instance) scope.protoNonCtors.set(name, proto)
+}
+// The statics a class declares, an accessor's as the slots it lowers to (`x__get`, `x__set`), and the name
+// its heritage spells: code above a class in the text names its statics as code below it does.
+const addStatics = (scope, name, [, , base, body]) => {
+  const own = new Set()
+  for (const m of classBodyItems(body)) {
+    if (!Array.isArray(m)) continue
+    const e = m[0] === 'static' ? m[1] : m[0] === '=' && Array.isArray(m[1]) && m[1][0] === 'static' ? m[1][1] : null
+    const kind = Array.isArray(e) ? e[0] : null, key = constStringKey(kind === 'get' || kind === 'set' || kind === ':' ? e[1] : e, constStrings)
+    if (key !== null) own.add(kind === 'get' ? key + ACCESSOR_GET : kind === 'set' ? key + ACCESSOR_SET : key)
+  }
+  scope.statics.set(name, { own, base })
+}
+// Whether the class `name` denotes, read off its declaration, holds the static slot: its own, or its base's
+// where it declares no static of the property (a base `imported` from another module as lowered there).
+const declaresStatic = (name, slot, imported, from = activeBuiltinScope, depth = 0) => {
+  if (typeof name !== 'string' || census.names.has(name) || depth > 64) return false
+  for (let s = from; s; s = s.parent) if (s.names.has(name)) {
+    const c = s.statics.get(name), held = s.consts.get(name), prop = slot.slice(0, -ACCESSOR_GET.length)
+    if (c) return c.own.has(slot) || ![prop, prop + ACCESSOR_GET, prop + ACCESSOR_SET].some(p => c.own.has(p)) && declaresStatic(c.base, slot, imported, s, depth + 1)
+    if (held !== undefined) return held !== name && declaresStatic(held, slot, imported, s, depth + 1)
+    return !s.parent && imported(name)?.staticAccessors.has(slot) === true
+  }
+  return false
 }
 // A function body's `return` of a value, nested functions aside.
 const returnsValue = (n) => {
@@ -219,7 +243,7 @@ const functionNameWrite = name => {
 // made a parameter in one function suppress unrelated builtin lowering in
 // every other function. The builder scopes nodes into `map`.
 const scopeBuilder = (map) => {
-  const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Set(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), strict: parent?.strict ?? false, self: null })
+  const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Set(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), statics: new Map(), strict: parent?.strict ?? false, self: null })
   const functionDecls = new WeakSet()
   const strictBody = body => {
     if (Array.isArray(body) && body[0] === '{}') body = body[1]
@@ -250,7 +274,7 @@ const scopeBuilder = (map) => {
         }
       } else if ((op === 'function' || op === 'function*' || op === 'class') && typeof stmt[1] === 'string') {
         addBuiltinName(scope, stmt[1])
-        if (op === 'class') { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]) }
+        if (op === 'class') { scope.classes.add(stmt[1]); addClassMembers(scope, stmt[1], stmt[3]); addStatics(scope, stmt[1], stmt) }
         if (op === 'function*') scope.nonCtors.add(stmt[1])
         if (op === 'function') scope.fns.add(stmt[1])
         functionDecls.add(stmt)
@@ -320,7 +344,7 @@ const scopeBuilder = (map) => {
       here = childScope(scope)
       here.strict = true
       // (a class's own name is bound in its body, an expression's nowhere else)
-      if (typeof node[1] === 'string') addBuiltinName(here, node[1])
+      if (typeof node[1] === 'string') { addBuiltinName(here, node[1]); addStatics(here, node[1], node) }
     }
     if (op === 'catch') {
       here = childScope(scope)
@@ -422,7 +446,7 @@ let transform, transformScope, transformStatement, transformParams
 bindTransform(transform)
 
 const constStrings = new Map()
-;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop) }))
+;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()

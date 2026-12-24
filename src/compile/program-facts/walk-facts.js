@@ -296,6 +296,9 @@ const dispatchLeaves = (node, out = []) => {
 const storesIntoLinked = (target, linked) => linked.size > 0 && Array.isArray(target) && (target[0] === '.' || target[0] === '[]' || target[0] === '?.') &&
   typeof target[1] === 'string' && linked.has(target[1]) && target[2] !== STATIC_BASE
 
+// Whether a store through `target` may call an accessor of the function it names (a class's static setter).
+const storeCalls = (target) => isFuncRef(target[1], ctx.funcs.names) && ctx.transform.accessorNames?.has(target[2]) === true
+
 /** Walk one AST root and accumulate program facts. Function bodies are WeakMap-cached
  *  so plan-phase rescans skip unchanged bodies after inlining/scalarization passes.
  *  Module AST is never cached — plan may mutate it in place (flattenFuncNamespaces). */
@@ -344,8 +347,11 @@ function walkFactsRoot(root, full, callerFunc, doSchema, cache = true) {
     if (TEST_SLOTS[op]) for (const i of TEST_SLOTS[op])
       if (Array.isArray(node[i]) && (node[i][0] === '.' || node[i][0] === '?.')) testMembers.add(node[i])
     // A write target (`ns.p = fn`, `ns.p ??= fn`) stores into the slot; it reads
-    // no function value.
-    if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) calleeMembers.add(node[1])
+    // no function value, but the setter a class may have of the name.
+    if (MUTATE_OPS.has(op) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
+      calleeMembers.add(node[1])
+      if (storeCalls(node[1])) acc.memberValueReads.push({ objName: node[1][1], prop: node[1][2] })
+    }
     if (fullWalk) {
       if (doSchema && op === '=' && Array.isArray(node[1]) && node[1][0] === '.') {
         const [, obj, prop] = node[1]
@@ -583,7 +589,7 @@ export function collectProgramFacts(ast) {
       f.memberCallSites.push({ callee: node[i], callerFunc: null })
       if (i !== 2 || !linkedBase(node)) addressTakenNames.add(node[i])
     }
-    if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) initCalleeMembers.add(node[1])
+    if (MUTATE_OPS.has(node[0]) && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.') && !storeCalls(node[1])) initCalleeMembers.add(node[1])
     // a store into a linked class at module scope roots the class (walkFacts above)
     if (MUTATE_OPS.has(node[0]) && storesIntoLinked(node[1], linked ??= linkedClasses())) f.memberCallSites.push({ callee: node[1][1], callerFunc: null })
     if ((node[0] === '.' || node[0] === '?.') && isFuncRef(node[1], ctx.funcs.names) &&

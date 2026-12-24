@@ -6,7 +6,7 @@
 import { rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { isDestructurePat } from './hoist-vars.js'
-import { foldPrototypeStores, foldPseudoClassical } from './classes.js'
+import { foldPrototypeStores, foldPseudoClassical, literalStringKey } from './classes.js'
 import { ERR_CLASS_NAMES } from '../err-codes.js'
 import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
 import { TYPED_ELEM_NAMES, PTR } from '../layout.js'
@@ -391,15 +391,20 @@ export function createTransform(opts) {
   }
   const wrapArg = (a) => (Array.isArray(a) && a[0] === '...' && wrapSpreadDrain(a)) || transform(a)
 
-  // A store to a static accessor of a class of this module (classes.js: the
-  // `x__get` / `x__set` functions on the class): the setter called with the
-  // value the store assigns, which the store yields, as an assignment
-  // expression does; a compound or logical store reads through the getter
-  // first (undefined without one), an increment through a local's own `++`
-  // (the old number postfix, the new prefix). Without a setter the store
-  // throws, as one to a getter-only property does in strict code.
-  const staticAccessorOf = (lhs) => Array.isArray(lhs) && lhs[0] === '.' && typeof lhs[1] === 'string' && typeof lhs[2] === 'string' &&
-    (opts.classStaticAccessor(lhs[1], lhs[2] + ACCESSOR_SET) || opts.classStaticAccessor(lhs[1], lhs[2] + ACCESSOR_GET))
+  // A static accessor (classes.js: the `x__get` / `x__set` functions on the
+  // class) named on its class, `S.x`, `S['x']` or `S?.x` (a class is never
+  // missing): `['.', class, property]`, or null for any other node. A read
+  // calls the getter. A store calls the setter with the value it assigns and
+  // yields that value, as an assignment expression does; a compound or logical
+  // store reads through the getter first (undefined without one), an increment
+  // through a local's own `++` (the old number postfix, the new prefix).
+  // Without a setter the store throws, as one to a getter-only property does
+  // in strict code.
+  const staticAccessorOf = (n, set) => {
+    if (!Array.isArray(n) || typeof n[1] !== 'string') return null
+    const prop = n[0] === '.' || n[0] === '?.' ? n[2] : n[0] === '[]' || n[0] === '?.[]' ? literalStringKey(n[2]) : null
+    return typeof prop === 'string' && (opts.classStaticAccessor(n[1], prop + ACCESSOR_GET) || set && opts.classStaticAccessor(n[1], prop + ACCESSOR_SET)) ? ['.', n[1], prop] : null
+  }
   const storeStatic = ([, cls, prop], op, rhs, postfix) => {
     const set = (v) => opts.classStaticAccessor(cls, prop + ACCESSOR_SET) ? ['()', ['.', cls, prop + ACCESSOR_SET], v]
       : ['throw', ['new', ['()', 'TypeError', [null, `Cannot set property ${prop} of a class which has only a getter`]]]]
@@ -652,11 +657,6 @@ export function createTransform(opts) {
         err('jzify: ' + JC.prototypeStore)
     },
 
-    '.'(obj, prop) {
-      if (typeof obj === 'string' && typeof prop === 'string' && opts.classStaticAccessor(obj, prop + ACCESSOR_GET))
-        return ['()', ['.', obj, prop + ACCESSOR_GET], null]
-    },
-
     'switch'(disc, ...cases) {
       const clean = cases.map(c => {
         if (c[0] === 'case') return ['case', c[1], normalizeCaseBody(c[2])]
@@ -894,9 +894,9 @@ export function createTransform(opts) {
     if (node == null || typeof node !== 'object' || !Array.isArray(node)) return node
     const op = node[0]
     if (op == null) return node
-    // a store to a static accessor of a class of this module (storeStatic);
-    // a postfix step carries a third slot, null
-    if (MUTATE_OPS.has(op) && staticAccessorOf(node[1])) return storeStatic(node[1], op, node[2], node[2] === null)
+    // a static accessor, stored through its setter (a postfix step carries a third slot, null) or read through its getter
+    const write = MUTATE_OPS.has(op), at = staticAccessorOf(write ? node[1] : node, write)
+    if (at) return write ? storeStatic(at, op, node[2], node[2] === null) : ['()', ['.', at[1], at[2] + ACCESSOR_GET], null]
     const h = handlers[op]
     let result
     if (h) {

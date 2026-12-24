@@ -636,10 +636,10 @@ function emitElementStore(arr, idx, val, node) {
   const indexOnly = whole && (boundedArray || indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0x7fffffff)
   // An array index past 2^31 too, below 2^32 - 1 (storeArrayPayload 'wide')
   const arrayIndex = indexOnly || whole && indexRange != null && indexRange[0] >= 0 && indexRange[1] <= 0xfffffffe
-  // Static object fields and array length use the same carrier, setter and
-  // resize semantics as dot syntax, including expression receivers.
-  if (isLiteralStr(idx) && (idx[1] === 'length' || ctx.summary?.at(ctx.func.current).objectSidOfExpr(arr) != null))
-    return emitPropertyAssign(arr, idx[1], val)
+  // Static object fields, array length and a name some accessor has use the same
+  // carrier, setter and resize semantics as dot syntax, including expression receivers.
+  if (isLiteralStr(idx) && (idx[1] === 'length' || ctx.transform.accessorNames?.has(idx[1]) && arrayIndexKey(idx[1]) == null ||
+    ctx.summary?.at(ctx.func.current).objectSidOfExpr(arr) != null)) return emitPropertyAssign(arr, idx[1], val)
   // 0. `obj.prop[idx] = val` where `obj`'s type is fully unknown (so `obj`
   // could be a host EXTERNAL object at runtime) — `__ext_get` (interop.js)
   // always re-marshals a FRESH, disconnected copy of a container-valued

@@ -370,6 +370,7 @@ const TESTS = [
   'accessor-reach-population',
   'implicit-code-population',
   'bigint-values-population',
+  'static-accessors-population',
   'rest-population',
   'module-writes-population',
   'run-once-population',

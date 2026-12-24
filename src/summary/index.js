@@ -2005,13 +2005,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const closureWild = new Map()    // closure id → kind
   const FUNCTION_PROTO = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
   const closureOwn = (recv) => tagOf(recv) === K.CLOSURE && paramOf(recv) !== UNKNOWN && !membersOf(paramOf(recv)).some(id => escaped.has(id))
-  const raiseClosureProp = (recv, prop, k) => {
-    for (const id of membersOf(paramOf(recv))) {
-      if (escaped.has(id)) escape(k)
-      let m = closureProps.get(id); if (!m) closureProps.set(id, m = new Map())
-      const old = m.get(prop) ?? K.NONE, nk = merge(old, k)
-      if (nk !== old) { m.set(prop, nk); changed = true }
-    }
+  const raiseClosureProp = (id, prop, k) => {
+    if (escaped.has(id)) escape(k)
+    let m = closureProps.get(id); if (!m) closureProps.set(id, m = new Map())
+    const old = m.get(prop) ?? K.NONE, nk = merge(old, k)
+    if (nk !== old) { m.set(prop, nk); changed = true }
   }
   const raiseClosureWild = (recv, k) => {
     for (const id of membersOf(paramOf(recv))) {
@@ -2032,6 +2030,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (base === undefined) return k
     if (tagOf(base) !== K.CLOSURE || paramOf(base) === UNKNOWN || depth > 64) return merge(k, ANY)
     for (const b of membersOf(paramOf(base))) k = merge(k, escaped.has(b) ? ANY : closureMemberProp(b, prop, depth + 1))
+    return k
+  }
+  // The accessor a function's table names, or its base's (a class's static one, under the slot it
+  // lowers to); NONE for none. A base the solve does not know answers the property itself with ANY.
+  const closureAccessor = (id, slot, depth = 0) => {
+    const own = closureProps.get(id), base = own?.get(STATIC_BASE)
+    let k = own?.get(slot) ?? K.NONE
+    if (k === K.NONE && base !== undefined && knownClosure(base) && depth <= 64) for (const b of membersOf(paramOf(base))) if (!escaped.has(b)) k = merge(k, closureAccessor(b, slot, depth + 1))
     return k
   }
   // Whether a function's own property holds its lifted function alone: every
@@ -3093,7 +3099,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
     else if (t === K.ARRAY) { if (prop === 'length') { openLen(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
     else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
-    else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) raiseClosureProp(recv, prop, v)
+    else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) closureStore(recv, prop, v)
     else if (builtinReceiverTag(t)) escape(v)
     else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); ownStored(prop); escape(v) }
   }
@@ -3201,6 +3207,25 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       r = merge(r, resultAt(id, base, n, node))
     }
     return r
+  }
+  // What a function answers under a name, and what a store of the name does: the
+  // accessor its table holds runs, or the property itself is read and written.
+  const closureRead = (recv, prop) => {
+    let k = K.NONE
+    for (const id of membersOf(paramOf(recv))) {
+      const own = closureMemberProp(id, prop), g = closureAccessor(id, getterOf(prop))
+      k = merge(k, g === K.NONE ? orAbsent(own) : merge(own, knownClosure(g) ? callClosure(paramOf(g), sp, 0) : ANY))
+    }
+    return k
+  }
+  const closureStore = (recv, prop, v) => {
+    for (const id of membersOf(paramOf(recv))) {
+      const s = closureAccessor(id, setterOf(prop)), b = sp
+      if (s === K.NONE) { raiseClosureProp(id, prop, v); continue }
+      pushK(v)
+      if (knownClosure(s)) callClosure(paramOf(s), b, 1); else escape(v)
+      sp = b
+    }
   }
   const closureResult = param => {
     let r = K.NONE
@@ -3811,9 +3836,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // table: closureProps): the closure it holds is called; a property of
     // another kind, or none, is a call of a non-function.
     if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(name)) {
-      const fk = closurePropOf(recv, name)
-      if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) return callClosure(paramOf(fk), base, n, node, recv)
-      if (tagOf(core(fk)) === K.NONE) return K.NONE
+      const fk = core(closureRead(recv, name))
+      if (knownClosure(fk)) return callClosure(paramOf(fk), base, n, node, recv)
+      if (tagOf(fk) === K.NONE) return K.NONE
       escapeArgs(base, n)
       return ANY
     }
@@ -3848,7 +3873,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (builtinReceiverMayHaveOwn(t, name)) {
       // The own closure the summary holds runs (its body is reached, its
       // parameters bound); the result stays unknown.
-      const own = t === K.ARRAY && paramOf(recv) !== UNKNOWN ? propOf(recv, name) : t === K.CLOSURE && closureOwn(recv) ? closurePropOf(recv, name) : K.NONE
+      const own = t === K.ARRAY && paramOf(recv) !== UNKNOWN ? propOf(recv, name) : t === K.CLOSURE && closureOwn(recv) ? core(closureRead(recv, name)) : K.NONE
       if (knownClosure(own)) callClosure(paramOf(own), base, n, node, recv)
       escapeArgs(base, n)
       return ANY
@@ -4448,7 +4473,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (t === K.ARRAY && paramOf(recv) !== UNKNOWN && !ARRAY_METHODS.has(prop)) return optionalResult(op, recv, orAbsent(propOf(recv, prop)))
     // A primitive holds no own property: a name outside its prototype reads undefined.
     if ((t === K.STRING || t === K.NUMBER || t === K.BOOL || t === K.BIGINT) && !PRIMITIVE_METHODS.has(prop)) return optionalResult(op, recv, NULLISH)
-    if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) return optionalResult(op, recv, orAbsent(closurePropOf(recv, prop)))
+    if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) return optionalResult(op, recv, closureRead(recv, prop))
     // A function's `call`, `apply` and `bind` are Function.prototype's
     // (module/function.js protoMember): functions, a call of which with this
     // function as its receiver calls it with arguments the summary does not follow.
@@ -7334,7 +7359,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           const c = core(r), t = tagOf(c)
           if (t === K.NONE) continue
           if (t === K.OBJECT && paramOf(c) !== UNKNOWN) { const ks = slotKinds(paramOf(c), e[2]); if (ks === null) return null; out.push(...ks) }
-          else if (t === K.CLOSURE && paramOf(c) !== UNKNOWN) for (const id of membersOf(paramOf(c))) out.push(closureProps.get(id)?.get(e[2]) ?? K.NONE, closureWild.get(id) ?? K.NONE)
+          else if (t === K.CLOSURE && paramOf(c) !== UNKNOWN) { if (!closureKinds(paramOf(c), e[2], out)) return null }
           else return null
         }
         return out
@@ -7345,6 +7370,17 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const out = []
         for (const sid of shapesOf(id)) { if (opaqueSchemas.has(sid) || schemas[sid].indexOf(prop) < 0) return null; out.push(slotOf(sid, prop)) }
         return out
+      }
+      // What the functions of a closure id hold under a name, a class's its base's too, onto `out`;
+      // false where an accessor of the name answers, or a base the solve does not know.
+      const closureKinds = (id, prop, out, depth = 0) => {
+        for (const m of membersOf(id)) {
+          const held = closureProps.get(m), base = held?.get(STATIC_BASE)
+          if (held?.has(getterOf(prop))) return false
+          out.push(held?.get(prop) ?? K.NONE, closureWild.get(m) ?? K.NONE)
+          if (base !== undefined && (!knownClosure(base) || depth > 64 || !closureKinds(paramOf(base), prop, out, depth + 1))) return false
+        }
+        return true
       }
       const callablesIn = (ks) => { const out = []; for (const k of ks) { const c = callablesOf(k); if (c === null) return null; out.push(...c) } return out }
       // What a call runs: callables, 'builtin' (what it is passed), or null (anything made).
@@ -7370,7 +7406,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           if (cs.every(c => tagOf(c) === K.CLOSURE && paramOf(c) !== UNKNOWN)) {
             if (m === 'bind') return []
             if (m === 'call' || m === 'apply') return cs.flatMap(c => membersOf(paramOf(c)))
-            return callablesIn(cs.flatMap(c => membersOf(paramOf(c)).flatMap(id => [closureProps.get(id)?.get(m) ?? K.NONE, closureWild.get(id) ?? K.NONE])))
+            const held = []
+            for (const c of cs) if (!closureKinds(paramOf(c), m, held)) return null
+            return callablesIn(held)
           }
           if (cs.every(c => tagOf(c) === K.OBJECT && paramOf(c) !== UNKNOWN)) {
             // A shape with a slot of the name calls what the slot holds. A class's

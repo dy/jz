@@ -972,6 +972,47 @@ test('class static accessors under every store', () => {
   }
 })
 
+// Where the code stands does not say whose accessor it reads: above the class, in the class's
+// own constructor, through a value that holds the class, under a literal key or past an optional
+// link. (Whole: static-accessors-population.js.)
+test('class static accessors: read and stored through from wherever the code stands', () => {
+  const src = `const above = () => S.v, aboveStore = (x) => { S.v = x; return S.k }, inherited = () => D.v
+    class S { static k = 3; static get v() { return S.k + 2 } static set v(x) { S.k = x } constructor() { this.x = S.v; S.v = 7; this.y = S.k } was() { return S.v } }
+    class D extends S {}
+    class T { static k = 1; static get v() { return T.k } static set v(x) { T.k = x * 2 } }
+    const held = { c: S }, of = (i) => i ? S : T, put = (o, x) => { o['v'] = x; return o.v }
+    export const f0 = () => { S.k = 3; return [above(), aboveStore(5), inherited(), D?.v, S?.['v'], S['v']] }
+    export const f1 = () => { S.k = 3; const s = new S(); return [s.x, s.y, s.was()] }
+    export const f2 = () => { S.k = 3; S['v'] = 4; const a = S.k; held.c.v = 6; held.c.v++; const b = held.c?.v; return [a, b, S.k] }
+    export const f3 = (i) => { S.k = 3; T.k = 1; const o = of(i), r = o.v++; return [r, o.v, o.k, put(o, 4)] }`
+  for (const optimize of levels(0, 2, 'speed', true)) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) for (const i of [0, 1]) is(got[name](i), want[name](i), `${name}(${i}) O${optimize}`)
+    const two = jz(`import { S } from './s.js'\nconst g = () => D.v\nclass D extends S {}\nexport const f = () => { D.v = 9; return g() + S.v }`, { optimize, modules: { './s.js': 'export class S { static k = 3; static get v() { return S.k + 2 } static set v(x) { S.k = x } }' } })
+    is(two.exports.f(), 22, `through an imported base, O${optimize}`)
+  }
+})
+
+// What a value that holds a class or a function answers under a name is the accessor its table names, a
+// base's where the class defines none of the name, or else the property: a field of the derived class hides
+// its base's accessor, and a handler stored under a computed key is no accessor of any other name.
+test('class static accessors: of a class held by a value, beside a field of the name and a table of handlers', () => {
+  const src = `class B { static k = 1; static get v() { return 5n } static set v(x) { B.k = x } static get plus() { return (x) => x + B.k } }
+    class D extends B { static v = 7 }
+    const of = (i) => i > 5 ? B : D
+    export const read = (i) => { const o = of(i); return String(o.v) + typeof o.v + String({ q: o.v }.q) + String(o.v === 5n) }
+    export const store = (i) => { B.k = 1; D.v = 7; const o = of(i); o.v = 3; return String(o.v) + ' ' + String(B.k) }
+    export const called = (i) => { B.k = i; const o = of(i); return o.plus(4) + [1, 2].map((e) => o.plus(e))[1] }
+    const table = (x) => x, put = (k, v) => { table[k] = v }
+    put('a', (x) => 'handler'); put('b', (x) => 'other')
+    table.size = 5
+    export const beside = (i) => { table.size += i; return table.size * 2 + typeof table.a + table.a(1) }`
+  for (const optimize of levels(0, 1, 2, 'speed', true)) {
+    const want = oracle(src), got = jz(src, { optimize }).exports
+    for (const name of Object.keys(want)) for (const i of [1, 9]) is(got[name](i), want[name](i), `${name}(${i}) O${optimize}`)
+  }
+})
+
 // A derived class reads a static it does not declare through its base, as JS
 // reads it through the class's prototype: a method, a field as the base holds
 // it now, a getter and a setter, through the class's name or a value holding
