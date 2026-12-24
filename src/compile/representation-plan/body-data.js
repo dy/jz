@@ -336,6 +336,9 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     return cm && cm[0] !== '?.' && typedReceiver(cm[1]) ? RAW_BIGINT : BOXED_BIGINT
   }
 
+  // The carrier a written place takes: a name's own; a member's is its slot's or its accessor's, told by the
+  // member alone, for what it reads back may be another value (`o.p = 7n` is 7n where the getter answers nothing).
+  const placeRep = (at, of) => memberReceiver(at) != null ? memberStorageRep(ctx, at) : of(at)
   const currentOf = node => {
     const sem = semanticOf(node)
     if (excludesBigint(sem)) return NO_BIGINT
@@ -347,7 +350,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     if (isBigintOrigin(node)) out = RAW_BIGINT
     else if (node[0] === '()' && calleeNameOf(node) && directCallBoundary(ctx, calleeNameOf(node)))
       out = directCallRep(calleeNameOf(node))
-    else if (valueSource(node) !== node) out = currentOf(valueSource(node))
+    else if (valueSource(node) !== node) out = placeRep(valueSource(node), currentOf)
     else {
       const recv = memberReceiver(node)
       const cm = callMember(node)
@@ -426,7 +429,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
       const cm = callMember(node)
       const written = MUTATE_OPS.has(node[0]) ? node[1] : null
       if (recv != null || written != null) {
-        target = written != null ? plannedOf(written) : memberStorageRep(ctx, node)
+        target = placeRep(written ?? node, plannedOf)
         normalizedElsewhere = true // the binding's or the storage's write edge owns the carrier
       // Shape #6 layer 1 (mirrors currentOf's identical fix above): the full
       // STORAGE_READ_METHODS set, not just 'get'.
@@ -648,9 +651,9 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
   boxParams()
 
   const materializedJoins = new WeakSet()
-  const emittedCandidate = node => {
+  const emittedCandidate = whole => {
     // Match semanticOf/currentOf: discarded operands cannot erase readiness.
-    node = valueSource(node)
+    const node = valueSource(whole)
     if (typeof node === 'string') {
       if (materializedNames.has(node)) return ((targetNames.get(node) ?? ANY_BIGINT) | PRODUCER_READY)
       const carrier = globalCarrierOf(node)
@@ -675,7 +678,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     }
     if (Array.isArray(node)) {
       if (materializedJoins.has(node)) return ((nodeTarget.get(node) ?? ANY_BIGINT) | PRODUCER_READY)
-      if (isStorageReadProducer(node)) return (currentOf(node) | PRODUCER_READY)
+      if (isStorageReadProducer(node)) return (currentOf(whole) | PRODUCER_READY)
       if (node[0] === '()') {
         // A direct callee's contract names the carrier its return edges
         // convert to: the call is a ready producer of that carrier.
@@ -688,7 +691,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
         if (rep === BOXED_BIGINT) return (rep | PRODUCER_READY)
       }
     }
-    return currentOf(node)
+    return currentOf(whole)
   }
   const definedCandidate = def => isComputed(def) ? definedRep(def) : emittedCandidate(def[DEF_RHS])
   // A definite-BigInt arithmetic result is a fresh raw i64 once its operands'
