@@ -6,7 +6,7 @@
  * @module prepare/const-fold
  */
 
-import { refsAny, REFS_THROUGH_ARROWS } from '../ast.js'
+import { alwaysLeaves, refsAny, REFS_THROUGH_ARROWS } from '../ast.js'
 
 
 
@@ -29,7 +29,8 @@ export const foldConstIf = (s) => {
   const t = litTruth(s[1])
   return t === true ? s[2] : t === false ? (s[3] ?? null) : s
 }
-// Unreachable-tail pruning: statements after an unconditional `return`/`throw`
+// Unreachable-tail pruning: statements after one that always leaves (a return,
+// a throw, a break, a block that ends in one, an `if` whose arms both do)
 // never execute — without this, a folded host-capability early-return
 // (`if (typeof WebAssembly === 'undefined') return false` → `return false`)
 // leaves the whole host-only remainder of the function flowing through
@@ -52,8 +53,7 @@ const declNamesOf = (s, out) => {
 }
 export const truncateUnreachable = (list) => {
   for (let i = 0; i < list.length - 1; i++) {
-    const s = list[i]
-    if (Array.isArray(s) && (s[0] === 'return' || s[0] === 'throw')) {
+    if (alwaysLeaves(list[i])) {
       const tail = list.slice(i + 1)
       const declared = new Set()
       for (const t of tail) declNamesOf(t, declared)

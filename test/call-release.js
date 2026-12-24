@@ -47,6 +47,38 @@ test('call release: memory.used reads the heap the calls and the host keep', () 
   is(memory.used, 0, 'a reset returns it to 0')
 })
 
+// The arm the test takes leaves the function: what stands after it never runs, and a store in it is no
+// escape. Read as one the emitter had no instruction for, it kept all each call made: 2,352 bytes a call
+// of a helper, and the watr case in 36 MB for 4.5 (1.25 to 1.39 of its time on x64) once the handlers of
+// its table were functions of their own.
+test('call release: what stands after an arm that leaves, its test settled, holds nothing', () => {
+  const once = (use) => `export let once = (k) => {
+      const out = []
+      for (let i = 0; i < 32; i++) { const n = [i, i + 1, i + 2]; ${use}; out.push(n.length) }
+      let h = k
+      for (let i = 0; i < out.length; i++) h = (h * 31 + out[i]) | 0
+      return h }`
+  const sources = {
+    'a helper': `const put = (n, out) => { if (out) { out.push(n.pop()); return } n.push(n.pop()) }
+      ${once('put(n, out)')}`,
+    'both arms leave': `const put = (n, out, c) => { if (c) { out.push(n.pop()); return } else { out.push(n.pop() + 1); return } n.push(n.pop()) }
+      ${once('put(n, out, i & 1)')}`,
+    'a throw': `const put = (n, out) => { if (!out) { out = n; throw 1; n.push(n.pop()) } out.push(n.pop()) }
+      ${once('put(n, out)')}`,
+    'the handlers of a table': `const enc = (v, out) => { if (out) { out.push(v & 127); return } return [v & 127] }
+      const H = {
+        a: (n, out) => { if (out) { enc(n.pop(), out); return } return enc(n.pop()) },
+        b: (n, out) => { if (out) { enc(n.pop() + 1, out); return } return enc(n.pop() + 1) } }
+      const keys = ['a', 'b']
+      ${once('H[keys[i & 1]](n, out)')}`,
+  }
+  for (const [name, src] of Object.entries(sources)) for (const optimize of levels(0, 1, 2, 3, 'size')) {
+    const { exports, memory } = jz(src, { optimize }), want = oracle(src)
+    is(exports.once(3), want.once(3), `${name}, O${optimize}`)
+    is(growth(memory, () => exports.once(3)), 0, `${name}, O${optimize}: a call leaves nothing`)
+  }
+})
+
 test('call release: returned closures keep their environments across later calls', () => {
   const src = `export function make(n) { return x => x + n }
     export function nested(n) { return {items:[x => x + n]} }

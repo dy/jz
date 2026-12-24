@@ -8,6 +8,12 @@
  * The plan drops it. A decision leaves the test's own evaluation to run: it
  * goes with the dead arm only where evaluating it can do nothing.
  *
+ * An arm that leaves (`if (out) { …; return } return …` where `out` is always
+ * there) ends its list: what stood after it goes too (prepare/const-fold.js
+ * truncateUnreachable). Left in place it was read as code that runs: the escape
+ * of a store in it, which the emitter never reached, was one at no instruction,
+ * and every call of the function kept all its caller had made.
+ *
  * The same holds of the tests a name's kind decides inside an expression:
  * `p ?? e`, `p || e`, `p && e` and the assignments `p ??= e`, `p ||= e`,
  * `p &&= e` keep their left operand alone where the right never runs, and
@@ -18,6 +24,7 @@
  */
 import { ctx } from '../../ctx.js'
 import { RELATIONAL_OPS } from '../../ast.js'
+import { truncateUnreachable } from '../../prepare/const-fold.js'
 import { primitiveKind, runsImplicitly } from '../../evaluation-effects.js'
 
 const isArr = Array.isArray
@@ -73,6 +80,7 @@ export const foldKindTests = () => {
   const walk = (n) => {
     if (!isArr(n)) return
     const outer = view, arrow = n[0] === '=>'
+    let settled = false
     if (arrow) view = summary.at(n[1])
     for (let j = 1; j < n.length; j++) {
       const c = n[j]
@@ -87,7 +95,7 @@ export const foldKindTests = () => {
           const out = inert(c[1], view) ? arm : c[0] !== 'if' ? seq(c[1], arm) : arm == null ? c[1] : ['{}', [';', c[1], arm]]
           if (out == null && n[0] === ';' && n.length > 2) n.splice(j, 1)
           else n[j] = arrow && j === 2 ? bodyOf(out) : out
-          changed = true
+          changed = settled = true
           j--
           continue
         }
@@ -98,6 +106,7 @@ export const foldKindTests = () => {
       }
       walk(c)
     }
+    if (settled && n[0] === ';') n.length = truncateUnreachable(n.slice(1)).length + 1
     view = outer
   }
   for (const f of ctx.funcs.list) if (f.body && !f.raw) { const fn = ['=>', f.sig, f.body]; walk(fn); f.body = fn[2] }

@@ -1598,6 +1598,7 @@ export function emitBlockBody(node) {
     return (lastWrite.get(name) ?? -1) > i
   }
   const after = (i) => { tails ??= new Map(); let t = tails.get(i); if (!t) tails.set(i, t = stmts.slice(i + 1)); return t }
+  const dropped = (i) => { for (let j = i + 1; j < stmts.length; j++) markDropped(stmts[j]) }
   try {
     if (saves.has(-1)) save(saves.get(-1))
     for (let i = 0; i < stmts.length; i++) {
@@ -1648,7 +1649,7 @@ export function emitBlockBody(node) {
       // Constant branch folding may expose a return or throw that the source
       // statement's shape did not prove. Neither form can reach the next
       // statement, whose reads and type checks must remain unevaluated.
-      if (isTerminator(s) || isTerminator(out[out.length - 1])) break
+      if (isTerminator(s) || isTerminator(out[out.length - 1])) { dropped(i); break }
       // A statement that reads through a receiver the summary holds only
       // missing, on every path through it, throws there: nothing after it runs
       // (summary/index.js missingReads), and what the rest declares, which no
@@ -1656,6 +1657,7 @@ export function emitBlockBody(node) {
       // dropped; a list it ends anyway needs none.
       if (ctx.summary?.alwaysThrows?.(s)) {
         if (stmts.slice(i + 1).some(t => t != null && typeof t !== 'number')) out.push(['unreachable'])
+        dropped(i)
         break
       }
       // Position-sensitive invalidation FIRST, re-record SECOND: stmts[i]'s
