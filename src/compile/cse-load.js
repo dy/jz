@@ -84,7 +84,7 @@ const idxVars = (e, out) => {
 // (a try statement among them, `['catch', body, name, handler]` and `['finally', inner, cleanup]`:
 // its handler and its finalizer run from wherever the body throws, past a read the body made
 // or before it, so nothing read inside holds after it, and its parts are lists of their own)
-const CONTROL = new Set(['for', 'while', 'if', 'loop', 'block', '=>', '&&', '||', '??', '?:', '?.()', '?.[]',
+const CONTROL = new Set(['for', 'while', 'if', 'loop', 'block', '=>', '&&', '||', '??', '?:',
   'br', 'br_if', 'br_table', 'return', 'continue', 'break', 'throw', 'unreachable', 'try', 'catch', 'finally'])
 const ASSIGN = new Set([...ASSIGN_OPS, '++', '--'])
 const BIT_OPS = new Set(['&', '|', '^', '<<', '>>', '>>>'])
@@ -357,7 +357,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
       // read the slot; compound/update ops do, but rewriting the LHS node itself
       // turns the eventual store into a temp assignment. Only inspect receiver /
       // index subexpressions here, then let the RHS participate in load CSE.
-      if (ASSIGN.has(node[0]) && isArr(node[1]) && (node[1][0] === '[]' || node[1][0] === '.' || node[1][0] === '?.')) {
+      if (ASSIGN.has(node[0]) && isArr(node[1]) && (node[1][0] === '[]' || node[1][0] === '.')) {
         const lhs = node[1]
         reads(lhs[1], lhs, 1, si)
         if (lhs[0] === '[]') reads(lhs[2], lhs, 2, si)
@@ -379,7 +379,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
         } else { invalidateField(isName(lhs[2]) ? lhs[2] : null, lhs[1]); invalidateArrays() }
         return
       }
-      if ((node[0] === '++' || node[0] === '--' || node[0] === 'delete') && isArr(node[1]) && (node[1][0] === '.' || node[1][0] === '?.' || node[1][0] === '[]')) {
+      if ((node[0] === '++' || node[0] === '--' || node[0] === 'delete') && isArr(node[1]) && (node[1][0] === '.' || node[1][0] === '[]')) {
         const lhs = node[1]
         reads(lhs[1], lhs, 1, si)
         if (lhs[0] === '[]') { reads(lhs[2], lhs, 2, si); flush() }
@@ -387,7 +387,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
         return
       }
       // A field of an object: cached like an element, its receiver the binding.
-      if (node[0] === '.' && fieldOf && isName(node[1]) && isName(node[2]) && !(parent[0] === '()' && pi === 1) && !(parent[0] === '?.()' && pi === 1) && fieldOf(node)) {
+      if (node[0] === '.' && fieldOf && isName(node[1]) && isName(node[2]) && !(parent[0] === '()' && pi === 1) && fieldOf(node)) {
         const key = `${node[1]}.${node[2]}`
         const numeric = isNumeric(node) && (NUMERIC_BINARY_OPS.includes(parent[0]) ||
           NUMERIC_UNARY_OPS.has(parent[0]) || parent[0] === '+' && isNumeric(parent))
@@ -431,7 +431,7 @@ export function cseLoads(body, storageOf, freshName, isNumeric, isReadonlyCall =
       }
       // A call or a user conversion runs after its operands: loads read in them are cached
       // before it and do not survive it.
-      if (node[0] === '()' || node[0] === '?.()' || node[0] === 'call') {
+      if (node[0] === '()' || node[0] === 'call') {
         for (let i = 1; i < node.length; i++) reads(node[i], node, i, si, noCseKey)
         if (!(isReadonlyCall && isReadonlyCall(node))) flush()
         return
@@ -499,7 +499,7 @@ const numbersThrough = (loop, isNumeric) => {
     if (isName(n)) { named.add(n); return }
     if (!isArr(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return
     if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) { const d = n[i]; if (isName(d)) inner.add(d); else if (isArr(d) && isName(d[1])) inner.add(d[1]) }
-    if ((n[0] === '.' || n[0] === '?.') && isName(n[2])) { walk(n[1]); return }
+    if (n[0] === '.' && isName(n[2])) { walk(n[1]); return }
     if (n[0] === ':') { walk(n[2]); return }
     for (let i = 1; i < n.length; i++) walk(n[i])
   }
@@ -597,7 +597,7 @@ export function hoistLoopFields(body, freshName, fieldOf, present, isReadonlyCal
       if (ASSIGN.has(op)) {
         const lhs = n[1]
         if (isName(lhs)) { written.add(lhs); assigned.add(lhs) }
-        else if (isArr(lhs) && (lhs[0] === '.' || lhs[0] === '?.') && isName(lhs[2])) {
+        else if (isArr(lhs) && lhs[0] === '.' && isName(lhs[2])) {
           stores.push([lhs[1], lhs[2]]); scan(lhs[1], lhs, 1)
           if (lhs[2] === 'length' && storageOf?.(lhs[1]) !== UNTYPED) resizes = true
         }
@@ -612,7 +612,7 @@ export function hoistLoopFields(body, freshName, fieldOf, present, isReadonlyCal
         return
       }
       if (pinned.has(n)) return
-      if (fieldOf && op === '.' && isName(n[1]) && isName(n[2]) && !((parent[0] === '()' || parent[0] === '?.()') && pi === 1) && fieldOf(n)) {
+      if (fieldOf && op === '.' && isName(n[1]) && isName(n[2]) && !(parent[0] === '()' && pi === 1) && fieldOf(n)) {
         const key = `${n[1]}.${n[2]}`
         const occ = reads.get(key) ?? []
         occ.push({ parent, idx: pi })
@@ -627,7 +627,7 @@ export function hoistLoopFields(body, freshName, fieldOf, present, isReadonlyCal
         return
       }
       for (let i = 1; i < n.length; i++) scan(n[i], n, i)
-      if ((op === '()' || op === '?.()' || op === 'call') && !isReadonlyCall?.(n)) opaque = true
+      if ((op === '()' || op === 'call') && !isReadonlyCall?.(n)) opaque = true
       else if (runsUserCode?.(n)) opaque = true
     }
     for (let i = 1; i < loop.length; i++) scan(loop[i], loop, i)

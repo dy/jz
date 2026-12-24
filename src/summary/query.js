@@ -3,7 +3,7 @@
  * A parameter assigned anywhere, including by a closure, cannot supply its incoming hull to another
  * call.
  */
-import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions, hasOptionalChain } from '../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
 import { encodeTypedElemAux, ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
@@ -17,7 +17,7 @@ import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind,
-  TYPED_CTOR, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, primitiveLacks, ABSENT, canonicalNumeric } from './kind.js'
+  TYPED_CTOR, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, primitiveLacks, ABSENT, canonicalNumeric, keyKind } from './kind.js'
 const NO_LITERALS = new Set()
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
@@ -45,7 +45,6 @@ export function summaryQueries(facts, internal = false) {
   const MIXABLE_TAGS = bitOf(K.HASH) | bitOf(K.OBJECT) | bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT) | bitOf(K.TYPED)
   const PRIM_BITS = bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT)
   const dictOrObject = k => paramOf(k) !== UNKNOWN && hasTag(k, K.HASH) && tagOf(k) === K.ANY && (k & TAGS & ~NULL_BITS & ~MIXABLE_TAGS) === 0
-  const FUNCTION_PROTO = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
   const celled = k => (tagOf(k) === K.ARRAY || tagOf(k) === K.MAP || tagOf(k) === K.HASH || tagOf(k) === K.SET || dictOrObject(k)) && paramOf(k) !== UNKNOWN
   // A primitive beside an array (index.js `primArray`) holds the array's cell:
   // its reads stay ANY here, but its cell is canonical and reaches what it holds.
@@ -256,9 +255,6 @@ export function summaryQueries(facts, internal = false) {
     ['findIndex', () => NUMBER], ['findLastIndex', () => NUMBER], ['forEach', () => NULLISH],
     ['some', () => BOOL], ['every', () => BOOL],
   ])
-  const optionalResult = (op, recv, result) => op !== '?.' || !hasTag(recv, K.NULLISH) && !hasTag(recv, K.ABSENT) ? result : tagOf(core(recv)) === K.NONE ? NULLISH : join(result, NULLISH)
-  // An access continuing an optional chain short-circuits with it (the solver's chainOp).
-  const chainOp = (op, recv) => op === '?.' || hasOptionalChain(recv) ? '?.' : op
   const literalKind = v => v == null ? NULLISH : typeof v === 'number' ? NUMBER : typeof v === 'string' ? STRING : typeof v === 'boolean' ? BOOL : typeof v === 'bigint' ? BIGINT : ANY
   const args = a => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
   const builtinResult = name => {
@@ -362,9 +358,9 @@ export function summaryQueries(facts, internal = false) {
       return nameKeys.get(name) ?? null
     }
     const readKey = key => { if (key === null) return K.NONE; if (typeof key === 'number') return canon(kinds[key] ?? K.NONE); let k = K.NONE; for (const kk of key) k = join(k, canon(kinds[kk] ?? K.NONE)); return k }
-    // An emission temp standing for the present value of an expression (an
-    // optional chain's guarded head): its kind is the expression's, without
-    // the nullishness the guard excluded.
+    // An emission temp standing for the present value of an expression (a
+    // receiver past its guard): its kind is the expression's, without the
+    // nullishness the guard excluded.
     const aliases = new Map()   // an emission temp → { e, present, key }: the expression it holds, present or as it is, or the parameter binding of key ≥ 0
     // What a guard proved of a name on the path being emitted (flow-types.js
     // withRefinements): the kind it reads there, without its nullish part where it
@@ -376,8 +372,6 @@ export function summaryQueries(facts, internal = false) {
     // (a temp named anew holds another value: what a guard proved of the last waits till `unalias`)
     const aliased = (name, e, present, key) => { aliases.set(name, { e, present, key, prev: aliases.get(name), held: guarded.get(name) }); guarded.delete(name) }
     const kindOfExpr = n => selectedExpr(n, 7)
-    // What a call builds, or undefined where the call is a method's past an optional link that may be cut.
-    const past = (n, built) => { const m = n[1]; return n[0] === '()' && Array.isArray(m) && (m[0] === '.' || m[0] === '?.') && chainOp(m[0], m[1]) === '?.' ? optionalResult('?.', kindOfExpr(m[1]), built) : built }
     // The numbers of a dense numeric array's elements (index.js `elemNums`).
     const elemNumsOf = (node, present = false) => {
       const k = kindOfExpr(node)
@@ -441,6 +435,7 @@ export function summaryQueries(facts, internal = false) {
       const op = n[0]
       if (op == null) return literalKind(n[1])
       if (op === 'str' || op === 'strcat' || op === '`') return STRING
+      if (op === '__key') return keyKind(kindOfExpr(n[1]))
       if (op === 'this') return escaped.has(scope) ? ANY : receivers.get(scope) ?? K.NONE
       if (op === 'bool') return BOOL
       if (op === 'nan') return NUMBER   // the solver's rule (summary/index.js): NaN's own literal
@@ -455,23 +450,19 @@ export function summaryQueries(facts, internal = false) {
       // array constructor, `JSON.parse`, and the array methods that build a fresh array.
       // A method call on a receiver of several kinds (index.js `joinedCalls`):
       // a cell at the node is one kind's construction, the value the solver's join.
-      if (op === '()' && cells.has(n) && joinedCalls.has(n)) return past(n, canon(joinedCalls.get(n)))
-      if (op === '[' || (op === '()' || op === '{}') && cells.has(n)) { const c = cells.get(n), t = op === '{}' ? K.HASH : n[1] === 'new.Map' ? K.MAP : n[1] === 'new.Set' ? K.SET : K.ARRAY; return past(n, c === undefined || c >= UNKNOWN ? kind(t) : canon(kind(t, c))) }
+      if (op === '()' && cells.has(n) && joinedCalls.has(n)) return canon(joinedCalls.get(n))
+      if (op === '[' || (op === '()' || op === '{}') && cells.has(n)) { const c = cells.get(n), t = op === '{}' ? K.HASH : n[1] === 'new.Map' ? K.MAP : n[1] === 'new.Set' ? K.SET : K.ARRAY; return c === undefined || c >= UNKNOWN ? kind(t) : canon(kind(t, c)) }
       if (op === '{}' && objectKinds.has(n)) return objectKinds.get(n)
       if (op === '()' && n[1] === 'JSON.parse' && jsonKinds.has(n)) return canon(jsonKinds.get(n))
       if (op === '=>') { const id = closures.get(n) ?? closuresByBody.get(n[2]); return id === undefined || id >= UNKNOWN ? kind(K.CLOSURE) : kind(K.CLOSURE, id) }
       if (op === '{}' && n.length > 1 && n.slice(1).every(p => typeof p === 'string' || Array.isArray(p) && (p[0] === ':' || p[0] === '...'))) return literalKindOf(n)
       if (op === '(' || op === '()' && n.length === 2) return kindOfExpr(n[1])
-      if (op === '.' || op === '?.') {
-        const r = kindOfExpr(n[1]), cop = chainOp(op, n[1])
-        if (cop === '?.' && tagOf(core(r)) === K.NONE) return NULLISH
-        if (typeof n[2] !== 'string') return optionalResult(cop, r, ANY)
-        return optionalResult(cop, r, memberOf(r, n[2]))
+      if (op === '.') {
+        const r = kindOfExpr(n[1])
+        return typeof n[2] === 'string' ? memberOf(r, n[2]) : ANY
       }
       if (op === '[]') {
-        const r = kindOfExpr(n[1])
-        return optionalResult(chainOp(op, n[1]), r, (() => {
-        const t = tagOf(r)
+        const r = kindOfExpr(n[1]), t = tagOf(r)
         if (Array.isArray(n[2]) && (n[2][0] == null || n[2][0] === 'str') && typeof n[2][1] === 'string') return kindOfExpr(['.', n[1], n[2][1]])
         // `o[1]` on an object is the property "1"
         if (t === K.OBJECT && (typeof n[2] === 'number' || Array.isArray(n[2]) && n[2][0] == null && typeof n[2][1] === 'number'))
@@ -492,7 +483,6 @@ export function summaryQueries(facts, internal = false) {
         if (t === K.TYPED) return !typedElementKey(n[2], kindOfExpr(n[2]) === NUMBER) ? core(kindOfExpr(n[2])) === NUMBER ? orAbsent(merge(typedElemKind(r), typedPropsOf(r))) : ANY
           : typedReadPresent(scope, n, keyOf) || presentReads.has(n) ? typedElemKind(r) : orAbsent(typedElemKind(r))
         return t === K.HASH ? orAbsent(elemOf(r)) : t === K.ARRAY ? orAbsent(entryOf(r, kindOfExpr(n[2]))) : t === K.STRING ? orAbsent(STRING) : ANY
-        })())
       }
       if (op === '()' && typeof n[1] === 'string') {
         if (n[1].startsWith('new.') && TYPED_CTOR.test(n[1])) return builtinResult(n[1])
@@ -521,9 +511,9 @@ export function summaryQueries(facts, internal = false) {
         }
         return imports.has(n[1]) ? kindOfVal(imports.get(n[1])) : builtinResult(n[1])
       }
-      if (op === '()' && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.') && typeof n[1][2] === 'string') {
+      if (op === '()' && Array.isArray(n[1]) && n[1][0] === '.' && typeof n[1][2] === 'string') {
         const r = kindOfExpr(n[1][1])
-        return optionalResult(chainOp(n[1][0], n[1][1]), r, methodResult(r, n[1][2], n))
+        return methodResult(r, n[1][2], n)
       }
       // A call through any other callee expression (`TABLE[k](…)`, a call's
       // result called): the join of the closure set's results (the solver's call).
@@ -538,15 +528,11 @@ export function summaryQueries(facts, internal = false) {
         const r = kindOfExpr(t[1])
         return tagOf(r) === K.TYPED && typedElementKey(t[2], kindOfExpr(t[2]) === NUMBER) ? typedStore(typedElemKind(r), v) : v
       }
-      // `a ??= b` is `a` where it is not nullish, else `b`, and `a` alone where the store never runs (the solver's assign).
-      if (op === '??=' || op === '||=' || op === '&&=') {
-        const kept = kindOfExpr(n[1])
-        return facts.decisions?.get(n) === false ? kept : merge(op === '??=' ? core(kept) : kept, kindOfExpr(n[2]))
-      }
       // (`a += b` is the sum it stores)
       const compound = COMPOUND_OPS.get(op)
       if (compound) return compound === '+' ? plus(kindOfExpr(n[1]), kindOfExpr(n[2])) : arith(compound, kindOfExpr(n[1]), kindOfExpr(n[2]))
-      if (op === '?' || op === '?:') return merge(kindOfExpr(n[2]), kindOfExpr(n[3]))
+      // (the arm alone that a test the solve decided takes, as the solve walked it)
+      if (op === '?' || op === '?:') { const t = facts.decisions?.get(n); return t != null ? kindOfExpr(n[t ? 2 : 3]) : merge(kindOfExpr(n[2]), kindOfExpr(n[3])) }
       if (logical) {
         // The right side where the left one lets it run, as the solver's walk takes it: told by the left's
         // kind where the left is no such choice itself (a chain of them would be walked twice a level).
@@ -606,7 +592,7 @@ export function summaryQueries(facts, internal = false) {
       // set's members, undefined where one stored none, a getter's answer where
       // its table holds one; an escaped member or a Function.prototype name
       // reads as anything.
-      if (t === K.CLOSURE && paramOf(r) !== UNKNOWN && !FUNCTION_PROTO.has(prop) && !membersOf(paramOf(r)).some(id => escaped.has(id))) {
+      if (t === K.CLOSURE && paramOf(r) !== UNKNOWN && !FUNCTION_MEMBERS.has(prop) && !membersOf(paramOf(r)).some(id => escaped.has(id))) {
         let k = K.NONE
         for (const id of membersOf(paramOf(r))) {
           const own = closureMemberProp(id, prop), g = closureAccessor(id, getterOf(prop))
@@ -669,7 +655,7 @@ export function summaryQueries(facts, internal = false) {
         const key = keyOf(callee)
         if (key === null) return funcNames.has(callee) ? callee : null
         ck = kinds[key] ?? K.NONE
-      } else if (Array.isArray(callee) && (callee[0] === '.' || callee[0] === '?.') && typeof callee[2] === 'string') {
+      } else if (Array.isArray(callee) && callee[0] === '.' && typeof callee[2] === 'string') {
         const r = kindOfExpr(callee[1]), name = callee[2], fn = classMember(r, name)
         if (fn) return memberMayBeOwn(name) ? null : fn
         if (builtinReceiverMayHaveOwn(tagOf(r), name) || tagOf(r) !== K.OBJECT || paramOf(r) === UNKNOWN) return null
@@ -724,7 +710,7 @@ export function summaryQueries(facts, internal = false) {
       // the kind the conditional `node` leaves `name` with for the reads after it, or null where it assigns no such name
       exitKindAt: (node, name) => { const key = keyOf(name), rec = exitJoins?.get(node); if (key === null || !rec) return null; for (let i = 0; i < rec.length; i += 2) if (rec[i] === key) return pub(rec[i + 1]); return null },
       // An emission temp holding the value of `e` (see `aliases`), present
-      // (an optional chain's head past its guard) or as `e` reads (a
+      // (a receiver past its guard) or as `e` reads (a
       // callback's element parameter), for the span of its continuation: temp
       // names recur across the closure bodies this scope covers, so an alias
       // never outlives its use.

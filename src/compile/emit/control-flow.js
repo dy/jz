@@ -588,8 +588,8 @@ function durableLoopArrays(init, cond, step, body) {
     if (!Array.isArray(n) || n[0] === '=>') return
     if (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && n[1][0] === '[]' && n[1].length === 3 && typeof n[1][1] === 'string') { names.add(n[1][1]); (stores.get(n[1][1]) ?? stores.set(n[1][1], []).get(n[1][1])).push(n[1]) }
     // (a member of the array, or the array as a call's argument: its length may change)
-    if ((n[0] === '.' || n[0] === '?.') && typeof n[1] === 'string') touched.add(n[1])
-    if ((n[0] === '()' || n[0] === '?.()' || n[0] === 'new') && n.length > 2) walkAst(n[2], { enter: m => { for (let i = 1; i < m.length; i++) if (typeof m[i] === 'string') touched.add(m[i]) } })
+    if (n[0] === '.' && typeof n[1] === 'string') touched.add(n[1])
+    if ((n[0] === '()' || n[0] === 'new') && n.length > 2) walkAst(n[2], { enter: m => { for (let i = 1; i < m.length; i++) if (typeof m[i] === 'string') touched.add(m[i]) } })
     for (let i = 1; i < n.length; i++) walk(n[i])
   }
   walk(body)

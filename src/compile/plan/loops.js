@@ -70,7 +70,7 @@ const charCodeAtNaN = (node, recv, i2) => {
 const readsAsNaN = (node, name) => {
   if (node === name) return NAN_LIT.slice()
   if (!Array.isArray(node) || node[0] == null) return node
-  const from = node[0] === '.' || node[0] === '?.' ? 2 : node.length   // a property name is no read
+  const from = node[0] === '.' ? 2 : node.length   // a property name is no read
   for (let k = 1; k < from; k++) node[k] = readsAsNaN(node[k], name)
   return node
 }

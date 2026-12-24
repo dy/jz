@@ -47,7 +47,7 @@ import { runsImplicitly, CONVERTS_NOTHING, NUMBER_ARITH, NUMBER_OPERATORS, opsBu
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
   callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, CLASS_T, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
-  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS, hasOptionalChain,
+  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
@@ -99,10 +99,10 @@ const eagerCallFreeBooleans = n => walkAst(n, { enter: n => {
 const bodyHasCall = body => some(body, n => n[0] === '()' || n[0] === 'new')
 // A property or an element read of a value of several kinds is answered by a dispatch over
 // the kinds at run time: a hundred instructions or more where the source has a few nodes
-// (watr's `isId`, `n => n?.[0] === '$'`, emits 145). A splice resolves it where the site
+// (watr's `isId`, `n => n?.[0] === '$'`, emitted 145). A splice resolves it where the site
 // gives the parameter read so one kind; where the site's argument is of several kinds too,
 // the copy is the whole dispatch again.
-const MEMBER_READS = new Set(['.', '?.', '[]', '?.[]'])
+const MEMBER_READS = new Set(['.', '[]'])
 const several = (kd) => kd != null && tagOf(core(kd)) === K.ANY
 /** The positions of the parameters of several kinds `func` reads a property or element of, or null. */
 const dispatchParams = (func) => {
@@ -140,7 +140,7 @@ const closureBindings = (body) => {
   const binds = new Set()
   const inside = (n) => {
     if (!Array.isArray(n) || n[0] === 'str' || n[0] == null) return
-    if (n[0] === '.' || n[0] === '?.') { inside(n[1]); return }
+    if (n[0] === '.') { inside(n[1]); return }
     if (n[0] === ':') { inside(n[2]); return }
     if (n[0] === '=>') for (const p of extractParams(n[1])) if (typeof p === 'string') binds.add(p)
     if (n[0] === 'let' || n[0] === 'const') collectBindings(n, binds)
@@ -200,7 +200,7 @@ const readInLoop = (node, name) => Array.isArray(node) && node[0] !== 'str' && n
 const readCount = (node, name) => {
   if (node === name) return 1
   if (!Array.isArray(node) || node[0] === 'str' || node[0] == null) return 0
-  if (node[0] === '.' || node[0] === '?.') return readCount(node[1], name)
+  if (node[0] === '.') return readCount(node[1], name)
   return node.slice(1).reduce((n, value) => n + readCount(value, name), 0)
 }
 // Re-reading a binding is safe only when the entire leaf cannot call user
@@ -449,7 +449,7 @@ const stmtDeclName = (stmt) => {
 // Names an lvalue's evaluation writes (`out[w++]` → {w}), `true` for an opaque
 // effect (a call, a member write), `false` for none.
 const lhsWrites = (n) => {
-  if (some(n, x => x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || implicitEffect(x) || (MUTATE_OPS.has(x[0]) && typeof x[1] !== 'string'))) return true
+  if (some(n, x => x[0] === '()' || x[0] === 'new' || implicitEffect(x) || (MUTATE_OPS.has(x[0]) && typeof x[1] !== 'string'))) return true
   const w = new Set()
   walkAst(n, { enter: x => { if (MUTATE_OPS.has(x[0]) && typeof x[1] === 'string') w.add(x[1]) } })
   return w.size ? w : false
@@ -491,7 +491,7 @@ const spliceEffects = (prefix, callee, args) => {
     if (MUTATE_OPS.has(x[0])) { if (typeof x[1] === 'string') names.add(x[1]); else mem = true }
     else if (x[0] === 'delete') mem = true
   } })
-  const runs = (n, view) => some(n, x => (x[0] === '()' && !pureMath(x[1])) || x[0] === '?.()' || x[0] === 'new' || implicitEffect(x, view))
+  const runs = (n, view) => some(n, x => (x[0] === '()' && !pureMath(x[1])) || x[0] === 'new' || implicitEffect(x, view))
   const calls = callee ? runs(callee.body, ctx.summary?.at(callee.sig) ?? callerView) || args.some(a => runs(a, callerView)) : runs([';', ...prefix], callerView)
   return { names, mem, calls }
 }
@@ -979,9 +979,9 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
   // The candidate's parameters belong to its own scope; argument expressions
   // belong to the caller, even when a parameter shares a caller binding's name.
   const viewOf = f => ctx.summary?.at(f.sig) ?? null
-  const touchesMemory = (b, view, seen = null) => some(b, n => n[0] === 'new' || n[0] === '?.()' || implicitEffect(n, view) || (MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string')
+  const touchesMemory = (b, view, seen = null) => some(b, n => n[0] === 'new' || implicitEffect(n, view) || (MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string')
     || (n[0] === '()' && !pureMath(n[1]) && !pureSIMDCall(n) && (typeof n[1] !== 'string' || !bodies.has(n[1]) || (!seen?.has(n[1]) && touchesMemory(bodies.get(n[1]).body, viewOf(bodies.get(n[1])), (seen ??= new Set()).add(n[1]))))))
-  const assigns = (b, x, view, seen = null) => some(b, n => n[0] === 'new' || n[0] === '?.()' || implicitEffect(n, view) || (MUTATE_OPS.has(n[0]) && n[1] === x)
+  const assigns = (b, x, view, seen = null) => some(b, n => n[0] === 'new' || implicitEffect(n, view) || (MUTATE_OPS.has(n[0]) && n[1] === x)
     || (n[0] === '()' && !pureMath(n[1]) && !pureSIMDCall(n) && (typeof n[1] !== 'string' || !bodies.has(n[1]) || (!seen?.has(n[1]) && assigns(bodies.get(n[1]).body, x, viewOf(bodies.get(n[1])), (seen ??= new Set()).add(n[1]))))))
   // `whole`: an expression that moves as it stands (a conditional lifted to a statement), in place of a call and its body
   const commutes = (call, eff, whole = null) => {
@@ -1019,12 +1019,12 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
       if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === 'bool' || n[0] === '=>') return
       if (MEMBER_READS.has(n[0])) eff.mem = true
       read(n[1])
-      if (n[0] !== '.' && n[0] !== '?.') for (let i = 2; i < n.length; i++) read(n[i])
+      if (n[0] !== '.') for (let i = 2; i < n.length; i++) read(n[i])
     }
     if (typeof lhs === 'string') { if (compound) eff.reads.add(lhs) }
     else if (Array.isArray(lhs) && MEMBER_READS.has(lhs[0])) {
       read(lhs[1])
-      if (lhs[0] !== '.' && lhs[0] !== '?.') for (let i = 2; i < lhs.length; i++) read(lhs[i])
+      if (lhs[0] !== '.') for (let i = 2; i < lhs.length; i++) read(lhs[i])
       if (compound) eff.mem = true
     }
     return eff
@@ -1085,14 +1085,6 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
       // collision (value === bump() comparing raw bits) was exactly this: the
       // temp's bigint kind erased to number, the C3 tag dispatch skipped.
       return tmp
-    }
-    // Of an optional chain nothing is lifted: the emitter evaluates its base once, and the
-    // keys and arguments past the link, those of a plain call that continues it among them
-    // (`o?.a.m(f(x))`), run only where the base is there.
-    if (hasOptionalChain(n)) {
-      const out = [n[0], ...n.slice(1).map(c => hExpr(c, pre, true, eff))]
-      if (n[0] === '?.()' || n[0] === '()' || implicitEffect(n)) eff.seen = true
-      return out
     }
     if (SHORT_CIRCUIT.has(n[0])) {
       if (!cond && n[0] !== '??' && n.length === (n[0] === '?:' ? 4 : 3) && n.slice(2).some(holdsLift) && moves(eff, e => commutes(null, e, n))) {
@@ -1509,7 +1501,7 @@ const inlineHot = (programFacts, ast) => {
         const body = candidates.get(callee).body
         if (nodeSize(body) > 48) return false
         seen.add(callee)
-        return !some(body, n => MUTATE_OPS.has(n[0]) || n[0] === 'new' || n[0] === '?.()' ||
+        return !some(body, n => MUTATE_OPS.has(n[0]) || n[0] === 'new' ||
           (n[0] === '()' && !pureMath(n[1]) && !pureSIMDCall(n) && !(typeof n[1] === 'string' && pureLeaf(n[1], seen))))
       }
       const inlinesAway = (callee) => candidates.has(callee) && (speedTier || sitesByCallee.get(callee)?.length === 1 || pureLeaf(callee) ||
@@ -1763,7 +1755,7 @@ const onlyCalledNotReferenced = (node, name, names) => {
     for (let i = 2; i < node.length; i++) if (!onlyCalledNotReferenced(node[i], name, names)) return false
     return true
   }
-  if (op === '.' || op === '?.') return onlyCalledNotReferenced(node[1], name, names)
+  if (op === '.') return onlyCalledNotReferenced(node[1], name, names)
   if (op === ':') return onlyCalledNotReferenced(node[2], name, names)
   for (let i = 1; i < node.length; i++) if (!onlyCalledNotReferenced(node[i], name, names)) return false
   return true
@@ -1859,7 +1851,7 @@ const callThroughRecords = (getBody, setBody) => {
         for (let j = 2; j < n.length; j++) if (!through(n[j])) return false
         return true
       }
-      if (n[0] === '.' || n[0] === '?.') return through(n[1])
+      if (n[0] === '.') return through(n[1])
       if (n[0] === ':') return through(n[2])
       for (let j = 1; j < n.length; j++) if (!through(n[j])) return false
       return true
@@ -2007,7 +1999,7 @@ const spliceLambdas = (getBody, setBody, func) => {
 const mentionCount = (n, name) => {
   if (n === name) return 1
   if (!Array.isArray(n) || n[0] === 'str') return 0
-  if (n[0] === '.' || n[0] === '?.') return mentionCount(n[1], name)
+  if (n[0] === '.') return mentionCount(n[1], name)
   if (n[0] === ':') return mentionCount(n[2], name)
   let c = 0
   for (let i = 1; i < n.length; i++) c += mentionCount(n[i], name)
@@ -2095,7 +2087,7 @@ const rewriteRestBody = (body, restName, restParams) => {
     if ((MUTATE_OPS.has(node[0]) || node[0] === 'delete') && Array.isArray(node[1]) &&
         (node[1][0] === '[]' || node[1][0] === '.') && names.has(node[1][1])) return { ok: false }
 
-    if ((node[0] === '.' || node[0] === '?.') && names.has(node[1])) {
+    if (node[0] === '.' && names.has(node[1])) {
       return node[2] === 'length' ? { ok: true, node: [, restParams.length], count: true } : { ok: false }
     }
 

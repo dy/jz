@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, hasOptionalChain, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue } from '../ast.js'
+import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -80,7 +80,7 @@ import {
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
   valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
   plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, logicalMask, selectKind, outsideKind, emptySpreadKind,
-  primArray, canonicalNumeric, PROTO_NAMES } from './kind.js'
+  primArray, keyKind, canonicalNumeric, FUNCTION_MEMBERS, PROTO_NAMES, TYPED_MEMBERS } from './kind.js'
 export { K, UNKNOWN, kind, tagOf, paramOf, isNullable, tagsOf, hasTag, orNull, join, valOf, valsOf, core } from './kind.js'
 
 /** The depth `flat(depth)` flattens to (ToIntegerOrInfinity, at least 0): 1 when
@@ -132,13 +132,6 @@ const IMPLICIT_CALLS = ['valueOf', 'toString', 'toLocaleString', 'toJSON', 'then
 // awaits and the protocol's helpers, answered at their calls)
 const CONVERSION_CALLS = new Set(['valueOf', 'toString', 'toLocaleString', 'toJSON', '@@toPrimitive'])
 const PRIMITIVE_METHODS = new Set([...STRING_METHODS, ...STRING_NUMBER_METHODS, ...STRING_BOOL_METHODS, 'split', 'at', 'charAt', 'match', 'matchAll', 'toString', 'valueOf', 'toLocaleString', 'toFixed', 'toPrecision', 'toExponential', 'toLocaleUpperCase', 'toLocaleLowerCase', 'isWellFormed', 'toWellFormed', 'constructor', 'length'])
-// The names a typed array (or a DataView, whose kind it shares) answers through
-// its prototypes: %TypedArray%.prototype's, DataView.prototype's and
-// Object.prototype's. Any other name is an own property of it, or undefined.
-const TYPED_MEMBERS = new Set(['at', 'copyWithin', 'entries', 'every', 'fill', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'reverse', 'set', 'slice', 'some', 'sort', 'subarray', 'toLocaleString', 'toReversed', 'toSorted', 'toString', 'values', 'with',
-  'buffer', 'byteLength', 'byteOffset', 'length', 'BYTES_PER_ELEMENT', 'constructor', '@@iterator', '@@toStringTag',
-  ...['Int8', 'Uint8', 'Int16', 'Uint16', 'Int32', 'Uint32', 'Float16', 'Float32', 'Float64', 'BigInt64', 'BigUint64'].flatMap(t => ['get' + t, 'set' + t]),
-  'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'valueOf', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 const RANGE_BINARY = new Set(['+', '-', '*', '/', '%'])
 const memberBefore = (a, b) => typeof a === typeof b ? a < b : typeof a === 'number'
 
@@ -197,9 +190,9 @@ const STRING_RESULTS = new Set(['slice', 'substring', 'trim', 'trimStart', 'trim
 // Receivers whose methods are the builtins' alone: no program code runs in them but what they are passed.
 const BUILTIN_RECEIVERS = new Set([K.STRING, K.NUMBER, K.BOOL, K.BIGINT, K.TYPED, K.MAP, K.SET, K.DATE, K.REGEX, K.BUFFER])
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
-const OPERAND_VALUE = new Set(['||', '&&', '??', '||=', '&&=', '??=', '?:'])
+const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, conversions = true, byCalls = true }) {
+function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -637,7 +630,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const raiseAllSlots = (sid, k) => { openSchema(sid); const a = slots(sid), props = schemas[sid]; for (let i = 0; i < a.length; i++) if (!isPrivate(props[i])) raiseSlot(sid, i, k) }
   /** What a reader of slot `i`'s key gets: the slot's value, or under a getter a literal
    *  defines (`{ get x() {…} }`, the slot `x__get`) what the getter answers, which runs for it. */
-  const keyRead = (sid, i) => { const p = schemas[sid][i]; return typeof p === 'string' && p.endsWith(ACCESSOR_GET) ? member('.', kind(K.OBJECT, sid), p.slice(0, -ACCESSOR_GET.length)) : slots(sid)[i] }
+  const keyRead = (sid, i) => { const p = schemas[sid][i]; return typeof p === 'string' && p.endsWith(ACCESSOR_GET) ? member(kind(K.OBJECT, sid), p.slice(0, -ACCESSOR_GET.length)) : slots(sid)[i] }
   /** The join of what a computed key can read of a shape: every key but the private names. */
   const keyedSlots = (sid) => { let k = K.NONE; const props = schemas[sid]; for (let i = 0; i < props.length; i++) if (!isPrivate(props[i])) k = merge(k, keyRead(sid, i)); return k }
   const poisonSchema = (sid) => raiseAllSlots(sid, ANY)
@@ -731,8 +724,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const receiverScopes = new Set(), receivers = new Map()
   const closureDefaults = []         // closure id → { name: default expression } or null
   // A closure is keyed by its `=>` node, and by its body: emission may hand
-  // the query a rebuilt `=>` wrapper around the same body (a call rebuilt by
-  // an optional chain, a method's staged receiver).
+  // the query a rebuilt `=>` wrapper around the same body (a method's staged
+  // receiver).
   const closuresByBody = new Map()   // body node → closure id
   const closureId = (node) => {
     let id = closures.get(node)
@@ -929,7 +922,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const missingReads = new Map()   // read node → the stamp of its last walk through a receiver held only missing
   let missingCount = 0, missingFrom = 0
   const throwing = new Map()        // statement node → 2·round + whether every walk of that round threw
-  const noteMissing = (n, recv, cop) => { if (cop !== '?.' && (recv & TAGS) !== 0 && (recv & TAGS & ~NULL_BITS) === 0) missingReads.set(n, ++missingCount) }
+  const noteMissing = (n, recv) => { if ((recv & TAGS) !== 0 && (recv & TAGS & ~NULL_BITS) === 0) missingReads.set(n, ++missingCount) }
   const missingSince = (n) => (missingReads.get(n) ?? 0) > missingFrom
   const noteThrowing = (st, throws) => {
     const at = throwing.get(st)
@@ -1591,12 +1584,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (may || !Array.isArray(m)) return
       const op = m[0]
       if (op === '=>') return
-      if ((op === '()' || op === '?.()' || op === 'new') && !mathCall(m) && !builtinCall(m) && !freshStorage(m)) { may = true; return }
+      if ((op === '()' || op === 'new') && !mathCall(m) && !builtinCall(m) && !freshStorage(m)) { may = true; return }
       if (op === 'delete') { may = true; return }
       if (MUTATE_OPS.has(op)) {
         const t = m[1]
         if (typeof t === 'string' && ([...lengthAliases.values()].includes(t) || [...leastAliases.values()].some(l => l.includes(t)))) { may = true; return }
-        if (Array.isArray(t) && (t[0] === '.' || t[0] === '?.') && t[2] === 'length') { may = true; return }
+        if (Array.isArray(t) && t[0] === '.' && t[2] === 'length') { may = true; return }
         if (Array.isArray(t) && t[0] === '[]' && literalKeyOf(t[2]) === null && !numberKey(t[2]) && !(Array.isArray(t[2]) && t[2][0] == null && typeof t[2][1] === 'number')) { may = true; return }
       }
       for (let i = 1; i < m.length; i++) walk(m[i])
@@ -1988,7 +1981,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // What a closure holds under a name no store spells (`fn[k] = v`; a deleted
   // property's absence): every name of it may read it.
   const closureWild = new Map()    // closure id → kind
-  const FUNCTION_PROTO = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
   const closureOwn = (recv) => tagOf(recv) === K.CLOSURE && paramOf(recv) !== UNKNOWN && !membersOf(paramOf(recv)).some(id => escaped.has(id))
   const raiseClosureProp = (id, prop, k) => {
     if (escaped.has(id)) escape(k)
@@ -2328,9 +2320,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!host) internalIncoming[key] = merge(internalIncoming[key] ?? K.NONE, k, true)
   }
   // A passive parameter is only tested, compared by identity or asked its
-  // typeof, including data fields used in those positions. No reference
-  // escapes or invokes user code, so a join need not lose its shapes. Other
-  // uses, reassignments, defaults and shadowing keep the parameter ordinary.
+  // typeof, including data fields used in those positions, read at once or
+  // through a local that is itself passive (`x?.a?.b` holds `x.a` in one). No
+  // reference escapes or invokes user code, so a join need not lose its shapes.
+  // Other uses, reassignments, defaults and shadowing keep the parameter ordinary.
   const passiveMemo = new Map()   // scope → Set<param name>
   const passiveParamsOf = (scope, names, defaults) => {
     let set = passiveMemo.get(scope)
@@ -2344,23 +2337,29 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const body = typeof scope === 'string' ? funcByName.get(scope)?.body : closureBodies[scope]
     if (body == null || !names.length) return set
     // Publish only after the walk. Recursive calls see the empty placeholder.
-    const candidates = new Set()
+    const candidates = new Set(), used = new Set(), locals = []   // `used`: the names some use is no passive one of
     for (const name of names) if (name != null && !defaults?.[name]) candidates.add(name)
+    let left = candidates.size
+    const use = (name) => { if (!used.has(name)) { used.add(name); if (candidates.has(name)) left-- } }
     const walk = (n, passive) => {
-      if (!candidates.size) return
-      if (typeof n === 'string') { if (!passive) candidates.delete(n); return }
+      if (!left) return
+      if (typeof n === 'string') { if (!passive) use(n); return }
       if (!Array.isArray(n)) return
       const op = n[0]
       if (op == null || op === 'str' || op === 'bool' || op === 'nan' || op === 'bigint' || op === '//') return
       switch (op) {
         case '!': case 'typeof': case 'void': walk(n[1], true); return
+        case '(': walk(n[1], passive); return
+        case ',': for (let i = 1; i < n.length; i++) walk(n[i], passive || i < n.length - 1); return
         case '===': case '!==': walk(n[1], true); walk(n[2], true); return
+        // (a comparison with null converts nothing; any other may run a `valueOf`)
+        case '==': case '!=': { const nil = literalNullish(n[1]) === true || literalNullish(n[2]) === true; walk(n[1], nil); walk(n[2], nil); return }
         case '&&': case '||': case '??': walk(n[1], passive); walk(n[2], passive); return
         case '?': case '?:': walk(n[1], true); walk(n[2], passive); walk(n[3], passive); return
         case 'if': walk(n[1], true); walk(n[2], false); walk(n[3], false); return
         case 'while': walk(n[1], true); walk(n[2], false); return
         case 'for': walk(n[1], false); walk(n[2], true); walk(n[3], false); walk(n[4], false); return
-        case '.': case '?.': {
+        case '.': {
           const prop = n[2]
           const data = dataProperty(prop)
           walk(n[1], passive && data)
@@ -2380,12 +2379,16 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           }
           return
         }
-        case '=>': for (const p of paramNames(n[1])) candidates.delete(p); walk(n[2], false); return
+        case '=>': for (const p of paramNames(n[1])) use(p); walk(n[2], false); return
         case 'let': case 'const':
-          for (let i = 1; i < n.length; i++) { const d = n[i]; if (typeof d === 'string') candidates.delete(d); else if (Array.isArray(d) && d[0] === '=') candidates.delete(d[1]); if (Array.isArray(d) && d[0] === '=') walk(d[2], false); else walk(d, false) }
+          for (let i = 1; i < n.length; i++) {
+            const d = n[i]
+            if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' && !candidates.has(d[1])) { locals.push(d); walk(d[2], true) }
+            else walk(d, false)
+          }
           return
         case '{}':
-          if (isLiteral(n)) { for (let i = 1; i < n.length; i++) { const p = n[i]; if (typeof p === 'string') { candidates.delete(p) } else if (p[0] === ':') walk(p[2], false); else walk(p, false) } return }
+          if (isLiteral(n)) { for (let i = 1; i < n.length; i++) { const p = n[i]; walk(Array.isArray(p) && p[0] === ':' ? p[2] : p, false) } return }
           for (let i = 1; i < n.length; i++) walk(n[i], false)
           return
         case '++': case '--': walk(n[1], false); return
@@ -2394,7 +2397,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (defaults) for (const key in defaults) walk(defaults[key], false)
     walk(body, false)
-    for (const name of candidates) set.add(name)
+    // a local with another use hands it on to what its declaration reads
+    for (let from = -1; from !== used.size;) { from = used.size; for (const d of locals) if (used.has(d[1])) walk(d[2], false) }
+    for (const name of candidates) if (!used.has(name)) set.add(name)
     return set
   }
   // A call's argument kinds live on one stack, a frame per call: `base` is
@@ -2637,7 +2642,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const f = iterFacts(sid)
     if (f === undefined) return ANY
     let e = merge(f.elem, tagOf(f.src) === K.NONE ? K.NONE : iterElemOf(f.src))
-    if (knownClosure(f.next)) e = merge(e, core(member('.', closureResult(paramOf(f.next)), 'value')))
+    if (knownClosure(f.next)) e = merge(e, core(member(closureResult(paramOf(f.next)), 'value')))
     else if (tagOf(f.next) !== K.NONE) e = ANY
     return e
   }
@@ -2669,14 +2674,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   /** An object's iterator: its `@@iterator` member's result where the member is present, itself where absent. */
   const unwrapped = (one, base) => {
-    const m = member('.', one, '@@iterator')
+    const m = member(one, '@@iterator')
     if (m === K.NONE) return K.NONE   // no kind yet: a round before the member's binder ran
     if (tagOf(core(m)) === K.NONE) return one
     const it = method(one, '@@iterator', base, 0, null)
     return isNullable(m) ? merge(it, one) : it
   }
   /** The `next` member of an iterator candidate: NONE where absent, nullable where uncertain. */
-  const nextOf = (w) => tagOf(w) === K.NONE ? K.NONE : member('.', w, 'next')
+  const nextOf = (w) => tagOf(w) === K.NONE ? K.NONE : member(w, 'next')
   const iterMk = (node, base, n) => {
     const r = iterSite(node, K.NONE, K.NONE, n > 0 ? ks[base] : K.NONE, n > 1 ? ks[base + 1] : K.NONE, n > 2 ? ks[base + 2] : K.NONE)
     if (node) siteResults.set(node, r)
@@ -2700,7 +2705,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // view, and an array-like by its length.
   const drainedOf = (node, w, base) => {
     const out = arrayOf(node, K.NONE)
-    raiseElem(out, iterFacts(sidOf(w)) ? iterElem(sidOf(w)) : member('.', method(w, 'next', base, 0, null), 'value'))
+    raiseElem(out, iterFacts(sidOf(w)) ? iterElem(sidOf(w)) : member(method(w, 'next', base, 0, null), 'value'))
     return out
   }
   const iterDrain = (node, base, n, copy) => {
@@ -3032,7 +3037,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const target = ks[base], key = ks[base + 1], d = ks[base + 2]
         if (tagOf(d) === K.NONE) return target
         // (what the descriptor holds under `value`, a null or an undefined among it: the store puts it there)
-        const v = tagOf(d) === K.OBJECT && paramOf(d) !== UNKNOWN ? member('.', d, 'value') : ANY
+        const v = tagOf(d) === K.OBJECT && paramOf(d) !== UNKNOWN ? member(d, 'value') : ANY
         const kn = args(node[2])[1], k = Array.isArray(kn) && (kn[0] === 'str' || kn[0] == null) && typeof kn[1] === 'string' ? kn[1] : null
         // (a literal key: a store under its name through the target, as `target.k = v` is; any
         // other key: a store under it, as `target[key] = v` is)
@@ -3083,7 +3088,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // A length store extends an array with holes (`a.length = n`: the new slots read undefined).
     else if (t === K.ARRAY) { if (prop === 'length') { openLen(recv, 'its length is stored to'); raiseHole(recv) } else if (paramOf(recv) !== UNKNOWN) { if (isArrayIndexKey(prop)) storeAt(recv, prop); raiseProp(recv, prop, v) } else escape(v) }
     else if (t === K.HASH) { if (paramOf(recv) !== UNKNOWN) raiseProp(recv, prop, v); else escape(v) }
-    else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) closureStore(recv, prop, v)
+    else if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) closureStore(recv, prop, v)
     else if (builtinReceiverTag(t)) escape(v)
     else if (t !== K.STRING) { if (unknownReceiver(recv)) { const b = sp; pushK(v); callCandidates(recv, setterOf(prop), b, 1); sp = b } poisonProp(prop, v); ownStored(prop); escape(v) }
   }
@@ -3266,6 +3271,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const k = testKind(n[1])
     if (typeof k !== 'number') return k
     const recv = core(k)
+    // (a builtin's method every kind the receiver may be has, under no own property of the name: a function)
+    if (hasMethod(recv, n[2]) && ((builtinOwnProps.get(n[2]) ?? 0) & recv & TAGS) === 0) return bitOf(K.CLOSURE)
     if (tagOf(recv) !== K.OBJECT || paramOf(recv) === UNKNOWN) return undefined
     let tags = 0
     for (const sid of shapesOf(paramOf(recv))) {
@@ -3310,6 +3317,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (a === 'pending' || b === 'pending') return 'pending'
       return a === !stop && b === !stop ? !stop : undefined
     }
+    if (op === '?:') { const t = decided(c[1]); return typeof t === 'boolean' ? decided(c[t ? 2 : 3]) : t }
     if (op === 'instanceof' && typeof c[1] === 'string' && typeof c[2] === 'string') return instanceTest(c[1], c[2])
     // `__ptr_is(x, EXTERNAL)` (a constructor a binding holds, jzify `new`):
     // false where every value of x is the program's, a kind the summary bounds
@@ -3326,7 +3334,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // `x.p` of a value that is a number, a boolean or a BigInt (a missing one
     // throws) is undefined: false, so `if (x.isVector3)` given a number walks
     // its else arm alone (the clone narrow/specialize.js gives the method).
-    if ((op === '.' || op === '?.') && typeof c[1] === 'string' && typeof c[2] === 'string') {
+    if (op === '.' && typeof c[1] === 'string' && typeof c[2] === 'string') {
       const key = keyOf(c[1])
       if (key === null) return undefined
       const k = kinds[key]
@@ -3403,23 +3411,22 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const truthyTest = (name) => { const k = testKind(name); return typeof k !== 'number' ? k : truthyTags(k & TAGS) }
   // a name's field as a test, by its slots (fieldTags)
   const truthyField = (n) => { const k = fieldTags(n); return typeof k !== 'number' ? k : truthyTags(k) }
-  // Whether the right operand of `&&`, `||` or `??` (and the store of `&&=`,
-  // `||=`, `??=`) runs, where the left is a name whose kind decides its test:
-  // a parameter every call passes an object (`states ??= coefs.map(make)`,
-  // `opts || {}`) never runs it. True where it runs on every walk.
+  // Whether the right operand of `&&`, `||` or `??` runs, where the left is a
+  // name whose kind decides its test: a parameter every call passes an object
+  // (`states ??= coefs.map(make)`, `opts || {}`) never runs it. True where it
+  // runs on every walk.
   // A field decides as a name does (`params._glide ??= new Float64Array(1)`
   // where every object `params` holds is made with the array: fieldTags; and a
   // literal, `true || x`, by itself).
   const rightRuns = (op, left) => {
-    if (op === '??' || op === '??=') return literalNullish(left) ?? nullishName(left)
+    if (op === '??') return literalNullish(left) ?? nullishName(left)
     const t = (Array.isArray(left) ? literalTruthiness(left) : null) ?? (typeof left === 'string' ? truthyTest(left) : truthyField(left))
-    return typeof t === 'boolean' ? (op === '&&' || op === '&&=') === t : t
+    return typeof t === 'boolean' ? (op === '&&') === t : t
   }
   // What each test decided on every walk: its truth where all agree, null
   // where one leaves it open (the plan drops what a decided test never runs,
   // plan/fold-kind-tests.js). An `if` and a `?:` keep the truth of their
-  // test; a logical operator and a logical assignment whether their right
-  // operand runs; an optional member (`x?.p`) whether its receiver is nullish.
+  // test; a logical operator whether its right operand runs.
   const decisions = new Map()
   const decide = (n, truth) => {
     if (truth === 'pending') return   // no call has bound the test's parameter yet: a later round decides
@@ -3433,10 +3440,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const typeofTest = (name, t) => {
     const may = TYPEOF_TAGS[t]
     if (may === undefined) return undefined
-    const key = keyOf(name)
-    if (key === null) return undefined
-    const k = kinds[key]
-    if (k == null || tagOf(k) === K.NONE) return paramKeys.has(key) ? 'pending' : undefined
+    let k
+    if (typeof name === 'string') {
+      const key = keyOf(name)
+      if (key === null) return undefined
+      k = kinds[key]
+      if (k == null || tagOf(k) === K.NONE) return paramKeys.has(key) ? 'pending' : undefined
+    } else if (typeof (k = fieldTags(name)) !== 'number') return k
     const tags = k & TAGS, sure = t === 'object' || t === 'undefined' ? may & ~bitOf(K.NULLISH) : may
     return (tags & may) === 0 ? false : (tags & ~sure) === 0 ? true : undefined
   }
@@ -3506,14 +3516,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return v == null || v === VAL.OBJECT || v === VAL.HASH || v === VAL.CLOSURE
       ? ANY : kindOfValue(methodValType(name, null, v, null))
   }
-  const optionalResult = (op, recv, result) => {
-    if (op !== '?.' || !hasTag(recv, K.NULLISH) && !hasTag(recv, K.ABSENT)) return result
-    return tagOf(core(recv)) === K.NONE ? NULLISH : join(result, NULLISH)
-  }
-  // The access that continues an optional chain (`a?.b.c`, `a?.b[i]`, `a?.b()`)
-  // short-circuits with it: where the optional's receiver may be nullish the
-  // whole chain answers undefined, as the optional access itself does.
-  const chainOp = (op, recv) => op === '?.' || hasOptionalChain(recv) ? '?.' : op
   /** `callee(k0, k1, k2, k3)` in a frame of its own. */
   const call4 = (param, k0, k1, k2, k3) => {
     const b = sp
@@ -3736,8 +3738,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // own name, a field's name for a read of it (`t.record`), undefined for any other. Null where
   // none reads it, where the receiver is no plain name, or where the name may be assigned while the
   // arguments run (by one of them, or by a call): the object an argument reads is then no longer
-  // the one the callee was read from. (A plain call's: an optional call is emitted through the
-  // general form, which reads no closure's own parameters.)
+  // the one the callee was read from.
   const receiverArgs = (node, n) => {
     if (!node || node[0] !== '()' || typeof node[1][1] !== 'string') return null
     const name = node[1][1], key = keyOf(name)
@@ -3774,7 +3775,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (t === K.NONE) return K.NONE
     // A member call on a nullish receiver throws before the callee runs: the
-    // arguments reach no code (the optional form answers undefined outside).
+    // arguments reach no code.
     if (t === K.NULLISH || t === K.ABSENT) return K.NONE
     // An Object.prototype method on a dictionary, a mixed value or an object
     // of unknown shape sees its arguments and retains nothing.
@@ -3787,14 +3788,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // member read reads it: the closures the shapes hold under the name join into one set, the
     // family a query names the call by (query.js calleeOf joins the pairs the solve joined).
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN && paramOf(recv) >= SET_BASE) {
-      member('.', recv, name)
+      member(recv, name)
       // What the call hands of the receiver itself is each shape's own: its closure takes that
       // shape and that shape's field (`t.fn(t, t.record)`), not those of every shape together.
       const own = receiverArgs(node, n)
       let r = K.NONE
       for (const sid of shapesOf(paramOf(recv))) {
         const one = kind(K.OBJECT, sid)
-        if (own) for (let j = 0; j < n; j++) if (own[j] !== undefined) ks[base + j] = own[j] === null ? one : member('.', one, own[j])
+        if (own) for (let j = 0; j < n; j++) if (own[j] !== undefined) ks[base + j] = own[j] === null ? one : member(one, own[j])
         r = merge(r, method(one, name, base, n, node))
       }
       return r
@@ -3819,7 +3820,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // `f.m(…)` on a function's own property (a class's statics, a parser's
     // table: closureProps): the closure it holds is called; a property of
     // another kind, or none, is a call of a non-function.
-    if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(name)) {
+    if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(name)) {
       const fk = core(closureRead(recv, name))
       if (knownClosure(fk)) return callClosure(paramOf(fk), base, n, node, recv)
       if (tagOf(fk) === K.NONE) return K.NONE
@@ -3845,7 +3846,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // promise's value beside the numbers other promises settle with) calls the
     // closure its shapes hold under the name, as a read of it answers (`member`).
     if (dictOrObject(recv)) {
-      const fk = member('.', recv, name)
+      const fk = member(recv, name)
       if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) return methodBeside(merge(candidates, callClosure(paramOf(fk), base, n, node, recv)), recv, name, base, n, node)
       // A typed array's member (`fill`, `subarray`) beside shapes that hold none
       // of the name: called on one of the shapes it throws.
@@ -3870,7 +3871,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const sid = paramOf(recv), i = schemas[sid].indexOf(name)
       if (iterFacts(sid)) return iterMethod(node, sid, name, base, n)
       if (i >= 0 || schemas[sid].includes(getterOf(name))) {
-        const fk = i >= 0 ? slots(sid)[i] : member('.', recv, name)
+        const fk = i >= 0 ? slots(sid)[i] : member(recv, name)
         const inherited = deletable.has(sid) && OBJECT_PROTO_METHODS.has(name) ? objectProtoResult(recv, name) : K.NONE
         if (tagOf(fk) === K.CLOSURE && paramOf(fk) !== UNKNOWN) return merge(inherited, callClosure(paramOf(fk), base, n, node, recv))
         // a slot holding nothing yet, or only nullish, is a call that throws
@@ -4137,7 +4138,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // Flat key/kind pairs keep the complete value snapshot without allocating
     // a tuple and a flatMap wrapper for every field on every solver round.
     const entries = [], view = viewOf(sid)
-    if (view) { for (const e of view) if (!isBrand(e.key)) entries.push(e.key, e.kind === ENUM_DATA ? slots(sid)[e.slot] : member('.', kind(K.OBJECT, sid), e.key)) }
+    if (view) { for (const e of view) if (!isBrand(e.key)) entries.push(e.key, e.kind === ENUM_DATA ? slots(sid)[e.slot] : member(kind(K.OBJECT, sid), e.key)) }
     else for (let j = 0; j < schemas[sid].length; j++) { const key = schemas[sid][j]; if (!isBrand(key)) entries.push(key, slots(sid)[j]) }
     return entries
   }
@@ -4377,7 +4378,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const c = cell(paramOf(recv))
     let k = orAbsent(hashPropOf(recv, prop))
     if (cellLostObject.has(c)) k = merge(k, lostObjectRead(prop))
-    for (const sid of shapesInCell(c)) k = merge(k, member('.', kind(K.OBJECT, sid), prop))
+    for (const sid of shapesInCell(c)) k = merge(k, member(kind(K.OBJECT, sid), prop))
     return k
   }
   // A typed array's member of a name, its element kind unknown (a mixed
@@ -4385,26 +4386,26 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // array reads it; any other is an own property, which the typed property
   // cells hold, or undefined.
   const typedMember = (prop) => TYPED_MEMBERS.has(prop) || isArrayIndexKey(prop) || canonicalNumeric(prop)
-    ? member('.', kind(K.TYPED), prop) : orAbsent(typedPropsOf(kind(K.TYPED)))
-  const member = (op, recv, prop) => {
+    ? member(kind(K.TYPED), prop) : orAbsent(typedPropsOf(kind(K.TYPED)))
+  const member = (recv, prop) => {
     const t = tagOf(recv)
-    // A read through a nullish receiver throws (the optional form answers undefined).
-    if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return optionalResult(op, recv, K.NONE)
+    // A read through a nullish receiver throws.
+    if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN && paramOf(recv) >= SET_BASE) {
       let r = K.NONE
-      for (const sid of shapesOf(paramOf(recv))) r = merge(r, member('.', kind(K.OBJECT, sid), prop))
-      return optionalResult(op, recv, r)
+      for (const sid of shapesOf(paramOf(recv))) r = merge(r, member(kind(K.OBJECT, sid), prop))
+      return r
     }
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) {
-      if (iterFacts(paramOf(recv))) return optionalResult(op, recv, ITER_RECORD_KEYS.includes(prop) ? kind(K.CLOSURE) : NULLISH)
+      if (iterFacts(paramOf(recv))) return ITER_RECORD_KEYS.includes(prop) ? kind(K.CLOSURE) : NULLISH
       const i = schemas[paramOf(recv)].indexOf(prop)
       // a slot under a member's name reads as its value, or as the member bound where it holds none
       const shadowed = i >= 0 ? classMember(recv, prop) : null
-      if (shadowed) return optionalResult(op, recv, shadowedBy(slots(paramOf(recv))[i], callWith(binderOf(shadowed), core(recv))))
+      if (shadowed) return shadowedBy(slots(paramOf(recv))[i], callWith(binderOf(shadowed), core(recv)))
       if (i >= 0) {
         // (a slot under a getter's name: what the instance holds there, or what the class's getter answers where it holds nothing)
         const own = mixedReadIn(mixedSlots.get(paramOf(recv)) ?? NO_MIX, i, slots(paramOf(recv))[i]), got = classMember(recv, getterOf(prop))
-        return optionalResult(op, recv, got ? merge(own, callWith(got, core(recv))) : own)
+        return got ? merge(own, callWith(got, core(recv))) : own
       }
       const gi = schemas[paramOf(recv)].indexOf(getterOf(prop))
       if (gi >= 0) {
@@ -4412,14 +4413,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const value = knownClosure(g) ? callClosure(paramOf(g), sp, 0, null, recv) : tagOf(g) === K.NONE ? K.NONE : ANY
         // Deletion may expose a later data property. Still reach the getter
         // and its returned closures on paths where the accessor survives.
-        if (deletable.has(paramOf(recv))) { escape(value); return optionalResult(op, recv, ANY) }
-        return optionalResult(op, recv, value)
+        if (deletable.has(paramOf(recv))) { escape(value); return ANY }
+        return value
       }
       // a class's getter, or a method read as a value: bound by its binder
       const getter = classMember(recv, getterOf(prop))
-      if (getter) return optionalResult(op, recv, memberResult(recv, prop, callWith(getter, core(recv))))
+      if (getter) return memberResult(recv, prop, callWith(getter, core(recv)))
       const fn = classMember(recv, prop)
-      if (fn) return optionalResult(op, recv, memberResult(recv, prop, callWith(binderOf(fn), core(recv))))
+      if (fn) return memberResult(recv, prop, callWith(binderOf(fn), core(recv)))
       // A shape the summary follows holds outside its slots only what was
       // stored beside them through this shape: a receiver of unknown shape is
       // an instance of a lost shape or a foreign object, never of this one. A
@@ -4428,8 +4429,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // and under any name what code the summary cannot see put there (an
       // `Object.assign` from a host value: `sideWild`, escapeObject).
       const side = merge(NULLISH, mixedReadIn(mixedSides.get(paramOf(recv)) ?? NO_MIX, prop, sideOf(paramOf(recv), prop)))
-      if (!lostSchema(paramOf(recv))) return optionalResult(op, recv, side)
-      return optionalResult(op, recv, memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values))
+      if (!lostSchema(paramOf(recv))) return side
+      return memberMayBeOwn(prop) ? ANY : merge(side, canonicalNumeric(prop) ? wildStore.indexed : wildStore.values)
     }
     if (unknownReceiver(recv)) {
       callCandidates(recv, getterOf(prop), 0, 0)
@@ -4438,34 +4439,34 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     if (dictOrObject(recv)) {
       let k = mixedMember(recv, prop)
-      for (const tag of PRIMITIVE_TAGS) if (hasTag(recv, tag)) k = merge(k, member('.', kind(tag), prop))
+      for (const tag of PRIMITIVE_TAGS) if (hasTag(recv, tag)) k = merge(k, member(kind(tag), prop))
       if (hasTag(recv, K.TYPED)) k = merge(k, typedMember(prop))
-      return optionalResult(op, recv, k)
+      return k
     }
     if (primArray(recv)) {
-      let k = member('.', arrayPart(recv), prop)
-      for (const tag of PRIMITIVE_TAGS) if (hasTag(recv, tag)) k = merge(k, member('.', kind(tag), prop))
-      return optionalResult(op, recv, k)
+      let k = member(arrayPart(recv), prop)
+      for (const tag of PRIMITIVE_TAGS) if (hasTag(recv, tag)) k = merge(k, member(kind(tag), prop))
+      return k
     }
-    if (t === K.OBJECT) return optionalResult(op, recv, lostObjectRead(prop))
+    if (t === K.OBJECT) return lostObjectRead(prop)
     // A value of several kinds may be an object of a shape the join lost: a
     // lost shape's value of the name read through it leaves the summary.
     if (t === K.ANY && hasTag(recv, K.OBJECT)) escapeLostReads(prop)
-    if (t === K.HASH) return optionalResult(op, recv, orAbsent(hashPropOf(recv, prop)))
-    if (isCount(prop, recv)) return optionalResult(op, recv, NUMBER)
-    if (prop === 'buffer' && t === K.TYPED) return optionalResult(op, recv, kind(K.BUFFER))
-    if (t === K.ARRAY && paramOf(recv) !== UNKNOWN && !ARRAY_METHODS.has(prop)) return optionalResult(op, recv, orAbsent(propOf(recv, prop)))
+    if (t === K.HASH) return orAbsent(hashPropOf(recv, prop))
+    if (isCount(prop, recv)) return NUMBER
+    if (prop === 'buffer' && t === K.TYPED) return kind(K.BUFFER)
+    if (t === K.ARRAY && paramOf(recv) !== UNKNOWN && !ARRAY_METHODS.has(prop)) return orAbsent(propOf(recv, prop))
     // A primitive holds no own property: a name outside its prototype reads undefined.
-    if ((t === K.STRING || t === K.NUMBER || t === K.BOOL || t === K.BIGINT) && !PRIMITIVE_METHODS.has(prop)) return optionalResult(op, recv, NULLISH)
-    if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_PROTO.has(prop)) return optionalResult(op, recv, closureRead(recv, prop))
+    if ((t === K.STRING || t === K.NUMBER || t === K.BOOL || t === K.BIGINT) && !PRIMITIVE_METHODS.has(prop)) return NULLISH
+    if (t === K.CLOSURE && closureOwn(recv) && !FUNCTION_MEMBERS.has(prop)) return closureRead(recv, prop)
     // A function's `call`, `apply` and `bind` are Function.prototype's
     // (module/function.js protoMember): functions, a call of which with this
     // function as its receiver calls it with arguments the summary does not follow.
     if (t === K.CLOSURE && (prop === 'call' || prop === 'apply' || prop === 'bind') && !memberMayBeOwn(prop)) {
       if (paramOf(recv) !== UNKNOWN) for (const id of membersOf(paramOf(recv))) escapeId(id)
-      return optionalResult(op, recv, kind(K.CLOSURE))
+      return kind(K.CLOSURE)
     }
-    return optionalResult(op, recv, ANY)
+    return ANY
   }
   // The joined kind of a mixed binding, read where its value is retained:
   // the arrays it mixes escape (a store through the join reaches them). A
@@ -4504,13 +4505,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!sameCands(post.get(key))) post.set(key, cands.length === 1 ? cands[0] : cands.slice())
   }
   const mixedRead = (key, k) => mixedReadIn(mixed, key, k)
-  /** The element `n` (`recv[idx]`) reads of a receiver of kind `recv`, `cop` the access it continues. */
-  const elementOf = (n, recv, cop) => {
+  /** The element `n` (`recv[idx]`) reads of a receiver of kind `recv`. */
+  const elementOf = (n, recv) => {
     const idx = n[2], t = tagOf(recv)
-    if (literalKeyOf(idx) !== null) return member(cop === '?.' ? '?.' : '.', recv, literalKeyOf(idx))
+    if (literalKeyOf(idx) !== null) return member(recv, literalKeyOf(idx))
     // `o[1]` on an object is the property "1"
-    if (t === K.OBJECT && numberName(idx) !== null) return member('.', recv, numberName(idx))
-    const ik = keyExpr(idx, cop)
+    if (t === K.OBJECT && numberName(idx) !== null) return member(recv, numberName(idx))
+    const ik = expr(idx)
     if (t === K.NONE || t === K.NULLISH || t === K.ABSENT) return K.NONE
     if (primArray(recv)) {
       let k = orAbsent(entryOf(arrayPart(recv), ik))
@@ -4575,11 +4576,9 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const selectedExpr = (n, mask) => {
     const op = Array.isArray(n) ? n[0] : null
     const logical = logicalMask(op)
-    // `x?.p` of a name its kind decides: whether the access short-circuits
-    if (op === '?.' && typeof n[1] === 'string') decide(n, nullishName(n[1]))
     // Testing a data field uses no value from it. Visit receiver effects, but
     // do not join unrelated layouts' same-named fields into an escaping value.
-    if (mask === 0 && (op === '.' || op === '?.' || op === '[]')) {
+    if (mask === 0 && (op === '.' || op === '[]')) {
       const key = n[2], prop = op !== '[]' ? key
         : Array.isArray(key) && (key[0] == null || key[0] === 'str') ? key[1] : null
       if (dataProperty(prop)) { selectedExpr(n[1], 0); return K.NONE }
@@ -4621,6 +4620,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === 'bigint') return BIGINT
     if (op === '//') return kind(K.REGEX)
     if (op === '`' || op === 'strcat') { for (let i = 1; i < n.length; i++) expr(n[i]); return STRING }
+    if (op === '__key') { const k = expr(n[1]); expr(n[2]); return keyKind(k) }   // a key converted once (prepare/conditionals.js)
     if (op === '=>') { loopAssigns(n); for (const name of assignedIn(n)) { const key = keyOf(name); if (key !== null) closureAssigned.add(key) } const id = closureId(n); if (id >= UNKNOWN) { escapeId(id); return kind(K.CLOSURE) } return kind(K.CLOSURE, id) }  // a closure assigning a parameter may run any time after this
     if (op === '{}') { const sid = literalSid(n); return sid === DYNAMIC_LITERAL ? dynamicLiteral(n) : staticLiteral(n, sid) }
     if (op === '[') {
@@ -4636,23 +4636,22 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       return arr
     }
-    if (op === '.' || op === '?.') {
-      const prop = n[2], cop = chainOp(op, n[1])
+    if (op === '.') {
+      const prop = n[2]
       // a read through a binding that mixes a primitive with arrays reads each
       // array's member and the primitive's; the join itself retains nothing
       const mixedArrays = typeof n[1] === 'string' && mixed.size && typeof prop === 'string' ? mixed.get(keyOf(n[1])) : undefined
       if (mixedArrays) {
         testing++; const r = receiver(n[1]); testing--
-        let k = member(cop, refine(r, PRIMITIVE_BITS | UNKNOWN), prop)
-        for (const a of mixedArrays) k = merge(k, member(cop, a, prop))
-        return optionalResult(cop, r, k)
+        let k = member(refine(r, PRIMITIVE_BITS | UNKNOWN), prop)
+        for (const a of mixedArrays) k = merge(k, member(a, prop))
+        return k
       }
       const recv = receiver(n[1])
-      if (typeof prop === 'string') noteMissing(n, recv, cop)
-      if (cop === '?.' && tagOf(core(recv)) === K.NONE) return NULLISH
-      if (typeof prop !== 'string') { keyExpr(prop, cop); return optionalResult(cop, recv, tagOf(recv) === K.NONE ? K.NONE : ANY) }
+      if (typeof prop !== 'string') { expr(prop); return tagOf(recv) === K.NONE ? K.NONE : ANY }
+      noteMissing(n, recv)
       const outerMember = memberNode; memberNode = n
-      const k = member(cop, recv, prop), pk = op === '.' && pathDepth ? pathKey(n) : null, pmask = pk === null ? undefined : refined.get(pk)
+      const k = member(recv, prop), pk = pathDepth ? pathKey(n) : null, pmask = pk === null ? undefined : refined.get(pk)
       memberNode = outerMember
       return pmask === undefined ? k : refine(k, pmask)
     }
@@ -4663,50 +4662,39 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const mixedArrays = typeof n[1] === 'string' && mixed.size ? mixed.get(keyOf(n[1])) : undefined
       if (mixedArrays && literalKeyOf(n[2]) === null) {
         testing++; const recv = receiver(n[1]); testing--
-        const ik = keyExpr(n[2], chainOp(op, n[1]))
+        const ik = expr(n[2])
         let k = hasTag(recv, K.STRING) ? join(STRING, ABSENT) : ABSENT
         for (const a of mixedArrays) k = merge(k, orAbsent(entryOf(a, ik)))
-        return optionalResult(chainOp(op, n[1]), recv, k)
+        return k
       }
-      const recv = receiver(n[1]), cop = chainOp(op, n[1])
-      if (n.length === 3) noteMissing(n, recv, cop)
-      return optionalResult(cop, recv, elementOf(n, recv, cop))
+      const recv = receiver(n[1])
+      if (n.length === 3) noteMissing(n, recv)
+      return elementOf(n, recv)
     }
-    // `o?.[k]`: its key runs only past a receiver that is not nullish
-    if (op === '?.[]' && n.length === 3) { expr(n[1]); keyExpr(n[2], '?.'); return ANY }
     if (op === '(') return expr(n[1])
-    if (op === '()' || op === '?.()') {
-      if (n.length === 2 && op === '()') return expr(n[1])  // a grouping `(e)`: a call always carries its argument slot
+    if (op === '()') {
+      if (n.length === 2) return expr(n[1])  // a grouping `(e)`: a call always carries its argument slot
       const callee = n[1]
       // The receiver is evaluated before arguments can reassign its binding.
-      const memberCall = Array.isArray(callee) && (callee[0] === '.' || callee[0] === '?.') && typeof callee[2] === 'string'
-      if (memberCall && callee[0] === '?.' && typeof callee[1] === 'string') decide(callee, nullishName(callee[1]))
+      const memberCall = Array.isArray(callee) && callee[0] === '.' && typeof callee[2] === 'string'
       // (`new Array(n).fill(v)`: the construction fills before it is walked, filledSites)
       if (memberCall && countCtor(callee[1]) && fillsAll(n, callee[1])) filledSites.add(callee[1])
       const recv = memberCall ? receiver(callee[1]) : null
-      // past a `?.` (an optional call, a callee further along an optional chain) the arguments, and the call, may not run
-      const mark = op === '?.()' || hasOptionalChain(callee) ? apart('optional call') : -1
       // a keeping builtin (`Array.isArray(x)`) retains nothing of its arguments: a mixed binding's join stays unread
       const keeping = typeof callee === 'string' && KEEPING_BUILTINS.test(callee)
       if (keeping) testing++
-      const base = pushArgs(op === '?.()' ? [',', ...n.slice(2)] : n[2]), count = sp - base
+      const base = pushArgs(n[2]), count = sp - base
       if (keeping) testing--
       if (KEY_READERS.has(callee)) for (let i = KEY_TARGETS.has(callee) ? 1 : 0; i < count; i++) seeKeys(ks[base + i])
       if (callee === 'Object.assign') for (let i = 0; i < count; i++) copyFields(ks[base + i])
       if (callee === 'structuredClone' && count) cloneReads(ks[base], new Set())
       if (typeof callee === 'string' && count && deepReader(callee)) { const seen = new Set(); for (let i = 0; i < count; i++) readDeep(ks[base + i], seen) }
       let r
-      // An optional call: a callee of no kind yet calls nothing, a nullish one answers undefined.
-      let optional = null
-      if (op === '?.()') {
-        optional = memberCall ? member(callee[0], recv, callee[2]) : expr(callee)
-        if (tagOf(optional) === K.NONE) { sp = base; if (mark >= 0) rejoin(mark); return K.NONE }
-      }
       if (memberCall) {
         // a handler receives the value untyped: what the summary tracked for it leaves its sight
         if (callee[2] === 'then' || callee[2] === 'catch' || callee[2] === 'finally') escapeFulfilled(recv)
-        r = optionalResult(chainOp(callee[0], callee[1]), recv, method(recv, callee[2], base, count, n))
-        if (callee[0] === '.') deref(callee[1])
+        r = method(recv, callee[2], base, count, n)
+        deref(callee[1])
       }
       else if (callee === 'new.Map') r = mapOf(n, base, count)
       else if (callee === 'new.Set') r = setOf(n, base, count)
@@ -4753,8 +4741,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         else { escapeArgs(base, count); r = ANY }
       }
       sp = base
-      if (mark >= 0) rejoin(mark)
-      return optional !== null && (hasTag(optional, K.NULLISH) || hasTag(optional, K.ABSENT)) ? join(r, NULLISH) : r
+      return r
     }
     if (MUTATE_OPS.has(op)) return assign(op, n[1], n[2], n)
     if (op === 'postfix') return expr(n[1])
@@ -4764,8 +4751,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === 'u+') { expr(n[1]); return NUMBER }
     if (op === 'delete') { stmt(n); return BOOL }
     if (BOOL_OPS.has(op)) {
-      // Loose equality, ordering and property-key tests may coerce their values.
-      const passive = op === '!' || op === '===' || op === '!=='
+      // Loose equality, ordering and property-key tests may coerce their values; a test against null or undefined coerces nothing.
+      const passive = op === '!' || op === '===' || op === '!==' || (op === '==' || op === '!=') && (isNullishLiteral(n[1]) || isNullishLiteral(n[2]))
       for (let i = 1; i < n.length; i++) { const k = passive ? selectedExpr(n[i], 0) : expr(n[i]); if (op === 'in' && i === 2) seeKeys(k) }
       return BOOL
     }
@@ -4777,11 +4764,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const runs = rightRuns(op, n[1])
       decide(n, runs)
       if (runs === false) return a
+      // past `p ?? (p = v)` the name holds what it held where that was something, else `v`
+      const given = typeof n[1] === 'string' && lazyWrite(n) !== null ? keyOf(n[1]) : null, held = given === null ? K.NONE : core(readKey(given))
       const mark = apart('logical')
       proves(n[1], op === '&&')
-      const b = selectedExpr(n[2], mask)
+      const b = selectedExpr(n[2], given === null ? mask : 7)
       rejoin(mark)
-      return merge(a, b)
+      if (given !== null && followed(given)) post.set(given, merge(held, b))
+      return merge(a, given === null ? b : selectKind(b, mask))
     }
     if (op === '?' || op === '?:') {
       selectedExpr(n[1], 0)
@@ -4849,23 +4839,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     return v
   }
   const assignTo = (op, target, value, node) => {
-    const logical = op === '||=' || op === '&&=' || op === '??='
     let v
     // A global the plan declares by its writes (a class's static field
     // flattened to a module global) has no declaration for `literalInto`: the
     // `{}` assigned to it is a dictionary where its computed-key stores say so.
     if (op === '=') v = (typeof target === 'string' ? cursorOpen(target, value) ?? dictLiteral(target, value) : null) ?? (typeof target === 'string' && (Array.isArray(value) && value[0] === '.' || typeof value === 'string') ? mixedValue(value) : expr(value))
     else if (op === '+=') v = plus(expr(target), expr(value))
-    // `a ??= b` leaves a nullish `a` replaced: the binding holds the old value only when it is not nullish.
-    // A test its kind decides stores nothing where the store never runs: the value is not walked.
-    else if (logical) {
-      const t = expr(target), runs = rightRuns(op, target)
-      if (node !== null) decide(node, runs)
-      if (runs === false) return t
-      const mark = apart('logical assignment'), stored = expr(value)
-      rejoin(mark)
-      v = merge(op === '??=' ? core(t) : t, stored)
-    }
     else { const a = expr(target); v = value == null ? arith(op, a) : arith(op, a, expr(value)) }
     if (typeof target === 'string') {
       if (hulls.size || indexBounds.size) keepHull(target, op, value)
@@ -4877,7 +4856,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       }
       return assignName(target, v)
     }
-    if (Array.isArray(target) && (target[0] === '.' || target[0] === '?.')) {
+    if (Array.isArray(target) && target[0] === '.') {
       const recv = receiver(target[1]), prop = target[2], t = tagOf(recv)
       if (typeof prop === 'string' && strayArray(recv)) strayProps.add(prop)
       // A store through a nullish receiver throws before storing.
@@ -5013,14 +4992,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   // Definite initialization is structural: a literal is examined once.
   const definiteSeen = new Set()
-  // The literal a statement binds: a declaration, or an assignment of a module
-  // binding the plan named (`parse.comment = {…}`, `parse.comment ??= {…}`).
-  const boundLiteral = (d) => {
-    if (!Array.isArray(d)) return null
-    if ((d[0] === 'let' || d[0] === 'const') && d.length === 2 && Array.isArray(d[1]) && d[1][0] === '=' && typeof d[1][1] === 'string') return d[1]
-    if ((d[0] === '=' || d[0] === '??=') && typeof d[1] === 'string') return d
-    return null
-  }
+  // What a statement gives a name on every run of it: an assignment, or one that fills a
+  // name found empty (`parse.comment = {…}`, `parse.comment ??= {…}`, ast.js lazyWrite).
+  const givesName = (n) => { const w = n[0] === '=' ? n : lazyWrite(n); return w !== null && typeof w[1] === 'string' ? w : null }
+  // The literal a statement binds: a declaration, or an assignment of a module binding.
+  const boundLiteral = (d) => !Array.isArray(d) ? null
+    : (d[0] === 'let' || d[0] === 'const') && d.length === 2 && Array.isArray(d[1]) && d[1][0] === '=' && typeof d[1][1] === 'string' ? d[1] : givesName(d)
   const noteDefinite = (list, from) => {
     const bound = boundLiteral(list[from])
     if (!bound) return
@@ -5128,7 +5105,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const scan = (n) => {
       if (!Array.isArray(n) || n[0] === 'str' || n[0] == null) return
       if (n[0] === ':' && typeof n[1] === 'string') noteMember(n[1], n[2])
-      if (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.') && typeof n[1][2] === 'string') noteMember(n[1][2], n[0] === '=' ? n[2] : null)
+      if (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && n[1][0] === '.' && typeof n[1][2] === 'string') noteMember(n[1][2], n[0] === '=' ? n[2] : null)
       for (let i = 1; i < n.length; i++) scan(n[i])
     }
     for (const top of tops) scan(top)
@@ -5322,7 +5299,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (!Array.isArray(n)) return
     const op = n[0]
     if (op === 'this') receiverScopes.add(scope)
-    if (straight && scope === MODULE && (op === '=' || op === '??=') && typeof n[1] === 'string') initWrites.add(n[1])
+    const given = straight && scope === MODULE ? givesName(n) : null
+    if (given !== null) initWrites.add(given[1])
     if (op === 'let' || op === 'const') {
       for (let i = 1; i < n.length; i++) {
         const d = n[i], name = typeof d === 'string' ? d : d?.[0] === '=' ? d[1] : null
@@ -5349,7 +5327,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     else if (op === 'catch' && typeof n[2] === 'string') declareIn(scope, n[2])
     if (MUTATE_OPS.has(op) && typeof n[1] === 'string') writes.push(scope, n[1], straight && scope === MODULE && op === '=' ? n[2] : null, false,
-      op === '=' || op === '||=' || op === '&&=' || op === '??=' ? storeBitsOf(n[2]) : 2)
+      op === '=' ? storeBitsOf(n[2]) : 2)
     // Writes make an empty literal a dictionary unless it has a materialized schema.
     if (MUTATE_OPS.has(op) && Array.isArray(n[1]) && (n[1][0] === '[]' || n[1][0] === '.')) { let root = n[1][1]; while (Array.isArray(root) && root[0] === '[]') root = root[1]; if (typeof root === 'string') dictUses.push(scope, root) }
     if (op === '()' && n[1] === 'Object.assign') { const t = args(n[2])[0]; if (typeof t === 'string') dictUses.push(scope, t) }
@@ -5698,7 +5676,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         const c = n[i]
         if (c !== name) { walk(c, n, r, inside); continue }
         if ((op === ':' && i === 1) || (op === '.' && i === 2)) continue   // a key, not the binding
-        const callee = up !== null && (up[0] === '()' || up[0] === '?.()') && up[1] === n
+        const callee = up !== null && up[0] === '()' && up[1] === n
         ok = !inside && (r ||
           op === '=' && i === 1 && n[2] === def[1] && up !== null && (up[0] === 'let' || up[0] === 'const') ||
           op === '[]' && i === 1 && n.length === 3 && !callee ||
@@ -5756,7 +5734,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (t === K.ARRAY) return !conversions || paramOf(r) !== UNKNOWN && primitiveKinds(elems[cell(paramOf(r))])
       return !getterAnywhere() && !conversions && (typeof e[1] === 'string' || pureOperand(e[1]))
     }
-    if ((e[0] === '.' || e[0] === '?.') && e.length === 3) {
+    if (e[0] === '.' && e.length === 3) {
       if (typeof e[2] !== 'string' || hasGetter(e[2]) || !(typeof e[1] === 'string' || pureOperand(e[1]))) return false
       const r = nameKind(e[1]), t = r === null ? K.NONE : tagOf(core(r))
       if (e[2] === 'length' && sequenceTag(t)) return true
@@ -5794,14 +5772,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     let runs = false
     const walk = (m) => {
       if (runs || !Array.isArray(m)) return
-      if (m[0] === '=>' || m[0] === 'new' || m[0] === '?.()') { runs = true; return }
+      if (m[0] === '=>' || m[0] === 'new') { runs = true; return }
       if (m[0] === '()') {
         if (builtinCall(m)) { for (const a of argList(m[2])) walk(a); return }
         if (!mathCall(m)) runs = true
         return
       }
       if (CONVERTING_RESULTS.has(m[0]) && conversions) { for (let i = 1; i < m.length; i++) if (!pureOperand(m[i])) { runs = true; return } }
-      if ((m[0] === '.' || m[0] === '?.') && m.length === 3 && (typeof m[2] !== 'string' || hasGetter(m[2]) || hasSetter(m[2]))) { runs = true; return }
+      if (m[0] === '.' && m.length === 3 && (typeof m[2] !== 'string' || hasGetter(m[2]) || hasSetter(m[2]))) { runs = true; return }
       if (m[0] === '[]' && m.length === 3 && (getterAnywhere() || setterAnywhere())) { const r = nameKind(m[1]); if (r === null || !sequenceTag(tagOf(core(r)))) { runs = true; return } }
       for (let i = 1; i < m.length; i++) walk(m[i])
     }
@@ -5874,7 +5852,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // a store to `.length`, or under a computed key that may be `'length'`
       if (MUTATE_OPS.has(m[0]) && Array.isArray(m[1])) {
         const t = m[1]
-        if ((t[0] === '.' || t[0] === '?.') && t[2] === 'length') found.push([t[1], null])
+        if (t[0] === '.' && t[2] === 'length') found.push([t[1], null])
         else if (t[0] === '[]' && literalKeyOf(t[2]) === null && !(Array.isArray(t[2]) && t[2][0] == null && typeof t[2][1] === 'number')) found.push([t[1], t[2]])
       }
       for (let i = 1; i < m.length; i++) walk(m[i])
@@ -6254,15 +6232,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // its own (an arm's test, the other arm) unwinds to that mark too. The sites,
   // each a program in test/kind-tests.js where a store in it proves nothing past
   // it: 'logical' (the right of `&&`, `||`, `??`), 'choice' (an arm of `?:`),
-  // 'logical assignment' (the value `&&=`, `||=`, `??=` store), 'optional call'
-  // (the arguments, and the call, past a `?.`), 'optional key' (a key evaluated
-  // past a `?.`), 'try' (the block, the handler, `finally`), 'label' (a block a
-  // `break` may leave), 'default' (a parameter's). A statement's own arms and a
-  // loop's body and update unwind by their marks in `stmt`.
+  // 'try' (the block, the handler, `finally`), 'label' (a block a `break` may
+  // leave), 'default' (a parameter's). A statement's own arms and a loop's body
+  // and update unwind by their marks in `stmt`.
   const apart = (site) => { branch++; flowPath++; return rtop }
   const rejoin = (mark) => { unwind(mark); branch--; flowPath-- }
-  // a key an access evaluates past a `?.` (`cop`, its chain operator) may not run
-  const keyExpr = (k, cop) => { if (cop !== '?.') return expr(k); const mark = apart('optional key'), r = expr(k); rejoin(mark); return r }
   // A mask's tags keep those of the kind; its own parameter, where it has one
   // (a typed array's element kind a class test proves), fills an unknown one:
   // no element kind, or a number of one of several (a Float32Array or a Float64Array).
@@ -6290,7 +6264,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const key = keyOf(n)
     return key === null ? null : '\0' + key + '\0' + keys.reverse().join('\0')
   }
-  const STILL = new Set(['()', '?.()', 'new', 'delete', 'await', 'yield', '++', '--', '+1', '-1'])
+  const STILL = new Set(['()', 'new', 'delete', 'await', 'yield', '++', '--', '+1', '-1'])
   const still = (n) => !Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>' ||
     (!STILL.has(n[0]) && !MUTATE_OPS.has(n[0]) && n.every((c, i) => i === 0 || still(c)))
   let pathProofs = false
@@ -6303,7 +6277,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const TYPEOF_NAME = Object.fromEntries(Object.entries(TYPEOF).map(([name, code]) => [code, name]))
   const isNullishRef = (v) => isNullishLit(v) || v === 'undefined' || v === 'null'
   const typeofPredicates = new Map()   // only predicates allocate; other conditions are cheap shape misses
-  const typeofPredicateOf = (c) => { let tp = typeofPredicates.get(c); if (tp === undefined) { tp = typeofPredicate(c); if (tp) typeofPredicates.set(c, tp) } return tp }
+  const typeofPredicateOf = (c) => { let tp = typeofPredicates.get(c); if (tp === undefined) { tp = typeofPredicate(c, true); if (tp) typeofPredicates.set(c, tp) } return tp }
   // The names a condition proves numbers when it is `when`: `x !== x` holds
   // for NaN alone and `x === 0.0` for a number alone (a strict test against a
   // number); a call of a predicate whose body is such a test of its parameter
@@ -6387,7 +6361,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // foldPrototypeStores): `te[12] = x` in the else arm of Matrix4.setPosition
     // stores nothing where `x` is a Vector3 (narrow/specialize.js gives the
     // method a clone per argument kind, so the shape is known there).
-    if ((op === '.' || op === '?.') && typeof c[1] === 'string' && typeof c[2] === 'string') {
+    if (op === '.' && typeof c[1] === 'string' && typeof c[2] === 'string') {
       if (when) { refineName(c[1], NOT_NULLISH); return }
       // the parameter names the shapes only where the object is the kind's one heap tag
       const k = expr(c[1]), id = paramOf(k)
@@ -6422,7 +6396,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       return
     }
     const tp = typeofPredicateOf(c)
-    if (tp) {
+    if (tp && typeof tp.name === 'string') {
       const bits = TYPEOF_TAGS[typeof tp.code === 'string' ? tp.code : TYPEOF_NAME[tp.code]]
       if (bits !== undefined) {
         const holds = tp.eq === when
@@ -6866,7 +6840,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (level !== NEUTRAL) useKey(key, level)
       return
     }
-    if (!(Array.isArray(n) && (n[0] === '.' || n[0] === '?.') && typeof n[2] === 'string')) { demand(n, cx, into); return }
+    if (!(Array.isArray(n) && n[0] === '.' && typeof n[2] === 'string')) { demand(n, cx, into); return }
     demand(n[1], n[2] === 'length' && tagOf(kindOfExpr(n[1])) === K.ARRAY ? RECEIVER : NUMBER_MEMBERS.has(n[2]) ? OTHER : STR)
     const keys = slotKeysOf(n[1], n[2])
     if (!keys.length) return
@@ -6955,7 +6929,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (n.length > 1) { if (provenRead(n[1])) useOf(n[1], COMPAT); else if (current != null) useOf(n[1], FLOW, resultKey(current)); else demand(n[1]) }
       return
     }
-    if (op === '.' || op === '?.') { if (typeof n[2] === 'string') useOf(n, cx, into); else { demand(n[1]); demand(n[2]) } return }
+    if (op === '.') { if (typeof n[2] === 'string') useOf(n, cx, into); else { demand(n[1]); demand(n[2]) } return }
     if (op === '[') {
       const r = kindOfExpr(n), key = elementKey(r)
       arrayUse(r, cx, into)
@@ -7017,8 +6991,6 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (op === '+=') { const str = isStringExpr(n[1]) || isStringExpr(n[2]), num = tagOf(core(kindOfExpr(n[1]))) === K.NUMBER && tagOf(core(kindOfExpr(n[2]))) === K.NUMBER; useOf(n[1], str ? OTHER : num ? NUM : COMPAT); useOf(n[2], str ? OTHER : num ? NUM : COMPAT); return }
     // Beside a BigInt operand ToNumeric completes only for a BigInt (kind.js
     // arith): a Number there throws, so the read converts nothing.
-    // `??=`, `||=`, `&&=` test the target as it is (undefined is no NaN) and store the value unconverted.
-    if (op === '??=' || op === '||=' || op === '&&=') { useOf(n[1], OTHER); if (typeof n[1] === 'string') useOf(n[2], FLOW, keyOf(n[1])); else demand(n[2]); return }
     if (MUTATE_OPS.has(op)) { const cx = n[2] !== undefined && isBigintExpr(n[2]) ? OTHER : NUM; useOf(n[1], cx); if (n[2] !== undefined) useOf(n[2], cx); return }
     if (NUMBER_OPS.has(op) || op === 'u-' || op === 'u+' || op === '+1' || op === '-1') { const cx = n.length === 3 && (isBigintExpr(n[1]) || isBigintExpr(n[2])) ? OTHER : NUM; for (let i = 1; i < n.length; i++) useOf(n[i], cx); return }
     // the sum read as a string is a concatenation: its operands are read as strings
@@ -7252,9 +7224,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const firstStore = new Map()
     const stores = (n, at) => {
       if (!Array.isArray(n)) return
-      if ((n[0] === '=' || n[0] === '??=') && typeof n[1] === 'string') {
-        if (assumedInit.has(n[1]) && !firstStore.has(n[1])) firstStore.set(n[1], at)
-        if (n[0] === '=') stores(n[2], at)
+      const given = givesName(n)
+      if (given !== null) {
+        if (assumedInit.has(given[1]) && !firstStore.has(given[1])) firstStore.set(given[1], at)
+        if (given === n) stores(n[2], at)
       }
       if (n[0] === ',') for (let i = 1; i < n.length; i++) stores(n[i], at)
       if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) if (Array.isArray(n[i]) && n[i][0] === '=') stores(n[i][2], at)
@@ -7335,7 +7308,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           const i = e[0] === '?:' ? 2 : 1, a = readKinds(e[i], scope), b = a && readKinds(e[i + 1], scope)
           return b && [...a, ...b]
         }
-        if ((e[0] !== '.' && e[0] !== '?.') || typeof e[2] !== 'string') return null
+        if (e[0] !== '.' || typeof e[2] !== 'string') return null
         const rs = readKinds(e[1], scope)
         if (rs === null) return null
         const out = []
@@ -7377,7 +7350,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         }
         if (!Array.isArray(callee)) return null
         if (callee[0] === '=>') return [closureId(callee)]
-        if ((callee[0] === '.' || callee[0] === '?.') && typeof callee[2] === 'string') {
+        if (callee[0] === '.' && typeof callee[2] === 'string') {
           const rs = readKinds(callee[1], scope), m = callee[2]
           if (rs === null) return null
           const cs = rs.map(core).filter(c => tagOf(c) !== K.NONE)
@@ -7435,7 +7408,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           const rs = n.length === 3 && !(Array.isArray(n[2]) && n[2][0] === ',') ? readKinds(n[2], scope) : null
           return rs !== null && rs.every(r => { const t = tagOf(core(r)); return t === K.NONE || WALKED.has(t) })
         }
-        if (!Array.isArray(f) || (f[0] !== '.' && f[0] !== '?.') || typeof f[2] !== 'string' || memberMayBeOwn(f[2])) return false
+        if (!Array.isArray(f) || f[0] !== '.' || typeof f[2] !== 'string' || memberMayBeOwn(f[2])) return false
         const rs = readKinds(f[1], scope)
         return rs !== null && rs.every(r => { const t = tagOf(core(r)); return t === K.NONE || TABLE_METHODS[t]?.has(f[2]) === true && !builtinReceiverMayHaveOwn(t, f[2]) })
       }
@@ -7456,7 +7429,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           ks = [kinds[key] ?? K.NONE]
         } else {
           if (!Array.isArray(a) || a[0] == null || a[0] === 'str' || a[0] === 'bool' || a[0] === '!' || a[0] === 'typeof' || CONVERTING_RESULTS.has(a[0])) return
-          if ((a[0] === '.' || a[0] === '?.') && typeof a[2] === 'string') { m = a[2]; runMembers(m, u) }
+          if (a[0] === '.' && typeof a[2] === 'string') { m = a[2]; runMembers(m, u) }
           ks = readKinds(a, scope)
           if (ks === null) { u.dynamic = true; if (m === null) u.wild = true; return }
         }
@@ -7481,11 +7454,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (!Array.isArray(n) || n[0] === 'str') return
         const op = n[0]
         if (op === '=>') { u.makes.add(closureId(n)); return }
-        if (op === '.' || op === '?.') { scan(n[1], u, scope); return }
+        if (op === '.') { scan(n[1], u, scope); return }
         if (op === ':') { scan(n[2], u, scope); return }
-        if ((op === '=' || op === '??=') && typeof n[1] === 'string') { scan(n[2], u, scope); return }
+        const given = givesName(n)
+        if (given !== null) { scan(given[2], u, scope); return }
         if (op === '...' && iterates) u.dynamic = true
-        if (op === '()' || op === '?.()') {
+        if (op === '()') {
           const t = runsNothing(n, scope) ? [] : targetsOf(n[1], scope)
           // A class's function is no value a statement makes. A call under a member's
           // name, on a receiver the kinds name no class for, may run each class's
@@ -7494,7 +7468,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           // may be a method taken as one (`wild`: the class functions some read binds);
           // a helper of the runtime is no value, and an iteration names its members
           // where it calls them.
-          const m = Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.') && typeof n[1][2] === 'string' ? n[1][2] : null
+          const m = Array.isArray(n[1]) && n[1][0] === '.' && typeof n[1][2] === 'string' ? n[1][2] : null
           if (m !== null && t !== 'builtin' && membersByName.has(m) && (t === null || unreached(n[1][1], scope))) runMembers(m, u)
           if (t === null) {
             u.dynamic = true
@@ -7502,7 +7476,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
             scan(n[1], u, scope)
           } else {
             if (t !== 'builtin') for (const id of t) u.runs.add(id)
-            if (Array.isArray(n[1]) && n[1][0] !== '=>') scan(n[1][0] === '.' || n[1][0] === '?.' ? n[1][1] : n[1], u, scope)
+            if (Array.isArray(n[1]) && n[1][0] !== '=>') scan(n[1][0] === '.' ? n[1][1] : n[1], u, scope)
           }
           // (Math's functions call nothing they are handed)
           const hands = (t === 'builtin' || t === null) && !(typeof n[1] === 'string' && n[1].startsWith('math.'))

@@ -21,8 +21,7 @@
  *   What such a construction stores is a Number's bits either way, canonical
  *   or as read: the array a copy or a callback fills is the cell's as one a
  *   literal fills. A `map` makes an array only of an array: its receiver is
- *   one on every run, reached by no optional link (the emitter lifts such a
- *   chain into a node of its own, which no plan names);
+ *   one on every run;
  *   A literal a function returns as lanes (a multi-value result) is made
  *   where a call builds the array of them, tagged by the function's result
  *   cell (`numericLanes`), so that cell must be the literal's;
@@ -62,12 +61,12 @@ import { CLASS_T, eachAnswer, returnExprs } from '../ast.js'
 
 // The operators an array can be the value of: a name, a member, a call, a
 // choice, an assignment, a sequence, a construction. Any other answers a primitive.
-const HOLDS = new Set(['[]', '.', '?.', '()', '?.()', '?:', '&&', '||', '??', '=', ',', '(', '[', '{}'])
+const HOLDS = new Set(['[]', '.', '()', '?:', '&&', '||', '??', '=', ',', '(', '[', '{}'])
 const holds = (n) => typeof n === 'string' || Array.isArray(n) && HOLDS.has(n[0])
 // Statements and value flows: what they hold is discarded, tested, bound or passed on, never read.
 const FLOWS = new Set([';', ',', '(', '?:', '&&', '||', '??', 'return', 'if', 'while', 'for', 'do', 'block', '{', '{}', '[', 'void', '!', 'typeof', 'label', 'export', 'catch', 'finally', 'let', 'const', '===', '!=='])
 // Names that are no value: a member's name, a label, a catch's binding, a key.
-const nameAt = (op, i) => (op === '.' || op === '?.') && i === 2 || op === 'label' && i === 1 || op === 'break' || op === 'continue' || op === 'catch' && i === 2 || op === ':' && i === 1
+const nameAt = (op, i) => op === '.' && i === 2 || op === 'label' && i === 1 || op === 'break' || op === 'continue' || op === 'catch' && i === 2 || op === ':' && i === 1
 // An array's methods the emitter's own paths serve: stores that read no element.
 const STORE_METHODS = new Set(['push', 'fill'])
 // An array's methods that copy, move, compare or hand on its elements, reading
@@ -84,7 +83,7 @@ const COLLECTION_METHODS = new Set(['get', 'set', 'has', 'delete', 'add', 'clear
 // (`__present` hands on the receiver it tests: plan/scope.js devirtClassCalls)
 const BUILTINS_SERVED = new Set(['Array.isArray', 'new.Array', '__present'])
 const args = (a) => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
-const member = (n) => Array.isArray(n) && (n[0] === '.' || n[0] === '?.')
+const member = (n) => Array.isArray(n) && n[0] === '.'
 const NUMBER_TAG = bitOf(K.NUMBER)
 const BIND = CLASS_T + 'bind'
 // The literals a function returns as lanes: each answer of each return, or of an expression body; a closure's returns are its own.
@@ -115,7 +114,7 @@ export function planNumericArrays(moduleRoots, funcs) {
   // it generically, the emitter too, which asks the query which array a value is: the receiver
   // and what it holds keep the boxed layout. → the receiver, or null.
   const handsOn = (view, e) => {
-    if (!Array.isArray(e) || e[0] !== '()' && e[0] !== '?.()' || !member(e[1]) || typeof e[1][2] !== 'string' || view.arrayCellOf(e) != null) return null
+    if (!Array.isArray(e) || e[0] !== '()' || !member(e[1]) || typeof e[1][2] !== 'string' || view.arrayCellOf(e) != null) return null
     const k = view.kindOfExpr(e), r = e[1][1]
     if (tagOf(k) !== K.ANY && !(tagOf(k) === K.ARRAY && paramOf(k) === UNKNOWN)) return null
     return tagOf(view.kindOfExpr(r)) === K.ARRAY ? r : null
@@ -145,7 +144,7 @@ export function planNumericArrays(moduleRoots, funcs) {
     // an index read or store under a Number key: the element path; a key holding an array converts it
     if (op === '[]') return i === 1 && (view.kindOfExpr(n[2]) & TAGS) === NUMBER_TAG
     // a field read passes the field's value on; of an array, only its length is the emitter's
-    if (op === '.' || op === '?.') return i === 1 && (n[2] === 'length' || !hasTag(view.kindOfExpr(n[1]), K.ARRAY))
+    if (op === '.') return i === 1 && (n[2] === 'length' || !hasTag(view.kindOfExpr(n[1]), K.ARRAY))
     // a binding or a member written, the value bound; a pattern reads the elements
     if (op === '=') return i === 1 ? typeof n[1] === 'string' || n[1][0] === '[]' || member(n[1]) : !(Array.isArray(n[1]) && (n[1][0] === '[' || n[1][0] === '{}'))
     if (op === ':') return i === 2
@@ -162,24 +161,14 @@ export function planNumericArrays(moduleRoots, funcs) {
   let synthesized = false
   const unbound = (view, e) => {
     if (synthesized) return false
-    while (Array.isArray(e) && (e[0] === '.' || e[0] === '?.' || e[0] === '[]' || e[0] === '?.[]')) e = e[1]
+    while (Array.isArray(e) && (e[0] === '.' || e[0] === '[]')) e = e[1]
     return typeof e === 'string' && view.keyOfName(e) !== null && tagOf(view.kindOfExpr(e)) === K.NONE
-  }
-  // A receiver reached through an optional link (`a?.b.map(f)`): emit/dispatch.js lifts the chain.
-  const optionalSpine = (e) => {
-    while (Array.isArray(e)) {
-      const op = e[0]
-      if (op === '?.' || op === '?.[]' || op === '?.()') return true
-      if (op !== '.' && op !== '[]' && op !== '()' && op !== '(') return false
-      e = e[1]
-    }
-    return false
   }
   const visitCall = (n, view) => {
     const callee = n[1]
     // a `map` that makes a candidate's arrays: of an array on every run, or the cell keeps the boxed layout
     const makes = member(callee) ? made.get(n) : undefined
-    if (makes !== undefined && !generic.has(makes) && (tagOf(view.kindOfExpr(callee[1])) !== K.ARRAY || optionalSpine(callee[1]))) {
+    if (makes !== undefined && !generic.has(makes) && tagOf(view.kindOfExpr(callee[1])) !== K.ARRAY) {
       if (why) why.push([makes, JSON.stringify(callee[1]).slice(0, 80), 'a map of no array'])
       generic.add(makes)
     }
@@ -220,7 +209,7 @@ export function planNumericArrays(moduleRoots, funcs) {
       visit(body, scoped(body))
       return
     }
-    if (op === '()' || op === '?.()') { visitCall(n, view); return }
+    if (op === '()') { visitCall(n, view); return }
     // a literal stores its elements; one spreading an array copies the array's, reading none inside
     if (op === '[') {
       for (let i = 1; i < n.length; i++) {
@@ -234,7 +223,7 @@ export function planNumericArrays(moduleRoots, funcs) {
       const c = n[i]
       if (c == null || typeof c === 'string' && nameAt(op, i)) continue
       // (an element path over what a call hands on is the emitter's generic one: it cannot name the array)
-      if (!served(view, n, i) || i === 1 && (op === '[]' || op === '.' || op === '?.') && handsOn(view, c) != null) readBy(view, c, n)
+      if (!served(view, n, i) || i === 1 && (op === '[]' || op === '.') && handsOn(view, c) != null) readBy(view, c, n)
       visit(c, view)
     }
   }

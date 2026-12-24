@@ -1077,7 +1077,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (;;) {
         let found = null
         some(loop, e => {
-          const call = e[0] === '?.()' || e[0] === '()' && e.length > 2
+          const call = e[0] === '()' && e.length > 2
           const math = call && e[0] === '()' && typeof e[1] === 'string' && e[1].startsWith('math.')
           if (e[0] === 'new' || call && !math) { found = false; return true }
           if (math ? callArgs(e).every(arg => core(held.kindOfExpr(arg)) === NUMBER) : !runsImplicitly(held, e)) return false
@@ -2317,7 +2317,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const counterName = loop[0] === 'for' && loop[1]?.[0] === 'let' && Array.isArray(loop[1][1]) ? loop[1][1][1] : null
     const bailable = loop[0] === 'while' || loop[0] === 'for' && (loop[1] == null || MUTATE_OPS.has(loop[1]?.[0]) ||
       typeof counterName === 'string' && loop[1].length === 2 && loop[1][1][0] === '=' && !writesIn(loop[4]).has(counterName))
-    const impure = (st, target = null) => some(st, n => n[0] === '=>' || n[0] === 'new' || n[0] === '?.()' || n[0] === 'yield' || n[0] === 'await' || n[0] === 'delete' ||
+    const impure = (st, target = null) => some(st, n => n[0] === '=>' || n[0] === 'new' || n[0] === 'yield' || n[0] === 'await' || n[0] === 'delete' ||
       n[0] === '()' && n.length === 3 && !pureMath(n[1]) ||
       MUTATE_OPS.has(n[0]) && n !== target && !(typeof n[1] === 'string' && inner.has(n[1])) ||
       ALL_LOOPS.has(n[0]) || LEAVES.has(n[0]) || runsImplicitly(origins, n))

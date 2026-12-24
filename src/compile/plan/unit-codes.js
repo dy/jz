@@ -61,7 +61,7 @@ const FROM_POINT = 'String.fromCodePoint'
 /** Whether `node` names `name`, property names aside. */
 const names = (node, name) => typeof node === 'string' ? node === name
   : Array.isArray(node) && node[0] != null && node[0] !== 'str' &&
-    (node[0] === '.' || node[0] === '?.' ? names(node[1], name) : node.some((c, i) => i > 0 && names(c, name)))
+    (node[0] === '.' ? names(node[1], name) : node.some((c, i) => i > 0 && names(c, name)))
 
 /** `for (const x of s)` over a string, as prepare lowers it (`let a = __iter_arr(s), i = 0; i < (a.length | 0); ++i`
  *  over `let x = a[i]`): the walk of the string's units, with no array of its code points made. A pass at the
@@ -122,7 +122,7 @@ const census = (frame, body) => {
     if (op === 'for-in' || op === 'for-of') spoil(n[1])
     if (MUTATE_OPS.has(op)) {
       if (typeof n[1] === 'string') add(n[1], n)
-      else if (Array.isArray(n[1]) && n[1][0] !== '.' && n[1][0] !== '[]' && n[1][0] !== '?.' && n[1][0] !== '?.[]') spoil(n[1])
+      else if (Array.isArray(n[1]) && n[1][0] !== '.' && n[1][0] !== '[]') spoil(n[1])
     }
     for (let i = 1; i < n.length; i++) walk(n[i], own)
   }
@@ -330,7 +330,7 @@ const unitCodesIn = (body, view, frame) => {
     if (op === '=' && n.length === 3 && typeof n[1] === 'string' && cands.has(n[1])) return pos === TEST ? ['>=', assign(n, TEST), lit(0)] : assign(n, pos)
     if (pos === TEST && valueCode(n)) { changed = true; return ['>=', encode(n), lit(0)] }
     if (op === 'let' || op === 'const') return declare(n)
-    if (op === '.' || op === '?.') { put(n, 1, rw(n[1], VALUE)); return n }
+    if (op === '.') { put(n, 1, rw(n[1], VALUE)); return n }
     if (op === ';' || (op === '{}' && n.length === 2 && Array.isArray(n[1]) && BLOCK.has(n[1][0]))) { for (let i = 1; i < n.length; i++) put(n, i, rw(n[i], STMT)); return n }
     if ((op === 'if' || op === '?:') && n.length >= 3 && n.length <= 4) {
       const test = rw(n[1], TEST), arm = op === 'if' ? STMT : pos

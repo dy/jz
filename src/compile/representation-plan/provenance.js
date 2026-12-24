@@ -314,7 +314,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
     if (op === 'typeof' || op === '!' || op === 'u+' || op === '>>>' ||
         op === '==' || op === '!=' || op === '===' || op === '!==' ||
         op === '<' || op === '>' || op === '<=' || op === '>=' || op === 'in' || op === 'instanceof') return false
-    if (op === '[]' || op === '.' || op === '?.')
+    if (op === '[]' || op === '.')
       return (typeof node[1] === 'string' && (storage.has(node[1]) || (op === '[]' && bigintTyped.has(node[1])))) ||
         ((op === '[]' || typeof node[2] === 'string') && summaryMayBigint(node, func))
     if (op === '()') {
@@ -335,7 +335,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
         const contract = ctx.summary?.at(func?.sig ?? '').calleeContract(node)
         return contract ? callClaimsBigint(contract, node, func) : summaryMayBigint(node, func)
       }
-      if (Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
+      if (Array.isArray(node[1]) && node[1][0] === '.') {
         const method = node[1][2]
         if (BIGINT_READ_METHODS.has(method)) return true
         if (STORAGE_READ_METHODS.has(method) && typeof node[1][1] === 'string')
@@ -372,7 +372,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
       return joinRep(exprRep(node[1], func, localNames), exprRep(node[2], func, localNames))
     if (node[0] === '[]' && typeof node[1] === 'string')
       return bigintTyped.has(node[1]) ? RAW_BIGINT : storage.has(node[1]) ? BOXED_BIGINT : ANY_BIGINT
-    if ((node[0] === '.' || node[0] === '?.') && typeof node[1] === 'string')
+    if (node[0] === '.' && typeof node[1] === 'string')
       return storage.has(node[1]) ? BOXED_BIGINT : ANY_BIGINT
     if (node[0] === '()') {
       if (typeof node[1] === 'string') {
@@ -492,7 +492,7 @@ export function solveBigintProvenance(ctx, programFacts, ast) {
         }
       }
     }
-    if (op === '()' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
+    if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.') {
       const recv = node[1][1], method = node[1][2], args = commaList(node[2])
       if (STORAGE_WRITE_METHODS.has(method)) {
         const start = method === 'set' ? 1 : 0

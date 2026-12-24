@@ -1179,7 +1179,7 @@ const shown = (msg) => {
  *  advisory spells it; null for any other expression. */
 export const exprText = (n) => {
   if (typeof n === 'string') return n
-  if (!Array.isArray(n) || n[0] !== '.' && n[0] !== '?.' || typeof n[2] !== 'string') return null
+  if (!Array.isArray(n) || n[0] !== '.' || typeof n[2] !== 'string') return null
   const base = exprText(n[1])
   return base == null ? null : base + n[0] + n[2]
 }

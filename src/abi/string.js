@@ -201,9 +201,9 @@ export function bodyOnlyCharCodeAtCalls(body) {
   if (!Array.isArray(body)) return true
   const op = body[0]
   if (op === 'yield' || op === 'await' || op === 'new') return false
-  if (op === '()' || op === '?.()') {
+  if (op === '()') {
     const callee = body[1]
-    if (!(Array.isArray(callee) && (callee[0] === '.' || callee[0] === '?.') && callee[2] === 'charCodeAt')) return false
+    if (!(Array.isArray(callee) && callee[0] === '.' && callee[2] === 'charCodeAt')) return false
   }
   for (let i = 1; i < body.length; i++) if (!bodyOnlyCharCodeAtCalls(body[i])) return false
   return true

@@ -43,7 +43,7 @@ const onlyCalled = (node, name, calls) => {
   if (typeof node === 'string') return node !== name
   if (!Array.isArray(node) || node[0] === 'str' || node[0] == null) return true
   if (node[0] === '=>') return !refsName(node, name, REFS_IN_EXPR)
-  if (node[0] === '.' || node[0] === '?.') return onlyCalled(node[1], name, calls)
+  if (node[0] === '.') return onlyCalled(node[1], name, calls)
   if (node[0] === '()' && typeof node[1] === 'string' && node[1] !== name && ctx.funcs.map.has(node[1])) {
     const args = callArgs(node)
     if (args.includes(name)) calls.push(node)
@@ -89,7 +89,7 @@ const substituted = (node, name, value) => {
   if (node === name) return clonePlain(value)
   if (!Array.isArray(node)) return node
   if (node[0] === 'str' || node[0] == null) return node.slice()
-  return node.map((c, i) => i === 0 || ((node[0] === '.' || node[0] === '?.') && i === 2) || (node[0] === ':' && i === 1) ? c : substituted(c, name, value))
+  return node.map((c, i) => i === 0 || (node[0] === '.' && i === 2) || (node[0] === ':' && i === 1) ? c : substituted(c, name, value))
 }
 
 /** The value of a test made of boolean literals, comparisons of two string
@@ -277,7 +277,7 @@ export const splitByClosureArgs = (programFacts) => {
       let read = false, written = false
       walkAst(func.body, { enter: (n) => {
         if ((ASSIGN_OPS.has(n[0]) || n[0] === '++' || n[0] === '--') && n[1] === p.name) written = true
-        if ((n[0] === '()' && n[1] === p.name) || ((n[0] === '.' || n[0] === '?.') && n[1] === p.name)) read = true
+        if ((n[0] === '()' && n[1] === p.name) || (n[0] === '.' && n[1] === p.name)) read = true
       } })
       if (read && !written) { ks.push(k); sets.push(keys) }
     })

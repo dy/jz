@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, hasOptionalChain, argList, callNode, siteArgs } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut, runsImplicitly } from '../../evaluation-effects.js'
@@ -36,6 +36,7 @@ import { bindingFlows, flowNumbers, flowRanges, WORD_VALUE } from '../../type/in
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { includeForNamedCall, includeForGenericMethod, isNamedCallee } from '../../autoload.js'
 import { liveFunctions } from './scratch.js'
+import { FUNCTION_MEMBERS } from '../../summary/kind.js'
 
 const isConstInt = value => Number.isInteger(value) && !Object.is(value, -0) && value >= I32_MIN && value <= I32_MAX
 
@@ -368,7 +369,7 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
   // declared-keys pass then sees the flattened global as a literal-bound name).
   if (!hasNs && propMap) for (const n of propMap.keys()) if (names.has(n)) { hasNs = true; break }
   if (!hasNs) {
-    const topStore = (st) => Array.isArray(st) && ASSIGN_OPS.has(st[0]) && Array.isArray(st[1]) && st[1][0] === '.' && typeof st[1][1] === 'string' && names.has(st[1][1])
+    const topStore = (st) => { const [op, to] = lazyWrite(st) ?? (Array.isArray(st) ? st : []); return ASSIGN_OPS.has(op) && Array.isArray(to) && to[0] === '.' && typeof to[1] === 'string' && names.has(to[1]) }
     const stmts = (root) => Array.isArray(root) && root[0] === ';' ? root.slice(1) : [root]
     hasNs = [...(ctx.module.moduleInits ?? []), ast].some(root => stmts(root).some(topStore))
   }
@@ -397,8 +398,8 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
     const walk = (n, test) => {
       if (!only || !Array.isArray(n) || n[0] === 'str') return
       const op = n[0]
-      if ((op === '.' || op === '?.') && n[2] === prop && holderOf(n[1], prop, true) === f) { if (!test) only = false; return }
-      if ((op === '()' || op === '?.()') && n.length > 2 && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.') && n[1][2] === prop && holderOf(n[1][1], prop, true) === f) { for (let i = 2; i < n.length; i++) walk(n[i], false); return }   // a call
+      if (op === '.' && n[2] === prop && holderOf(n[1], prop, true) === f) { if (!test) only = false; return }
+      if (op === '()' && n.length > 2 && Array.isArray(n[1]) && n[1][0] === '.' && n[1][2] === prop && holderOf(n[1][1], prop, true) === f) { for (let i = 2; i < n.length; i++) walk(n[i], false); return }   // a call
       if (MUTATE_OPS.has(op) && Array.isArray(n[1]) && n[1][1] === f && n[1][2] === prop) { walk(n[2], false); return }   // a store
       if (op === 'if' || op === 'while') { walk(n[1], true); for (let i = 2; i < n.length; i++) walk(n[i], false); return }
       if (op === 'for') { walk(n[1], false); walk(n[2], true); walk(n[3], false); walk(n[4], false); return }
@@ -424,8 +425,8 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
   const nameAll = (n) => {
     if (!Array.isArray(n)) return
     if (n[0] === 'str') { if (typeof n[1] === 'string') named.add(n[1]); return }
-    if (n[0] === '=' && Array.isArray(n[1]) && (n[1][0] === '.' || n[1][0] === '?.')) { nameAll(n[1][1]); nameAll(n[2]); return }
-    if ((n[0] === '.' || n[0] === '?.') && typeof n[2] === 'string') named.add(n[2])
+    if (n[0] === '=' && Array.isArray(n[1]) && n[1][0] === '.') { nameAll(n[1][1]); nameAll(n[2]); return }
+    if (n[0] === '.' && typeof n[2] === 'string') named.add(n[2])
     for (let i = 1; i < n.length; i++) nameAll(n[i])
   }
   const unobservedStatic = (f, prop, writes) => {
@@ -448,6 +449,8 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
         if (held) plan(prop, { direct: held, drop: false })
         continue
       }
+      // (a function has a `length`, a `bind` and the rest without a store of one)
+      if (FUNCTION_MEMBERS.has(prop) && !info.stored.has(prop)) continue
       const multi = ctx.funcs.multiProp.has(`${f}.${prop}`)
       const w = info.writes.get(prop)
       // Single top-level write of the lifted `$f$prop` (the `f.prop = arrow`
@@ -509,16 +512,16 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
     if (!Array.isArray(node)) return node
     const op = node[0]
     // `f.p(…)` and `f.p?.(…)` alike: the property holds a function for good
-    if ((op === '()' || op === '?.()') && Array.isArray(node[1]) && node[1][0] === '.') {
+    if (op === '()' && Array.isArray(node[1]) && node[1][0] === '.') {
       const d = decisionFor(holderOf(node[1][1], node[1][2]), node[1][2])
       if (d?.direct) return withLoc(callNode(d.direct, ...siteArgs(node).map(a => rewrite(a))), node)
     }
-    if (op === '.' || op === '?.') {
+    if (op === '.') {
       const obj = holderOf(node[1], node[2]), d = decisionFor(obj, node[2])
       if (d?.global) return d.global  // drop-decisions leave reads/calls alone
       if (obj !== node[1]) return withLoc([op, obj, node[2]], node)
     }
-    if (op === '=' && Array.isArray(node[1]) && (node[1][0] === '.' || node[1][0] === '?.')) {
+    if (op === '=' && Array.isArray(node[1]) && node[1][0] === '.') {
       const d = decisionFor(node[1][1], node[1][2])
       if (d?.global) return withLoc(['=', d.global, d.flag && stmt ? [null, 1] : rewrite(node[2])], node)
       if (d?.drop) return stmt ? [';'] : rewrite(node[2])  // dead write — statement: nothing; value: the rhs
@@ -596,8 +599,7 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
  *  which throws the read's TypeError for a missing one (module/core.js), so
  *  the call splices like any other, where no loop calls the method directly.
  *  A receiver the summary cannot name, or an accessor's that may be nullish,
- *  keeps the dispatcher (emit/class-dispatch.js), and so does one an optional link
- *  may cut (`o?.a.len()` is undefined where `o` is missing, and runs no argument). */
+ *  keeps the dispatcher (emit/class-dispatch.js). */
 export const devirtClassCalls = (ast = null, facts = null) => {
   if (!ctx.transform.classes?.size) return false
   let changed = false, allow = null
@@ -629,8 +631,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
       if (c !== n[i]) { if (out === n) out = n.slice(); out[i] = c }
     }
     if (out[0] === '()' && Array.isArray(out[1]) && out[1][0] === '.' && typeof out[1][2] === 'string') {
-      const args = out[2] == null ? [] : Array.isArray(out[2]) && out[2][0] === ',' ? out[2].slice(1) : [out[2]]
-      const fn = view.classCallee(out[1][1], out[1][2])
+      const args = siteArgs(out), fn = view.classCallee(out[1][1], out[1][2])
       if (fn) return call(fn, out[1][1], args)
       // (the speed tier's, of a method of straight-line code: its splice puts the
       // stores of one call beside the loads of the next (optimize/numbering.js STORED),
@@ -682,8 +683,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
  *  `p.step(p)` → `(__present(p), step(p))`. The call splices and types like any other, where it
  *  was an indirect call through the closure ABI. Where the call was another call's one argument
  *  the two are that one argument, a group of one (ast.js argList): bare there, a sequence is the
- *  argument list (`use(p.step(p))` handed `use` the receiver, and the result as its second).
- *  A receiver an optional link may cut keeps the member call: `o?.a.step(x)` runs nothing where `o` is missing. */
+ *  argument list (`use(p.step(p))` handed `use` the receiver, and the result as its second). */
 export const devirtHeldCalls = () => {
   let changed = false
   const isSeq = (n) => Array.isArray(n) && n[0] === ','
@@ -696,7 +696,7 @@ export const devirtHeldCalls = () => {
     if (isSeq(out[2]) && !isSeq(n[2])) out[2] = argList([out[2]])
     if (!Array.isArray(out[1]) || out[1][0] !== '.' || typeof out[1][2] !== 'string') return out
     const recv = out[1][1], held = view.heldCallee(recv, out[1][2]), there = held && view.mayBeNullishExpr(recv) === false
-    if (!held || !there && hasOptionalChain(recv)) return out
+    if (!held) return out
     changed = true
     const call = withLoc(['()', held, out[2]], n)
     // (a name that holds an object wherever it is read leaves nothing of the member read to do)
@@ -747,7 +747,7 @@ export const devirtGlobalCalls = (ast) => {
 
   const isGlobal = (s) => typeof s === 'string' && ctx.scope.globals.has(s)
 
-  // A node that is ITSELF a compound-assign (`=`/`??=`/`||=`/…) directly
+  // A node that is ITSELF an assignment (`G = v`, `G += v`, `G ?? (G = v)`) directly
   // targeting a global — the one-hop-deep shape a declarator's or a bare
   // statement's own value position can be (chained assignment: `const x = (G
   // = arrow)`; `const x = (G ??= Y)`, subscript asi.js's `parse._baseSpace ??=
@@ -755,7 +755,7 @@ export const devirtGlobalCalls = (ast) => {
   // exactly this nesting; anything buried deeper (behind a comma-expression,
   // ternary, call, …) stays outside what either tracks — the same shallow-
   // recognition boundary this pass always had for plain `=`.
-  const chainedWrite = (n) => Array.isArray(n) && ASSIGN_OPS.has(n[0]) && typeof n[1] === 'string'
+  const chainedWrite = (n) => Array.isArray(n) && (ASSIGN_OPS.has(n[0]) || lazyWrite(n) !== null) && typeof n[1] === 'string'
 
   // `[target, valueNode]` pairs for a `=`/compound-assign / `let` / `const`
   // node assigning a global. `valueNode` is either a plain value expression
@@ -786,7 +786,8 @@ export const devirtGlobalCalls = (ast) => {
   const poison = new Set()
   const scanWrites = (node, topInit) => {
     if (!Array.isArray(node)) return
-    const op = node[0]
+    const op = node[0], lazy = lazyWrite(node)
+    if (lazy) return scanWrites(lazy, topInit)
     if (op === 'let' || op === 'const') {
       // A declarator `=` is part of the declaration, not a nested assignment —
       // poison only when the declaration itself is non-top-level.
@@ -799,7 +800,7 @@ export const devirtGlobalCalls = (ast) => {
       }
       return
     }
-    // Any assign-op (`=`, `??=`, `||=`, `+=`, …) or `++`/`--` on a global outside
+    // Any assign-op (`=`, `+=`, …) or `++`/`--` on a global outside
     // unconditional init poisons it — the house write predicate used throughout
     // prepare/narrow/emit (`ASSIGN_OPS.has(op) || op==='++' || op==='--'`).
     if (ASSIGN_OPS.has(op) || op === '++' || op === '--') {
@@ -828,7 +829,7 @@ export const devirtGlobalCalls = (ast) => {
     const op = node[0]
     if (op === '=>') { collectParamNames(extractParams(node[1]), bound); collectFreeIdents(node[2], bound, out); return }
     if (op === 'str') return
-    if (op === '.' || op === '?.') { collectFreeIdents(node[1], bound, out); return }
+    if (op === '.') { collectFreeIdents(node[1], bound, out); return }
     if (op === ':') { collectFreeIdents(node[2], bound, out); return }
     if (op === 'catch' && typeof node[2] === 'string') bound.add(node[2])
     if (op === 'let' || op === 'const') collectParamNames(node, bound, 1)
@@ -874,23 +875,19 @@ export const devirtGlobalCalls = (ast) => {
     return name
   }
 
-  // A write node's resolved value: `=` always takes the RHS; `??=`/`||=` keep
-  // G's prior env value when one was already recorded (sound because a prior
-  // value present in env is always a function — non-nullish AND truthy, so
-  // both operators short-circuit without evaluating the RHS at all) and fall
+  // A write node's resolved value: `=` always takes the RHS; `G ?? (G = v)` and
+  // `G || (G = v)` keep G's prior env value when one was already recorded (sound
+  // because a prior value present in env is always a function — non-nullish AND
+  // truthy, so both short-circuit without evaluating the RHS at all) and fall
   // back to resolving the RHS only when no prior write was seen (sound because
   // an as-yet-unwritten SROA/module global's declared init is the shared
-  // undefined atom — nullish and falsy). Any OTHER compound op (`+=`, `&&=`, …)
+  // undefined atom — nullish and falsy). Any OTHER compound op (`+=`, …)
   // can't be interpreted here — recorded as a write with an unknown value
-  // rather than left silently unset, so a LATER `??=`/`||=` on the same global
+  // rather than left silently unset, so a LATER `G ?? (G = v)` on the same global
   // can't mistake "written but uninterpretable" for "never written".
   const resolveWriteNode = (n) => {
-    const [op, g, v] = n
-    const val = op === '='
-      ? resolveValue(v)
-      : (op === '??=' || op === '||=')
-        ? (env.has(g) ? env.get(g) : resolveValue(v))
-        : null
+    const lazy = lazyWrite(n), [op, g, v] = lazy ?? n
+    const val = op !== '=' ? null : lazy && env.has(g) ? env.get(g) : resolveValue(v)
     env.set(g, val)
     return val
   }
@@ -988,7 +985,7 @@ export const devirtGlobalCalls = (ast) => {
   const countReads = (n) => {
     if (typeof n === 'string') { if (named.has(n)) reads.add(n); return }
     if (!Array.isArray(n) || n[0] === 'str') return
-    if (n[0] === '.' || n[0] === '?.') { countReads(n[1]); return }
+    if (n[0] === '.') { countReads(n[1]); return }
     if (n[0] === ':') { countReads(n[2]); return }
     // a bare declaration (`let G`) names its binding, it reads nothing
     const decl = n[0] === 'let' || n[0] === 'const'
@@ -1116,14 +1113,12 @@ export const resolveHeldMethods = (ast) => {
     if (!Array.isArray(n) || n[0] === 'str' || n[0] == null) return n
     let out = n
     for (let i = 1; i < n.length; i++) { const c = rewrite(n[i]); if (c !== n[i]) { if (out === n) out = copyNode(n); out[i] = c } }
-    const argsOf = (a) => Array.isArray(a) && a[0] === ',' ? a.slice(1) : a == null ? [] : [a]
-    const list = argList
     // `name.call( recv, …args )`: a prototype method on the receiver, a function of the target on the args,
     // which `apply` has in one list (`name` a held name, or a member of a held namespace the walk named in place)
     const by = out[0] === '()' && out.length === 3 && Array.isArray(out[1]) && out[1][0] === '.' && (out[1][2] === 'call' || out[1][2] === 'apply') ? out[1][2] : null
     const target = by ? (typeof out[1][1] === 'string' ? held.get(out[1][1]) : heldBuiltin(out[1][1])) : undefined
     if (target != null && target.namespace === undefined) {
-      const b = target, given = argsOf(out[2]), spread = (a) => Array.isArray(a) && a[0] === '...'
+      const b = target, given = siteArgs(out), spread = (a) => Array.isArray(a) && a[0] === '...'
       // (a spread that holds the receiver, or `apply`'s list, is read where the call runs)
       if (spread(given[0]) || by === 'apply' && spread(given[1])) return out
       const args = by === 'apply' && given.length > 1 ? [given[0], ['...', given[1]]] : given
@@ -1297,7 +1292,7 @@ export const dropUnreadGlobals = (ast, programFacts) => {
   const reads = (n) => {
     if (typeof n === 'string') { if (globals.has(n)) read.add(n); return }
     if (!Array.isArray(n) || n[0] === 'str') return
-    if (n[0] === '.' || n[0] === '?.') { reads(n[1]); return }
+    if (n[0] === '.') { reads(n[1]); return }
     if (n[0] === ':') { reads(n[2]); return }
     for (let i = 1; i < n.length; i++) reads(n[i])
   }

@@ -11,6 +11,7 @@
  */
 
 import { ctx, warn } from '../../ctx.js'
+import { MUTATE_OPS } from '../../ast.js'
 import { isLiteralStr } from '../../ir.js'
 import { scanBoundedLoops } from '../../type.js'
 import { VAL } from '../../reps.js'
@@ -91,11 +92,7 @@ function paramAllUsesJsstringMappable(body, name, safeCC) {
       if (!shadowed) fail('closure capture of the string param disables the zero-copy externref boundary carrier')
       return
     }
-    if ((op === '=' || op === '+=' || op === '-=' || op === '*=' || op === '/=' ||
-         op === '%=' || op === '&=' || op === '|=' || op === '^=' ||
-         op === '>>=' || op === '<<=' || op === '>>>=' ||
-         op === '||=' || op === '&&=' || op === '??=' ||
-         op === '++' || op === '--') && node[1] === name) {
+    if (MUTATE_OPS.has(op) && node[1] === name) {
       fail('reassigning the string param disables the zero-copy externref boundary carrier')
       return
     }

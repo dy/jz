@@ -25,7 +25,7 @@
  *
  * @module summary/definite
  */
-import { MUTATE_OPS, extractParams } from '../ast.js'
+import { MUTATE_OPS, extractParams, siteArgs } from '../ast.js'
 
 const LOGICAL_ASSIGN = new Set(['||=', '&&=', '??='])
 
@@ -196,11 +196,6 @@ export function assignedByCalls({ tops, funcs, candidates, entries, isBinding, u
     assigns.set(name, out)
     return out
   }
-  const argsOf = (n) => {
-    if (n[0] === '?.()') return n.slice(2)
-    const a = n[2]
-    return a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
-  }
   // A function a call may run: a closure literal or a function's name runs
   // where it is handed; any other value may be a function the walk cannot name.
   const runs = (fn, u) => {
@@ -233,7 +228,7 @@ export function assignedByCalls({ tops, funcs, candidates, entries, isBinding, u
     // a builtin that calls back what it is handed (`xs.forEach(f)`, `Array.from(xs, f)`); the host,
     // which may keep what it is handed, holds no function of the program (the caller's proof)
     if (member != null ? CALLS_BACK.has(member) : CALLS_BACK_FN.has(callee))
-      for (const arg of argsOf(n)) if (!runs(arg, u) && !primitive(arg)) { fail(a); return a }
+      for (const arg of siteArgs(n)) if (!runs(arg, u) && !primitive(arg)) { fail(a); return a }
     return a
   }
 

@@ -385,7 +385,7 @@ export function planStaticLocals() {
       if (callee.startsWith('new.')) return !QUIET_CTORS.test(callee.slice(4)) || !args.every(a => plain(f, a))
       return !QUIET_CALLEES.test(callee)
     }
-    if (isArr(callee) && (callee[0] === '.' || callee[0] === '?.') && typeof callee[2] === 'string') {
+    if (isArr(callee) && callee[0] === '.' && typeof callee[2] === 'string') {
       const recv = callee[1]
       if (typeof recv === 'string' && !bound(recv) && QUIET_CALLEES.test(recv + '.' + callee[2])) return false
       if (!QUIET_METHODS.has(callee[2])) return true
@@ -399,7 +399,7 @@ export function planStaticLocals() {
     walkAst(node, { enter: n => {
       if (isFunctionNode(n)) return false
       if (n[0] === 'yield' || n[0] === 'await') quiet = false
-      if (n[0] !== '()' && n[0] !== '?.()') return
+      if (n[0] !== '()') return
       if (typeof n[1] === 'string' && fn(n[1])) into.add(n[1])
       else if (loudCall(f, n)) quiet = false
     } })

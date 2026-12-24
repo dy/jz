@@ -55,7 +55,7 @@ const onlyCalled = (node, name, calls, decl) => {
   if (typeof node === 'string') return node !== name
   if (!Array.isArray(node) || node[0] === 'str' || node[0] == null) return true
   if (node[0] === '=>') return !refsName(node, name, REFS_IN_EXPR)
-  if (node[0] === '.' || node[0] === '?.') return onlyCalled(node[1], name, calls, decl)
+  if (node[0] === '.') return onlyCalled(node[1], name, calls, decl)
   let i = 1
   if (node[0] === '()' && node[1] === name) { calls.push(node); i = 2 }
   for (; i < node.length; i++) if (!onlyCalled(node[i], name, calls, decl)) return false

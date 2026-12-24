@@ -30,7 +30,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isBrand, isLiteralStr, isArrayIndexKey, accessorOf, commaList, walkAst, some, extractParams, collectParamNames, refsName, REFS_IN_EXPR } from '../../ast.js'
+import { MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isBrand, isLiteralStr, isArrayIndexKey, accessorOf, commaList, lazyWrite, walkAst, some, extractParams, collectParamNames, refsName, REFS_IN_EXPR } from '../../ast.js'
 import { enumKeys } from '../../../module/schema.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { transitiveFrameEffects, frameReaches } from '../analyze/frame-effects.js'
@@ -100,7 +100,7 @@ export const declareWrittenKeys = (ast) => {
     const op = n[0]
     if (MUTATE_OPS.has(op)) {
       const t = n[1]
-      if (typeof t === 'string') { if (op === '=' || op === '??=') def(t, n[2]); else other(t) }
+      if (typeof t === 'string') { if (op === '=') def(t, n[2]); else other(t) }
       else if (Array.isArray(t)) {
         if (t[0] === '.' && typeof t[1] === 'string' && typeof t[2] === 'string') write(t[1], t[2])
         else if (t[0] === '[]' && t.length === 3 && typeof t[1] === 'string') { if (isLiteralStr(t[2])) write(t[1], t[2][1]); else dict.add(t[1]) }
@@ -145,7 +145,8 @@ export const declareWrittenKeys = (ast) => {
     'while', '&&', '||', '??', 'await', 'yield', 'return', 'throw', 'break', 'continue'])
   // (a direct call is the one observer `blind` below can see through)
   const funcs = ctx.funcs?.map
-  const observes = (n) => Array.isArray(n) && OBSERVES.has(n[0])
+  // (a name given a value where it has none, `t ??= {…}`, runs what the value runs)
+  const observes = (n) => Array.isArray(n) && OBSERVES.has(n[0]) && lazyWrite(n) === null
   const storeOf = (st) => {
     if (!Array.isArray(st) || st[0] !== '=' || !Array.isArray(st[1])) return null
     const t = st[1]
@@ -155,9 +156,8 @@ export const declareWrittenKeys = (ast) => {
   }
   const bindingOf = (st) => {
     if (!Array.isArray(st)) return null
-    if ((st[0] === '=' || st[0] === '??=') && typeof st[1] === 'string' && literalKeys(st[2])) return [st[1], st[2]]
-    if ((st[0] === 'let' || st[0] === 'const') && st.length === 2 && Array.isArray(st[1]) && st[1][0] === '=' && typeof st[1][1] === 'string' && literalKeys(st[1][2])) return [st[1][1], st[1][2]]
-    return null
+    const w = (st[0] === 'let' || st[0] === 'const') && st.length === 2 ? st[1] : lazyWrite(st) ?? st
+    return Array.isArray(w) && w[0] === '=' && typeof w[1] === 'string' && literalKeys(w[2]) ? [w[1], w[2]] : null
   }
   // A statement between a literal and its store observes nothing when its only
   // observers are direct calls that cannot reach the literal: the operator
@@ -189,7 +189,7 @@ export const declareWrittenKeys = (ast) => {
         for (let i = 2; i < n.length; i++) visit(n[i])
         return
       }
-      if (OBSERVES.has(op)) { ok = false; return }
+      if (observes(n)) { ok = false; return }
       for (let i = 1; i < n.length; i++) visit(n[i])
     }
     visit(st)

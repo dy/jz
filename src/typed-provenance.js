@@ -109,8 +109,8 @@ export function typedStorageFact(expr, resolve, state) {
     typedStorageFact(expr[2], resolve, state), typedStorageFact(expr[3], resolve, state))
   if (op === '&&' || op === '||' || op === '??') return joinCtor(
     typedStorageFact(expr[1], resolve, state), typedStorageFact(expr[2], resolve, state))
-  if (op === '.' || op === '?.') return resolve?.(TYPED_SOURCE_FIELD, expr[1], expr[2], expr, state) ?? null
-  if (op === '[]' || op === '?.[]') return resolve?.(TYPED_SOURCE_INDEX, expr[1], expr[2], expr, state) ?? null
+  if (op === '.') return resolve?.(TYPED_SOURCE_FIELD, expr[1], expr[2], expr, state) ?? null
+  if (op === '[]') return resolve?.(TYPED_SOURCE_INDEX, expr[1], expr[2], expr, state) ?? null
   if (op !== '()') return null
 
   const callee = expr[1]
@@ -122,7 +122,7 @@ export function typedStorageFact(expr, resolve, state) {
     }
     return resolve?.(TYPED_SOURCE_CALL, callee, null, expr, state) ?? null
   }
-  if (!Array.isArray(callee) || (callee[0] !== '.' && callee[0] !== '?.') || typeof callee[2] !== 'string') return null
+  if (!Array.isArray(callee) || callee[0] !== '.' || typeof callee[2] !== 'string') return null
 
   const method = callee[2]
   if (method !== 'subarray' && !FRESH_TYPED_RESULT_METHODS.has(method) && !RECEIVER_TYPED_RESULT_METHODS.has(method))

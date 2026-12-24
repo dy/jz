@@ -419,7 +419,7 @@ export const isNullish = (f64expr) => matchF64Bits(f64expr,
     // (local.get $x): inline the test, reinterpreting twice (V8 CSEs it). Any
     // other expression evaluates once into an i64 temp: the two compares
     // inline cost less than the helper's frame at every nullish test of a
-    // read (`r.done == null`, an optional chain's head).
+    // read (`r.done == null`).
     if (Array.isArray(e) && e[0] === 'local.get') {
       const bits = ['i64.reinterpret_f64', e]
       return typed(['i32.or',

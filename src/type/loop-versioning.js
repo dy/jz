@@ -46,7 +46,7 @@ export function stableLoopNames(body, cond, step) {
       if (seen.has(root)) return false
       seen.add(root)
       return some(root, n => {
-        if (n[0] !== '()' && n[0] !== '?.()' && n[0] !== 'new') return false
+        if (n[0] !== '()' && n[0] !== 'new') return false
         const callee = n[1], fn = typeof callee === 'string' && ctx.funcs.map?.get(callee)
         if (fn && !fn.raw) return frameRoots(fn).some(r => changes(r, fn.sig))
         const math = typeof callee === 'string' ? /^(?:Math|math)\./.test(callee)
@@ -507,7 +507,7 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   if (condRest != null && containsNestedClosure(condRest)) return null
   // Where the program resizes buffers a call may resize a view's: an extent
   // read at entry holds only through a loop that calls nothing.
-  if (ctx.features.resizable && [cond, step, body].some(r => some(r, n => n[0] === '()' || n[0] === '?.()' || n[0] === 'new'))) return null
+  if (ctx.features.resizable && [cond, step, body].some(r => some(r, n => n[0] === '()' || n[0] === 'new'))) return null
   const iv = c[1], incl = c[0] === '<=' || c[0] === '>='
   if (redeclaresName(body, iv)) return null
   // iv start: a static init decl (`for (let i = 0; …)`) folds the lo conjunct;

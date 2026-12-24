@@ -132,7 +132,7 @@ const exactDivs = new WeakSet()
 export const isExactDivision = (n) => exactDivs.has(n)
 /** Mark every quotient of a body under a test of its remainder (plan/integral-loops.js reads them ahead of the walk). */
 export const markExactDivisions = (body) => walkAst(body, { enter: n => { if (n[0] === 'if' && n.length >= 3) noteExactDivs(n[1], n[2]) } })
-const plainOperand = (e) => !some(e, n => n[0] === '()' || n[0] === 'new' || n[0] === '.' || n[0] === '?.' || n[0] === '[]' || MUTATE_OPS.has(n[0]), REFS_THROUGH_ARROWS)
+const plainOperand = (e) => !some(e, n => n[0] === '()' || n[0] === 'new' || n[0] === '.' || n[0] === '[]' || MUTATE_OPS.has(n[0]), REFS_THROUGH_ARROWS)
 const writesAny = (node, names) => some(node, n => {
   const decl = n[0] === 'let' || n[0] === 'const'
   if (!decl && !MUTATE_OPS.has(n[0])) return false
@@ -277,12 +277,12 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     if (MUTATE_OPS.has(n[0])) {
       if (typeof n[1] === 'string') declared.add(n[1])
-      else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.' && n[1][0] !== '?.') collectNames(n[1], declared)
+      else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.') collectNames(n[1], declared)
     }
     if (into && MUTATE_OPS.has(n[0])) {
       if (typeof n[1] === 'string') closureWrites.add(n[1])
       // member writes (`o[i]=…`, `o.p=…`) rebind no name; only PATTERN targets do
-      else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.' && n[1][0] !== '?.')
+      else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.')
         collectNames(n[1], closureWrites)
     }
     let used = calls?.has(n) || stores?.has(n) || values?.has(n)
@@ -355,7 +355,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const op = n[0]
     if ((op === '()' && n.length !== 2) || op === 'new' || MUTATE_OPS.has(op)) return true
     if (op === '[]') return typeof n[1] !== 'string' || !ctx.func.typedElem?.has(n[1])
-    if (op === '.' || op === '?.')
+    if (op === '.')
       return n[2] !== 'length' || typeof n[1] !== 'string' || !ctx.func.typedElem?.has(n[1])
     return false
   }, REFS_THROUGH_ARROWS)
@@ -430,7 +430,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // identity atom: `const n = a.length` binds a singleton, `(a.length-1)>>1`
     // style index math evaluates exactly. Typed lengths are fixed for the
     // binding's lifetime (the tracker drops the entry on any rebinding).
-    if ((op === '.' || op === '?.') && e.length === 3 && typeof x === 'string' && e[2] === 'length') {
+    if (op === '.' && e.length === 3 && typeof x === 'string' && e[2] === 'length') {
       const L = lens(x)
       if (L != null) return nrPoint(L)
       // Any other array's, typed array's or string's length is a count of
@@ -763,7 +763,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   const killAssigned = (n) => walkAst(n, { enter: n2 => {
     if (MUTATE_OPS.has(n2[0])) {
       if (typeof n2[1] === 'string') { invalidateBool(n2[1]); env.delete(n2[1]) }
-      else if (Array.isArray(n2[1]) && n2[1][0] !== '[]' && n2[1][0] !== '.' && n2[1][0] !== '?.') {
+      else if (Array.isArray(n2[1]) && n2[1][0] !== '[]' && n2[1][0] !== '.') {
         const s = new Set(); collectNames(n2[1], s); for (const x of s) { invalidateBool(x); env.delete(x) }
       }
     }
@@ -1272,7 +1272,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         walkAst(root, { enter: x => {
           if (MUTATE_OPS.has(x[0])) {
             if (x[1] === name) count++
-            else if (Array.isArray(x[1]) && x[1][0] !== '[]' && x[1][0] !== '.' && x[1][0] !== '?.') {
+            else if (Array.isArray(x[1]) && x[1][0] !== '[]' && x[1][0] !== '.') {
               const names = new Set(); collectNames(x[1], names)
               if (names.has(name)) count++
             }
@@ -1577,7 +1577,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (typeof n === 'string') { recordBinding(n, closureWrites.has(n) ? null : env.get(n)); return }
     if (!Array.isArray(n) || n[0] === '=>') return
     if (n[0] == null || n[0] === 'str') return
-    if (n[0] === '.' || n[0] === '?.') { visit(n[1]); return }
+    if (n[0] === '.') { visit(n[1]); return }
     if (n._rangeFacts) return visitWithFacts(n)
     const op = n[0]
     if (values?.has(n)) {
@@ -1710,7 +1710,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       else {
         visit(n[1])   // records the member-write access proof (`out[idx] = …`)
         for (let k = 2; k < n.length; k++) visit(n[k])
-        if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.' && n[1][0] !== '?.') {
+        if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.') {
           const s = new Set(); collectNames(n[1], s); for (const x of s) { invalidateBool(x); env.delete(x); recordBinding(x, null) }
         }
       }
@@ -2042,7 +2042,7 @@ export function bindingFlows(roots, names) {
       }
       if (MUTATE_OPS.has(n[0])) {
         if (typeof n[1] === 'string') { if (names.has(n[1])) writes.add(n[1]) }
-        else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.' && n[1][0] !== '?.') drop(n[1])
+        else if (Array.isArray(n[1]) && n[1][0] !== '[]' && n[1][0] !== '.') drop(n[1])
       }
       else if (n[0] === 'for' && Array.isArray(n[1]) && (n[1][0] === 'of' || n[1][0] === 'in')) drop(n[1][1])
       else if (n[0] === 'let' || n[0] === 'const') for (let i = 1; i < n.length; i++) {

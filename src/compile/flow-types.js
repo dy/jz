@@ -50,7 +50,7 @@ const typeofVal = (code, k) => code === TYPEOF.function && mayHoldHostValue(k) ?
  *  in place; returns the same Map for chaining. */
 // Whether evaluating `n` may run code of the program's own: a call, a construction,
 // an accessor, or a conversion that calls a method.
-const runsCode = (n, view) => some(n, x => x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || runsImplicitly(view, x))
+const runsCode = (n, view) => some(n, x => x[0] === '()' || x[0] === 'new' || runsImplicitly(view, x))
 const HEAP_VALS = new Set([VAL.ARRAY, VAL.OBJECT, VAL.TYPED, VAL.MAP, VAL.SET, VAL.BUFFER, VAL.CLOSURE, VAL.HASH, VAL.DATE, VAL.REGEX])
 const PRESENT = { notNullish: true }
 const isParam = (name) => { const ps = ctx.func.current?.params; if (ps) for (const p of ps) if (p.name === name) return true; return false }
@@ -81,7 +81,7 @@ const strictlyMissing = (c) => {
   return k != null && !hasTag(k, K.NULLISH) ? name : null
 }
 // a call, a construction, a closure or a write inside a condition
-const effectful = (n) => Array.isArray(n) && (n[0] === '()' || n[0] === '?.()' || n[0] === 'new' || n[0] === '=>' || MUTATE_OPS.has(n[0]) || n.slice(1).some(effectful))
+const effectful = (n) => Array.isArray(n) && (n[0] === '()' || n[0] === 'new' || n[0] === '=>' || MUTATE_OPS.has(n[0]) || n.slice(1).some(effectful))
 // What the later side of a condition writes is no longer what the earlier side tested:
 // `i < n && s[i++] !== 0` leaves `i` at n in the body it guards.
 const moved = (n, out) => {

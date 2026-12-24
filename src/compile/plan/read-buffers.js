@@ -51,7 +51,7 @@ const mentions = (node, fn, path = []) => {
   if (!Array.isArray(node) || node[0] === 'str' || node[0] == null) return
   path.push(node)
   for (let k = 1; k < node.length; k++) {
-    if ((node[0] === '.' || node[0] === '?.') && k === 2) continue
+    if (node[0] === '.' && k === 2) continue
     const c = node[k]
     if (typeof c === 'string') fn(node, k, path)
     else mentions(c, fn, path)

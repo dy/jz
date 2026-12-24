@@ -1051,7 +1051,7 @@ test('frame effects: a builtin called by name is listed by what it keeps', () =>
   includeAllMods()
   // what the emitter dispatches by these names is syntax, no callee
   const SYNTAX = new Set(['let', 'const', 'export', 'block', 'throw', 'catch', 'finally', 'return', 'u+', 'u-', 'postfix', 'instanceof', 'void', 'if', 'for', 'while', 'label',
-    'break', 'continue', 'this', 'typeof', 'str', 'strcat', 'delete', 'in', 'navigator.hardwareConcurrency'])
+    'break', 'continue', 'this', 'typeof', 'str', 'strcat', 'delete', 'in', '__key', 'navigator.hardwareConcurrency'])
   // the host keeps the callback it schedules and what a request or a file is handed; the rest the emitter alone calls
   const KEEPS = new Set(['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'fetch', 'fs.read', 'fs.write',
     '__ptr_is', '__throw_method_receiver', '__raw_prop', '__stored_prop', '__data_prop', '__data_key', '__raw_local', '__iter_arr_ctor', '__typed_len',

@@ -22,18 +22,19 @@ import print from 'watr/print'
  * @module core
  */
 
-import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
-import { emit, emitReference, storedValue, deps, general, wat } from '../src/bridge.js'
+import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
+import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf, shapeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
-import { copyReceiverFacts, isPresentArrayElement, typeofKind, typeofOperand } from '../src/compile/emit/shared.js'
+import { copyReceiverFacts, isPresentArrayElement, typeofKind } from '../src/compile/emit/shared.js'
+import { typeofOperand } from '../src/compile/emit/method-presence.js'
 import { restViewLength } from '../src/compile/rest-view.js'
 import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
 import { VAL, lookupValType, repOf, keptLen } from '../src/reps.js'
-import { ctx, err, inc, warnDeopt, holds, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
+import { ctx, err, inc, warnDeopt, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
 import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, HIDDEN_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
 import { nanPrefixHex, nanPrefixMaskHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, i64Hex, ARRAY_RAW } from '../layout.js'
 import { schemaValueIR, initSchema } from './schema.js'
@@ -50,7 +51,6 @@ import { registerCompact, COMPACT_DEPS, compactOn, declarePin } from './core/com
 import { hasExternalIngress, mayHoldHostValue } from '../src/compile/func-exports.js'
 import { arrayRecordSlot } from '../src/compile/array-records.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
-import { liftedPropOf } from '../src/compile/analyze/func-namespaces.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { hasTag, isNullable, onlyMissing, K, NUMBER, tagOf as summaryTagOf, core as summaryCore, primitiveLacks } from '../src/summary/kind.js'
 import { unbounded, unboundedPresent } from '../src/summary/contract.js'
@@ -1982,18 +1982,6 @@ export default (ctx) => {
     '(func $_clear$exp (export "__jz_clear") (call $__clear))',
   ]
 
-  // Not-nullish check: f64 WAT node is neither NULL_NAN nor UNDEF_NAN.
-  // Routes through isNullish() so peepholes (ptrKind, NaN-boxed literal, local.get inline)
-  // apply — otherwise this would always emit a __is_nullish call even for provable cases.
-  const notNullish = v => ['i32.eqz', isNullish(v)]
-
-  // Optional-chain wrapper: eval guard, if non-nullish emit access, else `undefined`.
-  // Per spec, `null?.a` and `undefined?.a` both short-circuit to undefined, not null.
-  const emitNullishGuarded = (guard, access) => typed(['if', ['result', 'f64'],
-    notNullish(guard),
-    ['then', access],
-    ['else', ['f64.const', `nan:${UNDEF_NAN}`]]], 'f64')
-
   // === Shared dispatch helpers ===
 
   /** Emit .length access for a WASM f64 node. Monomorphize by vt, or runtime dispatch.
@@ -2018,12 +2006,8 @@ export default (ctx) => {
     if (vt === VAL.SET || vt === VAL.MAP) return undefExpr()
     // Known string → byteLen via the active string rep. Pass the slot
     // carrier (f64 under nanbox-sso) — the rep op handles internal
-    // reinterpret/wrap. The `?.` call site passes a bare `['local.get', $t]`
-    // without a `.type` tag, so coerce defensively to f64.
-    if (vt === VAL.STRING) {
-      const f64Va = va?.type === 'f64' ? va : typed(va, 'f64')
-      return typed(['f64.convert_i32_s', ctx.abi.string.ops.length(f64Va, ctx)], 'f64')
-    }
+    // reinterpret/wrap.
+    if (vt === VAL.STRING) return typed(['f64.convert_i32_s', ctx.abi.string.ops.length(va, ctx)], 'f64')
     // Keep the DataView distinction even for a closed ARRAY|TYPED union.
     if (vt === VAL.TYPED || arrayOrTyped) {
       inc('__length.value')
@@ -2503,7 +2487,7 @@ export default (ctx) => {
   // imported results. Keep that branch only when the program has a host-object
   // ingress; known native roots retain the smaller internal path.
   const opaquePropertyRoot = node => {
-    while (Array.isArray(node) && (node[0] === '.' || node[0] === '?.' || node[0] === '[]' || node[0] === '?.[]'))
+    while (Array.isArray(node) && (node[0] === '.' || node[0] === '[]'))
       node = node[1]
     return node
   }
@@ -2765,17 +2749,9 @@ export default (ctx) => {
         // In WASI mode, values are always JSON-derived (never PTR.EXTERNAL host objects).
         // Skip the external branch and dispatch through the typed HASH/OBJECT path.
         const isWasi = !ctx.transform.targetProfile.envImports
-        // A vt==null receiver is, by definition, unproven — this arm serves both
-        // `.` and `?.` (the latter via ctx.core.emit['?.'] delegating here), and
-        // for EITHER, `obj` itself may BE the host-marshalled PTR.EXTERNAL value
-        // reaching in through this very read: `(o) => o?.factor` needs no other
-        // access to put "externals in play" first. A prior version exempted `?.`
-        // on the premise that its nullish short-circuit makes the PTR.EXTERNAL
-        // arm unreachable unless something else already demanded it — false: the
-        // short-circuit rules out null/undefined only, and a marshalled object is
-        // neither. That silently dropped the __ext_get fallback whenever `?.`
-        // was a receiver's only property read (every `opts?.factor ?? 1` read
-        // the default, never the host value). No `.`/`?.` distinction here now.
+        // A vt==null receiver is, by definition, unproven: `obj` itself may BE the
+        // host-marshalled PTR.EXTERNAL value reaching in through this very read
+        // (`(o) => o?.factor`), which needs no other access to put "externals in play" first.
         if (!isWasi) setLinkDemand('external')
         const slow = () => isWasi ? emitDynGetExprTyped(va, key, vt, prop) : emitDynGetAnyTyped(va, key, vt, prop)
         // Monomorphic schema-slot devirtualization (see emitSchemaSlotGuarded):
@@ -3389,54 +3365,6 @@ export default (ctx) => {
     return emitPropAccess(receiver, obj, prop)
   }
 
-  // Optional-chain short-circuit: store the receiver/callee into temp `$t`
-  // once, evaluate `thenIR` when it is non-nullish, else yield `undefined`.
-  // local.set + local.get (never a local.tee feeding the guard) because
-  // notNullish inlines an isNullish check — (i32.or (i64.eq X NULL)
-  // (i64.eq X UNDEF)) — that duplicates its operand, so a tee'd
-  // side-effecting value would run twice.
-  // asF64 on the taken arm: the dispatched access may come back i32-narrowed
-  // (an int-certain slot read at O0 keeps its raw i32), and the f64-typed if
-  // fails validation ("type error in fallthru: expected f64, got i32").
-  const optionalGuard = (t, va, thenIR, otherwise = undefExpr()) =>
-    typed(['block', ['result', 'f64'],
-      ['local.set', `$${t}`, va],
-      ['if', ['result', 'f64'],
-        notNullish(typed(['local.get', `$${t}`], 'f64')),
-        ['then', asF64(thenIR)],
-        ['else', otherwise]]], 'f64')
-
-  // Receiver-evaluate-once: allocate a fresh hoist-temp `$t`, emit `value` into
-  // it, then call `useFn(t)` to build the consumer IR — wrapping both in an
-  // optionalGuard so the consumer runs only when `$t` is non-nullish. Used by
-  // `?.` / `?.[]` / `?.()` whose receiver is read twice (the nullish check and
-  // the dispatched access) but must evaluate once. Rep-seeding for the temp,
-  // when the receiver's value-type drives downstream dispatch, lives inside
-  // the useFn callback so it runs before the consumer IR consults reps.
-  const evalOnce = (value, useFn, otherwise = undefExpr()) => {
-    const t = temp()
-    holds(t, value)
-    const va = asF64(numberCarrierIR(value, emit(value)))
-    return ctx.summary?.at(ctx.func.current).kindOfExpr(value) === NUMBER
-      ? typed(['block', ['result', 'f64'], ['local.set', `$${t}`, va], asF64(useFn(t))], 'f64')
-      : optionalGuard(t, va, useFn(t), otherwise)
-  }
-
-  // Optional chaining: obj?.prop → undefined if obj is nullish, else obj.prop.
-  // Delegate the property read to emitPropAccess — the SAME resolution the plain
-  // `.` emitter uses (passing the hoisted temp's value for the load, but the
-  // original `obj` name for schema/valType lookup). The previous hand-rolled copy
-  // diverged: it lacked emitPropAccess's `VAL.OBJECT off-schema → __dyn_get_expr`
-  // branch and fell to `__hash_get`, which mis-reads fixed-shape OBJECT memory
-  // (a self-compile miscompile — `o?.x` returned undefined under the kernel).
-  ctx.core.emit['?.'] = (obj, prop) => evalOnce(obj, t => {
-    const value = readHoistedProp(obj, prop, t)
-    const sid = ctx.summary?.at(ctx.func.current).objectSidOfExpr(obj)
-    // The nullish arm is a tagged undefined. Box a raw BigInt only in the
-    // present arm: its payload may have exactly the same bits as that sentinel.
-    return sid != null && ctx.schema.slotVTBySid(sid, prop) === VAL.BIGINT && ctx.schema.slotBigintRawAt(obj, prop)
-      ? boxBigInt(asI64(value)) : value
-  })
   const readHoistedProp = (obj, prop, t, raw = false, layout = null) => {
     if (obj !== t) copyReceiverFacts(obj, t)
     const rep = typeof obj === 'string' ? repOf(obj) : null
@@ -3446,7 +3374,7 @@ export default (ctx) => {
     if (prop === 'length') {
       // A typed array whose element kind the plan knows reads its header's length word.
       const n = vt === VAL.TYPED && obj === t ? ctx.core.emit['__typed_len']?.(obj) : null
-      return n ?? emitLengthAccess(['local.get', `$${t}`], vt, vt == null && rep?.recvArrTyped === true)
+      return n ?? emitLengthAccess(typed(['local.get', `$${t}`], 'f64'), vt, vt == null && rep?.recvArrTyped === true)
     }
     // Type-specific + module-registered property getters (`.size`, `.byteLength`,
     // `.regex:source`, …) — the SAME getter dispatch the plain `.` emitter runs
@@ -3474,7 +3402,7 @@ export default (ctx) => {
     if (methodReader?.active && (vt == null || vt === VAL.MAP || vt === VAL.SET))
       return emit(callNode(methodReader.name, t))
     // A class's method read as a value is the plain read's (dotRead, class-dispatch.js
-    // classMethodValue): the hoisted temp under the receiver's facts, as `?.[]` reads.
+    // classMethodValue): the hoisted temp under the receiver's facts.
     if (!raw && obj !== t && classHasMember(prop)) {
       const view = ctx.summary?.at(ctx.func.current)
       view?.alias(t, obj, true)
@@ -3490,76 +3418,6 @@ export default (ctx) => {
     }
     if (layout?.cellI32) { receiver.cellI32 = true; receiver.unionKey = layout.unionKey }
     return emitPropAccess(receiver, obj, prop)
-  }
-
-  // Optional index: the captured receiver retains the same semantic facts as
-  // an ordinary checked index read, including expression receivers.
-  ctx.core.emit['?.[]'] = (arr, idx) => evalOnce(arr, t => {
-    copyReceiverFacts(arr, t)
-    const view = ctx.summary?.at(ctx.func.current)
-    view?.alias(t, arr, true)
-    try { return asF64(ctx.core.emit['[]'](t, idx)) }
-    finally { view?.unalias(t) }
-  })
-
-  // Optional call: fn?.(...args) → null if fn is null, else call fn
-  ctx.core.emit['?.()'] = (callee, ...args) => {
-    // A named function is there to call, never nullish: the call `f(...)` is, which the
-    // program facts count this site as (program-facts/walk-facts.js). Taken as a value
-    // here, a function nothing else holds as one had no closure form to call.
-    if (typeof callee === 'string' && ctx.funcs.names.has(callee) && !isBoundName(callee))
-      return asF64(ctx.core.emit['()'](callee, args.length === 0 ? null : [',', ...args]))
-    // Statically-lifted func-prop callee: `p.step?.()` where prepare lifted
-    // `p.step = arrow` into the named function `p$step`. Non-nullish by
-    // construction, so the optional is moot — delegate to the full `()` dispatch
-    // (direct call). Without this arm the dead-write-drop plan (which assumes
-    // call sites lower to direct calls) drops the write while this emitter read
-    // the never-written dyn table → undefined. A property stored anything else
-    // (`liftedPropOf`) stays dynamic: its live value may legitimately be nullish.
-    if (Array.isArray(callee) && callee[0] === '.' && typeof callee[1] === 'string' && typeof callee[2] === 'string') {
-      if (liftedPropOf(ctx.scope.chain[callee[1]] || callee[1], callee[2])) {
-        const callArgs = args.length === 0 ? null : [',', ...args]
-        return asF64(ctx.core.emit['()'](callee, callArgs))
-      }
-    }
-    // Method-reference callee: `recv.m(...)` or `recv?.m(...)` form. Methods are
-    // registered emitters rather than closure values. Keep the optional-call
-    // policy through method dispatch: registration alone does not prove that
-    // this receiver has the method.
-    if (Array.isArray(callee) && (callee[0] === '.' || callee[0] === '?.') && typeof callee[2] === 'string') {
-      const method = callee[2]
-      if (ctx.core.emit[`.${method}`]) {
-        const recv = callee[1]
-        return evalOnce(recv, (t) => {
-          // Transient seed on the fresh `?.()` recv-temp (slice 3c-a, see ?.[]).
-          const vt = typeof recv === 'string' ? repOf(recv)?.val : valTypeOf(recv)
-          if (vt) ctx.func.localValTypesOverlay.set(t, vt)
-          // Re-enter the full `()` method dispatch (runtime string/array dispatch,
-          // charCodeAt, schema, …) rather than the bare generic `.${method}` emitter
-          // — that emitter is the *array* `includes`/`indexOf`/… and would mis-run on
-          // a string receiver. The runtime dispatcher must preserve a missing
-          // method's short circuit. Keep a comma expression as one argument.
-          const callArgs = args.length === 0 ? null : [',', ...args]
-          return asF64(ctx.core.emit['()'](['.', t, method], callArgs, null, true))
-        }, callee[0] === '.' ? throwTypeErrorIR('read') : undefExpr())
-      }
-    }
-    if (!ctx.closure.call) err('`fn?.()` optional call on a closure value needs jz\'s closure-call runtime, which this program never linked in — call a closure unconditionally at least once elsewhere in the file')
-    const invoke = (ref, receiver = null) => evalOnce(ref, (t) => {
-      // The nonnull value still may be a host function or non-callable. Reuse
-      // ordinary call dispatch, including its receiver and spread evaluation.
-      const view = ctx.summary?.at(ctx.func.current)
-      view?.alias(t, callee, true)
-      try { return asF64(ctx.core.emit['()'](t, args.length ? [',', ...args] : null, receiver)) }
-      finally { view?.unalias(t) }
-    })
-    let member = callee
-    while (Array.isArray(member) && member[0] === '(') member = member[1]
-    if ((ctx.closure.receiver || ctx.transform.targetProfile.envImports && valTypeOf(callee) !== VAL.CLOSURE) && Array.isArray(member) && ['.', '?.', '[]', '?.[]'].includes(member[0])) {
-      const t = temp('orecv')
-      return invoke(asF64(emitReference(member, t)), typed(['local.get', `$${t}`], 'f64'))
-    }
-    return invoke(callee)
   }
 
   // Statically boolean-typed operands: `Boolean(x)`, logical-not, and the
@@ -3672,7 +3530,8 @@ export default (ctx) => {
   // inlines `call $__ptr_*` to bit-ops (the func is then dead-code-eliminated), but
   // the inc() must fire first so pullStdlib has the body when watr assembles at opt0.
   ctx.core.emit['__mkptr'] = (t, a, o) => (inc('__mkptr'), typed(['call', '$__mkptr', asI32(emit(t)), asI32(emit(a)), asI32(emit(o))], 'f64'))
-  ctx.core.emit.__ptr_is = (value, kind) => boxedPtrTypeEq(storedValue(value), kind[1])
+  ctx.core.emit.__ptr_is = (value, kind) => kind[1] === PTR.EXTERNAL && !mayHoldHostValue(ctx.summary?.at(ctx.func.current).kindOfExpr(value))
+    ? typed(['i32.const', 0], 'i32') : boxedPtrTypeEq(storedValue(value), kind[1])
   ctx.core.emit['__ptr_type'] = (p) => (inc('__ptr_type'), typed(['f64.convert_i32_s', ['call', '$__ptr_type', asI64(emit(p))]], 'f64'))
   ctx.core.emit['__ptr_aux'] = (p) => (inc('__ptr_aux'), typed(['f64.convert_i32_s', ['call', '$__ptr_aux', asI64(emit(p))]], 'f64'))
   ctx.core.emit['__ptr_offset'] = (p) => (inc('__ptr_offset'), typed(['f64.convert_i32_s', ['call', '$__ptr_offset', asI64(emit(p))]], 'f64'))

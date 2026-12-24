@@ -121,9 +121,6 @@ export const RESOLVED_PROP_MODULES = (() => {
 })()
 
 const OP_MODULES = {
-  '?.': ['core', 'string', 'collection'],
-  '?.[]': ['core', 'array', 'collection'],
-  '?.()': ['core', 'fn'],
   'u+': ['number', 'string'],
   'in': ['core', 'collection', 'string'],
   '==': ['core', 'string'],

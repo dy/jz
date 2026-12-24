@@ -22,8 +22,9 @@ import { numLiteralNode } from './bigint.js'
 import { emit, emitIdentitySafe, emitIdentitySafeArms } from './dispatch.js'
 import { numberOrMissing } from './arithmetic.js'
 import { emitInstanceof } from './instanceof.js'
+import { methodTest, typeofOperand } from './method-presence.js'
 import { representationProgramHasBigint, representationStorageWriteAction } from '../representation-plan.js'
-import { REF_EQ_KINDS, foldOperandPure, nullableOperand, nullableSide, stringOps, typeofKind, typeofOperand } from './shared.js'
+import { REF_EQ_KINDS, foldOperandPure, nullableOperand, nullableSide, stringOps, typeofKind } from './shared.js'
 import { positionArgs } from '../../bridge.js'
 import { unbounded } from '../../summary/contract.js'
 import { withRefinements } from '../flow-types.js'
@@ -538,7 +539,7 @@ function emitLooseEq(a, b, negate, strict) {
   // If the non-literal side has a known non-null VAL type, fold to the sentinel.
   const nullishOf = (other) => {
     if (valTypeOf(other) && !nullableOperand(other)) return effectFoldSeq([other], sentinel)
-    const chk = isNullish(asF64(emit(other)))
+    const chk = methodTest(other, () => ['i32.const', 0], isNullish) ?? isNullish(asF64(emit(other)))
     return negate ? typed(['i32.eqz', chk], 'i32') : chk
   }
   if (isNullishLit(a)) return nullishOf(b)
@@ -805,7 +806,7 @@ function emitStrictEq(a, b, negate) {
   }
   const strictSentinel = (other, undef) => {
     if (valTypeOf(other) && !nullableOperand(other)) return effectFoldSeq([other], emitNum(negate ? 1 : 0))
-    const chk = (undef ? isUndef : isNull)(asF64(emit(other)))
+    const test = undef ? isUndef : isNull, chk = methodTest(other, () => ['i32.const', 0], test) ?? test(asF64(emit(other)))
     return negate ? typed(['i32.eqz', chk], 'i32') : chk
   }
   const sa = sentinelOf(a), sb = sentinelOf(b)

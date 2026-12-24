@@ -105,7 +105,9 @@ export const noOwnProps = (t, val = VAL.OBJECT) => {
     ['else', ['i32.const', 0]]]
 }
 
-const tagEq = (recv, sid) => ['i64.eq', ['i64.and', ['i64.reinterpret_f64', ['local.get', `$${recv}`]], ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]]
+/** The test that the f64 `x` points at an object of the layout `sid`. */
+export const isLayout = (x, sid) => ['i64.eq', ['i64.and', ['i64.reinterpret_f64', x], ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]]
+const tagEq = (recv, sid) => isLayout(['local.get', `$${recv}`], sid)
 
 /**
  * A member of the receiver's class: `fnOf(entry)` names the function taking
@@ -211,7 +213,7 @@ const carried = (node, call) => {
   const ir = emit(call)
   if (valTypeOf(call) === VAL.BOOL && valTypeOf(node) !== VAL.BOOL) return boolBoxIR(ir)
   // A raw BigInt result (the class function's contract) is marked for the
-  // carrier edges its readers cross (an optional chain's undefined join).
+  // carrier edges its readers cross (a join with undefined).
   if (valTypeOf(call) === VAL.BIGINT && callContractOf(ctx, call)?.carrier === CARRIER.RAW_I64) rawBigInt(ir)
   return ir
 }
@@ -275,6 +277,22 @@ export function classMemberIn(obj, name) {
   const t = temp('inm')
   const test = sids.map(sid => typed(tagEq(t, sid), 'i32')).reduce((x, y) => typed(['i32.or', x, y], 'i32'))
   return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, asF64(emit(obj))], test], 'i32')
+}
+
+/** Where a read of `obj.name` that is only tested finds a class's method: `sids` the layouts of the classes with it,
+ *  `every` where the receiver is an instance of one of them for certain, `alone` where no other receiver holds anything
+ *  under the name, a missing one apart (`nullable`). Null where no class answers the read alone: none has the method or may be
+ *  the receiver's, an own property may shadow it, an accessor shares the name. */
+export function methodHolders(obj, name) {
+  if (!classes() || isAccessorSlot(name) || inDispatcher() || typeof obj === 'string' && ctx.func.flatObjects?.has(obj)) return null
+  const holders = classesWith(name)
+  if (!holders.length || ctx.summary?.memberMayBeOwn(name) !== false || memberHolders(name).length > holders.length) return null
+  const known = receiverClass(obj)
+  if (known === null && (notAnObject(obj) || knownNonInstance(obj))) return null
+  const having = known === null ? holders : known.entries.filter(e => holders.includes(e))
+  return { sids: [...new Set(having.map(sidOf).filter(sid => sid != null))], nullable: known?.nullable !== false,
+    alone: known !== null && known.entries.every(e => having.includes(e) || !ctx.schema.list[sidOf(e)]?.includes(name)),
+    every: known !== null && !known.nullable && having.length === known.entries.length }
 }
 
 /** `a instanceof C`: the pointer carries the schema id of C or of a class deriving from C. */
@@ -548,7 +566,6 @@ export function synthesizeClassExports() {
   // a class the host holds: one the entry exports, or one deriving from such
   const held = (e) => { for (let c = e; c; c = c.base ? classes().get(c.base) : null) if (pubOf.has(c.brand)) return true; return false }
   const R = CLASS_T + 'r', A = (i) => CLASS_T + 'a' + i
-  const list = (xs) => xs.length === 0 ? null : xs.length === 1 ? xs[0] : [',', ...xs]
   // the parameters a function of `fn`'s takes past its first `skip`: its arguments, the last a rest where fn has one
   const paramsOf = (fn, skip) => {
     const f = byName.get(fn)
@@ -556,7 +573,7 @@ export function synthesizeClassExports() {
     const n = f.sig.params.length - skip, names = Array.from({ length: Math.max(0, n) }, (_, i) => A(i))
     return { names, rest: f.rest != null && n > 0 ? names[n - 1] : null }
   }
-  const argsOf = (p) => list(p.names.map(a => a === p.rest ? ['...', a] : a))
+  const argsOf = (p) => p.names.map(a => a === p.rest ? ['...', a] : a)
   const hosted = []
   for (const e of classes().values()) {
     if (e.nominal || !held(e)) continue

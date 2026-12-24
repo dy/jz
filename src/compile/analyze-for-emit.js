@@ -11,7 +11,7 @@ import { valTypeOf, boolTagged } from '../kind.js'
 import { paramValTrustworthy } from '../param-reps.js'
 import { I32_MIN, I32_MAX } from '../ir.js'
 import { restoreActiveFunction } from './active-function.js'
-import { enterFunc, seedSummaryParam, seedSummaryLocals } from './func-entry.js'
+import { enterFunc, declareDefaults, seedSummaryParam, seedSummaryLocals } from './func-entry.js'
 import { isExported } from './func-exports.js'
 import { paramAllUsesNumeric, paramNeverString } from './param-numeric.js'
 import { makeMapOverlay, mapOrOverlaySize } from './map-overlay.js'
@@ -511,6 +511,7 @@ export function analyzeFuncForEmit(func, programFacts) {
   if (block && ctx.schema.slotI32Certain?.size) {
     ctx.func.locals = reanalyzeBody(body).locals
   }
+  declareDefaults(func)
   // A closure a parameter default makes captures too, and one an expression
   // body makes writes a parameter through its cell as one a block makes does.
   boxedCaptures(frameNode(func))

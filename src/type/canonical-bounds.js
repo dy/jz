@@ -14,7 +14,7 @@
  *
  * @module type/canonical-bounds
  */
-import { isReassigned, some, walkAst, hasOptionalChain, MUTATE_OPS, callArgs, refsName, REFS_THROUGH_ARROWS, nodeKey, nodeEqual } from '../ast.js'
+import { isReassigned, some, walkAst, MUTATE_OPS, callArgs, refsName, REFS_THROUGH_ARROWS, nodeKey, nodeEqual } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, constIntExpr, intExprRange, counterInit, affineIn } from '../static.js'
 import { K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
@@ -271,7 +271,7 @@ export function preservesLoopBounds(root, view, bindings, callees = new Map(), m
   return !some(root, n => {
     if (runsImplicitly(view, n)) return true
     const op = n[0]
-    if (op === '()' || op === '?.()' || op === 'new') {
+    if (op === '()' || op === 'new') {
       const callee = n[1]
       if (op === '()') {
         // a receiver past its member read's test (plan/scope.js devirtClassCalls): the value, its operand walked
@@ -304,7 +304,7 @@ export function preservesLoopBounds(root, view, bindings, callees = new Map(), m
     if (typeof n[1] === 'string') return bindings.includes(n[1])
     if (!mutable || !Array.isArray(n[1])) return false
     const lhs = n[1]
-    if (lhs[0] === '.' || lhs[0] === '?.') return lhs[2] === 'length'
+    if (lhs[0] === '.') return lhs[2] === 'length'
     if (lhs[0] !== '[]') return false
     const key = lhs[2]
     if (Array.isArray(key) && (key[0] == null || key[0] === 'str')) return key[1] === 'length'
@@ -745,9 +745,6 @@ function advanceBudget(root, name, { constInt, evRange, closureWrites, MUTATE_OP
     if (minimum && (op === 'switch' ||
         op === 'try' || op === 'catch' || op === 'finally' || op === 'break' ||
         op === 'continue')) return null
-    // Optional operands may not run, even when their receiver does.
-    if (minimum && hasOptionalChain(n))
-      return isReassigned(n, name) ? null : 0
     if (minimum && MUTATE_OPS.has(op) && typeof n[1] === 'string' && testNames.has(n[1]) && n[1] !== name) testWrites++
     if (MUTATE_OPS.has(op) && n[1] === name) { if (minimum && testNames.has(name)) testWrites++; return delta(n) }
     if (op === 'if') {

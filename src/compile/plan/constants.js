@@ -42,7 +42,7 @@ import { optimizing } from './common.js'
 
 const isArr = Array.isArray
 const GONE = [';']
-const RECEIVER_OPS = new Set(['.', '?.', '[]', '?.[]', '()', '?.()', 'new'])
+const RECEIVER_OPS = new Set(['.', '[]', '()', 'new'])
 const LOGICAL = new Set(['&&', '||'])
 const COMPARE = new Set(['===', '!==', '==', '!=', '<', '<=', '>', '>='])
 const ARITH = new Set(['+', '-', '*', '/'])
@@ -179,7 +179,7 @@ export const constantsIn = (f) => {
   const stmt = (n, st) => { const c = walk(n, st); return c === GONE ? [';'] : c }
   // a member, an element or a call: a head that is a name stays, the key and the arguments are read
   const member = (n, st) => {
-    const from = n[0] === '.' || n[0] === '?.' ? n.length : 2
+    const from = n[0] === '.' ? n.length : 2
     const head = typeof n[1] === 'string' ? n[1] : walk(n[1], st)
     const out = children(n, st, from)
     return head === n[1] ? out : [n[0], head, ...out.slice(2)]

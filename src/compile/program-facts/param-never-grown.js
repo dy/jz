@@ -122,7 +122,7 @@ export function analyzeParamNeverGrown(paramReps, callSites = [], addressTaken =
         if (typeof c === 'string') {
           if (ctx.funcs.map?.has(c)) out.add(c)
           else if (!(c.startsWith('math.') || c.startsWith('new.') || _NG_SAFE_CALLEES.has(c))) { dirty = true; return false }
-        } else if (Array.isArray(c) && (c[0] === '.' || c[0] === '?.') && typeof c[2] === 'string') {
+        } else if (Array.isArray(c) && c[0] === '.' && typeof c[2] === 'string') {
           // A method name WRITTEN anywhere program-wide could be a user
           // closure shadowing the builtin (the sidecar method fork) — its
           // body is invisible here, so it poisons like any unknown call.
@@ -133,7 +133,7 @@ export function analyzeParamNeverGrown(paramReps, callSites = [], addressTaken =
         } else { dirty = true; return false }   // computed callee — could be any user closure
       } else if (MUTATE_OPS.has(op) && Array.isArray(n[1])) {
         const lhs = n[1]
-        if ((lhs[0] === '.' || lhs[0] === '?.') && lhs[2] === 'length') { dirty = true; return false }
+        if (lhs[0] === '.' && lhs[2] === 'length') { dirty = true; return false }
         if (lhs[0] === '[]' && !isLiteralStr(lhs[2]) && maybeArray(lhs[1])) { dirty = true; return false }
       }
     } })

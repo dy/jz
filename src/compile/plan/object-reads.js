@@ -28,8 +28,8 @@ const mentions = (node, name, out, parent = null, slot = 0, inLoop = false, inCl
   if (node === name) { out.push({ parent, slot, inLoop, inClosure }); return }
   if (!Array.isArray(node) || node[0] === 'str' || node[0] == null) return
   const loop = inLoop || LOOPS.has(node[0]), closure = inClosure || node[0] === '=>'
-  for (let i = node[0] === '.' || node[0] === '?.' ? 1 : node[0] === ':' ? 2 : 1; i < node.length; i++) {
-    if ((node[0] === '.' || node[0] === '?.') && i === 2) break
+  for (let i = node[0] === '.' ? 1 : node[0] === ':' ? 2 : 1; i < node.length; i++) {
+    if (node[0] === '.' && i === 2) break
     mentions(node[i], name, out, node, i, loop, closure)
   }
 }
@@ -76,13 +76,13 @@ export const hoistObjectReads = () => {
       // the declaration itself, then reads by name alone: `p.key`, `p?.key`, never a callee's receiver or a store's target
       const reads = seen.filter(m => m.parent !== st[1])
       if (seen.length - reads.length !== 1) continue
-      if (!reads.every(m => !m.inClosure && (m.parent[0] === '.' || m.parent[0] === '?.') && m.slot === 1 && typeof m.parent[2] === 'string')) continue
+      if (!reads.every(m => !m.inClosure && m.parent[0] === '.' && m.slot === 1 && typeof m.parent[2] === 'string')) continue
       const readNodes = new Set(reads.map(m => m.parent))
       let ok = true
       walkAst(func.body, { enter: (n) => {
         if (!ok) return false
         // a member read called (`p.f()`, its receiver `this`), written, counted or deleted
-        if ((n[0] === '()' || n[0] === '?.()') && readNodes.has(n[1])) ok = false
+        if (n[0] === '()' && readNodes.has(n[1])) ok = false
         else if ((n[0] === '=' || n[0] === 'delete' || n[0] === '++' || n[0] === '--' || (typeof n[0] === 'string' && n[0].length > 1 && n[0].endsWith('=') &&
           !['==', '===', '!=', '!==', '<=', '>=', '=>'].includes(n[0]))) && readNodes.has(n[1])) ok = false
       } })

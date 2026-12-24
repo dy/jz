@@ -305,7 +305,7 @@ export function collectSlotWriteHazards(ast, opts) {
     const op = node[0]
     if (MUTATE_OPS.has(op) && Array.isArray(node[1])) {
       const lhs = node[1]
-      if ((lhs[0] === '.' || lhs[0] === '?.') && typeof lhs[2] === 'string') propWrite(lhs[1], lhs[2])
+      if (lhs[0] === '.' && typeof lhs[2] === 'string') propWrite(lhs[1], lhs[2])
       else if (lhs[0] === '[]') keyedWrite(lhs[1], lhs[2])
     } else if (op === 'delete') {
       // prepare only lets computed-key deletes through (['delete', obj, key]);

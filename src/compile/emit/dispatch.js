@@ -15,18 +15,18 @@ import { HOST_GLOBALS } from '../../autoload.js'
 import { DBG_INVARIANTS } from '../../debug.js'
 import print from 'watr/print'
 import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
-import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
+import { ASSIGN_OPS, COMPOUND_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, collectAssignedNames, commaList, firstRefKind, isBlockBody, isReassigned, lazyWrite, onEveryPath, projectedElementInit, refsName, some, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
-import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, mixedBoolKind } from '../../kind.js'
+import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
-import { constIntExpr, staticPropertyKey, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
-import { functionLength } from '../../function.js'
+import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
+import { functionLength, isHostField } from '../../function.js'
 import { exprType, wholeKey, wholeOrMissKey, isTerminator, containsDeclOf, declaredEntry } from '../../type.js'
 import {
-  BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_OPTIONAL, BINDING_USE_USES, USE, multiCall, scanBindingUses,
+  BINDING_USE_COMPUTED, BINDING_USE_DECLS, BINDING_USE_KEY, BINDING_USE_KIND, BINDING_USE_USES, USE, multiCall, scanBindingUses,
 } from '../analyze-scans.js'
 import { arrayView, emitArrayViewDef, materializeArrayView } from '../array-view.js'
 import { packRest } from '../rest-view.js'
@@ -35,17 +35,17 @@ import {
   JOIN_OPS, REP_EDGE_BOX, REP_EDGE_REJECT, REP_EDGE_UNBOX, representationBindingWriteAction, representationCallArgAction,
 } from '../representation-plan.js'
 import { CARRIER } from '../../summary/contract.js'
-import { DERIVED_PROP_MODULES } from '../../prop-modules.generated.js'
 import { SITE, allocatesNothing } from '../analyze/frame-effects.js'
 import { TO_PRIMITIVE, primitiveKind, runsNothing } from '../../evaluation-effects.js'
 import { reachOn } from '../../../module/core/reach.js'
 import { builtinGlobalOf, builtinValueMessage } from '../../prepare/state.js'
-import { CMP_SET, belowDivisorRem, boolEagerBody, copyReceiverFacts, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames, wrapsOf } from './shared.js'
+import { CMP_SET, belowDivisorRem, boolEagerBody, eagerSelectOK, isCanonicalBoolExpr, isCmp, selectOK, sumOfNames, wrapsOf } from './shared.js'
 import { withInitializerScope } from '../flow-state.js'
-import { K, NUMBER, hasTag, isNullable, orAbsent, valOf, core as summaryCore, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
+import { K, NUMBER, hasTag, isNullable, orAbsent, core as summaryCore, tagOf as summaryTagOf, tagsOf as summaryTagsOf, bitOf as summaryBitOf, NULL_BITS as SUMMARY_NULL_BITS } from '../../summary/kind.js'
 import { durableArrSnapNode, hasDurableReset, madeByCall } from '../../../module/collection/durable.js'
 import { flatStoredValue } from '../../bridge.js'
 import { noteFieldCacheGuard } from './field-caches.js'
+import { methodRead, passesMethod } from './method-presence.js'
 
 
 // Ops whose own table handler needs its OUTER node (`self`) to ask the plan
@@ -238,7 +238,7 @@ export const emitIndex = (index, whole = false, wide = false, bounded = false) =
   // converts first (`null + 1` is 1, `'3' - 1` is 2): the key's own test.
   if (!whole && !missable && Array.isArray(index) && (index[0] === '+' || index[0] === '-') && index.length === 3) {
     // (an element read typed i32 may miss: its NaN is no integer, the key's own test must see it)
-    const [, l, r] = index, i32 = e => exprType(e, ctx.func.locals) === 'i32' && !(Array.isArray(e) && (e[0] === '[]' || e[0] === '?.[]')) ||
+    const [, l, r] = index, i32 = e => exprType(e, ctx.func.locals) === 'i32' && !(Array.isArray(e) && e[0] === '[]') ||
       Array.isArray(e) && e[0] == null && (e[1] | 0) === e[1]
     const x = i32(r) ? l : i32(l) && index[0] === '+' ? r : null
     if (typeof x === 'string' && valTypeOf(x) === VAL.NUMBER) {
@@ -367,54 +367,10 @@ export function truthOf(node, ir) {
 }
 
 /** Coerce an AST node to an i32 boolean, folding && / || at the boolean boundary. */
-// In a condition, an inherited builtin method is truthy without constructing a
-// first-class function. Use the method registry's concrete receiver families;
-// registration for some other family does not make a plain object's field exist.
-const METHOD_RECEIVERS = [[VAL.MAP, PTR.MAP], [VAL.SET, PTR.SET], [VAL.ARRAY, PTR.ARRAY],
-  [VAL.TYPED, PTR.TYPED], [VAL.STRING, PTR.STRING]]
-function builtinMethodCondition(node) {
-  if (!Array.isArray(node)) return null
-  const op = node[0], indexed = op === '[]' || op === '?.[]'
-  if (!indexed && op !== '.' && op !== '?.') return null
-  const prop = indexed ? staticPropertyKey(node[2]) : node[2]
-  if (typeof prop !== 'string') return null
-  const families = METHOD_RECEIVERS.filter(([kind]) => {
-    const key = kind === VAL.ARRAY && !ctx.core.emit[`.${kind}:${prop}`] && DERIVED_PROP_MODULES[prop]?.includes('array')
-      ? `.${prop}` : `.${kind}:${prop}`
-    return ctx.core.emit[key] && !ctx.core.getters.has(key)
-  })
-  if (!families.length) return null
-  const recv = temp('method'), tag = tempI32('methodTag')
-  const value = asF64(emit(node[1]))
-  copyReceiverFacts(node[1], recv)
-  const fallback = truthyIR(emit([op, recv, node[2]]))
-  let condition = ['i32.const', 0]
-  for (const [, ptr] of families)
-    condition = ['i32.or', condition, ['i32.eq', ['local.get', `$${tag}`], ['i32.const', ptr]]]
-  const own = families.some(([kind]) => !ctx.summary || ctx.summary.memberMayBeOwnOn(prop, kind))
-  if (own) {
-    ctx.module.include('collection')
-    inc('__dyn_has')
-    condition = ['if', ['result', 'i32'], condition,
-      ['then', ['i32.eqz', ['call', '$__dyn_has',
-        ['i64.reinterpret_f64', ['local.get', `$${recv}`]], asI64(emit(['str', prop]))]]],
-      ['else', ['i32.const', 0]]]
-  }
-  inc('__ptr_type')
-  return typed(['block', ['result', 'i32'],
-    ['local.set', `$${recv}`, value],
-    ['local.set', `$${tag}`, ['call', '$__ptr_type', ['i64.reinterpret_f64', ['local.get', `$${recv}`]]]],
-    ['if', ['result', 'i32'], condition, ['then', ['i32.const', 1]], ['else', fallback]]], 'i32')
-}
-
 export function toBool(node) {
   const op = Array.isArray(node) ? node[0] : null
   if (op === '(') return toBool(node[1])
-  if (op === '.' || op === '[]' || op === '()' || op === '?.' || op === '?.[]') {
-    const lifted = liftOptionalChain(node, true)
-    if (lifted) return lifted
-  }
-  const method = builtinMethodCondition(node)
+  const method = methodRead(node, () => ['i32.const', 1], v => truthOf(node, v))
   if (method) return method
   if (CMP_SET.has(op)) return emit(node)
   // Canonical boolean chains already have value-preserving range fusion in
@@ -422,6 +378,12 @@ export function toBool(node) {
   if ((op === '&&' || op === '||') && isCanonicalBoolExpr(node)) return emit(node)
   // A negation asks the operand's boolean and flips it: no value is built.
   if (op === '!' && node.length === 2) return typed(['i32.eqz', toBool(node[1])], 'i32')
+  // A sequence is its last part's; a conditional its arms' own, where one is nullish or a method answers for it.
+  if (op === ',') return typed(['block', ['result', 'i32'], ...emitVoid(node.slice(0, -1)), toBool(node[node.length - 1])], 'i32')
+  if (op === '?:' && (isNullishLit(node[2]) || isNullishLit(node[3]) || passesMethod(node[2]) || passesMethod(node[3]))) {
+    const test = toBool(node[1]), arm = (e, truthy) => withRefinements(extractRefinements(node[1], new Map(), truthy), e, () => toBool(e))
+    return typed(['if', ['result', 'i32'], test, ['then', arm(node[2], true)], ['else', arm(node[3], false)]], 'i32')
+  }
   if (op === '__eager&&' || op === '__eager||') {
     const la = toBool(node[1]), lb = toBool(node[2])
     if (isCanonicalBoolExpr(node[1]) && isCanonicalBoolExpr(node[2]) && eagerSelectOK(la, lb))
@@ -475,11 +437,10 @@ const nodeIsNullishBigintMerge = (node) => Array.isArray(node) && node[0] === '?
 
 /** Coerce an emitted arg IR to match a callee param. Param may carry ptrKind (pointer-ABI
  *  i32 offset), else falls back to numeric WASM type coercion.
- *  `node` (the arg's AST, when the caller has it): a statically-BOOL arg headed
- *  into an UNTYPED f64 param crosses as its TRUE/FALSE atom box — the callee
- *  treats that slot as an opaque value, so identity (typeof/String/strict-eq)
- *  must survive. A val-known param (narrow stamped `p.val`) keeps the raw 0/1
- *  ABI its body assumes. Number arguments normalize only for generic or
+ *  `node` (the arg's AST, when the caller has it): a Boolean argument crosses
+ *  as its TRUE/FALSE atom, whose identity typeof, String and strict equality
+ *  read, but into a parameter that holds Booleans alone (kind.js takesRawBool):
+ *  that one's body reads 0 or 1. Number arguments normalize only for generic or
  *  nullable parameters, including an active default's incoming undefined lane.
  *  i32/pointer params retain their representation. `ir` must
  *  already be argIR(node)'s result (or ptrKind-appropriate) — this function
@@ -537,14 +498,15 @@ export function coerceArg(ir, param, node, repAction = REP_EDGE_REJECT, func = n
   if (node !== undefined && func && param != null && param.val !== VAL.BIGINT && repAction === REP_EDGE_REJECT &&
       valTypeOf(node) === VAL.BIGINT && !nodeIsNullishBigintMerge(node))
     return asParamType(boxBigInt(readI64(node, ir)), param.type)
-  const view = func && ir.type !== 'i32' && ctx.summary?.at(func.sig)
-  const generic = view && (view.kindOfExpr(param?.name) !== NUMBER ||
+  const view = func && ctx.summary?.at(func.sig)
+  const generic = view && ir.type !== 'i32' && (view.kindOfExpr(param?.name) !== NUMBER ||
     func.defaults && Object.hasOwn(func.defaults, param?.name) && view.defaultMayRun(param.name))
   // A value carrier: an f64 slot, or a host import's i64 box bits. i32 and
   // v128 parameters are numeric positions and keep their representation.
   const carrier = param == null || param.type == null || param.type === 'f64' || param.type === 'i64'
   if (node !== undefined && carrier) {
-    if (param == null || param.val == null) return asParamType(carrierF64(node, ir), param?.type)
+    if (param == null || (param.val == null || param.val === VAL.BOOL) && !takesRawBool(param, view))
+      return asParamType(carrierF64(node, ir), param?.type)
     if (generic) return asParamType(numberCarrierIR(node, ir), param.type)
   }
   return asParamType(ir, param?.type)
@@ -753,7 +715,7 @@ function concatBufEligible(name) {
   const uses = scanBindingUses(body).get(name)
   if (!uses || uses[BINDING_USE_DECLS] !== 1) return false
   for (const u of uses[BINDING_USE_USES]) {
-    if ((u[BINDING_USE_KIND] === USE.MEMBER_R || u[BINDING_USE_KIND] === USE.MEMBER_CALL) && !u[BINDING_USE_OPTIONAL] &&
+    if ((u[BINDING_USE_KIND] === USE.MEMBER_R || u[BINDING_USE_KIND] === USE.MEMBER_CALL) &&
         !u[BINDING_USE_COMPUTED] && (u[BINDING_USE_KEY] === 'length' || u[BINDING_USE_KEY] === 'charCodeAt')) continue
     return false
   }
@@ -910,14 +872,14 @@ const recordedCall = (node, name) => {
  *  openRows), or the initializer of a stable copy each mention of which is
  *  (`body` the frame's, where the copy's mentions are). A value use (an
  *  argument, a store, a return, a member read such as `bind`, `call` or
- *  `apply`), an optional or tagged call and a spread hand it to callers the
- *  rows never see. */
+ *  `apply`), a tagged call and a spread hand it to callers the rows never
+ *  see. */
 function rowsSeeEveryCall(node, name, body) {
   if (typeof node === 'string') return node !== name
   if (!Array.isArray(node)) return true
   const op = node[0]
   if (typeof op !== 'string' || op === 'str') return true
-  if (op === '.' || op === '?.') return rowsSeeEveryCall(node[1], name, body)
+  if (op === '.') return rowsSeeEveryCall(node[1], name, body)
   if (op === ':' && typeof node[1] === 'string') return rowsSeeEveryCall(node[2], name, body)
   if (op === 'let' || op === 'const') {
     for (let i = 1; i < node.length; i++) {
@@ -1002,6 +964,8 @@ export function emitDecl(...inits) {
     if (typeof name !== 'string' || init == null) continue
     // A field cache: what its read does besides the load, kept where nothing reads it (field-caches.js).
     noteFieldCacheGuard(name, init, emit)
+    // A container of what may be a host's object, held for the store that writes it back (emit-assign.js emitElementAssign).
+    if (isHostField(name) && init[0] === '.' && typeof init[1] === 'string' && valTypeOf(init[1]) == null) (ctx.func.externalFieldRefs ??= new Map()).set(name, [init[1], init[2]])
     // A binding of the key a Set's or a Map's walk took (plan cursorLoop): a probe
     // keyed by it may take the hash the entry stores (module/collection.js).
     noteCursorKey(name, init)
@@ -1852,24 +1816,6 @@ export function emitIdentitySafeArms(node) {
   return emit(node)
 }
 
-/** Hoist `headExpr` into a temp, evaluate it once, and yield `body(t)` when the
- *  temp is non-nullish, else `otherwise` (undefined by default). Shared by every `?.`-shaped optional
- *  emitter (chain-lift, `?.`, `?.[]`, `?.()` via `evalOnce` + this helper) so
- *  the nullish-guard scaffold stays in one place. */
-function withNullGuard(headExpr, body, tag = 'ng', otherwise = undefExpr(), present = false) {
-  const t = temp(tag)
-  if (present) return block64(['local.set', `$${t}`, headExpr], asF64(body(t)))
-  // asF64 on the taken arm: the continuation may come back i32-narrowed (an
-  // int-certain slot read at O0 kept its raw i32), and the f64-typed if would
-  // fail validation ("type error in fallthru: expected f64, got i32").
-  return block64(
-    ['local.set', `$${t}`, headExpr],
-    ['if', ['result', 'f64'],
-      ['i32.eqz', isNullish(['local.get', `$${t}`])],
-      ['then', asF64(body(t))],
-      ['else', otherwise]])
-}
-
 /** Closure-TABLE call-site PARAM lattice — resolution side. Called once, when
  *  the `const NAME = [...arrows]` decl itself emits (isGlobal path above) —
  *  `elements` is module/array.js's `fnElements` (`{idx, name: bodyName}` per
@@ -1901,103 +1847,11 @@ export function resolveClosureTableParamLattice(arrName, elements) {
 
 // === Emit dispatch ===
 
-// Optional-chain continuation: `a?.b.c` → if `a` nullish then undefined, else `a.b.c`.
-// Per ECMAScript, an optional access short-circuits the entire continuation, not just
-// its own access. Without this, `a?.b.c` parses as `(a?.b).c` and `.c` runs on the
-// nullish result of `a?.b`, returning a wrong value (or trapping in typed lowerings).
-//
-// At the outermost `.` / `[]` / `()` whose leftmost descent contains an optional, hoist
-// the deepest such optional's head into a temp, nullish-guard, and rebuild the chain
-// with that optional replaced by a regular access. The single guard short-circuits the
-// whole continuation. Nested optionals further inside the chain are left intact and
-// handle their own short-circuiting on recursion.
-function liftOptionalChain(node, condition = false, receiver = null, missing = null) {
-  const path = []
-  let cur = node
-  while (Array.isArray(cur) && (cur[0] === '.' || cur[0] === '[]' || cur[0] === '()' ||
-                                 cur[0] === '?.' || cur[0] === '?.[]' || cur[0] === '?.()')) {
-    if (cur[0] === '(') break
-    path.push(cur)
-    cur = cur[1]
-  }
-  // Find the deepest optional with continuation outside it. optIdx === 0 means the
-  // chain root itself is optional with no continuation — handled by the regular
-  // `?.` / `?.[]` / `?.()` emitters.
-  let optIdx = -1
-  for (let i = path.length - 1; i >= 1; i--) {
-    if (path[i][0] === '?.' || path[i][0] === '?.[]' || path[i][0] === '?.()') {
-      optIdx = i
-      break
-    }
-  }
-  if (optIdx <= 0) return null
-  const opt = path[optIdx]
-  // TypedArray.reduce's result is raw in the BigInt domain when the summary
-  // proves the call BigInt (its callback's result, not the receiver's element
-  // kind: `a?.reduce(() => 42, 0)` on a BigInt64Array is a Number), and
-  // optional chaining adds an undefined arm: box inside the successful branch
-  // before the carriers join.
-  const boxedTypedReduce = opt[0] === '?.' && (opt[2] === 'reduce' || opt[2] === 'reduceRight') && optIdx >= 1 && path[optIdx - 1][0] === '()' &&
-    summaryTagOf(summaryCore(ctx.summary?.at(ctx.func.current)?.kindOfExpr(path[optIdx - 1]) ?? 0)) === K.BIGINT &&
-    ctx.summary.at(ctx.func.current).typedPayloadCtorOfExpr(opt[1]) != null
-  let head = opt[1], callReceiver = null
-  while (Array.isArray(head) && head[0] === '(') head = head[1]
-  // A builtin's method is no value to hold (`w.slice?.(1)[0]`): its call, which answers undefined
-  // where the receiver has no such method, stands for it, and the chain goes on from the result.
-  const builtin = opt[0] === '?.()' && Array.isArray(head) && (head[0] === '.' || head[0] === '?.') && typeof head[2] === 'string' && ctx.core.emit[`.${head[2]}`] != null
-  const held = builtin ? opt : opt[1]
-  if (!builtin && (ctx.closure.receiver || ctx.transform.targetProfile.envImports && valTypeOf(head) !== VAL.CLOSURE) && opt[0] === '?.()' && Array.isArray(head) && ['.', '?.', '[]', '?.[]'].includes(head[0]))
-    callReceiver = temp('ocrecv')
-  const headIR = callReceiver ? emitReference(head, callReceiver) : emit(held)
-  const guarded = withNullGuard(asF64(headIR), t => {
-    // The temp holds the head's present value: the continuation resolves a
-    // Map's method or an object's slot through the head's own kind.
-    // Only a head of one concrete value kind seeds the temp (an object with
-    // its shape known): a union or an unknown shape keeps the generic reads.
-    // A BigInt keeps its representation plan: the temp holds a boxed carrier
-    // no plan describes, so it stays untyped there.
-    const view = ctx.summary?.at(ctx.func.current)
-    const headKind = view?.kindOfExpr(held)
-    const headVt = view && headKind && !hasTag(headKind, K.BIGINT) ? valOf(summaryCore(headKind)) : null
-    const seed = headVt && (headVt !== VAL.OBJECT || view.objectSidOfExpr(held) != null)
-    if (seed) { view.alias(t, held); ctx.func.localValTypesOverlay.set(t, headVt) }
-    let rebuilt = builtin ? t
-                : opt[0] === '?.'   ? ['.',  t, opt[2]]
-                : opt[0] === '?.[]' ? ['[]', t, opt[2]]
-                                    : ['()', t, opt.length < 3 ? null : opt.length === 3 ? opt[2] : [',', ...opt.slice(2)], callReceiver]
-    for (let i = optIdx - 1; i >= 0; i--) rebuilt = [path[i][0], rebuilt, ...path[i].slice(2)]
-    // The arm joins the undefined atom, so the continuation crosses tagged:
-    // a BOOL (a Set's `has`, a class method's result) as its atom, a raw
-    // BigInt payload (a class function's, a typed reduce's) boxed; its type
-    // resolves while the alias holds.
-    try {
-      if (condition) return asF64(toBool(rebuilt))
-      const result = receiver ? emitReference(rebuilt, receiver)
-        : (missing && liftOptionalChain(rebuilt, false, null, missing)) || emit(rebuilt)
-      return boxedTypedReduce || result.bigintRaw === true ? asF64(boxBigInt(asI64(result)))
-        : numberCarrierIR(rebuilt, carrierF64Narrow(rebuilt, materializeDeferredBigint(result)))
-    } finally { if (seed) view.unalias(t) }
-  }, 'oc', missing ? asF64(emit(missing)) : undefExpr(), ctx.summary?.at(ctx.func.current).kindOfExpr(held) === NUMBER)
-  return condition ? truthyIR(guarded) : guarded
-}
-
-// A grouped optional member still calls a present method through normal dispatch.
-// When its chain short-circuits, the outer call evaluates arguments and throws.
-export function emitGroupedCall(callee, args) {
-  while (Array.isArray(callee) && callee[0] === '(') callee = callee[1]
-  if (!Array.isArray(callee) || !['.', '[]', '?.', '?.[]'].includes(callee[0])) return null
-  return liftOptionalChain(['()', callee, args], false, null, ['()', [null, undefined], args])
-}
-
-// A method reference carries its receiver through grouping and optional chains.
-// Capture the final member's base once; a short-circuited chain leaves the
-// function undefined, so arguments still run before the call throws.
+// A method reference carries its receiver through a grouping: the member's base is captured once.
 export function emitReference(node, receiver) {
   if (!Array.isArray(node)) return emit(node)
   if (node[0] === '(') return emitReference(node[1], receiver)
-  const lifted = liftOptionalChain(node, false, receiver)
-  if (lifted) return lifted
-  if (!['.', '[]', '?.', '?.[]'].includes(node[0])) return emit(node)
+  if (node[0] !== '.' && node[0] !== '[]') return emit(node)
   const external = ctx.transform.targetProfile.envImports && valTypeOf(node[1]) == null
   const value = asF64(emit(node[1])), view = ctx.summary?.at(ctx.func.current)
   view?.alias(receiver, node[1], false)
@@ -2005,7 +1859,7 @@ export function emitReference(node, receiver) {
     let read = emit([node[0], receiver, node[2]])
     if (external) {
       ctx.module.include('collection'); inc('__ext_method'); setLinkDemand('external')
-      const key = node[0] === '.' || node[0] === '?.' ? ['str', node[2]] : ['()', T + 'key', node[2]]
+      const key = node[0] === '.' ? ['str', node[2]] : ['()', T + 'key', node[2]]
       read = ['if', ['result', 'f64'], boxedPtrTypeEq(['local.get', `$${receiver}`], PTR.EXTERNAL),
         ['then', ['f64.reinterpret_i64', ['call', '$__ext_method',
           ['i64.reinterpret_f64', ['local.get', `$${receiver}`]], asI64(emit(key))]]], ['else', asF64(read)]]
@@ -2028,10 +1882,7 @@ export function emitReference(node, receiver) {
 // address keeps the heap at its return (optimize/arena-rewind.js): before the
 // node where it stores a value that may hold a heap pointer, after it where it
 // escapes only by making its receiver grow, and then only if it allocated. A
-// logical assignment lowers the flag in the arm that assigns
-// (emit/assignment.js), so an initialization made once flags once. A store
-// the emitter made in place (emit-assign.js `inPlace`) lowers nothing.
-const LOGICAL_ASSIGN = new Set(['??=', '||=', '&&='])
+// store the emitter made in place (emit-assign.js `inPlace`) lowers nothing.
 export function emit(node, expect) {
   if (staging > 0) { const read = stagedRead(node); if (read) return read }
   if (!Array.isArray(node)) return emitNode(node, expect)
@@ -2047,7 +1898,7 @@ export function emit(node, expect) {
 function emitSite(node, expect) {
   if (remarking > 0 && Array.isArray(node)) { const mark = REMARKS.get(node); if (mark !== undefined) return remarked(node, expect, mark) }
   if (keeping > 0 && Array.isArray(node)) { const cell = KEPT.get(node); if (cell !== undefined) return keptReceiver(node, expect, cell) }
-  if (!ctx.plans.escapeFlag || !Array.isArray(node) || !ctx.plans.escapeSites?.has(node) || LOGICAL_ASSIGN.has(node[0])) return emitNode(node, expect)
+  if (!ctx.plans.escapeFlag || !Array.isArray(node) || !ctx.plans.escapeSites?.has(node)) return emitNode(node, expect)
   markInstrumented(node)
   const origin = ctx.plans.siteOrigin?.get(node) ?? node
   const heap = ctx.memory.shared || ctx.scope.globals.has('__heap')
@@ -2296,13 +2147,13 @@ function receiverNode(node, kind) {
   if (node[0] === 'delete' && node.length === 3) return node[1]
   let t = node[1]
   while (Array.isArray(t) && t[0] === '(') t = t[1]
-  return Array.isArray(t) && (t[0] === '.' || t[0] === '?.' || t[0] === '[]') ? t[1] : null
+  return Array.isArray(t) && (t[0] === '.' || t[0] === '[]') ? t[1] : null
 }
 /** The binding an initialization `(t ??= fresh)` assigns, which the census reads
  *  for the receiver it yields (frame-effects.js receiverOf): an initialization
  *  it read otherwise is a receiver the site keeps. */
 const initialized = (e) => {
-  while (Array.isArray(e) && (e[0] === '??=' || e[0] === '||=')) e = e[1]
+  for (let w; (w = lazyWrite(e)) !== null;) e = w[1]
   return e
 }
 // A receiver the census cannot read again (frame-effects.js `kept`: a call's
@@ -2437,7 +2288,7 @@ function remarked(node, expect, mark) {
  *  bits are (REP_FACTS). Named, not enumerated: the self-hosted compiler
  *  lists no named property of an array. */
 const REP_FACTS = ['ptrKind', 'ptrAux', 'srcPtrKind', 'schemaSid', 'valKind', 'bigintRaw', 'bigintBox']
-export const withEscapeFlag = (ir, flag = flagToZero()) => {
+const withEscapeFlag = (ir, flag = flagToZero()) => {
   if (flag === null) return ir
   if (flag === ROOT) return rooted(ir)
   if (ir == null) return typed(flag, 'void')
@@ -2704,16 +2555,8 @@ function emitNode(node, expect) {
     return v === undefined ? undefExpr() : v === null ? nullExpr() : emit(v)
   }
 
-  // A retained parenthesis ends the inner optional chain before its consumer.
+  // A parenthesis kept as a value of its own.
   if (op === '(') return emit(node[1])
-
-  // Optional-chain continuation: `a?.b.c` → if `a` nullish then undefined else `a.b.c`.
-  // Lift before dispatch so the regular `.` / `[]` / `()` handler sees the rebuilt chain
-  // with the optional already replaced by a non-optional access on a guarded temp.
-  if (op === '.' || op === '[]' || op === '()' || op === '?.()') {
-    const lifted = liftOptionalChain(node)
-    if (lifted) return lifted
-  }
 
   // `let`/`const` dispatch directly to the imported emitDecl rather than through the
   // ctx.core.emit table reference: under self-compile the table reference is a closure value,

@@ -15,10 +15,9 @@
  * and every call of the function kept all its caller had made.
  *
  * The same holds of the tests a name's kind decides inside an expression:
- * `p ?? e`, `p || e`, `p && e` and the assignments `p ??= e`, `p ||= e`,
- * `p &&= e` keep their left operand alone where the right never runs, and
- * `x?.p` is `x.p` where `x` is never nullish (summary `rightRuns`, the
- * optional member's decision).
+ * `p ?? e`, `p || e` and `p && e` keep their left operand alone where the
+ * right never runs (summary `rightRuns`), and a key held for its conversion
+ * (`__key`, prepare/conditionals.js) is the key where it is a primitive.
  *
  * @module compile/plan/fold-kind-tests
  */
@@ -34,22 +33,13 @@ const isNullishLit = (e) => isArr(e) && e[0] == null && e[1] == null
 // would read as two arguments (`h(x.isV ? 1 : 2)` passing `x.isV` and 2)
 const seq = (a, b) => ['(', [',', a, b]]
 const LOGICAL = new Set(['&&', '||', '??'])
-const LOGICAL_ASSIGN = new Set(['&&=', '||=', '??='])
 
-// What a node the summary decided by `runs` becomes, or undefined where it
-// stays: a logical operator whose right operand never runs is its left, one
-// whose right always runs the two in turn; a logical assignment whose store
-// never runs reads its target, one to a name whose store always runs is a
-// store; an optional member of a receiver never nullish is a member.
-const folded = (c, runs, view) => {
-  if (c[0] === '?.') return runs === false ? ['.', c[1], c[2]] : undefined
-  if (LOGICAL.has(c[0])) return runs === false ? c[1] : inert(c[1], view) ? c[2] : seq(c[1], c[2])
-  if (runs === false) return c[1]
-  return typeof c[1] === 'string' ? ['=', c[1], c[2]] : undefined
-}
+// What a logical operator the summary decided by `runs` becomes: its left alone where the right operand
+// never runs, the two in turn where it always does.
+const folded = (c, runs, view) => runs === false ? c[1] : inert(c[1], view) ? c[2] : seq(c[1], c[2])
 
 // A test whose evaluation can do nothing: a name, a literal, a field of an
-// object that is there (read by no accessor), typeof, instanceof or
+// object that is there (read by no accessor), typeof of these, instanceof or
 // Array.isArray of names, a strict comparison of such, a loose one that
 // converts nothing (against a nullish literal, or of two strings) or an order,
 // of primitives, and !, && and || of these. Any other still runs where its test
@@ -57,7 +47,7 @@ const folded = (c, runs, view) => {
 const inert = (e, view) => {
   if (!isArr(e) || isLit(e)) return true
   const op = e[0], every = (from) => { for (let i = from; i < e.length; i++) if (!inert(e[i], view)) return false; return true }
-  if (op === 'typeof') return typeof e[1] === 'string'
+  if (op === 'typeof') return inert(e[1], view)
   if (op === 'instanceof') return typeof e[1] === 'string' && typeof e[2] === 'string'
   if (op === '()') return e.length === 2 ? inert(e[1], view) : e[1] === 'Array.isArray' && e.length === 3 && typeof e[2] === 'string'
   if (op === '.') return inert(e[1], view) && view?.mayBeNullishExpr(e[1]) === false && !runsImplicitly(view, e)
@@ -100,9 +90,10 @@ export const foldKindTests = () => {
           continue
         }
       }
-      if (c[0] === '?.' || LOGICAL.has(c[0]) || LOGICAL_ASSIGN.has(c[0])) {
-        const t = summary.decisionOf(c), out = t == null ? undefined : folded(c, t, view)
-        if (out !== undefined) { n[j] = arrow && j === 2 ? bodyOf(out) : out; changed = true; j--; continue }
+      if (c[0] === '__key' && primitiveKind(view, c[1])) { n[j] = c[1]; changed = true; continue }
+      if (LOGICAL.has(c[0])) {
+        const t = summary.decisionOf(c)
+        if (t != null) { const out = folded(c, t, view); n[j] = arrow && j === 2 ? bodyOf(out) : out; changed = true; j--; continue }
       }
       walk(c)
     }

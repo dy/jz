@@ -259,7 +259,8 @@ import registerRecords, { isRecordWat, orRecordWat } from './collection/record.j
 import registerIdentity, { arrayKeysOn, noteKeys, noteProbeKeyOf, keyArmsOn, pinKeyWat } from './collection/identity.js'
 import { setLinkDemand as noteDemand } from '../src/ctx.js'
 import { recordsOn } from '../src/compile/array-records.js'
-import { classHasMember, classMemberIn } from '../src/compile/emit/class-dispatch.js'
+import { classHasMember, classMemberIn, methodHolders } from '../src/compile/emit/class-dispatch.js'
+import { alwaysInherits, inherits, kindOf } from '../src/compile/emit/method-presence.js'
 export { collectionLaneBytes }
 
 
@@ -3312,17 +3313,27 @@ export default (ctx) => {
   // primitive answers for itself (a string its indices and length).
   ctx.core.emit['in'] = (key, obj, own = false) => {
     const objType = typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)
+    // A literal name may be held elsewhere than among the receiver's own keys:
+    // each place in turn answers beside the probe of those after it.
+    const name = Array.isArray(key) && key[0] === 'str' && !key[1].endsWith(ACCESSOR_GET) && !key[1].endsWith(ACCESSOR_SET) ? key[1] : null
+    const beside = (place, test) => {
+      const recv = typeof obj === 'string' ? obj : temp('in_o'), has = test(recv)
+      if (has === null) return null
+      const probe = typed(['i32.or', asI32(has), asI32(ctx.core.emit['in'](Object.assign(['str', name], { place }), recv, own))], 'i32')
+      return recv === obj ? probe : typed(['block', ['result', 'i32'], ['local.set', `$${recv}`, asF64(storedValue(obj))], probe], 'i32')
+    }
+    // What the prototype of a builtin's kind gives it (compile/emit/method-presence.js)
+    if (!own && name !== null && !key.place) {
+      if (alwaysInherits(kindOf(obj), name)) return typed(typeof obj === 'string' ? ['i32.const', 1] : ['block', ['result', 'i32'], ['drop', asF64(storedValue(obj))], ['i32.const', 1]], 'i32')
+      const probe = beside(1, recv => inherits(recv, name))
+      if (probe !== null) return probe
+    }
     // A class member (jzify/classes.js): an instance of a class with it has it,
     // as through a prototype, not as its own; a store under the name on any
     // receiver is an own property the ordinary probe finds.
-    if (!own && Array.isArray(key) && key[0] === 'str' && !key.memberProbe && !key.accessorProbe && !key[1].endsWith(ACCESSOR_GET) && !key[1].endsWith(ACCESSOR_SET)
-        && (objType == null || objType === VAL.OBJECT) && classHasMember(key[1])) {
-      const raw = Object.assign(['str', key[1]], { memberProbe: true })
-      let recv = obj
-      const pre = []
-      if (typeof obj !== 'string') { recv = temp('in_o'); pre.push(['local.set', `$${recv}`, asF64(storedValue(obj))]) }
-      const probe = typed(['i32.or', asI32(classMemberIn(recv, key[1])), asI32(ctx.core.emit['in'](raw, recv, own))], 'i32')
-      return pre.length ? typed(['block', ['result', 'i32'], ...pre, probe], 'i32') : probe
+    if (!own && name !== null && !(key.place > 1) && (objType == null || objType === VAL.OBJECT) && classHasMember(name)) {
+      const held = methodHolders(obj, name)   // (a receiver of listed classes, no slot of the name and no store under a computed key beside them)
+      return held?.alone && !held.nullable && ctx.summary.at(ctx.func.current).openSidOfExpr(obj) == null ? classMemberIn(obj, name) : beside(2, recv => classMemberIn(recv, name))
     }
     if (objType == null || objType === VAL.TYPED) {
       ctx.module.include('typedarray')
@@ -3331,16 +3342,8 @@ export default (ctx) => {
     // an accessor lives in its `x__get` / `x__set` slot (jzify/classes.js):
     // `'x' in o` holds through either; a computed key that happens to name an
     // accessor is a documented miss
-    if (Array.isArray(key) && key[0] === 'str' && ctx.transform.accessorNames?.has(key[1]) && !key.accessorProbe
-        && (objType == null || objType === VAL.OBJECT || objType === VAL.CLOSURE)) {
-      const raw = Object.assign(['str', key[1]], { accessorProbe: true })
-      let recv = obj
-      const pre = []
-      if (typeof obj !== 'string') { recv = temp('in_o'); pre.push(['local.set', `$${recv}`, asF64(storedValue(obj))]) }
-      const probe = typed(['i32.or', asI32(ctx.core.emit['in'](raw, recv, own)),
-        ['i32.or', asI32(ctx.core.emit['in'](['str', key[1] + ACCESSOR_GET], recv, own)), asI32(ctx.core.emit['in'](['str', key[1] + ACCESSOR_SET], recv, own))]], 'i32')
-      return pre.length ? typed(['block', ['result', 'i32'], ...pre, probe], 'i32') : probe
-    }
+    if (name !== null && !(key.place > 2) && ctx.transform.accessorNames?.has(name) && (objType == null || objType === VAL.OBJECT || objType === VAL.CLOSURE))
+      return beside(3, recv => typed(['i32.or', asI32(ctx.core.emit['in'](['str', name + ACCESSOR_GET], recv, own)), asI32(ctx.core.emit['in'](['str', name + ACCESSOR_SET], recv, own))], 'i32'))
 
     // A precise, closed OBJECT schema answers membership without reading a
     // field value or pulling the dynamic-property runtime. This is both more

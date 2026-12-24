@@ -8,8 +8,9 @@
 import { ctx, err, inc } from '../../ctx.js'
 import { isReassigned } from '../../ast.js'
 import {
-  applyBindingWriteAction, asF64, asI32, isBoundName, isConst, isNullish, isNullishLit, readVar, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
+  applyBindingWriteAction, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, isNullishLit, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
+import { storedValue } from '../../bridge.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'
 import { VAL, repOf, builderCapacity } from '../../reps.js'
 import { numericConstruction } from '../numeric-arrays.js'
@@ -19,9 +20,9 @@ import { emitElementAssign, emitPropertyAssign } from '../emit-assign.js'
 import { withInitializerScope } from '../flow-state.js'
 import { representationBindingWriteAction } from '../representation-plan.js'
 import { plannedTypedStorageCtor } from '../typed-storage-plan.js'
-import { emit, emitIdentitySafe, boolCarrier, toBool, truthOf, markInstrumented, whereNew, withEscapeFlag, siteFlag, bindingStore, keptAs, buildPlace } from './dispatch.js'
+import { emit, emitIdentitySafe, boolCarrier, toBool, keptAs, buildPlace } from './dispatch.js'
 import { emitArrayViewDef } from '../array-view.js'
-import { runsImplicitly, runsConversion } from '../../evaluation-effects.js'
+import { primitiveKind, runsImplicitly, runsConversion } from '../../evaluation-effects.js'
 import { isSideEffectFree, wrapsOf, writesNothing } from './shared.js'
 
 
@@ -50,6 +51,16 @@ function stableNumberKey(node, rhs) {
   if (!NUMBER_KEY_OPS.has(node[0])) return false
   for (let i = 1; i < node.length; i++) if (!stableNumberKey(node[i], rhs)) return false
   return true
+}
+/** What makes the key in local `h` the property it names, once: GetValue rejects a receiver that is not there
+ *  (`missing`, null where it surely is) after the key's expression, ahead of the conversion's hooks. `vt`: the
+ *  key's kind, null where it is not known: only an object converts, a primitive keeps its payload (a symbol's atom). */
+const keyConversion = (h, node, vt, missing) => {
+  const key = typed(['local.get', `$${h}`], 'f64'), bits = ['i64.reinterpret_f64', key], out = []
+  if (missing) out.push(['if', missing, ['then', ['drop', throwTypeErrorIR()]]])
+  if (vt) return [...out, ['local.set', `$${h}`, ['f64.reinterpret_i64', toStrI64(node, key)]]]
+  inc('__is_object', '__to_key')
+  return [...out, ['if', ['call', '$__is_object', bits], ['then', ['local.set', `$${h}`, ['f64.reinterpret_i64', ['call', '$__to_key', bits]]]]]]
 }
 function stagedReference(name, update = true, rhs) {
   if (!Array.isArray(name) || (name[0] !== '.' && name[0] !== '[]')) return null
@@ -119,22 +130,10 @@ function stagedReference(name, update = true, rhs) {
         (ctx.func.refinements ??= new Map()).set(h, { rlo: range?.[0], rhi: range?.[1], unsigned: !!value.unsigned })
     }
     pre.push(['local.set', `$${h}`, word ? asI32(value) : asF64(value)])
-    // GetValue rejects a nullish base after evaluating the key expression,
-    // but before invoking that key's conversion hooks.
-    if (key && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(recv) !== false &&
-        !(typeof recv === 'string' && repOf(recv)?.ptrKind != null))
-      pre.push(['if', isNullish(asF64(emit(recv))), ['then', ['drop', throwTypeErrorIR()]]])
-    if (key && vt) {
-      pre.push(['local.set', `$${h}`, ['f64.reinterpret_i64', toStrI64(node, typed(['local.get', `$${h}`], 'f64'))]])
-      ctx.func.localValTypesOverlay.set(h, VAL.STRING)
-    }
-    if (key && !vt) {
-      // Unknown keys retain primitive payloads (including symbol atoms).
-      // Only an object can run user code during ToPropertyKey.
-      inc('__is_object', '__to_key')
-      const bits = ['i64.reinterpret_f64', ['local.get', `$${h}`]]
-      pre.push(['if', ['call', '$__is_object', bits], ['then',
-        ['local.set', `$${h}`, ['f64.reinterpret_i64', ['call', '$__to_key', bits]]]]])
+    if (key) {
+      const there = ctx.summary?.at(ctx.func.current).mayBeNullishExpr(recv) === false || typeof recv === 'string' && repOf(recv)?.ptrKind != null
+      pre.push(...keyConversion(h, node, vt, there ? null : isNullish(asF64(emit(recv)))))
+      if (vt) ctx.func.localValTypesOverlay.set(h, VAL.STRING)
     }
     // The temp holds the value of `node`: the summary answers for it what it answers for the
     // expression (summary/query.js alias), a field's slot read through it as through the receiver.
@@ -252,42 +251,10 @@ export const assignmentOps = {
   // `**` is always f64 (and has its own const-exponent lowering): the assignment of the power,
   // a statement's where the compound is one.
   '**=': (name, val) => throughReference(name, val, ref => emit(['=', ref, ['**', ref, val]], ctx.func._expect)),
-
-  // Logical compound assignments: a ||= b → a = a || b, a &&= b → a = a && b
-  // Logical/nullish compound assignments: read → check → conditionally write
-  // For complex LHS (obj.prop, arr[i]): emit as check(read(lhs)) ? write(lhs, val) : read(lhs)
-  ...Object.fromEntries(['||=', '&&=', '??='].map(op => [op, (name, val) => {
-    // An escape site (emit/dispatch.js) raises its flag in the arm that assigns.
-    const site = ctx.plans.escapeFlag && ctx.plans.escapeSites?.has(ctx.error.node) ? ctx.error.node : null
-    if (site) markInstrumented(site)
-    // A member: read, test, and write through the reference, evaluated once.
-    if (typeof name !== 'string') {
-      const baseOp = op.slice(0, -1) // '||', '&&', '??'
-      return throughReference(name, val, ref => {
-        const assign = ['=', ref, val]
-        if (site) { ctx.plans.escapeSites.add(assign); (ctx.plans.siteOrigin ??= new WeakMap()).set(assign, ctx.plans.siteOrigin?.get(site) ?? site) }
-        // (its value, where one is read: a Boolean beside a Number stays one, `o.on ||= 1`)
-        return ctx.func._expect === 'void' ? emit([baseOp, ref, assign]) : emitIdentitySafe([baseOp, ref, assign])
-      })
-    }
-    if (isConst(name)) err(`Assignment to const '${name}' — const bindings can't be reassigned after initialization; declare it with let instead`)
-    const void_ = ctx.func._expect === 'void'
-    const t = temp()
-    const va = readVar(name)
-    // Condition: ||= → truthy check, &&= → truthy check, ??= → nullish check
-    const lhs = typed(['local.tee', `$${t}`, asF64(va)], 'f64')
-    const cond = op === '??=' ? isNullish(lhs) : truthOf(name, lhs)
-    // &&= and ??= assign when cond is true (truthy / nullish); ||= assigns when cond is false
-    const assigned0 = asF64(bindingStore(name, val))
-    const asked = site && ctx.plans.siteAsked?.has(ctx.plans.siteOrigin?.get(site) ?? site)
-    const assigned = !site ? assigned0 : asked ? whereNew(assigned0, siteFlag(site, name)) : withEscapeFlag(assigned0, siteFlag(site, name))
-    const [thenExpr, elseExpr] = op === '||='
-      ? [['local.get', `$${t}`], assigned]
-      : [assigned, ['local.get', `$${t}`]]
-    const result = typed(['if', ['result', 'f64'], cond, ['then', thenExpr], ['else', elseExpr]], 'f64')
-    // Write back — writeVar owns the cell/global/local discipline INCLUDING the
-    // i32-narrowed-cell width (a direct f64.store here desynced narrowed cells).
-    return writeVar(name, result, void_)
-  }])),
-
+  // The property a key names, converted ahead of the two places that spell it (prepare/conditionals.js).
+  __key: (key, missing) => {
+    if (primitiveKind(ctx.summary?.at(ctx.func.current), key)) return emit(key)
+    const h = temp('key'), miss = toBool(missing)
+    return block64(['local.set', `$${h}`, storedValue(key)], ...keyConversion(h, key, valTypeOf(key), isLit(miss) && !litVal(miss) ? null : miss), ['local.get', `$${h}`])
+  },
 }

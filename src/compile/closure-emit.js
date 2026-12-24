@@ -22,7 +22,7 @@ import { mintTypedStoragePlan } from './typed-storage-plan.js'
 import { emit, emitBlockBody, emitIdentitySafe, bindingStore } from './emit.js'
 import { fillStringDecls } from '../abi/string.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
-import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryLocals } from './func-entry.js'
+import { enterFunc, declareDefaults, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryLocals } from './func-entry.js'
 import { paramAllUsesNumeric } from './param-numeric.js'
 import { unbounded } from '../summary/index.js'
 import { arraySliceViews } from './array-view.js'
@@ -150,6 +150,7 @@ export function analyzeClosureBodyForEmit(cb) {
   try {
     const parentBoxedCaptures = seedClosureFrame(cb, prevSchemaVars, prevTypedElems)
     const block = isBlockBody(cb.body)
+    declareDefaults(cb)
     if (block) {
       // The body facts mint SRoA slot locals (`o#i`) and record which bindings
       // they dissolve; the frame needs both, or a read of the dissolved binding

@@ -81,8 +81,8 @@
  * refilled each call keeps the call in which it outgrows its capacity.
  *
  * An escape may not run on a call when it sits in a branch (an `if` or `?:`
- * arm, the right side of `&&`, `||`, `??`, a logical assignment's store, a
- * `catch` handler) or after a statement that may return. One that runs on
+ * arm, the right side of `&&`, `||`, `??`, a `catch` handler) or after a
+ * statement that may return. One that runs on
  * every call decides the function's own frame before it runs: with no address
  * it is `arenaUnsafe`, as is a frame that suspends (`yield`, `await`); into
  * storage older than the frame it is `keeps`. Not so an assignment of a value
@@ -119,7 +119,7 @@
  *
  * @module compile/analyze/frame-effects
  */
-import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
+import { ASSIGN_OPS, ACCESSOR_GET, ACCESSOR_SET, RELATIONAL_OPS, isFunctionNode, isBlockBody, returnExprs, walkAst, extractParams, isReassigned, lazyWrite, takeScratchMap, releaseScratchMap, takeScratchSet, releaseScratchSet } from '../../ast.js'
 import { K, tagOf, hasTag, tagsOf, valOf, core, kindOfVal, bitOf, NULL_BITS, NUMBER_OPS } from '../../summary/kind.js'
 import { TO_PRIMITIVE, runsImplicitly, runsHeldAccessor, runsConversion, runsNothing, primitiveKind, primitiveElements, mayBeTyped } from '../../evaluation-effects.js'
 import { ctx } from '../../ctx.js'
@@ -429,7 +429,7 @@ const freshInit = (e) => {
  *  so `t`, read before the store, names every storage older than the frame
  *  the store may write. */
 const receiverOf = (e) => {
-  while (isArr(e) && (e[0] === '??=' || e[0] === '||=') && freshInit(e[2])) e = e[1]
+  for (let w; (w = lazyWrite(e)) !== null && freshInit(w[2]);) e = w[1]
   return e
 }
 /** A literal of no storage (a number, a string, a boolean, null): a store into it writes none. */
@@ -592,8 +592,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       return
     }
     if (ASSIGN_OPS.has(op)) {
-      // a logical assignment stores its value where it stores
-      if (isName(n[1])) note(n[1], op === '=' || op === '??=' || op === '||=' || op === '&&=' ? n[2] : null, nested, false)
+      if (isName(n[1])) note(n[1], op === '=' ? n[2] : null, nested, false)
       // an element store (`[]` indexes in the prepared spelling) writes no binding
       else if (isArr(n[1]) && n[1][0] === '{}') for (const nm of patternNames(n[1])) note(nm, null, nested, false)
     }
@@ -891,7 +890,7 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
       if (node && !params.has(callee) && closureFamily(view?.calleeOf(node), 'call ' + callee)) return
       return unknownCall('call ' + callee)
     }
-    if (isArr(callee) && (callee[0] === '.' || callee[0] === '?.') && isName(callee[2])) {
+    if (isArr(callee) && callee[0] === '.' && isName(callee[2])) {
       const [, recv, method] = callee
       const key = isName(recv) ? `${recv}.${method}` : null
       if (key && PURE_CALLEES.test(key)) return pure(key, args)
@@ -982,16 +981,13 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (op === '__tp_call') unknownCall('conversion method')   // an own toString/valueOf closure (emit/to-primitive.js)
     if (runsConversion(view, n)) conversion()
     if (ASSIGN_OPS.has(op) || op === '++' || op === '--') {
-      const target = n[1], val = n[2]
-      // A logical assignment evaluates its value and stores only when its test passes.
-      const lazy = op === '||=' || op === '&&=' || op === '??=', plain = op === '=' || lazy
-      if (lazy) guarded++
+      const target = n[1], val = n[2], plain = op === '='
       // What the store leaves in its target: the value; a concatenation where
       // `+=` adds to what is no number; else a number, or a BigInt made of one.
-      const stored = op === '=' || lazy ? mayCarryFreshHeap(view, val) : op === '+=' ? !scalarKind(view, target) || mayCarryFreshHeap(view, val) : mayBeBigint(view, target)
+      const stored = plain ? mayCarryFreshHeap(view, val) : op === '+=' ? !scalarKind(view, target) || mayCarryFreshHeap(view, val) : mayBeBigint(view, target)
       // An assignment's site asks its value (emit/dispatch.js), unless the call
       // surely made it; one that computes its value yields the value it stored.
-      const asked = op === '=' || lazy ? !freshInit(val) && !isFunctionNode(val) : true
+      const asked = plain ? !freshInit(val) && !isFunctionNode(val) : true
       if (isName(target)) {
         // A binding of the module or of an enclosing scope is outer storage:
         // a heap value assigned there escapes, into the cell the binding
@@ -1030,12 +1026,11 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
         // nothing to tell the growth by (`keyed`: its check asks the key the store inserted).
         const keyed = !lit && mayCarryFreshHeap(view, target[2])
         store(recv, stored && !(plain && heldBy(recv, val, n)), grows, !lit, false, asked, keyed)
-        if (op === '=' && mayBeTyped(view, recv)) convert(val)   // a typed element store converts its value
+        if (plain && mayBeTyped(view, recv)) convert(val)   // a typed element store converts its value
       } else if (isArr(target) && target[0] === '{}') {
         escape('destructuring assignment')   // targets may be member paths
       } else escape('assignment target')
       for (let i = 2; i < n.length; i++) walkExpr(n[i])
-      if (lazy) guarded--
       walkExpr(target)
       return
     }
@@ -1053,12 +1048,6 @@ function census(scopeView, roots, declRoots, params, typedParams = NO_NAMES, con
     if (op === '()') {
       call(n[1], n[2], n)
       walkExpr(n[1]); walkExpr(n[2])
-      return
-    }
-    // an optional call is a call when its callee is present: `['?.()', callee, ...args]`
-    if (op === '?.()') {
-      call(n[1], n.length > 3 ? [',', ...n.slice(2)] : n[2])
-      for (let i = 1; i < n.length; i++) walkExpr(n[i])
       return
     }
     if (op === 'new') {

@@ -6,6 +6,11 @@ import { asciiPart, isSpace } from './unicode.js'
 export const START_LOOP = `${T}loop`
 export const isStartLoop = (name) => name.includes(START_LOOP)
 
+/** A container read off an object of the host's is a copy. One a local holds for the store that follows
+ *  (prepare/conditionals.js) is written back to the object by that store: the local's name tells it. */
+export const HOST_FIELD = `${T}host`
+export const isHostField = (name) => name.includes(HOST_FIELD)
+
 /** A property's key as part of its function's name, one key to a name: what no identifier holds (a space, a quote,
  *  a bracket, which end a name in WAT text) is written by its code. */
 export const keyName = (key) => {

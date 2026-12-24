@@ -91,7 +91,7 @@ const i32Magnitude = (e, depth = 0) => {
   // a rounding moves a value by less than one; a length is below 2^32
   if (e[0] === '()' && e.length === 3 && typeof e[1] === 'string' && /^math\.(floor|ceil|round|trunc)$/.test(e[1])) { const x = i32Magnitude(e[2], depth); return x == null ? null : x + 1 }
   if (e[0] === '.' && e.length === 3 && e[2] === 'length') return 2 ** 32
-  if ((e[0] === '[]' || e[0] === '?.[]') && e.length === 3) return typedElemMagnitude(e[1])
+  if (e[0] === '[]' && e.length === 3) return typedElemMagnitude(e[1])
   // a remainder by a nonzero constant stays below it and its dividend (or is NaN, where its dividend is not finite)
   if (e[0] === '%' && e.length === 3) {
     const k = constNumExpr(e[2], intLiteralValue), x = i32Magnitude(e[1], depth)
@@ -368,7 +368,7 @@ const mapRead = (node) => {
   try { t = tagOf(core(ctx.summary.at(ctx.func.current).kindOfExpr(node[1][1]))) } catch { return false }
   return t === K.MAP && !ctx.summary.memberMayBeOwnOn('get', VAL.MAP)
 }
-const opaqueCall = (node) => Array.isArray(node) && (node[0] === '()' || node[0] === '?.()') && !mapRead(node)
+const opaqueCall = (node) => Array.isArray(node) && node[0] === '()' && !mapRead(node)
 // A fused read-modify-write's old value (compile/slot-update.js) stands for the
 // read it replaced, in an operand of its own (`(m.get(k) || 0) + 1`) too.
 const readOf = (node) => {

@@ -36,8 +36,8 @@ const receivers = (node) => {
   const out = new Set()
   walkAst(node, { enter: (n) => {
     if (n[0] === '=>') return false
-    if ((n[0] === '[]' || n[0] === '?.[]') && typeof n[1] === 'string') out.add(n[1])
-    if ((n[0] === '.' || n[0] === '?.') && n[2] === 'length' && typeof n[1] === 'string') out.add(n[1])
+    if (n[0] === '[]' && typeof n[1] === 'string') out.add(n[1])
+    if (n[0] === '.' && n[2] === 'length' && typeof n[1] === 'string') out.add(n[1])
   } })
   return out
 }
@@ -133,7 +133,7 @@ const lengthNames = (body) => {
 /** Whether `node` names `name`, property names aside. */
 const names = (node, name) => typeof node === 'string' ? node === name
   : Array.isArray(node) && node[0] != null && node[0] !== 'str' &&
-    (node[0] === '.' || node[0] === '?.' ? names(node[1], name) : node.some((c, i) => i > 0 && names(c, name)))
+    (node[0] === '.' ? names(node[1], name) : node.some((c, i) => i > 0 && names(c, name)))
 
 /** The names `node` writes (an assignment's or an update's target). */
 const writtenIn = (node) => {

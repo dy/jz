@@ -28,6 +28,20 @@ test('function properties: a function with a property stays a function read as a
   ['an argument', `function g(x) { return x }\ng.k = 3\nlet h = (fn) => fn.k\nexport let f = () => h(g)`],
 ]))
 
+// What every function has of its own or inherits (ECMA-262 20.2.3, 20.2.4) is a member no store of the program reaches,
+// whatever table of properties stands beside it: a class with a static member is a function with one.
+const OWN = `const one = (x, y) => y === undefined ? x : -97\nfunction two(x) { return x * 2 }\nclass P { constructor(v) { this.v = v } m(x) { return x } static s(x) { return x + 5 } }\n`
+test('function properties: the members a function has of its own stand beside a table of properties', () => agree([
+  ['length', `${OWN}export let f = (n) => [one.length, two.length, P.s(n)]`, 3],
+  ['call and apply', `${OWN}export let f = (n) => [one.call(null, n), two.apply(null, [n]), P.s(n)]`, 3],
+  ['bind', `${OWN}export let f = (n) => { const g = one.bind(null, n), h = two.bind(null); return [g(), h(n), P.s(n)] }`, 3],
+  ['a bound function called where it is made', `${OWN}export let f = (n) => { let k = 0; return [one.bind((k++, null))(n), k, new P(n).m(n)] }`, 3],
+  ['bound functions in a list', `${OWN}export let f = (n) => { const l = [two.bind(null), P.s]; return [l[n & 1](5), l[0](n)] }`, 3],
+  ['typeof of each', `${OWN}export let f = (n) => [typeof one.call, typeof one.apply, typeof one.bind, typeof one.toString(), P.s(n)]`, 3],
+  ['valueOf and hasOwnProperty', `${OWN}one.q = 5\nexport let f = (n) => [one.valueOf() === one, one.hasOwnProperty('q'), one.hasOwnProperty('zz'), P.s(n)]`, 3],
+  ['a member the program gives its own', `${OWN}one.bind = (x) => x + 1\nexport let f = (n) => [one.bind(n), one(n), P.s(n)]`, 3],
+]))
+
 test('function properties: a namespace written inside functions reads as module globals', () => {
   const src = `function g(x) { return g.k * x }\nlet set = () => { g.k = 3 }\nexport let f = () => { set(); return g(4) }`
   for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), 12, `O${optimize}`)

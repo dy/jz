@@ -1947,12 +1947,13 @@ test('summary: a logical assignment reads as its target or its value', () => {
       const a = (s ||= 'x'), b = (k &&= 2)
       return [idx ? idx.length : 0, a, b] }`
   summarize(src)
-  const nodes = {}, find = (n) => { if (!Array.isArray(n)) return; if (n[0] === '??=' || n[0] === '||=' || n[0] === '&&=') nodes[n[0]] = n; n.forEach(find) }
+  // (prepared, `x ??= v` is `x ?? (x = v)`: prepare/conditionals.js)
+  const nodes = {}, find = (n) => { if (!Array.isArray(n)) return; if ((n[0] === '??' || n[0] === '||' || n[0] === '&&') && n[2]?.[0] === '=') nodes[n[0]] = n; n.forEach(find) }
   find(ctx.funcs.list.find(f => f.name === 'f').body)
   const q = ctx.summary.at('f')
-  is(q.kindOfExpr(nodes['??=']), kind(K.ARRAY, paramOf(q.kindOfExpr(nodes['??=']))), '`idx ??= []` is the array')
-  is(tagOf(q.kindOfExpr(nodes['||='])), K.STRING, '`s ||= "x"` is a string')
-  is(tagOf(q.kindOfExpr(nodes['&&='])), K.NUMBER, '`k &&= 2` is a number')
+  is(q.kindOfExpr(nodes['??']), kind(K.ARRAY, paramOf(q.kindOfExpr(nodes['??']))), '`idx ??= []` is the array')
+  is(tagOf(q.kindOfExpr(nodes['||'])), K.STRING, '`s ||= "x"` is a string')
+  is(tagOf(q.kindOfExpr(nodes['&&'])), K.NUMBER, '`k &&= 2` is a number')
   const want = oracle(src).f(7)
   for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(7), want, `O${optimize}`)
 })

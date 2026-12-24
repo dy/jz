@@ -4,6 +4,7 @@
 
 import { DBG_INVARIANTS, assertCtxInvariants, phaseCheckpointEmulation } from '../debug.js'
 import { jsonShapeStrings } from '../kind/shape.js'
+import { alwaysHasMethod } from '../kind/methods.js'
 import { warn, OPTF } from '../ctx.js'
 import { dataLen, dataBytes, strPoolLen, strPoolBytes } from '../static-data.js'
 /**
@@ -257,6 +258,7 @@ export function assemble(ast, profiler) {
       // a function's typed-guard clone, which its direct calls reach at run time (narrow/specialize.js)
       guardedClone: (fn) => ctx.types.specFns?.get(fn) ?? null,
       isConst: (name) => ctx.scope.consts?.has(name) === true,   // a module's name nothing assigns again
+      hasMethod: alwaysHasMethod,
       // whether the source may define a `valueOf`/`toString` an operator can run (the census above)
       conversions: ctx.transform.userConversions !== false,
       // `losses`: the first cause the summary loses each object shape by (its reads and stores are dynamic from then on)

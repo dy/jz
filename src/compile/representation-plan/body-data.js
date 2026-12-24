@@ -7,7 +7,7 @@ import { VAL } from '../../reps.js'
 import { K as SUMMARY_KIND, core as summaryCore, hasTag as summaryHasTag, tagOf as summaryTagOf, contractVal } from '../../summary/index.js'
 import {
   ANY_BIGINT, BIGINT_DEMAND_TAG_REQUIRED, BIGINT_KIND_BIT, BIGINT_REP_BOXED, BIGINT_REP_NONE, BIGINT_REP_RAW, BIGINT_REP_TOP, BOXED_BIGINT,
-  CONDITIONAL_ASSIGN_OPS, DEF_OWNER, DEF_RHS, EDGE_KIND, EDGE_KIND_NAME, JOIN_OPS, NO_BIGINT, NUMERIC_VALUE_OPS,
+  DEF_OWNER, DEF_RHS, EDGE_KIND, EDGE_KIND_NAME, JOIN_OPS, NO_BIGINT, NUMERIC_VALUE_OPS,
   RAW_BIGINT, REP_EDGE_BOX, REP_EDGE_HOST_BOX, REP_EDGE_KEEP, REP_EDGE_REJECT, REP_EDGE_TAG_BOX, REP_EDGE_UNBOX, STORAGE_READ_METHODS,
   bigintRepBits, bigintRepIsClosed, bitOfKind, callMember, canBeBigint, collectDefs, collectLocalClosures, contractRep, defaultWrites,
   definiteBigint, edgeAction, excludesBigint, isBigintOrigin, isExported, joinRep, joinSem, memberReceiver, representationGlobalCarrier,
@@ -229,7 +229,6 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     // store rejects (`a[i] = v` into a BigInt64Array completes with a BigInt);
     // any other assignment is its right side.
     else if (node[0] === '=') out = semanticOf(node[2])
-    else if (CONDITIONAL_ASSIGN_OPS.has(node[0])) out = joinSem(semanticOf(node[1]), semanticOf(node[2]))
     else if (!mayCarryBigint(node) && !NUMERIC_VALUE_OPS.has(node[0])) {
       const vt = valTypeOf(node) ?? closureCalleeKind(node)
       out = vt ? semKind(vt) : noBigintSemantic()
@@ -329,11 +328,8 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     const contract = summary?.calleeContract(node), named = contract && contractRep(contract)
     if (named != null) return named
     if (!canBeBigint(semanticOf(node))) return null
-    // An optional call (`recv?.reduce(…)`) joins its result with undefined:
-    // the chain's lowering boxes a raw BigInt inside the successful arm
-    // (emit/dispatch.js liftOptionalChain).
     const cm = callMember(node)
-    return cm && cm[0] !== '?.' && typedReceiver(cm[1]) ? RAW_BIGINT : BOXED_BIGINT
+    return cm && typedReceiver(cm[1]) ? RAW_BIGINT : BOXED_BIGINT
   }
 
   // The carrier a written place takes: a name's own; a member's is its slot's or its accessor's, told by the
@@ -492,7 +488,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
       }
     } else if (ASSIGN_OPS.has(op)) {
       if (typeof node[1] === 'string') {
-        const source = op === '=' || CONDITIONAL_ASSIGN_OPS.has(op) ? node[2] : node
+        const source = op === '=' ? node[2] : node
         addEdge('binding-write', plannedOf(source), targetNames.get(node[1]) ?? ANY_BIGINT, node)
       } else if (Array.isArray(node[1]) && (node[1][0] === '[]' || node[1][0] === '.')) {
         const rv = valTypeOf(node[1][1])
@@ -604,16 +600,11 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
     const target = targetNames.get(name) ?? ANY_BIGINT
     const ready = list.every(def => {
       if (def[DEF_RHS] == null) return true
-      // Shape #6 layer 4: a compound-assignment def (`n >>= 7n`) is a valid
-      // ready shape too, not just plain '=' and the conditional compounds —
-      // NUMERIC_VALUE_OPS already covers the full arithmetic/bitwise compound
-      // family (+=, -=, ..., >>=, ++, --) and currentOf already resolves
-      // their BigInt-ness correctly (the RAW-result NUMERIC_VALUE_OPS branch,
-      // above); only this readiness gate lagged behind. ++/-- now consult the
-      // dedicated representationUnaryUpdateAction when local valTypeOf cannot
-      // see a covered param's whole-program proof.
+      // A compound assignment (`n >>= 7n`) is a ready shape as a plain '=' is:
+      // NUMERIC_VALUE_OPS covers the arithmetic and bitwise ones and ++/--,
+      // and currentOf resolves whether they give a BigInt (above).
       const ownerOp = def[DEF_OWNER] && def[DEF_OWNER][0]
-      if (ownerOp !== '=' && !CONDITIONAL_ASSIGN_OPS.has(ownerOp) && !NUMERIC_VALUE_OPS.has(ownerOp)) return false
+      if (ownerOp !== '=' && !NUMERIC_VALUE_OPS.has(ownerOp)) return false
       // Readiness is about the carrier the emitter produces before this
       // binding-write edge, not the expression's eventual planned target.
       // A fresh BigInt computation can target BOXED while still emitting raw
@@ -729,7 +720,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
       const rhs = def[DEF_RHS]
       if (rhs == null) return true
       const op = def[DEF_OWNER]?.[0]
-      if (op !== '=' && !CONDITIONAL_ASSIGN_OPS.has(op) && !NUMERIC_VALUE_OPS.has(op)) return false
+      if (op !== '=' && !NUMERIC_VALUE_OPS.has(op)) return false
       if (typeof rhs === 'string' && copies.has(rhs)) return true
       if (freshBigintProducer(rhs, name, copies)) return true
       const source = definedCandidate(def)
@@ -838,7 +829,7 @@ function buildBodyData(ctx, identity, sig, body, localReps, boundary, options) {
           // The same def shapes the first pass admits: a compound update
           // (`v += 1n`) reads the current carrier and writes a fresh raw result.
           const ownerOp = def[DEF_OWNER]?.[0]
-          if (ownerOp !== '=' && !CONDITIONAL_ASSIGN_OPS.has(ownerOp) && !NUMERIC_VALUE_OPS.has(ownerOp)) return false
+          if (ownerOp !== '=' && !NUMERIC_VALUE_OPS.has(ownerOp)) return false
           const source = freshBigintProducer(def[DEF_RHS], name) ? (RAW_BIGINT | PRODUCER_READY) : definedCandidate(def)
           return edgeMaterializable(source & PRODUCER_REP, target, def[DEF_RHS], !!(source & PRODUCER_READY) || isStorageReadProducer(def[DEF_RHS]))
         })) {

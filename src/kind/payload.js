@@ -76,7 +76,7 @@ const namesOf = (body) => {
       const t = n[1]
       // a closure's write runs whenever; a pattern takes what its source holds
       if (typeof t === 'string') writes.push(t, inner ? null : op === '=' ? n[2] : op === '++' || op === '--' ? t : [op.slice(0, -1), t, n[2]])
-      else if (Array.isArray(t) && t[0] !== '.' && t[0] !== '?.' && t[0] !== '[]') unknown(t)
+      else if (Array.isArray(t) && t[0] !== '.' && t[0] !== '[]') unknown(t)
     }
     for (let i = 1; i < n.length; i++) scan(n[i], inner)
   }

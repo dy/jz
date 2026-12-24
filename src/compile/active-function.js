@@ -94,7 +94,6 @@ export function createActiveFunction({
     boxedResult: false,
     valResult: null,
     valResultMayBeUndefined: false,
-    mixedAtomReturn: false,
 
     charDecomp: null,
     unitNames: null,     // the names whose units the body reads (`x.charCodeAt(i)`), once asked (abi/string.js readsUnits)
@@ -146,8 +145,8 @@ export function declareLocal(ctx, name, type) {
  *  Asserts every constructor field except `uniq` by name: overlays
  *  (localValTypesOverlay/localTypedElemsOverlay — flow-state.js's scoped
  *  fields), refinements, prediction state (p1Predicted), try/finally state
- *  (inTry/finallyStack), emission flags (repsFrozen/boxedResult/
- *  mixedAtomReturn plus the expression-dispatch scopes _expect/
+ *  (inTry/finallyStack), emission flags (repsFrozen/boxedResult
+ *  plus the expression-dispatch scopes _expect/
  *  _selfAccumConcat/_schemaSpecSlow/_wrap), and the typedElem/typedLen/lenBoundOf
  *  facts owned directly by the record. Adding state to ActiveFunction
  *  requires deciding and pinning its inactive value here rather than
@@ -180,7 +179,7 @@ export function isInactiveFunction(ctx) {
     emptyMap(frame.localValTypesOverlay) && frame.localTypedElemsOverlay === null && frame.externalFieldRefs === null && frame.stagedBindings === null &&
     unallocated(frame.closureAux) && frame.directClosures === null && unallocated(frame.zeroInitSeen) &&
     unallocated(frame.maybeNullish) && unallocated(frame.numShadow) && unallocated(frame.taggedLocals) &&
-    frame.boxedResult === false && frame.valResult === null && frame.mixedAtomReturn === false &&
+    frame.boxedResult === false && frame.valResult === null &&
     frame.charDecomp === null && frame.unitNames === null && frame.stringDecls === null && frame.charDecompGlobals === false && frame.concatBufs === null &&
     frame.probeHoist === null && frame.lenHoist === null && frame.hoistTempDefs === null &&
     frame._expect === null &&

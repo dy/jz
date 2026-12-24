@@ -18,6 +18,7 @@ import { REP_EDGE_BOX, REP_EDGE_REJECT, representationJoinArmAction } from '../r
 import { tagFnArrayDispatch } from './call.js'
 import { emit, foldsDrop, markDropped, toBool, truthOf } from './dispatch.js'
 import { emitTagSet } from './comparisons.js'
+import { methodRead } from './method-presence.js'
 import { REF_EQ_KINDS, boolEagerBody, eagerSelectOK, i32JoinRep, isCanonicalBoolExpr, isCmp, isNumArm, selectOK } from './shared.js'
 
 
@@ -385,6 +386,10 @@ export const logicalOps = {
     // `o.p !== 'a' && o.p !== 'b'`: one test of the tag set (comparisons.js)
     const tags = emitTagSet(self, false)
     if (tags) return tags
+    // `x.slice && x.slice(1)`: a builtin's method, where the receiver has it, is there and never the value; else what the member holds is both.
+    const held = temp(), there = methodRead(a, () => ['i32.const', 1], v => truthOf(a, typed(['local.tee', `$${held}`, v], 'f64')))
+    if (there) return typed(['if', ['result', 'f64'], there,
+      ['then', taggedArm(b, withRefinements(extractRefinements(a, new Map(), true), b, () => emit(b)))], ['else', ['local.get', `$${held}`]]], 'f64')
     const va = emit(a)
     // Constant-folded literal: b runs only when a was truthy.
     if (isLit(va)) {

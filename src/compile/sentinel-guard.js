@@ -101,7 +101,7 @@ const stepsOnly = (n, c) => isReassigned(n, c) && !collectAllBoundNames(n).has(c
 
 /** Whether evaluating `n` writes nothing and runs no code of the program's (a call, a
  *  getter, a valueOf): a second evaluation reads what the first read. */
-const pure = (n, view) => !some(n, x => MUTATE_OPS.has(x[0]) || x[0] === '()' || x[0] === '?.()' || x[0] === 'new' || x[0] === '=>'
+const pure = (n, view) => !some(n, x => MUTATE_OPS.has(x[0]) || x[0] === '()' || x[0] === 'new' || x[0] === '=>'
   || runsImplicitly(view, x), { skipArrow: false })
 
 /** The `&&` conjuncts of a test. */

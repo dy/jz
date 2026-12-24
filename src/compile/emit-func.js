@@ -2,23 +2,21 @@ import { DBG_INVARIANTS, assertCtxInvariants } from '../debug.js'
 import { plannedTypedStorageInfo } from './typed-storage-plan.js'
 import parseWat from 'watr/parse'
 import { ctx, PTR, LAYOUT } from '../ctx.js'
-import { isBlockBody, returnExprs } from '../ast.js'
-import { hasAmbiguousBoolMerge } from '../kind.js'
 import { VAL } from '../reps.js'
 import { i64Hex, typedElemAux, TYPED_ELEM_VIEW_FLAG } from '../../layout.js'
 import { STRIDE } from '../../module/typedarray/elem-tables.js'
 import {
-  typed, asF64, asI32, asPtrOffset, asParamType, nullableBoolBoxIR, ptrTypeEq, undefExpr,
-  isUndef, isGlobal, boxedAddr, dollar, tcoTailRewrite, applyBigintRepresentationAction, numberCarrierIR, writeVar,
+  typed, asF64, asI32, ptrTypeEq, undefExpr,
+  isUndef, isGlobal, boxedAddr, dollar, tcoTailRewrite, writeVar,
 } from '../ir.js'
 import { core, isNullable, K, tagOf } from '../summary/kind.js'
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
 import { installFunctionPlan } from './function-plan.js'
 import { makeMapOverlay } from './map-overlay.js'
-import { emit, emitBlockBody, emitIdentitySafe, emitVoid, toBool, bindingStore } from './emit.js'
+import { emitBlockBody, emitVoid, bindingStore } from './emit.js'
+import { emitResult } from './emit/statements.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
 import { emitCharDecompPrologue, fillStringDecls } from '../abi/string.js'
-import { representationReturnAction } from './representation-plan.js'
 import { recordParamClosureDefault, recordDirectReturnClosure } from './dyn-closure-tables.js'
 import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits } from './func-entry.js'
 import { isBoundaryWrapped } from './boundary-wrap.js'
@@ -58,59 +56,12 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   const prevEmitting = ctx.closure.emitting
   ctx.closure.emitting = name   // the owner of closures minted in this body (wasm name section only)
   try {
-  // Escape-boxing gate for return-position BOOL literals/expressions (emit.js
-  // 'return'): a func with >= 2 syntactic return statements whose overall
-  // valResult ISN'T proven uniformly BOOL may still have individual return
-  // tails that ARE statically BOOL (a mixed BOOL|NUMBER — or BOOL|anything —
-  // return join). Those callers see this func's result as "dynamic/unknown", and the
-  // rest of the compiler already assumes an unknown f64 value carries a
-  // boolean as its TRUE_NAN/FALSE_NAN atom (emitStrictEq's BOOL-vs-unknown
-  // identity compare, '+'​'s numSide atom ladder, __to_num's atom arms) — so
-  // the atom-typed return tail must box to honor that invariant.
-  //
-  // The >=2-return-statement guard is load-bearing, not cosmetic: a SINGLE
-  // return statement whose valType narrowValResults couldn't prove early is
-  // NOT evidence of mixing — it's just an early-unprovable UNIFORM result
-  // (e.g. Set.has/Map.get's VAL.BOOL kind resolves only once ctx.schema.vars
-  // is populated, later than narrowValResults' own pass). An earlier version
-  // of this fix gated only on `valResult !== VAL.BOOL` and boxed these too —
-  // it broke every single-return Set/Map/array-element boolean read in the
-  // test suite: those funcs have no boundary-wrapper code path to UN-box
-  // (isBoundaryWrapped's resultDynamic arm just reinterprets bits), so a lone
-  // boxed return either surfaced as a decoded JS `true`/`false` where a raw
-  // `1`/`0` was the established, separately-pinned contract (test/data.js
-  // Set/Map alias tests, test/booleans.js's documented "bare boolean read
-  // from a container" gap), or handed NaN straight to an un-wrapped caller.
-  // Requiring a SECOND return statement restricts boxing to genuine syntactic
-  // joins (≥2 `return` sites in one body) — exactly the boolconst repro's
-  // shape — and leaves every real single-return function, provable or not,
-  // untouched. ADDITIVE single-return admission (.work/archive/todo.md
-  // §deletion-sweep): a single-expression arrow body whose lone return IS itself an
-  // ambiguous BOOL-merge (`s => cond ? 1 : false`) is STRUCTURAL evidence of
-  // genuine mixing, not "unproven" — categorically unlike the ≥2-return gate's
-  // own concern (an early-unprovable UNIFORM result), so it's safe to admit
-  // without reopening the reverted broad fix's timing hazard. This was
-  // previously out of scope here (returnExprs on a non-block body is always
-  // length 1) — see test/kernel-oracle.js's now-flipped s?1:false row.
-  //
-  // A proven-uniform-BOOL func (valResult === VAL.BOOL) also needs no
-  // per-return boxing: its own escape sites (the boundary wrapper's
-  // resultBool arm / the closure trampoline's boolResult arm) box the WHOLE
-  // result once from valResult. carrierF64 itself is a no-op (byte-identical
-  // to the prior asParamType/asF64) for any return whose OWN static valType
-  // isn't BOOL, so a genuinely mixed func's NUMBER (or other) arms — and
-  // every non-bool-mixed function, period — are untouched either way.
   ctx.func.valResult = func.valResult
   ctx.func.valResultMayBeUndefined = !!func.valResultMayBeUndefined
   // A class dispatcher returns into a tagged f64 slot for readers that cannot
   // type the access: its class arms box a BOOL result as its atom, like the
   // fallback arm's generic call already does.
   if (func.sig.dispatcher) ctx.func.boxedResult = true
-  {
-    const returns = isBlockBody(body) ? returnExprs(body) : [body]
-    ctx.func.mixedAtomReturn = func.valResult !== VAL.BOOL &&
-      (returns.length > 1 || (returns.length === 1 && hasAmbiguousBoolMerge(returns[0])))
-  }
   // Only this path drains charDecomp prologues (collectParamInits below) —
   // the shape-1b global-receiver decomposition may mint only here.
   ctx.func.charDecompGlobals = true
@@ -355,43 +306,14 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
     fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, ...values, ['unreachable'])
   } else {
-    // Top-level twin of emitFunc's 'return'-statement mixedAtomReturn admission
-    // and emitClosureBody's expression-body site: a non-block arrow body
-    // (`g = (s) => s ? 1 : false`) is this function's ENTIRE result, emitted
-    // here directly rather than through the 'return' handler. An ambiguous
-    // BOOL-merge body needs emitIdentitySafe in place of plain `emit` for the
-    // same reason as those two sites — the merge's own valTypeOf already
-    // collapsed to NUMBER, so a post-hoc box (there is none on this path
-    // today) would be powerless; the box has to happen while the merge's own
-    // arms are still separately known (.work/archive/todo.md §deletion-sweep).
-    // Guarded on sig.results[0] === 'f64': a proven-uniform-BOOL (or numeric)
-    // result already narrows to i32 and needs no boxing here (the boundary
-    // wrapper's own resultBool arm handles that crossing).
-    const resultBool = func.valResult === VAL.BOOL && sig.ptrKind == null && sig.results[0] === 'i32'
-    const ambiguous = sig.ptrKind == null && sig.results[0] === 'f64' && hasAmbiguousBoolMerge(body)
-    // A uniformly boolean expression body crosses an i32 ABI as truthiness,
-    // not ToInt32 of its temporary f64 carrier. Choose toBool before emission
-    // so effects still execute once and short-circuit order stays intact.
-    let ir = resultBool ? toBool(body) : ambiguous ? emitIdentitySafe(body) : emit(body)
-    if (!resultBool) {
-      ir = applyBigintRepresentationAction(ir, body, representationReturnAction(ctx, body))
-      if (func.valResult === VAL.BOOL && func.valResultMayBeUndefined && sig.results[0] === 'f64')
-        ir = nullableBoolBoxIR(ir)
-    }
+    const ir = emitResult(body)
     // dyn-closure-tables.js: an expression-bodied function whose return value
-    // is unconditionally a closure literal (e.g. `mk = (n) => (x) => x + n`) —
+    // is unconditionally a closure literal (e.g. `mk = (n) => (x) => x + n`),
     // a direct-return closure factory, no defaulted-param indirection needed.
     recordDirectReturnClosure(name, ir)
-    // Final carrier conversion can allocate a temp (for example ToInt32's
-    // evaluate-once Infinity guard). Build it before freezing the local
-    // declarations, just like default and parameter prologues above.
-    if (!resultBool && sig.ptrKind == null && sig.results[0] === 'f64' &&
-        (func.valResult !== VAL.NUMBER || func.valResultMayBeUndefined)) ir = numberCarrierIR(body, ir)
-    const finalIR = resultBool ? ir
-      : sig.ptrKind != null ? asPtrOffset(ir, sig.ptrKind) : asParamType(ir, sig.results[0])
     const paramInits = collectParamInits()
     for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
-    fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, tcoTailRewrite(finalIR, sig.results[0]))
+    fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, tcoTailRewrite(ir, sig.results[0]))
   }
 
   // The locals that hold a view of a buffer: its descriptor is written once,

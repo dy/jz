@@ -309,7 +309,7 @@ const compilePipeline = (code, opts = {}, jzify) => {
   // the kernel skipped preEval — audit P0 2026-07-25).
   let ast = frontHalf(code, {
     strict: opts.strict, sourceType: opts.sourceType || 'jz', jzify, time,
-    afterPrepare: DBG_INVARIANTS ? () => assertCtxInvariants(ctx, 'post-prepare') : undefined,
+    afterPrepare: DBG_INVARIANTS ? (ast) => assertCtxInvariants(ctx, 'post-prepare', ast) : undefined,
     // Test-only (test/eager-stdlib-parity.js): force every stdlib module's
     // init(ctx) to run up front, the same eager load the region-arena front
     // round needs — proves module load alone (no region hooks involved) is

@@ -104,7 +104,7 @@ export const dropUnreadLocals = (body) => {
     }
     // a store that is a statement of its own binds; any other mention reads
     if (n[0] === '=' && typeof n[1] === 'string' && stmt) { if (nested || !inertValue(n[2])) kept.add(n[1]); scan(n[2], false, nested); return }
-    if (n[0] === '.' || n[0] === '?.') { scan(n[1], false, nested); return }
+    if (n[0] === '.') { scan(n[1], false, nested); return }
     if (n[0] === ':') { scan(n[2], false, nested); return }
     for (let i = 1; i < n.length; i++) scan(n[i], n[0] === ';', nested)
   }
@@ -124,7 +124,7 @@ export const dropUnreadLocals = (body) => {
 const mentions = (n, name, on, inArrow = false) => {
   if (n === name) { on(null); return }
   if (!isArr(n) || n[0] === 'str') return
-  if (n[0] === '.' || n[0] === '?.') { mentions(n[1], name, on, inArrow); return }
+  if (n[0] === '.') { mentions(n[1], name, on, inArrow); return }
   if (n[0] === ':') { mentions(n[2], name, on, inArrow); return }
   const arrow = inArrow || n[0] === '=>'
   const element = (e) => isArr(e) && e[0] === '[]' && e.length === 3 && e[1] === name
@@ -227,7 +227,7 @@ export const scalarizeModuleScratch = (programFacts, ast) => {
       const list = isArr(body[1]) && body[1][0] === ';' ? body[1].slice(1) : [body[1]]
       const local = ['{}', [';', ['let', ...names], ...list]]
       const assigned = definitelyAssigned(local, null, null,
-        writes.size ? { at: (n) => (n[0] === '()' || n[0] === '?.()') && writes.has(n[1]), names } : null)
+        writes.size ? { at: (n) => n[0] === '()' && writes.has(n[1]), names } : null)
       // an element the function never names is declared for nothing: only a named one must hold
       const used = new Set()
       const note = (n) => { if (typeof n === 'string') { if (names.includes(n)) used.add(n) } else if (isArr(n) && n[0] !== 'str') for (let i = 1; i < n.length; i++) note(n[i]) }

@@ -69,7 +69,7 @@ export const pureNames = (n, out = new Set(), reads = null) => {
 /** What a loop holds that an element may change under: a store into anything but a name,
  *  code of the program's (a call but `Math`'s, a construction, a closure, a suspension, an
  *  iteration, an accessor, a conversion). */
-const RUNS = new Set(['=>', 'new', '?.()', '__tp_call', 'yield', 'await', 'delete', 'for-in', 'for-of'])
+const RUNS = new Set(['=>', 'new', '__tp_call', 'yield', 'await', 'delete', 'for-in', 'for-of'])
 const stirs = (view, n) => RUNS.has(n[0]) || n[0] === '()' && n.length === 3 && !pureMath(n[1]) ||
   MUTATE_OPS.has(n[0]) && typeof n[1] !== 'string' || runsImplicitly(view, n)
 

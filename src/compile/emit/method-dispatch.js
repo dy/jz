@@ -449,7 +449,7 @@ function tryStaticDispatch({ obj, method, parsed, vt, callMethod }) {
 // slice) resolving through one ordered decision, STRING still checked first — a
 // separate fork would have to re-decide that priority itself and could invert it
 // for some method, silently misrouting a real string through the typed/generic arm.
-function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod, optional }) {
+function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
   // VAL.ARRAY is structurally incompatible with PTR.STRING — no fork needed.
   // Only fork when vt is truly unknown (!vt), not for proven types.
   // A charAt/charCodeAt given more than its index, on a receiver that may be
@@ -501,7 +501,7 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod, optional }
     // own method, load the real schema/sidecar lookup before stdlib linking.
     const ownMethodPossible = ownMemberPossible(method)
     if (canShadowProbe && ownMethodPossible) includeModule('collection')
-    const missing = optional ? undefExpr() : emitNonCallable(undefExpr(), parsed)
+    const missing = emitNonCallable(undefExpr(), parsed)
     // Object-prototype emitters accept every non-null receiver, including
     // primitives. Reuse their registration instead of treating them as arrays.
     const objectMethod = genEmitter && (builtinMethod(method, VAL.OBJECT) === genEmitter
@@ -533,11 +533,11 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod, optional }
             (p, o) => ownMethodCall(typed(['local.get', `$${p}`], 'f64'), parsed, false, typed(['local.get', `$${o}`], 'f64')),
             () => inherited)
         : inherited
-    } else generic = tryDynamicPropCall({ obj: t, method, parsed, vt: null, optional })
+    } else generic = tryDynamicPropCall({ obj: t, method, parsed, vt: null })
     // A host object owns its methods, a string's or an array's name among them:
     // the host answers for a receiver the summary cannot bound, where the
     // property call above (a program with closures) does not already ask it.
-    const hostLeg = !optional && !strictCode() && mayHoldHostValue(receiverKind) && (genEmitter || !generic)
+    const hostLeg = !strictCode() && mayHoldHostValue(receiverKind) && (genEmitter || !generic)
     generic ??= missing
     if (hostLeg) generic = typed(['if', ['result', 'f64'], ['i32.eq', ['local.get', `$${tt}`], ['i32.const', PTR.EXTERNAL]],
       ['then', asF64(externalMethodFallback({ obj: t, method, parsed, leg: true }))], ['else', generic]], 'f64')
@@ -831,7 +831,7 @@ function tryGenericEmitter(c) {
 // ctx.module.demanded doc). `ctx.closure.call` itself stays the join's second
 // half: eager preload means it's callable even when demanded is empty, so the
 // IR-building code below is unaffected once this gate lets a real case through.
-function tryDynamicPropCall({ obj, method, parsed, vt, callMethod, optional = false }) {
+function tryDynamicPropCall({ obj, method, parsed, vt, callMethod }) {
   if (ctx.closure.call && ctx.module.demanded.has('fn')) {
     // A proven closure's unshadowed call is an invocation, not a property
     // dispatch. This includes protocol methods narrowed by typeof guards.
@@ -962,8 +962,7 @@ function tryDynamicPropCall({ obj, method, parsed, vt, callMethod, optional = fa
         ? [['if', isNullish(typed(['local.get', `$${objTmp}`], 'f64')), ['then', ['drop', throwTypeErrorIR()]]]]
         : []),
       ['local.set', `$${propTmp}`, propRead],
-      ...(optional ? [['if', ['result', 'f64'], isNullish(typed(['local.get', `$${propTmp}`], 'f64')),
-        ['then', undefExpr()], ['else', block64(...setup, dispatch)]]] : [...setup, dispatch]))
+      ...setup, dispatch)
   }
 }
 
@@ -1117,7 +1116,7 @@ function tryClassMethodCall(c) {
  *    11. Dynamic property closure call (with PTR.EXTERNAL fallback if non-wasi)
  *    12. External method fallback via __ext_invoke (or undefined under wasi)
  */
-export function emitMethodCall(callee, parsed, callArgs, optional = false) {
+export function emitMethodCall(callee, parsed, callArgs) {
   const [, obj, method] = callee
 
   // GetV rejects a nullish receiver before any method strategy or argument.
@@ -1132,7 +1131,7 @@ export function emitMethodCall(callee, parsed, callArgs, optional = false) {
   // Through the name, the push finds the room its literal reserved (reps.js builderCapacity).
   const building = typeof obj === 'string' && method === 'push' && builderCapacity(obj) != null
   if (building && !ctx.func.refinements?.get(obj)?.notNullish && view?.mayBeNullishExpr(obj) === true)
-    return withRefinements(new Map([[obj, { val: VAL.ARRAY, notNullish: true }]]), callee, () => emitMethodCall(callee, parsed, callArgs, optional))
+    return withRefinements(new Map([[obj, { val: VAL.ARRAY, notNullish: true }]]), callee, () => emitMethodCall(callee, parsed, callArgs))
   if (!building && !nativeString && view?.mayBeNullishExpr(obj) === true && !isPresentArrayElement(obj)) {
     // (the receiver's emission overwrites the statement's expectation: a dropped
     // call keeps it, so a builtin skips the result it would compute, `.push`'s length)
@@ -1142,7 +1141,7 @@ export function emitMethodCall(callee, parsed, callArgs, optional = false) {
     view.alias(recv, obj)
     try {
       ctx.func._expect = expect
-      const result = emitMethodCall(['.', recv, method], parsed, callArgs, optional)
+      const result = emitMethodCall(['.', recv, method], parsed, callArgs)
       return guardMethodReceiver(recv, value, result)
     } finally { view.unalias(recv) }
   }
@@ -1171,7 +1170,7 @@ export function emitMethodCall(callee, parsed, callArgs, optional = false) {
   // Method-emitter shim — threads parsed/method through the shared dispatcher so
   // strategies keep the simple `callMethod(receiver, emitter)` shape.
   const c = {
-    obj, method, parsed, vt, optional,
+    obj, method, parsed, vt,
     callMethod: (objArg, methodEmitter) => {
       // A known kind does not prove presence. GetV rejects a missing receiver
       // before argument evaluation, for qualified and generic builtin handlers.

@@ -68,7 +68,7 @@ function fieldReadsOnly(nodes, p) {
     if (!isArr(n)) return
     const op = n[0]
     if (isFunctionNode(n)) { for (let i = 1; i < n.length; i++) walk(n[i], true); return }
-    if ((op === '.' || op === '?.') && n[1] === p) {
+    if (op === '.' && n[1] === p) {
       if (!isName(n[2]) || nested) { ok = false; return }
       if (!keys.includes(n[2])) keys.push(n[2])
       return
@@ -85,7 +85,7 @@ function fieldReadsOnly(nodes, p) {
 function laneBody(body, p, laneOf) {
   const copy = (n) => {
     if (!isArr(n)) return n
-    if ((n[0] === '.' || n[0] === '?.') && n[1] === p && isName(n[2])) return laneOf(n[2])
+    if (n[0] === '.' && n[1] === p && isName(n[2])) return laneOf(n[2])
     const out = new Array(n.length)
     for (let i = 0; i < n.length; i++) out[i] = copy(n[i])
     return out

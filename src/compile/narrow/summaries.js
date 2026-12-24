@@ -277,7 +277,7 @@ export function inferInternalArrayLengths() {
   const refs = (n, name) => refsName(n, name, REFS_THROUGH_ARROWS)
   const pushCount = (n, arr) => {
     if (!Array.isArray(n)) return n === arr ? null : 0
-    if (n[0] === '=>' || n[0] === '?.()') return refs(n, arr) ? null : 0
+    if (n[0] === '=>') return refs(n, arr) ? null : 0
     if (n[0] === '()') {
       if (Array.isArray(n[1]) && n[1][0] === '.' && n[1][1] === arr)
         return n[1][2] === 'push' && callArgs(n).length > 0 && !callArgs(n).some(a => (Array.isArray(a) && a[0] === '...') || refs(a, arr))
@@ -368,7 +368,6 @@ export function inferInternalArrayLengths() {
         return false
       }
       if (n[0] === '()' && (refs(n[1], arr) || callArgs(n).some(a => refs(a, arr)))) { bad = true; return false }
-      if (n[0] === '?.()' && refs(n, arr)) { bad = true; return false }
       if (n !== defNode && (ASSIGN_OPS.has(n[0]) || n[0] === '++' || n[0] === '--') &&
           (n[1] === arr || refs(n[1], arr) || refs(n[2], arr))) { bad = true; return false }
       if (n[0] === 'return' && n[1] === arr) return false
@@ -398,7 +397,6 @@ export function inferInternalArrayLengths() {
         if (n[1] === name || carries(n[2], name) || (Array.isArray(n[1]) && refs(n[1], name))) safe[k] = false
       }
       if (n[0] === 'delete') for (const [name, k] of ps) if (refs(n[1], name)) safe[k] = false
-      if (n[0] === '?.()') for (const [name, k] of ps) if (refs(n, name)) safe[k] = false
       if (n[0] === 'return' || n[0] === 'throw' || n[0] === 'yield')
         for (const [name, k] of ps) if (carries(n[1], name)) safe[k] = false
       if (n[0] === '()') {
@@ -455,7 +453,6 @@ export function inferInternalArrayLengths() {
             (n[1] === name || carries(n[2], name) || (Array.isArray(n[1]) && refs(n[1], name)))) { ok = false; return }
         if ((n[0] === 'delete' && refs(n[1], name)) ||
             ((n[0] === 'return' || n[0] === 'throw' || n[0] === 'yield') && carries(n[1], name))) { ok = false; return }
-        if (n[0] === '?.()' && refs(n, name)) { ok = false; return }
         if (n[0] === '()') {
           const args = callArgs(n), callee = typeof n[1] === 'string' ? n[1] : null
           if (refs(n[1], name)) { ok = false; return }
@@ -531,8 +528,8 @@ export function inferTypedValueRanges(storeRanges) {
   // An arbitrary member key can read that buffer too; numeric element reads
   // and the three scalar storage properties cannot expose storage.
   const exposesBuffer = (n, name, scope) => carries(n[1], name) &&
-    ((n[0] === '.' || n[0] === '?.') && !['length', 'byteLength', 'byteOffset'].includes(n[2]) ||
-     (n[0] === '[]' || n[0] === '?.[]') && !typedElementKey(n[2], core(scope.kindOfExpr(n[2])) === kind(K.NUMBER)))
+    (n[0] === '.' && !['length', 'byteLength', 'byteOffset'].includes(n[2]) ||
+     n[0] === '[]' && !typedElementKey(n[2], core(scope.kindOfExpr(n[2])) === kind(K.NUMBER)))
   // Only the intrinsic receiver-returning method has a known write effect.
   // Its result still carries the receiver, so aliases/escapes keep poisoning
   // the invariant just as a bare name would. Held/optional methods decline.
@@ -597,8 +594,6 @@ export function inferTypedValueRanges(storeRanges) {
         }
         for (const [name, k] of ps) if (exposesBuffer(n, name, scope) &&
           !(parent?.[1] === n && fillReceiver(parent, scope) === name)) sum[k].bad = true
-        // Optional calls are not part of the direct-call effect graph.
-        if (n[0] === '?.()') for (const [name, k] of ps) if (mentions(n, name)) sum[k].bad = true
         if (MUTATE_OPS.has(n[0]) && Array.isArray(n[1]) && n[1][0] === '[]' && ps.has(n[1][1])) {
           const s = sum[ps.get(n[1][1])], r = writeRange(f, n)
           s.writes = true
@@ -740,7 +735,6 @@ export function inferTypedValueRanges(storeRanges) {
         if (ranges.has(fill)) merge(fill, storedRange(ctors.get(fill), fillRange(n)))
         for (const name of [...ranges.keys()]) if (exposesBuffer(n, name, scope) &&
           !(parent?.[1] === n && fillReceiver(parent, scope) === name)) merge(name, null)
-        if (n[0] === '?.()') for (const name of [...ranges.keys()]) if (mentions(n, name)) merge(name, null)
         if (MUTATE_OPS.has(n[0])) {
           if (Array.isArray(n[1]) && n[1][0] === '[]' && ranges.has(n[1][1]))
             merge(n[1][1], storedRange(ctors.get(n[1][1]), writeRange(f, n)))

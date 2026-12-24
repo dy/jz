@@ -53,7 +53,7 @@ export function frontHalf(code, { strict, sourceType = 'jz', jzify, time = (n, f
   // as arguments: after jzify, on its one form of a function and of a declaration.
   parsed = time('liftCalled', () => liftCalled(parsed))
   const ast = time('prepare', () => prepare(parsed))
-  if (afterPrepare) afterPrepare()
+  if (afterPrepare) afterPrepare(ast)
   // preEval: fold every statically-evaluable construct (numeric/string/bool chains,
   // pure Math.* calls, zero-arg pure calls incl. lift-iife's IIFEs) down to literals,
   // over every module initializer and function body, before compile sees them.

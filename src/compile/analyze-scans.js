@@ -47,7 +47,7 @@ export function findFreeVars(node, bound, free, scope) {
   // (`o.k`, `o?.k`, `{ k: v }`, a pattern's `{ k: x }`, `get k()`) read none:
   // only a receiver, a value or a computed key (`[k]: v`) does.
   if (op == null || op === 'str' || op === '//' || op === 'break' || op === 'continue') return
-  if (op === '.' || op === '?.') { findFreeVars(node[1], bound, free, scope); return }
+  if (op === '.' || op === '?.') { findFreeVars(node[1], bound, free, scope); return }   // (the raw tree has the link: IIFE lifting)
   if (op === ':' && typeof node[1] === 'string') { findFreeVars(node[2], bound, free, scope); return }
   // A function frame: an arrow `[=>, params, body]`; the parser's function and
   // accessor `[op, name or key, params, body]` (IIFE lifting runs before jzify).
@@ -203,7 +203,7 @@ export function boxedCaptures(body, params = NO_NAMES, captures = NO_NAMES) {
 // === body walks / program facts ===
 
 export const USE = {
-  MEMBER_R: 1,       // receiver of a `.`/`?.`/`[]` READ   — {key, optional, computed}
+  MEMBER_R: 1,       // receiver of a `.`/`[]` READ        — {key, computed}
   MEMBER_W: 2,       // base of a `.`/`[]` WRITE           — {key, computed, compound}
   REASSIGN: 3,       // `=`(non-init) / `++` / `--` / compound-assign of the name
   CALL_ARG: 4,       // passed as a call argument          — {callee, argIndex}
@@ -224,38 +224,37 @@ export const USE = {
 // sidecar per occurrence.
 export const BINDING_USE_KIND = 0
 export const BINDING_USE_KEY = 1
-export const BINDING_USE_OPTIONAL = 2
-export const BINDING_USE_COMPUTED = 3
-export const BINDING_USE_COMPOUND = 4
-export const BINDING_USE_CALLEE = 5
-export const BINDING_USE_ARG_INDEX = 6   // CALL_ARG: the argument's position
-export const BINDING_USE_NULL_CMP = 7
-export const BINDING_USE_OP = 8
+export const BINDING_USE_COMPUTED = 2
+export const BINDING_USE_COMPOUND = 3
+export const BINDING_USE_CALLEE = 4
+export const BINDING_USE_ARG_INDEX = 5   // CALL_ARG: the argument's position
+export const BINDING_USE_NULL_CMP = 6
+export const BINDING_USE_OP = 7
 export const BINDING_USE_STORE = 1 // BARE RHS only: initializer/discarded assignment destination (local name or element)
 // A comparison or step a missing element read as zero leaves unchanged: the
 // comparison answers undefined and zero alike, the step runs only where a
 // test excluded both (checked integer reads, analyze/body-facts.js).
-export const BINDING_USE_MISS = 9
+export const BINDING_USE_MISS = 8
 // An assignment read as a number (`r = (p = x) + 1`, `return (p = x)`,
 // `A[p = x]`): a read of the number assigned, whatever its target keeps of it.
 // Not one whose value a statement discards or a word operator takes.
-export const BINDING_USE_READ = 11
+export const BINDING_USE_READ = 9
 const READ_WRITE = [USE.REASSIGN]
 READ_WRITE[BINDING_USE_READ] = true
 const SIMPLE_USE = Array.from({ length: 15 }, (_, kind) => [kind])
 // The interned records below are read-only and hold primitives alone, so
 // equal ones are shared as well: a member read or write is one record per
-// (key, optional/compound), a call argument one per (callee, position), a
+// (key, compound), a call argument one per (callee, position), a
 // comparison one per nullish-partner flag, a test one per operator. A body
 // reads the same few keys many times; the self-compile made one record per
 // occurrence (6.5 KB per body).
-const MEMBER_READS = Array.from({ length: 8 }, () => new Map())
-const memberRead = (key, optional, indexed = false, called = false) => {
-  const row = MEMBER_READS[(optional ? 1 : 0) | (indexed ? 2 : 0) | (called ? 4 : 0)]
+const MEMBER_READS = Array.from({ length: 4 }, () => new Map())
+const memberRead = (key, indexed = false, called = false) => {
+  const row = MEMBER_READS[(indexed ? 1 : 0) | (called ? 2 : 0)]
   let r = row.get(key)
   if (r === undefined) {
-    r = [called ? USE.MEMBER_CALL : USE.MEMBER_R, key, optional, indexed && key == null,
-      undefined, undefined, undefined, undefined, indexed ? '[]' : optional ? '?.' : '.']
+    r = [called ? USE.MEMBER_CALL : USE.MEMBER_R, key, indexed && key == null,
+      undefined, undefined, undefined, undefined, indexed ? '[]' : '.']
     row.set(key, r)
   }
   return r
@@ -265,7 +264,7 @@ const memberWrite = (key, indexed, compound) => {
   const row = MEMBER_WRITES[(indexed ? 1 : 0) | (compound ? 2 : 0)]
   let r = row.get(key)
   if (r === undefined) {
-    r = [USE.MEMBER_W, key, undefined, indexed && key == null, compound,
+    r = [USE.MEMBER_W, key, indexed && key == null, compound,
       undefined, undefined, undefined, indexed ? '[]' : '.']
     row.set(key, r)
   }
@@ -279,13 +278,13 @@ const callArg = (callee, index) => {
     if (row === undefined) CALL_ARG_BY_CALLEE.set(callee, row = [])
   }
   let r = row[index]
-  if (r === undefined) row[index] = r = [USE.CALL_ARG, undefined, undefined, undefined, undefined, callee, index]
+  if (r === undefined) row[index] = r = [USE.CALL_ARG, undefined, undefined, undefined, callee, index]
   return r
 }
-const COMPARE_PLAIN = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, undefined, false]
-const COMPARE_NULLISH = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, undefined, true]
-const COMPARE_MISS = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, undefined, false, undefined, true]
-const GUARDED_STEP = [USE.REASSIGN, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true]
+const COMPARE_PLAIN = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, false]
+const COMPARE_NULLISH = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, true]
+const COMPARE_MISS = [USE.COMPARE, undefined, undefined, undefined, undefined, undefined, false, undefined, true]
+const GUARDED_STEP = [USE.REASSIGN, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true]
 const isNumLit = (e) => Array.isArray(e) && e[0] == null && typeof e[1] === 'number'
 const FLIP = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }
 // How `x op k` (the name on the left when `left`) answers for undefined and
@@ -312,7 +311,7 @@ const missGuards = (t, out = []) => {
 const BOOL_TEST_BY_OP = new Map()
 const boolTest = (op) => {
   let r = BOOL_TEST_BY_OP.get(op)
-  if (r === undefined) BOOL_TEST_BY_OP.set(op, r = [USE.BOOL_TEST, undefined, undefined, undefined, undefined, undefined, undefined, undefined, op])
+  if (r === undefined) BOOL_TEST_BY_OP.set(op, r = [USE.BOOL_TEST, undefined, undefined, undefined, undefined, undefined, undefined, op])
   return r
 }
 export const BINDING_USE_DECLS = 0
@@ -419,7 +418,7 @@ function collectBindingUses(body, trackNames, bindingUses) {
     if (typeof t === 'string') { use(t, USE.REASSIGN, read ? READ_WRITE : undefined); return }
     if (!Array.isArray(t)) return
     const o = t[0]
-    if ((o === '.' || o === '?.') && typeof t[1] === 'string') {
+    if (o === '.' && typeof t[1] === 'string') {
       use(t[1], USE.MEMBER_W, memberWrite(typeof t[2] === 'string' ? t[2] : null, false, compound))
       return
     }
@@ -502,22 +501,22 @@ function collectBindingUses(body, trackNames, bindingUses) {
         if (typeof t === 'string') use(t, USE.DELETE_MEMBER)
         else val(t)
         val(node[2])
-      } else if (Array.isArray(t) && (t[0] === '.' || t[0] === '?.' || t[0] === '[]') && typeof t[1] === 'string') {
+      } else if (Array.isArray(t) && (t[0] === '.' || t[0] === '[]') && typeof t[1] === 'string') {
         use(t[1], USE.DELETE_MEMBER)
         if (t[0] === '[]' && t[2] != null) val(t[2])
       } else val(t)
       return
     }
-    if (op === '.' || op === '?.') {
+    if (op === '.') {
       const recv = node[1]
       if (typeof recv === 'string')
-        use(recv, USE.MEMBER_R, memberRead(typeof node[2] === 'string' ? node[2] : null, op === '?.'))
+        use(recv, USE.MEMBER_R, memberRead(typeof node[2] === 'string' ? node[2] : null))
       else walk(recv)
       return                                    // node[2] is the property name
     }
     if (op === '[]') {
       const recv = node[1], k = litKey(node[2])
-      if (typeof recv === 'string') use(recv, USE.MEMBER_R, memberRead(k, false, true))
+      if (typeof recv === 'string') use(recv, USE.MEMBER_R, memberRead(k, true))
       else walk(recv)
       if (node[2] != null) val(node[2])
       return
@@ -533,25 +532,21 @@ function collectBindingUses(body, trackNames, bindingUses) {
       else walk(e)
       return
     }
-    if (op === '()' || op === '?.()') {
+    if (op === '()') {
       const callee = node[1]
       if (typeof callee === 'string') use(callee, USE.CALL_CALLEE)
       else if (Array.isArray(callee) && typeof callee[1] === 'string' &&
-          (callee[0] === '.' || callee[0] === '?.' || callee[0] === '[]' || callee[0] === '?.[]')) {
-        const indexed = callee[0] === '[]' || callee[0] === '?.[]'
-        use(callee[1], USE.MEMBER_CALL, memberRead(indexed ? litKey(callee[2]) : callee[2],
-          callee[0] === '?.' || callee[0] === '?.[]', indexed, true))
+          (callee[0] === '.' || callee[0] === '[]')) {
+        const indexed = callee[0] === '[]'
+        use(callee[1], USE.MEMBER_CALL, memberRead(indexed ? litKey(callee[2]) : callee[2], indexed, true))
         if (indexed) val(callee[2])
       } else walk(callee)
-      const argNode = op === '?.()' ? [',', ...node.slice(2)] : node[2]
-      if (argNode != null) {
-        const args = (Array.isArray(argNode) && argNode[0] === ',') ? argNode.slice(1) : [argNode]
-        for (let ai = 0; ai < args.length; ai++) {
-          const a = args[ai]
-          if (Array.isArray(a) && a[0] === '...') { val(a[1]); continue }
-          if (typeof a === 'string') use(a, USE.CALL_ARG, callArg(typeof callee === 'string' ? callee : null, ai))
-          else walk(a)
-        }
+      const args = commaList(node[2])
+      for (let ai = 0; ai < args.length; ai++) {
+        const a = args[ai]
+        if (Array.isArray(a) && a[0] === '...') { val(a[1]); continue }
+        if (typeof a === 'string') use(a, USE.CALL_ARG, callArg(typeof callee === 'string' ? callee : null, ai))
+        else walk(a)
       }
       return
     }
@@ -666,7 +661,7 @@ function writtenSlotFacts(body, name, written) {
   const litKey = (k) => (Array.isArray(k) && k[0] === 'str' && typeof k[1] === 'string') ? k[1] : staticIndexKey(k)
   const keyOf = (t) => {
     if (!Array.isArray(t) || t[1] !== name) return null
-    if (t[0] === '.' || t[0] === '?.') return typeof t[2] === 'string' ? t[2] : null
+    if (t[0] === '.') return typeof t[2] === 'string' ? t[2] : null
     if (t[0] === '[]') return litKey(t[2])
     return null
   }
@@ -784,12 +779,12 @@ function flatObjectCandidate(name, s, body) {
     }
 
   // Flat iff every mention is an in-schema literal-key `.`/`[]` READ, or an
-  // in-schema literal-key plain `.`/`[]` WRITE. Any other use kind — `?.`,
+  // in-schema literal-key plain `.`/`[]` WRITE. Any other use kind —
   // computed/off-schema key, a class member, reassignment, compound or `delete`
   // member write, `++`/`--`, call arg, closure capture, bare ref — leaves the
   // object live.
   const flat = s[BINDING_USE_USES].every(u =>
-    (u[BINDING_USE_KIND] === USE.MEMBER_R && !u[BINDING_USE_OPTIONAL] &&
+    (u[BINDING_USE_KIND] === USE.MEMBER_R &&
       !u[BINDING_USE_COMPUTED] && schema.has(u[BINDING_USE_KEY]) && !member(u[BINDING_USE_KEY])) ||
     (u[BINDING_USE_KIND] === USE.MEMBER_W && !u[BINDING_USE_COMPOUND] &&
       !u[BINDING_USE_COMPUTED] && schema.has(u[BINDING_USE_KEY]) && !member(u[BINDING_USE_KEY])))
@@ -900,12 +895,12 @@ export function restViewAliases(body, rest) {
     if (op === '()') {
       const c = node[1]
       if (names.has(c)) return false
-      if (Array.isArray(c) && (c[0] === '.' || c[0] === '?.' || c[0] === '[]' || c[0] === '?.[]') && names.has(c[1])) return false
+      if (Array.isArray(c) && (c[0] === '.' || c[0] === '[]') && names.has(c[1])) return false
     }
     if (grownOrEscapes(op)) {
       const t = node[1]
       if (names.has(t)) return false
-      if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.' || t[0] === '?.') && names.has(t[1])) return false
+      if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.') && names.has(t[1])) return false
     }
     if (op === 'let' || op === 'const') {
       for (let i = 1; i < node.length; i++) {
@@ -916,7 +911,7 @@ export function restViewAliases(body, rest) {
       }
       return true
     }
-    if ((op === '.' || op === '?.') && names.has(node[1])) return node[2] === 'length'
+    if (op === '.' && names.has(node[1])) return node[2] === 'length'
     if (op === '[]' && names.has(node[1])) return reads(node[2])
     if (op === '...' && names.has(node[1])) return false
     for (let i = 1; i < node.length; i++) if (!reads(node[i])) return false

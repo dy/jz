@@ -35,6 +35,7 @@ import { ctx, emitArity, PTR } from '../ctx.js'
 import { INTRINSIC_VARIADIC } from '../builtin-signatures.js'
 import { TIMER_NAMES, includeForCallableValue, includeForTimerRuntime, includeModule } from '../autoload.js'
 import { T, MUTATE_OPS, walkAst } from '../ast.js'
+import { MAP_METHODS, SET_METHODS } from '../summary/kind.js'
 import { MUTATING_ARRAY_METHODS } from './const-fold.js'
 import { defineValueExports, prep, prepStatement } from './handlers.js'
 import { reassignedNames } from './ident-purity.js'
@@ -53,10 +54,18 @@ import { frameNode } from '../function.js'
 // top-level arrow of the builtin's arity, lifted like any user function, so
 // the closure machinery carries it. Callee positions and property keys are
 // not values. The wrapper is minted once per builtin.
-const COLLECTION_METHODS = new Map([
-  ['set', ['Map']], ['get', ['Map']], ['add', ['Set']],
-  ...['has', 'delete', 'clear', 'keys', 'values', 'entries', 'forEach'].map(name => [name, ['Map', 'Set']]),
-])
+const COLLECTION_METHODS = new Map([...new Set([...MAP_METHODS, ...SET_METHODS])]
+  .map(name => [name, [...(MAP_METHODS.has(name) ? ['Map'] : []), ...(SET_METHODS.has(name) ? ['Set'] : [])]]))
+// What a test asks of a member is whether it is there: the receiver's kind answers (compile/emit/method-presence.js),
+// and no function is made of a builtin's method. `tested`: the node's own value is only tested.
+const IDENTITY = new Set(['==', '!=', '===', '!=='])
+const testedAt = (n, i, tested) => {
+  const op = n[0]
+  if (op === '!' || op === 'typeof') return true
+  if (i === 1 && (op === '?:' || op === 'if' || op === 'while' || op === '&&') || i === 2 && op === 'for') return true
+  if (IDENTITY.has(op)) { const other = n[3 - i]; return Array.isArray(other) && other[0] == null && other[1] == null }
+  return tested && (op === '&&' || op === '||' || op === '?:' || op === ',' && i === n.length - 1)
+}
 const wrapBuiltinValues = (ast) => {
   const wrappers = new Map()
   let receiver = ctx.closure.receiver
@@ -152,7 +161,7 @@ const wrapBuiltinValues = (ast) => {
         if (op === ':' && i === 1) continue
         if (isBuiltinValue(child)) n[i] = wrapperFor(child)
       } else n[i] = visit(child, i === 1 && (op === '()' || op === '?.()') ? 'call'
-        : i === 1 && (op === 'delete' || MUTATE_OPS.has(op)) ? 'write' : false, op === '=>' ? n[2] : scope)
+        : i === 1 && (op === 'delete' || MUTATE_OPS.has(op)) ? 'write' : testedAt(n, i, reference === 'test') && 'test', op === '=>' ? n[2] : scope)
     }
     if (reference !== 'write' && (op === '[]' || op === '?.[]') && n.length === 3 && n[2]?.[0] !== 'str' &&
         !(Array.isArray(n[2]) && n[2][0] == null))

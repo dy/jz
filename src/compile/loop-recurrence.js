@@ -49,7 +49,7 @@ const isIvMinus1 = (n, iv) => isArr(n) && n[0] === '-' && n[1] === iv && litN(n[
 // (a `break` leaves the pair loop as it leaves the loop: no cell after it runs either way)
 const REJECT = new Set(['for', 'while', 'continue', 'return',
   'throw', 'catch', 'finally', '=>', 'label'])
-const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || node[0] === '()' || node[0] === '?.()' || node[0] === 'new')   // a call of any form: `f(a)`, `o.m(a)`, `new C(a)`
+const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || node[0] === '()' || node[0] === 'new')   // a call of any form: `f(a)`, `o.m(a)`, `new C(a)`
 // The recurrence's cells: a `Math` function (prepare names it `math.<name>`) reaches no array.
 const hasUnsafeCell = (n) => some(n, node => REJECT.has(node[0]) || (node[0] === '()' && typeof node[1] === 'string' && !node[1].startsWith('math.')))
 
@@ -441,7 +441,7 @@ const rewrap = (chain, e) => {
   return e
 }
 // the end of the operands of `n` that name values: a literal's value and a member read's key name none
-const ends = (n) => n[0] == null || n[0] === 'str' ? 1 : n[0] === '.' || n[0] === '?.' ? 2 : n.length
+const ends = (n) => n[0] == null || n[0] === 'str' ? 1 : n[0] === '.' ? 2 : n.length
 /** The [node, operand index] links from `n` down to the name `v`, or null. */
 const pathTo = (n, v) => {
   if (n === v) return []

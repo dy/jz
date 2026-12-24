@@ -97,7 +97,7 @@ function setupSelf(strict, optJSON, modulesJSON, host, buildJSON) {
 function front(source, strict, sourceType) {
   return frontHalf(source, {
     strict, sourceType: sourceType || 'jz', jzify,
-    afterPrepare: DBG_INVARIANTS ? () => assertCtxInvariants(ctx, 'post-prepare') : undefined,
+    afterPrepare: DBG_INVARIANTS ? (ast) => assertCtxInvariants(ctx, 'post-prepare', ast) : undefined,
   })
 }
 

@@ -22,6 +22,34 @@ import { runsImplicitly, storeMayReject } from '../../evaluation-effects.js'
 import { frameNode } from '../../function.js'
 
 
+/** The Wasm type of the active function's one result: a pointer result is an i32 offset. */
+const resultType = () => ctx.func.current?.ptrKind != null ? 'i32' : ctx.func.current?.results[0] || 'f64'
+
+/** `expr` as the active function's result, in the carrier its callers read.
+ *  A pointer result is its offset, a number result its Wasm type. A Boolean result (every
+ *  return a Boolean, `valResult`) is 0 or 1, the caller's to box: the truth of the value,
+ *  chosen before it is emitted, as ToInt32 of a boxed Boolean is 0. In any other f64 result,
+ *  and in a closure's or a dispatcher's (`boxedResult`), a Boolean is its atom: the caller
+ *  knows no kind, and a raw 1 would read as the number. So a copy of a function that returns
+ *  Booleans alone, where its origin returned more, boxes too: `valResult` is the origin's.
+ *  `expr` is emitted once, before the carrier is chosen (an emission repeated over the arms
+ *  of a conditional loses its i32 conversion in the self-compiled kernel). */
+export function emitResult(expr) {
+  const ty = resultType(), pk = ctx.func.current?.ptrKind, val = ctx.func.valResult
+  if (pk == null && ty === 'i32' && val === VAL.BOOL) return toBool(expr)
+  const tagged = pk == null && ty === 'f64'
+  const boxes = tagged && (ctx.func.boxedResult || val !== VAL.BOOL)
+  // a Boolean beside a number is boxed where its arm is emitted: joined, it is a number
+  const mixed = boxes && hasAmbiguousBoolMerge(expr)
+  let ir = mixed ? emitIdentitySafe(expr) : emit(expr)
+  ir = applyBigintRepresentationAction(ir, expr, representationReturnAction(ctx, expr))
+  if (tagged && val === VAL.BOOL && ctx.func.valResultMayBeUndefined) ir = nullableBoolBoxIR(ir)
+  if (tagged && (ctx.func.boxedResult || val !== VAL.NUMBER || ctx.func.valResultMayBeUndefined)) ir = numberCarrierIR(expr, ir)
+  if (pk != null) return asPtrOffset(ir, pk)
+  if (mixed) return ir
+  return boxes ? carrierF64Narrow(expr, ir, 'return') : asParamType(ir, ty)
+}
+
 const BIGINT_THROWING_OPS = new Set(['+', '-', '*', '/', '%', '**', '&', '|', '^', '<<', '>>', '>>>', 'u+',
   '+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '<<=', '>>=', '>>>=', '++', '--'])
 const COERCING_OPS = new Set([...BIGINT_THROWING_OPS, 'u-', '~', '<', '<=', '>', '>=', '==', '!='])
@@ -87,10 +115,9 @@ function canThrow(body, seen = new Set(), view = ctx.summary?.at(ctx.func.curren
       (body[1][0] === '.' || body[1][0] === '[]') && mayBePrimitive(body[1][1], view)) return true
   if (op === '=>') return false
   if (op === '[' && spreadsMayThrow(body[1], view)) return true
-  // An optional call (`f?.()`, `o.m?.()`) is a call where its callee is present.
-  if (op === '()' || op === '?.()') {
+  if (op === '()') {
     const callee = body[1]
-    if (spreadsMayThrow(op === '()' ? body[2] : [',', ...body.slice(2)], view)) return true
+    if (spreadsMayThrow(body[2], view)) return true
     // A call can throw unless we can see the whole callee and prove it can't:
     // only direct calls into a resolvable, non-raw function body are traceable.
     // Indirect/method/builtin calls (callee not a plain name, or a name we can't
@@ -372,97 +399,7 @@ export const statementOps = {
     // result is never i32-narrowed when a bare return is present (see hasBareReturn
     // guard in narrowI32Results), so the f64 UNDEF carrier is type-compatible.
     if (expr == null) return [...finalizers, typed(['return', undefExpr()], 'void')]
-    const rt = ctx.func.current?.results[0] || 'f64'
-    const pk = ctx.func.current?.ptrKind
-    // Emit ONCE, before branching on pk — self-compile miscompile: the equivalent inline
-    // form `pk != null ? asPtrOffset(emit(expr), pk) : asParamType(emit(expr), rt)`
-    // (emit(expr) repeated once per ternary arm, only one ever executing) is behaviorally
-    // identical in JS but the self-compiled kernel drops the f64.convert_i32_s/u rebox on
-    // the taken arm's result — an i32-typed return tail comes back bare (unconverted) in
-    // a non-narrowed (f64-result) function, so the wasm validator sees "expected f64, got
-    // i32" at every return site shaped like `return (expr)|0` inside a function whose
-    // result the narrower left at f64 (e.g. blocked by an unrelated same-name shadow
-    // elsewhere — narrowI32Results itself is unaffected either way). compile/index.js's
-    // sibling call site (`const ir = emit(body); … ptrKind != null ? asPtrOffset(ir, …) :
-    // asParamType(ir, …)`) already used this materialize-then-branch shape and was never
-    // affected — mirroring it here is both the fix and the more idiomatic form (DRY: one
-    // emit call instead of a copy per arm). Root cause not fully localized beyond "the
-    // self-compiled kernel, at every optimize level 0-2, treats a value produced by a call
-    // repeated textually across both arms of a ternary differently from one materialized
-    // to a local first" — pinned in test/parser-bugs.js rather than chased further into
-    // the kernel's own call/branch codegen. See .work/archive/todo.md (groundtruth archive).
-    // Closure-convention bodies return into a boxed-value position (the ftN f64
-    // slot): a BOOL value must cross as its true/false atom — the result-side
-    // mirror of closure.call's carrierF64 args. Raw funcs keep the plain 0/1
-    // ONLY when the function's return kind is proven uniformly BOOL, OR when
-    // there's just one return statement at all (see ctx.func.mixedAtomReturn,
-    // set in index.js emitFunc — its comment has the full "why >=2 returns"
-    // rationale, including the Set/Map single-return regression a coarser
-    // `valResult !== VAL.BOOL` gate caused; also documents the ADDITIVE
-    // single-return admission when the lone return is an ambiguous BOOL-merge).
-    // A genuinely mixed func (>= 2 return statements, not provably uniform
-    // BOOL, or a single ambiguous-merge return) must box a statically-BOOL
-    // return tail here: an unproven-kind call result is exactly the
-    // "dynamic/unknown" operand the rest of the compiler already assumes
-    // carries booleans as their atom (emitStrictEq's BOOL-vs-unknown branch,
-    // '+'​'s atom-aware numSide, __to_num) — leaving it raw silently crossed
-    // `return false` as the plain float 0, indistinguishable from a real 0 at
-    // the call site (audit #5 item 2, ledger "KERNEL LEG ZERO FAILS" —
-    // boolconst). carrierF64 is a no-op (byte-identical to asParamType/asF64)
-    // whenever this return's own static valType isn't BOOL, so uniform-NUMBER
-    // (or any non-bool-mixed) funcs are untouched.
-    //
-    // An ambiguous BOOL-merge return (`s => cond ? 1 : false`,
-    // .work/archive/todo.md §deletion-sweep) needs the SAME box but carrierF64
-    // is post-hoc powerless for it: `expr`'s own valTypeOf collapses to NUMBER
-    // (the merge's benign coercion), so carrierF64 never recognizes it as
-    // BOOL-carrying — by the time `emitted` exists, the coerced false and a
-    // genuine 0 are already the same bits. emitIdentitySafe re-emits the merge
-    // with its own BOOL arm boxed to its atom BEFORE that collapse, so it must
-    // replace `emit(expr)` itself here (not wrap its result) — single emission
-    // preserved (still exactly one of emit/emitIdentitySafe runs).
-    const boxes = pk == null && rt === 'f64' && (ctx.func.boxedResult || ctx.func.mixedAtomReturn)
-    const resultBool = pk == null && rt === 'i32' && ctx.func.valResult === VAL.BOOL
-    const ambiguous = boxes && hasAmbiguousBoolMerge(expr)
-    // A proven boolean i32 result needs truthiness conversion. ToInt32 on an
-    // opaque f64 boolean carrier turns every NaN-boxed true/false atom into 0.
-    // Select the boolean emitter up front so expr is still evaluated once.
-    let emitted = resultBool ? toBool(expr) : ambiguous ? emitIdentitySafe(expr) : emit(expr)
-    if (!resultBool) {
-      emitted = applyBigintRepresentationAction(emitted, expr, representationReturnAction(ctx, expr))
-      if (pk == null && rt === 'f64' && ctx.func.valResult === VAL.BOOL && ctx.func.valResultMayBeUndefined)
-        emitted = nullableBoolBoxIR(emitted)
-    }
-    // Slice 2 (CARRIER PROGRAM, .work/archive/carrier-representation-design.md §7)
-    // return def-side wiring — carrierF64Narrow (ir.js), NOT the plain
-    // carrierF64 `boxes` used pre-Slice-2: see its own doc comment for why an
-    // unconditional inline-BIGINT box is wrong at ANY return position (a
-    // uniform function OR a closure/mixed-atom-return one) — it only fires
-    // for a bare name independently proven boxed by some OTHER sink in this
-    // same body (a dict store earlier, a closure capture, …), the one case
-    // where re-using the decision here introduces no NEW ambiguity a caller
-    // wasn't already going to see. `ctx.func.boxedResult`/`mixedAtomReturn`
-    // (`boxes`) keep their PRE-Slice-2 BOOL-atom-boxing behavior verbatim —
-    // carrierF64Narrow's BOOL branch is carrierF64's, untouched.
-    //
-    // `!ctx.func.exported` gates only the plain (non-`boxes`) path: even the
-    // bare-name-proven case must skip a proven-BIGINT export's own
-    // unambiguous i64 ABI (Bug 1, synthesizeBoundaryWrappers — see below).
-    // Not needed on the `boxes` path: `ctx.func.boxedResult` never applies to
-    // a top-level export (closures aren't exports), and `mixedAtomReturn` on
-    // an exported function means the export's OWN return type isn't a proven
-    // uniform BIGINT (mixedAtomReturn's condition is `valResult !== VAL.BOOL`
-    // regardless of what it IS, but a proven-uniform-BIGINT export would take
-    // the OTHER, `needsBox`-shaped ABI instead) — so its wrapper already takes
-    // the dynamic/tagged result ABI a box is correct for.
-    if (!resultBool && pk == null && rt === 'f64' &&
-        (ctx.func.boxedResult || ctx.func.valResult !== VAL.NUMBER || ctx.func.valResultMayBeUndefined))
-      emitted = numberCarrierIR(expr, emitted)
-    const ir = resultBool ? emitted
-      : pk != null ? asPtrOffset(emitted, pk)
-      : boxes ? (ambiguous ? emitted : carrierF64Narrow(expr, emitted, 'return'))
-      : asParamType(emitted, rt)
-    const ty = pk != null ? 'i32' : rt
+    const ir = emitResult(expr), ty = resultType()
     const tcoed = tcoTailRewrite(ir, ty)
     if (Array.isArray(tcoed) && tcoed[0] === 'return_call' && finalizers.length === 0) {
       return typed(tcoed, 'void')

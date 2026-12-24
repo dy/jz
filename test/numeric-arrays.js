@@ -399,7 +399,8 @@ test('numeric arrays: a reader of a call\'s result reads the array the call hand
 // emitted, src/compile/emit/dispatch.js). What the maker stores is a Number's bits either
 // way, so the array it fills is the cell's as a literal's is: a store after keeps its
 // bits, the release walk and the compaction read no element of it. A `map` makes an array
-// only of an array: of a receiver that is one on every run, reached by no optional link.
+// only of an array: of a receiver that is one on every run. An optional link ahead of it is
+// a test: where the map runs, it makes one.
 test('numeric arrays: an array Array.from, map or a spread literal makes is raw', () => {
   const SRC = 'const src = []; for (let i = 0; i < n; i++) src.push(i * 0.5)'
   // [name, the statements ahead, the array's expression]
@@ -454,7 +455,7 @@ test('numeric arrays: an array Array.from, map or a spread literal makes is raw'
 
   // What keeps the boxed layout, each answering as the host: a maker's array a generic reader
   // reads; a `map` of a receiver that is no array on every run (the tag would be written
-  // into the typed array the other receiver's `map` returns); one through an optional link.
+  // into the typed array the other receiver's `map` returns).
   // `g` stores the payload and reads its bits back: a boxed array holds the canonical NaN.
   const READ = `const out = new Float64Array(1); out[0] = a[0]; const w = new Uint32Array(out.buffer); return [w[1], w[0]]`
   const boxed = [
@@ -466,16 +467,6 @@ test('numeric arrays: an array Array.from, map or a spread literal makes is raw'
       export let swap = (k) => { any = k ? new Float64Array([4, 5, 6]) : [7, 8, 9]; return 0 }
       export let f = (hi, lo) => { const r = any.map(v => v + 1); r[0] = bits(hi, lo); return [r.length, r[1], r[2], r[0] === r[0]] }
       export let g = (hi, lo) => { const a = any.map(v => v + 1); a[0] = bits(hi, lo); ${READ} }`, [[], ['swap', 1], [], ['swap', 0], []]],
-    ['a map through an optional link', `${BITS}
-      const hold = { xs: [1, 2, 3] }
-      const pick = (c) => c ? hold : null
-      export let f = (hi, lo) => {
-        const a = pick(lo & 1)?.xs.map(v => v * 2), b = pick(hi & 1 ? 0 : 1)?.xs.map(v => v * 2)
-        if (a) a[0] = bits(hi, lo)
-        if (b) b[0] = bits(hi, lo)
-        return [a === undefined, a ? a.length + a[2] : -1, b === undefined, b ? b[0] === b[0] : -1]
-      }
-      export let g = (hi, lo) => { const a = pick(1)?.xs.map(v => v * 2); if (!a) return [0, 0]; a[0] = bits(hi, lo); ${READ} }`, [[]]],
   ]
   const nan = (hi, lo) => (hi & 0x7FF00000) === 0x7FF00000 && ((hi & 0xFFFFF) !== 0 || lo !== 0)
   for (const [name, src, calls] of boxed) {
@@ -489,6 +480,24 @@ test('numeric arrays: an array Array.from, map or a spread literal makes is raw'
       }
     }
     if (!belowOpt(2)) ok(!taggedIn(wat(src, { optimize: { level: 2, sourceInline: false } }), 'f'), `${name}: its array is not raw`)
+  }
+  const linked = `${BITS}
+    const hold = { xs: [1, 2, 3] }
+    const pick = (c) => c ? hold : null
+    export let f = (hi, lo) => {
+      const a = pick(lo & 1)?.xs.map(v => v * 2), b = pick(hi & 1 ? 0 : 1)?.xs.map(v => v * 2)
+      if (a) a[0] = bits(hi, lo)
+      if (b) b[0] = bits(hi, lo)
+      return [a === undefined, a ? a.length + a[2] : -1, b === undefined, b ? b[0] === b[0] : -1]
+    }
+    export let g = (hi, lo, c = 1) => { const a = pick(c)?.xs.map(v => v * 2); if (!a) return [0, 0]; a[0] = bits(hi, lo); ${READ} }`
+  for (const optimize of tiers()) {
+    const got = jz(linked, { optimize }).exports, want = oracle(linked)
+    for (const [hi, lo] of PAYLOADS) {
+      is(got.f(hi, lo), want.f(hi, lo), `past an optional link: f(${hi.toString(16)}:${lo.toString(16)}) O${optimize}`)
+      is(got.g(hi, lo, 0), [0, 0], `past an optional link that cuts O${optimize}`)
+      if (raw(optimize)) is(got.g(hi, lo), [hi >>> 0, lo >>> 0], `past an optional link: bits kept ${hi.toString(16)}:${lo.toString(16)} O${optimize}`)
+    }
   }
 
   // A maker called for what it does alone hands on no array.

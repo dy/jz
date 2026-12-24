@@ -70,7 +70,7 @@ const collectFieldKeys = (ctx, node, fieldKeys) => {
   if (!Array.isArray(node)) return
   // Nested closures have their own function/representation plan and scope.
   if (node[0] === '=>') return
-  if ((node[0] === '.' || node[0] === '?.') && typeof node[1] === 'string' && typeof node[2] === 'string') {
+  if (node[0] === '.' && typeof node[1] === 'string' && typeof node[2] === 'string') {
     const key = node[1] + '\0' + node[2]
     const ctor = ctx.schema && ctx.schema.slotTypedCtorAt
       ? ctx.schema.slotTypedCtorAt(node[1], node[2]) ?? null : null
