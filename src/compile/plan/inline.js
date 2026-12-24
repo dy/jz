@@ -43,7 +43,7 @@
  */
 
 import { ctx, holds } from '../../ctx.js'
-import { runsImplicitly, CONVERTS_NOTHING, NUMBER_ARITH, NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
+import { runsImplicitly, convertsNothing, NUMBER_ARITH, NUMBER_OPERATORS, opsBut, pureMath } from '../../evaluation-effects.js'
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
   callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, CLASS_T, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
@@ -205,9 +205,8 @@ const readCount = (node, name) => {
 }
 // Re-reading a binding is safe only when the entire leaf cannot call user
 // code. Arithmetic and loose/relational comparisons may invoke valueOf.
-const NO_COERCION = new Set([...opsBut(CONVERTS_NOTHING, ['void']), '(', ','])
 const noCoercion = node => !Array.isArray(node) || isLiteral(node) ||
-  NO_COERCION.has(node[0]) && node.slice(1).every(noCoercion)
+  (node[0] === '(' || node[0] === ',' || convertsNothing(node)) && node.slice(1).every(noCoercion)
 
 // A caller-owned binding stays put while a callee runs unless an argument or
 // the body writes it. Number arithmetic over such bindings is equally stable:

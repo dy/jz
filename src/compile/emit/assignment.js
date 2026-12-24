@@ -6,9 +6,9 @@
  */
 
 import { ctx, err, inc } from '../../ctx.js'
-import { isReassigned } from '../../ast.js'
+import { isNullishLit, isReassigned } from '../../ast.js'
 import {
-  applyBindingWriteAction, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, isNullishLit, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
+  applyBindingWriteAction, asF64, asI32, block64, isBoundName, isConst, isLit, isNullish, litVal, temp, throwTypeErrorIR, toStrI64, typed, writeVar,
 } from '../../ir.js'
 import { storedValue } from '../../bridge.js'
 import { hasAmbiguousBoolMerge, valTypeOf, boolTagged, isPresentNumber } from '../../kind.js'

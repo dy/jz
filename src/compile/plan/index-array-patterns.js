@@ -32,7 +32,7 @@
 import { ctx } from '../../ctx.js'
 import { K, tagOf, hasTag, core } from '../../summary/kind.js'
 import { VAL } from '../../reps.js'
-import { CONVERTS_NOTHING, opsBut } from '../../evaluation-effects.js'
+import { convertsNothing } from '../../evaluation-effects.js'
 import { isReassigned, T, callNode } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
@@ -62,8 +62,6 @@ const arrayOrMissing = (view, e) => {
   return k != null && tagOf(core(k)) === K.ARRAY
 }
 
-const PURE_OPS = opsBut(CONVERTS_NOTHING, ['void'])
-
 /** Whether an expression of the pulls runs no code: a name, a literal, one
  *  of the operators that coerce nothing, or the protocol's own call (an open
  *  over a nested pattern's source only where that source is a proven array:
@@ -73,7 +71,7 @@ const pure = (n, view) => {
   const op = n[0]
   if (op == null || op === 'str' || op === 'bool') return true
   if (op === '()') return (CURSOR_CALLS.has(n[1]) || n[1] === IT_OPEN && provenArray(view, n[2])) && pure(n[2], view)
-  if (!PURE_OPS.has(op) && op !== ',') return false
+  if (op !== ',' && !convertsNothing(n)) return false
   for (let j = 1; j < n.length; j++) if (!pure(n[j], view)) return false
   return true
 }

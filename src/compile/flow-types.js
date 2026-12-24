@@ -23,9 +23,8 @@
 
 import { ctx, getFactStore } from '../ctx.js'
 import { VAL, lookupValType, repOf } from '../reps.js'
-import { isReassigned, isLiteralStr, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
+import { isReassigned, isLiteralStr, isNullishLit, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
 import { constIntExpr, intExprRange } from '../static.js'
-import { isNullishLit } from '../ir/classify.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
 import { runsImplicitly } from '../evaluation-effects.js'
