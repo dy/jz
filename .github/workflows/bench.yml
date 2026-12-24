@@ -454,7 +454,8 @@ jobs:
       # jz's own checksum on a few representative cases — the regression a
       # translator-side codegen bug (like audit-#12's wasm2c `return_call`
       # opcode-0x12 defect) would trip. nqueens is that exact repro case, kept
-      # in the smoke set as a permanent regression guard for it.
+      # in the smoke set as a permanent regression guard for it; treesum is the
+      # recursion both translators check.
       - name: install w2c2 (build from source — no prebuilt/package exists)
         if: ${{ !cancelled() && matrix.part == 'rest' }}
         run: |
@@ -471,14 +472,14 @@ jobs:
           W2C2_BIN: ${{ runner.temp }}/w2c2/w2c2/build/w2c2
         run: |
           export PATH="$RUNNER_TEMP/wabt-1.0.41/bin:$PATH"
-          node bench/bench.mjs --targets=jz-w2c,jz-w2c2 --cases=biquad,wordcount --json="$RUNNER_TEMP/native-smoke.json" || exit 1
+          node bench/bench.mjs --targets=jz-w2c,jz-w2c2 --cases=biquad,wordcount,treesum --json="$RUNNER_TEMP/native-smoke.json" || exit 1
           # nqueens (whose printed double takes the digits' multiply of three words) and tokenizer
           # have functions of several results, which only WABT supports.
           node bench/bench.mjs --targets=jz-w2c --cases=nqueens,tokenizer --json="$RUNNER_TEMP/native-multivalue-smoke.json" || exit 1
           node -e '
             let bad = [];
             for (const [file, ids, targets] of [
-              ["native-smoke.json", ["biquad", "wordcount"], ["jz-w2c", "jz-w2c2"]],
+              ["native-smoke.json", ["biquad", "wordcount", "treesum"], ["jz-w2c", "jz-w2c2"]],
               ["native-multivalue-smoke.json", ["nqueens", "tokenizer"], ["jz-w2c"]],
             ]) {
               const r = JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/" + file, "utf8"));
