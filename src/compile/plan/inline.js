@@ -65,6 +65,7 @@ import { frameNode } from '../../function.js'
 import { liveFunctions } from './scratch.js'
 import { SOURCE_FULL } from '../../growth.js'
 import { pureNames, ops } from './loop-invariants.js'
+import { bodyAt, operators } from './site-body.js'
 
 // Returns { prefix, value } where prefix is the substituted body statements
 // (excluding any trailing `return X`), and value is the substituted return
@@ -444,6 +445,9 @@ const stmtDeclName = (stmt) => {
   const decl = stmt[1]
   return Array.isArray(decl) && decl[0] === '=' && typeof decl[1] === 'string' ? decl[1] : null
 }
+/** A statement a sequence may hold where the call stood: a binding of one name, or a store to a
+ *  name. (A store to a field stays a statement, which is what the passes over records read.) */
+const inSequence = (stmt) => stmtDeclName(stmt) != null || Array.isArray(stmt) && MUTATE_OPS.has(stmt[0]) && typeof stmt[1] === 'string'
 
 // Names an lvalue's evaluation writes (`out[w++]` → {w}), `true` for an opaque
 // effect (a call, a member write), `false` for none.
@@ -561,6 +565,9 @@ const WARM_BODY = 200
 // them out of the loop): munsell's `muXyY( 2.5 * ( hi + 1 ), V, c )` over chromas `c` computes the
 // value polynomial and cells of `V` and the hue cell of `H` each pass.
 const LIFT_BODY = 400, LIFT_WORK = 16
+// A straight-line body about the size of the call it would replace, in nodes; and the operators a
+// larger one may be left with at a site whose literals fold it (`foldedAt`).
+const TINY_LEAF = 15, FOLDED_WORK = 16
 /** The operators the declarations of `func`'s body (in its arms and blocks, not its loops' or
  *  closures') compute from the parameters `fixed` alone, and from the declarations before them
  *  that do. */
@@ -763,7 +770,7 @@ const inlineInExpr = (node, candidates, hot = false) => {
       // loop without exposing the callee to statement-level scalarization.
       const keepsKernel = some(shape.value, n => n[0] === '()' && typeof n[1] === 'string' &&
         ctx.funcs.map.get(n[1])?.body && loopDepth(ctx.funcs.map.get(n[1]).body, 0) > 0)
-      if (!keepsKernel && shape.prefix.every(s => stmtDeclName(s)))
+      if (!keepsKernel && shape.prefix.every(inSequence))
         return took(shape), ['(', [',', ...shape.prefix, shape.value]]
     }
   }
@@ -1217,6 +1224,59 @@ export const inlineHotInternalCalls = (programFacts, ast) => {
   releaseRun()
   try { return inlineHot(programFacts, ast) } finally { releaseRun() }
 }
+
+/**
+ * The calls whose literals leave less of the body than the call costs, each named after what it
+ * leaves: name → that body, a candidate the splice takes at any of its sites.
+ *
+ * A budget over a function's sites (the caps below) weighs the body every site would pay for. A
+ * helper written for any count pays most of itself to the count: a rotate masks it, builds two
+ * masks from it and shifts by it and by 32 less it, 39 nodes that the cap refuses at a tenth
+ * straight-line site, where a site that writes the count is left with five operators. So a
+ * site is weighed after its literals fold (site-body.js): the splice spares it the operators
+ * they answer, the call and its arguments, and costs it the operators left. Where it spares at
+ * least what it costs, the count of sites and the size of the caller (`SOURCE_FULL`) are no
+ * reason to call: the caller runs less in every tier, from its first call.
+ *
+ * Measured (M4, V8 14, a function of 400 straight-line sites, ns a site and the first thousand
+ * runs' ms): a rotate of a word through its helper 2.13 and 9.0, folded 1.63 and 0.8; of a pair of
+ * words 3.65 and 1.7, folded 1.13 and 0.6. A helper whose count picks one of two arms of 8
+ * operators, where the literals answer the test alone: 5.03 both ways, and twice the bytes.
+ */
+const foldedAt = (sitesByCallee, cyclic) => {
+  const out = new Map()
+  for (const func of ctx.funcs.list) {
+    const sites = sitesByCallee.get(func.name), params = func.sig?.params ?? []
+    if (!sites?.some(site => site.argList.some(isLiteral)) || func.raw || !func.body || func.rest || func.defaults || answeredAtCall(func.name)) continue
+    // a tiny leaf splices everywhere as it is
+    const size = nodeSize(func.body)
+    if (size <= TINY_LEAF || size > LIFT_BODY || cyclic(func.name)) continue
+    for (const site of sites) {
+      const { node, argList } = site, known = new Map()
+      if (argList.length > params.length) continue
+      let name = func.name + T
+      params.forEach((p, i) => {
+        const v = i < argList.length ? argList[i] : [null, undefined]
+        const lit = Array.isArray(v) && v[0] == null && (v[1] === undefined || typeof v[1] === 'number' && v[1] === v[1])
+        if (lit) known.set(p.name, v)
+        name += lit ? `/${Object.is(v[1], -0) ? '-0' : v[1]}` : '/'
+      })
+      if (!known.size) continue
+      if (!out.has(name)) {
+        const at = bodyAt(func, known), left = at && operators(at.body)
+        out.set(name, at && left <= FOLDED_WORK && left <= at.done + argList.length + 1 && strayReturns(at) === 0 ? { ...func, name, body: at.body, of: func.name } : null)
+      }
+      if (!out.get(name)) continue
+      node[1] = name
+      const at = sitesByCallee.get(name)
+      if (at) at.push(site); else sitesByCallee.set(name, [site])
+    }
+    const rest = sites.filter(site => site.node[1] === func.name)
+    if (rest.length) sitesByCallee.set(func.name, rest); else sitesByCallee.delete(func.name)
+  }
+  return out
+}
+
 const inlineHot = (programFacts, ast) => {
   let changed = false
   const cfg = ctx.transform.optimize
@@ -1324,6 +1384,8 @@ const inlineHot = (programFacts, ast) => {
   // entry points, not pulling a leaf INTO an export's hot loop (game-of-life's
   // step calls rot per cell; pre-Turboshaft wasm tiers never inline calls).
   const leaves = new Set()
+  const folded = speedTier ? foldedAt(sitesByCallee, cyclic) : new Map()
+  for (const [name, func] of folded) if (func) { candidates.set(name, func); leaves.add(name) }
   // Transitive candidacy via fixpoint: a function whose only user-callees are THEMSELVES
   // candidates (so they inline away) can be inlined too. noise's `perlin` calls grad/fade/
   // lerp (loop-free leaves) — once those are candidates, perlin clears the call-bearing-body
@@ -1373,7 +1435,7 @@ const inlineHot = (programFacts, ast) => {
     const fullyFixedTypedArraySite = hasFullyFixedTypedArraySites(func, sites)
     const hasLoop = some(func.body, n => LOOP_OPS.has(n[0]))
     const size = nodeSize(func.body)
-    const isTinyLeaf = !hasLoop && size <= 15
+    const isTinyLeaf = !hasLoop && size <= TINY_LEAF
     // A small leaf (no loop, ≤40 nodes) is cheap to splice even when called several times — its
     // per-call overhead + lost cross-call fusion dwarfs the ≤8× duplication, and temp-binding +
     // flattenPrefix keep the spliced body bounded (no arg re-evaluation, CSE collapses copies).
@@ -1645,6 +1707,12 @@ const inlineHot = (programFacts, ast) => {
       if (!iterChanged) break
       bodyChanged = true
     }
+    // A folded body's call no statement could take: what another operand reads, it writes (a second
+    // result left in a variable of the module). Its statements run where the call ran.
+    if (folded.size) {
+      const next = inlineInExpr(body, new Map([...activeCandidates].filter(([name]) => folded.has(name))))
+      if (next !== body) { body = next; bodyChanged = true }
+    }
     if (bodyChanged && isExprBody && some(body, n => n[0] === 'let' || n[0] === 'const'))
       body = block([['return', body]])
     return bodyChanged ? body : null
@@ -1720,6 +1788,12 @@ const inlineHot = (programFacts, ast) => {
   if (ast) {
     const r = inlineInStmt(ast, candidates)
     if (r) changed = true
+  }
+  // a site the splice left calls the function by its name again
+  if (folded.size) {
+    const unnamed = (n) => { if (n[0] === '()' && typeof n[1] === 'string') { const f = folded.get(n[1]); if (f) n[1] = f.of } }
+    for (const f of ctx.funcs.list) for (const root of [f.body, ...Object.values(f.defaults ?? {})]) if (root) walkAst(root, { enter: unnamed })
+    if (ast) walkAst(ast, { enter: unnamed })
   }
   return changed
 }
