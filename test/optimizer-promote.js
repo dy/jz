@@ -266,8 +266,9 @@ test('promoteIntArrayLiterals: .push disqualifies (length mutation)', () => {
   is(main(), 4)
 })
 
-// A test the summary decides folds before promotion (plan/fold-kind-tests.js):
-// the promoted literal never meets it.
+// A test the summary decides folds before promotion (plan/fold-kind-tests.js),
+// through a spliced helper too: the promoted literal never meets it. One held
+// as a value stays, and keeps the array an Array.
 test('promoteIntArrayLiterals: Array.isArray disqualifies (typed arrays return false)', () => {
   const decided = `
     export const main = () => {
@@ -276,11 +277,18 @@ test('promoteIntArrayLiterals: Array.isArray disqualifies (typed arrays return f
     }
   `
   is(run(decided).main(), 3, 'a decided test folds, its answer kept')
-  const src = `
+  const spliced = `
     const isArr = (v) => Array.isArray(v)
     export const main = () => {
       const xs = [1, 2, 3]
       return (isArr(xs) ? xs.length : -1) + (isArr(7) ? 100 : 0)
+    }
+  `
+  is(run(spliced).main(), 3, 'a helper\'s test folds where it is spliced, its answer kept')
+  const src = `
+    export const main = () => {
+      const xs = [1, 2, 3], held = Array.isArray(xs)
+      return held ? xs.length : -1
     }
   `
   const body = compileMain(src, { propagateLocals: false })
