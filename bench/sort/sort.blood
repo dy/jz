@@ -1,0 +1,69 @@
+// sort.blood: Blood port of sort.js (same input, heapsort and checksum): an in-place
+// heapsort of 8192 f64s, twenty-four times a run, each pass on the input shifted by one.
+namespace bench
+
+const N: u64 = 8192
+const N_ITERS: u64 = 24
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+fn make_input(n: u64) -> Vec<f64> {
+    let s: u32 = 0x9e3779b9
+    let out = Vec.with_capacity<f64>(n)
+    for _ in 0..n {
+        s = xorshift(s)
+        out.push(s.to_f64() / 4294967296.0)
+    }
+    out
+}
+
+/// Sinks the value at `root` into the heap below it, whose last index is `end - 1`.
+fn sift_down(mut a: [f64], root: u64, end: u64) {
+    let i = root
+    let child = 2 * i + 1
+    while child < end {
+        if child + 1 < end && a[child] < a[child + 1] { child += 1 }
+        if a[i] >= a[child] { break }
+        a.swap(i, child)
+        i = child
+        child = 2 * i + 1
+    }
+}
+
+fn heapsort(mut a: [f64]) {
+    let n = a.len()
+    let root = n / 2
+    while root > 0 {
+        root -= 1
+        sift_down(mut a, root, n)
+    }
+    let end = n
+    while end > 1 {
+        end -= 1
+        a.swap(0, end)
+        sift_down(mut a, 0, end)
+    }
+}
+
+fn run_kernel(mut a: [f64], src: [f64]) {
+    for it in 0..N_ITERS {
+        for i in 0..a.len() { a[i] = src[i] + it.to_f64() }
+        heapsort(mut a)
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let src = make_input(N)
+        let a: Vec<f64> = Vec.filled(N, 0.0)
+        for _ in 0..N_WARMUP { run_kernel(mut a, src) }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            run_kernel(mut a, src)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), checksum_f64(a), N * N_ITERS, 2, N_RUNS)?
+    }
+}

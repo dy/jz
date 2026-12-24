@@ -1,0 +1,39 @@
+// matmul.blood: Blood port of matmul.js (same matrices and checksum): C = A * B^T of
+// 256 x 256 f64s, each entry the dot product of two rows.
+namespace bench
+
+const N: u64 = 256
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+fn dot(a: [f64], b: [f64]) -> f64 {
+    let s = 0.0
+    for k in 0..a.len() { s += a[k] * b[k] }
+    s
+}
+
+fn matmul(a: [f64], bt: [f64], mut c: [f64]) {
+    for i in 0..N {
+        let row = a[i * N..(i + 1) * N]
+        for j in 0..N {
+            c[i * N + j] = dot(row, bt[j * N..(j + 1) * N])
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let a: Vec<f64> = [(i % 13).to_f64() - 6.0 for i in 0..N * N]
+        let bt: Vec<f64> = [(i * 7 % 11).to_f64() - 5.0 for i in 0..N * N]
+        let c: Vec<f64> = Vec.filled(N * N, 0.0)
+        for _ in 0..N_WARMUP { matmul(a, bt, mut c) }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            matmul(a, bt, mut c)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), checksum_f64(c), N * N * N, 2, N_RUNS)?
+    }
+}

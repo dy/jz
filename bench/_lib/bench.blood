@@ -1,0 +1,60 @@
+// Shared checksum, median and output for the Blood ports: the Blood sibling of
+// bench.h, bench.goose, bench.nish.ts, bench.zig, bench.mbt and bench.tov. The
+// harness builds it with a case's <case>.blood as one package, in one namespace,
+// so a port calls these by their short names; a port prints the one
+// `median_us=… checksum=… samples=… stages=… runs=…` line bench.mjs parses.
+//
+// Blood traps when + - * overflow, so what JavaScript wraps (Math.imul, `| 0`) is
+// written in a function marked `@overflow(wrap)`.
+namespace bench
+
+/// The FNV-1a 32-bit offset basis, benchlib.js's 0x811c9dc5.
+pub const FNV: u32 = 0x811c9dc5
+
+@overflow(wrap)
+@inline
+pub fn mix(h: u32, x: u32) -> u32 { (h ^ x) * 0x01000193 }
+
+/// One step of the XorShift32 generator the cases draw their input from.
+@inline
+pub fn xorshift(s0: u32) -> u32 {
+    let s = s0
+    s ^= s << 13
+    s ^= s >> 17
+    s ^= s << 5
+    s
+}
+
+/// FNV-style hash over every 128th element (benchlib.js checksumU32).
+pub fn checksum_u32(xs: [u32]) -> u32 {
+    let h = FNV
+    let i = 0
+    while i < xs.len() {
+        h = mix(h, xs[i])
+        i += 128
+    }
+    h
+}
+
+/// Every 256th 32-bit word of the f64s' bytes, little-endian (benchlib.js checksumF64 hashes
+/// a Uint32Array view of the same memory): the low word of every 128th value.
+pub fn checksum_f64(xs: [f64]) -> u32 {
+    let h = FNV
+    let i = 0
+    while i < xs.len() {
+        h = mix(h, xs[i].to_bits().to_u32())
+        i += 128
+    }
+    h
+}
+
+/// Middle sample in microseconds, truncated (benchlib.js medianUs); samples are the
+/// clock's nanoseconds.
+pub fn median_us(mut samples: Vec<u64>) -> u64 {
+    samples.sort()
+    samples[(samples.len() - 1) / 2] / 1000
+}
+
+pub fn print_result(median: u64, checksum: u32, samples: u64, stages: u64, runs: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("median_us=$median checksum=$checksum samples=$samples stages=$stages runs=$runs\n")?
+}

@@ -1,0 +1,52 @@
+// mandelbrot.blood: Blood port of mandelbrot.js (same grid, iteration cap and
+// checksum): escape-time iteration of z = z^2 + c, a count per pixel.
+namespace bench
+
+const W: u64 = 256
+const H: u64 = 256
+const MAX_ITER: u32 = 256
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+const X0: f64 = -2.0
+const X1: f64 = 0.5
+const Y0: f64 = -1.25
+const Y1: f64 = 1.25
+
+fn render(mut out: [u32]) {
+    let dx = (X1 - X0) / W.to_f64()
+    let dy = (Y1 - Y0) / H.to_f64()
+    for py in 0..H {
+        let cy = Y0 + py.to_f64() * dy
+        for px in 0..W {
+            let cx = X0 + px.to_f64() * dx
+            let zx: f64 = 0.0
+            let zy: f64 = 0.0
+            let i: u32 = 0
+            while i < MAX_ITER {
+                let x2 = zx * zx
+                let y2 = zy * zy
+                if x2 + y2 > 4.0 { break }
+                zy = 2.0 * zx * zy + cy
+                zx = x2 - y2 + cx
+                i += 1
+            }
+            out[py * W + px] = i
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let out: Vec<u32> = Vec.filled(W * H, 0)
+        for _ in 0..N_WARMUP { render(mut out) }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            render(mut out)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), checksum_u32(out), W * H, MAX_ITER.to_u64(), N_RUNS)?
+    }
+}

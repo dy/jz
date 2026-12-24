@@ -1,0 +1,60 @@
+// nqueens.blood: Blood port of nqueens.js (same board sizes, search and checksum):
+// bitmask N-Queens, every solution counted by recursion.
+namespace bench
+
+const NMIN: u32 = 8
+const NSPAN: u32 = 4 // board sizes drawn from [NMIN, NMIN + NSPAN) = [8, 12)
+const NQ: u64 = 20 // independent count queries per kernel run
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+fn make_sizes() -> Vec<u32> {
+    let s: u32 = 0x1234abcd
+    let out: Vec<u32> = []
+    for _ in 0..NQ {
+        s = xorshift(s)
+        out.push(NMIN + s % NSPAN)
+    }
+    out
+}
+
+/// Placements that complete the board: `cols`, `d1` and `d2` are the occupied columns and
+/// diagonals, `avail` the legal squares of this row, walked lowest bit first.
+fn solve(all: u32, cols: u32, d1: u32, d2: u32) -> u32 {
+    if cols == all { return 1 }
+    let count: u32 = 0
+    let avail = all & ~(cols | d1 | d2)
+    while avail != 0 {
+        let b = avail & avail.wrapping_neg()
+        avail -= b
+        count += solve(all, cols | b, (d1 | b) << 1, (d2 | b) >> 1)
+    }
+    count
+}
+
+fn count_boards(n: u32) -> u32 { solve((1u32 << n) - 1, 0, 0, 0) }
+
+fn run_kernel(sizes: [u32]) -> u32 {
+    let h = FNV
+    for n in sizes { h = mix(h, count_boards(n)) }
+    h
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = make_sizes()
+        let total: u64 = 0
+        for n in sizes { total += count_boards(n).to_u64() }
+
+        let cs: u32 = 0
+        for _ in 0..N_WARMUP { cs = run_kernel(sizes) }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            cs = run_kernel(sizes)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), cs, total, (NMIN + NSPAN - 1).to_u64(), N_RUNS)?
+    }
+}

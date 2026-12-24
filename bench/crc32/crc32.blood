@@ -1,0 +1,62 @@
+// crc32.blood: Blood port of crc32.js (same table, buffer, passes and checksum): the
+// reflected IEEE CRC-32 through a 256-entry table, 220 passes over 16 KB a run.
+namespace bench
+
+const N: u64 = 16384 // buffer length in bytes
+const N_ITERS: u64 = 220 // CRC passes over the whole buffer per kernel run
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+fn build_table() -> [u32; 256] {
+    let table: [u32; 256] = [0; 256]
+    for n in 0..table.len() {
+        let c = n.to_u32()
+        for _ in 0..8 { c = if c & 1 == 1 { 0xedb88320 ^ (c >> 1) } else { c >> 1 } }
+        table[n] = c
+    }
+    table
+}
+
+@overflow(wrap)
+fn make_buffer() -> Vec<u8> {
+    let x: u32 = 0x12345678
+    let buf = Vec.with_capacity<u8>(N)
+    for _ in 0..N {
+        x = x * 1103515245 + 12345
+        buf.push((x >> 16).to_u8())
+    }
+    buf
+}
+
+fn crc32(buf: [u8], table: [u32; 256]) -> u32 {
+    let c: u32 = 0xffffffff
+    for b in buf { c = table[((c ^ b.to_u32()) & 0xff).to_u64()] ^ (c >> 8) }
+    c ^ 0xffffffff
+}
+
+fn run_kernel(mut buf: [u8], table: [u32; 256]) -> u32 {
+    let h: u32 = 0
+    for it in 0..N_ITERS {
+        h = mix(h, crc32(buf, table))
+        let j = it % N
+        buf[j] = buf[j].wrapping_add(1) // perturb the buffer so the CRC can't be hoisted out of the loop
+    }
+    h
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let table = build_table()
+        let buf = make_buffer()
+        let cs: u32 = 0
+        for _ in 0..N_WARMUP { cs = run_kernel(mut buf, table) }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            cs = run_kernel(mut buf, table)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), cs, N * N_ITERS, 1, N_RUNS)?
+    }
+}

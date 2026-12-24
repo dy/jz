@@ -1,0 +1,73 @@
+// treesum.blood: Blood port of treesum.js (same tree, walks and checksum): a complete
+// binary tree of 2^20 - 1 boxed nodes, summed by a function that recurses into the
+// missing child and by a method that tests each child before it calls. The sums keep
+// Blood's overflow check, as nish's own program keeps nish's.
+namespace bench
+
+const DEPTH: u32 = 20
+const PASSES: i32 = 4
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+pub struct TreeNode {
+    value: i32
+    left: Option<Box<TreeNode>>
+    right: Option<Box<TreeNode>>
+}
+
+fn TreeNode.sum(t: TreeNode) -> i32 {
+    let l = if t.left is .Some(left) { left.view().sum() } else { 0 }
+    if t.right is .Some(right) { t.value + l + right.view().sum() } else { t.value + l }
+}
+
+fn sum(t: Option<Box<TreeNode>>) -> i32 {
+    let .Some(node) = t else { return 0 }
+    let n = node.view()
+    n.value + sum(n.left) + sum(n.right)
+}
+
+/// A complete tree of `depth` levels; node `id`'s children are `2 * id` and `2 * id + 1`.
+fn build(depth: u32, id: i32) -> Option<Box<TreeNode>> {
+    if depth == 0 { return .None }
+    let left = build(depth - 1, id * 2)
+    let right = build(depth - 1, id * 2 + 1)
+    .Some(Box.new(TreeNode { value: id & 1023, left, right }))
+}
+
+/// A pattern binds its value read-only, so the root's box is taken out to be written.
+fn set_value(mut t: Option<Box<TreeNode>>, value: i32) {
+    let .Some(node) = t.take() else { return }
+    let slot = node.view_of_mut()
+    slot[0].value = value
+    t = .Some(move node)
+}
+
+fn walk(mut root: Option<Box<TreeNode>>) -> u32 {
+    let by_fn: u32 = 0
+    let by_method: u32 = 0
+    for pass in 0..PASSES {
+        set_value(mut root, pass)
+        by_fn = by_fn.rotate_left(5) ^ sum(root).to_u32()
+    }
+    for pass in 0..PASSES {
+        set_value(mut root, pass)
+        if root is .Some(node) { by_method = by_method.rotate_left(5) ^ node.view().sum().to_u32() }
+    }
+    mix(by_fn, by_method)
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let root = build(DEPTH, 1)
+        for _ in 0..N_WARMUP { let _ = walk(mut root) }
+
+        let h = FNV
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            h = mix(h, walk(mut root))
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), h, (1u64 << DEPTH) - 1, 2 * PASSES.to_u64(), N_RUNS)?
+    }
+}
