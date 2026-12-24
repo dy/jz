@@ -2887,7 +2887,7 @@ test('dictionary summary: value-set &&/||/?? — a genuine kind mismatch reached
   if (onKernel()) return  // white-box: ctx.scope.globalReps (see section note above)
   const src = `
     export let bag = {}, code = 0
-    let put = (k) => { bag[k] = (1 > 0) && 'x' || (code++) }
+    let put = (k) => { bag[k] = (k > 'a') && 'x' || (code++) }
     put('a')
     put('b')
   `

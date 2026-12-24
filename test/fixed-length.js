@@ -278,7 +278,8 @@ test('fixed length: a block saves its durable array where it binds it', () => {
 // at the module's top level through its own const name, inside counted loops.
 // Its const binding holds the final pointer, so reads through it after init
 // skip the forwarding follow and know the length.
-const frozenLen = (src, name) => { compile(src, { optimize: 0 }); return ctx.summary.at(undefined).frozenLenOf(name) }
+// (the module's own statements meet it as it grows: they are told no length)
+const frozenLen = (src, name) => { compile(src, { optimize: 0 }); is(ctx.summary.at(undefined).frozenLenOf(name), null); return ctx.summary.at('f').frozenLenOf(name) }
 
 test('frozen length: counted top-level pushes through the binding fix the length', () => {
   is(frozenLen(`const ps = []\nfor (let i = 0; i < 100; i++) ps.push([i, i * 2, i * 3])\nexport const f = () => ps[3][1]`, 'ps'), 100)
@@ -1067,7 +1068,9 @@ export const wholeSum = () => { let s = 0; for (let i = 0; i < N; i++) s += wf[i
   const loads = [], held = (n, looped) => { if (!Array.isArray(n)) return; if (n[0] === 'i32.load' && looped) loads.push(n); for (const c of n) held(c, looped || n[0] === 'loop') }
   held(parseWat(funcWat(wat(head, { optimize: 2 }), 'sum')), false)
   is(loads.length, 0, 'the sum reads no header in its loop at level 2')
-  ok(/i32\.lt_u/.test(funcWat(text, 'both')) && /i32\.lt_u/.test(funcWat(text, 'holesY')) && /i32\.lt_u/.test(funcWat(text, 'holesZ')) && /i32\.lt_u/.test(funcWat(text, 'peeked')), 'a binding with no one built length keeps its reads\' tests')
+  // (`holesZ` is a function of its own or spliced into its callers: its loop is the last of `converted` then)
+  const lastLoop = (...names) => { let last = null; const go = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'loop') last = n; for (const c of n) go(c) }; go(parseWat(funcWat(text, ...names))); return JSON.stringify(last) }
+  ok(/i32\.lt_u/.test(funcWat(text, 'both')) && /i32\.lt_u/.test(funcWat(text, 'holesY')) && /i32\.lt_u/.test(lastLoop('holesZ', 'converted')) && /i32\.lt_u/.test(funcWat(text, 'peeked')), 'a binding with no one built length keeps its reads\' tests')
   for (const reader of ['readStop', 'readSkip', 'readMember', 'readElement', 'readFill', 'readBlock', 'readBig'])
     ok(/i32\.lt_u/.test(funcWat(text, reader)), `${reader}: a build that may be left early has no built length, and its reader keeps its test`)
   for (const reader of ['recSum', 'rowSum', 'wholeSum'])

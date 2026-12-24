@@ -115,7 +115,8 @@ test('summary queries: cell lengths preserve zero, joins, init growth and retain
   const decl = (name, value) => ['const', ['=', name, value]]
   const array = n => ['[', ...Array.from({ length: n }, (_, i) => lit(i))]
   const names = ['fixed', 'alias', 'empty', 'grown', 'joined', 'written']
-  const lengths = q => names.map(name => [q.fixedLenOf(name), q.frozenLenOf(name)])
+  // (what a function reads: the module's own statements meet an array as it grows, and are told no frozen length)
+  const lengths = q => names.map(name => [q.fixedLenOf(name), q.at('reader').frozenLenOf(name)])
   let retained
   for (const n of [2, 2, 0, 2]) {
     const q = summarize([';', decl('map', ['()', 'new.Map', null]),
@@ -970,7 +971,7 @@ const contractProgram = () => {
     ['const', ['=', 'value', 'valued']],                 // `valued` read as a value: its callers are unknown
     ['const', ['=', 'cb', closure]],
     ['const', ['=', 'other', ['=>', 'unused', lit(3)]]],
-    ['const', ['=', 'set', ['?:', lit(true), closure, numberClosure]]],
+    ['const', ['=', 'set', ['?:', 'flag', closure, numberClosure]]],
     ['const', ['=', 'table', ['[', closure, numberClosure]]],
     ['const', ['=', 'index', lit(0)]], // this call selects an element, not an arbitrary property
     ['()', 'cb', lit(1)], ['()', 'set', lit(1)], ['()', ['[]', 'table', 'index'], lit(1)],
@@ -1034,7 +1035,7 @@ test('summary contract: a closure set with Number and BigInt members, a BigInt b
   is(summary.resultContract(numberParams).carrier, CARRIER.F64)
   is(summary.kindOfExpr(['()', ['[]', 'table', 'index'], lit(1)]), join(kind(K.BIGINT), kind(K.NUMBER)), 'a call through a callee expression joins the set\'s results')
   is(summary.calleeContract(['()', ['[]', 'table', 'index'], lit(1)]), set, 'the table holds the set the solver interned')
-  is(summary.calleeOf(['()', ['?:', lit(true), 'other', 'set'], lit(1)]), null, 'a pair the solver never joined is no set')
+  is(summary.calleeOf(['()', ['?:', 'flag', 'other', 'set'], lit(1)]), null, 'a pair the solver never joined is no set')
   const mixed = summary.resultContract('mixed')
   is(mixed.carrier, CARRIER.BOXED); is(contractVal(mixed), null)
   is(summary.resultContract('unbounded').carrier, CARRIER.ANY, 'an unbounded result names no carrier')
@@ -1387,7 +1388,7 @@ test('summary objects: aliases write their allocation while unrelated records st
     ['const', ['=', 'b', ['{}', [':', 'value', lit('b')]]]],
     ['const', ['=', 'alias', 'a']],
     ['=', ['.', 'alias', 'value'], lit(true)],
-    ['const', ['=', 'joined', ['?', lit(true), 'a', 'b']]],
+    ['const', ['=', 'joined', ['?', 'flag', 'a', 'b']]],
     ['=', ['.', 'joined', 'value'], lit(2n)],
   ]
   const summary = summarize(ast, {
@@ -1573,7 +1574,7 @@ test('summary stores: repeated effects replay on late host shapes and after nume
       funcs: reseed ? [{ name: 'scale', sig: { params: [{ name: 'n' }] }, body: ['*', 'n', lit(2)] }] : [],
       schemas: [['0', 'value']], brandOf: () => null, imports: new Map(), exported: () => true, hostGlobals: ['a'],
     })
-    is(summary.fieldKind(0, '0'), kind(K.ANY), `early=${early}, numericFirst=${numericFirst}, reseed=${reseed}: both effects reach the index`)
+    is(summary.fieldKind(0, '0'), join(join(kind(K.NUMBER), kind(K.BOOL)), kind(K.STRING)), `early=${early}, numericFirst=${numericFirst}, reseed=${reseed}: both effects reach the index`)
     is(summary.fieldKind(0, 'value'), join(kind(K.NUMBER), kind(K.STRING)), 'numeric stores leave named fields precise')
     if (reseed) is(summary.at('scale').kindOf('n'), kind(K.NUMBER), 'the demand pass reran kinds with a numeric parameter')
   }
@@ -1590,7 +1591,7 @@ test('summary stores: number keys reach every canonical number name and only tho
       funcs: [], schemas: [props], brandOf: () => null, imports: new Map(), exported: () => false,
       hostGlobals: host ? ['a'] : [],
     })
-    for (const p of numeric) is(summary.fieldKind(0, p), kind(K.ANY), `host=${host}, early=${early}, ${p}`)
+    for (const p of numeric) is(summary.fieldKind(0, p), join(kind(K.BOOL), kind(K.NUMBER)), `host=${host}, early=${early}, ${p}`)
     for (const p of named) is(summary.fieldKind(0, p), kind(K.BOOL), `noncanonical ${JSON.stringify(p)} stays precise`)
   }
 })

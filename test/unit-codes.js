@@ -344,6 +344,6 @@ test('unit codes: a string local in a function an object holds reads its units',
   }
   if (belowOpt(2)) return
   // (watr off: the local's own name stays readable) the closure decodes its string once, where it declares it
-  const text = wat(srcs.returned, { optimize: { level: 2, watr: false } }), at = text.search(/\(func \$[^\s()]*closure\d+/)
-  ok(at >= 0 && /\(local\.set \$s\$cclen\s+\((?!local\.get \$s\$cclen)/.test(text.slice(at)), 'its length is read once, where the body declares the string')
+  const text = wat(srcs['a closure a function returns'], { optimize: { level: 2, watr: false } }), at = text.search(/\(func \$[^\s()]*closure\d+/)
+  ok(at >= 0 && /\(local\.set \$s\S*\$cclen\s+\((?!local\.get \$s\S*\$cclen)/.test(text.slice(at)), 'its length is read once, where the body declares the string')
 })
