@@ -66,7 +66,7 @@ import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_A
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
-import { typedElementKey, typedCtorName } from '../typed-provenance.js'
+import { typedElementKey, typedCtorName, keepsTypedLength, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
@@ -491,11 +491,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // (typedShapeOf at the store), OPEN_SHAPE once a store of another or of an
   // unknown size reaches it: a typed array's length is fixed for its life.
   const slotShapes = []
-  const OPEN_SHAPE = { len: -1, bytes: -1 }
+  const OPEN_SHAPE = { len: -1, bytes: -1, size: -1 }
+  const sameShape = (a, b) => a.len === b.len && a.bytes === b.bytes && a.size === b.size
   const raiseSlotShape = (sid, i, k, shape) => {
     if (!hasTag(k, K.TYPED)) return
     const a = slotShapes[sid] ??= [], old = a[i]
-    const next = old === undefined ? shape ?? OPEN_SHAPE : shape && old.len === shape.len && old.bytes === shape.bytes ? old : OPEN_SHAPE
+    const next = old === undefined ? shape ?? OPEN_SHAPE : shape && sameShape(old, shape) ? old : OPEN_SHAPE
     if (next !== old) { a[i] = next; changed = true }
   }
   // The same of an array's elements, by cell root: the shape every typed array
@@ -506,7 +507,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const raiseElemShape = (id, k, shape) => {
     if (!hasTag(k, K.TYPED)) return
     const old = elemShapes[id]
-    const next = old === undefined ? shape ?? OPEN_SHAPE : shape && old.len === shape.len && old.bytes === shape.bytes ? old : OPEN_SHAPE
+    const next = old === undefined ? shape ?? OPEN_SHAPE : shape && sameShape(old, shape) ? old : OPEN_SHAPE
     if (next !== old) { elemShapes[id] = next; changed = true }
   }
   // A binding some definition of which names BigInt among a bounded set: the
@@ -1229,7 +1230,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     let shape = null
     for (const id of membersOf(param)) {
       const ret = typeof id === 'number' ? soleReturn(closureBodies[id]) : null, s = ret === null ? null : typedShapeOf(id, ret)
-      if (s === null || (shape !== null && (s.len !== shape.len || s.bytes !== shape.bytes))) return null
+      if (s === null || (shape !== null && !sameShape(s, shape))) return null
       shape = s
     }
     return shape
@@ -1360,7 +1361,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const ps = entry.shapes[i]
       if (ps !== null) {
         const s = spread || i >= n || args === null || tagOf(ks[base + i]) !== K.TYPED ? null : typedShapeOf(current ?? MODULE, argAt(args, i))
-        entry.shapes[i] = ps === undefined || s === null ? s : s.len === ps.len && s.bytes === ps.bytes ? ps : null
+        entry.shapes[i] = ps === undefined || s === null ? s : sameShape(s, ps) ? ps : null
       }
       const prev = entry.ranges[i]
       // An unbounded argument already opens this position for the round.
@@ -1415,7 +1416,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         let s = entry.shapes[i]
         if (s === undefined) s = entry.shapes[i] = null
         const p = last?.shapes?.[i] ?? null
-        if (s === p || (s && p && s.len === p.len && s.bytes === p.bytes)) continue
+        if (s === p || (s && p && sameShape(s, p))) continue
         changed = true
         let moves = shapeMoves.get(name)
         if (!moves) shapeMoves.set(name, moves = [])
@@ -3883,7 +3884,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (t === K.TYPED) {
       if (node && name !== 'flatMap' && ARRAY_CALLBACKS.has(name)) return arrayCallback(node, recv, name, base, n)
       const same = typedMethodKind(name, recv)
-      if (same !== null) { if (name === 'map' || name === 'filter' || name === 'sort') escapeArgs(base, n); return same }
+      if (same !== null) { if (name === 'map' || name === 'filter' || name === 'sort' || name === 'toSorted') escapeArgs(base, n); return same }
       if (name === 'at') return orAbsent(typedElemKind(recv))
       if (name === 'indexOf' || name === 'lastIndexOf') return NUMBER
       if (name === 'includes') return BOOL
@@ -5537,12 +5538,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // A function's return expressions (an expression body is its own), not a nested closure's.
   const returnsOf = new Map()
   const returnsOfFn = (name) => { let list = returnsOf.get(name); if (!list) returnsOf.set(name, list = funcByName.get(name)?.body == null ? [] : returnExprs(funcByName.get(name).body)); return list }
-  // The count of a typed array expression and the bytes of the buffer under
-  // it, fixed for its life: an allocation of one length the walk bounds to a
-  // single integer (a literal, an integer name, a parameter's hull), a view of
-  // the whole buffer of such an array (`new Uint32Array(f64.buffer)`), a name
-  // of one definition, a call of a function whose every return is such an
-  // array (`x = uniform(N)`). null where unknown.
+  // The count of a typed array expression, the bytes of the buffer under it and
+  // of an element, fixed for its life: an allocation of one length the walk
+  // bounds to a single integer (a literal, an integer name, a parameter's hull),
+  // a view of the whole buffer of such an array (`new Uint32Array(f64.buffer)`),
+  // what such an array's methods answer (`x.map(f)`), a name of one definition,
+  // a call of a function whose every return is such an array (`x = uniform(N)`).
+  // null where unknown.
   const TYPED_BYTES = [1, 1, 2, 2, 4, 4, 4, 8]   // by TYPED_ELEM_CODE
   const typedShapeOf = (scope, e, seen = null) => {
     if (typeof e === 'string') {
@@ -5555,36 +5557,40 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     // a field of objects whose every store of that name was an array of one size
     if (Array.isArray(e) && e[0] === '.' && typeof e[1] === 'string' && typeof e[2] === 'string') return slotShapeOf(scope, e[1], e[2])
-    // a view of an array of one size between literal ends (`SHIFT1.subarray(4)`): the
-    // elements it spans, over the buffer of the array it views
-    if (Array.isArray(e) && e[0] === '()' && Array.isArray(e[1]) && e[1][0] === '.' && e[1][2] === 'subarray' && typeof e[1][1] === 'string') {
-      const under = typedShapeOf(scope, e[1][1], seen)
-      if (!under) return null
+    // what a method of an array of one size answers: the receiver itself (`fill`), a view of the elements
+    // between literal ends (`SHIFT1.subarray(4)`) over the receiver's buffer, a copy of them (`slice`) or
+    // of every one (`map`) in a buffer of its own
+    if (Array.isArray(e) && e[0] === '()' && Array.isArray(e[1]) && e[1][0] === '.' && typeof e[1][2] === 'string') {
+      const method = e[1][2], cut = method === 'subarray' || method === 'slice'
+      const under = cut || keepsTypedLength(method) ? typedShapeOf(scope, e[1][1], seen) : null
+      if (!under || RECEIVER_TYPED_RESULT_METHODS.has(method)) return under
       const args = argList(e[2]), n = under.len
       const end = (a, dflt) => a === undefined ? dflt : Array.isArray(a) && a[0] == null && Number.isInteger(a[1]) ? (a[1] < 0 ? Math.max(n + a[1], 0) : Math.min(a[1], n)) : null
-      const from = end(args[0], 0), to = end(args[1], n)
-      return from === null || to === null || args.length > 2 ? null : { len: Math.max(to - from, 0), bytes: under.bytes }
+      const from = cut ? end(args[0], 0) : 0, to = cut ? end(args[1], n) : n
+      if (from === null || to === null) return null
+      const len = Math.max(to - from, 0)
+      return { len, bytes: method === 'subarray' ? under.bytes : len * under.size, size: under.size }
     }
     if (!Array.isArray(e) || e[0] !== '()' || typeof e[1] !== 'string') return null
     // `X.from(array)`, `new X(array)`: an element for each of the array's
     const from = TYPED_STATIC.exec(e[1])
     if (from) {
       const args = argList(e[2]), size = TYPED_BYTES[TYPED_ELEM_CODE[from[1]]], n = args.length && size ? arrayCount(scope, args[0]) : null
-      return n === null ? null : { len: n, bytes: n * size }
+      return n === null ? null : { len: n, bytes: n * size, size }
     }
     const m = e[1].startsWith('new.') ? TYPED_CTOR.exec(e[1]) : null
     if (m) {
       const args = argList(e[2]), size = TYPED_BYTES[TYPED_ELEM_CODE[m[1]]]
       if (args.length !== 1 || !size) return null
       const a = args[0], count = m[2] ? null : arrayCount(scope, a)
-      if (count !== null) return { len: count, bytes: count * size }
+      if (count !== null) return { len: count, bytes: count * size, size }
       if (Array.isArray(a) && a[0] === '.' && a[2] === 'buffer' && typeof a[1] === 'string') {
         const under = typedShapeOf(scope, a[1], seen)
-        return under && under.bytes % size === 0 ? { len: under.bytes / size, bytes: under.bytes } : null
+        return under && under.bytes % size === 0 ? { len: under.bytes / size, bytes: under.bytes, size } : null
       }
       if (m[2]) return null   // a view of a buffer the walk cannot size
       const r = spanOf(a, scope === MODULE ? null : scope)
-      return r && r[0] === r[1] && r[0] >= 0 ? { len: r[0], bytes: r[0] * size } : null
+      return r && r[0] === r[1] && r[0] >= 0 ? { len: r[0], bytes: r[0] * size, size } : null
     }
     if (!funcByName.has(e[1])) return null
     seen ??= new Set()   // return arms share one conservative traversal, as aliases do
@@ -5593,7 +5599,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (seen.has(call)) return null
     seen.add(call)
     let shape = null
-    for (const r of returnsOfFn(e[1])) { const s = r == null ? null : typedShapeOf(e[1], r, seen); if (s === null || (shape !== null && (s.len !== shape.len || s.bytes !== shape.bytes))) return null; shape = s }
+    for (const r of returnsOfFn(e[1])) { const s = r == null ? null : typedShapeOf(e[1], r, seen); if (s === null || (shape !== null && !sameShape(s, shape))) return null; shape = s }
     return shape
   }
   const typedLenOf = (scope, e) => typedShapeOf(scope, e)?.len ?? null
@@ -5615,7 +5621,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       const i = schemas[sid].indexOf(prop), s = i < 0 ? undefined : slotShapes[sid]?.[i], held = i < 0 ? K.NONE : slots(sid)[i]
       // every object of the shape holds an array there: no other kind, no absent or nullish value
       if (tagOf(held) !== K.TYPED || hasTag(held, K.NULLISH) || hasTag(held, K.ABSENT)) return null
-      if (s === undefined || s.len < 0 || (shape !== null && (s.len !== shape.len || s.bytes !== shape.bytes))) return null
+      if (s === undefined || s.len < 0 || (shape !== null && !sameShape(s, shape))) return null
       shape = s
     }
     return shape

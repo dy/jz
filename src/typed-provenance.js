@@ -14,12 +14,16 @@ const TYPED_FAMILY_CTORS = new Set([
   'BigInt64Array', 'BigUint64Array', 'ArrayBuffer', 'DataView',
 ])
 
-const FRESH_TYPED_RESULT_METHODS = new Set([
+/** A typed array's methods that answer a typed array of its element: a copy, or the receiver itself. */
+export const FRESH_TYPED_RESULT_METHODS = new Set([
   'map', 'filter', 'slice', 'toReversed', 'toSorted', 'with',
 ])
-const RECEIVER_TYPED_RESULT_METHODS = new Set([
+export const RECEIVER_TYPED_RESULT_METHODS = new Set([
   'fill', 'reverse', 'copyWithin', 'sort',
 ])
+/** Of them, the ones whose answer has the receiver's count. */
+export const keepsTypedLength = (method) => RECEIVER_TYPED_RESULT_METHODS.has(method) ||
+  FRESH_TYPED_RESULT_METHODS.has(method) && method !== 'slice' && method !== 'filter'
 
 /** Sticky disagreement. Public ctor readers collapse it to null; meet-style
  * trackers consume it to poison a binding instead of retaining stale width. */

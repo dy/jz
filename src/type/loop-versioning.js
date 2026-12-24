@@ -18,7 +18,7 @@ import { ctx, getFactStore } from '../ctx.js'
 import { isNullable, core, NUMBER, K, tagOf } from '../summary/kind.js'
 import { repOf, frozenLen, intCertainOf } from '../reps.js'
 import { typedStorageNameCtor } from '../typed-context.js'
-import { typedElemCtor } from '../typed-provenance.js'
+import { typedElemCtor, keepsTypedLength } from '../typed-provenance.js'
 import { intLiteralValue, intExprRange, constIntExpr, counterInit } from '../static.js'
 import {
   idxKey, typedIndexKnown, activeBoundsAssumption, redeclaresName, lengthRecv,
@@ -60,8 +60,6 @@ export function stableLoopNames(body, cond, step) {
   }
 }
 
-const SAME_LENGTH_TYPED_METHODS = new Set(['map', 'toReversed', 'toSorted', 'with', 'fill', 'reverse', 'copyWithin', 'sort'])
-
 /** Static element count for `new T(<int literal>)` / `new T([literals…])` and
  *  their length-preserving method chains, or null for views (buffer, off, len),
  *  buffer/array copies, ternaries and computed sizes.
@@ -69,7 +67,7 @@ const SAME_LENGTH_TYPED_METHODS = new Set(['map', 'toReversed', 'toSorted', 'wit
  *  ctor — the tracker applies the same multi-def invalidation to both. */
 export function typedStaticLen(rhs) {
   if (Array.isArray(rhs) && rhs[0] === '()' && Array.isArray(rhs[1]) && rhs[1][0] === '.' &&
-      SAME_LENGTH_TYPED_METHODS.has(rhs[1][2])) return typedStaticLen(rhs[1][1])
+      keepsTypedLength(rhs[1][2])) return typedStaticLen(rhs[1][1])
   const ctor = typedElemCtor(rhs)
   if (!ctor || !ctor.endsWith('Array')) return null
   const args = rhs[2]

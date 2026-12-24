@@ -1,6 +1,7 @@
 /** The summary's kind lattice and pure scalar transfer rules. No solver state. */
 import { COMPARE_OPS } from '../ast.js'
 import { VAL } from '../reps.js'
+import { FRESH_TYPED_RESULT_METHODS, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE } from '../../layout.js'
 
 export const K = {
@@ -77,15 +78,14 @@ export function join(a, b) {
 
 export const typedElemKind = k => paramOf(k) === UNKNOWN ? join(NUMBER, BIGINT)
   : numberAux(paramOf(k)) ? NUMBER : paramOf(k) & TYPED_ELEM_BIGINT_FLAG ? BIGINT : NUMBER
-const TYPED_SAME = new Set(['subarray', 'slice', 'map', 'filter', 'fill', 'reverse', 'sort', 'copyWithin', 'set'])
-const TYPED_FRESH = new Set(['slice', 'map', 'filter'])
 /** A copy keeps the element domain; only a concrete constructor carries a view bit. */
 export const typedMethodKind = (name, recv) => {
-  if (!TYPED_SAME.has(name)) return null
   if (name === 'set') return NULLISH
+  const fresh = FRESH_TYPED_RESULT_METHODS.has(name)
+  if (!fresh && name !== 'subarray' && !RECEIVER_TYPED_RESULT_METHODS.has(name)) return null
   const aux = paramOf(recv)
   return kind(K.TYPED, aux === UNKNOWN || several(aux) ? aux
-    : name === 'subarray' ? aux & ~TYPED_ELEM_ANY_VIEW_FLAG | TYPED_ELEM_VIEW_FLAG : TYPED_FRESH.has(name) ? aux & ~VIEW_BITS : aux)
+    : name === 'subarray' ? aux & ~TYPED_ELEM_ANY_VIEW_FLAG | TYPED_ELEM_VIEW_FLAG : fresh ? aux & ~VIEW_BITS : aux)
 }
 
 const VAL_OF = [null, VAL.NUMBER, VAL.STRING, VAL.BOOL, VAL.BIGINT, null, VAL.TYPED, VAL.ARRAY, VAL.OBJECT, VAL.CLOSURE, VAL.MAP, VAL.SET, VAL.DATE, VAL.REGEX, VAL.HASH, VAL.BUFFER, null, null]
