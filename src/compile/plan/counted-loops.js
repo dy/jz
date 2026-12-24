@@ -777,12 +777,13 @@ const leaves = (n) => {
 // A counter declared outside the loop and assigned by its init (`let i; for (i = 0; …)`),
 // read nowhere outside the loop and never captured: the loop declares a counter of its
 // own, starting where the init starts it, the form every later reading takes; the outer
-// name stays as it was, unread.
+// name stays as it was, unread. An init that starts the counter from its own value
+// (`for (i = i - 1; …)`) reads the outer name, which the loop goes on writing.
 function adoptCounter(node, parent, idx, root, captured, local) {
   const init = node[1]
   if (!Array.isArray(init) || init[0] !== '=' || typeof init[1] !== 'string') return false
   const name = init[1]
-  if (captured.has(name) || !local(name) || occursOutside(root, node, name)) return false
+  if (mentions(init[2], name) || captured.has(name) || !local(name) || occursOutside(root, node, name)) return false
   const own = fresh(name)
   const copy = cloneWithSubst(node, new Map(), new Map([[name, own]]))
   copy[1] = ['let', ['=', own, copy[1][2]]]
