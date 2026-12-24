@@ -1,4 +1,4 @@
-import { cloneNode, walkAst } from '../../ast.js'
+import { cloneNode, nodesWithin, walkAst } from '../../ast.js'
 import { _offsetLocalStride, addressTees, constNum, hasSideEffect, indexDefs, isI32Const, isLocalGet, matchLaneAddr, matchStrideAddr } from './addr-model.js'
 import { byCounter } from '../address.js'
 import { isProfitable, liftWeight } from './cost-model.js'
@@ -174,6 +174,10 @@ const checkLanes = (g, iv, writes, n) => {
   return { sets, hit, decls: sets.map(x => ['local', x[1], 'i32']) }
 }
 
+// The most nodes of a temp put in its readers' places: no lane holds as much, and a line of steps each
+// reading the last twice (a cipher's rounds written out) doubles it a statement.
+const TEMP_NODES = 1024
+
 export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
   // Same scaffold as tryVectorize: the block's preamble runs cloned ahead of the strips
   // (reduceWrapper), as it does ahead of a map's.
@@ -236,7 +240,7 @@ export function tryReduceReassoc(bl, fnLocals, freshIdRef, multiAcc = false) {
       // (the canon pair: the next statement reads this one's temp into the accumulator this one read)
       const next = i + 1 < incIdx ? normal(loopNode[i + 1], new Map()) : null
       if (isSet(next) && next[1] !== s[1] && usesLocal(s[2], next[1]) && usesLocal(next[2], s[1])) { groups.push([s, next]); i++ }
-      else if (hasSideEffect(s[2])) return null
+      else if (hasSideEffect(s[2]) || nodesWithin(s[2], TEMP_NODES) < 0) return null
       else temps.set(s[1], s[2])
     }
     // (a local the statement still writes inside its value is no temp past it: a read of it after

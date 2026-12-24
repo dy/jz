@@ -9,7 +9,7 @@
  * @module type/loop-versioning-nest
  */
 import {
-  MUTATE_OPS, walkAst, some, someDeep, REFS_THROUGH_ARROWS, isReassigned, callArgs,
+  MUTATE_OPS, walkAst, some, someDeep, nodesWithin, REFS_THROUGH_ARROWS, isReassigned, callArgs,
 } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { core, NUMBER } from '../summary/kind.js'
@@ -127,12 +127,15 @@ const readsVals = (e, vals) => {
   const at = operandsAt(e)
   return at === null ? readsVals(e[2], vals) : at !== undefined && at.some((x, k) => k > 0 && readsVals(x, vals))
 }
-/** `vals` with `name` held as `e` (the names `vals` holds put in) where that is arithmetic of other names
- *  and `name` the nest's own (`decl`) or a local of the function, one no closure holds (no call writes
- *  it); no longer held otherwise. `vals` itself where nothing changes. */
+// The most nodes of a held value: a guard evaluates it where the nest begins, and a line of steps each
+// reading the last twice (a cipher's rounds written out) doubles it a statement.
+const HELD_NODES = 64
+/** `vals` with `name` held as `e` (the names `vals` holds put in) where that is arithmetic of other names,
+ *  HELD_NODES at most, and `name` the nest's own (`decl`) or a local of the function, one no closure holds
+ *  (no call writes it); no longer held otherwise. `vals` itself where nothing changes. */
 const hold = (vals, name, e, decl = false) => {
   const v = e == null ? null : substVals(e, vals)
-  const held = v != null && (decl || ctx.func.locals?.has(name)) && !ctx.func.boxed?.has(name) && pureArith(v) && !someDeep(v, n => n === name)
+  const held = v != null && nodesWithin(v, HELD_NODES) >= 0 && (decl || ctx.func.locals?.has(name)) && !ctx.func.boxed?.has(name) && pureArith(v) && !someDeep(v, n => n === name)
   if (!held && !vals.has(name)) return vals
   const own = new Map(vals)
   if (held) own.set(name, v); else own.delete(name)

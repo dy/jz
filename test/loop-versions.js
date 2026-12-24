@@ -97,3 +97,28 @@ test('loop versions: a loop alone in an arm takes the copy a loop among statemen
     ok(on.some(l => l.div > 0), `${form}: the loop as written divides, for the other divisors`)
   }
 })
+
+// A line of steps each reading the last twice, a cipher's rounds written out. A pass that holds a
+// step's value as the expression it is, the steps before put in, doubles it a step: 17 of them took
+// the nest's guards and the reductions' recognizer nine seconds, 18 the heap. Both hold a value of
+// so many nodes and no more (HELD_NODES, TEMP_NODES).
+const line = (n) => Array.from({ length: n }, (_, k) => k & 1 ? 'b = a + b | 0' : 'a = a + b ^ a').join('; ')
+const LINES = {
+  names: (n) => `const H = new Int32Array(64)
+    export const f = (n) => { for (let i = 0; i < n; i++) { const c0 = i, c1 = i + 1; ${Array.from({ length: n }, (_, k) => `const c${k + 2} = c${k + 1} + c${k} ^ c${k + 1}`).join('; ')}; H[i] = c${n + 1} } return H[3] }`,
+  locals: (n) => `const H = new Int32Array(64)
+    export const f = (n) => { let a = 1, b = 2; for (let i = 0; i < n; i++) { a = H[i]; b = i; ${line(n)}; H[i] = a ^ b } return H[3] + a }`,
+  called: (n) => `const H = new Int32Array(64)
+    const mix = (i) => { let a = H[i], b = i; ${line(n)}; H[i] = a ^ b }
+    export const f = (n) => { for (let i = 0; i < n; i++) mix(i); return H[3] }`,
+}
+test('loop versions: a line of steps each reading the last twice costs its length', () => {
+  for (const steps of [17, 40]) for (const spelling in LINES) {
+    const src = LINES[spelling](steps)
+    for (const optimize of levels(0, 2, 'size', 'speed')) {
+      const host = oracle(src), t = Date.now(), m = run(src, { optimize }), ms = Date.now() - t
+      ok(ms < 5000, `${steps} steps, ${spelling}, at ${optimize}: ${ms} ms`)
+      for (const n of [0, 9, 64]) is(m.f(n), host.f(n), `${steps} steps, ${spelling}: f(${n}) at ${optimize}`)
+    }
+  }
+})

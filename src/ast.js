@@ -992,6 +992,13 @@ export function someDeep(node, pred) {
   return false
 }
 
+/** What is left of a budget of `left` nodes past `node`'s own, negative where it has more; no more
+ *  than the budget is walked, however large the node. */
+export function nodesWithin(node, left) {
+  if (Array.isArray(node)) for (let i = 1; i < node.length && left > 0; i++) left = nodesWithin(node[i], left)
+  return left - 1
+}
+
 
 /** Accessor slot suffixes: jzify lowers `get x()`/`set x(v)` to the methods
  *  `x__get`/`x__set` on the instance; the emitter dispatches `o.x` reads and
