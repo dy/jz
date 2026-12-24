@@ -131,7 +131,7 @@ export function splitReassigned(fn, nested = false) {
   // summary read, over the source bindings: what the conditional leaves its copy's bindings, its
   // values being among the source's (an arm's under the guard narrower still), the source leaves its.
   const origin = new WeakMap()
-  const renamed = (n, names) => { const r = rename(n, names); if (r !== n) origin.set(r, n); return r }
+  const renamed = (n, names) => { const r = rename(n, names); if (r !== n && Array.isArray(r)) origin.set(r, n); return r }   // (a name read for nothing is its own statement)
   const sourceOf = (n) => { while (origin.has(n)) n = origin.get(n); return n }
   const rootOf = (n) => { while (roots.has(n)) n = roots.get(n); return n }
   const exitKind = (s, name) => view.exitKindAt(sourceOf(s), rootOf(name)) ?? view.exitKindAt(s, name)

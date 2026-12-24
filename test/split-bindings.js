@@ -613,3 +613,14 @@ test('split bindings: the first version of an object keeps the layout it was mad
     uses.forEach((use, i) => { for (const n of [0, 5]) is(got[`f${i}`](n), want[`f${i}`](n), `${kind}, ${use}, ${n}`) })
   }
 })
+
+test('split bindings: a name read for nothing is a statement after its write', () => {
+  const src = `let kept = 0
+    export const text = (x) => { let s = ''; s += 'a'; s += String(x); s; return s.length }
+    export const number = (x) => { let n = x * 0.5; n = n | 0; n; n = n + 0.25; n; return n }
+    export const param = (x) => { x = x + 1; x; kept = x; return kept * 2 }`
+  for (const optimize of levels(0, 1, 2, 'size', 'speed')) {
+    const got = run(src, { optimize }), want = oracle(src)
+    for (const f of ['text', 'number', 'param']) for (const x of [0, 5, -7.5]) is(got[f](x), want[f](x), `${f}(${x}) at ${optimize}`)
+  }
+})
