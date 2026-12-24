@@ -403,7 +403,7 @@ function tryInplaceReplaceStore(arr, idx, val) {
   const aliasType = aliasOk ? ctx.func.locals.get(entry.alias) : null
   const vTs = parsed.values.map(() => temp('ipv'))
   const slots = parsed.names.map(nm => schema.indexOf(nm))
-  // Strongest form: unboxablePtrs already narrowed the alias to a raw OBJECT
+  // Strongest form: unboxPointers already narrowed the alias to a raw OBJECT
   // pointer of THIS schema — the runtime guard is statically discharged, the
   // whole store is bare slot overwrites (the immutable-update idiom's floor:
   // spill values, N stores, done).

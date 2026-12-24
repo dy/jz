@@ -546,8 +546,9 @@ export function initSchema(ctx) {
   /** The layout a `.prop` read of `name` reads a slot of: its bound schema,
    *  else the one the summary names past its nullish part (a parameter an
    *  array's element passes may be missing: the read throws there, so what it
-   *  reads is that layout's slot). For the slot censuses' readers alone, never
-   *  for a load's address. */
+   *  reads is that layout's slot). For the slot censuses' readers and an object
+   *  proven there (ptr-eligibility.js unboxPointers), never for the address of
+   *  a load nothing has tested. */
   ctx.schema.readSidOf = (name) => ctx.schema.idOf(name) ?? (typeof name === 'string' ? ctx.summary?.at(ctx.func.current)?.objectSidOfExpr(name) : null) ?? null
 
   /** Whether a fact of the slot census holds of a layout's slot (`mapOf`, the

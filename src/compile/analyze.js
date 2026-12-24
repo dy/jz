@@ -23,7 +23,7 @@
  *                                   by body-facts.js and val-types.js
  *   - `analyze/body-facts.js`     — analyzeBody + its cache seam + widening
  *   - `analyze/val-types.js`      — analyzeValTypes, dict/map-shaped helpers
- *   - `analyze/ptr-eligibility.js`— unboxablePtrs, inheritPtrAliases
+ *   - `analyze/ptr-eligibility.js`— unboxPointers, inheritPtrAliases
  *   - `analyze/struct-inline.js`  — structInlinePass
  *   - `analyze/union-inline.js`   — unionInlinePass
  *   - `analyze/func-namespaces.js`— analyzeFuncNamespaces
@@ -42,7 +42,7 @@ export {
 
 export { analyzeValTypes } from './analyze/val-types.js'
 
-export { unboxablePtrs, inheritPtrAliases } from './analyze/ptr-eligibility.js'
+export { unboxPointers, inheritPtrAliases } from './analyze/ptr-eligibility.js'
 
 export { structInlinePass } from './analyze/struct-inline.js'
 

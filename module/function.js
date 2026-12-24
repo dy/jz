@@ -14,7 +14,6 @@ import { typed, asF64, asI64, mkPtrIR, temp, tempI32, MAX_CLOSURE_ARITY, UNDEF_N
 import { emit, storedValue, storedValuePlanned, deps } from '../src/bridge.js'
 import { constNumExpr } from '../src/static.js'
 import { isReassigned } from '../src/ast.js'
-import { findFreeVars } from '../src/compile/analyze.js'
 import { BIGINT_REP_CLOSED, BIGINT_REP_BOXED, BIGINT_REP_RAW, REP_EDGE_REJECT, representationActiveMaterializedRep, representationClosureArgAction } from '../src/compile/representation-plan.js'
 import { T } from '../src/ast.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
@@ -305,7 +304,6 @@ export default (ctx) => {
     const boxedCaptures = envCaptures.filter(c => ctx.func.boxed?.has(c))
 
     const captureValTypes = new Map()
-    const captureSchemaVars = new Map()
     const captureTypedElems = new Map()
     // Propagate parent's intCertain rep across captures: the parent's narrower
     // already guarantees every defining RHS (including assignments inside
@@ -338,8 +336,6 @@ export default (ctx) => {
       if (carrier === (BIGINT_REP_RAW | BIGINT_REP_CLOSED) || carrier === (BIGINT_REP_BOXED | BIGINT_REP_CLOSED)) captureBigintReps.set(name, carrier)
       const vt = lookupValType(name)
       if (vt != null) captureValTypes.set(name, vt)
-      const schemaId = ctx.schema.idOf(name)
-      if (schemaId != null) captureSchemaVars.set(name, schemaId)
       const elemType = ctx.func.typedElem?.get(name)
       if (elemType != null) captureTypedElems.set(name, elemType)
       const bodyName = ctx.func.directClosures?.get(name)
@@ -350,38 +346,6 @@ export default (ctx) => {
     }
 
     if (self != null) { captureValTypes.set(self, VAL.CLOSURE); captureDirectClosures.set(self, fnName); openCallRows(fnName) }
-
-    // findFreeVars's `scope` param needs BOTH `.has(name)` (membership test)
-    // AND `.add(name)` (analyze-scans.js's own `let`/`const`/`for(let…)`
-    // branches call `collectParamNames(decls, scope)`, which does `scope.add`,
-    // to record body-local shadow declarations so a same-named inner `let`
-    // doesn't get misread as a free reference to the outer schema var) — a
-    // real mutable Set interface, not a plain read-only lookup. The old
-    // `new Set(ctx.schema.vars.keys())` materialized a FULL COPY of the
-    // program-wide schema table to get that interface, at O(program schema-
-    // table size) PER CLOSURE LITERAL (fires for every arrow/function
-    // expression seen while ANY body emits, not just ones that end up
-    // capturing anything — .work/evidence.md's MapOverlay fix targets the
-    // same shape-class one level down, at closure-body-EMISSION time; this
-    // site is the more frequent, likely-dominant sibling, at closure-CREATION
-    // time). `scopeOwn` below is the SAME two-layer split MapOverlay uses —
-    // `.add` writes ONLY into a fresh per-closure Set (bounded by this one
-    // closure's own local declarations), `.has` falls through to the real
-    // ctx.schema.vars table on miss — so shadow-tracking writes never leak
-    // into the shared program-wide map, and constructing the view is O(1).
-    if (ctx.schema.vars) {
-      const scopeOwn = new Set()
-      const schemaVars = ctx.schema.vars
-      const scope = { has: (name) => scopeOwn.has(name) || schemaVars.has(name), add: (name) => scopeOwn.add(name) }
-      const refs = []
-      findFreeVars(body, new Set(params), refs, scope)
-      for (const def of Object.values(defaults || {})) findFreeVars(def, new Set(params), refs, scope)
-      for (const name of refs) {
-        if (captureSchemaVars.has(name)) continue
-        const schemaId = ctx.schema.idOf(name)
-        if (schemaId != null) captureSchemaVars.set(name, schemaId)
-      }
-    }
 
     // i32-narrowed cells travel with the capture: the closure body must access
     // the shared cell at the same width the owner does (see funcFacts.cellTypes).
@@ -407,7 +371,6 @@ export default (ctx) => {
       mayBeUndefineds: captureMayBeUndefineds.size ? captureMayBeUndefineds : null,
       bigintReps: captureBigintReps.size ? captureBigintReps : null,
       valTypes: captureValTypes.size ? captureValTypes : null,
-      schemaVars: captureSchemaVars.size ? captureSchemaVars : null,
       typedElems: captureTypedElems.size ? captureTypedElems : null,
       directClosures: captureDirectClosures.size ? captureDirectClosures : null,
       self: self ?? null,

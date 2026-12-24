@@ -5,7 +5,6 @@ import { constIntExpr } from '../static.js'
 import { typedElemCtor } from '../type.js'
 import { typedCtorName } from '../typed-provenance.js'
 import { boundedSteps } from '../type/bounded-counters.js'
-import { typedElemAux } from '../../layout.js'
 import { VAL, updateRep } from '../reps.js'
 import { valTypeOf, boolTagged } from '../kind.js'
 import { paramValTrustworthy } from '../param-reps.js'
@@ -16,7 +15,7 @@ import { isExported } from './func-exports.js'
 import { paramAllUsesNumeric, paramNeverString } from './param-numeric.js'
 import { makeMapOverlay, mapOrOverlaySize } from './map-overlay.js'
 import {
-  analyzeBody, unboxablePtrs, inheritPtrAliases,
+  analyzeBody, unboxPointers, inheritPtrAliases,
   boxedCaptures, reanalyzeBody,
 } from './analyze.js'
 import { inferLocals } from './infer.js'
@@ -515,41 +514,7 @@ export function analyzeFuncForEmit(func, programFacts) {
   // A closure a parameter default makes captures too, and one an expression
   // body makes writes a parameter through its cell as one a block makes does.
   boxedCaptures(frameNode(func))
-  if (block) {
-    // Lower provably-monomorphic pointer locals to i32 offset storage.
-    // VAL.TYPED unbox requires a known element ctor (aux byte) — without it,
-    // the use site can't pick the right i32.store{8,16}/i32.store width and
-    // the rebox path can't reconstruct the NaN-box. Heterogeneous decls (two
-    // `let arr = ...` with different ctors, or a multi-ctor ternary) leave
-    // typedElem unset; skip unbox so reads/writes go through `__typed_set_idx`.
-    const unbox = unboxablePtrs(body, ctx.func.locals, ctx.func.boxed)
-    if (unbox.size > 0) {
-      for (const [n, kind] of unbox) {
-        const fields = { ptrKind: kind }
-        if (kind === VAL.DATE) fields.ptrAux = ctx.schema.ensureDateSid()
-        // An object is boxed again by its layout, which its one initializer gives. A name whose
-        // assignments disagreed answers none by name (module/schema.js idOf), and its first version
-        // keeps the name once they are split (prepare/split-bindings.js). A union's cursor has no one
-        // layout, and is never boxed; any other object without one stays boxed.
-        if (kind === VAL.OBJECT && ctx.schema.idOf(n) == null && !ctx.schema.inlineUnionCursors?.get(ctx.func.current)?.has(n)) {
-          const sid = ctx.func.localReps?.get(n)?.schemaId
-          if (sid == null) continue
-          fields.ptrAux = sid
-        }
-        if (kind === VAL.TYPED) {
-          // The body's own ctor, else the program summary's (a typed field
-          // read through a parameter): recorded so the emitter's raw loads see it.
-          let ctor = ctx.func.typedElem?.get(n)
-          if (ctor == null && (ctor = summary?.typedCtorOf(n))) (ctx.func.typedElem ||= new Map()).set(n, ctor)
-          const aux = typedElemAux(ctor)
-          if (aux == null) continue
-          fields.ptrAux = aux
-        }
-        ctx.func.locals.set(n, 'i32')
-        updateRep(n, fields)
-      }
-    }
-  }
+  if (block) unboxPointers(body)
   // Pointer-ABI params (from narrowing loop above): params already have type='i32' and
   // ptrKind set. Register them in ctx.func.localReps so readVar tags local.gets correctly.
   // Boxed capture still works: the boxed-init path (below) uses a ptrKind-tagged local.get
@@ -565,7 +530,7 @@ export function analyzeFuncForEmit(func, programFacts) {
   }
 
   // P1 predictor (slice 4): plan-time ptrKind inheritance for alias-init decls
-  // (the reassigned ping-pong class unboxablePtrs rejects). Emit asserts
+  // (the reassigned ping-pong class unboxPointers rejects). Emit asserts
   // agreement under JZ_DEBUG_INVARIANTS.
   if (block) inheritPtrAliases(body, ctx.func.locals, ctx.func.boxed)
 

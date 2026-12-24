@@ -3,7 +3,7 @@ import { OPTF, ctx } from '../../ctx.js'
 import { ASSIGN_OPS, MUTATE_OPS, refsName, REFS_IN_EXPR, nodeEqual, walkAst } from '../../ast.js'
 import { VAL, meetRange, updateRep } from '../../reps.js'
 import { valTypeOf } from '../../kind.js'
-import { intExprRange, objLiteralSchemaId } from '../../static.js'
+import { intExprRange } from '../../static.js'
 import { isCondExpr } from '../../type.js'
 import { makeTypedTracker, joinReassignedTypedLens, dropDisagreeingTypedDefs } from './trackers.js'
 import { analyzeValueFacts } from './body-facts.js'
@@ -158,11 +158,11 @@ export function analyzeValTypes(body) {
       presentVal: nullable ? valOf(core(k)) ?? undefined : undefined,
       nullable, mayBeUndefined: nullable,
       presence: nullable ? 'maybe-undef' : 'present',
+      schemaId: summary?.sidOf(name) ?? undefined,
     })
   }
   const getVal = name => ctx.func.localReps?.get(name)?.val
-  // Pre-walk: observe Array<schema> facts so `const p = arr[i]` can bind a schemaId
-  // on `p`, unlocking schema slot reads + skipping str_key dispatch on `.prop` access.
+  // The element facts of each array the body declares, on its rep: its layout, its kind.
   // The element kind, holes and typed constructor are the program summary's
   // cell, read by analyzeValueFacts at each array's declaration: rep.arrayElemValType
   // lets valTypeOf's `arr[i]` rule elide __to_num and route method dispatch on
@@ -179,7 +179,7 @@ export function analyzeValTypes(body) {
   for (const [name, ctor] of facts.arrElemTypedCtors) {
     if (ctor != null) updateRep(name, { arrayElemTypedCtor: ctor })
   }
-  // Propagate body-observed array-elem schemas to localReps so unboxablePtrs's
+  // Propagate body-observed array-elem schemas to localReps so unboxPointers's
   // `let p = arr[i]` rule (which only consults rep) sees the schema and can unbox `p`
   // to an i32 offset. Without this, `arr.push({x,y,z})` followed by `arr[i].x` reads
   // pay an i64.reinterpret/i32.wrap on every slot access (no aliasing → CSE can't fold).
@@ -191,16 +191,7 @@ export function analyzeValTypes(body) {
   for (const [name, set] of facts.arrElemSchemaSets || []) {
     if (set != null && set.size >= 2) updateRep(name, { arrayElemSchemaSet: [...set].sort((a, b) => a - b) })
   }
-  // Resolve a name's array-elem-schema, preferring rep.arrayElemSchema (set from
-  // paramReps[k].arrayElemSchema at emit start) over local body observations.
-  const arrElemSchemaOf = (name) => {
-    if (typeof name !== 'string') return null
-    const repSid = ctx.func.localReps?.get(name)?.arrayElemSchema
-    if (repSid != null) return repSid
-    const localSid = arrElems.get(name)
-    return localSid != null ? localSid : null
-  }
-  // Set sibling of arrElemSchemaOf — rep channel first (param-carried unions).
+  // The layouts of a name's elements where they are several: a parameter's from its callers first.
   const arrElemSchemaSetOf = (name) => {
     if (typeof name !== 'string') return null
     const repSet = ctx.func.localReps?.get(name)?.arrayElemSchemaSet
@@ -231,9 +222,8 @@ export function analyzeValTypes(body) {
   // own writes reach the tracker (dropDisagreeingTypedDefs reads it as the
   // parameter's first definition).
   const paramSeeds = new Map((ctx.func.current?.params || []).map(p => [p.name, ctx.func.typedElem?.get(p.name) ?? null]))
-  // Total write count for `name` across the whole body, recursing into nested
-  // closures so a closure that reassigns the var is also counted. Capped at 2 —
-  // callers only need the "exactly one write" verdict.
+  // How often `name` is written in the whole body, its nested closures' stores counted, a
+  // declaration's initializer not: 0, 1, or 2 for more.
   function writeCount(node, name, n) {
     if (n > 1 || !Array.isArray(node)) return n
     const o = node[0]
@@ -247,27 +237,6 @@ export function analyzeValTypes(body) {
     }
     for (let i = 1; i < node.length && n <= 1; i++) n = writeCount(node[i], name, n)
     return n
-  }
-  // Bind an object-literal's schemaId onto its holding local's rep so that
-  // `o.prop` / `o.method()` dispatch is precise instead of falling back to
-  // structural subtyping (which mis-resolves when another in-scope object
-  // shares a member at a different slot). `var o = {…}` is rewritten by jzify
-  // into `let o; o = {…}`.
-  // `expectWrites` is the reassignment count that marks `o` single-assignment:
-  // 1 for the jzify `=` form (the synthesized assignment IS the only write),
-  // 0 for a direct `let`/`const` decl (the initializer is not counted as a
-  // write). A polymorphically reassigned holder keeps dynamic dispatch.
-  // A name already in `ctx.schema.vars` carries a prepare-phase schema
-  // (literal bindings and destructure tracking) that
-  // supersedes the bare-literal one — binding here would shadow the merged
-  // schema (rep schemaId wins over `ctx.schema.vars` in `idOf`).
-  // A variable of the module, a function's property made one among them
-  // (plan/scope.js flattenFuncNamespaces), has writes this body does not show.
-  function bindObjSchema(name, rhs, expectWrites = 1) {
-    if (ctx.func.current?.params?.some(p => p.name === name)) return
-    if (ctx.schema.vars?.has(name) || ctx.scope.globals.has(name)) return
-    const sid = objLiteralSchemaId(rhs)
-    if (sid != null && writeCount(body, name, 0) === expectWrites) updateRep(name, { schemaId: sid })
   }
   // Non-escaping computed-key dictionary: every use of `name` is exactly the
   // receiver of `name[key]` (read or write), apart from its declaration. Such
@@ -301,32 +270,6 @@ export function analyzeValTypes(body) {
         const emptyLit = Array.isArray(rhs) && rhs[0] === '{}' && rhs.length === 1
         const hasPropertyWrites = ctx.types.dynWriteVars?.has(a[1]) || ctx.types.literalWriteKeys?.get(a[1])?.size
         const dict = emptyLit && hasPropertyWrites && !merged?.length
-        // INVARIANT: a truly EMPTY `{}` still binds a real (0-prop) schema
-        // decl — prepare/index.js's own decl-schema tracking (the props.length
-        // guard right next to the non-empty-literal case this mirrors) only
-        // ever bound a NON-empty literal's schema; module/core.js's
-        // isClosedObjNoStringMethod (`new Error(o).message` for a bound
-        // object) needs a resolvable schema to prove a truly-empty `o`
-        // closed, same as it already can for `{x:1}`. Bound HERE, not in
-        // prepare, and ONLY for the non-dict arm: `dict` (computed above from
-        // the whole-program dynamic and literal write censuses, which this
-        // single-pass walk cannot derive) is the fact that must gate whether
-        // this schema is minted AT ALL — not just whether it's bound to this
-        // name. Minting an unused schema for a dict-mode binding (one that
-        // NEVER reads it — HASH mode bypasses schema dispatch entirely, and
-        // errorMessageIR's own separate VAL.HASH arm covers ITS Error-message
-        // case) still changes `ctx.schema.list`'s size, which is enough to
-        // flip a shared codegen branch in module/collection.js's
-        // $__dyn_get_t_h — reopening the exact PRE-EXISTING, host-dependent
-        // watr-fold divergence test/kernel-parity.js's "dict|2 + dict|3" note
-        // already documents (confirmed live: binding unconditionally, even
-        // via prepare, reproduced it; skipping the dict arm here does not).
-        // `merged == null` (not just "no schema yet"): if prepare's own
-        // assignment-schema tracking already bound (or poisoned) this name
-        // from a LATER reassignment (`o = {x:1}`), that fact was decided with
-        // MORE information than a bare `{}` decl carries — never overwrite it.
-        if (!dict && emptyLit && merged == null && ctx.schema.register && !ctx.schema.poisoned?.has(a[1]))
-          updateRep(a[1], { schemaId: ctx.schema.register([]) })
         const vt = dict ? VAL.HASH : valTypeOf(rhs)
         setVal(a[1])
         // a lean layout only for a dictionary the plan reads as one (module/object.js allocates it so)
@@ -352,41 +295,14 @@ export function analyzeValTypes(body) {
         // returning null but may still need ctor unification (or poisoning when
         // branches disagree, since jz hoists `let` to function scope).
         if (vt === VAL.TYPED || vt === VAL.BUFFER || isCondExpr(rhs)) trackTyped(a[1], rhs)
-        // The literal's layout, for number-hint ToPrimitive (valueOf/toString slot
-        // dispatch). expectWrites=0: a decl initializer is not a write.
-        if (vt === VAL.OBJECT) bindObjSchema(a[1], rhs, 0)
-        // Propagate schemaId from a narrowed call result so subsequent valTypeOf
-        // calls in this function body see the precise schema. emitDecl rebinds
-        // this at emission time too — analyze-time binding is what unlocks the
-        // slotVT lookup chain in `analyzeValTypes`'s own walk + per-func emit
-        // dispatch reading localReps.
-        if (vt === VAL.OBJECT && Array.isArray(rhs) && rhs[0] === '()' && typeof rhs[1] === 'string') {
-          const f = ctx.funcs.map?.get(rhs[1])
-          if (f?.sig?.ptrAux != null) updateRep(a[1], { schemaId: f.sig.ptrAux })
-        }
-        // `const p = arr[i]` — when arr's element schema is known (from .push observations
-        // or from paramReps arrayElemSchema binding), p inherits the schema. Unlocks slotVT-driven
-        // numeric typing on `.prop` reads + slot-direct loads.
+        // `const o = rows[i]` over an array whose elements are of a few layouts, each
+        // known: o is one of them, where nothing writes it again (a store could carry
+        // a layout the set does not hold). The branch a tag test guards narrows it
+        // (flow-types.js); a slot every member lays alike is read without a test
+        // (module/schema.js slotOf).
         if (vt === VAL.OBJECT && Array.isArray(rhs) && rhs[0] === '[]' && typeof rhs[1] === 'string') {
-          const elemSid = arrElemSchemaOf(rhs[1])
-          if (elemSid != null) {
-            updateRep(a[1], { schemaId: elemSid })
-            // Also set the val so structural call dispatch + valTypeOf see VAL.OBJECT.
-            setVal(a[1])
-          } else {
-            // Closed heterogeneous union: `const o = rows[i]` over a
-            // set-carrying array — o is provably ONE of the union's schemas.
-            // Discriminant refinement (flow-types) narrows per-branch; the
-            // union-agreeing slot path (schema.slotOf) serves unbranched reads
-            // like the tag itself.
-            // Decl-only binding (no reassignment anywhere, incl. closures) — a
-            // second write could carry a foreign schema the set doesn't cover.
-            const elemSet = arrElemSchemaSetOf(rhs[1])
-            if (elemSet != null && writeCount(body, a[1], 0) === 0) {
-              updateRep(a[1], { schemaIdSet: elemSet })
-              setVal(a[1])
-            }
-          }
+          const elemSet = arrElemSchemaSetOf(rhs[1])
+          if (elemSet != null && writeCount(body, a[1], 0) === 0) updateRep(a[1], { schemaIdSet: elemSet })
         }
       }
     }
@@ -397,10 +313,6 @@ export function analyzeValTypes(body) {
       const dict = Array.isArray(node[2]) && node[2][0] === '{}' && node[2].length === 1 &&
         hasPropertyWrites && !merged?.length
       const vt = dict ? VAL.HASH : valTypeOf(node[2])
-      // Dict-value-type census, local half (design §1a) — reassignment site
-      // sibling of the decl-site stamp above.
-      // Map-value-type census, local half — reassignment site sibling of the
-      // decl-site stamp above.
       setVal(node[1])
       if (dict && getVal(node[1]) === VAL.HASH && (ctx.transform.optFlags & OPTF.hashRmwFusion) && leanDictUse(node[1])) {
         (ctx.func.leanHashLocals ??= new Set()).add(node[1])
@@ -410,7 +322,6 @@ export function analyzeValTypes(body) {
       }
       if (vt === VAL.REGEX) trackRegex(node[1], node[2])
       if (vt === VAL.TYPED || vt === VAL.BUFFER || isCondExpr(node[2])) trackTyped(node[1], node[2])
-      if (vt === VAL.OBJECT) bindObjSchema(node[1], node[2])
       return
     }
     for (let i = 1; i < node.length; i++) walk(node[i])

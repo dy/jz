@@ -387,6 +387,8 @@ const TESTS = [
   'comma-population',
   'feature-tests-population',
   'operand-population',
+  'known-records-population',
+  'object-locals-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',
