@@ -1,0 +1,71 @@
+// wordcount.blood: Blood port of wordcount.js (same words, tokens, probes and checksum):
+// token counts in a fresh map per pass, the JS object with computed keys a Map<str, u32>.
+namespace bench
+
+const NWORDS: u64 = 512 // distinct words in the vocabulary
+const N: u64 = 16384 // tokens per pass
+const NPROBES: u64 = 64 // fixed lookups folded into the checksum
+const N_ITERS: u64 = 16 // passes per kernel run
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+// 512 words of 3 to 8 lowercase letters.
+fn build_words() -> Vec<str> {
+    let words = Vec.with_capacity<str>(NWORDS)
+    let s: u32 = 0x1234abcd
+    for _ in 0..NWORDS {
+        s = xorshift(s)
+        let len = 3 + (s >> 8) % 6
+        let w = ""
+        let x = s
+        for j in 0..len {
+            x = x.wrapping_mul(0x9e3779b1).wrapping_add(j)
+            w.push_byte('a' + ((x >> 16) % 26).to_u8())
+        }
+        words.push(w)
+    }
+    words
+}
+
+// Half the traffic hits 16 hot words, the rest spreads over the whole vocabulary.
+fn make_tokens() -> Vec<u32> {
+    let toks = Vec.with_capacity<u32>(N)
+    let s: u32 = 0x2545f491
+    for _ in 0..N {
+        s = xorshift(s)
+        toks.push(if s & 8 == 0 { (s >> 4) & 15 } else { (s >> 4) & (NWORDS - 1).to_u32() })
+    }
+    toks
+}
+
+fn run_kernel(words: [str], toks: [u32], probes: [str]) -> u32 {
+    let h = FNV
+    for _ in 0..N_ITERS {
+        let counts: Map<str, u32> = Map.new()
+        for t in toks {
+            let _ = counts.update_or_insert_str(words[t.to_u64()], { => 1 }, { mut n => n += 1 })
+        }
+        for p in probes { h = mix(h, counts.lookup_str(p) ?? 0) }
+    }
+    h
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let words = build_words()
+        let toks = make_tokens()
+        // Every 8th word, then 8 absent keys: a missing count reads 0.
+        let probes: Vec<str> = [words[j * 8 % NWORDS].clone() for j in 0..NPROBES - 8]
+        for j in 0..8 { probes.push("zz$j") }
+        let cs: u32 = 0
+        for _ in 0..N_WARMUP { cs = run_kernel(words, toks, probes) }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            cs = run_kernel(words, toks, probes)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), cs, N * N_ITERS, NWORDS, N_RUNS)?
+    }
+}

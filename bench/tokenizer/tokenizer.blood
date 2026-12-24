@@ -1,0 +1,74 @@
+// tokenizer.blood: Blood port of tokenizer.js (same source, token mix and checksum): a
+// branchy lexer over a string's bytes, every character of it ASCII.
+namespace bench
+
+const BASE: str = "let alpha_12 = beta + 12345; if (alpha_12 >= 99) { total = total + alpha_12; }\n"
+const N_REPEAT: u64 = 512
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+fn make_source() -> str {
+    let s = ""
+    for _ in 0..N_REPEAT { s.push(BASE) }
+    s
+}
+
+@inline
+fn is_alpha(c: u8) -> bool { c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_' }
+
+fn scan(src: [u8]) -> u32 {
+    let h = FNV
+    let number: u32 = 0
+    let in_number = false
+    let in_ident = false
+    let tokens: u32 = 0
+    for c in src {
+        if c >= '0' && c <= '9' {
+            number = number.wrapping_mul(10).wrapping_add((c - '0').to_u32())
+            in_number = true
+        } else {
+            if in_number {
+                h = mix(h, number)
+                tokens += 1
+                number = 0
+                in_number = false
+            }
+            if is_alpha(c) {
+                if !in_ident {
+                    h = mix(h, c.to_u32())
+                    tokens += 1
+                }
+                in_ident = true
+            } else {
+                if c > ' ' {
+                    h = mix(h, c.to_u32())
+                    tokens += 1
+                }
+                in_ident = false
+            }
+        }
+    }
+    if in_number {
+        h = mix(h, number)
+        tokens += 1
+    }
+    mix(h, tokens)
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let text = make_source()
+        let src: [u8] = text
+        let n = src.len()
+        let cs: u32 = 0
+        for i in 0..N_WARMUP { cs = scan(src[..n - (i & 7)]) }
+
+        let samples: Vec<u64> = []
+        for i in 0..N_RUNS {
+            let t0 = std.sys.Clock.now()
+            cs = scan(src[..n - (i & 7)])
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), cs, n, 5, N_RUNS)?
+    }
+}

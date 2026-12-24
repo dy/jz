@@ -1,0 +1,80 @@
+// biquad.blood: Blood port of biquad.js (same input, coefficients and checksum): a
+// cascade of eight direct-form-1 biquads, the state and coefficients in flat f64 vectors.
+namespace bench
+
+const N_SAMPLES: u64 = 480000 // 10 s at 48 kHz mono
+const N_STAGES: u64 = 8
+const N_RUNS: u64 = 21
+const N_WARMUP: u64 = 5
+
+fn make_input(n: u64) -> Vec<f64> {
+    let s: u32 = 0x1234abcd
+    let out = Vec.with_capacity<f64>(n)
+    for _ in 0..n {
+        s = xorshift(s)
+        out.push(s.to_f64() / 4294967296.0 * 2.0 - 1.0)
+    }
+    out
+}
+
+// [b0, b1, b2, a1, a2] a stage, varied so that no stage folds into another.
+fn make_coeffs(n: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(n * 5)
+    for stage in 0..n {
+        let i = stage.to_f64()
+        out.push(0.10 + i * 0.001)
+        out.push(0.20 - i * 0.0005)
+        out.push(0.10)
+        out.push(-1.50 + i * 0.01)
+        out.push(0.60 - i * 0.005)
+    }
+    out
+}
+
+fn process_cascade(x: [f64], coeffs: [f64], mut state: [f64], n_stages: u64, mut out: [f64]) {
+    for i in 0..x.len() {
+        let v = x[i]
+        for s in 0..n_stages {
+            let c = s * 5
+            let sb = s * 4
+            let b0 = coeffs[c]
+            let b1 = coeffs[c + 1]
+            let b2 = coeffs[c + 2]
+            let a1 = coeffs[c + 3]
+            let a2 = coeffs[c + 4]
+            let x1 = state[sb]
+            let x2 = state[sb + 1]
+            let y1 = state[sb + 2]
+            let y2 = state[sb + 3]
+            let y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            state[sb] = v
+            state[sb + 1] = x1
+            state[sb + 2] = y
+            state[sb + 3] = y1
+            v = y
+        }
+        out[i] = v
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let x = make_input(N_SAMPLES)
+        let coeffs = make_coeffs(N_STAGES)
+        let state: Vec<f64> = Vec.filled(N_STAGES * 4, 0.0)
+        let out: Vec<f64> = Vec.filled(N_SAMPLES, 0.0)
+        for _ in 0..N_WARMUP {
+            for x in mut state { x = 0.0 }
+            process_cascade(x, coeffs, mut state, N_STAGES, mut out)
+        }
+
+        let samples: Vec<u64> = []
+        for _ in 0..N_RUNS {
+            for x in mut state { x = 0.0 }
+            let t0 = std.sys.Clock.now()
+            process_cascade(x, coeffs, mut state, N_STAGES, mut out)
+            samples.push(std.sys.Clock.now() - t0)
+        }
+        print_result(median_us(mut samples), checksum_f64(out), N_SAMPLES, N_STAGES, N_RUNS)?
+    }
+}
