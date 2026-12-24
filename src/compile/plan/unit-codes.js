@@ -33,7 +33,7 @@
  * @module compile/plan/unit-codes
  */
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, cloneNode, some, walkAst } from '../../ast.js'
+import { T, MUTATE_OPS, cloneNode, some, walkAst, callNode } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { includeModule } from '../../autoload.js'
 import { K, NUMBER, isNullable, tagOf } from '../../summary/kind.js'
@@ -84,10 +84,10 @@ const walkStrings = (body, isString, codes) => {
     // (nothing else reads the array or its counter)
     if (names(d[1], A) || names(d[1], I)) return
     for (let k = 2; k < inner.length; k++) if (names(inner[k], A) || names(inner[k], I)) return
-    const C = `${T}ucp${freshId(ctx)}`, L = `${T}ucl${freshId(ctx)}`, unit = (at) => ['()', ['.', A, 'charCodeAt'], at]
+    const C = `${T}ucp${freshId(ctx)}`, L = `${T}ucl${freshId(ctx)}`, unit = (at) => callNode(['.', A, 'charCodeAt'], at)
     n[1] = ['let', ['=', A, S], ['=', C, lit(0)], ['=', L, lit(0)], i]
     n[2] = ['<', I, len]
-    d[2] = ['()', FROM_POINT, C]
+    d[2] = callNode(FROM_POINT, C)
     inner.splice(1, 0,
       ['if', ['>', C, lit(0xFFFF)], [';', ['=', C, lit(0)], ['continue']]],
       ['=', C, unit(I)],
@@ -233,10 +233,10 @@ const unitCodesIn = (body, view, frame) => {
 
   /** The code of the unit of `recv` at `idx`: NaN where there is none. */
   const unitAt = (recv, idx) => {
-    const how = unitIndex(recv, idx), at = (i) => ['()', ['.', rw(recv, VALUE), 'charCodeAt'], i]
+    const how = unitIndex(recv, idx), at = (i) => callNode(['.', rw(recv, VALUE), 'charCodeAt'], i)
     if (how === 1) return at(rw(idx, VALUE))
     usesMath = true
-    const whole = (i, again) => ['===', i, ['()', 'math.trunc', again]]
+    const whole = (i, again) => ['===', i, callNode('math.trunc', again)]
     if (how === 2) return ['?:', whole(cloneNode(idx), cloneNode(idx)), at(cloneNode(idx)), ['nan']]
     // (an index of any shape runs once, into a name)
     const t = temp()
@@ -296,7 +296,7 @@ const unitCodesIn = (body, view, frame) => {
     const f = n[1]
     if (!Array.isArray(f) || f[0] !== '.' || (f[2] !== 'charCodeAt' && f[2] !== 'codePointAt')) return null
     if (n.length > 3 || (n.length === 3 && n[2] != null && !(intLit(n[2]) && n[2][1] === 0))) return null
-    const cold = (c) => ['()', ['.', ['?:', ['===', c, lit(-1)], ['str', ''], [, undefined]], f[2]], lit(0)]
+    const cold = (c) => callNode(['.', ['?:', ['===', c, lit(-1)], ['str', ''], [, undefined]], f[2]], lit(0))
     if (typeof f[1] !== 'string') {
       if (!canHold || !Array.isArray(f[1]) || f[1][0] !== '[]' || !valueCode(f[1])) return null
       const t = temp()

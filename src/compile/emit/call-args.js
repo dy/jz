@@ -5,7 +5,7 @@
  */
 
 import { callWithArgs } from '../../ir.js'
-import { T, commaList } from '../../ast.js'
+import { T, commaList, callNode } from '../../ast.js'
 import { includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForStringOnly } from '../../autoload.js'
 import { PTR, ctx, emitArity, inc, setLinkDemand } from '../../ctx.js'
 import { unbounded } from '../../summary/contract.js'
@@ -202,7 +202,7 @@ function stageSpreadSource(expr, ranges = false) {
   ctx.func.locals.set(lenLocal, 'i32')
   const n = multiCount(expr)
   if (!n) ctx.module.include('collection')
-  const srcExpr = !n ? ['()', '__iter_arr', expr] : expr
+  const srcExpr = !n ? callNode('__iter_arr', expr) : expr
   const val = n ? undefined : valTypeOf(srcExpr)
   const srcI64 = () => ['i64.reinterpret_f64', ['local.get', `$${local}`]]
   const lenIR = val === VAL.STRING

@@ -34,7 +34,7 @@ import { registerPowTranscend } from './math/pow-transcend.js'
 import { powFold, powLog } from '../src/prepare/math-kernel.js'
 import { ASIN_PIO2_HI, ASIN_PIO2_LO, ASIN_PIO4_HI, ASIN_PI, ASIN_P, ASIN_Q, PI, HALF_PI, PIO2_CW, INV_PIO2, ROUND_MAGIC, CW_LIMIT, RED_FIRST, RED_SECOND, PIO2_C63, TWO_OVER_PI_HEX, SINCOS_TAB, ATAN_C, EXPM1_C, LOG_C, EXP2_TAB_HEX, EXP2_Q, EXP_Q, EXP_L1, EXP_L2, POW_LOG_TAB_HEX, POW_LOG_A, POW_LN2HI, POW_LN2LO, polyTree, fifthFold } from './math/trig-tables.js'
 import { hexBytes } from '../src/static-data.js'
-import { nodeEqual } from '../src/ast.js'
+import { nodeEqual, callNode } from '../src/ast.js'
 import { registerMathSimd } from './math/simd.js'
 import { registerSumPrecise } from './math/sum-precise.js'
 import { registerMathRandom } from './math/random.js'
@@ -180,7 +180,7 @@ export default (ctx) => {
   // a dividend that is no negative, the rounded float quotient otherwise.
   const wordExpr = x => exprType(x, ctx.func.locals) === 'i32' && !isUnsignedI32Expr(x, ctx.func.locals)
   const wordRounding = (name, a) => {
-    const rq = roundedQuotient(['()', name, a], wordExpr)
+    const rq = roundedQuotient(callNode(name, a), wordExpr)
     if (!rq) return null
     const { op, x, d, nonNegative } = rq, k = Math.log2(d), vx = emit(x)
     // (an integral word exprType names, emitted as a float: its exact word)

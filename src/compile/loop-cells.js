@@ -60,7 +60,7 @@
  */
 import { ctx } from '../ctx.js'
 import { includeModule } from '../autoload.js'
-import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T, blockList } from '../ast.js'
+import { walkAst, collectAllBoundNames, some, MUTATE_OPS, T, blockList, callNode } from '../ast.js'
 import { freshId } from '../ir.js'
 import { TYPED_ELEM_CODE } from '../../layout.js'
 import { typedStorageNameCtor } from '../typed-context.js'
@@ -85,7 +85,7 @@ const num = (v) => [null, v]
 // two a carried element leaves out; a Uint32 fills no word.
 // (a single float's rounding is `Math.fround`, which a program that names no `Math` has not brought in)
 const HELD = { 0: CONVERT[0], 1: CONVERT[1], 2: CONVERT[2], 3: e => ['&', e, num(65535)], 4: CONVERT[4],
-  6: e => { includeModule('math'); return ['()', 'math.fround', e] }, 7: CONVERT[7] }
+  6: e => { includeModule('math'); return callNode('math.fround', e) }, 7: CONVERT[7] }
 const NOT_HELD = /^(?:Big|Float16|Uint8Clamped)/
 // The integers an integer element holds, by its code.
 const RANGE = { 0: [-128, 127], 1: [0, 255], 2: [-32768, 32767], 3: [0, 65535], 4: [-2147483648, 2147483647] }

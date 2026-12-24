@@ -9,6 +9,7 @@ import { dictCapacity } from '../static.js'
 import { typed, asF64, asI32, temp, tempI32, isLiteralStr } from '../ir.js'
 import { emit, storedValue } from '../bridge.js'
 import { provenTable, keyForm } from '../../module/collection/forms.js'
+import { callNode } from '../ast.js'
 
 const same = (a, b) => a === b ||
   (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i])))
@@ -57,7 +58,7 @@ export function trySlotUpdate(arr, idx, val, map = false) {
   if (map) {
     if (typeof idx !== 'string' && !(Array.isArray(idx) && (idx[0] == null || idx[0] === 'str'))) return null
   } else if (!keyStr && (!keyUnknown || !primitive(idx))) return null
-  const readNode = map ? ['()', ['.', arr, 'get'], idx] : ['[]', arr, idx]
+  const readNode = map ? callNode(['.', arr, 'get'], idx) : ['[]', arr, idx]
   if (countReads(val, readNode) <= 0) return null
   const subst = (n) => !Array.isArray(n) ? n
     : same(n, readNode) ? oldT

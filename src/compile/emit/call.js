@@ -9,7 +9,7 @@ import { storedValue } from '../../bridge.js'
 import { primitiveKind } from '../../evaluation-effects.js'
 import { encodePtrHi, i64Hex } from '../../../layout.js'
 import {
-  PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, hasOptionalChain, isReassigned, walkAst,
+  PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, T, classifyParam, commaList, extractParams, hasOptionalChain, isReassigned, walkAst, callNode,
 } from '../../ast.js'
 import { LAYOUT, OPTF, PTR, ctx, err, inc, emitArity } from '../../ctx.js'
 import {
@@ -296,10 +296,7 @@ function emitDirectFunctionCall(callee, parsed, callArgs) {
     return emitSpeculativeCall(callee, spec, parsed.normal, func)
   // Missing arguments are padded; excess arguments retain their effects.
   // Multi-value return: materialize as heap array (caller expects single pointer).
-  // Reuse the canonical comma-wrapped arg slot — materializeMulti re-reads args
-  // via commaList(node[2]); a spread-form `[…, ...parsed.normal]` would drop every
-  // argument past the first.
-  if (func?.sig.results.length > 1) return materializeMulti(['()', callee, callArgs])
+  if (func?.sig.results.length > 1) return materializeMulti(callNode(callee, ...commaList(callArgs)))
   const args = func ? emitCallArgs(parsed.normal, func.sig.params, func)
                     : parsed.normal.map(a => coerceArg(argIR(a), undefined, a))
   // attachSigMeta also handles the unsigned-uint32 flag (every tail was `>>>`),

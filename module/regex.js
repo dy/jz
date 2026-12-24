@@ -8,7 +8,7 @@
  */
 
 import { typed, asF64, asI64, UNDEF_NAN, NULL_NAN, TRUE_IR, FALSE_IR, mkPtrIR, allocPtr, temp, tempI32, toStrI64, MAX_CLOSURE_ARITY } from '../src/ir.js'
-import { walkAst } from '../src/ast.js'
+import { walkAst, callNode } from '../src/ast.js'
 import { emit, deps } from '../src/bridge.js'
 import { ctx, err, inc, PTR, LAYOUT, registerGetter, declGlobal, registerResetHook } from '../src/ctx.js'
 import { valTypeOf } from '../src/kind.js'
@@ -1253,7 +1253,7 @@ export default (ctx) => {
       inc(`__regex_search_from_${id}`)
       return typed(['block', ['result', 'f64'],
         ...(r ? [['local.set', `$${r}`, asF64(emit(obj))]] : []),
-        ['local.set', `$${s}`, asF64(emit(['()', 'String', str ?? [, undefined]]))],
+        ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
         ['local.set', `$${mstart}`, ['local.set', `$${mend}`,
           ['call', `$__regex_search_from_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], lastIndexRead(recv)]]],
         ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${mstart}`], ['i32.const', 0]],
@@ -1262,7 +1262,7 @@ export default (ctx) => {
     }
     return typed(['block', ['result', 'f64'],
       ...(r ? [['local.set', `$${r}`, asF64(emit(obj))]] : []),
-      ['local.set', `$${s}`, asF64(emit(['()', 'String', str ?? [, undefined]]))],
+      ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
       ['drop', lastIndexRead(recv)],
       ['local.set', `$${mstart}`, ['local.set', `$${mend}`,
         ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],
@@ -1290,7 +1290,7 @@ export default (ctx) => {
       inc(`__regex_search_from_${id}`)
       return typed(['block', ['result', 'f64'],
         ...(r ? [['local.set', `$${r}`, asF64(emit(obj))]] : []),
-        ['local.set', `$${s}`, asF64(emit(['()', 'String', str ?? [, undefined]]))],
+        ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
         ['local.set', `$${ms}`, ['local.set', `$${me}`,
           ['call', `$__regex_search_from_${id}`,
             ['i64.reinterpret_f64', ['local.get', `$${s}`]],
@@ -1305,7 +1305,7 @@ export default (ctx) => {
     }
     return typed(['block', ['result', 'f64'],
       ...(r ? [['local.set', `$${r}`, asF64(emit(obj))]] : []),
-      ['local.set', `$${s}`, asF64(emit(['()', 'String', str ?? [, undefined]]))],
+      ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
       ['drop', lastIndexRead(recv)],
       ['local.set', `$${ms}`, ['local.set', `$${me}`,
         ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],

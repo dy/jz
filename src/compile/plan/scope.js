@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, hasOptionalChain } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, hasOptionalChain, argList, callNode, siteArgs } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut, runsImplicitly } from '../../evaluation-effects.js'
@@ -511,7 +511,7 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
     // `f.p(…)` and `f.p?.(…)` alike: the property holds a function for good
     if ((op === '()' || op === '?.()') && Array.isArray(node[1]) && node[1][0] === '.') {
       const d = decisionFor(holderOf(node[1][1], node[1][2]), node[1][2])
-      if (d?.direct) return withLoc(['()', d.direct, ...node.slice(2).map(a => rewrite(a))], node)
+      if (d?.direct) return withLoc(callNode(d.direct, ...siteArgs(node).map(a => rewrite(a))), node)
     }
     if (op === '.' || op === '?.') {
       const obj = holderOf(node[1], node[2]), d = decisionFor(obj, node[2])
@@ -603,7 +603,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
   let changed = false, allow = null
   const tested = new Set(), mine = new Set()   // the methods of tested calls, and the calls
   const loops = (name) => { let hit = false; walkAst(ctx.funcs.map?.get(name)?.body, { enter: n => { if (hit || n[0] === '=>') return false; if (n[0] === 'for' || n[0] === 'while' || n[0] === 'do') hit = true } }); return hit }
-  const call = (fn, recv, args) => { changed = true; return ['()', fn, args.length ? [',', recv, ...args] : recv] }
+  const call = (fn, recv, args) => { changed = true; return callNode(fn, recv, ...args) }
   // A name, or plain members of one: read twice, it is what one read answers.
   const path = (e, view) => typeof e === 'string' || Array.isArray(e) && e[0] === '.' && typeof e[2] === 'string' && !runsImplicitly(view, e) && path(e[1], view)
   // A step (prepare: `m = m ± 1`, an op of its own) reads and writes one reference: both sides are the
@@ -636,8 +636,8 @@ export const devirtClassCalls = (ast = null, facts = null) => {
       // stores of one call beside the loads of the next (optimize/numbering.js STORED),
       // and leaves the method for its class's dispatcher, a body no typed call binds;
       // a method of a loop is its loop's work, and keeps the call)
-      const fnt = ctx.transform.optimize?.inlineFns && !hasOptionalChain(out[1][1]) && view.classCallee(out[1][1], out[1][2], true)
-      if (fnt && !loops(fnt) && (!allow || allow.has(fnt))) { const c = call(fnt, ['()', '__present', out[1][1]], args); tested.add(fnt); mine.add(c); return c }
+      const fnt = ctx.transform.optimize?.inlineFns && view.classCallee(out[1][1], out[1][2], true)
+      if (fnt && !loops(fnt) && (!allow || allow.has(fnt))) { const c = call(fnt, callNode('__present', out[1][1]), args); tested.add(fnt); mine.add(c); return c }
     }
     else if (out[0] === '.' && typeof out[2] === 'string') {
       const fn = view.classCallee(out[1], out[2] + ACCESSOR_GET)
@@ -700,7 +700,7 @@ export const devirtHeldCalls = () => {
     changed = true
     const call = withLoc(['()', held, out[2]], n)
     // (a name that holds an object wherever it is read leaves nothing of the member read to do)
-    return there && typeof recv === 'string' ? call : [',', ['()', '__present', recv], call]
+    return there && typeof recv === 'string' ? call : [',', callNode('__present', recv), call]
   }
   for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = rewrite(f.body, ctx.summary.at(f.sig))
   return changed
@@ -1127,10 +1127,10 @@ export const resolveHeldMethods = (ast) => {
       // (a spread that holds the receiver, or `apply`'s list, is read where the call runs)
       if (spread(given[0]) || by === 'apply' && spread(given[1])) return out
       const args = by === 'apply' && given.length > 1 ? [given[0], ['...', given[1]]] : given
-      if (b.proto === 'Object' && b.method === 'toString' && args.length === 1) { includeForNamedCall('__object_toString'); changed = true; return ['()', '__object_toString', args[0]] }
-      if (b.proto === 'Object' && b.method === 'hasOwnProperty' && args.length === 2) { includeForGenericMethod('hasOwnProperty'); changed = true; return ['()', ['.', args[0], 'hasOwnProperty'], args[1]] }
-      if (b.proto !== undefined && b.proto !== 'Object' && args.length >= 1) { includeForGenericMethod(b.method); changed = true; return ['()', ['.', args[0], b.method], list(args.slice(1))] }
-      if (b.callee !== undefined && args.length >= 1) { includeForNamedCall(b.callee); changed = true; return ['()', calleeAst(b.callee), list(args.slice(1))] }
+      if (b.proto === 'Object' && b.method === 'toString' && args.length === 1) { includeForNamedCall('__object_toString'); changed = true; return callNode('__object_toString', args[0]) }
+      if (b.proto === 'Object' && b.method === 'hasOwnProperty' && args.length === 2) { includeForGenericMethod('hasOwnProperty'); changed = true; return callNode(['.', args[0], 'hasOwnProperty'], args[1]) }
+      if (b.proto !== undefined && b.proto !== 'Object' && args.length >= 1) { includeForGenericMethod(b.method); changed = true; return callNode(['.', args[0], b.method], ...args.slice(1)) }
+      if (b.callee !== undefined && args.length >= 1) { includeForNamedCall(b.callee); changed = true; return callNode(calleeAst(b.callee), ...args.slice(1)) }
       return out
     }
     // `name( …args )`: the function of the target

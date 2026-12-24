@@ -10,7 +10,8 @@ import { encodePtrHi, i64Hex, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } f
 import { enumKeys } from '../../../module/schema.js'
 import {
   T, MUTATE_OPS, constLiteralHoistable, hasLabeledContinueTo, hasOwnBreakOrContinue, hasOwnContinue, isConstLiteral, isReassigned, collectBareRefs, some, walkAst,
-isArrayIndexKey, RELATIONAL_OPS, nodeKey } from '../../ast.js'
+isArrayIndexKey, RELATIONAL_OPS, nodeKey, callNode,
+} from '../../ast.js'
 import { HEAP, LAYOUT, PTR, ctx, err, inc, getFactStore } from '../../ctx.js'
 import {
   asF64, asI32, freshId, isBoundName, isGlobal, isLit, isNullish, litVal, ptrOffsetIR, readVar, temp, tempI32, tempI64, truthyIR, typed, undefExpr,
@@ -492,7 +493,7 @@ function unrollForIn(init, cond, step, body) {
   // An open layout's tail: the pooled loop over the keys added at run time,
   // inside the copies' break block so a `break` in a copy leaves it too.
   const tail = open
-    ? emitVoid(['for', ['let', ['=', ksVar, ['()', '__keys_dyn', recv]], ...init.slice(at + 1)], cond, step, body])
+    ? emitVoid(['for', ['let', ['=', ksVar, callNode('__keys_dyn', recv)], ...init.slice(at + 1)], cond, step, body])
     : []
   if (hasOwnBreakOrContinue(realBody)) out.push(['block', brk, ...copies, ...tail])
   else { for (const copy of copies) out.push(...copy.slice(2)); out.push(...tail) }

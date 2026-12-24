@@ -14,6 +14,7 @@ import { ctx } from '../../ctx.js'
 import { createFunction } from '../../function.js'
 import { memberUses } from '../../member-uses.js'
 import { defineOwnMethodOps } from './own-method.js'
+import { callNode } from '../../ast.js'
 
 /** `(value, key) → value`, the boxed ABI: `key` the property name or array index. */
 export const TO_JSON = '__jz_tojson'
@@ -28,7 +29,7 @@ export function synthesizeToJSON() {
   if (!ctx.module.demanded.has('json') || ctx.funcs.list.some(f => f.name === TO_JSON)) return
   const { defined, written } = memberUses(), own = defined.has('toJSON') || written.has('toJSON'), classed = holders()
   if (!own && !classed.length) return
-  const key = ['()', 'String', K]
+  const key = callNode('String', K)
   let inherited = ['return', V]
   for (const e of [...classed].reverse())
     inherited = ['if', ['instanceof', V, e.brand], ['return', ['()', e.methods.get('toJSON'), [',', V, key]]], inherited]

@@ -9,7 +9,7 @@
 
 import { ctx } from '../../ctx.js'
 import { withCurrentFunction, withTypedElems } from '../flow-state.js'
-import { isBlockBody, alwaysReturns, hasBareReturn, returnExprs, walkAst, isReassigned } from '../../ast.js'
+import { isBlockBody, alwaysReturns, hasBareReturn, returnExprs, walkAst, isReassigned, callNode, siteArgs } from '../../ast.js'
 import { analyzeBody, analyzeValueFacts, reanalyzeBody, clearBodyFacts } from '../analyze.js'
 import { exprType, typedStaticLen } from '../../type.js'
 import { ctorFromElemAux, TYPED_ELEM_ANY_VIEW_FLAG } from '../../../layout.js'
@@ -374,7 +374,7 @@ function typedLenOfReturns(func, exprs, intConsts) {
       if ((n[0] === 'const' || n[0] === 'let') && n.length === 2 && Array.isArray(n[1]) && n[1][0] === '=' && n[1][1] === e) { decls++; init = n[1][2] }
     } })
     if (decls !== 1 || !Array.isArray(init) || init[0] !== '()' || typeof init[1] !== 'string' || !init[1].startsWith('new.')) return null
-    const len = typedStaticLen(['()', init[1], subst(init[2])])
+    const len = typedStaticLen(callNode(init[1], ...siteArgs(init).map(subst)))
     if (len == null || (L != null && L !== len)) return null
     L = len
   }

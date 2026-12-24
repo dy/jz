@@ -41,7 +41,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { T, MUTATE_OPS, numberGuard, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, argList } from '../../ast.js'
+import { T, MUTATE_OPS, numberGuard, some, walkAst, stmtList, cloneNode, noted, extractParams, collectParamName, collectParamNames, nodeEqual, callNode } from '../../ast.js'
 import { frameNode, frameRoots } from '../../function.js'
 import { closureCensus } from '../loop-model.js'
 import { freshId } from '../../ir.js'
@@ -63,7 +63,6 @@ const intOf = (n) => isInt(n) ? n[1] : typeof n === 'string' && ctx.scope.constI
 const fresh = (tag) => `${T}${tag}${freshId(ctx)}`
 const add = (a, k) => k === 0 ? a : ['+', a, lit(k)]
 const scale = (k, e) => k === 1 ? e : ['*', lit(k), e]
-const call = (fn, ...args) => ['()', fn, argList(args)]
 /** `out` carrying what `node` carries beside its elements (positions, marks). */
 const like = (node, out) => { for (const key in node) if (!(key in out)) out[key] = node[key]; return out }
 
@@ -285,8 +284,8 @@ function unitWalk(node, at) {
   else { const r = roundSteps(body, x, 0, !!exit); if (!r || Math.max(r[0], r[1]) > 1) return null }
   const ways = typeof by === 'string' ? [1, -1] : [by]
   // under the test the cursor and the end are integers, Numbers by the first conjuncts
-  const ints = isInt(entry) ? [] : [numberGuard(entry), ['===', entry, call('math.floor', entry)]]
-  if (!isInt(e)) ints.push(numberGuard(e), ['===', e, call('math.floor', e)])
+  const ints = isInt(entry) ? [] : [numberGuard(entry), ['===', entry, callNode('math.floor', entry)]]
+  if (!isInt(e)) ints.push(numberGuard(e), ['===', e, callNode('math.floor', e)])
   includeModule('math')
   const copy = (k) => {
     // the copy's own declarations, fresh; the step a literal, written downward as a subtraction
@@ -507,8 +506,8 @@ function canonicalize(node, parent, idx, live, captured, view) {
     const at = (n) => ['+', cloneNode(from), scale(s, n)]
     const cmp = incl ? '<=' : '<'
     pre.push(['let', ['=', trips, incl
-      ? ['+', call('math.floor', s === 1 ? span : ['/', span, lit(s)]), lit(1)]
-      : call('math.ceil', s === 1 ? span : ['/', span, lit(s)])]])
+      ? ['+', callNode('math.floor', s === 1 ? span : ['/', span, lit(s)]), lit(1)]
+      : callNode('math.ceil', s === 1 ? span : ['/', span, lit(s)])]])
     pre.push(['if', [cmp, at(trips), cloneNode(bound)], ['=', trips, ['+', trips, lit(1)]]])
     pre.push(['if', ['&&', ['>', trips, lit(0)], ['!', [cmp, at(['-', trips, lit(1)]), cloneNode(bound)]]], ['=', trips, ['-', trips, lit(1)]]])
     pre.push(['if', ['!', ['>', trips, lit(0)]], ['=', trips, lit(0)]])
@@ -537,7 +536,7 @@ function canonicalize(node, parent, idx, live, captured, view) {
     const count = fresh('cln')
     // under the test the start is an integer and the trips fit a counter
     const tests = [['<=', trips, lit(Math.floor(MAX / M))], ['<=', cloneNode(bound), lit(MAX)]]
-    if (computed) tests.unshift(['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(MAX)],
+    if (computed) tests.unshift(['===', v, callNode('math.floor', v)], ['<=', callNode('math.abs', v), lit(MAX)],
       ['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]])
     // Index use does not make the stored cursor an int32. Preserve fractional,
     // unsigned and signed-zero entries, and every update through the landing.
@@ -706,7 +705,7 @@ function wordStart(node, parent, idx, live, captured, view, numberOf) {
   // (a step below a Number is no minus zero)
   if (!wordly && !entered) {
     includeModule('math')
-    tests.push(['===', v, call('math.floor', v)], ['<=', call('math.abs', v), lit(WORD_MAX)], ...(stepped ? [] : [['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]]))
+    tests.push(['===', v, callNode('math.floor', v)], ['<=', callNode('math.abs', v), lit(WORD_MAX)], ...(stepped ? [] : [['||', ['!==', v, lit(0)], ['>', ['/', lit(1), v], lit(0)]]]))
   }
   // the bound as a word: itself where it is one by name or by value, its `| 0` where that is what it holds
   const kb = K != null || bWord && typeof B === 'string' ? B : fresh('clb')

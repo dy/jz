@@ -27,7 +27,7 @@
  */
 import { ctx, inc, PTR } from '../../ctx.js'
 import { createFunction } from '../../function.js'
-import { ACCESSOR_GET, ACCESSOR_SET } from '../../ast.js'
+import { ACCESSOR_GET, ACCESSOR_SET, callNode } from '../../ast.js'
 import { typed, asF64, asI64, ptrTypeEq, boxedPtrTypeEq, isNullish, UNDEF_NAN, TOMB_NAN, TO_PRIMITIVE } from '../../ir.js'
 import { emit } from '../../bridge.js'
 import { errorCodeLiteral, ERR } from '../../../err-codes.js'
@@ -110,7 +110,7 @@ export function synthesizeToPrimitive() {
     ctx.core.emit.__tp_isregex = r => { inc('__is_regexp'); return typed(['call', '$__is_regexp', asI64(emit(r))], 'i32') }
     ctx.core.emit.__tp_regex_string = r => { inc('__regex_string'); return typed(['f64.reinterpret_i64', ['call', '$__regex_string', asI64(emit(r))]], 'f64') }
   }
-  const call = (fn, arg) => ['()', fn, arg]
+  const call = (fn, arg) => callNode(fn, arg)
   const block = (...stmts) => ['{}', [';', ...stmts]]
   const accept = (value) => block(['=', V, value], ['if', ['__isprim', V], ['return', V]])
   const step = (prop) => {

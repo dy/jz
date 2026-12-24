@@ -25,7 +25,7 @@ import print from 'watr/print'
 import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, isBoundName, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
 import { emit, emitReference, storedValue, deps, general, wat } from '../src/bridge.js'
 import { valTypeOf, shapeOf } from '../src/kind.js'
-import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey } from '../src/ast.js'
+import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
 import { copyReceiverFacts, isPresentArrayElement, typeofKind, typeofOperand } from '../src/compile/emit/shared.js'
@@ -3323,7 +3323,7 @@ export default (ctx) => {
     const ptVt = summaryTagOf(receiverKind) === K.CLOSURE ? VAL.CLOSURE : ptRep ? ptRep.val : valTypeOf(obj)
     const methodReader = ctx.funcs.builtinMethodReaders?.get(prop)
     if (methodReader?.active && (ptVt == null || ptVt === VAL.MAP || ptVt === VAL.SET))
-      return emit(['()', methodReader.name, obj])
+      return emit(callNode(methodReader.name, obj))
     if (ptVt) {
       const tpKey = `.${ptVt}:${prop}`
       const tpEmitter = ctx.core.emit[tpKey]
@@ -3472,7 +3472,7 @@ export default (ctx) => {
       return emit(['.', t, prop])
     const methodReader = ctx.funcs.builtinMethodReaders?.get(prop)
     if (methodReader?.active && (vt == null || vt === VAL.MAP || vt === VAL.SET))
-      return emit(['()', methodReader.name, t])
+      return emit(callNode(methodReader.name, t))
     // A class's method read as a value is the plain read's (dotRead, class-dispatch.js
     // classMethodValue): the hoisted temp under the receiver's facts, as `?.[]` reads.
     if (!raw && obj !== t && classHasMember(prop)) {

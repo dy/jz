@@ -18,7 +18,7 @@ import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { memberUses } from '../../member-uses.js'
-import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, argList, isAccessorSlot } from '../../ast.js'
+import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, isAccessorSlot, callNode } from '../../ast.js'
 import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
@@ -202,8 +202,6 @@ function closedArms(known, fns, build, held, obj) {
   return raw ? rawBigInt(out) : out
 }
 
-const withReceiver = (recv, args) => args.length === 0 ? recv : [',', recv, ...args]
-
 /** The class function's result in the representation the access `node` has
  *  to its readers: a BOOL result stays the raw 0/1 only where the reader's
  *  own valTypeOf proves the access BOOL (a receiver of one named class);
@@ -228,21 +226,21 @@ const viaDispatcher = (node, call) => {
 /** `obj.method(args)` through the class's function; `rest(recv)` dispatches any other receiver. */
 export function classMethodCall(obj, method, args, rest) {
   if (!classes()) return undefined
-  const node = ['()', ['.', obj, method], argList(args)]
+  const node = callNode(['.', obj, method], ...args)
   // an own property is called as the closure it holds, a spread through the ordinary path
   const own = ctx.closure.call && !args.some(a => Array.isArray(a) && a[0] === '...')
     ? (v, recv) => ctx.closure.call(local(v), args, false, true, local(recv)) : (v, recv) => rest(recv)
   // (a class whose `method` is a getter is called through what the getter answers: the dispatcher's arm)
   const r = dispatch(obj, method, e => e.methods.get(method) ?? (e.methods.has(method + ACCESSOR_GET) ? VIA : null),
-    (fn, recv) => carried(node, ['()', fn, withReceiver(recv, args)]), rest, dispatcherName(method, 'call'), undefined, own)
-  return typeof r === 'string' ? viaDispatcher(node, ['()', r, withReceiver(obj, args)]) : r
+    (fn, recv) => carried(node, callNode(fn, recv, ...args)), rest, dispatcherName(method, 'call'), undefined, own)
+  return typeof r === 'string' ? viaDispatcher(node, callNode(r, obj, ...args)) : r
 }
 
 /** `obj.method` read as a value: the method bound to the receiver. */
 export function classMethodValue(obj, method, rest) {
   if (!classes() || isAccessorSlot(method) || !classesWith(method).length) return undefined
-  const r = dispatch(obj, method, e => e.methods.has(method) ? e.methods.get(method) + BIND : null, (fn, recv) => emit(['()', fn, recv]), rest, dispatcherName(method, 'read'), undefined, local)
-  return typeof r === 'string' ? emit(['()', r, obj]) : r
+  const r = dispatch(obj, method, e => e.methods.has(method) ? e.methods.get(method) + BIND : null, (fn, recv) => emit(callNode(fn, recv)), rest, dispatcherName(method, 'read'), undefined, local)
+  return typeof r === 'string' ? emit(callNode(r, obj)) : r
 }
 
 /** `obj.prop` through the class's getter `prop__get`, or `obj.prop = v` through
@@ -253,8 +251,8 @@ export function classAccessor(obj, slot, args, rest, held) {
   const node = args.length ? ['=', ['.', obj, prop], args[0]] : ['.', obj, prop]
   // (what an accessor answers is a member's value, a BigInt tagged as any slot's: representation-plan memberStorageRep)
   const answer = (call) => valTypeOf(call) === VAL.BIGINT ? storedValue(call) : carried(node, call)
-  const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => answer(['()', fn, withReceiver(recv, args)]), rest, dispatcherName(slot, 'call'), held)
-  return typeof r === 'string' ? emit(['()', r, withReceiver(held ?? obj, args)]) : r
+  const r = dispatch(obj, prop, e => e.methods.get(slot) ?? null, (fn, recv) => answer(callNode(fn, recv, ...args)), rest, dispatcherName(slot, 'call'), held)
+  return typeof r === 'string' ? emit(callNode(r, held ?? obj, ...args)) : r
 }
 
 /** `'name' in o` for a class member `name` (a method or an accessor): true of
@@ -453,10 +451,10 @@ export function synthesizeClassDispatchers() {
   const keys = new Set()
   for (const e of entries) for (const k of e.methods.keys()) keys.add(k)
   const R = CLASS_T + 'r', A = (i) => CLASS_T + 'a' + i
-  const argList = (n) => n === 0 ? null : n === 1 ? A(0) : [',', ...Array.from({ length: n }, (_, i) => A(i))]
+  const params = (n) => Array.from({ length: n }, (_, i) => A(i))
   // a receiver of no class calls what it holds through the closure ABI: more
   // arguments than it carries inline go as the array a spread builds
-  const closureArgs = (n) => n > MAX_CLOSURE_ARITY ? ['...', ['[', ...Array.from({ length: n }, (_, i) => A(i))]] : argList(n)
+  const closureArgs = (n) => n > MAX_CLOSURE_ARITY ? [['...', ['[', ...params(n)]]] : params(n)
   defineOwnProbe()
   // `arm(e)`: the access through class e's member, null where e has none
   const define = (name, arity, arm, fallback, prop) => {
@@ -484,19 +482,17 @@ export function synthesizeClassDispatchers() {
       }
       stmts = [...(chain ? [chain] : []), ['return', fallback]]
     }
-    const params = [{ name: R, type: 'f64' }, ...Array.from({ length: arity }, (_, i) => ({ name: A(i), type: 'f64' }))]
     const body = ['{}', [';', ...stmts]]
-    const func = createFunction(name, body, { params, results: ['f64'], dispatcher: true })
+    const func = createFunction(name, body, { params: [R, ...params(arity)].map(name => ({ name, type: 'f64' })), results: ['f64'], dispatcher: true })
     ctx.funcs.list.push(func); byName.set(name, func)
   }
-  const withR = (n) => n === 0 ? R : [',', R, ...Array.from({ length: n }, (_, i) => A(i))]
   // A read of a name is a class's getter or its method bound, whichever the
   // class has (its own descriptor replaces an inherited one, jzify/classes.js):
   // one dispatcher of a read answers both, so a receiver of a class with the
   // method reads it where a class elsewhere has a getter of the name, and one
   // of a class with the getter where another has the method.
-  const readOf = (prop) => (e) => e.methods.has(prop + ACCESSOR_GET) ? ['()', e.methods.get(prop + ACCESSOR_GET), R]
-    : e.methods.has(prop) ? ['()', e.methods.get(prop) + BIND, R] : null
+  const readOf = (prop) => (e) => e.methods.has(prop + ACCESSOR_GET) ? callNode(e.methods.get(prop + ACCESSOR_GET), R)
+    : e.methods.has(prop) ? callNode(e.methods.get(prop) + BIND, R) : null
   const of = (key, call) => (e) => e.methods.has(key) ? call(e.methods.get(key)) : null
   // A call of a name is a class's method, or what its getter answers called on the receiver: one
   // dispatcher of the call answers both, whether or not any class has the method (a name every
@@ -504,9 +500,9 @@ export function synthesizeClassDispatchers() {
   const callOf = (key) => {
     // every argument a call writes out: a receiver of no class takes them all
     const arity = Math.max(0, passed.get(key) ?? 0, ...entries.map(e => { const f = byName.get(e.methods.get(key)); return f ? f.sig.params.length - 1 : 0 }))
-    define(dispatcherName(key, 'call'), arity, (e) => e.methods.has(key) ? ['()', e.methods.get(key), withR(arity)]
-      : e.methods.has(key + ACCESSOR_GET) ? ['()', ['.', ['()', e.methods.get(key + ACCESSOR_GET), R], 'call'], withR(arity)] : null,
-      ['()', ['.', R, key], closureArgs(arity)], key)
+    define(dispatcherName(key, 'call'), arity, (e) => e.methods.has(key) ? callNode(e.methods.get(key), R, ...params(arity))
+      : e.methods.has(key + ACCESSOR_GET) ? callNode(['.', callNode(e.methods.get(key + ACCESSOR_GET), R), 'call'], R, ...params(arity)) : null,
+      callNode(['.', R, key], ...closureArgs(arity)), key)
   }
   for (const key of keys) {
     const isGet = key.endsWith(ACCESSOR_GET), isSet = key.endsWith(ACCESSOR_SET)
@@ -516,7 +512,7 @@ export function synthesizeClassDispatchers() {
       if (called.has(prop)) callOf(prop)
       continue
     }
-    if (isSet) { if (written.has(prop)) define(dispatcherName(key, 'call'), 1, of(key, fn => ['()', fn, withR(1)]), ['=', ['.', R, prop], A(0)], prop); continue }
+    if (isSet) { if (written.has(prop)) define(dispatcherName(key, 'call'), 1, of(key, fn => callNode(fn, R, A(0))), ['=', ['.', R, prop], A(0)], prop); continue }
     if (called.has(key)) callOf(key)
     if (read.has(key)) define(dispatcherName(key, 'read'), 0, readOf(key), ['.', R, key], key)
   }
@@ -585,7 +581,7 @@ export function synthesizeClassExports() {
       if (key.endsWith(ACCESSOR_GET)) { const prop = key.slice(0, -ACCESSOR_GET.length); if (prop[0] !== '#') define(entry.members, prop, 'g', [R], null, guarded(['.', R, prop])); continue }
       if (key.endsWith(ACCESSOR_SET)) { const prop = key.slice(0, -ACCESSOR_SET.length); if (prop[0] !== '#') define(entry.members, prop, 's', [R, A(0)], null, guarded(['=', ['.', R, prop], A(0)])); continue }
       const p = paramsOf(fn, 1)
-      define(entry.members, key, 'm', [R, ...p.names], p.rest, guarded(['()', ['.', R, key], argsOf(p)]))
+      define(entry.members, key, 'm', [R, ...p.names], p.rest, guarded(callNode(['.', R, key], ...argsOf(p))))
     }
     // a field reads (V) and writes (W) on the class, a getter (G) and a setter (S) run the class's own
     if (pub != null) for (const [key, kind] of e.statics ?? []) {
@@ -594,10 +590,10 @@ export function synthesizeClassExports() {
         define(entry.statics, key, 'V', [], null, ['return', ['.', e.factory, key]])
         define(entry.statics, key, 'W', [A(0)], null, ['=', ['.', e.factory, key], A(0)])
       } else if (kind === 'get') define(entry.statics, key, 'G', [], null, ['return', ['()', ['.', e.factory, key + ACCESSOR_GET], null]])
-      else if (kind === 'set') define(entry.statics, key, 'S', [A(0)], null, ['()', ['.', e.factory, key + ACCESSOR_SET], A(0)])
+      else if (kind === 'set') define(entry.statics, key, 'S', [A(0)], null, callNode(['.', e.factory, key + ACCESSOR_SET], A(0)))
       else {
         const p = paramsOf(e.factory + '$' + key, 0)
-        define(entry.statics, key, 'M', p.names, p.rest, ['return', ['()', ['.', e.factory, key], argsOf(p)]])
+        define(entry.statics, key, 'M', p.names, p.rest, ['return', callNode(['.', e.factory, key], ...argsOf(p))])
       }
     }
     hosted.push(entry)

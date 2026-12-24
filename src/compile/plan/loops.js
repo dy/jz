@@ -8,7 +8,7 @@
  */
 
 import { ctx } from '../../ctx.js'
-import { T, some, isReassigned, walkAst, MUTATE_OPS } from '../../ast.js'
+import { T, some, isReassigned, walkAst, MUTATE_OPS, callNode } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { constIntExpr, affineIn } from '../../static.js'
 import { containsDeclOf, cloneWithSubst, isUnitIncrement } from '../../type.js'
@@ -134,7 +134,7 @@ const trySplitFor = (node, parent, idx, view, moved) => {
   const M = `${T}ccm${freshId(ctx)}`, E = `${T}cce${freshId(ctx)}`
   node[1] = ['let', ['=', M, ['=', E, ['()', 'math.min', [',', B, ['.', recv, 'length']]]]], iDecl]
   node[2] = ['<', i, M]
-  const tailFor = ['for', ['let', ['=', i2, ['()', 'math.ceil', E]]], ['<', i2, B], tailStep, tailBody]
+  const tailFor = ['for', ['let', ['=', i2, callNode('math.ceil', E)]], ['<', i2, B], tailStep, tailBody]
   parent[idx] = [';', ['let', ['=', E, [null, 0]]], node, tailFor]
   return true
 }
@@ -303,7 +303,7 @@ const trySplitArrayFor = (node, parent, idx, view, stable, consts) => {
   // (a receiver that may be missing and has no term of its own, the bound's
   // array or one the loop only reads, makes the bound zero where it is missing:
   // the main loop runs none, and the tail from C reads it as written)
-  const bare = numBound ? ['()', 'math.ceil', clonePlain(B)] : clonePlain(B), alone = [...missing].filter(r => !forms.has(r))
+  const bare = numBound ? callNode('math.ceil', clonePlain(B)) : clonePlain(B), alone = [...missing].filter(r => !forms.has(r))
   const min = ['()', 'math.min', [',', alone.length ? ['?:', alone.map(present).reduce((a, b) => ['&&', a, b]), bare, [null, 0]] : bare, ...terms]]
   const bound = ['=', M, ['|', held ? ['()', 'math.max', [',', min, [null, 0]]] : min, [null, 0]]]
   const top = 0x1fffffff   // an array holds fewer than 2^29 elements

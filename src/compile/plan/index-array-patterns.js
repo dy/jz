@@ -33,7 +33,7 @@ import { ctx } from '../../ctx.js'
 import { K, tagOf, hasTag, core } from '../../summary/kind.js'
 import { VAL } from '../../reps.js'
 import { CONVERTS_NOTHING, opsBut } from '../../evaluation-effects.js'
-import { isReassigned, T } from '../../ast.js'
+import { isReassigned, T, callNode } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { invalidateBodies } from '../analyze.js'
@@ -165,7 +165,7 @@ const indexPattern = (list, at, view, present) => {
   // a missing source still meets the open, which throws for it; as a test
   // the summary narrows (a statement list can sit in an expression), only a
   // missing value reaches the protocol
-  if (missing) list.splice(at + 1, 0, ['&&', ['==', it, [null, null]], ['()', IT_OPEN, it]])
+  if (missing) list.splice(at + 1, 0, ['&&', ['==', it, [null, null]], callNode(IT_OPEN, it)])
   return true
 }
 
@@ -188,7 +188,7 @@ const versionPattern = (list, at, view, guard, pulls, close) => {
   if (k == null || !hasTag(k, K.ARRAY) || iteratorMayBeOwn() || sliceMayBeOwn()) return false
   const own = typeof src === 'string' && src !== it && !assigns(pulls, src)
   const name = own ? src : `${T}ps${freshId(ctx)}`
-  const test = () => ['()', 'Array.isArray', name]
+  const test = () => callNode('Array.isArray', name)
   let copy = null
   if (pulls) {
     copy = pulls.slice()
@@ -206,7 +206,7 @@ const versionPattern = (list, at, view, guard, pulls, close) => {
   if (pulls) { guard[1][1] = copy; guardClose(guard[3]) }
   const closeAt = list.indexOf(close)
   list[closeAt] = ['||', test(), close]
-  open[1][2] = ['?:', test(), [null, undefined], ['()', IT_OPEN, name]]
+  open[1][2] = ['?:', test(), [null, undefined], callNode(IT_OPEN, name)]
   if (!own) list.splice(at, 0, ['let', ['=', name, src]])
   return true
 }

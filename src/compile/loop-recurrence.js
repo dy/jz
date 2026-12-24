@@ -36,7 +36,7 @@ import { loopLitVal, litN, unitIncVar, normalizeLoop, freshLoopId, loopHazards, 
 import { setFuncBody } from './analyze.js'
 import { frameNode } from '../function.js'
 import { cloneIR } from '../ir.js'
-import { walkAst, some, isBlockBody, MUTATE_OPS, T } from '../ast.js'
+import { walkAst, some, isBlockBody, MUTATE_OPS, T, callNode } from '../ast.js'
 import { K, ANY, core, tagOf } from '../summary/kind.js'
 import { SOURCE_FULL, nodeSize } from '../growth.js'
 import { counterInit } from '../static.js'
@@ -59,7 +59,7 @@ const hasUnsafeCell = (n) => some(n, node => REJECT.has(node[0]) || (node[0] ===
 const lit = (v) => [null, v]
 const READBACK = {
   Float64Array: e => e,
-  Float32Array: e => ['()', 'math.fround', e],
+  Float32Array: e => callNode('math.fround', e),
   Int32Array: e => ['|', e, lit(0)],
   Uint32Array: e => ['>>>', e, lit(0)],
   Int16Array: e => ['>>', ['<<', e, lit(16)], lit(16)],

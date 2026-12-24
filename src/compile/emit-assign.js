@@ -17,7 +17,7 @@ import { OPTF } from '../ctx.js'
 
 import { primitiveKind } from '../evaluation-effects.js'
 import { ctx, err, strictCode, inc, warnDeopt, holds, exprText, PTR, LAYOUT, setLinkDemand } from '../ctx.js'
-import { T, ACCESSOR_GET, ACCESSOR_SET } from '../ast.js'
+import { T, ACCESSOR_GET, ACCESSOR_SET, callNode } from '../ast.js'
 import { classAccessor, classesWith, lacksSlot } from './emit/class-dispatch.js'
 import { staticPropertyKey, staticIndexKey, staticObjectProps, inlineArraySid, structLiteralFields, inplaceKey, intExprRange } from '../static.js'
 import { packedI32, structInline } from '../abi/index.js'
@@ -1071,7 +1071,7 @@ function accessorStore(obj, prop, val) {
   if (!known && typeof obj !== 'string') { recv = temp('acc'); pre.push(['local.set', `$${recv}`, asF64(emit(obj))]) }
   const vT = temp('accv')
   pre.push(['local.set', `$${vT}`, storedValue(val)])
-  const call = ['()', ['.', recv, setter], vT]
+  const call = callNode(['.', recv, setter], vT)
   const isFn = (slot) => asI32(emit(['===', ['typeof', ['.', recv, slot]], ['str', 'function']]))
   const plain = () => asF64(emit(['=', ['__raw_prop', recv, prop], vT]))
   // a receiver that holds a literal's getter and no setter throws (above)

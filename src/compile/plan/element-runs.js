@@ -39,7 +39,7 @@
  * @module compile/plan/element-runs
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, copyNode, noted, nodeKey } from '../../ast.js'
+import { T, ASSIGN_OPS, copyNode, noted, nodeKey, callNode } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { K, tagOf, core, isNullable } from '../../summary/kind.js'
 import { nodeSize } from '../../growth.js'
@@ -176,7 +176,7 @@ const guarded = (list, run) => {
   // An array the summary holds present is read once ahead of the test, and its length; one that may be
   // missing or another kind is asked first, and read in the arm.
   const length = run.array ? fresh(rootOf(recv), 'rn') : null
-  const terms = run.array ? [] : [['()', 'Array.isArray', copyPath(recv)]]
+  const terms = run.array ? [] : [callNode('Array.isArray', copyPath(recv))]
   for (const k of named.values()) terms.push(['===', k, ['|', k, [null, 0]]], ['>=', k, [null, 0]], ['<', k, length ?? ['.', copyPath(recv), 'length']])
   const held = noted(at, ['=', array, copyPath(recv)])
   const decls = run.array ? [] : [held]

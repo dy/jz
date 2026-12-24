@@ -230,7 +230,7 @@
 import { ctx } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
-import { T, I32_MIN, I32_MAX, MUTATE_OPS, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual } from '../../ast.js'
+import { T, I32_MIN, I32_MAX, MUTATE_OPS, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { collectBindings, nodeSize, landing } from './common.js'
@@ -1132,7 +1132,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       const up = loop[2][0][0] === '<', inclusive = loop[2][0].length === 2
       const comparison = up ? '<' : '>', adjust = inclusive ? up ? 1 : -1 : 0
       const direction = up !== inclusive ? 'ceil' : 'floor'
-      const rounded = ['()', `math.${direction}`, n]
+      const rounded = callNode(`math.${direction}`, n)
       const bound = ['>>', adjust ? ['+', rounded, [null, adjust]] : rounded, [null, 0]]
       // A counter entering from names (`for (let j = lim; j < num; j++)`) starts at
       // an int32 where each is one: a name an int32 by construction as it is, any
@@ -1180,7 +1180,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         const nRange = typeof n === 'string' ? null : intExprRange(n)
         const intN = typeof n === 'string' ? int32Held(n) && steadyInt(n) : !!nRange && nRange[0] >= I32_MIN && nRange[1] <= I32_MAX && steadyInt(n)
         const nTerms = intN ? [] : stableTerms(n)
-        const diff = nTerms && ['-', intN ? cloneNode(n) : ['()', `math.${direction}`, cloneNode(n)], c]
+        const diff = nTerms && ['-', intN ? cloneNode(n) : callNode(`math.${direction}`, cloneNode(n)), c]
         const shifted = diff && ['>>', adjust ? ['+', diff, [null, adjust]] : diff, [null, 0]]
         const span = shifted && forCounterRange(loop[1], [comparison, counter, shifted], loop[3], counter, e => e === shifted ? [min + adjust, max + adjust] : entryRange(e))
         // (two int32s whose difference the emitter holds within the word need no copy)
@@ -1237,7 +1237,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (typeof counter === 'string' && outerOk(counter) && mayBeNumber(counter) && terms && (word || !intExprRange(n) && !(typeof n === 'string' && readsHeld(n)))) {
         const advance = maxAdvanceBudget(loop[2], counter, budget)
         if (advance > 0 && advance <= 2147483647) {
-          const rounded = word ? n : ['()', inclusive ? 'math.floor' : 'math.ceil', n]
+          const rounded = word ? n : callNode(inclusive ? 'math.floor' : 'math.ceil', n)
           const entry = entryOf(counter)
           counterBound = { name: n, terms, counter, entry, testAt: 1, comparison: '<', ...(word ? wordLabel(n) : {}),
             bound: ['>>', inclusive ? ['+', rounded, [null, 1]] : rounded, [null, 0]],
@@ -1257,7 +1257,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           unitFall(loop[2], counter)) {
         const descent = maxMovementBudget(loop[2], counter, budget)
         if (descent > 0 && descent <= 2147483647) {
-          const rounded = word ? n : ['()', inclusive ? 'math.ceil' : 'math.floor', n]
+          const rounded = word ? n : callNode(inclusive ? 'math.ceil' : 'math.floor', n)
           counterBound = { name: n, terms, counter, entry: null, testAt: 1, comparison: '>', ...(word ? wordLabel(n) : {}),
             bound: ['>>', inclusive ? ['-', rounded, [null, 1]] : rounded, [null, 0]],
             min: -2147483648 + descent - (inclusive ? 0 : 1), max: 2147483647, trip: null }
@@ -1345,7 +1345,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (!ns || !ns.every(x => !loopWrites.has(x) && stableBound(x))) return null
       for (const x of ns) tripNames.add(x)
       if (typeof trip.entry !== 'number') for (const x of boundTerms(Array.isArray(trip.entry) && trip.entry[0] === 'u-' ? trip.entry[1] : trip.entry) ?? []) tripNames.add(x)
-      const span = ['-', ['+', ['()', 'math.ceil', trip.n], [null, trip.adj]], typeof trip.entry === 'number' ? [null, trip.entry] : cloneNode(trip.entry)]
+      const span = ['-', ['+', callNode('math.ceil', trip.n), [null, trip.adj]], typeof trip.entry === 'number' ? [null, trip.entry] : cloneNode(trip.entry)]
       const count = trip.by > 1 ? ['()', 'math.ceil', ['/', span, [null, trip.by]]] : span
       return ['()', 'math.max', [',', [null, 0], count]]
     }
@@ -1814,7 +1814,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (r) {
         for (const x of boundTerms(r.B)) tripNames.add(x)
         cursorTests.push(['<', c, r.B], ['<=', ['+', r.B, [null, r.k]], [null, 2147483647]])
-        cursorRange.set(c, [entry ? [null, Math.min(entry[0], r.L)] : ['()', 'math.min', [',', c, [null, r.L]]], ['-', ['()', 'math.ceil', r.B], [null, 1]]])
+        cursorRange.set(c, [entry ? [null, Math.min(entry[0], r.L)] : ['()', 'math.min', [',', c, [null, r.L]]], ['-', callNode('math.ceil', r.B), [null, 1]]])
       } else {
         const base = entry ? [null, floor != null ? Math.max(entry[1], floor) : entry[1]] : floor != null ? ['()', 'math.max', [',', c, [null, floor]]] : c
         // (module constants count as their values: `MAXCODES` trips from an entry of a hull is a number)
@@ -1991,7 +1991,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           const a = hullOf(e[2][1], ps), b = hullOf(e[2][2], ps)
           return whole(a) && whole(b) ? e[1] === 'math.min' ? [least(a[0], b[0]), least(a[1], b[1])] : [most(a[0], b[0]), most(a[1], b[1])] : null
         }
-        if (ROUNDINGS.has(e[1])) { const a = hullOf(e[2], ps), r = (x) => isLit(x) ? lit(mathOf(e[1], [x[1]]) + 0) : ['()', e[1], x]; return whole(a) ? [r(a[0]), r(a[1])] : null }
+        if (ROUNDINGS.has(e[1])) { const a = hullOf(e[2], ps), r = (x) => isLit(x) ? lit(mathOf(e[1], [x[1]]) + 0) : callNode(e[1], x); return whole(a) ? [r(a[0]), r(a[1])] : null }
         if (e[1] === 'math.imul' && e[2]?.[0] === ',' && e[2].length === 3) return hullOf(['*', e[2][1], e[2][2]], ps)
         return null
       }
@@ -2010,7 +2010,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (a truncated float the walk holds within a hull, `(ysf | 0)` after `if (ysf < 0.0) ysf = 0.0; if (ysf > H - 1) ysf = H - 1`:
       // the ends truncated, each tested within int32 where the guard can; else any int32)
       if (op === '|' && isLit(e[2]) && e[2][1] === 0 && ps) {
-        const a = floatHull(e[1]), tr = (x) => isLit(x) ? lit(Math.trunc(x[1]) + 0) : ['()', 'math.trunc', x]
+        const a = floatHull(e[1]), tr = (x) => isLit(x) ? lit(Math.trunc(x[1]) + 0) : callNode('math.trunc', x)
         const h = whole(a) ? [tr(a[0]), tr(a[1])] : null
         if (h && fits(h)) {
           if (!(span(h[0])[0] >= I32_MIN)) ps.push(['test', ['>=', h[0], lit(I32_MIN)]])
@@ -2027,7 +2027,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (a remainder keeps the dividend's sign, within the divisor's magnitude: a literal's, or the most of a hull's ends)
       if (op === '%') {
         if (!whole(b)) return null
-        const m = isLit(b[0]) && isLit(b[1]) ? lit(Math.max(Math.abs(b[0][1]), Math.abs(b[1][1])) - 1) : sub(most(['()', 'math.abs', b[0]], ['()', 'math.abs', b[1]]), lit(1))
+        const m = isLit(b[0]) && isLit(b[1]) ? lit(Math.max(Math.abs(b[0][1]), Math.abs(b[1][1])) - 1) : sub(most(callNode('math.abs', b[0]), callNode('math.abs', b[1])), lit(1))
         return a[0] && isLit(a[0]) && a[0][1] >= 0 ? [lit(0), m] : [neg(m), m]
       }
       if (op !== '*' || !whole(a) || !whole(b)) return null
@@ -2115,7 +2115,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       // (an integer's bound is the next integer within; a float's, the bound itself)
       const int = isIntName(x), b = int ? hullOf(y) : floatHull(y)
       if (!b) return
-      const exact = intExpr(y), ceil = (e) => exact ? e : ['()', 'math.ceil', e], floor = (e) => exact ? e : ['()', 'math.floor', e]
+      const exact = intExpr(y), ceil = (e) => exact ? e : callNode('math.ceil', e), floor = (e) => exact ? e : callNode('math.floor', e)
       const h = env.get(x) ?? [null, null]
       let lo = h[0], hi = h[1]
       if (o === '<') { if (b[1]) { const t = int ? sub(ceil(b[1]), lit(1)) : b[1]; hi = hi ? least(hi, t) : t } }

@@ -25,7 +25,7 @@ import { emit, deps, call, general, storedValue, withIgnoredArgs } from '../src/
 import { valTypeOf } from '../src/kind.js'
 import { NUMBER, K as KIND, hasTag, tagOf, core } from '../src/summary/kind.js'
 import { VAL, lookupValType } from '../src/reps.js'
-import { isLiteralStr, ACCESSOR_GET, ACCESSOR_SET, STATIC_BASE, isReassigned } from '../src/ast.js'
+import { isLiteralStr, ACCESSOR_GET, ACCESSOR_SET, STATIC_BASE, isReassigned, callNode } from '../src/ast.js'
 import { ctx, inc, PTR, LAYOUT, FORWARDING_MASK, registerGetter, declGlobal, setLinkDemand } from '../src/ctx.js'
 import { stringHash } from '../src/string-data.js'
 import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, STR_INTERN_BIT, STR_HCACHE_BIT, ssoBitI64Hex, encodePtrHi, i64Hex, deletedMaskWat, deletedSlotWat, markDeletedSlotWat, DATA_VIEW_FLAG, HIDDEN_PROPERTY_SEQ, DYN_CACHE_EMPTY, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
@@ -727,7 +727,7 @@ export default (ctx) => {
     const read = representationProgramHasBigint(ctx) ? '__typed_idx_tagged' : '__typed_idx'
     inc('__set_add', '__ptr_type', '__len', read, '__table_check', '__ord_cap')
     return typed(['block', ['result', 'f64'],
-      ['local.set', `$${arrL}`, asF64(emit(['()', '__iter_arr_ctor', [',', iterExpr]]))],
+      ['local.set', `$${arrL}`, asF64(emit(callNode('__iter_arr_ctor', iterExpr)))],
       ['local.set', `$${lenL}`, ['i32.const', 0]],
       ['if', ['i32.or', ptrTypeEq(['local.get', `$${arrL}`], PTR.ARRAY), ptrTypeEq(['local.get', `$${arrL}`], PTR.TYPED)],
         ['then', ['local.set', `$${lenL}`,
@@ -1074,7 +1074,7 @@ export default (ctx) => {
   // healValue) where the Map's values may be arrays.
   const slotValue = (m, k, s) => {
     let arrays = true
-    try { arrays = hasTag(ctx.summary.at(ctx.func.current).kindOfExpr(['()', ['.', m, 'get'], k]), KIND.ARRAY) } catch {}
+    try { arrays = hasTag(ctx.summary.at(ctx.func.current).kindOfExpr(callNode(['.', m, 'get'], k)), KIND.ARRAY) } catch {}
     if (!arrays) return ['f64.load', 'offset=16', ['local.get', `$${s.entry}`]]
     inc('__slot_heal')
     return ['f64.reinterpret_i64', ['call', '$__slot_heal', ['local.get', `$${s.entry}`]]]
@@ -3602,7 +3602,7 @@ export default (ctx) => {
   ctx.core.emit['__iter_arr_ctor'] = (src) => {
     const vt = ctx.summary?.at(ctx.func.current).mayBeNullishExpr(src) === true ? null : valTypeOf(src)
     if (vt === VAL.ARRAY || vt === VAL.STRING || vt === VAL.TYPED || vt === VAL.SET || vt === VAL.MAP)
-      return emit(['()', '__iter_arr', [',', src]])
+      return emit(callNode('__iter_arr', src))
     inc('__is_nullish')
     const t = temp('iterc')
     return typed(['block', ['result', 'f64'],
