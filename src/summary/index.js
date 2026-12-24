@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue } from '../ast.js'
+import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, hasOptionalChain, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -79,7 +79,7 @@ import {
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
   valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
   plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, logicalMask, selectKind, outsideKind, emptySpreadKind,
-  continuesOptional, primArray, canonicalNumeric, PROTO_NAMES } from './kind.js'
+  primArray, canonicalNumeric, PROTO_NAMES } from './kind.js'
 export { K, UNKNOWN, kind, tagOf, paramOf, isNullable, tagsOf, hasTag, orNull, join, valOf, valsOf, core } from './kind.js'
 
 /** The depth `flat(depth)` flattens to (ToIntegerOrInfinity, at least 0): 1 when
@@ -3487,7 +3487,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // The access that continues an optional chain (`a?.b.c`, `a?.b[i]`, `a?.b()`)
   // short-circuits with it: where the optional's receiver may be nullish the
   // whole chain answers undefined, as the optional access itself does.
-  const chainOp = (op, recv) => op === '?.' || continuesOptional(recv) ? '?.' : op
+  const chainOp = (op, recv) => op === '?.' || hasOptionalChain(recv) ? '?.' : op
   /** `callee(k0, k1, k2, k3)` in a frame of its own. */
   const call4 = (param, k0, k1, k2, k3) => {
     const b = sp
@@ -4658,7 +4658,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (memberCall && countCtor(callee[1]) && fillsAll(n, callee[1])) filledSites.add(callee[1])
       const recv = memberCall ? receiver(callee[1]) : null
       // past a `?.` (an optional call, a callee further along an optional chain) the arguments, and the call, may not run
-      const mark = op === '?.()' || continuesOptional(callee) ? apart('optional call') : -1
+      const mark = op === '?.()' || hasOptionalChain(callee) ? apart('optional call') : -1
       // a keeping builtin (`Array.isArray(x)`) retains nothing of its arguments: a mixed binding's join stays unread
       const keeping = typeof callee === 'string' && KEEPING_BUILTINS.test(callee)
       if (keeping) testing++

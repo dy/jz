@@ -47,7 +47,7 @@ import { runsImplicitly, CONVERTS_NOTHING, NUMBER_ARITH, NUMBER_OPERATORS, opsBu
 import { mixesNumericKinds } from '../numeric-mix.js'
 import {
   callArgs, setCallArgs, some, walkAst, blockStmts, stmtList, T, CLASS_T, refsName, refsAny, REFS_IN_EXPR, MUTATE_OPS,
-  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS,
+  extractParams, isBlockBody, REFS_THROUGH_ARROWS, withLoc, blockList, COMPARE_OPS, hasOptionalChain,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
@@ -936,11 +936,6 @@ const inlineInStmt = (stmt, candidates, hot = false) => {
 // Short-circuit operators: only the FIRST operand is unconditionally evaluated; a call in
 // a later operand might not run, so it can't be hoisted.
 const SHORT_CIRCUIT = new Set(['?:', '&&', '||', '??'])
-// Optional chaining: jz's own desugaring already tees the base to evaluate it once, and
-// the key/args run conditionally — so the hoist treats the WHOLE expression as opaque (no
-// operand, not even the base, is hoisted out) to avoid colliding with that desugaring.
-const OPTIONAL_CHAIN = new Set(['?.', '?.[]', '?.()'])
-
 // Hoist an unconditionally-evaluated NESTED call to a block-body candidate out to a
 // preceding `const __h = call(...)` temp. inlineInStmt folds block-body candidates only at
 // a DIRECT `const X = call` / `X = call`; a call buried in an expression (noise's
@@ -1090,9 +1085,12 @@ const hoistNestedCalls = (body, bodies, anywhere = bodies, tuple = false) => {
       // temp's bigint kind erased to number, the C3 tag dispatch skipped.
       return tmp
     }
-    if (OPTIONAL_CHAIN.has(n[0])) {
+    // Of an optional chain nothing is lifted: the emitter evaluates its base once, and the
+    // keys and arguments past the link, those of a plain call that continues it among them
+    // (`o?.a.m(f(x))`), run only where the base is there.
+    if (hasOptionalChain(n)) {
       const out = [n[0], ...n.slice(1).map(c => hExpr(c, pre, true, eff))]
-      if (n[0] === '?.()' || implicitEffect(n)) eff.seen = true
+      if (n[0] === '?.()' || n[0] === '()' || implicitEffect(n)) eff.seen = true
       return out
     }
     if (SHORT_CIRCUIT.has(n[0])) {

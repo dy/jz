@@ -8,12 +8,14 @@
  * @module ast
  */
 
-/** An optional access in this reference chain, stopping at parentheses. */
+/** Whether a reference is an optional access (`a?.b`, `a?.[i]`, `a?.()`) or a plain one that continues
+ *  it (`a?.b.c`, `a?.b[i]`, `a?.b()`): it is undefined where the optional's receiver is nullish, and nothing
+ *  to the right of the link runs then. A grouping ends the chain. */
 export function hasOptionalChain(node) {
-  while (Array.isArray(node) && ['.', '[]', '()', '?.', '?.[]', '?.()'].includes(node[0])) {
-    if (node[0] === '()' && node.length === 2) return false
-    if (node[0] === '?.' || node[0] === '?.[]' || node[0] === '?.()') return true
-    node = node[1]
+  for (let c = node; Array.isArray(c); c = c[1]) {
+    const op = c[0]
+    if (op === '?.' || op === '?.[]' || op === '?.()') return true
+    if (op !== '.' && op !== '[]' && (op !== '()' || c.length === 2)) return false
   }
   return false
 }

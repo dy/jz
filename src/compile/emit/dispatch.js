@@ -1933,9 +1933,13 @@ function liftOptionalChain(node, condition = false, receiver = null, missing = n
     ctx.summary.at(ctx.func.current).typedPayloadCtorOfExpr(opt[1]) != null
   let head = opt[1], callReceiver = null
   while (Array.isArray(head) && head[0] === '(') head = head[1]
-  if ((ctx.closure.receiver || ctx.transform.targetProfile.envImports && valTypeOf(head) !== VAL.CLOSURE) && opt[0] === '?.()' && Array.isArray(head) && ['.', '?.', '[]', '?.[]'].includes(head[0]))
+  // A builtin's method is no value to hold (`w.slice?.(1)[0]`): its call, which answers undefined
+  // where the receiver has no such method, stands for it, and the chain goes on from the result.
+  const builtin = opt[0] === '?.()' && Array.isArray(head) && (head[0] === '.' || head[0] === '?.') && typeof head[2] === 'string' && ctx.core.emit[`.${head[2]}`] != null
+  const held = builtin ? opt : opt[1]
+  if (!builtin && (ctx.closure.receiver || ctx.transform.targetProfile.envImports && valTypeOf(head) !== VAL.CLOSURE) && opt[0] === '?.()' && Array.isArray(head) && ['.', '?.', '[]', '?.[]'].includes(head[0]))
     callReceiver = temp('ocrecv')
-  const headIR = callReceiver ? emitReference(head, callReceiver) : emit(opt[1])
+  const headIR = callReceiver ? emitReference(head, callReceiver) : emit(held)
   const guarded = withNullGuard(asF64(headIR), t => {
     // The temp holds the head's present value: the continuation resolves a
     // Map's method or an object's slot through the head's own kind.
@@ -1944,11 +1948,12 @@ function liftOptionalChain(node, condition = false, receiver = null, missing = n
     // A BigInt keeps its representation plan: the temp holds a boxed carrier
     // no plan describes, so it stays untyped there.
     const view = ctx.summary?.at(ctx.func.current)
-    const headKind = view?.kindOfExpr(opt[1])
+    const headKind = view?.kindOfExpr(held)
     const headVt = view && headKind && !hasTag(headKind, K.BIGINT) ? valOf(summaryCore(headKind)) : null
-    const seed = headVt && (headVt !== VAL.OBJECT || view.objectSidOfExpr(opt[1]) != null)
-    if (seed) { view.alias(t, opt[1]); ctx.func.localValTypesOverlay.set(t, headVt) }
-    let rebuilt = opt[0] === '?.'   ? ['.',  t, opt[2]]
+    const seed = headVt && (headVt !== VAL.OBJECT || view.objectSidOfExpr(held) != null)
+    if (seed) { view.alias(t, held); ctx.func.localValTypesOverlay.set(t, headVt) }
+    let rebuilt = builtin ? t
+                : opt[0] === '?.'   ? ['.',  t, opt[2]]
                 : opt[0] === '?.[]' ? ['[]', t, opt[2]]
                                     : ['()', t, opt.length < 3 ? null : opt.length === 3 ? opt[2] : [',', ...opt.slice(2)], callReceiver]
     for (let i = optIdx - 1; i >= 0; i--) rebuilt = [path[i][0], rebuilt, ...path[i].slice(2)]
@@ -1963,7 +1968,7 @@ function liftOptionalChain(node, condition = false, receiver = null, missing = n
       return boxedTypedReduce || result.bigintRaw === true ? asF64(boxBigInt(asI64(result)))
         : numberCarrierIR(rebuilt, carrierF64Narrow(rebuilt, materializeDeferredBigint(result)))
     } finally { if (seed) view.unalias(t) }
-  }, 'oc', missing ? asF64(emit(missing)) : undefExpr(), ctx.summary?.at(ctx.func.current).kindOfExpr(opt[1]) === NUMBER)
+  }, 'oc', missing ? asF64(emit(missing)) : undefExpr(), ctx.summary?.at(ctx.func.current).kindOfExpr(held) === NUMBER)
   return condition ? truthyIR(guarded) : guarded
 }
 
@@ -2696,7 +2701,7 @@ function emitNode(node, expect) {
   // Optional-chain continuation: `a?.b.c` → if `a` nullish then undefined else `a.b.c`.
   // Lift before dispatch so the regular `.` / `[]` / `()` handler sees the rebuilt chain
   // with the optional already replaced by a non-optional access on a guarded temp.
-  if (op === '.' || op === '[]' || op === '()') {
+  if (op === '.' || op === '[]' || op === '()' || op === '?.()') {
     const lifted = liftOptionalChain(node)
     if (lifted) return lifted
   }

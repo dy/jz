@@ -12,7 +12,7 @@
  * @module compile/plan/site-receivers
  */
 import { ctx } from '../../ctx.js'
-import { T, ASSIGN_OPS, isBlockBody } from '../../ast.js'
+import { T, ASSIGN_OPS, isBlockBody, hasOptionalChain } from '../../ast.js'
 import { freshId } from '../../ir.js'
 
 // The receiver methods the census counts as stores (frame-effects.js
@@ -23,9 +23,6 @@ const isName = (e) => typeof e === 'string'
 const readable = (e) => isName(e) || (Array.isArray(e) && (
   (e[0] === '.' && readable(e[1]) && isName(e[2])) ||
   (e[0] === '[]' && e.length === 3 && readable(e[1]) && (isName(e[2]) || (Array.isArray(e[2]) && e[2][0] == null)))))
-/** Whether an optional link stands in a receiver's chain: `a?.b.push(x)` runs nothing where `a` is nullish, and
- *  `b` read into a local of its own would be read of nothing. Such a receiver stays as it is. */
-const optional = (e) => Array.isArray(e) && (e[0] === '?.' || ((e[0] === '.' || e[0] === '[]' || e[0] === '()') && optional(e[1])))
 /** A typed array's view, sorted or filled through and never read: the emitter writes the range in place with no
  *  view made (compile/array-view.js, test/typed-sort.js), a shape a local holding the view would hide. */
 const isView = (e) => Array.isArray(e) && e[0] === '()' && Array.isArray(e[1]) && e[1][0] === '.' && e[1][2] === 'subarray'
@@ -63,7 +60,8 @@ const firstStore = (e) => {
 /** The member of the store a statement runs first whose receiver is read into a local, or null. */
 const hoistable = (st) => {
   const member = firstStore(st)
-  return member !== null && Array.isArray(member[1]) && !readable(member[1]) && !optional(member[1]) ? member : null
+  // (`a?.b.push(x)` runs nothing where `a` is nullish, and `b` in a local of its own would be read of nothing)
+  return member !== null && Array.isArray(member[1]) && !readable(member[1]) && !hasOptionalChain(member[1]) ? member : null
 }
 /** Read every unreadable receiver of a store at a statement's head into a local before it; whether any was. */
 export function hoistSiteReceivers(ast) {

@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, hasOptionalChain } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, opsBut } from '../../evaluation-effects.js'
@@ -596,7 +596,8 @@ export const flattenFuncNamespaces = (ast, propMap = null) => {
  *  which throws the read's TypeError for a missing one (module/core.js), so
  *  the call splices like any other, where no loop calls the method directly.
  *  A receiver the summary cannot name, or an accessor's that may be nullish,
- *  keeps the dispatcher (emit/class-dispatch.js). */
+ *  keeps the dispatcher (emit/class-dispatch.js), and so does one an optional link
+ *  may cut (`o?.a.len()` is undefined where `o` is missing, and runs no argument). */
 export const devirtClassCalls = (ast = null, facts = null) => {
   if (!ctx.transform.classes?.size) return false
   let changed = false, allow = null
@@ -622,7 +623,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
       // stores of one call beside the loads of the next (optimize/numbering.js STORED),
       // and leaves the method for its class's dispatcher, a body no typed call binds;
       // a method of a loop is its loop's work, and keeps the call)
-      const fnt = ctx.transform.optimize?.inlineFns && view.classCallee(out[1][1], out[1][2], true)
+      const fnt = ctx.transform.optimize?.inlineFns && !hasOptionalChain(out[1][1]) && view.classCallee(out[1][1], out[1][2], true)
       if (fnt && !loops(fnt) && (!allow || allow.has(fnt))) { const c = call(fnt, ['()', '__present', out[1][1]], args); tested.add(fnt); mine.add(c); return c }
     }
     else if (out[0] === '.' && typeof out[2] === 'string') {
@@ -668,7 +669,8 @@ export const devirtClassCalls = (ast = null, facts = null) => {
  *  `p.step(p)` → `(__present(p), step(p))`. The call splices and types like any other, where it
  *  was an indirect call through the closure ABI. Where the call was another call's one argument
  *  the two are that one argument, a group of one (ast.js argList): bare there, a sequence is the
- *  argument list (`use(p.step(p))` handed `use` the receiver, and the result as its second). */
+ *  argument list (`use(p.step(p))` handed `use` the receiver, and the result as its second).
+ *  A receiver an optional link may cut keeps the member call: `o?.a.step(x)` runs nothing where `o` is missing. */
 export const devirtHeldCalls = () => {
   let changed = false
   const isSeq = (n) => Array.isArray(n) && n[0] === ','
@@ -680,12 +682,12 @@ export const devirtHeldCalls = () => {
     if (out[0] !== '()' || out.length !== 3) return out
     if (isSeq(out[2]) && !isSeq(n[2])) out[2] = argList([out[2]])
     if (!Array.isArray(out[1]) || out[1][0] !== '.' || typeof out[1][2] !== 'string') return out
-    const recv = out[1][1], held = view.heldCallee(recv, out[1][2])
-    if (!held) return out
+    const recv = out[1][1], held = view.heldCallee(recv, out[1][2]), there = held && view.mayBeNullishExpr(recv) === false
+    if (!held || !there && hasOptionalChain(recv)) return out
     changed = true
     const call = withLoc(['()', held, out[2]], n)
     // (a name that holds an object wherever it is read leaves nothing of the member read to do)
-    return typeof recv === 'string' && view.mayBeNullishExpr(recv) === false ? call : [',', ['()', '__present', recv], call]
+    return there && typeof recv === 'string' ? call : [',', ['()', '__present', recv], call]
   }
   for (const f of ctx.funcs.list) if (f.body && !f.raw) f.body = rewrite(f.body, ctx.summary.at(f.sig))
   return changed
