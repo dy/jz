@@ -322,19 +322,20 @@ test('minimal: aggregate scans distinguish every declaration in a list', () => {
 })
 
 test('minimal: failed static aggregate candidates emit each element once', () => {
+  // (an arrow a property holds is a module function: no closure is registered, prepare/lift-called.js)
   const cases = [
-    ['[next(), [next(), x => x + n]]', '10 * a[0] + a[1][0] + a[1][1](x)'],
-    ['{ first: next(), inner: { second: next(), call: x => x + n } }', '10 * a.first + a.inner.second + a.inner.call(x)'],
-    ['{ first: next(), inner: [next(), x => x + n] }', '10 * a.first + a.inner[0] + a.inner[1](x)'],
+    ['[next(), [next(), x => x + n]]', '10 * a[0] + a[1][0] + a[1][1](x)', 1],
+    ['{ first: next(), inner: { second: next(), call: x => x + n } }', '10 * a.first + a.inner.second + a.inner.call(x)', 0],
+    ['{ first: next(), inner: [next(), x => x + n] }', '10 * a.first + a.inner[0] + a.inner[1](x)', 1],
   ]
-  for (const [init, read] of cases) for (const optimize of levels(0, 1, 2, 3)) {
+  for (const [init, read, closures] of cases) for (const optimize of levels(0, 1, 2, 3)) {
     const src = `let n = 0
       function next() { return ++n }
       const a = ${init}
       export function f(x) { return ${read} }
       export function count() { return n }`
     const ex = jz(src, { optimize }).exports
-    if (!onKernel()) is(ctx.closure.bodies.length, 1, 'one source closure is registered once, including speculative static construction')
+    if (!onKernel()) is(ctx.closure.bodies.length, closures, 'one source closure is registered once, including speculative static construction')
     is(ex.count(), 2, 'initializers run once, in source order')
     for (const x of [0, 3, 3, -1, 0]) {
       is(ex.f(x), x + 14, 'nested literals retain their evaluation order, stored values and callable')

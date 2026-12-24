@@ -6,7 +6,7 @@
  *
  * @module compile/analyze/func-namespaces
  */
-import { isFuncRef, MUTATE_OPS, STATIC_BASE, ACCESSOR_GET, ACCESSOR_SET } from '../../ast.js'
+import { isFuncRef, MUTATE_OPS, STATIC_BASE, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot } from '../../ast.js'
 import { ctx, err } from '../../ctx.js'
 
 /**
@@ -244,7 +244,6 @@ export function analyzeFuncNamespaces(ast) {
 const KEY_READS = new Set(['hasOwnProperty', 'propertyIsEnumerable'])
 // a function's own names, a class's distinct from its base's
 const FUNCTION_OWN = new Set(['call', 'apply', 'bind', 'toString', 'length', 'name', 'prototype', 'constructor'])
-const isAccessor = (p) => p.endsWith(ACCESSOR_GET) || p.endsWith(ACCESSOR_SET)
 const holds = (r, p) => r.stored.has(p) || r.stored.has(p + ACCESSOR_GET) || r.stored.has(p + ACCESSOR_SET)
 
 /** The links between the namespaces' tables (`linkedBase`), each class's
@@ -260,9 +259,9 @@ function linkTables(ns) {
   for (const [f, r] of ns) if (r.base) links.set(f, r.base)
   if (!links.size) return
   for (const r of ns.values()) if (r.base) {
-    if ([...r.props].some(p => FUNCTION_OWN.has(p)) || [...r.stored].some(isAccessor)) r.disq = true
+    if ([...r.props].some(p => FUNCTION_OWN.has(p)) || [...r.stored].some(isAccessorSlot)) r.disq = true
     for (let b = ns.get(r.base), depth = 0; b && !r.disq && depth < 64; b = b.base ? ns.get(b.base) : null, depth++)
-      if ([...r.stored].some(p => holds(b, p)) || [...b.stored].some(isAccessor)) r.disq = true
+      if ([...r.stored].some(p => holds(b, p)) || [...b.stored].some(isAccessorSlot)) r.disq = true
   }
   for (let grew = true; grew;) {
     grew = false

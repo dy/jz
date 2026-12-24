@@ -25,7 +25,7 @@
 
 import { ctx } from '../../ctx.js'
 import {
-  callbackReadsArray, isFunctionNode, collectBareRefs, some, walkAst, rewriteChildren, T, stmtList, refsName, REFS_IN_EXPR, REFS_THROUGH_ARROWS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isReassigned, collectAssignedNames, hasControlTransfer, callArgs,
+  callbackReadsArray, isFunctionNode, collectBareRefs, some, walkAst, rewriteChildren, T, stmtList, refsName, REFS_IN_EXPR, REFS_THROUGH_ARROWS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, ACCESSOR_GET, ACCESSOR_SET, isAccessorSlot, isReassigned, collectAssignedNames, hasControlTransfer, callArgs,
 } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import {
@@ -83,7 +83,8 @@ const scalarObjectProps = (expr, simple = true) => {
   if (!Array.isArray(expr) || expr[0] !== '{}') return null
   // a literal of no members declares nothing: every read of it finds nothing (`opts = {}`, the default of an options parameter)
   const props = expr.length === 1 ? { names: [], values: [], brand: null } : staticObjectProps(expr.slice(1))
-  if (!props) return null
+  // (an accessor answers what its function answers, which no local holds)
+  if (!props || props.names.some(isAccessorSlot)) return null
   // A slot under a class member's name can be absent and fall back to its
   // method/accessor. A scalar value cannot preserve that member dispatch.
   const cls = props.brand ? ctx.transform.classes?.get(props.brand) : null

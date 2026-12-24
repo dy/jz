@@ -18,7 +18,7 @@ import { DBG_INVARIANTS } from '../../debug.js'
 import { TYPED_CTORS } from '../../std/typed.js'
 import { createFunction, keyName } from '../../function.js'
 import { memberUses } from '../../member-uses.js'
-import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, argList } from '../../ast.js'
+import { CLASS_T, ACCESSOR_GET, ACCESSOR_SET, T, argList, isAccessorSlot } from '../../ast.js'
 import { asF64, asI64, fromI64, boolBoxIR, boxedPtrTypeEq, isNullish, isUndef, ptrOffsetIR, rawBigInt, unboxBigInt, temp, tempI32, throwCodeIR, throwTypeErrorIR, typed, MAX_CLOSURE_ARITY } from '../../ir.js'
 import { hasDurableReset } from '../../../module/collection/durable.js'
 import { valTypeOf } from '../../kind.js'
@@ -33,7 +33,6 @@ import { isPresentArrayElement } from './shared.js'
 import { ERR } from '../../../err-codes.js'
 
 const BIND = CLASS_T + 'bind'
-const isAccessorSlot = (name) => name.endsWith(ACCESSOR_GET) || name.endsWith(ACCESSOR_SET)
 
 const classes = () => ctx.transform.classes
 /** The class registered under a schema id, or null. */

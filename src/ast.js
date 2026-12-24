@@ -988,6 +988,9 @@ export function someDeep(node, pred) {
  *  `o.x = v` writes through them on OBJECT/unknown receivers. */
 export const ACCESSOR_GET = '__get', ACCESSOR_SET = '__set'
 
+/** Whether a slot holds an accessor's function: what `o.x` answers is what the function answers, never the slot. */
+export const isAccessorSlot = (name) => typeof name === 'string' && (name.endsWith(ACCESSOR_GET) || name.endsWith(ACCESSOR_SET))
+
 /** Kinds of an enumerated property: a data slot, an accessor read through its
  *  getter, an accessor with a setter alone (it reads undefined). */
 export const ENUM_DATA = 0, ENUM_GET = 1, ENUM_SET = 2

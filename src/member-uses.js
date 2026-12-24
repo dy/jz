@@ -9,13 +9,11 @@
  */
 import { ctx } from './ctx.js'
 import { frameRoots } from './function.js'
-import { ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS } from './ast.js'
-
-const isAccessorSlot = (name) => name.endsWith(ACCESSOR_GET) || name.endsWith(ACCESSOR_SET)
+import { ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, isAccessorSlot } from './ast.js'
 
 const define = (defined, name) => {
   defined.add(name)
-  if (typeof name === 'string' && isAccessorSlot(name))
+  if (isAccessorSlot(name))
     defined.add(name.slice(0, -ACCESSOR_GET.length))
 }
 

@@ -253,7 +253,9 @@ const typedReceiverCtor = recv =>
 
 // A dissolved slot's kind is its initializer's, but a Boolean-or-Number merge
 // lands there as its identity (emit/dispatch.js storedValueNarrow): no NUMBER.
-const flatSlotVal = (value) => hasAmbiguousBoolMerge(value) ? null : valTypeOf(value)
+// One that names a module's function holds that function.
+const flatSlotVal = (value) => typeof value === 'string' && ctx.funcs.map.has(value) ? VAL.CLOSURE
+  : hasAmbiguousBoolMerge(value) ? null : valTypeOf(value)
 
 // `[]` op covers both array literals (1 arg) and index access (2 args).
 // Array literal: `[]` → ['[]', null]; `[1,2]` → ['[]', [',', ...]]; `[x]` → ['[]', x].

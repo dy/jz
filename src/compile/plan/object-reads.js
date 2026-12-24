@@ -14,15 +14,14 @@
  * @module compile/plan/object-reads
  */
 import { ctx } from '../../ctx.js'
-import { T, ACCESSOR_GET, ACCESSOR_SET, isBlockBody, walkAst } from '../../ast.js'
+import { T, isAccessorSlot, isBlockBody, walkAst } from '../../ast.js'
 import { invalidateBodies } from '../analyze.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 
 const LOOPS = new Set(['for', 'while', 'do'])
 
 /** Whether an object literal has an accessor of its own (a read of it runs code). */
-const hasAccessor = (lit) => lit.slice(1).some(e => Array.isArray(e) && e[0] === ':' && typeof e[1] === 'string' &&
-  (e[1].endsWith(ACCESSOR_GET) || e[1].endsWith(ACCESSOR_SET)))
+const hasAccessor = (lit) => lit.slice(1).some(e => Array.isArray(e) && e[0] === ':' && isAccessorSlot(e[1]))
 
 /** Every mention of `name` in `node`, with its parent and slot, and whether it sits in a loop. */
 const mentions = (node, name, out, parent = null, slot = 0, inLoop = false, inClosure = false) => {
