@@ -76,7 +76,7 @@ function reachableStdlib(sec, seeds = codeSeeds(sec)) {
     const v = stdlib[stack.pop()]
     let text = ''
     try { text = typeof v === 'function' ? v() : v } catch { text = '' }
-    if (typeof text === 'string') for (const ref of text.match(/\$[A-Za-z_][A-Za-z0-9_.]*/g) || []) add(ref.slice(1))
+    if (typeof text === 'string') for (const ref of text.match(/\$[A-Za-z_][A-Za-z0-9_.\uE000-\uE0FF]*/g) || []) add(ref.slice(1))
   }
   return reach
 }

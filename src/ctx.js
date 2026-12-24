@@ -341,7 +341,7 @@ export function resolveIncludes(realize = true) {
     if (typeof text !== 'string') return (autoCache.set(name, []), [])
     found = []
     const seen = new Set()
-    for (const ref of text.match(/\$__[A-Za-z0-9_]+/g) || []) {
+    for (const ref of text.match(/\$__[A-Za-z0-9_\uE000-\uE0FF]+/g) || []) {   // (a program's function a template calls ends in a mark of its own)
       const d = ref.slice(1)
       if (d !== name && stdlib[d] && !seen.has(d)) { seen.add(d); found.push(d) }
     }

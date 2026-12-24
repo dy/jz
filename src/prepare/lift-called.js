@@ -42,8 +42,8 @@
  *
  * @module prepare/lift-called
  */
-import { T, extractParams, collectAllBoundNames, isBlockBody } from '../ast.js'
-import { keyName } from '../function.js'
+import { extractParams, collectAllBoundNames, isBlockBody } from '../ast.js'
+import { liftedName } from '../function.js'
 import { bindingsOf, find, within, SELF } from './bindings.js'
 import { inlinableLambdaBody, hoistableLambdaBody } from '../compile/plan/inline.js'
 
@@ -169,7 +169,7 @@ export function liftCalled(ast) {
   // Each a module function under a name of its own, its captures its first parameters;
   // each call names it and hands the captures over; the declaration goes.
   let uid = 0
-  for (const c of live) c.lifted = `${c.name}${T}lf${uid++}`
+  for (const c of live) c.lifted = liftedName(c.name, uid++)
   for (const c of live) for (const r of c.reads) if (c.consts.has(r.to)) r.parent[r.at] = [...initOf(r.to)]
   const out = []
   for (const c of live) {
@@ -192,6 +192,6 @@ export function liftCalled(ast) {
     const i = c.list.indexOf(d)
     if (rest.length > 1) { d.length = 0; for (const x of rest) d.push(x) } else if (i > 0) c.list.splice(i, 1)
   }
-  for (const m of held) out.push(['const', ['=', m.node[2] = `${keyName(m.name)}${T}lf${uid++}`, m.arrow]])
+  for (const m of held) out.push(['const', ['=', m.node[2] = liftedName(m.name, uid++), m.arrow]])
   return [';', ...out, ...root.slice(1)]
 }

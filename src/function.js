@@ -14,6 +14,11 @@ export const keyName = (key) => {
   return out
 }
 
+/** The name of a function the compiler makes a module's from one written elsewhere: its own name, a mark, a number.
+ *  A name that begins with two underscores is the runtime's (`$__alloc`: what reads a call by its callee's name takes
+ *  it for a helper), so one of the program's stands behind the mark. */
+export const liftedName = (name, id) => `${name.startsWith('__') ? T : ''}${keyName(name)}${T}lf${id}`
+
 // Prepared, synthesized and specialized functions share one record layout.
 // Late result facts start empty; variants inherit them from their source.
 // `loc` is the body's source position when the record is made: a pass that
