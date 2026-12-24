@@ -18,6 +18,8 @@ const FORMS = {
   'it assigns, through call': (P, A, B, R) => `let M;\n(function (${P}) { ${B}\nM = ${R} }).call(this${A ? ', ' + A : ''})`,
   'the middle of three': (P, A, B, R) => `const z0 = 1, M = (function (${P}) { ${B}\nreturn ${R} })(${A}), z1 = z0 + 1`,
   'its value read on': (P, A, B, R) => `const M = (function (${P}) { ${B}\nreturn [${R}] })(${A})[0]`,
+  'the last of a sequence': (P, A, B, R) => `const M = (note(8), (function (${P}) { ${B}\nreturn note(9), ${R} })(${A}))`,
+  'an arrow by a name other scopes take': (P, A, B, R) => `const z0 = 1, e = (${P}) => { ${B}\nreturn ${R} }, z1 = (e) => e + 1\nconst M = e(${A})`,
   'in another': (P, A, B, R) => `const M = (() => { let seen = 0; const at = (function (${P}) { ${B}\nreturn ${R} })(${A}); return { f: (x) => (seen++, at.f(x)), g: () => at.g() + seen } })()`,
   'made by another': (P, A, B, R) => `const outer = () => { const inner = (${P}) => { ${B}\nreturn ${R} }; return inner }\nconst M = outer()(${A})`,
 }
@@ -61,7 +63,7 @@ const AROUND = {
 }
 const HEAD = 'const log = []; const note = (v) => { log.push(v); return v }; let seed = 1; const bump = () => { seed += 1; return seed }; let f0 = 0'
 // (every name a program declares at the module's level: a population joins its programs in one module)
-const OWN = ['M', 'make', 'outer', 'z0', 'z1', 'count', 'table', 'n', 'p', 'inc', 'o', 'log', 'note', 'seed', 'bump', 'f0']
+const OWN = ['M', 'make', 'e', 'outer', 'z0', 'z1', 'count', 'table', 'n', 'p', 'inc', 'o', 'log', 'note', 'seed', 'bump', 'f0']
 
 const all = []
 for (const [form, make] of Object.entries(FORMS)) for (const [body, [P, A, B, R, but]] of Object.entries(BODIES)) for (const [around, [before, after]] of Object.entries(AROUND)) {

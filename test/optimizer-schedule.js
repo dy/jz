@@ -1355,5 +1355,9 @@ test('orderGlobals: past 128 globals the most used stand first, each behind what
   if (onKernel()) return
   const wat = parseWat(compile(src, { wat: true, optimize: 2 }))
   const defined = wat.filter(n => Array.isArray(n) && n[0] === 'global').map(n => n[1])
-  ok(defined.length > 128 && defined.indexOf('$' + vars[N - 1]) < 8, `the variable read most is among the first of ${defined.length} (at ${defined.indexOf('$' + vars[N - 1])})`)
+  const uses = new Map(defined.map(n => [n, 0]))
+  const count = (n) => { if (!Array.isArray(n)) return; if (n[0] === 'global.get' || n[0] === 'global.set') uses.set(n[1], (uses.get(n[1]) ?? 0) + 1); n.forEach(count) }
+  count(wat)
+  const most = defined.reduce((a, b) => uses.get(b) > uses.get(a) ? b : a)
+  ok(defined.length > 128 && uses.get(most) > 2 && defined.indexOf(most) < 8, `the variable read most, ${most}, is among the first of ${defined.length} (at ${defined.indexOf(most)})`)
 })

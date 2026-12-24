@@ -35,24 +35,24 @@ import { readUndefined } from './hoist-vars.js'
 
 const LIT0 = [, 0]
 const OWN_NAMES = ['.', 'Object', 'getOwnPropertyNames']
-// The value esbuild's helper answers, which calls a module's function once and keeps its
-// exports: `mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports`.
-const memoCall = (cb, mod, names) => [',',
+// What esbuild's helper does, which calls a module's function once and keeps its exports:
+// `return mod || (0, cb[names(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports`,
+// its sequence two statements here (src/prepare/sequences.js), as is the `throw mod = 0, e` of its `catch`.
+const memoCall = (cb, mod, names) => [';',
   ['||', mod, ['()', ['()', [',', LIT0, ['[]', cb, ['[]', ['()', names, cb], LIT0]]]],
     [',', ['.', ['()', ['=', mod, ['{}', [':', 'exports', ['{}', null]]]]], 'exports'], mod]]],
-  ['.', mod, 'exports']]
+  ['return', ['.', mod, 'exports']]]
 
-/** Whether `init` is esbuild's `__commonJS`: `(cb, mod) => function () { return <memoCall> }`, alone or in its `try`. */
+/** Whether `init` is esbuild's `__commonJS`: `(cb, mod) => function () { <memoCall> }`, alone or in its `try`. */
 const isRequireHelper = (init, nameFns) => {
   if (!Array.isArray(init) || init[0] !== '=>' || !Array.isArray(init[1]) || init[1][0] !== '()') return false
   const ps = init[1][1], fn = init[2]
   if (!Array.isArray(ps) || ps[0] !== ',' || ps.length !== 3 || typeof ps[1] !== 'string' || typeof ps[2] !== 'string') return false
   if (!Array.isArray(fn) || fn[0] !== 'function' || fn[2] != null) return false
   const cb = ps[1], mod = ps[2], body = fn[3]
-  const returns = (n, names) => Array.isArray(n) && n[0] === 'return' && nodeEqual(n[1], memoCall(cb, mod, names))
-  const whole = (names) => returns(body, names) || Array.isArray(body) && body[0] === 'try' && body.length === 3 && returns(body[1], names) &&
-    Array.isArray(body[2]) && body[2][0] === 'catch' && typeof body[2][1] === 'string' &&
-    nodeEqual(body[2][2], ['throw', [',', ['=', mod, LIT0], body[2][1]]])
+  const whole = (names) => nodeEqual(body, memoCall(cb, mod, names)) || Array.isArray(body) && body[0] === 'try' && body.length === 3 &&
+    nodeEqual(body[1], memoCall(cb, mod, names)) && Array.isArray(body[2]) && body[2][0] === 'catch' && typeof body[2][1] === 'string' &&
+    nodeEqual(body[2][2], [';', ['=', mod, LIT0], ['throw', body[2][1]]])
   return whole(OWN_NAMES) || nameFns.some(whole)
 }
 

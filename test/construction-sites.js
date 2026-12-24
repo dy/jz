@@ -56,7 +56,7 @@ test('construction sites: three tasks are three sites however their `new` is wri
     same(src)
     if (onKernel() || how === 'results of a helper') continue
     // each closure reads its own record at its places: smaller than with the record read another way
-    const other = RECORDS + make + LOOP('t.fn(t.v, (0, t.record))')
+    const other = RECORDS + make + LOOP('t.fn(t.v, (i, t.record))')
     ok(bytes(src) < bytes(other), `${how}: each closure's record is its own task's (${bytes(src)} bytes, ${bytes(other)} read another way)`)
   }
 })

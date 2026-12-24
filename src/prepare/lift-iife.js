@@ -37,6 +37,7 @@
 import { T, extractParams, classifyParam, collectParamName, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, walkAst } from '../ast.js'
 import { findFreeVars, findMutations } from '../compile/analyze-scans.js'
 import { runOnce } from './run-once.js'
+import { sequences } from './sequences.js'
 
 // Build a comma-list operand node (the parser's shape) from an array of nodes.
 const commaList = (items) =>
@@ -123,7 +124,7 @@ function writtenIn(f) {
 
 export function liftIIFEs(ast) {
   if (!Array.isArray(ast)) return ast
-  ast = runOnce(ast, false)
+  ast = runOnce(sequences(ast), false)
   const lifted = []        // hoisted `['let', ['=', name, arrow]]` decls
   let uid = 0
 
