@@ -34,9 +34,9 @@ export const SOURCE_SCOPE = ['src', 'module', 'jzify', 'index.js', 'interop.js',
  *  asc with none to offer, nish's build.sh with `-ffp-contract=off` on every unit of
  *  its own. nish's wasm is two steps: the IR its compiler emits for wasm32-wasi
  *  (`emit`, nish's benchmark flag `--allow-panics` with it), then build.sh's link with
- *  its fastest wasm options (`link`). Blood's release build has no other flag to give: it
- *  is -O3 -ffp-contract=off with SIMD and ThinLTO, which its wasm always takes. AssemblyScript's bytes are `-Oz --converge`, the expansion
- *  of its `-Osize` (asc 0.28's options table). */
+ *  its fastest wasm options (`link`). Blood's is its release build, which for wasm is
+ *  always -O3 -ffp-contract=off with SIMD and ThinLTO. AssemblyScript's bytes are
+ *  `-Oz --converge`, the expansion of its `-Osize` (asc 0.28's options table). */
 export const LANE_FLAGS = {
   jz: { level: 'speed' },
   'jz-exact': { level: 'speed', relaxedFloat: false },

@@ -14,6 +14,7 @@ bench/<case>/<case>.tov     optional Tov baseline
 bench/<case>/<case>.goose   optional Goose baseline
 bench/<case>/<case>.bend    optional Bend baseline
 bench/<case>/<case>.nish.ts optional nish baseline
+bench/<case>/<case>.blood   optional Blood baseline
 bench/<case>/<case>.npy.py  optional NumPy baseline
 bench/<case>/<case>.wat     optional hand-written WAT baseline
 ```
@@ -111,7 +112,7 @@ Floats are compared like against like. The `jz` lane is `optimize: 'speed'`, who
 `relaxedFloat` lets a reduction add in lanes and accumulators, in another order than
 the loop's (README, "Float results at 'speed'"). The rivals keep the source's float
 order: clang with no fast-math and `-ffp-contract=off` (nish's link script passes it
-to every unit of its own), rustc, zig and asc with no float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
+to every unit of its own, and Blood's compiler to clang), rustc, zig and asc with no float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
 with `relaxedFloat: false`, at JavaScript's float results, and `c-wasm-fast`, the C
 ports with `-ffast-math`. The claims gate holds "fastest wasm" twice and names each:
 `jz-exact` against the strict rivals, and `jz` against the best of those and
@@ -540,7 +541,7 @@ only when the checksum matches the pinned alternate for that case.
 
 The suite's claim is precise and falsifiable: **for every kernel class arising in
 JZ's target domains, jz emits the fastest wasm in the field** — per case, against
-every rival compiled to the same substrate (C/Rust/Go/Zig/nish → wasm32-wasi and
+every rival compiled to the same substrate (C/Rust/Go/Zig/nish/Blood → wasm32-wasi and
 AssemblyScript, all run in V8), enforced by <!-- fig:claims-gate -->`test/bench-claims.js`<!-- /fig -->. Porffor's native
 artifact is a separate per-case and geomean speed-and-size floor. The `-Os`
 build carries the size claim. JZ holds a par-or-smaller geomean band (≤1.05× vs
@@ -675,8 +676,10 @@ counts so a fast path that stops firing reds CI machine-independently, while
 | `bend` | [Bend](https://github.com/bendlang/bend) 2, Victor Taelin and the Higher Order Company's typed, pure, affine language with proofs, compiled to one C file and built natively. `bend <case>.bend -o <bin>` at its release default (the emitted C compiled by `clang -std=c11 -O3`, with the first clang 14 or newer it finds, which the run records), run as `<bin> +RTS --threads 1 --gpu off -RTS`: one core and no GPU, the flags of Bend's own SEQ-CPU measurements. When a matching `.bend` port exists. A ported language like `goose`. Set `BEND_BIN` to override. |
 | `nish` | [nish](https://github.com/amritk/nish) 0.70.0: a static subset of TypeScript compiled ahead of time to LLVM IR and linked by clang into a native executable, with no garbage collector (values live on the stack or in arenas). `nish <case>.nish.ts --allow-panics --link <bin> --profile speed`, the flags of nish's own benchmark runner: clang `-O3` with LTO and `-ffp-contract=off`, and a check kept at run time wherever the compiler cannot prove an index in range or a signed sum inside its type (its default, `--deny-panics`, refuses such a program). When a matching `.nish.ts` port exists. A ported language like `goose`: it rejects the unchanged corpus, since every parameter needs a type. The harness turns its daily update check off (`NISH_NO_UPDATE_CHECK=1`). Set `NISH_BIN` to override. |
 | `nish-wasm` | The same nish port compiled for `wasm32-wasi`, its C runtime linked against wasi-libc, run in node's V8: `nish <case>.nish.ts --allow-panics --target wasm32-wasi -o <ir>/`, then nish's link script on that IR, `scripts/build.sh <ir>/*.ll runtime/runtime.c --profile wasi --opt speed --cpu simd128`: clang `-O2` with LTO, wasm SIMD on and `-ffp-contract=off`, the script's fastest wasm (`nish --link --profile wasi` builds at its default, `-Oz` without LTO, and passes neither option). Needs a WASI sysroot (`WASI_SYSROOT`, or one of the script's default places; CI pins wasi-sdk 24's sysroot and wasm32 builtins, `scripts/install-nish.sh`) and the `wasm-ld` clang finds. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
+| `blood` | [Blood](https://github.com/anomalyco/blood) 0.0.22: a systems language with ownership, tracked effects and no garbage collector, compiled to LLVM IR and built by clang. `BLOOD_CPU=native blood build --lto thin -o <bin>` on a package of the case's port and `_lib/bench.blood`, when a matching `.blood` port exists. The release default is clang `-O3 -ffp-contract=off` with indices and integer overflow checked; ThinLTO, off by default for an executable, is what Blood's performance guide (`docs/guide/perf.md`) says to try, and `BLOOD_CPU=native` is what Blood's own comparison with C sets (`bench/scheduler-eval`), as the C and Rust lanes here do. Its profile-guided build is not used, since no lane here has one. A ported language like `goose`. Set `BLOOD_BIN` to override, `BLOOD_CC` for a clang other than PATH's (16 or newer). |
+| `blood-wasm` | The same Blood port compiled for `wasm32-wasip1`, run in node's V8: `blood build --target wasm32-wasip1 -o <wasm>`. The flags are Blood's defaults: its release WebAssembly is always `-O3 -ffp-contract=off` with ThinLTO (`--lto full` is refused), linked by `wasm-ld -O3 --lto-O3`, wasm SIMD on, indices and integer overflow checked. Needs a `wasm-ld` no older than the clang (the one clang names, or `BLOOD_WASM_LD`) and no WASI sysroot. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
 
-The wasm rivals run with wasm SIMD wherever their toolchain can use it, as jz's own output does: C, Rust and Zig build with `simd128` on (2026-11-03; before, they built for the default target, which has none, so their loops ran scalar beside jz's vectors). Go's `GOARCH=wasm` has no SIMD support, and AssemblyScript emits SIMD only for explicit `v128` code, which the ports do not write, so their rows are unchanged; TinyGo keeps its default target.
+The wasm rivals run with wasm SIMD wherever their toolchain can use it, as jz's own output does: C, Rust, Zig, nish and Blood build with `simd128` on (C, Rust and Zig since 2026-11-03; before, they built for the default target, which has none, so their loops ran scalar beside jz's vectors). Go's `GOARCH=wasm` has no SIMD support, and AssemblyScript emits SIMD only for explicit `v128` code, which the ports do not write, so their rows are unchanged; TinyGo keeps its default target.
 
 Install Tov with `curl -fsSL https://tov.sh/install.sh | sh` (needs Rust and a C
 compiler). It builds from a git checkout at `~/.tov/src` (`TOV_DIR`), whose
@@ -932,6 +935,61 @@ five rounds) put `treesum` at 1.70 on an EPYC 9V74 and 2.90 on a Xeon 6975P-C,
 `tokenizer` at 1.07 on the Xeon, and every other case under 1 (`immutable` 0.99 on the
 Xeon, `gainclass` 0.99 on the EPYC; 0.93 on the Xeon). Both trailing
 cases are in `WASM_TODO` (`test/bench.js`) with what the M4's measurement found.
+
+Install Blood from its [v0.0.22 release](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+(CI checks the Linux archive against the release's SHA-256, `scripts/install-blood.sh`)
+and put `blood`, which reads its standard library from `std-store/` beside it, on PATH or
+set `BLOOD_BIN`. It hands LLVM IR to a clang of 16 or newer and links WebAssembly with a
+`wasm-ld`; the lanes name both (`_lib/blood.js`) and the run records them: `blood 0.0.22
+(#609f4152, store vintage #97d9c993), C compiler Homebrew clang version 21.1.8, wasm-ld
+Homebrew LLD 21.1.8` on an Apple M4 Max. Its Linux build needs AVX2 and glibc 2.27. Its
+caches, state and call log go under the home directory: the lanes give it one in the
+bench's build directory and turn the log off (`BLOOD_CALLS=off`).
+
+Blood calls itself an early pre-alpha with no backward compatibility before 1.0, so the
+release is pinned and the ports may need edits to move to another. Ten cases have a port,
+each written for this benchmark from the case's JavaScript with the same algorithm, input,
+iteration counts and checksum: `biquad`, `mandelbrot`, `sort`, `matmul`, `crc32`,
+`nqueens`, `wordcount`, `dict`, `tokenizer` and `treesum`. They share `_lib/bench.blood`,
+which a build puts in one package with the port. Blood traps on integer overflow and on an
+index out of range, so JS's 32-bit wrapping is `wrapping_mul` and `wrapping_add`, or a
+function marked `@overflow(wrap)`; an index is a `u64`, on wasm32 too. `wordcount` counts
+in a `Map<str, u32>`, `treesum`'s nodes are `Option<Box<TreeNode>>` and its sums keep the
+overflow check. A function is no value in Blood 0.0.22 (it cannot be stored in an array or
+a field), so `dispatch` and `closures` have no port of the same program. On WASI its
+standard library writes to stdout and little else. It reads the clock through wasi-libc's
+wrapper of `clock_time_get`, which the build leaves an import, since it links no libc, and
+`_lib/run-wasi.mjs` answers.
+
+A local paired measurement (2026-12-24, Apple M4 Max, load average 7 to 22 from other
+work; node 25.9, zig 0.16.0, rustc 1.95.0; `node bench/bench.mjs
+--targets=jz,jz-exact,c-wasm,rust-wasm,zig-wasm,blood-wasm,blood,nat --cases=<the ten>
+--paired=6`) is not reference evidence. Every row answered its reference checksum. Columns
+are the median of the paired rounds' ratios, JZ's time over Blood's wasm (below 1, JZ
+leads), at `speed` and at JavaScript's float results; JZ's bytes are its size build's:
+
+| case | JZ | JZ exact | Blood wasm | JZ ÷ Blood | exact ÷ Blood | JZ bytes | Blood bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `biquad` | 4.95 ms | 5.01 ms | 5.75 ms | 0.91 | 0.91 | 1.3 kB | 33.8 kB |
+| `mandelbrot` | 6.26 ms | 6.03 ms | 13.8 ms | 0.50 | 0.52 | 0.9 kB | 32.4 kB |
+| `sort` | 5.89 ms | 5.96 ms | 8.46 ms | 0.70 | 0.73 | 1.2 kB | 32.3 kB |
+| `matmul` | 2.67 ms | 10.3 ms | 10.2 ms | 0.29 | 1.00 | 1.0 kB | 32.3 kB |
+| `crc32` | 7.06 ms | 7.09 ms | 8.74 ms | 0.81 | 0.81 | 0.9 kB | 32.4 kB |
+| `nqueens` | 2.80 ms | 2.76 ms | 2.62 ms | 1.08 | 1.06 | 0.9 kB | 32.4 kB |
+| `wordcount` | 0.58 ms | 0.64 ms | 2.20 ms | 0.27 | 0.29 | 2.8 kB | 53.3 kB |
+| `dict` | 1.61 ms | 1.64 ms | 1.98 ms | 0.82 | 0.84 | 1.2 kB | 32.4 kB |
+| `tokenizer` | 0.045 ms | 0.044 ms | 0.048 ms | 0.94 | 0.92 | 1.4 kB | 31.1 kB |
+| `treesum` | 31.7 ms | 31.8 ms | 26.0 ms | 1.22 | 1.23 | 1.1 kB | 33.3 kB |
+
+JZ trails on `treesum` and ties `nqueens` at the band's edge, and both by what V8 does with
+the recursion. V8 inlines a hot wasm function into itself while the result fits a budget:
+in a module with few small functions that budget is twice the function's size, which one
+copy already fills, and it grows with the module's share of small functions
+(`--trace-wasm-inlining`). JZ's modules hold 4 functions (`nqueens`) and 22 (`treesum`)
+and get no copy; Blood's hold 65 and 77 and get three. With `--no-wasm-inlining` JZ takes 0.96 of
+Blood's time on `treesum` and 0.69 on `nqueens`, and one unused small function added to
+JZ's module takes it to 0.76 and 0.90 of its own. `WASM_TODO` (`test/bench.js`) has the
+rest of what was measured.
 
 Install the pinned Perry compiler with `npm install -g @perryts/perry@0.5.1665`,
 then run `node bench/bench.mjs --targets=perry`. CI uses the same package.
@@ -1884,8 +1942,8 @@ The seven not taken:
   checksum every lane answers alike, which its fold of each result at single precision
   aims at and this addition did not test.
 
-Both cases have nish ports, the nish lanes' only cases with no port in another language;
-nish's wasm is the one rival of the wasm class on the two.
+Both cases have nish ports and `treesum` a Blood port, with none in another language:
+nish's wasm, and on `treesum` Blood's, are the wasm class's rivals on the two.
 
 A local measurement (2026-12-17, Apple M4 Max, load average 20 to 35 from other work;
 node 25.9, deno 2.9.8, bun 1.3.14, jsvu's jsc shell, tsn 0.5.1 and nish 0.70.0 through

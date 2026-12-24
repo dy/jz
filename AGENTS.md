@@ -9,7 +9,7 @@ only the things that bite automated edits.
 These are the product's promises. They are CI-gated (`test/bench.js`), not aspirations:
 
 1. **Fastest wasm.** On every bench case, jz's wasm is the fastest among wasm producers —
-   ahead of `clang→wasm`, `rustc→wasm`, `tinygo→wasm`, AssemblyScript, `nish→wasm`. Native C
+   ahead of `clang→wasm`, `rustc→wasm`, `tinygo→wasm`, AssemblyScript, `nish→wasm`, `blood→wasm`. Native C
    (`clang -O3`) is the only target allowed to be faster per-case within its documented
    parity band. Porffor's `porf native` (its 2026 rewrite emits no wasm) is a hard floor:
    jz may not be slower or larger on any comparable case and must lead on both geomeans
