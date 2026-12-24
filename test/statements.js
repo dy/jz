@@ -1942,6 +1942,12 @@ const CALL_THEN_BLOCK = {
   'a return of the call, the block never reached': `export let t0 = (x) => { if (x > 100) { return f(x)\n{ n += 10 } }\nreturn n + x }`,
   'a member call': `const o = { f }\nexport let t0 = (x) => { o.f(x)\n{ n += 10 }\nreturn n }`,
   'two calls and two blocks': `export let t0 = (x) => { f(x)\n{ n += 10 }\nf(x)\n{ n *= 2 }\nreturn n }`,
+  // a bare block is read by the literal's rule, and told from one by where its `{` stands
+  'a block': `export let t0 = (x) => { { ${CB} }\nreturn n }`,
+  'a labelled block': `export let t0 = (x) => { L: { ${CB} }\nreturn n }`,
+  'a block in a block of two labels': `export let t0 = (x) => { L: M: { { ${CB} } }\nreturn n }`,
+  'a block of a case': `export let t0 = (x) => { switch (x) { case 3: { ${CB} } }\nreturn n }`,
+  'a static block': `let x = 5\nclass S { static { ${CB} } }\nexport let t0 = (y) => n + y`,
 }
 test('blocks: a call, then a block on the line after it, is two statements', () => {
   for (const [place, src] of Object.entries(CALL_THEN_BLOCK)) agreeRows(place, CB_PRE + src, [''])
@@ -1962,16 +1968,6 @@ test('blocks: a method whose body opens on the line after its head is a method',
     'an object literal as an argument': `const ap = (o, x) => o.m(x)\nexport let t0 = (x) => ap({ m(a)\n{ return a + 6 } }, x)`,
     'an object literal in an object literal': `const o = { p: { m(a)\n{ return a + 8 } } }\nexport let t0 = (x) => o.p.m(x)`,
   })) agreeRows(place, src, [''])
-})
-
-// A bare block is read by the literal's rule and told from a literal in prepare, after
-// the method is read: there the call and its block are refused, not lost.
-test('blocks: a call, then a block, directly in a bare block is refused', () => {
-  for (const src of [
-    `export let t0 = (x) => { { ${CB} }\nreturn n }`,
-    `export let t0 = (x) => { L: { ${CB} }\nreturn n }`,
-    `export let t0 = (x) => { switch (x) { case 3: { ${CB} } }\nreturn n }`,
-  ]) throws(() => jz(CB_PRE + src), /read as a method in a bare block: end the call with `;`/)
 })
 
 // A const that holds a function's or a class's name is that function to what is prepared

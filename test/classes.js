@@ -1269,12 +1269,11 @@ test('new: a callee that is no constructor throws a TypeError, a constructor con
   }
 })
 
-// A class element's name is any IdentifierName (ECMA-262 15.7 ClassElementName), a
-// reserved word too. subscript read each such word by its own rule (a statement's, an
-// operator's, a literal's): `delete(k) {}`, `return() {}`, `typeof() {}`, `with(e) {}`
-// were refused. The parser entry reads the word at a member's head as the method's
-// name (src/parse.js memberName). Each word, after each thing a member follows, answers
-// as Node; REFUSED holds what is still refused, and fails where one starts to compile.
+// A member's name is any IdentifierName (ECMA-262 15.7 ClassElementName, 13.2.5
+// PropertyName), a reserved word too. subscript read each such word by its own rule (a
+// statement's, an operator's, a literal's): `delete(k) {}`, `class = 5`, `{ return() {} }`
+// were refused. The parser entry reads the word at a member's head as its name
+// (src/parse.js memberName). Each word, in each place, answers as Node.
 const MEMBER_WORDS = ['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with',
   'let', 'static', 'yield', 'await', 'async', 'get', 'set', 'of', 'as', 'from', 'implements', 'interface', 'package', 'private', 'protected', 'public', 'arguments', 'eval', 'undefined', 'NaN', 'Infinity', 'using']
 const MEMBER_PLACES = {
@@ -1288,25 +1287,32 @@ const MEMBER_PLACES = {
   'static': (w, i) => `class C${i} { static ${w}(e) { return e + 2 } }\nexport let t${i} = (x) => C${i}.${w}(x)`,
   'a generator': (w, i) => `class C${i} { *${w}(e) { yield e + 3 } }\nexport let t${i} = (x) => new C${i}().${w}(x).next().value`,
   'called on this': (w, i) => `class C${i} { ${w}(e) { return e + 5 }\n  run(e) { return this.${w}(e) } }\nexport let t${i} = (x) => new C${i}().run(x)`,
+  'a getter and a setter': (w, i) => `class C${i} { v = 1; get ${w}() { if (this.v) return this.v; else return 0 } set ${w}(e) { this.v = e } }\nexport let t${i} = (x) => { const c = new C${i}(); c.${w} = x; return c.${w} }`,
+  'a comment before its parameters': (w, i) => `class C${i} { ${w} /* c */ (e) { return e + 6 } }\nexport let t${i} = (x) => new C${i}().${w}(x)`,
+  'a field': (w, i) => `class C${i} {\n  a = 1\n  ${w} = 5\n  b = 2 }\nexport let t${i} = (x) => { const c = new C${i}(); return c.${w} + c.b + x }`,
+  'a field of a function': (w, i) => `class C${i} { ${w} = (e) => e + 7 }\nexport let t${i} = (x) => new C${i}().${w}(x)`,
+  'a bare field': (w, i) => `class C${i} { ${w}; b = 2 }\nexport let t${i} = (x) => { const c = new C${i}(); return c.${w} === undefined ? c.b + x : 0 }`,
+  'the last bare field': (w, i) => `class C${i} { b = 2; ${w} }\nexport let t${i} = (x) => { const c = new C${i}(); return c.${w} === undefined ? c.b + x : 0 }`,
+  'a bare field on a line': (w, i) => `class C${i} {\n  ${w} // a word\n  b = 2 }\nexport let t${i} = (x) => new C${i}().b + x`,
+  'a static field': (w, i) => `class C${i} { static ${w} = 5 }\nexport let t${i} = (x) => C${i}.${w} + x`,
+  'a literal\'s method': (w, i) => `const o${i} = { ${w}(e) { return e + 8 } }\nexport let t${i} = (x) => o${i}.${w}(x)`,
+  'a literal\'s method after a value': (w, i) => `const o${i} = { a: 1, ${w}(e) { return e + this.a } }\nexport let t${i} = (x) => o${i}.${w}(x)`,
+  'a method of a literal returned': (w, i) => `const mk${i} = () => { return { ${w}(e) { return e + 9 } } }\nexport let t${i} = (x) => mk${i}().${w}(x)`,
+  'a method of a literal in a conditional': (w, i) => `const mk${i} = (n) => n ? { ${w}(e) { return e + 1 } } : { ${w}(e) { return e + 2 } }\nexport let t${i} = (x) => mk${i}(x).${w}(x) + mk${i}(0).${w}(x)`,
+  'a literal\'s generator': (w, i) => `const o${i} = { *${w}(e) { yield e + 3 } }\nexport let t${i} = (x) => o${i}.${w}(x).next().value`,
+  'a literal\'s getter': (w, i) => `const o${i} = { get ${w}() { return 4 } }\nexport let t${i} = (x) => o${i}.${w} + x`,
+  'a literal\'s key': (w, i) => `const o${i} = { ${w}: (7), b: 1 }\nexport let t${i} = (x) => o${i}.${w} / o${i}.b / x`,
   'in a class a function makes': (w, i) => `const mk${i} = () => { class K { constructor() { this.k = 1 }\n    ${w}(e) { return this.k + e }\n    static ${w}(e) { return e + 5 } }\n  return K }\nconst C${i} = mk${i}()\nexport let t${i} = (x) => new C${i}().${w}(x) + C${i}.${w}(x)`,
 }
-// `for` meets the source's own reading of a loop's header (early-errors.js), `else` its
-// reading of an if's arms; `in` and `instanceof` go on with the member before them.
-const MEMBER_REFUSED = { for: () => true, else: (place) => place === 'a generator',
-  in: (place) => /^after a (method|bare field)/.test(place) || place === 'in a class a function makes', instanceof: (place) => /^after a (method|bare field)/.test(place) || place === 'in a class a function makes' }
-test('classes: a method named by a reserved word, after each thing a member follows', () => {
+test('classes: a member named by a reserved word, in each place one stands', () => {
   for (const [place, mk] of Object.entries(MEMBER_PLACES)) {
     // Node is the judge of the form: `in` on the line after a field's value goes on with the value
     const valid = MEMBER_WORDS.filter(w => { try { oracle(mk(w, 0)); return true } catch { return false } })
     ok(valid.length >= MEMBER_WORDS.length - 2, `${place}: Node takes ${valid.length} of ${MEMBER_WORDS.length} words`)
-    const words = valid.filter(w => !MEMBER_REFUSED[w]?.(place)), src = words.map(mk).join('\n'), want = oracle(src)
+    const src = valid.map(mk).join('\n'), want = oracle(src)
     for (const optimize of levels(false, true, 'size', 'speed')) {
       const got = jz(src, { optimize }).exports
-      words.forEach((w, i) => is(got['t' + i](3), want['t' + i](3), `${w}, ${place} @${optimize}`))
-    }
-    for (const w of valid.filter(w => MEMBER_REFUSED[w]?.(place))) {
-      let e; try { jz(mk(w, 0)) } catch (x) { e = x }
-      ok(e && !/internal/.test(e.message), `${w}, ${place}: still refused${e ? '' : ' (it compiles: take it out of MEMBER_REFUSED)'}`)
+      valid.forEach((w, i) => is(got['t' + i](3), want['t' + i](3), `${w}, ${place} @${optimize}`))
     }
   }
 })

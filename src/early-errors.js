@@ -304,7 +304,7 @@ const sourceTrivia = (src, from) => {
   }
 }
 
-const nextSourceToken = (src, from) => {
+export const nextSourceToken = (src, from) => {
   let i = from
   for (;;) {
     while (i < src.length && isWhitespaceCode(src.charCodeAt(i))) i++
@@ -329,6 +329,14 @@ const sourceWordBefore = (src, from) => {
   let start = prev[0]
   while (start > 0 && isIdentCode(src.charCodeAt(start - 1))) start--
   return [src.slice(start, prev[0] + 1), start, prev[1]]
+}
+
+// The words the scan below reads a statement by, and whether the one at `from` is a getter's or a
+// setter's name: `get for() {}`, on one line.
+const STATEMENT_WORD = /^(if|else|do|while|for|with|catch)$/
+const accessorWord = (src, from) => {
+  const word = sourceWordBefore(src, from)
+  return !!word && !word[2] && (word[0] === 'get' || word[0] === 'set')
 }
 
 // Method nodes carry the opening-paren offset. Recover the contextual prefix
@@ -385,8 +393,9 @@ const sourceHasLexicalRisk = (src, strict) => typeof src === 'string' && (
   src.includes('/*') || src.includes("''") || src.includes('""') || hasNewlineInQuote(src)
 )
 
-/** Lightweight lexical validation for spellings jessie's value AST erases. */
-const validateLexicalSource = (src, strict) => {
+/** Lightweight lexical validation for spellings jessie's value AST erases. `names`: where the
+ *  parser read a word as a member's name (src/parse.js memberName). */
+const validateLexicalSource = (src, strict, names) => {
   if (typeof src !== 'string') return
   let i = 0, canRegex = true, pendingControl = null, expectStatement = false, lastPunct = '', optionalDepth = -1, nesting = 0
   let pendingDo = false, quotedToken = false
@@ -473,34 +482,31 @@ const validateLexicalSource = (src, strict) => {
       while (isIdentCode(src.charCodeAt(i))) i++
       const word = src.slice(start, i)
       pendingDo = false
+      // A property's or a member's name is any word: after a `.`, a `#`, a generator's `*` or a
+      // getter's `get` on its line (no statement's word stands there), and where the parser read one.
+      if (lastPunct === '.' || lastPunct === '#' || names.has(start) || STATEMENT_WORD.test(word) && (lastPunct === '*' || accessorWord(src, start))) {
+        expectStatement = canRegex = false
+        pendingControl = null; lastPunct = ''
+        continue
+      }
       if (word === 'else') {
         const prev = previousSourceToken(src, start)
         const prevCh = src[prev[0]]
-        const next = nextSourceToken(src, i)
-        const prefix = sourceWordBefore(src, start)
-        // IdentifierName admits `else` after `.`, as an object/class key, and
-        // after get/set/static/async method modifiers. Only a real Else token
-        // participates in the Statement boundary checks below.
-        const propertyName = lastPunct === '.' || prevCh === '{' || prevCh === ',' ||
-          src[next] === ':' || prefix && /^(get|set|static|async)$/.test(prefix[0])
-        if (!propertyName) {
-          // ASI cannot invent the required Statement between a condition
-          // and else. An explicit `;` is a valid empty consequent.
-          if (expectStatement && prevCh === ')') fail('if requires a consequent statement before else')
-          // A semicolon after a block consequent is a separate EmptyStatement,
-          // so the following else has no matching if. Restrict the source-only
-          // check to a block alternate; other shapes remain with the parser
-          // rather than risking class/object method false positives.
-          if (prevCh === ';' && src[next] === '{') {
-            const beforeSemi = previousSourceToken(src, prev[0])
-            if (src[beforeSemi[0]] === '}') fail('empty statement is not allowed between an if consequent and else')
-          }
-          // A same-line non-block Statement needs its own explicit terminator.
-          // Across a LineTerminator ASI may supply it; blocks and declaration-
-          // shaped consequents end at `}` without ASI.
-          if (!prev[1] && prevCh !== ';' && prevCh !== '}' && !doTailEnds.has(prev[0]))
-            fail('if consequent requires a semicolon or LineTerminator before else')
+        // ASI cannot invent the required Statement between a condition
+        // and else. An explicit `;` is a valid empty consequent.
+        if (expectStatement && prevCh === ')') fail('if requires a consequent statement before else')
+        // A semicolon after a block consequent is a separate EmptyStatement,
+        // so the following else has no matching if. Restrict the source-only
+        // check to a block alternate; other shapes remain with the parser.
+        if (prevCh === ';' && src[nextSourceToken(src, i)] === '{') {
+          const beforeSemi = previousSourceToken(src, prev[0])
+          if (src[beforeSemi[0]] === '}') fail('empty statement is not allowed between an if consequent and else')
         }
+        // A same-line non-block Statement needs its own explicit terminator.
+        // Across a LineTerminator ASI may supply it; blocks and declaration-
+        // shaped consequents end at `}` without ASI.
+        if (!prev[1] && prevCh !== ';' && prevCh !== '}' && !doTailEnds.has(prev[0]))
+          fail('if consequent requires a semicolon or LineTerminator before else')
       }
       // A do-while tail (`} while (cond)`) heads no statement: whatever follows
       // its parentheses is the next statement, declarations included.
@@ -515,7 +521,7 @@ const validateLexicalSource = (src, strict) => {
         doTail = prev[0] >= 0 && doBlockEnds.has(prev[0])
         // A statement for a body ends at its `;`, its `}`, its line, or the `)` of a
         // do-while of its own: the `while` behind it is the tail.
-        if (!doTail && lastPunct !== '.' && prev[0] >= 0 && doStmts[doStmts.length - 1] === nesting * 65536 + parens.length &&
+        if (!doTail && prev[0] >= 0 && doStmts[doStmts.length - 1] === nesting * 65536 + parens.length &&
             (src[prev[0]] === ';' || src[prev[0]] === '}' || prev[1] || doTailEnds.has(prev[0]))) { doStmts.pop(); doTail = true }
         if (doTail) pendingDoTail = true
       }
@@ -527,7 +533,7 @@ const validateLexicalSource = (src, strict) => {
       // count because `nesting` differs there.
       const forGroup = parens[parens.length - 1]
       if (forGroup && forGroup[P_CONTROL] === 'for' && forGroup[P_BASE_DEPTH] === nesting &&
-          forGroup[P_SEMIS] === 0 && !forGroup[P_FOR_INOF] && lastPunct !== '.') {
+          forGroup[P_SEMIS] === 0 && !forGroup[P_FOR_INOF]) {
         let decl = forGroup[P_FOR_DECL]
         // In sloppy code `let` alone is a valid IdentifierReference on the
         // left of for-in. Treat this one-token spelling as an expression LHS,
@@ -592,9 +598,9 @@ const validateLexicalSource = (src, strict) => {
         expectStatement = false
       }
       if (!(pendingControl === 'for' && word === 'await'))
-        pendingControl = !doTail && lastPunct !== '.' && /^(if|while|for|with)$/.test(word) ? word : null
+        pendingControl = !doTail && /^(if|while|for|with)$/.test(word) ? word : null
       if (word === 'else' || word === 'do') expectStatement = true
-      if (word === 'do' && lastPunct !== '.') pendingDo = true
+      if (word === 'do') pendingDo = true
       canRegex = /^(return|throw|case|delete|void|typeof|new|in|instanceof|yield|await|else|do)$/.test(word)
       lastPunct = ''
       continue
@@ -1487,7 +1493,7 @@ const validateExports = ast => {
   at = null
 }
 
-export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase = 0) {
+export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase = 0, names = new Set()) {
   at = null
   base = sourceBase
   // `jz` preserves the historical dialect: export declarations form the ABI
@@ -1722,10 +1728,6 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       const decl = !isNode(item) ? null : item[0] === 'async' ? (isNode(item[1]) && (item[1][0] === 'function' || item[1][0] === 'function*') ? 'async function' : null)
         : item[0] === 'class' || item[0] === 'function*' || item[0] === 'let' || item[0] === 'const' ? item[0] : null
       if (decl) fail(`a label stands before a statement, not a ${decl} declaration (label '${name}')`)
-      // A function no `function` keyword opens is a method shorthand: a call and a `{` on the line
-      // after it, read as one member where the braces around are a bare block (src/parse.js methodRule).
-      if (isNode(item) && item[0] === 'function' && item.loc == null)
-        fail(`the call '${name}(…)' and the block on the line after it read as a method in a bare block: end the call with \`;\``)
       // LabelledItem (§14.13): a Statement, or in sloppy code a plain function
       // declaration — never as the body of another statement (IsLabelledFunction).
       if (isNode(item) && item[0] === 'function') {
@@ -2129,6 +2131,6 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     if (typeof stmt === 'string') checkIdentifierRef(stmt, root)
     else walk(stmt, root, true)
   }
-  if (needsLexical) validateLexicalSource(source, root.strict)
+  if (needsLexical) validateLexicalSource(source, root.strict, names)
   return ast
 }

@@ -13,10 +13,10 @@
  * literal and needs no override.
  */
 import { parse as jessieParse, token } from 'subscript/feature/jessie'
-import { lookup, idx, cur, skip, err, prec, seek, expr, word, keyword, next, parens, peek } from 'subscript/parse'
+import { lookup, idx, cur, skip, err, prec, seek, expr, word, keyword, next, parens } from 'subscript/parse'
 import { body as armBody, follows } from 'subscript/feature/if.js'
 import { fromRadixDigits, toDecimalString, truncateLimbs } from './bignum.js'
-import { validateEarlyErrors, previousSourceToken } from './early-errors.js'
+import { validateEarlyErrors, nextSourceToken } from './early-errors.js'
 import { here, where, registerResetHook } from './ctx.js'
 import { listForm, restartNames } from './list-form.js'
 import { asciiPart, idStart, idPart, lineEnd, isSpace } from './unicode.js'
@@ -240,8 +240,14 @@ let joinedAt = -1
 // A label heads any statement (§14.13). subscript's handler takes the control
 // keywords, and the property `:` reads the rest as an expression, where a
 // statement keyword is a name: `L: var x = 1` read `L: var` then `x = 1`.
+// A `{` behind a label opens a block (`labelled`), as behind a key it opens a literal.
 const LABELED = ['var', 'return', 'throw', 'break', 'continue', 'debugger', 'with']
-token(':', 19, a => typeof a === 'string' && (jessieParse.space(), LABELED.some(w => word(w))) && [':', a, expr(lvl)])   // the property `:`'s precedence
+let labelled = -1
+token(':', 19, a => {
+  if (typeof a !== 'string') return
+  if (jessieParse.space() === 123 && groupDepth !== literalDepth) labelled = idx
+  return LABELED.some(w => word(w)) && [':', a, expr(lvl)]
+})   // the property `:`'s precedence
 
 // An escaped name means its decoded one (§12.7.1): `\u0061` and `a` are one
 // binding, `o.\u{62}` reads `b`. Early errors read the raw spelling first (an
@@ -338,28 +344,36 @@ const endsInArrow = a => {
 }
 const bareDeclarator = (a, p) => declDepth === groupDepth && (p === prec[','] - 1 || p === prec[',']) &&
   typeof (Array.isArray(a) && a[0] === ',' ? a[a.length - 1] : a) === 'string'
-// A class element's name is any IdentifierName (§15.7 ClassElementName), a
-// reserved word too: `delete(k) {}`, `return() {}`, `with(e) {}`, `typeof() {}`.
-// subscript reads a word by its own rule first, a statement's or an operator's.
-// Where a member starts in a class body the word before a `(` is read as the
-// method's name. A member starts after the body's `{`, a `;` or a member's `}`;
-// on a new line after what ends an expression; and after a modifier or a
-// generator's `*` that starts one (a `*` on a new line may be a product's).
-const MODIFIER = /(?:^|[^\w$])(static|async|get|set)$/
-const memberHead = (from, star) => {
-  const [at, line] = previousSourceToken(cur, from), c = cur.charCodeAt(at)
-  if (c === 123 || c === 59 || c === 125) return true
-  if (c === 42) return memberHead(at, true)
-  if (line) return !star && (idPart(c) || c === 41 || c === 93 || c === 34 || c === 39 || c === 96)
-  const m = MODIFIER.exec(cur.slice(Math.max(0, at - 6), at + 1))
-  return !!m && memberHead(at + 1 - m[1].length, star)
+// A member's name is any IdentifierName (§15.7 ClassElementName, §13.2.5
+// PropertyName), a reserved word too: `delete(k) {}`, `return() {}`, `class = 5`,
+// `{ for(x) {} }`. subscript reads a word by its own rule first, a statement's or
+// an operator's. A member starts where a class body or a literal's braces read an
+// item, and where `static` and `async` read what they modify (`get`, `set` and a
+// generator's `*` read their name themselves). The word there is the name before a
+// `(`, a literal's before a `:` too, a class's where it is a whole field: before
+// its `=`, a `;`, the `}`, or on a line of its own, where `static`, `get` and `set`
+// go on to the next. `names` keeps where each stood, for the early errors.
+const names = new Set()
+const STATIC = prec.static - .5, ASYNC = prec.async - .5
+const memberEnds = (name, own) => {
+  const at = nextSourceToken(cur, idx), c = cur.charCodeAt(at)
+  if (c === 40 || !own) return c === 40 || c === 58
+  if (c === 61) return cur.charCodeAt(at + 1) !== 61 && cur.charCodeAt(at + 1) !== 62
+  if (c === 59 || c === 125) return true
+  if (name === 'static' || name === 'get' || name === 'set') return false
+  for (let i = idx; i < at; i++) if (lineEnd(cur.charCodeAt(i))) return true
+  return false
 }
-const memberName = (cc) => {
-  if (groupDepth !== classDepth || !idStart(cc)) return
+const memberName = (cc, p) => {
+  const own = groupDepth === classDepth && groups.at(-1) === 125   // (not a heritage's parentheses)
+  if (!own && groupDepth !== literalDepth || p > (own ? LVL : prec[',']) && p !== ASYNC && !(own && p === STATIC) || !idStart(cc)) return
   const from = idx, name = next(jessieParse.id)
-  if (name && peek() === 40 && memberHead(from, false)) return name
+  if (name && memberEnds(name, own)) { names.add(from); return name }
   seek(from)
 }
+// An `in` or an `instanceof` after a method, or after a field with no value, is the next member's name.
+const nextMember = (a, p) => groupDepth === classDepth && p <= LVL && (word('in') || word('instanceof')) &&
+  (typeof a === 'string' || a[0] === 'static' && typeof a[1] === 'string' || isMethod(a))
 let more = false
 const asi = (a, p, expr) => {
   if (p >= LVL) return
@@ -391,11 +405,11 @@ jessieParse.step = (a, p, cc, expr) => {
     if (continuation && endBefore(idx) === -1 && (bareDeclarator(a, p) || endsInArrow(a))) return asi(a, p, expr) ?? null
     // (a statement that ended is no operand: a `(`, a `[` or a sign after it starts the next, a `/` a regex;
     // a declaration's own `in` or `of` is a for head's, so the rest of the tokens are left to a declaration alone)
-    if (jessieParse.semi || (declared.has(a) ? cc !== 59 : (cc === 91 || cc === 40 || cc === 43 || cc === 45 || cc === 47) && isStmt(a)))
+    if (jessieParse.semi || (declared.has(a) ? cc !== 59 : (cc === 91 || cc === 40 || cc === 43 || cc === 45 || cc === 47) && isStmt(a)) || cc === 105 && nextMember(a, p))
       return asi(a, p, expr) ?? null
   }
   const nl = jessieParse.newline
-  return (a == null ? memberName(cc) : null) ?? baseStep(a, p, cc, expr) ?? (isNode(a) && nl ? asi(a, p, expr) ?? null : null)
+  return (a == null ? memberName(cc, p) : null) ?? baseStep(a, p, cc, expr) ?? (isNode(a) && nl ? asi(a, p, expr) ?? null : null)
 }
 
 const lvl = prec.asi ?? prec[';'], body = lvl + .5
@@ -514,14 +528,14 @@ jessieParse.step = (a, p, cc, expr) => {
 // literal or a class body. subscript reads a `{` after any call as that call's
 // method body (feature/accessor.js); anywhere else a call and a `{` on the line
 // after it are two statements, a call and a block. The braces the literal's rule
-// opens are a literal's but where they are an arrow's body; a bare block is read
-// by that rule too and told from a literal only in prepare, so a method read
-// directly in one is an early error.
+// opens are a literal's but where they are an arrow's body, a class's `static`
+// block, or stand where a statement starts, after its label too (`block`).
 const literalRule = lookup[123].ops.reduce((m, d) => d.p > m.p ? d : m), readLiteral = literalRule.map
+let block = false
 literalRule.map = a => {
   if (a) return readLiteral(a)
   const outer = literalDepth
-  literalDepth = arrowDepth === groupDepth ? -1 : groupDepth + 1
+  literalDepth = block || arrowDepth === groupDepth ? -1 : groupDepth + 1
   try { return readLiteral(a) } finally { literalDepth = outer }
 }
 const methodRule = lookup[123].ops.reduce((m, d) => d.p < m.p ? d : m), readMethod = methodRule.map
@@ -532,6 +546,7 @@ methodRule.map = a => groupDepth === literalDepth || groupDepth === classDepth ?
 // takes a left operand is the method's alone.
 const readBrace = lookup[123]
 lookup[123] = (a, p, op) => {
+  block = !a && (idx === labelled || startsStatement(p) || p === STATIC && groupDepth === classDepth)
   const r = readBrace(a, p, op)
   if (r && r !== a && Array.isArray(a) && a[0] === '()') r.loc = a.loc
   return r
@@ -647,13 +662,14 @@ const parse = (src, sourceType = 'jz', base = 0, early = true) => {
   // lexical validation below.
   const parseSource = typeof src === 'string' && src.includes('\r') ? src.replace(/\r(?!\n)/g, '\n') : src
   let ast, read = null
-  joinedAt = gapFrom = gapEnd = closedOpen = closedAt = -1
+  joinedAt = gapFrom = gapEnd = closedOpen = closedAt = labelled = -1
   opens.length = 0
+  names.clear()
   try {
     // a long chain as a list (src/list-form.js), before any walk recurses down it
     ast = listForm(foldStringRuns(read = readTree(parseSource)))
     if (parseSource.includes('using')) awaitUsingHeads(ast)
-    if (early) validateEarlyErrors(ast, src, sourceType, base)
+    if (early) validateEarlyErrors(ast, src, sourceType, base, names)
     if (joinedAt >= 0) err('Expected ; or a line break before this statement', joinedAt)
     decodeNames(ast)
     if (base !== 0) place(ast, base)
