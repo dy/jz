@@ -696,9 +696,8 @@ test('spread: {x: 0, ...a} prefix override', () => {
 })
 
 test('spread: nested object-literal source schema', () => {
-  // Module-level literal trees + spread of nested `.left.required` walks the
-  // captured shape (recordGlobalRep + shapeOfObjectLiteralAst) so each spread
-  // source resolves a schema instead of falling to runtime.
+  // Module-level literal trees + spread of nested `.left.required`: the summary
+  // names each spread source's layout, so none falls to the runtime.
   const { f } = run(`
     let groups = {
       left: {

@@ -24,7 +24,7 @@ import print from 'watr/print'
 
 import { typed, asF64, asI32, asI64, NULL_NAN, UNDEF_NAN, TOMB_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, usesDynProps, ptrOffsetIR, ptrTypeEq, boxedPtrTypeEq, isNullish, isUndef, valKindToPtr, undefExpr, cloneIR, boxBigInt, unboxBigInt, deferBigintBox, throwTypeErrorIR, throwCodeIR, valueTruthyIR, numberNanIR, numberCarrierIR, lenWord, capWord } from '../src/ir.js'
 import { emit, storedValue, deps, general, wat } from '../src/bridge.js'
-import { valTypeOf, shapeOf } from '../src/kind.js'
+import { valTypeOf } from '../src/kind.js'
 import { ACCESSOR_GET, COMPARE_OPS, isBrand, isArrayIndexKey, callNode } from '../src/ast.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 import { classAccessor, classMethodValue, classHasMember, noOwnProps } from '../src/compile/emit/class-dispatch.js'
@@ -2609,17 +2609,6 @@ export default (ctx) => {
         ctx.schema.slotBigintProvenBySid?.(va.ptrAux, prop), obj)
     }
     let schemaIdx = typeof obj === 'string' ? ctx.schema.slotOf(obj, prop) : ctx.schema.slotOf(null, prop)
-    // Chain receiver (e.g. `o.meta.bias`): when the chain resolves to a known
-    // OBJECT shape via JSON-shape propagation, the parent shape's `names`
-    // gives the slot directly. Avoids the structural ambiguity of
-    // ctx.schema.slotOf(null, prop) when multiple registered schemas share a key.
-    if (schemaIdx < 0 && typeof obj !== 'string') {
-      const sh = shapeOf(obj)
-      if ((sh?.val === VAL.OBJECT || sh?.val === VAL.HASH) && sh.names) {
-        const i = sh.names.indexOf(prop)
-        if (i >= 0) schemaIdx = i
-      }
-    }
     // Anonymous packed-union projections retain their admitted layout after
     // the bounds check, even when unrelated schemas disagree on this key.
     if (schemaIdx < 0 && va?.unionKey != null) {

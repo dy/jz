@@ -86,7 +86,6 @@ export const VAL = {
  *   so `arr[i]` is a known typed array and `arr[i][j]` inlines instead of runtime aux-dispatch.
  * @property {string}  [carrier]          abi carrier id override (e.g. 'jsstring').
  * @property {boolean} [unsigned]         i32 carries an unsigned value (`>>>` result).
- * @property {*}       [jsonShape]        inferred shape for the JSON.stringify fast path.
  * @property {string}  [typedCtor]        TypedArray ctor name (TYPED kind); null = bimorphic.
  * @property {string}  [wasm]             wasm storage type 'i32'|'f64' (narrow.js fixpoint).
  * @property {boolean} [nullable]         summary includes null or a missing value.
@@ -115,7 +114,7 @@ export const VAL = {
  */
 export const REP_FIELDS = new Set([
   'val', 'ptrKind', 'ptrAux', 'schemaId', 'intConst', 'intCertain', 'intOrMiss', 'notString',
-  'arrayElemSchema', 'arrayElemSchemaSet', 'schemaIdSet', 'arrayElemValType', 'arrayHoles', 'arrayElemRange', 'arrayLen', 'arrayCap', 'arrayElemElemValType', 'arrayElemTypedCtor', 'carrier', 'unsigned', 'jsonShape', 'range',
+  'arrayElemSchema', 'arrayElemSchemaSet', 'schemaIdSet', 'arrayElemValType', 'arrayHoles', 'arrayElemRange', 'arrayLen', 'arrayCap', 'arrayElemElemValType', 'arrayElemTypedCtor', 'carrier', 'unsigned', 'range',
   'typedCtor', 'wasm', 'nullable', 'neverGrown', 'ownCurrent', 'recvArrTyped',
   'mayBeUndefined', 'presentVal', 'presence',
 ])

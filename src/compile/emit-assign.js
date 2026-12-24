@@ -23,7 +23,7 @@ import { staticPropertyKey, staticIndexKey, staticObjectProps, inlineArraySid, s
 import { packedI32, structInline } from '../abi/index.js'
 import { i64Hex, encodePtrHi, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, ARRAY_RAW } from '../../layout.js'
 import { recordDynFnTableWrite, recordImperativeClosureTableWrite } from './dyn-closure-tables.js'
-import { isPresentNumber, valTypeOf, shapeOf } from '../kind.js'
+import { isPresentNumber, valTypeOf } from '../kind.js'
 import { K, NUMBER, kindOfVal, bitOf as summaryBitOf, tagOf as summaryTagOf, tagsOf as summaryTagsOf, NULL_BITS as SUMMARY_NULL_BITS } from '../summary/kind.js'
 import { errorCodeLiteral, ERR } from '../../err-codes.js'
 import { unbounded } from '../summary/contract.js'
@@ -1351,43 +1351,31 @@ export function emitPropertyAssign(obj, prop, val, raw = false) {
         worth(sid, ['local.get', `$${t}`]))
     }
   }
-  // Chained receiver (`a.b.c = v`): resolve the holder's static shape so the
-  // write targets the SAME fixed slot the READ path uses (emitPropAccess →
-  // shapeOf, core.js). Without this the write fell to __dyn_set (per-OBJECT
-  // propsPtr) while `a.b.c` reads the schema slot — different memory, so the
-  // value was lost (read returned the stale slot). This is what corrupted the
-  // self-compile `ctx.func.X = …` writes (e.g. finallyStack), dropping try/finally.
+  // Chained receiver (`a.b.c = v`): the summary's layout of the holder, whose
+  // fixed slot is the one the READ path uses.
   // A binding the summary shapes but that may be nullish (an element of a
   // holey array) holds no layout of its own; its reads take the summary's
   // with a nullish test, and so does its write. So does a binding prepare
   // could bind to no one literal (`let s = m.get(k); if (!s) s = {…}`, a
   // poisoned name): the summary's layout is the one every value it holds has,
   // the layout its reads take.
-  const nameSid = typeof obj === 'string' && ctx.schema.idOf(obj) == null
-    ? ctx.summary?.at(ctx.func.current).objectSidOfExpr(obj) : null
-  if (typeof obj !== 'string' || nameSid != null) {
-    const sid = typeof obj === 'string' ? nameSid : ctx.summary?.at(ctx.func.current).objectSidOfExpr(obj)
-    const sh = typeof obj === 'string' ? null : shapeOf(obj)
-    const names = sid != null ? ctx.schema.list[sid] : sh?.val === VAL.OBJECT ? sh.names : null
-    if (names) {
-      const i = names.indexOf(prop)
-      // The slot is the field's only home (module/collection.js
-      // buildObjectSchemaSetArm): a dynamic read finds it through the schema arm.
-      if (i >= 0) {
-        const receiver = temp('ref'), value = temp()
-        const get = () => typed(['local.get', `$${receiver}`], 'f64')
-        // a binding's carrier stays wide where a dynamic reader may meet it, as the layout's own path above keeps it
-        const wide = typeof obj === 'string' && (needsDynShadow(obj, sid) || ctx.core.includes.has('__dyn_set')) ? true : undefined
-        // (the receiver is asked after the value is emitted, as this store always asked it)
-        const va = emit(obj), vv = sid != null ? storedFieldValue(val, sid, prop, wide) : storedValue(val), test = missingTest(obj, va)
-        return block64(
-          ['local.set', `$${receiver}`, asF64(va)],
-          ['local.set', `$${value}`, vv],
-          ...(test ? [test(get())] : []),
-          storeObjectField(ptrOffsetIR(get(), VAL.OBJECT), i, ['local.get', `$${value}`], val, sid, obj),
-          worth(sid, ['local.get', `$${value}`]))
-      }
-    }
+  const sid = typeof obj === 'string' && ctx.schema.idOf(obj) != null ? null : ctx.summary?.at(ctx.func.current).objectSidOfExpr(obj)
+  const slot = sid != null ? ctx.schema.list[sid].indexOf(prop) : -1
+  // The slot is the field's only home (module/collection.js
+  // buildObjectSchemaSetArm): a dynamic read finds it through the schema arm.
+  if (slot >= 0) {
+    const receiver = temp('ref'), value = temp()
+    const get = () => typed(['local.get', `$${receiver}`], 'f64')
+    // a binding's carrier stays wide where a dynamic reader may meet it, as the layout's own path above keeps it
+    const wide = typeof obj === 'string' && (needsDynShadow(obj, sid) || ctx.core.includes.has('__dyn_set')) ? true : undefined
+    // (the receiver is asked after the value is emitted, as this store always asked it)
+    const va = emit(obj), vv = storedFieldValue(val, sid, prop, wide), test = missingTest(obj, va)
+    return block64(
+      ['local.set', `$${receiver}`, asF64(va)],
+      ['local.set', `$${value}`, vv],
+      ...(test ? [test(get())] : []),
+      storeObjectField(ptrOffsetIR(get(), VAL.OBJECT), slot, ['local.get', `$${value}`], val, sid, obj),
+      worth(sid, ['local.get', `$${value}`]))
   }
   if (typeof obj === 'string') {
     const objType = valTypeOf(obj)
