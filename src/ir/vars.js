@@ -363,6 +363,6 @@ export function writeVar(name, valIR, void_, source) {
 
 /** Check if f64 expr is nullish (NULL_NAN or UNDEF_NAN). Returns i32.
  *  Peepholes: fold known NaN-boxed sentinel literals; elide on numeric literals;
- *  unboxed pointer locals are proven non-null by unboxablePtrs.
+ *  unboxed pointer locals are proven non-null by unboxPointers.
  *  Inlines directly: (i32.or (i64.eq bits NULL_NAN) (i64.eq bits UNDEF_NAN))
  *  rather than calling $__is_nullish — saves WASM call dispatch in V8 JIT. */

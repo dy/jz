@@ -1,6 +1,6 @@
 /**
- * Per-function pointer eligibility passes — which locals can be stored
- * as an unboxed i32 pointer offset (unboxablePtrs) and plan-time ptrKind
+ * Per-function pointer eligibility passes — which locals are stored
+ * as an unboxed i32 pointer offset (unboxPointers) and plan-time ptrKind
  * inheritance for decl aliases (inheritPtrAliases). Grouped together: both are per-
  * function pointer-representation eligibility analyses, imported together
  * at every call site (index.js). Split out of analyze.js (pipeline-
@@ -13,6 +13,7 @@ import { isI32, projectedElementInit, walkAst } from '../../ast.js'
 import { ctx } from '../../ctx.js'
 import { VAL, repOfGlobal, updateRep } from '../../reps.js'
 import { typedStorageCtorFromContext } from '../../typed-context.js'
+import { typedElemAux } from '../../../layout.js'
 import { valOf as summaryVal, K, hasTag } from '../../summary/index.js'
 import { inBoundsArrIdx } from '../../type/canonical-bounds.js'
 import { scanBindingUses, USE, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_KIND, BINDING_USE_NULL_CMP } from '../analyze-scans.js'
@@ -49,7 +50,7 @@ import { scanBindingUses, USE, BINDING_USE_INIT, BINDING_USE_USES, BINDING_USE_K
  *   - not captured in boxed storage (boxed locals stay f64 for the heap slot)
  *   - never compared to null/undefined (we lose the nullish NaN representation)
  *
- * Returns Map<name, VAL> of locals to unbox.
+ * Returns Map<name, VAL> of locals to unbox (unboxPointers gives them their storage).
  */
 // The size tier keeps an object boxed where it leaves as a value (a key, an
 // argument, an element) more than half as often as a member reads through it:
@@ -64,7 +65,8 @@ const reboxCostsMore = (uses) => {
   return member < 2 * value
 }
 
-export function unboxablePtrs(body, locals, boxed) {
+function unboxablePtrs(body) {
+  const { locals, boxed } = ctx.func
   const lean = !!ctx.transform.optimize?.leanRuntime
   // The body's own tracker, else the program summary: a binding whose every
   // assignment the whole program agrees is one pointer kind (a typed field
@@ -160,10 +162,37 @@ export function unboxablePtrs(body, locals, boxed) {
   return result
 }
 
+/** Store each pointer local of `body` that never leaves one kind as its raw i32 offset, with what
+ *  boxes it again on its rep: an object's layout, a typed array's element constructor (which its raw
+ *  loads read too). One that nothing tells that of stays boxed, but a union's cursor, which has no
+ *  one layout and is never boxed. */
+export function unboxPointers(body) {
+  const unions = ctx.schema.inlineUnionCursors?.get(ctx.func.current)
+  for (const [name, kind] of unboxablePtrs(body)) {
+    const fields = { ptrKind: kind }
+    if (kind === VAL.DATE) fields.ptrAux = ctx.schema.ensureDateSid()
+    else if (kind === VAL.OBJECT && !unions?.has(name)) {
+      // (the pointer is present, whatever the summary leaves open of an element its loop bounds)
+      const sid = ctx.schema.readSidOf(name)
+      if (sid == null) continue
+      fields.ptrAux = fields.schemaId = sid
+    } else if (kind === VAL.TYPED) {
+      // The body's own constructor, else the program summary's (a typed field read through a parameter).
+      let ctor = ctx.func.typedElem?.get(name)
+      if (ctor == null && (ctor = ctx.summary?.at(ctx.func.current).typedCtorOf(name))) (ctx.func.typedElem ||= new Map()).set(name, ctor)
+      const aux = typedElemAux(ctor)
+      if (aux == null) continue
+      fields.ptrAux = aux
+    }
+    ctx.func.locals.set(name, 'i32')
+    updateRep(name, fields)
+  }
+}
+
 /**
  * Plan-time ptrKind inheritance for decl inits (slice-4 P1 predictor).
  *
- * The class `unboxablePtrs` rejects but emit resolves anyway: a `let/const`
+ * The class `unboxPointers` rejects but emit resolves anyway: a `let/const`
  * whose init VALUE is already an unboxed pointer, where the binding itself is
  * later reassigned — radixsort's ping-pong (`let a = src, b = tmp; …
  * const t = a; a = b; b = t`). analyzeBody types the local i32 (RHS is an i32

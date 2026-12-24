@@ -2,7 +2,6 @@ import { DBG_INVARIANTS, assertCtxInvariants } from '../debug.js'
 import { ctx, inc, PTR, declGlobal } from '../ctx.js'
 import { T, isBlockBody, isReassigned, withLoc } from '../ast.js'
 import { hasAmbiguousBoolMerge } from '../kind.js'
-import { typedElemAux } from '../../layout.js'
 import { VAL, updateRep } from '../reps.js'
 import {
   MAX_CLOSURE_ARITY, asF64, boxedAddr, isUndef, undefExpr, carrierF64,
@@ -11,7 +10,7 @@ import {
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
 import { enterPreparedFunction, publishPreparedFunctionPlan } from './function-plan.js'
 import { makeMapOverlay } from './map-overlay.js'
-import { unboxablePtrs, inheritPtrAliases, boxedCaptures, reanalyzeBody } from './analyze.js'
+import { unboxPointers, inheritPtrAliases, boxedCaptures, reanalyzeBody } from './analyze.js'
 import { restViewAliases } from './analyze-scans.js'
 import { inferLocals } from './infer.js'
 import { cellNumbers } from './analyze-for-emit.js'
@@ -22,7 +21,7 @@ import { mintTypedStoragePlan } from './typed-storage-plan.js'
 import { emit, emitBlockBody, emitIdentitySafe, bindingStore } from './emit.js'
 import { fillStringDecls } from '../abi/string.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
-import { enterFunc, declareDefaults, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryLocals } from './func-entry.js'
+import { enterFunc, declareDefaults, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryShape, seedSummaryLocals } from './func-entry.js'
 import { paramAllUsesNumeric } from './param-numeric.js'
 import { unbounded } from '../summary/index.js'
 import { arraySliceViews } from './array-view.js'
@@ -45,13 +44,12 @@ const closureSig = cb => {
 }
 
 const enterClosureFrame = cb => enterFunc(closureSig(cb), cb.body, {
-  uniq: Math.max(ctx.func.uniq, 100),
   directClosures: cb.directClosures ? new Map(cb.directClosures) : null,
   closure: true,
 })
 
 /** Seed the closure's captured/call-site facts on its active analysis frame. */
-function seedClosureFrame(cb, prevSchemaVars, prevTypedElems) {
+function seedClosureFrame(cb, prevTypedElems) {
   ctx.func.boxedResult = true
   if (cb.intConsts) for (const [name, v] of cb.intConsts) updateRep(name, { intConst: v })
   if (cb.intCertain) for (const name of cb.intCertain) updateRep(name, { intCertain: true })
@@ -61,10 +59,8 @@ function seedClosureFrame(cb, prevSchemaVars, prevTypedElems) {
   if (cb.mayBeUndefineds) for (const name of cb.mayBeUndefineds)
     updateRep(name, { mayBeUndefined: true, presence: 'maybe-undef' })
   if (cb.valTypes) for (const [name, vt] of cb.valTypes) updateRep(name, { val: vt })
-  if (cb.schemaVars) {
-    ctx.schema.vars = makeMapOverlay(prevSchemaVars, new Map(cb.schemaVars))
-    for (const [name, sid] of cb.schemaVars) updateRep(name, { schemaId: sid })
-  }
+  const summary = ctx.summary?.at(cb.scope)
+  for (const name of cb.captures) seedSummaryShape(name, summary)
   const globalTE = ctx.scope.globalTypedElem
   ctx.func.typedElem = cb.typedElems
     ? makeMapOverlay(globalTE, new Map(cb.typedElems))
@@ -110,7 +106,6 @@ function seedClosureFrame(cb, prevSchemaVars, prevTypedElems) {
   // kind (a method called through the receiver's schema slot, a callback the
   // lattice above never saw) takes that kind; a closure that escapes to
   // unknown code keeps its parameters boxed.
-  const summary = ctx.summary?.at(cb.scope)
   for (const p of cb.params) {
     if (cb.defaults?.[p] || isReassigned(frameNode(cb), p)) continue
     seedSummaryParam(p, summary)
@@ -140,7 +135,6 @@ function seedClosureFrame(cb, prevSchemaVars, prevTypedElems) {
 /** Analysis-only half of closure lowering; publishes before any body IR emits. */
 export function analyzeClosureBodyForEmit(cb) {
   normalizeClosureBody(cb)
-  const prevSchemaVars = ctx.schema.vars
   const prevTypedElems = ctx.func.typedElem
   const previousFrame = enterClosureFrame(cb)
   // The closure body being emitted names the closures minted inside it (the
@@ -148,7 +142,7 @@ export function analyzeClosureBodyForEmit(cb) {
   const prevEmitting = ctx.closure.emitting
   ctx.closure.emitting = cb.name
   try {
-    const parentBoxedCaptures = seedClosureFrame(cb, prevSchemaVars, prevTypedElems)
+    const parentBoxedCaptures = seedClosureFrame(cb, prevTypedElems)
     const block = isBlockBody(cb.body)
     declareDefaults(cb)
     if (block) {
@@ -169,21 +163,7 @@ export function analyzeClosureBodyForEmit(cb) {
       // the closure's own cells hold what their writes in it and its closures store
       const ownCells = new Set([...ctx.func.boxed.keys()].filter(name => !cb.captures.includes(name) && name !== cb.self))
       if (ownCells.size) cellNumbers(cb.body, ownCells, ctx.func.current?.params || [])
-      const unbox = unboxablePtrs(cb.body, ctx.func.locals, ctx.func.boxed)
-      for (const [name, kind] of unbox) {
-        if (cb.params.includes(name) || cb.captures.includes(name) || name === cb.self) continue
-        const fields = { ptrKind: kind }
-        if (kind === VAL.DATE) fields.ptrAux = ctx.schema.ensureDateSid()
-        if (kind === VAL.TYPED) {
-          let ctor = ctx.func.typedElem?.get(name)
-          if (ctor == null && (ctor = ctx.summary?.at(cb.scope).typedCtorOf(name))) (ctx.func.typedElem ||= new Map()).set(name, ctor)
-          const aux = typedElemAux(ctor)
-          if (aux == null) continue
-          fields.ptrAux = aux
-        }
-        ctx.func.locals.set(name, 'i32')
-        updateRep(name, fields)
-      }
+      unboxPointers(cb.body)
       inheritPtrAliases(cb.body, ctx.func.locals, ctx.func.boxed)
     // A closure an expression body makes writes this frame's parameter through
     // its cell, as one a block makes (`(t) => ((() => { t = 7 })(), t)` answered 10).
@@ -229,7 +209,6 @@ export function analyzeClosureBodyForEmit(cb) {
     return publishPreparedFunctionPlan(ctx, cb, ctx.func)
   } finally {
     ctx.closure.emitting = prevEmitting
-    ctx.schema.vars = prevSchemaVars
     restoreActiveFunction(ctx, previousFrame)
   }
 }
@@ -242,16 +221,14 @@ export function analyzeClosureBodyForEmit(cb) {
  * builds one body fn given the body record (cb) created by ctx.closure.make.
  *
  * Installs a previously-published FunctionPlan; no durable fact is discovered
- * here. Exit restores ctx.schema.vars explicitly while typedElem/typedLen return
- * with the displaced ActiveFunction record. Returns the WAT IR for the func node.
+ * here. typedElem/typedLen return with the displaced ActiveFunction record.
+ * Returns the WAT IR for the func node.
  */
 export function emitClosureBody(cb, functionPlan) {
   normalizeClosureBody(cb)
-  const prevSchemaVars = ctx.schema.vars
   const previousFrame = enterPreparedFunction(ctx, functionPlan)
   try {
   ctx.func.boxedResult = true
-  if (cb.schemaVars) ctx.schema.vars = makeMapOverlay(prevSchemaVars, new Map(cb.schemaVars))
 
   // The one-shot prepared frame carries the already-built Set views, so
   // emission allocates no duplicate classification state.
@@ -406,7 +383,6 @@ export function emitClosureBody(cb, functionPlan) {
   publishLoopRewinds(ctx, cb.name)
   return fn
   } finally {
-    ctx.schema.vars = prevSchemaVars
     // typedElem/typedLen are members of previousFrame, so restoring the one
     // record restores the complete function-local authority.
     restoreActiveFunction(ctx, previousFrame)
