@@ -991,3 +991,19 @@ test('uint32: a bound, a start, a stride or an offset past 2^31 is no negative w
     }
   }
 })
+
+// `d = c = u[i]` gives d what c was given. The assignment's value is the word the write left in c, and a
+// read of c widens it as unsigned; the write's own answer widened as signed, so d was the number less 2^32.
+test('uint32: an assignment answers the unsigned word it wrote', () => {
+  const forms = [
+    'd = c = u[i & 7]; return c + "," + d', 'd = c = i >>> 0; c = u[3]; return c + 0.5 + d', 'let t = c = u[i & 7]; t += 0.5; return t + c', 'return (c = u[i & 7]) + 0.5 + c',
+    'for (let k = 0; k < 6; k++) { d = u[k]; c = u[k] } return c + "," + d', 'd = u[i & 7]; c = u[i & 7]; return [c, d].join()', 'const h = () => c / 2; d = c = u[i & 7]; return h() + d',
+    'c = 7; d = (c >>>= 1) + (c = -9 >>> 1); return c + d', 'd = c = -7 >>> 1; c ^= 8; return d + "," + c', 'd = g = u[3]; return d + g', 'c = u[3]; d = 1.5 + (c >>>= 0); return d + c',
+  ]
+  const src = `const u = new Uint32Array(8); for (let q = 0; q < 8; q++) u[q] = Math.imul(q + 3, 0x9e3779b1)\nlet g = 0\n${forms.map((b, n) => `export const f${n} = (i) => { let c = 0, d = 1.5; ${b} }`).join('\n')}`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (let n = 0; n < forms.length; n++) for (const x of [0, 1, 5, 7, -3, 2147483648]) is(got['f' + n](x), want['f' + n](x), `${optimize}: ${forms[n]} at ${x}`)
+  }
+})

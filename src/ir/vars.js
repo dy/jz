@@ -347,6 +347,8 @@ export function writeVar(name, valIR, void_, source) {
   }
   if (void_) return typed(['local.set', dollar(name), coerced], 'void')
   const teeNode = typed(['local.tee', dollar(name), coerced], t)
+  // (what the write answers widens as a read of the name does, `d = c = o[i]`: an unsigned word with convert_i32_u)
+  if (t === 'i32' && repOf(name)?.unsigned) { teeNode.unsigned = true; teeNode.wrapSafe = true }
   if (ptrKind != null) teeNode.ptrKind = ptrKind
   return teeNode
 }
