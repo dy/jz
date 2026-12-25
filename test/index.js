@@ -393,6 +393,7 @@ const TESTS = [
   'operand-population',
   'known-records-population',
   'object-locals-population',
+  'words-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',
