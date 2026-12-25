@@ -432,7 +432,7 @@ let transform, transformScope, transformStatement, transformParams
   classBrand: (name) => classBrand(name),
   classStaticAccessor: (name, slot) => classStaticAccessor(name, slot),
   isClass: declaredClass,
-  prototypeOf: (n) => prototypeOf(n),
+  prototypeOf: (name) => prototypeOf(name),
   prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
   ordinaryFunction: (name) => declaredFunction(name),
   isValue: declaredValue,

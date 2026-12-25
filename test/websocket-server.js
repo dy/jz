@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { fileURLToPath } from 'node:url'
-import { levels, onWasi } from './_matrix.js'
+import { levels, onKernel, onWasi } from './_matrix.js'
 import { WebSocketConnection } from './fixtures/websocket-server/websocket-server.js'
 import { compile, jz } from './util.js'
 import { toolchain, wasm2native } from '../scripts/native/compile.mjs'
@@ -214,15 +214,18 @@ test('the WebSocket server over stdin and stdout answers what Node answers, as a
   try {
     const servers = { node: spawned(process.execPath, fileURLToPath(file)) }
     for (const optimize of levels(0, 2, 3, 'size')) servers[`O${optimize}`] = start(new WebAssembly.Module(compile(stdio, { host: 'wasi', optimize })))
-    // for an engine without SIMD or tail calls, and wasm2c without SIMDe: the string search the handshake runs is a helper of jz's
-    const plain = { host: 'wasi', optimize: { level: 'speed', simd: false, tailCall: false } }
-    ok(!/v128|i8x16|return_call/.test(compile(stdio, { ...plain, wat: true })), 'simd: false, tailCall: false hold in the helpers too')
-    const wasm = compile(stdio, plain)
-    servers.plain = start(new WebAssembly.Module(wasm))
-    if (!toolchain().error) {
-      writeFileSync(at('server.wasm'), wasm)
-      wasm2native(at('server.wasm'), at('server'), { dir: scratch })
-      servers.native = spawned(at('server'))
+    // For an engine without SIMD or tail calls, and wasm2c without SIMDe: the string search the handshake runs is a
+    // helper of jz's. (The hosted compiler's adapter, test/kernel-target.js, hands neither option on.)
+    if (!onKernel()) {
+      const plain = { host: 'wasi', optimize: { level: 'speed', simd: false, tailCall: false } }
+      ok(!/v128|i8x16|return_call/.test(compile(stdio, { ...plain, wat: true })), 'simd: false, tailCall: false hold in the helpers too')
+      const wasm = compile(stdio, plain)
+      servers.plain = start(new WebAssembly.Module(wasm))
+      if (!toolchain().error) {
+        writeFileSync(at('server.wasm'), wasm)
+        wasm2native(at('server.wasm'), at('server'), { dir: scratch })
+        servers.native = spawned(at('server'))
+      }
     }
     for (const [name, [sent, answers]] of Object.entries(CONNECTIONS)) {
       const input = Buffer.concat([HELLO, ...sent].map(b => Buffer.from(b))), want = Buffer.concat([ACCEPTED, ...answers])

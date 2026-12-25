@@ -699,13 +699,31 @@ test('classes: a method called off the prototype with its receiver is a direct c
   ok(!/call_indirect|__dyn_get/.test(funcWat(wat, 'f')), 'no table call and no read by name')
 })
 
-test('classes: a prototype read as a value is refused, and a method of an instance compared with one', () => {
+// As a value a prototype is an empty object: a class body's methods are not enumerable (ECMA-262 15.7.14
+// DefineMethodProperty with enumerable false), so what enumerates one, or defines on it what jz has no use
+// for, answers as in JavaScript.
+test('classes: a prototype handed on as a value is an empty object', () => agrees([
+  ['enumerated', `class A { static s = 1; m() {} get g() { return 1 } } class B extends A { n() {} }
+    export let f = () => { let k = 0; for (const x in B.prototype) k++; const K = A
+      return [Object.keys(A.prototype).length, Object.values(B.prototype).length, Object.entries(K.prototype).length, Object.keys({ ...A.prototype }).length, k, typeof A.prototype, JSON.stringify(A.prototype)] }`],
+  ['a tag, enumerable methods, frozen', `class H { get() { return 1 } has() { return 2 } }
+    Object.defineProperty(H.prototype, Symbol.toStringTag, { value: 'Headers', configurable: true })
+    Object.defineProperties(H.prototype, { get: { enumerable: true }, has: { enumerable: true } }); Object.freeze(H.prototype)
+    export let f = () => { class L { k() { return 3 } } Object.freeze(L.prototype); return [new H().get(), new H().has(), new L().k()] }`],
+  ['a decorator\'s target, methods bound by their names', `const seen = [], decorate = (list, target, key) => { for (const d of list) d(target, key) }
+    class A { constructor() { this.x = 3; for (const k of Object.getOwnPropertyNames(A.prototype)) if (k !== 'constructor') this[k] = this[k].bind(this) } m() { return this.x } }
+    decorate([(t, k) => { seen.push(typeof t, k) }], A.prototype, 'm')
+    export let f = () => { const g = new A().m; return [seen.join(), g()] }`],
+]))
+
+test('classes: a prototype asked for a member it would be said not to have is refused, and a method of an instance compared with one', () => {
   const none = /jz makes no prototype object/, A = 'class A { m() {} get g() { return 1 } } '
-  for (const [label, body] of [['held', 'const p = A.prototype; return p'], ['destructured', 'const { m } = A.prototype; return m'], ['a key known only at run time', 'return A.prototype[k]'],
-    ['`in`', "return 'm' in A.prototype"], ['its names', 'return Object.getOwnPropertyNames(A.prototype)'], ['hasOwn', "return Object.hasOwn(A.prototype, 'm')"],
+  for (const [label, body] of [['a key known only at run time', 'return A.prototype[k]'], ['the same, optional', 'return A.prototype?.[k]'],
+    ['`in`', "return 'm' in A.prototype"], ['hasOwn', "return Object.hasOwn(A.prototype, 'm')"], ['hasOwnProperty', "return A.prototype.hasOwnProperty('m')"],
     ['an accessor', 'return A.prototype.g'], ['a member of Object.prototype', 'return A.prototype.toString'], ['called on the prototype', 'return A.prototype.m()'], ['no method of the name, called', 'return A.prototype.none.call(1)']])
     rejects(`${A}export let f = (k) => { ${body} }`, none, label)
   rejects('export let f = () => { class A { m() {} } return A.prototype.m.call(1) }', none, 'a class of a function')
   rejects('class E extends Error { m() {} } export let f = () => E.prototype.m', none, 'a class of closures')
+  rejects(`${A}export let f = () => { A.prototype = {} }`, /a store to a class's prototype/, 'replaced')
   rejects(`${A}export let f = (o) => o.m === A.prototype.m`, /tells nothing of an override/, 'compared with an instance\'s')
 })

@@ -565,10 +565,8 @@ const OBJECT_MEMBERS = new Set(['hasOwnProperty', 'isPrototypeOf', 'propertyIsEn
   '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
 const PROTO = CLASS_T + 'proto', CALL = CLASS_T + 'call' + CLASS_T
 let protoReads = []   // { cls, member, call, loc }
-/** The class of the module, or of another it imports, whose prototype `n` reads (`C.prototype`); null for none. */
-const prototypeOf = (n) => {
-  if (!Array.isArray(n) || n[0] !== '.' || n[2] !== 'prototype' || typeof n[1] !== 'string') return null
-  let name = n[1]
+/** The class of the module, or of another it imports, `name` denotes, whose prototype `name.prototype` reads; null for none. */
+const prototypeOf = (name) => {
   for (let held, depth = 0; depth < 8 && (held = aliasOf(name)); depth++) name = held
   return declaredClass(name) || importedClass(name) ? name : null
 }
