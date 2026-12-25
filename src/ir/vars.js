@@ -138,6 +138,13 @@ export const cellSnap = (cell, value) => ['if', ['i32.lt_u', ['local.get', `$${c
   ['then', ['if', ['call', '$__is_eph_bits', ['i64.reinterpret_f64', value]],
     ['then', ['call', '$__durable_cell_snap', ['local.get', `$${cell}`]]]]]]
 
+/** A value of the i32 storage of `name`, a read of it or what a write of it answers (`d = c = o[i]`): one
+ *  holding an unsigned word (narrowUint32, uint32Cells) widens with convert_i32_u, not _s. */
+const asRead = (name, node) => {
+  if (node.type === 'i32' && repOf(name)?.unsigned) { node.unsigned = true; node.wrapSafe = true }
+  return node
+}
+
 /** Read variable value: boxed → f64.load, global → global.get, local → local.get.
  *  Unboxed pointer locals (repOf(name).ptrKind) tag the returned node with `.ptrKind`
  *  so downstream coercions know it's an i32 offset, not a numeric. */
@@ -146,10 +153,7 @@ export function readVar(name) {
     // i32-narrowed cell (closure-capture narrowing — see analyzeFuncForEmit's
     // cellTypes): the cell stores a raw i32, load it directly.
     if (ctx.func.cellTypes?.has(name)) {
-      const node = typed(markCell(['i32.load', boxedAddr(name)], name), 'i32')
-      // one holding an unsigned word (uint32Cells) widens as the uint32 local does
-      if (repOf(name)?.unsigned) { node.unsigned = true; node.wrapSafe = true }
-      return node
+      return asRead(name, typed(markCell(['i32.load', boxedAddr(name)], name), 'i32'))
     }
     return typed(markCell(['f64.load', boxedAddr(name)], name), 'f64')
   }
@@ -279,11 +283,11 @@ export function writeVar(name, valIR, void_, source) {
     const t = i32Cell ? tempI32() : temp()
     const save = saves ? [cellSnap(ctx.func.boxed.get(name), ['local.get', `$${t}`])] : []
     if (void_) return typed(['block', ['local.set', `$${t}`, v], ...save, store(['local.get', `$${t}`])], 'void')
-    return typed(['block', ['result', i32Cell ? 'i32' : 'f64'],
+    return asRead(name, typed(['block', ['result', i32Cell ? 'i32' : 'f64'],
       ['local.set', `$${t}`, v],
       ...save,
       store(['local.get', `$${t}`]),
-      ['local.get', `$${t}`]], i32Cell ? 'i32' : 'f64')
+      ['local.get', `$${t}`]], i32Cell ? 'i32' : 'f64'))
   }
   if (isGlobal(name)) {
     // Scalar globals are f64 by default, but integer-global inference (plan/scope.js)
@@ -357,7 +361,7 @@ export function writeVar(name, valIR, void_, source) {
     return void_ ? typed(['block', ...set], 'void') : typed(['block', ['result', 'f64'], ...set, ref], 'f64')
   }
   if (void_) return typed(['local.set', dollar(name), coerced], 'void')
-  const teeNode = typed(['local.tee', dollar(name), coerced], t)
+  const teeNode = asRead(name, typed(['local.tee', dollar(name), coerced], t))
   if (ptrKind != null) teeNode.ptrKind = ptrKind
   return teeNode
 }
