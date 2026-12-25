@@ -419,7 +419,7 @@ const enterMachineScope = (owners, stmts, copies = true) => {
 }
 const { lowerArguments, transformPattern, bindTransform } = createArgumentsLowering(names)
 
-let lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, resetClasses, transformSwitch
+let lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
 let transform, transformScope, transformStatement, transformParams
 
 ;({ transform, transformScope, transformStatement, transformParams } = createTransform({
@@ -432,6 +432,8 @@ let transform, transformScope, transformStatement, transformParams
   classBrand: (name) => classBrand(name),
   classStaticAccessor: (name, slot) => classStaticAccessor(name, slot),
   isClass: declaredClass,
+  prototypeOf: (n) => prototypeOf(n),
+  prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
   ordinaryFunction: (name) => declaredFunction(name),
   isValue: declaredValue,
   programCallable: (name) => programCallable(name),
@@ -446,7 +448,7 @@ let transform, transformScope, transformStatement, transformParams
 bindTransform(transform)
 
 const constStrings = new Map()
-;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic }))
+;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()
@@ -811,7 +813,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   builtinScopes = buildBuiltinScopes(ast)
   census = assignCensus(ast, true)
   if (witnessed.has(entry)) { for (const key of programProps) census.props.add(key); for (const key of programStored) census.stored.add(key) }
-  let out = transformScope(ast)
+  let out = prototypeReads(transformScope(ast))
   // The lowerings reference runtime helpers (`__p_new`, `__it_drain`,
   // `__usp_new`) as free names: each resolves to its std module through the
   // same implicit import as a user-visible global. A sync program references

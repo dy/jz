@@ -53,6 +53,8 @@ export const JZIFY_CLASS_ERRORS = {
   staticMember: 'this `static` member shape is not supported (static fields, methods and blocks are)',
   superProp: '`super` property access is not supported: no class inheritance',
   prototypeStore: 'a store to a class\'s prototype names a member of the class only as a statement of the scope that declares the class, or of its static block, under a literal name that holds either functions or other values — move it there, or declare the member in the class',
+  prototypeRead: 'jz makes no prototype object: a class\'s prototype is read by a method\'s literal name (`C.prototype.m`, to call with a receiver, to keep or to pass on), `C` a class of a module\'s own statements',
+  prototypeCompare: 'jz binds a method read off an instance to it, so `o.m === C.prototype.m` tells nothing of an override: compare the classes\' methods (`D.prototype.m === C.prototype.m`), or have the class say so in a member of its own',
 }
 
 /** Build prepare handler map from shared reject messages. */

@@ -170,11 +170,16 @@ export function createTransform(opts) {
     scopeArgDepth--
   }
 
+  // (a method of a class of the module is a value to compare)
+  const isLent = (n) => isProto(n) && !prototypeRead(n)
   const methodOverrideHasOwn = (a, b) => {
     const proto = isProto(a) ? a : isProto(b) ? b : null
     if (!proto) return null
     const other = proto === a ? b : a
     if (!Array.isArray(other) || other[0] !== '.' || other[2] !== proto[2]) return null
+    if (prototypeRead(a) && prototypeRead(b)) return null
+    // `o.m` is bound to `o` and equal to no method of a class: whether `o`'s class overrides `m` is not told
+    if (prototypeRead(proto)) err('jzify: ' + JC.prototypeCompare)
     return ['()', ['.', transform(other[1]), 'hasOwnProperty'], [null, proto[2]]]
   }
 
@@ -422,7 +427,23 @@ export function createTransform(opts) {
     return transform(assigned([op.slice(0, -1), read, rhs]))
   }
 
+  // `C.prototype.m` and `C.prototype['m']`, `C` a class of the module (classes.js prototypeMember): [class, member], or null
+  const prototypeRead = (n) => {
+    if (!Array.isArray(n) || n.length !== 3 || n[0] !== '.' && n[0] !== '?.' && n[0] !== '[]') return null
+    const member = n[0] === '[]' ? literalStringKey(n[2]) : n[2], cls = typeof member === 'string' ? opts.prototypeOf(n[1]) : null
+    return cls === null ? null : [cls, member]
+  }
+  const prototypeRefused = (n) => { if (opts.prototypeOf(n)) err('jzify: ' + JC.prototypeRead) }
+  const member = (n) => {
+    const read = prototypeRead(n)
+    if (read) return read[1] === 'constructor' ? read[0] : opts.prototypeMember(read[0], read[1])
+    prototypeRefused(n)
+  }
+
   const handlers = {
+    '.'(obj, prop) { return member(['.', obj, prop]) },
+    '?.'(obj, prop) { return member(['?.', obj, prop]) },
+
     // async function/arrow → (a, b) => (function* (a, b) …)(a, b), a machine driving itself
     'async'(inner) {
       if (!_gen?.lowerAsync || !Array.isArray(inner)) return
@@ -455,6 +476,14 @@ export function createTransform(opts) {
     },
 
     '()'(callee, ...rest) {
+      if (callee === '__ctor' && opts.prototypeOf(rest[0])) return rest[0][1]
+      if (prototypeRead(callee)) err('jzify: ' + JC.prototypeRead)   // called on the prototype itself
+      const read = Array.isArray(callee) && callee[0] === '.' && callee[2] === 'call' ? prototypeRead(callee[1]) : null
+      if (read && read[1] !== 'constructor' && rest.length === 1) {
+        const args = Array.isArray(rest[0]) && rest[0][0] === ',' ? rest[0].slice(1) : [rest[0] ?? []]
+        if (!(Array.isArray(args[0]) && args[0][0] === '...'))
+          return transform(['()', opts.prototypeMember(...read, true), args.length === 1 ? args[0] : [',', ...args]])
+      }
       // an `import()` of a literal specifier hoisted (index.js hoistDynamicImports);
       // a specifier computed at run time names no module of the graph
       if (callee === 'import' && !shadowsBuiltin('import'))
@@ -627,7 +656,8 @@ export function createTransform(opts) {
       // array-spread machinery takes it from there. In an iterator-minting
       // program, any OTHER spread of a non-literal wraps in __drain (returns
       // the value untouched unless it's an iterator — then materializes it).
-      if (!_gen || idx !== undefined) return
+      if (idx !== undefined) return member(['[]', payload, idx])
+      if (!_gen) return
       const rewrite = (e) => {
         if (!Array.isArray(e) || e[0] !== '...') return null
         if (Array.isArray(e[1])) {
@@ -666,10 +696,10 @@ export function createTransform(opts) {
       return transformSwitch(disc, clean)
     },
 
-    '=='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return ['!', own]; return isProto(a) || isProto(b) ? 1 : ['==', transform(a), transform(b)] },
-    '!='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return own; return isProto(a) || isProto(b) ? 0 : ['!=', transform(a), transform(b)] },
-    '==='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return ['!', own]; if (isProto(a) || isProto(b)) return 1 },
-    '!=='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return own; if (isProto(a) || isProto(b)) return 0 },
+    '=='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return ['!', own]; return isLent(a) || isLent(b) ? 1 : ['==', transform(a), transform(b)] },
+    '!='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return own; return isLent(a) || isLent(b) ? 0 : ['!=', transform(a), transform(b)] },
+    '==='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return ['!', own]; if (isLent(a) || isLent(b)) return 1 },
+    '!=='(a, b) { const own = methodOverrideHasOwn(a, b); if (own) return own; if (isLent(a) || isLent(b)) return 0 },
 
     'new'(ctor, ...cargs) {
       const name = Array.isArray(ctor) && ctor[0] === '()' && ctor.length > 2
@@ -877,8 +907,10 @@ export function createTransform(opts) {
         const decl = hoistFnDecl(inner[1][1], inner[1][2], inner[1][3], inner[1])
         return [';', ['export', decl], ['export', ['{}', ['as', inner[1][1], 'default']]]]
       }
-      if (Array.isArray(inner) && inner[0] === 'default' && Array.isArray(inner[1]) && inner[1][0] === 'class' && inner[1][1]) {
-        return [';', ...lowerClassDecl(inner[1][1], inner[1][2], inner[1][3]).slice(1), ['export', ['default', inner[1][1]]]]
+      if (Array.isArray(inner) && inner[0] === 'default' && Array.isArray(inner[1]) && inner[1][0] === 'class') {
+        // (one with no name takes one: an import then finds the class its binding holds, as a named one's)
+        const name = inner[1][1] || names.genTemp('class')
+        return [';', ...lowerClassDecl(name, inner[1][2], inner[1][3]).slice(1), ['export', ['default', name]]]
       }
       return ['export', transform(inner)]
     },

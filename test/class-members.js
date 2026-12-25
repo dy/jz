@@ -8,7 +8,7 @@
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { agree, funcWat, jz, compile } from './util.js'
-import { levels } from './_matrix.js'
+import { belowOpt, levels } from './_matrix.js'
 
 // Each row is [label, program]; the program's export `f` takes no argument.
 const agrees = (rows) => { for (const [label, src] of rows) agree(src, 'f', [], undefined, label) }
@@ -647,3 +647,65 @@ test('class members: a descriptor handed to defineProperty is read as it stores 
     export let f = () => { const o = { a: 1 }; def(o, 'a', { enumerable: true }); def(o, 'c', { enumerable: true }); return o.a + (o.c === undefined ? 10 : 0) + new V().get(0) }`],
 ]))
 
+
+// `C.prototype.m` is the method as a function of its receiver (ECMA-262 15.7.14 defines a class's
+// methods on its prototype object, 10.2.1 binds `this` as the call gives it). It read `undefined`
+// with no word of it: `typeof` said so, `.call` threw. jz makes no prototype object, so what is no
+// read of a method by name is refused (jzify/classes.js prototypeOf).
+const PROTO_A = `class A { x = 1; m(a, b) { return this.x + a } n(a = 7, ...r) { return this.x + a + r.length } self() { return this } args() { return arguments.length }
+    *g(n) { for (let i = 0; i < n; i++) yield this.x + i } p({ a, b = 2 }, [c]) { return this.x + a + b + c } }
+  class B extends A { x = 3; m(a) { return A.prototype.m.call(this, a) * 10 } own() { return B.prototype.m.call(this, 1) + this.x } }`
+test('classes: a method read off its class\'s prototype is a function of the receiver it is called with', () => agrees([
+  ['called with an instance, another object, none', `${PROTO_A}
+    export let f = () => { let t; try { A.prototype.m.call() } catch (e) { t = e.name }
+      return [A.prototype.m.call(new A(), 2), A.prototype.m.call({ x: 40 }, 2), A.prototype.self.call(5), new B().m(2), new B().own(), t] }`],
+  ['defaults, a rest, patterns, arguments, a generator', `${PROTO_A}
+    export let f = () => [A.prototype.n.call(new A()), A.prototype.n.call(new A(), 1, 2, 3), A.prototype.p.call(new A(), { a: 1 }, [4]), A.prototype.args.call(1, 2, 3), [...A.prototype.g.call(new B(), 3)].join()]`],
+  ['held, bound, applied, passed on, read by a string', `${PROTO_A}
+    export let f = () => { const g = A.prototype.m, h = A.prototype.args, s = A.prototype.self
+      return [g.call(new A(), 2), g.apply(new B(), [2]), g.bind({ x: 9 })(1), h.call(1, 2, 3), s(), typeof g, g.length, A.prototype.n.length, A.prototype.n.apply(new A(), null),
+        A.prototype.n.apply(new A(), [1, 2]), [A.prototype.m, B.prototype.m].map(k => k.call(new B(), 4)).join(), ({ q: A.prototype.m, x: 9 }).q(2), A.prototype['m']?.call(new A(), 5)] }`],
+  ['one function wherever it is read', `${PROTO_A}
+    export let f = () => [A.prototype.m === A.prototype.m, B.prototype.n === A.prototype.n, B.prototype.m === A.prototype.m, A.prototype.constructor === A]`],
+  ['what the class has no method of', `${PROTO_A}
+    export let f = () => [typeof A.prototype.x, A.prototype.none === undefined, A.prototype.m !== undefined, (A.prototype.none || A.prototype.m).call(new A(), 1)]`],
+  ['above the class, through an alias, a class expression, a static', `export let f = () => [A.prototype.m.call(new A(), 2), h(), C.prototype.m.call(new A(), 1), D.prototype.k.call({ y: 2 }), A.s(new A())]
+    const h = () => { const g = A.prototype.m; return g.call({ x: 7 }, 1) }
+    class A { x = 1; m(a) { return this.x + a } static s(o) { return this.prototype.m.call(o, 5) } }
+    const C = A
+    const D = class { k() { return this.y } }`],
+  ['a constructor function\'s', `function P(x) { this.x = x } P.prototype.m = function (a) { return this.x + a }
+    export let f = () => [P.prototype.m.call(new P(3), 1), typeof P.prototype.m, P.prototype.m.length]`],
+  ['stored under another name, on its own class and on another', `class A { x = 4; m(a, b = 2, ...c) { return this.x + a + b + c.length } k() { return arguments.length } }
+    class B { x = 9 }
+    A.prototype.plus = A.prototype.m; B.prototype.q = A.prototype.m; B.prototype.k = A.prototype.k
+    export let f = () => [new A().plus(3), new B().q(1), new B().q(1, 5, 6, 7), new B().k(1, 2)]`],
+]))
+
+test('classes: a method read off the prototype of an imported class', () => {
+  const modules = { a: 'export class A { x = 1; m(a) { return this.x + a } k() { return 50 } }', b: 'export default class { y = 6; j() { return this.y } }' }
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const { f } = jz(`import { A as Q } from 'a'; import J from 'b'
+      class B extends Q { m(a) { return Q.prototype.m.call(this, a) * 2 } }
+      export let f = () => { const g = Q.prototype.m; return [B.prototype.m.call(new B(), 2), B.prototype.k.call(new B()), B.prototype.k === Q.prototype.k, g.call({ x: 5 }, 1), J.prototype.j.call(new J())].join() }`, { modules, optimize }).exports
+    is(f(), '6,50,true,6,6', `O${optimize}`)
+  }
+})
+
+test('classes: a method called off the prototype with its receiver is a direct call', () => {
+  if (belowOpt(2)) return
+  const wat = compile(`class A { constructor(x) { this.x = x } m(a) { return this.x * a } }
+    export let f = (n) => { const a = new A(3); let s = 0; for (let i = 0; i < n; i++) s += A.prototype.m.call(a, i); return s }`, { wat: true })
+  ok(!/call_indirect|__dyn_get/.test(funcWat(wat, 'f')), 'no table call and no read by name')
+})
+
+test('classes: a prototype read as a value is refused, and a method of an instance compared with one', () => {
+  const none = /jz makes no prototype object/, A = 'class A { m() {} get g() { return 1 } } '
+  for (const [label, body] of [['held', 'const p = A.prototype; return p'], ['destructured', 'const { m } = A.prototype; return m'], ['a key known only at run time', 'return A.prototype[k]'],
+    ['`in`', "return 'm' in A.prototype"], ['its names', 'return Object.getOwnPropertyNames(A.prototype)'], ['hasOwn', "return Object.hasOwn(A.prototype, 'm')"],
+    ['an accessor', 'return A.prototype.g'], ['a member of Object.prototype', 'return A.prototype.toString'], ['called on the prototype', 'return A.prototype.m()'], ['no method of the name, called', 'return A.prototype.none.call(1)']])
+    rejects(`${A}export let f = (k) => { ${body} }`, none, label)
+  rejects('export let f = () => { class A { m() {} } return A.prototype.m.call(1) }', none, 'a class of a function')
+  rejects('class E extends Error { m() {} } export let f = () => E.prototype.m', none, 'a class of closures')
+  rejects(`${A}export let f = (o) => o.m === A.prototype.m`, /tells nothing of an override/, 'compared with an instance\'s')
+})

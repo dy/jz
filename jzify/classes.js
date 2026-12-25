@@ -40,7 +40,7 @@ export function constStringKey(node, constStrings) {
   return null
 }
 
-export function createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic }) {
+export function createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, readsConstructor, inherits, storedOn, written, shadowsBuiltin, classBindingScope, declaresStatic, declaredClass, reassigned }) {
 // === class lowering ===
 //
 // A class is lowered to a factory arrow. Instance state is a plain object;
@@ -552,6 +552,72 @@ const receiverFn = (self, kind, params, body) => {
     : kind === 'async' ? ['async', ['=>', ['()', sl], body]] : ['=>', ['()', sl], body])
 }
 const INIT = CLASS_T + 'init', BIND = CLASS_T + 'bind'
+// === a method read off its class's prototype ===
+//
+// `C.prototype.m` is the method as a function of the receiver it is called
+// with, where `o.m` stays bound to `o` (BIND). A call that names its receiver,
+// `C.prototype.m.call(o, …)`, calls the method's own function (`C⟨call⟩m` until
+// the module's classes are lowered: the call may stand above the class, the
+// method be a base's). Any other read is a member of `C⟨proto⟩`, an object of
+// the methods the module reads so, `m: (…args) => m(this, …args)`, each held
+// by the class that declares it.
+const OBJECT_MEMBERS = new Set(['hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf',
+  '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__'])
+const PROTO = CLASS_T + 'proto', CALL = CLASS_T + 'call' + CLASS_T
+let protoReads = []   // { cls, member, call, loc }
+/** The class of the module, or of another it imports, whose prototype `n` reads (`C.prototype`); null for none. */
+const prototypeOf = (n) => {
+  if (!Array.isArray(n) || n[0] !== '.' || n[2] !== 'prototype' || typeof n[1] !== 'string') return null
+  let name = n[1]
+  for (let held, depth = 0; depth < 8 && (held = aliasOf(name)); depth++) name = held
+  return declaredClass(name) || importedClass(name) ? name : null
+}
+const prototypeMember = (cls, member, call = false) => {
+  if (classBindingScope(cls)?.parent || reassigned(cls)) jzifyError(JC.prototypeRead)
+  protoReads.push({ cls, member, call, loc: ctx.error.loc })
+  return call ? cls + CALL + keyName(member) : ['.', cls + PROTO, member]
+}
+/** The module with the names its reads of a prototype stand under bound to the methods. */
+const prototypeReads = (ast) => {
+  if (!protoReads.length) return ast
+  const bound = new Map(), held = new Map(), outer = ctx.error.loc
+  const nameOf = (entry) => entry.name + PROTO + (structClasses.get(entry.name) === entry ? '' : entry.brand)
+  const hold = (entry, member) => {
+    if (held.get(entry)?.has(member)) return
+    const fn = entry.methods.get(member)
+    let owner = entry, value = []
+    if (fn) while (!owner.params.has(member)) owner = ctx.transform.classes.get(owner.base)
+    if (owner !== entry) { hold(owner, member); value = ['.', nameOf(owner), member] }
+    else if (fn) {
+      const self = names.classSelf(), [, params, call] = forwardTo(fn, self, entry.params.get(member), names.classSuperArg)
+      value = ['=>', params, ['{}', [';', ['let', ['=', self, ['this']]], ['return', call]]]]
+    }
+    if (!held.has(entry)) held.set(entry, new Map())
+    held.get(entry).set(member, value)
+  }
+  for (const { cls, member, call, loc } of protoReads) {
+    ctx.error.loc = loc
+    const entry = structClasses.get(cls) ?? importedClass(cls), fn = entry?.methods.get(member)
+    // (a class of closures has no function of a receiver; an accessor would run on the prototype itself)
+    if (!entry?.init || !fn && (call || entry.nativeCollection || OBJECT_MEMBERS.has(member) || entry.methods.has(member + ACCESSOR_GET) || entry.methods.has(member + ACCESSOR_SET)))
+      jzifyError(JC.prototypeRead)
+    if (call) { bound.set(cls + CALL + keyName(member), fn); continue }
+    bound.set(cls + PROTO, nameOf(entry))
+    hold(entry, member)
+  }
+  ctx.error.loc = outer
+  const bind = (n) => {
+    for (let i = 1; i < n.length; i++) if (Array.isArray(n[i])) bind(n[i]); else if (bound.has(n[i])) n[i] = bound.get(n[i])
+  }
+  bind(ast)
+  // a base's object, which a derived class's reads, first
+  const depth = (entry) => { let d = 0; for (let e = entry; e; e = ctx.transform.classes.get(e.base)) d++; return d }
+  const decls = [...held].sort(([a], [b]) => depth(a) - depth(b)).map(([entry, members]) => {
+    const props = [...members].map(([m, value]) => [':', m, value])
+    return ['let', ['=', nameOf(entry), ['{}', props.length === 1 ? props[0] : [',', ...props]]]]
+  })
+  return decls.length ? [';', ...decls, ...Array.isArray(ast) && ast[0] === ';' ? ast.slice(1) : [ast]] : ast
+}
 // A class's copy of its base's static `slot` (and its `super.slot`) takes the
 // member as the class defining it (`m.owner`) does: the classes from the base
 // up to that one must hold it for good, each its own `C$slot`, which the plan
@@ -593,6 +659,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   }
   // (nor a base's accessor through a field declared here, nor one of this class through a base's field)
   entry.declared = new Set([...base?.declared ?? [], ...fields.map(([f]) => f)])
+  entry.params = new Map()
   for (const f of entry.declared) { entry.methods.delete(f + ACCESSOR_GET); entry.methods.delete(f + ACCESSOR_SET) }
   // Its fields, after the base's. (An assignment under an accessor's name is a call of its setter, and makes none.)
   const own = instanceFields(fields, ctorBody, methods).filter(f => !entry.methods.has(f + ACCESSOR_GET) && !entry.methods.has(f + ACCESSOR_SET))
@@ -625,6 +692,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   for (const [mname, params, body, kind] of methods) {
     if (nativeCollection && (mname.endsWith(ACCESSOR_GET) || mname.endsWith(ACCESSOR_SET))) recordAccessor(mname.slice(0, -ACCESSOR_GET.length), true)
     const [mparams, mbody] = ownArguments(params, body)
+    entry.params.set(mname, mparams)
     hoists.push(['let', ['=', methodFn(cls, mname), fnOf(kind, rewrite(mparams), block(rewrite(mbody)))]])
     const plist = extractParams(arrowParams(mparams ?? null))
     // Past the closure's inline lanes, the bound value takes its arguments as a rest.
@@ -1107,8 +1175,8 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   /** The module's classes are its own: cleared at every jzify entry, with the
    *  module's imports for the classes of others; `structs` false keeps every class a closure. */
   let structsOn = true
-  const resetClasses = (structs = true, imports = null) => { structClasses.clear(); localClasses = new WeakMap(); localStatics = new WeakMap(); structsOn = structs; moduleImports = imports }
-  return { lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, resetClasses }
+  const resetClasses = (structs = true, imports = null) => { structClasses.clear(); protoReads = []; localClasses = new WeakMap(); localStatics = new WeakMap(); structsOn = structs; moduleImports = imports }
+  return { lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
 }
 
 // ── Pseudo-classical fold ────────────────────────────────────────────────────
@@ -1233,7 +1301,7 @@ export function foldPrototypeStores(stmts) {
     if (!Array.isArray(st)) return null
     if (st[0] === '=' && Array.isArray(st[1]) && st[1][0] === '.' && typeof st[1][2] === 'string') {
       const cls = owner(st[1][1], self)
-      return cls ? { cls, props: [[st[1][2], st[2]]] } : null
+      return cls ? { cls, props: [[st[1][2], lent(st[2])]] } : null
     }
     if (st[0] !== '()' || !Array.isArray(st[1]) || st[1][0] !== '.' || st[1][1] !== 'Object' || st[1][2] !== 'assign') return null
     const args = Array.isArray(st[2]) && st[2][0] === ',' ? st[2].slice(1) : [st[2]]
@@ -1242,6 +1310,20 @@ export function foldPrototypeStores(stmts) {
     const props = objectLiteralEntries(args[1].slice(1)).map(p => typeof p === 'string' ? [p, p]
       : Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string' ? [p[1], p[2]] : null)
     return props.length && !props.includes(null) ? { cls, props } : null
+  }
+
+  const isFn = (v) => { const fn = Array.isArray(v) && v[0] === 'async' ? v[1] : v; return Array.isArray(fn) && (fn[0] === 'function' || fn[0] === 'function*') && !fn[1] }
+  // A method of a class's prototype stored on one (`B.prototype.n = A.prototype.m`) is a method that calls it with its receiver.
+  const lent = (v) => {
+    const cls = Array.isArray(v) && v[0] === '.' ? owner(v[1], null) : null
+    const m = cls && list(stmts.map(declOf).find(c => c?.[1] === cls)[3]).find(it => Array.isArray(it) && it[0] === ':' && it[1] === v[2] && isFn(it[2]))?.[2]
+    if (!m) return v
+    const [, , params, body] = m[0] === 'async' ? m[1] : m, plist = extractParams(params)
+    // (its parameters by name up to a default or a rest, which make its length, the rest as given: forwardTo)
+    const split = usesArguments(params) || usesArguments(body) ? 0 : plist.findIndex((p, i) => i >= MAX_CLOSURE_ARITY || Array.isArray(p) && (p[0] === '=' || p[0] === '...'))
+    const args = plist.slice(0, split < 0 ? plist.length : split).map((_, i) => CLASS_T + 'a' + i)
+    if (split >= 0) args.push(['...', CLASS_T + 'a'])
+    return ['function', null, args.length > 1 ? [',', ...args] : args[0] ?? null, ['return', ['()', ['.', v, 'call'], args.length ? [',', 'this', ...args] : 'this']]]
   }
 
   // Every store of a name, in order; `early` where no instance precedes it.
@@ -1264,7 +1346,6 @@ export function foldPrototypeStores(stmts) {
   }
   if (!stores.size) return stmts
 
-  const isFn = (v) => { const fn = Array.isArray(v) && v[0] === 'async' ? v[1] : v; return Array.isArray(fn) && (fn[0] === 'function' || fn[0] === 'function*') && !fn[1] }
   const isLiteral = (v) => Array.isArray(v) && (v[0] === 'bool' || v[0] == null && v.length === 2)
   const anon = (v) => v[0] === 'async' ? ['async', anon(v[1])] : [v[0], null, v[2], v[3]]
   const kindOf = (l) => l.every(s => isFn(s.value)) ? (l.length === 1 || l.every(s => s.early) ? 'method' : null) : l.some(s => isFn(s.value)) ? null
