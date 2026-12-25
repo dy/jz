@@ -69,6 +69,8 @@ const rename = (n, names) => {
 }
 
 const isAssign = (s) => Array.isArray(s) && s.length === 3 && typeof s[1] === 'string' && (s[0] === '=' || COMPOUND_OPS.has(s[0]))
+// the assignment a loop's head opens with, which runs once, ahead of the loop (`for (i = 0; …)`)
+const opening = (s) => Array.isArray(s) && s[0] === 'for' && s.length === 5 && isAssign(s[1]) ? s[1] : null
 // the names a statement of a list declares
 const declares = (s, out) => {
   if (!Array.isArray(s) || (s[0] !== 'let' && s[0] !== 'const')) return
@@ -111,7 +113,7 @@ export function splitReassigned(fn, nested = false) {
   let any = false
   const has = (n) => {
     if (any || !Array.isArray(n) || n[0] === '=>' || n[0] === 'str') return
-    if (n[0] === ';') for (let k = 1; k < n.length; k++) if (isAssign(n[k])) any = true
+    if (n[0] === ';') for (let k = 1; k < n.length; k++) if (isAssign(n[k]) || opening(n[k])) any = true
     if (nested && isAssign(n)) any = true   // an arm of its own (`if (!up) up = 1`)
     if (nested) for (let k = 1; k < n.length; k++) has(n[k])
   }
@@ -146,14 +148,19 @@ export function splitReassigned(fn, nested = false) {
     let out = null
     const declared = new Set(), names = new Map()
     for (let k = 1; k < list.length; k++) {
-      const s = names.size ? renamed(list[k], names) : list[k]
+      let s = names.size ? renamed(list[k], names) : list[k]
       if (s !== list[k]) { if (!out) out = copyNode(list); out[k] = s }
       declares(s, declared)
-      if (isAssign(s) && !captured.has(s[1]) && mine(s[1], declared, out ?? list, k)) {
-        const name = s[1], root = roots.get(name) ?? name, next = `${root}${T}s${serial++}`
+      const set = isAssign(s) ? s : opening(s)
+      if (set && !captured.has(set[1]) && mine(set[1], declared, out ?? list, k)) {
+        const name = set[1], root = roots.get(name) ?? name, next = `${root}${T}s${serial++}`
         if (!out) out = copyNode(list)
-        const value = s[0] === '=' ? s[2] : [COMPOUND_OPS.get(s[0]), name, s[2]]
-        out[k] = noted(s, ['let', noted(s, ['=', next, value])])
+        const value = set[0] === '=' ? set[2] : [COMPOUND_OPS.get(set[0]), name, set[2]]
+        // (a loop keeps the assignment its head opens with, the binding declared ahead of it:
+        // the statements after the loop read what it counted to)
+        const loop = set === s ? null : renamed(s, new Map([[name, next]]))
+        if (loop) loop[1] = noted(set, ['=', next, value])
+        out[k] = noted(s, ['let', loop ? next : noted(s, ['=', next, value])])
         // (a write of a parameter is the parameter's as the source wrote it, one variable: the
         // export boundary reads what such a value may be, the binding it went to read or not)
         if (params.has(root)) { if (!fn.paramWrites) fn.paramWrites = new Map(); const w = fn.paramWrites.get(root); if (w) w.push(value); else fn.paramWrites.set(root, [value]) }
@@ -163,7 +170,11 @@ export function splitReassigned(fn, nested = false) {
         // for every earlier assignment in its list.
         rebind(names, name, root, next)
         declared.add(next); own.add(next); roots.set(next, root)
-        continue
+        if (!loop) continue
+        out.splice(k + 1, 0, loop); lastLoops.delete(out); refusedIn.delete(out)
+        list = out
+        k++
+        s = loop
       }
       // A conditional that assigns a binding on some path leaves the join of
       // its arms: the statements after it read that as a binding of its own
@@ -442,8 +453,8 @@ export function splitReassigned(fn, nested = false) {
   const within = (name, declared, list, k) => {
     // a binding this pass declared in the list is mentioned after it, in the list, alone
     if (roots.has(name)) return declared.has(name)
-    const own = declared.has(name)
-    if (!own && (!bare.has(name) || list[k][0] !== '=')) return false
+    const own = declared.has(name), set = opening(list[k]) ?? list[k]
+    if (!own && (!bare.has(name) || set[0] !== '=')) return false
     const key = own ? name : '\0' + name
     let refused = refusedIn.get(list)
     if (refused?.has(key)) return false
@@ -451,7 +462,7 @@ export function splitReassigned(fn, nested = false) {
     const outside = (bodyCounts.get(name) ?? 0) - mentions(list, name)
     if (outside > (own ? 0 : 1)) { if (!refused) refusedIn.set(list, refused = new Set()); refused.add(key); return false }
     if (own) return outside === 0
-    if (outside !== 1 || mentions(list[k][2], name) !== 0) return false
+    if (outside !== 1 || mentions(set[2], name) !== 0) return false
     for (let j = 1; j < k; j++) if (mentions(list[j], name) !== 0) return false
     return true
   }

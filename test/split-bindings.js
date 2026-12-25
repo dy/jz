@@ -86,6 +86,10 @@ const programs = {
   'a generator between its yields': 'function* g(x) { x = x + 1; yield x; x = x * 2; yield x }\nexport let f = (x) => { let s = 0; for (const v of g(x)) s = s * 100 + v; return s }',
   'a callee with a loop that reads the argument': 'const acc = (v, n) => { let r = 0; for (let i = 0; i < n; i++) r = r + v; return r }\nexport let f = (x, y) => { x = acc(x, 3); y = acc(y, 2) + x; return x * 100 + y }',
   'a callee that returns out of its loop': 'const first = (v) => { for (let i = 1; i < 5; i++) { if (v * i > 4) return v * i } return v }\nexport let f = (x) => { x = first(x); x = first(x) + 1; return x }',
+  'a loop whose head opens with an assignment': 'export let f = (x, y) => { let i = x, s = 0; s = i * 2; for (i = 0; i < 4; i++) s += i * y; s = s * 2; for (i = i * 3; i < 20; i += 5) s ^= i; for (i -= 1; i > 0; i >>= 1) s++; return s * 100 + i }',
+  'the same in a list inside': 'export let f = (x, y) => { let s = 0, i, j; for (let k = 0; k < 3; k++) { for (i = k; i < 4; i++) { for (j = i; j < 5; j += 2) s += i * y - j } } for (j = 0; j < 2; j++) s = s * 3 | 0; return s + j }',
+  'a parameter a loop counts in': 'const walk = (a, n) => { let s = 0; for (const c of [a, n]) s += c; for (a = 0; a < 5; a++) s = s * 3 + a; for (n = 1; n < 40; n += n) s ^= n; return s + a }\nexport let f = (x, y) => walk(x, y) + walk(y, 0.5)',
+  'a head that breaks and continues by its label': 'export let f = (x) => { let i = x, s = 0; s = i; out: for (i = 0; i < 9; i++) { if (i == x) continue out; if (i > 6) break out; s += i } return s * 10 + i }',
   'a loop that rereads the binding it writes': 'export let f = (x, y) => { let s = x; s = s * 2; let t = 0; for (let i = 0; i < 3; i++) { t += s; s = s + y } s = t + s; return s }',
   'a callee of a parameter reassigned': 'function helper(u) { if (u > 100) { return helper(u - 100) } return u + 1 }\nfunction half(v) { v = v * 0.5; return helper(v) }\nexport let f = (a) => half(a)',
 }
@@ -96,6 +100,7 @@ const captured = {
   'a closure made between two assignments': 'export let f = (x) => { let a = 1; a = x + 1; const g = () => a; a = a * 2; return g() }',
   'a closure that writes': 'export let f = (x) => { let a = 1; const inc = () => { a += 1 }; inc(); a = a + x; inc(); return a }',
   'a closure over a parameter': 'export let f = (x) => { const g = () => x * 2; x = x + 1; return g() }',
+  'a closure over a counter of two loops': 'export let f = (x) => { let i = x; const g = () => i; let s = 0; for (i = 0; i < 3; i++) s = s * 10 + g(); for (i = 5; i > 3; i--) s = s * 10 + g(); return s + g() }',
   'a closure made in a loop': 'export let f = (x) => { let a = 0; const gs = []; for (let i = 0; i < 3; i++) gs.push(() => a + i); a = x; return gs[2]() }',
 }
 
@@ -124,6 +129,17 @@ test('split bindings: an integer assigned after a float is held as one', () => {
   is((split.match(/f64\.convert_i32_[su]/g) || []).length, 1, 'only the export converts back to Number')
   ok(/\(f64\.convert_i32_[su]\s+\(i32\.shr_u/.test(split), 'the final shift stays integer through the export conversion')
   ok(conversions(whole) > 1, 'the binding left whole converts again')
+})
+
+// A minifier gives one name to every counter of a function: each loop counts in its own.
+test('split bindings: a counter used again is each loop\'s own', () => {
+  const src = 'const a = new Uint8Array(256)\nexport const f = (n) => { let i = n * 0.5; const h = i; for (i = 0; i < 256; i++) a[i] = i * 7; for (i = 0; i < 256; i++) a[i] = a[i] ^ 9; let s = h; for (i = 0; i < 256; i++) s += a[i]; return s + i }'
+  const host = oracle(src).f
+  for (const optimize of levels(0, 2, 3, 'size')) is(run(src, { optimize }).f(3), host(3), `at ${optimize}`)
+  if (belowOpt(2)) return
+  const text = foldWords(wat(src, { optimize: 3 }))
+  ok(/v128\.xor/.test(text), 'the second loop lifts')
+  ok(!/f64\.lt/.test(text), 'and no counter is a float')
 })
 
 test('split bindings: a parameter the list reassigns reads its constant argument', () => {
@@ -260,6 +276,9 @@ const bodies = {
   'a nested write assigns the binding of its place': [['x', 'c'],
     [['=', 'x', ['+', 'x', lit(1)]], ['if', 'c', ['=', 'x', lit(0)]], ['return', 'x']],
     [['let', ['=', N('x', 0), ['+', 'x', lit(1)]]], ['if', 'c', ['=', N('x', 0), lit(0)]], ['return', N('x', 0)]]],
+  'a loop\'s head opens with one, declared ahead of it': [['x', 'n'],
+    [['for', ['=', 'x', ['+', 'x', lit(1)]], ['<', 'x', 'n'], ['++', 'x'], ['()', 'n', 'x']], ['return', 'x']],
+    [['let', N('x', 0)], ['for', ['=', N('x', 0), ['+', 'x', lit(1)]], ['<', N('x', 0), 'n'], ['++', N('x', 0)], ['()', 'n', N('x', 0)]], ['return', N('x', 0)]]],
   'a property and a key of the name stay': [['x', 'o'],
     [['=', 'x', ['.', 'o', 'x']], ['return', ['{}', [':', 'x', 'x']]]],
     [['let', ['=', N('x', 0), ['.', 'o', 'x']]], ['return', ['{}', [':', 'x', N('x', 0)]]]]],

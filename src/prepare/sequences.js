@@ -4,6 +4,7 @@
  *   const w = (n = 1, note(), Math.imul)     n = 1; note(); const w = Math.imul
  *   return n = 1, note(), make(n)            n = 1; note(); return make(n)
  *   if (n = 1, note()) go()                  n = 1; if (note()) go()
+ *   for (n = 1, note(), i = 0; i < n; i++)   n = 1; note(); for (i = 0; i < n; i++)
  *   (0, Math.imul)(a, b)                     Math.imul(a, b)
  *   x + (note(), read)(a)                    x + (note(), read(a))
  *
@@ -62,9 +63,19 @@ const alone = (n) => isArr(n) && (n[0] === '{}' || n[0] === 'async' || FNS.has(n
 // (an object, a function or a call where parentheses stood keeps them: a statement begins with none, `new` ends at one)
 const held = (n) => typeof n === 'string' || isArr(n) && n[0] === '.' ? n : ['()', n]
 
+const headed = (loop) => {
+  const head = loop[0] === 'for' && isArr(loop[1]) && loop[1][0] === ';' && loop[1].length === 4 ? loop[1] : null, start = head && bare(head[1])
+  if (!head || !isSequence(start)) return null
+  const list = start.slice(1)
+  return [...ahead(list).map(alone), withLoc(['for', withLoc([';', list[list.length - 1], head[2], head[3]], head), loop[2]], loop)]
+}
 /** The statements `s` is where a sequence comes first in it, the last of them `s` with the sequence's value, or null. */
 const split = (s, plain) => {
   if (isSequence(s)) return [...ahead(s.slice(1)), s[s.length - 1]].map(alone)
+  if (leaf(s)) return null
+  // a loop runs the first part of its head once, ahead of the rest, and a label is its loop's own
+  if (s[0] === ':' && isArr(s[2])) { const parts = headed(s[2]); return parts && [...parts.slice(0, -1), withLoc([':', s[1], parts[parts.length - 1]], s)] }
+  if (s[0] === 'for') return headed(s)
   let up = null, outer = null
   for (let n = s, at; !leaf(n) && (at = firstAt(n)); n = n[at]) {
     const paren = n[0] === '()' && n.length === 2
@@ -99,6 +110,7 @@ const sequenced = (n) => {
   const op = n[0]
   if (op === '=>') return isArr(n[2]) && n[2][0] === '{}' && isSequence(n[2][1]) || sequenced(n[2])
   if (op === 'function' || op === 'function*') return isSequence(n[3]) || sequenced(n[3])
+  if (op === 'for' && isArr(n[1]) && n[1][0] === ';' && isSequence(bare(n[1][1]))) return true
   if (op === '()' && n.length === 2 || BODIES.has(op)) for (let i = 1; i < n.length; i++) if (isSequence(n[i])) return true
   for (let i = 1; i < n.length; i++) if (sequenced(n[i])) return true
   return false
