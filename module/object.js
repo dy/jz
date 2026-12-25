@@ -20,7 +20,7 @@ import { dataAlign, dataPush, dataLen, dataRecord, pushStaticSlots } from '../sr
 import { staticArrayPtr, typed, asF64, asI64, asI32, NULL_NAN, UNDEF_NAN, TOMB_NAN, TRUE_NAN, FALSE_NAN, temp, tempI32, tempI64, block64, ptrTypeEq, dispatchByPtrType, allocPtr, walk, needsDynShadow, mkPtrIR, extractF64Bits, slotAddr, elemStore, freshId, undefExpr, isNullish, lenWord, capWord, storeLen } from '../src/ir.js'
 import { emit, storedValue, storedFieldValue, withIgnoredArgs, deps } from '../src/bridge.js'
 import { NUMBER } from '../src/summary/kind.js'
-import { valTypeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
+import { isPresentNumber, valTypeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, PTR, LAYOUT, declGlobal, setLinkDemand } from '../src/ctx.js'
 import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf, callNode } from '../src/ast.js'
@@ -35,6 +35,7 @@ import { durableObjSnapNode, hasDurableReset } from './collection/durable.js'
 import { RECORD_HI } from './collection/record.js'
 import { recordsOn } from '../src/compile/array-records.js'
 import { runsOnce } from '../src/compile/flow-state.js'
+import { runsImplicitly } from '../src/evaluation-effects.js'
 
 // An array's record (collection/record.js) enumerates as the dictionary of its
 // properties, made for the walk and dropped after it: `props` an i64 local.
@@ -302,7 +303,8 @@ export default (ctx) => {
     if (numberLiteral(a) || numberLiteral(b)) return typed(['i64.eq', va, vb], 'i32')
     const ia = tempI64('sv'), ib = tempI64('sv'), ga = ['local.get', `$${ia}`], gb = ['local.get', `$${ib}`]
     const nan = (g) => ['f64.ne', ['f64.reinterpret_i64', g], ['f64.reinterpret_i64', g]]
-    const numbers = valTypeOf(a) === VAL.NUMBER && valTypeOf(b) === VAL.NUMBER
+    // (a missing element's undefined is a NaN box as well)
+    const numbers = isPresentNumber(ctx, a) && isPresentNumber(ctx, b)
     if (!numbers) { ctx.module.include('collection'); inc('__same_value_zero', '__same_ref') }
     // two boxes: SameValueZero's arms, or one array (set, map) before and after it moved
     const boxes = ['if', ['result', 'i32'], ['call', '$__same_value_zero', ga, gb], ['then', ['i32.const', 1]], ['else', ['call', '$__same_ref', ga, gb]]]
@@ -375,23 +377,14 @@ export default (ctx) => {
       out.ptr], 'f64')
   }
 
-  // A DIRECT object-literal argument (`Object.keys({a: f()})`, or the same
-  // shape reaching here through for-in's __keys_ro) whose property values
-  // contain a call, `new`, assignment/mutate op, or nested closure is not
-  // safe for the schema-derived-keys fast path below: that path emits the
-  // key list straight from the compile-time schema and never calls emit(obj)
-  // at all, so the literal's own construction — and any side effect in a
-  // property value — silently never runs (confirmed live: `Object.keys({a:
-  // (function(){sum=5;return 1})()})` left `sum` at its initial value; the
-  // identical mechanism, reached via for-in's shared schema path, further
-  // left an escaping closure holding a stale/default bit pattern that a
-  // later call trapped on — "table index is out of bounds"). A bare-variable
-  // or member-expression `obj` needs no such check: reading it back has no
-  // side effect of its own, and whatever produced its value was already
-  // emitted in full at its own (separate, unconditionally-evaluated)
-  // declaration or assignment site.
-  const hasUnsafeLiteralValueEffect = (n) =>
-    some(n, m => m[0] === '()' || m[0] === 'new' || m[0] === '=>' || MUTATE_OPS.has(m[0]))
+  // A literal asked for its keys (`Object.keys({ a: f() })`, a for-in over one) is built all the
+  // same where building it does something: it calls, writes, makes a closure, or runs code no call
+  // stands for (`{ ...o }` reads o's getters). The keys of its layout alone would leave that undone.
+  // (A name's value was built where it was made.)
+  const buildsWithEffect = (obj) => {
+    const view = ctx.summary?.at(ctx.func.current)
+    return some(obj, m => m[0] === '()' || m[0] === 'new' || m[0] === '=>' || MUTATE_OPS.has(m[0]) || runsImplicitly(view, m))
+  }
   // Shared by Object.keys and __keys_ro. `ro` marks the for-in path: its result
   // is read-only by construction (the lowering only reads ks[i]/ks.length), so
   // the HASH arms may serve the shared enum-cache array (core.js __hash_keys_ro)
@@ -423,7 +416,7 @@ export default (ctx) => {
     const closed = typeof obj === 'string' ? closedLayoutOf(obj) : null
     if (closed) return emitStringArray(keys(closed))
     const schema = runtimePresence(obj) ? null : resolveSchema(obj)
-    const literalUnsafe = Array.isArray(obj) && obj[0] === '{}' && hasUnsafeLiteralValueEffect(obj)
+    const literalUnsafe = Array.isArray(obj) && obj[0] === '{}' && buildsWithEffect(obj)
     if (schema && !hasOutOfSchemaWrites(obj, schema) && !mayHaveDynProps(obj) && !literalUnsafe)
       return emitStringArray(keys(schema))
     // Unknown receiver, schema with possible dyn props, or (rare) a direct
