@@ -12073,6 +12073,95 @@ Members' names: 716 programs of 45 words and 2,143 of 57 words, blocks and label
 - `get` and the member's name on two lines (`get\nx() {}`) is read as a field and a method: subscript's accessor asks for one line, ECMA-262 15.7 does not.
 - The interval walk forgets every name written inside a labelled block (a range lost, no answer wrong): open on `sod`.
 
+## The lo landing: optional links, logical assignments and feature tests are conditionals made in prepare, the summary alone names a layout, and every case's operators are counted (2026-12-24)
+
+Twenty-six commits on `21024175e` (branch `lo4`) and this record, Frank Denis's #122 and #123 beneath them. `src/` and `module/`: 146 files, 2,019 lines more and 2,725 fewer. It ends 706 lines shorter.
+
+### What landed
+
+- **Nothing past prepare knows an optional link, a logical assignment or a feature test of a builtin's method** (`d00322b23`, src/prepare/conditionals.js, src/kind/methods.js): each is a conditional over held places, made once. `PLACES` in handlers.js holds the questions it asks; armed, every operator of a prepared tree is one the emitter has (`assertPrepared`).
+- **A call the compiler makes takes one expression an argument** (`c651314a9`, `callNode`), and the import lint refuses a bare argument slot and a module that imports itself through others (`465824c5c`).
+- **A call of a method by name hands over the arguments it writes out** (`6af36e338`, src/member-uses.js, src/compile/emit/class-dispatch.js): one dispatcher for each count of arguments, which binds nothing itself; what may be the host's object is told by its box.
+- **The summary alone says what a record known at compile time holds** (`1506bc7a3`), **and alone names a name's layout** (`5a8020a0d`, `c91a8640c`). An object is kept as a bare address only where its layout is named, by one rule for functions and closures (`unboxPointers`).
+- **One counter numbers the private names** of the tree and the emitter's (`4bceade56`): a frame goes on from the one it displaces.
+- **A jump arrives with what held where it left** (`53829fd5d`): the interval walk carries a labelled break to the end of its statement and a continue to the step of its loop, past the finalizers on the way.
+- **A nested loop runs its counter's distance over the least a completed round moves it** (`f0c9965e2`, `minAdvanceBudget` in src/type/canonical-bounds.js), one walk where the loop's copies had four rules of their own.
+- **A loop that starts its counter from the counter's own value keeps the outer name** (`a595fee70`).
+- **A kind that two rules told is told by one**: a heap value beside a number joins a sum as text (`19d82db5f`), a parameter read off storage that its body makes a BigInt is tagged (`9c1d4dd5a`, a proof of 137 lines gone), a function of the program is known by the module's own text (`e3cfd33cb`), one test of a nullish literal and one of an operator that converts nothing (`a6ec022f8`).
+- **A loop that stores one constant is a `memory.fill` wherever the constant's stored bytes are one** (`b6ab9b58e`): a table emptied with -1.
+- **A gate on work** (`a5dbb621c`, `42825dd9a`): the landing check's byte comparison counts the operators each bench case executes at speed, red at a tenth more than the base's build. It reads both x64 regressions below on the commit that made them, where bytes said nothing. Its first form was blind on CI to 18 of the 115 cases: wabt 1.0.41 writes a counted module's imports in a form Node 24 does not read, and a count that failed was left out of the comparison without a word. The counter names its features now, and a case it cannot count is red.
+- **The generated suite's legs are balanced by recorded costs** (`ea2f835d4`): 36 of its 80 files had none and were weighed by their bytes, so one WASI slice ran 22 minutes and another past its hour. Every file has a cost, and each host one slice more (five and four).
+- **A build of the compiler has forty minutes on CI, not twenty** (`b495cd28b`, self-compile.yml): the checkpoint overlay's took 1,106 s of its 1,200 on a slow runner and was killed on another. The owner has not ruled on it.
+
+### Wrong answers of main that it closes
+
+Each against Node; silent unless said, at every level unless said, with main's count where a grid counted it.
+
+- **Memory outside a program's arrays.** A store through a cursor a nested loop steps, where the loop's counter moves only on some rounds (`while (q < 3) { b[p++] = 7; k++; if (k > n) q++ }`): 126 of 675 programs. A read past an array's end under a `continue` in a `for` whose step moves a second name, after a jump out of a `try` whose `finally` writes the name, after a `try` or a labelled block a call in which writes a module's variable. A typed array read under an index an argument past an optional link assigns (`o?.a.m(i = 5)`): 36 of 176. A loop over an array inside a callback that runs in place, with `optimize: false`.
+- **A loop whose counter starts from itself** (`let i = n; for (i = i - 1; i >= 0; i--)`) ran no round, or one from 0: 20 of 460 checks. On main since 7 October (`f8ea6ac7b`), in no release.
+- **A method called by name on a value that may be an instance of a class with that name**: each argument the call does not write arrived as `undefined` up to the widest method (`xs.push(7)` pushed three values beside `class K { push(a, b, c) }`); a host object's own method was passed over (314 of 486 checks); `x.splice(1, 1, 9)` ran the array's on an instance with its own; `x.includes(7)` read as a Boolean where a class's answers a number; memory was given back under an array a method grew where a class has a getter of that name.
+- **A feature test of a builtin's method** answered as if there were none: `x.slice && x.slice(1)` (96 of 182), `'slice' in xs` (141 of 440), over values that pass through functions 2,582 of 17,820; `o.slice?.(2)` of a class's own method (573).
+- **A record known at compile time and written again** was read by its first keys and kinds: 401 of 2,646 programs at level 2 (`const o = { p: { a: 1, b: 2 } }; o.p = { b: 5 }`, then `o.p.b` 0); an element replaced by a record of other keys was read by the wrong slot; a record a module keeps on a function, after another module replaced it by `{}`.
+- **A comma expression as the only argument** read as two by a regex's `test` and `exec`, by `Array.from` and a typed constructor of a Set, by `Object.fromEntries`, by `unshift`, and as the receiver of a class's getter.
+- **A function's own `length`, `bind`, `call` and `toString`** were `undefined` in a program where some function has a property.
+- **A step on a member whose receiver or key is a call** ran the call twice at the default level (`t[at()]++`, `mk().w++`).
+- **Kinds.** `(i > 1 ? [2] : 5) + 1` gave 3 for '21'. A parameter handed a boolean that its body gives another kind too: 3,530 of 28,080 checks at level 2; a copy made for a boolean argument returned 1 or 0 (18 of 630). A boolean off storage beside a BigInt read as the BigInt's bits. `const w = Math.imul` read by a lifted function as a value answered a double's bits. A slice spread after a key's conversion stored into the array read the new element (503 for 523).
+- **`delete o?.[k]` past a missing `o`**; a key's `toString` ran before the TypeError of a missing receiver (4 of 1,008).
+- Loud: `s += x; s;` stopped the compile; `const x = { get: (a) => a + 1 }; !x.get || 3` was refused; `n.toString(r)` with an undefined `r` threw.
+
+### What it bought
+
+- **webaudio 0.959 to 0.967 of main's time** on an EPYC 9V45 and two EPYC 7763 (bench-probe 51665684888); over JSC 1.023 on the 9V45, 0.945 and 0.931 on the 7763s. Level there: jessie 0.990, 1.024, 0.998; threescene, watr, stringify, threeanim, jsonroundtrip and jsontransform within 0.8%.
+- **A table of 4 to 16 KB emptied with a constant in half to seven tenths of the time on x64** (loop-probe 51679305108, the `fills` set on branch `probe/x/fills`, four EPYC 9V45, a Xeon 6975P-C and a Xeon 8573C): 0.42 to 0.71 at 4 KB, 0.50 to 0.54 at 16 KB on every machine, level up to 1 KB; at 64 and 256 KB 0.43 to 0.70 on the EPYC and 0.91 to 1.01 on the Xeons. Filled and then read through, 0.82 to 1.02 from 1 KB on. A fill of 64 or 256 bytes read at once costs more on Intel (1.07 to 1.64, about 7 ns) and less on AMD (0.83 to 0.98).
+- **Bytes**: the size tier 2,701,851 to 2,703,560 (+1,709), speed 6,053,544 to 6,040,183 (-13,361); webaudio +1,558 and -13,662. Operators executed at speed: geomean 0.9993, no case a tenth more.
+- An optional call, `x.m && x.m(…)` and `typeof x.m === 'function' ? …` cost nothing over the plain call at 2 and speed where the receiver's kind is known; `'slice' in a` of a known array 9,929 to 469 bytes.
+
+### dict on the Xeon 6975P-C times the predictor, not the code
+
+The landing's dict takes 1.087 to 1.099 of main's time on that processor alone (three draws: runs 51665688128, 51676588437) and 0.990 to 0.995 on EPYC; over zig-wasm 1.186 to 1.190 there. Of its code only the table's clear differs, and the fill is no slower there by itself.
+
+- **One detour, 1.7 times the speed.** The same kernel behind 0 to 11 stores of a global (bench/_loops/dictpad.mjs on `probe/x/fills`, run 51681187248, two Xeon 6975P-C, five rounds): main's build runs at 4.72 to 4.92 ns an element at all twelve; the landing's at 4.80 to 4.94 behind 0, 1 and 2 stores and at 2.74 to 2.99 behind 3 and more. From three stores on the code itself differs, in one thing: a local the stores bring in keeps alive a conversion that is folded elsewhere, and each insert's key goes through a double and back. The build that does this needless work takes 0.6 of the time; on main the same detour changes nothing. (The detour is a fault of its own, listed below.)
+- **What it times.** The case inserts and probes the same 8,192 keys sixty times (the land-6 and land-7 records above). Three probes in four end at their first slot, and which do is all the processor has to learn: some 24,000 outcomes a pass, held or not as history and timing fall.
+- **A search of four slots at once**, written by hand (run 51683422384, ten machines, and an M4; ns a probe, insert and lookup, the scalar loop against the four slots):
+
+| | the same keys each pass | other keys each pass |
+|---|---|---|
+| Xeon 6973P-C | 4.09, 4.31 against 2.59, 2.70 | 5.60, 6.21 against 2.56, 2.78 |
+| Xeon 8370C | 4.77, 4.93 against 3.10, 3.55 | 6.61, 7.48 against 3.27, 3.71 |
+| EPYC 9V45 | 1.26, 1.66 against 1.80, 2.05 | 4.88, 5.51 against 1.94, 2.22 |
+| EPYC 9V74 | 1.82, 2.03 against 2.43, 2.52 | 5.36, 6.29 against 2.85, 2.95 |
+| EPYC 7763 | 2.08, 2.63 against 3.27, 3.23 | 6.01, 7.03 against 3.48, 3.45 |
+| M4 Max | 1.84, 1.82 against 2.16, 2.40 | 4.39, 4.78 against 2.12, 2.39 |
+
+  On keys that do not repeat it takes 0.40 to 0.58 of the scalar loop's time on every processor; on the case's own it costs 1.25 to 1.4 where the predictor has learnt them, and 1.7 to 1.85 against the whole kernel jz builds there. No producer writes one today. It is not built: as the case stands it would trade AMD and the M4 for Intel. **For the owner: with other keys each pass in every port the case would time what its header says it does, and the four slots would lead on every processor; or dict takes an `open` entry.**
+- On arm64 V8 compiles `i32.ctz` to a call of a C function (Node 25.9): a lane's number is read from a constant by a shift there.
+
+### Regressions of mine, found before the landing
+
+- **jessie 1.335 to 1.415 and threescene 1.474 to 1.507 of main's time on x64** (bench-probe of the branch's first head): a dispatcher bound short arms, so an array's elements were taken for ones that may be missing, and the view of a copied slice did not read past a test for null. Cured, measured level above, and the gate on operators holds the class.
+- **The self-compiled compiler read outside its memory**: an object kept as a bare address lost its layout in a closure, where the rule for unboxing stood a second time. test/object-locals-population.js holds it, and the recursive check is green.
+- The hosted parser read no comment for a time; a module imported itself through others, which jz refuses and Node does not (the lint tells now); a host's getter ran twice, a host's array was not written back, a receiver its key reassigns was read late, `delete NaN` answered true: all by the populations, the grids or the core suite.
+
+### Checks
+
+- **CI on `a595fee70`** (`probe/land/lo`; the two commits after it touch scripts, a workflow and recorded costs, no compiler source): the landing check green in its six jobs (51676580159: 115 cases to one checksum at each tier, 11 moved); the core at the default, level 0, level 3 armed and WASI, integration, the fuzz and the generated suite at the default, 0 and 3 green (51676580238); the compiler compiled by itself, its hosted suite in ten slices and the recursive check green (51676580168); test262 and the examples' timing green.
+- Red there as on main: `claims` (the reference dataset is of 30 September) and the bench's `gate rest` (Porffor's evidence). `generated (wasi) 3/3` was stopped at its hour with nothing failed: nine of its ten processes had ended green, and the four files of the tenth pass here under WASI.
+- The repaired counter counts all 115 cases here, and on CI the 18 it had missed (51688232455). The landing check's recorded budget for `bench-bytes` (881 CPU seconds) is of the leg without counting: it is to be recorded again from a green local run.
+- Not run: the landing check in one piece on this machine; x64 timings of the two commits after the measured head (`f0c9965e2`, `a595fee70`): they move the bytes of `trace` and `decode-qoa` alone, by 8 and 55 at speed, and no case's operators by a tenth.
+
+### Found and not fixed
+
+- **A builtin's method held as a value reads `undefined`** (`const f = xs.slice`): 51 of 546; the README says so now. `const s = [].slice` in a function and then `s.call(…)` is refused.
+- **A class's members under a key known only at run time** are not found (54 of 156).
+- `x.hasOwnProperty('v')` of a host object, or of a class with its own `hasOwnProperty`, is answered by the builtin; `String(x.m)` of a host's function gives the function and `x.m += 2` NaN; `s.add()` and `m.has()` with no argument on a receiver of no one kind throw.
+- A static getter that answers a function under a builtin method's name, called through a value that holds the class; a pattern whose target is a static accessor (refused, 72 of 1,134); `one.constructor` of a function is `undefined`, its `toLocaleString`, `isPrototypeOf` and `propertyIsEnumerable` throw.
+- A step of a name that holds null or undefined beside a BigInt, `-xs.pop()` of an empty array, `-ta.at(i)` past the end (328 to 375 of 4,480); `let v = ta[i]; v++` under an export's parameter of unknown kind throws "Cannot convert a BigInt value to a number".
+- **A recursion that adds its own float answers in a loop rounds otherwise than JavaScript at the default level** (445 of 1,240 answers of one function): on main, closed on branch `bl`.
+- A regex by a comma expression in `match`, `search` or `matchAll` is refused, and a global regex's `test` through one keeps no `lastIndex`.
+- The walk of names in src/compile/analyze/frame-effects.js recurses along a chain of them: ten thousand `let`s that each read the last overflow the stack.
+- **A conversion to a double and back stands where a local it is teed into is shared with another** (`keys[h] = k` as `f64.convert_i32_s`, an addition and a reinterpretation, in a function that also holds a promoted global): the tee is dead and still hides the fold.
+- subscript reads `for (k in a > b)` as `(k in a) > b` and `case a, b:` with `b` as the body: fixed on its branch `heads`, unpublished.
+
 ## Decisions taken
 
 - Normalization is value-exact and runs before the summary (kinds unknown there):

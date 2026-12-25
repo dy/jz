@@ -3868,3 +3868,19 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           nx2      open, on lo: settled tests as a use of the one numbering (S4f), a loop that stores one constant a fill. Supersedes nx and dq, removed.
           an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
 ```
+
+## Branches of the lo landing (2026-12-24)
+
+```
+          lo4      the twenty-six commits and the record, pushed to main as they stand. Removed, with the probe land/lo.
+          lo, lo2  the same work before its cut and its rebase on #122 and #123. Removed.
+          l5       main's tree at 622fde6bb, for comparisons. Removed.
+          wn       open, on lo4: one form for a loop that steps a name, one guard ahead of a loop of several counters over plain arrays, rounds for a loop that stops where its pointer meets the end (phases 2 and 12). Next to land, with nx2 and p15.
+          nx2      open: settled tests as a use of the one numbering (S4f), a memory test. To be rebased on this landing.
+          p15      open, on nx2: each call of the runtime inside a loop told by its own line; the listing of silent sites written by it.
+          p12      open, on nx2: a census of whole slots, superseded once the summary carries whole numbers. Nothing of it to land.
+          bl       open: the two rules for recursion, finished; their x64 figures wait for the owner's word on a push.
+          sod      open: libsodium. Factories joined across modules, names held as words where every read converts them, folded calls; then 64-bit integers kept as two halves.
+          probe/x/fills   the loop probe's choice of processor and its fills set, to go in with wn; the search of four slots by hand, not to land.
+          an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
+```
