@@ -101,3 +101,24 @@ test('array load cse: a key read in an update is one read, at the place the upda
   ]
   for (const src of rows) for (const optimize of levels(0, 2, 3, 'size')) agree(src, 'f', [], { optimize })
 })
+
+// The second read of an element is a copy of what the first's temp holds, and what the body does with
+// each is asked of the body as the cache left it. Of the body as it was, the first name's reads alone
+// (`b | 0`, blind to a missing element) said what the temp may hold: a word, 0 where the element is
+// missing, and the second name's `c === undefined` was false past the array's end.
+test('array load cse: a second read past the end is still undefined, however the first is read', () => {
+  const bodies = [
+    'let b = o[i], c = o[i]; return c === undefined ? 1 : b | 0', 'let b = 0, c = 0; b = o[i]; c = o[i]; return (b | 0) + ":" + (c === undefined)',
+    'const b = o[i] ^ 5, c = o[i], d = o[i]; return b + ":" + c + ":" + (d == null)', 'let b = o[i], c = o[i], d = o[i]; return (b << 1) + ":" + (c + 1) + ":" + typeof d',
+    'let s = 0; for (let k = 0; k < 3; k++) { const b = o[i + k], c = o[i + k]; s = s + (b | 0) | 0; if (c === undefined) s = s + 100 | 0 } return s',
+  ]
+  const src = `const o = new Int16Array(8); for (let q = 0; q < 8; q++) o[q] = q * 77 - 200\n${bodies.map((b, n) => `export const f${n} = (i) => { i = i | 0; ${b} }`).join('\n')}`
+  for (const optimize of levels(0, 2, 3, 'size')) for (let n = 0; n < bodies.length; n++) for (const x of [0, 6, 7, 8, 100, -1]) agree(src, 'f' + n, [x], { optimize })
+})
+
+// A loop in two copies, one proven in bounds, has a temp in each: the proof is the fast copy's alone.
+test('array load cse: a sum of a missing element is NaN in the loop\'s checked copy', () => {
+  const bodies = ['a = o[i]; d = o[i]; d -= 0; g = d + 1', 'a = o[i + k]; d = o[i + k]; d -= 1; g = d * 2', 'a = o[i]; d = o[i] - 0; g = +a']
+  const src = `const o = new Int32Array(8); for (let q = 0; q < 8; q++) o[q] = q * 77 - 200\n${bodies.map((b, n) => `export const f${n} = (i) => { i = i | 0; let a, d, g; for (let k = 1; k < 3; k++) { ${b} } return [a, d, g].join() }`).join('\n')}`
+  for (const optimize of levels(0, 2, 3, 'size')) for (let n = 0; n < bodies.length; n++) for (const x of [0, 5, 6, 8, 100, -1, -2]) agree(src, 'f' + n, [x], { optimize })
+})
