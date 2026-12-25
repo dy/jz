@@ -14,7 +14,7 @@
  *
  * @module type/canonical-bounds
  */
-import { isReassigned, some, walkAst, MUTATE_OPS, callArgs, refsName, REFS_THROUGH_ARROWS, nodeKey, nodeEqual } from '../ast.js'
+import { I32_MAX, isReassigned, some, walkAst, MUTATE_OPS, callArgs, refsName, REFS_THROUGH_ARROWS, nodeKey, nodeEqual } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, constIntExpr, intExprRange, counterInit, affineIn } from '../static.js'
 import { K, bitOf, tagsOf, NULL_BITS } from '../summary/kind.js'
@@ -510,7 +510,7 @@ const roundDecls = (root, closureWrites) => {
   return { top, declared, subst, block }
 }
 /** The writes of `name` in `root`, each as a node (a declarator's `=` is a binding, not a write). */
-const writesOf = (root, name) => {
+export const writesOf = (root, name) => {
   const out = []
   const walk = (y) => {
     if (!Array.isArray(y)) return
@@ -527,6 +527,9 @@ const writesOf = (root, name) => {
 // (a step written as its word, `x = (x + c) | 0` — the idiom, and the form a loop
 // version gives a cursor's steps — is the step: the word's own wrap is the cursor's)
 const unwrapped = (n, constInt) => n[0] === '=' && Array.isArray(n[2]) && n[2][0] === '|' && n[2].length === 3 ? (constInt(n[2][2]) === 0 ? ['=', n[1], n[2][1]] : constInt(n[2][1]) === 0 ? ['=', n[1], n[2][2]] : n) : n
+/** Whether a write of `name` in the round `body`, `step` is the word of its sum. Past the word's end such a step comes
+ *  round to the other: the distance to a loop's end bounds its rounds only where the counter lands inside the word. */
+export const stepsWord = (body, step, name, constInt) => [body, step].some(part => writesOf(part, name).some(w => unwrapped(w, constInt) !== w))
 /** What the write `n` steps `name` by, up or `down` (`x += v`, `x = x + v`, `x -= v`; a unit is the literal 1), null where it is no such step. */
 const stepValue = (n, name, down) => {
   if (n[0] === (down ? '--' : '++')) return [null, 1]
@@ -646,6 +649,21 @@ export function minAdvanceBudget(body, name, { constInt, closureWrites, stepRang
   return known ? end : null
 }
 
+/** The most rounds of the loop `body`, `step` whose test holds the counter `name` within `far` values of its start: that
+ *  distance over the least a completed round moves it (`budget`: minAdvanceBudget's options). null where nothing bounds
+ *  them: a round may leave the counter where it is, or a step by the word of its sum may pass the word's end from the
+ *  greatest value the test lets it hold, `most`. */
+export const mostRounds = (far, most, body, step, name, budget) => {
+  if (far <= 0) return 0
+  const least = Number.isFinite(far) ? minAdvanceBudget(body, name, budget, step) : 0
+  if (!(least > 0)) return null
+  if (stepsWord(body, step, name, budget.constInt)) {
+    const rise = budget.down ? null : maxAdvanceBudget(step == null ? body : [';', body, step], name, budget)
+    if (rise == null || !(most + rise <= I32_MAX)) return null
+  }
+  return Math.ceil(far / least)
+}
+
 /**
  * Maximum advance of the counter `name` over ONE execution of `root` (a loop
  * body), or null when a write to it is not a positive constant step or the
@@ -695,11 +713,10 @@ function advanceBudget(root, name, options, absolute) {
       if (!down && c[0] !== '<' && c[0] !== '<=' || typeof x !== 'string') return null
       const start = own.has(x) ? own.get(x) : declared(x)
       if (start === undefined || !own.has(x) && writesOf(root, x).length !== writesOf(n, x).length) return null
-      const least = minAdvanceBudget(body, x, { constInt, closureWrites, stepRange, down }, step)
-      const from = least > 0 ? rangeOf(start) : null, to = from ? rangeOf(c[2]) : null
-      const far = to ? (down ? from[1] - to[0] : to[1] - from[0]) + (c[0].length > 1 ? 1 : 0) : NaN
-      // (a round a `break` ends is a round)
-      return far <= 0 ? 0 : Number.isFinite(far) ? Math.max(1, Math.ceil(far / least)) : null
+      const from = rangeOf(start), to = from ? rangeOf(c[2]) : null
+      if (!to) return null
+      const short = c[0].length > 1 ? 0 : 1
+      return mostRounds((down ? from[1] - to[0] : to[1] - from[0]) + 1 - short, to[1] - short, body, step, x, { constInt, evRange, closureWrites, stepRange, down })
     }
     return rounds(test)
   }

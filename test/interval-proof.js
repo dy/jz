@@ -62,8 +62,9 @@ test('interval proof: signed recurrence budgets use whole-loop operands and ever
 
 test('interval proof: signed recurrence operands include transient counters and require dominance', () => {
   const prior = ctx.func
-  try { for (const [label, statements] of [
-    ['increment before operand', [['+=','iv',2147483647],['+=','sum','iv']]],
+  // (a step past the bound at once runs one round, whose sum holds the counter past the word)
+  try { for (const [label, statements, sum = null] of [
+    ['increment before operand', [['+=','iv',2147483647],['+=','sum','iv']], [1, 2147483651]],
     ['conditional initializer', [['if','flag',['let',['=','delta',1]]],['+=','sum','delta'],['++','iv']]],
     ['read before initializer', [['+=','sum','delta'],['let',['=','delta',1]],['++','iv']]],
   ]) {
@@ -72,7 +73,7 @@ test('interval proof: signed recurrence operands include transient counters and 
       ['while',['<','iv',4],[';',...statements]],after]
     ctx.func=createActiveFunction({body})
     scanIntervalIdx(body, ()=>null, { calls, bindings })
-    is(hullOf(bindings.get('sum')),null,label)
+    is(hullOf(bindings.get('sum')),sum,label)
   } } finally {ctx.func=prior}
   // The transient past the word is a number the walk follows: the reset takes
   // every one of them, and the sum never moves from 1.
@@ -529,8 +530,9 @@ test('interval proof: scalar and missing-access results do not require an access
     const body = ['for', ['let', ['=', 'i', 0]], ['<', 'i', limit], ['++', 'i'], [';', call, store]]
     const calls = new Map([[call, undefined]]), stores = new Map([[store, undefined]]), misses = new Map()
     scanIntervalIdx(body, name => name === 'dst' ? 4 : null, { out, calls, stores, misses })
-    is(wordArgs(calls, call), [limit ? [0, limit - 1] : null], `argument hull, limit ${limit}`)
-    is(stores.get(store), limit ? [1, limit] : null, `stored value hull, limit ${limit}`)
+    // (a loop its first test ends hands nothing on: no walk reaches its body)
+    is(wordArgs(calls, call), limit ? [[0, limit - 1]] : undefined, `argument hull, limit ${limit}`)
+    is(stores.get(store), limit ? [1, limit] : undefined, `stored value hull, limit ${limit}`)
     if (limit > 4) is(misses.get(access), [0, limit - 1, 4], 'the boundary miss retains its complete index hull')
     else if (limit) ok(!misses.has(access), 'every executed access fits')
   }
@@ -1655,6 +1657,33 @@ test('interval proof: a name a test bounds and then writes is not held to the bo
   }
 })
 
+test('interval proof: a bound that code answers holds a local to it, and no name that code moves', () => {
+  // `q.n` may run a getter, and `|` a valueOf, wherever some object of the program has one: what they answer
+  // bounds the name compared all the same, unless they may have moved it since it was read.
+  const pre = `let g = 0
+    const o = { get n() { g = 40; return 7 } }, p = { n: 5 }, w = { valueOf() { g = 40; return 7 } }
+    const make = (k) => { const a = new Float64Array(8); a[k & 7] = k + 1; return a }\n`
+  const local = `${pre}export let f = (k) => { const a = make(k), q = k & 1 ? o : p, i = k & 255; return i < (q.n & 7) ? a[i] : -1 }
+    export let below = (k) => { const a = make(k), q = k & 1 ? o : p, i = k & 255; if (i >= (q.n & 7)) return -1; return a[i] }
+    export let converted = (k) => { const a = make(k), i = k & 255; return i < (w & 7) ? a[i] : -1 }`
+  const moved = `${pre}export let f = (k) => { const a = make(k), q = k & 1 ? o : p; g = k & 255; return g < (q.n & 7) ? a[g] ?? 100 : -1 }
+    export let below = (k) => { const a = make(k), q = k & 1 ? o : p; g = k & 255; if (g >= (q.n & 7)) return -1; return a[g] ?? 100 }
+    export let converted = (k) => { const a = make(k); g = k & 255; return g < (w & 7) ? a[g] ?? 100 : -1 }`
+  for (const src of [local, moved]) {
+    const js = oracle(src)
+    for (const optimize of levels(0, 2, 'size', 'speed')) {
+      const m = jz(src, { optimize }).exports
+      for (const name of ['f', 'below', 'converted']) for (const k of [0, 1, 3, 4, 5, 6, 7, 8, 263]) is(m[name](k), js[name](k), `${name}(${k}) at ${optimize}`)
+    }
+  }
+  if (onKernel()) return
+  // (at the level off a checked access is told by its temporaries' names, which a shared slot loses)
+  const raw = { optimize: { level: 0, coalesceLocals: false }, wat: true }
+  ok(!hasTypedBoundsTemp(compile(local, raw)), 'the reads by a local need no test of their own')
+  const text = compile(moved, raw)
+  for (const name of ['f', 'below', 'converted']) ok(hasTypedBoundsTemp(funcWat(text, name)), `${name}: the read by the name the code moves keeps its own`)
+})
+
 // A hull past any real receiver versions no loop (loop-versioning-nest.js NO_REAL_LENGTH): a
 // word field read through a word operator (`st.p >>> 3`: [0, 2^29 - 1], a bit reader's byte
 // offset) asks a receiver of 2^29 elements, so the version's guard failed for every real one
@@ -1794,10 +1823,9 @@ test('interval proof: an element of a float array is no integer', () => {
 })
 
 test('interval proof: an element read that is a statement of its own hands the statement after it nothing', () => {
-  // A list of statements hands a loop's wraps to the loop after it, past declarations that write
-  // none of their names. A read proven inside its array (`a[1];`, the unused result of a spliced
-  // `first(a)`) answered that walk with its proof, a boolean the declaration after it read as wraps:
-  // the compiler threw. At the level off the read stands as written; above it a spliced call's does.
+  // A read proven inside its array (`a[1];`, the unused result of a spliced `first(a)`) answered the
+  // walk of its list with the proof, a boolean the declaration after it took for a value: the compiler
+  // threw. At the level off the read stands as written; above it a spliced call's does.
   const progs = {
     'a typed read, then let': `export let f = (n) => { const a = new Float64Array(4); a[1] = n; a[1]; let h = 2; return h + a[1] }`,
     'a typed read, then const': `export let f = (n) => { const a = new Float64Array(4); a[1] = n; a[0]; const h = 3; return h + a[1] }`,

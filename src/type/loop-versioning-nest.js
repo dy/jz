@@ -23,6 +23,7 @@ import { intervalIdxRanges } from './interval-proof.js'
 import { containsNestedClosure } from './loop-unroll.js'
 import { versionableTypedFor, typedIdxProven, stableLoopNames, sourceVersionedLoop, affineIdxOfIV, SLOT_OPS } from './loop-versioning.js'
 import { exprType } from './expr-type.js'
+import { runsCode } from '../evaluation-effects.js'
 
 /** Nest-level versioning scan: the intercepted loop PLUS every nested loop whose
  *  guard is evaluable at the TOP entry — one guard for the whole nest, so the
@@ -192,7 +193,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
   if (containsNestedClosure(body)) return null
   // Where the program resizes buffers a call may resize a view's: an extent
   // read at entry holds only through a nest that calls nothing.
-  if (ctx.features.resizable && [cond, step, body].some(r => some(r, n => n[0] === '()' || n[0] === 'new'))) return null
+  if (ctx.features.resizable && [cond, step, body].some(r => runsCode(ctx.summary?.at(ctx.func.current), r))) return null
   const levels = []
   // RANGE-ONLY level: a loop the canonical-iv analysis rejects (`while (keys[h]
   // !== k)` — no `<` cond, no countable iv) can still guard its hull-bounded
@@ -208,9 +209,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
         const key = idxKey(n[1], n[2])
         if (!seen.has(key) && !typedIdxProven(n[1], n[2], n)) {
           const rng = intervalIdxRanges(ctx).get(key)
-          if (rng && (rng.hiName == null || stable2(rng.hiName))) {
-            seen.add(key); cands.push({ recv: n[1], idx: n[2], range: rng })
-          }
+          if (rng) { seen.add(key); cands.push({ recv: n[1], idx: n[2], range: rng }) }
         }
       }
     }
@@ -363,7 +362,7 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     // (QOI's byte `b0` ∈ [0,255] against 64-entry colour tables used to clone
     // the full encode/decode kernel, then always execute the checked twin).
     L.cands = L.cands.filter(c => {
-      if (!Array.isArray(c.range) || c.range.hiName != null) return true
+      if (c.range == null) return true
       // A hull whose top is past any real receiver (NO_REAL_LENGTH) is what its carrier
       // can hold, no fact of the loop: a word's range (`d[p >>> 3]`: [0, 2^29 - 1]), the
       // most a kind counts (`out[o++]`), a ring's cursor under a length (`buf[ptr - j]`
@@ -436,9 +435,10 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     return L.cands.every(c => {
       const read = [c.recv]
       if (c.presence) return stableTop(c.recv)
-      if (c.range != null) { if (c.range.hiName != null) read.push(c.range.hiName) }
+      // (a hull is a pair of numbers)
+      if (c.range != null) return read.every(stableFor(c))
       // (an induction of a static entry is bounded from that entry and its slope, not read)
-      else if (c.ind != null) { if (c.entryC == null) read.push(c.ind); if (typeof c.slope === 'string') read.push(c.slope) }
+      if (c.ind != null) { if (c.entryC == null) read.push(c.ind); if (typeof c.slope === 'string') read.push(c.slope) }
       else if (c.cursor != null) { read.push(c.cursor); if (c.Kw) read.push(c.Kw) }
       // (a term that is arithmetic is read where the nest begins, the top counter in it at its entry
       // value alone: one substSlots could not read as a sum of the counter, `(p - j) % n`, lifts no guard)
@@ -500,8 +500,9 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
     if (n[0] === 'while' && n.length === 3) allLoopBodies.push(n[2])
     else if (n[0] === 'for' && n.length === 5) allLoopBodies.push(n[4])
   } })
-  // (a level whose bound or entry moves with the top counter, `tdep`, runs no number of trips the guard knows)
-  const keptBodies = new Set(keep.filter(L => L.tdep == null && !L.start?.terms.some(t => t.e === topIv)).map(L => L.bodyNode))
+  // (a level whose bound or entry moves with the top counter, `tdep`, runs no number of trips the guard knows, nor
+  // one whose round may leave its counter where it is)
+  const keptBodies = new Set(keep.filter(L => L.counts && L.tdep == null && !L.start?.terms.some(t => t.e === topIv)).map(L => L.bodyNode))
   const covered = new Set(keep.filter(L => L.top).flatMap(L => L.cands.filter(c => !c.presence).map(c => idxKey(c.recv, c.idx))))
   const cursors = []
   for (const [name, w] of cursorWrites) {

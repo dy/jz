@@ -1109,17 +1109,10 @@ export const controlFlowOps = {
             for (let i = 1; i < e.length; i++) boundFreeNames(e[i], out)
           return out
         }
-        // An interval-hulled idx against a dynamic length (the affine fallback). Numeric hull: one
-        // `hi < len` conjunct. Symbolic hull (wrap cursor vs a MUTABLE bound C): cursor ∈ [0, C-1]
-        // relative to C's runtime value — `C ≥ entryHi+1` (the entry fits) ∧ `C+bias < len` close it.
-        // A hull may end at a fraction (an index under a count that is a number halved): against a
-        // length, a word, `hi < len` is `floor(hi) < len` and `C ≥ k` is `C ≥ ceil(k)`.
-        const hullFits = (c) => {
-          if (c.range.hiName == null) { conjs.push(['i64.lt_s', i64c(Math.floor(c.range[1])), len64Of(c.recv)]); return }
-          const cS = slotI64(c.range.hiName, exprType(c.range.hiName, ctx.func.locals) === 'i32' ? 'i32' : 'f64')
-          conjs.push(['i64.ge_s', cS, i64c(Math.ceil(c.range.entryHi + 1))])
-          conjs.push(['i64.lt_s', ['i64.add', cS, i64c(c.range.hiBias)], len64Of(c.recv)])
-        }
+        // An interval-hulled idx against a dynamic length (the affine fallback): one `hi < len` conjunct. A hull
+        // may end at a fraction (an index under a count that is a number halved): against a length, a word,
+        // `hi < len` is `floor(hi) < len`.
+        const hullFits = (c) => conjs.push(['i64.lt_s', i64c(Math.floor(c.range[1])), len64Of(c.recv)])
         for (const vs of levels) {
           for (const c of vs.cands) {
             if (!isNullable(ctx.summary?.at(ctx.func.current).kindOfExpr(c.recv)) || freeRefs.get(c.recv)?.val) continue
@@ -1175,6 +1168,10 @@ export const controlFlowOps = {
           if (vs.offset != null) result.push(['local.set', `$${boundEnd}`, ['i64.sub', ['local.get', `$${boundEnd}`],
             typeof vs.offset === 'number' ? i64c(vs.offset) : ['i64.extend_i32_s', asI32(emit(vs.offset))]]])
           if (vs.down) result.push(['local.set', `$${maxIv}`, startIR(vs, false)])
+          // (a counter stepped by the word of its sum lands inside the word from its greatest value: short of a
+          // word's bound a unit step always does)
+          if (vs.wraps && (vs.bump > 1 || vs.incl || vs.offset != null || boundIR?.type !== 'i32'))
+            conjs.push(['i64.le_s', ['local.get', `$${maxIv}`], i64c(2147483647 - vs.bump)])
           // The fast bound's arithmetic also needs a closed hull for each
           // free name. An affine name±constant gets the exact signed-word
           // preimage; other expressions retain the existing magnitude guard.

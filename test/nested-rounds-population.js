@@ -70,6 +70,38 @@ const programs = (shapes, lengths) => Object.entries(shapes).flatMap(([name, inn
 test(sampled('a nested loop runs on past the rounds that leave its counter'), () =>
   population('nested rounds', [...programs(ROUNDS, [4, 13, 1100]), ...programs(TOLD, [11, 12])], { configs: [0, 2, 'size', 'speed'], chunk: 1 }))
 
+// A loop bounds the names it steps itself by the rounds its own counter runs, counted the same way (src/type/interval-proof.js
+// roundsOf): over the counter's start, its end and the relation to it, the step, and where in the round it stands. The word of
+// a sum past the word comes round to its other end, and the loop runs on (`i = (i + 1000) | 0` under `i < 2147483647`).
+const WAYS = {
+  up: { from: ['0', 'n', '2147483000'], to: ['3', 'n + 2', '2147483647'], by: ['<', '<='],
+    step: ['i++', 'i += 2', 'i += 1000', 'i = (i + 1) | 0', 'i = (1000 + i) | 0', 'if (k & 1) i++; else i += 2', 'if (k & 1) i = (i + 900) | 0'] },
+  down: { from: ['5', 'n', '-2147483000'], to: ['2', 'n - 2', '-2147483648'], by: ['>', '>='],
+    step: ['i--', 'i -= 2', 'i = (i - 1) | 0', 'i = (i - 1000) | 0', 'if (k & 1) i--; else i -= 1000'] },
+}
+const PLACES = {
+  'step': (init, test, step, body) => step.startsWith('if') ? null : `for (let i = ${init}; ${test}; ${step}) { ${body} }`,
+  'last': (init, test, step, body) => `let i = ${init}; while (${test}) { ${body}; ${step} } k += i & 7`,
+  'first': (init, test, step, body) => `let i = ${init}; while (${test}) { ${step}; ${body} }`,
+  'past a continue': (init, test, step, body) => `let i = ${init}; while (${test}) { ${body}; if (k % 3 === 0) continue; ${step} }`,
+}
+const USES = ['if (++k > 60) break; b[p++] = 7', 'if (++k > 60) break; b[p] = 7; p += 1', 'if (++k > 60) break; if (k & 1) b[p++] = 7']
+const rounds = Object.values(WAYS).flatMap(w => w.from.flatMap(from => w.to.flatMap(to => w.by.flatMap(by => w.step.flatMap(step =>
+  Object.entries(PLACES).flatMap(([place, at]) => {
+    const use = USES[(from.length + to.length * 3 + step.length + place.length) % USES.length], loop = at(from, `i ${by} ${to}`, step, use)
+    return loop == null ? [] : [{ name: `${loop}`, args: [[0], [3], [2147483647], [-2147483648]], src: `export let f = (n) => {
+  const b = new Uint8Array(4), c = new Uint8Array(200)
+  let p = 0, k = 0
+  for (let i = 0; i < 200; i++) c[i] = 1
+  ${loop}
+  let h = p * 7 + k
+  for (let i = 0; i < 200; i++) h += c[i] * (i + 1)
+  return h + (b[0] + b[1] + b[2] + b[3]) * 100000 }` }]
+  }))))))
+
+test(sampled('a loop bounds the names it steps by the rounds its counter runs'), () =>
+  population('rounds', rounds, { configs: [0, 2, 'size', 'speed'], chunk: 12 }))
+
 test('a nested loop whose every round moves its counter bounds the cursor it steps', () => {
   for (const [name, inner] of Object.entries(TOLD)) {
     const text = compile(source(inner, 12), { optimize: 2, wat: true })

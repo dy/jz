@@ -174,6 +174,24 @@ const HANDED = [
     `let g = 1\nexport let f = (k) => { const w = () => { g = g * k; return g }; const a = g + g + g; const r = call(w); return a * 100 + r * 10 + g + g + g }`, [3]],
 ]
 
+// A loop over typed arrays whose import moves, on its third call, what the loop's guard was taken of: the counter, a cursor,
+// the bound; and what the caller keeps in locals beside it. The array after `a` in memory shows a store past its end.
+const MOVED = {
+  'the counter, ahead of the store': 'for (i = 0; i < n; i++) { cb(); a[i] = i + 2 }',
+  'the counter, behind the store': 'for (i = 0; i < n; i++) { a[i] = i + 2; cb() }',
+  'the counter of a while': 'i = 0; while (i < n) { cb(); a[i] = i + 2; i++ }',
+  'a cursor stored through': 'i = 0; for (let j = 0; j < n; j++) { cb(); a[i] = j + 2; i++ }',
+  'a cursor read through': 'i = 0; for (let j = 0; j < n; j++) { cb(); s += (a[i] || 0) * 3; i++ }',
+  'the bound': 'i = n; for (let j = 0; j < i; j++) { cb(); a[j] = j + 2; if (j > 40) break }',
+  'the counter of the loop around': 'for (i = 0; i < n; i++) for (let j = 0; j < 2; j++) { cb(); a[i + j] = i + 2 }',
+  'a name': 'i = n; const p = i; cb(); cb(); cb(); s += i * 100 + p',
+  'an array used as scratch': 'w[0] = n; w[1] = n * 2; cb(); cb(); cb(); s += w[0] * 100 + w[1]',
+}
+const LOOPS = Object.entries(MOVED).flatMap(([name, body]) => [3, 20, -4, 6].map(to => [`${name}, moved to ${to}`, `const a = new Float64Array(8), z = new Float64Array(8), w = [0, 0]
+let i = 0, calls = 0
+export let move = () => { if (++calls === 3) { i = ${to}; w[0] = ${to}; w[1] = ${to} } }
+export let f = (n) => { for (let q = 0; q < 8; q++) { a[q] = 1; z[q] = 7 } let s = 0; ${body}; let r = s * 100 + i; for (let q = 0; q < 8; q++) r = r * 3 % 1000003 + a[q] + z[q]; return r }`, 'move', [6]]))
+
 // Fixed programs as one module, each with its own names (`own`), each answer Node's for the
 // same text alone; `imports(host)` the host's functions, `host.ex` the instance's exports.
 const fixed = (label, rows, own, head, imports) => {
@@ -190,13 +208,14 @@ const fixed = (label, rows, own, head, imports) => {
   is(true, true, `${label}: ${rows.length} programs, ${CONFIGS.length} configurations`)
 }
 
-test('reentry population: the phase 7 scout\'s reaches, the import calling an export back', () => {
-  const rows = SCOUT.map(([name, text, back, args]) =>
-    [name, text, show(new Function(`${back ? `const cb = () => ${back}()\n` : ''}${text.replace(/export /g, '')}\nreturn f`)()(...args)), args, back])
-  const used = rows.map(([, , , , back], k) => back && `cb_${k}`).filter(Boolean)
-  fixed('scout', rows, /\b(g|x|n|bump|reset|add|f|cb)\b/g, `import { ${used.join(', ')} } from 'host'\n`,
-    host => ({ host: Object.fromEntries(rows.flatMap(([, , , , back], k) => back ? [[`cb_${k}`, () => host.ex[`${back}_${k}`]()]] : [])) }))
-})
+for (const [label, title, list] of [['scout', 'the phase 7 scout\'s reaches, the import calling an export back', SCOUT], ['loops', 'an export the import calls back moves a loop', LOOPS]])
+  test(`reentry population: ${title}`, () => {
+    const rows = list.map(([name, text, back, args]) =>
+      [name, text, show(new Function(`${back ? `const cb = () => ${back}()\n` : ''}${text.replace(/export /g, '')}\nreturn f`)()(...args)), args, back])
+    const used = rows.map(([, , , , back], k) => back && `cb_${k}`).filter(Boolean)
+    fixed(label, rows, /\b(g|x|n|a|z|w|i|calls|bump|reset|add|move|f|cb)\b/g, `import { ${used.join(', ')} } from 'host'\n`,
+      host => ({ host: Object.fromEntries(rows.flatMap(([, , , , back], k) => back ? [[`cb_${k}`, () => host.ex[`${back}_${k}`]()]] : [])) }))
+  })
 
 test('reentry population: a closure the host is handed writes what the caller holds', () => {
   const rows = HANDED.map(([name, text, args]) => [name, text, show(new Function(`const call = (fn) => fn()\n${text.replace(/export /g, '')}\nreturn f`)()(...args)), args])

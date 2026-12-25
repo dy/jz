@@ -19,17 +19,18 @@
  */
 import {
   I32_MIN, I32_MAX, isI32, isReassigned, MUTATE_OPS, ASSIGN_OPS as WRITE_OPS,
-  walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
+  stmtList, walkAst, some, someDeep, REFS_THROUGH_ARROWS, REFS_IN_EXPR, refsName, callArgs, alwaysLeaves, collectAssignedNames, effectiveWriteValue, nodeEqual,
 } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { intLiteralValue, typedCtorRawOf, typedLengthCap, intExprRange, staticObjectProps } from '../static.js'
 import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
-import { idxKey, collectRedeclared, collectDecls, isUnitDecrement, maxAdvanceBudget, minAdvanceBudget, maxMovementBudget, scanBoundedLoops } from './canonical-bounds.js'
+import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
 import { K, NUMBER, bitOf, TAGS, NULL_BITS, core } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
 import { propValType } from '../kind-traits.js'
+import { runsImplicitly, ranImplicitly, runsCode, holdsImplicitCode } from '../evaluation-effects.js'
 import { enterActiveFunction, restoreActiveFunction } from '../compile/active-function.js'
 import { typedStorageNameCtor } from '../typed-context.js'
 
@@ -253,7 +254,6 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const prev = bindings.get(name)
     bindings.set(name, prev === undefined ? value ?? null : prev && value ? nrJoin(prev, value) : null)
   }
-  const symEnv = new Map()   // name → { h: symbolic hull, incNode } — wrap cursors vs mutable bounds
   // Positive companion induction variables (`for (i += 3) { out[op] = …; op += 4 }`).
   // Unlike env's loop invariant, this hull is valid only BEFORE the companion's
   // direct increment in each iteration. Keeping that window explicit proves
@@ -319,7 +319,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // and what the binding holds over every flow that writes it: a parameter
   // every call and every write gives an integral Number (compile/narrow/
   // int-params.js), a module binding every write of which is one (plan/scope.js).
-  const params = ctx.func.current?.params
+  const params = ctx.func.current?.params, view = ctx.summary?.at(ctx.func.current)
   const carried = (name) => {
     if (closureWrites.has(name) || owned.has(name)) return null
     const p = params?.find(q => q.name === name)
@@ -328,7 +328,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     const held = ctx.scope.globalTypes?.get?.(name) === 'i32' ? WORD_VALUE : repOfGlobal(name)?.intCertain === true ? WHOLE_VALUE : null
     // (a module binding's hull is a fact of it wherever it is read: every write keeps it, summary keepHull;
     // so are the ends its writes prove over every flow, plan/scope.js inferModuleIntGlobals)
-    const hull = ctx.summary?.at(ctx.func.current)?.hullOf?.(name) ?? repOfGlobal(name)?.range
+    const hull = view?.hullOf?.(name) ?? repOfGlobal(name)?.range
     return hull ? nrInts(hull[0], hull[1]) : held
   }
   const valueOf = (name) => env.get(name) ?? assume?.(name) ?? carried(name)
@@ -353,12 +353,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // and fixed typed lengths are effect-free even when receivers alias.
   const stableRangeExpr = (def) => !some(def, n => {
     const op = n[0]
-    if ((op === '()' && n.length !== 2) || op === 'new' || MUTATE_OPS.has(op)) return true
+    if ((op === '()' && n.length !== 2) || op === 'new' || MUTATE_OPS.has(op) || implicit && runsImplicitly(view, n)) return true
     if (op === '[]') return typeof n[1] !== 'string' || !ctx.func.typedElem?.has(n[1])
     if (op === '.')
       return n[2] !== 'length' || typeof n[1] !== 'string' || !ctx.func.typedElem?.has(n[1])
     return false
   }, REFS_THROUGH_ARROWS)
+  // A name other code of the program may write: the module's (a cell's, a closure's write, holds no interval at all).
+  const shared = (name) => !closureWrites.has(name) && !!(ctx.scope?.globalTypes?.has?.(name) || ctx.func?.typedElem?.has?.(name))
   const setEnv = (name, v) => {
     invalidateBool(name)
     const f = activeFacts.get(name)
@@ -409,7 +411,14 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     return null
   }
   const ARITH = new Set(['+', '-', '*', '/', '<<', '>>', '>>>', '&', '%', '|', '^'])
+  // Past a node that ran code where no call stands, a shared name holds what a callee may have left.
+  const implicit = holdsImplicitCode()
   const ev = (e) => {
+    const v = evaluate(e)
+    if (implicit && Array.isArray(e) && ranImplicitly(view, e)) killShared()
+    return v
+  }
+  const evaluate = (e) => {
     if (typeof e === 'string') recordBinding(e, closureWrites.has(e) ? null : env.get(e))
     const c = constNum(e)
     if (c) return c
@@ -424,7 +433,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (!visit(e) && !present?.(e)) { const w = intExprRange(e); return w ? nrInts(w[0], w[1]) : null }
       // (a receiver no frame fact types: the summary's constructor, a plan's walk ahead of emission)
       const r = ctx.func.localReps?.get(x)?.arrayElemRange
-      return r ? nrInts(r[0], r[1]) : elementNumbers(typedCtorRawOf(x) ?? ctx.summary?.at(ctx.func.current)?.typedCtorOf?.(x))
+      return r ? nrInts(r[0], r[1]) : elementNumbers(typedCtorRawOf(x) ?? view?.typedCtorOf?.(x))
     }
     // `X.length` of a typed receiver with a known static length — the length-
     // identity atom: `const n = a.length` binds a singleton, `(a.length-1)>>1`
@@ -594,7 +603,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (typeof l[1] === 'string' && cR != null) { bias = l[0] === '+' ? cR : -cR; l = l[1] }
       else if (l[0] === '+' && typeof l[2] === 'string' && cL != null) { bias = cL; l = l[2] }
     }
-    if (typeof l !== 'string') return null
+    // (a shared name read ahead of code the other side runs is where that code left it)
+    if (typeof l !== 'string' || Array.isArray(r) && shared(l) && runsCode(view, r)) return null
     // A known integer of finite ends proves `name ± c` exact; a fresh full-i32
     // seed does not, so only bare-name comparisons seed.
     const known = valueOf(l)
@@ -731,14 +741,16 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         const seen = new Set()
         for (let i = parts.length - 1; i >= 0; i--) { collectAssignedNames(parts[i], seen); after[i] = new Set(seen) }
       }
+      // (as a shared name is where the code a conjunct from there on runs left it)
+      const moved = (i, name, writes) => writes?.has(name) || shared(name) && parts.some((p, k) => k >= i && runsCode(view, p))
       for (let i = 0; i < parts.length; i++) {
         const r = refineRaw(parts[i], false, false)
         // (a truth test's own step, and a compared one's, is the write its refinement already takes)
-        const own = !!r && !(truthOf(parts[i]) || stepCompared(parts[i]) ? after?.[i + 1] : after?.[i])?.has(r[0])
+        const own = !!r && !moved(i, r[0], truthOf(parts[i]) || stepCompared(parts[i]) ? after?.[i + 1] : after?.[i])
         if (own && !unreachable(r[1])) take(r)
         // A read's hit refines its index name, intersected with that name's other conjuncts.
         const h = readHit(parts[i])
-        if (h && !after?.[i].has(h[0])) take(h)
+        if (h && !moved(i, h[0], after?.[i])) take(h)
       }
       return out
     }
@@ -773,9 +785,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     for (const [name, bd] of boolDefs) {
       for (const free of bd.free) if (ctx.scope?.globalTypes?.has?.(free)) { boolDefs.delete(name); break }
     }
-    for (const [k2] of env) if (!closureWrites.has(k2) && (ctx.scope?.globalTypes?.has?.(k2) || ctx.func?.typedElem?.has?.(k2))) {
-      invalidateBool(k2); env.delete(k2)
-    }
+    for (const [k2] of env) if (shared(k2)) { invalidateBool(k2); env.delete(k2) }
   }
   // A canonical-iv range `iv ∈ [entry, B−1]` is a body-independent THEOREM only
   // while B is invariant: a body-written bound (`while (i < n) { …; n = 12 }`)
@@ -1069,7 +1079,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
       if (!changed) break
     }
-    tighten?.(joined)
+    // (the steps `tighten` reads are those of the last walk: the one from here)
+    if (tighten && !plain) { walkFrom(joined); tighten(joined) }
     recording = prevRec
     restore(joined); seedFn()
     const lcF = walkPass()                              // FINAL: record on the stable env
@@ -1099,17 +1110,17 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // version gives a cursor's steps)
   const unwrapped = (s) => s[0] === '=' && Array.isArray(s[2]) && s[2][0] === '|' && s[2].length === 3
     ? (constInt(s[2][2]) === 0 ? ['=', s[1], s[2][1]] : constInt(s[2][1]) === 0 ? ['=', s[1], s[2][2]] : s) : s
+  /** What the statement `s` moves `name` by, a constant: up above zero, down below it. Null where it is no such step. */
   const stepDelta = (s, name) => {
     if (!Array.isArray(s)) return null
     if (s[0] === 'postfix') s = s[1]
-    s = unwrapped(s)
-    if (s[0] === '++' && s[1] === name) return 1
-    if (s[0] === '+=' && s[1] === name) return constInt(s[2])
-    if (s[0] === '=' && s[1] === name && Array.isArray(s[2]) && s[2][0] === '+') {
-      if (s[2][1] === name) return constInt(s[2][2])
-      if (s[2][2] === name) return constInt(s[2][1])
-    }
-    return null
+    if (s[1] !== name) return null
+    const [op, , v] = unwrapped(s)
+    if (op === '++' || op === '--') return op === '++' ? 1 : -1
+    const sum = op === '=' && Array.isArray(v) && v.length === 3 ? v : null, less = op === '-=' || sum?.[0] === '-'
+    if (!less && op !== '+=' && sum?.[0] !== '+') return null
+    const by = !sum ? v : sum[1] === name ? sum[2] : !less && sum[2] === name ? sum[1] : null, k = by == null ? null : constInt(by)
+    return k == null ? null : less ? -k : k
   }
   // Multi-branch monotone cursor budget. A codec cursor often advances a
   // different number of times in mutually-exclusive arms (`ip++` once for
@@ -1171,18 +1182,6 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
       return out
     }
-    const directDelta = (n0, name) => {
-      if (!Array.isArray(n0) || n0[1] !== name) return null
-      const n = unwrapped(n0)
-      if (n[0] === '++') return 1
-      if (n[0] === '--') return -1
-      if (n[0] === '+=' || n[0] === '-=') { const d = constInt(n[2]); return d == null ? null : n[0] === '+=' ? d : -d }
-      if (n[0] === '=' && Array.isArray(n[2]) && (n[2][0] === '+' || n[2][0] === '-')) {
-        if (n[2][1] !== name) return null
-        const d = constInt(n[2][2]); return d == null ? null : n[2][0] === '+' ? d : -d
-      }
-      return null
-    }
     const walk = (n, xs) => {
       if (!xs) return null
       if (!Array.isArray(n)) return xs
@@ -1191,9 +1190,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (MUTATE_OPS.has(op2) && (n[1] === cursor || n[1] === credit)) {
         // Evaluate embedded lhs/rhs effects first only when they are not the
         // direct recurrence itself; accepted recurrences contain no calls.
-        if (n[1] === cursor) return addC(xs, directDelta(n, cursor))
+        if (n[1] === cursor) return addC(xs, stepDelta(n, cursor))
         if (op2 === '=' && constInt(n[2]) != null) return setCredit(xs, 'const', constInt(n[2]))
-        const d = directDelta(n, credit)
+        const d = stepDelta(n, credit)
         if (d == null) return null
         return xs.map(s => ({ ...s, rv: s.rv + d }))
       }
@@ -1236,376 +1235,213 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     }
     return max
   }
-  let forDecls = null
-  const declarationsOf = init => {
-    let decls = forDecls?.get(init)
-    if (!decls) {
-      decls = new Map()
-      collectDecls(init, decls)
-      ;(forDecls ??= new Map()).set(init, decls)
-    }
-    return decls
-  }
-  // Loop-only captured state is allocated only when a for-loop is visited.
-  // The ordinary walker remains small even when nested fixpoints revisit it.
-  const visitFor = n => {
-    const [, init, cond, step, lbody] = n
-    visit(init)
-    // canonical literal-interval iv: `for (iv = A; iv </<= B; iv += STEP)` —
-    // including affine tests (`iv + WIDTH <= B`) — or the DOWNWARD unit-step
-    // twin (heapify roots, reverse scans). A/B fold through the full evaluator.
-    let iv = null, range = null, ivStep = null, counter = null, trips = null
-    const decls = declarationsOf(init)
-    const down = Array.isArray(cond) && (cond[0] === '>' || cond[0] === '>=')
-    if (Array.isArray(cond) && (cond[0] === '<' || cond[0] === '<=' || down)) {
-      let name = cond[1], bias = 0
+  // ── a loop, in either form the tree has: `for (init; test; step) body`, `while (test) body` ──
+
+  /** The counter a loop's test holds to an end: `name + bias < B`, or above one where `down`; `strict`, short of it.
+   *  `move`: the constant one statement of the round steps it by, the loop's step or one of the body's own list, that
+   *  every completed round runs; null where its writes are others. `word`: a write of it is the word of its sum, which
+   *  steps it no further where the sum leaves the word. Null where the test holds no name to an end the round leaves alone. */
+  let counters = null
+  const counterOf = (loop, test, step, body) => {
+    let c = counters?.get(loop)
+    if (c !== undefined) return c
+    c = null
+    const down = Array.isArray(test) && (test[0] === '>' || test[0] === '>=')
+    if (down || Array.isArray(test) && (test[0] === '<' || test[0] === '<=')) {
+      let name = test[1], bias = 0
       if (!down && Array.isArray(name) && name.length === 3 && (name[0] === '+' || name[0] === '-')) {
         const r = constInt(name[2]), l = constInt(name[1])
         if (typeof name[1] === 'string' && r != null) { bias = name[0] === '+' ? r : -r; name = name[1] }
         else if (name[0] === '+' && typeof name[2] === 'string' && l != null) { bias = l; name = name[2] }
       }
-      if (typeof name === 'string') {
-        // the counter enters the loop with what the whole head left it, not its own
-        // initializer: `let i = 0, c = (i = -1)` starts at -1, and `let i = k--`
-        // ran its decrement once, in the head walk above
-        const A = point(env.get(name))
-        const Bv = cond[2] != null ? ev(cond[2]) : null, B = point(Bv)
-        const delta = down ? null : stepDelta(step, name)
-        const counts = A != null && !loopMutable(name) && !isReassigned(lbody, name) && !redeclares(lbody, name)
-          && (cond[2] == null || boundInvariant(cond[2], lbody))
-        if (counts && B != null && (down ? isUnitDecrement(step, name) : delta != null && delta > 0)) {
-          iv = name
-          ivStep = down ? -1 : delta
-          range = down ? [cond[0] === '>' ? B + 1 : B, A]
-            : [A, B - bias - (cond[0] === '<' ? 1 : 0)]
-        }
-        // (a counter stepped up toward a bound of a known most: the body runs at most this often)
-        else if (counts && !down && delta > 0 && Bv && !Bv.nan && Number.isFinite(Bv.hi)) {
-          const top = (cond[0] === '<' ? Math.ceil(Bv.hi) - 1 : Math.floor(Bv.hi)) - bias
-          counter = name
-          trips = top < A ? 0 : Math.floor((top - A) / delta) + 1
-        }
+      if (typeof name === 'string' && test[2] != null && !loopMutable(name) && !redeclares(body, name) &&
+          boundInvariant(test[2], body) && (step == null || boundInvariant(test[2], step))) {
+        c = { name, bias, down, strict: test[0].length === 1, move: soleMove(name, body, step), word: stepsWord(body, step, name, constInt) }
       }
     }
-    // Companion-IV theorem. If a positive cursor has one direct positive
-    // increment in the loop body, its value BEFORE that increment is bounded
-    // by the statically known trip count. This is deliberately a lexical
-    // window: after the increment the theorem is removed, so `out[op+k]`
-    // becomes raw while a post-increment access remains checked.
-    const coupled = []
-    const budgeted = []
-    // Upper caps for cursors that also fall: every write inside the loop is
-    // capped, no seed is set, and the loop fixpoint discovers the lower bound.
-    const capped = []
-    if (iv && range[0] <= range[1]) trips = Math.floor((range[1] - range[0]) / Math.abs(ivStep)) + 1
-    if (iv && ivStep > 0 && range && range[0] <= range[1]) {
-      const stmts = Array.isArray(lbody) && (lbody[0] === ';' || lbody[0] === '{}') ? lbody.slice(1) : [lbody]
-      const writesTo = (root, name) => {
-        let count = 0
-        walkAst(root, { enter: x => {
-          if (MUTATE_OPS.has(x[0])) {
-            if (x[1] === name) count++
-            else if (Array.isArray(x[1]) && x[1][0] !== '[]' && x[1][0] !== '.') {
-              const names = new Set(); collectNames(x[1], names)
-              if (names.has(name)) count++
-            }
-          }
-        } })
-        return count
-      }
-      for (const incNode of stmts) {
-        if (!Array.isArray(incNode)) continue
-        const name = typeof incNode[1] === 'string' ? incNode[1] : null
-        if (!name || name === iv || loopMutable(name) || redeclares(lbody, name)) continue
-        let delta = null
-        if (incNode[0] === '++') delta = 1
-        else if (incNode[0] === '+=') delta = constInt(incNode[2])
-        else if (incNode[0] === '=' && Array.isArray(incNode[2]) && incNode[2][0] === '+') {
-          if (incNode[2][1] === name) delta = constInt(incNode[2][2])
-          else if (incNode[2][2] === name) delta = constInt(incNode[2][1])
-        }
-        const entry = nrSpan(env.get(name))
-        const h = entry && delta != null && delta > 0
-          ? [entry[0], entry[1] + (trips - 1) * delta] : null
-        if (inWord(h) && writesTo(lbody, name) === 1) coupled.push([name, nrInts(h[0], h[1]), incNode])
-      }
-      const changedNames = new Set()
-      walkAst(lbody, { enter: x => {
-        if (x[0] === '=>') return false
-        if (MUTATE_OPS.has(x[0]) && typeof x[1] === 'string') changedNames.add(x[1])
-      } })
-      // Only build cursor budgets for names that actually feed a typed index
-      // in this loop. The amortized path scanner is intentionally demand-
-      // driven: running it for every pair of mutated scalar locals made the
-      // compiler itself pay O(locals²) on unrelated arithmetic loops.
-      const indexCaps = new Map()
-      walkAst(lbody, { enter: x => {
-        if (x[0] === '=>') return false
-        if (x[0] === '[]' && typeof x[1] === 'string') {
-          const L = lens(x[1])
-          if (L != null) {
-            const names = new Set(); collectNames(x[2], names)
-            for (const name of names) if (changedNames.has(name)) {
-              let a = indexCaps.get(name); if (!a) indexCaps.set(name, a = [])
-              if (!a.includes(L)) a.push(L)
-            }
+    ;(counters ??= new Map()).set(loop, c)
+    return c
+  }
+  const soleMove = (name, body, step) => {
+    const late = step != null && isReassigned(step, name)
+    if (late === isReassigned(body, name)) return null
+    let move = null
+    for (const s of late ? step[0] === ',' ? step.slice(1) : [step] : stmtList(body)) {
+      // (a `continue` ahead of it passes it by)
+      if (!isReassigned(s, name)) { if (!late && move == null && some(s, m => m[0] === 'continue')) return null; continue }
+      if (move != null || (move = stepDelta(s, name)) == null) return null
+    }
+    return move
+  }
+  /** The rounds a loop runs, by its counter `c` from the numbers it enters with to the numbers of its end. Where it starts
+   *  at a point, ends at one and moves by a constant: `range`, what the body's start sees, and their number. Else at most
+   *  its distance over the least a completed round moves it. Null where neither bounds them. */
+  const roundsOf = ({ name, bias, down, strict, move, word }, test, step, body, from, to) => {
+    const A = point(from), B = point(to), short = strict ? 1 : 0
+    if (A != null && B != null && move != null && (down ? move < 0 : move > 0)) {
+      const last = down ? B + short : B - bias - short, range = down ? [last, A] : [A, last]
+      if (range[0] > range[1]) return { trips: 0, range: null, head: null }
+      const head = down ? [last + move, A] : [A, last + move]
+      return word && !inWord(head) ? null : { trips: Math.floor((range[1] - range[0]) / Math.abs(move)) + 1, range, head }
+    }
+    if (!from || !to || from.nan || to.nan) return null
+    const trips = mostRounds((down ? from.hi - to.lo : to.hi - bias - from.lo) + 1 - short, to.hi - bias - short, body, step, name,
+      { constInt, evRange: evWord, closureWrites, roundTest: test, down })
+    return trips == null ? null : { trips, range: null, head: null }
+  }
+  /** What the rounds bound of the cursors a loop steps, `trips` rounds at most. `coupled`: a name one statement of the
+   *  body's own list steps up is bounded ahead of that step by the rounds before; a lexical window, so `out[op + k]`
+   *  ahead of it is proven and a read past it stays checked. `budgeted`: one that feeds an index and only rises, by the
+   *  most a way through the round moves it. `capped`: one that falls too, from above alone. */
+  const cursorBudgets = (body, trips, counter) => {
+    const coupled = [], budgeted = [], capped = []
+    const writesTo = (root, name) => {
+      let count = 0
+      walkAst(root, { enter: x => {
+        if (MUTATE_OPS.has(x[0])) {
+          if (x[1] === name) count++
+          else if (Array.isArray(x[1]) && x[1][0] !== '[]' && x[1][0] !== '.') {
+            const names = new Set(); collectNames(x[1], names)
+            if (names.has(name)) count++
           }
         }
       } })
-      for (const name of changedNames) {
-        const caps = indexCaps.get(name)
-        if (!caps?.length) continue
-        if (name === iv || loopMutable(name) || redeclares(lbody, name)) continue
-        const entry = nrSpan(env.get(name)), maxAdvance = advanceBudget(lbody, name)
-        let h = entry && entry[0] >= 0 && maxAdvance != null && maxAdvance > 0
-          ? [entry[0], entry[1] + trips * maxAdvance] : null
-        // Try every non-negative changed counter as an amortization credit;
-        // keep only a strictly tighter, fully verified potential budget.
-        if (h && caps.some(L => h[1] >= L)) for (const credit of changedNames) {
-          if (credit === name || credit === iv || loopMutable(credit) || redeclares(lbody, credit)) continue
-          const ce = nrSpan(env.get(credit))
-          if (!ce || ce[0] < 0) continue
-          const K = potentialAdvance(lbody, name, credit)
-          const ph = K != null && K >= 0 ? [entry[0], entry[1] + ce[1] + trips * K] : null
-          if (inWord(ph) && ph[1] < h[1]) h = ph
-        }
-        if (inWord(h)) budgeted.push([name, nrInts(h[0], h[1])])
-        else if (entry) {
-          // No decrement raises the cursor, so its rise stays budgeted when it also falls.
-          const up = advanceBudget(lbody, name, true)
-          const cap = up != null ? entry[1] + trips * up : null
-          if (cap != null && cap <= I32_MAX) capped.push([name, capOnly(cap)])
+      return count
+    }
+    for (const s of stmtList(body)) {
+      const name = Array.isArray(s) && typeof s[1] === 'string' && MUTATE_OPS.has(s[0]) ? s[1] : null
+      if (!name || name === counter || loopMutable(name) || redeclares(body, name)) continue
+      const delta = stepDelta(s, name), entry = nrSpan(env.get(name))
+      const h = entry && delta > 0 ? [entry[0], entry[1] + (trips - 1) * delta] : null
+      if (inWord(h) && writesTo(body, name) === 1) coupled.push([name, nrInts(h[0], h[1]), s])
+    }
+    const changed = new Set()
+    walkAst(body, { enter: x => {
+      if (x[0] === '=>') return false
+      if (MUTATE_OPS.has(x[0]) && typeof x[1] === 'string') changed.add(x[1])
+    } })
+    // Only build cursor budgets for names that actually feed a typed index
+    // in this loop. The amortized path scanner is intentionally demand-
+    // driven: running it for every pair of mutated scalar locals made the
+    // compiler itself pay O(locals²) on unrelated arithmetic loops.
+    const indexCaps = new Map()
+    walkAst(body, { enter: x => {
+      if (x[0] === '=>') return false
+      if (x[0] === '[]' && typeof x[1] === 'string') {
+        const L = lens(x[1])
+        if (L != null) {
+          const names = new Set(); collectNames(x[2], names)
+          for (const name of names) if (changed.has(name)) {
+            let a = indexCaps.get(name); if (!a) indexCaps.set(name, a = [])
+            if (!a.includes(L)) a.push(L)
+          }
         }
       }
+    } })
+    for (const [name, caps] of indexCaps) {
+      if (name === counter || loopMutable(name) || redeclares(body, name)) continue
+      const entry = nrSpan(env.get(name)), most = advanceBudget(body, name)
+      let h = entry && entry[0] >= 0 && most > 0 ? [entry[0], entry[1] + trips * most] : null
+      // Try every non-negative changed counter as an amortization credit;
+      // keep only a strictly tighter, fully verified potential budget.
+      if (h && caps.some(L => h[1] >= L)) for (const credit of changed) {
+        if (credit === name || credit === counter || loopMutable(credit) || redeclares(body, credit)) continue
+        const ce = nrSpan(env.get(credit))
+        if (!ce || ce[0] < 0) continue
+        const K = potentialAdvance(body, name, credit)
+        const ph = K != null && K >= 0 ? [entry[0], entry[1] + ce[1] + trips * K] : null
+        if (inWord(ph) && ph[1] < h[1]) h = ph
+      }
+      if (inWord(h)) budgeted.push([name, nrInts(h[0], h[1])])
+      else if (entry) {
+        // No decrement raises the cursor, so its rise stays budgeted when it also falls.
+        const up = advanceBudget(body, name, true)
+        const cap = up != null ? entry[1] + trips * up : null
+        if (cap != null && cap <= I32_MAX) capped.push([name, capOnly(cap)])
+      }
     }
-    // ACCUMULATORS: over a body that runs at most `trips` times, a name every
-    // write of which steps it (`acc += a[i]`, `p = p + dx`) stays within its
-    // entry and the trips times each way's most step; a Number stepped by
-    // constants, on the binary grid their sums keep exact. Each step's numbers
-    // are the passes' own, in flow (a read the walk holds in bounds there is
-    // its element's); the bound meets the head invariant before the final pass.
-    const accumulated = []
-    if (trips > 0) for (const name of collectAssignedNames(lbody, new Set())) {
+    return { coupled, budgeted, capped }
+  }
+  /** The accumulators of a round run at most a known number of times: the names every write of which in `round` steps
+   *  them, with the numbers they enter with, and those writes, whose steps the walk is to log. */
+  const accumulatorsOf = (round, test, counter) => {
+    const names = [], writes = []
+    for (const name of collectAssignedNames(round, new Set())) {
       const entry = env.get(name)
-      if (name === iv || name === counter || loopMutable(name) || redeclares(lbody, name) || activeFacts.has(name) ||
-          isReassigned(step, name) || isReassigned(cond, name) || !entry || entry.nan || !Number.isFinite(entry.lo) || !Number.isFinite(entry.hi)) continue
-      walkAst(lbody, { enter: m => {
+      if (name === counter || loopMutable(name) || redeclares(round, name) || activeFacts.has(name) || isReassigned(test, name) ||
+          !entry || entry.nan || !Number.isFinite(entry.lo) || !Number.isFinite(entry.hi)) continue
+      walkAst(round, { enter: m => {
         if (m[0] === '=>') return false
         if (!MUTATE_OPS.has(m[0]) || m[1] !== name) return
-        stepLog.set(m, undefined)
+        writes.push(m)
         // (`x = x ± v`, an arm of `x = c ? x + v : x - v`: v's numbers where the sum is taken)
         const arms = (r) => { if (!Array.isArray(r)) return; if (r[0] === '?:' && r.length === 4) { arms(r[2]); arms(r[3]) }
           else if (r.length === 3 && (r[0] === '+' || r[0] === '-') && (r[1] === name || r[0] === '+' && r[2] === name)) stepSide.set(r, [m, r[1] === name ? 2 : 1]) }
         if (m[0] === '=') arms(m[2])
       } })
-      accumulated.push([name, entry])
+      names.push([name, entry])
     }
-    // (a bound of every value in the loop: it caps the final pass's writes too)
-    const bounded = new Map()
-    const tighten = accumulated.length ? (joined) => {
-      for (const [name, entry] of accumulated) {
-        const h = accumulatedHull(lbody, name, entry, trips, (v, write) => stepLog.get(write) ?? null)
+    return { names, writes }
+  }
+  // Every fact of a loop's rounds is a theorem its body cannot break, seeded into each pass of the fixpoint; everything
+  // else finds its invariant there: heapsort's `child` chains, a median's `samples[mid]`, a codec's strided cursors, an
+  // interpreter's `while (pc < N)`.
+  const visitLoop = (n) => {
+    const own = n[0] === 'for', init = own ? n[1] : null, test = own ? n[2] : n[1], step = own ? n[3] : null, body = own ? n[4] : n[2]
+    if (init != null) visit(init)
+    // the counter enters the loop with what the whole head left it, not its own
+    // initializer: `let i = 0, c = (i = -1)` starts at -1, and `let i = k--`
+    // ran its decrement once, in the head walk above
+    const c = counterOf(n, test, step, body), rounds = c && roundsOf(c, test, step, body, env.get(c.name), ev(test[2]))
+    const trips = rounds?.trips ?? 0, name = c?.name
+    const { coupled, budgeted, capped } = trips > 0 ? cursorBudgets(body, trips, name) : { coupled: [], budgeted: [], capped: [] }
+    const theorems = [...budgeted, ...capped]
+    // ACCUMULATORS: over a body that runs at most `trips` times, a name every
+    // write of which steps it (`acc += a[i]`, `p = p + dx`) stays within its
+    // entry and the trips times each way's most step; a Number stepped by
+    // constants, on the binary grid their sums keep exact. Each step's numbers
+    // are those of the walk from the head invariant, in flow (a read the walk
+    // holds in bounds there is its element's); the bound meets the invariant
+    // before the final pass, and caps that pass's writes too.
+    const round = step == null ? body : [';', body, step]
+    const priorFacts = new Map(theorems.map(([x]) => [x, activeFacts.get(x)]))
+    for (const [x, h] of theorems) activeFacts.set(x, h)
+    const sums = trips > 0 ? accumulatorsOf(round, test, name) : null, bounded = new Map()
+    const tighten = sums?.names.length ? (joined) => {
+      for (const [x, entry] of sums.names) {
+        const h = accumulatedHull(round, x, entry, trips, (v, write) => stepLog.get(write) ?? null)
         if (!h) continue
-        // (a theorem the loop already holds of the name, a cursor's budget, meets it)
-        const prior = activeFacts.get(name)
-        joined.set(name, joined.has(name) ? meet(joined.get(name), h) : h)
-        bounded.set(name, prior); activeFacts.set(name, prior ? meet(prior, h) : h)
+        const prior = activeFacts.get(x)
+        joined.set(x, joined.has(x) ? meet(joined.get(x), h) : h)
+        bounded.set(x, prior); activeFacts.set(x, prior ? meet(prior, h) : h)
       }
     } : null
-    // Body fixpoint (same engine as `while` below): the canonical-iv range is
-    // a body-independent theorem re-seeded each pass; everything else
-    // discovers its invariant. This is what proves heapsort's `child` chains,
-    // medianUs's `samples[mid]`, and strided codec input/output cursors.
-    // The condition sees the iv's HEAD range, one step past the body range
-    // (the test that exits); the body sees the body range.
-    const seeded = iv && inWord(range) && range[0] <= range[1] && !closureWrites.has(iv)
-    const head = seeded ? (ivStep > 0 ? [range[0], range[1] + ivStep] : [range[0] - 1, range[1]]) : null
-    const headRange = inWord(head) ? nrInts(head[0], head[1]) : null, bodyRange = seeded ? nrInts(range[0], range[1]) : null
-    const priorCoupled = new Map(coupled.map(([name]) => [name, coupledEnv.get(name)]))
-    const theorems = [...budgeted, ...capped]
-    const priorFacts = new Map(theorems.map(([name]) => [name, activeFacts.get(name)]))
-    for (const [name, h] of theorems) activeFacts.set(name, h)
-    const seeds = () => {
-      if (headRange) env.set(iv, headRange)
-      else if (iv) env.delete(iv)
-      for (const [name, h, incNode] of coupled) coupledEnv.set(name, { h, incNode })
-      for (const [name, h] of budgeted) setEnv(name, h)
-    }
-    loopFixpoint(seeds,
-      (afterCond, loop) => {
-        if (cond != null) visit(cond)
-        if (seeded) env.set(iv, bodyRange)
-        if (afterCond()) { visit(lbody); arrive(loop.continues, lbody); if (step != null) visit(step) }
-      },
-      cond, seeded, tighten)
-    for (const [name, prior] of bounded) prior ? activeFacts.set(name, prior) : activeFacts.delete(name)
-    if (accumulated.length) walkAst(lbody, { enter: m => { stepLog.delete(m); stepSide.delete(m) } })
-    for (const [name] of theorems) {
-      const prior = priorFacts.get(name)
-      if (prior) activeFacts.set(name, prior)
-      else activeFacts.delete(name)
-    }
-    // (the names the loop's own declaration makes are its own: none outlives it; a counter the loop found
-    // declared leaves it where its test failed or a `break` took it, among the head's values)
-    if (Array.isArray(init) && init[0] === 'let') for (const name of decls.keys()) env.delete(name)
-    else if (iv && headRange) env.set(iv, headRange)
-    else if (iv) env.delete(iv)
-    for (const [name] of coupled) {
-      const prior = priorCoupled.get(name)
-      if (prior) coupledEnv.set(name, prior)
-      else coupledEnv.delete(name)
-    }
-    return
+    // The test sees the counter's HEAD range, one step past the body's (the test that exits); the body, its own.
+    const seeded = rounds?.range && inWord(rounds.range) && inWord(rounds.head)
+    const headRange = seeded ? nrInts(rounds.head[0], rounds.head[1]) : null, bodyRange = seeded ? nrInts(rounds.range[0], rounds.range[1]) : null
+    const priorCoupled = new Map(coupled.map(([x]) => [x, coupledEnv.get(x)]))
+    loopFixpoint(() => {
+      if (seeded) env.set(name, headRange)
+      for (const [x, h, incNode] of coupled) coupledEnv.set(x, { h, incNode })
+      for (const [x, h] of budgeted) setEnv(x, h)
+    }, (afterTest, loop) => {
+      if (sums) for (const w of sums.writes) stepLog.set(w, undefined)
+      if (test != null) visit(test)
+      if (seeded) env.set(name, bodyRange)
+      if (afterTest()) { visit(body); arrive(loop.continues, body); if (step != null) visit(step) }
+    }, test, seeded, tighten)
+    for (const [x, prior] of [...bounded, ...priorFacts]) prior ? activeFacts.set(x, prior) : activeFacts.delete(x)
+    if (sums?.writes.length) walkAst(round, { enter: m => { stepLog.delete(m); stepSide.delete(m) } })
+    for (const [x, prior] of priorCoupled) prior ? coupledEnv.set(x, prior) : coupledEnv.delete(x)
+    // (the names the loop's own declaration makes are its own: none outlives it)
+    if (Array.isArray(init) && init[0] === 'let') { const names = new Map(); collectDecls(init, names); for (const x of names.keys()) env.delete(x) }
   }
-  const visitWhile = (n, wrapEntry) => {
-    // `while (iv < B)` with a known iv at entry, monotone +1 advances, and a
-    // bounded B: inside the body iv ∈ [entryLo, B_hi-1] (cond holds at body top);
-    // at exit iv ∈ [min(entryLo, B_lo), max(entryHi, B_hi)] — the peel's split
-    // loops chain through this. Anything else: kill and walk.
-    const [, c, wbody] = n
-    let iv = null, entry = null, brange = null
-    if (Array.isArray(c) && c[0] === '<' && typeof c[1] === 'string' && wbody != null) {
-      entry = nrSpan(env.get(c[1])); brange = c[2] != null ? nrSpan(ev(c[2])) : null
-      if (entry && brange && !loopMutable(c[1]) && ivMonotoneInc(wbody, c[1]) && !redeclares(wbody, c[1])
-          && boundInvariant(c[2], wbody)) iv = c[1]
-    }
-    // WRAPPING-CURSOR invariant (`si = si + K; if (si >= C) si = 0` — the ring
-    // index of table-driven maps): the pair is self-closing on [0, C-1], so an
-    // entry inside that range keeps the name there for the WHOLE loop. Seeded
-    // before the kill; the pair must be the name's only writes in this loop.
-    const wraps = [], symWraps = []
-    if (wbody != null) {
-      const stmts = Array.isArray(wbody) && (wbody[0] === ';' || wbody[0] === '{}') ? wbody : [';', wbody]
-      // one-statement MASK cursor `nm = (nm + K) & M` (the ulam direction ring):
-      // self-closing on [0, M] for any entry inside it — no reset pair needed
-      for (let k = 1; k < stmts.length; k++) {
-        const a2 = stmts[k]
-        if (!(Array.isArray(a2) && a2[0] === '=' && typeof a2[1] === 'string')) continue
-        let rhs = a2[2]
-        if (!(Array.isArray(rhs) && rhs[0] === '&' && rhs.length === 3)) continue
-        const M = intLiteralValue(rhs[1]) ?? intLiteralValue(rhs[2])
-        const inner = intLiteralValue(rhs[1]) != null ? rhs[2] : rhs[1]
-        if (M == null || M < 0) continue
-        if (!(Array.isArray(inner) && inner[0] === '+' && (inner[1] === a2[1] || inner[2] === a2[1]))) continue
-        const e0 = nrSpan(env.get(a2[1]))
-        if (!e0 || e0[0] < 0 || e0[1] > M) continue
-        let writes = 0
-        walkAst(wbody, { enter: x => { if (MUTATE_OPS.has(x[0]) && x[1] === a2[1]) writes++ } })
-        if (writes === 1 && !loopMutable(a2[1])) wraps.push([a2[1], nrInts(0, M)])
-      }
-      for (let k = 1; k < stmts.length - 1; k++) {
-        const a2 = stmts[k], b2 = stmts[k + 1]
-        let nm = null, K = null
-        if (Array.isArray(a2) && a2[0] === '=' && typeof a2[1] === 'string'
-            && Array.isArray(a2[2]) && a2[2][0] === '+' && a2[2][1] === a2[1]) { nm = a2[1]; K = intLiteralValue(a2[2][2]) }
-        else if (Array.isArray(a2) && a2[0] === '+=' && typeof a2[1] === 'string') { nm = a2[1]; K = intLiteralValue(a2[2]) }
-        else if (Array.isArray(a2) && a2[0] === '++' && typeof a2[1] === 'string') { nm = a2[1]; K = 1 }
-        if (nm == null || K == null || K < 1) continue
-        if (!(Array.isArray(b2) && b2[0] === 'if' && b2.length === 3
-            && Array.isArray(b2[1]) && b2[1][0] === '>=' && b2[1][1] === nm
-            && Array.isArray(b2[2]) && b2[2][0] === '=' && b2[2][1] === nm && intLiteralValue(b2[2][2]) === 0)) continue
-        const C = constInt(b2[1][2])
-        const Cname = C == null && typeof b2[1][2] === 'string' ? b2[1][2] : null
-        if ((C == null || C < 1) && Cname == null) continue
-        const e0 = nrSpan(env.get(nm))
-        const prior = Cname && wrapEntry?.find(([name, h]) => name === nm && h.hiName === Cname)?.[1]
-        if ((!e0 && !prior) || e0 && (e0[0] < 0 || (C != null && e0[1] > C - 1))) continue
-        if (Cname && !boundInvariant(Cname, wbody)) continue
-        // the pair must be the only writes (2 exact: the add and the reset)
-        let writes = 0
-        walkAst(wbody, { enter: x => { if (MUTATE_OPS.has(x[0]) && x[1] === nm) writes++ } })
-        if (writes !== 2 || loopMutable(nm)) continue
-        if (C != null) wraps.push([nm, nrInts(0, C - 1), nrInts(0, C - 1 + K)])
-        // symbolic bound (`let SEQLEN = 5` — mutable): the invariant is
-        // si ∈ [0, C-1] RELATIVE to C's runtime value — recorded as a symbolic
-        // hull for reads BEFORE the increment (the versioning guard closes it
-        // with `C ≥ entryHi+1 ∧ C ≤ len`); no numeric env seeding is possible
-        else symWraps.push([nm, { lo: 0, hiName: Cname, hiBias: -1, entryHi: prior?.entryHi ?? e0[1] }, a2])
-      }
-    }
-    // Every continuing body path advances the tested cursor. Its finite
-    // trip budget also bounds signed additive recurrences, including the
-    // increment's final landing. A possible zero advance proves no budget.
-    const budgeted = []
-    if (iv && constInt(c[2]) != null) {
-      const changed = new Set()
-      walkAst(wbody, { enter: x => {
-        if (x[0] === '=>') return false
-        if (MUTATE_OPS.has(x[0]) && typeof x[1] === 'string' && x[1] !== iv &&
-            env.get(x[1]) && !loopMutable(x[1])) changed.add(x[1])
-      } })
-      const options = { constInt, evRange: evWord, closureWrites }
-      const minimum = changed.size ? minAdvanceBudget(wbody, iv, options) : 0
-      const trips = minimum > 0 ? Math.max(0, Math.ceil((brange[1] - entry[0]) / minimum)) : 0
-      if (trips > 0) {
-        let stepEnv
-        const stepRange = e => {
-          if (!stableRangeExpr(e)) return null
-          if (!stepEnv) {
-            stepEnv = new Map(env)
-            for (const name of stepEnv.keys()) if (loopMutable(name) || isReassigned(wbody, name) || redeclares(wbody, name)) stepEnv.delete(name)
-            for (const [name, h, whole = h] of wraps) stepEnv.set(name, whole)
-            // A dependent write may follow this iteration’s increment. Its
-            // operand needs the whole cursor lifetime, including that landing.
-            const advance = maxAdvanceBudget(wbody, iv, options)
-            const whole = advance > 0 ? [entry[0], Math.max(entry[1], brange[1] - 1 + advance)] : null
-            if (inWord(whole)) stepEnv.set(iv, nrInts(whole[0], whole[1]))
-          }
-          const saved = env, wasRecording = recording
-          env = stepEnv; recording = false
-          try { return evWord(e) }
-          finally { env = saved; recording = wasRecording }
-        }
-        for (const name of changed) {
-          if (redeclares(wbody, name)) continue
-          const start = nrSpan(env.get(name))
-          if (!start) continue
-          const advance = maxAdvanceBudget(wbody, name, options)
-          let h = advance > 0 ? [start[0], start[1] + trips * advance] : null
-          if (!inWord(h)) {
-            const movement = maxMovementBudget(wbody, name, { ...options, evRange: stepRange })
-            if (movement != null) h = [start[0] - trips * movement, start[1] + trips * movement]
-          }
-          if (inWord(h)) budgeted.push([name, nrInts(h[0], h[1])])
-        }
-      }
-    }
-    const priorFacts = new Map(budgeted.map(([name]) => [name, activeFacts.get(name)]))
-    for (const [name, h] of budgeted) activeFacts.set(name, h)
-    // Body fixpoint (loopFixpoint below): the wrap/symWrap seeds are theorems
-    // independent of the body, re-applied each pass; the monotone iv's body
-    // range (entry lo up to the bound, the test having held) applies after
-    // the test; everything else discovers its invariant. Bounds heapsort's
-    // `while (child < n)` chains, medianUs's downward insertion scan, and
-    // interpreter `while (pc < N)` dispatch — shapes the single-kill walk
-    // lost entirely.
-    const seeds = () => {
-      for (const [name, h] of budgeted) setEnv(name, h)
-      for (const [nm, r] of wraps) if (!closureWrites.has(nm)) env.set(nm, r)
-      for (const [nm, h, incNode] of symWraps) if (!closureWrites.has(nm)) symEnv.set(nm, { h, incNode })
-    }
-    loopFixpoint(seeds, (afterCond, loop) => {
-      visit(c)
-      if (iv) env.set(iv, nrInts(entry[0], brange[1] - 1))
-      if (afterCond()) { visit(wbody); arrive(loop.continues, wbody) }
-    }, c)
-    for (const [name] of budgeted) {
-      const prior = priorFacts.get(name)
-      if (prior) activeFacts.set(name, prior)
-      else activeFacts.delete(name)
-    }
-    // exit state: the head invariant where the test failed (already in env);
-    // an iv stepping by more than one can pass its bound (`i += 2` exits at
-    // B + 1), which the head invariant carries and a `[., B]` form did not.
-    // Wraps publish their tighter exit forms.
-    for (const [nm, r] of wraps) if (!closureWrites.has(nm)) env.set(nm, r)   // holds at exit too
-    for (const [nm] of symWraps) symEnv.delete(nm)
-    // The adjacent increment/reset pair also holds at exit. An unknown call
-    // could change the bound; only call-free phases export that theorem.
-    return symWraps.length && symWraps.every(([nm, h]) => !isReassigned(c, nm) && boundInvariant(h.hiName, c)) &&
-      !some(c, x => x[0] === '()' && x.length > 2) && !some(wbody, x => x[0] === '()' && x.length > 2) ? symWraps : null
+  const visit = (n) => {
+    const proven = walk(n)
+    if (implicit && Array.isArray(n) && ranImplicitly(view, n)) killShared()
+    return proven
   }
-  const visit = (n, wrapEntry = null) => {
+  const walk = (n) => {
     steps++
     if (typeof n === 'string') { recordBinding(n, closureWrites.has(n) ? null : env.get(n)); return }
     if (!Array.isArray(n) || n[0] === '=>') return
@@ -1619,21 +1455,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (parsed) { recordValue(n, parsed.values.map(v => ev(v))); return }
       if (MUTATE_OPS.has(op) && Array.isArray(n[1])) { visit(n[1]); recordValue(n, ev(effectiveWriteValue(op, n[1], n[2]))); return }
     }
-    if (op === ';' || op === '{}') {
-      let prior = null
-      for (let i = 1; i < n.length; i++) {
-        // (a loop answers with its wraps; an element read with its proof, which `ev` asks for and no statement hands on)
-        const st = n[i], next = visit(st, prior)
-        if (Array.isArray(next)) prior = next
-        // A wrap invariant survives independent, effect-free declarations
-        // between consecutive loop phases. Branches and calls drop it.
-        else if (prior && Array.isArray(st) && (st[0] === 'let' || st[0] === 'const') &&
-            st.slice(1).every(d => typeof d === 'string' || Array.isArray(d) && d[0] === '=' && pureExpr(d[2])) &&
-            prior.every(([name, h]) => !redeclares(st, name) && !redeclares(st, h.hiName))) continue
-        else prior = null
-      }
-      return
-    }
+    if (op === ';' || op === '{}') { for (let i = 1; i < n.length; i++) visit(n[i]); return }
     // Scalar analysis has explicit consumers. An unrelated loop contributes
     // only unknown writes; do not allocate widening states that nobody reads.
     // A loop that writes a name declared outside it is no unrelated one: what
@@ -1641,7 +1463,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (needed && !needed.has(n) && (op === 'for' || op === 'while') && !writesOuter(n)) {
       killAssigned(n)
       killShared()
-      symEnv.clear(); coupledEnv.clear()
+      coupledEnv.clear()
       // (a jump out of the loop arrives with what holds all through it)
       walkAst(n, { enter: m => { if ((m[0] === 'break' || m[0] === 'continue') && typeof m[1] === 'string') jump(m[0], m[1]) } })
       return
@@ -1667,18 +1489,12 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
       // A bounded idx against an UNKNOWN length is half a proof — export the hull
       // (joined over every sighting of this key) for the versioning guard to close
-      // with a runtime `hi < len` conjunct (the wrap-cursor + dynamic-table class).
+      // with a runtime `hi < len` conjunct (a ring's cursor over a table of the run's length).
       // Provisional guard-seeded hulls stay local; structural export would let
       // one guarded occurrence bless an unrelated same-key access.
       if (ranges) {
-        const h = !guardProofContext ? idx
-          ?? (idxV == null && typeof n[2] === 'string' ? symEnv.get(n[2])?.h : null) : null
-        const prev = ranges.get(k)
-        ranges.set(k, !ranges.has(k) ? h ?? null : !prev || !h ? null
-          : Array.isArray(prev) && Array.isArray(h)
-            ? [Math.min(prev[0], h[0]), Math.max(prev[1], h[1])]
-            : prev.hiName && prev.hiName === h.hiName && prev.hiBias === h.hiBias
-              ? { ...h, lo: Math.min(prev.lo, h.lo), entryHi: Math.max(prev.entryHi, h.entryHi) } : null)
+        const h = guardProofContext ? null : idx, prev = ranges.get(k)
+        ranges.set(k, !ranges.has(k) ? h : !prev || !h ? null : [Math.min(prev[0], h[0]), Math.max(prev[1], h[1])])
       }
       return proven
     }
@@ -1698,14 +1514,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         // (a bare declaration holds undefined: no number, unless the summary holds
         // the binding to numbers, assigned on every path before a read: a read
         // before the walk knows a write poisons it then)
-        else if (typeof d === 'string') { invalidateBool(d); env.delete(d); if (ctx.summary?.at(ctx.func.current)?.bindingKindOf(d) !== NUMBER) recordBinding(d, null) }
+        else if (typeof d === 'string') { invalidateBool(d); env.delete(d); if (view?.bindingKindOf(d) !== NUMBER) recordBinding(d, null) }
         else if (Array.isArray(d)) { visit(d); const s = new Set(); collectNames(d[0] === '=' ? d[1] : d, s); for (const x of s) { invalidateBool(x); env.delete(x); recordBinding(x, null) } }
       }
       return
     }
     if (op === '=' && typeof n[1] === 'string') {
-      if (symEnv.get(n[1])?.incNode === n) symEnv.delete(n[1])   // past the increment: window closed
-      if (coupledEnv.get(n[1])?.incNode === n) coupledEnv.delete(n[1])
+      if (coupledEnv.get(n[1])?.incNode === n) coupledEnv.delete(n[1])   // past the increment: window closed
       const v = ev(n[2])
       setEnv(n[1], v)
       recordWrite(n, v)
@@ -1723,7 +1538,6 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       return
     }
     if (MUTATE_OPS.has(op)) {
-      if (typeof n[1] === 'string' && symEnv.get(n[1])?.incNode === n) symEnv.delete(n[1])
       if (typeof n[1] === 'string' && coupledEnv.get(n[1])?.incNode === n) coupledEnv.delete(n[1])
       if (typeof n[1] === 'string') {
         // `x += K` / `x -= K` / `x++` / `x--` transfer exactly — a strided
@@ -1755,8 +1569,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       jump(op, typeof n[1] === 'string' ? n[1] : null)
       return
     }
-    if (op === 'for' && n.length === 5) return visitFor(n)
-    if (op === 'while') return visitWhile(n, wrapEntry)
+    if (op === 'for' && n.length === 5 || op === 'while') return visitLoop(n)
     if (op === 'label') {
       const t = openTarget(n[1])
       visit(n[2]); targets.pop()
@@ -1941,7 +1754,7 @@ function accumulatedHull(body, name, entry, trips, stepNumbers) {
     const s = collectStepRange(body, name, (n, w) => { const v = stepNumbers(n, w); return v && v.int && !v.nan && Number.isFinite(v.lo) && Number.isFinite(v.hi) ? [v.lo, v.hi] : null })
     if (s) {
       const lo = entry.lo - trips * s.N, hi = entry.hi + trips * s.P
-      return Number.isSafeInteger(lo) && Number.isSafeInteger(hi) ? nrValue(lo, hi, true, false, false) : null
+      return Number.isSafeInteger(lo) && Number.isSafeInteger(hi) ? nrValue(lo, hi, true, entry.nz, false) : null
     }
   }
   const constant = (n, w) => { const v = stepNumbers(n, w); return v && !v.nan && v.lo === v.hi && Number.isFinite(v.lo) ? v.lo : null }
@@ -1957,27 +1770,9 @@ function accumulatedHull(body, name, entry, trips, stepNumbers) {
   const magnitude = Math.max(1, Math.abs(coarse[0]), Math.abs(coarse[1]))
   while (scale < 0x100000000 && magnitude * scale < 2 ** 50) scale *= 2
   const h = enclose(scale)
-  return h && nrValue(h[0], h[1], false, false, false)
+  return h && nrValue(h[0], h[1], false, entry.nz, false)
 }
 
-/** Every write to `iv` in `node` is a strictly-positive unit step (++iv / iv+=1 /
- *  iv=(iv+1)|0 / iv=iv+1) — the while-iv interval model requires monotone advance. */
-function ivMonotoneInc(node, iv) {
-  if (!Array.isArray(node)) return true
-  if ((node[0] === '++' || node[0] === '--') && node[1] === iv) return node[0] === '++'
-  if (WRITE_OPS.has(node[0]) && node[1] === iv) {
-    if (node[0] === '+=' && intLiteralValue(node[2]) >= 1) return true
-    if (node[0] === '=') {
-      let rhs = node[2]
-      if (Array.isArray(rhs) && rhs[0] === '|' && intLiteralValue(rhs[2]) === 0) rhs = rhs[1]
-      if (Array.isArray(rhs) && rhs[0] === '+' && rhs.length === 3
-          && ((rhs[1] === iv && intLiteralValue(rhs[2]) >= 1) || (rhs[2] === iv && intLiteralValue(rhs[1]) >= 1))) return true
-    }
-    return false
-  }
-  for (let k = 1; k < node.length; k++) if (!ivMonotoneInc(node[k], iv)) return false
-  return true
-}
 // The numbers an integer element of a typed array holds: its width's, signed or not.
 const elementNumbers = (ctor) => { const s = intElemSpan(typedElemAux(ctor)); return s && nrInts(s[0], s[1]) }
 
