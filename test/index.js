@@ -384,6 +384,7 @@ const TESTS = [
   'key-conversion-population',
   'argument-count-population',
   'nested-rounds-population',
+  'word-steps-population',
   'outer-counters-population',
   'boolean-population',
   'comma-population',

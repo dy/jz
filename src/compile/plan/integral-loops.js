@@ -230,7 +230,7 @@
 import { ctx } from '../../ctx.js'
 import { frameNode } from '../../function.js'
 import { includeModule } from '../../autoload.js'
-import { T, I32_MIN, I32_MAX, MUTATE_OPS, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode } from '../../ast.js'
+import { T, I32_MIN, I32_MAX, MUTATE_OPS, TYPEOF, REFS_THROUGH_ARROWS, numberGuard, some, walkAst, cloneNode, extractParams, collectParamName, isReassigned, callArgs, refsName, nodeKey, nodeEqual, callNode, alwaysLeaves } from '../../ast.js'
 import { freshId } from '../../ir.js'
 import { cloneWithSubst } from '../../type.js'
 import { collectBindings, nodeSize, landing } from './common.js'
@@ -384,6 +384,80 @@ const entryStepped = (node, name, reset = false) => {
 const BOUND_TESTS = new Set(['<', '<=', '>', '>='])
 const ALL_LOOPS = new Set(['for', 'while', 'do', 'for-in', 'for-of'])
 const LEAVES = new Set(['break', 'continue', 'return', 'throw'])
+
+const CHOICES = new Set(['&&', '||', '??', '?:'])
+/** Every step of a word of `root`, a loop's copy (`words`: names it holds int32s in, each step inside the word by the
+ *  copy's guard), as the word's own assignment, `w = (w + k) | 0`: the analyses read a word off it.
+ *  A statement that is a step (`stepped`) is that assignment. A literal step inside a statement follows it where every
+ *  run of the statement takes it, what the statement reads of the word from there on being the word and the step:
+ *  `b[i++] = i` is `b[i] = i + 1; i = (i + 1) | 0`. One that some runs pass by (an arm of a choice, the right of a
+ *  logical operator), or that no statement follows (a nested loop's test, a value returned, a `try`'s own list, which
+ *  a throw may leave anywhere), is the assignment where it stands. The steps of an `if`'s test follow the `if` where
+ *  neither arm reads the word nor leaves, and open both its arms otherwise. */
+const wordSteps = (root, words, stepped) => {
+  const by = (n) => litStep(n, n[1]) ?? (n[0] === '--' || n[0] === '-1' ? -1 : null)
+  const sum = (e, k) => k > 0 ? ['+', e, [null, k]] : k < 0 ? ['-', e, [null, -k]] : e
+  const step = (w, k) => ['=', w, ['|', sum(w, k), [null, 0]]]
+  const after = (off) => [...off].filter(([, k]) => k).map(([w, k]) => step(w, k))
+  const block = (list) => list.length === 1 ? list[0] : ['{}', [';', ...list]]
+  // (its words are written by literal steps alone, each by steps of one sign: no sum on the way leaves the word)
+  const literal = (e) => {
+    const signs = new Map()
+    return !some(e, n => {
+      if (!MUTATE_OPS.has(n[0]) || !words.has(n[1])) return false
+      const k = by(n)
+      if (k == null || k * (signs.get(n[1]) ?? 0) < 0) return true
+      if (k) signs.set(n[1], k)
+      return false
+    })
+  }
+  // `holder[i]`, an expression: `off` holds the steps taken on the way every run takes (`sure`), its value read (`used`) or not
+  const rewrite = (holder, i, off, sure, used) => {
+    const e = holder[i]
+    if (typeof e === 'string') { if (off.get(e)) holder[i] = sum(e, off.get(e)); return }
+    if (!Array.isArray(e) || e[0] === '=>') return
+    const n = e[0] === 'postfix' ? e[1] : e
+    if (Array.isArray(n) && MUTATE_OPS.has(n[0]) && words.has(n[1])) {
+      const w = n[1], k = by(n), before = off.get(w) ?? 0, read = n !== e && used ? before : before + k
+      if (sure) { off.set(w, before + k); holder[i] = sum(w, read) }
+      else holder[i] = used ? sum(step(w, k), read - k) : step(w, k)
+      return
+    }
+    const choice = CHOICES.has(e[0])
+    for (let j = 1; j < e.length; j++) rewrite(e, j, off, sure && !(choice && j > 1), choice ? used || j === 1 : e[0] === ',' ? used && j === e.length - 1 : true)
+  }
+  const inPlace = (n, i, used) => { if (n[i] != null && literal(n[i])) rewrite(n, i, new Map(), false, used) }
+  /** The statements `st` is, in a list a throw may leave anywhere (`tried`) or not. */
+  const statement = (st, tried) => {
+    if (!Array.isArray(st)) return [st]
+    const op = st[0], arm = (i) => { if (st[i] != null) st[i] = block(statement(st[i], tried)) }
+    const one = stepped(st)
+    if (one) return [one]
+    if (op === ';') { st.splice(1, st.length - 1, ...st.slice(1).flatMap(s => statement(s, tried))); return [st] }
+    if (op === '{}') { if (st.length > 1) { const list = statement(st[1], tried); st[1] = list.length === 1 ? list[0] : [';', ...list] } return [st] }
+    if (op === 'label') { arm(2); return [st] }
+    if (TRY.has(op)) { for (let i = 1; i < st.length; i++) if (Array.isArray(st[i])) st[i] = block(statement(st[i], true)); return [st] }
+    if (op === 'while') { inPlace(st, 1, true); arm(2); return [st] }
+    if (op === 'for') { inPlace(st, 2, true); arm(4); return [st] }
+    if (ALL_LOOPS.has(op)) return [st]
+    if (op === 'if') {
+      const off = new Map()
+      if (literal(st[1])) rewrite(st, 1, off, !tried, true)
+      arm(2); arm(3)
+      if (!after(off).length) return [st]
+      const arms = st.slice(2)
+      if (!arms.some(a => some(a, n => LEAVES.has(n[0])) || [...off.keys()].some(w => refsName(a, w)))) return [st, ...after(off)]
+      st[2] = block([...after(off), st[2]])
+      if (st.length === 3 && alwaysLeaves(st[2])) return [st, ...after(off)]
+      st[3] = block(st.length > 3 ? [...after(off), st[3]] : after(off))
+      return [st]
+    }
+    const off = new Map(), own = [null, st]
+    if (literal(st)) rewrite(own, 1, off, !tried && !LEAVES.has(op), false)
+    return [own[1], ...after(off)]
+  }
+  root[root[0] === 'for' ? 4 : 2] = block(statement(root[root[0] === 'for' ? 4 : 2], false))
+}
 /** A `for` whose head declares a cursor beside its counter, a name the loop
  *  steps in its update or in its body (`for (let x = ch[c], i = 0, k = c * 3;
  *  i < n; i++, k += s)`, `for (let i = 0, off = 0; …)` over an inner loop's `off
@@ -2703,7 +2777,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     if (cursors.size || (loop[0] === 'while' && counters.length)) {
       const words = new Set([...cursors.keys(), ...(loop[0] === 'while' ? counters : [])].map(c => own.get(c)))
       // (a statement stepping a word: by a literal, by an expression, a conditional of such)
-      const stepped = (st) => {
+      wordSteps(copy, words, (st) => {
         const n = st[0] === 'postfix' ? st[1] : st
         if (!Array.isArray(n) || !words.has(n[1])) return null
         if (stepOf(n) != null) return ['=', n[1], ['|', ['+', n[1], [null, stepOf(n)]], [null, 0]]]
@@ -2711,46 +2785,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         if (n[0] === '+=' || n[0] === '-=') return ['=', n[1], ['|', [n[0][0], n[1], n[2]], [null, 0]]]
         if (n[0] === '=' && delta(n[2], n[1]) != null) return ['=', n[1], ['|', n[2], [null, 0]]]
         return null
-      }
-      // (the literal steps of one word inside a statement's expression, in evaluation
-      // order: each occurrence reads the word plus the steps before it, a postfix the
-      // value before its own, and one step of their sum follows the statement)
-      const hoisted = (st) => {
-        const found = []
-        walkAst(st, { enter: (n, p, i) => {
-          if (n[0] === '=>') return false
-          if (n[0] === 'postfix' && Array.isArray(n[1]) && words.has(n[1][1]) && litStep(n[1], n[1][1]) != null) { found.push([p, i, n[1][1], litStep(n[1], n[1][1]), true]); return false }
-          if (MUTATE_OPS.has(n[0]) && words.has(n[1]) && litStep(n, n[1]) != null && p !== undefined) found.push([p, i, n[1], litStep(n, n[1]), false])
-        } })
-        if (!found.length || found.some(f => f[2] !== found[0][2])) return null
-        const w = found[0][2]
-        let off = 0
-        for (const [p, i, , k, post] of found) {
-          const at = post ? off : off + k
-          p[i] = at ? ['+', w, [null, at]] : w
-          off += k
-        }
-        return ['=', w, ['|', ['+', w, [null, off]], [null, 0]]]
-      }
-      // (a statement of a list, an arm of an `if`, the body of a loop; in a list, a step inside a statement moves
-      // after it; an arm or a body that is one such statement becomes a block of the statement and the step)
-      walkAst(copy, { enter: (n) => {
-        if (n[0] === '=>') return false
-        const slots = n[0] === ';' || n[0] === '{}' ? null : n[0] === 'if' ? [2, 3] : n[0] === 'for' ? [4] : n[0] === 'while' ? [2] : []
-        for (let k = slots ? 0 : 1; k < (slots ? slots.length : n.length); k++) {
-          const i = slots ? slots[k] : k, st = n[i]
-          if (!Array.isArray(st)) continue
-          const r = stepped(st)
-          if (r) { n[i] = r; continue }
-          // (a try statement too: its handler and finalizer run from wherever the body throws, and
-          // read what the body wrote by then, so a step in it stays where it is, in its own list)
-          if (st[0] === ';' || st[0] === '{}' || st[0] === 'if' || ALL_LOOPS.has(st[0]) || LEAVES.has(st[0]) || st[0] === 'label' || TRY.has(st[0])) continue
-          const after = hoisted(st)
-          if (!after) continue
-          if (slots) n[i] = ['{}', [';', st, after]]
-          else n.splice(++k, 0, after)
-        }
-      } })
+      })
     }
     const boundDecl = []
     if (counterBound || cursorTests.length || wordTests.length || wraps.length) includeModule('math')
