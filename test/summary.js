@@ -1063,7 +1063,7 @@ test('summary: the parameter records take their value kinds from the summary (na
   if (onKernel()) return   // kernel: compile routes through the kernel, which never returns `inspect`
   // A parameter's record: the kind's value, schema, constructor and element facts, the tag set, the nullish tags.
   const src = `const mk = () => ({ v: 1 })
-    const takes = (o, t, rows, mixed, maybe, arr) => o.v + t[0] + rows[0].v + (mixed ? 1 : 0) + (maybe == null ? 0 : maybe.v) + arr.length
+    const takes = (o, t, rows, mixed, maybe, arr) => o.v + t[0] + rows[0].v + (mixed === true ? 1 : 0) + (maybe == null ? 0 : maybe.v) + arr.length
     export const run = (k) => { const rows = [mk(), mk()]; return takes(mk(), new Float32Array(2), rows, k ? 1 : true, k ? mk() : null, [1, 2]) + takes(mk(), new Float32Array(1), rows, 0, mk(), [3]) }`
   const insp = compileInProcess(src, { wat: true, inspect: true, optimize: { level: OPT_LEVEL, sourceInline: false, inlineFns: false } }).inspect
   const P = insp.functions.takes.callerReps, sid = sidOf(['v'])

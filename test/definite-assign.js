@@ -272,9 +272,10 @@ const globals = [
   ['unassigned, tested loosely', `let H
     export let set = (v) => { H = v | 0 }
     export let f = () => H == null ? 5 : H`, e => e.f(), 'H', 'f64'],
+  // (a truth test reads undefined and 0 alike: the word 0 stands for both)
   ['unassigned, tested by truth', `let H
     export let set = (v) => { H = v | 0 }
-    export let f = () => H ? 1 : 2`, e => e.f(), 'H', 'f64'],
+    export let f = () => H ? 1 : 2`, e => e.f(), 'H', 'i32'],
   ['unassigned, returned as it is', `let H
     export let set = (v) => { H = v | 0 }
     export let f = () => H`, e => String(e.f()), 'H', 'f64'],
@@ -291,7 +292,7 @@ const globals = [
     export let f = () => { init(4); return W * 2 }`, e => e.f(), 'W', 'i32'],
 ]
 
-test('integer global: one a read can observe unassigned keeps the f64 carrier', () => {
+test('integer global: one a read can tell unassigned keeps the f64 carrier', () => {
   for (const [name, src, call, g, storage] of globals) {
     const want = call(oracle(src))
     for (const optimize of levels(0, 1, 2, 3)) is(call(run(src, { optimize })), want, `${name} at ${optimize}`)
