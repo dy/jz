@@ -1876,6 +1876,37 @@ test('interval proof: an arm a test rules out is not joined, of a stepped test a
   }
 })
 
+// A run's length read out of a stream (a flag's repeats, a packed row's count) is a number of the element's width, or
+// missing, and then the loop it counts runs no round: the cursor that loop steps moves on by no more than the width's
+// most, no word's end is met, and the store its own loop's test bounds takes no other. A 32-bit count or a float's may
+// carry the cursor past the word's end, below zero where it comes round: there both stores are tested.
+test('interval proof: a count read out of a stream bounds the loop it counts', () => {
+  const src = (type) => `export const f = (seed, at) => {
+    const stream = new ${type}(256), out = new Uint8Array(97)
+    for (let i = 0; i < 256; i++) stream[i] = Math.imul(i + seed, 40503) >>> 5
+    let r = at, p = 0, h = 0
+    while (p < 97) {
+      out[p] = r
+      p = p + 1 | 0
+      let run = stream[r++]
+      while (run > 0) { out[p] = run; p = p + 1 | 0; run-- }
+    }
+    for (let i = 0; i < 97; i++) h = Math.imul(h ^ out[i], 16777619)
+    return h + p
+  }`
+  for (const [type, tests] of [['Uint8Array', 1], ['Int16Array', 1], ['Int32Array', 2], ['Uint32Array', 2], ['Float32Array', 2]]) {
+    // (at level 0, where each access keeps the test its proof leaves it)
+    if (!onKernel()) is(funcWat(compile(src(type), { wat: true, optimize: 0 }), 'f').match(/i32\.lt_u\s*\(local\.get [^()]*\)\s*\(i32\.const 97\)/g).length, tests, `${type}: the stores tested`)
+    if (tests > 1) continue
+    const js = oracle(src(type))
+    // (a stream read past its end from the start, at its last element, and on from it)
+    for (const optimize of levels(0, 2, 'size', 'speed')) {
+      const m = jz(src(type), { optimize }).exports
+      for (const at of [0, 60, 255, 1000, -5]) for (const seed of [1, 5]) is(m.f(seed, at), js.f(seed, at), `${type}: f(${seed}, ${at}) at ${optimize}`)
+    }
+  }
+})
+
 // What a name holds where a jump arrives is what it held where the jump left, but for what a finalizer on its
 // way writes: at the end of the statement a `break` names, ahead of the step of the loop a `continue` names.
 // The jump leaves with one value of `V`, the way past it with another, and an element is read there: a walk

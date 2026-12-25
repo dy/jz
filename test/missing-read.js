@@ -9,7 +9,7 @@ import test from 'tst'
 import { ok } from 'tst/assert.js'
 import { levels } from './_matrix.js'
 import { oracle, jz } from './util.js'
-import { sample, sampled } from './_population.js'
+import { sample, sampled, population } from './_population.js'
 
 const pick = 'const pick = (k) => [new Float32Array(4), new Float64Array(4), new Float64Array(8).subarray(4)][k % 3]\n'
 // [module prelude, the receiver's declaration, the read]
@@ -82,3 +82,27 @@ for (const [receiver, row] of Object.entries(receivers))
       }
     }
   })
+
+// An element of an integer typed array is a number of its width or missing, and a missing one is no number: as the
+// key of a table every such number indexes it reads nothing, as the count of a loop it runs no round, and it is the
+// same value as another missing one, which a NaN is not (`v === w` over two of them holds, and neither is a key).
+const keyed = {
+  at: x => `s = t[${x}]`, mask: x => `s = t[${x} & 3]`, word: x => `s = t[${x} | 0]`, next: x => `s = t[${x} + 1]`, half: x => `s = t[${x} >> 1]`, rem: x => `s = t[${x} % 3]`,
+  min: x => `s = t[Math.min(${x}, 7)]`, max: x => `s = t[Math.max(${x}, 0)]`, abs: x => `s = t[Math.abs(${x})]`, neg: x => `s = t[9 - ${x}]`,
+  same: x => `s = ${x} === ${x} ? t[${x}] : -1`, other: x => `s = ${x} !== ${x} ? -1 : t[${x}]`, twin: x => `const w = a[k + 1]; s = ${x} === w ? t[${x}] : -2`,
+  twinLoose: x => `const w = a[k + 1]; s = ${x} == w ? t[w] : -2`, twinNot: x => `const w = a[k + 1]; s = ${x} !== w ? -2 : t[${x}]`,
+  told: x => `s = ${x} === undefined ? -5 : t[${x}]`, nullish: x => `s = t[${x} ?? 2]`, or: x => `s = t[${x} || 2]`, truthy: x => `s = ${x} ? t[${x}] : -1`,
+  held: x => `s = ${x} >= 0 ? t[${x}] : -1`, failed: x => `s = ${x} > 5 ? -1 : t[${x}]`, stored: x => `o[${x}] = 5; s = o[2] + o[0]`, summed: x => `let q = 0; q += ${x}; s = t[q]`,
+  count: x => `let q = ${x}, p = 0; while (q > 0) { if (p > 40) break; o[p] = p + 1; p++; q-- } s = p * 10 + o[2]`,
+  from: x => `let p = 0; for (let j = ${x}; j < 6; j++) { if (p > 40) break; o[p++] = j } s = p * 10 + o[0]`,
+  end: x => `let p = 0; for (let j = 0; j < ${x}; j++) { if (j > 40) break; o[p++] = j } s = p * 10 + o[1]`,
+}
+const elements = Object.entries({ constant: ['const v = a[k]', 'v'], changed: ['let v = 1; v = a[k]', 'v'], direct: ['', 'a[k]'] }).flatMap(([read, [decl, x]]) =>
+  Object.entries(keyed).flatMap(([use, stmt]) => ['Uint8Array', 'Int16Array'].map(type => ({
+    name: `${type}, ${read}, ${use}`, args: [[0], [1], [2], [3], [4], [9], [-1]],
+    src: `export const f = (k) => { const a = new ${type}([3, 2, 0, 5]), t = new Float64Array(300), o = new Float64Array(64); let s = 0; for (let i = 0; i < 300; i++) t[i] = i + 0.5; ${decl}; ${stmt(x)}; return s }`,
+  }))))
+// (six programs a module: the facts of the whole program that a longer one settles hide what a walk makes of one)
+test(sampled('missing read: a typed element as a key, a count and an identity'), () => {
+  population('missing element', elements, { configs: levels(0, 2, 'size', 'speed'), chunk: 6 })
+})

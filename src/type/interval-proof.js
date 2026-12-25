@@ -425,15 +425,19 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     if (typeof e === 'string') return closureWrites.has(e) ? assume?.(e) ?? null : coupledEnv.get(e)?.h ?? valueOf(e)
     if (!Array.isArray(e)) return null
     const [op, x, y] = e
-    // An element hull describes a present value only. Retaining it across
-    // a missing read would prove the next gather index valid after undefined
-    // had become zero (or NaN in arithmetic).
+    // An element read answers one of its elements' numbers, or misses. A typed array keeps nothing
+    // under a number that is no index of it (ECMA-262, TypedArrayGetElement): a miss there is
+    // undefined, which every number rule takes for NaN. An array may keep a property there.
     if (op === '[]' && e.length === 3 && typeof x === 'string') {
+      const held = visit(e) || !!present?.(e)
       // (a read another prover holds in bounds: its element hull, a word's)
-      if (!visit(e) && !present?.(e)) { const w = intExprRange(e); return w ? nrInts(w[0], w[1]) : null }
+      const w = held ? null : intExprRange(e)
+      if (w) return nrInts(w[0], w[1])
       // (a receiver no frame fact types: the summary's constructor, a plan's walk ahead of emission)
-      const r = ctx.func.localReps?.get(x)?.arrayElemRange
-      return r ? nrInts(r[0], r[1]) : elementNumbers(typedCtorRawOf(x) ?? view?.typedCtorOf?.(x))
+      const ctor = typedCtorRawOf(x) ?? view?.typedCtorOf?.(x), r = ctx.func.localReps?.get(x)?.arrayElemRange
+      const v = r ? nrInts(r[0], r[1]) : elementNumbers(ctor)
+      if (held || !v) return v
+      return ctor != null && view?.kindOfExpr(y) === NUMBER ? nrValue(v.lo, v.hi, v.int, v.nz, true, v.whole) : null
     }
     // `X.length` of a typed receiver with a known static length — the length-
     // identity atom: `const n = a.length` binds a singleton, `(a.length-1)>>1`
@@ -624,8 +628,9 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       op = NEGATED[op]
       if (!op) return null
     }
-    // A test of `<` and the like failing leaves a NaN; `!==` holding does.
-    const nan = v.nan && (negate && relational || op === '!==')
+    // A test of `<` and the like failing leaves a NaN; `!==` holding does, and `===` where both
+    // sides may be missing (`undefined === undefined`, which NaN is not).
+    const nan = v.nan && (negate && relational || op === '!==' || op === '===' && R.nan)
     // (an integer wherever finite past a finite bound is an integer on that side: an infinity is beyond it)
     const lo = op === '>' ? (v.whole ? Math.floor(R.lo) + 1 : R.lo) : op === '>=' || op === '===' ? (v.whole ? Math.ceil(R.lo) : R.lo) : -Infinity
     const hi = op === '<' ? (v.whole ? Math.ceil(R.hi) - 1 : R.hi) : op === '<=' || op === '===' ? (v.whole ? Math.floor(R.hi) : R.hi) : Infinity
@@ -1299,7 +1304,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       const head = down ? [last + move, A] : [A, last + move]
       return word && !inWord(head) ? null : { trips: Math.floor((range[1] - range[0]) / Math.abs(move)) + 1, range, head }
     }
-    if (!from || !to || from.nan || to.nan) return null
+    // (a counter that enters as NaN fails the test: no round)
+    if (!from || !to || to.nan) return null
     const trips = mostRounds((down ? from.hi - to.lo : to.hi - bias - from.lo) + 1 - short, to.hi - bias - short, body, step, name,
       { constInt, evRange: evWord, closureWrites, roundTest: test, down })
     return trips == null ? null : { trips, range: null, head: null }
