@@ -140,6 +140,7 @@ export const PASSES = [
   P('propagateConstants', 'func', 'propagateConstants', {
     after: [['forwardStores', 'the temporaries its forwarded loads read'], ['specializeLoops', 'each copy\'s own'], ['narrowInts', 'the constants of the integer registers']] }),
   P('settledTests', 'func', 'settledTests', { after: [['combineGuards', 'over the guards every pass above left'], ['specializeLoops', 'the same']] }),
+  P('joinWordPairs', 'func', 'intNarrow', { after: [['settledTests', 'the words as the passes above left them']], takes: 'effects', drops: 'irange unsigned mem' }),
   P('keepLocations', 'func', '+keepLocations', {
     after: [['vectorizeLaneLocal', 'the lifts read a loop\'s accesses as written'], ['specializeLoops', 'each copy keeps its own'], ['reuseLoads', 'a load an earlier one read is gone first']],
     takes: 'freshTypedGlobals shared', reads: 'mem', lost: 'mem', why: 'the loops as the loop passes leave them, the allocations they read still told apart' }),
