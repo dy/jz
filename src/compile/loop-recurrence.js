@@ -48,7 +48,7 @@ import { walkAst, some, isBlockBody, MUTATE_OPS, T, callNode } from '../ast.js'
 import { K, ANY, core, hasTag, isNullable, tagOf } from '../summary/kind.js'
 import { runsCode } from '../evaluation-effects.js'
 import { SOURCE_FULL, nodeSize } from '../growth.js'
-import { counterInit } from '../static.js'
+import { counterInit, typedValueLiteral } from '../static.js'
 import { coldLoops, copyLoop } from './plan/versions.js'
 
 const isArr = (n) => Array.isArray(n)   // wrap (not alias): the self-compile kernel rejects a builtin used as a first-class value
@@ -202,9 +202,11 @@ function tryCarry(stmt, cm, view) {
   if (typeof HI === 'string' && hz.mutated(HI)) return null
 
   // --- transform ---
-  const typed = tagOf(core(view.kindOfExpr(arr))) !== K.ARRAY
+  // (a typed array drops a store past its end: the carry runs where every store lands, which the array's own
+  // length tells of a literal bound, else a test of its length ahead of the loop)
+  const typed = tagOf(core(view.kindOfExpr(arr))) !== K.ARRAY, held = typed ? view.typedLenOf(arr) : null, far = typedValueLiteral(HI)
   let written = null
-  if (typed) { written = copyLoop(stmt, 'rw'); coldLoops(written) }
+  if (typed && !(held !== null && far !== null && (cmpOp === '<' ? far : far + 1) <= held)) { written = copyLoop(stmt, 'rw'); coldLoops(written) }
   const id = freshLoopId()
   const left = `${arr}${T}rec${id}`   // the array's carried cell (a declared name, not a temp: the narrowing passes type it)
   let named = stmts
@@ -221,7 +223,6 @@ function tryCarry(stmt, cm, view) {
   // Only on a non-empty range, so the seed's arr[LO-1] load matches the original, which reads
   // it only when it iterates; on an empty one the loop as written runs nothing.
   const runs = [cmpOp, cloneIR(LO), cloneIR(HI)], carried = [';', ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]], loop]
-  // (a typed array's: where every store lands)
   return [written ? ['if', ['&&', runs, [cmpOp === '<' ? '<=' : '<', cloneIR(HI), ['.', arr, 'length']]], carried, [';', written]] : ['if', runs, carried]]
 }
 
