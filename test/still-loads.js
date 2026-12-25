@@ -126,3 +126,18 @@ test('stillLoads: a ring\'s guarded reads answer what they read, with and withou
     for (const n of [0, 1, 3]) for (const m of [3, 7]) is(wasm(n, m), native(n, m), `${JSON.stringify(optimize)}: ${n} rows, mask ${m}`)
   }
 })
+
+// A read that moves takes the writes it reads ahead of it, each with the write its own value is a plain
+// copy of: the index of a checked read is one local set from another, and where that one stayed behind
+// the check asked of index 0, and the read past it answered what lies outside the array.
+test('stillLoads: a checked read the loop holds still tests the index it reads', () => {
+  const moved = one(['loop', '$L', ['local.set', '$q', g('$p')], ['local.set', '$i', g('$q')], ['local.set', '$s', ['f64.load', g('$i')]], ['br_if', '$L', ['i32.lt_s', g('$n'), k(1)]]])
+  is(moved.slice(7, 10), [['local.set', '$q', g('$p')], ['local.set', '$i', g('$q')], ['local.set', '$s', ['f64.load', g('$i')]]], 'each write before what reads it')
+  const bodies = ['c = o[i + j]; a = c << 5', 'c = o[i + j]; a = a + (c << 5) | 0', 'c = o[i]; a = (a ^ c) + 1 | 0', 'c = o[i - j]; a += c === undefined ? 3 : c']
+  const src = `const o = new Int16Array(16); for (let q = 0; q < 16; q++) o[q] = Math.imul(q + 3, 0x9e3779b1)\n${bodies.map((b, n) => `export const f${n} = (i, j) => { i = i | 0; j = j | 0; let a = 0, c = 0; for (let k = 0; k < 18; k++) { ${b} } return a }`).join('\n')}`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (let n = 0; n < bodies.length; n++) for (const x of [[0, 0], [3, 4], [15, 16], [100, 2], [-1, 0], [7, -9]]) is(got['f' + n](...x), want['f' + n](...x), `${optimize}: ${bodies[n]} at ${x}`)
+  }
+})

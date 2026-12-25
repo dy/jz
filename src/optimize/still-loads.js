@@ -94,7 +94,7 @@ function stillLoop(loop, fresh) {
   const noteReads = (e) => some(e, m => { if (m[0] === 'local.get' && typeof m[1] === 'string') read.add(m[1]); return false })
   const holdsLoad = (e) => some(e, m => isLoad(m[0]))
   const move = (w, parent, i) => {
-    need(w[2])
+    need(w)   // (its value may be another's local, or such a write, as it is)
     out.push(['local.set', w[1], w[2]])
     parent[i] = w[0] === 'local.tee' ? ['local.get', w[1]] : null
   }
