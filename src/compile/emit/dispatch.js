@@ -20,7 +20,7 @@ import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js
 import {
   keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, applyBindingWriteAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isPresentBigint, litVal, deferBigintBox, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readI64, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
-import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
+import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, isPresentString, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, takesRawBool, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined, builderCapacity } from '../../reps.js'
 import { constIntExpr, staticArrayElems, staticObjectProps, intExprRange } from '../../static.js'
 import { functionLength, isHostField } from '../../function.js'
@@ -566,8 +566,9 @@ export function tryConcatChain(a, b, selfAccum, bufTarget) {
     else leaves.push(n)
   }
   walk(a); walk(b)
-  // Self-accumulating head: fuse only the tail, and append it to the build after.
-  const headAccum = selfAccum && leaves[0] === a && typeof a === 'string' ? leaves.shift() : null
+  // Self-accumulating head: fuse only the tail, and append it to the build after. (One that is no string
+  // yet, a number the first text joins, is a leaf as any other: it is converted.)
+  const headAccum = selfAccum && isPresentString(a) ? leaves.shift() : null
   // (a word beside a string only where that string is one: a read that misses adds as a Number)
   const literal = (l) => Array.isArray(l) && l[0] === 'str'
   const word = (l) => typeof l === 'string' && ctx.func.locals?.get(l) === 'i32' && valTypeOf(l) === VAL.NUMBER

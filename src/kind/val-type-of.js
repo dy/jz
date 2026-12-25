@@ -506,6 +506,8 @@ export const stringMayMiss = (node) => {
   const k = kindInBounds(ctx, node, ctx.summary?.at(ctx.func.current)?.kindOfExpr(node))
   return k != null && (k & NULL_BITS) !== 0
 }
+/** Whether the node is a string that is there: read as one, it needs no conversion. */
+export const isPresentString = (node) => valTypeOf(node) === VAL.STRING && !stringMayMiss(node)
 
 VT['+'] = (args) => {
   const ta = valTypeOf(args[0]), tb = valTypeOf(args[1])

@@ -7,7 +7,7 @@
 import { ctx, inc, LAYOUT } from '../../ctx.js'
 import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, deferBigintBox, emitNum, f64rem, isGlobal, isLit, isPureIR, litVal, missToNaN, numberCarrierIR, readI64, storedElement, temp, tempI32, tempI64, toNumF64, toStrI64, typed, withTemp } from '../../ir.js'
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
-import { censusMaybeUndefined, censusMaybeUndefinedKind, isPresentNumber, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
+import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
 import { STRINGISH_KINDS, CONVERTING_KINDS } from '../../kind-traits.js'
 import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
@@ -483,17 +483,14 @@ export const arithmeticOps = {
     // whose ToString is `"undefined"`, not raw string bits. concatRaw below
     // reinterprets its operands' bits AS string pointers with zero coercion —
     // sound only when both sides are GENUINELY strings. Gated out of both the
-    // raw-concat fast path (no censusMaybeUndefined guard at all before this
-    // fix) and coercionFree's STRING arm just below (which otherwise treated
-    // the same unproven claim as "already a string, skip ToString") so a
+    // raw-concat fast path and coercionFree's STRING arm just below, so a
     // flagged operand always falls through to the explicit `strI64`/toStrI64
-    // coercion — that function's OWN existing censusMaybeUndefined guard
-    // already stringifies the sentinel correctly ("undefined", not garbage).
+    // coercion, which stringifies the sentinel ("undefined", not garbage).
     // An element or a character read where the index may pass the end is a
     // string only when it is there: past it the read is undefined, which adds
     // as NaN and concatenates as "undefined" (stringMayMiss).
-    const stringSafe = (vt, n) => vt === VAL.STRING && !censusMaybeUndefined(n) && !stringMayMiss(n)
-    if (stringSafe(vtA, a) && stringSafe(vtB, b)) {
+    const strA = isPresentString(a), strB = isPresentString(b)
+    if (strA && strB) {
       // Fused append-unit: `buf += s[i]` skips 1-char SSO construction + generic concat dispatch
       // when rhs is a string-index: the code unit flows from __char_at into the build's buffer.
       // (a local's build: a module's binding takes the append that reads it again)
@@ -535,15 +532,15 @@ export const arithmeticOps = {
       //   - both coercion-free  → concatRaw(ea, eb)
       //   - one unknown         → concatRaw(known, __to_str(unknown))
       //   - both unknown        → cat (unchanged; its runtime __to_str covers both)
-      // STRING arm reuses stringSafe (defined above) — a mayBeUndefined-flagged
-      // STRING claim is NOT coercion-free (see that comment); OBJECT/BOOL are
-      // unaffected (strOperand already applies real coercion for those, never
-      // a raw-bits passthrough, so no census claim to falsify there).
-      const coercionFree = (vt, n) => stringSafe(vt, n) || vt === VAL.OBJECT || vt === VAL.BOOL || STRINGISH_KINDS.has(vt)
-      const cfA = coercionFree(vtA, a), cfB = coercionFree(vtB, b)
+      // A mayBeUndefined-flagged STRING claim is NOT coercion-free (see that
+      // comment); OBJECT/BOOL are unaffected (strOperand already applies real
+      // coercion for those, never a raw-bits passthrough, so no census claim to
+      // falsify there).
+      const coercionFree = (vt, isStr) => isStr || vt === VAL.OBJECT || vt === VAL.BOOL || STRINGISH_KINDS.has(vt)
+      const cfA = coercionFree(vtA, strA), cfB = coercionFree(vtB, strB)
       const strI64 = (n) => typed(['f64.reinterpret_i64', toStrI64(n, emit(n))], 'f64')
       // (a build's append where the local read is the string itself, no conversion's result)
-      const join = selfAccum && stringSafe(vtA, a) ? ctx.abi.string.ops.append : ctx.abi.string.ops.concatRaw
+      const join = selfAccum && strA ? ctx.abi.string.ops.append : ctx.abi.string.ops.concatRaw
       if (cfA && cfB) return typed(join(strOperand(vtA, a), strOperand(vtB, b), ctx), 'f64')
       if (cfA) return typed(join(strOperand(vtA, a), strI64(b), ctx), 'f64')
       if (cfB) return typed(ctx.abi.string.ops.concatRaw(strI64(a), strOperand(vtB, b), ctx), 'f64')

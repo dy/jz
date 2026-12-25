@@ -62,6 +62,18 @@ test('string build: a parameter appended to leaves the argument as it was', () =
   agrees(src, [['pad', 'abc', 2], ['pad', 'abc', 9], ['pad', 'a longer string', 30], ['pad', '', 7], ...over(['joined', 'both'], [0, 1, 3, 20])])
 })
 
+// The head of a build is a string the binding holds: a number, a missing value, an array or a truth value joins as the text it
+// converts to, once, whatever arm or round its first append stands in.
+test('string build: a head that is no string yet', () => {
+  const bodies = ['if (n > 1) { s += n; s += "q" + n } return s', '{ s += n; s += "q" + n } return s', 's += n; s += "q" + n; return s', 'if (n > 1) { s = s + n; s += "q" + n } return s',
+    'if (n > 1) { s += 2; s += "q" } return s', 'if (n > 1) { s += n; s = s + ("q" + n) } return s', 'if (n > 1) { s += "q" + n } return s', 'if (n > 1) { s += n; s += "" + n } return s',
+    'for (let i = 0; i < n; i++) { s += i; s += "q" + i } return s', 'for (let i = 0; i < n; i++) { s += "q" + i } return s', 'while (n > 1) { s += n; s += "q" + n; n-- } return s',
+    'if (n > 1) { s += n; s += `q${n}` } return s', 'if (n > 1) { s += 1; s += n + "q" + n; s += 5 } return s', 'if (n > 1) { s++; s += "q" + n } return s', 'if (n > 1) { s = 7; s += "q" + n } return s']
+  const heads = ['0', "''", 'null', 'n', 'true', 'undefined', '[]']
+  const forms = heads.flatMap(head => bodies.map(body => `let s = ${head}; ${body}`))
+  agrees(forms.map((form, k) => `export let f${k} = (n) => { ${form} }`).join('\n'), over(forms.map((_, k) => `f${k}`), [0, 3, 2.5]))
+})
+
 // A module's binding is a build wherever a function appends to it. A callee that runs between an
 // append's read of the binding and its write, and keeps the binding, appends to it or replaces
 // it, leaves each value what the source says it is.
