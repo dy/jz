@@ -176,9 +176,10 @@ export function splitTwins(body, facts, reanalyze) {
     s.entry = outer.map(x => ['let', ['=', ren.get(x), x]])
   }
   // A twin name holds what its original held in that loop: it reads the
-  // original's program-summary kind.
+  // original's program-summary kind, and of a cached load's temp the load's own
+  // (the fast copy's is proven in bounds after, and its temp present).
   const view = ctx.summary?.at(ctx.func.current)
-  for (const s of splits) for (const [a, b] of s.ren) view?.alias(b, a, false)
+  for (const s of splits) for (const [a, b] of s.ren) view?.alias(b, view.heldExpr(a) ?? a, false)
   for (const s of splits) {
     s.parent[s.p] = ['if', s.G, s.L, ['{}', [';', ...s.entry, s.twin]]]
     s.stamped = []

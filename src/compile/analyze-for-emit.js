@@ -34,7 +34,7 @@ import { withBodyTypedFacts } from './flow-state.js'
 import { typedIdxProven, receiverMayBeAbsent } from '../type/loop-versioning.js'
 import { invalidateIntervalProof, bindingFlows, flowNumbers, WORD_VALUE, WHOLE_VALUE } from '../type/interval-proof.js'
 import { arraySliceViews } from './array-view.js'
-import { invalidateLocalsCache } from './analyze/body-facts.js'
+import { invalidateLocalsCache, invalidateRewrittenBody } from './analyze/body-facts.js'
 import { runsImplicitly } from '../evaluation-effects.js'
 import { frameNode } from '../function.js'
 import { viewsOn } from '../../module/schema.js'
@@ -329,7 +329,8 @@ export function analyzeFuncForEmit(func, programFacts) {
   // when globalTypedElem exists (the clone-elimination fix above) — see its own doc.
   // The pass mutates the body in place; a shared load binds a new local, so a
   // body-facts entry cached before it (a plan-time walk) no longer lists the
-  // body's locals: drop it (the seam doc above invalidateLocalsCache). A body
+  // body's locals, nor the census of its uses what a binding is given (a
+  // second read is a copy of the first's temp): drop them. A body
   // that may run an accessor an object holds keeps its loads: the accessor may
   // store the element (analyze/frame-effects.js runsAccessor; a closure has no
   // census of its own).
@@ -419,8 +420,10 @@ export function analyzeFuncForEmit(func, programFacts) {
       n => summary.shapesOfExpr(n[1])?.length === 1) : 0
   if ((loadsCached && (typedLoads || fieldRead)
       && cseLoads(body, loadStorage, cacheName, n => valTypeOf(n) === VAL.NUMBER, readonlyCall, userCode, fieldRead, fieldStore,
-        disjointArrays, summary?.objectsDisjoint) > 0) || hoistedFields > 0)
+        disjointArrays, summary?.objectsDisjoint) > 0) || hoistedFields > 0) {
+    invalidateRewrittenBody(body)
     invalidateLocalsCache(body)
+  }
 
   if (block) {
     seedLocalIntConsts(body)
