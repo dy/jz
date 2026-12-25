@@ -1459,8 +1459,11 @@ test('arena: a per-iteration rewind stays with the function whose loop proved it
     }
     return acc
   }`
-  const keep = `const kept = []
+  // (loops ahead of the retaining one number its labels on)
+  const keep = (ahead) => `const kept = []
   export function keep(n) {
+    let z = 0
+    ${'while (z > 9) z--\n'.repeat(ahead)}
     for (let b = 0; b < n; b++) {
       const blk = new Float64Array(4)
       blk[0] = b * 2
@@ -1470,13 +1473,17 @@ test('arena: a per-iteration rewind stays with the function whose loop proved it
     for (let b = 0; b < kept.length; b++) s += kept[b][0]
     return s
   }`
-  for (const src of [render + '\n' + keep, keep + '\n' + render]) {
-    const wat = compile(src, { optimize: REWOUND, wat: true })
-    const fn = name => funcWat(wat, name, name + '$exp')
-    // Both Number bounds gain guarded counter versions; pin a collision
-    // with an actually rewound loop, including complete labels.
-    const keptLabels = [...fn('keep').matchAll(/\(loop (\$[^\s()]+)/g)].map(m => m[1])
-    ok(rewoundLoops(fn('render')).some(label => keptLabels.includes(label)), 'a rewound and a retaining loop carry one label')
+  for (const order of [k => render + '\n' + k, k => k + '\n' + render]) {
+    // Labels are each function's own: the first program where a rewound loop and
+    // one of the retaining function's carry one label.
+    let src, fn
+    const collides = (ahead) => {
+      const wat = compile(src = order(keep(ahead)), { optimize: REWOUND, wat: true })
+      fn = name => funcWat(wat, name, name + '$exp')
+      const kept = [...fn('keep').matchAll(/\(loop (\$[^\s()]+)/g)].map(m => m[1])
+      return rewoundLoops(fn('render')).some(label => kept.includes(label))
+    }
+    ok([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].some(collides), 'a rewound and a retaining loop carry one label')
     ok(loopRestores(fn('render')) > 0, 'the render loop rewinds')
     is(loopRestores(fn('keep')), 0, 'the retaining loop does not')
     const inst = jz(src, { optimize: REWOUND })

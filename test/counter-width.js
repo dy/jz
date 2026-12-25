@@ -499,7 +499,7 @@ test('counter width: companion while cursors need progress on every continuing p
   } finally { ctx.scope.consts = consts; ctx.scope.constInts = constInts; ctx.scope.globalTypes = globals }
   is(trial(['if', 'mode', ['++', 'ip'], ['++', 'ip']]), { hit: true, hull: [0, 4] }, 'both arms make progress')
   is(trial(['if', 'mode', ['++', 'ip']]), { hit: false, hull: null }, 'one skipped step removes the finite trip budget')
-  is(trial(['++', 'ip'], 2147483647), { hit: false, hull: null }, 'final landing outside int32 rejects narrowing')
+  is(trial(['++', 'ip'], 2147483647), { hit: false, hull: [2147483647, 2147483651] }, 'a landing outside int32 is told as it is: no word holds that hull')
   is(trial(['++', 'ip'], -0), { hit: false, hull: null }, 'initial negative zero remains observable')
   is(trial(['++', 'ip'], 0, 4, ['if', 'mode', ['continue']]), { hit: false, hull: null }, 'continue cannot hide unbounded companion advances')
 })
@@ -527,6 +527,24 @@ test('counter width: bounded companion while cursors preserve outputs and final 
     while (ip < 6) { tail++; ip++ }
     return [out.join(), ip, op, tail]
   }`, [[0], [0], [1], [0]])
+})
+
+// The hull of the walk above is told whole, past the word's end too: the word is the choice of what stores the
+// name, a word where every value it takes is one, the landing its last step leaves it at among them.
+test('counter width: a cursor is a word where its landing is one', () => {
+  if (onKernel()) return
+  const type = (start, level) => findFunc(parse(`export function f(mode) {
+    const a = new Uint8Array([3, 5, 7, 11]), out = new Uint8Array(4)
+    let ip = 0, op = ${start}
+    while (ip < 4) {
+      out[op++] = a[ip]
+      if (mode) ip++; else ip++
+    }
+    return [out.join(), ip, op]
+  }`, { level, watr: false, coalesceLocals: false, sourceInline: false }), '$f').find(n => n[0] === 'local' && n[1].startsWith('$op'))[2]
+  // (four rounds: 2147483643 + 4 is the word's last, 2147483644 + 4 one past it)
+  for (const level of [0, 2, 'speed']) for (const [start, want] of [['0', 'i32'], ['2147483643', 'i32'], ['2147483644', 'f64'], ['2147483647', 'f64'], ['-0', 'f64'], ['0.5', 'f64']])
+    is(type(start, level), want, `op from ${start} at ${level}`)
 })
 
 test('counter width: loop budgets cannot hide writes through module bindings', () => {

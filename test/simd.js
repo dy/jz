@@ -3024,9 +3024,10 @@ for (let i = 0; i < N; i++) { ia[i] = (i * 2654435761) | 0; wa[i] = (i * 2654435
     ['whole words, the accumulator on the right', `let s = 7; ${LOOP} s = ia[i] + s; return s`, true],
     ['unsigned words', `let s = 0; ${LOOP} s += wa[i]; return s`, true],
     ['whole words, the cell before the counter', `let s = 0; for (let i = 1; i < N; i++) s += ia[i - 1]; return s`, true],
-    ['shorts by a while', `let s = 0; ${WHILE('sa')}`, true],
-    ['signed bytes by a while', `let s = 0; ${WHILE('ba')}`, true],
-    ['bytes by a while', `let s = 0; ${WHILE('ua')}`, true],
+    // (from 0 the count holds a narrow element's sum a word, and its lanes are the word's)
+    ['shorts by a while', `let s = 2147483647; ${WHILE('sa')}`, true],
+    ['signed bytes by a while', `let s = 2147483647; ${WHILE('ba')}`, true],
+    ['bytes by a while', `let s = 2147483647; ${WHILE('ua')}`, true],
     ['from a fraction', `let s = 0.5; ${LOOP} s += ia[i]; return s`, null],
     ['from a NaN', `let s = NaN; ${LOOP} s += ia[i]; return s`, null],
     // (each add of 1 to 2^53 rounds back to it; their sum added once would not)
