@@ -101,6 +101,28 @@ export const entry = (k) => { const o = { ...mk(k) }; return JSON.stringify([o, 
   ['a clone is deep', `export const entry = () => { const o = { a: 1, get g() { return { deep: [1, 2] } } }; const c = structuredClone(o); c.g.deep.push(3); return JSON.stringify([c, o.g]) }`],
 ]))
 
+// A literal asked for its keys, its kind or its truth alone is never built, and its values are evaluated all the same: a getter
+// it reads or spreads, a conversion, a step.
+test('a literal asked for its keys alone evaluates its values', () => {
+  const literals = ['{ ...o }', '{ a: o.x }', '{ a: p.w, b: 1 }', '{ a: +q }', '{ a: q + 1 }', '{ a: `${q}` }', '{ a: c++ }', '{ a: 1, ...o }', '{ ...{ b: o.x } }',
+    '{ a: { b: { c: o.x } } }', "{ a: o['x'] }", '{ a: arr[q] }', '{ a: o.x ? 1 : 2 }', '{ a: n > 100 && o.x }', '{ ...(n > 1 ? o : {}) }', '{ a: [q, o.x] }']
+  const uses = [l => `Object.keys(${l}).length`, l => `Object.getOwnPropertyNames(${l}).length`, l => `(() => { let k = 0; for (const z in ${l}) k++; return k })()`,
+    l => `((${l}).hasOwnProperty('a') ? 1 : 0)`, l => `(Object.hasOwn(${l}, 'a') ? 1 : 0)`, l => `('a' in ${l} ? 1 : 0)`, l => `Object.values(${l}).length`,
+    l => `Object.entries(${l}).length`, l => `Object.prototype.toString.call(${l}).length`, l => `(typeof ${l} === 'object' ? 1 : 0)`, l => `(${l} ? 1 : 0)`,
+    l => `(!${l} ? 1 : 0)`, l => `(void ${l} === undefined ? 1 : 0)`, l => `(${l}, 7)`, l => `(${l} === null ? 1 : 0)`, l => `(Array.isArray(${l}) ? 1 : 0)`,
+    l => `(${l} instanceof P ? 1 : 0)`, l => `[${l}].length`, l => `(${l} ?? 1, 3)`]
+  const forms = uses.flatMap(use => literals.map(use))
+  const src = `let c = 0
+class P { constructor(v) { this.v = v } get w() { c += 10; return this.v } }
+const o = { get x() { c++; return 5 } }, q = { valueOf() { c += 3; return 2 }, toString() { c += 100; return 'k' } }, p = new P(4), arr = [1, 2]
+${forms.map((e, k) => `export let f${k} = (n) => { c = 0; const k = ${e}; return k * 1000 + c }`).join('\n')}`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const wasm = jz(src, { optimize }).exports
+    forms.forEach((e, k) => { if (wasm[`f${k}`](3) !== js[`f${k}`](3)) is(wasm[`f${k}`](3), js[`f${k}`](3), `${e} at ${optimize}`) })
+  }
+})
+
 test('literal accessors: Object.assign stores through a setter and reads a getter once', () => agree([
   // the setter was replaced by data, or a data slot stored beside it
   ['a literal target', `export const entry = () => { let log = 0; const r = Object.assign({ set x(v) { log = v } }, { x: 5 }); return JSON.stringify([log, Object.keys(r), String(r.x)]) }`],

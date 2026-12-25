@@ -35,6 +35,21 @@ test('number or missing: the sum agrees with the host', () => {
   }
 })
 
+// `Object.is` compares what its operands hold (ECMA-262 7.2.10 SameValue): a missing value is undefined, or null, and no NaN.
+test('number or missing: Object.is tells a missing value from a NaN', () => {
+  const values = ['xs[n]', 'xs[1]', 'xs[9]', 'ta[1]', 'ta[9]', 'm.get("z")', 'm.get("b")', 'NaN', '-0', 'n * 0', 'undefined', 'null', 'o.b', 'd.z', 'find(5)', 'xs.at(9)', '(n > 2 ? undefined : 1)', '(n > 2 ? null : NaN)']
+  const pairs = values.flatMap(a => values.map(b => `${a}, ${b}`))
+  const src = `const xs = [1, NaN, -0, 0], ta = new Float64Array([1, NaN, -0, 0]), m = new Map([['a', 1], ['b', NaN]]), o = { a: 1, b: NaN }, d = {}
+d.a = 1; d['b' + xs.length] = NaN
+const find = (n) => { for (const x of xs) if (Object.is(x, n)) return x }
+${pairs.map((p, k) => `export let f${k} = (n) => Object.is(${p}) ? 1 : 0`).join('\n')}`
+  const js = oracle(src)
+  for (const optimize of levels(0, 1, 2, 'size', 'speed')) {
+    const wasm = jz(src, { optimize }).exports
+    pairs.forEach((p, k) => { for (const n of [1, 3, 9]) if (wasm[`f${k}`](n) !== js[`f${k}`](n)) ok(false, `Object.is(${p}) for ${n} at ${optimize}: ${wasm[`f${k}`](n)}`) })
+  }
+})
+
 test('number or missing: no string test and no generic sum', () => {
   if (belowOpt(2)) return
   // The helpers hold both for the programs that need them; the program's own functions hold neither.
