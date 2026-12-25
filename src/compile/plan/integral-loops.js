@@ -353,6 +353,17 @@ const writesIn = (node) => {
   return out
 }
 const NO_WRITES = []
+/** The writes in `root` that run ahead of `loop` in it: none of another arm of a choice around it, or of what stands after. */
+const writesAhead = (root, loop) => {
+  const ahead = [';'], walk = (n) => {
+    if (n === loop) return true
+    if (!Array.isArray(n) || !some(n, m => m === loop)) { ahead.push(n); return false }
+    const arms = n[0] === 'if' || n[0] === '?:' ? n.slice(1).filter((c, i) => i === 0 || c === loop || some(c, m => m === loop)) : n.slice(1)
+    return arms.some(walk)
+  }
+  walk(root)
+  return writesIn(ahead)
+}
 
 const COUNTS = new Set(['++', '--', '+1', '-1'])
 /** The literal `name` is stepped up by in `n` (`c++`, `c += k`, `c = c + k`, k ≥ 0), or null. */
@@ -804,7 +815,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
   const ctorOf = (e) => (view?.typedPayloadCtorOfExpr(unrenamed(e)) ?? '').replace(/^new\./, '')
   const intArray = (e) => typeof e === 'string' && INT_ELEMENTS.test(ctorOf(e))
   const origins = viewThrough(view, unrenamed), kindOfExpr = origins.kindOfExpr, kindOf = (n) => view?.kindOf(unrenamed(n)) ?? 0
-  let bodyWrites = null   // the body's writes, indexed once; a copy adds its own
+  let bodyWrites = null   // the body's writes, indexed once; a copy adds its own, a closure's is of a value and at a time unknown
+  const allWrites = () => { const out = writesIn(body); for (const n of closureAssigned) out.set(n, [...out.get(n) ?? NO_WRITES, null]); return out }
   let bare = null         // the names the body declares with no value
   const declaredBare = () => { const out = new Set(); walkAst(body, { enter: (n) => { if (n[0] === 'let') for (let i = 1; i < n.length; i++) if (typeof n[i] === 'string') out.add(n[i]) } }); return out }
   // the names a step or a compound assignment moves other than to a word (`n++`, `s += k`; not
@@ -984,13 +996,18 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       for (let k = idx + 1; k < parent.length; k++) if (refsName(parent[k], n, REFS_THROUGH_ARROWS)) return true
       return false
     }
+    // The writes the loop may find in a name: its own and, of a name declared anew each time the loop is met, those
+    // that ran ahead of it (the other arm of a version writes what this one does, and hands it nothing).
+    let ahead = null
+    const reachingWrites = (n) => enclosing && !carried.has(n) || closureAssigned.has(n) ? bodyWrites.get(n) ?? NO_WRITES
+      : [...(ahead ??= writesAhead(enclosing ? enclosing[enclosing[0] === 'for' ? 4 : enclosing[0] === 'while' ? 2 : 1] : body, loop)).get(n) ?? NO_WRITES, ...loopWrites.get(n) ?? NO_WRITES]
     // a jump to a label outside (`continue out`) leaves the copy past what it writes back
     if (some(loop, n => n[0] === '=>' || n[0] === 'label' || n[0] === 'yield' || n[0] === 'await' ||
       ((n[0] === 'break' || n[0] === 'continue') && typeof n[1] === 'string'))) continue
     const inner = new Set()
     collectBindings(loop, inner)
     const loopWrites = writesIn(loop)
-    bodyWrites ??= writesIn(body)
+    bodyWrites ??= allWrites()
     // A value visibly a fraction for most of its domain (`lpy / adx`, `0.5`,
     // `math.sqrt(d)`, a sum, difference, product or arm with one in it), or a
     // name any write of which is: the guard holds no such name to an int32,
@@ -2363,7 +2380,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         seen.add(e)
         // (a name declared with no value holds undefined until a write of it runs: no int32 where a read may come first)
         if ((bare ??= declaredBare()).has(e) && !isNumberKind(e)) return false
-        const values = bodyWrites.get(e) ?? NO_WRITES, inLoop = loopWrites.get(e) ?? NO_WRITES
+        const values = reachingWrites(e), inLoop = loopWrites.get(e) ?? NO_WRITES
         return values.length > 0 && values.every(v => v !== null && int32Valued(v, ps, seen, !inLoop.includes(v)))
       }
       if (!Array.isArray(e)) return false
@@ -2641,7 +2658,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // the copy writes: it keeps its binding, whose carrier is the
     // representation plan's, which names no copy (a field the plan scalarized
     // has no kind of its own to name one by).
-    bodyWrites ??= writesIn(body)
+    bodyWrites ??= allWrites()
     const bigintKind = (k) => tagOf(core(k)) === K.BIGINT
     const holdsBigint = (n) => bigintKind(kindOf(n)) || (bodyWrites.get(n) ?? NO_WRITES).some(v => v != null && bigintKind(kindOfExpr(v)))
     const written = [...locals].filter(n => loopWrites.has(n) && !inner.has(n) && !captured.has(n) && !ctx.funcs.names.has(n) && mayBeNumber(n) && !holdsBigint(n) && !already(n) && !boxed(n))

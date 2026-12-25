@@ -25,6 +25,7 @@ test('integral loops: rejected Number ranges stay scoped to unchanged private bi
   is(get(range[2]),undefined,'a comparison alone supplies no Number predicate')
   is(get(['&&',type,['>=','n',[null,0]]]),undefined,'one-sided tests stay conservative')
   is(get(['&&',type,['&&',['>=','n',[null,-Infinity]],['<=','n',[null,8]]]]),undefined,'infinite bounds stay conservative')
+  compileInProcess('export const f = () => 0')   // (the tables of a compile: a call's name is looked up in them)
   const prior = ctx.func, summary = ctx.summary
   try {
     ctx.summary = null
@@ -1719,6 +1720,45 @@ const wordSums = (src, fn = 'f') => {
   return n
 }
 
+test('integral loops: a row as long as the program is told enters its loop under the tests a row of a known length does', () => {
+  // The carried cell runs where the bound lies within the row, the loop as written beside it where not
+  // (loop-recurrence.js), and writes `diag` as the carried one does. Neither arm hands the other a value, and
+  // each round of the loop around declares the name anew: `diag` enters as the int32 `prev[0]` left in it.
+  const src = `export const f = (n, m, seed) => {
+      const prev = new Int32Array(m), a = new Uint8Array(n), b = new Uint8Array(n)
+      let s = seed | 0
+      for (let i = 0; i < n; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; a[i] = s & 3; b[i] = (s >> 3) & 3 }
+      for (let j = 0; j <= n; j++) prev[j] = seed === 9 && j % 5 === 0 ? 2147483647 : j
+      for (let i = 1; i <= n; i++) {
+        let diag = prev[0]
+        prev[0] = i
+        const ai = a[i - 1]
+        for (let j = 1; j <= n; j++) {
+          const up = prev[j]
+          const sub = diag + (ai === b[j - 1] ? 0 : 1)
+          let m = up + 1
+          const ins = prev[j - 1] + 1
+          if (ins < m) m = ins
+          if (sub < m) m = sub
+          diag = up
+          prev[j] = m
+        }
+      }
+      let h = 0
+      for (let j = 0; j < m; j++) h = Math.imul(h ^ prev[j], 16777619)
+      return h
+    }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'speed')) {
+    const got = jz(src, { optimize }).exports
+    // (the row a cell past the bound, at it and short of it)
+    for (const n of [0, 1, 2, 17, 40]) for (const m of [n + 1, n + 3, n, n >> 1]) for (const seed of [1, 7, 9]) is(got.f(n, m, seed), js.f(n, m, seed), `${n} cells in a row of ${m}, seed ${seed} at ${optimize}`)
+  }
+  if (belowOpt(2)) return
+  const { round, entry } = sumTests(src)
+  is({ round, entry: entry.filter(s => !/^[nm] /.test(s)) }, { round: ['up > 2147483645', 'up > 2147483645'], entry: ['diag <= 2147483646', 'prev.rec <= 2147483646'] }, 'what the copy tests, past the word tests of `n` and `m`')
+})
+
 test('integral loops: a name a round hands the next is tested where the loop is entered, where every round leaves it within its seed', () => {
   // A sum reads a name the round before wrote (`d + 1` after `d = up`). The copy tested the name each
   // round. Where the sum takes it within ends every round leaves it in, by the end of the body and by
@@ -1727,7 +1767,7 @@ test('integral loops: a name a round hands the next is tested where the loop is 
   // (2147483647 and -2147483648, ECMA-262 Number::add: a sum of int32s past the word is a Number, no
   // wrap), at every level; `plan` is what the copy tests at 'speed', a round and at entry.
   const head = `const N = 24
-    const x = new Int32Array(N), out = new Float64Array(N), y8 = new Uint8Array(4)
+    const x = new Int32Array(N), out = new Float64Array(N), y8 = new Uint8Array(4), kept = [null]
     const fill = (mode) => { for (let i = 0; i < N; i++) { out[i] = 0; x[i] = mode === 0 ? i * 7 - 40 : mode === 1 ? (i % 5 === 3 ? 2147483647 : i) : mode === 2 ? (i % 4 === 1 ? 2147483646 : i) : mode === 3 ? (i % 6 === 2 ? -2147483648 : -i) : mode === 4 ? (i % 3 === 0 ? -2147483647 : 2147483645) : mode === 5 ? 2147483647 - (i % 3) : mode === 6 ? -2147483648 + (i % 3) : 2147483644 - (i % 5) } }
     const sum = () => { let h = 0; for (let i = 0; i < N; i++) h = h * 31 + out[i]; return h }`
   const TOP = 2147483647, LOW = -2147483648
@@ -1821,6 +1861,10 @@ test('integral loops: a name a round hands the next is tested where the loop is 
     'given a fraction by a closure': [`let d = x[0]
       const half = () => { d = 0.5 }
       for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v & 255; if (i === 5) half() }
+      return sum() + d`, null],
+    'given a fraction by a closure an array holds': [`let d = x[0]
+      kept[0] = () => { d = 0.5 }
+      for (let i = 1; i < N; i++) { const v = x[i]; const y = d + 1; out[i] = y; d = v & 255; if (i === 5) kept[0]() }
       return sum() + d`, null],
   }
   for (const [name, [body, plan, words]] of Object.entries(SHAPES)) {
