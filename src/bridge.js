@@ -9,7 +9,7 @@
  */
 
 import { ctx, emitter, registerName } from './ctx.js'
-import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, applyBigintRepresentationAction, bigintEraseErr, bigintStrict, carrierF64, carrierF64Narrow, numberCarrierIR, temp, tempI32, toNumF64, isUndef, flatSlotRaw, isPlanRawBigint, readI64, readI64MayUnbox } from './ir.js'
+import { callWithArgs, typed, block64, undefExpr, asF64, asI32, asI32Sat, asI64, applyBigintRepresentationAction, bigintEraseErr, bigintStrict, carrierF64, carrierF64Narrow, numberCarrierIR, temp, tempI32, toNumF64, isUndef, flatSlotNumber, flatSlotRaw, isPlanRawBigint, readI64, readI64MayUnbox } from './ir.js'
 import { isUndefinedLiteral } from './ast.js'
 import { REP_EDGE_BOX, REP_EDGE_REJECT, representationStorageWriteAction } from './compile/representation-plan.js'
 import { hasAmbiguousBoolMerge, valTypeOf } from './kind.js'
@@ -74,11 +74,14 @@ export const storedValueNarrow = (node) => hasAmbiguousBoolMerge(node) ? emitIde
 // A write of a flat (SRoA) slot `name.key` takes the slot's own carrier
 // (ir/bigint.js flatSlotRaw): a raw slot the payload, unboxed where the
 // source is tagged; a tagged slot a BigInt boxed, as every ordinary storage
-// slot does, and anything else as the narrow slot takes it.
+// slot does, and anything else as the narrow slot takes it: a Number as it comes
+// where every read is a Number's, else with the one NaN (ir/sentinels.js).
 export const flatStoredValue = (name, key, node) => {
   if (flatSlotRaw(name, key))
     return readI64MayUnbox(node) ? typed(['f64.reinterpret_i64', readI64(node, emit(node))], 'f64') : storedValueNarrow(node)
-  return valTypeOf(node) === VAL.BIGINT || isPlanRawBigint(node) ? storedValue(node) : storedValueNarrow(node)
+  if (valTypeOf(node) === VAL.BIGINT || isPlanRawBigint(node)) return storedValue(node)
+  const value = storedValueNarrow(node)
+  return flatSlotNumber(name, key) ? value : asF64(numberCarrierIR(node, value))
 }
 
 // Schema storage owns the host decoder's raw-carrier evidence as well as boxing.

@@ -719,7 +719,7 @@ export const multiCall = (init) => {
 
 // Flat-object (SRoA) classification of one binding, run inside
 // scanObjectArrayFacts' single scanBindingUses(body) loop. Returns the
-// `{names, values, written, selfPreserving, writes}` entry, or null when `name`
+// `{array, names, values, written, selfPreserving, writes}` entry, or null when `name`
 // doesn't dissolve.
 function flatObjectCandidate(name, s, body) {
   if (s[BINDING_USE_DECLS] !== 1 || !Array.isArray(s[BINDING_USE_INIT])) return null
@@ -796,7 +796,7 @@ function flatObjectCandidate(name, s, body) {
   for (const k of schema)
     if (!names.includes(k)) { names.push(k); values.push(undefined) }
   const facts = written.size ? writtenSlotFacts(body, name, written) : null
-  return { names, values, written, selfPreserving: facts && facts.selfPreserving, writes: facts && facts.writes }
+  return { array: isArr, names, values, written, selfPreserving: facts && facts.selfPreserving, writes: facts && facts.writes }
 }
 
 /**

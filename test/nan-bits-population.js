@@ -147,9 +147,33 @@ export const sw = () => { let n = 0; for (let i = 0; i < N; i++) { switch (f[i])
 export const outOf = () => { let s = ''; for (let i = N - 2; i < N + 60; i += 29) s += show(f[i]) + (f[i] === undefined ? 'U' : 'D'); return s }
 `
 
+// ---- a slot kept in locals: an object, an array and a call's several results nothing else holds, their
+// slots read as more kinds than a number (a store there takes the NaN the slot's other readers know)
+const slots = (tags) => `${tags}
+const both = (i) => [f[i], i]
+const named = (i) => ({ v: f[i], k: i })
+export const typed = () => { let c = 0; for (let i = 0; i < N; i++) { const o = { v: f[i], k: i }; if (typeof o.v !== 'number') c += o.k + 1 } return c }
+export const undef = () => { let c = 0; for (let i = 0; i < N; i++) { const o = { v: f[i], k: i }; if (o.v === undefined) c += o.k + 1 } return c }
+export const nullish = () => { let c = 0; for (let i = 0; i < N; i++) { const o = { v: f[i], k: i }; if (o.v == null) c += o.k + 1 } return c }
+export const text = () => { let s = ''; for (let i = 0; i < N; i++) { const o = { v: f[i], k: i }; s += o.v + ',' } return s }
+export const written = () => { let c = 0; const o = { v: 0, k: 0 }; for (let i = 0; i < N; i++) { o.v = f[i]; if (typeof o.v !== 'number' || o.v == null) c += i + 1 } return c }
+export const stepped = () => { let c = 0; for (let i = 0; i < N; i++) { const o = { v: 0, k: i }; o.v += f[i]; if (typeof o.v !== 'number' || o.v == null) c += o.k + 1 } return c }
+const either = (n) => { let c = 0; for (let i = 0; i < N; i++) { const o = { v: n, k: i }; if (i & 1) o.v = f[i]; if (typeof o.v !== 'number') c += o.k + 1 } return c }
+export const eithers = () => either(1) + ' ' + either('k') + ' ' + either()
+export const cell = () => { let c = 0; for (let i = 0; i < N; i++) { const p = [f[i], i]; if (typeof p[0] !== 'number' || p[0] == null) c += p[1] + 1 } return c }
+export const cellWritten = () => { let c = 0; const p = [0, 1]; for (let i = 0; i < N; i++) { p[0] = f[i]; if (typeof p[0] !== 'number' || p[0] == null) c += i + p[1] } return c }
+export const results = () => { let c = 0; for (let i = 0; i < N; i++) { const p = both(i); if (typeof p[0] !== 'number' || p[0] == null) c += p[1] + 1 } return c }
+export const taken = () => { let c = 0; for (let i = 0; i < N; i++) { const [v, k] = both(i); if (typeof v !== 'number' || v == null) c += k + 1 } return c }
+export const record = () => { let c = 0; for (let i = 0; i < N; i++) { const o = named(i); if (typeof o.v !== 'number' || o.v == null) c += o.k + 1 } return c }
+export const outside = () => { const o = { v: f[2], k: 1 }; return o.v }
+export const outsideCell = () => { const p = [f[3], 1]; return typeof p[0] === 'number' ? p[0] : 'box' }
+`
+
 test(sampled('nan bits population: a NaN of any bits out of a float array is the one NaN, against Node'), () => modules('nan bits', [
   { name: "a Float64Array's NaNs of every payload, counted", src: every('Float64Array') + counted },
   { name: "a Float32Array's NaNs of every payload, counted", src: every('Float32Array') + counted },
   { name: "a Float64Array's NaN a tag, through the emitters", src: tags64 + emitted },
   { name: "a Float32Array's NaN a tag, through the emitters", src: tags32 + emitted },
+  { name: "a Float64Array's NaN a tag, in slots kept in locals", src: slots(tags64) },
+  { name: "a Float32Array's NaN a tag, in slots kept in locals", src: slots(tags32) },
 ], { configs: LEVELS }))
