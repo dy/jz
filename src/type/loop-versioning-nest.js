@@ -451,17 +451,17 @@ export function versionableTypedNest(init, cond, step, body, locals, entry = nul
       return read.every(stableFor(c))
     })
   }
+  // An access a loop of the nest bounds by its counter's extents takes no hull of the loops around
+  // it. The hull is the range walk's bound of the same names, a static one, and a guard asking for
+  // it fails where the values at hand are far inside it, the whole nest then checked: an
+  // autocorrelation's window `n >> 6` long has the hull 2^25, an FFT's twiddle, stepped `n / len` over
+  // `len >> 1` rounds, the product of the most of each. The loop inside asks the exact end, where the
+  // nest begins if its level lifts, at its own entry if not.
+  const exact = new Set()
+  for (const L of levels) if (!L.top && !L.rangeOnly) for (const c of L.cands) if (!c.presence && c.range == null) exact.add(idxKey(c.recv, c.idx))
+  if (exact.size) for (const L of levels) L.cands = L.cands.filter(c => c.range == null || !exact.has(idxKey(c.recv, c.idx)))
   // (a level entering where the guard cannot read, or whose accesses it cannot bound, lifts as its hull where it has one)
-  const keepPre = levels.map(L => keepLevel(L) ? L : L.hullAlt != null && keepLevel(L.hullAlt) ? L.hullAlt : null).filter(L => L != null)
-  // An access a lifted level bounds by its counter's extents, which the guard reads where the nest
-  // begins, takes no hull of the top's: the hull is the range walk's bound of the same names, a
-  // static one, and the guard asking for it fails where the values at hand are far inside it (an
-  // autocorrelation's window `n >> 6` long has the hull 2^25).
-  const topL = keepPre.find(L => L.top)
-  const lifted = new Set()
-  for (const L of keepPre) if (!L.top && !L.rangeOnly) for (const c of L.cands) if (!c.presence && c.range == null) lifted.add(idxKey(c.as ?? c.recv, c.idx))
-  if (topL && lifted.size) topL.cands = topL.cands.filter(c => c.range == null || !lifted.has(idxKey(c.recv, c.idx)))
-  const keep = topL && !topL.cands.length ? keepPre.filter(L => L !== topL) : keepPre
+  const keep = levels.map(L => keepLevel(L) ? L : L.hullAlt != null && keepLevel(L.hullAlt) ? L.hullAlt : null).filter(L => L != null)
   if (!keep.length) return null
   for (const L of keep) if (excludedExtent(L, locals)) { keep.checkedOnly = true; return keep }
   // FLAT-CURSOR inductions: `j++` exactly once in the whole nest (the universal

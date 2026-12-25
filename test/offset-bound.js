@@ -320,6 +320,37 @@ test('offset bound: a nest whose window moves with its outer counter takes its f
   }
 })
 
+// An access the inner loop bounds by its own counter takes no static hull of the loops around it. A transform's
+// twiddle, stepped `N / len` over `len >> 1` rounds, ends at `N / 2 - step` in every stage; the range walk cannot tell
+// that the two move against each other, and bounds it by the most of each, their product. The nest's guard asked the
+// table for that many elements, failed for every table there is, and ran each stage checked.
+const stages = `const N = 256
+export let fft = (re, im, wr, wi) => {
+  for (let len = 2; len <= N; len <<= 1) {
+    const half = len >> 1, step = (N / len) | 0
+    for (let i = 0; i < N; i += len) {
+      for (let j = 0, k = 0; j < half; j++, k += step) {
+        const a = i + j, b = a + half
+        const tr = wr[k] * re[b] - wi[k] * im[b], ti = wr[k] * im[b] + wi[k] * re[b]
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] = re[a] + tr; im[a] = im[a] + ti
+      }
+    }
+  }
+  let h = 0
+  for (let i = 0; i < N; i++) h += re[i] * (i + 1) - im[i]
+  return h }`
+
+test('offset bound: a transform\'s stages take their fast arm over tables of the length they read', () => {
+  if (belowOpt(2)) return
+  const mk = (n, k) => Float64Array.from({ length: n }, (_, i) => ((i * k) % 101) / 8 - 6.3), host = oracle(stages)
+  const args = (tw) => [mk(256, 37), mk(256, 11), mk(tw, 7), mk(tw, 5)]
+  for (const level of [2, 'speed']) {
+    ok(Object.is(run(stages, { optimize: { level, checkedTrap: true } }).fft(...args(128)), host.fft(...args(128))), `at ${level}, every stage`)
+    // (a table a cell short: a stage reads past it, and answers NaN as the host does)
+    for (const tw of [128, 127, 64, 0]) ok(Object.is(run(stages, { optimize: level }).fft(...args(tw)), host.fft(...args(tw))), `at ${level}, a table of ${tw}`)
+  }
+})
+
 // An index that sums its counter with any count of names the loop does not write (`x[p - (q + i) + r]`, the
 // second run of a ring's taps once its start is taken out of the counter) is one sum to the guard
 // (type/loop-versioning.js affineIdxOfIV): each name read once at entry, the sum held to the array at the
