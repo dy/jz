@@ -842,6 +842,10 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       else if (a !== b) env.set(k2, nrJoin(a, b))
     }
   }
+  const sameState = (a, b) => a.size === b.size && [...a].every(([k2, v2]) => nrEqual(b.get(k2), v2))
+  // The loops inside the one being walked: each with the state its last silent visit entered it in, the invariant it
+  // settled on there, and the loops inside it. The recorded pass that meets one again in that state starts from there.
+  let settled = new Map()
   // LOOP FIXPOINT over the loop HEAD, the state where the condition is
   // evaluated: entry ∪ back edges (2-round widening). Each pass restores a
   // head state, re-applies the body-independent theorems (`seedFn`: wrap
@@ -855,7 +859,7 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
   // escapes it widens to unknown; the FINAL pass walks the stable head with
   // proof recording ON. The exit is the head invariant where the condition
   // failed, ∪ the break states.
-  const loopFixpoint = (seedFn, walkFn, condNode, exitBodyEnd = false, tighten = null) => {
+  const loopFixpoint = (node, seedFn, walkFn, condNode, exitBodyEnd = false, tighten = null) => {
     // Refines by the test and reports whether the body can run from here.
     const applyCond = () => {
       if (condNode == null) return true
@@ -867,10 +871,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // every pass walks under the loop's own target; the jumps out of the loop are
     // the last pass's alone, the one that starts from the invariant
     const held = targets.map(t => [t.breaks.length, t.continues.length])
+    let inner = new Map()
     const walkPass = () => {
       targets.forEach((t, k) => { t.breaks.length = held[k][0]; t.continues.length = held[k][1] })
-      const loop = openTarget(null)
+      const loop = openTarget(null), around = settled
+      settled = inner
       walkFn(applyCond, loop); targets.pop()
+      settled = around
       return loop
     }
     // A walk from a head state, recording off, leaves what it left the last
@@ -879,14 +886,40 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     // did reads its end instead.
     let last = null
     const walkFrom = (m) => {
-      if (last && last.from.size === m.size && [...m].every(([k2, v2]) => nrEqual(last.from.get(k2), v2))) return restore(last.end)
-      restore(m); seedFn(); walkPass()
-      last = { from: new Map(m), end: new Map(env) }
+      if (last && sameState(m, last.from)) { restore(last.end); return last.loop }
+      restore(m); seedFn()
+      last = { from: new Map(m), loop: walkPass(), end: new Map(env) }
+      return last.loop
     }
+    // FINAL: record on the stable env. (A pass that records nothing is the last walk again where it starts there.)
+    const finish = (joined) => {
+      if (recording) last = null
+      const lcF = walkFrom(joined)
+      // exit state, where the condition failed:
+      //  - default: the head invariant (joined) — sound for any trip count.
+      //  - exitBodyEnd (caller proved ≥1 trip): the final walk's BODY-END state —
+      //    the head state of the next test, tighter for defined-every-iteration
+      //    names (an inlined preamble's `inl_i = 0` keeps [0,0] where the join
+      //    would null it), and sound because the walk ran from the verified
+      //    invariant, so its end state covers every real last-iteration state.
+      //    Zero-trip loops must NOT use it: their real exit is the ENTRY state,
+      //    which body-end doesn't cover.
+      // Either way the failed condition refines it (`while (i < n)` exits i ≥ n).
+      if (!exitBodyEnd) restore(joined)
+      // (a test that writes leaves its writes on the exit edge: it runs there again)
+      if (condNode != null && some(condNode, x => MUTATE_OPS.has(x[0]))) visit(condNode)
+      const rX = condNode != null ? refine(condNode, true) : null
+      if (rX && !closureWrites.has(rX[0])) env.set(rX[0], rX[1])
+      // ∪ break-edge states (a break bypasses the loop condition and reaches the
+      // exit mid-body; the caller's tighter iv/wrap exit forms stay sound — each
+      // is an every-point invariant that covers break states)
+      for (const s of lcF.breaks) hullInto(s)
+    }
+    const before = new Map(env), known = recording ? settled.get(node) : null
+    if (known && sameState(before, known.from)) { inner = known.inner; return finish(known.joined) }
     // (the head's entry state is the seeded one: a seed is a theorem of every
     // head state, the first among them, so a seeded counter is no name the
     // join widens)
-    const before = new Map(env)
     seedFn()
     const entryEnv = new Map(env)
     const prevRec = recording
@@ -894,9 +927,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
     recording = false
     const writes = { values: new Map(), steps: new Set(), rises: new Set(), falls: new Set(), points: new Map(), resets: new Map() }
     assigned.push(writes)
-    walkPass()                                          // pass A: discovery
-    const stepEnv = new Map(env)
-    last = { from: entryEnv, end: stepEnv }
+    last = { from: entryEnv, loop: walkPass(), end: new Map(env) }   // pass A: discovery
+    const stepEnv = last.end
     // WIDENING JOIN: an escaping bound goes to the word's end (past it, opens)
     // instead of taking the one-step hull; the pass-B seed's cond refinement then clamps it to the
     // loop bound. This is what turns `for (; x + 3 <= N; x += 3)` into the
@@ -1079,30 +1111,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       }
       if (!changed) break
     }
-    // (the steps `tighten` reads are those of the last walk: the one from here)
-    if (tighten && !plain) { walkFrom(joined); tighten(joined) }
+    // (the steps `tighten` reads are those of the last walk, the one from here; what it bounds, no walk has seen)
+    let tightened = false
+    if (tighten && !plain) { walkFrom(joined); tightened = tighten(joined) }
+    if (tightened) { last = null; inner = new Map() }
     recording = prevRec
-    restore(joined); seedFn()
-    const lcF = walkPass()                              // FINAL: record on the stable env
-    // exit state, where the condition failed:
-    //  - default: the head invariant (joined) — sound for any trip count.
-    //  - exitBodyEnd (caller proved ≥1 trip): the final walk's BODY-END state —
-    //    the head state of the next test, tighter for defined-every-iteration
-    //    names (an inlined preamble's `inl_i = 0` keeps [0,0] where the join
-    //    would null it), and sound because the walk ran from the verified
-    //    invariant, so its end state covers every real last-iteration state.
-    //    Zero-trip loops must NOT use it: their real exit is the ENTRY state,
-    //    which body-end doesn't cover.
-    // Either way the failed condition refines it (`while (i < n)` exits i ≥ n).
-    if (!exitBodyEnd) restore(joined)
-    // (a test that writes leaves its writes on the exit edge: it runs there again)
-    if (condNode != null && some(condNode, x => MUTATE_OPS.has(x[0]))) visit(condNode)
-    const rX = condNode != null ? refine(condNode, true) : null
-    if (rX && !closureWrites.has(rX[0])) env.set(rX[0], rX[1])
-    // ∪ break-edge states (a break bypasses the loop condition and reaches the
-    // exit mid-body; the caller's tighter iv/wrap exit forms stay sound — each
-    // is an every-point invariant that covers break states)
-    for (const s of lcF.breaks) hullInto(s)
+    if (!recording && !plain && !tightened) settled.set(node, { from: before, joined, inner })
+    finish(joined)
   }
   // These helpers use the live scan environment, but their closures belong to
   // the scan, not each repeated visit of a for-loop during fixpoint iteration.
@@ -1415,12 +1430,13 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
         joined.set(x, joined.has(x) ? meet(joined.get(x), h) : h)
         bounded.set(x, prior); activeFacts.set(x, prior ? meet(prior, h) : h)
       }
+      return bounded.size > 0
     } : null
     // The test sees the counter's HEAD range, one step past the body's (the test that exits); the body, its own.
     const seeded = rounds?.range && inWord(rounds.range) && inWord(rounds.head)
     const headRange = seeded ? nrInts(rounds.head[0], rounds.head[1]) : null, bodyRange = seeded ? nrInts(rounds.range[0], rounds.range[1]) : null
     const priorCoupled = new Map(coupled.map(([x]) => [x, coupledEnv.get(x)]))
-    loopFixpoint(() => {
+    loopFixpoint(n, () => {
       if (seeded) env.set(name, headRange)
       for (const [x, h, incNode] of coupled) coupledEnv.set(x, { h, incNode })
       for (const [x, h] of budgeted) setEnv(x, h)
