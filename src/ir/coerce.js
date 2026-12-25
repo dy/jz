@@ -520,6 +520,11 @@ export function toNumF64(node, v, word = false) {
     }
     return f
   }
+  // A Number, a Boolean or a missing value and nothing else is told in place, as a sum's operand is (emit/arithmetic.js).
+  if ((ctx.transform.optFlags & OPTF.inlineToNum) && (readKind & bitOf(K.BOOL)) !== 0 && (readKind & TAGS & ~(bitOf(K.NUMBER) | bitOf(K.BOOL) | NULL_BITS)) === 0) {
+    const t = temp('atom')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${t}`, asF64(v)], coerceAtomsToNum(typed(['local.get', `$${t}`], 'f64'))], 'f64')
+  }
   inc('__to_num')
   // Inline number fast path (the engines' move): every non-NaN f64 IS its own
   // ToNumber — only NaN bit patterns (all NaN-boxed pointers + sentinels, plus
@@ -531,12 +536,10 @@ export function toNumF64(node, v, word = false) {
   if ((ctx.transform.optFlags & OPTF.inlineToNum)) {
     const t = temp('tnum')
     const get = () => ['local.get', `$${t}`]
-    const notNan = ['f64.eq', get(), get()]
-    const cond = notNan
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${t}`, asF64(v)],
       ['if', ['result', 'f64'],
-        cond,
+        ['f64.eq', get(), get()],
         ['then', get()],
         ['else', ['call', '$__to_num', ['i64.reinterpret_f64', get()]]]]], 'f64')
   }

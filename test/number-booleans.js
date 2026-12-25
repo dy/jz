@@ -47,3 +47,11 @@ test('number booleans: what holds a carry is a word', () => {
     ok(!text.includes('$__to_num'), `${name} at ${optimize}: no box is asked what it holds`)
   }
 })
+// (a predicate answers `true` or a length; the string read beside it brings the conversion of any value into the program)
+const STEPS = `const text = '12a4', is = [(c) => c > 2, (c) => c > 5 ? 2 : c > 2, (c) => c > 4 ? 3 : c > 0];
+  export const f = (i, n) => { let at = 0, l = 0, s = +text[n & 3]; const of = is[n % 3]; while (l = of(o[at & 7])) { at += l; s = s * 3 + l; if (at > 20) break } return (s === s ? s : 0.5) + at }`
+test('number booleans: a number or a Boolean and nothing else is told in place', () => {
+  agrees({ 'a length or true': HEAP + STEPS })
+  if (belowOpt(2)) return
+  for (const optimize of [2, 'speed']) is(funcWat(wat(HEAP + STEPS, { optimize: optimize === 2 ? { level: 2, watr: false } : { level: optimize, watr: false } }), 'f').split('$__to_num').length - 1, 1, `the string's alone at ${optimize}`)
+})
