@@ -147,6 +147,11 @@ export const CLAIM_EXCEPTIONS = [
     evidence: "`git show c41d43f10:PLAN.md`, the vm row of 'Active focus, September 25'; reference runs e62d7a1c, 2c8f08ac, a841739a",
   },
   {
+    case: 'dict', class: 'wasm', band: 1.25, open: true,
+    cause: 'the case probes the same 8,192 keys sixty times over, and how far a processor has learnt which probes end at their first slot decides it: on a Xeon 6975P-C the same loop takes 0.6 of its time behind three stores that do nothing for it. A search of four slots at once takes 0.63 to 0.72 of the time on two Xeons and 1.2 to 1.6 on three EPYCs and an M4, so it is not built',
+    evidence: "bench-probe runs 51665688128 and 51676588437 (Xeon 6975P-C: 1.186 to 1.190× zig-wasm); reference runs 51058373884 (1.081× zig-wasm) and 51700710029 (EPYC 9V74: 1.033× rust-wasm); `.work/architecture.md`, 'dict on the Xeon 6975P-C times the predictor, not the code'. Accepted by the owner on 2026-12-25",
+  },
+  {
     case: 'dict', class: 'jsc', band: 1.5,
     cause: "JSC's JIT runs the hash-probe chain faster than V8 runs jz's, which carries no bounds checks under a proven mask (four-round median 1.408, six-round repeat 1.350)",
     evidence: "`git show c41d43f10:PLAN.md`, the dict row of 'Active focus, September 25'",

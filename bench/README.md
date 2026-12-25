@@ -575,8 +575,11 @@ accepts it for a release as an `open` entry, a target with its cause named. The
 open entries today are the dynamic programs, where the JIT speculates on the
 shapes and kinds each site has seen and jz's wasm carries only what it proves:
 `watr` at 1.45×, `jessie` at 1.4× and the `jz` self-compile case at 1.35×,
-each against bun/JSC; and `polytri` against the wasm class at 2.6×, where no one
-rule closes the distance to C's wasm (the causes measured come to under 15% of it). The V8 family excepts nothing: `watr` and the `jz`
+each against bun/JSC; `polytri` against the wasm class at 2.6×, where no one
+rule closes the distance to C's wasm (the causes measured come to under 15% of it);
+and `dict` against the wasm class at 1.25×, 1.19× of Zig's wasm on a Xeon 6975P-C
+and within the tie on EPYC, by how the processor predicts the probes of the same
+keys sixty times over. The V8 family excepts nothing: `watr` and the `jz`
 self-compile case trail it, named in `CLAIM_UNMET` with what is measured of
 the gap and listed by the gate as todo until jz leads. `watr`'s timed run lasts
 about 3 ms on CI, so V8 runs most of it as baseline code before its optimizing
