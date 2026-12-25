@@ -275,20 +275,24 @@ export const moduleNumbers = (words = false) => {
 }
 /** Retype the module's variable `name` a word, its writes converted exactly where a store reads it (`stored`). */
 export const holdWord = (name, stored) => { declGlobal(name, 'i32'); if (stored.has(name)) updateGlobalRep(name, { stored: true }) }
+/** The program's frames as compile/number-reads.js reads them, `results` naming what a function hands back. */
+export const numberFrames = (ast, results = null) => {
+  const view = ctx.summary.at(null), frames = [{ body: ast, view }]
+  for (const body of ctx.module.moduleInits || []) frames.push({ body, view })
+  for (const f of ctx.funcs.list) if (f.body && !f.raw && ctx.summary.reaches(f.name))
+    for (const body of frameRoots(f)) frames.push({ body, view: ctx.summary.at(f.sig), own: body === f.body ? results?.get(f.name) ?? null : null })
+  return frames
+}
 /** How the program's reads take each name (compile/number-reads.js), the slots its calls pass
  *  through being `params` (a function's name → its parameters' names, null for one given what no
  *  call of the program's shows) and `results` (→ the key of its result). A module's variable that is
  *  a word already is read as one: every value the program writes to it is. A function the summary
  *  finds no way to runs nothing, and reads nothing. */
-export const programNumberReads = (ast, params = null, results = null) => {
-  const view = ctx.summary.at(null), frames = [{ body: ast, view }], foreign = new Set()
-  for (const body of ctx.module.moduleInits || []) frames.push({ body, view })
-  for (const f of ctx.funcs.list) if (f.body && !f.raw && ctx.summary.reaches(f.name)) {
-    const names = params?.get(f.name)
-    f.sig.params.forEach((p, k) => { if (names?.[k] == null) foreign.add(p.name) })
-    for (const body of frameRoots(f)) frames.push({ body, view: ctx.summary.at(f.sig), own: body === f.body ? results?.get(f.name) ?? null : null })
-  }
-  return collectNumberReads(frames, {
+export const programNumberReads = (ast, params = null, results = null, telling = false) => {
+  const foreign = new Set()
+  for (const f of ctx.funcs.list) if (f.body && !f.raw) { const names = params?.get(f.name); f.sig.params.forEach((p, k) => { if (names?.[k] == null) foreign.add(p.name) }) }
+  return collectNumberReads(numberFrames(ast, results), {
+    telling,
     paramKey: (callee, k) => params?.get(callee)?.[k] ?? null,
     resultKey: (callee) => results?.get(callee) ?? null,
     typedCtorOf: (name, frame) => frame.view.typedCtorOf(name),

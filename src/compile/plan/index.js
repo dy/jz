@@ -83,6 +83,7 @@ import { guardConstants, canonicalizeCountedLoops, adoptLoopCounters, unitWalks,
 import { scalarizeModuleScratch } from './scratch.js'
 import { hoistLoopInvariants } from './loop-invariants.js'
 import { resolveAliases, splitSplicedBindings } from './alias.js'
+import { booleanWrites, numberBooleans } from './number-booleans.js'
 import { propagateConstants } from './constants.js'
 import {
   scalarizeFunctionTypedArrays, scalarizeFunctionArrayLiterals,
@@ -302,6 +303,12 @@ export default function plan(ast, profiler, summarize) {
     // no kind for them, and a cursor the canonical form needs proved a Number is
     // one it cannot read.
     () => { if (spliced || lambdas) look() },
+    // A Boolean kept in a variable of numbers, no read of which tells the two apart, is its number.
+    () => {
+      if (!booleanWrites(ast).length) return
+      if (!spliced && !lambdas) look()   // (the seams joined made names of their own)
+      resweep('numberBooleans', () => numberBooleans(ast, facts()))
+    },
     // A module's number a function alone steps is the function's local while it runs: one store a
     // call, of what the function leaves it, which its ends are then read off. After the inliners:
     // a helper that steps the binding is spliced as written (its local and its store would make

@@ -25,7 +25,9 @@ import { holdWord, moduleNumbers, programNumberReads } from '../plan/scope.js'
 
 const NUMBER = bitOf(K.NUMBER), BOOL = bitOf(K.BOOL), MISSING = bitOf(K.ABSENT) | bitOf(K.NULLISH)
 
-export function narrowWords(ast, callSites, addressTaken) {
+/** The slots the program alone fills and reads: `params`, a function's name to the names of its parameters,
+ *  null for one that is not; `results`, to the name its result goes by. */
+export function programSlots(callSites, addressTaken) {
   const params = new Map(), results = new Map()
   // (a site no node of the program calls at: its arguments and its reader are the runtime's)
   const beyond = new Set()
@@ -45,6 +47,11 @@ export function narrowWords(ast, callSites, addressTaken) {
     if ((tags & ~(NUMBER | MISSING)) !== 0) continue
     results.set(func.name, resultName(func.name))
   }
+  return { params, results }
+}
+
+export function narrowWords(ast, callSites, addressTaken) {
+  const { params, results } = programSlots(callSites, addressTaken)
   const { numbers, missing, stored, levelOf } = programNumberReads(ast, params, results)
   const isWord = (name) => !numbers.has(name) && !missing.has(name)
   const word = (name) => stored.has(name) ? HELD_EXACT : HELD_WORD

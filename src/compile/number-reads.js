@@ -19,6 +19,11 @@
  * The two conversions differ past 2^63, where `| 0` saturates (ir/numeric.js toI32) and an element's
  * store is exact (toInt32): a name some store reads is told apart, for its writes to convert as that does.
  *
+ * A Boolean is its number to a read that converts it so: arithmetic, a comparison, a test of truth, `==`
+ * (which takes it for its number itself), Math's. Any other takes the value (`told`): `===`, `typeof`, a
+ * sum that may join strings, a key, what the program does not show. The names no read does so may hold
+ * the numbers of the Booleans they are given (plan/number-booleans.js).
+ *
  * Every other read takes the number: a comparison, an index (`a[2 ** 32]` is no element), arithmetic
  * nothing converts, a closure the scan cannot name, the host. The demand goes back through what the
  * name was given, to a fixpoint: what is left when it settles is the greatest set of names that may
@@ -47,18 +52,22 @@ const WORD_WRITES = new Set(['&=', '|=', '^=', '<<=', '>>=', '>>>='])
 const WORD_FNS = new Set(['math.imul', 'math.clz32'])
 const isWordFn = (callee) => typeof callee === 'string' && WORD_FNS.has(callee)
 const SUMS = new Set(['+', '-', 'u-', 'u+'])
+// what takes the number of each of its operands, and what answers one of them
+const NUMBER_READS = new Set(['-', '*', '/', '%', '**', 'u-', 'u+', '<', '<=', '>', '>=', '==', '!=', '!', '++', '--', '-=', '*=', '/=', '%=', '**=', ...WORD_OPS, ...WORD_WRITES])
+const ANSWERS_ONE = new Set(['&&', '||', '??'])
 // how far from zero an integer near it reaches, and a sum that adds exactly
 const TERM = 4294967295, EXACT = 9007199254740992, UINT32 = TYPED_ELEM_CODE.Uint32Array
 // Operators over one or two expressions, a sequence in either a sequence and no list.
 const OVER_EXPRESSIONS = new Set([...COMPARE_OPS, ...SUMS, '*', '/', '%', '**', '??', 'throw'])
 const NUMERIC = bitOf(K.NUMBER) | bitOf(K.BOOL), MISSING = bitOf(K.ABSENT) | bitOf(K.NULLISH)
+const isTruth = (e) => Array.isArray(e) && (COMPARE_OPS.has(e[0]) || e[0] === '!')
 /** Whether a kind holds numbers alone (a Boolean the number it converts to), or those and what `beside` names. */
 const isNumberKind = (kind, beside = 0) => kind != null && (kind & TAGS & ~(NUMERIC | beside)) === 0
 
 /**
  * The names of `frames` that some read takes as a number (`numbers`); of the others, those a missing
  * value of which some sum shows (`missing`) and those an integer element's store reads (`stored`);
- * `ranged`, the excused ones a read takes as a number; `levelOf`, what a name holds. A frame is `{ body, view, own }`: its statements (or an expression
+ * `ranged`, the excused ones a read takes as a number; `told`; `levelOf`, what a name holds. A frame is `{ body, view, own }`: its statements (or an expression
  * body, its value returned), the summary's view of it, and what stands for its result: its name, or
  * how a return converts where it is a word already.
  *
@@ -67,9 +76,10 @@ const isNumberKind = (kind, beside = 0) => kind != null && (kind & TAGS & ~(NUME
  * and gives a number, and for a parameter that is a word already how its argument converts. `excused(name)`: its number is its word (a range inside it). `known(name)`:
  * what a name holds where the caller proves it, undefined where what the frames show it given does.
  * `outside(name)`: code beside the frames reads it, so what they give it is read as a number.
+ * `telling`: whether `told` is asked, the names some read of which tells a Boolean from its number.
  */
-export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, excused, known, outside = () => false }) {
-  const numbers = new Set(), missing = new Set(), stored = new Set(), ranged = new Set(), queue = [], given = new Map()
+export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, excused, known, outside = () => false, telling = false }) {
+  const numbers = new Set(), missing = new Set(), stored = new Set(), ranged = new Set(), told = new Set(), queue = [], given = new Map()
   const read = new Set(), asked = [], tested = new Set() // the names read as numbers, the sums', and those a test of truth reads
   const unseen = new Set(), lacking = new Set()          // names given values no frame shows, and those a call leaves out
   let frame = null, inner = 0, collecting = true, sum = null
@@ -81,6 +91,7 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     numbers.add(name)
     queue.push(name, 'number')
   }
+  const tell = (name) => { if (told.has(name)) return; told.add(name); if (!collecting) queue.push(name, 'value') }
   const lack = (name) => { if (numbers.has(name) || missing.has(name)) return; missing.add(name); queue.push(name, 'maybe') }
   const keep = (name) => { if (stored.has(name)) return; stored.add(name); queue.push(name, 'store') }
   const give = (name, value) => {
@@ -142,6 +153,7 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
   const walk = (n, mode) => {
     if (typeof n === 'string') {
       if (mode === 'number') take(n)
+      else if (mode === 'value') { if (telling) tell(n); take(n) }
       else if (mode === 'store') keep(n)
       else if (mode === 'term') sum.push(n)
       else if (mode === 'maybe') settle([n])
@@ -155,10 +167,10 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
       for (const p of extractParams(n[1])) {
         const c = classifyParam(p)
         collectParamName(c[PARAM_PATTERN] ?? c[PARAM_NAME], unseen)
-        if (c[PARAM_DEFAULT] != null) expr(c[PARAM_DEFAULT], 'number')
-        if (c[PARAM_PATTERN] != null) walk(c[PARAM_PATTERN], 'number')
+        if (c[PARAM_DEFAULT] != null) expr(c[PARAM_DEFAULT], 'value')
+        if (c[PARAM_PATTERN] != null) walk(c[PARAM_PATTERN], 'value')
       }
-      if (isBlockBody(n[2])) walk(n[2], 'none'); else expr(n[2], 'number')
+      if (isBlockBody(n[2])) walk(n[2], 'none'); else expr(n[2], 'value')
       inner--
       return
     }
@@ -167,15 +179,15 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     if (op === 'for') { walk(n[1], 'none'); if (n.length > 3) test(n[2]); else walk(n[2], 'none'); walk(n[3], 'none'); walk(n[4], 'none'); return }
     if (op === 'return') {
       const own = inner ? null : frame.own
-      if (own == null) expr(n[1], 'number')
+      if (own == null) expr(n[1], 'value')
       else { if (typeof own === 'string') give(own, n[1]); expr(n[1], slotMode(own)) }
       return
     }
-    if (op === '.') { walk(n[1], 'number'); return }
-    if (op === ':') { if (Array.isArray(n[1])) walk(n[1], 'number'); walk(n[2], mode); return }
+    if (op === '.') { walk(n[1], 'value'); return }
+    if (op === ':') { if (Array.isArray(n[1])) walk(n[1], 'value'); walk(n[2], mode); return }
     if (op === '!') { test(n[1]); return }
     if (op === '?:') { test(n[1]); expr(n[2], mode); expr(n[3], mode); return }
-    if ((op === '&&' || op === '||') && mode !== 'number') {
+    if ((op === '&&' || op === '||') && mode !== 'number' && mode !== 'value') {
       if (mode === 'none') test(n[1]); else if (typeof n[1] === 'string') { walk(n[1], mode); testName(n[1]) } else expr(n[1], 'number')
       expr(n[2], mode)
       return
@@ -191,11 +203,11 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
         const spread = args.findIndex(a => Array.isArray(a) && a[0] === '...'), shown = spread < 0 ? args.length : spread
         for (let k = 0; k < args.length; k++) {
           const p = k < shown ? paramKey(callee, k) : null
-          if (p == null) { walk(args[k], 'number'); continue }
+          if (p == null) { walk(args[k], callee.startsWith('math.') ? 'number' : 'value'); continue }
           if (typeof p === 'string') give(p, args[k])
           walk(args[k], slotMode(p))
         }
-        for (let k = shown, p; typeof (p = paramKey(callee, k)) === 'string'; k++) if (spread < 0) lacking.add(p); else { unseen.add(p); take(p) }
+        for (let k = shown, p; typeof (p = paramKey(callee, k)) === 'string'; k++) if (spread < 0) lacking.add(p); else { unseen.add(p); if (telling) tell(p); take(p) }
         return
       }
     }
@@ -204,7 +216,7 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
         const d = n[i]
         if (typeof d === 'string') { if (!isNumberKind(frame.view?.kindOf(d))) lacking.add(d) }
         else if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') { give(d[1], d[2]); expr(d[2], 'word') }
-        else walk(d, 'number')
+        else walk(d, 'value')
       }
       return
     }
@@ -217,11 +229,13 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     }
     if (op === '=' && Array.isArray(n[1]) && n[1][0] === '[]' && intElement(n[1]) >= 0 &&
         (constIntExpr(n[1][2]) != null || frame.view?.kindOfExpr(n[1][2]) === NUMBER)) {
-      walk(n[1][2], 'number'); expr(n[2], mode === 'none' || mode === 'word' ? 'store' : mode)
+      walk(n[1][2], 'value'); expr(n[2], mode === 'none' || mode === 'word' ? 'store' : mode)
       return
     }
     if (WORD_WRITES.has(op) && typeof n[1] === 'string') { expr(n[2], 'word'); return }
-    if ((SUMS.has(op) || op === '*') && mode !== 'none' && mode !== 'number' && (mode === 'term' || reach(n) <= EXACT)) {
+    // (a sum that may join strings reads each as it is)
+    const joins = telling && (op === '+' || op === '+=') && !(isNumberKind(frame.view?.kindOfExpr(n[1]), MISSING) && isNumberKind(frame.view?.kindOfExpr(n[2]), MISSING))
+    if (!joins && (SUMS.has(op) || op === '*') && mode !== 'none' && mode !== 'number' && mode !== 'value' && (mode === 'term' || reach(n) <= EXACT)) {
       const outer = sum, root = mode !== 'term'
       if (root) sum = []
       for (let i = 1; i < n.length; i++) expr(n[i], 'term')
@@ -231,7 +245,8 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     // (a step, a compound of arithmetic, a pattern, the head of a loop over a collection, a catch: values of any kind)
     if (MUTATE_OPS.has(op) || op === 'of' || op === 'in' || op === 'catch') collectParamName(op === 'catch' ? n[2] : n[1], unseen)
     const each = OVER_EXPRESSIONS.has(op) ? expr : walk
-    for (let i = 1; i < n.length; i++) each(n[i], 'number')
+    const how = !joins && (op === '+' || op === '+=') || NUMBER_READS.has(op) || ANSWERS_ONE.has(op) && mode !== 'value' ? 'number' : 'value'
+    for (let i = 1; i < n.length; i++) each(n[i], how)
   }
 
   // What each name holds: a greatest fixpoint over the names the reads ask of and those their values
@@ -256,7 +271,7 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     if (op === '>>>') return (constIntExpr(e[2]) & 31) !== 0 ? INT32 : WHOLE
     if (WORD_OPS.has(op)) return INT32
     if (COMPARE_OPS.has(op) || op === '!') return WHOLE
-    if (op === 'u+') return rests(name, e[1])
+    if (op === 'u+') return isTruth(e[1]) ? INT32 : rests(name, e[1])
     if (op === 'u-') return constIntExpr(e) ? INT32 : Math.min(rests(name, e[1]), WHOLE)
     if (op === ',' || op === '(') return rests(name, e[e.length - 1])
     if (op === '=') return typeof e[1] === 'string' ? rests(name, e[2]) : ANY_NUMBER
@@ -288,7 +303,8 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
 
   for (const f of frames) { frame = f; walk(f.own === undefined || isBlockBody(f.body) ? f.body : ['return', f.body], 'none') }
   collecting = false
-  for (const name of given.keys()) if (outside(name)) take(name)
+  for (const name of told) queue.push(name, 'value')
+  for (const name of given.keys()) if (outside(name)) { if (telling) tell(name); take(name) }
   for (const name of read) take(name)
   for (const names of asked) settle(names)
   for (const name of tested) testName(name)
@@ -296,5 +312,5 @@ export function collectNumberReads(frames, { paramKey, resultKey, typedCtorOf, e
     const values = given.get(queue[i])
     if (values) for (let j = 0; j < values.length; j += 2) { frame = values[j + 1]; expr(values[j], queue[i + 1]) }
   }
-  return { numbers, missing, stored, ranged, levelOf }
+  return { numbers, missing, stored, ranged, told, levelOf }
 }
