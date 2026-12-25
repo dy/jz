@@ -386,6 +386,7 @@ const TESTS = [
   'nested-rounds-population',
   'word-steps-population',
   'recurrence-population',
+  'name-writes-population',
   'outer-counters-population',
   'boolean-population',
   'comma-population',

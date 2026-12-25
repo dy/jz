@@ -404,12 +404,11 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     // binding after it. It meets the initializer's own hull where the binding
     // takes no other value; one an assignment widened holds more than the
     // initializer does, and is the binding's range as it stands.
+    // (an end at -0 is a value that may be -0, which no integer hull holds: no hull of the binding's writes then)
     let declRange = intExprRange(rhs)
-    const hull = summary?.hullOf?.(name)
-    // (an end at -0 is a value that may be -0, which no integer hull holds)
-    if (hull && Number.isInteger(hull[0]) && Number.isInteger(hull[1]) && !Object.is(hull[0], -0) && !Object.is(hull[1], -0))
-      declRange = declRange && !isWritten(body, name) ? [Math.max(declRange[0], hull[0]), Math.min(declRange[1], hull[1])] : hull
-    if (declRange && Number.isFinite(declRange[0]) && Number.isFinite(declRange[1]) && declRange[0] <= declRange[1] && (hull || hasSingleInitializer(body, name) || sameInitializers(name)))
+    const hull = summary?.hullOf?.(name), held = hull && Number.isInteger(hull[0]) && Number.isInteger(hull[1]) && !Object.is(hull[0], -0) && !Object.is(hull[1], -0)
+    if (held) declRange = declRange && !isWritten(body, name) ? [Math.max(declRange[0], hull[0]), Math.min(declRange[1], hull[1])] : hull
+    if (declRange && Number.isFinite(declRange[0]) && Number.isFinite(declRange[1]) && declRange[0] <= declRange[1] && (held || hasSingleInitializer(body, name) || sameInitializers(name)))
       updateRep(name, { range: declRange })
 
     // val type (valTypes slice)
