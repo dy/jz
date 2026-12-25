@@ -47,7 +47,7 @@ import { isExported } from '../func-exports.js'
 import { invalidateProgramFactsCache } from '../program-facts.js'
 import { frameRoots } from '../../function.js'
 import { SOURCE_FULL, nodeSize } from '../../growth.js'
-import { primitiveKind, runsImplicitly } from '../../evaluation-effects.js'
+import { runsUnnamed } from '../../evaluation-effects.js'
 
 // === Loop unrolling & scalarization ===
 
@@ -867,19 +867,6 @@ export const analyzeFreshTypedGlobals = (ast) => {
     if (Array.isArray(d) && d[0] === '=' && fresh.has(d[1]) && !named.has(d[1])) present.add(`$${d[1]}`)
   }
   ctx.scope.presentTypedGlobals = present.size ? present : null
-}
-// Whether running `n` may run code of the program no name tells: it calls a value, or hands a
-// builtin something besides primitives (a callback, an object a conversion or an iteration asks).
-// A function called by its name is for `call` to read, which answers the same of its body.
-const RUNNERS = new Set(['new', 'yield', 'await', '__tp_call', '...', 'of'])
-const runsUnnamed = (view, n, call) => {
-  if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return false
-  if (n[0] !== '()') return RUNNERS.has(n[0]) || runsImplicitly(view, n) || n.some((c, i) => i > 0 && runsUnnamed(view, c, call))
-  const f = n[1], plain = (a) => primitiveKind(view, a) && !runsUnnamed(view, a, call)
-  if (typeof f === 'string' && ctx.funcs.names.has(f)) return callArgs(n).some(a => runsUnnamed(view, a, call)) || call(f)
-  const builtin = typeof f === 'string' ? ctx.core.emit[f] !== undefined && !ctx.scope.globals.has(f)
-    : Array.isArray(f) && f[0] === '.' && typeof f[2] === 'string' && plain(f[1])
-  return !builtin || callArgs(n).some(a => Array.isArray(a) && a[0] === '[' ? !a.every((e, i) => i === 0 || plain(e)) : !plain(a))
 }
 
 // The slots of a literal split into names, declared where the literal was. A slot

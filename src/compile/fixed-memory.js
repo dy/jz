@@ -13,6 +13,7 @@ import { valTypeOf } from '../kind.js'
 import { VAL } from '../reps.js'
 import { TYPED_ELEM_CODE } from '../../layout.js'
 import { exportNamesOf, isExported } from './func-exports.js'
+import { QUIET_CALLEES, quietImport } from '../evaluation-effects.js'
 import { runtimeGraph } from './func-inspect.js'
 import {
   scanBindingUses, USE, BINDING_USE_DECLS, BINDING_USE_INIT, BINDING_USE_USES,
@@ -285,9 +286,6 @@ const QUIET_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'fill', 'set',
   'includes', 'at', 'join', 'concat', 'reverse', 'copyWithin', 'charCodeAt', 'codePointAt', 'charAt', 'substring',
   'startsWith', 'endsWith', 'trim', 'padStart', 'padEnd', 'repeat', 'toFixed', 'keys', 'values', 'entries', 'has', 'get', 'add', 'delete', 'clear'])
 const BUILTIN_RECEIVERS = new Set([K.TYPED, K.ARRAY, K.STRING, K.NUMBER, K.MAP, K.SET])
-// builtins that call none of their arguments: they read numbers and strings,
-// or print (an implicit conversion aside, which planStaticLocals declines)
-const QUIET_CALLEES = /^([Mm]ath\.\w+|Number(\.\w+)?|String(\.fromCharCode|\.fromCodePoint)?|Boolean|isNaN|isFinite|parseInt|parseFloat|Date\.now|performance\.now|console\.\w+|Atomics\.\w+|Array\.isArray|ArrayBuffer\.isView|Object\.(is|hasOwn))$/
 // constructors that make storage of plain arguments and run nothing else
 const QUIET_CTORS = /^(Array|Map|Set|Date|Error|TypeError|RangeError|ArrayBuffer|DataView|(Int|Uint|Float|BigInt|BigUint)(8|16|32|64)(Clamped)?Array|Float16Array)$/
 // what an iterable argument can be without a program's iterator to call
@@ -378,10 +376,8 @@ export function planStaticLocals() {
     if (typeof callee === 'string') {
       if (fn(callee)) return false
       if (ctx.scope.globals?.has(callee)) return true   // a binding that may hold a closure
-      // a host import may call back, but one declared under a standard
-      // global's name (`imports: { performance: { now } }`, spelled
-      // `performance$now`) is that global
-      if (ctx.funcs.map.has(callee)) return !(callee.includes('$') && QUIET_CALLEES.test(callee.replace('$', '.')))
+      // (a host import may call back)
+      if (ctx.funcs.map.has(callee)) return !quietImport(callee)
       if (callee.startsWith('new.')) return !QUIET_CTORS.test(callee.slice(4)) || !args.every(a => plain(f, a))
       return !QUIET_CALLEES.test(callee)
     }

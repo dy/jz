@@ -27,7 +27,7 @@ import { isReassigned, isLiteralStr, isNullishLit, TYPEOF, typeofPredicate, isNu
 import { constIntExpr, intExprRange } from '../static.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
-import { runsImplicitly } from '../evaluation-effects.js'
+import { runsCode } from '../evaluation-effects.js'
 import { K, hasTag } from '../summary/kind.js'
 
 // `bigint`: BigInt is the one VAL kind with no runtime NaN-box tag (see
@@ -47,9 +47,6 @@ const typeofVal = (code, k) => code === TYPEOF.function && mayHoldHostValue(k) ?
 /** Walk a boolean condition gathering refinements implied for the `sense` branch
  *  (sense=true = then-branch, sense=false = else-branch). `out` is a Map mutated
  *  in place; returns the same Map for chaining. */
-// Whether evaluating `n` may run code of the program's own: a call, a construction,
-// an accessor, or a conversion that calls a method.
-const runsCode = (n, view) => some(n, x => x[0] === '()' || x[0] === 'new' || runsImplicitly(view, x))
 const HEAP_VALS = new Set([VAL.ARRAY, VAL.OBJECT, VAL.TYPED, VAL.MAP, VAL.SET, VAL.BUFFER, VAL.CLOSURE, VAL.HASH, VAL.DATE, VAL.REGEX])
 const PRESENT = { notNullish: true }
 const isParam = (name) => { const ps = ctx.func.current?.params; if (ps) for (const p of ps) if (p.name === name) return true; return false }
@@ -58,7 +55,7 @@ const isParam = (name) => { const ps = ctx.func.current?.params; if (ps) for (co
 // (`code` a function of no arguments: the code, built only where the name can change)
 export const assignedOver = (name, code, view = ctx.summary?.at(ctx.func.current)) =>
   (ctx.func.boxed?.has(name) || !ctx.func.locals?.has(name) && !isParam(name) && ctx.scope.globals?.has(name) && view?.fnAssigns?.(name) === true) &&
-  runsCode(typeof code === 'function' ? code() : code, view)
+  runsCode(view, typeof code === 'function' ? code() : code)
 /** What a guard's `fact` about `name` is worth over `code`. A captured cell, and a
  *  module binding a function assigns, can change at any call `code` makes: the
  *  fact holds over code that runs none (`if (typeof X === 'number') { w(); X + 1 }`

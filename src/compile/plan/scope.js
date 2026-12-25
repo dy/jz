@@ -660,7 +660,7 @@ export const devirtClassCalls = (ast = null, facts = null) => {
   // test each). The calls that count are the splice's (plan/inline.js): of a function that
   // runs, or of the module's own code, not of a dispatcher's arm or a binder's closure.
   if (tested.size) {
-    const hot = new Set(), live = facts ? liveFunctions(facts()).live : null
+    const hot = new Set(), live = facts ? liveFunctions(facts()) : null
     const mark = (n, depth, top) => {
       if (!Array.isArray(n) || top && n[0] === '=>') return
       if (n[0] === '()' && depth && tested.has(n[1]) && !mine.has(n)) hot.add(n[1])

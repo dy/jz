@@ -1245,7 +1245,7 @@ const inlineHot = (programFacts, ast) => {
   // the summary cannot name (class-dispatch.js): the function stays for them
   // whatever the splice does, so they are no sites of it.
   const synthesized = (f) => !!f && (f.sig?.dispatcher === true || f.name.endsWith(BIND))
-  const { live } = liveFunctions(programFacts)
+  const live = liveFunctions(programFacts)
   const sitesByCallee = new Map()
   for (const cs of programFacts.callSites) {
     if (synthesized(cs.callerFunc)) continue

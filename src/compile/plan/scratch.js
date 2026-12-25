@@ -15,11 +15,13 @@
  *     any closure;
  *   - each read follows a store of that element on every path to it
  *     (summary/definite.js), so no call reads what another stored;
- *   - no call reaches a callee the program cannot name, and between a read and
- *     the store it follows no call reaches a function that names the array,
- *     itself included: nothing else writes the element there. A call that does
- *     (a recursion, `return pow( -0, -y )`) leaves the elements for stores after
- *     it; what the callee stores goes to locals of its own.
+ *   - nothing it runs itself is code no name tells (a value called, an accessor,
+ *     a conversion's method), and between a read and the store it follows no call
+ *     reaches a function that names the array, itself included, one that runs
+ *     such code, or the host's, which may call an export back: nothing else writes
+ *     the element there. A call that does (a recursion, `return pow( -0, -y )`)
+ *     leaves the elements for stores after it; what the callee stores goes to
+ *     locals of its own.
  * A mention of any other form (an argument, a value, an index that is not
  * constant, a statement of the module) keeps the array.
  *
@@ -31,6 +33,8 @@
  */
 import { ctx } from '../../ctx.js'
 import { T, MUTATE_OPS } from '../../ast.js'
+import { frameRoots } from '../../function.js'
+import { runsUnnamed } from '../../evaluation-effects.js'
 import { freshId } from '../../ir.js'
 import { constNumExpr } from '../../static.js'
 import { definitelyAssigned } from '../../summary/definite.js'
@@ -59,7 +63,7 @@ export const liveFunctions = (programFacts) => {
   for (const f of ctx.funcs.list) if (isExported(f) || programFacts.addressTakenNames.has(f.name) || f.raw || reached?.(f)) live.add(f.name)
   if (!reached) for (const name of classRootNames()) if (ctx.funcs.names.has(name)) live.add(name)
   for (const work = [...live]; work.length;) for (const c of callees.get(work.pop()) ?? []) if (!live.has(c)) { live.add(c); work.push(c) }
-  return { live, callees }
+  return live
 }
 
 // `node` with `visit(child)` applied to every statement of every list in it, closures aside; a statement `visit` answers null for leaves its list.
@@ -174,7 +178,7 @@ export const scalarizeModuleScratch = (programFacts, ast) => {
   for (const s of stmts) for (const [name, a] of arrays) if (s !== a.decl) mentions(s, name, () => arrays.delete(name))
   if (!arrays.size) return false
 
-  const { live, callees } = liveFunctions(programFacts)
+  const live = liveFunctions(programFacts)
   const funcs = ctx.funcs.list.filter(f => !f.raw && f.body && live.has(f.name))
   let changed = false
   // the result bindings the splices left
@@ -184,8 +188,12 @@ export const scalarizeModuleScratch = (programFacts, ast) => {
     for (const name of arrays.keys()) mentions(f.body, name, () => { named = true })
     if (named) bodies.set(f, dropUnreadLocals(f.body))
   }
-  const known = (callee) => typeof callee === 'string' && (ctx.funcs.map.has(callee) || ctx.core.emit[callee] != null)
-  const opaque = (n) => isArr(n) && n[0] !== 'str' && ((n[0] === '()' && n.length > 2 && !known(n[1])) || n[0] === 'new' || n.some((c, i) => i > 0 && opaque(c)))
+  // What `f`, its body as `roots` hold it, calls by name, or null where it runs code no name tells.
+  const calls = (f, roots = frameRoots(f)) => {
+    const names = new Set(), view = ctx.summary?.at(f.sig)
+    return roots.some(r => runsUnnamed(view, r, callee => { names.add(callee); return false })) ? null : names
+  }
+  const called = new Map()   // function → the same, asked once
 
   for (const [name, a] of arrays) {
     const users = []
@@ -204,18 +212,29 @@ export const scalarizeModuleScratch = (programFacts, ast) => {
       if (uses) users.push(f)
     }
     if (!ok || !users.length) continue
-    // no user calls what the program cannot name; a call of a user, or of a function
-    // that reaches one (a recursion's own), may write the elements: one read after it
+    // a call of a user, or of a function that reaches one (a recursion's own), runs code no name
+    // tells or is the host's (it may call an export back), may write the elements: one read after it
     // needs a store after it (`clobber`), where the callee's writes went to its own locals
     const userNames = new Set(users.map(f => f.name))
-    const reaches = (from) => { const seen = new Set(), work = [...(callees.get(from) ?? [])]; while (work.length) { const c = work.pop(); if (userNames.has(c)) return true; if (seen.has(c)) continue; seen.add(c); work.push(...(callees.get(c) ?? [])) } return false }
-    if (users.some(f => opaque(bodies.get(f) ?? f.body))) continue
+    const mayWrite = (from) => {
+      const seen = new Set(), work = [from]
+      while (work.length) {
+        const c = work.pop()
+        if (userNames.has(c)) return true
+        if (seen.has(c)) continue
+        seen.add(c)
+        const f = ctx.funcs.map.get(c)
+        if (!called.has(c)) called.set(c, f?.body ? calls(f) : null)
+        if (called.get(c) === null) return true
+        work.push(...called.get(c))
+      }
+      return false
+    }
     const writes = new Set()
-    for (const cs of programFacts.callSites) {
-      if (!cs.callerFunc || !userNames.has(cs.callerFunc.name) || !(userNames.has(cs.callee) || reaches(cs.callee))) continue
-      // a site the call graph resolved through a member or a table names no callee at the node: it keeps the array
-      if (cs.synthetic) { ok = false; break }
-      writes.add(cs.callee)
+    for (const f of users) {
+      const names = calls(f, [bodies.get(f) ?? f.body])
+      if (names === null) { ok = false; break }
+      for (const c of names) if (!writes.has(c) && mayWrite(c)) writes.add(c)
     }
     if (!ok) continue
     const next = new Map()

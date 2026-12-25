@@ -8,7 +8,7 @@
  * (over any operands, or over Numbers and booleans, whose kinds the reader proves), which Math
  * calls are pure, and whether an expression runs no code at all.
  */
-import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, callArgs, isLiteralStr, isNullishLit } from './ast.js'
+import { RELATIONAL_OPS, ASSIGN_OPS, COMPARE_OPS, MUTATE_OPS, callArgs, isLiteralStr, isNullishLit } from './ast.js'
 import { ctx } from './ctx.js'
 import { COMPOUND_NUMERIC_OPS } from './kind-traits.js'
 import { K, tagOf, tagsOf, hasTag, bitOf, NUMBER_OPS } from './summary/kind.js'
@@ -59,6 +59,47 @@ export function runsNothing(view, n) {
 /** Whether evaluating `node` itself, once its operands are values, may run code of the program's
  *  where no call stands: an accessor, or a conversion's method. */
 export const runsImplicitly = (view, node) => runsAccessor(view, node) || runsConversion(view, node)
+
+/** Whether the program holds any such code: an accessor, or a conversion's method. */
+export const holdsImplicitCode = () => ctx.transform.accessorNames?.size > 0 || ctx.transform.literalAccessorNames?.size > 0 ||
+  ctx.funcs.runtimeRoots?.has(TO_PRIMITIVE.number) === true
+
+/** The builtins that call none of their arguments: they read numbers and strings, or print
+ *  (an implicit conversion aside). */
+export const QUIET_CALLEES = /^([Mm]ath\.\w+|Number(\.\w+)?|String(\.fromCharCode|\.fromCodePoint)?|Boolean|isNaN|isFinite|parseInt|parseFloat|Date\.now|performance\.now|console\.\w+|Atomics\.\w+|Array\.isArray|ArrayBuffer\.isView|Object\.(is|hasOwn))$/
+/** Whether a host function is one of those: imported under a standard global's name
+ *  (`imports: { performance: { now } }`, spelled `performance$now`), it is that global. Any other
+ *  may call an export back. */
+export const quietImport = (name) => name.includes('$') && !ctx.funcs.map.get(name)?.body && QUIET_CALLEES.test(name.replace('$', '.'))
+
+// A construction left unnamed, a suspension and an iteration run code as they are.
+const RUNNERS = new Set(['new', 'yield', 'await', '__tp_call', '...', 'of'])
+/** Whether running `n` may run code of the program no name tells: it calls a value, runs some
+ *  implicitly, or hands a builtin something besides primitives (a callback, an object a conversion or
+ *  an iteration asks) and a constructor something besides them, a buffer, a typed array or an array of
+ *  primitives. A function called by its name is for `call` to read, which answers the same of its body. */
+export function runsUnnamed(view, n, call) {
+  if (!isArr(n) || n[0] == null || n[0] === 'str' || n[0] === '=>') return false
+  if (n[0] !== '()') return RUNNERS.has(n[0]) || runsImplicitly(view, n) || n.some((c, i) => i > 0 && runsUnnamed(view, c, call))
+  if (n.length < 3) return runsUnnamed(view, n[1], call)   // a group
+  const f = n[1], plain = (a) => primitiveKind(view, a) && !runsUnnamed(view, a, call)
+  if (isName(f) && ctx.funcs.names.has(f)) return callArgs(n).some(a => runsUnnamed(view, a, call)) || !quietImport(f) && call(f)
+  const builtin = isName(f) ? ctx.core.emit[f] !== undefined && !ctx.scope.globals.has(f)
+    : isArr(f) && f[0] === '.' && isName(f[2]) && plain(f[1])
+  const made = isName(f) && f.startsWith('new.')
+  const stored = (a) => { const k = view?.kindOfExpr(a); return (primitiveElements(view, a) || k != null && tagOf(k) === K.BUFFER) && !runsUnnamed(view, a, call) }
+  return !builtin || callArgs(n).some(a => isArr(a) && a[0] === '[' ? !a.every((e, i) => i === 0 || plain(e)) : !plain(a) && !(made && stored(a)))
+}
+
+const anyCall = () => true
+/** Whether evaluating `root` may run code of the program's, named or not: what may write a name no
+ *  text of `root` writes. */
+export const runsCode = (view, root) => runsUnnamed(view, root, anyCall)
+
+/** Whether the node a walk leaves ran code where no call stands: it did itself, or it is the store
+ *  whose target's setter runs last. */
+export const ranImplicitly = (view, node) => runsImplicitly(view, node) ||
+  MUTATE_OPS.has(node[0]) && isArr(node[1]) && runsImplicitly(view, node[1])
 
 /** Whether evaluating `node` itself may run a getter or a setter of the program's: one an object
  *  holds (`runsHeldAccessor`), or a class's, by a read or a store of its name (as `o.x` or
