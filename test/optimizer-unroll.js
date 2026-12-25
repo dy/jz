@@ -870,7 +870,7 @@ test('unrollRounds: a round reads its arrays off pointers', () => {
   const sum = (v) => set('$s', add(['i32.mul', g('$s'), c(31)], v))
   const tail = add(add(['i32.mul', g('$s'), c(7)], g('$k')), add(g('$p'), ['i32.load', c(4096)]))
   const fn = (out, ...body) => ['module', ['memory', ['export', '"m"'], 1], ['global', '$g', ['mut', 'i32'], ['i32.const', '4096']],
-    ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$s', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'], ['local', '$t', 'i32'],
+    ['func', '$f', ['export', '"f"'], ['param', '$k', 'i32'], ['param', '$n', 'i32'], ['result', 'i32'], ['local', '$s', 'i32'], ['local', '$p', 'i32'], ['local', '$q', 'i32'], ['local', '$t', 'i32'], ['local', '$u', 'i32'],
       set('$q', c(4096)), ['global.set', '$g', c(4096)], ...body, out]]
   const loop = (...body) => ['loop', '$l', ...body, ['br_if', '$l', ['i32.lt_s', ['local.tee', '$k', add(g('$k'), c(1))], g('$n')]]]
   const at = add(g('$q'), shl(g('$p'), 1))
@@ -885,6 +885,11 @@ test('unrollRounds: a round reads its arrays off pointers', () => {
     'a temporary a statement sets': [fn(tail, loop(set('$t', shl(g('$p'), 1)), sum(byte(add(g('$q'), g('$t')))), ['i32.store8', add(c(8192), g('$t')), g('$k')], step('$p', 3))), 2],
     'a temporary read ahead of its statement': [fn(tail, loop(sum(byte(add(g('$q'), g('$t')))), set('$t', shl(g('$p'), 1)), sum(byte(add(g('$q'), g('$t')))), step('$p', 3))), 1],
     'a temporary set twice': [fn(tail, loop(set('$t', shl(g('$p'), 1)), sum(byte(add(g('$q'), g('$t')))), set('$t', shl(g('$p'), 2)), sum(byte(add(g('$q'), g('$t')))), step('$p', 3))), 2],
+    'a temporary of a temporary': [fn(tail, loop(set('$t', shl(g('$p'), 1)), set('$u', add(g('$q'), g('$t'))), sum(byte(g('$u'))), sum(byte(g('$u'), 'offset=1')), step('$p', 3))), 1],
+    'a temporary read as a number too': [fn(tail, loop(set('$t', at), sum(byte(g('$t'))), sum(g('$t')), step('$p', 3))), 1],
+    'a temporary of one read as a number too': [fn(tail, loop(set('$t', shl(g('$p'), 1)), set('$u', add(g('$q'), g('$t'))), sum(byte(g('$u'))), sum(g('$t')), step('$p', 3))), 1],
+    'a temporary read past the loop': [fn(add(tail, g('$t')), loop(set('$t', at), sum(byte(g('$t'))), step('$p', 3))), 1],
+    'a temporary that takes a byte with it': [fn(tail, loop(set('$t', add(at, byte(g('$q')))), sum(byte(at)), step('$p', 3))), 1],
     'an address held whole in a temporary': [fn(tail, loop(set('$t', at), sum(byte(g('$t'))), sum(byte(g('$t'), 'offset=1')), step('$p', 3))), 1],
     'a temporary of the trip before in a moving sum': [fn(tail, loop(sum(byte(add(add(g('$q'), g('$t')), g('$p')))), set('$t', ['i32.and', g('$k'), c(7)]), step('$p', 3))), 0],
     'a stepped local under a mask beside itself': [fn(tail, loop(sum(byte(add(at, ['i32.and', g('$p'), c(7)]))), step('$p', 3))), 0],
@@ -934,6 +939,12 @@ test('unrollRounds: a round reads its arrays off pointers', () => {
   ok(!round(FORMS['a scale shared through a tee'][0]).includes('"local.tee","$t"'), 'a tee only addresses read is not run by a round')
   is(round(FORMS['a tee read as a number too'][0]).split('"local.tee","$t"').length - 1, 4, 'a tee read as a number is run by each trip')
   is(round(FORMS['a tee read past the loop'][0]).split('"local.tee","$t"').length - 1, 4, 'and so is one read past the loop')
+  // a statement that sets such a local is: `$t`'s runs in a round, and `$u`'s
+  for (const [name, t, u = 0] of [['a temporary a statement sets', 0], ['a temporary set twice', 0], ['an address held whole in a temporary', 0], ['a temporary of a temporary', 0],
+    ['a temporary read ahead of its statement', 4], ['a temporary read as a number too', 4], ['a temporary of one read as a number too', 4], ['a temporary read past the loop', 4], ['a temporary that takes a byte with it', 4]]) {
+    const text = round(FORMS[name][0]), runs = (l) => text.split(`"local.set","${l}"`).length - 1
+    is([runs('$t'), runs('$u')], [t, u], `${name}: the statements a round runs`)
+  }
 })
 
 test('unrollRounds: which loops it leaves', () => {

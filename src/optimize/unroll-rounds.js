@@ -125,7 +125,7 @@ const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
 
 /**
  * The accesses of a trip whose address moves a constant number of bytes a trip, as reads off
- * pointers: `{ at, inits, bumps }`.
+ * pointers: `{ at, inits, bumps, still, idle }`.
  *
  * `work` is the trip's statements but its steps, `stride` each stepped local's step. An address
  * reads as a sum (optimize/address.js `linear`): the stepped locals and what the loop leaves alone
@@ -145,9 +145,18 @@ const copyOf = (n, ahead, tag, taken, at, unread, names = new Map()) => {
  * word's half from the lowest of its sum keeps its arithmetic.
  *
  * A tee inside an address that goes is run by no trip of a round: its local may be read in such
- * addresses alone, and by nothing past the loop (`outside(name)`: whether it is live there).
+ * addresses alone, and by nothing past the loop (`outside(name)`: whether it is live there). So
+ * is a statement that sets such a local to arithmetic (`idle`: the address a strip's loads share).
  */
 const SPAN = 0x3fffffff
+// what may trap, or touch memory, beside the accesses: an operation that traps (op-sets.js), a memory or table operation
+const mayTrap = (n) => n[0].startsWith('memory.') || n[0].startsWith('table.') || n[0].includes('.atomic.') || traps(n)
+/** The locals `n` reads outside the nodes of `gone`, put in `kept`. */
+const readsOf = (n, gone, kept) => {
+  if (!isArr(n) || gone.has(n)) return
+  if (n[0] === 'local.get') kept.add(n[1])
+  for (let i = 1; i < n.length; i++) readsOf(n[i], gone, kept)
+}
 const pointersOf = (work, stride, outside, fresh) => {
   // what a trip writes, and the value a read of a local holds where the trip wrote it before the read
   const wrote = new Set(), held = new Map(), last = new Map()
@@ -192,11 +201,20 @@ const pointersOf = (work, stride, outside, fresh) => {
   sites = sites.filter(x => x.k - lows.get(x.key) + x.off + ROUND * Math.abs(x.c) <= SPAN)
   for (;;) {
     const gone = new Set(sites.map(x => x.node[x.a])), kept = new Set()
-    const reads = (m) => { if (!isArr(m) || gone.has(m)) return; if (m[0] === 'local.get') kept.add(m[1]); for (let i = 1; i < m.length; i++) reads(m[i]) }
-    for (const st of work) reads(st)
+    for (const st of work) readsOf(st, gone, kept)
     const left = sites.filter(x => !x.tees.some(t => kept.has(t) || outside(t)))
     if (left.length === sites.length) break
     sites = left
+  }
+
+  const gone = new Set(sites.map(x => x.node[x.a]))
+  const idle = new Set(work.filter(st => st[0] === 'local.set' && !outside(st[1]) && !some(st[2], m => m[0] === 'local.tee' || MEMOP.test(m[0]) || mayTrap(m))))
+  for (;;) {
+    const kept = new Set()
+    for (const st of work) if (!idle.has(st)) readsOf(st, gone, kept)
+    const read = [...idle].filter(st => kept.has(st[1]))
+    if (!read.length) break
+    for (const st of read) idle.delete(st)
   }
 
   // an address as the rounds are entered: a local the trip wrote read as the value written
@@ -216,7 +234,7 @@ const pointersOf = (work, stride, outside, fresh) => {
     }
     for (const x of g) at.set(x.node, { p, a: x.a, at: x.k - low.k + x.off - back, c: x.c })
   }
-  return { at, inits, bumps, still }
+  return { at, inits, bumps, still, idle }
 }
 
 /**
@@ -246,8 +264,6 @@ const pointersOf = (work, stride, outside, fresh) => {
 const HELD = 8
 const storedAs = (op) => op === 'v128.store' ? 'v128' : op.startsWith('v128') ? null
   : op.endsWith('.store') || op.endsWith('.store8') || op.endsWith('.store16') || op.endsWith('.store32') ? op.slice(0, 3) : null
-// what may trap, or touch memory, beside the accesses: an operation that traps (op-sets.js), a memory or table operation
-const mayTrap = (n) => n[0].startsWith('memory.') || n[0].startsWith('table.') || n[0].includes('.atomic.') || traps(n)
 const storesOf = (work, at, still, trips) => {
   const acc = []
   let plain = true
@@ -390,7 +406,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
   const stride = new Map(), work = body.filter((st, i) => !(steps.has(st[1]) && steps.get(st[1])[1] === i))
   for (const [name, [d]] of steps) stride.set(name, d)
   if (t.tee) stride.set(k, s)
-  const { at, inits, bumps, still } = pointersOf(work, stride, outside, () => local('rp', 'i32'))
+  const { at, inits, bumps, still, idle } = pointersOf(work, stride, outside, () => local('rp', 'i32'))
   // a trip as a round holds it: an access off a pointer has no address of its own to compute
   const lean = (n) => {
     if (!isArr(n)) return 0
@@ -399,7 +415,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
     for (let i = 1; i < n.length; i++) sum += site && i === site.a ? 1 : lean(n[i])
     return sum
   }
-  if (top && work.reduce((sum, x) => sum + lean(x), 0) > MAX_BODY) return null
+  if (top && work.reduce((sum, x) => idle.has(x) ? sum : sum + lean(x), 0) > MAX_BODY) return null
   const bound = () => isArr(E) ? [...E] : E
   // the counter's distance from its bound, the way it runs; where the rounds are entered, the trips left: the
   // distance rounded up, one more where the counter may reach the bound
@@ -415,6 +431,7 @@ function roundsOf(loop, lim, done, round, taken, local, outside) {
       const ahead = new Map()
       for (const [name, d] of stride) ahead.set(name, j * d)
       work.forEach((st, i) => {
+        if (idle.has(st)) return
         const c = copyOf(st, ahead, j, taken, at, unread), site = stores.hold ? at.get(st) : null
         if (!site || !memop(st).store) return copies.push(c)
         const value = c[c.length - 1], key = i + ' ' + (j - h)
