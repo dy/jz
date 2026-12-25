@@ -1,7 +1,7 @@
-These two files are third-party sources, kept verbatim as a test specimen
+These files are third-party sources, kept verbatim as test specimens
 (test/websocket-server.js).
 
-websocket-server.js
+websocket-server.js, websocket-server-stdio.js (websocket-server-wasm-debug.js there)
   guest271314, https://github.com/guest271314/websocket-server
   Do What the Fuck You Want to Public License, Version 2 (WTFPLv2),
   http://www.wtfpl.net/about/ (as its own header states).

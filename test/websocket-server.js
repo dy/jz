@@ -6,15 +6,21 @@
 // it imports dynamically where the host has no `crypto.subtle`. Node constructs
 // the class the program exports, compiled by jz, with `new`, as it constructs
 // the same class run as plain JS; drives both with host streams; and the bytes
-// each writes must be the same.
+// each writes must be the same. The last test is his server without a host: one
+// connection over stdin and stdout, as a WASI command and a native executable.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Duplex } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { levels, onWasi } from './_matrix.js'
 import { WebSocketConnection } from './fixtures/websocket-server/websocket-server.js'
-import { jz } from './util.js'
+import { compile, jz } from './util.js'
+import { toolchain, wasm2native } from '../scripts/native/compile.mjs'
 
 const dir = new URL('./fixtures/websocket-server/', import.meta.url)
 const source = readFileSync(new URL('websocket-server.js', dir), 'utf8')
@@ -165,4 +171,62 @@ test('a WebSocket client round trips a text and a binary frame through the serve
   const want = await quiet(() => roundTrip(WebSocketConnection))
   is(want, [['hello from client', [1, 2, 3]], 1000, 'bye'], 'the plain server echoes both frames and closes')
   for (const optimize of levels(0, 2, 'size')) is(await quiet(() => roundTrip(compiledAt(optimize))), want, `O${optimize}`)
+})
+
+// A process per connection, as socat, inetd and systemd's Accept=yes start one: the
+// handshake's bytes and the frames come in on stdin, the answers go out on stdout.
+// RFC 6455's sample key and accept value (section 1.3), and its server frame (5.2:
+// unmasked, the 7-bit, 16-bit or 64-bit length).
+const HELLO = text('GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+  'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
+const ACCEPTED = text('HTTP/1.1 101 Web Socket Protocol Handshake\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\n' +
+  'Sec-Websocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n')
+const reply = (opcode, payload) => {
+  const n = payload.length
+  return Buffer.from([0x80 | opcode, ...n < 126 ? [n] : n < 65536 ? [126, n >> 8, n & 255] : [127, 0, 0, 0, 0, n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255], ...payload])
+}
+const letters = (n) => new Uint8Array(n).map((_, i) => 65 + i % 26)
+const goodbye = new Uint8Array([3, 232, 98, 121, 101])   // 1000, 'bye'
+const CONNECTIONS = {
+  'every length form, a ping, a pong, a close, and a frame after it': [
+    [...[0, 1, 125, 126, 65535, 65536].map(n => frame(1, letters(n))), frame(2, big), frame(9, text('ping')), frame(10, text('pong')), frame(8, goodbye), frame(1, text('late'))],
+    [...[0, 1, 125, 126, 65535, 65536].map(n => reply(1, letters(n))), reply(2, big), reply(10, text('ping')), reply(8, goodbye)]],
+  'an unknown opcode': [[frame(3, text('?'))], [reply(8, [3, 234, ...text('unknown opcode')])]],
+  'a length past 32 bits': [[[0x82, 0xff, 0, 0, 1, 0, 0, 0, 0, 0]], [reply(8, [3, 241])]],
+  'a payload cut off': [[frame(1, text('whole')), frame(1, text('in part')).subarray(0, 9)], [reply(1, text('whole'))]],
+}
+
+test('the WebSocket server over stdin and stdout answers what Node answers, as a WASI command and natively', { timeout: 120000 }, async () => {
+  if (onWasi()) return
+  const { WASI } = await import('node:wasi')
+  const file = new URL('websocket-server-stdio.js', dir), stdio = readFileSync(file, 'utf8')
+  const scratch = mkdtempSync(join(tmpdir(), 'jz-ws-')), at = (name) => join(scratch, name)
+  const start = (module) => (input) => {
+    writeFileSync(at('in'), input)
+    const stdin = openSync(at('in'), 'r'), stdout = openSync(at('out'), 'w')
+    try {
+      const wasi = new WASI({ version: 'preview1', stdin, stdout })
+      wasi.start(new WebAssembly.Instance(module, wasi.getImportObject()))
+    } finally { closeSync(stdin); closeSync(stdout) }
+    return readFileSync(at('out'))
+  }
+  const spawned = (cmd, ...args) => (input) => spawnSync(cmd, args, { input, maxBuffer: 1 << 24 }).stdout
+  try {
+    const servers = { node: spawned(process.execPath, fileURLToPath(file)) }
+    for (const optimize of levels(0, 2, 3, 'size')) servers[`O${optimize}`] = start(new WebAssembly.Module(compile(stdio, { host: 'wasi', optimize })))
+    // for an engine without SIMD or tail calls, and wasm2c without SIMDe: the string search the handshake runs is a helper of jz's
+    const plain = { host: 'wasi', optimize: { level: 'speed', simd: false, tailCall: false } }
+    ok(!/v128|i8x16|return_call/.test(compile(stdio, { ...plain, wat: true })), 'simd: false, tailCall: false hold in the helpers too')
+    const wasm = compile(stdio, plain)
+    servers.plain = start(new WebAssembly.Module(wasm))
+    if (!toolchain().error) {
+      writeFileSync(at('server.wasm'), wasm)
+      wasm2native(at('server.wasm'), at('server'), { dir: scratch })
+      servers.native = spawned(at('server'))
+    }
+    for (const [name, [sent, answers]] of Object.entries(CONNECTIONS)) {
+      const input = Buffer.concat([HELLO, ...sent].map(b => Buffer.from(b))), want = Buffer.concat([ACCEPTED, ...answers])
+      for (const [server, answer] of Object.entries(servers)) ok(answer(input).equals(want), `${server}: ${name}`)
+    }
+  } finally { rmSync(scratch, { recursive: true, force: true }) }
 })

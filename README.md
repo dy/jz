@@ -82,6 +82,8 @@ exports. In a JS host, `instantiate()` runs the top-level code and drives the ti
 `process.exit(code)` ends the command with that status (WASI `proc_exit`): nothing after it runs,
 no `finally` either. The code converts as an int32 does, and none is 0; `wasmtime` takes 0 to 125.
 It is the one member of `process` a WASI module has.
+jz has no sockets: a server reads its connection from stdin and answers on stdout, a process per
+connection, as WASI or as a [native executable](scripts/native/README.md#a-server).
 
 ## Examples
 

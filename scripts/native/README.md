@@ -75,6 +75,28 @@ What the executable does:
   works through wasm2c's exception runtime;
 - a trap prints `wasm trap: <reason>` and exits 134.
 
+### A server
+
+jz compiles no sockets: `net`, `http` and WASI's `sock_accept` have no form in it.
+A program that reads its connection from fd 0 and answers on fd 1 is a server under
+anything that starts a process per connection: socat, inetd, systemd's `Accept=yes`.
+guest271314's [websocket-server](https://github.com/guest271314/websocket-server#jz)
+is a worked example, the handshake, SHA-1 and frames in one JavaScript file that
+Node runs too:
+
+```bash
+node scripts/native/compile.mjs websocket-server-wasm-debug.js -o server --no-simd   # 107 KB on an M4
+socat TCP-LISTEN:8080,reuseaddr,fork EXEC:./server
+
+jz websocket-server-wasm-debug.js --host wasi -o server.wasm                         # or as WebAssembly
+socat TCP-LISTEN:8080,reuseaddr,fork EXEC:"wasmtime server.wasm"
+```
+
+Connections share no memory, since each is a process. For state between them, keep the
+sockets in a JavaScript host and call jz's exports with the bytes, as
+`test/websocket-server.js` does over TCP; the same file checks the server above
+against Node, as a WASI command and natively.
+
 `test/native-lowering.js` builds a Native Messaging echo host and compares its
 output byte for byte with `node` and `wasmtime`, a 1 MiB message included. The
 bench's `jz-w2c` lane builds through the same `wasm2native()` with its speed

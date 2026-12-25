@@ -140,6 +140,7 @@ syncBuiltinESMExports()
 // bench workflow installs them); elsewhere these skip with the reason below.
 const COMPILE = join(ROOT, 'scripts/native/compile.mjs')
 const NATIVE = toolchain()
+const SIMDE = !NATIVE.error && NATIVE.include.some(p => existsSync(join(p, 'simde/wasm/simd128.h')))
 const WASMTIME = spawnSync('wasmtime', ['--version'], { stdio: 'ignore' }).status === 0
 if (NATIVE.error) console.log(`# native executable tests skipped: ${NATIVE.error}`)
 else if (!WASMTIME) console.log('# wasmtime not installed: native executables are checked against node only')
@@ -148,11 +149,12 @@ const scratchDir = (name, fn) => {
   const dir = mkdtempSync(join(tmpdir(), `jz-native-${name}-`))
   try { fn(dir) } finally { rmSync(dir, { recursive: true, force: true }) }
 }
-// The program's source, its native executable, and on request its wasi module.
+// The program's source, its native executable, and on request its wasi module. Without
+// SIMDe's headers wasm2c's C of a program that vectorizes does not compile.
 const build = (dir, name, src, wasi = true) => {
   const js = join(dir, `${name}.mjs`), bin = join(dir, name), wasm = join(dir, `${name}.wasm`)
   writeFileSync(js, src)
-  execFileSync(process.execPath, [COMPILE, js, '-o', bin], { stdio: 'pipe' })
+  execFileSync(process.execPath, [COMPILE, js, '-o', bin, ...SIMDE ? [] : ['--no-simd']], { stdio: 'pipe' })
   if (wasi) execFileSync(process.execPath, [join(ROOT, 'cli.js'), js, '--host', 'wasi', '-o', wasm], { stdio: 'pipe' })
   return { js, bin, wasm }
 }
@@ -271,7 +273,6 @@ test('native wasm2c header: v128 declared where a multi-value result names it', 
   is(declareV128(out), out, 'a declared header stays as it is')
   is(declareV128('#include "wasm-rt.h"\n'), '#include "wasm-rt.h"\n', 'a header without v128 stays as it is')
 })
-const SIMDE = !NATIVE.error && NATIVE.include.some(p => existsSync(join(p, 'simde/wasm/simd128.h')))
 test('native executable: an internal function returning a v128 among several values', { skip: !SIMDE }, () => scratchDir('v128', dir => {
   const wasm = join(dir, 'pair.wasm'), bin = join(dir, 'pair')
   writeFileSync(wasm, compileWat(V128_RESULTS))
