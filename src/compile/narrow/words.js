@@ -21,7 +21,7 @@ import { VAL } from '../../reps.js'
 import { K, TAGS, bitOf } from '../../summary/kind.js'
 import { isExported } from '../func-exports.js'
 import { resultName, HELD_WORD, HELD_EXACT } from '../number-reads.js'
-import { holdWord, moduleNumbers, programNumberReads } from '../plan/scope.js'
+import { holdWord, holdMissing, moduleNumbers, programNumberReads } from '../plan/scope.js'
 
 const NUMBER = bitOf(K.NUMBER), BOOL = bitOf(K.BOOL), MISSING = bitOf(K.ABSENT) | bitOf(K.NULLISH)
 
@@ -52,9 +52,12 @@ export function programSlots(callSites, addressTaken) {
 
 export function narrowWords(ast, callSites, addressTaken) {
   const { params, results } = programSlots(callSites, addressTaken)
-  const { numbers, missing, stored, levelOf } = programNumberReads(ast, params, results)
+  const reads = programNumberReads(ast, params, results), { numbers, missing, stored, levelOf } = reads
   const isWord = (name) => !numbers.has(name) && !missing.has(name)
   const word = (name) => stored.has(name) ? HELD_EXACT : HELD_WORD
+  // An integer or undefined, of which the reads take the word and, in a sum, whether it is there: the
+  // module stage holds one so in the functions on both sides of the call (optimize/missing-words.js).
+  const perhaps = (name, kind) => !numbers.has(name) && missing.has(name) && (kind & TAGS & ~(NUMBER | bitOf(K.ABSENT))) === 0
   for (const func of ctx.funcs.list) {
     const names = params.get(func.name)
     if (!names) continue
@@ -63,13 +66,19 @@ export function narrowWords(ast, callSites, addressTaken) {
     names.forEach((name, k) => {
       if (name === null || (view.paramKindOf(name) & NUMBER) === 0) return
       if (isWord(name)) { sig.params[k].type = 'i32'; sig.params[k].word = word(name) }
-      else sig.params[k].holds = levelOf(name)
+      else {
+        sig.params[k].holds = levelOf(name)
+        sig.params[k].mayMiss = perhaps(name, view.paramKindOf(name))
+      }
     })
+    sig.mayMiss = results.has(func.name) && perhaps(resultName(func.name), ctx.summary.resultOf(func.name))
     if (!results.has(func.name) || !isWord(resultName(func.name)) || (ctx.summary.resultOf(func.name) & NUMBER) === 0) continue
     sig.results = ['i32']
     sig.word = word(resultName(func.name))
     func.valResult = VAL.NUMBER
     func.valResultMayBeUndefined = false
   }
-  for (const name of moduleNumbers().candidates) if (isWord(name)) holdWord(name, stored)
+  const own = moduleNumbers()
+  for (const name of own.candidates) if (isWord(name)) holdWord(name, stored)
+  holdMissing(own.missing, reads)
 }

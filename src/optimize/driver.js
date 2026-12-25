@@ -29,6 +29,7 @@ import { foldGuardedUpdates } from './guarded-update.js'
 import { hoistTypedDecode } from './typed-decode.js'
 import { foldShiftRemainder } from './shift-remainder.js'
 import { narrowFloat32 } from './float32.js'
+import { splitMissingWords } from './missing-words.js'
 import { narrowInts, narrowWrappedWords } from './int-narrow.js'
 import { specializeLoops } from './specialize.js'
 import { mergeAliases } from './alias-locals.js'
@@ -110,9 +111,11 @@ export const RUN = [
   ['devirtSchemaReads', (fn, cfg, facts) => devirtSchemaReads(fn, facts, cfg)],
   // (the inline tail is the per-site fast path of a conversion: where those
   // share their helper for size, `inlineToNum: false`, this one calls its own)
+  ['splitMissingWords', (fn, cfg, facts) => splitMissingWords(fn, false, facts?.missingSlots)],
   ['lowerToInt32Tails', (fn) => lowerToInt32Tails(fn)],
   // (the specializer hands on the plan it read last where it changed nothing after)
   ['specializeLoops', (fn, cfg, facts, st) => { const left = { plan: null }; st.copies = specializeLoops(fn, left); st.plan = left.plan }],
+  ['splitMissingWords.late', (fn, cfg, facts, st) => { if (splitMissingWords(fn, true, facts?.missingSlots)) st.plan = null }],
   ['narrowInts', (fn, cfg, facts, st) => narrowInts(fn, st.copies ?? null, cfg?.inlineToNum !== false, cfg?.wordTruncation ?? 'wide', st.plan ?? null)],
   // (a copy reads no missing value: a local and the number kept beside it are one there)
   ['mergeAliases', (fn, cfg, facts, st) => { if (st.copies) mergeAliases(fn, st.copies) }],

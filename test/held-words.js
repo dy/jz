@@ -31,7 +31,10 @@ const slots = (src, fn = 'h') => {
   return `${[...text.matchAll(/\(param \$\S+ (\w+)\)/g)].map(m => m[1]).join(' ')} -> ${text.match(/\(result (\w+)\)/)?.[1]}`
 }
 /** What holds the module's variable `name`. */
-const held = (src, name) => wat(src).match(new RegExp(`\\(global \\$${name}\\s+\\(mut (\\w+)\\)`))?.[1]
+const held = (src, name) => {
+  const text = wat(src), type = (n) => text.match(new RegExp(`\\(global \\$${n}\\s+\\(mut (\\w+)\\)`))?.[1]
+  return type(name) ?? `${type(name + '\\.w')} ${type(name + '\\.m')}`
+}
 const h = (params, body, f) => `const h = (${params}) => { ${LOOP} ${body} }; export const f = (a, b) => ${f}`
 const spellings = (table) => { for (const [src, want, fn] of table) { is(slots(src, fn), want, src.replace(LOOP, '').slice(0, 90)); agrees(src) } }
 
@@ -110,9 +113,9 @@ test('held words: a module\'s variable, written by a parameter or a result', () 
     [`${put} export const f = (a, b) => { put(a * 1.5); const x = s ^ 1; put(b); s ^= x; put(a * b); return (s >>> 3) + x }`, 'i32'],
     // (a read of the number in another function than the one that writes it by a word's local)
     [`${put} export const f = (a, b) => { put(a * 1.5); const x = s ^ 1; put(b); return x + (s > 3 ? 1 : 0) }`, 'f64'],
-    // (one given an element that may be missing is no candidate yet: it keeps the number)
-    [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s << 1; s = b | 0; put(b); return r + (s ^ 1) }`, 'f64'],
-    [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s + 1 | 0; s = b | 0; put(b); return r + (s ^ 1) }`, 'f64'],
+    // (one given an element that may be missing: its word, 0 while it is; in a sum, a flag beside)
+    [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s << 1; s = b | 0; put(b); return r + (s ^ 1) }`, 'i32'],
+    [`const m = new Int32Array(4); let s = 0; const put = (k) => { ${LOOP} s = m[k & 7]; return _s }; export const f = (a, b) => { m[1] = a; let r = put(a); r ^= s + 1 | 0; s = b | 0; put(b); return r + (s ^ 1) }`, 'i32 i32'],
   ]) { is(held(src, 's'), want, src.slice(-90)); agrees(src) }
 })
 

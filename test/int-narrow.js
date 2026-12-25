@@ -1392,6 +1392,6 @@ test('int-narrow: a word read at an index the callers bound is returned as one',
       const g = run(code, { optimize }), host = oracle(code)
       for (const [n, seed] of [[0, 1], [70, 3], [200, -5]]) is(g.f(n, seed), host.f(n, seed), `at(${index}): f(${n}, ${seed}) at ${JSON.stringify(optimize)}`)
     }
-    if (!belowOpt(2)) is(/\(result i32\)/.test(funcWat(wat(code, { optimize: kept }), 'at')), word, `at(${index}) returns ${word ? 'a word' : 'a number that may be missing'}`)
+    if (!belowOpt(2)) is(/\(result i32\)/.test(funcWat(wat(code, { optimize: kept }), 'at').split('(local ')[0]), word, `at(${index}) returns ${word ? 'a word' : 'a number that may be missing'}`)
   }
 })

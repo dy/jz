@@ -32,6 +32,8 @@ import { insertLoopCompacts } from '../../optimize/loop-compact.js'
 import { quietOptimizedLoops } from '../../optimize/quiet-loops.js'
 import { stageMemo } from '../../optimize/stage-memo.js'
 import { outlineToInt32 } from '../../optimize/to-int32.js'
+import { splitMissingGlobals } from '../../optimize/missing-words.js'
+import { sinkParamConversions } from '../../optimize/param-words.js'
 import { hoistForwardHops } from '../../optimize/forward-hops.js'
 import { resetVectorizeState } from '../../optimize/vectorize/lift.js'
 import { representationProgramHasBigint } from '../../compile/representation-plan.js'
@@ -77,7 +79,7 @@ export const passFacts = (cfg) => ({
   compactLoopLabels: ctx.plans.compactLoopLabels, rewindLoopLabels: ctx.plans.rewindLoopLabels,
   compactSlack: compactSlack(),
   // made by the stage
-  effects: null, stableGlobals: null, pureFuncMap: null, dvArmFns: null,
+  missingSlots: undefined, effects: null, stableGlobals: null, pureFuncMap: null, dvArmFns: null,
   quietLoops: null, masked: null,
   // handed back
   vectorized: new Set(),
@@ -107,6 +109,23 @@ const GLOBAL_PTR_STEPS = stage('globalPtr', GLOBAL_PTR), GLOBAL_LOADS_STEPS = st
 // functions once the helpers specializeMkptr adds are in (`funcs()`), and what each call does
 // (`effects()`, optimize/effects.js), solved where a step first asks.
 export const MODULE = [
+  // The program's slots that hold an integer or undefined and are read by the word (compile/narrow/words.js): the
+  // module's variables as two globals each, ahead of whatever asks what globals a function writes; the parameters
+  // and the results named for the pass that holds them so in a function (optimize/missing-words.js).
+  ['missingSlots', (sec, cfg, facts) => {
+    const { missingWords } = ctx.plans, params = new Map(), results = new Set()
+    if (missingWords) splitMissingGlobals([...sec.funcs, ...sec.stdlib, ...sec.start], missingWords, ctx.scope.globals,
+      (name, type, init) => { declGlobal(name, type, init); facts.globalRefTypes?.set(`$${name}`, type) })
+    const nodes = new Map(sec.funcs.map(fn => [fn[1], fn]))
+    for (const { name, sig } of ctx.funcs.list) {
+      const fn = nodes.get('$' + name)
+      if (!fn || !sig) continue
+      if (sig.mayMiss && fn.some(c => c[0] === 'result' && c.length === 2 && c[1] === 'f64')) results.add(fn[1])
+      const held = new Set(sig.params.filter(p => p.mayMiss).map(p => '$' + p.name))
+      if (held.size) params.set(fn[1], fn.filter(c => c[0] === 'param').map(c => c[2] === 'f64' && held.has(c[1]) ? c[1] : null))
+    }
+    facts.missingSlots = { params, results }
+  }],
   // (a binding of static typed storage the compaction never moves is no root of it)
   ['dropStaticRoots', (sec, cfg, facts, ms) => ms.t('dropStaticRoots', () => dropStaticRoots([...sec.funcs, ...sec.stdlib, ...sec.start], facts))],
   // (a binding of a static array of Numbers the program only indexes is the array's address)
@@ -168,6 +187,9 @@ export const MODULE = [
     for (const list of facts.constFnArrays.values()) for (const c of list) candNames.add(`$${c.name}`)
     facts.dvArmFns = new Map(ms.funcs().filter(f => Array.isArray(f) && candNames.has(f[1])).map(f => [f[1], f]))
   }],
+  // (a conversion each caller makes of a parameter's word, once in the callee)
+  ['sinkParamConversions', (sec, cfg, facts, ms) => ms.t('sinkParamConversions', () =>
+    sinkParamConversions(sec.funcs, ms.funcs(), [...sec.elem, ...sec.globals, ...sec.customs, facts.dvArmFns ? ['elem', ...facts.dvArmFns.keys()] : null]))],
   ['optimizeFuncs', (sec, cfg, facts, ms) => ms.t('optimizeFuncs', () => {
     facts.effects = ms.effects()
     // a runtime function's result is kept from compile to compile (optimize/stage-memo.js), but where a

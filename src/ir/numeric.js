@@ -579,8 +579,8 @@ export const int32Operand = n => {
         c?.[0] !== 'f64.ne' || inf?.[0] !== 'f64.const' ||
         (inf[1] !== Infinity && inf[1] !== 'inf' && inf[1] !== 'Infinity')) return null
     const e = w[1][1]
-    const name = e?.[0] === 'local.tee' || e?.[0] === 'local.get' ? e[1] : null
-    return name != null && c[1]?.[0] === 'local.get' && c[1][1] === name ? e : null
+    const name = e?.[0] === 'local.tee' || e?.[0] === 'local.get' || e?.[0] === 'global.get' ? e[1] : null
+    return name != null && c[1]?.[0] === (e[0] === 'global.get' ? e[0] : 'local.get') && c[1][1] === name ? e : null
   }
   if (n[0] === 'i32.wrap_i64' && n[1]?.[0] === 'i64.trunc_sat_f64_s') return n[1][1]
   if (n[0] === 'call' && n[1] === '$__to_int32' && n.length === 3) return n[2]

@@ -62,6 +62,7 @@ const P = (id, at, on, more) => ({ id, at, on: on || '', after: [], first: false
 
 export const PASSES = [
   // -- module, before the function walk ---------------------------------------------------------------
+  P('missingSlots', 'module', 'intNarrow', { takes: 'globals', makes: 'missingSlots globalRefTypes', why: 'the steps after it ask which globals a function writes' }),
   P('dropStaticRoots', 'module', '', { takes: 'staticData exports globals' }),
   P('staticArrays', 'module', 'staticArrays', { takes: 'staticData exports globals', why: 'reads the reads of a binding as emitted, before a pass stages them in locals' }),
   P('staticScratch', 'module', 'staticScratch', {
@@ -75,6 +76,7 @@ export const PASSES = [
   P('pureFuncMap', 'module', '+vectorizeLaneLocal', { makes: 'pureFuncMap', why: 'the pure functions the lane lift may inline, as clean scalar bodies' }),
   P('inlinePureFns', 'module', '+vectorizeLaneLocal +inlinePureFns', { takes: 'pureFuncMap', why: 'the vectorizer sees the callee arithmetic' }),
   P('dvArmFns', 'module', '', { takes: 'constFnArrays', makes: 'dvArmFns', why: 'a function pass cannot see its siblings' }),
+  P('sinkParamConversions', 'module', 'intNarrow', { after: [['dvArmFns', 'the functions a table\'s calls are written out to keep their form'], ['inlinePureFns', 'the calls it spliced']], takes: 'dvArmFns' }),
   P('optimizeFuncs', 'module', '', { makes: 'effects vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
   // -- each function --------------------------------------------------------------------------------------
   P('holdWordNumbers', 'func', 'fusedRewrite', { first: true, reads: 'wordOf', why: 'a word local only float code reads holds its number', drops: 'irange' }),
@@ -117,11 +119,13 @@ export const PASSES = [
     takes: 'hasFnArrays constFnArrays dvArmFns staticArrs arrResized nameEscapes', reads: 'dvArr dvOpen dvKey dvKeyed',
     why: 'the table\'s candidates fill only when module init emits, after the bodies', drops: 'dvArr' }),
   P('devirtSchemaReads', 'func', 'devirtSchemaReads', { takes: 'hasSchemas schemas schemasByProp fieldKind includes icSite', reads: 'dvProp dvObject', lost: 'dvProp dvObject', drops: 'dvProp dvObject' }),
+  P('splitMissingWords', 'func', 'intNarrow', { after: [['vectorizeLaneLocal', 'the lifts read the checked reads as emitted']], takes: 'missingSlots', drops: 'loweringLinks irange unsigned presentNumRead cold checkedNumRead' }),
   P('lowerToInt32Tails', 'func', 'fusedRewrite inlineToNum', {
     after: [['vectorizeLaneLocal', 'the lift reads the exact conversion as the kernel call'], ['devirtFnArrays', 'the devirtualizations read emit\'s marks'], ['devirtSchemaReads', 'the same']] }),
   P('specializeLoops', 'func', 'intNarrow +specializeLoops', {
     after: [['lowerToInt32Tails', 'the loops specialized on reads that hit, after the conversion\'s tail']],
     reads: 'checkedNumRead holeNumRead presentHit slowElse checkedTwin boundsSnapshot irange presentNumRead', makes: 'copies plan', lost: 'checkedNumRead checkedTwin boundsSnapshot irange presentNumRead' }),
+  P('splitMissingWords.late', 'func', 'intNarrow', { after: [['specializeLoops', 'the reads of the loops it left']], takes: 'missingSlots plan', drops: 'loweringLinks irange unsigned presentNumRead cold checkedNumRead' }),
   P('narrowInts', 'func', 'intNarrow', { after: [['specializeLoops', 'integer registers over its copies']], takes: 'copies plan', reads: 'provenWord wordOf numHull irange presentNumRead cold', drops: 'loweringLinks irange unsigned presentNumRead cold checkedTwin checkedNumRead provenWord', lost: 'provenWord irange presentNumRead cold' }),
   P('mergeAliases', 'func', 'intNarrow +specializeLoops', { after: [['narrowInts', 'a copy\'s numbers as the integer pass left them: what was a conversion of a present value is the value']], takes: 'copies' }),
   P('narrowWrappedWords', 'func', 'intNarrow wrappedWords', { after: [['narrowInts', 'a wide integer read only for its low word']], makes: 'wrapped', drops: 'loweringLinks cold' }),

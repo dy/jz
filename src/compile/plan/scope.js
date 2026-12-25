@@ -259,22 +259,41 @@ export const unboxConstTypedGlobals = () => {
 // pure-i32: where the program proves them.
 /** The module's mutable numbers (`candidates`): scalar f64 globals, none a function, every value
  *  the program stores in which the summary holds a Number; `missing`, those a read may find
- *  unassigned or nullish, every read of which converts. `words`: those an earlier asking made
- *  words (i32) among them. */
+ *  unassigned or nullish beside. `words`: those an earlier asking made words (i32) among them. */
 export const moduleNumbers = (words = false) => {
   const view = ctx.summary?.at(null)
   const candidates = new Set(), missing = new Set()
   for (const name of ctx.scope.userGlobals ?? []) {
     const decl = ctx.scope.globals.get(name), k = view?.kindOf(name)
     if (!(decl?.mut && (decl.type === 'f64' || words && decl.type === 'i32')) || ctx.funcs.names?.has(name)) continue
-    if (ctx.scope.globalValTypes?.get(name) !== VAL.NUMBER || k == null || tagOf(core(k)) !== K.NUMBER) continue
-    if (hasTag(k, K.ABSENT) || hasTag(k, K.NULLISH)) { if (!view.numericDemand(name)) continue; missing.add(name) }
-    candidates.add(name)
+    if (k == null || tagOf(core(k)) !== K.NUMBER) continue
+    if (isNullable(k)) missing.add(name)
+    else if (ctx.scope.globalValTypes?.get(name) === VAL.NUMBER) candidates.add(name)
   }
   return { candidates, missing }
 }
 /** Retype the module's variable `name` a word, its writes converted exactly where a store reads it (`stored`). */
-export const holdWord = (name, stored) => { declGlobal(name, 'i32'); if (stored.has(name)) updateGlobalRep(name, { stored: true }) }
+export const holdWord = (name, stored) => {
+  declGlobal(name, 'i32')
+  // (one that may be missing holds a word from here on, 0 while it is)
+  ;(ctx.scope.globalValTypes ||= new Map()).set(name, VAL.NUMBER)
+  updateGlobalRep(name, { nullable: false, ...stored.has(name) ? { stored: true } : null })
+}
+/** The module's variables a read may find unassigned or nullish (`names`), by how the program's reads
+ *  take them (`reads`, programNumberReads): a word where all of them convert; where a sum shows
+ *  whether it is there, and it is an integer or undefined, the word and a flag the module stage
+ *  makes of its number (`ctx.plans.missingWords`, optimize/missing-words.js splitMissingGlobals).
+ *  Whether any was retyped. */
+export const holdMissing = (names, { numbers, missing, stored }) => {
+  const view = ctx.summary.at(null)
+  let retyped = false
+  ctx.plans.missingWords = null
+  for (const name of names) if (ctx.scope.globals.get(name).type === 'f64' && !numbers.has(name)) {
+    if (!missing.has(name)) { holdWord(name, stored); retyped = true }
+    else if (!hasTag(view.kindOf(name), K.NULLISH)) (ctx.plans.missingWords ??= new Set()).add(name)
+  }
+  return retyped
+}
 /** The program's frames as compile/number-reads.js reads them, `results` naming what a function hands back. */
 export const numberFrames = (ast, results = null) => {
   const view = ctx.summary.at(null), frames = [{ body: ast, view }]
@@ -308,11 +327,12 @@ export const inferModuleIntGlobals = (ast, again = false) => {
   // Candidates: mutable f64 scalar globals, not a function, every value the
   // program stores in which the summary holds a Number (const-folded and typed
   // pointer globals already carry a non-`(mut f64)` decl). A read that may find
-  // one unassigned or nullish and observes that (a presence test, a copy into
-  // another binding) needs the f64 carrier: an i32 would read 0; one whose
-  // every read converts reads 0 as the source does, and that one alone.
+  // one unassigned or nullish (`missing`) and observes that (a presence test, a
+  // copy into another binding) needs the f64 carrier: an i32 would read 0. One
+  // whose every read converts reads 0 as the source does, and a copy whose own
+  // reads all convert observes nothing: the program's reads say (below).
   const { candidates, missing } = moduleNumbers(again)
-  if (!candidates.size) return
+  if (!candidates.size && !missing.size) return
   const float = (name) => ctx.scope.globals.get(name).type === 'f64'
   // Every flow a write may run in: the module's statements, each function (its
   // parameter defaults as its body: function.js frameRoots), and each closure
@@ -328,7 +348,7 @@ export const inferModuleIntGlobals = (ast, again = false) => {
   // whatever one step of it may reach. (The host writes no module binding: an exported one is
   // read through a function, prepare/handlers.js defineValueExports.)
   const settled = new Set()
-  for (const name of candidates) if (!missing.has(name) && !unvalued.has(name)) settled.add(name)
+  for (const name of candidates) if (!unvalued.has(name)) settled.add(name)
   const ends = flowRanges(flows, settled)
   // (published before the rungs are asked: a walk reads a ranged binding's ends, `carried`)
   for (const [name, range] of ends) {
@@ -339,8 +359,8 @@ export const inferModuleIntGlobals = (ast, again = false) => {
   for (const name of settled) if (!ends.has(name) && float(name)) start.set(name, WORD_VALUE)
   const held = flowNumbers(flows, start)
   for (const name of ends.keys()) held.set(name, WORD_VALUE)
-  const { numbers, missing: lacking, stored } = programNumberReads(ast)
-  let retyped = false
+  const reads = programNumberReads(ast), { numbers, missing: lacking, stored } = reads
+  let retyped = holdMissing(missing, reads)
   for (const name of candidates) {
     if (!float(name)) continue
     if (held.has(name)) updateGlobalRep(name, { intCertain: true })
