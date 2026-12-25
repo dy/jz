@@ -162,9 +162,9 @@ export const CLAIM_EXCEPTIONS = [
     evidence: 'reference runs 4922687e (EPYC 7763: watr 1.122× deno, 1.137× bun; jessie 1.070× jsc; jz 1.158× v8, 1.245× bun) and 825566d4 (watr 1.211× v8, 1.366× bun; jessie 1.127× jsc)',
   },
   {
-    case: 'jessie', class: 'jsc', band: 1.2, open: true,
+    case: 'jessie', class: 'jsc', band: 1.4, open: true,
     cause: "the JIT speculates on the shapes and kinds each site has seen (inline caches, deoptimizing on a miss) where jz's wasm carries only what it proves for every input; per-site shape caches in the wasm could close it, so the gap is not shown irreducible",
-    evidence: 'reference runs 4922687e (EPYC 7763: watr 1.122× deno, 1.137× bun; jessie 1.070× jsc; jz 1.158× v8, 1.245× bun) and 825566d4 (watr 1.211× v8, 1.366× bun; jessie 1.127× jsc)',
+    evidence: 'the ratio moves with the machine: reference runs 51700710029 (EPYC 9V45: 1.265×), 51058373884 (EPYC 9V74: 1.198×), 50617048643 (EPYC 7763: 1.351×) and 50365862648 (EPYC 9V45: 1.203×); bench-probe 51566836267 (1.242 to 1.371×). 1.2× until 2026-12-25, set from two runs (1.070×, 1.127×); 1.4× by the owner\'s ruling of that day',
   },
   {
     case: 'jz', class: 'jsc', band: 1.35, open: true,

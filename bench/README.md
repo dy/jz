@@ -574,7 +574,7 @@ against bun/JSC at 1.5×. Any other gap stays red until fixed, unless the owner
 accepts it for a release as an `open` entry, a target with its cause named. The
 open entries today are the dynamic programs, where the JIT speculates on the
 shapes and kinds each site has seen and jz's wasm carries only what it proves:
-`watr` at 1.45×, `jessie` at 1.2× and the `jz` self-compile case at 1.35×,
+`watr` at 1.45×, `jessie` at 1.4× and the `jz` self-compile case at 1.35×,
 each against bun/JSC; and `polytri` against the wasm class at 2.6×, where no one
 rule closes the distance to C's wasm (the causes measured come to under 15% of it). The V8 family excepts nothing: `watr` and the `jz`
 self-compile case trail it, named in `CLAIM_UNMET` with what is measured of
