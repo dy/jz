@@ -385,6 +385,7 @@ const TESTS = [
   'argument-count-population',
   'nested-rounds-population',
   'word-steps-population',
+  'recurrence-population',
   'outer-counters-population',
   'boolean-population',
   'comma-population',

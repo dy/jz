@@ -111,10 +111,10 @@ export function analyzeFuncForEmit(func, programFacts) {
   if (_o && isBlockBody(func.body)) {
     // Existing closure writes survive these rewrites; generated locals are private.
     // Share the census, then let ordinary type analysis handle the new arithmetic.
-    const cm = closureMutatedVars(frameNode(func))
+    const cm = closureMutatedVars(frameNode(func)), view = ctx.summary?.at(func.sig)
     if (_o.loopSquare !== false) func.body = narrowBoundedSquare(func.body, cm)
-    if (_o.carryKeys === true) func.body = carryKeys(func.body, cm, numberArrays(func, paramReps), new Set(sigParamNames(func)))
-    if (_o.unrollScalarChain === true) func.body = unrollScalarChains(func.body, cm, ctx.summary?.at(func.sig))
+    if (_o.carryKeys === true) func.body = carryKeys(func.body, cm, view, numberArrays(func, paramReps), new Set(sigParamNames(func)))
+    if (_o.unrollScalarChain === true) func.body = unrollScalarChains(func.body, cm, view)
     if (_o.selectArmUpdates === true) func.body = selectArmUpdatesIn(func.body, cm)
   }
 

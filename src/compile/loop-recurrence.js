@@ -9,10 +9,18 @@
 // (V8-neutral, bit-exact).
 //
 // Recognized (post-prepare AST): a unit-stride `for (let j = LO; j </<= HI; j++)` whose body, for
-// ONE array `arr`, has a single store `arr[j] = <var>` and ≥1 read `arr[j-1]`, accesses `arr` at
-// no other index, never aliases `arr` elsewhere, and contains no call / nested loop /
-// continue / return / closure (a `break` leaves the pair loop as it leaves the loop: no cell
-// after it runs either way).
+// ONE array `arr`, has a single store `arr[j] = <value>` as a statement of its own and ≥1 read
+// `arr[j-1]` ahead of it, accesses `arr` at no other index, and contains no nested loop / continue /
+// return / closure (a `break` leaves the pair loop as it leaves the loop: no cell after it runs
+// either way).
+//
+// The carry stands for the cell from its store to the next round's read, so nothing else may write
+// the cell between them: the loop runs no code of the program's (a call, an accessor, a
+// conversion's method), and no other store of it reaches an array `arr` may be (another name of it,
+// a view of its bytes, a second store of the cell itself, a length). And the read must find what was
+// stored: a plain array holds any value it is given, at any index; a typed array converts it, and
+// drops one past its end, where the next round reads undefined. A typed array's carry runs where
+// `HI` is within the array's length, the loop as written where it is not.
 //
 // Two plan sweeps, the loop versioning (plan/integral-loops.js) between them:
 //
@@ -37,28 +45,39 @@ import { setFuncBody } from './analyze.js'
 import { frameNode } from '../function.js'
 import { cloneIR } from '../ir.js'
 import { walkAst, some, isBlockBody, MUTATE_OPS, T, callNode } from '../ast.js'
-import { K, ANY, core, tagOf } from '../summary/kind.js'
+import { K, ANY, core, hasTag, isNullable, tagOf } from '../summary/kind.js'
+import { runsCode } from '../evaluation-effects.js'
 import { SOURCE_FULL, nodeSize } from '../growth.js'
 import { counterInit } from '../static.js'
+import { coldLoops, copyLoop } from './plan/versions.js'
 
 const isArr = (n) => Array.isArray(n)   // wrap (not alias): the self-compile kernel rejects a builtin used as a first-class value
 const isIvMinus1 = (n, iv) => isArr(n) && n[0] === '-' && n[1] === iv && litN(n[2], 1)   // (iv - 1)
 
-// Ops whose presence makes duplicating the body in place unsound (control that escapes the cell,
-// or a call that could alias/mutate `arr` or reorder side effects).
+// Ops whose presence makes duplicating the body in place unsound: control that escapes the cell.
 // (a `break` leaves the pair loop as it leaves the loop: no cell after it runs either way)
 const REJECT = new Set(['for', 'while', 'continue', 'return',
   'throw', 'catch', 'finally', '=>', 'label'])
 const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || node[0] === '()' || node[0] === 'new')   // a call of any form: `f(a)`, `o.m(a)`, `new C(a)`
-// The recurrence's cells: a `Math` function (prepare names it `math.<name>`) reaches no array.
-const hasUnsafeCell = (n) => some(n, node => REJECT.has(node[0]) || (node[0] === '()' && typeof node[1] === 'string' && !node[1].startsWith('math.')))
+const leavesCell = (n) => some(n, node => REJECT.has(node[0]), { skipArrow: false })
+
+/** Whether a store into `t` may write an element of the array `arr` holds: an element of a receiver
+ *  that may hold a plain array too, or a typed one, whose bytes another view may share; a length, which
+ *  drops the elements past it. */
+const mayReach = (view, arr, t) => {
+  if (!isArr(t) || t[0] === '.' && t[2] !== 'length') return false
+  const tag = tagOf(core(view.kindOfExpr(arr))) === K.ARRAY ? K.ARRAY : K.TYPED, k = view.kindOfExpr(t[1])
+  if (k != null && !hasTag(k, tag)) return false
+  const a = view.arrayCellOf(arr), b = view.arrayCellOf(t[1])
+  return a == null || b == null || a === b
+}
 
 // What a read of the element just stored returns, by the array's constructor: the store's
 // conversion to the element type. A plain array keeps the value as stored; an element type
 // whose conversion has no source form here (clamped, half-float, BigInt) keeps the loop.
 const lit = (v) => [null, v]
 const READBACK = {
-  Float64Array: e => e,
+  Float64Array: e => ['u+', e],
   Float32Array: e => callNode('math.fround', e),
   Int32Array: e => ['|', e, lit(0)],
   Uint32Array: e => ['>>>', e, lit(0)],
@@ -67,9 +86,10 @@ const READBACK = {
   Int8Array: e => ['>>', ['<<', e, lit(24)], lit(24)],
   Uint8Array: e => ['&', e, lit(255)],
 }
+// (a loop over an array that may be missing throws where it first reads it, not ahead of the loop)
 const readbackOf = (view, arr) => {
   const k = view?.kindOfExpr(arr)
-  if (k == null) return null
+  if (k == null || isNullable(k)) return null
   if (tagOf(core(k)) === K.ARRAY) return e => e
   const ctor = view.typedPayloadCtorOfExpr(arr)
   return ctor ? READBACK[ctor.replace(/^new\./, '').replace(/\.(?:any)?view$/, '')] ?? null : null
@@ -135,22 +155,22 @@ function tryCarry(stmt, cm, view) {
   // (`let j = 1, c = (j = 2)` starts at 2) or the body could read
   if (!(isArr(L.init) && L.init[0] === 'let' && L.init.length === 2 && isArr(L.init[1]) && L.init[1][0] === '=' && L.init[1][1] === iv)) return null
   const LO = L.init[1][2], loVal = loopLitVal(LO)
-  if (loVal == null || loVal < 1) return null
+  if (!Number.isInteger(loVal) || loVal < 1) return null
 
   // cond `iv <= HI` / `iv < HI`, HI loop-invariant
   if (!(isArr(L.cond) && (L.cond[0] === '<=' || L.cond[0] === '<') && L.cond[1] === iv)) return null
   const cmpOp = L.cond[0], HI = L.cond[2]
   if (!(typeof HI === 'string' || loopLitVal(HI) != null)) return null
 
-  if (hasUnsafeCell(body)) return null
+  if (leavesCell(body) || runsCode(view, stmt)) return null
   const stmts = body.slice(1)
 
   // exactly one store `arr[iv] = <value>` — the recurrence array + carried value
   // (a value other than a name, `a[i] = a[i - 1] + x[i]`, is named before the store)
-  let arr = null, storeVal = null, nStore = 0
+  let arr = null, store = null, storeVal = null, nStore = 0
   for (const s of stmts)
     if (isArr(s) && s[0] === '=' && isArr(s[1]) && s[1][0] === '[]' && s[1][2] === iv) {
-      arr = s[1][1]; storeVal = s[2]; nStore++
+      store = s[1]; arr = store[1]; storeVal = s[2]; nStore++
     }
   if (nStore !== 1 || typeof arr !== 'string') return null
   if (storeVal === iv || storeVal === arr) return null
@@ -158,14 +178,14 @@ function tryCarry(stmt, cm, view) {
   const readback = readbackOf(view, arr)
   if (!readback) return null
 
-  // every `arr[...]` is `arr[iv]` or `arr[iv-1]`, the only write is the store, ≥1 recurrence read,
+  // every `arr[...]` is `arr[iv]` or `arr[iv-1]`, no other store reaches it, ≥1 recurrence read,
   // and `arr` never appears bare (passed/aliased)
   let hasRec = false, bad = false
   walkAst(body, { enter: n => {
     if (n[0] === '[]' && n[1] === arr) {
       if (n[2] === iv) {} else if (isIvMinus1(n[2], iv)) hasRec = true; else bad = true
     }
-    if (n[0] === '=' && isArr(n[1]) && n[1][0] === '[]' && n[1][1] === arr && n[1][2] !== iv) bad = true
+    if (MUTATE_OPS.has(n[0]) && n[1] !== store && mayReach(view, arr, n[1])) bad = true
     if (!(n[0] === '[]' || n[0] === '.')) for (let k = 1; k < n.length; k++) if (n[k] === arr) bad = true
   } })
   if (bad || !hasRec) return null
@@ -182,6 +202,9 @@ function tryCarry(stmt, cm, view) {
   if (typeof HI === 'string' && hz.mutated(HI)) return null
 
   // --- transform ---
+  const typed = tagOf(core(view.kindOfExpr(arr))) !== K.ARRAY
+  let written = null
+  if (typed) { written = copyLoop(stmt, 'rw'); coldLoops(written) }
   const id = freshLoopId()
   const left = `${arr}${T}rec${id}`   // the array's carried cell (a declared name, not a temp: the narrowing passes type it)
   let named = stmts
@@ -197,7 +220,9 @@ function tryCarry(stmt, cm, view) {
   loop.carry = true
   // Only on a non-empty range, so the seed's arr[LO-1] load matches the original, which reads
   // it only when it iterates; on an empty one the loop as written runs nothing.
-  return [['if', [cmpOp, cloneIR(LO), cloneIR(HI)], [';', ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]], loop]]]
+  const runs = [cmpOp, cloneIR(LO), cloneIR(HI)], carried = [';', ['let', ['=', left, ['[]', arr, [null, loVal - 1]]]], loop]
+  // (a typed array's: where every store lands)
+  return [written ? ['if', ['&&', runs, [cmpOp === '<' ? '<=' : '<', cloneIR(HI), ['.', arr, 'length']]], carried, [';', written]] : ['if', runs, carried]]
 }
 
 // A loop carrying a recurrence's cell, two cells a pass; or null.
@@ -217,7 +242,7 @@ function tryPair(stmt, cm) {
   if (!(typeof HI === 'string' || loopLitVal(HI) != null)) return null
   // (the cell as the carry found it: no pass between gives it a `continue` or a write of its counter
   // today, and the pairs read that of the loop as it stands, not of the mark alone)
-  if (hasUnsafeCell(body) || loopHazards(cm, body).mutated(iv)) return null
+  if (leavesCell(body) || loopHazards(cm, body).mutated(iv)) return null
   // The loop's own test keeps the first cell in range; the second runs under the same test one
   // cell on (`j + 1 <= HI`), so the last odd cell needs no tail after the loop (a tail reads at a
   // counter no loop test bounds). The second cell declares its names anew: a name declared once
@@ -304,7 +329,8 @@ function tryUnrollScalarChain(stmt, cm, view) {
   if (!(isArr(L.cond) && (L.cond[0] === '<=' || L.cond[0] === '<') && L.cond[1] === iv)) { if (DBG) console.error('[usc] cond-shape'); return null }
   const cmpOp = L.cond[0], HI = L.cond[2]
   if (!(typeof HI === 'string' || loopLitVal(HI) != null)) { if (DBG) console.error('[usc] hi', JSON.stringify(HI)); return null }
-  if (hasUnsafe(body) || hasBreak(body)) { if (DBG) console.error('[usc] unsafe'); return null }
+  // (and no code a getter or a conversion runs, which may move the bound between the two cells)
+  if (hasUnsafe(body) || hasBreak(body) || runsCode(view, stmt)) { if (DBG) console.error('[usc] unsafe'); return null }
   const stmts = body.slice(1)
 
   // no element/property stores anywhere — the class is a pure scan
@@ -405,8 +431,10 @@ export function unrollScalarChains(body, cm, view) {
 // table's read, of a typed array of Numbers, M, arithmetic of literals and of
 // names the loop does not write, and S, arithmetic of the scalar, which holds a
 // Number or undefined on entry (no parameter: its every other write a Number
-// while it holds one). Temporaries the body declares for the update and other
-// declarations of the loop's head (reading no counter) are read in place.
+// while it holds one), and the scalar's own write: the loop runs no code that
+// could tell (a getter in the bound that reads the scalar or writes the table).
+// Temporaries the body declares for the update and other declarations of the
+// loop's head (reading no counter) are read in place.
 
 // operators that take Numbers to a Number and run nothing else
 const NUMERIC = new Set(['^', '|', '&', '<<', '>>', '>>>', '+', '-', '*', '/', '%', '~', 'u-', 'u+'])
@@ -541,9 +569,9 @@ const inlineTemps = (stmts, loopBody) => {
   return upd
 }
 
-function tryCarryKey(stmt, cm, typed, body, params) {
+function tryCarryKey(stmt, cm, view, typed, body, params) {
   const L = normalizeLoop(stmt)
-  if (!L || L.kind !== 'for') return null
+  if (!L || L.kind !== 'for' || runsCode(view, stmt)) return null
   const iv = unitIncVar(L.step)
   if (!iv || !isArr(L.init) || L.init[0] !== 'let') return null
   // the head declares the counter at a literal; its other declarations read no counter
@@ -613,8 +641,8 @@ function tryCarryKey(stmt, cm, typed, body, params) {
 /** Speed-tier pass: every keyed-recurrence loop of `body` (a function's, its
  *  parameters `params`) carries its next key; `typed(name)`: the name holds a
  *  typed array of Numbers wherever the function reads it. */
-export function carryKeys(body, cm, typed, params) {
-  return rewriteBlocks(body, stmt => tryCarryKey(stmt, cm, typed, body, params))
+export function carryKeys(body, cm, view, typed, params) {
+  return rewriteBlocks(body, stmt => tryCarryKey(stmt, cm, view, typed, body, params))
 }
 
 // ── Disjoint-arm update chain → select accumulation ─────────────────────────

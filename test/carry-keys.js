@@ -137,3 +137,31 @@ test('keyed recurrences: loops of other shapes keep their form', () => {
     if (!onKernel()) is(keyUpdates(src, 'speed').length, 0, `${name}: no key carried`)
   }
 })
+
+// A loop that runs code (an accessor or a conversion, in its bound or its input) keeps its form: the key would carry the scalar's
+// write and the table's read past the next test, where the code may read the one or write the other.
+test('keyed recurrences: a loop that runs code keeps its form', () => {
+  const reads = 'seen = (seen * 31 + c) >>> 0', writes = 'for (let q = 0; q < 256; q++) t[q] ^= 5'
+  const cases = {
+    'a bound that reads the scalar': [`{ get n() { ${reads}; return n } }`, 'o.n', 'b[i]'],
+    'a bound that writes the table': [`{ get n() { ${writes}; return n } }`, 'o.n', 'b[i]'],
+    'a bound converted, that reads the scalar': [`{ valueOf() { ${reads}; return n } }`, 'o', 'b[i]'],
+    'an input that reads the scalar': [`{ get x() { ${reads}; return 3 } }`, 'n', 'o.x'],
+    'an input that writes the table': [`{ get x() { ${writes}; return 3 } }`, 'n', 'o.x'],
+    'an input converted, that reads the scalar': [`{ valueOf() { ${reads}; return 3 } }`, 'n', 'o'],
+  }
+  for (const [name, [o, to, input]] of Object.entries(cases)) {
+    const src = `const t = new Int32Array(256), b = new Uint8Array(64)
+for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c }
+for (let i = 0; i < 64; i++) b[i] = i * 37 + 11
+export let f = (n) => { let c = -1, seen = 0; const o = ${o}
+  for (let i = 0; i < ${to}; i++) c = t[(c ^ ${input}) & 0xff] ^ (c >>> 8)
+  return (c >>> 0) * 7 + seen }`
+    for (const optimize of [...levels(0, 2), 'speed']) {
+      const wasm = jz(src, { optimize }).exports.f, native = oracle(src).f   // (the table's changes outlive a call)
+      for (const n of [0, 1, 2, 9, 20]) is(wasm(n), native(n), `${name}: f(${n}) at ${optimize}`)
+    }
+    // (a loop up to an object has a copy for a Number in its place, which runs no code and carries the key)
+    if (!onKernel() && !o.includes('valueOf')) is(keyUpdates(src, 'speed').length, 0, `${name}: no key carried`)
+  }
+})
