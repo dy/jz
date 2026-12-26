@@ -300,7 +300,10 @@ export default function plan(ast, profiler, summarize) {
     // read over their trip number, the form every later pass takes.
     // A spliced body's names are fresh: the summary taken before the splice has
     // no kind for them, and a cursor the canonical form needs proved a Number is
-    // one it cannot read.
+    // one it cannot read; a closure the splice copied (a factory's callback in the
+    // function that called the factory) has no view in it, and the loops versioned
+    // below read one. They read the summary as it stands here, in a program nothing
+    // was spliced in too: a name the steps between make is unknown to it.
     () => { if (spliced || lambdas) look() },
     // A module's number a function alone steps is the function's local while it runs: one store a
     // call, of what the function leaves it, which its ends are then read off. After the inliners:
@@ -344,10 +347,6 @@ export default function plan(ast, profiler, summarize) {
     // form rather than `new Int32Array(N)`, but the ordering keeps the door open).
     () => sweep('promoteIntArrayLiterals', promoteIntArrayLiterals),
     () => sweep('scalarizeTypedArrays', () => scalarizeFunctionTypedArrays(facts())),
-    // The loops versioned below read the summary; a closure a splice copied (a
-    // factory's callback in the function that called the factory) has no view
-    // in the one taken before the splice, so it looks again.
-    () => { if (spliced) look() },
     // A boolean declared once from a condition for the `if` right after it: the `if` tests the condition.
     () => sweep('forwardConditions', forwardConditions),
     // A loop testing a name it never writes: a copy for each answer.
