@@ -1065,7 +1065,6 @@ function scalarizeObjectLiterals(node, facts) {
 // scalarizers can't do this: the decl lives at module scope and may be read from
 // several function bodies, so the check must span the whole program.
 
-const ASSIGN_OR_UPDATE = (op) => MUTATE_OPS.has(op)
 const isDeclOp = (op) => op === 'let' || op === 'const'
 const declaresName = (node, name) => {
   if (!isDeclOp(node[0])) return false
@@ -1076,48 +1075,37 @@ const declaresName = (node, name) => {
   return false
 }
 
-// Reject `delete x`, `delete x.k`, `delete x[k]` — a deletion mutates the aggregate.
-const isDeleteOf = (node, name) =>
-  node[0] === 'delete' && (node[1] === name || (Array.isArray(node[1]) && node[1][1] === name))
-
-// A reference is fold-safe only if it READS `name` via a static index/key (or
-// `.length` for arrays). Any write/update/delete, reassignment, second declaration,
-// bare value use (escape), spread, dynamic key, or non-own member (method / proto
-// chain) escapes the literal model and disqualifies the binding.
-const foldSafeArrayUse = (node, name, len) => {
-  if (typeof node === 'string') return node !== name
-  if (!Array.isArray(node)) return true
-  const op = node[0]
-  if (declaresName(node, name)) return false
-  if (isDeleteOf(node, name)) return false
-  if (ASSIGN_OR_UPDATE(op)) {
-    const t = node[1]
-    if (t === name) return false
-    if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.') && t[1] === name) return false
+/** Drop from `held` every name `node` uses in a way its literal cannot stand for. What remains is read by a static
+ *  index or key it has (or an array's `.length`): no write, update, deletion, second declaration, bare use (an escape),
+ *  spread, dynamic key or member of its prototype. `held`: name → the keys of an object, or null for an array.
+ *  One walk answers every name: a large program has hundreds of them. */
+const dropUnfoldable = (node, held) => {
+  if (typeof node === 'string') { held.delete(node); return }
+  if (!Array.isArray(node)) return
+  const op = node[0], target = node[1]
+  if ((op === '.' || op === '[]') && typeof target === 'string') {
+    const keys = held.get(target)
+    held.delete(target)
+    for (let i = 2; i < node.length; i++) dropUnfoldable(node[i], held)
+    if (keys !== undefined && readsStatically(op, node[2], keys)) held.set(target, keys)
+    return
   }
-  if (op === '.' && node[1] === name) return node[2] === 'length'
-  if (op === '[]' && node[1] === name) return constIntExpr(node[2]) != null
-  if (op === '...' && node[1] === name) return false
-  for (let i = 1; i < node.length; i++) if (!foldSafeArrayUse(node[i], name, len)) return false
-  return true
+  if (isDeclOp(op)) { for (let i = 1; i < node.length; i++) if (Array.isArray(node[i])) held.delete(node[i][1]) }
+  else if (Array.isArray(target) && (op === 'delete' || MUTATE_OPS.has(op) && (target[0] === '[]' || target[0] === '.'))) held.delete(target[1])
+  for (let i = 1; i < node.length; i++) dropUnfoldable(node[i], held)
 }
-
-const foldSafeObjectUse = (node, name, keys) => {
-  if (typeof node === 'string') return node !== name
-  if (!Array.isArray(node)) return true
-  const op = node[0]
-  if (declaresName(node, name)) return false
-  if (isDeleteOf(node, name)) return false
-  if (ASSIGN_OR_UPDATE(op)) {
-    const t = node[1]
-    if (t === name) return false
-    if (Array.isArray(t) && (t[0] === '[]' || t[0] === '.') && t[1] === name) return false
-  }
-  if (op === '.' && node[1] === name) return keys.has(node[2])   // own key only — proto-safe
-  if (op === '[]' && node[1] === name) { const k = staticPropertyKey(node[2]); return k != null && keys.has(k) }
-  if (op === '...' && node[1] === name) return false
-  for (let i = 1; i < node.length; i++) if (!foldSafeObjectUse(node[i], name, keys)) return false
-  return true
+const readsStatically = (op, member, keys) => {
+  if (op === '.') return keys === null ? member === 'length' : keys.has(member)   // own key only: proto-safe
+  if (keys === null) return constIntExpr(member) != null
+  const key = staticPropertyKey(member)
+  return key != null && keys.has(key)
+}
+/** `run` with `names` out of `held`: a statement or function whose mentions of them are none of the binding's. */
+const apart = (held, names, run) => {
+  const out = names.filter(name => held.has(name)).map(name => [name, held.get(name)])
+  for (const [name] of out) held.delete(name)
+  run()
+  for (const [name, keys] of out) held.set(name, keys)
 }
 
 const moduleStmtsOf = (seq) =>
@@ -1222,16 +1210,14 @@ export function foldStaticConstAggregates(ast) {
 
   // Every mention outside the binding's init statement(s) — across all module
   // statements and all function bodies — must be a fold-safe static read.
-  const checkAll = (name, pred) => {
-    const skip = initStmts.get(name)
-    return moduleStmts.every(s => skip.has(s) || pred(s))
-      && funcs.every(f => paramNames(f).includes(name) || funcNodes(f).every(pred))
-  }
-  for (const [name, elems] of [...arr]) if (!checkAll(name, n => foldSafeArrayUse(n, name, elems.length))) arr.delete(name)
-  for (const [name, props] of [...obj]) {
-    const keys = new Set(props.names)
-    if (!checkAll(name, n => foldSafeObjectUse(n, name, keys))) obj.delete(name)
-  }
+  const held = new Map(), initOf = new Map()
+  for (const name of arr.keys()) held.set(name, null)
+  for (const [name, props] of obj) held.set(name, new Set(props.names))
+  for (const name of held.keys()) for (const stmt of initStmts.get(name)) (initOf.get(stmt) ?? initOf.set(stmt, []).get(stmt)).push(name)
+  for (const stmt of moduleStmts) apart(held, initOf.get(stmt) ?? [], () => dropUnfoldable(stmt, held))
+  for (const f of funcs) apart(held, paramNames(f), () => { for (const n of funcNodes(f)) dropUnfoldable(n, held) })
+  for (const name of [...arr.keys()]) if (!held.has(name)) arr.delete(name)
+  for (const name of [...obj.keys()]) if (!held.has(name)) obj.delete(name)
   if (!arr.size && !obj.size) return false
 
   const objects = new Map()
