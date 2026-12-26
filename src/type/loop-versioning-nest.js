@@ -163,12 +163,13 @@ const testVals = (c, vals) => {
   return vals
 }
 /** `vals` past declaration `st` (`let`/`const`, or a `for` head's): each name it declares held as the
- *  arithmetic it is declared, earlier ones put in. `vals` itself past any other statement. */
+ *  arithmetic it is declared, earlier ones put in, less what a later one's value writes (`let i = 0,
+ *  v = i++`). `vals` itself past any other statement. */
 const declVals = (st, vals) => {
   if (!Array.isArray(st) || st[0] !== 'let' && st[0] !== 'const') return vals
   for (let k = 1; k < st.length; k++) {
     const d = st[k], name = typeof d === 'string' ? d : Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string' ? d[1] : null
-    if (name != null) vals = hold(vals, name, typeof d === 'string' ? null : d[2], true)
+    if (name != null) vals = hold(dropWrites(vals, d), name, typeof d === 'string' ? null : d[2], true)
   }
   return vals
 }
