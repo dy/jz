@@ -40,6 +40,8 @@ if (process.argv.includes('--one')) {
   process.exit(0)
 }
 
+if (arg('sets').startsWith('why-')) process.exit(spawnSync(process.execPath, [join(HERE, 'scripts/why.mjs'), arg('base'), arg('sets').slice(4)], { stdio: 'inherit' }).status)
+if (arg('sets') === 'ablate') process.exit(spawnSync(process.execPath, [join(HERE, 'scripts/ablate.mjs'), 'all'], { stdio: 'inherit' }).status)
 const base = arg('base')
 if (!base) throw new Error('loop-probe: --base=<a checkout of the compiler to time against> is required')
 const sets = arg('sets', 'all') === 'all' ? readdirSync(SETS).filter(f => f.endsWith('.mjs')).map(f => basename(f, '.mjs')).sort() : arg('sets').split(',')
