@@ -1616,7 +1616,7 @@ export default (ctx) => {
   }
 
   ctx.core.stdlib['__parseInt'] = `(func $__parseInt (param $str i64) (param $radix i32) (result f64)
-    (local $off i32) (local $len i32) (local $i i32) (local $c i32) (local $neg i32)
+    (local $len i32) (local $i i32) (local $c i32) (local $neg i32)
     (local $digit i32) (local $seen i32) (local $f f64)
     (local $acc i64) (local $rad i64) (local $ovf i32) (local $exp i32) (local $sticky i32) (local $k i32) (local $e i32)
     ;; Invalid radix (nonzero and outside 2..36 after ToInt32) → NaN regardless of input.

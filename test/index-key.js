@@ -68,6 +68,40 @@ test('index key: signed integer offsets keep word arithmetic without wrapping in
   }
 })
 
+// A key that is a sum is the double it rounds to (ECMA-262 6.1.6.1.7): 2^-54 + 1 is 1, and
+// 28.999999999999996 + 4 is 33, though neither first term is whole. The key was tested by its
+// name alone (`a[x + 1]` by x), and those reads and stores missed the element.
+test('index key: a sum or a product rounding makes whole names its element', () => {
+  const src = ['Float64Array(64)', 'Int32Array(64)', 'Array(64).fill(0)'].map((make, i) => `const a${i} = new ${make}; for (let i = 0; i < 64; i++) a${i}[i] = i * 3 + 1
+    export let read${i} = (x, k) => [a${i}[x + 1], a${i}[x + 4], a${i}[1 + x], a${i}[x - 1], a${i}[x + k], a${i}[k - x], a${i}[x * k], a${i}[x * 100 + 4]].map(String).join()
+    export let walk${i} = (x, k) => { const at = new Float64Array(2); at[1] = x; const o = at[1]; let s = 0; for (let i = 0; i < 6; i++) s = s * 3 + (a${i}[o + i] ?? 1000) + (a${i}[i + x + k] ?? 500); return s }`).join('\n') + `
+    export let store = (x, k) => { const t = new Float64Array(64); for (let i = 0; i < 6; i++) t[x + i] = i + 1; t[x * k] += 9; return t.join() }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const m = run(src, { optimize })
+    for (const name of Object.keys(js)) for (const x of [2 ** -54, -(2 ** -54), 0.29, 28.999999999999996, 2.9999999999999996, 4.000000000000001, 1.1, 3, 0, -0, 2.5, NaN, 1e300]) for (const k of [1, 4, 10])
+      is(m[name](x, k), js[name](x, k), `${name}(${x}, ${k}) at ${optimize}`)
+  }
+})
+
+// A name of another kind than Number converts before a key steps from it: `null + 1` is 1,
+// `'3' - 1` is 2 and `true - 1` is 0, where the raw box is no integer and the access missed.
+test('index key: a name a key steps from converts first where it may hold no Number', () => {
+  const src = ['Int32Array', 'Float64Array', 'Array'].flatMap((ta, i) => [
+    // a counter entered as a string or a boolean and stepped down: the store and the read of its first round
+    `export let store${i} = (n) => { const a = new ${ta}(64); let r = n, k = 0; while (r !== 1) { a[r - 1] = 7; r--; if (++k > 3) break } let s = 0; for (let i = 0; i < 64; i++) s += a[i] * (i + 1); return [r, s] }`,
+    `export let read${i} = (n) => { const a = new ${ta}(64); for (let i = 0; i < 64; i++) a[i] = i; let r = n, k = 0, s = 0; while (r !== 1) { s += a[r - 1] ?? -100; r--; if (++k > 3) break } return [r, s] }`,
+    // a name that holds a number, or null, false or a string where a test failed
+    `export let either${i} = (n) => { const a = new ${ta}(8); for (let i = 0; i < 8; i++) a[i] = i * 10; const r = n > 2 ? 3 : n < 0 ? '2' : n < 1 ? false : null; let s = 0; for (let i = 0; i < 2; i++) s += a[r + i] ?? -1; return s }`,
+  ]).join('\n')
+  const host = oracle(src)
+  for (const optimize of levels(0, 2, 'size')) {
+    const actual = run(src, { optimize })
+    for (const name of Object.keys(host)) for (const v of ['3', '10', true, false, null, '2.5', '', 4, 2.5, -1, 0.5, undefined])
+      is(JSON.stringify(actual[name](v)), JSON.stringify(host[name](v)), `${name}(${JSON.stringify(v)}), ${optimize}`)
+  }
+})
+
 // A module array the program also gives a non-index numeric key (`t[1.5]`): a
 // key of unknown integrality reads the element as an integer and the property
 // otherwise. The summary types the binding an array that is always present,

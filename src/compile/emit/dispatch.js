@@ -12,7 +12,7 @@ import { STR_HCACHE_BIT, HEAP, ARRAY_RAW } from '../../../layout.js'
 import { ASSIGN_OPS, MUTATE_OPS, REFS_THROUGH_ARROWS, T, commaList, firstRefKind, isBlockBody, isReassigned, projectedElementInit, refsName, walkAst } from '../../ast.js'
 import { PTR, ctx, err, inc, emitArity, setLinkDemand, here } from '../../ctx.js'
 import {
-  keyIndex, int32Bits, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
+  keyIndex, callWithArgs, bindingCarrierIR, FALSE_NAN, MAX_CLOSURE_ARITY, TRUE_NAN, WASM_OPS, applyBigintRepresentationAction, asF64, asI32, asI64, asParamType, asPtrOffset, block64, boolBoxIR, boxBigInt, carrierF64, numberCarrierIR, carrierF64Narrow, emitNum, extractF64Bits, flat, fromI64, isBoundName, isGlobal, boxedAddr, boxedPtrTypeEq, isLit, isNullish, isNullishLit, litVal, materializeDeferredBigint, mayYieldUndefOf, maybeUnboxBigInt, mkPtrIR, nullExpr, nullableBoolBoxIR, ptrOffsetIR, readVar, resolveValType, temp, tempI32, tempI64, toI32, toNumF64, toStrI64, truthyIR, typed, unboxBoolIR, undefExpr, valKindToPtr,
 } from '../../ir.js'
 import { BIGINT_JOINT_BINARY_OPS, isPresentNumber, hasAmbiguousBoolMerge, nullishArm, valTypeOf, boolTagged, mixedBoolKind } from '../../kind.js'
 import { VAL, lookupValType, repOf, repOfGlobal, numericStorage, mayBeUndefined } from '../../reps.js'
@@ -180,26 +180,6 @@ export const emitIndex = (index, whole = false, wide = false, bounded = false) =
   whole ||= wholeKey(index)
   // Integral where its typed reads hit: a miss is NaN, which the whole path tests.
   const missable = !whole && wholeOrMissKey(index)
-  // `x ± k` with k an i32 and x a name: the key is an integer exactly when x
-  // is (a boxed x makes both NaN), so the test reads x alone, where a loop
-  // over k leaves it invariant (`a[o + i]`, o read from an offsets table).
-  // An x past the i32 range names no element either: with |k| < 2^31 the sum
-  // could come back only for an array of 2^31 elements.
-  if (!whole && !missable && Array.isArray(index) && (index[0] === '+' || index[0] === '-') && index.length === 3) {
-    // (an element read typed i32 may miss: its NaN is no integer, the key's own test must see it)
-    const [, l, r] = index, i32 = e => exprType(e, ctx.func.locals) === 'i32' && !(Array.isArray(e) && (e[0] === '[]' || e[0] === '?.[]')) ||
-      Array.isArray(e) && e[0] == null && (e[1] | 0) === e[1]
-    const x = i32(r) ? l : i32(l) && index[0] === '+' ? r : null
-    if (typeof x === 'string') {
-      const t = temp('ix'), ok = tempI32('ixv'), xs = asF64(emit(x)), get = ['local.get', `$${t}`]
-      const out = typed(['block', ['result', 'i32'],
-        ['local.set', `$${ok}`, ['f64.eq', ['f64.convert_i32_s', int32Bits(xs)], xs]],
-        ['local.set', `$${t}`, asF64(emit(index))],
-        ['select', ['i32.trunc_sat_f64_s', get], ['i32.const', -1], ['local.get', `$${ok}`]]], 'i32')
-      out.indexValid = ['local.get', `$${ok}`]
-      return out
-    }
-  }
   const nested = Array.isArray(index) && index[0] === '[]'
   if (nested) ctx.types.indexConsumer = (ctx.types.indexConsumer || 0) + 1
   let value
