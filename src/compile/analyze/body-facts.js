@@ -126,8 +126,10 @@ export function analyzeBody(body, storage = true) {
   }
 }
 
-/** Kind, shape and storage-identity queries do not request new scalar-width
- * proofs. A later full query upgrades the same epoch's cached observations. */
+/** Kind, shape, element, length and storage-identity queries: the walk's own
+ * observations. `locals` holds the names; their storage, the reads that hit and
+ * the bindings' numbers are a full query's, which settles them over the same
+ * epoch's cached observations (refineStorageFacts). */
 export const analyzeValueFacts = body => analyzeBody(body, false)
 
 // The numbers of every local and parameter over its lifetime come from the
@@ -181,21 +183,54 @@ function publishMissable(body, hulls, lens) {
 function refineStorageFacts(body, facts, cache) {
   let result
   withValueOverlay(facts.valTypes, () => withTypedElemOverlay(facts.typedElems, () => {
-    const pending = facts.__storagePending, hulls = new Map(pending.hulls)
-    for (const [name, range] of pending.ranges) updateRep(name, { range })
-    const lens = bodyLens(facts.locals, facts.typedLens)
-    scanIntervalIdx(body, lens, { entry: paramEntry(), bindings: hulls, present: presentBy(facts.readPresent, pending.missBlind) })
+    const { typedReads, ranges } = facts.__storagePending
+    for (const [name, range] of ranges) updateRep(name, { range })
     // Copy only the storage map; kind/schema/length observations remain shared
     // and previously returned maps stay immutable. No declaration walk repeats.
-    const locals = new Map(pending.locals)
-    stampLoopCounterRanges(body)
-    stampCountdowns(body)
-    publishBindingHulls(hulls, locals)
-    const [unsignedLocals, wordLocals] = finalizeLocals(body, locals, facts.valTypes, facts.readPresent, hulls, pending.missBlind)
-    result = { ...facts, locals, unsignedLocals, wordLocals, __storagePending: null }
+    const locals = new Map(facts.locals)
+    const [unsignedLocals, wordLocals, readPresent] = settleStorage(body, locals, typedReads, facts.valTypes, facts.typedLens)
+    dissolveFlat(locals, facts.flatObjects)
+    result = { ...facts, locals, unsignedLocals, wordLocals, readPresent, __storagePending: null }
   }))
   cache.set(body, result)
   return result
+}
+
+// Payload width alone cannot authorize integer storage: a missing read is
+// undefined. Which typed reads hit, the numbers each binding holds and each
+// local's storage, settled under the walk's kinds and constructors: the interval
+// interpreter and the canonical-loop recognizer run once, over the whole body.
+// Canonical proofs use node identity so an access outside the loop cannot borrow its bound.
+function settleStorage(body, locals, typedReads, valTypes, typedLens) {
+  const hulls = bindingRequests(locals), missBlind = missBlindReads(body, locals), lens = bodyLens(locals, typedLens)
+  const readPresent = new Set()
+  if (hulls || typedReads.length) {
+    const keys = typedReads.length ? new Set() : null
+    if (keys) scanBoundedArrIdx(body, null, null, readPresent, ctx.summary?.at(body))
+    scanIntervalIdx(body, lens, { out: keys, entry: paramEntry(), bindings: hulls, present: presentBy(readPresent, missBlind) })
+    for (const e of typedReads) if (keys.has(e) || keys.has(idxKey(e[1], e[2])) || getFactStore().guardProven.has(e)) readPresent.add(e)
+  }
+  // a counter bounded by a length the walk typed (`i < a.length` over a typed
+  // local) has its hull once the declarations it reads have theirs; every
+  // other local's numbers over its lifetime are the proof's (before widening:
+  // an observed local needs its complete hull, not just its init)
+  stampLoopCounterRanges(body)
+  stampCountdowns(body)
+  publishBindingHulls(hulls, locals)
+  if (hulls && typedReads.some(r => !readPresent.has(r) && !missBlind.has(r))) publishMissable(body, hulls, lens)
+  const [unsignedLocals, wordLocals] = finalizeLocals(body, locals, valTypes, readPresent, hulls, missBlind)
+  return [unsignedLocals, wordLocals, readPresent]
+}
+
+// SRoA: a non-escaping object literal's binding dissolves into field locals.
+// The dead `o` local is dropped: every `o` reference is rewritten by the
+// codegen flat hooks, so a stray `local.get $o` becomes a loud wasm
+// validation error instead of a silent miscompile.
+function dissolveFlat(locals, flatObjects) {
+  for (const [name, props] of flatObjects) {
+    for (let i = 0; i < props.names.length; i++) locals.set(`${name}#${i}`, 'f64')
+    locals.delete(name)
+  }
 }
 
 function finalizeLocals(body, locals, valTypes, presentNodes, lifetimes, missBlind) {
@@ -338,22 +373,8 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     (n, l) => { (typedLens ||= new Map()).set(n, l) },
     n => typedLens?.delete(n), body)
 
-  // Payload width alone cannot authorize integer storage: a missing read is
-  // undefined. Reuse the interval interpreter and canonical-loop recognizer
-  // after the body's constructor/length tracker has settled. Canonical proofs
-  // use node identity so an access outside the loop cannot borrow its bound.
-  const typedReads = [], presentNodes = new Set()
-  let presentKeys, bindingHulls, missBlind = EMPTY_BODY_FACT_SET
-  const readPresent = e => {
-    if (!presentKeys) {
-      presentKeys = new Set()
-      if (typedReads.length) scanBoundedArrIdx(body, null, null, presentNodes, summary)
-      scanIntervalIdx(body, bodyLens(locals, typedLens), { out: typedReads.length ? presentKeys : null, entry: paramEntry(),
-        bindings: bindingHulls, present: presentBy(presentNodes, missBlind) })
-    }
-    if (!e) return false
-    return presentNodes.has(e) || presentKeys.has(e) || presentKeys.has(idxKey(e[1], e[2])) || getFactStore().guardProven.has(e)
-  }
+  // The integer element reads, whose presence settleStorage proves.
+  const typedReads = []
 
   // A name the loop versions declare alike (`const srcIdx = upIdx - k` in each
   // copy of the loop): one initializer in every declaration and no assignment,
@@ -609,7 +630,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
   // Install the in-progress valTypes as a lookup overlay so successive decls
   // resolve chains (`const a = new TypedArr(); const b = a[0]` → b: NUMBER)
   // and shorthand-bound `{a}` props see a's type. Restored after walk completes.
-  let unsignedLocals, wordLocals, deferredHulls, storagePending
+  let unsignedLocals = EMPTY_BODY_FACT_SET, wordLocals = EMPTY_BODY_FACT_SET, readPresent = EMPTY_BODY_FACT_SET, storagePending = null
   stampLoopCounterRanges(body)
   withValueOverlay(valTypes, () =>
     withTypedElemOverlay(typedElems, () => {
@@ -619,56 +640,27 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     for (const a of pending) if (!locals.has(a)) hold(a, 'f64')
     joinReassignedTypedLens(body, n => typedElems.has(n), n => typedLens?.get(n) ?? ctx.func.typedLen?.get(n) ?? ctx.scope.globalTypedLen?.get(n) ?? null,
       (n, l) => { (typedLens ||= new Map()).set(n, l) })
-    // Existing typed-read presence walks collect scalar hulls in the same walk.
-    // Other bodies defer that work until a storage-width consumer asks for it.
-    const requestedHulls = bindingRequests(locals)
-    if (storage || typedReads.length) bindingHulls = requestedHulls
-    else deferredHulls = requestedHulls
-    missBlind = missBlindReads(body, locals)
-    for (const read of typedReads) if (readPresent(read)) presentNodes.add(read)
-    if (bindingHulls && !presentKeys) readPresent(null)
-    // a counter bounded by a length the walk typed (`i < a.length` over a typed
-    // local) has its hull once the declarations it reads have theirs; every
-    // other local's numbers over its lifetime are the proof's (before widening:
-    // an observed local needs its complete hull, not just its init)
-    stampLoopCounterRanges(body)
-    stampCountdowns(body)
-    publishBindingHulls(bindingHulls, locals)
-    if (bindingHulls && typedReads.some(r => !presentNodes.has(r) && !missBlind.has(r))) publishMissable(body, bindingHulls, bodyLens(locals, typedLens))
-    if (deferredHulls) {
-      const ranges = new Map()
-      for (const name of locals.keys()) {
-        const range = ctx.func.localReps?.get(name)?.range
-        if (range) ranges.set(name, range)
-      }
-      storagePending = { hulls: deferredHulls, locals: new Map(locals), ranges, missBlind }
+    if (storage) { [unsignedLocals, wordLocals, readPresent] = settleStorage(body, locals, typedReads, valTypes, typedLens); return }
+    // A value query leaves the storage to the consumer that asks for it, with the ranges the walk gave.
+    const ranges = new Map()
+    for (const name of locals.keys()) {
+      const range = ctx.func.localReps?.get(name)?.range
+      if (range) ranges.set(name, range)
     }
-    ;[unsignedLocals, wordLocals] = finalizeLocals(body, locals, valTypes, presentNodes, bindingHulls, missBlind)
+    storagePending = { typedReads, ranges }
   }))
 
-  // SRoA: dissolve non-escaping object-literal bindings into field locals.
-  // The dead `o` local is dropped — every `o` reference is rewritten by the
-  // codegen flat hooks, so a stray `local.get $o` becomes a loud wasm
-  // validation error instead of a silent miscompile.
-  //
   // No-copy slice views (`let t = s.slice(...)` bindings proven non-escaping,
-  // consumed by emitDecl to lower the initializer to a SLICE_BIT view) and
+  // consumed by emitDecl to lower the initializer to a SLICE_BIT view),
   // never-relocated array bindings (reads may skip the realloc-forwarding
-  // follow) are independent post-overlay facts over the same body — no
-  // cross-dependency between the three (walk-count design A1,
+  // follow) and the object literals dissolveFlat dissolves are independent
+  // post-overlay facts over the same body — no cross-dependency between the three (walk-count design A1,
   // .work/archive/walk-count-design.md §1.3/§5 item 1) — so one fused scan computes
   // all three instead of three separate full-body scans.
   const [flatObjects, sliceViews, neverGrown, ownCurrent] = doSchemas
     ? scanObjectArrayFacts(body)
     : EMPTY_OBJECT_ARRAY_FACTS
-  for (const [name, props] of flatObjects) {
-    for (let i = 0; i < props.names.length; i++) {
-      locals.set(`${name}#${i}`, 'f64')
-      storagePending?.locals.set(`${name}#${i}`, 'f64')
-    }
-    locals.delete(name)
-    storagePending?.locals.delete(name)
-  }
+  if (storage) dissolveFlat(locals, flatObjects)
 
   const result = {
     locals, valTypes, arrElemSchemas,
@@ -679,7 +671,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     typedElems,
     typedLens: typedLens || EMPTY_BODY_FACT_MAP,
     escapes: escapes || EMPTY_BODY_FACT_MAP,
-    flatObjects, sliceViews, unsignedLocals, wordLocals, neverGrown, ownCurrent, readPresent: presentNodes,
+    flatObjects, sliceViews, unsignedLocals, wordLocals, neverGrown, ownCurrent, readPresent,
   }
   // null (not '') when ctx.func.current is unset at capture time — some legitimate
   // callers (plan/literals.js's AST-rewrite passes, narrow.js's refreshCallerLocals)
@@ -688,7 +680,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
   // see the live freshness gate above (cache-hit path), which skips the check
   // whenever either side is null. Always computed (walk-count design B1) — this
   // is the cache-coherence contract now, not a debug-only extra.
-  result.__storagePending = storagePending || null
+  result.__storagePending = storagePending
   result.__sig = ctx.func.current ? sigFingerprint(ctx.func.current) : null
   bodyFacts.set(body, result)
   return result
