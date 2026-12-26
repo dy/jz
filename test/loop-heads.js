@@ -127,3 +127,13 @@ test('loop heads: a step in a loop\'s head counts beside the rounds\'', () => ch
       return [s, w].join()
     }`, [0, 100, 3], [0, 5000, 3], [1, 2, 9]],
 ]))
+
+test('loop heads: a counter starts where the declarators before its own left the head', () => check([
+  // (the start was read past the whole head, and an array the head shortens kept its length)
+  ['a later one steps the name it starts from', `export let f = (m) => { const xs = [1]; let r = 0, q = 0; for (let k = q, e = xs.length, v = q++; k < e; k++, r++) { } return [r, q].join() }`, [0]],
+  ['gives it anew', `export let f = (m) => { const xs = [1, 2, 3]; let r = 0, q = 0; for (let k = q, e = xs.length, v = (q = m); k < e; k++, r++) { } return [r, q].join() }`, [2], [0], [5]],
+  ['a call moves a module\'s', `let q = 0; const next = () => { q += 2; return q }
+    export let f = (m) => { const xs = [1, 2, 3, 4]; let r = 0; q = 0; for (let k = q, e = xs.length, v = next(); k < e; k++, r++) { } return [r, q].join() }`, [0]],
+  ['a later one shortens the array the count falls from', `export let f = (m) => { const xs = [1, 1]; let s = 1; for (let j = xs.length - 1, v = xs.pop(); j > 0; j--) s = xs[j]; return String(s) }`, [0]],
+  ['replaces it', `export let f = (m) => { let xs = [1, 2, 3], s = ''; for (let j = xs.length - 1, v = (xs = [7]); j >= 0; j--) s += xs[j] + ','; return s }`, [0]],
+]))
