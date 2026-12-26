@@ -93,8 +93,8 @@ const findMates = ({ V }) => {
   for (const h of V.list) if (h.op === '+' && known(h)) for (const t of h.terms.keys()) if (t.op === '<') {
     const n = h.terms.get(t), l = n === 1 ? t.a[0] : n === -1 ? t.d : null
     if (!l || !known(l) || l.op === 'c') continue
-    // (a word less than another it is no sum with: the borrow of a difference, beside what is taken away)
-    if (n === 1 && l.op !== '+' && V.terms(t.d).size > 1) continue
+    // (a word less than another the program takes it away from: the borrow of that difference, beside what is taken away)
+    if (n === 1 && l.op !== '+' && known(t.d)) continue
     // (the carry of a sum whose sum goes on, its own carry counted beside: the next one's to tell)
     if ([...h.terms.keys()].some(o => o !== t && o.op === '<' && o.d === l)) continue
     if (!highs.has(l)) highs.set(l, [])
@@ -199,6 +199,8 @@ const buildPairs = ({ V, head }) => {
   }
   const plain = (l, h, d) => {
     if (l.op === 'c' && h.op === 'c') return make('c', l, h, [], [], 0, head)
+    // (of a word the carry is told by, what it is past the one it is compared with: a difference the program does not take)
+    if (h === zero && !l.sites.length && l.op === '+' && !l.k && l.terms.size === 2) { const [[x, m], [y, n]] = l.terms; if (m === 1 && n === -1) return make('d', l, h, [], [leaf(x, d), leaf(y, d)]) }
     if (h === zero) return make('u', l, h, [], [leaf(l, d)])
     if (h.op === '>>' && h.k === 31 && h.a[0] === l) return make('s', l, h, [], [leaf(l, d)])
     return make('j', l, h, [], [leaf(l, d), leaf(h, d)])
@@ -275,7 +277,7 @@ const buildPairs = ({ V, head }) => {
 
 // ---- What is worth joining ----
 
-const LEAF = new Set(['c', 'u', 's', 'j'])   // a pair put together of two words
+const LEAF = new Set(['c', 'u', 'd', 's', 'j'])   // a pair put together of two words
 const RUNS = [1, 8, 64, 512]   // how often a region runs, by its depth
 /** Joins the pairs of `fn` whose words cost more than they do. */
 export const joinWordPairs = (fn, fx = NO_MODULE, calls = null) => {
@@ -345,7 +347,7 @@ export const joinWordPairs = (fn, fx = NO_MODULE, calls = null) => {
     if (seen) return
     if (p.op === 'c') return
     runs(p.at.region)
-    cost(p.at.region, p.op === 'i' ? 0 : p.op !== 'j' ? 1 : p.l.op === 'c' && p.l.c === 0 || p.h.op === 'c' ? 2 : p.l.op === 'c' ? 3 : 4)
+    cost(p.at.region, p.op === 'i' ? 0 : p.op === 'd' ? 2 : p.op !== 'j' ? 1 : p.l.op === 'c' && p.l.c === 0 || p.h.op === 'c' ? 2 : p.l.op === 'c' ? 3 : 4)
     for (const { site } of p.leaves) if (site) { runs(site.region); if (site.node) node(site.node); else def(site.def) }
     for (const q of p.args) pair(q, null)
     if (p.ins) for (const q of p.ins) { runs(q.at.region); pair(q.p, q.at.seq) }
@@ -388,6 +390,7 @@ export const joinWordPairs = (fn, fx = NO_MODULE, calls = null) => {
   const made = (p) => {
     const [x, y] = p.leaves
     if (p.op === 'u') return wide(read(x, p))
+    if (p.op === 'd') return wide(['i32.sub', read(x, p), read(y, p)])
     if (p.op === 's') return ['i64.extend_i32_s', read(x, p)]
     if (p.op === 'j') {
       const hi = p.h.op === 'c' ? i64(p.h.c, 0) : ['i64.shl', wide(read(y, p)), ['i64.const', 32]]

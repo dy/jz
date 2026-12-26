@@ -23,6 +23,10 @@ const low = (x, y) => or(shl(crossed(x, y), 16), half(mul(half(x()), half(y())))
 // (C added to the value of the words l and h)
 const plus = (l, h) => [add(l, cl()), add(add(h, ch()), below(add(l, cl()), cl()))]
 
+// (that value rotated right by 7)
+const turned = (l, h) => [or(shr(l, 7), shl(h, 25)), or(shr(h, 7), shl(l, 25))]
+
+const J = (l, h) => BigInt(h) << 32n | BigInt(l)
 const M = (1n << 64n) - 1n, W = (1n << 32n) - 1n
 const sum = () => add(al(), bl()), highs = () => add(ah(), bh()), carried = () => add(highs(), below(sum(), al())), diff = () => sub(al(), bl()), borrowed = () => sub(sub(ah(), bh()), below(al(), bl()))
 const turn = (v, k) => (v << k | v >> 64n - k) & M
@@ -34,6 +38,7 @@ const ROWS = [
   ['a sum, its carry chosen', sum(), pick(add(highs(), c(1)), highs(), below(sum(), al())), (a, b) => a + b, 'i64.add'],
   ['a sum, its carry by the arms of a choice', sum(), ['if', ['result', 'i32'], below(sum(), al()), ['then', add(highs(), c(1))], ['else', highs()]], (a, b) => a + b, 'i64.add'],
   ['a sum of three', add(sum(), cl()), add(add(carried(), ch()), below(add(sum(), cl()), cl())), (a, b, d) => a + b + d, 'i64.add'],
+  ['a carry told by a word that is no sum, C added, turned', ...turned(...plus(xor(al(), bl()), add(ah(), below(xor(al(), bl()), bl())))), (a, b, d) => turn(J(b & W, a >> 32n) + ((a ^ b) - b & W) + d & M, 57n), 'i64.add'],
   ['a sum with a constant', add(al(), c(0x3c6ef372)), add(add(ah(), c(0xa54ff53a | 0)), below(add(al(), c(0x3c6ef372)), al())), (a) => a + 0xa54ff53a3c6ef372n, 'i64.add'],
   ['a difference and its borrow', diff(), borrowed(), (a, b) => a - b, 'i64.sub'],
   ['a difference, the borrow taken with the high word', diff(), sub(ah(), add(bh(), below(al(), bl()))), (a, b) => a - b, 'i64.sub'],
@@ -68,7 +73,6 @@ const made = (fn) => {
   const m = new Uint32Array(exports.m.buffer)
   return (w, n) => { m.set(w); exports.f(n); return BigInt(m[7]) << 32n | BigInt(m[6]) }
 }
-const J = (l, h) => BigInt(h) << 32n | BigInt(l)
 
 test('word identities: each alone, against BigInt', () => {
   for (const [name, lo, hi, value, joins] of ROWS) {
