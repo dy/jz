@@ -3884,3 +3884,18 @@ Every unmerged head of the lane is in tools/own/branches-2026-12-23.bundle (15 h
           probe/x/fills   the loop probe's choice of processor and its fills set, to go in with wn; the search of four slots by hand, not to land.
           an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
 ```
+
+## Branches of the flt landing (2026-12-25)
+
+```
+          flt      the twenty-two commits and the record. Goes when main's battery on it has ended.
+          lo4      main's tree at 608770359, for comparisons. Goes with flt.
+          pin      open, on flt: watr 5.13.10, and src/optimize/vacuum.js, which stood in for two of its fixes, deleted. Next to land.
+          nx3      open, on pin: one form for a loop that steps a name, one guard ahead of a loop of several counters over plain arrays, rounds for a loop that stops where its pointer meets the end, settled tests as a use of the one numbering (S4f), each call of the runtime told by its own line, a store on a function nothing reaches. Supersedes wn, nx2, p15 and p12, which go once it is checked.
+          r1       open, on nx3: a recursion's parameters are words by the summary's own hulls; the second proof of the same in the narrowing goes.
+          bl       open: the two rules for recursion, finished; their x64 figures wait for the owner's word on a push. Rebased on nx3 before it lands.
+          sod      open: libsodium. Factories joined across modules, names held as words where every read converts them, folded calls, missing words; then 64-bit integers kept as two halves.
+          probe/x/fills   the loop probe's choice of processor and its fills set, to go in with nx3; the search of four slots by hand, not to land.
+          watr     vacuum-flat-drop is main there, published as 5.13.10. Removed.
+          an2, lens, dx, bh, pb, subscript's heads   open, as the fd landing left them.
+```
