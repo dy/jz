@@ -32,3 +32,13 @@ test('loop heads: a bound the head declares bounds nothing once it is given anew
     return out
   }`, [7], [2]],
 ]))
+
+test('loop heads: an array built by pushes is as long as its loop runs, its counter moved by the head included', () => check([
+  // (taken for four long, its last element was read out of the memory past it)
+  ['a counter a later declarator steps back', `const mk = () => { const a = []; for (let i = 0, v = i--; i < 4; i++) a.push(i); return a }
+    export let f = () => { const a = mk(); let s = ''; for (let i = 0; i < a.length; i++) s += a[i] + ','; return s + a.length }`, []],
+  ['one it steps on', `const mk = () => { const a = []; for (let i = 0, v = i++; i < 4; i++) a.push(i); return a }
+    export let f = () => { const a = mk(); let s = ''; for (let i = 0; i < a.length; i++) s += a[i] + ','; return s + a.length }`, []],
+  ['one it gives anew', `const mk = () => { const a = []; for (let i = 0, v = (i = 2); i < 4; i++) a.push(i); return a }
+    export let f = () => { const a = mk(); let s = ''; for (let i = 0; i < 6; i++) s += a[i] + ','; return s + a.length }`, []],
+]))
