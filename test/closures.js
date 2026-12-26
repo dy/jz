@@ -907,7 +907,7 @@ test('spread call: an argument after a spread is the parameter its place in the 
   const word = '(a, b) => (b | 0) + a', text = "a + ',' + b + ',' + c"
   const forms = [
     [`const F = ${word}`, 'F(...two, 3)'], [`const F = ${word}`, 'F(...none, x, 3)'], [`const F = ${word}`, 'F(...none, ...two, 3)'],
-    [`const F = (a, b, c) => (c | 0) * 100 + (b | 0) + a`, 'F(x, ...two, 3)'], [`const F = (a, b = 5, c = 6) => ${text}`, 'F(...one, 3)'],
+    [`const F = (a, b, c) => (c | 0) * 100 + (b | 0) + a`, 'F(x, ...two, 3)'], [`const F = (a, b = 5, c = 6) => ${text}`, 'F(...one, 3)'], [`const F = (a, b, c) => ${text}`, 'F(...[, x], 3)'],
     [`const F = (a, ...r) => a + ':' + r.length + r.join()`, 'F(...two, 3, ...none, x)'], [`const F = ((k) => ${word} + k)(1000)`, 'F(...two, 3)'],
     [`class F { constructor(a, b, c) { this.v = ${text} } }`, 'new F(...one, 3).v'], [`class F { m(a, b) { return (b | 0) + a } }`, 'new F().m(...two, 3)'],
     [`class F { static m(a, b) { return (b | 0) + a } }`, 'F.m(...two, 3)'], [`const F = { k: 1, m(a, b) { return (b | 0) + a } }`, 'F.m(...two, 3)'],

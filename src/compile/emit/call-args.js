@@ -255,7 +255,7 @@ const rangeBase = (sec) => sec.start ? (inc('__ptr_offset'), viewBase(sec.local,
 
 /** The items of an argument list, a spread of a literal (prepare's placedArgs) as the literal's own, a hole of it undefined. */
 const itemsOf = (items) => items.flatMap(item => Array.isArray(item) && item[0] === '__spread' && Array.isArray(item[1]) && item[1][0] === '['
-  ? itemsOf(item[1].slice(1).map(x => x == null ? [] : Array.isArray(x) && x[0] === '...' ? ['__spread', x[1]] : x)) : [item])
+  ? itemsOf(item[1].slice(1).map(x => x == null ? [, undefined] : Array.isArray(x) && x[0] === '...' ? ['__spread', x[1]] : x)) : [item])
 
 export function buildArrayWithSpreads(given) {
   includeForArrayLiteral()
