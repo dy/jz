@@ -199,6 +199,34 @@ test('summary: a sequence body that reassigns a parameter declares the new value
     export const go = () => parse('1+2').length`).exports.go(), 2)
 })
 
+// An assignment ends what was proved of a name on the path it stands on: the
+// arm beside it read the name as the test before the two left it.
+test('summary: a conditional store leaves the other path what a guard proved', () => {
+  const T = "if (typeof x !== 'string') throw new TypeError('x');"
+  const forms = {
+    'an if': `(x) => { ${T} if (x.length > 3) x = x.trim(); return parse(x) }`,
+    'an else': `(x) => { ${T} if (x.length < 3) { x = x + 'b' } else if (x.length > 9) x = x.trim(); return parse(x) }`,
+    'a local': `(v) => { let x = v; ${T} if (x.length > 3) x = x.trim(); return parse(x) }`,
+    'an arm that leaves': `(x) => { ${T} if (x.length > 9) { x = null; return 1 } return parse(x) }`,
+  }
+  const make = (f) => `let cur\nconst parse = s => { cur = s; return cur.length }\nexport let f = ${f}`
+  for (const [name, f] of Object.entries(forms)) {
+    summarize(make(f))
+    is(tagOf(ctx.summary.at('').kindOf('cur')), K.STRING, name)
+  }
+  const other = {
+    'another kind in an arm': `(x) => { ${T} if (x.length > 3) x = 5; return parse(x) }`,
+    'a test inside the arm of another': `(x) => { if (typeof x === 'string') { if (x.length > 3) x = 5 } return parse(x) }`,
+    'a second store past the two': `(x, y) => { ${T} if (x.length > 3) x = x.trim(); x = y; return parse(x) }`,
+  }
+  for (const [name, f] of Object.entries(other)) {
+    summarize(make(f))
+    ok(hasTag(ctx.summary.at('').kindOf('cur'), K.NUMBER) || tagOf(ctx.summary.at('').kindOf('cur')) === K.ANY, name)
+  }
+  const src = make(`(x) => { ${T} if (x.length > 3) x = x === 'four' ? null : x.trim(); return x === null ? 'none' : x + parse(x) }`)
+  for (const optimize of levels(0, 2)) for (const x of ['ab', ' abcd ', 'four', '']) is(jz(src, { optimize }).exports.f(x), oracle(src).f(x), `${x}, O${optimize}`)
+})
+
 test('summary: Object.create(null) is an empty literal, so keyed stores on it make a dictionary', () => {
   // watr's opcode class table: `NCLS[k] = n` under a loop, read per token.
   const src = `const CLS = Object.create(null)

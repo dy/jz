@@ -18,6 +18,11 @@ const throws = (code, match, msg, opts) => {
 // Prohibited identifiers
 
 test('prohibited: this', () => throws('export let f = () => this.x', 'this', 'this should error'))
+test('a source that is no string is named', () => {
+  throws(123, 'a source is a string; got number', 'a number')
+  throws(null, 'a source is a string; got null', 'null')
+  if (!onKernel()) throws(new Uint8Array([49]), 'got bytes (read the file as text)', 'bytes')
+})
 test('prohibited: super', () => throws('export let f = () => super.x', 'super', 'super should error'))
 test('strict rejects: arguments', () => throws('export let f = () => arguments[0]', 'arguments', 'arguments should error', { strict: true }))
 // At a module's top level a function declaration is lexical (ES2026 §16.2.1.1): a second one is an early error,

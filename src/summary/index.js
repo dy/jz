@@ -6011,15 +6011,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // after the conditional read the join of the arms that reach them
       // (`if (ptr == null) ptr = 0` leaves a number; `if (typeof m === 'number')
       // m = new Array(m)` leaves an array). An arm that leaves reaches nothing.
-      const keys = armKeys(n), entry = keys ? flowEntry(keys) : -1
+      const keys = armKeys(n), entry = keys ? flowEntry(keys) : -1, masks = keys ? maskEntry(keys) : -1
       branch++
       const mark = rtop
       proves(n[1], true)
       const a = truth === false ? -1 : armExit(n[2], keys)
-      unwind(mark); if (keys) flowRestore(keys, entry)
+      unwind(mark); if (keys) { flowRestore(keys, entry); masksAgain(keys, masks) }
       proves(n[1], false)
       const b = truth === true ? -1 : armExit(n[3], keys)
-      unwind(mark); if (keys) flowRestore(keys, entry)
+      unwind(mark); if (keys) { flowRestore(keys, entry); masksEnd(keys, masks) }
       branch--
       if (keys) { joinArms(keys, a, b); noteExits(n, keys); exitStack.length = Math.min(a < 0 ? exitStack.length : a, b < 0 ? exitStack.length : b); flowStack.length = entry }
       return
@@ -6538,6 +6538,20 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (inPre && !closureAssigned.has(key)) pre.add(key); else pre.delete(key)
     }
   }
+  // What was proved of the keys at a conditional's entry. An assignment in the first arm ends a name's proof
+  // (endProofs) on that arm's path alone: the second arm reads the name within its mask again (`if (typeof x !==
+  // 'string') throw …; if (x[0] === '#') x = x.slice(1)` leaves a string by both), and past the two, whose join
+  // has read it, the proof is over.
+  const maskEntry = (keys) => { const base = flowStack.length; for (const key of keys) flowStack.push(refined.get(key)); return base }
+  const masksAgain = (keys, base) => {
+    for (let i = 0; i < keys.length; i++) {
+      const mask = flowStack[base + i]
+      if (mask === undefined) continue
+      if (refined.get(keys[i]) === mask) flowStack[base + i] = undefined   // the first arm left it standing
+      else refined.set(keys[i], mask)
+    }
+  }
+  const masksEnd = (keys, base) => { for (let i = 0; i < keys.length; i++) if (flowStack[base + i] !== undefined) refined.delete(keys[i]) }
   // an arm's exits for `keys` pushed on the exit stack: their base, or -1 when the arm leaves
   const armExit = (arm, keys) => { stmt(arm); if (!keys || exits(arm)) return -1; const base = exitStack.length; for (const key of keys) exitStack.push(exitOf(key)); return base }
   // A loop's exit: a name it assigns holds what it held at the loop's entry

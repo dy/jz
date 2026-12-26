@@ -664,16 +664,17 @@ const deepest = (ast) => {
  *  `early` false leaves the early errors, most of a parse's time, to the
  *  compile: a reader of the syntax alone (src/resolve.js importSites). */
 const parse = (src, sourceType = 'jz', base = 0, early = true) => {
+  if (typeof src !== 'string') throw new Error(`a source is a string; got ${src === null ? 'null' : ArrayBuffer.isView(src) ? 'bytes (read the file as text)' : typeof src}`)
   // A leading `#!` line is a comment (Node, V8). Blanked, not cut, so every
   // offset still indexes the source as written. subscript's own shebang.js
   // registration went with parse.comment's entries.
-  if (typeof src === 'string' && src.charCodeAt(0) === 35 && src.charCodeAt(1) === 33) {
+  if (src.charCodeAt(0) === 35 && src.charCodeAt(1) === 33) {
     src = src.replace(/^#![^\n\r\u2028\u2029]*/, text => ' '.repeat(text.length))
   }
   // A lone CR ends a line as LF does; a template reads it as LF (§12.9.6).
   // Same length, so AST offsets stand. The original spelling still goes to
   // lexical validation below.
-  const parseSource = typeof src === 'string' && src.includes('\r') ? src.replace(/\r(?!\n)/g, '\n') : src
+  const parseSource = src.includes('\r') ? src.replace(/\r(?!\n)/g, '\n') : src
   let ast, read = null
   joinedAt = gapFrom = gapEnd = closedOpen = closedAt = labelled = -1
   opens.length = 0
