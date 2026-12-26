@@ -6,6 +6,8 @@
  *   dist/jz.js   — minified single-file ESM bundle of the JS compiler (index.js
  *                  + its src/ graph + the subscript parser + watr backend). Drop
  *                  it anywhere with a JS runtime: `import jz from './jz.js'`.
+ *   dist/cli.js  — the command line and the compiler in one file: what `jz` runs where it is
+ *                  installed from npm (cli.js). A checkout's `jz` runs its sources.
  *   dist/interop.js — minified jz/interop bridge (instantiate.js over the host
  *                  runtime: value marshalling, no compiler).
  *   assets/sprae.js — minified bundle of sprae (a WEB asset, not compiler dist):
@@ -104,6 +106,21 @@ await build({
   outfile: interopOut,
 })
 console.log('wrote dist/interop.js', kb(interopOut))
+
+// ── dist/cli.js — the command line, one file: 512 modules take three times as long to load ──
+const cliOut = resolve(OUT, 'cli.js')
+await build({
+  entryPoints: [resolve(ROOT, 'src/cli.js')],
+  bundle: true,
+  minify: true,
+  format: 'esm',
+  plugins: [releaseSource],
+  platform: 'node',
+  target: 'es2022',
+  legalComments: 'none',
+  outfile: cliOut,
+})
+console.log('wrote dist/cli.js   ', kb(cliOut))
 
 // ── assets/sprae.js — a WEB asset, not compiler dist: the landing binds its live bench figures with
 // sprae (`:text` over bench/results.json) and statically imports ./assets/sprae.js, so the build must

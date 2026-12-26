@@ -139,7 +139,7 @@ These are compiler/build output — edit the source, then regenerate:
 |---|---|---|
 | `examples/**/*.wasm` | `npm run build:examples` | the example's `*.js` |
 | `examples/thumbs/*.webp` | `node examples/gen-thumb.mjs <name>` | the example |
-| `dist/jz.js`, `dist/interop.js` | `npm run build` | `index.js` / `instantiate.js` + `src/` |
+| `dist/jz.js`, `dist/cli.js`, `dist/interop.js` | `npm run build` | `index.js` / `src/cli.js` / `instantiate.js` + `src/` |
 | `assets/sprae.js` | `npm run build` | the `sprae` package (web asset for the landing, not compiler dist) |
 | `assets/grid-current.wasm` | `npm run build` | `assets/grid-current.js` (the landing's header animation) |
 | `bench/bench.svg`, `bench/results.json` | `npm run bench` | the bench corpus |
@@ -169,7 +169,7 @@ smoke test and `test:self` for the bundle. Edit source, not output.
   Full-suite, self-compile and benchmark failures belong to their separate gates;
   they do not block static site updates. Example compilation still must succeed.
 - **npm** — `prepare` builds the JavaScript `dist/` before pack, so the published tarball ships
-  `dist/jz.js` + `dist/interop.js` (in `package.json` "files"). `dist/jz.wasm` is the
+  `dist/jz.js` + `dist/cli.js` + `dist/interop.js` (in `package.json` "files"). `dist/jz.wasm` is the
   self-compile artifact — never served, never published.
 
 `bench/results.json` (+ the geomean `bench/bench.svg`) *is* committed — measured

@@ -59,6 +59,7 @@ const ALLOWED = [
   ['src/source-literal.js', "if (typeof v === 'string') return JSON.stringify(v)", 'a string written as source text'],
   ['src/source-literal.js', 'JSON.stringify(key)', 'an object key written as source text'],
   ['src/compiler.js', 'JSON.stringify(map)', 'the source map, a JSON document'],
+  ['src/cli.js', "writeOut(outputFile + '.map', JSON.stringify(", 'the source map, a JSON document'],
   ['src/ctx.js', "if (typeof v === 'string') return JSON.stringify(v)", 'a string leaf in an error message'],
   ['src/snapshot.js', 'JSON.stringify(startName)', 'a function\'s text searched for a name, which JSON writes quoted: no number leaf spells one'],
   ['src/snapshot.js', 'const startText = JSON.stringify(startFn)', 'the start function\'s text searched for a name'],

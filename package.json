@@ -30,6 +30,7 @@
     "jzify",
     "src",
     "module",
+    "dist/cli.js",
     "dist/jz.js",
     "dist/interop.js",
     "README.md",

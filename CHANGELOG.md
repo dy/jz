@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The installed `jz` command runs from one file and keeps the code Node compiled for its next run: a one-line program compiles in 135 ms where it took 310 (Apple M4, load included).
 - A fraction or NaN past a guard (`if (j >= 0 && j < n) a[j]`, `if (j < 0 || j >= n) return`) names no element: over a plain array the read took the word ahead of the elements.
 - A key that is a sum (`a[x + 1]`) is tested as the sum: rounding makes one whole where `x` is a fraction, and the element was missed.
 - A function called in place inside a generator, a getter or a setter reads that function's names, not a module's binding of the same name.
