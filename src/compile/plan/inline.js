@@ -312,9 +312,14 @@ const inlinedBody = (func, args) => {
 const hasReturn = (n) => some(n, x => x[0] === 'return')
 const declares = (s) => Array.isArray(s) && (s[0] === 'let' || s[0] === 'const' || s[0] === 'var' || s[0] === 'function' || s[0] === 'class')
 // Every path through the body ends at its last statement, a `throw`.
-const neverReturns = (func) => {
-  const stmts = funcStmts(func.body), last = stmts?.[stmts.length - 1]
-  return Array.isArray(last) && last[0] === 'throw' && !hasReturn(func.body)
+const neverReturns = (func, seen = new Set()) => {
+  if (!func?.body || func.raw || seen.has(func.name)) return false
+  seen.add(func.name)
+  const stmts = funcStmts(func.body)
+  let last = stmts ? stmts[stmts.length - 1] : func.body
+  if (stmts && strayReturns(func) > 0) return false
+  if (Array.isArray(last) && last[0] === 'return') last = last[1]
+  return Array.isArray(last) && (last[0] === 'throw' || last[0] === '()' && typeof last[1] === 'string' && neverReturns(ctx.funcs.map.get(last[1]), seen))
 }
 // Returns other than one that ends the body: what `lowerReturns` removes.
 const strayReturns = (func) => {

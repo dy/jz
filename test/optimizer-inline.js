@@ -1047,3 +1047,20 @@ test('a lambda whose loop breaks splices at its one site, and stays a call at tw
     ok(funcs(two, optimize).some(f => /closure/.test(f)), `${optimize}: two sites, the loop stays a closure's`)
   }
 })
+
+// A function every path of which ends in a throw is called where the program calls it: a copy a
+// call site serves no loop. One that ends in a call of such a function is such a function (an
+// error's text built in one place and thrown in another: Buffer's checks spliced their messages
+// into every method that reads an offset).
+test('inline: a helper that only throws stays a call, through the helper that throws for it', () => {
+  if (onKernel()) return
+  const src = `const fail = (e, code) => { e.code = code; throw e }
+    const range = (name, v) => fail(new RangeError('the value of ' + name + ' is out of range: ' + v), 'ERR')
+    const at = (a, i) => { if (i < 0 || i >= a.length) range('i', i); return a[i] }
+    export let f = (n) => { const a = new Float64Array(8); let s = 0; for (let i = 0; i < n; i++) s += at(a, i) + at(a, 7 - i); return s }
+    export let g = (n) => { const a = new Float64Array(4); return at(a, n) + at(a, n + 1) }
+    export let h = () => { try { return g(3) } catch (e) { return e.name + e.message + e.code } }`
+  is(jz(src).exports.h(), oracle(src).h())
+  const text = compile(src, { optimize: 3, wat: true })
+  ok(/call \$range\b/.test(funcWat(text, 'f')) && !/call \$fail\b/.test(text), 'the reads call the helper, which holds the one text')
+})

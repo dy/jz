@@ -9,7 +9,7 @@
  *
  * @module array/from
  */
-import { typed, asF64, asI64, temp, tempI32, allocPtr, walk, elemStore, resolveValType, ptrTypeEq, freshId, throwTypeErrorIR, cloneIR, storeLen } from '../../src/ir.js'
+import { typed, asF64, asI64, temp, tempI32, allocPtr, walk, elemStore, isUndef, resolveValType, ptrTypeEq, freshId, throwTypeErrorIR, cloneIR, storeLen } from '../../src/ir.js'
 import { emit } from '../../src/bridge.js'
 import { valTypeOf } from '../../src/kind.js'
 import { staticPropertyKey } from '../../src/static.js'
@@ -86,7 +86,23 @@ const toLengthIR = (raw, num, len) => [
     ['f64.gt', ['local.get', `$${num}`], ['f64.const', 0]]]],
 ]
 
-export const arrayFromEmit = (src, mapFn, thisArg) => {
+/** `X.from(src, mapFn, thisArg)` by `from`, where the program may leave the map function undefined, which is to give
+ *  none (ECMA-262 23.1.2.1 step 2, 23.2.2.1 step 3): the arguments first, then the call with it or without. Null
+ *  where it is there. */
+export const mapFnMayMiss = (src, mapFn, thisArg, from) => {
+  const view = ctx.summary?.at(ctx.func.current)
+  if (mapFn === undefined || Array.isArray(mapFn) && mapFn[0] === '=>' || !view?.mayBeNullishExpr(mapFn)) return null
+  const held = [src, mapFn, ...thisArg === undefined ? [] : [thisArg]].map((e, i) => [temp('fm' + i), e, asF64(emit(e))]), [s, m, that] = held.map(h => h[0])
+  for (const [t, e] of held) view.alias(t, e, false)
+  try {
+    const without = asF64(from(s)), mapped = asF64(from(s, m, that))
+    return typed(['block', ['result', 'f64'], ...held.map(([t, , v]) => ['local.set', `$${t}`, v]),
+      ['if', ['result', 'f64'], isUndef(typed(['local.get', `$${m}`], 'f64')), ['then', without], ['else', mapped]]], 'f64')
+  } finally { for (const [t] of held) view.unalias(t) }
+}
+
+export const arrayFromEmit = (src, mapFn, thisArg) => mapFnMayMiss(src, mapFn, thisArg, arrayFrom) ?? arrayFrom(src, mapFn, thisArg)
+const arrayFrom = (src, mapFn, thisArg) => {
   if (isUndefinedNode(mapFn)) mapFn = undefined
   if (!mapFn && thisArg !== undefined) {
     const s = temp('afsrc'), value = asF64(emit(src)), ignored = asF64(emit(thisArg))

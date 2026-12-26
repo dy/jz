@@ -169,3 +169,16 @@ export let nullable = (k) => String(ge(k > 2 ? null : BigInt(k)))`
     ok(!w.split('(func ').some(f => /^\$(enc|guarded)/.test(f) && /call \$__cmp\b/.test(f)), `guarded: no helper at ${optimize}`)
   }
 })
+
+// A BigInt element read that may find nothing carries the box it is to be given; a body spliced
+// into the caller ends in such a read, and the sequence it becomes is boxed as the read is. (String
+// of it read the raw bits as a Number.)
+test('BigInt: an element a spliced function reads last keeps its value', () => {
+  const src = `const top = (s) => s[s.length - 1]
+    const over = (s) => { const o = new BigUint64Array(new ArrayBuffer(s.length * 8), 0, s.length); o.set(s); return o }
+    export let f = () => { const s = new BigUint64Array(4); s[3] = 77n; return String(top(s)) + '|' + String(top(over(s))) + '|' + typeof top(over(s)) + '|' + (top(over(s)) === 77n) }
+    const at = (a, i) => { let k = i * 1; return (k++, a[k]) }
+    export let g = () => { const s = new BigInt64Array(3), r = []; s[1] = -5n; for (let i = 0; i < 4; i++) { const v = at(s, i); r.push(typeof v, String(v), v === undefined, v === -5n, \`\${v}\`) } return r.join() }`
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 3)) { const got = run(src, { optimize }); is(got.f(), want.f(), `O${optimize}`); is(got.g(), want.g(), `O${optimize}`) }
+})

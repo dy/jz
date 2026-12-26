@@ -6,7 +6,7 @@
 
 import { ctx, err } from '../../ctx.js'
 import {
-  materializeErrorIR, applyBigintRepresentationAction, asParamType, asPtrOffset, block64, carrierF64Narrow, numberCarrierIR, freshId, nullableBoolBoxIR, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
+  materializeErrorIR, applyBigintRepresentationAction, asParamType, asPtrOffset, block64, carrierF64Narrow, deferBigintBox, materializeDeferredBigint, numberCarrierIR, freshId, nullableBoolBoxIR, tcoTailRewrite, temp, tempI32, tempI64, typed, undefExpr,
 } from '../../ir.js'
 import { ASSIGN_OPS, REFS_THROUGH_ARROWS, blockList, refsName } from '../../ast.js'
 import { K, bitOf, tagOf, tagsOf } from '../../summary/kind.js'
@@ -236,6 +236,8 @@ export const statementOps = {
     if (last.unsigned) seq.unsigned = last.unsigned
     // (a word read off a dense array of words: a float consumer takes the sequence ending in its load, ir/numeric.js asF64)
     if (last.wordOf) seq.wordOf = typed(['block', ['result', 'f64'], ...seq.slice(2, -1), last.wordOf], 'f64')
+    // (a BigInt read that may find nothing: the sequence boxes as the read does, ir/bigint.js deferBigintBox)
+    if (last.bigintBox) deferBigintBox(seq, () => typed(['block', ['result', 'f64'], ...seq.slice(2, -1), materializeDeferredBigint(last)], 'f64'))
     return seq
   },
   'let': emitDecl,

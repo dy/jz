@@ -2800,3 +2800,18 @@ test('a parameter fixed to one integer is that integer: an out-array store stays
   const text = compile(src, { optimize: 'speed', wat: true })
   ok(!/__arr_set_idx_ptr/.test(funcWat(text, 'assign')), 'the helper stores at literal indices, without the growth helper')
 })
+
+// A map function the program leaves undefined is one it does not give (ECMA-262 23.1.2.1 step 2,
+// 23.2.2.1 step 3): a wrapper that passes its own parameters on. Null, or any other value, throws.
+test('from: a map function that is undefined at run time is none', () => {
+  const src = `const typed = (a, m, t) => Uint8Array.from(a, m, t), plain = (a, m, t) => Array.from(a, m, t)
+    export let f = () => {
+      const r = typed([1, 2]), q = plain([5, 6]), log = []; let e = ''
+      try { plain([1], null) } catch (x) { e = 'threw' }
+      const said = (s, v) => { log.push(s); return v }
+      const o = Array.from(said('source', [7]), said('map', log.length > 5 ? (x) => x : undefined), said('this', 0))
+      return [r.length, r[1], typed([1, 2], x => x + 1)[1], q.length, q[1], plain([1, 2], (x, i) => x * i)[1], plain({ length: 2 })[0], plain('abc').join(''), e, o[0], ...log].join()
+    }`
+  const want = oracle(src).f()
+  for (const optimize of levels(0, 2, 3)) is(jz(src, { optimize }).exports.f(), want, `O${optimize}`)
+})
