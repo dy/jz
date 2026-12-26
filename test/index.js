@@ -121,6 +121,8 @@ const TESTS = [
   'typed-length',
   'declare-unseen-keys',
   'integral-loops',
+  'loop-heads',
+  'loop-writes',
   'index-words',
   'buffer-alias',
   'unswitch-loops',

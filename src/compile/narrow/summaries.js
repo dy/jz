@@ -19,6 +19,7 @@ import {
   staticArrayElems, staticArrayLen, hull, typedValueLiteral, typedValueExprRange,
 } from '../../static.js'
 import { typedElemCtor, typedStaticLen } from '../../type.js'
+import { headGives } from '../../type/canonical-bounds.js'
 import { scanIntervalIdx } from '../../type/interval-proof.js'
 import { ensureParamRep } from '../../param-reps.js'
 import { enterActiveFunction, restoreActiveFunction } from '../active-function.js'
@@ -223,15 +224,6 @@ export function inferInternalArrayLengths() {
     if (typeof n === 'string') return ctx.scope.constInts?.get(n) ?? null
     return null
   }
-  const declInit = (n, name) => {
-    if (!Array.isArray(n)) return null
-    if (n[0] === 'let' || n[0] === 'const' || n[0] === ';') for (let i = 1; i < n.length; i++) {
-      const d = n[i]
-      if (Array.isArray(d) && d[0] === '=' && d[1] === name) return cint(d[2])
-      const v = declInit(d, name); if (v != null) return v
-    }
-    return null
-  }
   const unitInc = (n, name) => Array.isArray(n) &&
     ((n[0] === '++' && n[1] === name) || (n[0] === '+=' && n[1] === name && cint(n[2]) === 1))
   // refsName's unconditional-descend form (skipArrow: false): a closure capture
@@ -309,15 +301,8 @@ export function inferInternalArrayLengths() {
       }
       if (n[0] === 'for' && n.length === 5 && refs(n[4], arr)) {
         if (refs(n[1], arr) || refs(n[2], arr) || refs(n[3], arr)) { bad = true; return false }
-        const initNames = new Set()
-        const findIv = (x) => {
-          if (!Array.isArray(x)) return
-          if (x[0] === '=' && typeof x[1] === 'string' && cint(x[2]) != null) initNames.add(x[1])
-          for (let i = 1; i < x.length; i++) findIv(x[i])
-        }
-        findIv(n[1])
-        const iv = [...initNames].find(x => Array.isArray(n[2]) && n[2][0] === '<' && n[2][1] === x && unitInc(n[3], x))
-        const start = iv ? declInit(n[1], iv) : null
+        const iv = Array.isArray(n[2]) && n[2][0] === '<' && typeof n[2][1] === 'string' && unitInc(n[3], n[2][1]) ? n[2][1] : null
+        const start = iv ? cint(headGives(n[1], iv)) : null
         const bound = iv ? cint(n[2][2]) : null
         const per = iv ? pushCount(n[4], arr) : null
         if (len == null || start == null || bound == null || bound < start || per == null ||

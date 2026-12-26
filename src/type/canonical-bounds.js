@@ -104,10 +104,17 @@ export function collectDecls(node, out) {
   if (node[0] === 'let' || node[0] === 'const') {
     for (let k = 1; k < node.length; k++) {
       const d = node[k]
-      if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') out.set(d[1], d[2])
+      if (!Array.isArray(d)) continue
+      // (declarators run in turn: a later value that writes an earlier name leaves it no value of its own, `let i = 0, v = i++`)
+      const value = d[0] === '=' && typeof d[1] === 'string' ? d[2] : d
+      if (out.size && some(value, n => MUTATE_OPS.has(n[0]), REFS_THROUGH_ARROWS)) for (const name of out.keys()) if (isReassigned(value, name)) out.set(name, undefined)
+      if (value !== d) out.set(d[1], value)
     }
   }
 }
+
+/** What a loop's head gives a name it declares, where that is the one value the head gives it (counterInit), else null. */
+export const headGives = (init, name) => redeclaresName(init, name) ? counterInit(init, name) : null
 
 /** Walk `node`, recording in `set` the `charCodeAt` callee nodes proven in-bounds
  *  by an enclosing canonical induction loop `for (let i = C; i < recv.length; i++)`.
@@ -284,7 +291,8 @@ export function scanBoundedArrIdx(node, set, litSet, nodes, view = ctx.summary?.
         const idx2 = cond[1]
         const start = decls.has(idx2) ? intLiteralValue(counterInit(init, idx2)) : null
         let bound = cond[2]
-        if (typeof bound === 'string' && decls.has(bound)) bound = decls.get(bound)
+        // (a bound the head declares, `n = 4`, where the loop leaves it at that)
+        if (typeof bound === 'string' && decls.has(bound)) bound = isReassigned(body, bound) ? null : counterInit(init, bound)
         const B = intLiteralValue(bound)
         if (start != null && start >= 0 && B != null && B >= 0
             && isUnitIncrement(step, idx2) && !isReassigned(body, idx2) && !redeclaresName(body, idx2)) {

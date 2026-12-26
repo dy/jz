@@ -10,7 +10,7 @@
  *
  * @module type/loop-versioning
  */
-import { isReassigned, ASSIGN_OPS as WRITE_OPS, walkAst, some, someDeep, callArgs } from '../ast.js'
+import { isReassigned, ASSIGN_OPS as WRITE_OPS, MUTATE_OPS, walkAst, some, someDeep, callArgs } from '../ast.js'
 import { ctx, getFactStore } from '../ctx.js'
 import { isNullable, core, NUMBER } from '../summary/kind.js'
 import { repOf, repOfGlobal } from '../reps.js'
@@ -19,42 +19,51 @@ import { typedElemCtor } from '../typed-provenance.js'
 import { intLiteralValue, intExprRange, constIntExpr, counterInit } from '../static.js'
 import {
   idxKey, typedIndexKnown, activeBoundsAssumption, redeclaresName, lengthRecv,
-  isUnitIncrement,
+  isUnitIncrement, maxAdvanceBudget, minAdvanceBudget,
 } from './canonical-bounds.js'
 import { intervalProvenIdx, intervalIdxRanges } from './interval-proof.js'
 import { exprType } from './expr-type.js'
 import { containsNestedClosure } from './loop-unroll.js'
 import { frameRoots } from '../function.js'
+import { runsAccessor, runsConversion } from '../evaluation-effects.js'
 
-/** Entry guards survive direct writes and calls alike. Calls cannot replace
- *  an uncaptured local, but may replace a global/cell with a shorter buffer or
- *  a nullish value. Numeric Math calls have no such effects; object arguments
- *  do not qualify because their coercion can invoke user code. */
-export function stableLoopNames(body, cond, step) {
-  const roots = [body, cond, step]
+const NO_WRITES = new Set()
+
+/** name => whether no code `roots` run beside their own text may write it: a call's, an
+ *  accessor's or a conversion's. It cannot replace an uncaptured local, but may give a global
+ *  or a cell a shorter buffer or a nullish value, or move a counter kept in one. Numeric Math
+ *  calls have no such effects; object arguments do not qualify because their coercion can
+ *  invoke user code. */
+export function heldThroughCalls(roots) {
   const cache = new Map()
   return name => {
-    if (roots.some(root => isReassigned(root, name)) || redeclaresName(body, name)) return false
     if (ctx.func.locals?.has(name) && !ctx.func.boxed?.has(name)) return true
     if (cache.has(name)) return cache.get(name)
     const seen = new Set()
-    const changes = (root, owner) => {
-      if (isReassigned(root, name)) return true
+    const moves = (root, owner) => {
       if (seen.has(root)) return false
       seen.add(root)
+      const view = ctx.summary?.at(owner)
       return some(root, n => {
+        if (runsAccessor(view, n) || runsConversion(view, n)) return true
         if (n[0] !== '()' && n[0] !== '?.()' && n[0] !== 'new') return false
         const callee = n[1], fn = typeof callee === 'string' && ctx.funcs.map?.get(callee)
-        if (fn && !fn.raw) return frameRoots(fn).some(r => changes(r, fn.sig))
+        // (a host function, which has no body here, may call an export back)
+        if (fn?.body && !fn.raw) return frameRoots(fn).some(r => isReassigned(r, name) || moves(r, fn.sig))
         const math = typeof callee === 'string' ? /^(?:Math|math)\./.test(callee)
           : Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Math'
-        return !math || n[0] !== '()' || !callArgs(n).every(arg => core(ctx.summary?.at(owner).kindOfExpr(arg)) === NUMBER)
+        return !math || n[0] !== '()' || !callArgs(n).every(arg => core(view?.kindOfExpr(arg)) === NUMBER)
       })
     }
-    const stable = !roots.some(root => changes(root, ctx.func.current))
-    cache.set(name, stable)
-    return stable
+    const held = !roots.some(root => moves(root, ctx.func.current))
+    cache.set(name, held)
+    return held
   }
+}
+/** name => whether the loop holds it: neither a write of its own nor a call replaces it. */
+export function stableLoopNames(body, cond, step) {
+  const roots = [body, cond, step], held = heldThroughCalls(roots)
+  return name => !roots.some(root => isReassigned(root, name)) && !redeclaresName(body, name) && held(name)
 }
 
 const SAME_LENGTH_TYPED_METHODS = new Set(['map', 'toReversed', 'toSorted', 'with', 'fill', 'reverse', 'copyWithin', 'sort'])
@@ -478,11 +487,16 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   // empty — a SINGLE body write of shape `i = (i+LIT)|0` / `i = i+LIT` / `i += LIT` /
   // `i++` with int LIT ≥ 1 (while-loops). A body-advanced iv is visible PAST the
   // bound inside its final iteration (cond passes at B-1, the increment runs mid-
-  // body), so the max-iv widens by LIT (`bump`). Any other write shape rejects.
+  // body), so the max-iv widens by the most a round moves it (`bump`: LIT, times the
+  // rounds of a loop in the body it stands in). `counts`: every round that goes on
+  // moves it, so the rounds are no more than its distance; a step under a test, or one
+  // a `continue` passes by, leaves them open. Any other write shape rejects.
+  // (nor is a counter one that a call may move)
+  if (!heldThroughCalls([body, cond, step])(iv)) return null
   // a name the guard re-reads must denote the same binding for the whole loop
   const stable = stableLoopNames(body, cond, step)
   const stableExpr = e => !someDeep(e, n => typeof n === 'string' && !stable(n))
-  let bump = 0, inds = null, stepBy = null
+  let bump = 0, counts = true, inds = null, stepBy = null
   if (isUnitIncrement(step, iv)) {
     if (isReassigned(body, iv)) return null
   } else if (Array.isArray(step) && (step[0] === '+=' && step[1] === iv
@@ -537,7 +551,10 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
     }
     const L = incOf(w)
     if (L == null || L < 1 || !Number.isInteger(L)) return null
-    bump = L
+    const budget = { constInt: intLiteralValue, evRange: () => null, closureWrites: NO_WRITES, MUTATE_OPS, roundTest: cond }
+    bump = maxAdvanceBudget(body, iv, budget) ?? 0
+    if (!(bump > 0)) return null
+    counts = minAdvanceBudget(body, iv, budget) >= 1
   } else return null
   const bound = c[2]
   // bKind drives the guard's conversion to a max-iv i64:
@@ -561,10 +578,10 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   if (inds) for (const nm of inds.keys()) env.set(nm, null)
   // MONOTONE CURSOR eligibility (v1): the guard's trips = maxIv − start + 1 is
   // exact only when the iv advances by exactly 1 per iteration — a classic
-  // `for (;iv<bound;iv++)` step, or a body-advanced iv proven bump === 1 (a
+  // `for (;iv<bound;iv++)` step, or a body-advanced iv every round moves by one (a
   // multi-write iv like the flag loop's `p` never reaches here — the writes-
   // count check above already returned null for that whole loop).
-  const cursorIvOk = isUnitIncrement(step, iv) || bump === 1
+  const cursorIvOk = isUnitIncrement(step, iv) || bump === 1 && counts
   const cursorKCache = new Map()
   const cursorAdvanceOf = (name) => {
     if (cursorKCache.has(name)) return cursorKCache.get(name)
@@ -712,7 +729,7 @@ export function versionableTypedFor(init, cond, step, body, locals, entryHint = 
   // compiles to an env.globalThis import in the self-compile build; typeof folds dead
   if (typeof process !== 'undefined' && process.env.JZ_DBG_VS) console.error('VS', iv, 'cands', cands.length, 'bump', bump, 'ivWriteAt', ivWriteAt, 'body0', Array.isArray(body) ? body[0] : typeof body, cands.slice(0,4).map(c => c.recv + (c.range ? ':hull' : c.ind ? ':ind' : c.cursor != null ? `:cursor(${c.cursor},K=${c.K})` : ':aff') + (c.post ? ':POST' : '')).join(' '))
   return cands.length
-    ? { iv, ivKind: exprType(iv, locals) === 'i32' ? 'i32' : 'f64', startC, bump, bound, bKind, incl, stepBy, cands }
+    ? { iv, ivKind: exprType(iv, locals) === 'i32' ? 'i32' : 'f64', startC, bump, counts, bound, bKind, incl, stepBy, cands }
     : null
 }
 

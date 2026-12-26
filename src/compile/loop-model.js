@@ -166,7 +166,7 @@ export function rewriteBlocks(body, tryStmt) {
 //     so it needs no counter discipline.
 export function loopFacts(init, cond, step, body) {
   const iv = guardCounterName(cond)
-  const range = iv && !isReassigned(body, iv) ? forCounterRange(init, cond, step, iv) : null
+  const range = iv && !isReassigned(body, iv) ? forCounterRange(init, cond, step, iv, undefined, body) : null
   const guard = Array.isArray(cond) && (cond[0] === '<' || cond[0] === '<=') && typeof cond[1] === 'string' ? cond[1] : null
   const guardRange = guard ? intExprRange(cond[2]) : null
   return Object.freeze({

@@ -9,7 +9,7 @@
  * @module type/loop-versioning-nest
  */
 import {
-  MUTATE_OPS, walkAst, some, someDeep, REFS_THROUGH_ARROWS,
+  MUTATE_OPS, walkAst, some, someDeep, isReassigned, REFS_THROUGH_ARROWS,
 } from '../ast.js'
 import { ctx } from '../ctx.js'
 import { typedElemAux } from '../../layout.js'
@@ -116,6 +116,8 @@ export function versionableTypedNest(init, cond, step, body, locals) {
         if (Array.isArray(st) && (st[0] === 'let' || st[0] === 'const')) {
           for (let j = 1; j < st.length; j++) {
             const d = st[j]
+            // (declarators run in turn: a later value may write an earlier name)
+            for (const name of [...lastDecls.keys()]) if (isReassigned(d, name)) lastDecls.delete(name)
             if (Array.isArray(d) && d[0] === '=' && typeof d[1] === 'string') {
               const v = intLiteralValue(d[2])
               if (v != null && v >= 0) lastDecls.set(d[1], v); else lastDecls.delete(d[1])
@@ -248,18 +250,22 @@ export function versionableTypedNest(init, cond, step, body, locals) {
     }
   } })
   const contains = (hay, needle) => some(hay, n => n === needle, REFS_THROUGH_ARROWS)
-  const allLoopBodies = []
+  // (a step in the test or the step of a nested loop runs as often as they do, by no count of a level's rounds)
+  const allLoopBodies = [], heads = [cond, step]
   walkAst(body, { enter: n => {
     if (n[0] === '=>') return false
-    if (n[0] === 'while' && n.length === 3) allLoopBodies.push(n[2])
-    else if (n[0] === 'for' && n.length === 5) allLoopBodies.push(n[4])
+    if (n[0] === 'while' && n.length === 3) { allLoopBodies.push(n[2]); heads.push(n[1]) }
+    else if (n[0] === 'for' && n.length === 5) { allLoopBodies.push(n[4]); heads.push(n[2], n[3]) }
   } })
-  const keptBodies = new Set(keep.map(L => L.bodyNode))
+  // (one whose round may leave its counter where it is runs no number of trips the guard knows)
+  const keptBodies = new Set(keep.filter(L => L.counts).map(L => L.bodyNode))
   const covered = new Set(keep.filter(L => L.top).flatMap(L => L.cands.filter(c => !c.presence).map(c => idxKey(c.recv, c.idx))))
   const cursors = []
   for (const [name, w] of cursorWrites) {
     if (w == null) continue
-    if (redeclaresName(body, name)) continue
+    if (redeclaresName(body, name) || heads.some(h => isReassigned(h, name))) continue
+    // (a variable a closure or another function may step moves by more than this step)
+    if (ctx.func.boxed?.has(name) || !ctx.func.locals.has(name) && !ctx.func.current?.params?.some(p => p.name === name)) continue
     // every loop containing the write must be a lifted level (trips known);
     // the top level's own body contains it by construction
     const containing = allLoopBodies.filter(b => contains(b, w.node))

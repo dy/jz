@@ -1342,6 +1342,7 @@ function dominatingLoopInit(root, loop, name) {
         for (let k = 1; k < child.length; k++) {
           const d = child[k]
           if (Array.isArray(d) && d[0] === '=' && d[1] === name) init = d[2]
+          else if (isReassigned(d, name)) init = null   // (declarators run in turn: `let i = 0, v = i++`)
         }
     }
   }
@@ -1501,7 +1502,7 @@ export function stampLoopCounterRanges(body) {
       updateRep(name, { range: [r[0], hi] })
       return
     }
-    const range = forCounterBounds(own ? init : ['let', ['=', name, entry]], cond, step, name, rangeOf)
+    const range = forCounterBounds(own ? init : ['let', ['=', name, entry]], cond, step, name, rangeOf, loopBody)
     if (!range || range.test[0] < -2147483648 || range.test[1] > 2147483647) return
     updateRep(name, { range: range.test })
     // Other loop-local counters move at the same bounded number of step
@@ -1674,7 +1675,7 @@ export function stampBodyRanges(body, readPresent, typedLens) {
     if (node[0] === 'for' && node.length === 5) {
       const [, init, cond, step, loopBody] = node
       const counterName = guardCounterName(cond)
-      const counterRange = counterName ? forCounterRange(init, cond, step, counterName, rangeOf) : null
+      const counterRange = counterName ? forCounterRange(init, cond, step, counterName, rangeOf, loopBody) : null
       if (counterRange && counterRange.step > 0 && !isReassigned(loopBody, counterName) && !closureWrites(counterName)) {
         const trips = Math.floor((counterRange[1] - counterRange[0]) / counterRange.step) + 1
         // Every write target in the body is a candidate; nested, conditional and
