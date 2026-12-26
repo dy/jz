@@ -70,7 +70,7 @@ const valueOf = (id, op, a, m) => ({ id, op, a, c: m.c ?? null, k: m.k ?? 0, ter
   // what `partial` and `crossed` said of it
   sites: [], users: [], whole: false, mate: null, low: false, part: undefined, cross: undefined })
 // Where a value stands: at a node, or in a local (`get`, by its definition `def`) at the head of a list or past a statement
-const siteOf = (region, seq, stmt, node, get = null, def = null, head = null) => ({ region, seq, stmt, node, get, def, head, name: null, mark: 0 })
+const siteOf = (region, seq, stmt, node, get = null, def = null, head = null) => ({ region, seq, stmt, node, get, def, head, name: null })
 // What a local or a global holds: by the node that writes it, or by the definitions `ins` that `ways` bring
 const defOf = (v, name, node, ins, ways, stmt) => ({ v, name, node, ins, ways, stmt, mark: 0 })
 class Values {
@@ -239,7 +239,7 @@ class Values {
     if (x.op === 'c') return this.word(x.c | y.c)
     if (y.c === 0) return x
     if (y.op !== 'c' && x.id > y.id) [x, y] = [y, x]
-    return this.pure('|', [x, y], '')
+    return this.pure('|', [x, y])
   }
 }
 const NONE = new Map(), PLAIN = {}
@@ -394,7 +394,7 @@ export const readBody = (fn, start, fx, calls = null) => {
       if (!alive) return
       // (a node two parents hold is a node at each)
       if (info.has(n[i])) n[i] = copy(n[i])
-      const outer = stmt, s = { node: n[i], list: n, from: ++seq, to: 0, region, plain: i < n.length - values, whole: !BRANCHES.has(n[i][0]) }
+      const outer = stmt, s = { node: n[i], from: ++seq, to: 0, region, plain: i < n.length - values, whole: !BRANCHES.has(n[i][0]) }
       if (outer) outer.whole = false
       stmt = s
       stmts.set(s.node, s)
@@ -404,7 +404,7 @@ export const readBody = (fn, start, fx, calls = null) => {
       stmt = outer
     }
   }
-  const note = (n, v) => { info.set(n, { node: n, v, seq: ++seq, region, stmt, def: null, mark: 0, root: false, tee: null, sets: null, work: 0, kept: 0 }); if (v && v.op !== 'c') v.sites.push(siteOf(region, seq, stmt, n)); return v }
+  const note = (n, v) => { info.set(n, { v, seq: ++seq, region, stmt, def: null, mark: 0, root: false, tee: null, sets: null, work: 0, kept: 0 }); if (v && v.op !== 'c') v.sites.push(siteOf(region, seq, stmt, n)); return v }
   const val = (n, parent, i) => visit(n, parent, i) ?? V.opaque('?')
   const root = (n) => { roots.push(n); info.get(n).root = true }
   const visit = (n, parent, idx) => {
@@ -571,7 +571,8 @@ export const readBody = (fn, start, fx, calls = null) => {
   }
   return { V, info, stmts, roots, seen, head: { seq: 0, region: top, head: body }, results: ends }
 }
-export const HEADS = new Set(['type', 'param', 'result']), BRANCHES = new Set(['br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'return_call', 'return_call_indirect']), LEAVES = new Set(['return', 'unreachable', 'throw', 'return_call', 'return_call_indirect'])
+export const HEADS = new Set(['type', 'param', 'result'])
+const LEAVES = new Set(['return', 'unreachable', 'throw', 'return_call', 'return_call_indirect']), BRANCHES = new Set(['br', 'br_if', 'br_table', ...LEAVES])
 const copy = (n) => isArr(n) ? carry(n, n.map(copy)) : n
 
 // The value of a register operation.

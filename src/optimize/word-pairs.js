@@ -17,24 +17,23 @@
  *   J(l, 0), J(l, l >> 31), J(lo P, hi P)   l widened, l sign-extended, P
  *
  * So which word goes with which is a choice of cost alone: a pair no program meant computes the
- * same two words, a few operations dearer, and is not taken. The mates are read off the carries,
- * the shifts and the products (findMates), and from them to what they are made of and what is made
- * of them. A pair is computed where its parts are first known (buildPairs), past the test of the
- * loop that opens with them; a loop's own in a local of the pair set ahead of the loop and of each
- * branch back, a pair that ways bring at the end of each.
- * Pairs joined by an operation are taken together, and only where the function's operations,
- * those in a loop counted eight times each depth, are fewer with them: what no read takes any more
- * is dropped (joinWordPairs).
+ * same two words, only dearer. The mates are read off the carries, the shifts and the products, and
+ * from them to what they are made of and what is made of them (findMates). A pair is computed where
+ * its parts are first known, past the test of the loop that opens with them; one that ways bring, to
+ * where they meet or into a loop, is set at the end of each (buildPairs). The function is rewritten
+ * where its operations, those in a loop counted eight times each depth, are fewer with all its pairs
+ * than with none, and what no read takes any more is dropped (joinWordPairs).
  *
- * One scan a function finds a carry or two shifts that meet, and a function with neither costs that
- * scan. What it does not do:
- *   - a pair stored as two words is two stores, and two words read under a bounds check each stay
- *     two reads; two plain reads side by side are one;
- *   - no comparison of two 64-bit values is one;
+ * One scan finds a carry or two shifts that meet, and a function with neither costs that scan. What
+ * it does not do:
+ *   - a pair in memory stays two reads and two stores, and a comparison of two pairs one of words;
+ *   - the pairs of a function are taken all or none: one that pays is lost beside more that do not;
+ *   - an arm that leaves a word as the other arm's and a number brings no pair;
  *   - a function called is read as words where it holds no branch: a rotate by a count, its case of
  *     32 and more an `if`, is joined inside itself or where it is inlined, not across its call;
- *   - a function whose control this does not follow (a value carried by a conditional branch, a loop
- *     with a result, a `try`) is left as it is.
+ *   - sums in fractions, the carry a division by 2^32, are not read as carries;
+ *   - a function whose control this does not follow (a value carried by a branch, more than one
+ *     result, a loop with a result, a `try`) is left as it is.
  *
  * @module optimize/word-pairs
  */
@@ -52,7 +51,7 @@ const last = (n) => isArr(n) ? n[n.length - 1] : null
 const findMates = ({ V }) => {
   const known = (v) => v.sites.length > 0
   const atoms = (v) => v.op === '^' ? [...v.set] : v.a.filter(x => x.op !== 'c')
-  const todo = [], watch = new Map(), feeds = new Map()
+  const todo = [], feeds = new Map()
   for (const m of V.list) if (m.ways) m.ins.forEach((v, i) => { if (v && v !== m && v.op !== 'c') { let f = feeds.get(v); if (!f) feeds.set(v, f = []); f.push([m, i]) } })
   // (of two locals one value comes round to, the one that is read first)
   const taken = (v) => v.sites.some(s => s.node) ? 2 : feeds.has(v) ? 1 : 0
@@ -65,46 +64,29 @@ const findMates = ({ V }) => {
   // which half a value leans to, by what reads it and what it is made of: above 0, the low one
   const leans = (v) => {
     let n = 0
-    if (v.op === '^' || v.op === '&' || v.op === '|') for (const x of atoms(v)) if (x.mate) n += x.low ? 1 : -1
+    if (v.op === '^') for (const x of v.set) if (x.mate) n += x.low ? 1 : -1
     for (const u of v.users) if (u.mate) n += u.low ? 1 : -1
     return n
   }
   const either = (x, y) => leans(x) - leans(y) < 0 ? learn(y, x) : learn(x, y)
-  // the operands of two exclusive ors (ands, ors) that are halves: where one of each is left, those two
-  const match = (xs, ys) => {
-    const x = xs.filter(v => !ys.includes(v.mate)), y = ys.filter(v => !xs.includes(v.mate))
-    if (x.length === 1 && y.length === 1) either(x[0], y[0])
-    return x.length < 2
-  }
+  // what the halves `l` and `h` are made of
   const down = (l, h) => {
     if (l.op === h.op && (l.op === '^' || l.op === '&' || l.op === '|')) {
-      const xs = atoms(l), ys = atoms(h)
-      if (!match(xs, ys)) for (const v of [...xs, ...ys]) { let w = watch.get(v); if (!w) watch.set(v, w = []); w.push([xs, ys]) }
+      // (where one word of each is left without its half, those two)
+      const xs = atoms(l), ys = atoms(h), x = xs.filter(v => !ys.includes(v.mate)), y = ys.filter(v => !xs.includes(v.mate))
+      if (x.length === 1 && y.length === 1) either(x[0], y[0])
     }
     else if (l.op === 'f' && h.op === 'f' && l.k === h.k && l.a[0] === h.a[1] && l.a[1] === h.a[0]) either(l.a[0], l.a[1])
   }
+  // what is made of `v` and its half: what the same way brings two places; an exclusive or (an and, an or) of such words
   const up = (v) => {
-    const m = v.mate
-    for (const [p, i] of feeds.get(v) ?? []) for (const [q, j] of feeds.get(m) ?? []) if (i === j && p.ways === q.ways) v.low ? learn(p, q) : learn(q, p)
-    for (const u of v.users) {
-      if (u.mate) continue
-      if (u.op === 'f') { const w = V.table.get(`f${u.k}:${u.a[1].id},${u.a[0].id}`); if (w && u.a[0].mate === u.a[1]) u.a[0].low ? either(u, w) : either(w, u); continue }
-      if (u.op !== '^' && u.op !== '&' && u.op !== '|') continue
-      const xs = atoms(u)
-      if (!xs.length || !xs.every(x => x.mate)) continue
-      for (const w of m.users) if (w.op === u.op && !w.mate) {
-        const ys = atoms(w)
-        if (ys.length === xs.length && xs.every(x => ys.includes(x.mate))) { either(u, w); break }
-      }
+    for (const [p, i] of feeds.get(v) ?? []) for (const [q, j] of feeds.get(v.mate) ?? []) if (i === j && p.ways === q.ways) v.low ? learn(p, q) : learn(q, p)
+    for (const u of v.users) if ((u.op === '^' || u.op === '&' || u.op === '|') && !u.mate) {
+      const xs = atoms(u), w = xs.every(x => x.mate) && v.mate.users.find(w => w.op === u.op && !w.mate && atoms(w).length === xs.length && xs.every(x => atoms(w).includes(x.mate)))
+      if (w) either(u, w)
     }
   }
-  const drain = () => {
-    while (todo.length) {
-      const l = todo.pop(), h = l.mate
-      down(l, h); up(l); up(h)
-      for (const v of [l, h]) for (const [xs, ys] of watch.get(v) ?? []) match(xs, ys)
-    }
-  }
+  const drain = () => { while (todo.length) { const l = todo.pop(), h = l.mate; down(l, h); up(l); up(h) } }
   // the carries: of a word's candidates for its high half, the one no other is made of
   const highs = new Map()
   for (const h of V.list) if (h.op === '+' && !h.bit && known(h)) for (const t of h.terms.keys()) if (t.op === '<') {
@@ -113,14 +95,13 @@ const findMates = ({ V }) => {
     // (a word less than another it is no sum with: the borrow of a difference, beside what is taken away)
     if (n === 1 && l.op !== '+' && V.terms(t.d).size > 1) continue
     // (the carry of a sum whose sum goes on, its own carry counted beside: the next one's to tell)
-    const inner = (w) => [...w.terms.keys()].some(o => o !== t && o.op === '<' && (Math.abs(w.terms.get(o)) === 1) && (o.a[1] === l || o.d === l || o.a[0] === l && w.terms.get(o) === -1))
-    if (inner(h)) continue
+    if ([...h.terms.keys()].some(o => o !== t && o.op === '<' && o.d === l)) continue
     if (!highs.has(l)) highs.set(l, [])
     highs.get(l).push(h)
   }
   for (const h of V.list) if (known(h) && (h.op === 'H' || h.op === '+')) for (const [t, n] of V.terms(h)) if (t.op === 'H' && n === 1) {
     const l = V.table.get(`*:${t.a[0].id},${t.a[1].id}`)
-    if (!l || !known(l) || [...V.terms(h).keys()].some(o => o.op === '<')) continue
+    if (!l || !known(l)) continue
     if (!highs.has(l)) highs.set(l, [])
     highs.get(l).push(h)
   }
@@ -141,16 +122,14 @@ const findMates = ({ V }) => {
   }
   drain()
   // the rotates: which half is the low one is any of the two, until a neighbour tells
-  for (const f of V.list) if (f.op === 'f' && f.a[0] !== f.a[1] && known(f) && !f.mate) { const w = turned(f); if (w) { either(f, w); drain() } }
-  // an exclusive or whose words all have their halves: the exclusive or of those; all but one, the one that has those halves
-  // and one word more
+  for (const f of V.list) if (f.op === 'f' && f.a[0] !== f.a[1] && known(f)) { const w = turned(f); if (w) either(f, w) }
+  drain()
+  // an exclusive or all but one of whose words have their halves: with the one that has those halves and one word more
   for (const u of V.list) if (u.op === '^' && !u.mate && known(u)) {
-    let lone = null, some = null, more = 0
-    for (const x of u.set) if (x.mate) some = x; else { lone = x; more++ }
-    if (!some || more > 1) continue
-    const has = (w) => w.op === '^' && !w.mate && w !== u && w.set.size === u.set.size && known(w) && [...u.set].every(x => x === lone || w.set.has(x.mate))
-    const w = more ? some.mate.users.find(w => has(w) && [...w.set].some(y => !y.mate && y.op === lone.op)) : V.either(u.k, new Set([...u.set].map(x => x.mate)))
-    if (w && known(w) && !w.mate) { either(u, w); drain() }
+    const some = [...u.set].find(x => x.mate), alone = [...u.set].filter(x => !x.mate)
+    if (!some || alone.length !== 1) continue
+    const w = some.mate.users.find(w => w.op === '^' && !w.mate && w !== u && w.set.size === u.set.size && known(w) && [...u.set].every(x => x === alone[0] || w.set.has(x.mate)))
+    if (w) { either(u, w); drain() }
   }
 }
 
@@ -170,12 +149,11 @@ const product = (V, l, h) => {
 // The carry or the borrow `h` counts of `l`: `l` = x + y (x - y where `minus`), `h` = `rest` + the carry; null where it counts none.
 const carryOf = (V, l, h) => {
   if (h.op !== '+' && h.op !== '<') return null
-  let r = null
   for (const [t, n] of V.terms(h)) if (t.op === '<') {
-    if (n === 1 && t.a[0] === l && l.op !== 'c') r = { x: t.a[1], y: t.d, rest: V.sub(h, t), minus: false }
-    else if (n === -1 && t.d === l) return { x: t.a[0], y: t.a[1], rest: V.add(h, t), minus: true }
+    if (n === 1 && t.a[0] === l && l.op !== 'c') return { x: t.a[1], y: t.d, rest: V.sub(h, t), minus: false }
+    if (n === -1 && t.d === l) return { x: t.a[0], y: t.a[1], rest: V.add(h, t), minus: true }
   }
-  return r
+  return null
 }
 // How the rest of a high word falls to the two halves of `l` = x + y (x - y): `a` beside x, `b` beside y, a + b the rest (a - b).
 const split = (V, { x, y, rest, minus }) => {
@@ -183,7 +161,7 @@ const split = (V, { x, y, rest, minus }) => {
   const byA = (a) => ({ a, b: minus ? V.sub(a, rest) : V.sub(rest, a) }), byB = (b) => ({ a: minus ? V.add(rest, b) : V.sub(rest, b), b })
   if (x.mate && x.low && size(byA(x.mate).b) + size(x.mate) === size(rest)) return byA(x.mate)
   if (y.mate && y.low && size(byB(y.mate).a) + size(y.mate) === size(rest)) return byB(y.mate)
-  if (y.op === 'c') return byB(V.word(minus ? -V.k(rest) : V.k(rest)))
+  if (y.op === 'c') return byB(V.word(V.k(rest)))
   if (x.op === 'c') return byA(V.word(V.k(rest)))
   // (a product: its high word, the products of its cross terms)
   if (!minus) for (const v of [x, y]) if (v.op === '*') { const p = product(V, v, rest); if (p) return (v === x ? byA : byB)(V.sub(rest, p.rest)) }
@@ -258,12 +236,8 @@ const buildPairs = ({ V, head }) => {
         const a = x.mate, b = a && V.xor(h, a)
         if (b && (b.set?.size ?? 1) + (a.set?.size ?? 1) <= h.set.size + 1) return make('^', l, h, [on(x, a), on(y, b)], [])
       }
-      if (![...l.set].every(x => h.set.has(x.mate))) return null
-      const args = [...l.set].map(x => on(x, x.mate))
-      if (l.k || h.k) args.push(plain(V.word(l.k), V.word(h.k), d))
-      let p = args[0]
-      for (let i = 1; i < args.length; i++) { const all = i === args.length - 1; p = make('^', all ? l : null, all ? h : null, [p, args[i]], []) }
-      return p
+      if (l.k || h.k || ![...l.set].every(x => h.set.has(x.mate))) return null
+      return [...l.set].map(x => on(x, x.mate)).reduce((p, q, i, all) => make('^', ...i === all.length - 1 ? [l, h] : [null, null], [p, q], []))
     }
     if (l.op === 'f' && h.op === 'f' && l.k === h.k && l.a[0] === h.a[1] && l.a[1] === h.a[0]) {
       const [a, b] = l.a, q = on(a, b)
@@ -274,9 +248,7 @@ const buildPairs = ({ V, head }) => {
     if (l.op === '<<' && h.op === '>>>' && l.k + h.k === 32 && l.a[0] === h.a[0]) return make('<<', l, h, [on(l.a[0], zero)], [], l.k)
     if (l.op === '*') {
       const p = product(V, l, h)
-      if (!p) return null
-      const all = p.rest === zero, m = make('*', all ? l : null, all ? h : null, [on(...p.x), on(...p.y)], [])
-      return m && !all ? make('+', l, h, [m, plain(zero, p.rest, d)], []) : m
+      return p?.rest === zero ? make('*', l, h, [on(...p.x), on(...p.y)], []) : null
     }
     const c = carryOf(V, l, h)
     if (!c) return null
