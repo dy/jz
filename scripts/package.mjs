@@ -35,7 +35,7 @@ rmSync(at, { recursive: true, force: true }); mkdirSync(at)
   copyFileSync(join(at, 'package/dist/modules-sumo/libsodium-sumo.js'), join(at, 'sumo.cjs'))
 }
 const trees = [['d', HERE]]
-for (const [n, ref] of [['a', 'cb46402a0'], ['b', 'af4bdb687']]) {
+for (const [n, ref] of [['a', '360ac7d38'], ['b', 'af4bdb687']]) {
   const dir = resolve(HERE, '..', 'tree-' + n), r = spawnSync('git', ['worktree', 'add', dir, ref], { cwd: HERE, encoding: 'utf8' })
   if (r.status) throw Error(r.stderr)
   symlinkSync(join(HERE, 'node_modules'), join(dir, 'node_modules')); trees.push([n, dir])
