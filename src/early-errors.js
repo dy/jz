@@ -1,4 +1,4 @@
-import { ASSIGN_OPS, some } from './ast.js'
+import { ASSIGN_OPS, some, regexGroups } from './ast.js'
 import { ctx, err } from './ctx.js'
 import { asciiPart, isSpace, lineEnd } from './unicode.js'
 
@@ -404,6 +404,8 @@ const validateLexicalSource = (src, strict, names) => {
   // right before a real token is processed below, by the arrow-token check.
   let sawNewline = false
   const parens = [], doBlocks = [], doBlockEnds = new Set()
+  // A block that is a control statement's body, by the depth it stands at, and where each closes: a literal's `}` ends none.
+  const bodies = [], bodyEnds = new Set()
   // A `do` whose body is a statement, by the depth it stands at, and where each
   // do-while's test closes: the `)` that ends the statement, as a `}` ends a block.
   const doStmts = [], doTailEnds = new Set()
@@ -500,7 +502,7 @@ const validateLexicalSource = (src, strict, names) => {
         // check to a block alternate; other shapes remain with the parser.
         if (prevCh === ';' && src[nextSourceToken(src, i)] === '{') {
           const beforeSemi = previousSourceToken(src, prev[0])
-          if (src[beforeSemi[0]] === '}') fail('empty statement is not allowed between an if consequent and else')
+          if (bodyEnds.has(beforeSemi[0])) fail('empty statement is not allowed between an if consequent and else')
         }
         // A same-line non-block Statement needs its own explicit terminator.
         // Across a LineTerminator ASI may supply it; blocks and declaration-
@@ -681,6 +683,7 @@ const validateLexicalSource = (src, strict, names) => {
           group[P_SEMIS] === 0 && !group[P_FOR_INOF]) group[P_FOR_TOKENS]++
       nesting++
       if (pendingDo) doBlocks.push(nesting)
+      if (expectStatement) bodies.push(nesting)
       pendingDo = false; expectStatement = false; pendingControl = null
     }
     else if (ch === '[') {
@@ -694,6 +697,7 @@ const validateLexicalSource = (src, strict, names) => {
         doBlocks.pop()
         doBlockEnds.add(i)
       }
+      if (ch === '}' && bodies[bodies.length - 1] === nesting) { bodies.pop(); bodyEnds.add(i) }
       nesting--
       pendingDo = false
       const group = parens[parens.length - 1]
@@ -718,7 +722,8 @@ const validateLexicalSource = (src, strict, names) => {
       if (group && group[P_CONTROL] === 'for' && group[P_BASE_DEPTH] === nesting &&
           group[P_SEMIS] === 0 && !group[P_FOR_INOF]) group[P_FOR_INIT] = true
     }
-    canRegex = !(/[)\]}]/.test(ch))
+    // (a statement stands after a control statement's parentheses, and after its block)
+    canRegex = !(/[)\]}]/.test(ch)) || expectStatement || bodyEnds.has(i)
     lastPunct = ch
     i++
   }
@@ -1183,6 +1188,106 @@ const hasIncompleteNamedBackref = pattern => {
   return false
 }
 
+// The length of the quantifier at `i`, 0 for none; a brace that opens none is a character (ECMA-262 B.1.2 ExtendedPatternCharacter).
+const quantifierAt = (pattern, i) => {
+  if ('*+?'.includes(pattern[i])) return 1
+  const m = pattern[i] === '{' ? /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(i, i + 64)) : null
+  if (m?.[2] && +m[1] > +m[2]) fail('regular expression quantifier range is reversed')
+  return m ? m[0].length : 0
+}
+const hexAt = (pattern, i, n) => { const h = pattern.slice(i, i + n); return h.length === n && /^[0-9A-Fa-f]+$/.test(h) ? parseInt(h, 16) : -1 }
+/** One walk of a pattern (ECMA-262 22.2.1, B.1.2): the bounds of a class's ranges, what a quantifier stands after, the
+ *  groups' names. An escaped bracket opens nothing, and a class's own text is characters. */
+const checkRegExp = (pattern, unicode, sets) => {
+  const names = new Set(), open = [], n = pattern.length
+  let i = 0
+  // Under `u` an escape is one of the grammar's: a syntax character, or what means something there.
+  const checkEscape = (within) => {
+    const e = pattern[i + 1] ?? '', next = pattern[i + 2] ?? ''
+    if (e === 'u') {
+      const v = next === '{' ? hexAt(pattern, i + 3, pattern.indexOf('}', i) - i - 3) : hexAt(pattern, i + 2, 4)
+      if (v < 0) fail('invalid regular expression Unicode escape')
+      if (v > 0x10ffff) fail('regular expression Unicode escape is out of range')
+    } else if (e >= '1' && e <= '9') {
+      if (within || +/^\d+/.exec(pattern.slice(i + 1))[0] > regexGroups(pattern)) fail('legacy decimal escape is invalid in Unicode regular expression')
+    } else if (!(e === 'x' ? hexAt(pattern, i + 2, 2) >= 0 : e === 'c' ? /^[A-Za-z]/.test(next) : e === '0' ? !/^\d/.test(next)
+      : e === 'k' ? !within && next === '<' : e === 'p' || e === 'P' ? next === '{' && pattern.includes('}', i) : e === '-' ? within : e === 'B' ? !within : e !== '' && '^$\\.*+?()[]{}|/bdDsSwWfnrtv'.includes(e)))
+      fail(`invalid escape \\${e} in Unicode regular expression`)
+  }
+  // past the braces of the escape that ends at `i`, `\u{…}` or `\p{…}`: nothing in them is the pattern's
+  const braced = () => { if (pattern[i] === '{' && 'upP'.includes(pattern[i - 1])) i = pattern.indexOf('}', i) + 1 || n }
+  // a class's character, by its code; -1 for a set of them (`\d`)
+  const atom = () => {
+    const c = unicode ? pattern.codePointAt(i) : pattern.charCodeAt(i)
+    if (c !== 92) { i += c > 0xffff ? 2 : 1; return c }
+    if (unicode) checkEscape(true)
+    const e = pattern[i + 1]
+    i += 2
+    if (e === 'd' || e === 'D' || e === 's' || e === 'S' || e === 'w' || e === 'W') return -1
+    if (e === 'p' || e === 'P') { if (unicode) braced(); return unicode ? -1 : e.charCodeAt(0) }
+    if (e === 'x' || e === 'u') {
+      if (unicode && e === 'u' && pattern[i] === '{') { const end = pattern.indexOf('}', i), v = parseInt(pattern.slice(i + 1, end), 16); i = end + 1 || n; return v }
+      const w = e === 'x' ? 2 : 4, v = hexAt(pattern, i, w)
+      if (v < 0) return e.charCodeAt(0)
+      i += w
+      return v
+    }
+    if (e === 'c') { const v = pattern.charCodeAt(i) | 32; if (v < 97 || v > 122) { i--; return 92 } i++; return v & 31 }
+    if (e >= '0' && e <= '7') { let v = +e; while (pattern[i] >= '0' && pattern[i] <= '7' && v * 8 + +pattern[i] < 256) v = v * 8 + +pattern[i++]; return v }
+    const at = 'bfnrtv'.indexOf(e)
+    return e === undefined ? -1 : at < 0 ? e.charCodeAt(0) : [8, 12, 10, 13, 9, 11][at]
+  }
+  // (a set's operators and nested classes have a grammar of their own, `v`)
+  const nested = () => { for (let depth = 1; i < n && depth; i++) if (pattern[i] === '\\') i++; else if (pattern[i] === '[') depth++; else if (pattern[i] === ']') depth-- }
+  const classed = () => {
+    i += pattern[i + 1] === '^' ? 2 : 1
+    if (sets) return nested()
+    while (i < n && pattern[i] !== ']') {
+      const lo = atom()
+      if (pattern[i] !== '-' || i + 1 >= n || pattern[i + 1] === ']') continue
+      i++
+      const hi = atom()
+      if (lo < 0 || hi < 0) { if (unicode) fail('regular expression character range is bounded by a set'); continue }
+      if (lo > hi) fail('regular expression character range is reversed')
+    }
+    i++
+  }
+  // what stands before: '' for what a quantifier may repeat
+  let before = 'regular expression quantifier has no target'
+  const none = before
+  while (i < n) {
+    const c = pattern[i], q = quantifierAt(pattern, i)
+    if (q) {
+      if (before) fail(before)
+      i += q
+      if (pattern[i] === '?') i++
+      before = none
+    } else if (c === '\\') { if (unicode) checkEscape(false); before = pattern[i + 1] === 'b' || pattern[i + 1] === 'B' ? none : ''; i += 2; if (unicode) braced() }
+    else if (c === '[') { classed(); before = '' }
+    else if (c === '(') {
+      const look = pattern[i + 1] !== '?' ? '' : '=!'.includes(pattern[i + 2]) ? 'ahead' : pattern[i + 2] === '<' && (pattern[i + 3] === '=' || pattern[i + 3] === '!') ? 'behind' : ''
+      if (pattern[i + 1] === '?' && pattern[i + 2] === '<' && !look) {
+        const name = pattern.slice(i + 3, pattern.indexOf('>', i))
+        if (names.has(name)) fail(`duplicate regular expression group '${name}'`)
+        names.add(name)
+        i += name.length + 4
+      } else i += pattern[i + 1] !== '?' ? 1 : look === 'behind' ? 4 : 3
+      open.push(look)
+      before = none
+    } else if (c === ')') {
+      const look = open.pop()
+      before = look === 'behind' ? 'lookbehind assertion cannot be quantified' : look && unicode ? 'assertion cannot be quantified in Unicode regular expression' : ''
+      i++
+    } else {
+      if (unicode && (c === '{' || c === '}' || c === ']')) fail(`a '${c}' of its own is invalid in Unicode regular expression`)
+      before = c === '|' || c === '^' || c === '$' ? none : ''
+      i++
+    }
+  }
+  // `\k` names a group in a pattern that has named ones, and is a `k` in another
+  if ((unicode || names.size) && hasIncompleteNamedBackref(pattern)) fail('incomplete named regular expression backreference')
+}
+
 const validateRegExp = (pattern, flags = '') => {
   const seen = new Set()
   for (const flag of flags) {
@@ -1192,34 +1297,7 @@ const validateRegExp = (pattern, flags = '') => {
   }
   if (seen.has('u') && seen.has('v')) fail("regular expression flags 'u' and 'v' are mutually exclusive")
 
-  const groups = new Set()
-  for (const m of pattern.matchAll(/\(\?<([A-Za-z_$][\w$]*)>/g)) {
-    if (groups.has(m[1])) fail(`duplicate regular expression group '${m[1]}'`)
-    groups.add(m[1])
-  }
-  for (const m of pattern.matchAll(/\{([0-9]+),([0-9]+)\}/g))
-    if (+m[1] > +m[2]) fail('regular expression quantifier range is reversed')
-  if (/\(\?<([=!])[^)]*\)[?*+{]/.test(pattern)) fail('lookbehind assertion cannot be quantified')
-
-  for (const m of pattern.matchAll(/\[([^\]]*)\]/g)) {
-    const cls = m[1]
-    for (let i = 1; i + 1 < cls.length; i++) {
-      if (cls[i] !== '-' || cls[i - 1] === '\\' || cls[i + 1] === '\\') continue
-      if (cls.charCodeAt(i - 1) > cls.charCodeAt(i + 1)) fail('regular expression character range is reversed')
-    }
-  }
-  if (/^[*+?{]/.test(pattern)) fail('regular expression quantifier has no target')
-  if (hasIncompleteNamedBackref(pattern)) fail('incomplete named regular expression backreference')
-  if (seen.has('u') || seen.has('v')) {
-    if (/\(\?[=!][^)]*\)[?*+{]/.test(pattern)) fail('assertion cannot be quantified in Unicode regular expression')
-    if (/\\c(?![A-Za-z])/.test(pattern)) fail('invalid control escape in Unicode regular expression')
-    for (const m of pattern.matchAll(/\\([A-Za-z])/g))
-      if (!'bBcdDfnrsStvWwpxukP'.includes(m[1])) fail(`invalid identity escape \\${m[1]} in Unicode regular expression`)
-    for (const m of pattern.matchAll(/\\u\{([0-9A-Fa-f]+)\}/g))
-      if (parseInt(m[1], 16) > 0x10ffff) fail('regular expression Unicode escape is out of range')
-    if (/\\u(?![0-9A-Fa-f]{4}|\{[0-9A-Fa-f]+\})/.test(pattern)) fail('invalid regular expression Unicode escape')
-    if (/\\[1-9]/.test(pattern)) fail('legacy decimal escape is invalid in Unicode regular expression')
-  }
+  checkRegExp(pattern, seen.has('u') || seen.has('v'), seen.has('v'))
 }
 
 const isIteration = node => {
@@ -1538,6 +1616,11 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
     if (!isNode(node)) return
     const op = node[0]
     if (op == null) return
+    if (op === '//') {
+      needsLexical = true
+      validateRegExp(node[1] || '', node[2] || '')
+      return
+    }
     if (cx.generator && yieldOperand(node)) fail('a yield expression as an operand must stand in parentheses')
     // a member names its property (§13.3): an IdentifierName after `.`, an
     // Expression in `[]`. jessie joins a block or a named declaration to the
@@ -1598,12 +1681,6 @@ export function validateEarlyErrors(ast, source, sourceType = 'jz', sourceBase =
       while (isNode(tag) && (tag[0] === '.' || tag[0] === '[]' || tag[0] === '()')) tag = tag[1]
       if (isNode(tag) && (tag[0] === '?.' || tag[0] === '?.[]' || tag[0] === '?.()'))
         fail('optional chain cannot be used as a tagged template')
-    }
-
-    if (op === '//') {
-      needsLexical = true
-      validateRegExp(node[1] || '', node[2] || '')
-      return
     }
 
     // Parentheses contain an Expression, never a statement list. Jessie uses

@@ -234,14 +234,16 @@ export function observeNodeFacts(node, f) {
     // (`f.apply(null, xs)` of a value hands its list on as a spread does)
     if (cargs.some(x => Array.isArray(x) && x[0] === '...') || Array.isArray(args[0]) && args[0][0] === '.' && args[0][2] === 'apply') f.hasSpread = true
     if (cargs.length > f.maxCall) f.maxCall = cargs.length
-
+    // `replace` hands its function the match, the groups of its pattern, the offset and the string
+    if (cargs.length > 1 && Array.isArray(args[0]) && args[0][0] === '.' && (args[0][2] === 'replace' || args[0][2] === 'replaceAll') && !isLiteralStr(cargs[1]))
+      f.maxHanded = Math.max(f.maxHanded, 3 + ctx.features.regexGroups)
   }
 }
 function emptyWalkFacts() {
   return {
     dynVars: new Set(), dynWriteVars: new Set(), anyDyn: false, hasSchemaLiterals: false,
     hasBigint: false, hasThrow: false,
-    maxDef: 0, maxCall: 0, maxRestSlots: 0, hasRest: false, hasSpread: false,
+    maxDef: 0, maxCall: 0, maxHanded: 0, maxRestSlots: 0, hasRest: false, hasSpread: false,
     propMap: new Map(), addressTakenNames: new Set(), callSites: [], computedCallSites: [], memberCallSites: [],
     memberDispatchSites: [], memberValueReads: [],
     writtenProps: new Set(), literalWriteKeys: new Map(),
@@ -259,6 +261,7 @@ function mergeWalkFacts(into, from) {
   if (from.hasThrow) into.hasThrow = true
   if (from.maxDef > into.maxDef) into.maxDef = from.maxDef
   if (from.maxCall > into.maxCall) into.maxCall = from.maxCall
+  if (from.maxHanded > into.maxHanded) into.maxHanded = from.maxHanded
   if (from.maxRestSlots > into.maxRestSlots) into.maxRestSlots = from.maxRestSlots
   if (from.hasRest) into.hasRest = true
   if (from.hasSpread) into.hasSpread = true
@@ -614,6 +617,7 @@ export function collectProgramFacts(ast) {
     if (doArity) {
       if (initFacts.maxDef > f.maxDef) f.maxDef = initFacts.maxDef
       if (initFacts.maxCall > f.maxCall) f.maxCall = initFacts.maxCall
+      if (initFacts.maxHanded > f.maxHanded) f.maxHanded = initFacts.maxHanded
       if (initFacts.maxRestSlots > f.maxRestSlots) f.maxRestSlots = initFacts.maxRestSlots
       if (initFacts.hasRest) f.hasRest = true
       if (initFacts.hasSpread) f.hasSpread = true
@@ -647,7 +651,7 @@ export function collectProgramFacts(ast) {
     memberCallSites: f.memberCallSites,
     memberDispatchSites: f.memberDispatchSites,
     memberValueReads: f.memberValueReads,
-    maxDef: f.maxDef, maxCall: f.maxCall, maxRestSlots: f.maxRestSlots, hasRest: f.hasRest, hasSpread: f.hasSpread,
+    maxDef: f.maxDef, maxCall: f.maxCall, maxHanded: f.maxHanded, maxRestSlots: f.maxRestSlots, hasRest: f.hasRest, hasSpread: f.hasSpread,
     paramReps, hasSchemaLiterals: f.hasSchemaLiterals,
     hasBigint: f.hasBigint, hasThrow: f.hasThrow, writtenProps: f.writtenProps,
     literalWriteKeys: f.literalWriteKeys,

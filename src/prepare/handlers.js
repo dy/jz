@@ -24,7 +24,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
+import { CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, regexGroups, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
@@ -1157,6 +1157,9 @@ const handlers = {
 
   // Regex literal: ['//','pattern','flags?'] → include regex module, pass through
   '//'(pattern, flags) {
+    // (the object of named groups counts as one more: a `replace` hands it to its function)
+    const groups = regexGroups(pattern) + (/\(\?<[^=!]/.test(pattern) ? 1 : 0)
+    if (groups > ctx.features.regexGroups) setFeature('regexGroups', groups)
     return ['//', pattern, flags]
   },
 

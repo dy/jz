@@ -7,31 +7,34 @@
  * @module regex
  */
 
-import { typed, asF64, asI64, UNDEF_NAN, NULL_NAN, TRUE_IR, FALSE_IR, mkPtrIR, allocPtr, temp, tempI32, toStrI64, MAX_CLOSURE_ARITY } from '../src/ir.js'
-import { walkAst, callNode } from '../src/ast.js'
-import { emit, deps } from '../src/bridge.js'
+import { typed, asF64, asI64, UNDEF_NAN, NULL_NAN, TRUE_IR, FALSE_IR, mkPtrIR, allocPtr, freshId, temp, tempI32, tempI64, toInt32, toNumF64, toStrI64 } from '../src/ir.js'
+import { walkAst, callNode, regexGroups } from '../src/ast.js'
+import { emit, argIR, deps, storedValue } from '../src/bridge.js'
 import { ctx, err, inc, PTR, LAYOUT, registerGetter, declGlobal, registerResetHook } from '../src/ctx.js'
-import { valTypeOf } from '../src/kind.js'
-import { VAL } from '../src/reps.js'
 import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, encodePtrHi } from '../layout.js'
 import print from 'watr/print'
 import { throwErrorWat } from './core/error-object.js'
 import { TOMB_NAN, TRUE_NAN, FALSE_NAN } from '../src/ir/sentinels.js'
-import { replacementHasPatterns } from './string.js'
+import { replacementHasPatterns, replaceWith } from './string.js'
 import { memberUses } from '../src/member-uses.js'
 import { REGEX_FLAG_PROPS } from '../src/evaluation-effects.js'
 import { K, core, tagOf } from '../src/summary/kind.js'
 
 const fullUnicode = flags => flags.includes('u') || flags.includes('v')
-const nextIndex = (str, index, unicode) => {
-  if (unicode) inc('__codepoint_at')
-  return ['i32.add', index, unicode
-    ? ['select', ['i32.const', 2], ['i32.const', 1], ['f64.gt', ['call', '$__codepoint_at', str, index], ['f64.const', 65535]]]
-    : ['i32.const', 1]]
+// Past the unit at `at` of the units at `off`, or past the pair that begins there (AdvanceStringIndex, 22.2.7.3).
+const stepIR = (unicode, off, len, at) => unicode ? (inc('__regex_step'), ['call', '$__regex_step', off, len, at]) : ['i32.add', at, ['i32.const', 1]]
+const stepWat = (unicode, at) => unicode ? `(call $__regex_step (local.get $off) (local.get $len) ${at})` : `(i32.add ${at} (i32.const 1))`
+
+/** The object of a match's named groups, `valueOf(i)` the text of group `i` or undefined. */
+const groupsObject = (names, valueOf) => {
+  ctx.module.include('collection')
+  inc('__hash_new_small', '__hash_set')
+  const groups = temp('mkg')
+  return ['block', ['result', 'f64'], ['local.set', `$${groups}`, ['call', '$__hash_new_small']],
+    ...names.flatMap((name, i) => name ? [['local.set', `$${groups}`, ['f64.reinterpret_i64', ['call', '$__hash_set',
+      ['i64.reinterpret_f64', ['local.get', `$${groups}`]], asI64(emit(['str', name])), ['i64.reinterpret_f64', valueOf(i)]]]]] : []),
+    ['local.get', `$${groups}`]]
 }
-const nextIndexWat = (index, unicode) => `(i32.add ${index} ${unicode
-  ? `(select (i32.const 2) (i32.const 1) (f64.gt (call $__codepoint_at (local.get $str) ${index}) (f64.const 65535)))`
-  : '(i32.const 1)'})`
 
 // Build IR that constructs a match array: [full, cap1, cap2, ...]
 // strLocal, msLocal, meLocal are local names (i32 for ms/me, f64 for str).
@@ -51,20 +54,18 @@ const buildMatchArr = (strLocal, msLocal, meLocal, nGroups, groupNames = []) => 
   const arr = tempI32('mka')
   const arrPtr = temp('mkap')
   const captures = []
-  const named = []
+  const named = groupNames.some(Boolean)
   for (let i = 1; i <= nGroups; i++) {
     captures[i] = [tempI32('mkgs'), tempI32('mkge')]
-    if (groupNames[i]) named.push([i, groupNames[i]])
   }
   // `index` and `input` (22.2.7.2 steps 20-21) live in the array's property
   // sidecar; they are materialized only when the program reads either name.
   const { read } = memberUses()
   const extras = ['index', 'input'].filter(k => read.has(k))
-  if (named.length || extras.length) {
+  if (named || extras.length) {
     ctx.module.include('collection')
     inc('__dyn_set')
   }
-  if (named.length) inc('__hash_new_small', '__hash_set')
   const captureValue = i => ['if', ['result', 'f64'],
     ['i32.lt_s', ['local.get', `$${captures[i][0]}`], ['i32.const', 0]],
     ['then', ['f64.const', `nan:${UNDEF_NAN}`]],
@@ -89,21 +90,10 @@ const buildMatchArr = (strLocal, msLocal, meLocal, nGroups, groupNames = []) => 
     ['i64.reinterpret_f64', ['local.get', `$${arrPtr}`]],
     asI64(emit(['str', key])),
     key === 'index' ? ['i64.reinterpret_f64', ['f64.convert_i32_s', ['local.get', `$${msLocal}`]]] : ['i64.reinterpret_f64', ['local.get', `$${strLocal}`]]]])
-  if (named.length) {
-    const groups = temp('mkg')
-    stmts.push(['local.set', `$${groups}`, ['call', '$__hash_new_small']])
-    for (const [i, name] of named) {
-      stmts.push(['local.set', `$${groups}`,
-        ['f64.reinterpret_i64', ['call', '$__hash_set',
-          ['i64.reinterpret_f64', ['local.get', `$${groups}`]],
-          asI64(emit(['str', name])),
-          ['i64.reinterpret_f64', captureValue(i)]]]])
-    }
-    stmts.push(['drop', ['call', '$__dyn_set',
-      ['i64.reinterpret_f64', ['local.get', `$${arrPtr}`]],
-      asI64(emit(['str', 'groups'])),
-      ['i64.reinterpret_f64', ['local.get', `$${groups}`]]]])
-  }
+  if (named) stmts.push(['drop', ['call', '$__dyn_set',
+    ['i64.reinterpret_f64', ['local.get', `$${arrPtr}`]],
+    asI64(emit(['str', 'groups'])),
+    ['i64.reinterpret_f64', groupsObject(groupNames, captureValue)]]])
   stmts.push(['local.get', `$${arrPtr}`])
   return ['block', ['result', 'f64'], ...stmts]
 }
@@ -115,7 +105,7 @@ const PIPE = 124, STAR = 42, PLUS = 43, QUEST = 63, DOT = 46,
   LBRACE = 123, RBRACE = 125, CARET = 94, DOLLAR = 36,
   BSLASH = 92, DASH = 45, COLON = 58, EQUAL = 61, EXCL = 33, LT = 60, GT = 62
 
-let src, idx, groupNum, groupNames, unicode
+let src, idx, groupNum, groupNames, groupCount, unicode
 
 // Reset choreography: parseRegex() already resets this state at its own entry
 // (below) — required intra-compile, since one program can contain many regex
@@ -124,7 +114,7 @@ let src, idx, groupNum, groupNames, unicode
 // session-boundary reset costs nothing and means a stale parse left mid-pattern
 // by a thrown SyntaxError in a PRIOR compile can never be read by code that
 // inspects this state before the next parseRegex() call runs.
-const resetRegexParseState = () => { src = undefined; idx = 0; groupNum = 0; groupNames = []; unicode = false }
+const resetRegexParseState = () => { src = undefined; idx = 0; groupNum = 0; groupNames = []; groupCount = 0; unicode = false }
 registerResetHook(resetRegexParseState)
 
 const cur = () => src.charCodeAt(idx),
@@ -140,7 +130,7 @@ const readChar = () => {
 
 /** Parse regex pattern → AST */
 export const parseRegex = (pattern, flags = '') => {
-  src = pattern; idx = 0; groupNum = 0; groupNames = []; unicode = flags.includes('u') || flags.includes('v')
+  src = pattern; idx = 0; groupNum = 0; groupNames = []; groupCount = regexGroups(pattern); unicode = flags.includes('u') || flags.includes('v')
   let ast = parseAlt()
   if (!eof()) perr('Unexpected ' + peek())
   if (typeof ast === 'string') ast = ['seq', ast]
@@ -235,8 +225,12 @@ const parseClass = () => {
   const items = []
   while (cur() !== RBRACK && !eof()) {
     const c = parseClassChar()
-    if (cur() === DASH && src.charCodeAt(idx + 1) !== RBRACK) { skip(); items.push(['-', c, parseClassChar()]) }
-    else items.push(c)
+    if (cur() !== DASH || src.charCodeAt(idx + 1) === RBRACK) { items.push(c); continue }
+    skip()
+    const hi = parseClassChar()
+    // (a set bounds no range: the dash is a character there, B.1.2)
+    if (Array.isArray(c) || Array.isArray(hi)) items.push(c, '-', hi)
+    else items.push(['-', c, hi])
   }
   cur() === RBRACK || perr('Unclosed ['); skip()
   return [negated ? '[^]' : '[]', ...items]
@@ -247,7 +241,8 @@ const parseClassChar = () => {
     skip(); const c = peek()
     if ('dDwWsS'.includes(c)) { skip(); return ['\\' + c] }
     if (c === 'p' || c === 'P') perr('Unicode property escape \\p{…}/\\P{…} not supported (no Unicode property tables shipped) — use an explicit character class instead')
-    return parseEscapeChar()
+    if (c === 'b') { skip(); return '\b' }
+    return c >= '0' && c <= '9' ? parseOctal() : parseEscapeChar()
   }
   return readChar()
 }
@@ -255,7 +250,14 @@ const parseClassChar = () => {
 const parseEscape = () => {
   skip()
   const c = peek()
-  if (c >= '1' && c <= '9') { skip(); return ['\\' + c] }
+  if (c >= '1' && c <= '9') {
+    let end = idx
+    while (src.charCodeAt(end) >= 48 && src.charCodeAt(end) <= 57) end++
+    const n = +src.slice(idx, end)
+    if (n > groupCount) return parseOctal()
+    if (n > 9) perr('Backreference to a group past index 9 unsupported')
+    skip(); return ['\\' + c]
+  }
   // \k<name> — parse to a placeholder; parseRegex resolves it to the group's
   // NUMBERED backref node once all groups are known (forward refs included),
   // so the compile/match VM needs no new cases.
@@ -268,13 +270,30 @@ const parseEscape = () => {
   return parseEscapeChar()
 }
 
+// Digits that name no group: up to three of an octal code, or an 8 or a 9 itself (B.1.2 LegacyOctalEscapeSequence).
+const parseOctal = () => {
+  if (cur() >= 56) return skip()
+  let n = 0
+  for (let i = 0; i < 3 && cur() >= 48 && cur() < 56 && n * 8 + cur() - 48 < 256; i++) n = n * 8 + skip().charCodeAt(0) - 48
+  return String.fromCharCode(n)
+}
+
+const isHex = (s, n) => s.length === n && [...s].every(ch => ch >= '0' && ch <= '9' || (ch = ch.toLowerCase()) >= 'a' && ch <= 'f')
+
 const parseEscapeChar = () => {
+  if (cur() === 48) return parseOctal()
   const c = skip()
   if (c === 'n') return '\n'
   if (c === 'r') return '\r'
   if (c === 't') return '\t'
-  if (c === '0') return '\0'
-  if (c === 'x') { const h = src.slice(idx, idx + 2); idx += 2; return String.fromCharCode(parseInt(h, 16)) }
+  if (c === 'f') return '\f'
+  if (c === 'v') return '\v'
+  if (c === 'c') {
+    const letter = cur() | 32
+    if (letter >= 97 && letter <= 122) { skip(); return String.fromCharCode(letter & 31) }
+    idx--; return '\\'   // (no letter: the backslash is itself, and a `c` follows)
+  }
+  if (c === 'x') { const h = src.slice(idx, idx + 2); if (!isHex(h, 2)) return c; idx += 2; return String.fromCharCode(parseInt(h, 16)) }
   if (c === 'u') {
     if (unicode && cur() === LBRACE) {
       skip(); const start = idx
@@ -283,7 +302,7 @@ const parseEscapeChar = () => {
       if (cur() !== RBRACE || !(cp >= 0 && cp <= 0x10FFFF)) perr('Invalid Unicode escape')
       skip(); return String.fromCodePoint(cp)
     }
-    const h = src.slice(idx, idx + 4); idx += 4
+    const h = src.slice(idx, idx + 4); if (!isHex(h, 4)) return c; idx += 4
     const unit = parseInt(h,16)
     if (unicode && unit >= 0xD800 && unit <= 0xDBFF && src.slice(idx,idx+2) === '\\u') {
       const low = parseInt(src.slice(idx+2,idx+6),16)
@@ -358,10 +377,16 @@ const CHAR_CLASS_WAT = {
   s: '(call $__strws (local.get $char))'
 }
 
-// 8-bit char load at $str + $pos
+// The unit at $pos
 const LOAD_CHAR = '(local.set $char (i32.load16_u (i32.add (local.get $str) (i32.shl (local.get $pos) (i32.const 1)))))'
 
-const loadChar = c => LOAD_CHAR + (c.unicode ? `
+const isHigh = u => `(i32.lt_u (i32.sub ${u} (i32.const 0xD800)) (i32.const 1024))`, isLow = u => `(i32.lt_u (i32.sub ${u} (i32.const 0xDC00)) (i32.const 1024))`
+const PAIR = `(i32.add (i32.const 65536) (i32.add
+              (i32.shl (i32.sub (local.get $char) (i32.const 0xD800)) (i32.const 10))
+              (i32.sub (local.get $low) (i32.const 0xDC00))))`
+// The character a match reads next, in $char: the one at $pos, or, in a lookbehind (`c.back`), the one that ends there.
+// Under `u` a surrogate pair is one, $width units wide.
+const loadChar = c => c.back ? loadCharBefore(c) : LOAD_CHAR + (c.unicode ? `
     (local.set $width (i32.const 1))
     (if (i32.and (i32.lt_u (i32.sub (local.get $char) (i32.const 0xD800)) (i32.const 1024))
           (i32.lt_u (i32.add (local.get $pos) (i32.const 1)) (local.get $len)))
@@ -369,48 +394,158 @@ const loadChar = c => LOAD_CHAR + (c.unicode ? `
         (local.set $low (i32.load16_u offset=2 (i32.add (local.get $str) (i32.shl (local.get $pos) (i32.const 1)))))
         (if (i32.lt_u (i32.sub (local.get $low) (i32.const 0xDC00)) (i32.const 1024))
           (then (local.set $width (i32.const 2))
-            (local.set $char (i32.add (i32.const 65536) (i32.add
-              (i32.shl (i32.sub (local.get $char) (i32.const 0xD800)) (i32.const 10))
-              (i32.sub (local.get $low) (i32.const 0xDC00)))))))))` : '')
-const advanceChar = c => `(local.set $pos (i32.add (local.get $pos) ${c.unicode ? '(local.get $width)' : '(i32.const 1)'}))`
+            (local.set $char ${PAIR})))))` : '')
+const loadCharBefore = c => `(local.set $char ${UNIT_AT('(i32.sub (local.get $pos) (i32.const 1))')})` + (c.unicode ? `
+    (local.set $width (i32.const 1))
+    (if (i32.and ${isLow('(local.get $char)')} (i32.gt_u (local.get $pos) (i32.const 1)))
+      (then
+        (local.set $low (local.get $char))
+        (local.set $char ${UNIT_AT('(i32.sub (local.get $pos) (i32.const 2))')})
+        (if ${isHigh('(local.get $char)')}
+          (then (local.set $width (i32.const 2)) (local.set $char ${PAIR}))
+          (else (local.set $char (local.get $low))))))` : '')
+const noChar = c => c.back ? '(i32.eqz (local.get $pos))' : '(i32.ge_u (local.get $pos) (local.get $len))'
+const advanceChar = c => `(local.set $pos (i32.${c.back ? 'sub' : 'add'} (local.get $pos) ${c.unicode ? '(local.get $width)' : '(i32.const 1)'}))`
 
 /**
  * Compile regex AST → WAT matching function.
  * Generated: (func $name (param $str i32) (param $len i32) (param $start i32) (result i32))
  * Returns end position of match, or -1 on failure.
+ *
+ * A pattern is tried in the order the language says, and what fails goes back to the last choice that had another way.
+ * Two forms hold those choices. Where each is a run of one character or an alternative that stands once in the pattern,
+ * the code nests: the rest of the pattern is compiled inside the choice, which tries it again (`compileNode`). A repeated
+ * group makes choices each time round, as many as the text has, and a lookaround drops those its body made: such a
+ * pattern keeps them on a stack (`emitNode`), but for the parts that need none.
  */
-export const compileRegex = (ast, name = 'regex_match') => {
+export const compileRegex = (ast, name = 'regex_match', shared = false) => {
   const groups = ast.groups || 0
   const flags = ast.flags || ''
-  const ignoreCase = flags.includes('i'), dotAll = flags.includes('s')
+  const c = {
+    ignoreCase: flags.includes('i'), dotAll: flags.includes('s'), multiline: flags.includes('m'), unicode: flags.includes('u') || flags.includes('v'),
+    labelId: 0, locals: [], code: [], failLabel: null,
+    back: false,           // reading backwards, in a lookbehind
+    closed: new Set(),     // the groups the code so far has closed
+    shared, head: -1, labels: 0, depth: 0,   // the stack's (below)
+  }
 
   const locals = ['$pos i32', '$save i32', '$char i32', '$match i32', '$width i32', '$low i32']
   for (let i = 1; i <= groups; i++) locals.push(`$g${i}_start i32`, `$g${i}_end i32`)
-
-  const rctx = { ignoreCase, dotAll, multiline: flags.includes('m'), unicode: flags.includes('u') || flags.includes('v'), groups, labelId: 0, code: [], failLabel: null }
-  rctx.code.push('(local.set $pos (local.get $start))')
+  c.code.push('(local.set $pos (local.get $start))')
   // Init capture locals to -1 (unmatched / undefined)
   for (let i = 1; i <= groups; i++) {
-    rctx.code.push(`(local.set $g${i}_start (i32.const -1))`)
-    rctx.code.push(`(local.set $g${i}_end (i32.const -1))`)
+    c.code.push(`(local.set $g${i}_start (i32.const -1))`)
+    c.code.push(`(local.set $g${i}_end (i32.const -1))`)
   }
-  compileNode(ast, rctx)
+  if (nests(ast, c)) compileNode(ast, c); else emitNode(ast, DONE, c)
   // On success, publish captures to module globals (read by .string:match / .regex:exec)
+  const publish = []
   for (let i = 1; i <= groups; i++) {
-    rctx.code.push(`(global.set $__re_g${i}_start (local.get $g${i}_start))`)
-    rctx.code.push(`(global.set $__re_g${i}_end (local.get $g${i}_end))`)
+    publish.push(`(global.set $__re_g${i}_start (local.get $g${i}_start))`)
+    publish.push(`(global.set $__re_g${i}_end (local.get $g${i}_end))`)
   }
-  rctx.code.push('(local.get $pos)')
+  const code = c.head < 0 ? [...c.code, ...publish, '(local.get $pos)'] : withStack(c, publish)
 
   return `(func $${name} (param $str i32) (param $len i32) (param $start i32) (result i32)
     (local ${locals.join(') (local ')})
-    ${rctx.code.join('\n    ')}
+    ${[...c.locals, ...code].join('\n    ')}
   )`
 }
 
-const GREEDY_OPS = new Set(['*', '+', '?', '{}'])
-const LAZY_OPS = new Set(['*?', '+?', '??', '{}?'])
 const CHAR_OPS = new Set(['[]', '[^]', '.', '\\d', '\\D', '\\w', '\\W', '\\s', '\\S'])
+const LOOK_OPS = new Set(['(?=)', '(?!)', '(?<=)', '(?<!)'])
+/** A quantifier's bounds, null for another node: `{ min, max, lazy }`. */
+const boundsOf = (node) => {
+  const op = node[0], lazy = op.length > 1 && op.endsWith('?'), sign = lazy ? op.slice(0, -1) : op
+  return sign === '*' ? { min: 0, max: Infinity, lazy } : sign === '+' ? { min: 1, max: Infinity, lazy } : sign === '?' ? { min: 0, max: 1, lazy }
+    : sign === '{}' ? { min: node[2], max: node[3], lazy } : null
+}
+/** The node a non-capturing group stands for. */
+const bare = (node) => Array.isArray(node) && node[0] === '(?:)' ? bare(node[1]) : node
+/** Whether a node reads one character and has one way to. */
+const isChar = (node) => typeof node === 'string' || CHAR_OPS.has(node[0])
+
+/** Whether the nested form holds the pattern: repeats of one character, no lookaround, and no more than NEST_COPIES copies of
+ *  what follows an alternative, which each alternative takes one of. Under `u` a repeat's count is no distance. */
+const nests = (ast, c) => {
+  const holds = (node) => {
+    if (typeof node === 'string') return true
+    if (LOOK_OPS.has(node[0])) return false
+    const q = boundsOf(node)
+    if (q) return isChar(bare(node[1])) && !(c.unicode && q.min > 1)
+    return !Array.isArray(node[1]) && node[0] !== 'seq' && node[0] !== '|' || node.slice(1).every(n => typeof n === 'number' || holds(n))
+  }
+  const copies = (node, more) => {
+    if (typeof node === 'string') return 1
+    if (node[0] === '|') { const each = node.slice(1).map(n => copies(n, more)); return more ? each.reduce((a, b) => a + b, 0) : Math.max(...each) }
+    if (node[0] === 'seq') return node.slice(1).reduce((a, n, i) => a * copies(n, more || i < node.length - 2), 1)
+    return node[0] === '()' || node[0] === '(?:)' ? copies(node[1], more) : 1
+  }
+  return holds(ast) && copies(ast, false) <= NEST_COPIES
+}
+const NEST_COPIES = 16
+
+// === What a match may begin with ===
+//
+// A run that stops at a character the rest of the pattern cannot begin with gives none back: `\w+` before an `@` has one
+// way to match, and so has the group `(?:\d+,)*` before a letter. `firstOf` answers the characters a node may begin with, where
+// `follow` is what may come after it, as ranges [from, to] of units (code points under `u`), END among them for the end of
+// the input; ANY where that is not known or no character need be read; DONE where what comes after cannot fail.
+const END = -1, LAST = 0x10FFFF, ANY = null, DONE = [[-2, -2]]
+const EVERY = [[0, LAST]]
+const TERMINATORS = [[10, 10], [13, 13], [0x2028, 0x2029]]
+const SETS = {
+  d: [[48, 57]], w: [[48, 57], [65, 90], [95, 95], [97, 122]],
+  s: [[9, 13], [32, 32], [160, 160], [0x1680, 0x1680], [0x2000, 0x200A], [0x2028, 0x2029], [0x202F, 0x202F], [0x205F, 0x205F], [0x3000, 0x3000], [0xFEFF, 0xFEFF]],
+}
+const without = (ranges) => {
+  const out = []
+  let at = 0
+  for (const [lo, hi] of ranges.slice().sort((a, b) => a[0] - b[0])) { if (lo > at) out.push([at, lo - 1]); at = Math.max(at, hi + 1) }
+  if (at <= LAST) out.push([at, LAST])
+  return out
+}
+const both = (a, b) => a === DONE || b === DONE ? DONE : a === ANY || b === ANY ? ANY : [...a, ...b]
+const apart = (a, b) => a !== ANY && b !== ANY && a !== DONE && b !== DONE && !a.some(([lo, hi]) => b.some(([from, to]) => lo <= to && from <= hi))
+/** The characters a node of one reads. */
+const charsOf = (node, c) => {
+  if (typeof node === 'string') { const n = codeOf(node, c); return c.ignoreCase ? casesOf(n, n) : [[n, n]] }
+  const op = node[0]
+  if (op === '.') return c.dotAll ? EVERY : without(TERMINATORS)
+  if (op[0] === '\\') { const set = SETS[op[1].toLowerCase()]; return op[1] < 'a' ? without(set) : set }
+  const all = []
+  for (const item of node.slice(1)) {
+    if (Array.isArray(item) && item[0] === '-') { const lo = codeOf(item[1], c), hi = codeOf(item[2], c); all.push(...c.ignoreCase ? casesOf(lo, hi) : [[lo, hi]]) }
+    else all.push(...charsOf(item, c))
+  }
+  return op === '[^]' ? without(all) : all
+}
+const firstOf = (node, follow, c) => {
+  if (isChar(node)) return charsOf(node, c)
+  const op = node[0], q = boundsOf(node)
+  if (q) {
+    if (q.max === 0) return follow
+    if (mayBeEmpty(node[1])) return ANY
+    const first = firstOf(node[1], ANY, c)
+    return q.min > 0 ? first : both(first, follow)
+  }
+  if (op === 'seq') return firstFrom(inOrder(node, c), 0, follow, c)
+  if (op === '()' || op === '(?:)') return firstOf(node[1], follow, c)
+  if (op === '|') return node.slice(1).map(n => firstOf(n, follow, c)).reduce(both)
+  if (op === 'captureEnd') return follow
+  if (op === (c.back ? '^' : '$')) return c.multiline ? [[END, END], ...TERMINATORS] : [[END, END]]
+  if (op[0] === '\\' && op[1] >= '1' && op[1] <= '9') return ANY
+  return follow === DONE ? ANY : follow   // an assertion: what follows is still to be read, if it holds
+}
+/** What `items` may begin with from the one at `i` on. */
+const firstFrom = (items, i, follow, c) => i >= items.length ? follow : firstOf(items[i], mayBeEmpty(items[i]) ? firstFrom(items, i + 1, follow, c) : ANY, c)
+/** The items of a sequence in the order they are read. */
+const inOrder = (node, c) => c.back ? node.slice(1).reverse() : node.slice(1)
+const mayBeEmpty = (node) => patternMinLen(node) === 0
+/** Whether rounds of `node` that end where they must give none back: the rest cannot begin with what a round does. */
+const settles = (node, follow, c) => !mayBeEmpty(node) && (follow === DONE || apart(firstOf(node, ANY, c), follow))
+
+// === Choices that nest ===
 
 const compileSeq = (items, c) => {
   for (let i = 0; i < items.length; i++) {
@@ -427,43 +562,29 @@ const compileSeq = (items, c) => {
       return
     }
     if (item[0] === '|') { compileAlt(item.slice(1), c, rest); return }
-    // Greedy quantifier followed by more items → needs backtracking
-    if (GREEDY_OPS.has(item[0])) {
-      // A character run cannot reach the end by giving characters back.
-      // Capture-end markers cannot fail; multiline anchors and other
-      // continuations retain the retry loop.
-      if ((typeof item[1] === 'string' || CHAR_OPS.has(item[1]?.[0])) &&
-          rest.every(n => Array.isArray(n) && (n[0] === 'captureEnd' || n[0] === '$' && !c.multiline))) {
-        compileNode(item, c)
-        continue
-      }
-      compileGreedyBacktrack(item, rest, c)
-      return
-    }
-    // Lazy quantifier followed by more items → expand-on-fail
-    if (LAZY_OPS.has(item[0])) {
-      compileLazyBacktrack(item, rest, c)
+    const q = boundsOf(item)
+    if (q) {
+      // A character run gives none back where the rest cannot begin with one of its own, or cannot fail.
+      const one = bare(item[1]), follow = firstFrom(rest, 0, DONE, c)
+      if (settles(one, follow, c)) { compileRepeatN(one, q.min, q.lazy && follow === DONE ? q.min : q.max, c); continue }
+      if (q.lazy) compileLazyBacktrack(one, q, rest, c); else compileGreedyBacktrack(one, q, rest, c)
       return
     }
     compileNode(item, c)
   }
 }
 
-/** Compile greedy quantifier + rest of sequence with proper backtracking. */
-const compileGreedyBacktrack = (quant, rest, c) => {
-  const [op, node, ...qargs] = quant
-  const min = op === '+' ? 1 : op === '{}' ? qargs[0] : 0
-  const max = op === '?' ? 1 : op === '{}' ? qargs[1] : Infinity
-
+/** A run of a character, as long as it can be, and the rest of the sequence: one given back at a time while the rest fails. */
+const compileGreedyBacktrack = (node, { min, max }, rest, c) => {
   // Save position before greedy matching
   const saveL = `$gbt_${c.labelId++}`
   const okL = `$gbt_ok_${c.labelId++}`
-  c.code.unshift(`(local ${saveL} i32)`)
-  c.code.unshift(`(local ${okL} i32)`)
+  c.locals.unshift(`(local ${saveL} i32)`)
+  c.locals.unshift(`(local ${okL} i32)`)
   c.code.push(`(local.set ${saveL} (local.get $pos))`)
 
   // Greedy loop: match as many as possible
-  compileRepeatN(node, min, max, true, c)
+  compileRepeatN(node, min, max, c)
 
   // pos is now at max greedy match end
   // Backtrack loop: try rest, on fail give back one char and retry
@@ -471,7 +592,7 @@ const compileGreedyBacktrack = (quant, rest, c) => {
   const btEnd = `$bt_end_${c.labelId++}`
   const btFail = `$bt_fail_${c.labelId++}`
   const btSave = `$bt_sv_${c.labelId++}`
-  c.code.unshift(`(local ${btSave} i32)`)
+  c.locals.unshift(`(local ${btSave} i32)`)
 
   c.code.push(`(local.set ${okL} (i32.const 0))`)
   c.code.push(`(block ${btEnd}`)
@@ -493,17 +614,9 @@ const compileGreedyBacktrack = (quant, rest, c) => {
   c.code.push(`(local.set ${okL} (i32.const 1))`)
   c.code.push(`(br ${btEnd})`)
   c.code.push(')') // end btFail block
-  // Rest failed — restore pos and give back one match (backtrack by pattern width)
-  if (c.unicode) {
-    c.code.push(`(local.set $pos (local.get ${btSave}))`)
-    for (let i = 0; i < patternMinLen(node); i++) c.code.push(`
-      (local.set $pos (i32.sub (local.get $pos) (i32.const 1)))
-      (if (i32.gt_s (local.get $pos) (i32.const 0)) (then
-        (if (i32.and
-              (i32.eq (i32.and (i32.load16_u (i32.add (local.get $str) (i32.shl (local.get $pos) (i32.const 1)))) (i32.const 0xFC00)) (i32.const 0xDC00))
-              (i32.eq (i32.and (i32.load16_u (i32.add (local.get $str) (i32.shl (i32.sub (local.get $pos) (i32.const 1)) (i32.const 1)))) (i32.const 0xFC00)) (i32.const 0xD800)))
-          (then (local.set $pos (i32.sub (local.get $pos) (i32.const 1)))))))`)
-  } else c.code.push(`(local.set $pos (i32.sub (local.get ${btSave}) (i32.const ${patternMinLen(node)})))`)
+  // Rest failed: give back one character
+  c.code.push(`(local.set $pos (local.get ${btSave}))`)
+  stepBack(c, '(i32.const 0)')
   c.code.push(`(br ${btLoop})`)
   c.code.push(')') // end loop
   c.code.push(')') // end block
@@ -514,14 +627,18 @@ const compileGreedyBacktrack = (quant, rest, c) => {
   c.code.push(')')
 }
 
-/** Compile lazy quantifier + rest with expand-on-fail backtracking. */
-const compileLazyBacktrack = (quant, rest, c) => {
-  const [op, node, ...qargs] = quant
-  const min = op === '+?' ? 1 : op === '{}?' ? qargs[0] : 0
-  const max = op === '??' ? 1 : op === '{}?' ? qargs[1] : Infinity
+/** `$pos` moved back over one character, no further than `lo`: a surrogate pair is one under `u`. */
+const stepBack = (c, lo) => {
+  c.code.push(`(local.set $pos (i32.${c.back ? 'add' : 'sub'} (local.get $pos) (i32.const 1)))`)
+  if (c.unicode) c.code.push(`(if (i32.${c.back ? 'lt_s' : 'gt_s'} (local.get $pos) ${lo}) (then
+        (if (i32.and ${isLow(UNIT_AT('(local.get $pos)'))} ${isHigh(UNIT_AT('(i32.sub (local.get $pos) (i32.const 1))'))})
+          (then (local.set $pos (i32.${c.back ? 'add' : 'sub'} (local.get $pos) (i32.const 1)))))))`)
+}
 
+/** A run of a character, as short as it can be, and the rest of the sequence: one more read while the rest fails. */
+const compileLazyBacktrack = (node, { min, max }, rest, c) => {
   // Match minimum required
-  for (let i = 0; i < min; i++) { resetCaptures(node, c); compileNode(node, c) }
+  for (let i = 0; i < min; i++) compileNode(node, c)
 
   // Lazy expand loop: try rest first, on fail match one more and retry
   const okL = `$lz_ok_${c.labelId++}`
@@ -530,18 +647,14 @@ const compileLazyBacktrack = (quant, rest, c) => {
   const ltFail = `$lz_fail_${c.labelId++}`
   const ltSave = `$lz_sv_${c.labelId++}`
   const countL = `$lz_n_${c.labelId++}`
-  c.code.unshift(`(local ${okL} i32)`)
-  c.code.unshift(`(local ${ltSave} i32)`)
-  c.code.unshift(`(local ${countL} i32)`)
+  c.locals.unshift(`(local ${okL} i32)`)
+  c.locals.unshift(`(local ${ltSave} i32)`)
+  c.locals.unshift(`(local ${countL} i32)`)
 
   c.code.push(`(local.set ${okL} (i32.const 0))`)
   c.code.push(`(local.set ${countL} (i32.const 0))`)
   c.code.push(`(block ${ltEnd}`)
   c.code.push(`(loop ${ltLoop}`)
-  // Check max constraint
-  if (max !== Infinity) {
-    c.code.push(`(br_if ${ltEnd} (i32.ge_u (local.get ${countL}) (i32.const ${max - min})))`)
-  }
   // Save pos before trying rest
   c.code.push(`(local.set ${ltSave} (local.get $pos))`)
   // Try rest of sequence
@@ -553,19 +666,19 @@ const compileLazyBacktrack = (quant, rest, c) => {
   c.code.push(`(local.set ${okL} (i32.const 1))`)
   c.code.push(`(br ${ltEnd})`)
   c.code.push(')') // end ltFail block
-  // Rest failed — restore pos, try matching one more
+  // Rest failed: one more, up to the most the quantifier takes
+  if (max !== Infinity) c.code.push(`(br_if ${ltEnd} (i32.ge_u (local.get ${countL}) (i32.const ${max - min})))`)
   c.code.push(`(local.set $pos (local.get ${ltSave}))`)
   // Try to match one more instance of the quantified node
   const tryMore = `$lz_try_${c.labelId++}`
   c.code.push(`(block ${tryMore}`)
   const saved2 = c.failLabel; c.failLabel = tryMore
-  resetCaptures(node, c)
   compileNode(node, c)
   c.failLabel = saved2
   c.code.push(`(local.set ${countL} (i32.add (local.get ${countL}) (i32.const 1)))`)
   c.code.push(`(br ${ltLoop})`)
   c.code.push(')') // end tryMore block
-  // Can't match more — fail entirely
+  // Can't match more: fail entirely
   c.code.push(')') // end loop
   c.code.push(')') // end block
 
@@ -576,31 +689,20 @@ const compileLazyBacktrack = (quant, rest, c) => {
 
 const compileNode = (node, c) => {
   if (typeof node === 'string') { compileLiteral(node, c); return }
-  if (!Array.isArray(node)) return
-  const op = node[0]
+  const op = node[0], q = boundsOf(node)
+  // (nothing comes after a repeat compiled here: it gives none back, and a lazy one takes its least)
+  if (q) { compileRepeatN(bare(node[1]), q.min, q.lazy ? q.min : q.max, c); return }
   switch (op) {
-    case 'captureEnd': c.code.push(`(local.set $g${node[1]}_end (local.get $pos))`); break
+    case 'captureEnd': c.code.push(`(local.set $g${node[1]}_end (local.get $pos))`); c.closed.add(node[1]); break
     case 'seq': compileSeq(node.slice(1), c); break
     case '|': compileAlt(node.slice(1), c); break
-    case '*': compileRepeatN(node[1], 0, Infinity, true, c); break
-    case '+': compileRepeatN(node[1], 1, Infinity, true, c); break
-    case '?': compileRepeatN(node[1], 0, 1, true, c); break
-    case '*?': compileRepeatN(node[1], 0, Infinity, false, c); break
-    case '+?': compileRepeatN(node[1], 1, Infinity, false, c); break
-    case '??': compileRepeatN(node[1], 0, 1, false, c); break
-    case '{}': compileRepeatN(node[1], node[2], node[3], true, c); break
-    case '{}?': compileRepeatN(node[1], node[2], node[3], false, c); break
     case '[]': compileClassN(node.slice(1), false, c); break
     case '[^]': compileClassN(node.slice(1), true, c); break
     case '.': compileDot(c); break
     case '^': compileAnchorStart(c); break
     case '$': compileAnchorEnd(c); break
-    case '()': compileCapture(node[1], node[2], c); break
+    case '()': compileCapture(node[2], c, () => compileNode(node[1], c)); break
     case '(?:)': compileNode(node[1], c); break
-    case '(?=)': compileLookahead(node[1], true, c); break
-    case '(?!)': compileLookahead(node[1], false, c); break
-    case '(?<=)': compileLookbehind(node[1], true, c); break
-    case '(?<!)': compileLookbehind(node[1], false, c); break
     case '\\d': compileCharClassN('d', false, c); break
     case '\\D': compileCharClassN('d', true, c); break
     case '\\w': compileCharClassN('w', false, c); break
@@ -615,21 +717,16 @@ const compileNode = (node, c) => {
   }
 }
 
-const emitFail = c => {
-  if (c.failLabel) c.code.push(`(then (br ${c.failLabel}))`)
-  else c.code.push('(then (return (i32.const -1)))')
-}
+/** The branch a failure takes: to the choice around it, to the stack's last one, or out. */
+const failing = c => c.failLabel ? `(br ${c.failLabel})` : c.head < 0 ? '(return (i32.const -1))' : '(br $fail)'
+const emitFail = c => c.code.push(`(then ${failing(c)})`)
 
 const compileLiteral = (ch, c) => {
-  const code = c.unicode ? ch.codePointAt(0) : ch.charCodeAt(0)
-  c.code.push('(if (i32.ge_u (local.get $pos) (local.get $len))'); emitFail(c); c.code.push(')')
+  const code = codeOf(ch, c), cases = c.ignoreCase ? casesOf(code, code) : [[code, code]]
+  c.code.push(`(if ${noChar(c)}`); emitFail(c); c.code.push(')')
   c.code.push(loadChar(c))
-  if (c.ignoreCase && ((code >= 65 && code <= 90) || (code >= 97 && code <= 122))) {
-    const lo = code | 32, hi = lo - 32
-    c.code.push(`(if (i32.and (i32.ne (local.get $char) (i32.const ${lo})) (i32.ne (local.get $char) (i32.const ${hi})))`)
-  } else {
-    c.code.push(`(if (i32.ne (local.get $char) (i32.const ${code}))`)
-  }
+  const not = cases.map(([lo, hi]) => lo === hi ? `(i32.ne (local.get $char) (i32.const ${lo}))` : `(i32.eqz ${rangeTest([lo, hi])})`)
+  c.code.push(`(if ${not.reduce((a, b) => `(i32.and ${a} ${b})`)}`)
   emitFail(c); c.code.push(')')
   c.code.push(advanceChar(c))
 }
@@ -652,8 +749,8 @@ const resetCaptures = (node, c) => {
 
 const compileAlt = (branches, c, rest = []) => {
   const save = `$alt_pos_${c.labelId++}`
-  c.code.unshift(`(local ${save} i32)`)
-  const endLabel = `$alt_end_${c.labelId++}`
+  c.locals.unshift(`(local ${save} i32)`)
+  const endLabel = `$alt_end_${c.labelId++}`, before = c.closed
   c.code.push(`(block ${endLabel}`)
   for (let i = 0; i < branches.length; i++) {
     const isLast = i === branches.length - 1
@@ -662,6 +759,7 @@ const compileAlt = (branches, c, rest = []) => {
     const saved = c.failLabel
     if (!isLast) c.failLabel = tryLabel
     resetCaptures(['seq', ['|', ...branches], ...rest], c)
+    c.closed = new Set(before)
     compileSeq([branches[i], ...rest], c)
     c.failLabel = saved
     if (!isLast) {
@@ -672,101 +770,330 @@ const compileAlt = (branches, c, rest = []) => {
   c.code.push(')')
 }
 
-const compileRepeatN = (node, min, max, greedy, c) => {
+/** From `min` to `max` rounds of `node`, as many as there are, none given back: a round has one way to match (`round`
+ *  compiles it). One that fails leaves the captures of the round before. */
+const compileRepeatN = (node, min, max, c, round = null) => {
+  if (max === 0) return
   const loopLabel = `$rep_loop_${c.labelId++}`, endLabel = `$rep_end_${c.labelId++}`
   const countLocal = `$count_${c.labelId++}`
-  c.code.unshift(`(local ${countLocal} i32)`)
+  c.locals.unshift(`(local ${countLocal} i32)`)
   c.code.push(`(local.set ${countLocal} (i32.const 0))`)
 
-  // A failed attempt must not leak its partial capture writes: save contained
-  // captures beside $pos, restore both on the fail path. (A greedy give-back
-  // after a successful iteration keeps that iteration's captures — the one
-  // remaining divergence from ES's immutable-state backtracking.)
   const gids = groupIdsIn(node)
   const sv = new Map(gids.map(id => [id, [`$rsv${c.labelId}_g${id}s`, `$rsv${c.labelId}_g${id}e`]]))
+  const save = round ? `$rsv${c.labelId}` : '$save'   // a round of its own may hold another run
   c.labelId++
-  for (const [s, e] of sv.values()) c.code.unshift(`(local ${s} i32)`, `(local ${e} i32)`)
-  const saveCaptures = () => { for (const [id, [s, e]] of sv) c.code.push(`(local.set ${s} (local.get $g${id}_start))`, `(local.set ${e} (local.get $g${id}_end))`) }
-  const restoreCaptures = () => { for (const [id, [s, e]] of sv) c.code.push(`(local.set $g${id}_start (local.get ${s}))`, `(local.set $g${id}_end (local.get ${e}))`) }
+  if (round) c.locals.unshift(`(local ${save} i32)`)
+  for (const [s, e] of sv.values()) c.locals.unshift(`(local ${s} i32)`, `(local ${e} i32)`)
 
-  if (greedy) {
-    c.code.push(`(block ${endLabel}`); c.code.push(`(loop ${loopLabel}`)
-    if (max !== Infinity) c.code.push(`(br_if ${endLabel} (i32.ge_u (local.get ${countLocal}) (i32.const ${max})))`)
-    c.code.push('(local.set $save (local.get $pos))')
-    saveCaptures()
-    const tryLabel = `$rep_try_${c.labelId++}`
-    c.code.push(`(block ${tryLabel}`)
-    const saved = c.failLabel; c.failLabel = tryLabel
-    resetCaptures(node, c)   // ES RepeatMatcher: clear contained captures per attempt
-    compileNode(node, c); c.failLabel = saved
-    c.code.push(`(local.set ${countLocal} (i32.add (local.get ${countLocal}) (i32.const 1)))`)
-    c.code.push(`(br ${loopLabel})`); c.code.push(')') // end try
-    c.code.push('(local.set $pos (local.get $save))')
-    restoreCaptures()
-    c.code.push(')'); c.code.push(')') // end loop, block
-  } else {
-    for (let i = 0; i < min; i++) { resetCaptures(node, c); compileNode(node, c) }
-    if (max > min) {
-      c.code.push(`(block ${endLabel}`); c.code.push(`(loop ${loopLabel}`)
-      if (max !== Infinity) c.code.push(`(br_if ${endLabel} (i32.ge_u (local.get ${countLocal}) (i32.const ${max - min})))`)
-      c.code.push('(local.set $save (local.get $pos))')
-      saveCaptures()
-      const tryLabel = `$rep_try_${c.labelId++}`
-      c.code.push(`(block ${tryLabel}`)
-      const saved = c.failLabel; c.failLabel = tryLabel
-      resetCaptures(node, c)
-      compileNode(node, c); c.failLabel = saved
-      c.code.push(`(local.set ${countLocal} (i32.add (local.get ${countLocal}) (i32.const 1)))`)
-      c.code.push(`(br ${loopLabel})`); c.code.push(')')
-      c.code.push('(local.set $pos (local.get $save))')
-      restoreCaptures()
-      c.code.push(')'); c.code.push(')')
-    }
-  }
+  c.code.push(`(block ${endLabel}`); c.code.push(`(loop ${loopLabel}`)
+  if (max !== Infinity) c.code.push(`(br_if ${endLabel} (i32.ge_u (local.get ${countLocal}) (i32.const ${max})))`)
+  c.code.push(`(local.set ${save} (local.get $pos))`)
+  for (const [id, [s, e]] of sv) c.code.push(`(local.set ${s} (local.get $g${id}_start))`, `(local.set ${e} (local.get $g${id}_end))`)
+  const tryLabel = `$rep_try_${c.labelId++}`
+  c.code.push(`(block ${tryLabel}`)
+  const saved = c.failLabel; c.failLabel = tryLabel
+  resetCaptures(node, c)   // ES RepeatMatcher: clear contained captures per attempt
+  if (round) round(); else compileNode(node, c)
+  c.failLabel = saved
+  c.code.push(`(local.set ${countLocal} (i32.add (local.get ${countLocal}) (i32.const 1)))`)
+  c.code.push(`(br ${loopLabel})`); c.code.push(')') // end try
+  c.code.push(`(local.set $pos (local.get ${save}))`)
+  for (const [id, [s, e]] of sv) c.code.push(`(local.set $g${id}_start (local.get ${s}))`, `(local.set $g${id}_end (local.get ${e}))`)
+  c.code.push(')'); c.code.push(')') // end loop, block
 
-  if (min > 0 && greedy) {
+  if (min > 0) {
     c.code.push(`(if (i32.lt_u (local.get ${countLocal}) (i32.const ${min}))`)
     emitFail(c); c.code.push(')')
   }
 }
 
+// === Choices on a stack ===
+//
+// The matcher runs the pattern forward; where it has a choice it pushes what the other way needs and the label that takes
+// it. `$fail` pops the last label and goes there: to the next alternative, to the end of a repeat that could have gone on,
+// to one character fewer, or to a label that puts back what a round overwrote (its captures, its count) and fails on. With
+// nothing left the match fails. A label stands at the top of the code, so any choice can be gone back to however many
+// rounds stand between (`withStack` lays the code out). Parts with one way to match (`oneWay`) push nothing and nest.
+//
+// An entry is its values, then its label, a word each. The stack takes the free memory past the heap, which nothing
+// allocates from while a match runs; in memory shared with other threads, a block of the instance's own.
+
+/** What the code needs before the first label or push: from here on a failure pops. */
+const needStack = (c) => { if (c.head < 0) c.head = c.code.length }
+const newLabel = (c) => c.labels++
+const newLocal = (c, name) => { const l = `$${name}_${c.labelId++}`; c.locals.unshift(`(local ${l} i32)`); return l }
+// In the code: [PLACE, l] a label, [JUMP, l] the branch to it, [LABEL, l] its number.
+const PLACE = 0, JUMP = 1, LABEL = 2
+const get = l => `(local.get ${l})`
+const entrySize = n => 4 * n + 4
+const push = (c, values, label) => {
+  const size = entrySize(values.length), top = `(i32.add (local.get $sp) (i32.const ${size}))`
+  c.code.push(c.shared
+    ? `(if (i32.gt_u ${top} (global.get $__re_limit)) (then (local.set $sp (call $__re_more (local.get $sp) (i32.const ${size}))) (local.set $base (global.get $__re_stack))))`
+    : `(if (i32.gt_u ${top} (global.get $__heap_end)) (then (call $__memgrow ${top})))`)
+  values.forEach((v, i) => c.code.push(`(i32.store offset=${4 * i} (local.get $sp) ${v})`))
+  c.code.push(`(i32.store offset=${size - 4} (local.get $sp) (i32.const`, [LABEL, label], '))', `(local.set $sp ${top})`)
+}
+/** The values of the entry whose label was popped, back in `locals`. */
+const pop = (c, locals) => {
+  c.code.push(`(local.set $sp (i32.sub (local.get $sp) (i32.const ${4 * locals.length})))`)
+  locals.forEach((l, i) => c.code.push(`(local.set ${l} (i32.load offset=${4 * i} (local.get $sp)))`))
+}
+const jump = (c, label) => c.code.push([JUMP, label])
+const place = (c, label) => c.code.push([PLACE, label])
+
+const withStack = (c, publish) => {
+  const head = c.code.slice(0, c.head), tail = c.code.slice(c.head), at = new Map()
+  for (const x of tail) if (typeof x !== 'string' && x[0] === PLACE) at.set(x[1], at.size + 1)
+  c.locals.unshift('(local $sp i32) (local $base i32) (local $pc i32)')
+  const base = `(local.set $sp (local.tee $base (global.get ${c.shared ? '$__re_stack' : '$__heap'})))`
+  const out = [...head, base, '(loop $run', '(block $fail']
+  let now = 0, order = ''
+  for (let i = at.size; i >= 0; i--) out.push(`(block $L${i}`)
+  for (let i = 0; i <= at.size; i++) order += ` $L${i}`
+  out.push(`(br_table${order} (local.get $pc))`, ')')
+  for (const x of tail) {
+    if (typeof x === 'string') { out.push(x); continue }
+    const to = at.get(x[1])
+    if (x[0] === PLACE) { out.push(')'); now = to }
+    else if (x[0] === LABEL) out.push(String(to))
+    else out.push(to > now ? `(br $L${to})` : `(local.set $pc (i32.const ${to})) (br $run)`)
+  }
+  out.push(...publish, '(return (local.get $pos))', ')')
+  out.push('(if (i32.eq (local.get $sp) (local.get $base)) (then (return (i32.const -1))))',
+    '(local.set $sp (i32.sub (local.get $sp) (i32.const 4)))', '(local.set $pc (i32.load (local.get $sp)))', '(br $run)', ')', '(unreachable)')
+  return out
+}
+
+/** What may come after a round of the repeat `node`: another, or what follows the repeat. */
+const afterRound = (node, min, max, follow, c) => {
+  if (mayBeEmpty(node)) return ANY   // (a round that read nothing fails)
+  if (max === 1) return follow
+  return follow === DONE ? (min > 1 ? ANY : DONE) : both(firstOf(node, ANY, c), follow)
+}
+/** Whether a repeat takes its rounds and gives none back, each with one way to match. */
+const oneWayRounds = (body, min, max, follow, c) => (min === max || settles(body, follow, c)) && oneWay(body, afterRound(body, min, max, follow, c), c)
+/** Whether the alternative at `i` of `branches` leaves the later ones nothing: they begin with other characters, or what follows cannot fail. */
+const sole = (branches, i, follow, c) => {
+  if (follow === DONE) return true
+  const first = firstOf(branches[i], follow, c)
+  return branches.slice(i + 1).every(b => apart(first, firstOf(b, follow, c)))
+}
+/** Whether `node` matches in one way from where it begins, so that what follows has nothing to go back to in it. */
+const oneWay = (node, follow, c) => {
+  if (typeof node === 'string') return true
+  const op = node[0], q = boundsOf(node)
+  if (q) { const max = q.lazy && follow === DONE ? q.min : q.max; return max === 0 || oneWayRounds(node[1], q.min, max, follow, c) }
+  if (op === 'seq') { const items = inOrder(node, c); return items.every((n, i) => oneWay(n, firstFrom(items, i + 1, follow, c), c)) }
+  if (op === '()' || op === '(?:)') return oneWay(node[1], follow, c)
+  if (op === '|') { const all = node.slice(1); return all.every((n, i) => (i === all.length - 1 || sole(all, i, follow, c)) && oneWay(n, follow, c)) }
+  if (LOOK_OPS.has(op)) { const back = c.back; c.back = op[2] === '<'; const one = oneWay(node[1], DONE, c); c.back = back; return one }
+  return true
+}
+
+/** `node`, where `follow` may come after it: `$pos` past it, or a failure. */
+const emitNode = (node, follow, c) => {
+  if (isChar(node)) { compileNode(node, c); return }
+  const op = node[0], q = boundsOf(node)
+  if (q) emitRepeat(node[1], q, follow, c)
+  else if (op === 'seq') { const items = inOrder(node, c); items.forEach((n, i) => emitNode(n, firstFrom(items, i + 1, follow, c), c)) }
+  else if (op === '()') compileCapture(node[2], c, () => emitNode(node[1], follow, c))
+  else if (op === '(?:)') emitNode(node[1], follow, c)
+  else if (op === '|') emitAlt(node, follow, c)
+  else if (LOOK_OPS.has(op)) emitLook(node, c)
+  else compileNode(node, c)
+}
+
+const emitAlt = (node, follow, c) => {
+  const branches = node.slice(1), nested = oneWay(node, follow, c), out = nested ? `$alt_end_${c.labelId++}` : newLabel(c), save = newLocal(c, 'alt_pos')
+  if (nested) c.code.push(`(block ${out}`); else needStack(c)
+  branches.forEach((branch, i) => {
+    if (i === branches.length - 1) { emitNode(branch, follow, c); return }
+    const again = nested || oneWay(branch, follow, c) && sole(branches, i, follow, c) ? null : newLabel(c)
+    if (oneWay(branch, follow, c)) {
+      // it fails without a choice of its own: the next is a branch away, and an entry only where this one matched
+      const next = `$alt_next_${c.labelId++}`, saved = c.failLabel
+      c.code.push(`(local.set ${save} (local.get $pos))`, `(block ${next}`)
+      c.failLabel = next
+      emitNode(branch, follow, c)
+      c.failLabel = saved
+      if (again !== null) push(c, [get(save)], again)
+      if (nested) c.code.push(`(br ${out})`); else jump(c, out)
+      c.code.push(')', `(local.set $pos (local.get ${save}))`)
+      if (again !== null) { const on = newLabel(c); jump(c, on); place(c, again); pop(c, ['$pos']); place(c, on) }
+    } else {
+      push(c, [get('$pos')], again)
+      emitNode(branch, follow, c)
+      jump(c, out)
+      place(c, again); pop(c, ['$pos'])
+    }
+    resetCaptures(branch, c)
+  })
+  if (nested) c.code.push(')'); else place(c, out)
+}
+
+const emitRepeat = (node, { min, max, lazy }, follow, c) => {
+  if (lazy && follow === DONE) { max = min; lazy = false }
+  if (max === 0) return
+  if (max === 1 && min === 1) { emitNode(node, follow, c); return }
+  const after = afterRound(node, min, max, follow, c)
+  if (oneWayRounds(node, min, max, follow, c)) { const one = bare(node); compileRepeatN(one, min, max, c, isChar(one) ? null : () => emitNode(one, after, c)); return }
+  needStack(c)
+  if (isChar(bare(node))) emitRun(bare(node), min, max, lazy, c)
+  else if (max === 1) emitOption(node, lazy, after, c)
+  else emitRounds(node, min, max, lazy, after, c)
+}
+
+/** A run of a character, one given back or one more read at a time: one entry holds how far it can go. */
+const emitRun = (node, min, max, lazy, c) => {
+  const again = newLabel(c), on = newLabel(c), bound = newLocal(c, 'run')
+  if (min === 1) compileNode(node, c); else if (min) compileRepeatN(node, min, min, c)
+  if (lazy) {
+    const held = max === Infinity ? ['$pos'] : ['$pos', bound]
+    if (max !== Infinity) c.code.push(`(local.set ${bound} (i32.const ${max - min}))`)
+    jump(c, on)
+    place(c, again); pop(c, held)
+    compileNode(node, c)
+    if (max !== Infinity) c.code.push(`(local.set ${bound} (i32.sub (local.get ${bound}) (i32.const 1)))`)
+    place(c, on)
+    if (max !== Infinity) c.code.push(`(if (local.get ${bound}) (then`)
+    push(c, held.map(get), again)
+    if (max !== Infinity) c.code.push('))')
+    return
+  }
+  c.code.push(`(local.set ${bound} (local.get $pos))`)
+  compileRepeatN(node, 0, max - min, c)
+  jump(c, on)
+  place(c, again); pop(c, ['$pos', bound])
+  stepBack(c, get(bound))
+  place(c, on)
+  c.code.push(`(if (i32.ne (local.get $pos) (local.get ${bound})) (then`)
+  push(c, [get('$pos'), get(bound)], again)
+  c.code.push('))')
+}
+
+/** `node?`: what it captured is nothing where it is passed over. A round that read nothing fails (22.2.2.3.1, step 2.b). */
+const emitOption = (node, lazy, after, c) => {
+  const other = newLabel(c), out = newLabel(c), undo = newLabel(c), from = mayBeEmpty(node) ? newLocal(c, 'from') : null, held = from !== null && c.depth > 0
+  push(c, [get('$pos')], other)
+  if (lazy) { jump(c, out); place(c, other); pop(c, ['$pos']) }
+  if (held) push(c, [get(from)], undo)
+  if (from !== null) c.code.push(`(local.set ${from} (local.get $pos))`)
+  emitNode(node, after, c)
+  if (from !== null) c.code.push(`(if (i32.eq (local.get $pos) (local.get ${from})) (then ${failing(c)}))`)
+  if (!lazy || held) jump(c, out)
+  if (held) { place(c, undo); pop(c, [from]); c.code.push(failing(c)) }
+  if (!lazy) { place(c, other); pop(c, ['$pos']); resetCaptures(node, c) }
+  place(c, out)
+}
+
+/** Rounds of a group: before each past the least, an entry for the other way (to stop, or, lazy, to go on). A round
+ *  overwrites the count, where it began and its captures: an entry puts them back when it is gone back past. */
+const emitRounds = (node, min, max, lazy, after, c) => {
+  const top = newLabel(c), must = newLabel(c), begin = newLabel(c), other = newLabel(c), out = newLabel(c), undo = newLabel(c)
+  const count = min > 1 || max !== Infinity ? newLocal(c, 'n') : null, from = mayBeEmpty(node) ? newLocal(c, 'from') : null, mark = from === null ? null : newLocal(c, 'mark')
+  const kept = [...count === null ? [] : [count], ...from === null ? [] : [from], ...groupIdsIn(node).flatMap(id => [`$g${id}_start`, `$g${id}_end`])]
+  if (count !== null) {
+    if (c.depth > 0) push(c, kept.map(get), undo)
+    c.code.push(`(local.set ${count} (i32.const 0))`)
+  } else if (min) jump(c, must)
+  place(c, top)
+  if (count !== null && min) { c.code.push(`(if (i32.lt_u (local.get ${count}) (i32.const ${min})) (then`); jump(c, must); c.code.push('))') }
+  if (max !== Infinity) { c.code.push(`(if (i32.ge_u (local.get ${count}) (i32.const ${max})) (then`); jump(c, out); c.code.push('))') }
+  push(c, [get('$pos')], other)
+  if (lazy) { jump(c, out); place(c, other); pop(c, ['$pos']) }
+  if (mark !== null) c.code.push(`(local.set ${mark} (local.get $pos))`)
+  if (min) {
+    // (a round it must take may read nothing)
+    if (mark !== null) jump(c, begin)
+    place(c, must)
+    if (mark !== null) { c.code.push(`(local.set ${mark} (i32.const -1))`); place(c, begin) }
+  }
+  if (kept.length) push(c, kept.map(get), undo)
+  if (from !== null) c.code.push(`(local.set ${from} (local.get ${mark}))`)
+  if (count !== null) c.code.push(`(local.set ${count} (i32.add (local.get ${count}) (i32.const 1)))`)
+  resetCaptures(node, c)
+  c.depth++
+  emitNode(node, after, c)
+  c.depth--
+  if (from !== null) c.code.push(`(if (i32.eq (local.get $pos) (local.get ${from})) (then ${failing(c)}))`)
+  jump(c, top)
+  if (kept.length) { place(c, undo); pop(c, kept); c.code.push(failing(c)) }
+  if (!lazy) { place(c, other); pop(c, ['$pos']) }
+  place(c, out)
+}
+
+/** A lookaround: its body from here on, or, behind, back from here; one match of it is all there is, so the choices it made
+ *  go when it ends. What it captured holds after a `(?=`, and nothing after a `(?!`. */
+const emitLook = (node, c) => {
+  const [op, body] = node, wanted = op === '(?=)' || op === '(?<=)', nested = oneWay(node, ANY, c), at = newLocal(c, 'look'), { back, depth, failLabel } = c
+  if (!nested) needStack(c)
+  c.code.push(`(local.set ${at} (local.get $pos))`)
+  resetCaptures(body, c)
+  c.back = op[2] === '<'; c.depth = 0
+  if (nested) {
+    const no = `$look_${c.labelId++}`
+    if (!wanted) { c.code.push(`(block ${no}`); c.failLabel = no }
+    emitNode(body, DONE, c)
+    c.failLabel = failLabel
+    if (!wanted) c.code.push(failing(c), ')')
+  } else {
+    const cut = newLocal(c, 'cut'), no = newLabel(c)
+    c.code.push(`(local.set ${cut} (i32.sub (local.get $sp) (local.get $base)))`)
+    if (!wanted) push(c, [], no)
+    emitNode(body, DONE, c)
+    c.code.push(`(local.set $sp (i32.add (local.get $base) (local.get ${cut})))`)
+    if (!wanted) { c.code.push(failing(c)); place(c, no) }
+  }
+  c.back = back; c.depth = depth
+  c.code.push(`(local.set $pos (local.get ${at}))`)
+  if (!wanted) resetCaptures(body, c)
+}
+
+// Under /i a character matches those of its canonical form (22.2.2.9.3 Canonicalize, step 3): its upper case where that
+// is one unit, and no ASCII one of a character that is not.
+const canonical = (ch) => { const up = ch.toUpperCase(); return up.length !== 1 || ch.charCodeAt(0) > 127 && up.charCodeAt(0) < 128 ? ch : up }
+// The blocks of the BMP that have letters of two cases, past ASCII.
+const CASED = [[0x80, 0x2E7F], [0xA640, 0xABFF], [0xFF21, 0xFF5A]]
+/** The ranges of characters that match one of `lo`…`hi` under /i, in order and apart. */
+const casesOf = (lo, hi) => {
+  const all = [[lo, hi]], add = (a, b) => { if (a <= b && !(a >= lo && b <= hi)) all.push([a, b]) }
+  // ASCII's letters, the range's part of each case in the other
+  add(Math.max(lo, 65) + 32, Math.min(hi, 90) + 32); add(Math.max(lo, 97) - 32, Math.min(hi, 122) - 32)
+  if (hi > 127) {
+    const forms = new Set()
+    for (const [a, b] of CASED) for (let x = Math.max(a, lo); x <= Math.min(b, hi); x++) forms.add(canonical(String.fromCharCode(x)))
+    for (const [a, b] of CASED) for (let x = a; x <= b; x++) if ((x < lo || x > hi) && forms.has(canonical(String.fromCharCode(x)))) all.push([x, x])
+  }
+  const out = []
+  for (const [a, b] of all.sort((x, y) => x[0] - y[0])) { const last = out[out.length - 1]; if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b); else out.push([a, b]) }
+  return out
+}
+const either = (tests) => tests.length ? tests.reduce((a, b) => `(i32.or ${a} ${b})`) : '(i32.const 0)'
+const rangeTest = ([lo, hi]) => lo === hi ? `(i32.eq (local.get $char) (i32.const ${lo}))`
+  : `(i32.and (i32.ge_u (local.get $char) (i32.const ${lo})) (i32.le_u (local.get $char) (i32.const ${hi})))`
+const codeOf = (ch, c) => c.unicode ? ch.codePointAt(0) : ch.charCodeAt(0)
+const rangeOf = (lo, hi, c) => either((c.ignoreCase ? casesOf(lo, hi) : [[lo, hi]]).map(rangeTest))
+
 const compileClassItem = (item, c) => {
-  if (typeof item === 'string') {
-    const code = c.unicode ? item.codePointAt(0) : item.charCodeAt(0)
-    if (c.ignoreCase && ((code >= 65 && code <= 90) || (code >= 97 && code <= 122))) {
-      const lo = code | 32, hi = lo - 32
-      return `(i32.or (i32.eq (local.get $char) (i32.const ${lo})) (i32.eq (local.get $char) (i32.const ${hi})))`
-    }
-    return `(i32.eq (local.get $char) (i32.const ${code}))`
-  }
-  if (Array.isArray(item)) {
-    if (item[0] === '-') {
-      const lo = (c.unicode ? item[1].codePointAt(0) : item[1].charCodeAt(0)), hi = (c.unicode ? item[2].codePointAt(0) : item[2].charCodeAt(0))
-      if (c.ignoreCase && lo >= 65 && hi <= 122) {
-        const loL = lo | 32, loU = lo & ~32, hiL = hi | 32, hiU = hi & ~32
-        return `(i32.or (i32.and (i32.ge_u (local.get $char) (i32.const ${loL})) (i32.le_u (local.get $char) (i32.const ${hiL}))) (i32.and (i32.ge_u (local.get $char) (i32.const ${loU})) (i32.le_u (local.get $char) (i32.const ${hiU}))))`
-      }
-      return `(i32.and (i32.ge_u (local.get $char) (i32.const ${lo})) (i32.le_u (local.get $char) (i32.const ${hi})))`
-    }
-    if (item[0] === '\\d') return CHAR_CLASS_WAT.d
-    if (item[0] === '\\w') return CHAR_CLASS_WAT.w
-    if (item[0] === '\\s') return CHAR_CLASS_WAT.s
-  }
-  return null
+  if (typeof item === 'string') return rangeOf(codeOf(item, c), codeOf(item, c), c)
+  if (item[0] === '-') return rangeOf(codeOf(item[1], c), codeOf(item[2], c), c)
+  const set = CHAR_CLASS_WAT[item[0][1].toLowerCase()]
+  return item[0][1] < 'a' ? `(i32.eqz ${set})` : set
 }
 
 const compileClassN = (items, negated, c) => {
-  c.code.push('(if (i32.ge_u (local.get $pos) (local.get $len))'); emitFail(c); c.code.push(')')
+  c.code.push(`(if ${noChar(c)}`); emitFail(c); c.code.push(')')
   c.code.push(loadChar(c))
-  const tests = items.map(i => compileClassItem(i, c)).filter(Boolean)
-  const condition = tests.length === 1 ? tests[0] : tests.reduce((a, b) => `(i32.or ${a} ${b})`)
+  const condition = either(items.map(i => compileClassItem(i, c)))
   const check = negated ? `(i32.eqz ${condition})` : condition
   c.code.push(`(if (i32.eqz ${check})`); emitFail(c); c.code.push(')')
   c.code.push(advanceChar(c))
 }
 
 const compileCharClassN = (cls, negated, c) => {
-  c.code.push('(if (i32.ge_u (local.get $pos) (local.get $len))'); emitFail(c); c.code.push(')')
+  c.code.push(`(if ${noChar(c)}`); emitFail(c); c.code.push(')')
   c.code.push(loadChar(c))
   const condition = CHAR_CLASS_WAT[cls]
   const check = negated ? condition : `(i32.eqz ${condition})`
@@ -775,7 +1102,7 @@ const compileCharClassN = (cls, negated, c) => {
 }
 
 const compileDot = c => {
-  c.code.push('(if (i32.ge_u (local.get $pos) (local.get $len))'); emitFail(c); c.code.push(')')
+  c.code.push(`(if ${noChar(c)}`); emitFail(c); c.code.push(')')
   if (c.unicode || !c.dotAll) c.code.push(loadChar(c))
   if (!c.dotAll) {
     c.code.push('(if (i32.or (i32.or (i32.eq (local.get $char) (i32.const 10)) (i32.eq (local.get $char) (i32.const 13))) (i32.or (i32.eq (local.get $char) (i32.const 8232)) (i32.eq (local.get $char) (i32.const 8233))))'); emitFail(c); c.code.push(')')
@@ -804,45 +1131,12 @@ const compileAnchorEnd = c => {
   c.code.push('(if (i32.ne (local.get $pos) (local.get $len))'); emitFail(c); c.code.push(')')
 }
 
-const compileCapture = (inner, groupId, c) => {
-  c.code.push(`(local.set $g${groupId}_start (local.get $pos))`)
-  compileNode(inner, c)
-  c.code.push(`(local.set $g${groupId}_end (local.get $pos))`)
-}
-
-const compileLookahead = (inner, positive, c) => {
-  c.code.push('(local.set $save (local.get $pos))')
-  const label = `$look_${c.labelId++}`
-  c.code.push(`(block ${label}`)
-  const saved = c.failLabel; c.failLabel = label
-  compileNode(inner, c); c.failLabel = saved
-  c.code.push('(local.set $match (i32.const 1))')
-  c.code.push(`(br ${label})`); c.code.push(')')
-  c.code.push('(local.set $pos (local.get $save))')
-  if (positive) { c.code.push('(if (i32.eqz (local.get $match))'); emitFail(c); c.code.push(')') }
-  else { c.code.push('(if (local.get $match)'); emitFail(c); c.code.push(')') }
-  c.code.push('(local.set $match (i32.const 0))')
-}
-
-const compileLookbehind = (inner, positive, c) => {
-  c.code.push('(local.set $save (local.get $pos))')
-  const len = patternMinLen(inner)
-  if (len > 0) {
-    c.code.push(`(if (i32.lt_u (local.get $pos) (i32.const ${len}))`)
-    if (positive) { emitFail(c); c.code.push(')') }
-    else c.code.push('(then (nop)))')
-    c.code.push(`(local.set $pos (i32.sub (local.get $pos) (i32.const ${len})))`)
-    const label = `$lookb_${c.labelId++}`
-    c.code.push(`(block ${label}`)
-    const saved = c.failLabel; c.failLabel = label
-    compileNode(inner, c); c.failLabel = saved
-    c.code.push('(local.set $match (i32.const 1))')
-    c.code.push(`(br ${label})`); c.code.push(')')
-    c.code.push('(local.set $pos (local.get $save))')
-    if (positive) { c.code.push('(if (i32.eqz (local.get $match))'); emitFail(c); c.code.push(')') }
-    else { c.code.push('(if (local.get $match)'); emitFail(c); c.code.push(')') }
-    c.code.push('(local.set $match (i32.const 0))')
-  }
+/** A group: where `inner` begins and ends, in the order it is read. */
+const compileCapture = (id, c, inner) => {
+  c.code.push(`(local.set $g${id}_${c.back ? 'end' : 'start'} (local.get $pos))`)
+  inner()
+  c.code.push(`(local.set $g${id}_${c.back ? 'start' : 'end'} (local.get $pos))`)
+  c.closed.add(id)
 }
 
 const compileWordBoundary = (negated, c) => {
@@ -867,44 +1161,40 @@ const compileWordBoundary = (negated, c) => {
 }
 
 const compileBackref = (n, c) => {
+  if (!c.closed.has(n)) return   // a group not yet matched here has captured nothing, which matches nothing (22.2.2.9.2)
   const sL = `$g${n}_start`, eL = `$g${n}_end`
   const loopL = `$backref_${c.labelId++}`, endL = `$backref_end_${c.labelId++}`
-  const iL = `$br_i_${c.labelId++}`
-  c.code.unshift(`(local ${iL} i32)`)
+  const iL = `$br_i_${c.labelId++}`, uL = `$br_u_${c.labelId++}`
+  c.locals.unshift(`(local ${iL} i32)`, `(local ${uL} i32)`)
   c.code.push(`(local.set ${iL} (local.get ${sL}))`)
+  const width = `(i32.sub (local.get ${eL}) (local.get ${sL}))`, toStart = `(local.set $pos (i32.sub (local.get $pos) ${width}))`
+  if (c.back) { c.code.push(`(if (i32.lt_u (local.get $pos) ${width})`); emitFail(c); c.code.push(')', toStart) }
   c.code.push(`(block ${endL}`); c.code.push(`(loop ${loopL}`)
   c.code.push(`(br_if ${endL} (i32.ge_u (local.get ${iL}) (local.get ${eL})))`)
   c.code.push('(if (i32.ge_u (local.get $pos) (local.get $len))'); emitFail(c); c.code.push(')')
   c.code.push(`(local.set $char (i32.load16_u (i32.add (local.get $str) (i32.shl (local.get ${iL}) (i32.const 1)))))`)
-  c.code.push(`(local.set $save (i32.load16_u (i32.add (local.get $str) (i32.shl (local.get $pos) (i32.const 1)))))`)
+  c.code.push(`(local.set ${uL} (i32.load16_u (i32.add (local.get $str) (i32.shl (local.get $pos) (i32.const 1)))))`)
   if (c.ignoreCase) {
-    c.code.push('(if (i32.and (i32.ne (i32.or (local.get $char) (i32.const 32)) (i32.or (local.get $save) (i32.const 32))) (i32.or (i32.lt_u (local.get $char) (i32.const 65)) (i32.gt_u (local.get $char) (i32.const 122))))')
+    // (the same unit, or a letter of ASCII's in the other case)
+    c.code.push(`(if (i32.and (i32.ne (local.get $char) (local.get ${uL})) (i32.or (i32.ne (i32.xor (local.get $char) (local.get ${uL})) (i32.const 32)) (i32.ge_u (i32.sub (i32.or (local.get $char) (i32.const 32)) (i32.const 97)) (i32.const 26))))`)
   } else {
-    c.code.push('(if (i32.ne (local.get $char) (local.get $save))')
+    c.code.push(`(if (i32.ne (local.get $char) (local.get ${uL}))`)
   }
   emitFail(c); c.code.push(')')
   c.code.push(`(local.set ${iL} (i32.add (local.get ${iL}) (i32.const 1)))`)
   c.code.push('(local.set $pos (i32.add (local.get $pos) (i32.const 1)))')
   c.code.push(`(br ${loopL})`); c.code.push(')'); c.code.push(')')
+  if (c.back) c.code.push(toStart)
 }
 
+/** The least characters a node reads. */
 const patternMinLen = node => {
-  if (typeof node === 'string') return 1
-  if (!Array.isArray(node)) return 0
-  const op = node[0]
-  switch (op) {
-    case 'seq': { let n = 0; for (let i = 1; i < node.length; i++) n += patternMinLen(node[i]); return n }
-    case '|': { let n = Infinity; for (let i = 1; i < node.length; i++) n = Math.min(n, patternMinLen(node[i])); return n }
-    case '*': case '*?': case '?': case '??': return 0
-    case '+': case '+?': return patternMinLen(node[1])
-    case '{}': case '{}?': return node[2] * patternMinLen(node[1])
-    case '[]': case '[^]': case '.': return 1
-    case '\\d': case '\\D': case '\\w': case '\\W': case '\\s': case '\\S': return 1
-    case '()': case '(?:)': return patternMinLen(node[1])
-    case '(?=)': case '(?!)': case '(?<=)': case '(?<!)': return 0
-    case '^': case '$': case '\\b': case '\\B': return 0
-    default: return 0
-  }
+  if (isChar(node)) return 1
+  const op = node[0], q = boundsOf(node)
+  if (q) return q.min * patternMinLen(node[1])
+  if (op === 'seq') return node.slice(1).reduce((n, x) => n + patternMinLen(x), 0)
+  if (op === '|') return Math.min(...node.slice(1).map(patternMinLen))
+  return op === '()' || op === '(?:)' ? patternMinLen(node[1]) : 0
 }
 
 
@@ -1051,6 +1341,25 @@ export default (ctx) => {
     (local.get $buf))`
 
   /** Compile regex pattern to WASM function, return regex ID */
+  ctx.core.stdlib.__regex_step = `(func $__regex_step (param $off i32) (param $len i32) (param $at i32) (result i32)
+    (local.set $off (i32.add (local.get $off) (i32.shl (local.get $at) (i32.const 1))))
+    (local.set $at (i32.add (local.get $at) (i32.const 1)))
+    (if (i32.lt_s (local.get $at) (local.get $len))
+      (then (local.set $at (i32.add (local.get $at) (i32.and
+        (i32.eq (i32.and (i32.load16_u (local.get $off)) (i32.const 0xFC00)) (i32.const 0xD800))
+        (i32.eq (i32.and (i32.load16_u offset=2 (local.get $off)) (i32.const 0xFC00)) (i32.const 0xDC00)))))))
+    (local.get $at))`
+  // The matcher's stack in shared memory, where the space past the heap is every thread's: `$size` more bytes over `$sp`,
+  // in a block past twice as large that takes the old one's content.
+  ctx.core.stdlib.__re_more = `(func $__re_more (param $sp i32) (param $size i32) (result i32)
+    (local $used i32) (local $room i32) (local $to i32)
+    (local.set $used (i32.sub (local.get $sp) (global.get $__re_stack)))
+    (local.set $room (i32.add (i32.shl (i32.sub (global.get $__re_limit) (global.get $__re_stack)) (i32.const 1)) (i32.add (local.get $size) (i32.const 4096))))
+    (local.set $to (call $__alloc (local.get $room)))
+    (memory.copy (local.get $to) (global.get $__re_stack) (local.get $used))
+    (global.set $__re_stack (local.get $to))
+    (global.set $__re_limit (i32.add (local.get $to) (local.get $room)))
+    (i32.add (local.get $to) (local.get $used)))`
   const compileRegexToStdlib = (pattern, flags) => {
     const key = pattern + ':' + (flags || '')
     if (ctx.runtime.regex.compiled.has(key)) return ctx.runtime.regex.compiled.get(key)
@@ -1066,69 +1375,25 @@ export default (ctx) => {
     }
     ctx.runtime.regex.groups.set(id, ast.groups || 0)
     ctx.runtime.regex.groupNames.set(id, collectGroupNames(ast))
-    ctx.core.stdlib[funcName] = compileRegex(ast, funcName)
+    ctx.core.stdlib[funcName] = compileRegex(ast, funcName, !!ctx.memory.shared)
+    if (ctx.memory.shared && ctx.core.stdlib[funcName].includes('$__re_stack')) { declGlobal('__re_stack', 'i32', 0); declGlobal('__re_limit', 'i32', 0) }
 
-    // Search wrapper: tries match at each position, returns (match_start, match_end) via locals.
-    // A STICKY regex (/y) anchors: exactly one attempt at the start position — a
-    // forward scan is /g semantics, not /y (was silently identical before).
-    const sticky = (flags || '').includes('y')
-    const searchName = `__regex_search_${id}`
-    ctx.core.stdlib[searchName] = sticky
-      ? `(func $${searchName} (param $str i64) (result i32 i32)
-      (local $off i32) (local $len i32) (local $result i32)
-      (local.set $off (call $__str_to_buf (local.get $str)))
-      (local.set $len (call $__str_length (local.get $str)))
-      (local.set $result (call $${funcName} (local.get $off) (local.get $len) (i32.const 0)))
-      (if (i32.ge_s (local.get $result) (i32.const 0))
-        (then (return (i32.const 0) (local.get $result))))
+    // The next match at `$pos` or past it (a sticky pattern: at it alone): where it begins and ends, -1 both where there
+    // is none. Every method walks its matches with it.
+    const unicode = fullUnicode(flags || '')
+    ctx.core.stdlib[`__regex_next_${id}`] = `(func $__regex_next_${id} (param $off i32) (param $len i32) (param $pos i32) (result i32 i32)
+      (local $end i32)
+      (block $none (loop $on
+        (br_if $none (i32.gt_s (local.get $pos) (local.get $len)))
+        (local.set $end (call $${funcName} (local.get $off) (local.get $len) (local.get $pos)))
+        (if (i32.ge_s (local.get $end) (i32.const 0)) (then (return (local.get $pos) (local.get $end))))
+        ${(flags || '').includes('y') ? '' : `(local.set $pos ${stepWat(unicode, '(local.get $pos)')}) (br $on)`}))
       (i32.const -1) (i32.const -1))`
-      : `(func $${searchName} (param $str i64) (result i32 i32)
-      (local $off i32) (local $len i32) (local $pos i32) (local $result i32)
-      (local.set $off (call $__str_to_buf (local.get $str)))
-      (local.set $len (call $__str_length (local.get $str)))
-      (local.set $pos (i32.const 0))
-      (block $done (loop $next
-        (br_if $done (i32.gt_s (local.get $pos) (local.get $len)))
-        (local.set $result (call $${funcName} (local.get $off) (local.get $len) (local.get $pos)))
-        (if (i32.ge_s (local.get $result) (i32.const 0))
-          (then (return (local.get $pos) (local.get $result))))
-        (local.set $pos (i32.add (local.get $pos) ${flags?.includes('u') || flags?.includes('v')
-          ? '(select (i32.const 2) (i32.const 1) (f64.gt (call $__codepoint_at (local.get $str) (local.get $pos)) (f64.const 65535)))'
-          : '(i32.const 1)'}))
-        (br $next)))
-      (i32.const -1) (i32.const -1))`
+    ctx.core.stdlib[`__regex_search_${id}`] = `(func $__regex_search_${id} (param $str i64) (param $pos i32) (result i32 i32)
+      (call $__regex_next_${id} (call $__str_to_buf (local.get $str)) (call $__str_length (local.get $str)) (local.get $pos)))`
 
-    // search_from: like search but starts at $fromPos (used by stateful exec).
-    // Sticky: one attempt exactly at $fromPos (out-of-range → no match).
-    const searchFromName = `__regex_search_from_${id}`
-    ctx.core.stdlib[searchFromName] = sticky
-      ? `(func $${searchFromName} (param $str i64) (param $fromPos i32) (result i32 i32)
-      (local $off i32) (local $len i32) (local $result i32)
-      (local.set $off (call $__str_to_buf (local.get $str)))
-      (local.set $len (call $__str_length (local.get $str)))
-      (if (i32.gt_s (local.get $fromPos) (local.get $len))
-        (then (return (i32.const -1) (i32.const -1))))
-      (local.set $result (call $${funcName} (local.get $off) (local.get $len) (local.get $fromPos)))
-      (if (i32.ge_s (local.get $result) (i32.const 0))
-        (then (return (local.get $fromPos) (local.get $result))))
-      (i32.const -1) (i32.const -1))`
-      : `(func $${searchFromName} (param $str i64) (param $fromPos i32) (result i32 i32)
-      (local $off i32) (local $len i32) (local $pos i32) (local $result i32)
-      (local.set $off (call $__str_to_buf (local.get $str)))
-      (local.set $len (call $__str_length (local.get $str)))
-      (local.set $pos (local.get $fromPos))
-      (block $done (loop $next
-        (br_if $done (i32.gt_s (local.get $pos) (local.get $len)))
-        (local.set $result (call $${funcName} (local.get $off) (local.get $len) (local.get $pos)))
-        (if (i32.ge_s (local.get $result) (i32.const 0))
-          (then (return (local.get $pos) (local.get $result))))
-        (local.set $pos (i32.add (local.get $pos) ${flags?.includes('u') || flags?.includes('v')
-          ? '(select (i32.const 2) (i32.const 1) (f64.gt (call $__codepoint_at (local.get $str) (local.get $pos)) (f64.const 65535)))'
-          : '(i32.const 1)'}))
-        (br $next)))
-      (i32.const -1) (i32.const -1))`
-
-    inc(funcName, searchName, searchFromName, '__str_to_buf')
+    if (unicode) inc('__regex_step')
+    inc(funcName, `__regex_next_${id}`, `__regex_search_${id}`, '__str_to_buf', '__str_length')
     ctx.runtime.regex.compiled.set(key, id)
     return id
   }
@@ -1250,12 +1515,11 @@ export default (ctx) => {
     const flags = flagsOf(obj)
     if (flags.includes('g') || flags.includes('y')) {
       // RegExpBuiltinExec: search from lastIndex, advance it on a match, reset it on a miss.
-      inc(`__regex_search_from_${id}`)
       return typed(['block', ['result', 'f64'],
         ...(r ? [['local.set', `$${r}`, asF64(emit(obj))]] : []),
         ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
         ['local.set', `$${mstart}`, ['local.set', `$${mend}`,
-          ['call', `$__regex_search_from_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], lastIndexRead(recv)]]],
+          ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], lastIndexRead(recv)]]],
         ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${mstart}`], ['i32.const', 0]],
           ['then', lastIndexSet(recv, ['f64.const', 0]), ['f64.const', 0]],
           ['else', lastIndexSet(recv, ['f64.convert_i32_s', ['local.get', `$${mend}`]]), ['f64.const', 1]]]], 'f64')
@@ -1265,7 +1529,7 @@ export default (ctx) => {
       ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
       ['drop', lastIndexRead(recv)],
       ['local.set', `$${mstart}`, ['local.set', `$${mend}`,
-        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],
+        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['i32.const', 0]]]],
       // search returns (start, end) multi-value; capture both
       ['if', ['result', 'f64'], ['i32.ge_s', ['local.get', `$${mstart}`], ['i32.const', 0]],
         ['then', ['f64.const', 1]],
@@ -1287,14 +1551,11 @@ export default (ctx) => {
     const nullIR = ['f64.const', `nan:${NULL_NAN}`]
     if (isGlobal) {
       // Stateful path: read lastIndex, search from there, update/reset lastIndex.
-      inc(`__regex_search_from_${id}`)
       return typed(['block', ['result', 'f64'],
         ...(r ? [['local.set', `$${r}`, asF64(emit(obj))]] : []),
         ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
         ['local.set', `$${ms}`, ['local.set', `$${me}`,
-          ['call', `$__regex_search_from_${id}`,
-            ['i64.reinterpret_f64', ['local.get', `$${s}`]],
-            lastIndexRead(recv)]]],
+          ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], lastIndexRead(recv)]]],
         ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${ms}`], ['i32.const', 0]],
           // no match — reset lastIndex, return null
           ['then', lastIndexSet(recv, ['f64.const', 0]), nullIR],
@@ -1308,7 +1569,7 @@ export default (ctx) => {
       ['local.set', `$${s}`, asF64(emit(callNode('String', str ?? [, undefined])))],
       ['drop', lastIndexRead(recv)],
       ['local.set', `$${ms}`, ['local.set', `$${me}`,
-        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],
+        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['i32.const', 0]]]],
       ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${ms}`], ['i32.const', 0]],
         ['then', nullIR],
         ['else', buildMatchArr(s, ms, me, nGroups, groupNames)]]], 'f64')
@@ -1354,6 +1615,38 @@ export default (ctx) => {
   registerGetter('.regex:lastIndex', obj => Array.isArray(obj) && obj[0] === '//'
     ? typed(['f64.const', 0], 'f64') : typed(['f64.load', ['i32.wrap_i64', asI64(emit(obj))]], 'f64'))
 
+  // The pattern `search` of a string method: its matcher, what it captures and what its flags ask.
+  const patternOf = (search, id) => {
+    const flags = flagsOf(search)
+    return { id, groups: ctx.runtime.regex.groups.get(id) || 0, names: ctx.runtime.regex.groupNames.get(id) || [], global: flags.includes('g'), sticky: flags.includes('y'), unicode: fullUnicode(flags) }
+  }
+  const get = (name) => ['local.get', `$${name}`], textOf = (name) => ['i64.reinterpret_f64', get(name)]
+  const isLiteral = (node) => Array.isArray(node) && node[0] === '//'
+  // The instance a method reads or moves the cursor of: held in a local before the string is walked, none for a literal.
+  const holdPattern = (search) => {
+    if (isLiteral(search)) return { recv: null, hold: [] }
+    const r = temp('rrecv')
+    return { recv: get(r), hold: [['local.set', `$${r}`, asF64(emit(search))]] }
+  }
+  /** The matches of the pattern `m` in the string held by `s` from `from` on, one alone where `once`: `body(at, end)`
+   *  runs for each, its captures in the matcher's globals. */
+  const eachMatch = (m, s, from, body, once = false) => {
+    inc('__str_to_buf', '__str_length')
+    const off = tempI32('rmo'), len = tempI32('rml'), pos = tempI32('rmp'), at = tempI32('rma'), end = tempI32('rme'), n = freshId(ctx)
+    return [
+      ['local.set', `$${off}`, ['call', '$__str_to_buf', textOf(s)]],
+      ['local.set', `$${len}`, ['call', '$__str_length', textOf(s)]],
+      ['local.set', `$${pos}`, from],
+      ['block', `$matched${n}`, ['loop', `$match${n}`,
+        ['local.set', `$${at}`, ['local.set', `$${end}`, ['call', `$__regex_next_${m.id}`, get(off), get(len), get(pos)]]],
+        ['br_if', `$matched${n}`, ['i32.lt_s', get(at), ['i32.const', 0]]],
+        ...body(at, end),
+        ...(once ? [] : [
+          ['local.set', `$${pos}`, ['select', stepIR(m.unicode, get(off), get(len), get(end)), get(end), ['i32.eq', get(at), get(end)]]],
+          ['br', `$match${n}`]])]],
+    ]
+  }
+
   // str.search(/re/) → first match position or -1
   ctx.core.emit['.string:search'] = (str, search) => {
     const id = patternId(search, 'search')
@@ -1361,391 +1654,251 @@ export default (ctx) => {
     const s = temp('ss'), ms = tempI32('ssms'), me = tempI32('ssme')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${s}`, asF64(emit(str))],
-      ['local.set', `$${ms}`, ['local.set', `$${me}`,
-        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],
-      ['f64.convert_i32_s', ['local.get', `$${ms}`]]], 'f64')
+      ['local.set', `$${ms}`, ['local.set', `$${me}`, ['call', `$__regex_search_${id}`, textOf(s), ['i32.const', 0]]]],
+      ['f64.convert_i32_s', get(ms)]], 'f64')
   }
 
-  // str.match(/re/) → [match_text] or 0
+  // str.match(/re/): exec's answer, or with /g every match's text (22.2.6.8), null where there is none.
   ctx.core.emit['.string:match'] = (str, search) => {
     const id = patternId(search, 'match')
     if (id == null) return ctx.core.emit['.match'](str, search)
-    const nGroups = ctx.runtime.regex.groups.get(id) || 0
-    const groupNames = ctx.runtime.regex.groupNames.get(id) || []
-    const s = temp('sm'), ms = tempI32('smms'), me = tempI32('smme')
-    // /g: every match's text (22.1.3.13 step 4), null when there is none.
-    if (flagsOf(search).includes('g')) {
-      inc('__str_to_buf', '__str_length', '__alloc_hdr', '__mkptr', '__str_slice', `__regex_${id}`)
-      const outArr = tempI32('smo')
-      return matchAllStrings(asF64(emit(str)), id, s, outArr, fullUnicode(flagsOf(search)))
+    const m = patternOf(search, id), s = temp('sm')
+    if (!m.global) {
+      const { recv, hold } = m.sticky ? holdPattern(search) : { recv: null, hold: [] }, ms = tempI32('smms'), me = tempI32('smme')
+      return typed(['block', ['result', 'f64'],
+        ['local.set', `$${s}`, asF64(emit(str))], ...hold,
+        ['local.set', `$${ms}`, ['local.set', `$${me}`, ['call', `$__regex_search_${id}`, textOf(s), recv ? lastIndexRead(recv) : ['i32.const', 0]]]],
+        ...cursorAt(recv, ms, me),
+        ['if', ['result', 'f64'], ['i32.lt_s', get(ms), ['i32.const', 0]],
+          ['then', ['f64.const', `nan:${NULL_NAN}`]],
+          ['else', buildMatchArr(s, ms, me, m.groups, m.names)]]], 'f64')
     }
-    return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, asF64(emit(str))],
-      ['local.set', `$${ms}`, ['local.set', `$${me}`,
-        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],
-      ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${ms}`], ['i32.const', 0]],
-        ['then', ['f64.const', `nan:${NULL_NAN}`]],
-        ['else', buildMatchArr(s, ms, me, nGroups, groupNames)]]], 'f64')
+    const name = `__regex_texts_${id}`
+    if (!ctx.core.stdlib[name]) {
+      inc('__str_slice', '__alloc_hdr', '__list_put', '__mkptr')
+      ctx.core.stdlib[name] = `(func $${name} (param $str i64) (result f64)
+        (local $off i32) (local $len i32) (local $at i32) (local $end i32) (local $arr i32)
+        (local.set $off (call $__str_to_buf (local.get $str)))
+        (local.set $len (call $__str_length (local.get $str)))
+        (call $__regex_next_${id} (local.get $off) (local.get $len) (i32.const 0)) (local.set $end) (local.set $at)
+        (if (i32.lt_s (local.get $at) (i32.const 0)) (then (return (f64.const nan:${NULL_NAN}))))
+        (local.set $arr (call $__alloc_hdr (i32.const 0) (i32.const 8)))
+        (loop $match
+          (local.set $arr (call $__list_put (local.get $arr) (call $__str_slice (local.get $str) (local.get $at) (local.get $end))))
+          (call $__regex_next_${id} (local.get $off) (local.get $len) (select ${stepWat(m.unicode, '(local.get $end)')} (local.get $end) (i32.eq (local.get $at) (local.get $end)))) (local.set $end) (local.set $at)
+          (br_if $match (i32.ge_s (local.get $at) (i32.const 0))))
+        (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $arr)))`
+      inc(name)
+    }
+    return rewound(search, typed(['call', `$${name}`, asI64(emit(str))], 'f64'))
+  }
+  // A sticky pattern's cursor after its one match, `$ms` to `$me`: the match's end, or the start.
+  const cursorAt = (recv, ms, me) => !recv ? [] : [lastIndexSet(recv, ['f64.convert_i32_s', ['select', ['i32.const', 0], get(me), ['i32.lt_s', get(ms), ['i32.const', 0]]]])]
+  /** `value`, a method's answer over every match of `search`, which leaves the instance's cursor at the start. */
+  const rewound = (search, value) => {
+    if (isLiteral(search)) return value
+    const out = temp('rrw')
+    return typed(['block', ['result', 'f64'], ['local.set', `$${out}`, value], lastIndexSet(asF64(emit(search)), ['f64.const', 0]), get(out)], 'f64')
   }
 
-  // Two passes over the anchored matcher, as matchAllImpl: count, then fill
-  // an array of the matched substrings. No match: null.
-  function matchAllStrings(recvIR, id, s, outArr, unicode) {
-    const off = tempI32('msof'), len = tempI32('msln'), pos = tempI32('msps')
-    const res = tempI32('msrs'), cnt = tempI32('mscn'), wi = tempI32('mswi')
-    const ms = tempI32('msms'), me = tempI32('msme')
-    const sI64 = () => ['i64.reinterpret_f64', ['local.get', `$${s}`]]
-    const scan = (body) => ['block', '$d', ['loop', '$n',
-      ['br_if', '$d', ['i32.gt_s', ['local.get', `$${pos}`], ['local.get', `$${len}`]]],
-      ['local.set', `$${res}`, ['call', `$__regex_${id}`, ['local.get', `$${off}`], ['local.get', `$${len}`], ['local.get', `$${pos}`]]],
-      ['if', ['i32.lt_s', ['local.get', `$${res}`], ['i32.const', 0]],
-        ['then', ['local.set', `$${pos}`, nextIndex(sI64(), ['local.get', `$${pos}`], unicode)], ['br', '$n']]],
-      ['local.set', `$${ms}`, ['local.get', `$${pos}`]],
-      ['local.set', `$${me}`, ['local.get', `$${res}`]],
-      ...body,
-      ['local.set', `$${pos}`, ['select', nextIndex(sI64(), ['local.get', `$${me}`], unicode), ['local.get', `$${me}`], ['i32.eq', ['local.get', `$${ms}`], ['local.get', `$${me}`]]]],
-      ['br', '$n']]]
-    return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, recvIR],
-      ['local.set', `$${off}`, ['call', '$__str_to_buf', sI64()]],
-      ['local.set', `$${len}`, ['call', '$__str_length', sI64()]],
-      ['local.set', `$${cnt}`, ['i32.const', 0]],
-      ['local.set', `$${pos}`, ['i32.const', 0]],
-      scan([['local.set', `$${cnt}`, ['i32.add', ['local.get', `$${cnt}`], ['i32.const', 1]]]]),
-      ['if', ['result', 'f64'], ['i32.eqz', ['local.get', `$${cnt}`]],
-        ['then', ['f64.const', `nan:${NULL_NAN}`]],
-        ['else',
-          ['local.set', `$${outArr}`, ['call', '$__alloc_hdr', ['local.get', `$${cnt}`], ['local.get', `$${cnt}`]]],
-          ['local.set', `$${wi}`, ['i32.const', 0]],
-          ['local.set', `$${pos}`, ['i32.const', 0]],
-          scan([
-            ['f64.store', ['i32.add', ['local.get', `$${outArr}`], ['i32.shl', ['local.get', `$${wi}`], ['i32.const', 3]]],
-              ['call', '$__str_slice', sI64(), ['local.get', `$${ms}`], ['local.get', `$${me}`]]],
-            ['local.set', `$${wi}`, ['i32.add', ['local.get', `$${wi}`], ['i32.const', 1]]],
-          ]),
-          mkPtrIR(PTR.ARRAY, 0, ['local.get', `$${outArr}`])]]], 'f64')
-  }
-
-  // str.replace(/re/, repl) → replaced string. With the `g` flag every match is
-  // replaced (a per-regex loop, mirroring split); otherwise only the first.
+  // str.replace(/re/, repl) → replaced string. With the `g` flag every match is replaced; otherwise only the first.
   ctx.core.emit['.string:replace'] = (str, search, repl) => {
     const id = patternId(search, 'replace')
     if (id == null) return ctx.core.emit['.replace'](str, search, repl)
-    const isFn = valTypeOf(repl) === VAL.CLOSURE && ctx.closure?.call
-    // ToString(fn(match, p1..pn, offset, string)) → i64 string (ES 22.1.3.19:
-    // the callback receives the match, each capture group — undefined when
-    // unmatched — then the match offset and the whole string). The closure
-    // value is hoisted into `fnL` once by the caller. Args are clamped to the
-    // uniform closure width: width ≥ every declared param list (maxDef), so a
-    // dropped arg is one no callee could name — only a rest-param callback
-    // could observe the truncation (documented divergence).
-    const callbackRepl = (fnL, matchStrIR, extra = []) =>
-      ['call', '$__to_str', asI64(ctx.closure.call(typed(['local.get', `$${fnL}`], 'f64'),
-        [matchStrIR, ...extra].slice(0, ctx.closure.width ?? MAX_CLOSURE_ARITY)))]
-    // GetSubstitution operands for a `$`-carrying replacement: a literal
-    // resolves `$<name>` to its group number now; a runtime string keeps a
-    // names table. The (start, end) table of the groups is filled per match.
-    const nGroupsR = ctx.runtime.regex.groups.get(id) || 0
-    const groupNamesR = ctx.runtime.regex.groupNames.get(id) || []
-    const subst = replacementHasPatterns(repl)
-    const replNode = subst && Array.isArray(repl) && repl[0] === 'str' && groupNamesR.some(Boolean)
-      ? ['str', repl[1].replace(/\$<([^>]*)>/g, (m, name) => { const k = groupNamesR.indexOf(name); return k >= 1 ? '$' + k : '' })]
+    const m = patternOf(search, id)
+    return replaceWith(str, search, repl, replaceByCall(m), replaceByText(m))
+  }
+  // str.replaceAll(/re/g, repl): the same, over a pattern that must be global (22.1.3.20 throws, and flags are static).
+  ctx.core.emit['.string:replaceAll'] = (str, search, repl) => {
+    if (patternId(search, 'replaceAll') == null) return ctx.core.emit['.replaceAll'](str, search, repl)
+    if (!flagsOf(search).includes('g')) err('replaceAll requires the /g flag (TypeError in JS)')
+    return ctx.core.emit['.string:replace'](str, search, repl)
+  }
+
+  /** The string with each match's place taken by `piece(s, at, end)`, an i64 string: the walk in line, the instance's
+   *  cursor read and moved as the flags ask. `held` are the statements that hold the replacement. */
+  const replaceInline = (m, str, search, held, piece) => {
+    inc('__str_slice', '__str_concat')
+    const s = temp('rcs'), acc = temp('rca'), from = tempI32('rcf')
+    const { recv, hold } = m.global || m.sticky ? holdPattern(search) : { recv: null, hold: [] }
+    const add = v => ['local.set', `$${acc}`, ['call', '$__str_concat', textOf(acc), v]]
+    const slice = (a, b) => asI64(typed(['call', '$__str_slice', textOf(s), a, b], 'f64'))
+    const once = !m.global, start = tempI32('rcb')
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${s}`, asF64(emit(str))], ...hold, ...held,
+      ['local.set', `$${from}`, ['i32.const', 0]],
+      ['local.set', `$${start}`, recv && once ? lastIndexRead(recv) : ['i32.const', 0]],
+      ...(recv ? [lastIndexSet(recv, ['f64.const', 0])] : []),
+      ['local.set', `$${acc}`, ['call', '$__str_slice', textOf(s), ['i32.const', 0], ['i32.const', 0]]],
+      ...eachMatch(m, s, get(start), (at, end) => [
+        ...(recv && once ? [lastIndexSet(recv, ['f64.convert_i32_s', get(end)])] : []),
+        add(slice(get(from), get(at))),
+        add(piece(s, at, end)),
+        ['local.set', `$${from}`, get(end)],
+      ], once),
+      ['call', '$__str_concat', textOf(acc), slice(get(from), ['call', '$__str_length', textOf(s)])]], 'f64')
+  }
+  // A function is called with the match, each group's text or undefined, where the match begins, the string and, where
+  // the pattern names groups, the object of them (22.2.6.11 step 14.k).
+  const replaceByCall = (m) => (str, search, repl) => {
+    inc('__to_str', '__str_slice')
+    const f = temp('rcfn')
+    const group = (s, i) => typed(['if', ['result', 'f64'], ['i32.lt_s', ['global.get', `$__re_g${i}_start`], ['i32.const', 0]],
+      ['then', ['f64.const', `nan:${UNDEF_NAN}`]],
+      ['else', ['call', '$__str_slice', textOf(s), ['global.get', `$__re_g${i}_start`], ['global.get', `$__re_g${i}_end`]]]], 'f64')
+    return replaceInline(m, str, search, [['local.set', `$${f}`, storedValue(repl)]], (s, at, end) =>
+      ['call', '$__to_str', asI64(ctx.closure.hand(typed(get(f), 'f64'), [
+        typed(['call', '$__str_slice', textOf(s), get(at), get(end)], 'f64'),
+        ...Array.from({ length: m.groups }, (_, i) => group(s, i + 1)),
+        typed(['f64.convert_i32_s', get(at)], 'f64'), typed(get(s), 'f64'),
+        ...(m.names.some(Boolean) ? [typed(groupsObject(m.names, i => group(s, i)), 'f64')] : []),
+      ]))])
+  }
+  // Any other value is put in as its text, its `$` patterns expanded (GetSubstitution, 22.1.3.19.1) from a table of the
+  // groups' (start, end) that each match fills.
+  const replaceByText = (m) => (str, search, repl) => {
+    const subst = replacementHasPatterns(repl), named = m.names.some(Boolean)
+    // A literal resolves `$<name>` to its group's number now; a string made at run time takes a table of the names.
+    const text = subst && Array.isArray(repl) && repl[0] === 'str' && named
+      ? ['str', repl[1].replace(/\$<([^>]*)>/g, (_, name) => { const k = m.names.indexOf(name); return k >= 1 ? '$' + k : '' })]
       : repl
     const namesIR = () => {
-      if (!subst || replNode !== repl || !groupNamesR.some(Boolean)) return ['i64.const', 0]
+      if (!subst || text !== repl || !named) return ['i64.const', 0]
       inc('__alloc_hdr', '__mkptr')
       const t = tempI32('rnm')
       return ['i64.reinterpret_f64', ['block', ['result', 'f64'],
-        ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', nGroupsR], ['i32.const', nGroupsR]]],
-        ...Array.from({ length: nGroupsR }, (_, k) => ['f64.store', ['i32.add', ['local.get', `$${t}`], ['i32.const', k * 8]],
-          groupNamesR[k + 1] ? asF64(emit(['str', groupNamesR[k + 1]])) : ['f64.const', `nan:${UNDEF_NAN}`]]),
-        mkPtrIR(PTR.ARRAY, 0, ['local.get', `$${t}`])]]
+        ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', m.groups], ['i32.const', m.groups]]],
+        ...Array.from({ length: m.groups }, (_, k) => ['f64.store', ['i32.add', get(t), ['i32.const', k * 8]],
+          m.names[k + 1] ? asF64(emit(['str', m.names[k + 1]])) : ['f64.const', `nan:${UNDEF_NAN}`]]),
+        mkPtrIR(PTR.ARRAY, 0, get(t))]]
     }
-    // (start, end) of groups 1..n after a match, from the matcher's globals
-    const groupTableWat = (tab) => nGroupsR === 0 ? '' : `(local.set ${tab} (call $__alloc (i32.const ${nGroupsR * 8})))
-      ${Array.from({ length: nGroupsR }, (_, k) => `(i32.store (i32.add (local.get ${tab}) (i32.const ${k * 8})) (global.get $__re_g${k + 1}_start))
-      (i32.store (i32.add (local.get ${tab}) (i32.const ${k * 8 + 4})) (global.get $__re_g${k + 1}_end))`).join('\n      ')}`
-    const groupTableIR = (tab) => nGroupsR === 0 ? [] : [['local.set', `$${tab}`, ['call', '$__alloc', ['i32.const', nGroupsR * 8]]],
-      ...Array.from({ length: nGroupsR }, (_, k) => [
-        ['i32.store', ['i32.add', ['local.get', `$${tab}`], ['i32.const', k * 8]], ['global.get', `$__re_g${k + 1}_start`]],
-        ['i32.store', ['i32.add', ['local.get', `$${tab}`], ['i32.const', k * 8 + 4]], ['global.get', `$__re_g${k + 1}_end`]]]).flat()]
     if (subst) { inc('__str_subst', '__alloc'); ctx.module.include('string') }
-    inc('__str_slice', '__str_concat', '__str_length')
-    // Regex + callback: walk matches in IR (a WAT helper can't call a closure).
-    // One unified loop covers /g (all matches) and non-/g (break after the first).
-    if (isFn) {
-      const global = flagsOf(search).includes('g')
-      inc('__str_to_buf', '__to_str', `__regex_${id}`)
-      const s = temp('rcs'), fnL = temp('rcf'), acc = temp('rca')
-      const off = tempI32('rco'), len = tempI32('rcl'), pos = tempI32('rcp')
-      const res = tempI32('rcr'), ms = tempI32('rcms'), me = tempI32('rcme'), pe = tempI32('rcpe')
-      const sI64 = () => ['i64.reinterpret_f64', ['local.get', `$${s}`]]
-      const accI64 = () => ['i64.reinterpret_f64', ['local.get', `$${acc}`]]
-      const slice = (a, b) => typed(['call', '$__str_slice', sI64(), a, b], 'f64')
-      const matchStr = slice(['local.get', `$${ms}`], ['local.get', `$${me}`])
-      // Capture groups + offset + string for the callback, read straight from
-      // the $__re_g* globals the matcher populated for THIS match (-1 → undefined).
-      const nGroups = ctx.runtime.regex.groups.get(id) || 0
-      const cbExtra = [
-        ...Array.from({ length: nGroups }, (_, k) => typed(['if', ['result', 'f64'],
-          ['i32.lt_s', ['global.get', `$__re_g${k + 1}_start`], ['i32.const', 0]],
-          ['then', ['f64.const', `nan:${UNDEF_NAN}`]],
-          ['else', ['call', '$__str_slice', sI64(), ['global.get', `$__re_g${k + 1}_start`], ['global.get', `$__re_g${k + 1}_end`]]]], 'f64')),
-        typed(['f64.convert_i32_s', ['local.get', `$${ms}`]], 'f64'),
-        typed(['local.get', `$${s}`], 'f64'),
-      ]
-      const step = [
-        ['local.set', `$${res}`, ['call', `$__regex_${id}`, ['local.get', `$${off}`], ['local.get', `$${len}`], ['local.get', `$${pos}`]]],
-        ['if', ['i32.lt_s', ['local.get', `$${res}`], ['i32.const', 0]],
-          ['then', ['local.set', `$${pos}`, nextIndex(sI64(), ['local.get', `$${pos}`], fullUnicode(flagsOf(search)))], ['br', '$next']]],
-        ['local.set', `$${ms}`, ['local.get', `$${pos}`]],
-        ['local.set', `$${me}`, ['local.get', `$${res}`]],
-        ['local.set', `$${acc}`, ['call', '$__str_concat', accI64(), asI64(slice(['local.get', `$${pe}`], ['local.get', `$${ms}`]))]],
-        ['local.set', `$${acc}`, ['call', '$__str_concat', accI64(), callbackRepl(fnL, matchStr, cbExtra)]],
-        ['local.set', `$${pe}`, ['local.get', `$${me}`]],
-        ...(global ? [] : [['br', '$done']]),
-        ['local.set', `$${pos}`, ['select', nextIndex(sI64(), ['local.get', `$${me}`], fullUnicode(flagsOf(search))), ['local.get', `$${me}`], ['i32.eq', ['local.get', `$${ms}`], ['local.get', `$${me}`]]]],
-        ['br', '$next'],
-      ]
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${s}`, asF64(emit(str))],
-        ['local.set', `$${fnL}`, asF64(emit(repl))],
-        ['local.set', `$${off}`, ['call', '$__str_to_buf', sI64()]],
-        ['local.set', `$${len}`, ['call', '$__str_length', sI64()]],
-        ['local.set', `$${pe}`, ['i32.const', 0]],
-        ['local.set', `$${pos}`, ['i32.const', 0]],
-        ['local.set', `$${acc}`, slice(['i32.const', 0], ['i32.const', 0])],
-        ['block', '$done', ['loop', '$next',
-          ['br_if', '$done', ['i32.gt_s', ['local.get', `$${pos}`], ['local.get', `$${len}`]]],
-          ...step]],
-        ['call', '$__str_concat', accI64(), asI64(slice(['local.get', `$${pe}`], ['local.get', `$${len}`]))]], 'f64')
+    inc('__str_slice', '__str_concat')
+    const name = `__regex_replace_${m.id}${subst ? '_subst' : ''}`, put = `__regex_piece_${m.id}`
+    // One match's text with the patterns of `$repl` expanded
+    if (subst && !ctx.core.stdlib[put]) ctx.core.stdlib[put] = `(func $${put} (param $str i64) (param $at i32) (param $end i32) (param $repl i64) (param $names i64) (result f64)
+      (local $t i32)
+      ${m.groups === 0 ? '' : `(local.set $t (call $__alloc (i32.const ${m.groups * 8})))`}
+      ${Array.from({ length: m.groups }, (_, k) => `(i32.store offset=${k * 8} (local.get $t) (global.get $__re_g${k + 1}_start)) (i32.store offset=${k * 8 + 4} (local.get $t) (global.get $__re_g${k + 1}_end))`).join('\n      ')}
+      (call $__str_subst (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (local.get $t) (i32.const ${m.groups}) (local.get $names)))`
+    if (subst) inc(put)
+    if (m.sticky && !m.global) {
+      const r = temp('rcr'), n = subst ? tempI64('rcn') : null
+      return replaceInline(m, str, search, [['local.set', `$${r}`, ['f64.reinterpret_i64', toStrI64(text, argIR(text))]], ...(n ? [['local.set', `$${n}`, namesIR()]] : [])],
+        (s, at, end) => subst ? ['i64.reinterpret_f64', ['call', `$${put}`, textOf(s), get(at), get(end), textOf(r), get(n)]] : textOf(r))
     }
-    // Global replace: walk every match, accumulating slice(prevEnd,matchStart)+repl.
-    // Empty seed via slice(str,0,0); zero-length matches advance by 1 (per split).
-    if (flagsOf(search).includes('g')) {
-      const replName = subst ? `__regex_replace_${id}_subst` : `__regex_replace_${id}`
-      if (!ctx.core.stdlib[replName]) {
-        inc('__str_to_buf')
-        ctx.core.stdlib[replName] = `(func $${replName} (param $str i64) (param $repl i64) (param $names i64) (result f64)
-          (local $off i32) (local $len i32) (local $pos i32) (local $result i32) (local $gtab i32)
-          (local $mstart i32) (local $mend i32) (local $prevEnd i32) (local $acc f64)
-          (local.set $off (call $__str_to_buf (local.get $str)))
-          (local.set $len (call $__str_length (local.get $str)))
-          (local.set $prevEnd (i32.const 0))
-          (local.set $pos (i32.const 0))
-          (local.set $acc (call $__str_slice (local.get $str) (i32.const 0) (i32.const 0)))
-          (block $done (loop $next
-            (br_if $done (i32.gt_s (local.get $pos) (local.get $len)))
-            (local.set $result (call $__regex_${id} (local.get $off) (local.get $len) (local.get $pos)))
-            (if (i32.lt_s (local.get $result) (i32.const 0))
-              (then (local.set $pos ${nextIndexWat('(local.get $pos)', fullUnicode(flagsOf(search)))}) (br $next)))
-            (local.set $mstart (local.get $pos))
-            (local.set $mend (local.get $result))
-            (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-              (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $prevEnd) (local.get $mstart)))))
-            ${subst ? `${groupTableWat('$gtab')}
-            (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-              (i64.reinterpret_f64 (call $__str_subst (local.get $str) (local.get $mstart) (local.get $mend) (local.get $repl) (local.get $gtab) (i32.const ${nGroupsR}) (local.get $names)))))`
-            : `(local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc)) (local.get $repl)))`}
-            (local.set $prevEnd (local.get $mend))
-            (local.set $pos (select ${nextIndexWat('(local.get $mend)', fullUnicode(flagsOf(search)))} (local.get $mend) (i32.eq (local.get $mstart) (local.get $mend))))
-            (br $next)))
-          (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
-            (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $prevEnd) (local.get $len)))))`
-        inc(replName)
-      }
-      return typed(['call', `$${replName}`, asI64(emit(str)), asI64(emit(replNode)), namesIR()], 'f64')
+    if (!ctx.core.stdlib[name]) {
+      const next = pos => `(call $__regex_next_${m.id} (local.get $off) (local.get $len) ${pos}) (local.set $end) (local.set $at)`
+      ctx.core.stdlib[name] = `(func $${name} (param $str i64) (param $repl i64)${subst ? ' (param $names i64)' : ''} (result f64)
+        (local $off i32) (local $len i32) (local $at i32) (local $end i32) (local $from i32) (local $acc f64)
+        (local.set $off (call $__str_to_buf (local.get $str)))
+        (local.set $len (call $__str_length (local.get $str)))
+        ${next('(i32.const 0)')}
+        (if (i32.lt_s (local.get $at) (i32.const 0)) (then (return (f64.reinterpret_i64 (local.get $str)))))
+        (local.set $acc (call $__str_slice (local.get $str) (i32.const 0) (i32.const 0)))
+        (loop $match
+          (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
+            (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $from) (local.get $at)))))
+          (local.set $acc (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
+            ${subst ? `(i64.reinterpret_f64 (call $${put} (local.get $str) (local.get $at) (local.get $end) (local.get $repl) (local.get $names)))` : '(local.get $repl)'}))
+          (local.set $from (local.get $end))
+          ${m.global ? `${next(`(select ${stepWat(m.unicode, '(local.get $end)')} (local.get $end) (i32.eq (local.get $at) (local.get $end)))`)}
+          (br_if $match (i32.ge_s (local.get $at) (i32.const 0)))` : ''})
+        (call $__str_concat (i64.reinterpret_f64 (local.get $acc))
+          (i64.reinterpret_f64 (call $__str_slice (local.get $str) (local.get $from) (local.get $len)))))`
+      inc(name)
     }
-    const s = temp('sr'), r = temp('srr'), ms = tempI32('srms'), me = tempI32('srme'), gtab = tempI32('srgt')
-    const replacement = subst
-      ? ['call', '$__str_subst', ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['local.get', `$${ms}`], ['local.get', `$${me}`],
-          ['i64.reinterpret_f64', ['local.get', `$${r}`]], nGroupsR ? ['local.get', `$${gtab}`] : ['i32.const', 0], ['i32.const', nGroupsR], namesIR()]
-      : ['local.get', `$${r}`]
-    return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, asF64(emit(str))],
-      ['local.set', `$${r}`, asF64(emit(replNode))],
-      ['local.set', `$${ms}`, ['local.set', `$${me}`,
-        ['call', `$__regex_search_${id}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]],
-      ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${ms}`], ['i32.const', 0]],
-        ['then', ['local.get', `$${s}`]],
-        ['else',
-          ...(subst ? groupTableIR(gtab) : []),
-          ['call', '$__str_concat',
-            ['i64.reinterpret_f64', ['call', '$__str_concat',
-              ['i64.reinterpret_f64', ['call', '$__str_slice', ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['i32.const', 0], ['local.get', `$${ms}`]]],
-              ['i64.reinterpret_f64', replacement]]],
-            ['i64.reinterpret_f64', ['call', '$__str_slice', ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['local.get', `$${me}`],
-              ['call', '$__str_length', ['i64.reinterpret_f64', ['local.get', `$${s}`]]]]]]]]], 'f64')
+    const value = typed(['call', `$${name}`, asI64(emit(str)), toStrI64(text, argIR(text)), ...(subst ? [namesIR()] : [])], 'f64')
+    return m.global ? rewound(search, value) : value
   }
 
-  // str.matchAll(/re/g) → array of match arrays (each like exec's result: full
-  // match at [0], capture groups after, named groups under `.groups`). JS yields
-  // a lazy iterator, but an array satisfies both `[...m]` and `for (const x of m)`.
-  // Two-pass over the same anchored matcher: count, then fill a sized array.
-  ctx.core.emit['.string:matchAll'] = (str, search) => {
+  // str.matchAll(/re/g) → array of match arrays, each exec's (its groups under `.groups` where the pattern names them).
+  // JS yields a lazy iterator, but an array satisfies both `[...m]` and `for (const x of m)`. The walk starts at the
+  // instance's cursor and leaves it (22.2.6.9: a copy of the pattern is walked).
+  const matchAll = (recvIR, search) => {
     const id = resolveRegex(search)
     if (id == null) err('matchAll: argument must be a literal /pattern/flags or a variable assigned one directly — jz resolves regexes at compile time')
-    // ES 22.1.3.14: matchAll throws TypeError without /g — flags are static here,
-    // so fail at compile instead of scanning once like /g anyway (silent-wrong).
+    // 22.1.3.14: matchAll throws a TypeError without /g; flags are static here, so it is refused at compile time.
     if (!flagsOf(search).includes('g')) err('matchAll requires the /g flag (TypeError in JS)')
-    const nGroups = ctx.runtime.regex.groups.get(id) || 0
-    const groupNames = ctx.runtime.regex.groupNames.get(id) || []
-    inc('__str_to_buf', '__str_length', '__alloc_hdr', '__mkptr', `__regex_${id}`)
-    const s = temp('mas'), outArr = tempI32('mao')
-    return matchAllImpl(asF64(emit(str)), id, nGroups, groupNames, s, outArr, fullUnicode(flagsOf(search)))
-  }
-  // Generic twin (unknown receiver): ES String.prototype.matchAll ToString-
-  // coerces its receiver, so route through the coercion into the same scan.
-  // Its presence also arms emit's runtime string-fork — with ONLY the
-  // `.string:` key, an untyped receiver (`let src = tbl[k]` narrowed by a
-  // typeof-continue guard the static types can't follow) fell through to the
-  // dyn-prop probe, yielded `undefined`, and for-of swallowed it SILENTLY —
-  // the self-compile global-snapshot sweep scanned nothing (byte-parity root #2,
-  // pinned in test/regex.js).
-  ctx.core.emit['.matchAll'] = (str, search) => {
-    const id = resolveRegex(search)
-    if (id == null) err('matchAll: argument must be a literal /pattern/flags or a variable assigned one directly — jz resolves regexes at compile time')
-    if (!flagsOf(search).includes('g')) err('matchAll requires the /g flag (TypeError in JS)')
-    const nGroups = ctx.runtime.regex.groups.get(id) || 0
-    const groupNames = ctx.runtime.regex.groupNames.get(id) || []
-    inc('__str_to_buf', '__str_length', '__alloc_hdr', '__mkptr', `__regex_${id}`)
-    const s = temp('mas'), outArr = tempI32('mao')
-    return matchAllImpl(typed(['f64.reinterpret_i64', toStrI64(null, asF64(emit(str)))], 'f64'), id, nGroups, groupNames, s, outArr, fullUnicode(flagsOf(search)))
-  }
-  function matchAllImpl(recvIR, id, nGroups, groupNames, s, outArr, unicode) {
-    const off = tempI32('maof'), len = tempI32('maln'), pos = tempI32('maps')
-    const res = tempI32('mars'), cnt = tempI32('macn'), wi = tempI32('mawi')
-    const ms = tempI32('mams'), me = tempI32('mame')
-    const sI64 = () => ['i64.reinterpret_f64', ['local.get', `$${s}`]]
-    // Anchored-matcher scan: __regex_${id}(off,len,pos) returns match-end (>=0) or
-    // -1; `body` runs per match with ms=pos, me=res; pos advances (+1 on a
-    // zero-length match to make progress). `posInit` resets the cursor per pass.
-    const scan = (body) => ['block', '$d', ['loop', '$n',
-      ['br_if', '$d', ['i32.gt_s', ['local.get', `$${pos}`], ['local.get', `$${len}`]]],
-      ['local.set', `$${res}`, ['call', `$__regex_${id}`, ['local.get', `$${off}`], ['local.get', `$${len}`], ['local.get', `$${pos}`]]],
-      ['if', ['i32.lt_s', ['local.get', `$${res}`], ['i32.const', 0]],
-        ['then', ['local.set', `$${pos}`, nextIndex(sI64(), ['local.get', `$${pos}`], unicode)], ['br', '$n']]],
-      ['local.set', `$${ms}`, ['local.get', `$${pos}`]],
-      ['local.set', `$${me}`, ['local.get', `$${res}`]],
-      ...body,
-      ['local.set', `$${pos}`, ['select', nextIndex(sI64(), ['local.get', `$${me}`], unicode), ['local.get', `$${me}`], ['i32.eq', ['local.get', `$${ms}`], ['local.get', `$${me}`]]]],
-      ['br', '$n']]]
-    // Re-running the matcher in the fill pass repopulates the $__re_g* capture
-    // globals just before buildMatchArr reads them — correct per-match captures.
-    const matchArr = buildMatchArr(s, ms, me, nGroups, groupNames)
+    inc('__alloc_hdr', '__list_put', '__mkptr')
+    const m = patternOf(search, id), s = temp('mas'), arr = tempI32('mao'), { recv, hold } = holdPattern(search)
     return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, recvIR],
-      ['local.set', `$${off}`, ['call', '$__str_to_buf', sI64()]],
-      ['local.set', `$${len}`, ['call', '$__str_length', sI64()]],
-      ['local.set', `$${cnt}`, ['i32.const', 0]],
-      ['local.set', `$${pos}`, ['i32.const', 0]],
-      scan([['local.set', `$${cnt}`, ['i32.add', ['local.get', `$${cnt}`], ['i32.const', 1]]]]),
-      // Canonical 16-byte header (__alloc_hdr: propsPtr@-16, len@-8, cap@-4),
-      // not a hand-rolled 8-byte alloc — __dyn_get_t_h's ARRAY branch always
-      // reads the propsPtr word at off-16 (FOURTH mechanism, .work/evidence.md
-      // §Region arena: a short header aliases whatever memory preceded the
-      // allocation, safe only while that memory is untouched/zero).
-      ['local.set', `$${outArr}`, ['call', '$__alloc_hdr', ['local.get', `$${cnt}`], ['local.get', `$${cnt}`]]],
-      ['local.set', `$${wi}`, ['i32.const', 0]],
-      ['local.set', `$${pos}`, ['i32.const', 0]],
-      scan([
-        ['f64.store', ['i32.add', ['local.get', `$${outArr}`], ['i32.shl', ['local.get', `$${wi}`], ['i32.const', 3]]], matchArr],
-        ['local.set', `$${wi}`, ['i32.add', ['local.get', `$${wi}`], ['i32.const', 1]]],
-      ]),
-      mkPtrIR(PTR.ARRAY, 0, ['local.get', `$${outArr}`])], 'f64')
+      ['local.set', `$${s}`, recvIR()], ...hold,
+      ['local.set', `$${arr}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', 8]]],
+      ...eachMatch(m, s, lastIndexRead(recv), (at, end) => [
+        ['local.set', `$${arr}`, ['call', '$__list_put', get(arr), buildMatchArr(s, at, end, m.groups, m.names)]]]),
+      mkPtrIR(PTR.ARRAY, 0, get(arr))], 'f64')
   }
+  ctx.core.emit['.string:matchAll'] = (str, search) => matchAll(() => asF64(emit(str)), search)
+  // Generic twin (unknown receiver): the method converts its receiver with ToString, so route through the coercion into
+  // the same walk. Its presence also arms emit's runtime string-fork: with only the `.string:` key, a receiver of no
+  // proven kind (`let src = tbl[k]` narrowed by a typeof-continue guard the static types can't follow) fell through to
+  // the dyn-prop probe, yielded `undefined`, and for-of swallowed it silently: the self-compile global-snapshot sweep
+  // scanned nothing (byte-parity root #2, pinned in test/regex.js).
+  ctx.core.emit['.matchAll'] = (str, search) => matchAll(() => typed(['f64.reinterpret_i64', toStrI64(null, asF64(emit(str)))], 'f64'), search)
 
-  // str.split(/re/) → array of substrings
+  // One more element of an array that a walk of a pattern's matches fills, whose header holds how many it has: the
+  // array, moved where it was full. Nothing else names it until the walk is over, so the old block needs no forwarding.
+  ctx.core.stdlib.__list_put = `(func $__list_put (param $arr i32) (param $v f64) (result i32)
+    (local $n i32) (local $cap i32) (local $more i32)
+    (local.set $n (i32.load (i32.sub (local.get $arr) (i32.const 8))))
+    (local.set $cap (i32.load (i32.sub (local.get $arr) (i32.const 4))))
+    (if (i32.ge_u (local.get $n) (local.get $cap)) (then
+      (local.set $cap (i32.shl (local.get $cap) (i32.const 1)))
+      (call $__dense_check (local.get $cap))
+      (local.set $more (call $__alloc_hdr (local.get $n) (local.get $cap)))
+      (memory.copy (local.get $more) (local.get $arr) (i32.shl (local.get $n) (i32.const 3)))
+      (local.set $arr (local.get $more))))
+    (f64.store (i32.add (local.get $arr) (i32.shl (local.get $n) (i32.const 3))) (local.get $v))
+    (i32.store (i32.sub (local.get $arr) (i32.const 8)) (i32.add (local.get $n) (i32.const 1)))
+    (local.get $arr))`
+
+  // str.split(/re/, limit) (22.2.6.14): the text between the matches, each match's captures between them, `limit` in all.
   ctx.core.emit['.string:split'] = (str, sep, limit) => {
     const id = patternId(sep, 'split')
     if (id == null) return ctx.core.emit['.split'](str, sep, limit)
-
-    // Generate a split-by-regex WAT function for this regex
     const splitName = `__regex_split_${id}`
     if (!ctx.core.stdlib[splitName]) {
-      inc('__str_to_buf', '__str_slice', '__alloc_hdr', '__dense_check')
-      ctx.core.stdlib[splitName] = `(func $${splitName} (param $str i64) (result f64)
-        (local $off i32) (local $len i32) (local $pos i32) (local $result i32)
-        (local $mstart i32) (local $mend i32) (local $prevEnd i32)
-        (local $arrOff i32) (local $count i32) (local $cap i32)
-        (local $newArr i32)
+      inc('__str_to_buf', '__str_slice', '__alloc_hdr', '__dense_check', '__list_put')
+      const next = (index) => stepWat(fullUnicode(flagsOf(sep)), index)
+      const put = (value) => `(local.set $arr (call $__list_put (local.get $arr) ${value}))
+          (br_if $full (i32.ge_u (i32.load (i32.sub (local.get $arr) (i32.const 8))) (local.get $limit)))`
+      const captures = []
+      for (let i = 1; i <= ctx.runtime.regex.groups.get(id); i++) captures.push(put(`(if (result f64) (i32.lt_s (global.get $__re_g${i}_start) (i32.const 0))
+            (then (f64.const nan:${UNDEF_NAN}))
+            (else (call $__str_slice (local.get $str) (global.get $__re_g${i}_start) (global.get $__re_g${i}_end))))`))
+      ctx.core.stdlib[splitName] = `(func $${splitName} (param $str i64) (param $limit i32) (result f64)
+        (local $off i32) (local $len i32) (local $pos i32) (local $end i32) (local $from i32) (local $arr i32)
         (local.set $off (call $__str_to_buf (local.get $str)))
         (local.set $len (call $__str_length (local.get $str)))
-        ;; Alloc result array via the canonical header allocator (NOT a
-        ;; hand-rolled (i32.const 8)+cap*8 alloc) — __dyn_get_t_h's ARRAY
-        ;; branch unconditionally reads the propsPtr word at off-16 for
-        ;; every ARRAY receiver (module/collection.js); a short header
-        ;; leaves it aliasing whatever memory preceded the allocation,
-        ;; silently correct only on virgin (zeroed) linear memory, wrong
-        ;; once region-arena compaction reuses address ranges (FOURTH
-        ;; mechanism, .work/evidence.md §Region arena). $arrOff is now the
-        ;; DATA pointer __alloc_hdr returns (already past the 16-byte
-        ;; header), so every store site below drops the old scheme's extra
-        ;; +8 offset. $len passed as 0 (nothing written yet); the real
-        ;; length is patched into the header's len slot once $count is
-        ;; final, mirroring matchAllImpl's two-pass sibling above.
-        (local.set $cap (i32.const 8))
-        (local.set $arrOff (call $__alloc_hdr (i32.const 0) (local.get $cap)))
-        (local.set $prevEnd (i32.const 0))
-        (local.set $count (i32.const 0))
-        (local.set $pos (i32.const 0))
+        (local.set $arr (call $__alloc_hdr (i32.const 0) (i32.const 8)))
+        (block $full
+        (br_if $full (i32.eqz (local.get $limit)))
+        ;; the empty text a match covers is no piece
         (if (i32.eqz (local.get $len))
-          (then (if (i32.eqz (call $__regex_${id} (local.get $off) (local.get $len) (i32.const 0)))
-            (then (return (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $arrOff)))))))
+          (then (br_if $full (i32.eqz (call $__regex_${id} (local.get $off) (local.get $len) (i32.const 0))))))
         (block $done (loop $next
           (br_if $done (i32.ge_s (local.get $pos) (local.get $len)))
-          (local.set $result (call $__regex_${id} (local.get $off) (local.get $len) (local.get $pos)))
-          (if (i32.lt_s (local.get $result) (i32.const 0))
-            (then
-              ;; No match at this position — advance and try next
-              (local.set $pos ${nextIndexWat('(local.get $pos)', fullUnicode(flagsOf(sep)))})
-              (br $next)))
-          ;; Empty matches at the previous boundary produce no segment.
-          (if (i32.eq (local.get $result) (local.get $prevEnd))
-            (then
-              (local.set $pos ${nextIndexWat('(local.get $pos)', fullUnicode(flagsOf(sep)))})
-              (br $next)))
-          ;; Found match at $pos..$result — slice prevEnd..pos into array
-          (local.set $mstart (local.get $pos))
-          (local.set $mend (local.get $result))
-          ;; Grow array if at capacity: fresh __alloc_hdr buffer + a plain
-          ;; data copy. This array is purely function-local until the final
-          ;; mkptr below — no other pointer can alias it mid-construction,
-          ;; so (unlike __arr_grow) there is no forwarding header or
-          ;; dyn-props sidecar to preserve across the copy.
-          (if (i32.ge_u (local.get $count) (local.get $cap))
-            (then
-              (local.set $cap (i32.shl (local.get $cap) (i32.const 1)))
-              (call $__dense_check (local.get $cap))
-              (local.set $newArr (call $__alloc_hdr (local.get $count) (local.get $cap)))
-              (memory.copy (local.get $newArr) (local.get $arrOff) (i32.shl (local.get $count) (i32.const 3)))
-              (local.set $arrOff (local.get $newArr))))
-          (f64.store (i32.add (local.get $arrOff) (i32.shl (local.get $count) (i32.const 3)))
-            (call $__str_slice (local.get $str) (local.get $prevEnd) (local.get $mstart)))
-          (local.set $count (i32.add (local.get $count) (i32.const 1)))
-          (local.set $prevEnd (local.get $mend))
-          ;; Advance past match (at least 1 to avoid infinite loop on zero-length match)
-          (local.set $pos (select ${nextIndexWat('(local.get $mend)', fullUnicode(flagsOf(sep)))} (local.get $mend) (i32.eq (local.get $mstart) (local.get $mend))))
+          (local.set $end (call $__regex_${id} (local.get $off) (local.get $len) (local.get $pos)))
+          ;; no match here, or one of nothing where the last ended
+          (if (i32.or (i32.lt_s (local.get $end) (i32.const 0)) (i32.eq (local.get $end) (local.get $from)))
+            (then (local.set $pos ${next('(local.get $pos)')}) (br $next)))
+          ${put('(call $__str_slice (local.get $str) (local.get $from) (local.get $pos))')}
+          ${captures.join('\n          ')}
+          (local.set $from (local.get $end))
+          (local.set $pos (select ${next('(local.get $end)')} (local.get $end) (i32.eq (local.get $pos) (local.get $end))))
           (br $next)))
-        ;; Final segment: prevEnd..len — grow if needed
-        (if (i32.ge_u (local.get $count) (local.get $cap))
-          (then
-            (local.set $cap (i32.shl (local.get $cap) (i32.const 1)))
-            (call $__dense_check (local.get $cap))
-            (local.set $newArr (call $__alloc_hdr (local.get $count) (local.get $cap)))
-            (memory.copy (local.get $newArr) (local.get $arrOff) (i32.shl (local.get $count) (i32.const 3)))
-            (local.set $arrOff (local.get $newArr))))
-        (f64.store (i32.add (local.get $arrOff) (i32.shl (local.get $count) (i32.const 3)))
-          (call $__str_slice (local.get $str) (local.get $prevEnd) (local.get $len)))
-        (local.set $count (i32.add (local.get $count) (i32.const 1)))
-        ;; Patch final length into the header (cap is already correct from
-        ;; the last __alloc_hdr call above; propsPtr was zeroed by
-        ;; __alloc_hdr and never touched since — a fresh internal array).
-        (i32.store (i32.sub (local.get $arrOff) (i32.const 8)) (local.get $count))
-        (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $arrOff)))`
+        ${put('(call $__str_slice (local.get $str) (local.get $from) (local.get $len))')})
+        (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $arr)))`
       inc(splitName)
     }
-
-    return typed(['call', `$${splitName}`, asI64(emit(str))], 'f64')
+    // ToUint32 of the limit; a string has no more pieces than INT32_MAX, and none given is no limit
+    const all = ['i32.const', 0x7fffffff]
+    if (limit === undefined) return typed(['call', `$${splitName}`, asI64(emit(str)), all], 'f64')
+    const s = temp('sps'), l = temp('spl'), n = tempI32('spn'), lv = typed(['local.get', `$${l}`], 'f64')
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${s}`, asF64(emit(str))], ['local.set', `$${l}`, storedValue(limit)],
+      ['local.set', `$${n}`, ['if', ['result', 'i32'], ['i64.eq', asI64(lv), ['i64.const', UNDEF_NAN]], ['then', all], ['else', toInt32(toNumF64(limit, lv))]]],
+      ['call', `$${splitName}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['select', all, ['local.get', `$${n}`], ['i32.lt_s', ['local.get', `$${n}`], ['i32.const', 0]]]]], 'f64')
   }
 }

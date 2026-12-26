@@ -23,11 +23,12 @@
 
 import print from 'watr/print'
 import { T } from '../src/ast.js'
-import { typed, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, MAX_CLOSURE_ARITY, numberNanIR } from '../src/ir.js'
+import { typed, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, numberNanIR, ptrTypeEq } from '../src/ir.js'
 import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
 import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
 import { VAL } from '../src/reps.js'
+import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
 import { ctx, inc, PTR, LAYOUT, err, declGlobal } from '../src/ctx.js'
 import { dataAlign, dataPush, dataLen, dataRecord, strPoolPush } from '../src/static-data.js'
 import { ssoBitI64Hex, sliceBitI64Hex, hcacheBitI64Hex, ptrNanHex, encodePtrHi, STR_INTERN_BIT, STR_HCACHE_BIT, STR_CAP_BIT, i64Hex } from '../layout.js'
@@ -85,6 +86,21 @@ export const ssoEncode = (str) => {
 export const ssoAux = (len) => LAYOUT.SSO_BIT | (len << SSO_LEN_SHIFT)
 /** Whether a `.replace` replacement may carry `$` patterns: anything but a `$`-free string literal. */
 export const replacementHasPatterns = (repl) => !(Array.isArray(repl) && repl[0] === 'str' && typeof repl[1] === 'string' && !repl[1].includes('$'))
+/** `str.replace(search, repl)`, all three nodes: `call` emits it where `repl` is a function, `text` where it is none.
+ *  One the kinds do not tell is held, after the other two, and tested when it runs. */
+export const replaceWith = (str, search, repl, call, text) => {
+  const k = repl === undefined ? K.NONE : ctx.summary?.at(ctx.func.current)?.kindOfExpr(repl)
+  if (repl === undefined || !ctx.closure?.call || k != null && !hasTag(k, K.CLOSURE)) return text(str, search, repl ?? [, undefined])
+  if (k != null && tagOf(core(k)) === K.CLOSURE && !isNullable(k)) return call(str, search, repl)
+  const s = temp('rws'), q = Array.isArray(search) && search[0] === '//' ? null : temp('rwq'), r = temp('rwr')
+  return typed(['block', ['result', 'f64'],
+    ['local.set', `$${s}`, asF64(emit(str))],
+    ...(q ? [['local.set', `$${q}`, storedValue(search ?? [, undefined])]] : []),
+    ['local.set', `$${r}`, storedValue(repl)],
+    ['if', ['result', 'f64'], ptrTypeEq(typed(['local.get', `$${r}`], 'f64'), PTR.CLOSURE),
+      ['then', asF64(call(s, q ?? search, r))],
+      ['else', asF64(text(s, q ?? search, r))]]], 'f64')
+}
 // WAT: char i (i32 expr) of SSO ptr (i64 expr) — 7-bit at payload bit i*7.
 const ssoCharWat = (ptr, i) => `(i32.wrap_i64 (i64.and (i64.shr_u ${ptr} (i64.mul (i64.extend_i32_u ${i}) (i64.const 7))) (i64.const 0x7f)))`
 // WAT: length (i32) of SSO ptr (i64 expr) — payload bits 42-44.
@@ -2126,56 +2142,51 @@ export default (ctx) => {
           ['else', ['call', '$__str_split', asI64(sv), ['i64.reinterpret_f64', ['local.get', `$${r}`]], ['local.get', `$${n}`]]]]]]], 'f64')
   })
 
-  // replace(search, replacement). When `replacement` is a function, replace the
-  // FIRST occurrence of the (string) search with ToString(fn(match, offset, string))
-  // — per spec a string search matches once.
-  // (A regex search routes to `.string:replace` in the regex module, which also
-  // handles the /g loop.) Without a closure runtime we can't invoke the callback,
-  // so fall back to a clear error rather than silent data loss.
-  bind('.replace', (str, search, repl) => {
-    if (valTypeOf(repl) === VAL.CLOSURE) {
-      if (!ctx.closure?.call) err('.replace(search, fn): no closure runtime available for the callback form')
-      inc('__str_indexof', '__str_slice', '__str_concat', '__str_length', '__to_str')
-      const s = temp('rps'), q = temp('rpq'), fnL = temp('rpf')
-      const idx = tempI32('rpi'), mlen = tempI32('rpm')
-      const sI64 = () => ['i64.reinterpret_f64', ['local.get', `$${s}`]]
-      const match = typed(['call', '$__str_slice', sI64(), ['local.get', `$${idx}`],
-        ['i32.add', ['local.get', `$${idx}`], ['local.get', `$${mlen}`]]], 'f64')
-      // ES 22.1.3.19: the callback receives (match, offset, string) — clamped to
-      // the uniform closure width (width ≥ every declared param list, so a
-      // dropped arg is one no callee could name).
-      const repIR = ['call', '$__to_str', asI64(ctx.closure.call(typed(['local.get', `$${fnL}`], 'f64'), [match,
-        typed(['f64.convert_i32_s', ['local.get', `$${idx}`]], 'f64'),
-        typed(['local.get', `$${s}`], 'f64')].slice(0, ctx.closure.width ?? MAX_CLOSURE_ARITY)))]
-      const head = typed(['call', '$__str_slice', sI64(), ['i32.const', 0], ['local.get', `$${idx}`]], 'f64')
-      const tail = typed(['call', '$__str_slice', sI64(),
-        ['i32.add', ['local.get', `$${idx}`], ['local.get', `$${mlen}`]],
-        ['call', '$__str_length', sI64()]], 'f64')
-      return typed(['block', ['result', 'f64'],
-        ['local.set', `$${s}`, asF64(emit(str))],
-        ['local.set', `$${q}`, ['f64.reinterpret_i64', searchArg(search)]],
-        ['local.set', `$${fnL}`, asF64(emit(repl))],
-        ['local.set', `$${mlen}`, ['call', '$__str_length', ['i64.reinterpret_f64', ['local.get', `$${q}`]]]],
-        ['local.set', `$${idx}`, ['call', '$__str_indexof', sI64(), ['i64.reinterpret_f64', ['local.get', `$${q}`]], ['i32.const', 0]]],
-        ['if', ['result', 'f64'], ['i32.lt_s', ['local.get', `$${idx}`], ['i32.const', 0]],
-          ['then', ['local.get', `$${s}`]],
-          ['else', typed(['call', '$__str_concat',
-            asI64(typed(['call', '$__str_concat', asI64(head), repIR], 'f64')),
-            asI64(tail)], 'f64')]]], 'f64')
-    }
-    // A replacement that is not a `$`-free literal may carry GetSubstitution
-    // patterns: the pattern-aware kernel expands them per occurrence.
-    const kernel = replacementHasPatterns(repl) ? '__str_replace_subst' : '__str_replace'
-    inc(kernel)
-    // search/repl ToString'd at the call site (searchArg) — __str_replace's __str_indexof
-    // no longer coerces internally, so a non-string search must be stringified here.
-    return typed(['call', `$${kernel}`, asI64(emit(str)), searchArg(search), searchArg(repl)], 'f64')
-  })
-  bind('.replaceAll', (str, search, repl) => {
-    const kernel = replacementHasPatterns(repl) ? '__str_replaceall_subst' : '__str_replaceall'
+  // replace(search, replacement) and replaceAll, `search` a text (a pattern's go to the regex module). A function is
+  // called for each match with the match, its offset and the string (ES 22.1.3.19, 22.1.3.20).
+  const replaceCall = (all) => (str, search, fn) => {
+    inc('__str_indexof', '__str_slice', '__str_concat', '__str_length', '__to_str')
+    const s = temp('rps'), q = temp('rpq'), f = temp('rpf'), acc = temp('rpa')
+    const at = tempI32('rpi'), size = tempI32('rpm'), from = tempI32('rpe'), next = tempI32('rpn')
+    const get = n => typed(['local.get', `$${n}`], 'f64'), int = n => ['local.get', `$${n}`]
+    const slice = (a, b) => typed(['call', '$__str_slice', asI64(get(s)), a, b], 'f64')
+    const add = v => ['local.set', `$${acc}`, ['call', '$__str_concat', asI64(get(acc)), v]]
+    const find = pos => ['local.tee', `$${at}`, ['call', '$__str_indexof', asI64(get(s)), asI64(get(q)), pos]]
+    const missed = pos => ['i32.lt_s', find(pos), ['i32.const', 0]]
+    const put = [
+      add(asI64(slice(int(from), int(at)))),
+      add(['call', '$__to_str', asI64(ctx.closure.hand(get(f), [slice(int(at), ['i32.add', int(at), int(size)]),
+        typed(['f64.convert_i32_s', int(at)], 'f64'), get(s)]))]),
+      ['local.set', `$${from}`, ['i32.add', int(at), int(size)]],
+    ]
+    const rest = add(asI64(slice(int(from), ['call', '$__str_length', asI64(get(s))])))
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${s}`, asF64(emit(str))],
+      ['local.set', `$${q}`, ['f64.reinterpret_i64', searchArg(search)]],
+      ['local.set', `$${f}`, storedValue(fn)],
+      ['local.set', `$${size}`, ['call', '$__str_length', asI64(get(q))]],
+      ['local.set', `$${from}`, ['i32.const', 0]],
+      ['if', ['result', 'f64'], missed(['i32.const', 0]),
+        ['then', get(s)],
+        ['else',
+          ['local.set', `$${acc}`, slice(['i32.const', 0], ['i32.const', 0])],
+          ...(!all ? put : [['block', '$done', ['loop', '$next', ...put,
+            // the next search starts a unit past an empty match, and none starts past the end
+            ['local.set', `$${next}`, ['i32.add', int(at), ['select', int(size), ['i32.const', 1], int(size)]]],
+            ['br_if', '$done', ['i32.gt_s', int(next), ['call', '$__str_length', asI64(get(s))]]],
+            ['br_if', '$next', ['i32.eqz', missed(int(next))]]]]]),
+          rest, get(acc)]]], 'f64')
+  }
+  // A replacement that is not a `$`-free literal may carry GetSubstitution
+  // patterns: the pattern-aware kernel expands them per occurrence. The search
+  // and the replacement are strings here (__str_indexof converts neither).
+  const replaceText = (plain, patterns) => (str, search, repl) => {
+    const kernel = replacementHasPatterns(repl) ? patterns : plain
     inc(kernel)
     return typed(['call', `$${kernel}`, asI64(emit(str)), searchArg(search), searchArg(repl)], 'f64')
-  })
+  }
+  bind('.replace', (str, search, repl) => replaceWith(str, search, repl, replaceCall(false), replaceText('__str_replace', '__str_replace_subst')))
+  bind('.replaceAll', (str, search, repl) => replaceWith(str, search, repl, replaceCall(true), replaceText('__str_replaceall', '__str_replaceall_subst')))
 
   const caseMethod = (lo, hi, delta) => (str) => {
     inc('__str_case')

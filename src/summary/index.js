@@ -61,7 +61,7 @@
 import { SPAN_BINARY, spanBinary } from './span.js'
 import { NR_NONE, nrPoint, nrInts, nrReals, nrValue, nrJoin, nrEqual, nrBinary, nrUnary, nrMath, nrReal, nrHull } from './num-range.js'
 import { powRuntime } from '../prepare/math-kernel.js'
-import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread } from '../ast.js'
+import { MUTATE_OPS, EXACT_MATH, extractParams, isBrand, returnExprs, isBlockBody, lazyWrite, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, TYPEOF, isNumberGuard, typeofPredicate, canonicalKeyOrder, schemaKey, isArrayIndexKey, layoutView, ENUM_DATA, isTdzDecl, spreadExclusions, some, onEveryPath, REFS_THROUGH_ARROWS, STATIC_BASE, T as SEP, nodeEqual, hasOwnContinue, isSpread, siteArgs, regexGroups } from '../ast.js'
 import { encodeTypedElemAux, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, ctorFromElemAux, intElemSpan, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, PTR } from '../../layout.js'
 import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 import { PROMISE_KEYS } from '../std/async.js'
@@ -191,7 +191,7 @@ const BUILTIN_RECEIVERS = new Set([K.STRING, K.NUMBER, K.BOOL, K.BIGINT, K.TYPED
 // The operators besides `=` and `,` whose value is one of two operands' (a choice's two arms).
 const OPERAND_VALUE = new Set(['||', '&&', '??', '?:'])
 
-function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, byCalls = true }) {
+function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = () => undefined, classes, accessors = null, hidden = null, exported, imports, hostGlobals = [], moduleGlobals = new Map(), constString = () => null, constStrings = () => null, onLose = null, onOpen = null, discover = false, liftedProp = () => null, guardedClone = () => null, isConst = () => true, hasMethod = () => false, conversions = true, patternGroups = false, byCalls = true }) {
   // Numeric entry contracts restart the kind solve. Report its final losses,
   // not the discarded unknown-parameter solve's intermediate escapes, and the
   // arrays its final lengths open.
@@ -2445,6 +2445,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     for (let i = s; i < n; i++) k = merge(k, ks[base + i])
     return k
   }
+  /** Whether `split` over `sep`, of kind `k`, may put undefined among its strings: a group of the pattern that took no part. */
+  const splitsAtGroups = (sep, k) => Array.isArray(sep) && sep[0] === '//' ? regexGroups(sep[1]) > 0 : patternGroups && hasTag(k, K.REGEX)
   const escapeArgValues = (base, n) => { for (let i = 0; i < n; i++) escape(ks[base + i]) }
   const escapeArgs = (base, n) => losingAs('passed to a call the summary cannot see through', escapeArgValues, base, n)
   // A typed-guard clone (narrow/specialize.js) runs where a call's guarded
@@ -3937,7 +3939,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       if (STRING_METHODS.has(name)) return STRING
       if (STRING_NUMBER_METHODS.has(name)) return NUMBER
       if (STRING_BOOL_METHODS.has(name)) return BOOL
-      if (name === 'split' && node) { const out = arrayOf(node, K.NONE); raiseElem(out, STRING); return out }
+      if (name === 'split' && node) { const out = arrayOf(node, K.NONE); raiseElem(out, splitsAtGroups(siteArgs(node)[0], n > 0 ? ks[base] : K.NONE) ? join(STRING, NULLISH) : STRING); return out }
     }
     if (t === K.BUFFER && name === 'slice') return kind(K.BUFFER)
     if (t === K.ARRAY) {

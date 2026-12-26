@@ -1071,3 +1071,16 @@ export function layoutView(names, accessors, hidden) {
   })
   return canonicalKeyOrder([...byKey.keys()]).map(k => byKey.get(k))
 }
+
+/** How many groups a pattern captures: `(` and `(?<name>`, not in a class and not escaped. */
+export const regexGroups = (pattern) => {
+  let n = 0, within = false
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]
+    if (c === '\\') i++
+    else if (within) within = c !== ']'
+    else if (c === '[') within = true
+    else if (c === '(' && (pattern[i + 1] !== '?' || pattern[i + 2] === '<' && pattern[i + 3] !== '=' && pattern[i + 3] !== '!')) n++
+  }
+  return n
+}

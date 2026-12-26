@@ -86,6 +86,7 @@ const TESTS = [
   'async',
   'async-factory',
   'regex',
+  'regex-match',
   'simd',
   'cli',
   'options',

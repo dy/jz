@@ -8,6 +8,14 @@
 - `Array.from(xs, fn)` and `X.from(xs, fn)` where `fn` is undefined at run time copy the elements; they threw.
 - A BigInt read off a typed array by a function spliced into its caller keeps its value: `String(top(xs))` could print its bits as a Number.
 - A call of a function that only throws, through another that calls it, is not copied into its callers at the speed tier.
+- A regex gives back what a repeated group, an alternative or a lookaround took, however deep: `/^(\d+,)*\d+$/.test('1,22,3')` and `/^(?:a|ab)*c$/.test('abc')` were false. A part with one way to match keeps no list of choices.
+- `s.replace(p, fn)` calls `fn` wherever it is held: a top-level function by its name wrote an empty string. It is handed every argument, the object of named groups included, and a replacement that is no string is put in as its text.
+- `replaceAll` takes a pattern, and a function.
+- `split` by a pattern hands on its captures and stops at the limit.
+- `match`, `matchAll`, `replace` and `replaceAll` read and move a pattern's `lastIndex` as its `g` and `y` ask.
+- `[\W]`, `[\b]`, `\cJ`, octal escapes, a lone brace and case-blind letters past ASCII (`/é/i`) mean what they do in JS, and what a pattern may not hold (`{`, `\-` under `u`) is an early error.
+- `if (a) b = { x: 1 }; else …` compiles, and a pattern that begins with `#`.
+- The names of a program are counted once, not once a function: a 1 MB bundle passes the front end in 3.5 s where it took 25.
 - The installed `jz` command runs from one file, on the code V8 made of it in earlier runs: a one-line program compiles in 0.1 s where 1.0.4 takes 0.26, the 65 lines of `bench/sort` in 0.36 where it takes 0.52 (Apple M4, Node 25, load included). The code lies in Node's compile cache directory, 8 to 12 MB; `NODE_DISABLE_COMPILE_CACHE=1` keeps none.
 - A fraction or NaN past a guard (`if (j >= 0 && j < n) a[j]`, `if (j < 0 || j >= n) return`) names no element: over a plain array the read took the word ahead of the elements.
 - A key that is a sum (`a[x + 1]`) is tested as the sum: rounding makes one whole where `x` is a fraction, and the element was missed.

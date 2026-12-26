@@ -10,7 +10,7 @@
  * @module fn
  */
 
-import { typed, asF64, asI64, mkPtrIR, temp, tempI32, MAX_CLOSURE_ARITY, UNDEF_NAN, ptrTypeEq, throwTypeErrorIR } from '../src/ir.js'
+import { typed, asF64, asI64, mkPtrIR, allocPtr, temp, tempI32, MAX_CLOSURE_ARITY, UNDEF_NAN, ptrTypeEq, throwTypeErrorIR } from '../src/ir.js'
 import { emit, storedValue, storedValuePlanned, deps } from '../src/bridge.js'
 import { constNumExpr } from '../src/static.js'
 import { isReassigned } from '../src/ast.js'
@@ -448,6 +448,15 @@ export default (ctx) => {
     if (k == null || tagOf(k) !== K.CLOSURE || paramOf(k) === UNKNOWN) return null
     const members = ctx.summary?.closureMembers?.(paramOf(k))
     return members?.length && members.every(m => typeof m === 'number') ? members : null
+  }
+  /** A call by a builtin, which hands on every argument it has, `args` in their slot form: past the slots a list
+   *  carries them, for a callee that counts them (a rest parameter, `arguments`). */
+  ctx.closure.hand = (closureExpr, args) => {
+    const W = ctx.closure.width ?? MAX_CLOSURE_ARITY
+    if (args.length <= W || !ctx.closure.rest) return ctx.closure.call(closureExpr, args.slice(0, W))
+    const list = allocPtr({ type: PTR.ARRAY, len: args.length, tag: 'hand' })
+    return ctx.closure.call(closureExpr, [typed(['block', ['result', 'f64'], list.init,
+      ...args.map((a, i) => ['f64.store', ['i32.add', ['local.get', `$${list.local}`], ['i32.const', i * 8]], a]), list.ptr], 'f64')], true)
   }
   ctx.closure.call = (closureExpr, args, prebuiltArray, check = false, thisArg = null, targets = null) => {
     const t = temp('clos'), recv = typed(['local.get', `$${t}`], 'f64')

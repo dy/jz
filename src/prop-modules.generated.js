@@ -98,7 +98,7 @@ export const DERIVED_PROP_MODULES = Object.assign(Object.create(null), {
   "reduceRight": ["array", "typedarray"],
   "repeat": ["string"],
   "replace": ["regex", "string"],
-  "replaceAll": ["string"],
+  "replaceAll": ["regex", "string"],
   "resizable": ["typedarray"],
   "resize": ["typedarray"],
   "reverse": ["array", "typedarray"],

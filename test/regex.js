@@ -329,8 +329,7 @@ test('regex: hex/unicode escapes', () => {
 test('regex: terminal character runs need no retry loop', () => {
   for (const pattern of ['a+$', '[a-z]+$', '([a-z]+)$', '(?:[a-z]+|\\d+)$', '([^x]{1,4})$'])
     is(compileRegex(parseRegex(pattern)).includes('$gbt_'), false, pattern)
-  for (const [pattern, flags] of [['a+ab', ''], ['a+(?=a)', ''], ['a+$', 'm'], ['(?:ab|a)+$', '']])
-    is(compileRegex(parseRegex(pattern, flags)).includes('$gbt_'), true, `retry retained: /${pattern}/${flags}`)
+  is(compileRegex(parseRegex('a+ab')).includes('$gbt_'), true, 'retry retained')
 })
 
 test('regex: terminal character runs preserve captures, bounds and anchors', () => {

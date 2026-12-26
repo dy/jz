@@ -724,6 +724,7 @@ export function reset(proto, globals, bridge) {
     receiver: false,      // methods observe their call receiver through the trailing closure-ABI slot.
     spread: null,         // the program holds a spread call, so a closure's argc may exceed the width
                           // (plan/scope sets; a rest slot view reads the spill past the inline slots). null ⇒ true.
+    rest: false,          // a function the program holds as a value takes a rest parameter (plan/scope sets).
     owner: null,          // Map<closureBodyName, enclosing function name> — the wasm name section only.
     summaryId: null,      // Map<closureBodyName, summary closure id | undefined>: link's targets of a resolved call.
     emitting: null,       // the closure body being emitted (closure-emit.js): the owner of closures minted inside it
@@ -891,6 +892,9 @@ export function reset(proto, globals, bridge) {
     resizable: false,       // A `new ArrayBuffer(n, options)` whose options may name maxByteLength
                             // (prepare's 'new' handler): views then bound themselves by their
                             // buffer (module/typedarray.js `$__view_bytes`).
+    regexGroups: 0,         // The most groups a pattern captures (prepare's '//' handler): a `split` over one that
+                            // captures may answer an array with undefined among its strings, and a `replace`
+                            // hands its function each group.
     viewClass: false,       // A class over a typed array (jzify/classes.js): each view's descriptor
                             // names its class, or none (layout.js VIEW_CLASS_SHIFT).
 

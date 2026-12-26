@@ -1367,7 +1367,7 @@ export const dropUnreachedStores = (ast, programFacts) => {
 
 export const resolveClosureWidth = (programFacts) => {
   if (!ctx.closure.make) return
-  const { hasSpread, hasRest, maxCall, maxDef, maxRestSlots } = programFacts
+  const { hasRest, maxCall, maxDef, maxRestSlots } = programFacts
   const floor = ctx.closure.floor ?? 0
   // A top-level function used as a first-class value gets a boundary trampoline
   // that forwards $__a0..$__a{arity-1} into it (emit.js). The uniform closure
@@ -1376,13 +1376,19 @@ export const resolveClosureWidth = (programFacts) => {
   // function definitions slip past it (their bodies are walked, their param
   // lists aren't). Without this, e.g. an arity-3 function used only via a
   // 1-arg indirect call emits `(local.get $__a2)` against a 2-param trampoline.
-  let maxValueArity = 0
+  let maxValueArity = 0, rest = hasRest
   const dynamicRoots = programFacts.programIndex.getCallGraph().dynamicRootIds
   for (let i = 0; i < dynamicRoots.length; i++) {
-    const n = programFacts.programIndex.graphFunctionById(dynamicRoots[i])?.sig?.params?.length ?? 0
+    const func = programFacts.programIndex.graphFunctionById(dynamicRoots[i]), n = func?.sig?.params?.length ?? 0
     if (n > maxValueArity) maxValueArity = n
+    if (func?.rest) rest = true
   }
-  const need = Math.max(maxCall, maxDef + (hasRest ? 1 : 0), maxValueArity, floor)
+  // A builtin hands a callback every argument it has (`ctx.closure.hand`): a
+  // rest parameter counts them, so they take slots, and past the slots the
+  // list a spread call hands on.
+  const handed = rest ? programFacts.maxHanded : 0
+  const hasSpread = programFacts.hasSpread || handed > MAX_CLOSURE_ARITY
+  const need = Math.max(maxCall, handed, maxDef + (hasRest ? 1 : 0), maxValueArity, floor)
   // A closure, or a function held as a value, with more slots to fill than
   // MAX_CLOSURE_ARITY widens the one closure signature to what the program
   // needs, its widest call with it, so no call has an argument past it. A
@@ -1393,6 +1399,7 @@ export const resolveClosureWidth = (programFacts) => {
   const wide = Math.max(maxDef, maxRestSlots, maxValueArity) > MAX_CLOSURE_ARITY
   ctx.closure.width = wide ? need : hasSpread && hasRest ? MAX_CLOSURE_ARITY : Math.min(MAX_CLOSURE_ARITY, need)
   ctx.closure.spread = hasSpread
+  ctx.closure.rest = rest
 }
 
 export const canSkipWholeProgramNarrowing = (programFacts) =>
