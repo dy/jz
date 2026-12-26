@@ -104,8 +104,12 @@ const plainParamNames = (arrow) => {
   return out
 }
 
+// A function in each of its source forms, and what declares a name.
+const FUNCS = new Set(['=>', 'function', 'function*', 'get', 'set'])
+const DECLS = new Set(['function', 'function*', 'class'])
+
 // Names a function binds: its plain params + every let/const name in its body, NOT
-// descending into nested arrows (their locals are their own). Over-approximating
+// descending into nested functions (their locals are their own). Over-approximating
 // within a frame is safe — a free ident only resolves to one of these if it's
 // actually in scope at the reference. Used to scope captures to enclosing LOCALS
 // (module-level names stay global refs in the lifted body, never captured).
@@ -117,8 +121,8 @@ function functionLocals(paramNodes, body) {
     else if (c[PARAM_PATTERN]) collectParamName(c[PARAM_PATTERN], names)
   }
   walkAst(body, { enter: n => {
-    if (n[0] === '=>') return false
-    if (n[0] === 'function') { if (typeof n[1] === 'string') names.add(n[1]); return false }
+    if (DECLS.has(n[0]) && typeof n[1] === 'string') names.add(n[1])
+    if (FUNCS.has(n[0]) || n[0] === 'class') return false
     if (n[0] === 'let' || n[0] === 'const') for (const d of n.slice(1)) collectParamName(d, names)
   } })
   return names
@@ -148,10 +152,10 @@ export function liftIIFEs(ast) {
       return handler === node[2] ? node : copyMeta(['catch', node[1], handler], node)
     }
 
-    // Both source function forms establish a frame before jzify runs.
-    if (node[0] === '=>' || node[0] === 'function') {
+    // Every form of a function has a frame of its own, a generator and an accessor too.
+    if (FUNCS.has(node[0])) {
       const inner = new Set(locals)
-      const p = node[0] === 'function' ? 2 : 1
+      const p = node[0] === '=>' ? 1 : 2
       for (const n of functionLocals(extractParams(node[p]), node[p + 1])) inner.add(n)
       let changed = false
       const out = node.map((c, i) => { if (i === 0) return c; const v = visit(c, inner); if (v !== c) changed = true; return v })
