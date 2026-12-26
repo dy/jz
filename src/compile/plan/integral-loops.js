@@ -404,7 +404,9 @@ const CHOICES = new Set(['&&', '||', '??', '?:'])
  *  `b[i++] = i` is `b[i] = i + 1; i = (i + 1) | 0`. One that some runs pass by (an arm of a choice, the right of a
  *  logical operator), or that no statement follows (a nested loop's test, a value returned, a `try`'s own list, which
  *  a throw may leave anywhere), is the assignment where it stands. The steps of an `if`'s test follow the `if` where
- *  neither arm reads the word nor leaves, and open both its arms otherwise. */
+ *  neither arm reads the word nor leaves, and open both its arms otherwise. Those of a `for`'s head, which runs once,
+ *  stand ahead of the loop: `for (let j = 0, v = r++; …)` is `r = (r + 1) | 0; for (let j = 0, v = r - 1; …)`. The
+ *  statements `root`'s own head leaves so are the answer. */
 const wordSteps = (root, words, stepped) => {
   const by = (n) => litStep(n, n[1]) ?? (n[0] === '--' || n[0] === '-1' ? -1 : null)
   const sum = (e, k) => k > 0 ? ['+', e, [null, k]] : k < 0 ? ['-', e, [null, -k]] : e
@@ -438,6 +440,17 @@ const wordSteps = (root, words, stepped) => {
     for (let j = 1; j < e.length; j++) rewrite(e, j, off, sure && !(choice && j > 1), choice ? used || j === 1 : e[0] === ',' ? used && j === e.length - 1 : true)
   }
   const inPlace = (n, i, used) => { if (n[i] != null && literal(n[i])) rewrite(n, i, new Map(), false, used) }
+  // the steps of the head of `loop` ahead of it: the head reads each word past them all, less those still to come
+  const headSteps = (loop, tried) => {
+    if (loop[0] !== 'for' || loop[1] == null || !literal(loop[1])) return []
+    if (tried) { inPlace(loop, 1, false); return [] }
+    const off = new Map()
+    rewrite([null, cloneNode(loop[1])], 1, off, true, false)
+    const steps = after(off)
+    for (const [w, k] of off) off.set(w, -k)
+    rewrite(loop, 1, off, true, false)
+    return steps
+  }
   /** The statements `st` is, in a list a throw may leave anywhere (`tried`) or not. */
   const statement = (st, tried) => {
     if (!Array.isArray(st)) return [st]
@@ -449,7 +462,7 @@ const wordSteps = (root, words, stepped) => {
     if (op === 'label') { arm(2); return [st] }
     if (TRY.has(op)) { for (let i = 1; i < st.length; i++) if (Array.isArray(st[i])) st[i] = block(statement(st[i], true)); return [st] }
     if (op === 'while') { inPlace(st, 1, true); arm(2); return [st] }
-    if (op === 'for') { inPlace(st, 2, true); arm(4); return [st] }
+    if (op === 'for') { const steps = headSteps(st, tried); inPlace(st, 2, true); arm(4); return [...steps, st] }
     if (ALL_LOOPS.has(op)) return [st]
     if (op === 'if') {
       const off = new Map()
@@ -468,6 +481,7 @@ const wordSteps = (root, words, stepped) => {
     return [own[1], ...after(off)]
   }
   root[root[0] === 'for' ? 4 : 2] = block(statement(root[root[0] === 'for' ? 4 : 2], false))
+  return headSteps(root, false)
 }
 /** A `for` whose head declares a cursor beside its counter, a name the loop
  *  steps in its update or in its body (`for (let x = ch[c], i = 0, k = c * 3;
@@ -1470,8 +1484,10 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // What `c` advances by over one run of `node`, as terms, or null: a step
     // by a non-negative literal, a statement or (`wide`: a cursor entering from
     // no literal, which the emitter's own cursor proofs cannot type) inside one
-    // the copy can move it after; a nested loop, its trips times its body's (a
-    // version, by the loop as written), none in its test or step; nothing else.
+    // the copy can move it after; a nested loop, its head's and its trips times
+    // its body's (a version, by the loop as written), none in its test or step;
+    // nothing else.
+    const inHead = (l, c, wide) => l[0] === 'for' ? perIteration(l[1], c, l, 1, true, l[1], wide) : []
     const perIteration = (node, c, p = null, i = 0, stmt = false, host = null, wide = false) => {
       if (!Array.isArray(node)) return []
       if (node[0] === '=>') return refsName(node, c) ? null : []
@@ -1479,18 +1495,18 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (v) {
         const t = tripsOf(v.trip)
         if (!t) return refsName(node, c) ? null : []
+        const head = inHead(v.loop, c, wide)
         const inner = v.advances.get(c) ?? (loopWrites.has(c) ? perIteration(v.loop[v.loop[0] === 'for' ? 4 : 2], c, null, 0, true, null, wide) : [])
-        return inner && inner !== RING ? inner.length ? [['*', t, sum(inner)]] : [] : null
+        return head && inner && inner !== RING ? inner.length ? [...head, ['*', t, sum(inner)]] : head : null
       }
       if (LOOPS.has(node[0])) {
         // (a step in the loop's own test or step runs as often as the test does)
         if (refsName(node[node[0] === 'for' ? 2 : 1], c) || node[0] === 'for' && refsName(node[3], c)) return null
-        const t = tripsOf(tripOfLoop(node, p, i))
-        if (!t) return refsName(node, c) ? null : []
-        const lb = node[node[0] === 'for' ? 4 : 2], single = Array.isArray(lb) && lb[0] !== ';' && lb[0] !== '{}'
+        const head = inHead(node, c, wide), lb = node[node[0] === 'for' ? 4 : 2], t = tripsOf(tripOfLoop(node, p, i))
+        if (!t) return refsName(lb, c) ? null : head
+        const single = Array.isArray(lb) && lb[0] !== ';' && lb[0] !== '{}'
         const inner = perIteration(lb, c, null, 0, true, single ? lb : null, wide)
-        if (!inner) return null
-        return inner.length ? [['*', t, sum(inner)]] : []
+        return head && inner ? inner.length ? [...head, ['*', t, sum(inner)]] : head : null
       }
       if (node[0] === 'postfix') return perIteration(node[1], c, p, i, stmt, host, wide)
       // (a reset to a literal: no advance, a floor the budget starts from)
@@ -1760,15 +1776,19 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // A ring: every step of `c` in the loop (`c++`, `c += k`, `c = c + k`) is the
     // statement before `if (c >= B) c = L`, B of stable names, L an int32 literal
     // (`qHead++; if (qHead >= QN) qHead = 0`). Whatever the trips, an int32 below B
-    // at entry stays within [min(entry, L), B + k).
+    // at entry stays within [min(entry, least), B + k), `least` and `most` the ends of
+    // what its resets give it, L among them, each below B.
     const RING = []
     const ring = (c) => {
-      let B = null, L = null, k = null, bad = false
+      let B = null, L = null, k = null, bad = false, least = Infinity, most = -Infinity
       const handled = new Set()
       walkAst(loop, { enter: (n) => {
         if (bad || n[0] === '=>') return false
         if (n[0] !== ';' && n[0] !== '{}') {
-          if (MUTATE_OPS.has(n[0]) && n[1] === c && !handled.has(n) && litReset(n, c) == null) bad = true
+          if (!MUTATE_OPS.has(n[0]) || n[1] !== c || handled.has(n)) return
+          const to = litReset(n, c)
+          if (to == null) bad = true
+          else { least = Math.min(least, to); most = Math.max(most, to) }
           return
         }
         for (let i = 1; i < n.length; i++) {
@@ -1784,7 +1804,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
           k = step; L = r; B = next[1][2]
         }
       } })
-      return !bad && k != null ? { k, L, B } : null
+      return !bad && k != null ? { k, least, most, B } : null
     }
     // A module binding the loop steps while it runs no user code and nothing in
     // it can throw: the copy steps its own word and stores it back after the loop.
@@ -1846,7 +1866,9 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
         for (const [p, i, n] of swaps.reverse()) p[i] = n
         return a != null && a <= 2147483647 ? a ? [[null, a]] : [] : null
       }
-      const terms = perIteration(loop[loop[0] === 'for' ? 4 : 2], c, null, 0, true, null, wide) ?? rounds()
+      // (what the loop's own head moves it by, once, ahead of the rounds)
+      const head = inHead(loop, c, wide)
+      const terms = head && (perIteration(loop[loop[0] === 'for' ? 4 : 2], c, null, 0, true, null, wide) ?? rounds())
       const budgeted2 = trips && terms?.length ? true : false, r = budgeted2 ? null : ring(c)
       if (!budgeted2 && !r) continue
       if (refsName(loop[loop[0] === 'for' ? 2 : 1], c) || loop[0] === 'for' && refsName(loop[3], c)) continue
@@ -1854,13 +1876,15 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
       if (entry && entry[0] === entry[1]) cursorEntry.set(c, entry[0])
       if (r) {
         for (const x of boundTerms(r.B)) tripNames.add(x)
+        // (an entry at the greatest reset or past it, itself below B, answers for the resets)
+        if (!(entry && entry[0] >= r.most)) cursorTests.push(['<', [null, r.most], r.B])
         cursorTests.push(['<', c, r.B], ['<=', ['+', r.B, [null, r.k]], [null, 2147483647]])
-        cursorRange.set(c, [entry ? [null, Math.min(entry[0], r.L)] : ['()', 'math.min', [',', c, [null, r.L]]], ['-', callNode('math.ceil', r.B), [null, 1]]])
+        cursorRange.set(c, [entry ? [null, Math.min(entry[0], r.least)] : ['()', 'math.min', [',', c, [null, r.least]]], ['-', callNode('math.ceil', r.B), [null, 1]]])
       } else {
         const base = entry ? [null, floor != null ? Math.max(entry[1], floor) : entry[1]] : floor != null ? ['()', 'math.max', [',', c, [null, floor]]] : c
         // (module constants count as their values: `MAXCODES` trips from an entry of a hull is a number)
-        const top = ['+', base, ['*', trips, sum(terms)]], at = literalTrips(top)
-        if (at != null && at > 2147483647 || at == null && oneTrip(numOf(base), numOf(sum(terms)))) continue
+        const from = sum([base, ...head]), top = ['+', from, ['*', trips, sum(terms)]], at = literalTrips(top)
+        if (at != null && at > 2147483647 || at == null && oneTrip(numOf(from), numOf(sum(terms)))) continue
         cursorRange.set(c, [entry ? [null, floor != null ? Math.min(entry[0], floor) : entry[0]] : floor != null ? ['()', 'math.min', [',', c, [null, floor]]] : c, top])
         if (at == null) cursorTests.push(['<=', top, [null, 2147483647]])
         // (what the loop leaves the cursor within, for a loop after it)
@@ -2302,7 +2326,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const stepFeeds = new Set()   // the names the candidates' steps read: declared once from an element, words of the copy
     if (trips) for (const c of locals) {
       if (!loopWrites.has(c) || !outerOk(c) || c === own_ || boxed(c) || names.includes(c) || cursors.has(c) || !mayBeNumber(c) || !already(c)) continue
-      if (refsName(loop[loop[0] === 'for' ? 2 : 1], c) || loop[0] === 'for' && refsName(loop[3], c)) continue
+      if (refsName(loop[loop[0] === 'for' ? 2 : 1], c) || loop[0] === 'for' && (refsName(loop[3], c) || isReassigned(loop[1], c))) continue
       // (literal trips from a literal entry, stepped in the loop's own body: the emitter unrolls the loop or
       // proves the ends itself, a guard per entry would only stand between the taps of an unrolled nest; from
       // an entry of a range, or stepped inside a nested loop, the copy's word)
@@ -2786,10 +2810,11 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     else writtenIn(loop)
     // the copy steps each cursor's word, and a while's counter's: the guard holds its
     // bound below the word's top by the loop's advance, so no step of it wraps
+    let headSteps = []
     if (cursors.size || (loop[0] === 'while' && counters.length)) {
       const words = new Set([...cursors.keys(), ...(loop[0] === 'while' ? counters : [])].map(c => own.get(c)))
       // (a statement stepping a word: by a literal, by an expression, a conditional of such)
-      wordSteps(copy, words, (st) => {
+      headSteps = wordSteps(copy, words, (st) => {
         const n = st[0] === 'postfix' ? st[1] : st
         if (!Array.isArray(n) || !words.has(n[1])) return null
         if (stepOf(n) != null) return ['=', n[1], ['|', ['+', n[1], [null, stepOf(n)]], [null, 0]]]
@@ -2890,8 +2915,8 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     // what the copy wrote under a name of its own, where the body reads it after the loop
     // or a loop around runs it again (a Number every write keeps an integer is renamed too: its sum is the copy's)
     const back = outer.filter(n => loopWrites.has(n) && readAfter(n)).map(n => inArm(landing(['=', n, own.get(n)], loop)))
-    const inCopy = inArm(copy)
-    const version = ['{}', [';', decl, ...(bailFlag ? [['=', bailFlag, [null, 0]]] : []), inCopy, ...back, ...(bailFlag ? [['if', bailFlag, inArm(resumption())]] : [])]]
+    const inCopy = [...headSteps, copy].map(inArm)
+    const version = ['{}', [';', decl, ...(bailFlag ? [['=', bailFlag, [null, 0]]] : []), ...inCopy, ...back, ...(bailFlag ? [['if', bailFlag, inArm(resumption())]] : [])]]
     // (nothing to test, a cursor from a literal: the copy alone, the loop as written for an enclosing version's other arm)
     const asWritten = ctx.transform.optimize?.coldTrap ? trap() : ['{}', [';', loop]]
     // A copy that can leave a while for the loop as written, standing alone, leaves to the loop as
@@ -2901,7 +2926,7 @@ const versionBody = (body, params, view, func, programFacts, frame = func ? fram
     const merged = bailFlag && test && !bailSave && (loop[0] === 'while' || loop[1] == null) && !ctx.transform.optimize?.coldTrap
     const rest = merged ? outer.filter(n => loopWrites.has(n) && !readAfter(n)).map(n => inArm(landing(['=', n, own.get(n)], loop))) : null
     const guarded = !test ? [version] : !merged ? [['if', test, version, asWritten]]
-      : [['if', test, ['{}', [';', decl, ['=', bailFlag, [null, 0]], inCopy, ...back, ...(rest.length ? [['if', bailFlag, ['{}', [';', ...rest]]]] : [])]]], ['if', bailFlag, asWritten]]
+      : [['if', test, ['{}', [';', decl, ['=', bailFlag, [null, 0]], ...inCopy, ...back, ...(rest.length ? [['if', bailFlag, ['{}', [';', ...rest]]]] : [])]]], ['if', bailFlag, asWritten]]
     const aliases = [...names.map(n => own.get(n)), ...hoistedAliases, ...(bailFlag ? [bailFlag, ...(bailSave ? [bailSave] : [])] : [])]
     const wrapped = aliases.length ? ['{}', [';', ['let', ...aliases.map(a => ['=', a, [null, merged && a === bailFlag ? 1 : 0]])], ...guarded]] : guarded[0]
     const found = new Set()

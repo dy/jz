@@ -698,20 +698,17 @@ function advanceBudget(root, name, options, absolute) {
   const rangeOf = (e) => { const c = constInt(e); return c != null ? [c, c] : evRange(subst(e)) }
   /** The most rounds the nested loop `n` runs, null where nothing bounds them. A conjunct of its test holds a name
    *  to an end (`q < B`, `rep > 0`; a conjunction runs at most as often as each part allows) that every completed
-   *  round moves the name toward: the rounds are the distance over the least such move. The name starts where it is
-   *  declared, in the loop's head or in the body around it, and no write of it stands outside the loop. */
+   *  round moves the name toward: the rounds are the distance over the least such move. The name starts at what the
+   *  loop's head gives it, once, or at its declaration in the body around, no write of it but the rounds'. */
   const nestedTrips = (n) => {
     const [init, test, step, body] = n[0] === 'for' ? n.slice(1) : [null, n[1], null, n[2]]
-    const own = new Map()
-    collectDecls(init, own)
+    const startOf = (x) => counterInit(init, x) ?? (writesOf(root, x).length === writesOf(['', test, step, body], x).length ? declared(x) : null)
     const rounds = (c) => {
       if (!Array.isArray(c) || c.length !== 3) return null
       if (c[0] === '&&') return rounds(c[1]) ?? rounds(c[2])
       const x = c[1], down = c[0] === '>' || c[0] === '>='
       if (!down && c[0] !== '<' && c[0] !== '<=' || typeof x !== 'string') return null
-      const start = own.has(x) ? own.get(x) : declared(x)
-      if (start === undefined || !own.has(x) && writesOf(root, x).length !== writesOf(n, x).length) return null
-      const from = rangeOf(start), to = from ? rangeOf(c[2]) : null
+      const start = startOf(x), from = start == null ? null : rangeOf(start), to = from ? rangeOf(c[2]) : null
       if (!to) return null
       const short = c[0].length > 1 ? 0 : 1
       return mostRounds((down ? from[1] - to[0] : to[1] - from[0]) + 1 - short, to[1] - short, body, step, x, { constInt, evRange, closureWrites, stepRange, down })

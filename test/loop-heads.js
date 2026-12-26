@@ -96,3 +96,34 @@ test('loop heads: the declarators of one declaration run in turn', () => check([
   ['steps a cursor of the loop', `const a = new Int32Array([1, 2, 3, 4, 5, 6, 7, 8])
     export let f = (n) => { let s = 0; let k = 0, i = 0, v = k++; while (i < n) { s = s * 3 + a[k]; k++; i++ } return [s, k, v].join() }`, [4], [6], [0]],
 ]))
+
+test('loop heads: a step in a loop\'s head counts beside the rounds\'', () => check([
+  // (the guard that keeps a word below 2^31 counted the body's steps alone: the sum wrapped)
+  ['of a nested loop', `export let f = (r0, n) => {
+      let r = (r0 | 0) & 2147483647, h = 0
+      for (let i = 0; i < n; i++) { for (let j = 0, v = r++; j < 2; j++) { h = (h + v) % 1000003 } r++ }
+      return [h, r].join()
+    }`, [2147483640, 5], [2147483640, 3], [0, 5]],
+  ['of the loop itself', `export let f = (r0, n) => {
+      let r = r0 | 0, h = 0
+      for (let i = 0, v = r++; i < n; i++) { h = (h + r + v) % 1000003; r++ }
+      return [h, r].join()
+    }`, [0, 3], [2147483640, 7], [2147483645, 2], [2147483646, 1], [2147483647, 0]],
+  ['of a module\'s cursor', `let r = 0; const k = new Int32Array([3, 1, 2, 5])
+    export let f = (r0, n) => {
+      r = r0 | 0; let h = 0
+      for (let i = 0; i < n; i++) { for (let j = 0, v = r++; j < 2; j++) h = (h + v + k[j]) % 1000003; r++ }
+      return [h, r].join()
+    }`, [0, 3], [2147483640, 3], [2147483640, 5], [2147483645, 2]],
+  ['that moves the nested loop\'s own counter', `export let f = (r0, n) => {
+      let r = r0 | 0, h = 0
+      for (let i = 0; i < n; i++) for (let j = 0, v = j--; j < 3; j++) { h = (h + r + v) % 1000003; r++ }
+      return [h, r].join()
+    }`, [0, 3], [2147483636, 3], [2147483640, 2]],
+  ['a ring set to the word\'s end beside its wrap', `const a = new Int32Array([1, 2, 3, 4])
+    export let f = (w0, n, m) => {
+      let w = w0 | 0, s = 0, x = n
+      while (x > 1) { if (x < 9) w = 2147483647; s = (s + a[w & 3]) | 0; w++; if (w >= m) w = 0; x = x / 2 }
+      return [s, w].join()
+    }`, [0, 100, 3], [0, 5000, 3], [1, 2, 9]],
+]))
