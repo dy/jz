@@ -37,6 +37,7 @@ import { walkAst, some, isBlockBody, MUTATE_OPS, T } from '../ast.js'
 import { K, core, tagOf } from '../summary/kind.js'
 import { SOURCE_FULL, nodeSize } from '../growth.js'
 import { counterInit } from '../static.js'
+import { runsAccessor, runsConversion } from '../evaluation-effects.js'
 
 const isArr = (n) => Array.isArray(n)   // wrap (not alias): the self-compile kernel rejects a builtin used as a first-class value
 const isIvMinus1 = (n, iv) => isArr(n) && n[0] === '-' && n[1] === iv && litN(n[2], 1)   // (iv - 1)
@@ -49,6 +50,16 @@ const REJECT = new Set(['for', 'while', 'continue', 'return',
 const hasUnsafe = (n) => some(n, node => REJECT.has(node[0]) || (node[0] === '()' && typeof node[1] === 'string'))   // function call `f(args)`
 // The recurrence's cells: a `Math` function (prepare names it `math.<name>`) reaches no array.
 const hasUnsafeCell = (n) => some(n, node => REJECT.has(node[0]) || (node[0] === '()' && typeof node[1] === 'string' && !node[1].startsWith('math.')))
+
+// Whether a loop runs code it does not call: an accessor's, or a conversion's `valueOf`, which may
+// write what the loop carries or read what it has yet to store.
+const runsHidden = (view, n) => { const early = !ctx.schema.views; return some(n, x => runsAccessor(view, x, early) || runsConversion(view, x, early)) }
+// Whether the arrays `a` and `b` name share no element: a plain array and a typed one.
+const apart = (view, a, b) => {
+  const plain = (e) => { const k = typeof e === 'string' ? view?.kindOfExpr(e) : null; return k == null ? null : tagOf(core(k)) === K.ARRAY ? true : view.typedPayloadCtorOfExpr(e) ? false : null }
+  const x = plain(a), y = plain(b)
+  return x != null && y != null && x !== y
+}
 
 // What a read of the element just stored returns, by the array's constructor: the store's
 // conversion to the element type. A plain array keeps the value as stored; an element type
@@ -138,7 +149,7 @@ function tryUnroll(stmt, cm, view) {
   const cmpOp = L.cond[0], HI = L.cond[2]
   if (!(typeof HI === 'string' || loopLitVal(HI) != null)) return null
 
-  if (hasUnsafeCell(body)) return null
+  if (hasUnsafeCell(body) || runsHidden(view, body)) return null
   const stmts = body.slice(1)
 
   // exactly one store `arr[iv] = <value>` — the recurrence array + carried value
@@ -156,15 +167,16 @@ function tryUnroll(stmt, cm, view) {
 
   // every `arr[...]` is `arr[iv]` or `arr[iv-1]`, the only write is the store, ≥1 recurrence read,
   // and `arr` never appears bare (passed/aliased)
-  let hasRec = false, bad = false
+  // (nor is another array written, which may be the same one under another name, or a view of its buffer)
+  let hasRec = false, bad = false, writes = 0
   walkAst(body, { enter: n => {
     if (n[0] === '[]' && n[1] === arr) {
       if (n[2] === iv) {} else if (isIvMinus1(n[2], iv)) hasRec = true; else bad = true
     }
-    if (n[0] === '=' && isArr(n[1]) && n[1][0] === '[]' && n[1][1] === arr && n[1][2] !== iv) bad = true
+    if (MUTATE_OPS.has(n[0]) && isArr(n[1])) { writes++; if (n[1][0] !== '[]' || n[1][1] !== arr && !apart(view, arr, n[1][1])) bad = true; if (n[1][1] !== arr) writes-- }
     if (!(n[0] === '[]' || n[0] === '.')) for (let k = 1; k < n.length; k++) if (n[k] === arr) bad = true
   } })
-  if (bad || !hasRec) return null
+  if (bad || !hasRec || writes !== 1) return null
 
   // The carry `left = storeVal` is emitted right after the store, so a recurrence read AFTER the
   // store would see this cell's value, not arr[iv-1]. Require every arr[iv-1] read to precede it.
@@ -204,7 +216,10 @@ function tryUnroll(stmt, cm, view) {
   const block = [';', seed, main]
   // Run the unrolled form only on a non-empty range (so the seed's arr[LO-1] load matches the
   // original, which reads it only when it iterates); otherwise the untouched loop.
-  return [['if', [cmpOp, cloneIR(LO), cloneIR(HI)], block, stmt]]
+  // (a typed array drops a store past its end, where the carry would keep the value: the range ends inside it)
+  const some1 = [cmpOp, cloneIR(LO), cloneIR(HI)]
+  const inside = tagOf(core(view.kindOfExpr(arr))) === K.ARRAY ? null : [cmpOp === '<' ? '<=' : '<', cloneIR(HI), ['.', arr, 'length']]
+  return [['if', inside ? ['&&', some1, inside] : some1, block, stmt]]
 }
 
 export function unrollRecurrence(body, cm, view) {
@@ -268,7 +283,7 @@ function tryUnrollScalarChain(stmt, cm) {
   if (!(isArr(L.cond) && (L.cond[0] === '<=' || L.cond[0] === '<') && L.cond[1] === iv)) { if (DBG) console.error('[usc] cond-shape'); return null }
   const cmpOp = L.cond[0], HI = L.cond[2]
   if (!(typeof HI === 'string' || loopLitVal(HI) != null)) { if (DBG) console.error('[usc] hi', JSON.stringify(HI)); return null }
-  if (hasUnsafe(body) || hasBreak(body)) { if (DBG) console.error('[usc] unsafe'); return null }
+  if (hasUnsafe(body) || hasBreak(body) || runsHidden(ctx.summary?.at(ctx.func.current), ['', body, L.cond])) { if (DBG) console.error('[usc] unsafe'); return null }
   const stmts = body.slice(1)
 
   // no element/property stores anywhere — the class is a pure scan
@@ -510,7 +525,7 @@ function tryCarryKey(stmt, cm, typed, body, params) {
   if (!(isArr(L.cond) && (L.cond[0] === '<' || L.cond[0] === '<=') && L.cond.length === 3 && L.cond[1] === iv)) return null
   // the bound reads and computes, as often and where it did
   const HI = L.cond[2]
-  if (!pure(HI) || countOf(HI, iv)) return null
+  if (!pure(HI) || countOf(HI, iv) || runsHidden(ctx.summary?.at(ctx.func.current), ['', L.body, HI])) return null
   // the body is one update of the scalar, its temporaries read in place
   const stmts = bodyStmts(L.body), node = stmts[stmts.length - 1]
   const upd = inlineTemps(stmts, L.body)
