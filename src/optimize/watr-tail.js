@@ -36,6 +36,7 @@ import { constBases } from './const-bases.js'
 import { selectArms } from './select-arms.js'
 import { shareQuotients } from './share-quotients.js'
 import { maskOperands } from './mask-operands.js'
+import { lowBits } from './low-bits.js'
 import { searchLoops } from './search-loops.js'
 import { leadGathers } from './lead-gathers.js'
 import { skipLatches } from './skip-latches.js'
@@ -787,6 +788,8 @@ export const TAIL = [
   // a word converted to a Number and rounded back is the word; a flag of literals, read as the
   // optimizer leaves it, against literals, is a word)
   ['foldWrappedWords.late', (t) => { foldWrappedWords(t.m, true) }],
+  // (a constant a mask, a shift or a narrow store reads the low bits of: those bits)
+  ['lowBits', (t) => { lowBits(t.m) }],
   ['narrowFlagLocals', (t) => { for (const n of t.m) narrowFlagLocals(n) }],
   // (again, over what the optimizer's propagation brought together: a byte bound to a name beside the bytes after it)
   ['joinReads', (t) => { for (const n of t.m) joinReads(n) }],

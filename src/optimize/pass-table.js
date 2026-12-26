@@ -208,6 +208,7 @@ export const PASSES = [
   P('poolConstants', 'tail', '!watr hoistConstantPool'),
   P('guardToInt32', 'tail', '+guardedToInt32', { after: [['watOptimize', 'on what the optimizer left']] }),
   P('foldWrappedWords.late', 'tail', '', { after: [['guardToInt32', 'over what the propagation and the truncation\'s lowering brought together']] }),
+  P('lowBits', 'tail', 'fusedRewrite', { after: [['foldWrappedWords.late', 'the products and masks its folds leave as words']] }),
   P('narrowFlagLocals', 'tail', '', { after: [['watOptimize', 'a flag of literals, read as the optimizer leaves it']] }),
   P('joinReads', 'tail', 'fusedRewrite', { after: [['watOptimize', 'the bytes its propagation brought to one expression'], ['propagate', 'the same, without the fixpoint']] }),
   P('packPairs', 'tail', '+packPairs', { after: [['watOptimize', 'the statements as the optimizer leaves them, their addresses a pointer and a memarg'], ['joinReads', 'the same']], takes: 'noSimd' }),

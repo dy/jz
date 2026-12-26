@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A constant a mask, a shift or a narrow store reads the low bits of is spelled by those bits: `Math.imul(k, 0x9e3779b1) & 16383` multiplies by -1615, one instruction on arm64 for two (bench/hashjoin).
 - Work every round of a loop repeats runs once, ahead of it: an inner loop from the same start over arrays the loop does not write, or a call that only computes. `for (…) h = mix(h, dot(a, b))` sums its product once (bench/dotprod, bench/poly). A loop that reads a clock beside the work keeps it.
 - Node's `Buffer`, as the global or from `node:buffer`: compiled in, only what the program calls (`Buffer.from(s).length` is 13.6 KB). Held to Node's own by random calls of every method, errors included; a host's goes in as one and comes out as one.
 - `class V extends Float32Array` makes instances: `subarray`, `slice`, `map`, `filter`, `from` and `of` answer them, `instanceof` tells one from a plain array, `super.fill(…)` is the builtin's, and a method on an instance is a direct call.
