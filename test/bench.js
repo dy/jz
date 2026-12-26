@@ -468,10 +468,9 @@ const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as
 // genuinely-hard tail; each needs a new vectorizer pass or has no jz-side fix. Don't re-chase the
 // disproven hypotheses.
 const WASM_TODO = {
-  dotprod:  "jz 30.4× ftlc-wasm at speed (0.152 ms against 0.005), 203× exact (Apple M4 Max, paired, 2026-12-26); it leads the rest (0.14× c-wasm). FTLC does the work once: `dot(a, b)` is called 200 times a run over arrays the loop never writes, and before it inlines FTLC moves a call out of a loop where the callee writes nothing, holds a loop and reads only memory the loop does not store to. General lever: the same pass over what jz's summary knows each function writes, ahead of the splice.",
-  poly:     'jz 26.8× ftlc-wasm at speed, 91× exact (Apple M4 Max, paired, 2026-12-26); it leads the rest (0.30× c-wasm). The rule of dotprod, for its two reductions.',
-  mapobj:   "jz 1.69× ftlc-wasm and 1.13× c-wasm (Apple M4 Max, paired, 2026-12-26). UNDISSECTED in jz. Between the two C builds it is the allocator: calloc and realloc take a third of c-wasm's time, a twentieth of FTLC's.",
-  hashjoin: "jz 1.11× bloodjs-aot-wasm at speed (rounds 1.02 to 1.16), 1.05× exact (Apple M4 Max, paired, 2026-12-26). LLVM cuts the multiplier of `Math.imul(k, C) & MASK` to the bits the mask keeps (14769 for 0x9e3779b1 under 14 bits); the same constant put in jz's wasm by hand took 0.58 to 0.93 of its time in six alternating runs. General lever: the demanded bits of a masked product.",
+  mapobj:   "jz 1.55× c-wasm and 1.65× ftlc-wasm on an EPYC 9V74 (bench-probe run 51992737291), 1.13× and 1.69× on an Apple M4 Max (paired, both 2026-12-26). Of jz's time a third is Map lookups, a fifteenth roots logged for the collector, half the pass itself (profile on the M4). The C port's tables are not Maps: a slot holds the key and the value, unordered, where jz's Map reads an index, then an entry in insertion order. Lever, untried: a Map no code reads the order of, in one table of slots. Between the two C builds it is the allocator: calloc and realloc take a third of c-wasm's time, a twentieth of FTLC's.",
+  mapint:   'jz 1.19× c-wasm and 1.23× ftlc-wasm on an EPYC 9V74 (bench-probe run 51992737291, 2026-12-26). The lever of mapobj.',
+  fabrik:   'jz 1.19× c-wasm and 1.11× ftlc-wasm on an EPYC 9V74 (bench-probe run 51992737291, 2026-12-26). UNDISSECTED.',
   // the library idioms (bench/README "kernel classes"), against clang's wasm on a
   // loaded host, 2026-10-16. The hot loops make no call; what remains is the
   // generic array's price against a C array: a tomb test per element read where
