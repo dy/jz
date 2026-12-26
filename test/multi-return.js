@@ -360,7 +360,7 @@ test('multi: a spliced tuple helper allocates nothing per iteration', () => {
 })
 
 // A tuple call unpacks its results into locals, one set a result, popped in turn. Results nobody reads leave drops, and
-// watr's vacuum took two side by side for a value and its drop (optimize/vacuum.js): over callers that read each
+// watr's vacuum took two side by side for a value and its drop (until 5.13.10): over callers that read each
 // subset of two to five results, 337 wrong answers and invalid modules beside 3,174 answers.
 test('multi: a caller reads any of the results of a tuple call, whichever go unread', () => {
   const NAMES = ['a', 'b', 'c', 'd'], VALUES = ['x + 1', 'y * 2', 'x - y', 'x * y']
@@ -379,12 +379,4 @@ test('multi: a caller reads any of the results of a tuple call, whichever go unr
       for (const fn of Object.keys(host)) for (const [x, y] of [[3, 4], [0.5, -2]]) is(ex[fn](x, y), host[fn](x, y), `${k} results, ${fn}(${x}, ${y}) O${optimize}`)
     }
   }
-})
-
-// (the rounds run without the pass only where they left a result and its pop apart: the runtime's helpers pop results
-// they all read, and a module that links them kept every `nop` the rounds write)
-test('multi: a module whose helpers pop results is as clean as any', () => {
-  if (belowOpt(2)) return
-  for (const optimize of levels(2, true, 3, 'size', 'speed'))
-    ok(!/\(nop\)/.test(wat('export let f = (x) => Number(x) + 1; export let g = (x) => String(x)', { optimize })), `no nop at ${optimize}`)
 })

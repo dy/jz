@@ -154,7 +154,7 @@ export let shadowed = () => { const q = null; return typeof q + ((q) => typeof q
 })
 
 // watr's merge of equal functions read a name by its text: the module's `a` in a function that has a local `a`
-// too was the local, and `up` and `down`, alike but for the variable each keeps, were one function (src/optimize/vacuum.js).
+// too was the local, and `up` and `down`, alike but for the variable each keeps, were one function (until 5.13.10).
 test('identifiers: a function that hides a name of the module and reads it too is no copy of its like', () => {
   const src = `let a = 3, b = 40
     export const up = (x) => { for (const a of [1, 2]) x += a; return a += x * 2 + 1 }

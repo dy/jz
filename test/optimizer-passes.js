@@ -7,7 +7,7 @@ import { solveEffects, resolveOptimize, optimizes, PASS_NAMES } from '../src/opt
 import { EQ_ZERO_KERNEL } from './_optimizer-kernels.js'
 import { optimize as watOptimize } from 'watr/optimize'
 import parseWat from 'watr/parse'
-import { run, oracle, jz, compile } from './util.js'
+import { run, oracle, agree, jz, compile } from './util.js'
 import { parse, count } from '../scripts/wat-probe.mjs'
 import { findFunc, preWatr } from './_optimizer.js'
 
@@ -322,6 +322,24 @@ test('wat copy-prop: a copy whose source is later reassigned is NOT propagated p
   // Correctness via execution: run the same program through jz end-to-end.
   const ex = jz('export const f = (a) => { let b = a; a = 9; return (b + a) | 0 }')
   is(ex.exports.f(3), 12)   // 3 + 9, NOT 9 + 9
+})
+
+// watr read a copy as its source wherever nothing between the two wrote either, and made it where the source is
+// computed: ahead of the loop's own exit, which left with the next round's value (at 'size', until 5.13.10).
+test('wat copy-prop: a copy stays past the branch the loop leaves by', () => {
+  const src = `export const f = (n, x) => {
+    n = n | 0
+    let a = x | 0, j = Math.imul(a, 3), d = j ^ 7, i = 0
+    while (true) {
+      const b = (a << 16 | a >>> 16) | 5, c = d + b | 0
+      if (i >= n) break
+      i = i + 1 | 0
+      j = b
+      a = c
+    }
+    return Math.imul(j, 31) + a | 0
+  }`
+  for (const optimize of levels(0, 1, 2, true, 3, 'size', 'speed')) for (let n = 0; n < 4; n++) agree(src, 'f', [n, 3], { optimize }, `${n} rounds at ${optimize}`)
 })
 
 test('forward-propagation: typed-array global swap must survive (double-buffer idiom)', () => {

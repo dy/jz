@@ -103,7 +103,7 @@
   "license": "MIT",
   "dependencies": {
     "subscript": "10.8.8",
-    "watr": "5.13.9"
+    "watr": "5.13.10"
   },
   "keywords": [
     "javascript",

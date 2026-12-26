@@ -73,8 +73,7 @@
  *
  * @module optimize/inline-tiny
  */
-import { inline, inlineOnce, propagate, mergeBlocks, coalesceLocals } from 'watr/optimize'
-import { vacuum } from './vacuum.js'
+import { inline, inlineOnce, propagate, mergeBlocks, coalesceLocals, vacuum } from 'watr/optimize'
 import { mathKernel } from './effects.js'
 import { IR_FULL, irSize } from '../growth.js'
 import { INDIRECT } from './op-sets.js'

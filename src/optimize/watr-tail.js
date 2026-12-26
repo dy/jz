@@ -14,8 +14,7 @@ import { foldWrappedWords, narrowBoxedLocals, narrowFlagLocals } from './int-nar
  * @module optimize/watr-tail
  */
 import { shareSplitSlots } from './split-slots.js'
-import { mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, normalize as watrPasses } from 'watr/optimize'
-import { vacuum, watOptimize } from './vacuum.js'
+import watOptimize, { vacuum, mergeBlocks, propagate, mergeLocals, coalesceLocals, localReuse, bool, conditions, poolConstants, normalize as watrPasses } from 'watr/optimize'
 import { constWords, hexHalf } from '../static-data.js'
 import {
   SIMD_PINNED, LANE_PINS, solveEffects,

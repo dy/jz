@@ -1236,10 +1236,9 @@ test('int-narrow: a pointer a loop follows and stores through is held as its bit
   for (const optimize of ownedLevels(false, 1, 2, 3, { level: 'speed' }, { level: 'size' })) agree(src, 'f', [3], { optimize }, `the list at ${JSON.stringify(optimize)}`)
   shapes(src, text => {
     for (const name of ['step', 'sum']) {
-      // (the function's own `p` is spelled past the module's: optimize/vacuum.js namesApart)
       const at = text.indexOf(`(func $${name}`), body = text.slice(at, text.indexOf('\n  (func ', at + 1))
-      ok(/\(local \$p\S* i64\)/.test(body) && !/\(local \$p\S* f64\)/.test(body), `${name} holds the pointer as its bits`)
-      ok(/local\.(set|tee) \$p\S*\s*\(i64\.load/.test(body), `${name} loads the next pointer as an integer`)
+      ok(/\(local \$p i64\)/.test(body) && !/\(local \$p f64\)/.test(body), `${name} holds the pointer as its bits`)
+      ok(/local\.(set|tee) \$p\s*\(i64\.load/.test(body), `${name} loads the next pointer as an integer`)
     }
   })
 })
