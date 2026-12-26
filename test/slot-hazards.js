@@ -604,7 +604,7 @@ export let f = (n) => { const o = mk(); let s = 0; for (let i = 0; i < n; i++) s
   const [a, b, c] = slotLevels(src, 'a,b,c')
   ok(a >= 1, 'a read inside the fixed length')
   ok(b >= 1, 'a read inside the view of 37')
-  is(c, 0, 'a read past the view misses')
+  is(c, 1, 'a read past the view misses: an integer where it is finite, no word')
   is(ctx.summary.typedLenOf('B'), 37, 'the view spans 41 - 4 elements')
 })
 

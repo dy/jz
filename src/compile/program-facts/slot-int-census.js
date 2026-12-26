@@ -25,7 +25,8 @@ import { mixedBoolKind } from '../../kind.js'
  *  the program is one, a word of either sign (2: an integer from -2^31 to
  *  2^32 - 1, what `| 0` and `>>> 0` leave between them) where each is one of
  *  those, an integer wherever finite (1) where each is one of those, nothing
- *  (0) else. Each write's number is the interval proof's in the
+ *  (0) else. (A slot given an element read past its typed array may hold undefined
+ *  at level 1: its kind tells, and no fact here does.) Each write's number is the interval proof's in the
  *  flow it runs in (a function, a closure, the module's statements), a field
  *  read answered by the census's current levels: a greatest fixpoint, the
  *  self-referential update (`ps[i] = { x: hit ? p.x : nx }`) reading its own

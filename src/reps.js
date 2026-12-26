@@ -58,7 +58,8 @@ export const VAL = {
  * @property {number}  [schemaId]         object-shape id (OBJECT kind).
  * @property {number}  [intConst]         proven constant integer value.
  * @property {boolean} [intCertain]       a number integral wherever finite on every path (-0, NaN and
- *   an infinity among them): the interval proof's lifetime value (summary/num-range.js `whole`).
+ *   an infinity among them, and undefined where its kind has it, an element read past its typed
+ *   array): the interval proof's lifetime value (summary/num-range.js `whole`).
  * @property {boolean} [intOrMiss]        integer-valued where its integer typed reads hit; a miss
  *   leaves undefined (NaN through arithmetic). Never a fraction, never a string.
  * @property {boolean} [notString]        proven not a string (skips string-path guards).
@@ -174,7 +175,8 @@ export const repOfGlobal = name => ctx.scope.globalReps?.get(name)
 /** The length the array `e` holds keeps from here on, at the block its pointer names, or null (summary/query.js keptLenOf). */
 export const keptLen = e => ctx.summary?.at(ctx.func.current)?.keptLenOf(e) ?? null
 
-/** Integral wherever finite (an integer, -0, NaN or an infinity, never a box):
+/** Integral wherever finite (an integer, -0, NaN or an infinity, or the undefined
+ *  its kind tells of, which a number's conversion takes to NaN; no other box):
  *  what the interval proof found the binding holds over its lifetime (a
  *  local's, a capture's, a parameter's), or the module binding the name reads
  *  where nothing of the frame shadows it, every write of which anywhere is one
