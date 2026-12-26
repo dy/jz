@@ -22,9 +22,10 @@
  */
 
 import { ctx, getFactStore } from '../ctx.js'
-import { VAL, lookupValType, repOf } from '../reps.js'
+import { VAL, intCertainOf, lookupValType, repOf } from '../reps.js'
 import { isReassigned, isLiteralStr, isNullishLit, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand, some, collectAssignedNames } from '../ast.js'
 import { constIntExpr, intExprRange } from '../static.js'
+import { exprType } from '../type/expr-type.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
 import { runsCode } from '../evaluation-effects.js'
@@ -125,11 +126,9 @@ export function extractRefinements(cond, out, sense = true) {
   if ((op === '&&' || eager && op === '__eager&&') && sense)  { extractRefinements(cond[1], out, true);  moved(cond[2], out); extractRefinements(cond[2], out, true);  return out }
   if ((op === '||' || eager && op === '__eager||') && !sense) { extractRefinements(cond[1], out, false); moved(cond[2], out); extractRefinements(cond[2], out, false); return out }
   // typeof x == 'number' | 'string' | 'function' — sense must be positive for "==", negative for "!="
-  // Ordered int compares refine a name's closed integer hull for the guarded
+  // Ordered int compares refine an integer name's closed hull for the guarded
   // arm (`x >= 0 && x < W` → x ∈ [0, W-1] inside the chain — the int twin of
   // the discriminant refinements; trace's dominating bounds conjuncts).
-  // Consumers (intExprRange via mul/div/index proofs) are gated on the name
-  // being i32-typed, so the int tightening (K−1 for `<`) is sound there.
   if (op === '<' || op === '<=' || op === '>' || op === '>=') {
     refineIntCompareRange(op, cond[1], cond[2], out, sense)
     return out
@@ -343,7 +342,7 @@ function instanceofRefinement(rhs) {
   return null
 }
 
-/** `a OP b` under `sense` → the tightest closed int bound of each side that is a name.
+/** `a OP b` under `sense` → the tightest closed int bound of each side that is a name of integers.
  *  Against a constant (constIntExpr: literals + module const-ints, so a named W/H/MASK
  *  proves like a literal); or, where both sides are signed words, against the other
  *  name's end as the test finds it: under `i < n` with `i` no less than 0, `n` is 1 or
@@ -354,9 +353,14 @@ function refineIntCompareRange(op, a, b, out, sense) {
   // a ≤ b + d on the arm, or a ≥ b + d: one off for a strict test
   const below = op === '<' || op === '<=', d = op === '<' ? -1 : op === '>' ? 1 : 0
   const names = signedWord(a) && signedWord(b)
-  boundBy(a, b, below, d, names, out)
-  boundBy(b, a, !below, -d, names, out)
+  if (integerWhere(a, sense)) boundBy(a, b, below, d, names, out)
+  if (integerWhere(b, sense)) boundBy(b, a, !below, -d, names, out)
 }
+/** Whether `e` names an integer where a comparison of it came out `sense`: a word, a name of an integer hull, or,
+ *  where the comparison holds, one integral but for NaN. A NaN holds of none, so a guard that leaves (`if (j < 0 ||
+ *  j >= n) return`) lets it by; a fraction inside the hull is no value of it (`a[j]` of 2.5 is undefined). */
+const integerWhere = (e, sense) => typeof e === 'string' &&
+  (exprType(e, ctx.func.locals) === 'i32' || repOf(e)?.range != null || sense && intCertainOf(e))
 const signedWord = (e) => typeof e === 'string' && ctx.func.locals?.get(e) === 'i32' && lookupValType(e) === VAL.NUMBER && !repOf(e)?.unsigned
 
 /** `(x & M) === V` on the arm where it holds (`eq`) or fails: the signed word `x` takes the least and
@@ -378,7 +382,6 @@ function refineBitField(a, b, out, eq) {
 }
 // `name` is no more (`upper`) or no less than `other + d`: by the constant `other` is, or by the end of its hull
 function boundBy(name, other, upper, d, names, out) {
-  if (typeof name !== 'string') return
   let k = constIntExpr(other)
   if (k == null && names) {
     const hull = intExprRange(other), held = out.get(other), end = upper ? held?.rhi : held?.rlo

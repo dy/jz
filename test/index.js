@@ -395,6 +395,7 @@ const TESTS = [
   'known-records-population',
   'object-locals-population',
   'spread-args-population',
+  'guarded-keys-population',
   'compact-stress',
   'unswitch-typed-param',
   'wide-accumulator',
