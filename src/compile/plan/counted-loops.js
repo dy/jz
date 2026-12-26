@@ -746,7 +746,7 @@ function versionUnitStride(node, parent, idx, captured) {
   for (let at = 0; at < stmts.length; at++) {
     const st = stmts[at], name = strideOf(st)
     if (name == null) continue
-    if (ctx.scope.globals.has(name) || ctx.scope.globals.has(st[1]) || captured.has(name) || captured.has(st[1]) || writes(body, name) || writes(node[3], name)) return false
+    if (ctx.scope.globals.has(name) || ctx.scope.globals.has(st[1]) || captured.has(name) || captured.has(st[1]) || writes(node, name)) return false
     // a cursor indexes an array; an accumulator stepped by a parameter (`acc = acc + p`) is none
     if (!stmts.some((r, j) => j !== at && some(r, n => n[0] === '[]' && n.length === 3 && mentions(n[2], st[1])))) continue
     if (!stmts.every((r, j) => j === at || indexOnly(r, st[1]))) continue

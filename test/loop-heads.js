@@ -42,3 +42,28 @@ test('loop heads: an array built by pushes is as long as its loop runs, its coun
   ['one it gives anew', `const mk = () => { const a = []; for (let i = 0, v = (i = 2); i < 4; i++) a.push(i); return a }
     export let f = () => { const a = mk(); let s = ''; for (let i = 0; i < 6; i++) s += a[i] + ','; return s + a.length }`, []],
 ]))
+
+test('loop heads: a stride the loop itself writes is no stride of one', () => check([
+  // (the copy that steps by one was taken for each round by the stride of the round before)
+  ['declared by a nested head, another each round', `const xs = new Float64Array(64)
+    export let f = (n) => {
+      let s = 0, ix = 0
+      for (let i = 0; i < 64; i++) xs[i] = i
+      for (let r = 0; r < 3; r++) for (let i = 0, sx = 1 + r; i < n; i++) { s += xs[ix]; ix += sx }
+      return [s, ix].join()
+    }`, [3], [5]],
+  ['stepped by the head', `const xs = new Float64Array(64)
+    export let f = (n, sx) => {
+      let s = 0, ix = 0
+      for (let i = 0; i < 64; i++) xs[i] = i
+      for (let i = 0, v = sx++; i < n; i++) { s += xs[ix]; ix += sx }
+      return [s, ix, sx].join()
+    }`, [3, 0], [5, 1], [5, 2]],
+  ['given anew by the test', `const xs = new Float64Array(64)
+    export let f = (n, sx) => {
+      let s = 0, ix = 0
+      for (let i = 0; i < 64; i++) xs[i] = i
+      for (let i = 0; i < n && (sx = 2); i++) { s += xs[ix]; ix += sx }
+      return [s, ix, sx].join()
+    }`, [3, 1], [5, 1]],
+]))
