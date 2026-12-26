@@ -9,7 +9,7 @@
  * @module optimize/peephole
  */
 import { simplifyCast } from 'watr/optimize'
-import { LAYOUT, FORWARDING_MASK, atomNanHex, STR_INTERN_BIT } from '../../layout.js'
+import { LAYOUT, PTR, FORWARDING_MASK, atomNanHex, encodePtrHi, STR_INTERN_BIT } from '../../layout.js'
 import { nanboxF64 } from '../abi/index.js'
 import { findBodyStart, isPureIR, hasExpensiveOp, f64Range, cloneIR, valueTruthyIR, numberNanIR, capWord } from '../ir.js'
 import { foldIntCompare, narrowI32, int32Operand, guardedInt32Operand } from '../ir/numeric.js'
@@ -785,13 +785,14 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
       if (((v >> 47n) & 0xFn) !== 4n) return false
       return ((v >> 32n) & 0x6001n) === BigInt(STR_INTERN_BIT)
     }
-    // Literal-vs-X inline: bit-eq → 1; X carrying the canonical aux pattern →
-    // 0 (only a canonical string can content-equal a canonical literal, and
-    // canonicals are deduped; every NON-string kind is ≠ a string under ===
-    // as well, so answering 0 on the pattern is sound for ANY value). Slices,
-    // SSO, fresh heap strings and NaN fall through to the call. This is what
-    // makes `op === 'literal'` dispatch ladders cost ~3 ops per rung instead
+    // Literal-vs-X inline: bit-eq → 1; X a canonical string → 0 (canonicals
+    // are deduped, so another one has other content). Slices, SSO, fresh heap
+    // strings and NaN fall through to the call. This is what makes
+    // `op === 'literal'` dispatch ladders cost ~3 ops per rung instead
     // of a helper call — the V8 interned-pointer-compare equivalent.
+    // `__str_eq` takes strings alone, told apart by the marks of their aux;
+    // `__eq` is `==` and converts, so there X is asked whether it is a string
+    // at all: a number's bits, or an object's layout, may spell the marks.
     const a = node[2], b = node[3]
     const lit = internedLit(b) ? b : internedLit(a) ? a : null
     const x = lit === b ? a : b
@@ -809,8 +810,8 @@ function walkRewrite(node, doInline, freshI64, freshF64, get, bigint, inlineTrut
         node[3] = lit === b ? lit : reuse
       }
       const auxPat = ['i32.eq',
-        ['i32.and', ['i32.wrap_i64', ['i64.shr_u', reuse, ['i64.const', 32]]], ['i32.const', 0x6001]],
-        ['i32.const', STR_INTERN_BIT]]
+        ['i32.and', ['i32.wrap_i64', ['i64.shr_u', reuse, ['i64.const', 32]]], ['i32.const', 0x6001 | (node[1] === '$__eq' ? encodePtrHi(LAYOUT.TAG_MASK, 0) : 0)]],
+        ['i32.const', STR_INTERN_BIT | (node[1] === '$__eq' ? encodePtrHi(PTR.STRING, 0) : 0)]]
       return ['if', ['result', 'i32'],
         ['i64.eq', first, lit],
         ['then', ['i32.const', 1]],

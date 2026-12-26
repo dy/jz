@@ -106,3 +106,18 @@ test('number equality: a name beside itself is unequal only as a NaN, and calls 
   const body = funcWat(wat(code, { optimize: 0 }), 'isnan')
   ok(body && !/__eq/.test(body), 'no dynamic comparison')
 })
+
+// `==` converts: a number's high bits, and an object's layout id, can spell the mark of a canonical string constant
+// (optimize/peephole.js), and the answer is still the conversion's.
+test('number equality: a number or an object beside a long constant compares by its text', () => {
+  const numbers = [1245185, 1245185.125, 5000015, 10000030, 1234567, 1e21, -1245185.5]
+  const code = numbers.map((n, i) => `export const n${i} = (x) => [x == '${n}', x != '${n}', '${n}' == x, x === '${n}'].join()`).join('\n') + `
+    const all = [{ a: 1 }, { b: 1 }, { c: 1 }, [1, 2, 3, 4], /abcdefg/g, new Date(0), 'q']
+    export const o = (k) => { const x = all[k]; return [x == '[object Object]', x == '1,2,3,4', '/abcdefg/g' == x, x != '[object Object]'].join() }`
+  const host = oracle(code)
+  for (const optimize of levels(0, 2, 3, 'size')) {
+    const wasm = run(code, { optimize })
+    numbers.forEach((n, i) => { for (const x of [n, String(n), n + 1]) is(wasm['n' + i](x), host['n' + i](x), `${n} at ${optimize}`) })
+    for (let k = 0; k < 7; k++) is(wasm.o(k), host.o(k), `value ${k} at ${optimize}`)
+  }
+})

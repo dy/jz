@@ -14,6 +14,7 @@
 - `split` by a pattern hands on its captures and stops at the limit.
 - `match`, `matchAll`, `replace` and `replaceAll` read and move a pattern's `lastIndex` as its `g` and `y` ask.
 - `[\W]`, `[\b]`, `\cJ`, octal escapes, a lone brace and case-blind letters past ASCII (`/é/i`) mean what they do in JS, and what a pattern may not hold (`{`, `\-` under `u`) is an early error.
+- `x == 'text'` over a constant of more than six characters converts whatever `x` is: `1245185 == '1245185'` was false, and an object's text could be missed the same way.
 - `if (a) b = { x: 1 }; else …` compiles, and a pattern that begins with `#`.
 - The names of a program are counted once, not once a function: a 1 MB bundle passes the front end in 3.5 s where it took 25.
 - The installed `jz` command runs from one file, on the code V8 made of it in earlier runs: a one-line program compiles in 0.1 s where 1.0.4 takes 0.26, the 65 lines of `bench/sort` in 0.36 where it takes 0.52 (Apple M4, Node 25, load included). The code lies in Node's compile cache directory, 8 to 12 MB; `NODE_DISABLE_COMPILE_CACHE=1` keeps none.
