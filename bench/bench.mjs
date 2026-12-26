@@ -21,6 +21,8 @@ import { releaseBytes } from './_lib/release-bytes.js'
 import { FIRST_MS, SETTLE_MS, settleSource } from './_lib/passes.js'
 import { NISH_BIN, wasiSysroot, wasmLd } from './_lib/nish.js'
 import { BLOOD_BIN, bloodCc, bloodPackage, bloodWasmLd } from './_lib/blood.js'
+import { BLOODJS_BIN, aotModule, aotPackage, bloodjsIdentity } from './_lib/bloodjs.js'
+import { FTLC_BIN, FTLC_WASM_BIN } from './_lib/ftlc.js'
 
 const BENCH_DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(BENCH_DIR, '..')
@@ -120,6 +122,10 @@ const BEND_BIN = process.env.BEND_BIN || 'bend'
 // Blood (anomalyco/blood): a systems language with ownership and effects, compiled to
 // LLVM IR that clang builds (BLOOD_BIN, _lib/blood.js). The release archive unpacks to
 // blood beside its std-store/ (https://github.com/anomalyco/blood/releases).
+// BloodJS (bona-sh/bloodjs): a JavaScript interpreter, and `--aot`, a compiler of numeric
+// modules to Blood source that Blood builds (BLOODJS_BIN, _lib/bloodjs.js).
+// FTLC (rysana-os/ftlc): a C compiler with its own code generators, one executable for
+// this machine and one for WebAssembly (FTLC_BIN, FTLC_WASM_BIN, _lib/ftlc.js).
 const GRAALJS_BIN = process.env.GRAALJS_BIN || 'graaljs'
 const SPIDERMONKEY_BIN = process.env.SPIDERMONKEY_BIN || ''
 const JSC_BIN = process.env.JSC_BIN || ''
@@ -468,6 +474,14 @@ const bloodWasmIdentity = () => _bloodWasmIdentity ??= (() => {
   const ldVersion = spawnSync(ld, ['--version'], { encoding: 'utf8' }).stdout?.trim().split('\n')[0]
   return [native, ldVersion && `wasm-ld ${ldVersion}`].filter(Boolean).join(', ')
 })()
+// BloodJS's ahead-of-time lanes: `bloodjs` (_lib/bloodjs.js) and the Blood that builds
+// what it writes.
+const bothIdentities = (a, b) => a && b && `${a}, ${b}`
+const bloodjsAotIdentity = () => bothIdentities(bloodjsIdentity(), bloodIdentity())
+const bloodjsAotWasmIdentity = () => bothIdentities(bloodjsIdentity(), bloodWasmIdentity())
+// FTLC names its release and the target its code is for.
+const ftlcIdentity = () => toolIdentity(FTLC_BIN, '--version')
+const ftlcWasmIdentity = () => toolIdentity(FTLC_WASM_BIN, '--version')
 // The compilers behind the rust, zig, go and tinygo lanes and their wasm twins
 // (c-wasm is `zig cc`, the clang that zig release bundles; `zig cc --version`
 // would name it and leaves an empty a.o where it runs): what each says it is,
@@ -720,7 +734,7 @@ const carriesState = c => {
 // count after the last pass. The native binaries, Wasmtime's ahead-of-time code and
 // CPython run one pass and print one line.
 const RULE_LANES = new Set([...CALL_PASSES, 'jz', 'jz-exact', 'jz-base', 'as', 'wat', 'c-wasm', 'c-wasm-fast',
-  'rust-wasm', 'go-wasm', 'zig-wasm', 'tinygo', 'nish-wasm', 'blood-wasm', 'moonbit', 'jawsm', 'javy', 'js2wasm', 'qjs-wasi'])
+  'rust-wasm', 'go-wasm', 'zig-wasm', 'tinygo', 'nish-wasm', 'blood-wasm', 'ftlc-wasm', 'bloodjs-aot-wasm', 'moonbit', 'jawsm', 'javy', 'js2wasm', 'qjs-wasi'])
 // A run by the rule printed as many results as its count; a run of one pass, one. A
 // pass whose line went missing, or a process that ended before the rule did, fails
 // here: one line alone would read as a first pass of FIRST_MS or more.
@@ -737,7 +751,8 @@ const tryRun = (id, c, prep, argv, opts = {}) => {
     if (prep && !(PAIRED_REUSE && pairedBuilt.has(key))) {
       const stamp = join(caseBuild(c), `.prep-${id}`)
       const identity = { 'porf-native': porfIdentity, goose: gooseIdentity, bend: bendIdentity, nish: nishIdentity, 'nish-wasm': nishWasmIdentity,
-        blood: bloodIdentity, 'blood-wasm': bloodWasmIdentity,
+        blood: bloodIdentity, 'blood-wasm': bloodWasmIdentity, 'bloodjs-aot': bloodjsAotIdentity, 'bloodjs-aot-wasm': bloodjsAotWasmIdentity,
+        ftlc: ftlcIdentity, 'ftlc-wasm': ftlcWasmIdentity,
         rust: rustIdentity, 'rust-wasm': rustIdentity, zig: zigIdentity, 'zig-wasm': zigIdentity, 'c-wasm': zigIdentity, 'c-wasm-fast': zigIdentity,
         go: goIdentity, 'go-wasm': goIdentity, tinygo: tinygoIdentity }[id]?.() || ''
       const cacheable = !process.env.JZ_BENCH_REBUILD && !id.startsWith('jz') &&
@@ -834,6 +849,10 @@ const nishBinPath = c => join(caseBuild(c), `${c.id}-nish`)
 const nishWasmPath = c => join(caseBuild(c), `${c.id}.nish.wasm`)
 const bloodBinPath = c => join(caseBuild(c), `${c.id}-blood`)
 const bloodWasmPath = c => join(caseBuild(c), `${c.id}.blood.wasm`)
+const bloodjsAotBinPath = c => join(caseBuild(c), `${c.id}-bloodjs-aot`)
+const bloodjsAotWasmPath = c => join(caseBuild(c), `${c.id}.bloodjs-aot.wasm`)
+const ftlcBinPath = c => join(caseBuild(c), `${c.id}-ftlc`)
+const ftlcWasmPath = c => join(caseBuild(c), `${c.id}.ftlc.wasm`)
 const rustPath = c => join(caseBuild(c), `${c.id}-rust`)
 const goPath = c => join(caseBuild(c), `${c.id}-go`)
 const zigPath = c => join(caseBuild(c), `${c.id}-zig`)
@@ -915,6 +934,22 @@ const compileJzSize = (c, path = jzSizeWasmPath(c)) => {
 const compileJzSelfIsolated = c => compileJzSelf(jzHostWasmPath(c), jzSizeWasmPath(c))
 
 const flatInputs = new Set()
+const BENCHLIB_IMPORT = /import\s+\{[^}]+\}\s+from\s+['"]\.\.\/_lib\/benchlib\.js['"]\s*\n?/g
+// A module graph as one file, with no loader to find its parts.
+const bundleGraph = (c, contents, options) => esbuildSync().buildSync({
+  stdin: { contents, resolveDir: dirname(c.js), loader: 'js' },
+  bundle: true, write: false, ...options, platform: 'neutral',
+  mainFields: ['module', 'main'], conditions: ['import'],
+  alias: Object.fromEntries((HOST_ADAPTERS[c.id] ?? []).map(name => [name, HOST_STUB])),
+  logLevel: 'silent',
+}).outputFiles[0].text
+// A module as a script: `export let main = …`, or `export { run as main }` as the bundled
+// stdlib cases end (whose library may declare a `main` of its own), with the name the
+// entry is called by.
+const takeMain = src => {
+  const named = /\bexport\s*\{\s*(\w+)(?:\s+as\s+main)?\s*\}/.exec(src)
+  return named ? [src.replace(named[0], ''), named[1]] : [src.replace(/\bexport let main\b/, 'const main'), 'main']
+}
 // deferMain: the entry is stored as __benchGlobal.__jzMain, not called, for the
 // component builders, which run top-level code at build time (Wizer snapshots).
 // settle: the entry runs by the pass rule (_lib/passes.js), for a JS engine's shell.
@@ -998,34 +1033,20 @@ if (typeof EventTarget === 'undefined') ({ Event, CustomEvent, EventTarget } = (
 `
   let body = ''
   const raw = readFileSync(c.js, 'utf8')
-  const src = raw.replace(/import\s+\{[^}]+\}\s+from\s+['"]\.\.\/_lib\/benchlib\.js['"]\s*\n?/g, '')
+  const src = raw.replace(BENCHLIB_IMPORT, '')
   if (/^\s*import\b/m.test(src)) {
     // Real module graph (jessie → subscript, watr → watr, jz → the compiler):
     // shell engines (jsc/SpiderMonkey) have no loader, so bundle to a single
     // IIFE with esbuild — a virtual entry imports the case's main and calls it.
     // The bundle carries the benchlib helpers the case imports, once.
-    const { buildSync } = esbuildSync()
-    const r = buildSync({
-      stdin: {
-        contents: `import { main } from ${JSON.stringify(c.js)}\n${call('main')}\n`,
-        resolveDir: dirname(c.js), loader: 'js',
-      },
-      bundle: true, format: 'iife', write: false, platform: 'neutral',
-      mainFields: ['module', 'main'], conditions: ['import'],
-      alias: Object.fromEntries((HOST_ADAPTERS[c.id] ?? []).map(name => [name, HOST_STUB])),
-      logLevel: 'silent',
-    })
     // The IIFE opens with `(`: without the `;`, a shim ending in an expression
     // (`… = (mark, out) => out`) would call that expression with the IIFE.
-    body += ';' + r.outputFiles[0].text
+    body += ';' + bundleGraph(c, `import { main } from ${JSON.stringify(c.js)}\n${call('main')}\n`, { format: 'iife' })
   } else {
     // A single file: the benchlib helpers it imports go ahead of it.
     if (src !== raw) body += readFileSync(join(LIB, 'benchlib.js'), 'utf8').replace(/\bexport let\b/g, 'const') + '\n'
-    // `export let main = …`, or `export { run as main }` as the bundled stdlib cases end
-    // (whose library may declare a `main` of its own): the entry called by its own name.
-    const entry = /\bexport\s*\{\s*(\w+)\s+as\s+main\s*\}/.exec(src)?.[1]
-    body += (entry ? src.replace(/\bexport\s*\{\s*\w+\s+as\s+main\s*\}/, '') + `\n${call(entry)}\n`
-      : src.replace(/\bexport let main\b/, 'const main') + `\n${call('main')}\n`)
+    const [script, entry] = takeMain(src)
+    body += `${script}\n${call(entry)}\n`
   }
   // Native compilers with their own Web globals need no shell polyfills.
   const heapShim = NATIVE_ARENA_RE.test(body) ? NATIVE_ARENA_SHIM : ''
@@ -1035,14 +1056,33 @@ if (typeof EventTarget === 'undefined') ({ Event, CustomEvent, EventTarget } = (
   flatInputs.add(path)
   return path
 }
+// The module `bloodjs --aot` compiles (_lib/bloodjs.js): the case's source, a module
+// graph bundled to one file, with its `main` as the module's one system. BloodJS reads a
+// name such as `τ` as the library wrote it, not as the escape esbuild makes of it.
+const writeAotModule = c => {
+  const src = readFileSync(c.js, 'utf8').replace(BENCHLIB_IMPORT, '')
+  const contents = aotModule(...takeMain(/^\s*import\b/m.test(src) ? bundleGraph(c, src, { format: 'esm', charset: 'utf8' }) : src))
+  mkdirSync(caseBuild(c), { recursive: true })
+  const path = join(caseBuild(c), `${c.id}-aot.js`)
+  if (!existsSync(path) || readFileSync(path, 'utf8') !== contents) writeFileSync(path, contents)
+  return path
+}
 // settle: a JS engine's shell runs the script that repeats main by the pass rule, and
 // the plain script for its first pass alone (the old protocol, the memory reading).
-const runFlat = (id, c, argv, prep = null, { timeout, settle = false, ...options } = {}) => {
+const runFlat = (id, c, argv, prep = null, { timeout, env, settle = false, ...options } = {}) => {
   const src = writeFlat(c, options)
   const run = settle && !FIRST_PASS_ONLY ? writeFlat(c, { ...options, settle }) : src
   return tryRun(id, c, prep ? () => prep(src) : null, argv(run),
-    { ...(prep ? { cacheInputMtime: statSync(src).mtimeMs } : {}), ...(timeout && { timeout }), firstArgv: argv(src) })
+    { ...(prep ? { cacheInputMtime: statSync(src).mtimeMs } : {}), ...(timeout && { timeout }), ...(env && { env }), firstArgv: argv(src) })
 }
+// BloodJS's ahead-of-time lanes: the case's module to Blood source, then `blood build`
+// with `flags` on the package of it. A build of each is bounded, as every compiler's of
+// the case's own JavaScript.
+const runAot = (id, c, argv, flags, env = {}) => tryRun(id, c, () => {
+  const dir = join(caseBuild(c), id), aot = `${dir}.blood`
+  boundedBuild(whichPath(BLOODJS_BIN), ['--aot', writeAotModule(c), '-o', aot], { cwd: caseBuild(c), env: rivalEnv }, 120)
+  boundedBuild(whichPath(BLOOD_BIN), ['build', ...flags], { cwd: aotPackage(dir, aot, id.endsWith('-wasm')), env: { ...bloodEnv(), ...env } }, 120)
+}, argv())
 // esbuild is a devDependency used only by the flat-file writer for module-graph
 // cases — loaded lazily so plain corpus runs never touch it.
 let _esbuild
@@ -1162,6 +1202,10 @@ const nishEnv = { ...sdkEnv, NISH_NO_UPDATE_CHECK: '1' }
 const bloodEnv = () => ({ ...sdkEnv, HOME: build('blood-home'), XDG_CACHE_HOME: join(build('blood-home'), '.cache'),
   XDG_STATE_HOME: join(build('blood-home'), '.local', 'state'), BLOOD_CALLS: 'off', BLOOD_TOOLCHAIN: 'local', BLOOD_TOOLCHAIN_AUTO: '0',
   ...(bloodCc() && { BLOOD_CC: bloodCc() }), ...(bloodWasmLd() && { BLOOD_WASM_LD: bloodWasmLd() }) })
+// BloodJS and FTLC keep nothing outside what they are asked to write; an object cache
+// asked for in the user's settings (FTLC_CACHE) would sit under the home directory: the
+// bench build directory here.
+const rivalEnv = { ...sdkEnv, HOME: build('rival-home') }
 
 const targets = {
   nat: {
@@ -1459,6 +1503,46 @@ const targets = {
       })
     }, ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), bloodWasmPath(c)]),
   },
+  // BloodJS ahead of time: `bloodjs --aot` writes the case's own JavaScript as Blood
+  // source, which Blood builds at the settings BloodJS's README builds with, `--opt 3
+  // --lto thin`, and BLOOD_CPU=native as the blood lane does. It takes numbers, typed
+  // arrays of lengths it can see and plain functions; a case with anything else (a
+  // string, an object made in a loop, a closure, push, recursion) is its compile error.
+  'bloodjs-aot': {
+    name: 'BloodJS --aot → native (Blood)',
+    available: () => has(BLOODJS_BIN) && has(BLOOD_BIN) && !!bloodCc(),
+    bin: bloodjsAotBinPath,
+    run: c => runAot('bloodjs-aot', c, () => [bloodjsAotBinPath(c)], ['--opt', '3', '--lto', 'thin', '-o', bloodjsAotBinPath(c)], { BLOOD_CPU: 'native' }),
+  },
+  // The same Blood source for wasm32-wasip1, always ThinLTO with SIMD, in node's V8.
+  'bloodjs-aot-wasm': {
+    name: 'BloodJS --aot → wasm (V8)',
+    available: () => has(BLOODJS_BIN) && has(BLOOD_BIN) && !!bloodCc() && !!bloodWasmLd(),
+    bin: bloodjsAotWasmPath,
+    run: c => runAot('bloodjs-aot-wasm', c, () => ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), bloodjsAotWasmPath(c)],
+      [...LANE_FLAGS['bloodjs-aot-wasm'], '-o', bloodjsAotWasmPath(c)]),
+  },
+  // BloodJS's own interpreter, the engine its README measures against QuickJS: fenced
+  // like the QuickJS lanes. The command bounds a script to 10 million steps and 64 MB
+  // unless told not to.
+  bloodjs: {
+    name: 'BloodJS (interpreter)',
+    available: () => has(BLOODJS_BIN),
+    bin: () => whichPath(BLOODJS_BIN),
+    run: c => runFlat('bloodjs', c, src => [BLOODJS_BIN, '--unlimited', '--max-mem', '0', src], null, { env: rivalEnv }),
+  },
+  // FTLC compiles the C ports the clang lanes take, with a back end of its own. -O3 is
+  // its default; -march=native, symmetric with those lanes, is read on x86-64 and
+  // ignored on arm64. It fuses no multiply-add and has no fast-math: it accepts
+  // -ffp-contract and -ffast-math and does nothing with either.
+  ftlc: {
+    name: 'C → native (FTLC -O3)',
+    available: c => !!c.c && has(FTLC_BIN),
+    bin: ftlcBinPath,
+    run: c => tryRun('ftlc', c, () => {
+      execFileSync(FTLC_BIN, ['-O3', '-march=native', '-o', ftlcBinPath(c), c.c, '-lm'], { cwd: BENCH_DIR, env: rivalEnv, stdio: 'pipe', timeout: 120_000, killSignal: 'SIGKILL' })
+    }, [ftlcBinPath(c)]),
+  },
   graaljs: {
     name: 'GraalJS',
     available: () => !!graalJsBin(),
@@ -1563,6 +1647,15 @@ const targets = {
     run: c => tryRun('c-wasm-fast', c, () => {
       execFileSync('zig', ['cc', ...LANE_FLAGS['c-wasm-fast'], '-o', cWasmFastPath(c), c.c], { cwd: BENCH_DIR, stdio: 'pipe' })
     }, ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), cWasmFastPath(c)]),
+  },
+  // The same C ports by FTLC's own wasm back end, SIMD on, its libc inside the module.
+  'ftlc-wasm': {
+    name: 'C → wasm (FTLC, V8)',
+    available: c => !!c.c && has(FTLC_WASM_BIN),
+    bin: ftlcWasmPath,
+    run: c => tryRun('ftlc-wasm', c, () => {
+      execFileSync(FTLC_WASM_BIN, [...LANE_FLAGS['ftlc-wasm'], '-o', ftlcWasmPath(c), c.c], { cwd: BENCH_DIR, env: rivalEnv, stdio: 'pipe', timeout: 120_000, killSignal: 'SIGKILL' })
+    }, ['node', '--no-warnings', join(LIB, 'run-wasi.mjs'), ftlcWasmPath(c)]),
   },
   'jz-wasmtime': {
     name: 'jz → wasmtime',
@@ -1737,6 +1830,9 @@ const TARGET_CMDS = {
   bend: 'bend <case>.bend -o <case>-bend (release default: the emitted C built by clang -std=c11 -O3) → <case>-bend +RTS --threads 1 --gpu off -RTS (one core, no GPU)',
   nish: 'nish <case>.nish.ts --allow-panics --link <case>-nish --profile speed (the flags of nish\'s own benchmarks: clang -O3 -flto, a check kept where a range is not proven) → run binary',
   blood: 'BLOOD_CPU=native blood build --lto thin -o <case>-blood (release default clang -O3 -ffp-contract=off; bounds and overflow checked) → run binary',
+  'bloodjs-aot': 'bloodjs --aot <case>-aot.js -o bloodjs-aot.blood (the unchanged JS, its main the module\'s one system); BLOOD_CPU=native blood build --opt 3 --lto thin -o <case>-bloodjs-aot → run binary',
+  bloodjs: 'bloodjs --unlimited --max-mem 0 <case>-flat.js (its interpreter, native); fenced interpreter reference',
+  ftlc: 'ftlc -O3 -march=native <case>.c -lm (no multiply-add fused; -march is read on x86-64, ignored on arm64)',
   'jz-base': 'the same builds by the checkout at JZ_BASE_ROOT, of its copy of the case (meta.base) → node (V8 wasm)',
   'jz-wasmtime': 'jz --host wasi -O3 <case>.js → wasmtime --invoke main',
   'jz-w2c': 'jz --host wasi -O3 --no-tail-call → wasm2c → native postprocess → clang -O3 -mcpu/-march=native -flto -mllvm -min-jump-table-entries=13 (x86: -mllvm -x86-cmov-converter=false)',
@@ -2446,6 +2542,11 @@ if (JSON_PATH) {
       'nish-wasm': has(NISH_BIN) && nishWasmIdentity(),
       blood: has(BLOOD_BIN) && bloodIdentity(),
       'blood-wasm': has(BLOOD_BIN) && bloodWasmIdentity(),
+      bloodjs: has(BLOODJS_BIN) && bloodjsIdentity(),
+      'bloodjs-aot': has(BLOODJS_BIN) && has(BLOOD_BIN) && bloodjsAotIdentity(),
+      'bloodjs-aot-wasm': has(BLOODJS_BIN) && has(BLOOD_BIN) && bloodjsAotWasmIdentity(),
+      ftlc: ftlcIdentity(),
+      'ftlc-wasm': ftlcWasmIdentity(),
       rust: rustIdentity(),
       zig: zigIdentity(),
       go: goIdentity(),

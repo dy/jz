@@ -112,7 +112,7 @@ Floats are compared like against like. The `jz` lane is `optimize: 'speed'`, who
 `relaxedFloat` lets a reduction add in lanes and accumulators, in another order than
 the loop's (README, "Float results at 'speed'"). The rivals keep the source's float
 order: clang with no fast-math and `-ffp-contract=off` (nish's link script passes it
-to every unit of its own, and Blood's compiler to clang), rustc, zig and asc with no float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
+to every unit of its own, and Blood's compiler to clang), rustc, zig, asc and FTLC with no float relaxation. So two lanes stand beside them: `jz-exact`, the same speed build
 with `relaxedFloat: false`, at JavaScript's float results, and `c-wasm-fast`, the C
 ports with `-ffast-math`. The claims gate holds "fastest wasm" twice and names each:
 `jz-exact` against the strict rivals, and `jz` against the best of those and
@@ -494,8 +494,8 @@ lead for free without answering a question a user actually has. Javy
 (embedded-QuickJS) is wired as a **fenced reference** — it appears per case as a
 hatched row so the cost of the "ship a JS interpreter in wasm" approach is
 visible, but it is excluded from `SVG_TARGETS` so it never moves the headline
-number. QuickJS-NG's WASI build (`qjs-wasi`), componentize-qjs and
-ComponentizeJS (StarlingMonkey) are fenced the same way. The Wasm field compares JZ with Rust, Go, C, Zig, AssemblyScript, and
+number. QuickJS-NG's WASI build (`qjs-wasi`), componentize-qjs,
+ComponentizeJS (StarlingMonkey) and BloodJS's interpreter (`bloodjs`) are fenced the same way. The Wasm field compares JZ with Rust, Go, C, Zig, AssemblyScript, and
 MoonBit on the same target, plus the JS JITs JZ replaces. Porffor has no Wasm
 target in its current alpha line; its native artifact is a separate hard speed
 and size floor. Native C is the speed-of-light reference.
@@ -543,8 +543,8 @@ only when the checksum matches the pinned alternate for that case.
 
 The suite's claim is precise and falsifiable: **for every kernel class arising in
 JZ's target domains, jz emits the fastest wasm in the field** — per case, against
-every rival compiled to the same substrate (C/Rust/Go/Zig/nish/Blood → wasm32-wasi and
-AssemblyScript, all run in V8), enforced by <!-- fig:claims-gate -->`test/bench-claims.js`<!-- /fig -->. Porffor's native
+every rival compiled to the same substrate (C/Rust/Go/Zig/nish/Blood/BloodJS → wasm32-wasi, C
+by clang and by FTLC, and AssemblyScript, all run in V8), enforced by <!-- fig:claims-gate -->`test/bench-claims.js`<!-- /fig -->. Porffor's native
 artifact is a separate per-case and geomean speed-and-size floor. The `-Os`
 build carries the size claim. JZ holds a par-or-smaller geomean band (≤1.05× vs
 AssemblyScript) because AS's bench ports assume unchecked array access
@@ -683,8 +683,13 @@ counts so a fast path that stops firing reds CI machine-independently, while
 | `nish-wasm` | The same nish port compiled for `wasm32-wasi`, its C runtime linked against wasi-libc, run in node's V8: `nish <case>.nish.ts --allow-panics --target wasm32-wasi -o <ir>/`, then nish's link script on that IR, `scripts/build.sh <ir>/*.ll runtime/runtime.c --profile wasi --opt speed --cpu simd128`: clang `-O2` with LTO, wasm SIMD on and `-ffp-contract=off`, the script's fastest wasm (`nish --link --profile wasi` builds at its default, `-Oz` without LTO, and passes neither option). Needs a WASI sysroot (`WASI_SYSROOT`, or one of the script's default places; CI pins wasi-sdk 24's sysroot and wasm32 builtins, `scripts/install-nish.sh`) and the `wasm-ld` clang finds. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
 | `blood` | [Blood](https://github.com/anomalyco/blood) 0.0.22: a systems language with ownership, tracked effects and no garbage collector, compiled to LLVM IR and built by clang. `BLOOD_CPU=native blood build --lto thin -o <bin>` on a package of the case's port and `_lib/bench.blood`, when a matching `.blood` port exists. The release default is clang `-O3 -ffp-contract=off` with indices and integer overflow checked; ThinLTO, off by default for an executable, is what Blood's performance guide (`docs/guide/perf.md`) says to try, and `BLOOD_CPU=native` is what Blood's own comparison with C sets (`bench/scheduler-eval`), as the C and Rust lanes here do. Its profile-guided build is not used, since no lane here has one. A ported language like `goose`. Set `BLOOD_BIN` to override, `BLOOD_CC` for a clang other than PATH's (16 or newer). |
 | `blood-wasm` | The same Blood port compiled for `wasm32-wasip1`, run in node's V8: `blood build --target wasm32-wasip1 -o <wasm>`. The flags are Blood's defaults: its release WebAssembly is always `-O3 -ffp-contract=off` with ThinLTO (`--lto full` is refused), linked by `wasm-ld -O3 --lto-O3`, wasm SIMD on, indices and integer overflow checked. Needs a `wasm-ld` no older than the clang (the one clang names, or `BLOOD_WASM_LD`) and no WASI sysroot. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
+| `bloodjs-aot` | [BloodJS](https://github.com/bona-sh/bloodjs) 0.5.1's `--aot`: JavaScript compiled ahead of time to Blood source, which Blood builds. `bloodjs --aot <case>-aot.js -o <case>.blood`, then `BLOOD_CPU=native blood build --opt 3 --lto thin -o <bin>`, the settings its README builds with and `BLOOD_CPU=native` as the `blood` lane has. The case's code is unchanged; `_lib/bloodjs.js` makes its `main` the module's one system, `ctx.transforms` its output, and binds the host's clock. It compiles a numeric subset: a case with a string, a closure, recursion, `push` or a typed array whose length it cannot see is its compile error, a failed row. Set `BLOODJS_BIN` to override, and Blood's variables as above. |
+| `bloodjs-aot-wasm` | The same Blood source compiled for `wasm32-wasip1`, run in node's V8: `blood build --target wasm32-wasip1 --opt 3 -o <wasm>`, always ThinLTO with SIMD. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
+| `bloodjs` | BloodJS's interpreter, written in Blood, a native executable: `bloodjs --unlimited --max-mem 0 <case>-flat.js`, which lifts the 10 million steps and 64 MB the command allows a script by default. The size column is the interpreter. Fenced like Javy |
+| `ftlc` | [FTLC](https://github.com/rysana-os/ftlc) 0.4.24: a C and C++ compiler with code generators of its own, no LLVM. `ftlc -O3 -march=native -o <bin> <case>.c -lm` on the C ports; `-O3` is its default and its highest level, `-march` is read on x86-64 and ignored on arm64. It fuses a multiply-add only where the source calls `fma`, and ignores `-ffast-math`. Set `FTLC_BIN` to override. |
+| `ftlc-wasm` | The same C ports by FTLC's own WebAssembly back end, run in node's V8: `ftlc-wasm32-wasi -O3 -o <wasm> <case>.c`, SIMD on, its libc in the module. FTLC calls this target experimental and releases no compiler for it: `scripts/install-ftlc.sh` builds one from the release's source. Set `FTLC_WASM_BIN` to override. A strict rival of the wasm class (`CLAIM_RIVALS`, `claims.mjs`). |
 
-The wasm rivals run with wasm SIMD wherever their toolchain can use it, as jz's own output does: C, Rust, Zig, nish and Blood build with `simd128` on (C, Rust and Zig since 2026-11-03; before, they built for the default target, which has none, so their loops ran scalar beside jz's vectors). Go's `GOARCH=wasm` has no SIMD support, and AssemblyScript emits SIMD only for explicit `v128` code, which the ports do not write, so their rows are unchanged; TinyGo keeps its default target.
+The wasm rivals run with wasm SIMD wherever their toolchain can use it, as jz's own output does: C (by clang and FTLC), Rust, Zig, nish, Blood and BloodJS build with `simd128` on (C, Rust and Zig since 2026-11-03; before, they built for the default target, which has none, so their loops ran scalar beside jz's vectors). Go's `GOARCH=wasm` has no SIMD support, and AssemblyScript emits SIMD only for explicit `v128` code, which the ports do not write, so their rows are unchanged; TinyGo keeps its default target.
 
 Install Tov with `curl -fsSL https://tov.sh/install.sh | sh` (needs Rust and a C
 compiler). It builds from a git checkout at `~/.tov/src` (`TOV_DIR`), whose
@@ -995,6 +1000,73 @@ and get no copy; Blood's hold 65 and 77 and get three. With `--no-wasm-inlining`
 Blood's time on `treesum` and 0.69 on `nqueens`, and one unused small function added to
 JZ's module takes it to 0.76 and 0.90 of its own. `WASM_TODO` (`test/bench.js`) has the
 rest of what was measured.
+
+Install BloodJS from its [v0.5.1 release](https://github.com/bona-sh/bloodjs/releases/tag/v0.5.1),
+one executable that prints no version: name it `bloodjs-0.5.1` for the run to record the
+release beside its SHA-256, and set `BLOODJS_BIN`. The `--aot` lanes need Blood and its
+clang and `wasm-ld` as above; the pinned Blood 0.0.22 builds what BloodJS 0.5.1 writes, with
+clang 16, 19 and 21. `scripts/install-bloodjs.sh` installs it in CI by the release's SHA-256.
+
+`--aot` compiles a module an app steps, `export const systems = [{ run(ctx) }]`, with no
+`main`, clock, console or strings, so the harness binds those, the same way for every case
+and leaving the case's code as it is (`_lib/bloodjs.js`): the case's `main` is the module's
+one system, its five results leave by `ctx.transforms`, and `performance.now()` is a write
+of module state in whose place the Blood source reads the monotonic clock. Two helpers of
+`benchlib.js` have no form there, the float checksums, which view a `Float64Array`'s bytes,
+and `printResult`, which builds a string: `_lib/aot-benchlib.js` computes the same
+checksums by exact arithmetic, outside the timed region, and `test/bench-competitors.js`
+holds the two to each other. It compiles 25 of the 116 cases, and all 25 answer their
+reference checksum, native and wasm: `base64`, `bitwise`, `bytebeat`, `crc32`, `dict`,
+`dotprod`, `hash`, `hashjoin`, `heat`, `levenshtein`, `lorenz`, `lz`, `mandelbrot`, `mat4`,
+`matmul`, `noise`, `poly`, `qoi`, `raytrace`, `sieve`, `sort`, `spectral`, `synth`, `vm` and
+`wav`. It refuses the other 91 with the line and the reason: a typed array whose length it
+does not see as a constant (20), `push` and arrays that grow (17), a function made inside
+another (12), strings (11), and other forms. The interpreter answers 109 rightly.
+`strfind` passes five minutes (each `indexOf(x, from)` costs the string's length), and six
+fail: `stdlib-dists` and `stdlib-special` (no `Function`), `watr` (no `BigInt64Array`),
+`webaudio` (`import()`, met after the escape esbuild writes for the library's `τ` in the
+script all engines read), and `jessie` and `jz` (`forEach` visits an array's holes).
+
+Install FTLC from its [0.4.24 release](https://github.com/rysana-os/ftlc/releases/tag/0.4.24),
+one executable, on PATH as `ftlc` or as `FTLC_BIN`. The release holds none for WebAssembly:
+`scripts/install-ftlc.sh`, CI's install, builds it from the release's source with the first,
+in seconds, as FTLC's `docs/build.md` builds for another target, and `FTLC_WASM_BIN` names
+it. Its x86-64 build needs AVX2; it calls arm64 macOS and WebAssembly experimental. Both
+lanes answer rightly on all 89 cases with a C port. On WebAssembly, which has no fused
+multiply-add, its `pow`, `exp`, `sin` and `atan2` compute one in software: a `pow` takes 612 ns
+where `zig cc`'s takes 25 (an Apple M4 Max), and the colour cases, `munsell` and `threeanim`
+spend their time there.
+
+A local paired measurement (2026-12-26, Apple M4 Max, load average 7 to 32 from other work;
+node 25.9, zig 0.16.0, clang and lld 21.1.8; `node bench/bench.mjs
+--targets=jz,jz-exact,c-wasm,ftlc-wasm,bloodjs-aot-wasm --cases=<these and others>
+--paired=6`) is not reference evidence. It took the 26 cases where one run of each had put
+either wasm near JZ's or under it; these are the ones either leads or ties. Columns are the
+median of the paired rounds' ratios, JZ's time over the rival's (below 1, JZ leads):
+
+| case | JZ | FTLC wasm | BloodJS wasm | JZ ÷ FTLC | exact ÷ FTLC | JZ ÷ BloodJS | exact ÷ BloodJS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dotprod` | 0.152 ms | 0.005 ms | 1.04 ms | 30.4 | 203 | 0.15 | 0.98 |
+| `poly` | 0.134 ms | 0.005 ms | 0.78 ms | 26.8 | 91 | 0.17 | 0.59 |
+| `mapobj` | 0.61 ms | 0.37 ms | | 1.69 | 1.83 | | |
+| `polytri` | 0.61 ms | 0.43 ms | | 1.43 | 1.43 | | |
+| `worley` | 0.52 ms | 0.42 ms | | 1.25 | 1.24 | | |
+| `fabrik` | 0.023 ms | 0.019 ms | | 1.21 | 1.21 | | |
+| `hashjoin` | 6.45 ms | 6.44 ms | 5.79 ms | 1.01 | 0.97 | 1.11 | 1.05 |
+| `mapint` | 1.80 ms | 1.77 ms | | 1.02 | 1.05 | | |
+| `nqueens` | 2.79 ms | 2.85 ms | | 1.00 | 1.00 | | |
+| `bitwise` | 0.94 ms | 3.99 ms | 0.99 ms | 0.24 | 0.24 | 1.00 | 1.00 |
+
+FTLC takes `dotprod` and `poly` by not repeating them. Each calls a pure reduction 200 times
+over arrays the loop does not write; FTLC makes the call once and runs only the hash over
+its value 200 times. It does so before it inlines, while the call is still one: a call in a
+loop moves out of it where the callee writes nothing, holds a loop of its own and reads only
+memory the loop does not store to. The reduction itself is scalar, in the source's order.
+clang's wasm leads JZ by as much as FTLC's on `polytri`, `worley` and `fabrik`. On `mapobj`
+the C port's allocator is the difference between the two C compilers: `calloc` and
+`realloc` take a third of `c-wasm`'s time and a twentieth of FTLC's. On `hashjoin` LLVM cuts
+the hash's multiplier to the 14 bits its mask keeps; the same cut made by hand in JZ's wasm
+took 0.58 to 0.93 of its time in six alternating runs.
 
 Install the pinned Perry compiler with `npm install -g @perryts/perry@0.5.1665`,
 then run `node bench/bench.mjs --targets=perry`. CI uses the same package.

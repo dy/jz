@@ -6,7 +6,13 @@ import { correctBenchmarkRow, timedBenchmarkRow } from '../assets/headline.js'
 
 /** "Fastest wasm": every wasm producer the reference dataset must contest, each built
  *  strict (LANE_FLAGS): no fast-math, no multiply-add contracted to one rounding. */
-export const CLAIM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm']
+export const CLAIM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm', 'ftlc-wasm', 'bloodjs-aot-wasm']
+/** A rival that compiles the case's own JavaScript has a program for every case and takes
+ *  the part of them its language covers: the cases its lane answers rightly, held as its
+ *  floor of rows where a rival on ports is held to a share of its ports. BloodJS 0.5.1's
+ *  `--aot` takes numbers and typed arrays of fixed length: 25 of the 116 cases, on
+ *  2026-12-26. A floor only rises. */
+export const RIVAL_ROWS = { 'bloodjs-aot-wasm': 25 }
 /** The rivals' own float relaxation beside jz's: the C ports with -ffast-math. */
 export const FAST_RIVALS = ['c-wasm-fast']
 /** "Outruns the JIT", by engine family. */
@@ -35,8 +41,10 @@ export const SOURCE_SCOPE = ['src', 'module', 'jzify', 'index.js', 'interop.js',
  *  its own. nish's wasm is two steps: the IR its compiler emits for wasm32-wasi
  *  (`emit`, nish's benchmark flag `--allow-panics` with it), then build.sh's link with
  *  its fastest wasm options (`link`). Blood's is its release build, which for wasm is
- *  always -O3 -ffp-contract=off with SIMD and ThinLTO. AssemblyScript's bytes are
- *  `-Oz --converge`, the expansion of its `-Osize` (asc 0.28's options table). */
+ *  always -O3 -ffp-contract=off with SIMD and ThinLTO; BloodJS's is that build of the
+ *  Blood its `--aot` writes, at the `--opt 3` its README names. FTLC's -O3 is its default,
+ *  with SIMD; it has no float relaxation and fuses no multiply-add. AssemblyScript's bytes
+ *  are `-Oz --converge`, the expansion of its `-Osize` (asc 0.28's options table). */
 export const LANE_FLAGS = {
   jz: { level: 'speed' },
   'jz-exact': { level: 'speed', relaxedFloat: false },
@@ -48,6 +56,8 @@ export const LANE_FLAGS = {
   tinygo: ['-target=wasip1', '-opt=2', '-no-debug'],
   'nish-wasm': { emit: ['--allow-panics', '--target', 'wasm32-wasi'], link: ['--profile', 'wasi', '--opt', 'speed', '--cpu', 'simd128'] },
   'blood-wasm': ['--target', 'wasm32-wasip1'],
+  'bloodjs-aot-wasm': ['--target', 'wasm32-wasip1', '--opt', '3'],
+  'ftlc-wasm': ['-O3'],
   as: ['-O3', '--runtime', 'stub', '--noAssert'],
   'as-size': ['-Oz', '--converge', '--runtime', 'stub', '--noAssert'],
 }
@@ -65,6 +75,8 @@ export const LANE_CMDS = {
   'go-wasm': 'GOOS=wasip1 GOARCH=wasm go build <case>.go → node (V8 wasm)',
   'nish-wasm': `nish <case>.nish.ts ${LANE_FLAGS['nish-wasm'].emit.join(' ')} -o <ir>/; scripts/build.sh <ir>/*.ll runtime/runtime.c ${LANE_FLAGS['nish-wasm'].link.join(' ')} → node (V8 wasm)`,
   'blood-wasm': `blood build ${LANE_FLAGS['blood-wasm'].join(' ')} (release default: -O3 -ffp-contract=off, ThinLTO, SIMD; bounds and overflow checked) → node (V8 wasm)`,
+  'ftlc-wasm': `ftlc-wasm32-wasi ${LANE_FLAGS['ftlc-wasm'].join(' ')} <case>.c (SIMD on; no multiply-add fused) → node (V8 wasm)`,
+  'bloodjs-aot-wasm': `bloodjs --aot <case>-aot.js -o bloodjs-aot-wasm.blood (the unchanged JS, its main the module's one system); blood build ${LANE_FLAGS['bloodjs-aot-wasm'].join(' ')} (ThinLTO, SIMD) → node (V8 wasm)`,
   as: `time: asc <case>.as.ts ${LANE_FLAGS.as.join(' ')}; size: asc <case>.as.ts ${LANE_FLAGS['as-size'].join(' ')}`,
 }
 /** Cases the gate does not require a correct JZ timing for: the compiler workloads

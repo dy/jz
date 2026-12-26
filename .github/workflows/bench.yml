@@ -379,6 +379,20 @@ jobs:
       # program both ways with the apt clang above, the wasm linked by lld's wasm-ld.
       - name: install Blood 0.0.22
         run: sh scripts/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_ENV"
+      # BloodJS, a contender run on the case's own JavaScript: its interpreter, and its
+      # ahead-of-time compiler to Blood, which the Blood above builds to a native lane and
+      # to a wasm lane the fastest-wasm claim names, which the gate times too.
+      # scripts/install-bloodjs.sh fetches the release by its SHA-256 and runs a program
+      # all three ways.
+      - name: install BloodJS 0.5.1
+        run: sh scripts/install-bloodjs.sh "$RUNNER_TEMP/bloodjs" >> "$GITHUB_ENV"
+      # FTLC, a C compiler with back ends of its own, a contender run on the C ports
+      # (bench/<case>/<case>.c): a native lane, and a wasm lane the fastest-wasm claim
+      # names, which the gate times too. scripts/install-ftlc.sh fetches the release and
+      # its source, each by its SHA-256, builds the compiler for wasm from the source (no
+      # release holds it; seconds) and a program both ways.
+      - name: install FTLC 0.4.24
+        run: sh scripts/install-ftlc.sh "$RUNNER_TEMP/ftlc" >> "$GITHUB_ENV"
       # Static Hermes has no release: build the pinned static_h source, cached by
       # the installer that pins it (shermes records its absolute paths at build).
       - uses: actions/cache@v4

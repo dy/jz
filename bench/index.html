@@ -344,6 +344,8 @@ const TARGETS = {
   tinygo: { label: 'TinyGo', band: 'wasm' },
   'nish-wasm': { label: 'nish', sub: 'LLVM → wasm', band: 'wasm' },
   'blood-wasm': { label: 'Blood', sub: 'LLVM → wasm', band: 'wasm' },
+  'bloodjs-aot-wasm': { label: 'BloodJS', sub: 'Blood → wasm', band: 'wasm' },
+  'ftlc-wasm': { label: 'C', sub: 'FTLC → wasm', band: 'wasm' },
   moonbit: { label: 'MoonBit', band: 'wasm' },
   jawsm: { label: 'jawsm', band: 'wasm', hatch: true },
   javy:  { label: 'Javy QuickJS', band: 'wasm', hatch: true },
@@ -374,6 +376,9 @@ const TARGETS = {
   bend:  { label: 'Bend', sub: 'native', band: 'native', hatch: true },
   nish:  { label: 'nish', sub: 'native', band: 'native', hatch: true },
   blood: { label: 'Blood', sub: 'native', band: 'native', hatch: true },
+  'bloodjs-aot': { label: 'BloodJS', sub: 'native', band: 'native', hatch: true },
+  bloodjs: { label: 'BloodJS', sub: 'interpreter', band: 'native', hatch: true },
+  ftlc: { label: 'C', sub: 'FTLC, native', band: 'native', hatch: true },
   numpy: { label: 'NumPy', band: 'native', hatch: true },
 }
 // One-line engine descriptions — surfaced as the per-row label tooltip so the chart
@@ -398,6 +403,8 @@ const DESC = {
   tinygo: 'Go via the TinyGo compiler → wasm.',
   'nish-wasm': 'nish – the same hand port compiled through LLVM to wasm (wasm32-wasi, -O2 with LTO and SIMD), run in this same V8.',
   'blood-wasm': 'Blood – the same hand port compiled through LLVM to wasm (wasm32-wasi, -O3 with ThinLTO and SIMD), run in this same V8.',
+  'bloodjs-aot-wasm': 'BloodJS – numeric JavaScript compiled ahead of time to Blood source, and through LLVM to wasm (wasm32-wasi, -O3 with ThinLTO and SIMD), run in this same V8.',
+  'ftlc-wasm': 'C compiled to wasm by FTLC, a C compiler with its own code generator (ftlc -O3, wasm32-wasi, SIMD), run in this same V8.',
   moonbit: 'MoonBit – a wasm-first language compiled to wasm (moon build), run in V8.',
   jawsm: 'jawsm – a JavaScript → wasm compiler.',
   javy: 'Javy – the QuickJS interpreter shipped inside a wasm module (Bytecode Alliance).',
@@ -422,6 +429,9 @@ const DESC = {
   bend: 'Bend 2 – a typed, pure, affine language with proofs, compiled through C to a native binary, run on one core (a hand port in Bend).',
   nish: 'nish – a static subset of TypeScript compiled through LLVM to a native binary (a hand port: it rejects untyped JS).',
   blood: 'Blood – a systems language with ownership and tracked effects, compiled through LLVM to a native binary (a hand port in Blood).',
+  'bloodjs-aot': 'BloodJS – numeric JavaScript compiled ahead of time to Blood source, and through LLVM to a native binary.',
+  bloodjs: 'BloodJS’s own interpreter, written in Blood: the script read at run time.',
+  ftlc: 'C compiled to a native binary by FTLC, a C compiler with its own code generator (ftlc -O3).',
   numpy: 'NumPy – vectorized C kernels driven from Python.',
 }
 // Each contender in two terse lines – the pipeline, then the method and its limits – plus the project
@@ -445,6 +455,8 @@ const ABOUT = {
   tinygo: ['Go → wasm', 'TinyGo, in V8'],
   'nish-wasm': ['TypeScript subset → LLVM → wasm', 'build.sh --opt speed --cpu simd128, in V8; JS needs porting', 'https://github.com/amritk/nish'],
   'blood-wasm': ['Blood → LLVM → wasm', 'release build, in V8; checked indices and overflow; JS needs porting', 'https://github.com/anomalyco/blood'],
+  'bloodjs-aot-wasm': ['JS → Blood → LLVM → wasm', 'ahead-of-time, in V8; numbers and fixed typed arrays only', 'https://github.com/bona-sh/bloodjs'],
+  'ftlc-wasm': ['C → wasm', 'FTLC, its own back end, in V8; experimental', 'https://github.com/rysana-os/ftlc'],
   moonbit: ['MoonBit → wasm', 'moon build, in V8'],
   jawsm: ['JS → wasm', 'jawsm'],
   javy: ['JS → wasm', 'QuickJS interpreter inside', 'https://github.com/bytecodealliance/javy'],
@@ -469,6 +481,9 @@ const ABOUT = {
   bend: ['Bend → C → native', 'pure, affine, checked termination; one core; JS needs porting', 'https://github.com/bendlang/bend'],
   nish: ['TypeScript subset → LLVM → native', 'explicit types, checked indices and overflow; JS needs porting', 'https://github.com/amritk/nish'],
   blood: ['Blood → LLVM → native', 'ownership, no GC; checked indices and overflow; JS needs porting', 'https://github.com/anomalyco/blood'],
+  'bloodjs-aot': ['JS → Blood → LLVM → native', 'ahead-of-time; numbers and fixed typed arrays only', 'https://github.com/bona-sh/bloodjs'],
+  bloodjs: ['JS → bytecode', 'BloodJS’s interpreter, native', 'https://github.com/bona-sh/bloodjs'],
+  ftlc: ['C → native', 'FTLC -O3, its own back end', 'https://github.com/rysana-os/ftlc'],
   numpy: ['Python → C kernels', 'NumPy, vectorized'],
 }
 // Per-target source file — each row links to the exact implementation it measured, so you
@@ -478,7 +493,7 @@ const REPO = 'https://github.com/dy/jz/blob/main/bench'
 // limitation to fix, so the row links to a search of that project's issues for the error (find the
 // existing report, or file one from there). jz's own targets point back at jz.
 const REPOS = {
-  'porf-native': 'CanadaHonk/porffor', scriptc: 'vercel-labs/scriptc', tslang: 'ASDAlexander77/TypeScriptCompiler', perry: 'PerryTS/perry', tsn: 'typenoon/tsn', tov: 'richiemcilroy/Tov', goose: 'aardappel/goose', bend: 'bendlang/bend', nish: 'amritk/nish', 'nish-wasm': 'amritk/nish', blood: 'anomalyco/blood', 'blood-wasm': 'anomalyco/blood', as: 'AssemblyScript/assemblyscript', javy: 'bytecodealliance/javy',
+  'porf-native': 'CanadaHonk/porffor', scriptc: 'vercel-labs/scriptc', tslang: 'ASDAlexander77/TypeScriptCompiler', perry: 'PerryTS/perry', tsn: 'typenoon/tsn', tov: 'richiemcilroy/Tov', goose: 'aardappel/goose', bend: 'bendlang/bend', nish: 'amritk/nish', 'nish-wasm': 'amritk/nish', blood: 'anomalyco/blood', 'blood-wasm': 'anomalyco/blood', bloodjs: 'bona-sh/bloodjs', 'bloodjs-aot': 'bona-sh/bloodjs', 'bloodjs-aot-wasm': 'bona-sh/bloodjs', ftlc: 'rysana-os/ftlc', 'ftlc-wasm': 'rysana-os/ftlc', as: 'AssemblyScript/assemblyscript', javy: 'bytecodealliance/javy',
   'qjs-wasi': 'quickjs-ng/quickjs', 'componentize-qjs': 'andreiltd/componentize-qjs', 'componentize-js': 'bytecodealliance/ComponentizeJS', js2wasm: 'loopdive/js2',
   moonbit: 'moonbitlang/core', 'go-wasm': 'golang/go', go: 'golang/go', tinygo: 'tinygo-org/tinygo',
   'zig-wasm': 'ziglang/zig', zig: 'ziglang/zig', 'rust-wasm': 'rust-lang/rust', rust: 'rust-lang/rust',
@@ -488,8 +503,8 @@ const REPOS = {
 const SRC_EXT = {
   v8: '.js', deno: '.js', bun: '.js', jsc: '.js', spidermonkey: '.js', graaljs: '.js',
   'porf-native': '.js', scriptc: '.js', tslang: '.js', perry: '.js', tsn: '.js', javy: '.js', jawsm: '.js', shermes: '.js', jz: '.js', 'jz-exact': '.js', 'jz-wasmtime': '.js', 'jz-w2c': '.js', 'jz-w2c2': '.js',
-  'qjs-wasi': '.js', 'componentize-qjs': '.js', 'componentize-js': '.js', js2wasm: '.js',
-  as: '.as.ts', tov: '.tov', goose: '.goose', bend: '.bend', nish: '.nish.ts', 'nish-wasm': '.nish.ts', blood: '.blood', 'blood-wasm': '.blood', 'rust-wasm': '.rs', rust: '.rs', 'c-wasm': '.c', 'c-wasm-fast': '.c', nat: '.c',
+  'qjs-wasi': '.js', 'componentize-qjs': '.js', 'componentize-js': '.js', js2wasm: '.js', bloodjs: '.js', 'bloodjs-aot': '.js', 'bloodjs-aot-wasm': '.js',
+  as: '.as.ts', tov: '.tov', goose: '.goose', bend: '.bend', nish: '.nish.ts', 'nish-wasm': '.nish.ts', blood: '.blood', 'blood-wasm': '.blood', 'rust-wasm': '.rs', rust: '.rs', 'c-wasm': '.c', 'c-wasm-fast': '.c', nat: '.c', ftlc: '.c', 'ftlc-wasm': '.c',
   'go-wasm': '.go', go: '.go', tinygo: '.go', 'zig-wasm': '.zig', zig: '.zig',
   moonbit: '.mbt', wat: '.wat', numpy: '.npy.py',
 }

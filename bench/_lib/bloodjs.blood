@@ -1,0 +1,16 @@
+// The program around a case compiled by `bloodjs --aot` (bloodjs.js): one step of its
+// module, whose run is the case's `main`, then the line the bench reads. The module's
+// five results come back in the step's f32 array, each as the low and the high half of
+// 32 bits.
+namespace bench
+
+fn word(io: [f32], i: u64) -> u64 { io[2 * i].to_u64() + io[2 * i + 1].to_u64() * 65536 }
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let state = AotState.new()
+        let io: Vec<f32> = Vec.filled(10, 0.0)
+        let _ = aot_step(mut state, mut io, 0.0, 0.0, 1)
+        print_result(word(io, 0), word(io, 1).to_u32(), word(io, 2), word(io, 3), word(io, 4))?
+    }
+}

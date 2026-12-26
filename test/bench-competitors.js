@@ -6,9 +6,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compile as watr } from 'watr'
+import * as benchlib from '../bench/_lib/benchlib.js'
+import { aotModule, bindClock } from '../bench/_lib/bloodjs.js'
 import { LANE_CMDS } from '../bench/claims.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
+
+// What a stand-in compiler answers for a wasm build: a module that reads the clock by the
+// import `clock` names, then prints `line`.
+const wasiProgram = (line, clock) => watr(`(module
+  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+  (import ${clock} (func $clock (param i32 i64 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "\\10\\00\\00\\00\\${line.length.toString(16)}\\00\\00\\00")
+  (data (i32.const 16) "${line.replace('\n', '\\n')}")
+  (func (export "_start")
+    (if (call $clock (i32.const 1) (i64.const 0) (i32.const 256)) (then (unreachable)))
+    (if (i64.eqz (i64.load (i32.const 256))) (then (unreachable)))
+    (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))))`)
+const WASI_CLOCK = '"wasi_snapshot_preview1" "clock_time_get"', LIBC_CLOCK = '"env" "__wasi_clock_time_get"'
+const MANDELBROT = 'median_us=10 checksum=3520419621 samples=65536 stages=256 runs=21\n'
 
 for (const id of ['scriptc', 'tslang', 'tsn']) test(`${id} bench: native artifact, source preservation, parity, failures and paired reuse`, () => {
   const dir = mkdtempSync(join(tmpdir(), 'jz competitor '))
@@ -399,19 +416,8 @@ test('blood bench: ported source only as a package, release flags, the harness\'
     const build = join(dir, 'build')
     mkdirSync(tools)
     writeFileSync(mode, 'ok')
-    // What the stand-in answers for a wasm build: a module that reads the clock as Blood's
-    // std does, through wasi-libc's wrapper left an import, then prints the port's line.
-    const line = 'median_us=10 checksum=3520419621 samples=65536 stages=256 runs=21\n'
-    writeFileSync(wasm, watr(`(module
-      (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
-      (import "env" "__wasi_clock_time_get" (func $clock (param i32 i64 i32) (result i32)))
-      (memory (export "memory") 1)
-      (data (i32.const 0) "\\10\\00\\00\\00\\${line.length.toString(16)}\\00\\00\\00")
-      (data (i32.const 16) "${line.replace('\n', '\\n')}")
-      (func (export "_start")
-        (if (call $clock (i32.const 1) (i64.const 0) (i32.const 256)) (then (unreachable)))
-        (if (i64.eqz (i64.load (i32.const 256))) (then (unreachable)))
-        (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))))`))
+    // (Blood's std reads the clock through wasi-libc's wrapper, left an import)
+    writeFileSync(wasm, wasiProgram(MANDELBROT, LIBC_CLOCK))
     // Stand-in compiler: its version follows the mode, so each mode is a new identity. It
     // builds the package it runs in, whose sources are the case's port and the shared
     // helpers, and answers only the lanes' flags, home and tools.
@@ -476,6 +482,219 @@ else {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('ftlc bench: the C ports by two compilers, the lanes\' flags, a home of their own, identities, cached builds, parity and failures', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jz ftlc '))
+  try {
+    const native = join(dir, 'ftlc'), toWasm = join(dir, 'ftlc-wasm32-wasi'), wasm = join(dir, 'ready.wasm')
+    const mode = join(dir, 'mode'), builds = join(dir, 'builds'), json = join(dir, 'results.json'), build = join(dir, 'build')
+    writeFileSync(mode, 'ok')
+    writeFileSync(wasm, wasiProgram(MANDELBROT, WASI_CLOCK))
+    // Stand-in compilers, one a target as FTLC's are: the version follows the mode, so each
+    // mode is a new identity, and only the lane's command on the case's own port builds.
+    const port = join(ROOT, 'bench/mandelbrot/mandelbrot.c')
+    for (const [bin, target] of [[native, 'x64-linux'], [toWasm, 'wasm32-wasi, experimental']]) {
+      writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs'), args = process.argv.slice(2), toWasm = ${bin === toWasm}
+const mode = fs.readFileSync(${JSON.stringify(mode)}, 'utf8')
+if (args[0] === '--version') { console.log('ftlc 0.4.24-' + mode + ' (${target})'); console.error('experimental: a notice'); process.exit(0) }
+if (process.env.HOME !== ${JSON.stringify(join(build, 'rival-home'))}) process.exit(4)
+const out = args[args.indexOf('-o') + 1]
+if (args.join(' ') !== (toWasm ? '-O3 -o ' + out + ' ' + ${JSON.stringify(port)} : '-O3 -march=native -o ' + out + ' ' + ${JSON.stringify(port)} + ' -lm')) process.exit(2)
+fs.appendFileSync(${JSON.stringify(builds)}, 'x')
+if (mode === 'fail') { console.error('mandelbrot.c:3:1: error: fixture'); process.exit(1) }
+if (toWasm) fs.copyFileSync(${JSON.stringify(wasm)}, out)
+else {
+  fs.writeFileSync(out, '#!/bin/sh\\necho median_us=10 checksum=' + (mode === 'wrong' ? 1 : 3520419621) + ' samples=65536 stages=256 runs=21\\n')
+  fs.chmodSync(out, 0o755)
+}
+`)
+      chmodSync(bin, 0o755)
+    }
+    const env = { ...process.env, JZ_BENCH_BUILD_DIR: build, JZ_BENCH_WEB_DIR: join(dir, 'web') }
+    for (const k of ['JZ_BENCH_REBUILD', 'JZ_BENCH_PASSES']) delete env[k]
+    const run = (ftlc = native, ftlcWasm = toWasm) => execFileSync(process.execPath, [
+      join(ROOT, 'bench/bench.mjs'), '--targets=ftlc,ftlc-wasm', '--cases=mandelbrot,async', '--no-web', `--json=${json}`,
+    ], { cwd: ROOT, encoding: 'utf8', env: { ...env, FTLC_BIN: ftlc, FTLC_WASM_BIN: ftlcWasm } })
+    const read = () => JSON.parse(readFileSync(json, 'utf8'))
+    const built = () => existsSync(builds) ? readFileSync(builds, 'utf8').length : 0
+    const skips = run()
+    ok(skips.includes('[skip] ftlc ') && skips.includes('[skip] ftlc-wasm'), 'a case without a C port is skipped')
+    const r = read()
+    for (const lane of ['ftlc', 'ftlc-wasm']) {
+      is(r.cases.mandelbrot.targets[lane].parity, 'ok', `${lane}: port checksum matches the corpus oracle`)
+      ok(r.cases.mandelbrot.targets[lane].bytes > 0, `${lane}: artifact size is recorded`)
+      is(r.cases.async?.targets[lane], undefined, `${lane}: unported case has no row`)
+    }
+    is(r.meta.versions.ftlc, 'ftlc 0.4.24-ok (x64-linux)', 'version names the release and the target')
+    is(r.meta.versions['ftlc-wasm'], 'ftlc 0.4.24-ok (wasm32-wasi, experimental)', 'the wasm lane\'s is its own compiler\'s')
+    ok(r.meta.invocations.ftlc.startsWith('ftlc -O3 -march=native <case>.c -lm'), 'invocation is recorded')
+    is(r.meta.invocations['ftlc-wasm'], LANE_CMDS['ftlc-wasm'], 'the wasm lane\'s is the claim\'s')
+    is(built(), 2, 'one build a lane')
+    run()
+    is(built(), 2, 'the same compilers reuse their artifacts')
+    writeFileSync(mode, 'wrong')
+    run()
+    is(built(), 4, 'another compiler identity rebuilds')
+    is(read().cases.mandelbrot.targets.ftlc.parity, 'DIFF', 'wrong answer is labeled')
+    writeFileSync(mode, 'fail')
+    run()
+    const failed = read().cases.mandelbrot.targets['ftlc-wasm']
+    is(failed.status, 'fail', 'rejected port records a failure')
+    ok(/error: fixture/.test(failed.reason), 'the compiler diagnostic is kept: ' + failed.reason)
+    const missing = run(join(dir, 'missing'))
+    ok(missing.includes('[skip] ftlc ') && !missing.includes('[skip] ftlc-wasm  C'), 'a missing compiler skips its lane alone')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('bloodjs bench: the case\'s own source, --aot then Blood with the README\'s flags, the interpreter unbounded, identities, cached builds and refusals', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jz bloodjs '))
+  try {
+    const tools = join(dir, 'tools'), bin = join(tools, 'bloodjs-0.5.1'), blood = join(tools, 'blood'), clang = join(tools, 'clang'), ld = join(tools, 'wasm-ld')
+    const mode = join(dir, 'mode'), builds = join(dir, 'builds'), json = join(dir, 'results.json'), wasm = join(dir, 'ready.wasm')
+    const build = join(dir, 'build')
+    mkdirSync(tools)
+    writeFileSync(mode, 'ok')
+    writeFileSync(wasm, wasiProgram(MANDELBROT, LIBC_CLOCK))
+    // Stand-in bloodjs: `--aot` writes a module around the clock the harness binds, from a
+    // source that holds the case's own code whole, and refuses a case as the compiler does;
+    // without it, the interpreter answers, its step and memory bounds lifted.
+    writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs'), args = process.argv.slice(2), text = f => fs.readFileSync(f, 'utf8')
+if (process.env.HOME !== ${JSON.stringify(join(build, 'rival-home'))}) process.exit(4)
+if (args[0] === '--aot') {
+  if (args.length !== 4 || args[2] !== '-o') process.exit(2)
+  const src = text(args[1]), own = text(${JSON.stringify(join(ROOT, 'bench/'))} + (src.includes('JSON.parse') ? 'json/json.js' : 'mandelbrot/mandelbrot.js'))
+  if (!src.includes(own.slice(own.indexOf('const '), own.indexOf('export let main')))) process.exit(3)
+  if (/^import/m.test(src) || !src.includes('export const systems = [{')) process.exit(5)
+  if (src.includes('JSON.parse')) { console.error("bloodjs error: JsError.Compile { msg: AOT: line 9: calling method 'parse' }"); process.exit(1) }
+  fs.writeFileSync(args[3], 'namespace bloodjs_aot\\npriv fn aot_js_performance_now(mut s: AotScalars) -> f64 {\\n    s.js___jzClock = (s.js___jzClock + 0.5f64)\\n}\\n')
+} else {
+  if (args.join(' ') !== '--unlimited --max-mem 0 ' + args.at(-1) || !text(args.at(-1)).includes('__benchGlobal')) process.exit(6)
+  console.log(${JSON.stringify(MANDELBROT.trim())})
+}
+`)
+    // Stand-in Blood: the package holds what --aot wrote, its clock bound, beside the helpers.
+    writeFileSync(blood, `#!/usr/bin/env node
+const fs = require('node:fs'), args = process.argv.slice(2), env = process.env, text = f => fs.readFileSync(f, 'utf8')
+const mode = text(${JSON.stringify(mode)})
+if (args[0] === '--version') { console.log('blood 0.0.22 (#' + mode + ')'); process.exit(0) }
+if (env.HOME !== ${JSON.stringify(join(build, 'blood-home'))} || env.BLOOD_TOOLCHAIN !== 'local') process.exit(4)
+const out = args.at(-1), toWasm = args[1] === '--target', port = toWasm ? 'bloodjs-aot-wasm.blood' : 'bloodjs-aot.blood'
+if (args.join(' ') !== (toWasm ? 'build --target wasm32-wasip1 --opt 3 -o ' : 'build --opt 3 --lto thin -o ') + out) process.exit(2)
+if (env.BLOOD_CPU !== (toWasm ? undefined : 'native')) process.exit(7)
+if (fs.readdirSync('.').sort().join() !== 'bench.blood,' + port + ',bloodjs.blood,package.blood') process.exit(8)
+if (!text(port).startsWith('namespace bench\\n') || !text(port).includes('std.sys.Clock.now()')) process.exit(9)
+if (text('bloodjs.blood') !== text(${JSON.stringify(join(ROOT, 'bench/_lib/bloodjs.blood'))})) process.exit(10)
+fs.appendFileSync(${JSON.stringify(builds)}, 'x')
+if (mode === 'fail') { console.error('error[E0001]: fixture'); process.exit(1) }
+if (toWasm) fs.copyFileSync(${JSON.stringify(wasm)}, out)
+else {
+  fs.writeFileSync(out, '#!/bin/sh\\necho median_us=10 checksum=' + (mode === 'wrong' ? 1 : 3520419621) + ' samples=65536 stages=256 runs=21\\n')
+  fs.chmodSync(out, 0o755)
+}
+`)
+    writeFileSync(clang, `#!/bin/sh\n[ "$1" = -print-prog-name=wasm-ld ] && echo ${JSON.stringify(ld)} || echo "Ubuntu clang version 18.1.3 (1ubuntu1)"\n`)
+    writeFileSync(ld, '#!/bin/sh\necho "Ubuntu LLD 18.1.3"\n')
+    for (const f of [bin, blood, clang, ld]) chmodSync(f, 0o755)
+    const env = { ...process.env, PATH: `${tools}:${process.env.PATH}`, JZ_BENCH_BUILD_DIR: build, JZ_BENCH_WEB_DIR: join(dir, 'web'), BLOOD_BIN: blood }
+    for (const k of ['BLOOD_CC', 'BLOOD_WASM_LD', 'BLOOD_CPU', 'JZ_BENCH_REBUILD', 'JZ_BENCH_PASSES']) delete env[k]
+    const run = (bloodjs = bin) => execFileSync(process.execPath, [
+      join(ROOT, 'bench/bench.mjs'), '--targets=bloodjs,bloodjs-aot,bloodjs-aot-wasm', '--cases=mandelbrot,json', '--no-web', `--json=${json}`,
+    ], { cwd: ROOT, encoding: 'utf8', env: { ...env, BLOODJS_BIN: bloodjs } })
+    const read = () => JSON.parse(readFileSync(json, 'utf8'))
+    const built = () => existsSync(builds) ? readFileSync(builds, 'utf8').length : 0
+    run()
+    const r = read()
+    for (const lane of ['bloodjs', 'bloodjs-aot', 'bloodjs-aot-wasm']) {
+      is(r.cases.mandelbrot.targets[lane].parity, 'ok', `${lane}: checksum matches the corpus oracle (${r.cases.mandelbrot.targets[lane].reason ?? 'ran'})`)
+      ok(r.cases.mandelbrot.targets[lane].bytes > 0, `${lane}: artifact size is recorded`)
+    }
+    for (const lane of ['bloodjs-aot', 'bloodjs-aot-wasm']) {
+      is(r.cases.json.targets[lane].status, 'fail', `${lane}: a case --aot refuses is a failed row, never a time`)
+      ok(r.cases.json.targets[lane].reason.includes("calling method 'parse'"), `${lane}: its reason is kept: ${r.cases.json.targets[lane].reason}`)
+    }
+    const { bloodjs, 'bloodjs-aot': aot, 'bloodjs-aot-wasm': aotWasm } = r.meta.versions
+    ok(/^bloodjs 0\.5\.1 \(sha256 [0-9a-f]{12}\)$/.test(bloodjs), 'the release and its file: ' + bloodjs)
+    is(aot, `${bloodjs}, blood 0.0.22 (#ok), C compiler Ubuntu clang version 18.1.3 (1ubuntu1)`, 'the native lane\'s names the Blood and the C compiler that build it')
+    is(aotWasm, `${aot}, wasm-ld Ubuntu LLD 18.1.3`, 'the wasm lane\'s names the linker too')
+    ok(r.meta.invocations['bloodjs-aot'].includes('blood build --opt 3 --lto thin'), 'invocation is recorded')
+    is(r.meta.invocations['bloodjs-aot-wasm'], LANE_CMDS['bloodjs-aot-wasm'], 'the wasm lane\'s is the claim\'s')
+    is(built(), 2, 'one build a lane')
+    run()
+    is(built(), 2, 'the same compilers reuse their artifacts')
+    writeFileSync(mode, 'wrong')
+    run()
+    is(built(), 4, 'another Blood rebuilds')
+    is(read().cases.mandelbrot.targets['bloodjs-aot'].parity, 'DIFF', 'wrong answer is labeled')
+    writeFileSync(mode, 'fail')
+    run()
+    ok(/fixture/.test(read().cases.mandelbrot.targets['bloodjs-aot-wasm'].reason), 'what Blood says of the source is kept')
+    ok(run(join(dir, 'missing')).includes('[skip] bloodjs-aot-wasm'), 'missing compiler skips')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// The checksums the ahead-of-time module computes by arithmetic (bench/_lib/aot-benchlib.js)
+// are the ones benchlib.js reads off the bytes: the module's own text is run by Node on
+// arrays of random bits, of magnitudes a case computes, and of every kind of double.
+test('bloodjs bench: the ahead-of-time module\'s checksums and result are benchlib\'s', () => {
+  const module = aotModule('const run = () => printResult(medianUs(SAMPLES), CS(OUT), 65536, 4294967295, 21)', 'run')
+  const sums = ['checksumF64', 'checksumF64Near', 'checksumF64Near16']
+  const evaluate = Function('SAMPLES', 'OUT', 'name', `${module.replace('export const systems', 'const systems')
+    .replace('CS(OUT)', `({ ${sums.join(', ')} })[name](OUT)`)}
+  const transforms = new Float32Array(10)
+  systems[0].run({ transforms })
+  return Array.from({ length: 5 }, (_, i) => transforms[2 * i] + transforms[2 * i + 1] * 65536)`)
+  let seed = 1
+  const word = () => (seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 0
+  const bits = new Uint32Array(1024), any = new Float64Array(bits.buffer)
+  const edges = [0, -0, NaN, Infinity, -Infinity, 5e-324, -5e-324, 2.2250738585072009e-308, 2.2250738585072014e-308, 1.7976931348623157e308,
+    1.1754943508222875e-38, 1.1754942807573643e-38, 1.401298464324817e-45, 7.006492321624085e-46, 3.4028234663852886e38, 3.4028235677973366e38, 1, -1, 1 / 3, 0.1, 16777217, 4294967295.5]
+  let differ = 0, compared = 0
+  for (let round = 0; round < 60; round++) {
+    for (let i = 0; i < bits.length; i++) bits[i] = word()
+    // (a NaN's payload is no result: every engine's own)
+    const random = Array.from(any, x => x === x ? x : 0)
+    for (const out of [random, random.map((x, i) => (word() / 2 ** 32 - 0.5) * 10 ** (i % 40 - 20)), edges.map((_, i) => edges[(i + round) % edges.length])])
+      for (const name of sums) {
+        const samples = Float64Array.from({ length: 21 }, () => word() / 2 ** 25)
+        const data = Float64Array.from(name === 'checksumF64' ? out.map(x => x === x ? x : 1) : out)
+        const got = evaluate(samples.slice(), data, name)
+        const want = [benchlib.medianUs(samples), benchlib[name](data), 65536, 4294967295, 21]
+        compared++
+        if (got.join() !== want.join()) differ++
+      }
+  }
+  is([compared, differ], [540, 0], 'median, checksum, samples, stages and runs')
+})
+
+// Blood asks a function that reads the clock, and every caller of it, to say so.
+test('bloodjs bench: the host\'s clock is declared on the path that reads it and nowhere else', () => {
+  const source = `namespace bloodjs_aot
+priv fn aot_js_performance_now(mut s: AotScalars) -> f64 {
+    s.js___jzClock = (s.js___jzClock + 0.5f64)
+    return s.js___jzClock
+}
+priv fn aot_js_kernel(n: i64) -> i64 {
+    return n
+}
+priv fn aot_js_main(mut s: AotScalars) {
+    let t: f64 = aot_js_performance_now(mut s)
+    let n: i64 = aot_js_kernel(1i64)
+}
+pub fn aot_step(mut st: AotState) {
+    aot_js_main(mut st.s)
+}
+`
+  const bound = bindClock(source)
+  is([...bound.matchAll(/fn (\w+)\(.*needs \{ std\.sys\.Clock \} \{$/gm)].map(m => m[1]), ['aot_js_performance_now', 'aot_js_main', 'aot_step'], 'the clock and its callers, not the kernel')
+  is(bound.replaceAll(' needs { std.sys.Clock }', '').replace('std.sys.Clock.now().to_f64() / 1000000.0', '(s.js___jzClock + 0.5f64)').replace('namespace bench', 'namespace bloodjs_aot'), source, 'no other line changes')
+  throws(() => bindClock('namespace bloodjs_aot\n'), /clock/, 'a source whose clock went missing is no row')
 })
 
 test('bend bench: ported source only, release and clang identity, one core, cached build, parity and failures', () => {

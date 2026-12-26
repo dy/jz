@@ -30,7 +30,7 @@ import { correctBenchmarkRow, pairedUs, timedBenchmarkRow } from '../assets/head
 import { machineState } from '../bench/machine-state.mjs'
 import { PORFFOR_RELEASE, PORFFOR_REV, porfforEvidenceMatches, porfforFloor } from './_porffor-floor.js'
 import { MEMORY_CASES, memoryFloor } from './_memory-floor.js'
-import { baseOf, CLAIM_CLASSES, CLAIM_EXCEPTIONS, CLAIM_RIVALS, CLAIM_UNMET, claimOf, CONTESTED_FLOOR, contenders, exceptionsOf, FAST_RIVALS, JIT_RIVALS, LANE_CMDS, LANE_FLAGS, laneAnswers, PARITY_EXEMPT, SOURCE_SCOPE, unmetOf, WASM_BAND_TOL } from '../bench/claims.mjs'
+import { baseOf, CLAIM_CLASSES, CLAIM_EXCEPTIONS, CLAIM_RIVALS, CLAIM_UNMET, claimOf, CONTESTED_FLOOR, contenders, exceptionsOf, FAST_RIVALS, JIT_RIVALS, LANE_CMDS, LANE_FLAGS, laneAnswers, PARITY_EXEMPT, RIVAL_ROWS, SOURCE_SCOPE, unmetOf, WASM_BAND_TOL } from '../bench/claims.mjs'
 import { appendEntries, chainProblems, contactProblems, entryProblems, heldoutFigures, LANES, MANIFEST, RECORD, registrationProblem, registrationProblems, rowOf } from '../bench/heldout/lane.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -298,13 +298,15 @@ test('claims: the claim lanes build with the pinned flags', () => {
   is(LANE_FLAGS.jz, { level: 'speed' }, "jz's time at 'speed'")
   is(LANE_FLAGS['jz-exact'], { level: 'speed', relaxedFloat: false }, 'the exact lane: speed at JavaScript\'s floats')
   is(LANE_FLAGS['jz-size'], { level: 'size' }, "jz's bytes at 'size'")
-  for (const lane of ['c-wasm', 'rust-wasm', 'zig-wasm', 'tinygo', 'as', 'as-size'])
+  for (const lane of ['c-wasm', 'rust-wasm', 'zig-wasm', 'tinygo', 'ftlc-wasm', 'bloodjs-aot-wasm', 'as', 'as-size'])
     ok(!LANE_FLAGS[lane].some(f => RELAXES.test(f)), `${lane}: no float relaxation (${LANE_FLAGS[lane].join(' ')})`)
   const nish = [...LANE_FLAGS['nish-wasm'].emit, ...LANE_FLAGS['nish-wasm'].link]
   ok(!nish.some(f => RELAXES.test(f)), `nish-wasm: no float relaxation (${nish.join(' ')})`)
   is(LANE_FLAGS['nish-wasm'].emit, ['--allow-panics', '--target', 'wasm32-wasi'], "nish-wasm: its benchmarks' flag, the IR emitted for wasm32-wasi")
   is(LANE_FLAGS['nish-wasm'].link, ['--profile', 'wasi', '--opt', 'speed', '--cpu', 'simd128'], "nish-wasm: build.sh's fastest wasm (-O2 with LTO, SIMD)")
   is(LANE_FLAGS['blood-wasm'], ['--target', 'wasm32-wasip1'], 'blood-wasm: its release build (-O3 -ffp-contract=off, ThinLTO, SIMD), which has no float relaxation to turn off')
+  is(LANE_FLAGS['bloodjs-aot-wasm'], ['--target', 'wasm32-wasip1', '--opt', '3'], "bloodjs-aot-wasm: the wasm build of BloodJS's README, on Blood's release build")
+  is(LANE_FLAGS['ftlc-wasm'], ['-O3'], 'ftlc-wasm: its full optimization (the default), SIMD on; it fuses no multiply-add')
   ok(LANE_FLAGS['c-wasm'].includes('-ffp-contract=off'), 'c-wasm: no multiply-add contracted')
   is(LANE_FLAGS['c-wasm-fast'].filter(f => f !== '-ffast-math'), LANE_FLAGS['c-wasm'].filter(f => f !== '-ffp-contract=off'), 'c-wasm-fast: c-wasm with -ffast-math for its float mode')
   ok(LANE_FLAGS['c-wasm-fast'].includes('-ffast-math'), 'c-wasm-fast: -ffast-math')
@@ -341,7 +343,7 @@ test('claims: contenders are the fastest stored rivals of each class, with jz an
   is(contenders(c, 1, ['jz', 'jz-w2c', 'nat', 'as', 'tinygo']).join(','), 'jz,as,jz-w2c,nat', 'a selected lane no claim ranks is measured as selected')
   is(contenders({ targets: { ...c.targets, 'c-wasm-fast': row(105) } }, 1, ['jz', 'jz-exact', 'c-wasm', 'c-wasm-fast', 'as']).join(','), 'jz,jz-exact,c-wasm-fast,as',
     'the fast C lane is a wasm rival; the strict class ranks its own nearest')
-  is(contenders(undefined, 2).join(','), 'jz,jz-exact,c-wasm,rust-wasm,go-wasm,tinygo,zig-wasm,as,nish-wasm,blood-wasm,c-wasm-fast,v8,deno,bun,jsc,porf-native',
+  is(contenders(undefined, 2).join(','), 'jz,jz-exact,c-wasm,rust-wasm,go-wasm,tinygo,zig-wasm,as,nish-wasm,blood-wasm,ftlc-wasm,bloodjs-aot-wasm,c-wasm-fast,v8,deno,bun,jsc,porf-native',
     'a case without evidence measures every rival: no class can rank it')
   is(contenders({ targets: { jz: row(100), 'jz-w2c': row(90), v8: row(200) } }, 1, ['jz', 'jz-w2c', 'c-wasm', 'as', 'v8', 'deno', 'bun', 'porf-native']).join(','),
     'jz,c-wasm,as,v8,bun,porf-native,jz-w2c', 'a class with no timed row measures its selected lanes; a ranked class keeps its nearest')
@@ -360,7 +362,7 @@ const wasmSource = id => WASM_SOURCES.some(ext => existsSync(join(ROOT, 'bench',
 // them: COVERAGE_FLOOR sizes one lane's portability, not a class over its own field.
 const SOURCED_FLOOR = 0.95
 // A wasm producer's program for a case, the source its lane compiles.
-const RIVAL_SOURCE = { 'c-wasm': '.c', 'c-wasm-fast': '.c', 'rust-wasm': '.rs', 'go-wasm': '.go', tinygo: '.go', 'zig-wasm': '.zig', as: '.as.ts', 'nish-wasm': '.nish.ts', 'blood-wasm': '.blood' }
+const RIVAL_SOURCE = { 'c-wasm': '.c', 'c-wasm-fast': '.c', 'rust-wasm': '.rs', 'go-wasm': '.go', tinygo: '.go', 'zig-wasm': '.zig', as: '.as.ts', 'nish-wasm': '.nish.ts', 'blood-wasm': '.blood', 'ftlc-wasm': '.c' }
 test('claims: every named rival is contested (coverage ≥ floor of the corpus)', () => {
   const covered = Object.entries(cases).filter(([id]) => !PENDING_CASES.has(id))
   for (const [label, rivals] of [...CLAIM_CLASSES, ['porffor', ['porf-native']]]) {
@@ -370,11 +372,12 @@ test('claims: every named rival is contested (coverage ≥ floor of the corpus)'
     ok(rows >= needCovered, `claim class '${label}' is contested on ${rows}/${field.length} cases (floor ${needCovered})${res.meta?.contenders ? ` under --contenders=${res.meta.contenders}` : ''}`)
   }
   if (res.meta?.contenders) return
-  // Every lane measured: each rival over the cases it has a program for.
+  // Every lane measured: each rival over the cases it has a program for, or the count of
+  // them its own compiler takes (RIVAL_ROWS).
   for (const rival of [...CLAIM_RIVALS, ...FAST_RIVALS, ...JIT_RIVALS, 'porf-native']) {
     const ext = RIVAL_SOURCE[rival]
     const field = Object.keys(cases).filter(id => !ext || existsSync(join(ROOT, 'bench', id, id + ext)))
-    const need = Math.ceil(field.length * COVERAGE_FLOOR)
+    const need = RIVAL_ROWS[rival] ?? Math.ceil(field.length * COVERAGE_FLOOR)
     const rows = field.filter(id => timedBenchmarkRow(cases[id].targets?.[rival])).length
     ok(rows >= need, `rival '${rival}' has ${rows}/${field.length} parity-valid rows (floor ${need}) — the claim is uncontested against it`)
   }

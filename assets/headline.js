@@ -24,6 +24,7 @@ export const TARGET_VERSIONS = {
   'jz-w2c': ['jz', 'watr', 'clang'], 'jz-w2c2': ['jz', 'watr', 'clang'], 'jz-exact': ['jz', 'watr', 'node'],
   'c-wasm': ['zig', 'node'], 'c-wasm-fast': ['zig', 'node'], 'rust-wasm': ['rust', 'node'], 'go-wasm': ['go', 'node'], 'zig-wasm': ['zig', 'node'],
   wat: ['node'], jawsm: ['node'], javy: ['node'], tinygo: ['tinygo', 'node'], 'nish-wasm': ['nish-wasm', 'node'], 'blood-wasm': ['blood-wasm', 'node'],
+  'ftlc-wasm': ['ftlc-wasm', 'node'], 'bloodjs-aot-wasm': ['bloodjs-aot-wasm', 'node'],
   tslang: ['tslang', 'clang'], tov: ['tov', 'clang'],
 }
 

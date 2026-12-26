@@ -33,11 +33,13 @@ import { instantiate } from '../interop.js'
 import { FLOATBEATS, moduleSrc } from '../examples/jukebox/floatbeats.js'
 import { timedBenchmarkRow } from '../assets/headline.js'
 import { PORFFOR_RELEASE, PORFFOR_REV, porfforEvidenceMatches, porfforFloor } from './_porffor-floor.js'
-import { exceptionsOf } from '../bench/claims.mjs'
+import { exceptionsOf, RIVAL_ROWS } from '../bench/claims.mjs'
 import { WASM_BAND_TOL } from '../bench/claims.mjs'
 import { GATE_UNTIMED, gatePart, gatePlan, joinGateRows } from '../bench/shards.mjs'
 import { NISH_BIN, wasiSysroot, wasmLd } from '../bench/_lib/nish.js'
 import { BLOOD_BIN, bloodCc, bloodWasmLd } from '../bench/_lib/blood.js'
+import { BLOODJS_BIN } from '../bench/_lib/bloodjs.js'
+import { FTLC_WASM_BIN } from '../bench/_lib/ftlc.js'
 import { compile } from './util.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -58,12 +60,15 @@ const joined = PART.kind === 'corpus'
   ? joinGateRows(readdirSync(ROWS).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(ROWS, f), 'utf8'))), gatePlan())
   : null
 
-const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo', 'nish-wasm', 'blood-wasm']
+const TOOLS = ['asc', 'wasm-opt', 'clang', 'zig', 'rustc', 'go', 'tinygo', 'nish-wasm', 'blood-wasm', 'ftlc-wasm', 'bloodjs-aot-wasm']
 const which = cmd => spawnSync('which', [cmd], { stdio: 'ignore' }).status === 0
 // nish's wasm lane builds with its compiler, a WASI sysroot and wasm-ld (bench/_lib/nish.js),
-// Blood's with its compiler, a clang and wasm-ld (bench/_lib/blood.js).
+// Blood's with its compiler, a clang and wasm-ld (bench/_lib/blood.js), BloodJS's with its
+// own and Blood's, FTLC's with its compiler for wasm (bench/_lib/ftlc.js).
 const present = t => t === 'nish-wasm' ? which(NISH_BIN) && !!wasiSysroot() && !!wasmLd()
-  : t === 'blood-wasm' ? which(BLOOD_BIN) && !!bloodCc() && !!bloodWasmLd() : which(t)
+  : t === 'blood-wasm' ? which(BLOOD_BIN) && !!bloodCc() && !!bloodWasmLd()
+  : t === 'bloodjs-aot-wasm' ? which(BLOODJS_BIN) && present('blood-wasm')
+  : which(t === 'ftlc-wasm' ? FTLC_WASM_BIN : t)
 // In the corpus part a tool is present when every case part had it.
 const have = cmd => joined ? joined.have[cmd] === true : present(cmd)
 const ascAvailable = have('asc')
@@ -444,7 +449,7 @@ const SIZE_BUDGET = {
 
 // Fastest-wasm claim (AGENTS.md §Performance claims)
 // jz must be the fastest WASM producer on every case — ahead of clang→wasm, rustc→wasm,
-// tinygo→wasm, AssemblyScript, nish→wasm, Blood→wasm (native clang -O3 is the only allowed-faster target). WASM_RIVALS
+// tinygo→wasm, AssemblyScript, nish→wasm, Blood→wasm, FTLC→wasm, BloodJS→wasm (native clang -O3 is the only allowed-faster target). WASM_RIVALS
 // are the wasm-emitting competitors; for each case jz's median must be ≤ the BEST rival's (within
 // tolerance) UNLESS the case is in WASM_TODO — the explicit, shrinking gap list. A case that
 // leaves the lead set (regresses below a rival) trips the gate; closing a WASM_TODO case (jz
@@ -454,8 +459,8 @@ const SIZE_BUDGET = {
 // machines with go but no tinygo). tinygo and zig-wasm are their own rivals: each gates when its
 // toolchain is present; a rival whose build fails produces no row and bestRival skips it — the
 // coverage assertion below keeps that skip from silently zeroing out a whole producer.
-const wasmRivalAvail = { 'c-wasm': have('zig'), 'rust-wasm': have('rustc'), 'go-wasm': have('go'), tinygo: have('tinygo'), 'zig-wasm': have('zig'), as: ascAvailable, 'nish-wasm': have('nish-wasm'), 'blood-wasm': have('blood-wasm') }
-const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm'].filter(t => wasmRivalAvail[t])
+const wasmRivalAvail = { 'c-wasm': have('zig'), 'rust-wasm': have('rustc'), 'go-wasm': have('go'), tinygo: have('tinygo'), 'zig-wasm': have('zig'), as: ascAvailable, 'nish-wasm': have('nish-wasm'), 'blood-wasm': have('blood-wasm'), 'ftlc-wasm': have('ftlc-wasm'), 'bloodjs-aot-wasm': have('bloodjs-aot-wasm') }
+const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm', 'ftlc-wasm', 'bloodjs-aot-wasm'].filter(t => wasmRivalAvail[t])
 // Cases where a wasm rival is currently faster than jz — the gap to close (general techniques,
 // not per-bench tweaks; see AGENTS.md). Each notes who leads and why; delete on overtake.
 // Root causes below are MEASURED, not assumed — each was verified against the emitted WAT, and the
@@ -463,6 +468,10 @@ const WASM_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as
 // genuinely-hard tail; each needs a new vectorizer pass or has no jz-side fix. Don't re-chase the
 // disproven hypotheses.
 const WASM_TODO = {
+  dotprod:  "jz 30.4× ftlc-wasm at speed (0.152 ms against 0.005), 203× exact (Apple M4 Max, paired, 2026-12-26); it leads the rest (0.14× c-wasm). FTLC does the work once: `dot(a, b)` is called 200 times a run over arrays the loop never writes, and before it inlines FTLC moves a call out of a loop where the callee writes nothing, holds a loop and reads only memory the loop does not store to. General lever: the same pass over what jz's summary knows each function writes, ahead of the splice.",
+  poly:     'jz 26.8× ftlc-wasm at speed, 91× exact (Apple M4 Max, paired, 2026-12-26); it leads the rest (0.30× c-wasm). The rule of dotprod, for its two reductions.',
+  mapobj:   "jz 1.69× ftlc-wasm and 1.13× c-wasm (Apple M4 Max, paired, 2026-12-26). UNDISSECTED in jz. Between the two C builds it is the allocator: calloc and realloc take a third of c-wasm's time, a twentieth of FTLC's.",
+  hashjoin: "jz 1.11× bloodjs-aot-wasm at speed (rounds 1.02 to 1.16), 1.05× exact (Apple M4 Max, paired, 2026-12-26). LLVM cuts the multiplier of `Math.imul(k, C) & MASK` to the bits the mask keeps (14769 for 0x9e3779b1 under 14 bits); the same constant put in jz's wasm by hand took 0.58 to 0.93 of its time in six alternating runs. General lever: the demanded bits of a masked product.",
   // the library idioms (bench/README "kernel classes"), against clang's wasm on a
   // loaded host, 2026-10-16. The hot loops make no call; what remains is the
   // generic array's price against a C array: a tomb test per element read where
@@ -757,7 +766,7 @@ for (const tid of whole ? ['v8', 'as'] : []) {
   // (CI, or JZ_FULL_RIG=1); on a dev box missing one it prints, so local runs
   // stay usable. This is the counterpart to the coverage floor below: that
   // catches a rival that ran and failed, this catches one that never ran.
-  const REQUIRED_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm']
+  const REQUIRED_RIVALS = ['c-wasm', 'rust-wasm', 'go-wasm', 'tinygo', 'zig-wasm', 'as', 'nish-wasm', 'blood-wasm', 'ftlc-wasm', 'bloodjs-aot-wasm']
   {
     const missing = REQUIRED_RIVALS.filter(t => !wasmRivalAvail[t])
     const fullRig = process.env.CI || process.env.JZ_FULL_RIG
@@ -768,8 +777,9 @@ for (const tid of whole ? ['v8', 'as'] : []) {
     })
   }
   // Per-rival coverage floor: a majority of attempted cases must produce
-  // comparable rows (a toolchain rival that compiles the corpus).
-  const RIVAL_COVERAGE_MIN = {}
+  // comparable rows (a toolchain rival that compiles the corpus); a rival that compiles
+  // the cases' own JavaScript, the count of them it takes (RIVAL_ROWS).
+  const RIVAL_COVERAGE_MIN = RIVAL_ROWS
   for (const t of WASM_RIVALS) {
     const attempted = speedCases.filter(id => runs[id]?.[t]).length
     if (!attempted) continue   // no eligible sources for this rival — not measured, not asserted

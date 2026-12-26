@@ -118,6 +118,15 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y clang lld
           sh scripts/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_ENV"
+      # BloodJS's lanes, when asked for, on the Blood the step above installs ('bloodjs' holds
+      # 'blood') (bench.yml installs the same release)
+      - name: install BloodJS
+        if: ${{ steps.machine.outputs.run && contains(inputs.targets, 'bloodjs') }}
+        run: sh scripts/install-bloodjs.sh "$RUNNER_TEMP/bloodjs" >> "$GITHUB_ENV"
+      # FTLC's lanes, when asked for (bench.yml installs the same release)
+      - name: install FTLC
+        if: ${{ steps.machine.outputs.run && contains(inputs.targets, 'ftlc') }}
+        run: sh scripts/install-ftlc.sh "$RUNNER_TEMP/ftlc" >> "$GITHUB_ENV"
       - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
         if: steps.machine.outputs.run
       - name: probe rounds
