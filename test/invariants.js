@@ -310,14 +310,16 @@ test('invariant: value facts defer storage work and upgrade without changing que
     clearBodyFacts()
     ctx.func = createActiveFunction({ body: active ? body : null })
     const value = analyzeValueFacts(body), before = [...value.locals]
-    const pending = value.__storagePending ? [...value.__storagePending.hulls] : null
+    const pending = value.__storagePending ? structuredClone(value.__storagePending) : null
+    is([...value.locals.keys()].sort(), [...[...cold.locals.keys()].filter(n => !n.includes('#')), ...cold.flatObjects.keys()].sort(), 'a kinds query holds every name')
+    ok([...value.locals.values()].every(t => t === undefined), 'and gives none a storage type it has not proven')
     ok(analyzeValueFacts(body) === value, 'value-only repeat reuses the entry')
     const full = analyzeBody(body)
     is([...full.locals], [...cold.locals], `${source}: cold and deferred storage agree`)
     is([...full.unsignedLocals], [...cold.unsignedLocals], 'unsigned storage agrees')
     is([...full.wordLocals], [...cold.wordLocals], 'word-only storage agrees')
     is([...value.locals], before, 'upgrade leaves the earlier map immutable')
-    if (pending) is([...value.__storagePending.hulls], pending, 'upgrade leaves pending inputs immutable too')
+    is(value.__storagePending, pending, 'upgrade leaves pending inputs immutable too')
     ok(full.valTypes === value.valTypes && full.typedElems === value.typedElems &&
       full.arrElemSchemas === value.arrElemSchemas, 'upgrade shares unchanged value observations')
     ok(analyzeBody(body) === full && analyzeValueFacts(body) === full, 'both demands reuse completed facts')
@@ -332,7 +334,7 @@ test('invariant: deferred storage facts share signature and body invalidation', 
   const sig = { params: [{ name: 'p', type: 'f64' }], results: ['f64'] }
   ctx.func = createActiveFunction({ body, sig })
   const first = analyzeValueFacts(body)
-  is(first.locals.get('i'), 'f64', 'schema demand does not solve the bounded while lifetime')
+  ok(first.locals.has('i') && first.locals.get('i') === undefined, 'schema demand does not solve the bounded while lifetime')
   ok(first.__storagePending, 'storage proof remains explicitly pending')
   sig.params[0].type = 'i32'
   const value = analyzeValueFacts(body)

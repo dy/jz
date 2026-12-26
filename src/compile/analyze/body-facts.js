@@ -127,9 +127,9 @@ export function analyzeBody(body, storage = true) {
 }
 
 /** Kind, shape, element, length and storage-identity queries: the walk's own
- * observations. `locals` holds the names; their storage, the reads that hit and
- * the bindings' numbers are a full query's, which settles them over the same
- * epoch's cached observations (refineStorageFacts). */
+ * observations. `locals` holds the names, each without a type: storage, the reads
+ * that hit and the bindings' numbers are a full query's, which settles them over the
+ * same epoch's cached observations (refineStorageFacts). */
 export const analyzeValueFacts = body => analyzeBody(body, false)
 
 // The numbers of every local and parameter over its lifetime come from the
@@ -180,14 +180,16 @@ function publishMissable(body, hulls, lens) {
   for (const [name, v] of hits) if (v?.whole && v.lo <= v.hi && !boolTagged(name)) updateRep(name, { intOrMiss: true })
 }
 
+const untyped = (locals) => { const names = new Map(); for (const name of locals.keys()) names.set(name, undefined); return names }
+
 function refineStorageFacts(body, facts, cache) {
   let result
   withValueOverlay(facts.valTypes, () => withTypedElemOverlay(facts.typedElems, () => {
-    const { typedReads, ranges } = facts.__storagePending
+    const { types, typedReads, ranges } = facts.__storagePending
     for (const [name, range] of ranges) updateRep(name, { range })
     // Copy only the storage map; kind/schema/length observations remain shared
     // and previously returned maps stay immutable. No declaration walk repeats.
-    const locals = new Map(facts.locals)
+    const locals = new Map(types)
     const [unsignedLocals, wordLocals, readPresent] = settleStorage(body, locals, typedReads, facts.valTypes, facts.typedLens)
     dissolveFlat(locals, facts.flatObjects)
     result = { ...facts, locals, unsignedLocals, wordLocals, readPresent, __storagePending: null }
@@ -641,13 +643,14 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
     joinReassignedTypedLens(body, n => typedElems.has(n), n => typedLens?.get(n) ?? ctx.func.typedLen?.get(n) ?? ctx.scope.globalTypedLen?.get(n) ?? null,
       (n, l) => { (typedLens ||= new Map()).set(n, l) })
     if (storage) { [unsignedLocals, wordLocals, readPresent] = settleStorage(body, locals, typedReads, valTypes, typedLens); return }
-    // A value query leaves the storage to the consumer that asks for it, with the ranges the walk gave.
+    // A value query leaves the storage to the consumer that asks for it, with the types and the ranges the
+    // walk gave: unproven, so none is published.
     const ranges = new Map()
     for (const name of locals.keys()) {
       const range = ctx.func.localReps?.get(name)?.range
       if (range) ranges.set(name, range)
     }
-    storagePending = { typedReads, ranges }
+    storagePending = { types: locals, typedReads, ranges }
   }))
 
   // No-copy slice views (`let t = s.slice(...)` bindings proven non-escaping,
@@ -663,7 +666,7 @@ function computeBodyFacts(body, bodyFacts, elemOrigin, storage) {
   if (storage) dissolveFlat(locals, flatObjects)
 
   const result = {
-    locals, valTypes, arrElemSchemas,
+    locals: storage ? locals : untyped(locals), valTypes, arrElemSchemas,
     arrElemSchemaSets: arrElemSchemaSets || EMPTY_BODY_FACT_MAP,
     arrElemValTypes,
     arrayHoles: arrayHoles || EMPTY_BODY_FACT_SET,
