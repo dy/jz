@@ -26,6 +26,7 @@ import { VAL } from '../../reps.js'
 import { callContractOf } from '../representation-plan.js'
 import { CARRIER } from '../../summary/contract.js'
 import { K, tagOf, isNullable } from '../../summary/index.js'
+import { instanceIds, typedInstance } from '../../summary/kind.js'
 import { emit, storedValue } from '../../bridge.js'
 import { dataLen } from '../../static-data.js'
 import print from 'watr/print'
@@ -319,9 +320,28 @@ export function methodHolders(obj, name) {
     every: known !== null && !known.nullable && having.length === known.entries.length }
 }
 
-/** `a instanceof C`: the pointer carries the schema id of C or of a class deriving from C. */
+/** The classes that are `entry` or derive from it. */
+const family = (entry) => [...classes().values()].filter(e => { for (let c = e; c; c = c.base ? classes().get(c.base) : null) if (c === entry) return true; return false })
+/** The numbers a view's descriptor names an instance of `entry`, a class over a typed array, by. */
+const viewClasses = (entry) => instanceIds(classes(), entry)
+
+/** `a instanceof C`: the pointer carries the schema id of C or of a class deriving from C; the instance of a class over a
+ *  typed array is a view whose descriptor names one of them (module/typedarray.js `$__class_of_view`). */
 export function classInstanceof(a, brand) {
   const entry = classes()?.get(brand)
+  if (entry?.typed) {
+    const k = ctx.summary?.at(ctx.func.current).kindOfExpr(a), ids = viewClasses(entry)
+    const known = k == null ? undefined : typedInstance(k, entry.typed, ids)
+    if (known !== undefined) return typed(['block', ['result', 'i32'], ['drop', asF64(emit(a))], ['i32.const', known ? 1 : 0]], 'i32')
+    ctx.module.include('typedarray')
+    setLinkDemand('typedarray')
+    inc('__class_of_view')
+    const id = ['call', '$__class_of_view', ['i64.reinterpret_f64', asF64(storedValue(a))]]
+    if (ids.length === 1) return typed(['i32.eq', id, ['i32.const', ids[0]]], 'i32')
+    const t = tempI32('vcls')
+    return typed(['block', ['result', 'i32'], ['local.set', `$${t}`, id],
+      ids.map(n => ['i32.eq', ['local.get', `$${t}`], ['i32.const', n]]).reduce((x, y) => ['i32.or', x, y])], 'i32')
+  }
   if (entry?.nominal) {
     ctx.module.include('collection')
     ctx.module.include('string')
@@ -334,7 +354,7 @@ export function classInstanceof(a, brand) {
         ['else', ['i32.const', 0]]]], 'i32')
   }
   const derives = (e) => { for (let c = e; c; c = c.base ? classes().get(c.base) : null) if (c === entry) return true; return false }
-  const sids = entry ? [...classes().values()].filter(derives).map(sidOf).filter(sid => sid != null) : []
+  const sids = entry ? family(entry).map(sidOf).filter(sid => sid != null) : []
   const t = temp('inst')
   const known = receiverClass(a)
   if (known && !known.nullable && known.entries.every(e => derives(e) === derives(known.entries[0])))
@@ -407,9 +427,11 @@ const closureInstanceof = () => {
     const top = name.startsWith(tramp), fn = top ? name.slice(tramp.length) : name
     const e = byFactory.get(fn), typedName = fn.startsWith('jz_typed$__') ? fn.slice(11) : null
     let test = null
-    if (e) {
-      const derives = (d) => { for (let x = d; x; x = x.base ? classes().get(x.base) : null) if (x === e) return true; return false }
-      const sids = [...classes().values()].filter(derives).map(sidOf).filter(sid => sid != null)
+    if (e?.typed) {
+      deps.add('__class_of_view')
+      test = viewClasses(e).map(id => `(i32.eq (call $__class_of_view (local.get $v)) (i32.const ${id}))`).reduce((a, b) => `(i32.or ${a} ${b})`)
+    } else if (e) {
+      const sids = family(e).map(sidOf).filter(sid => sid != null)
       test = sids.length ? sids.map(schema).reduce((a, b) => `(i32.or ${a} ${b})`) : '(i32.const 0)'
     } else if (typedName && TYPED_CTORS.has(typedName))
       test = `(if (result i32) (i32.and (f64.ne (f64.reinterpret_i64 (local.get $v)) (f64.reinterpret_i64 (local.get $v)))
@@ -447,10 +469,12 @@ const closureInstanceof = () => {
  *  the class's layout, the own property is the layout's field of the name,
  *  read in place, or, where the layout holds none, one outside it, which an
  *  object with no properties outside its layout holds nowhere; any other
- *  layout (a class deriving from it) asks the generic lookup. */
+ *  layout (a class deriving from it) asks the generic lookup, and so does an
+ *  instance of a class over a typed array, which has none. */
 function defineOwnProbe() {
   ctx.core.emit.__own = (r, propLit, brand) => {
-    if (!ctx.summary.memberMayBeOwn(propLit[1])) return typed(['i32.const', 0], 'i32')
+    const typedClass = brand != null && classes().get(brand)?.typed != null
+    if (!(typedClass ? ctx.summary.memberMayBeOwnOn(propLit[1], VAL.TYPED) : ctx.summary.memberMayBeOwn(propLit[1]))) return typed(['i32.const', 0], 'i32')
     inc('__dyn_get_expr', '__ptr_type')
     const probe = (v) => typed(['i32.eqz', isUndef(['f64.reinterpret_i64', ['call', '$__dyn_get_expr', ['i64.reinterpret_f64', v], asI64(emit(propLit))]])], 'i32')
     const sid = brand == null ? null : ctx.schema.sidOfBrand(brand), keys = sid == null ? null : ctx.schema.list[sid]
@@ -583,7 +607,7 @@ export function synthesizeClassExports() {
   ctx.transform.hostClasses = null
   if (!classes()?.size || !ctx.transform.targetProfile.envImports) return
   const byFactory = new Map(), byName = new Map(), pubOf = new Map()
-  for (const e of classes().values()) if (!e.nominal) byFactory.set(e.factory, e)
+  for (const e of classes().values()) if (!e.nominal && !e.typed) byFactory.set(e.factory, e)
   for (const f of ctx.funcs.list) byName.set(f.name, f)
   for (const pub of Object.keys(ctx.funcs.exports)) {
     const v = ctx.funcs.exports[pub], e = byFactory.get(v === true ? pub : v)

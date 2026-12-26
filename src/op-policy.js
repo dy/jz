@@ -51,6 +51,7 @@ export const JZIFY_CLASS_ERRORS = {
   computedField: 'this class field name is not supported: name a field with an identifier, a string or a computed `[expression]` (a destructuring pattern is no field)',
   computedStaticMember: 'this static class member name is not supported: name a member with an identifier, a string or a computed `[expression]`',
   staticMember: 'this `static` member shape is not supported (static fields, methods and blocks are)',
+  overBuffer: 'a class over Buffer is not supported: `new` of one answers a Buffer in Node, no instance of the class, so none of its members are there; extend Uint8Array, or call Buffer\'s methods on a Buffer the class holds',
   superProp: '`super` property access is not supported: no class inheritance',
   prototypeStore: 'a store to a class\'s prototype names a member of the class only as a statement of the scope that declares the class, or of its static block, under a literal name that holds either functions or other values — move it there, or declare the member in the class',
   prototypeRead: 'jz makes no prototype object: a method is read off one by its literal name (`C.prototype.m`, to call with a receiver, to keep or to pass on), `C` a class of a module\'s own statements, and nothing else is asked of it',

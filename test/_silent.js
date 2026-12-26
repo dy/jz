@@ -1,11 +1,13 @@
 // The functions of a module whose loops call a dynamic helper while no advisory names them
 // (test/silent-cliffs.js holds the bench corpus by it, test/data-forms.js the data forms).
 // Read right after the compile: a function's name is the session's.
-import { userName } from '../src/ctx.js'
+import { ctx, userName } from '../src/ctx.js'
 import { dynamicLoopCalls } from '../src/compile/plan/advise.js'
 
 // The advisories that name such a place.
 const EXPLAINS = /^(?:deopt-|shape-lost$|array-open$|class-generic$)/
+// Whether it is one of the compiler's own modules' (`jz:async`): no advisory names it, the program cannot change it.
+const own = (name) => !!ctx.funcs.map.get(name.replace(/^\$/, ''))?.sig?.std
 // A function of the module by the name an advisory gives it: the program's own (`f`, `P.get`),
 // or, for one the compiler named (a closure, a dispatcher), its name in the module, the
 // compiler's private mark written `~`.
@@ -21,6 +23,7 @@ export const silentRows = (tree, entries) => {
     if (!Array.isArray(fn) || fn[0] !== 'func' || typeof fn[1] !== 'string' || fn[1].startsWith('$__')) continue
     // (an export's wrapper is its function's)
     const inner = fn[1].replace(/\$exp$/, ''), name = userName(inner) ?? listed(inner)
+    if (own(inner)) continue
     const calls = dynamicLoopCalls(fn)
     if (!Object.keys(calls).length) continue
     if (explained.has(name) || explained.has(listed(inner))) answered++

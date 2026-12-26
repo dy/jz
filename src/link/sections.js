@@ -4,8 +4,9 @@
  * schemas some surviving node or named use still references; a dead schema
  * keeps its slot, shrunk to its id, so ids stay stable), `jz:errcls` (the
  * error class name per surviving error schema), `jz:brand` (the class brand
- * per surviving user-class schema) and `jz:views` (the surviving schemas with
- * an object literal's accessor).
+ * per surviving user-class schema), `jz:views` (the surviving schemas with
+ * an object literal's accessor) and `jz:viewcls` (the classes over a typed
+ * array, by the number an instance's view names).
  *
  * @module link/sections
  */
@@ -57,7 +58,7 @@ const madeSid = (id, parent, CALL, I32, I64, F64, OR) => {
   return parts.length > 4 && +parts[3] === PTR.OBJECT && +parts[4] === +parts[4] ? +parts[4] : -1
 }
 
-export function schemaSections(root, { schemas, fieldContracts, namedUses, errorSids, brandSids, regexSids, viewSids, hostObjects = true }) {
+export function schemaSections(root, { schemas, fieldContracts, namedUses, errorSids, brandSids, regexSids, viewSids, viewClasses, hostObjects = true }) {
   const FUNC = intern('func'), CALL = intern('call'), I32 = intern('i32.const'), I64 = intern('i64.const'), F64 = intern('f64.const'), OR = intern('i64.or')
   const used = new Set()
   walk(root, (id, parent) => { const sid = T.sid[id] !== NONE ? T.sid[id] : madeSid(id, parent, CALL, I32, I64, F64, OR); if (sid >= 0) used.add(sid) })
@@ -128,6 +129,13 @@ export function schemaSections(root, { schemas, fieldContracts, namedUses, error
     varint(out, views.length)
     for (const sid of views) varint(out, sid)
     custom('jz:views', out)
+  }
+  // The classes over a typed array (compile/typed-classes.js): number, brand and the host's class an instance is one of there.
+  if (viewClasses?.length && hostObjects) {
+    const out = []
+    varint(out, viewClasses.length)
+    for (const [id, brand, host] of viewClasses) { varint(out, id); encStr(out, brand); encStr(out, host) }
+    custom('jz:viewcls', out)
   }
 }
 

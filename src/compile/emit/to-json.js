@@ -23,7 +23,7 @@ const V = TO_JSON + '_v', K = TO_JSON + '_k', M = TO_JSON + '_m'
 const classes = () => ctx.transform.classes
 const depth = (e) => { let d = 0; for (let c = e; c.base; c = classes().get(c.base)) d++; return d }
 /** Classes with a `toJSON`, most derived first, so an override wins its base. */
-const holders = () => classes() ? [...classes().values()].filter(e => e.methods.has('toJSON')).sort((a, b) => depth(b) - depth(a)) : []
+const holders = () => classes() ? [...classes().values()].filter(e => (e.members ?? e.methods).has('toJSON')).sort((a, b) => depth(b) - depth(a)) : []
 
 export function synthesizeToJSON() {
   if (!ctx.module.demanded.has('json') || ctx.funcs.list.some(f => f.name === TO_JSON)) return
@@ -32,7 +32,7 @@ export function synthesizeToJSON() {
   const key = callNode('String', K)
   let inherited = ['return', V]
   for (const e of [...classed].reverse())
-    inherited = ['if', ['instanceof', V, e.brand], ['return', ['()', e.methods.get('toJSON'), [',', V, key]]], inherited]
+    inherited = ['if', ['instanceof', V, e.brand], ['return', ['()', (e.members ?? e.methods).get('toJSON'), [',', V, key]]], inherited]
   if (own) defineOwnMethodOps()
   const body = own
     ? [['let', M], ['=', M, ['__own_get', V, ['str', 'toJSON']]],

@@ -6,6 +6,7 @@
 import { VAL } from './reps.js'
 import { ctx } from './ctx.js'
 import { ACCESSOR_GET } from './ast.js'
+import { TO_PRIMITIVE_METHODS, typedClassDefines } from './member-uses.js'
 import { TYPED_ELEM_CODE } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
 import { summaryTypedCtor, typedStorageCtorFromContext } from './typed-context.js'
@@ -21,10 +22,13 @@ export const COMPOUND_NUMERIC_OPS = new Set([
 ])
 
 // Heap kinds whose ToPrimitive (default hint) is a string: an operand of one makes `+` a
-// concatenation. A kind that may carry a user's conversion method (CONVERTING_KINDS) joins them
+// concatenation. A kind that may carry a user's conversion method (mayConvert) joins them
 // where none may run (compile/emit/arithmetic.js stringishOperand).
 export const STRINGISH_KINDS = new Set([VAL.ARRAY, VAL.TYPED, VAL.MAP, VAL.SET, VAL.HASH, VAL.DATE, VAL.CLOSURE, VAL.BUFFER, VAL.REGEX])
-export const CONVERTING_KINDS = new Set([VAL.OBJECT, VAL.HASH, VAL.DATE])
+const CONVERTING_KINDS = new Set([VAL.OBJECT, VAL.HASH, VAL.DATE])
+/** Whether a value of kind `vt` may carry a user's conversion method: an object, and a typed array where a class over
+ *  one converts itself. */
+export const mayConvert = (vt) => CONVERTING_KINDS.has(vt) || vt === VAL.TYPED && typedClassDefines(TO_PRIMITIVE_METHODS)
 
 const STRING_METHODS = new Set([
   'toUpperCase', 'toLowerCase', 'toLocaleLowerCase', 'trim', 'trimStart', 'trimEnd',
@@ -161,8 +165,7 @@ export function calleeValType(callee, _args, ctx) {
     // first real argument (unwrap a ','-group).
     const a1 = _args?.[1]
     const arr = Array.isArray(a1) && a1[0] === ',' ? a1[1] : a1
-    const ctor = typedStorageCtorFromContext(ctx, arr)
-    return ctor === 'new.BigInt64Array' || ctor === 'new.BigInt64Array.view' ? VAL.BIGINT : VAL.NUMBER
+    return typedCtorName(typedStorageCtorFromContext(ctx, arr)) === 'BigInt64Array' ? VAL.BIGINT : VAL.NUMBER
   }
   const builtin = builtinCalleeVal(callee)
   if (builtin != null) return builtin

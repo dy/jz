@@ -23,7 +23,7 @@
 
 import print from 'watr/print'
 import { T } from '../src/ast.js'
-import { typed, boxedPtrTypeEq, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, MAX_CLOSURE_ARITY, numberNanIR } from '../src/ir.js'
+import { typed, asF64, asI32Sat, asI64, asPtrOffset, toInt32, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, mkPtrIR, temp, tempI32, walk, toNumF64, toStrI64, fromI64, MAX_CLOSURE_ARITY, numberNanIR } from '../src/ir.js'
 import { emit, argIR, storedValue, positionArgs, withIgnoredArgs, bool, method, deps, general, wat, bind } from '../src/bridge.js'
 import { valTypeOf, hasAmbiguousBoolMerge, censusMaybeUndefined } from '../src/kind.js'
 import { intExprRange } from '../src/static.js'
@@ -37,7 +37,7 @@ import { stringBytes, stringHash } from '../src/string-data.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
 import { registerUri } from './string/uri.js'
 import { symbolFork } from './symbol.js'
-import { objectBoxWat } from './number.js'
+import { convertsWat } from './number.js'
 import { registerBase64 } from './string/base64.js'
 import { registerEncoding } from './string/encoding.js'
 
@@ -1134,9 +1134,7 @@ export default (ctx) => {
   // ToPropertyKey has a string hint but preserves a Symbol primitive, including
   // one returned by a user conversion method. Ordinary String conversion does not.
   wat('__to_key', () => `(func $__to_key (param $val i64) (result i64)
-    ${ctx.funcs.runtimeRoots.has('__jz_tp_str') ? `(if (i32.or
-      ${print(boxedPtrTypeEq(['f64.reinterpret_i64', ['local.get', '$val']], PTR.OBJECT))}
-      ${print(boxedPtrTypeEq(['f64.reinterpret_i64', ['local.get', '$val']], PTR.HASH))})
+    ${ctx.funcs.runtimeRoots.has('__jz_tp_str') ? `(if ${convertsWat('(local.get $val)')}
       (then (local.set $val (i64.reinterpret_f64 (call $__jz_tp_str (f64.reinterpret_i64 (local.get $val)))))))` : ''}
     (if (result i64) (call $__is_symbol (local.get $val))
       (then (local.get $val)) (else (call $__to_str (local.get $val)))))`)
@@ -1160,7 +1158,7 @@ export default (ctx) => {
   // pass serves, and the helper never calls itself.
   wat('__to_str', () => { const user = ctx.funcs.runtimeRoots.has('__jz_tp_str'); return `(func $__to_str (param $val i64) (result i64)
     (local $type i32) (local $f f64)
-    ${user ? `(if ${objectBoxWat('(local.get $val)')}
+    ${user ? `(if ${convertsWat('(local.get $val)')}
       (then (local.set $val (i64.reinterpret_f64 (call $__jz_tp_str (f64.reinterpret_i64 (local.get $val)))))))` : ''}
     (local.set $f (f64.reinterpret_i64 (local.get $val)))
     ;; Not NaN → number, convert

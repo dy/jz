@@ -27,6 +27,7 @@ import iterHelpers from './iter-helpers.js'
 import usp from './usp.js'
 import typed from './typed.js'
 import suppressed from './suppressed.js'
+import buffer from './buffer.js'
 import symbol from './symbol.js'
 
 export const STD_SOURCES = {
@@ -34,6 +35,7 @@ export const STD_SOURCES = {
   'jz:async': asyncRt, 'jz:asyncgen': asyncgen,
   'jz:iter': iter, 'jz:iter-arr': iterArr, 'jz:iter-helpers': iterHelpers,
   'jz:usp': usp, 'jz:typed': typed, 'jz:suppressed': suppressed, 'jz:symbol': symbol,
+  'jz:buffer': buffer,
 }
 
 export const STD_HOST_EXPORTS = { 'jz:async': ['__mt_drain', '__p_state', '__p_value', '__p_make', '__p_finish'], 'jz:symbol': ['__sym_desc'] }
@@ -41,6 +43,11 @@ export const STD_HOST_EXPORTS = { 'jz:async': ['__mt_drain', '__p_state', '__p_v
 export const STD_PRIMITIVE_EXPORTS = new Set(['__sym_desc'])
 /** The functions of a std module the runtime calls by name (module/symbol.js `__sym_described`): roots of the program (src/compile/program-index.js). */
 export const STD_RUNTIME_ROOTS = { 'jz:symbol': ['__sym_desc'] }
+
+/** Node's modules, by either of its names, that a `jz:` module serves where the program brings none of its own. */
+export const STD_NODE_MODULES = { 'buffer': 'jz:buffer', 'node:buffer': 'jz:buffer' }
+/** Node's Buffer as the linked program names it. */
+export const NODE_BUFFER = 'jz_buffer$Buffer'
 
 /** global name → the `jz:` module exporting it (prototype-less: `constructor` is a plain identifier) */
 export const STD_GLOBALS = Object.create(null)

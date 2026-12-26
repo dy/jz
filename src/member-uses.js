@@ -52,7 +52,7 @@ export function usesIn(roots) {
 export function collectMemberUses() {
   const uses = usesIn([...ctx.funcs.list.flatMap(frameRoots), ctx.module.entryInit, ...(ctx.module.moduleInits ?? [])])
   for (const props of ctx.schema.list) for (const prop of props) define(uses.defined, prop)
-  for (const entry of ctx.transform.classes?.values() ?? []) for (const name of entry.methods.keys()) define(uses.defined, name)
+  for (const entry of ctx.transform.classes?.values() ?? []) for (const name of (entry.members ?? entry.methods).keys()) define(uses.defined, name)
   return uses
 }
 
@@ -83,6 +83,10 @@ const definesAny = ({ defined, written }, names) => names.some(name => defined.h
 /** Whether the program defines or stores a conversion method anywhere: the
  *  user conversions ToPrimitive would run (compile/emit/to-primitive.js). */
 export const definesToPrimitive = (uses) => definesAny(uses, TO_PRIMITIVE_METHODS)
+/** Whether a class over a typed array has one of the members `names`: a program with none converts and prints its typed
+ *  arrays as the builtins do, and its helpers ask no typed array for a method. */
+export const typedClassDefines = (names) => !!ctx.transform.classes && [...ctx.transform.classes.values()].some(e => e.typed &&
+  names.some(n => e.members.has(n) || e.members.has(n + ACCESSOR_GET)))
 /** Whether it defines or stores a `[Symbol.toPrimitive]`: no object of a
  *  program that names none has one, as jzify spells every such key. */
 export const definesExoticToPrimitive = (uses) => definesAny(uses, ['@@toPrimitive'])

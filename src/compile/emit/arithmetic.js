@@ -9,7 +9,7 @@ import { asF64, asI32, block64, coerceAtomsToNum, coerceNullishToNum, deferBigin
 import { MUTATE_OPS, some, isReassigned, walkAst, literalNumber, ACCESSOR_GET } from '../../ast.js'
 import { censusMaybeUndefinedKind, isPresentNumber, isPresentString, numericDenied, valTypeOf, stringMayMiss } from '../../kind.js'
 import { VAL, mayBeUndefined, repOf } from '../../reps.js'
-import { STRINGISH_KINDS, CONVERTING_KINDS } from '../../kind-traits.js'
+import { STRINGISH_KINDS, mayConvert } from '../../kind-traits.js'
 import { intExprRange, negRangeFitsI32, forCounterRange, cancelledIntExpr, constNumExpr, intLiteralValue } from '../../static.js'
 import { NUMBER as NUMBER_NUMS, nrBinary, nrPoint, nrReals } from '../../summary/num-range.js'
 import { K, core, hasTag, tagsOf, tagOf, paramOf, UNKNOWN, typedAux, bitOf, TAGS, NULL_BITS } from '../../summary/kind.js'
@@ -342,8 +342,8 @@ const objectMayPrimitiveMethod = (node) => {
     ctx.schema.list[sid]?.includes(slot) || methods?.has(slot)) || ctx.summary.memberMayBeOwn(name))
 }
 // (kind-traits.js STRINGISH_KINDS: the heap kinds that join as text)
-const stringishOperand = (vt, n) => vt != null && (CONVERTING_KINDS.has(vt) ? !objectMayPrimitiveMethod(n) : STRINGISH_KINDS.has(vt))
-const dynamicObjectOperand = (vt, n) => CONVERTING_KINDS.has(vt) && objectMayPrimitiveMethod(n)
+const stringishOperand = (vt, n) => vt != null && (mayConvert(vt) ? !objectMayPrimitiveMethod(n) : STRINGISH_KINDS.has(vt))
+const dynamicObjectOperand = (vt, n) => mayConvert(vt) && objectMayPrimitiveMethod(n)
 
 // Whether `node` may evaluate to a missing value: a binding the summary lets be
 // absent or nullish, or an expression whose kind carries either.

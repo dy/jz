@@ -891,6 +891,8 @@ export function reset(proto, globals, bridge) {
     resizable: false,       // A `new ArrayBuffer(n, options)` whose options may name maxByteLength
                             // (prepare's 'new' handler): views then bound themselves by their
                             // buffer (module/typedarray.js `$__view_bytes`).
+    viewClass: false,       // A class over a typed array (jzify/classes.js): each view's descriptor
+                            // names its class, or none (layout.js VIEW_CLASS_SHIFT).
 
     // ANALYSIS — currently no members, see the stratum doc above ctx.abi.
   }
@@ -1047,11 +1049,11 @@ export function flushWarnings() {
 
 /** Whether an advisory's function name (`$name`, or `name#N` for a loop in it)
  *  is a kind variant of an export. */
-const variantOf = (fn) => {
-  let name = fn[0] === '$' ? fn.slice(1) : fn
-  const hash = name.lastIndexOf('#')
-  if (hash > 0 && hash < name.length - 1 && [...name.slice(hash + 1)].every(c => c >= '0' && c <= '9')) name = name.slice(0, hash)
-  return !!ctx.funcs.map?.get(name)?.boundaryOrigin
+const variantOf = (fn) => !!ctx.funcs.map?.get(advised(fn))?.boundaryOrigin
+/** The function an advisory's name is of. */
+const advised = (fn) => {
+  const name = fn[0] === '$' ? fn.slice(1) : fn, hash = name.lastIndexOf('#')
+  return hash > 0 && hash < name.length - 1 && [...name.slice(hash + 1)].every(c => c >= '0' && c <= '9') ? name.slice(0, hash) : name
 }
 
 /** Record one advisory; `loc` is a source byte offset used only to derive
@@ -1064,6 +1066,8 @@ export function warn(code, message, meta = {}, loc = null) {
   // A kind variant of an export (narrow/param-abi.js) is its origin's body
   // again: the origin's advisories speak for it.
   if (meta.fn != null && variantOf(String(meta.fn))) return
+  // The compiler's own modules (`jz:buffer`) are not the program's to change.
+  if (meta.fn != null) { const name = advised(String(meta.fn)); if ((ctx.funcs.map?.get(name) ?? ctx.funcs.map?.get(origin(name)))?.sig?.std) return }
   // One advisory per site and text: the source offset when the node kept one
   // (the copies inlining, a typed clone or a devirtualized helper make of it are
   // one), else the function and the message (a prepared node's rewrite drops `loc`).

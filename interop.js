@@ -18,7 +18,7 @@
  */
 
 import { wasi, attachTimers } from './wasi.js'
-import { HEAP, PTR, FIELD, encodePtrHi, decodePtrType, decodePtrAux, ATOM, ATOM_HI, LAYOUT, SYMBOL_MIN, symbolCountMax, TOMB_NAN, DATA_VIEW_FLAG, DATA_VIEW_AUX, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_NAMES, encodeTypedElemAux, ctorFromElemAux, HIDDEN_PROPERTY_SEQ, ARRAY_RAW, RESIZABLE_MARK } from './layout.js'
+import { HEAP, PTR, FIELD, encodePtrHi, decodePtrType, decodePtrAux, ATOM, ATOM_HI, LAYOUT, SYMBOL_MIN, symbolCountMax, TOMB_NAN, DATA_VIEW_FLAG, DATA_VIEW_AUX, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_NAMES, encodeTypedElemAux, ctorFromElemAux, HIDDEN_PROPERTY_SEQ, ARRAY_RAW, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT } from './layout.js'
 import { ERROR_CODE_HI, ERR_INFO, ERR_CLASS_NAMES } from './err-codes.js'
 import { decodeUtf8 } from './utf8.js'
 
@@ -259,7 +259,7 @@ const readHost = (state, v) => state.mem ? state.mem.read(v, state.fnOf) : decod
  * the field contracts and the property lists. A property is 0 null (a computed
  * or missing key), 1 a nested [null, name], 3 a JSON-escaped name, 2 text.
  */
-const NO_TABLES = { errorClasses: new Map(), brands: new Map(), regexes: new Map(), fields: [], schemas: [], views: new Set() }
+const NO_TABLES = { errorClasses: new Map(), brands: new Map(), regexes: new Map(), fields: [], schemas: [], views: new Set(), viewClasses: new Map() }
 const moduleTables = (mod) => {
   // A section's count of entries, each read by `entry` from its reader
   const list = (name, entry) => {
@@ -281,7 +281,9 @@ const moduleTables = (mod) => {
     return t === 0 ? null : t === 1 ? [null, prop(r)] : t === 3 ? JSON.parse('"' + r.str() + '"') : r.str()
   }
   const schemas = list('jz:schema', r => Array.from({ length: r.varint() }, () => prop(r)))
-  return { errorClasses, brands, regexes, fields, schemas, views }
+  // the classes over a typed array, by the number a view's descriptor names (layout.js VIEW_CLASS_SHIFT)
+  const viewClasses = bySid('jz:viewcls', r => ({ brand: r.str(), host: r.str() }))
+  return { errorClasses, brands, regexes, fields, schemas, views, viewClasses }
 }
 
 /**
@@ -297,7 +299,11 @@ const moduleTables = (mod) => {
 const mergeTables = (mem, t) => {
   const errorSidToClass = new Map(mem.errorSidToClass), brandOfSid = new Map(mem.brandOfSid), regexOfSid = new Map(mem.regexOfSid)
   const schemas = [...mem.schemas], schemaKeyToId = new Map(mem.schemaKeyToId), fieldContracts = [...mem.fieldContracts]
-  const viewSchemas = new Set([...mem.viewSchemas, ...t.views])
+  const viewSchemas = new Set([...mem.viewSchemas, ...t.views]), viewClasses = new Map(mem.viewClasses)
+  for (const [id, c] of t.viewClasses) {
+    if (viewClasses.has(id) && viewClasses.get(id).brand !== c.brand) throw new TypeError(`jz: class ${c.brand} of this module has the number of ${viewClasses.get(id).brand} in the memory it shares; compile the modules together, or give each its own memory`)
+    viewClasses.set(id, c)
+  }
   for (const [sid, name] of t.errorClasses) if (!errorSidToClass.has(sid)) errorSidToClass.set(sid, name)
   const keys = t.schemas.map((s, j) => { const salt = t.errorClasses.get(j) ?? t.brands.get(j) ?? (t.regexes.has(j) ? 'RegExp:' + JSON.stringify(t.regexes.get(j)) : null); return JSON.stringify(s) + (salt ? '\x02' + salt : '') })
   keys.forEach((key, j) => {
@@ -312,7 +318,7 @@ const mergeTables = (mem, t) => {
       throw new TypeError('jz: incompatible field contracts for a schema already bound to this memory')
     fieldContracts[j] = row
   })
-  return { schemas, schemaKeyToId, errorSidToClass, brandOfSid, regexOfSid, fieldContracts, viewSchemas }
+  return { schemas, schemaKeyToId, errorSidToClass, brandOfSid, regexOfSid, fieldContracts, viewSchemas, viewClasses }
 }
 
 // The codec of each memory jz enhanced, private to the runtime: the tables of
@@ -362,7 +368,7 @@ const bind = (src) => {
 const CODEC_PROTO = { get buffer() { return this.memory.buffer } }
 
 // The tables of a memory no module has bound yet
-const NO_MEMORY_TABLES = { schemas: [], schemaKeyToId: new Map(), errorSidToClass: new Map(), brandOfSid: new Map(), regexOfSid: new Map(), fieldContracts: [], viewSchemas: new Set() }
+const NO_MEMORY_TABLES = { schemas: [], schemaKeyToId: new Map(), errorSidToClass: new Map(), brandOfSid: new Map(), regexOfSid: new Map(), fieldContracts: [], viewSchemas: new Set(), viewClasses: new Map() }
 
 const codec = (mem, src) => {
   const wasmExports = src?.exports ?? null, mod = src?.module ?? null, extMap = src?.extMap ?? null
@@ -404,7 +410,7 @@ const codec = (mem, src) => {
   const S = {
     __proto__: CODEC_PROTO, memory: mem,
     schemas: tables.schemas, schemaKeyToId: tables.schemaKeyToId, errorSidToClass: tables.errorSidToClass, brandOfSid: tables.brandOfSid,
-    regexOfSid: tables.regexOfSid, fieldContracts: tables.fieldContracts, viewSchemas: tables.viewSchemas,
+    regexOfSid: tables.regexOfSid, fieldContracts: tables.fieldContracts, viewSchemas: tables.viewSchemas, viewClasses: tables.viewClasses,
     symbols, extMap,
     viewData: wasmExports?.__jz_view_data ?? null,
     objProps: wasmExports?.__jz_obj_props ?? null,
@@ -506,6 +512,7 @@ const codec = (mem, src) => {
       m.setInt32(off, v.byteLength, true)
       m.setInt32(off + 4, parent + v.byteOffset, true)
       m.setInt32(off + 8, parent, true)
+      m.setInt32(off + 12, 0, true)
       return ptr(3, DATA_VIEW_AUX, off)
     }
     const typedName = v?.constructor?.name
@@ -515,6 +522,8 @@ const codec = (mem, src) => {
         typedName === 'Float16Array' || typedName === 'Uint8ClampedArray')
       throw new TypeError(`jz: host ${typedName} at an untyped boundary is not supported — construct it inside the compiled source so its element storage policy is provable`)
     if (KINDS[typedName]) return S[typedName](v)
+    // Node's Buffer, where the program has its class: an instance of it, as any typed array a copy
+    if (S.viewClasses.size && globalThis.Buffer?.isBuffer?.(v)) for (const [id, c] of S.viewClasses) if (c.host === 'Buffer') return viewOf(S.Uint8Array(v), id)
     if (typeof v === 'object' || typeof v === 'function') return S.External(v)
     return UNDEF_NAN
   }
@@ -570,6 +579,16 @@ const codec = (mem, src) => {
     return ptr(7, 0, off)
   }
 
+  // An owned typed array viewed whole, an instance of the class of number `id` (0 for none).
+  const viewOf = (owned, id) => {
+    const data = offset(owned), length = dv().getUint32(data - 8, true), descriptor = S.alloc(16), view = dv()
+    view.setUint32(descriptor, length, true)
+    view.setUint32(descriptor + 4, data, true)
+    view.setUint32(descriptor + 8, data, true)
+    view.setUint32(descriptor + 12, id << VIEW_CLASS_SHIFT, true)
+    return ptr(PTR.TYPED, aux(owned) | TYPED_ELEM_VIEW_FLAG, descriptor)
+  }
+
   // Plain compiler-emitted data governs every structured ingress and update.
   // Check the marshalled representation too: same JS constructor is not enough
   // when a view descriptor or a different nested schema changes the layout.
@@ -585,11 +604,7 @@ const codec = (mem, src) => {
     if (detail >= 0 && (mask & (1 << PTR.TYPED)) && typeof wrapped === 'bigint' && type(wrapped) === PTR.TYPED &&
         (aux(wrapped) & ~TYPED_ELEM_VIEW_FLAG) === (detail & ~TYPED_ELEM_VIEW_FLAG) && aux(wrapped) !== detail) {
       if (detail & TYPED_ELEM_VIEW_FLAG) {
-        const data = offset(wrapped), length = dv().getUint32(data - 8, true), descriptor = S.alloc(16), view = dv()
-        view.setUint32(descriptor, length, true)
-        view.setUint32(descriptor + 4, data, true)
-        view.setUint32(descriptor + 8, data, true)
-        wrapped = ptr(PTR.TYPED, detail, descriptor)
+        wrapped = viewOf(wrapped, 0)
       } else wrapped = S.wrapVal(S.read(wrapped))
     }
     let family = typeof value === 'boolean' ? FIELD.BOOL : FIELD.NUMBER
@@ -758,16 +773,18 @@ const codec = (mem, src) => {
       const held = (at, bytes) => { S.viewSet?.(); if (at >= S.above) { S.held = true; pinAt(at + bytes) } return at }
       // a view's bytes: its descriptor's length, or what a resizable buffer now bounds ($__view_bytes)
       const viewBytes = () => {
-        const n = m.getInt32(off, true), root = m.getInt32(off + 8, true)
+        const n = m.getUint32(off, true), root = m.getUint32(off + 8, true)
         if (root < 16 || m.getBigInt64(root - 16, true) !== BigInt(RESIZABLE_MARK)) return n
-        const len = m.getInt32(root - 8, true), at = m.getInt32(off + 4, true) - root
-        return m.getInt32(off + 12, true) ? (at <= len ? len - at : 0) : (at + n <= len ? n : 0)
+        const len = m.getUint32(root - 8, true), at = m.getUint32(off + 4, true) - root
+        return m.getInt32(off + 12, true) & VIEW_TRACKS ? (at <= len ? len - at : 0) : (at + n <= len ? n : 0)
       }
-      if (a & DATA_VIEW_FLAG) { const n = viewBytes(); return new DataView(mem.buffer, held(m.getInt32(off + 4, true), n), n) }
+      if (a & DATA_VIEW_FLAG) { const n = viewBytes(); return new DataView(mem.buffer, held(m.getUint32(off + 4, true), n), n) }
       const kind = kindOfAux(a), { stride } = kind, Ctor = ctorOf(kind)
       if (!Ctor) throw new Error('decoding a Float16Array result needs a host with Float16Array (Node ≥ 24 / modern browsers)')
       if (a & TYPED_ELEM_VIEW_FLAG) {
-        const byteLen = viewBytes(), dataOff = m.getInt32(off + 4, true)
+        const byteLen = viewBytes(), dataOff = m.getUint32(off + 4, true)
+        const host = S.viewClasses.size ? S.viewClasses.get(m.getUint32(off + 12, true) >>> VIEW_CLASS_SHIFT)?.host : null
+        if (host && globalThis[host]) return globalThis[host].from(mem.buffer, held(dataOff, byteLen), byteLen)
         return new Ctor(mem.buffer, held(dataOff, byteLen), Math.floor(byteLen / stride))
       }
       const byteLen = m.getInt32(off - 8, true)
@@ -849,9 +866,9 @@ const codec = (mem, src) => {
       const a2 = aux(p), { stride, set: setter } = kindOfAux(a2)
       const byteLen = data.length * stride
       if (a2 & TYPED_ELEM_VIEW_FLAG) {
-        const viewByteLen = m.getInt32(off, true)
+        const viewByteLen = m.getUint32(off, true)
         if (byteLen > viewByteLen) throw Error(`mem.write: ${byteLen} bytes exceeds this typed array view's size of ${viewByteLen} bytes — allocate a larger view, or write fewer elements`)
-        off = m.getInt32(off + 4, true)
+        off = m.getUint32(off + 4, true)
       } else {
         const byteCap = m.getInt32(off - 4, true)
         if (byteLen > byteCap) throw Error(`mem.write: ${byteLen} bytes exceeds this typed array's capacity of ${byteCap} bytes — allocate it with a larger capacity, or write fewer elements`)

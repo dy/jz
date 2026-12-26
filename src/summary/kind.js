@@ -2,7 +2,7 @@
 import { COMPARE_OPS } from '../ast.js'
 import { VAL } from '../reps.js'
 import { FRESH_TYPED_RESULT_METHODS, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
-import { TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE } from '../../layout.js'
+import { TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE, encodeTypedElemAux } from '../../layout.js'
 
 export const K = {
   NONE: 0, NUMBER: 1, STRING: 2, BOOL: 3, BIGINT: 4, NULLISH: 5, TYPED: 6, ARRAY: 7,
@@ -19,7 +19,13 @@ const TYPED_NUMBER = UNKNOWN - 1
 // so a reader of those bits takes it for one; typedCtorsOf names the two.
 export const TYPED_FLOAT = TYPED_NUMBER & ~0x200
 const several = aux => aux === TYPED_NUMBER || aux === TYPED_FLOAT
-export const typedAux = k => several(paramOf(k)) ? UNKNOWN : paramOf(k)
+// Private too, where the program has a class over a typed array (jzify/classes.js): the number of the class a view is
+// an instance of, NO_CLASS for a view of none (an array that owns its elements is none's either), 0 where it is not known.
+const CLASS_SHIFT = 10, CLASS_BITS = 31 << CLASS_SHIFT, NO_CLASS = 31
+export const typedAux = k => { const aux = paramOf(k); return several(aux) ? UNKNOWN : aux === UNKNOWN ? aux : aux & ~CLASS_BITS }
+/** `aux`, a view's, with the class of number `id` (0 for none, null where it is not known). */
+export const ofClass = (aux, id) => aux | (id === 0 ? NO_CLASS : id > 0 && id < NO_CLASS ? id : 0) << CLASS_SHIFT
+const classOf = aux => several(aux) || aux === UNKNOWN ? 0 : aux & VIEW_BITS ? (aux & CLASS_BITS) >> CLASS_SHIFT : NO_CLASS
 const numberAux = aux => several(aux) || aux !== UNKNOWN && !(aux & (TYPED_ELEM_BIGINT_FLAG | DATA_VIEW_FLAG))
 const floatAux = aux => aux === TYPED_FLOAT || numberAux(aux) && !several(aux) && !(aux & (TYPED_ELEM_F16_FLAG | TYPED_ELEM_CLAMPED_FLAG)) &&
   ((aux & 7) === TYPED_ELEM_CODE.Float32Array || (aux & 7) === TYPED_ELEM_CODE.Float64Array)
@@ -65,9 +71,15 @@ export const orNull = k => withTag(k, K.NULLISH)
 export const orAbsent = k => withTag(k, K.ABSENT)
 
 const VIEW_BITS = TYPED_ELEM_VIEW_FLAG | TYPED_ELEM_ANY_VIEW_FLAG
-/** Two element auxes of one kind, owned or a view: the kind, its view bit read at run time. */
-const anyView = (pa, pb) => numberAux(pa) && numberAux(pb) && !several(pa) && !several(pb) &&
-  (pa & ~VIEW_BITS) === (pb & ~VIEW_BITS) ? pa | pb | VIEW_BITS : null
+/** Two element auxes of one kind, owned or a view: the kind, its view bit read at run time; two views of one kind,
+ *  the class either is an instance of read there too. */
+const anyView = (pa, pb) => {
+  if (several(pa) || several(pb) || pa === UNKNOWN || pb === UNKNOWN || (pa & ~(VIEW_BITS | CLASS_BITS)) !== (pb & ~(VIEW_BITS | CLASS_BITS))) return null
+  const one = (pa & VIEW_BITS) === (pb & VIEW_BITS)
+  if (!one && !numberAux(pa)) return null
+  const id = classOf(pa)
+  return pa & ~CLASS_BITS | pb & ~CLASS_BITS | (one ? 0 : VIEW_BITS) | (id === classOf(pb) ? id : 0) << CLASS_SHIFT
+}
 
 /** Union of tag sets. Typed widths may disagree while their Number domain survives. */
 export function join(a, b) {
@@ -77,7 +89,7 @@ export function join(a, b) {
   if ((mn & (mn - 1)) !== 0) return m | UNKNOWN
   const pa = a & mn ? paramOf(a) : undefined, pb = b & mn ? paramOf(b) : undefined
   return m | (pa === undefined ? pb : pb === undefined || pa === pb ? pa
-    : mn === bitOf(K.TYPED) && numberAux(pa) && numberAux(pb) ? anyView(pa, pb) ?? (floatAux(pa) && floatAux(pb) ? TYPED_FLOAT : TYPED_NUMBER) : UNKNOWN)
+    : mn !== bitOf(K.TYPED) ? UNKNOWN : anyView(pa, pb) ?? (!numberAux(pa) || !numberAux(pb) ? UNKNOWN : floatAux(pa) && floatAux(pb) ? TYPED_FLOAT : TYPED_NUMBER))
 }
 
 export const typedElemKind = k => paramOf(k) === UNKNOWN ? join(NUMBER, BIGINT)
@@ -89,8 +101,27 @@ export const typedMethodKind = (name, recv) => {
   if (!fresh && name !== 'subarray' && !RECEIVER_TYPED_RESULT_METHODS.has(name)) return null
   const aux = paramOf(recv)
   return kind(K.TYPED, aux === UNKNOWN || several(aux) ? aux
-    : name === 'subarray' ? aux & ~TYPED_ELEM_ANY_VIEW_FLAG | TYPED_ELEM_VIEW_FLAG : fresh ? aux & ~VIEW_BITS : aux)
+    : name === 'subarray' ? aux & ~(TYPED_ELEM_ANY_VIEW_FLAG | CLASS_BITS) | TYPED_ELEM_VIEW_FLAG : fresh ? aux & ~(VIEW_BITS | CLASS_BITS) : aux)
 }
+
+/** The element aux `aux` of a value a test finds of kind `by`: with the class the test names, null where none is both. */
+export const refineAux = (aux, by) => {
+  const id = classOf(by), was = classOf(aux)
+  if ((aux & ~(VIEW_BITS | CLASS_BITS)) !== (by & ~(VIEW_BITS | CLASS_BITS)) || id !== 0 && was !== 0 && was !== id) return null
+  return was === 0 ? aux | id << CLASS_SHIFT : aux
+}
+/** Whether a value of kind `k` is an instance of a class over the typed array `ctor` (jzify/classes.js), or of one that
+ *  derives from it, `ids` their numbers: undefined where the value has to say. */
+export const typedInstance = (k, ctor, ids) => {
+  if (!hasTag(k, K.TYPED)) return false
+  const aux = tagOf(core(k)) === K.TYPED ? paramOf(k) : UNKNOWN
+  if (aux === UNKNOWN || several(aux)) return undefined
+  const id = classOf(aux)
+  if ((aux & ~(VIEW_BITS | CLASS_BITS)) !== encodeTypedElemAux(ctor, false) || id !== 0 && !ids.includes(id)) return false
+  return id !== 0 && !isNullable(k) ? true : undefined
+}
+/** The numbers of `entry`, a class over a typed array of the program's `classes`, and of those that derive from it. */
+export const instanceIds = (classes, entry) => [...classes.values()].filter(e => { for (let c = e; c; c = c.base ? classes.get(c.base) : null) if (c === entry) return true; return false }).map(e => e.id)
 
 const VAL_OF = [null, VAL.NUMBER, VAL.STRING, VAL.BOOL, VAL.BIGINT, null, VAL.TYPED, VAL.ARRAY, VAL.OBJECT, VAL.CLOSURE, VAL.MAP, VAL.SET, VAL.DATE, VAL.REGEX, VAL.HASH, VAL.BUFFER, null, null]
 /** The single non-nullable value kind, or null; presence is a separate query. */

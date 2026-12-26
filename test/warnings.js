@@ -553,3 +553,11 @@ test('warnings: the summary keeps shapes through the forms it models', () => {
   // a base initializer runs once per derived layout (initializer contexts): each class's field holds what its own construction stores
   is(lost('class P { constructor(n) { this.node = n } } class I extends P { constructor(n) { super(n) } } class O extends P { constructor(n) { super(n) } } class Src { tick() { return new Float32Array(4) } } export let f = () => { const o = new O(new Src()); const i = new I([1, 2]); return o.node.tick().length + i.node.length }'), [])
 })
+
+// The compiler's own modules (`jz:events`, `jz:buffer`) are no source of the program's: what
+// their functions pay is not the program's to change.
+test('warnings: no advisory on a function of the compiler\'s own modules', () => {
+  for (const src of [`export let f = (s) => { const b = Buffer.from(s); return b.toString('hex') + b.readUInt8(0) }`,
+    `export let f = () => { const t = new EventTarget(); let n = 0; t.addEventListener('x', () => n++); t.dispatchEvent(new Event('x')); return n }`])
+    is(warningsFor(src).filter(w => w.fn != null && w.fn !== 'f').map(w => `${w.code} ${w.fn}`), [])
+})

@@ -24,11 +24,12 @@ export const linkedBase = (node, funcNames = ctx.funcs.names) =>
   Array.isArray(node) && node[0] === '=' && Array.isArray(node[1]) && node[1][0] === '.' && node[1][2] === STATIC_BASE &&
   isFuncRef(node[1][1], funcNames) && isFuncRef(node[2], funcNames) ? node[2] : null
 
-/** The classes jzify linked to their base (`entry.linked`), by factory: each
- *  keeps a property table, read through its value, whose store reaches it. */
+/** The classes jzify linked to their base (`entry.linked`), by factory, and those over a typed
+ *  array, whose factory is spliced into its callers whole: where one keeps a property table, read
+ *  through its value, a store into it reaches it. */
 export const linkedClasses = () => {
   const out = new Set()
-  for (const e of ctx.transform?.classes?.values() ?? []) if (e.linked) out.add(e.factory)
+  for (const e of ctx.transform?.classes?.values() ?? []) if (e.linked || e.typed) out.add(e.factory)
   return out
 }
 
@@ -143,7 +144,8 @@ export function analyzeFuncNamespaces(ast) {
       if (funcNames.has(node)) rec(node).disq = true
       return
     }
-    if (!Array.isArray(node)) return
+    // (a literal's payload is text, whatever function it names)
+    if (!Array.isArray(node) || node[0] == null || node[0] === 'str') return
     const op = node[0]
 
     if (op === 'let' || op === 'const') {

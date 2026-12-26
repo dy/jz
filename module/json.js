@@ -27,6 +27,7 @@ import { walkObjectProperties } from './object.js'
 import { ENUM_DATA, ENUM_GET, viewsOn, enumViewsOn, hasSchemaRow } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { TO_JSON } from '../src/compile/emit/to-json.js'
+import { typedClassDefines } from '../src/member-uses.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
 import print from 'watr/print'
 import { internProbeWat } from './string.js'
@@ -682,7 +683,8 @@ export default (ctx) => {
     (if (f64.eq (f64.reinterpret_i64 (local.get $val)) (f64.reinterpret_i64 (local.get $val))) (then (return (local.get $val))))
     (local.set $t (call $__ptr_type (local.get $val)))
     (if (i32.or (i32.eq (local.get $t) (i32.const ${PTR.OBJECT}))
-          (i32.or (i32.eq (local.get $t) (i32.const ${PTR.HASH})) (i32.eq (local.get $t) (i32.const ${PTR.ARRAY}))))
+          (i32.or (i32.eq (local.get $t) (i32.const ${PTR.HASH})) ${typedClassDefines(['toJSON'])
+      ? `(i32.or (i32.eq (local.get $t) (i32.const ${PTR.ARRAY})) (i32.eq (local.get $t) (i32.const ${PTR.TYPED})))` : `(i32.eq (local.get $t) (i32.const ${PTR.ARRAY}))`}))
       (then (return (i64.reinterpret_f64 (call $${TO_JSON} (f64.reinterpret_i64 (local.get $val)) (f64.reinterpret_i64 (local.get $key)))))))
     (local.get $val))`
   // `wat` keyed `key`, through its toJSON where the program defines one.

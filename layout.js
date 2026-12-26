@@ -95,9 +95,10 @@ export const ordEntries = (cap, load) => cap - (cap * (8 - load) >> 3) - 1
  *  DataView over such a buffer is always a view, never the buffer's own header. */
 export const RESIZABLE_MARK = 2
 
-/** A view descriptor's word at 12 where the program makes resizable buffers:
- *  1 for a view whose length tracks its buffer's (made without a length), else 0. */
-export const VIEW_TRACKS = 1
+/** A view descriptor's word at 12, which a program that asks either question of a view writes: bit 0 (a program that
+ *  makes resizable buffers), 1 for a view whose length tracks its buffer's (made without a length); from bit
+ *  VIEW_CLASS_SHIFT on (one with a class over a typed array), the number of the class it is an instance of, 0 for none. */
+export const VIEW_TRACKS = 1, VIEW_CLASS_SHIFT = 1
 
 // BigInt views of the NaN-box fields — the carrier is 64-bit, JS bit-ops are 32-bit.
 const TAG_SHIFT = BigInt(LAYOUT.TAG_SHIFT), TAG_MASK = BigInt(LAYOUT.TAG_MASK)
@@ -219,6 +220,10 @@ export function ctorFromElemAux(aux) {
  *  top 32 bits of `ptrBits(type, aux)` (offset lives in the low word). */
 export const encodePtrHi = (type, aux) =>
   ((LAYOUT.NAN_PREFIX << 16) | ((type & LAYOUT.TAG_MASK) << (LAYOUT.TAG_SHIFT - 32)) | (aux & LAYOUT.AUX_MASK)) >>> 0
+
+/** What a pointer's high word is asked for a view of a typed array: its tag, and of its aux the view bit set and the
+ *  DataView one clear, whatever the element (`(hi & VIEW_HI_MASK) === encodePtrHi(PTR.TYPED, TYPED_ELEM_VIEW_FLAG)`). */
+export const VIEW_HI_MASK = ~((LAYOUT.AUX_MASK & ~(TYPED_ELEM_VIEW_FLAG | DATA_VIEW_FLAG)))
 
 /** The top 17 bits of a box of tag 0: the prefix, and the tag's four bits clear. */
 export const BOX_TAG0 = (LAYOUT.NAN_PREFIX << 16) >>> LAYOUT.TAG_SHIFT - 32

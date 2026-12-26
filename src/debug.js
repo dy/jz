@@ -2,7 +2,7 @@
  * release builds remove the calls and this module. No compiler policy lives here. */
 import { isInactiveFunction } from './compile/active-function.js'
 import { frameRoots } from './function.js'
-import { placedArgs, siteArgs } from './ast.js'
+import { BUILTIN_MEMBER, placedArgs, siteArgs } from './ast.js'
 
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
 
@@ -54,9 +54,10 @@ export function assertLinkDemandWrite(key) {
 
 // What a prepared tree is made of: the operators the emission table answers, and the few a reader takes
 // apart itself (an object literal's braces and members, a label, three literals, the right side of an
-// `instanceof`, a `do`, which normalize makes a loop of another). An optional link, a logical assignment,
+// `instanceof`, a `do`, which normalize makes a loop of another, the receiver of a `super` call of a class
+// over a typed array, compile/typed-classes.js). An optional link, a logical assignment,
 // a class or a pattern is none of them: prepare lowers each, and no pass past it reads one.
-const TAKEN_APART = new Set(['{}', ':', 'bool', 'nan', 'bigint', '__ctor_value', 'do'])
+const TAKEN_APART = new Set(['{}', ':', 'bool', 'nan', 'bigint', '__ctor_value', 'do', BUILTIN_MEMBER])
 const assertPrepared = (ctx, ast, fail) => {
   const walk = (n) => {
     if (!Array.isArray(n) || n[0] === 'str') return

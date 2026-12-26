@@ -169,11 +169,12 @@ compacts. `memory.used` reads what the module keeps.
 - **Accessor descriptors:** `Object.defineProperty` with `get`/`set` is unsupported; declare accessors on a class or fixed-layout object literal instead. Data-property definitions and descriptor reads work, with the differences below.
 - **Object accessors:** getters/setters need a fixed property layout; mixing them with runtime-computed keys or a spread of unknown keys is unsupported.
 - **Module dynamics:** top-level `await` other than `await import('./x.js')`, and `import()` of a specifier computed at run time. A literal `import('./x.js')` bundles `x.js`, which evaluates at the first `import()` unless a static import loaded it.
-- **Platform:** Node modules, `Intl`, `Temporal`. Web APIs (streams, `Response`, the DOM) are the host's, reached as host globals under the JS host.
+- **Platform:** Node modules other than `buffer`, `Intl`, `Temporal`. Web APIs (streams, `Response`, the DOM) are the host's, reached as host globals under the JS host.
 - **Builtins as values:** `f(Math)`, `[Map]`, `xs.map(parseInt)`. `typeof Math` answers; members (`xs.map(Math.sqrt)`), `Number`, `Boolean` and the typed-array constructors are values.
 
 Modern JavaScript is supported: classes, generators, async/await, destructuring,
-BigInt, typed arrays, Map/Set, RegExp, Date, JSON, timers and the Web codecs.
+BigInt, typed arrays and classes over them, Map/Set, RegExp, Date, JSON, timers, the Web codecs
+and Node's `Buffer`.
 
 Where behaviour differs from JS:
 
@@ -187,6 +188,7 @@ Where behaviour differs from JS:
 - **Math within 50 ulp of V8.** Measured against V8's results: `sin` and `cos` 1 ulp, `tan` 3 (0.9 and 2.4 from the true value), `asin`, `acos` 1, `atan`, `atan2` 10, exponentials, logarithms, hyperbolics and `hypot` 5, `pow` 11, a constant `** 2.4`-style exponent 40; `sqrt` and `cbrt` agree, and `log2` of a power of two and `log10` of a power of ten to 10^22 are the exponent exactly. A test comparing them bit for bit needs a tolerance. `x ** 0.5` is a square root, so `(-Infinity) ** 0.5` is NaN.
 - **A number's text past 19 digits.** `Number`, `parseFloat` and `JSON.parse` read a decimal of up to 19 significant digits as the nearest double, as JS does, and a longer one as its first 19 rounded by the 20th: within one ulp of it. `parseInt`, and `Number` of a `0x`, `0o` or `0b` string, are exact to 64 bits at every radix and past them at a power of two; past 64 bits another radix is rounded at each digit (22 ulp off at most over 260 digits, measured).
 - **BigInt is 64-bit.** It wraps past its range and has no `**`. `BigInt64Array` and `BigUint64Array` share one representation: a value of either passes `instanceof` for both, and `.constructor` of either reads undefined.
+- **`Buffer` is Node's, compiled in.** Its methods, encodings and errors answer as Node's do. Each buffer has an `ArrayBuffer` of its own, where Node's small ones share a pool; `allocUnsafe` gives zeroes; a BigInt write takes its 64 bits and refuses none; `transcode`, `Blob`, `File` and a class over `Buffer` are unsupported. A host's `Buffer` goes in as any typed array does, and the module's comes out as a `Buffer` where the host has one.
 - **No holes.** `[1, , 3]` and a write past the end fill the gap with `undefined` elements: `1 in a`, `Object.keys` and `forEach` see them.
 - **32-bit element indices.** An array holds up to 2²⁹−1024 elements, eight bytes each in wasm32's memory: a longer length, from `new Array(n)`, `a.length = n` or a store past it, throws the RangeError of an allocation, where JavaScript makes a sparse array. A store under a number that is not an index (`a[1.5] = v`, `a[-1] = v`) is dropped, where JavaScript gives the array a named property.
 - **Regexes compile at build time.** `new RegExp(pattern)` needs a literal; `\p{…}`, `d` and `v` flags are unsupported.

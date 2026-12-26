@@ -32,7 +32,7 @@ import { typed, asF64, asI64, ptrTypeEq, boxedPtrTypeEq, isNullish, UNDEF_NAN, T
 import { emit } from '../../bridge.js'
 import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { stringHash } from '../../string-data.js'
-import { memberUses, definesToPrimitive, definesExoticToPrimitive } from '../../member-uses.js'
+import { memberUses, definesToPrimitive, definesExoticToPrimitive, typedClassDefines, TO_PRIMITIVE_METHODS } from '../../member-uses.js'
 
 const T = '__jz_tp_'
 /** Hint string: `toString`, then `valueOf`. */
@@ -48,9 +48,10 @@ const classes = () => ctx.transform.classes
 const depth = (e) => { let d = 0; for (let c = e; c.base; c = classes().get(c.base)) d++; return d }
 /** Classes with a method `name`, most derived first, so an override wins its base. */
 const classesWith = (name) => classes()
-  ? [...classes().values()].filter(e => e.methods.has(name) ||
-      e.methods.has(name + ACCESSOR_GET) || e.methods.has(name + ACCESSOR_SET))
+  ? [...classes().values()].filter(e => ['', ACCESSOR_GET, ACCESSOR_SET].some(s => membersOf(e).has(name + s)))
     .sort((a, b) => depth(b) - depth(a)) : []
+/** A class's members (a class over a typed array holds its own apart, compile/typed-classes.js). */
+const membersOf = (e) => e.members ?? e.methods
 
 /** The prelude adds direct class calls and intrinsic property probes, not new
  * source member accesses, so the shared census remains valid after synthesis. */
@@ -110,6 +111,12 @@ export function synthesizeToPrimitive() {
     ctx.core.emit.__tp_isregex = r => { inc('__is_regexp'); return typed(['call', '$__is_regexp', asI64(emit(r))], 'i32') }
     ctx.core.emit.__tp_regex_string = r => { inc('__regex_string'); return typed(['f64.reinterpret_i64', ['call', '$__regex_string', asI64(emit(r))]], 'f64') }
   }
+  // The kernels hand on a typed array where a class over one converts itself: any other joins, as an Array does.
+  const typedArray = typedClassDefines(TO_PRIMITIVE_METHODS)
+  if (typedArray) {
+    ctx.core.emit.__tp_istyped = r => boxedPtrTypeEq(asF64(emit(r)), PTR.TYPED)
+    ctx.core.emit.__tp_typed_string = r => { inc('__str_join'); return typed(['call', '$__str_join', asI64(emit(r)), asI64(emit(['str', ',']))], 'f64') }
+  }
   const call = (fn, arg) => callNode(fn, arg)
   const block = (...stmts) => ['{}', [';', ...stmts]]
   const accept = (value) => block(['=', V, value], ['if', ['__isprim', V], ['return', V]])
@@ -120,11 +127,12 @@ export function synthesizeToPrimitive() {
     if (regex && prop === 'toString') inherited = ['if', ['__tp_isregex', R], ['return', call('__tp_regex_string', R)], inherited]
     if (date) inherited = ['if', ['__tp_isdate', R],
       ['return', call(prop === 'toString' ? '__tp_date_string' : '__tp_date_value', R)], inherited]
+    if (typedArray && prop === 'toString') inherited = ['if', ['__tp_istyped', R], ['return', call('__tp_typed_string', R)], inherited]
     for (const e of classesWith(prop).reverse()) {
-      const getter = e.methods.get(prop + ACCESSOR_GET)
+      const members = membersOf(e), getter = members.get(prop + ACCESSOR_GET)
       const method = getter ? block(['=', M, call(getter, R)],
         ['if', ['__tp_callable', M], accept(['__tp_call', M, R])])
-        : e.methods.has(prop + ACCESSOR_SET) ? block() : accept(call(e.methods.get(prop), R))
+        : members.has(prop + ACCESSOR_SET) ? block() : accept(call(members.get(prop), R))
       inherited = ['if', ['instanceof', R, e.brand], method, inherited]
     }
     return block(['=', M, ['__tp_get', R, ['str', prop]]],
@@ -139,9 +147,9 @@ export function synthesizeToPrimitive() {
   const exoticStep = (hint) => {
     let inherited = block()
     for (const e of classesWith(EXOTIC).reverse()) {
-      const getter = e.methods.get(EXOTIC + ACCESSOR_GET)
+      const members = membersOf(e), getter = members.get(EXOTIC + ACCESSOR_GET)
       const method = getter ? block(['=', M, call(getter, R)], exoticCall(hint))
-        : e.methods.has(EXOTIC + ACCESSOR_SET) ? block() : answer(['()', e.methods.get(EXOTIC), [',', R, ['str', hint]]])
+        : members.has(EXOTIC + ACCESSOR_SET) ? block() : answer(['()', members.get(EXOTIC), [',', R, ['str', hint]]])
       inherited = ['if', ['instanceof', R, e.brand], method, inherited]
     }
     return block(['=', M, ['__tp_get', R, ['str', EXOTIC]]], ['if', ['__tp_missing', M], inherited, exoticCall(hint)])

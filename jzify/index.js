@@ -9,7 +9,7 @@
 
 import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
 import { createAsyncLowering, assignCensus, splitDirectAsync } from './async.js'
-import { STD_GLOBALS } from '../src/std/index.js'
+import { STD_GLOBALS, STD_NODE_MODULES, STD_SOURCES } from '../src/std/index.js'
 import { TYPED_CTORS, TYPED_BYTES } from '../src/std/typed.js'
 import { createNames } from './names.js'
 import { foldStaticExportHelpers, foldStaticBundlerHelpers, canonicalizeObjectIdioms } from './bundler.js'
@@ -25,7 +25,7 @@ import { createTransform, bindGenerators } from './transform.js'
 import { createGeneratorLowering, closesOnReturn } from './generators.js'
 import { isResourceDecl } from './using.js'
 import { ACCESSOR_GET, ACCESSOR_SET, collectParamNames, extractParams, MUTATE_OPS, withLoc } from '../src/ast.js'
-import { err } from '../src/ctx.js'
+import { ctx, err } from '../src/ctx.js'
 import { hostGlobalName } from '../src/prepare/state.js'
 import { HOST_GLOBALS } from '../src/autoload.js'
 
@@ -132,14 +132,16 @@ const callableNonCtor = (n) => {
   while (Array.isArray(n) && n[0] === '()' && n.length === 2) n = n[1]
   return Array.isArray(n) && (n[0] === '=>' || n[0] === 'async' || n[0] === 'function*' || n[0] === 'function' && n[1] === null)
 }
-const addImportBindings = (scope, node) => {
-  if (typeof node === 'string') { addBuiltinName(scope, node); return }
+const addImportBindings = (scope, node, std = false) => {
+  if (typeof node === 'string') { addBuiltinName(scope, node); if (std) scope.std.set(node, node); return }
   if (!Array.isArray(node)) return
-  if (node[0] === 'as') { addBuiltinName(scope, node[2]); return }
-  if (node[0] === 'import' || node[0] === 'from') { addImportBindings(scope, node[1]); return }
+  if (node[0] === 'as') { addBuiltinName(scope, node[2]); if (std) scope.std.set(node[2], node[1]); return }
+  if (node[0] === 'import' || node[0] === 'from') { addImportBindings(scope, node[1], node[0] === 'from' && Array.isArray(node[2]) && STD_SOURCES[node[2][1]] !== undefined); return }
   if (node[0] === '{}' || node[0] === ',')
-    for (let i = 1; i < node.length; i++) addImportBindings(scope, node[i])
+    for (let i = 1; i < node.length; i++) addImportBindings(scope, node[i], std)
 }
+// The export of a standard module the name is an import of, else null.
+const stdExport = (name) => { for (let s = activeBuiltinScope; s; s = s.parent) if (s.names.has(name)) return s.std.get(name) ?? null; return null }
 const scopeHasBuiltin = (scope, name) => {
   for (let s = scope; s; s = s.parent) if (s.names.has(name)) return true
   return false
@@ -243,7 +245,7 @@ const functionNameWrite = name => {
 // made a parameter in one function suppress unrelated builtin lowering in
 // every other function. The builder scopes nodes into `map`.
 const scopeBuilder = (map) => {
-  const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Set(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), statics: new Map(), strict: parent?.strict ?? false, self: null })
+  const childScope = parent => ({ parent, names: new Set(), values: new Set(), classes: new Set(), fns: new Set(), consts: new Map(), inits: new Map(), nonCtors: new Set(), nonCtorMembers: new Map(), protoNonCtors: new Map(), statics: new Map(), std: new Map(), strict: parent?.strict ?? false, self: null })
   const functionDecls = new WeakSet()
   const strictBody = body => {
     if (Array.isArray(body) && body[0] === '{}') body = body[1]
@@ -442,6 +444,7 @@ let transform, transformScope, transformStatement, transformParams
   lowerObjectLiteralThis: () => lowerObjectLiteralThis,
   lowerObjectLiteralAccessors: () => lowerObjectLiteralAccessors,
   shadowsBuiltin: shadowsJzifyBuiltin,
+  stdExport,
   isBound: (name) => scopeHasBuiltin(activeBuiltinScope, name),
   enterBuiltinScope, leaveBuiltinScope,
 }))
@@ -567,8 +570,8 @@ function canonSymbols(node, bindings = false) {
 
 // A typed-array constructor named as a value (`{ Float32Array }`, an argument,
 // `=== Float32Array`) is the function `jz:typed` makes of it. `new`,
-// `instanceof` and a static member name the constructor itself, where the
-// compiler resolves it; `Float32Array.BYTES_PER_ELEMENT` is its number.
+// `instanceof`, a class's heritage and a static member name the constructor
+// itself, where the compiler resolves it; `Float32Array.BYTES_PER_ELEMENT` is its number.
 // `Float32Array.of(...items)` (ECMA-262 23.2.2.2) is `Float32Array.from([...items])`:
 // both evaluate the items in order, then convert each into its element, so `of`
 // is no name of its own to any later stage. `E.constructor` asks `__ctor` of the
@@ -596,7 +599,7 @@ function typedCtorValues(node, constructed = false) {
     for (let i = 1; i < node.length; i++) {
       const c = node[i]
       if (typeof c === 'string') {
-        if (named(c) && !(op === 'new' || op === 'instanceof' && i === 2 || op === '.' || op === '?.' || op === '()' && i === 1 || op === ':' && i === 1)) node[i] = '__' + c
+        if (named(c) && !(op === 'new' || op === 'class' && i === 2 || op === 'instanceof' && i === 2 || op === '.' || op === '?.' || op === '()' && i === 1 || op === ':' && i === 1)) node[i] = '__' + c
         continue
       }
       typedCtorValues(c, op === 'new' && i === 1)
@@ -658,7 +661,10 @@ const dynamicImportsOf = (ast) => {
 // import binds none): the class lowering resolves a base class or an
 // `instanceof` operand imported from another module through them.
 function importsOf(ast) {
-  const stmts = Array.isArray(ast) && ast[0] === ';' ? ast.slice(1) : [ast]
+  return importStmts(Array.isArray(ast) && ast[0] === ';' ? ast.slice(1) : [ast]).map(({ src, names }) => ({ spec: src[1], names }))
+}
+/** The statements' imports: `src`, the node of the specifier, and `names`. */
+function importStmts(stmts) {
   const list = []
   const add = (spec, src, names = new Map()) => {
     if (!Array.isArray(src) || src[0] != null || typeof src[1] !== 'string') return
@@ -666,7 +672,7 @@ function importsOf(ast) {
     else if (Array.isArray(spec) && spec[0] === '{}')
       for (const it of (Array.isArray(spec[1]) && spec[1][0] === ',' ? spec[1].slice(1) : [spec[1]]))
         if (typeof it === 'string') names.set(it, it); else if (Array.isArray(it) && it[0] === 'as') names.set(it[2], it[1])
-    list.push({ spec: src[1], names })
+    list.push({ src, names })
   }
   for (const st of stmts) {
     if (!Array.isArray(st)) continue
@@ -684,6 +690,11 @@ function importsOf(ast) {
 function implicitStdImports(ast) {
   if (!Array.isArray(ast)) return ast
   const stmts = ast[0] === ';' ? ast.slice(1) : [ast]
+  // `node:buffer`, unless the program supplies its own
+  for (const { src } of importStmts(stmts)) {
+    const served = STD_NODE_MODULES[src[1]]
+    if (served !== undefined && !ctx.module.hostImports?.[src[1]] && !ctx.module.importSources?.[src[1]]) src[1] = served
+  }
   const declared = new Set()
   const bindImport = (spec) => {
     if (typeof spec === 'string') declared.add(spec)

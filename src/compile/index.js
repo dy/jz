@@ -47,6 +47,7 @@ import {
 } from './analyze.js'
 import { invalidateBindingUsesCache, resetBindingUsesCache, resetMutationNamesCache, scanBindingUses } from './analyze-scans.js'
 import { normalizeProgram } from '../normalize.js'
+import { settleTypedClassSites, viewClassRows, writeTypedClassSites } from './typed-classes.js'
 import { VAL } from '../reps.js'
 import { representationHostBoxesParam } from './representation-plan.js'
 import { unboxAdmittedCursors } from './analyze/ptr-eligibility.js'
@@ -219,6 +220,7 @@ export function assemble(ast, profiler) {
   // reads `cfg && cfg.x === false`, so a null cfg silently runs every pass.
   // Populate known function names + lookup map on ctx.func for direct call detection
   ctx.module.entryInit = ast   // the entry module's own statements, beside `moduleInits`
+  const typedSites = writeTypedClassSites(ast)   // whether a receiver is an instance of a class over a typed array, where its members are named
   synthesizeClassExports()       // an exported class's members as exports of their own, before the census the dispatchers take
   synthesizeToPrimitive()        // OrdinaryToPrimitive for user toString/valueOf, called by the coercion kernels
   synthesizeAccessorCall()       // a literal's getter or setter, called by the enumeration and property kernels
@@ -300,6 +302,7 @@ export function assemble(ast, profiler) {
   // summary, which reads it, and before any pass rewrites a body; no pass defines a method.
   ctx.transform.userConversions = definesToPrimitive(collectMemberUses())
   ctx.summary = summarizeProgram()
+  if (typedSites && settleTypedClassSites(typedSites, ctx.summary)) getFactStore().revision++
   // A loop's counter the summary holds a Number reaches every reader in the one
   // form, whatever it was declared from (src/normalize.js, its second caller).
   // The summary stands until the plan's first look: a name holds what it held or
@@ -382,7 +385,8 @@ export function assemble(ast, profiler) {
   // and open an array whose length the program as emitted never changes.
   for (const [count, why, fn, site] of ctx.summary.opens ?? [])
     warn('array-open', `an array of ${count} elements keeps its length checks: ${why}`, { fn: typeof fn === 'string' ? fn : fn == null ? undefined : `closure ${fn}`, why, site: site == null ? undefined : JSON.stringify(site).slice(0, 120) }, site?.loc)
-  for (const [sid, why, fn, site] of ctx.summary.losses ?? [])
+  // (a site of no function and no position is in the initializer of one of the compiler's own modules)
+  for (const [sid, why, fn, site] of ctx.summary.losses ?? []) if (fn != null || site?.loc != null || !ctx.error.src)
     warn('shape-lost', `schema ${sid} {${ctx.schema.list[sid]?.slice(0, 6).join(', ')}${ctx.schema.list[sid]?.length > 6 ? ', …' : ''}} is lost: ${why}`, { fn: typeof fn === 'string' ? fn : fn == null ? undefined : `closure ${fn}`, sid, why, site: site == null ? undefined : JSON.stringify(site).slice(0, 160) }, site?.loc)
   // A layout's view runs only where the code the program lowers builds an
   // object literal with an accessor (module/schema.js viewsOn).
@@ -1303,7 +1307,7 @@ export function assemble(ast, profiler) {
     // with the host's pin where no loop compacts either.
     compact: compactOn(), compactLoops: !!ctx.plans.hasCompactLoops,
     schemas: ctx.schema.list, fieldContracts, namedUses: ctx.schema.namedUses, errorSids: lateFacts.errorSidEntries, brandSids: ctx.schema.brandEntries(), regexSids: [...ctx.schema.regexSids],
-    viewSids: ctx.schema.list.flatMap((names, sid) => rowView(names) ? [sid] : []),
+    viewSids: ctx.schema.list.flatMap((names, sid) => rowView(names) ? [sid] : []), viewClasses: ctx.features.viewClass ? viewClassRows() : null,
     hostObjects: hostReadsObjects(),
     throws: ctx.runtime.throws, userThrows: ctx.runtime.userThrows, noEhAbort: ctx.transform.noEhAbort,
     rawAbi: ctx.transform.alloc === false, throwHelpers: ctx.runtime.throwHelpers,

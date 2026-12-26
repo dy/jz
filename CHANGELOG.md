@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Node's `Buffer`, as the global or from `node:buffer`: compiled in, only what the program calls (`Buffer.from(s).length` is 13.6 KB). Held to Node's own by random calls of every method, errors included; a host's goes in as one and comes out as one.
+- `class V extends Float32Array` makes instances: `subarray`, `slice`, `map`, `filter`, `from` and `of` answer them, `instanceof` tells one from a plain array, `super.fill(…)` is the builtin's, and a method on an instance is a direct call.
+- `class B extends Array {}` without a constructor makes the array it is given: `new B()` had holes for elements.
+- `Array.from(xs, fn)` and `X.from(xs, fn)` where `fn` is undefined at run time copy the elements; they threw.
+- A BigInt read off a typed array by a function spliced into its caller keeps its value: `String(top(xs))` could print its bits as a Number.
+- A call of a function that only throws, through another that calls it, is not copied into its callers at the speed tier.
 - The installed `jz` command runs from one file, on the code V8 made of it in earlier runs: a one-line program compiles in 0.1 s where 1.0.4 takes 0.26, the 65 lines of `bench/sort` in 0.36 where it takes 0.52 (Apple M4, Node 25, load included). The code lies in Node's compile cache directory, 8 to 12 MB; `NODE_DISABLE_COMPILE_CACHE=1` keeps none.
 - A fraction or NaN past a guard (`if (j >= 0 && j < n) a[j]`, `if (j < 0 || j >= n) return`) names no element: over a plain array the read took the word ahead of the elements.
 - A key that is a sum (`a[x + 1]`) is tested as the sum: rounding makes one whole where `x` is a fraction, and the element was missed.

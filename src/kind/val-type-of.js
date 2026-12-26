@@ -18,7 +18,7 @@ import { ctx, registerResetHook } from '../ctx.js'
 import { VAL, lookupValType, repOf, mayBeUndefined } from '../reps.js'
 import { intLiteralValue, staticIndexKey, typedCtorRawOf } from '../static.js'
 import {
-  BOOL_OPS, NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS, STRINGISH_KINDS, CONVERTING_KINDS,
+  BOOL_OPS, NUMERIC_BINARY_OPS, NUMERIC_UNARY_OPS, STRINGISH_KINDS, mayConvert,
   calleeValType, methodValType, propValType, typedCtorElemValType,
 } from '../kind-traits.js'
 import { summaryTypedCtor, typedStorageCtorFromContext } from '../typed-context.js'
@@ -517,7 +517,7 @@ VT['+'] = (args) => {
     return ta === VAL.STRING && !stringMayMiss(args[0]) || tb === VAL.STRING && !stringMayMiss(args[1]) ? VAL.STRING : null
   // Object coercion can produce a string, number or BigInt. Consumers such
   // as String() must inspect the result rather than assume a numeric carrier.
-  if (CONVERTING_KINDS.has(ta) || CONVERTING_KINDS.has(tb)) return null
+  if (mayConvert(ta) || mayConvert(tb)) return null
   // Any other heap value joins as text where it is there, whatever stands beside it: an array, a
   // typed array, a Map, a function (`[] + []` is '', `[1] + 2` is '12').
   if (STRINGISH_KINDS.has(ta) || STRINGISH_KINDS.has(tb))

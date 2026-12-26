@@ -24,7 +24,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
+import { CLASS_OF, copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
@@ -1696,6 +1696,13 @@ const handlers = {
       if (ctor === 'SharedArrayBuffer' || Array.isArray(ctor) && ctor[1] === 'SharedArrayBuffer')
         err('SharedArrayBuffer options are not supported; a growable shared buffer is outside the JZ memory model')
       if (mayNameMaxByteLength(ctorArgs[1])) setFeature('resizable', true)
+    }
+
+    // A typed array takes three arguments; what stands past them is the class its view is an instance of (ast.js CLASS_OF).
+    if (builtinCtor && ctorArgs.length > 3 && TYPED_ELEM_NAMES_ALL.has(name)) {
+      const of = ctorArgs.find(a => Array.isArray(a) && a[0] === CLASS_OF)
+      if (of) setFeature('viewClass', true)
+      ctorArgs = of ? [...ctorArgs.slice(0, 3), of[1]] : ctorArgs.slice(0, 3)
     }
 
     if (builtinCtor && name === 'Array') {
@@ -3536,7 +3543,7 @@ function prepareModule(specifier, source) {
       if (e.module !== prefix) continue
       const renamed = (n) => moduleExports.get(n) ?? n
       e.factory = renamed(e.factory); e.init = renamed(e.init)
-      for (const [m, fn] of e.methods) e.methods.set(m, renamed(fn))
+      for (const members of [e.methods, e.members]) if (members) for (const [m, fn] of members) members.set(m, renamed(fn))
       // its statics' functions of the receiver, which a class deriving it calls
       for (const m of e.staticMembers?.values() ?? []) if (m.fn) m.fn = renamed(m.fn)
     }

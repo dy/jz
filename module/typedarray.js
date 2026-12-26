@@ -28,7 +28,7 @@ import { K, TAGS, NULL_BITS, NUMBER, STRING, BIGINT, hasTag, tagOf, tagsOf, bitO
 import { typedIdxProven, typedIdxWhole, heldElemLen, idxKey, exprType } from '../src/type.js'
 import { constIntExpr, intExprRange } from '../src/static.js'
 import { VAL, lookupValType, repOf, intCertainOf } from '../src/reps.js'
-import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS } from '../layout.js'
+import { nanPrefixHex, TYPED_ELEM_NAMES, TYPED_ELEM_CODE, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, DATA_VIEW_AUX, DATA_VIEW_FLAG, encodeTypedElemAux, RESIZABLE_MARK, VIEW_TRACKS, VIEW_CLASS_SHIFT, VIEW_HI_MASK, encodePtrHi } from '../layout.js'
 import { ctx as ctxRef, err, inc, PTR, LAYOUT, HEAP, registerGetter, setLinkDemand, getFactStore } from '../src/ctx.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { representationProgramHasBigint } from '../src/compile/representation-plan.js'
@@ -44,7 +44,7 @@ import { captureCallback, makeCallback, callbackElem, idxArg, arrArg, sortCompar
 import { runsInPlace } from '../src/compile/in-place.js'
 import { typedStoreHeadWat } from './array.js'
 import { heapScratch, mergeSortIR } from './array/sort.js'
-import { callbackSetup, isUndefinedNode } from './array/from.js'
+import { callbackSetup, isUndefinedNode, mapFnMayMiss } from './array/from.js'
 import { TO_PRIMITIVE, primitiveKind } from '../src/evaluation-effects.js'
 
 const _NAN_BITS = nanPrefixHex()
@@ -151,6 +151,12 @@ export default (ctx) => {
   // views bound themselves by their buffer (`$__view_bytes`); a program that
   // makes none compiles as if resizing did not exist.
   const rz = () => !!ctx.features.resizable
+  // A view's descriptor has its fourth word written where the program asks it (layout.js VIEW_TRACKS,
+  // VIEW_CLASS_SHIFT); a new view is an instance of no class until its class's constructor names it.
+  const worded = () => rz() || !!ctx.features.viewClass
+  // The tracking bit of that word (an expression in text, a node in IR), told from the class where a program has both.
+  const tracksWat = (word) => ctx.features.viewClass ? `(i32.and ${word} (i32.const ${VIEW_TRACKS}))` : word
+  const tracksIR = (word) => ctx.features.viewClass ? ['i32.and', word, ['i32.const', VIEW_TRACKS]] : word
   // the tagged store's whole body (its tail, or the helper itself at the size tier)
   const TYPED_SET_TAGGED_DEPS = ['__typed_set_idx', '__is_nullish', '__ptr_aux', '__len', '__to_num', '__to_bigint_strict']
   deps({
@@ -303,7 +309,7 @@ export default (ctx) => {
   // (IsTypedArrayOutOfBounds / IsViewOutOfBounds). `$__view_bytes` answers that
   // length, 0 out of bounds; `$__dv_bytes` throws a DataView's TypeError there;
   // `$__view_offset` is a typed array's byteOffset, 0 out of bounds.
-  ctx.core.stdlib['__view_bytes'] = `(func $__view_bytes (param $d i32) (result i32)
+  ctx.core.stdlib['__view_bytes'] = () => `(func $__view_bytes (param $d i32) (result i32)
     (local $root i32) (local $n i32) (local $len i32) (local $off i32)
     (local.set $root (i32.load offset=8 (local.get $d)))
     (local.set $n (i32.load (local.get $d)))
@@ -311,10 +317,10 @@ export default (ctx) => {
       (then (return (local.get $n))))
     (local.set $len (i32.load (i32.sub (local.get $root) (i32.const 8))))
     (local.set $off (i32.sub (i32.load offset=4 (local.get $d)) (local.get $root)))
-    (if (result i32) (i32.load offset=12 (local.get $d))
+    (if (result i32) ${tracksWat('(i32.load offset=12 (local.get $d))')}
       (then (select (i32.sub (local.get $len) (local.get $off)) (i32.const 0) (i32.le_u (local.get $off) (local.get $len))))
       (else (select (local.get $n) (i32.const 0) (i32.le_u (i32.add (local.get $off) (local.get $n)) (local.get $len))))))`
-  ctx.core.stdlib['__view_out'] = `(func $__view_out (param $d i32) (result i32)
+  ctx.core.stdlib['__view_out'] = () => `(func $__view_out (param $d i32) (result i32)
     (local $root i32) (local $len i32) (local $off i32)
     (local.set $root (i32.load offset=8 (local.get $d)))
     (if (i64.ne (i64.load (i32.sub (local.get $root) (i32.const 16))) (i64.const ${RESIZABLE_MARK}))
@@ -323,7 +329,7 @@ export default (ctx) => {
     (local.set $off (i32.sub (i32.load offset=4 (local.get $d)) (local.get $root)))
     (select (i32.gt_u (local.get $off) (local.get $len))
       (i32.gt_u (i32.add (local.get $off) (i32.load (local.get $d))) (local.get $len))
-      (i32.load offset=12 (local.get $d))))`
+      ${tracksWat('(i32.load offset=12 (local.get $d))')}))`
   // ValidateTypedArray: a typed array its resizable buffer ends before is a
   // TypeError for the %TypedArray%.prototype methods (a view of a DataView or
   // an owned array never is).
@@ -400,7 +406,7 @@ export default (ctx) => {
     (i32.store (i32.add (local.get $desc) (i32.const 8)) (local.get $root))
     ${rz() ? `;; a view that tracks its buffer gives one that tracks where no end is given (%TypedArray%.prototype.subarray)
     (i32.store offset=12 (local.get $desc) (if (result i32) (i32.and (i32.eqz (local.get $useEnd)) (i32.ne (i32.and (local.get $aux) (i32.const 8)) (i32.const 0)))
-      (then (i32.load offset=12 (local.get $off))) (else (i32.const 0))))` : ''}
+      (then ${tracksWat('(i32.load offset=12 (local.get $off))')}) (else (i32.const 0))))` : worded() ? '(i32.store offset=12 (local.get $desc) (i32.const 0))' : ''}
     (call $__mkptr (i32.const ${PTR.TYPED}) (i32.or (local.get $aux) (i32.const 8)) (local.get $desc)))`
 
   // __typed_slice_rt(ptr, begin, end, useEnd) — runtime-dispatched `.slice(...)` for
@@ -523,7 +529,7 @@ export default (ctx) => {
       ['i32.store', ['i32.add', ['local.get', `$${dst}`], ['i32.const', 4]],
         ['i32.add', ['local.get', `$${parentOff}`], at ? ['local.get', `$${at}`] : asI32(emit(off))]],
       ['i32.store', ['i32.add', ['local.get', `$${dst}`], ['i32.const', 8]], ['local.get', `$${parentOff}`]],
-      ...(rz() ? [['i32.store', 'offset=12', ['local.get', `$${dst}`], ['i32.const', at ? VIEW_TRACKS : 0]]] : []),
+      ...(worded() ? [['i32.store', 'offset=12', ['local.get', `$${dst}`], ['i32.const', at && rz() ? VIEW_TRACKS : 0]]] : []),
       tagIR], 'f64')
   }
   // An offset or a length as the number `__ta_view` takes it (its ToIndex is the helper's):
@@ -545,7 +551,16 @@ export default (ctx) => {
   for (const [name, elemType] of Object.entries(TYPED_ELEM_CODE)) {
     const aux = typedAux(name)
     const stride = STRIDE[elemType]
-    ctx.core.emit[`new.${name}`] = (lenExpr, offsetExpr, lenExpr2) => {
+    ctx.core.emit[`new.${name}`] = (lenExpr, offsetExpr, lenExpr2, ofClass) => {
+      // a class's constructor: the view, then the class it is an instance of
+      if (ofClass != null) {
+        inc('__view_of_class')
+        const v = temp('tvc')
+        return typed(['block', ['result', 'f64'],
+          ['local.set', `$${v}`, asF64(ctx.core.emit[`new.${name}`](lenExpr, offsetExpr, lenExpr2))],
+          ['call', '$__view_of_class', ['i64.reinterpret_f64', ['local.get', `$${v}`]], asI32(emit(ofClass))],
+          ['local.get', `$${v}`]], 'f64')
+      }
       // the declarator's marks on this construction, taken before any nested emit can see
       // them: a read buffer's (no zero fill) and a guard's view's (its source's own bytes)
       const decl = ctx.func.declInit
@@ -853,7 +868,7 @@ export default (ctx) => {
     (i32.store (local.get $desc) (local.get $bytes))
     (i32.store offset=4 (local.get $desc) (i32.add (local.get $root) (local.get $off)))
     (i32.store offset=8 (local.get $desc) (local.get $root))
-    ${rz() ? '(i32.store offset=12 (local.get $desc) (local.get $track))' : ''}
+    ${worded() ? '(i32.store offset=12 (local.get $desc) (local.get $track))' : ''}
     (call $__mkptr (i32.const ${PTR.TYPED}) (local.get $aux) (local.get $desc)))`
   }
 
@@ -966,6 +981,17 @@ export default (ctx) => {
       undefExpr()], 'f64')
   }
 
+  // The class a view is an instance of, by its number: named by its constructor, and asked of any value, 0 for one
+  // that is no instance of a class over a typed array (jzify/classes.js).
+  ctx.core.stdlib['__view_of_class'] = `(func $__view_of_class (param $p i64) (param $id i32)
+    (local $d i32)
+    (local.set $d (i32.wrap_i64 (local.get $p)))
+    (i32.store offset=12 (local.get $d) (i32.or (i32.load offset=12 (local.get $d)) (i32.shl (local.get $id) (i32.const ${VIEW_CLASS_SHIFT})))))`
+  ctx.core.stdlib['__class_of_view'] = `(func $__class_of_view (param $v i64) (result i32)
+    (if (result i32) (i32.eq (i32.and (i32.wrap_i64 (i64.shr_u (local.get $v) (i64.const 32))) (i32.const ${VIEW_HI_MASK})) (i32.const ${encodePtrHi(PTR.TYPED, TYPED_ELEM_VIEW_FLAG) | 0}))
+      (then (i32.shr_u (i32.load offset=12 (i32.wrap_i64 (local.get $v))) (i32.const ${VIEW_CLASS_SHIFT})))
+      (else (i32.const 0))))`
+
   // A typed array as a view: an owned one viewed whole, its descriptor over its own bytes
   // (byteOffset 0, its buffer its own); a view as it is.
   ctx.core.stdlib['__ta_as_view'] = () => `(func $__ta_as_view (param $p i64) (result f64)
@@ -977,7 +1003,7 @@ export default (ctx) => {
     (i32.store (local.get $desc) (i32.load (i32.sub (local.get $data) (i32.const 8))))
     (i32.store offset=4 (local.get $desc) (local.get $data))
     (i32.store offset=8 (local.get $desc) (local.get $data))
-    ${rz() ? '(i32.store offset=12 (local.get $desc) (i32.const 0))' : ''}
+    ${worded() ? '(i32.store offset=12 (local.get $desc) (i32.const 0))' : ''}
     (call $__mkptr (i32.const ${PTR.TYPED}) (i32.or (local.get $aux) (i32.const ${TYPED_ELEM_VIEW_FLAG})) (local.get $desc)))`
 
   // new DataView(buffer, byteOffset?, byteLength?) — a first-class view object,
@@ -1690,7 +1716,8 @@ export default (ctx) => {
       if (name === 'Float16Array') setLinkDemand('f16')
       if (name === 'Uint8ClampedArray') setLinkDemand('clamped')
       const fl = { et: elemType, isF16: name === 'Float16Array', isClamped: name === 'Uint8ClampedArray' }
-      if (!isUndefinedNode(mapFn)) return fromMapped(src, mapFn, thisArg, fl)
+      if (!isUndefinedNode(mapFn)) return mapFnMayMiss(src, mapFn, thisArg, (s, m, that) => m === undefined ? ctx.core.emit[`${name}.from`](s) : fromMapped(s, m, that, fl))
+        ?? fromMapped(src, mapFn, thisArg, fl)
       if (thisArg !== undefined) {
         const s = temp('tfsrc'), value = asF64(emit(src)), ignored = asF64(emit(thisArg))
         const view = ctx.summary.at(ctx.func.current)
@@ -3999,9 +4026,10 @@ export default (ctx) => {
         ['i32.add', ['local.get', `$${data}`], ['i32.shl', ['local.get', `$${lo}`], ['i32.const', shift]]]],
       ['i32.store', ['i32.add', ['local.get', `$${desc}`], ['i32.const', 8]], ['local.get', `$${root}`]],
       ...(rz() ? [['i32.store', 'offset=12', ['local.get', `$${desc}`], !endAbsent || isView === false ? ['i32.const', 0]
-        : isView ? ['i32.load', 'offset=12', ['local.get', `$${srcOff}`]]
+        : isView ? tracksIR(['i32.load', 'offset=12', ['local.get', `$${srcOff}`]])
         : ['if', ['result', 'i32'], ['i32.ne', ['local.get', `$${root}`], ['local.get', `$${srcOff}`]],
-          ['then', ['i32.load', 'offset=12', ['local.get', `$${srcOff}`]]], ['else', ['i32.const', 0]]]]] : []),
+          ['then', tracksIR(['i32.load', 'offset=12', ['local.get', `$${srcOff}`]])], ['else', ['i32.const', 0]]]]]
+        : worded() ? [['i32.store', 'offset=12', ['local.get', `$${desc}`], ['i32.const', 0]]] : []),
       mkPtrIR(PTR.TYPED, viewAux, ['local.get', `$${desc}`])], 'f64')
   }
 

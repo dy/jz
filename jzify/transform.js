@@ -542,6 +542,8 @@ export function createTransform(opts) {
       if (callee === 'URLSearchParams' && !shadowsBuiltin('URLSearchParams') && _gen) {
         return ['()', '__usp_new', ...rest.map(a => a == null ? a : transform(a))]
       }
+      // `Buffer(x)` and `new Buffer(x)`, which Node deprecates (std/buffer.js `__buffer`)
+      if (typeof callee === 'string' && opts.stdExport?.(callee) === 'Buffer') return ['()', '__buffer', ...rest.map(a => a == null ? a : transform(a))]
       // Constructors consume protocol values one entry at a time: entry errors
       // close the iterator before its next step. The runtime retains native copies.
       // An empty constructor (`new Map()`, the parser's lone null) consumes

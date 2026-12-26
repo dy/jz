@@ -73,6 +73,10 @@ export const CLASS_T = '\uE003'
 // lives in the schema id, as an Error's does (module/schema.js).
 export const BRAND = CLASS_T + 'class'
 export const isBrand = (name) => typeof name === 'string' && name.startsWith(BRAND)
+/** A class over a typed array (jzify/classes.js). `[CLASS_OF, id]`, the last argument of its `new Float32Array(…)`:
+ *  the number of the class the view made is an instance of. `[BUILTIN_MEMBER, r]`, a receiver: `super.m(…)` calls
+ *  the typed array's own `m` on it, whatever the receiver's class declares (compile/typed-classes.js). */
+export const CLASS_OF = '__class_of', BUILTIN_MEMBER = '__builtin_member'
 // A derived class's link to its base class, as JS's [[Prototype]] of a class
 // is (jzify/classes.js): the class's own property under this key holds the
 // base, and a name the class does not hold itself reads as the base holds it

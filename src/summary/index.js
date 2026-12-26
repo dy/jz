@@ -80,7 +80,7 @@ import {
   K, UNKNOWN, bitOf, TAGS, NULL_BITS, kind, tagOf, tagsOf, paramOf, hasTag, isNullable,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
   valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
-  plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, logicalMask, selectKind, outsideKind, emptySpreadKind,
+  plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, typedInstance, instanceIds, ofClass, refineAux, logicalMask, selectKind, outsideKind, emptySpreadKind,
   primArray, keyKind, canonicalNumeric, FUNCTION_MEMBERS, PROTO_NAMES, TYPED_MEMBERS } from './kind.js'
 export { K, UNKNOWN, kind, tagOf, paramOf, isNullable, tagsOf, hasTag, orNull, join, valOf, valsOf, core } from './kind.js'
 
@@ -119,8 +119,6 @@ const STRING_NUMBER_METHODS = new Set(['charCodeAt', 'codePointAt', 'indexOf', '
 const STRING_BOOL_METHODS = new Set(['includes', 'startsWith', 'endsWith'])
 // Closure sets and shape sets: a set's id is interned above SET_BASE; `membersOf` reads either form.
 const SET_BASE = 1 << 15
-// A typed array's view bits: owned, a view, or either, of one element kind.
-const TYPED_VIEW_BITS = TYPED_ELEM_VIEW_FLAG | TYPED_ELEM_ANY_VIEW_FLAG
 // The operators that convert their operands to primitives (and answer one):
 // arithmetic, comparison, concatenation and their compound assignments.
 const CONVERTING_RESULTS = new Set([...NUMBER_OPS, 'u-', 'u+', '+', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^=', '<', '>', '<=', '>=', '==', '!=', 'strcat', '`'])
@@ -2830,6 +2828,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           // bytes. Preserve that representation through calls and closures.
           // Two arguments view a buffer and copy anything else: either form.
           const aux = encodeTypedElemAux(m[1], !!m[2] || n >= 3)
+          // (the class the view is of: the fourth, a class's constructor's own; none yet, no view yet)
+          if (n > 3 && aux != null) {
+            const id = numRangeOf(argAt(node?.[2], 3))
+            return id === NR_NONE ? K.NONE : kind(K.TYPED, ofClass(aux, id && id.lo === id.hi ? id.lo : null))
+          }
           return kind(K.TYPED, aux == null ? UNKNOWN : !m[2] && n === 2 ? aux | TYPED_ELEM_VIEW_FLAG | TYPED_ELEM_ANY_VIEW_FLAG : aux)
         }
         if (callee === 'new.RegExp') return kind(K.REGEX)
@@ -3396,12 +3399,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     ...['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
       'Float16Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'].map(c => [c, K.TYPED])])
   const instanceTest = (name, cls) => {
-    const tag = INSTANCE_TAGS.get(cls)
+    const over = isBrand(cls) ? classes?.get(cls)?.typed : null, tag = over ? K.TYPED : INSTANCE_TAGS.get(cls)
     if (tag == null) return undefined
     const key = keyOf(name)
     if (key === null) return undefined
     const k = kinds[key]
     if (k == null || tagOf(k) === K.NONE) return paramKeys.has(key) ? 'pending' : undefined
+    if (over) return typedInstance(k, over, instanceIds(classes, classes.get(cls)))   // a class over a typed array
     if (!hasTag(k, tag)) return false
     if (isNullable(k) || tagOf(core(k)) !== tag) return undefined
     if (tag !== K.TYPED) return true
@@ -4074,6 +4078,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         escapeArgs(base, n); escape(elemOf(recv)); return NULLISH
       }
     }
+    // a name no prototype of a typed array answers, and no store has put on one: a call of undefined, which throws
+    if (t === K.TYPED && !TYPED_MEMBERS.has(name) && !isArrayIndexKey(name) && !canonicalNumeric(name) && tagOf(core(typedPropsOf(recv))) === K.NONE) return K.NONE
     // A union of builtin kinds (a parser's token or node, STRING|ARRAY): each
     // kind's own method, joined. A primitive owns no member, so a name its
     // prototypes lack is, where an array or a typed array answers it, a call
@@ -6259,9 +6265,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     let r = k & ((mask & TAGS) | UNKNOWN)
     // a mixed value's parameter names its cell, never a typed array's element kind
     if (tagOf(r) === K.TYPED && dictOrObject(k)) r = (r & TAGS) | UNKNOWN
-    const p = mask & UNKNOWN, a = typedAux(r)
-    if (p !== 0 && a === UNKNOWN) r = (r & TAGS) | p
-    else if (p !== 0 && p !== UNKNOWN && tagOf(r) === K.TYPED && (a & ~TYPED_VIEW_BITS) !== (p & ~TYPED_VIEW_BITS)) return 0
+    const p = mask & UNKNOWN
+    if (p !== 0 && typedAux(r) === UNKNOWN) r = (r & TAGS) | p
+    else if (p !== 0 && p !== UNKNOWN && tagOf(r) === K.TYPED) {
+      const aux = refineAux(paramOf(r), p)
+      if (aux === null) return 0
+      r = (r & TAGS) | aux
+    }
     if (primArray(k) && !hasTag(r, K.ARRAY)) r = (r & TAGS) | UNKNOWN
     return (r & TAGS) === 0 ? 0 : r
   }
@@ -6395,7 +6405,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     // (an Array, a Map, a Set, a typed array of C's own element kind). A
     // SharedArrayBuffer shares the buffer kind, so a buffer stays.
     if (op === 'instanceof' && typeof c[1] === 'string' && typeof c[2] === 'string') {
-      const tag = INSTANCE_TAGS.get(c[2])
+      const over = isBrand(c[2]) ? classes?.get(c[2])?.typed : null, tag = INSTANCE_TAGS.get(c[2])
+      if (over && when) { const ids = instanceIds(classes, classes.get(c[2])); refineName(c[1], bitOf(K.TYPED) | ofClass(encodeTypedElemAux(over, true), ids.length === 1 ? ids[0] : null)) }
       if (tag == null) return
       // a typed array of C's element kind, owned or a view: its elements read by that kind
       if (when) { const aux = tag === K.TYPED ? encodeTypedElemAux(c[2], false) : null; refineName(c[1], bitOf(tag) | (aux == null ? 0 : aux | TYPED_ELEM_VIEW_FLAG | TYPED_ELEM_ANY_VIEW_FLAG)); return }

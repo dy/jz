@@ -1654,3 +1654,14 @@ test('classes: a hierarchy nothing holds as a value keeps no table, in one modul
     ok(n <= 20, `${name} ${JSON.stringify(optimize)}: ${n} functions`)
   }
 })
+
+// `Array` makes the array of its arguments, or of the length the one number names (ECMA-262 23.1.1.1),
+// from a class that leaves its constructor out too: `new B()` was an array of holes.
+test('class: extending Array without a constructor makes the array of what it is given', () => {
+  agrees(`class B extends Array { sum() { let s = 0; for (const x of this) s += x; return s } add(x) { this.push(x); return this } }
+    export let empty = () => { const b = new B(); b.push(3); b.push(4); return b.length + '|' + b[0] + b[1] + '|' + b.sum() }
+    export let given = () => new B(5, 6, 7).sum() + '|' + new B(3).length + '|' + new B('3').length + '|' + new B('3')[0]
+    export let chained = () => { const b = new B().add(3).add(4); return b.length + b[1] }
+    class C extends Array { constructor() { super(); this.k = 2 } two() { return this.length * this.k } }
+    export let own = () => { const c = new C(); c.push(3); return c.two() }`)
+})

@@ -14,7 +14,8 @@
 
 import print from 'watr/print'
 import { typed, asF64, asI32, asI64, toI32, toNumF64, toStrI64, TO_PRIMITIVE, NULL_NAN, UNDEF_NAN, FALSE_NAN, TRUE_NAN, temp, tempI32, tempI64, fromI64, rawBigInt, readI64, isPlanRawBigint, isPresentBigint, materializeDeferredBigint, throwCodeIR, isNullish, isUndef, numberNanIR, isNumberIR, mayMissValue } from '../src/ir.js'
-import { ssoBitI64Hex, ptrNanHex, encodePtrHi } from '../layout.js'
+import { ssoBitI64Hex, ptrNanHex, encodePtrHi, ptrIsWat } from '../layout.js'
+import { TO_PRIMITIVE_METHODS, typedClassDefines } from '../src/member-uses.js'
 import { emit, storedValue, toBool, bool, deps, reg } from '../src/bridge.js'
 import { isUndefinedLiteral } from '../src/ast.js'
 import { dataPush, dataAlign, dataLen, hexBytes } from '../src/static-data.js'
@@ -51,7 +52,10 @@ const SSO_BIT_I64 = ssoBitI64Hex()
 // in one compare.
 const OBJECT_HI16 = encodePtrHi(PTR.OBJECT, 0) >>> 16
 if (OBJECT_HI16 !== encodePtrHi(PTR.HASH, 0) >>> 16) throw new Error('layout: an OBJECT box and a HASH box no longer share their top 16 bits')
-export const objectBoxWat = (v) => `(i64.eq (i64.shr_u ${v} (i64.const 48)) (i64.const ${OBJECT_HI16}))`
+const objectBoxWat = (v) => `(i64.eq (i64.shr_u ${v} (i64.const 48)) (i64.const ${OBJECT_HI16}))`
+/** Whether the i64 `v` is of a kind a method of the program's may convert: an object, and a typed array where a class
+ *  over one has such a method. */
+export const convertsWat = (v) => typedClassDefines(TO_PRIMITIVE_METHODS) ? `(i32.or ${objectBoxWat(v)} ${ptrIsWat(PTR.TYPED, v)})` : objectBoxWat(v)
 const SBASE_INIT = '(local.set $sbase (i32.wrap_i64 (i64.and (local.get $v) (i64.const 4294967295))))'
 
 // Decimal width of an unsigned i32; shared by sizing and writing.
@@ -1888,7 +1892,7 @@ export default (ctx) => {
   // one pass serves, and the helper never calls itself.
   ctx.core.stdlib['__number'] = () => `(func $__number (param $v i64) (result f64)
     (local $f f64) (local $t i32)
-    ${ctx.funcs.runtimeRoots.has('__jz_tp_num') ? `(if ${objectBoxWat('(local.get $v)')}
+    ${ctx.funcs.runtimeRoots.has('__jz_tp_num') ? `(if ${convertsWat('(local.get $v)')}
       (then (local.set $v (call $__to_prim_num (local.get $v)))))` : ''}
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
     (if (f64.eq (local.get $f) (local.get $f)) (then (return (local.get $f))))
@@ -1907,7 +1911,7 @@ export default (ctx) => {
     ;; An object's primitive by the number hint, which shares own lookup and
     ;; inherited Date methods (ToNumber, ECMA-262 7.1.4 steps 8-10), is taken
     ;; first: it is no object (step 9), and the steps below convert it.
-    (if ${objectBoxWat('(local.get $v)')}
+    (if ${convertsWat('(local.get $v)')}
       (then (local.set $v (call $__to_prim_num (local.get $v)))))
     (local.set $f (f64.reinterpret_i64 (local.get $v)))
     ;; RepresentationPlan boxes every BigInt that reaches a dynamic ToNumber

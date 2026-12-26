@@ -2,9 +2,6 @@
  "arraydowngrade/main": {
   "to_num?": 1
  },
- "async/__drain": {
-  "ext_invoke?": 4
- },
  "decode-alac/~closure0": {
   "arr_prop?": 1
  },
@@ -131,18 +128,6 @@
  "stringify/checksum": {
   "dyn_get_expr_t_h?": 2,
   "to_num?": 2
- },
- "threeanim/__drain": {
-  "ext_invoke?": 4
- },
- "threecull/__drain": {
-  "ext_invoke?": 4
- },
- "threegeom/__drain": {
-  "ext_invoke?": 4
- },
- "threescene/__drain": {
-  "ext_invoke?": 4
  },
  "watr/vec": {
   "typed_idx_tagged?": 2
@@ -401,9 +386,6 @@
  },
  "webaudio/OscillatorNode._dsp": {
   "typed_set_idx_tagged?": 17
- },
- "webaudio/__drain": {
-  "ext_invoke?": 4
  },
  "webaudio/checksum": {
   "typed_idx_tagged?": 2

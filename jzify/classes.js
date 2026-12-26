@@ -7,7 +7,7 @@
  * @module jzify/classes
  */
 
-import { extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
 import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
@@ -15,6 +15,8 @@ import { isAccessor } from './generators.js'
 import { occurs, usesThis, renameThis } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
+import { TYPED_BYTES, TYPED_CTORS } from '../src/std/typed.js'
+import { NODE_BUFFER } from '../src/std/index.js'
 
 /** A class body's members, as parsed. */
 export const classBodyItems = (body) =>
@@ -268,6 +270,7 @@ function rewriteSuperMethodCallsNode(node, baseMethodVars, recv, callReceiver) {
       const fn = baseMethodVars.get(name)
       if (!fn) jzifyError(`super.${name} is not available on the base class`)
       const args = node.slice(2).map(n => rewriteSuperMethodCalls(n, baseMethodVars, recv, callReceiver))
+      if (fn === BUILTIN_MEMBER) return ['()', ['.', [BUILTIN_MEMBER, recv], name], ...args]
       return ['()', callReceiver ? ['.', fn, 'call'] : fn, ...(recv ? [withReceiver(args[0], recv)] : args)]
     }
   }
@@ -538,7 +541,7 @@ const importedClass = (name) => {
   }
   if (typeof mangled !== 'string') return null   // no such export, or a namespace re-export
   const at = mangled.indexOf('$'), module = mangled.slice(0, at), local = mangled.slice(at + 1)
-  for (const e of ctx.transform.classes?.values() ?? []) if (e.module === module && e.name === local) return e
+  for (const e of ctx.transform.classes?.values() ?? []) if (e.module === module && e.name === local) return e.members ? { ...e, methods: e.members } : e
   return null
 }
 const methodFn = (cls, m) => `${cls}${CLASS_T}${keyName(m)}`
@@ -628,7 +631,51 @@ const staticCopy = (entry, slot, m) => {
   }
   if (held.length) (ctx.transform.staticCopies ??= []).push({ cls: entry.name, slot, held })
 }
-function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers }) {
+// === a class whose instances are typed arrays ===
+//
+// `class V extends Float32Array`: an instance is a view of its elements (the buffer it is given, or the
+// array the constructor makes, viewed whole), whose descriptor names the class (layout.js VIEW_CLASS_SHIFT):
+// an element is read and written as any view's, and the class goes where the pointer does. The members are
+// functions of the receiver, as a schema class's; whether a receiver is an instance is asked where the
+// program names a member (compile/typed-classes.js). The initializer takes the number of the class it makes
+// an instance of ahead of the constructor's parameters (`new.target`), and answers the instance.
+//
+// The array a builtin method answers is made by the constructor of the receiver's class (ECMA-262 23.2.4.1
+// TypedArraySpeciesCreate): each class has its own of the four that make one, and of the two static ones,
+// where neither it nor a base declares the name.
+const SPECIES = ['subarray', 'slice', 'map', 'filter'], STATIC_SPECIES = ['from', 'of']
+/** Adds to `methods` and `statics` those the class is to have of its own; answers their names. */
+const speciesMembers = (cls, typed, base, methods, statics) => {
+  const added = new Set(), [v, out, a, b, c] = ['sv', 'so', 'sa', 'sb', 'sc'].map(names.genTemp)
+  const own = (list, m) => !list.some(([name]) => name === m) && (!base || base.species.has(m)) && added.add(m)
+  const make = (args) => ['new', ['()', cls, args]]
+  // the elements the builtin answers, in an array the class makes for their count
+  const filled = (made) => ['{}', [';', ['let', ['=', v, made]], ['let', ['=', out, make(['.', v, 'length'])]], ['()', ['.', out, 'set'], v], ['return', out]]]
+  for (const m of SPECIES) if (own(methods, m)) {
+    const made = ['()', ['.', 'super', m], [',', a, b]]
+    methods.push([m, ['()', [',', a, b]], m !== 'subarray' ? filled(made)
+      : ['{}', [';', ['let', ['=', v, made]], ['return', make([',', ['.', v, 'buffer'], ['.', v, 'byteOffset'], ['.', v, 'length']])]]]])
+  }
+  for (const m of STATIC_SPECIES) if (own(statics, m)) {
+    const of = m === 'of'   // (its items are the rest's array)
+    statics.push([m, ['function', null, ['()', of ? ['...', a] : [',', a, b, c]], filled(['()', ['.', typed, 'from'], of ? a : [',', a, b, c]])], true])
+  }
+  if (!base && own(statics, 'BYTES_PER_ELEMENT')) statics.push(['BYTES_PER_ELEMENT', [null, TYPED_BYTES[typed]]])
+  return added
+}
+/** `(m, a, b, c) => new Float32Array(a, b, c)`, as a class's constructor calls it: a buffer viewed from an offset for a
+ *  length, or an array of whatever else `a` makes one of, `b` and `c` ignored (ECMA-262 23.2.5.1), a view either way.
+ *  `m` is the number of the instance's class; without `classed` there is none, and the parameters are the constructor's. */
+const typedMaker = (typed, classed) => {
+  const [t, a, b, c] = [0, 1, 2, 3].map(names.classSuperArg)
+  return transform(['=>', ['()', [',', ...classed ? [t] : [], a, b, c]], ['new', ['()', typed, [',', a, b, c, ...classed ? [[CLASS_OF, t]] : []]]]])
+}
+// The constructor's body, each `return` of its own giving the instance (a value it names is no Object, `mayReturnObject`).
+const returning = (n, self) => !Array.isArray(n) || OWN_RETURN.has(n[0]) ? n
+  : n[0] !== 'return' ? withLoc(n.map((c, i) => i ? returning(c, self) : c), n)
+  : n[1] == null || literal(n[1]) ? withLoc(['return', self], n) : withLoc(['{}', [';', n[1], ['return', self]]], n)
+
+function lowerStruct({ name, heritage, base, nativeCollection, typed, species, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers }) {
   const cls = name ?? names.classStatic()
   const id = ctx.transform.classId = (ctx.transform.classId ?? 0) + 1
   const brand = BRAND + id
@@ -637,6 +684,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   const entry = { brand, name: cls, module: ctx.module.currentPrefix, factory: cls, init: methodFn(cls, INIT), fields: null, methods: new Map(base?.methods), base: base?.brand ?? null, staticAccessors: new Set(base?.staticAccessors), statics: [],
     staticMembers: inheritedStatics(base), chainStatics: statics.length > 0 || storedOn(cls) || !!base?.chainStatics }
   if (nativeCollection) { entry.nativeCollection = nativeCollection; entry.nominal = CLASS_T + 'instance' + id }
+  if (typed) { entry.typed = typed; entry.id = id; entry.species = species }
   // An own descriptor replaces the inherited descriptor as a whole. Clear
   // siblings before adding this class's methods so its own getter/setter pair stays paired.
   for (const [mname] of methods) {
@@ -661,7 +709,8 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   for (const f of entry.declared) { entry.methods.delete(f + ACCESSOR_GET); entry.methods.delete(f + ACCESSOR_SET) }
   // Its fields, after the base's. (An assignment under an accessor's name is a call of its setter, and makes none.)
   const own = instanceFields(fields, ctorBody, methods).filter(f => !entry.methods.has(f + ACCESSOR_GET) && !entry.methods.has(f + ACCESSOR_SET))
-  const allFields = entry.fields = base ? [...base.fields, ...own.filter(f => !base.fields.includes(f))] : own
+  // (a typed array's are properties beside its elements, no slots)
+  const allFields = entry.fields = typed ? [] : base ? [...base.fields, ...own.filter(f => !base.fields.includes(f))] : own
   const localScope = nativeCollection && !atModuleScope() ? classBindingScope(cls) : null
   entry.liftedStatics = !localScope
   if (localScope) {
@@ -669,10 +718,11 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
     if (!entries) localClasses.set(localScope, entries = new Map())
     entries.set(cls, entry)
   } else structClasses.set(cls, entry)
-  // Local bound methods are closure values, not module-level dispatch targets.
-  ;(ctx.transform.classes ??= new Map()).set(brand, localScope ? { ...entry, methods: new Map() } : entry)
+  // Local bound methods are closure values, not module-level dispatch targets; a typed array's are asked at the access.
+  ;(ctx.transform.classes ??= new Map()).set(brand, typed ? { ...entry, methods: new Map(), members: entry.methods } : localScope ? { ...entry, methods: new Map() } : entry)
   const superVars = new Map([...superMethods].map(m => [m, base?.methods.get(m)]))
   for (const [m, fn] of superVars) if (!fn) {
+    if (typed) { superVars.set(m, BUILTIN_MEMBER); continue }
     if (!nativeCollection) jzifyError(`super.${m} is not available on the base class`)
     const forward = methodFn(cls, CLASS_T + 'super' + m), args = names.classSuperArg(0)
     superVars.set(m, forward)
@@ -701,12 +751,13 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
         ['()', methodFn(cls, mname), withReceiver(args.length === 0 ? null : args.length === 1 ? args[0] : [',', ...args], self)]]]]])
   }
   // The initializer: the base's first, then the field initializers, then the constructor body.
-  const derived = base || nativeCollection
+  const derived = base || nativeCollection || typed, target = typed ? names.genTemp('nt') : null
   const split = derived ? splitCtorSuper(ctorBody) : { args: null, body: ctorBody }
   const forwarded = ctorParams == null && derived ? nativeCollection
     ? [['...', names.classSuperArg(0)]]
-    : Array.from({ length: DEFAULT_DERIVED_CTOR_ARITY }, (_, i) => names.classSuperArg(i)) : null
+    : Array.from({ length: typed ? base?.arity ?? 3 : DEFAULT_DERIVED_CTOR_ARITY }, (_, i) => names.classSuperArg(i)) : null
   const ctorList = forwarded ?? (ctorParams == null ? [] : extractParams(rewrite(ctorParams)))
+  if (typed) ctx.transform.classes.get(brand).arity = entry.arity = ctorList.some(p => Array.isArray(p) && p[0] === '...') ? DEFAULT_DERIVED_CTOR_ARITY : ctorList.length
   const initStmts = []
   // The statements before `super(…)` run first, in the scope of the rest.
   if (derived && split.pre) initStmts.push(...split.pre)
@@ -715,23 +766,28 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
     const given = split.args == null ? null : split.args.length === 0 || split.args[0] == null ? [] : Array.isArray(split.args[0]) && split.args[0][0] === ',' ? split.args[0].slice(1) : split.args
     const superArgs = given ?? ctorList.map(p => typeof p === 'string' ? p : Array.isArray(p) && p[0] === '...' ? p : Array.isArray(p) && p[0] === '=' && typeof p[1] === 'string' ? p[1] : null)
     if (superArgs.includes(null)) jzifyError('a derived class constructor with a destructured parameter must call super(…) itself')
-    initStmts.push(['()', base ? base.init : nativeCollection === 'Map' ? '__it_map_into' : '__it_set_into', [',', self, ...superArgs]])
+    if (typed) {
+      const make = base ? base.init : methodFn(cls, CLASS_T + 'make')
+      if (!base) hoists.push(['let', ['=', make, typedMaker(typed, true)]])
+      initStmts.push(['let', ['=', self, ['()', make, [',', target, ...superArgs]]]])
+    } else initStmts.push(['()', base ? base.init : nativeCollection === 'Map' ? '__it_map_into' : '__it_set_into', [',', self, ...superArgs]])
   }
   // The field initializers run in the class's scope: where the constructor
   // binds a name one reads, in a function of their own.
-  const fieldInits = fields.filter(([, init]) => init != null || nativeCollection).map(([fname, init]) => ['=', ['.', self, fname], init ?? UNDEF])
+  const fieldInits = fields.filter(([, init]) => init != null || nativeCollection || typed).map(([fname, init]) => ['=', ['.', self, fname], init ?? UNDEF])
   if (fieldInits.length && readsCtorBinding(ctorParams, ctorBody, fields.map(([, init]) => init))) {
     const fieldsFn = methodFn(cls, CLASS_T + 'fields')
     hoists.push(['let', ['=', fieldsFn, transform(['=>', ['()', self], ['{}', [';', ...rewrite(fieldInits)]]])]])
     initStmts.push(['()', fieldsFn, self])
   } else initStmts.push(...fieldInits)
   if (split.body != null) {
-    let cb = split.body
+    let cb = typed ? returning(split.body, self) : split.body
     if (Array.isArray(cb) && cb[0] === '{}') cb = cb[1]
     if (Array.isArray(cb) && cb[0] === ';') initStmts.push(...cb.slice(1).filter(s => s != null))
     else if (cb != null) initStmts.push(cb)
   }
-  hoists.push(['let', ['=', entry.init, transform(['=>', withSelf(['()', ctorList.length === 0 ? null : ctorList.length === 1 ? ctorList[0] : [',', ...ctorList]]), ['{}', [';', ...rewrite(initStmts)]]])]])
+  if (typed) initStmts.push(['return', self])
+  hoists.push(['let', ['=', entry.init, transform(['=>', ['()', ctorList.length ? [',', target ?? self, ...ctorList] : target ?? self], ['{}', [';', ...rewrite(initStmts)]]])]])
   // The factory: the instance with every field, initialized, returned. Its
   // parameters forward to the initializer. A default of the initializer's is
   // taken by the factory too, once, so an argument left out (`new Vector3()`)
@@ -755,10 +811,9 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
     if (readsConstructor()) install.push(['=', ['.', self, 'constructor'], cls],
       ['()', '__hide_member', [',', self, ['str', 'constructor']]])
   }
-  const factory = ['=>', ['()', fparams.length === 0 ? null : fparams.length === 1 ? fparams[0] : [',', ...fparams]], ['{}', [';',
-    ['let', ['=', self, lit]], ...install,
-    ['()', entry.init, [',', self, ...fargs]],
-    ['return', self]]]]
+  const fbody = typed ? [['return', ['()', entry.init, fargs.length ? [',', [null, id], ...fargs] : [null, id]]]]
+    : [['let', ['=', self, lit]], ...install, ['()', entry.init, [',', self, ...fargs]], ['return', self]]
+  const factory = ['=>', ['()', fparams.length === 0 ? null : fparams.length === 1 ? fparams[0] : [',', ...fparams]], ['{}', [';', ...fbody]]]
   // An own static replaces what the base holds under its name, as a whole.
   const shadows = ownStatics(statics, entry.staticMembers, entry.staticAccessors)
   // The base, which a name the class does not hold reads through, the
@@ -766,7 +821,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorB
   // class's own copy of each member of the base that reads its receiver.
   if (base?.chainStatics) {
     trailers.push(['=', ['.', cls, STATIC_BASE], heritage])
-    ctx.linkDemand.staticBase = entry.linked = true
+    ctx.linkDemand.staticBase = ctx.transform.classes.get(brand).linked = entry.linked = true
     for (const slot of shadows) trailers.push(['=', ['.', cls, slot], UNDEF])
     for (const [slot, m] of entry.staticMembers) if (m.fn) {
       trailers.push(['=', ['.', cls, slot], forwardTo(m.fn, cls, m.params, names.classSuperArg)])
@@ -927,6 +982,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       jzifyError(JC.superProp)
   }
   const base = typeof heritage === 'string' ? resolveClass(heritage) : null
+  if (base?.factory === NODE_BUFFER) jzifyError(JC.overBuffer)
   // A property the class's members leave a getter without a setter (the last
   // member of the name defines it, a method replacing an accessor whole),
   // where the program stores into its name and no field of the instance
@@ -955,7 +1011,18 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     return lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers })
   // (a constructor that may return an Object makes instances no schema names: its factory tests the value)
   const returnsValue = mayReturnObject(ctorBody)
-  if (structsOn && hoists && atModuleScope() && (heritage == null || base && !base.nominal) && staticsPlaced && !computed && !returnsValue)
+  const typed = base?.typed ?? (TYPED_CTORS.has(heritage) && !shadowsBuiltin(heritage) ? heritage : null)
+  if (typed && structsOn && hoists && atModuleScope() && (trailers || name == null) && !computed && !returnsValue) {
+    // (a class that is a value where it stands is bound to a name ahead of it, which its members make arrays by)
+    const cls = name ?? names.classStatic(), placed = trailers ?? []
+    const species = speciesMembers(cls, typed, base, methods, statics)
+    for (const m of species) if (SPECIES.includes(m)) superMethods.add(m)
+    const factory = lowerStruct({ name: cls, heritage, base, typed, species, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers: placed })
+    if (trailers) return factory
+    hoists.push(['let', ['=', cls, factory]], ...placed)
+    return cls
+  }
+  if (structsOn && hoists && atModuleScope() && (heritage == null || base && !base.nominal && !typed) && staticsPlaced && !computed && !returnsValue)
     return lowerStruct({ name, heritage, base, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers })
   // The advisory names what kept the class from its schema lowering (`why`):
   // a class of closures reads and calls its members through the runtime.
@@ -1048,9 +1115,10 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   if (heritage != null) {
     const split = splitCtorSuper(ctorBody)
     ctorBody = split.body
-    const defaultArgs = ctorParams == null
-      ? Array.from({ length: DEFAULT_DERIVED_CTOR_ARITY }, (_, i) => names.classSuperArg(i))
-      : null
+    // `Array` counts its arguments: a constructor left out makes the array of those it is given, a rest's
+    const counted = ctorParams == null && heritage === 'Array' && !base && !shadowsBuiltin('Array') ? names.classSuperArg(0) : null
+    const defaultArgs = ctorParams != null ? null : counted ? [['...', counted]]
+      : Array.from({ length: DEFAULT_DERIVED_CTOR_ARITY }, (_, i) => names.classSuperArg(i))
     const baseArgs = split.args ?? (defaultArgs ? [defaultArgs.length === 1 ? defaultArgs[0] : [',', ...defaultArgs]] : extractParams(ctorParams))
     // The statements before `super(…)` run first, in the scope of the rest.
     if (split.pre) {
@@ -1058,7 +1126,9 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       if (Array.isArray(pre) && pre[0] === ';') stmts.push(...pre.slice(1).filter(s => s != null))
       else if (pre != null) stmts.push(pre)
     }
-    stmts.push(['let', ['=', self, ['()', baseRef, ...baseArgs.map(transform)]]])
+    const only = ['[]', counted, [null, 0]]
+    stmts.push(['let', ['=', self, counted ? ['?', ['&&', ['===', ['.', counted, 'length'], [null, 1]], ['===', ['typeof', only], [null, 'number']]], transform(['new', ['()', 'Array', only]]), counted]
+      : ['()', typed && !base ? typedMaker(typed, false) : baseRef, ...baseArgs.map(transform)]]])
     const superMethodVars = new Map()
     let superIdx = 0
     for (const mname of superMethods) {
