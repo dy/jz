@@ -351,7 +351,7 @@ export default (ctx) => {
     if (len == null) return typed(sized, 'f64')
     // The kind settles at run time: a Number sizes (the number NaN included:
     // it throws), anything else is one element.
-    const single = kind == null ? ['if', ['result', 'f64'], ['i32.or', ['f64.eq', vGet, vGet], numberNanIR(vGet)], ['then', sized], ['else', asF64(emit(['[', ['__raw_local', v]]))]] : sized
+    const single = kind == null || !isPresentNumber(ctx, len) && ctx.summary?.at(ctx.func.current).mayBeNullishExpr(len) !== false ? ['if', ['result', 'f64'], ['i32.or', ['f64.eq', vGet, vGet], numberNanIR(vGet)], ['then', sized], ['else', asF64(emit(['[', ['__raw_local', v]]))]] : sized
     return typed(['block', ['result', 'f64'], ['local.set', `$${v}`, asF64(emit(len))], single], 'f64')
   }
 
@@ -2899,16 +2899,41 @@ export default (ctx) => {
   // (Distinct from `Array(n)`, which makes a length-n hole array.)
   ctx.core.emit['Array.of'] = (...items) => arrayLiteral(items)
 
-  // indexOf and lastIndexOf compare by IsStrictlyEqual (23.1.3.17 step 10.b):
-  // boxed values (strings, objects) carry NaN payloads f64.eq never matches,
-  // so they take the helper `===` falls back to, which converts nothing
-  // (`[1].indexOf('1')` is -1). f64.eq stays the fast path when the search
-  // value is statically NUMBER.
-  const arrEqIR = (val) => {
-    const vt = resolveValType(val, valTypeOf, lookupValType)
-    if (vt === VAL.NUMBER) return (item, vv) => ['f64.eq', item, vv]
-    inc('__eq_strict')
-    return (item, vv) => ['call', '$__eq_strict', ['i64.reinterpret_f64', item], ['i64.reinterpret_f64', vv]]
+  // A search compares by IsStrictlyEqual (23.1.3.17 step 10.b), `includes` by SameValueZero
+  // (`zero`, 23.1.3.16: a NaN finds a NaN). A value that is a Number or missing is equal by its
+  // number or by its bits, and the number NaN, for a strict search, by neither: it looks for a
+  // hole's, which no such search visits. Any other value takes the helper `===` falls back to,
+  // which converts nothing (`[1].indexOf('1')` is -1). `value` is the local that holds the one
+  // searched for; `setup` follows its store.
+  const searchMatch = (arr, val, value, zero) => {
+    const v = typed(['local.get', `$${value}`], 'f64'), bits = (x) => ['i64.reinterpret_f64', x]
+    const view = ctx.summary?.at(ctx.func.current)
+    if (resolveValType(val, valTypeOf, lookupValType) === VAL.NUMBER) {
+      const same = (item) => ['f64.eq', item, v]
+      if (zero) return { setup: [], eq: (item) => ['i32.or', same(item), ['i64.eq', bits(item), bits(v)]] }
+      if (isPresentNumber(ctx, val) || view?.mayBeNullishExpr(val) === false || typeof arr === 'string' && view?.elemKindOf(arr) === NUMBER)
+        return { setup: [], eq: same }
+      const other = tempI64('sv'), get = ['local.get', `$${other}`]
+      return { setup: [['local.set', `$${other}`, ['select', ['i64.const', TOMB_NAN], bits(v), ['i64.eq', bits(v), ['i64.const', NAN_BITS]]]]],
+        eq: (item) => ['i32.or', same(item), ['i64.eq', bits(item), get]] }
+    }
+    if (!zero) {
+      inc('__eq_strict')
+      return { setup: [], eq: (item) => ['call', '$__eq_strict', bits(item), bits(v)] }
+    }
+    ctx.module.include('collection')
+    inc('__same_value_zero')
+    const svz = (a) => ['call', '$__same_value_zero', a, bits(v)]
+    // An array, a set or a map is one value before and after it moved
+    // (module/core.js __same_ref), where the search value may be one.
+    const k = view?.kindOfExpr(val)
+    const moves = (k == null || hasTag(k, K.ARRAY) || hasTag(k, K.SET) || hasTag(k, K.MAP) || hasTag(k, K.HASH)) &&
+      !((view?.fixedLenOfExpr(val) ?? -1) >= 0)
+    if (!moves) return { setup: [], eq: (item) => svz(bits(item)) }
+    inc('__same_ref')
+    const x = tempI64('icx'), xg = ['local.get', `$${x}`]
+    return { setup: [], eq: (item) => ['block', ['result', 'i32'], ['local.set', `$${x}`, bits(item)],
+      ['if', ['result', 'i32'], svz(xg), ['then', ['i32.const', 1]], ['else', ['call', '$__same_ref', xg, bits(v)]]]] }
   }
 
   // The search methods' fromIndex (23.1.3.17 steps 4-9, 23.1.3.20 steps 4-8):
@@ -2930,20 +2955,20 @@ export default (ctx) => {
   ctx.core.emit['.indexOf'] = (arr, val, fromIndex) => {
     const recv = hoistArrayValue(arr)
     const value = temp('ixv')
-    const vv = typed(['local.get', `$${value}`], 'f64')
     const positions = positionArgs([fromIndex])
-    const eq = arrEqIR(val)
+    const match = searchMatch(arr, val, value, false)
     const result = tempI32('ix'), len = tempI32('ixl'), ptr = tempI32('ixp')
     const from = fromIndexIR(positions, len, false)
     const exit = `$exit${freshId(ctx)}`
     inc('__ptr_offset')
     const loop = arrayLoop(recv.value, (_ptr, _len, i, item) => [
-      ['if', eq(item, vv),
+      ['if', match.eq(item),
         ['then', ['local.set', `$${result}`, ['local.get', `$${i}`]], ['br', exit]]]
     ], len, ptr, false, ['local.get', `$${from.local}`], { fixed: true, dense: recv.dense })
     return typed(['block', ['result', 'f64'],
       recv.setup,
       ['local.set', `$${value}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
+      ...match.setup,
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
       ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],
@@ -2953,46 +2978,23 @@ export default (ctx) => {
       ['f64.convert_i32_s', ['local.get', `$${result}`]]], 'f64')
   }
 
-  // Array.prototype.includes compares by SameValueZero (23.1.3.16): NaN finds
-  // NaN, unlike indexOf. A number-NaN is only ever the canonical pattern, so
-  // for a proven-number search value the NaN case is one bit compare.
   ctx.core.emit['.includes'] = (arr, val, fromIndex) => {
     const recv = hoistArrayValue(arr)
-    const vv = temp('icv')
+    const value = temp('icv')
     const positions = positionArgs([fromIndex])
-    const vget = typed(['local.get', `$${vv}`], 'f64')
-    let eq
-    if (resolveValType(val, valTypeOf, lookupValType) === VAL.NUMBER) {
-      eq = (item) => ['i32.or', ['f64.eq', item, vget],
-        ['i32.and', ['i64.eq', ['i64.reinterpret_f64', item], ['i64.const', NAN_BITS]],
-                    ['i64.eq', ['i64.reinterpret_f64', vget], ['i64.const', NAN_BITS]]]]
-    } else {
-      ctx.module.include('collection')
-      inc('__same_value_zero')
-      const svz = (a) => ['call', '$__same_value_zero', a, ['i64.reinterpret_f64', vget]]
-      // An array, a set or a map is one value before and after it moved
-      // (module/core.js __same_ref), where the search value may be one.
-      const view = ctx.summary?.at(ctx.func.current), k = view?.kindOfExpr(val)
-      const moves = (k == null || hasTag(k, K.ARRAY) || hasTag(k, K.SET) || hasTag(k, K.MAP) || hasTag(k, K.HASH)) &&
-        !((view?.fixedLenOfExpr(val) ?? -1) >= 0)
-      if (moves) {
-        inc('__same_ref')
-        const x = tempI64('icx'), xg = ['local.get', `$${x}`]
-        eq = (item) => ['block', ['result', 'i32'], ['local.set', `$${x}`, ['i64.reinterpret_f64', item]],
-          ['if', ['result', 'i32'], svz(xg), ['then', ['i32.const', 1]], ['else', ['call', '$__same_ref', xg, ['i64.reinterpret_f64', vget]]]]]
-      } else eq = (item) => svz(['i64.reinterpret_f64', item])
-    }
+    const match = searchMatch(arr, val, value, true)
     const result = tempI32('ic'), len = tempI32('icl'), ptr = tempI32('icp')
     const from = fromIndexIR(positions, len, false)
     const exit = `$exit${freshId(ctx)}`
     inc('__ptr_offset')
     const loop = arrayLoop(recv.value, (_ptr, _len, i, item) => [
-      ['if', eq(item),
+      ['if', match.eq(item),
         ['then', ['local.set', `$${result}`, ['i32.const', 1]], ['br', exit]]]
     ], len, ptr, false, ['local.get', `$${from.local}`], { fixed: true, dense: recv.dense, visitMissing: true })
     return typed(['block', ['result', 'f64'],
       recv.setup,
-      ['local.set', `$${vv}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
+      ['local.set', `$${value}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
+      ...match.setup,
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
       ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],
@@ -3006,21 +3008,21 @@ export default (ctx) => {
   ctx.core.emit['.lastIndexOf'] = (arr, val, fromIndex) => {
     const recv = hoistArrayValue(arr)
     const value = temp('lxv')
-    const vv = typed(['local.get', `$${value}`], 'f64')
     const positions = positionArgs([fromIndex])
-    const eq = arrEqIR(val)
+    const match = searchMatch(arr, val, value, false)
     const result = tempI32('lx'), len = tempI32('lxl'), ptr = tempI32('lxp')
     const from = fromIndexIR(positions, len, true)
     const exit = `$exit${freshId(ctx)}`
     inc('__ptr_offset')
     // Backwards from fromIndex: the first hit is the last occurrence.
     const loop = arrayLoop(recv.value, (_ptr, _len, i, item) => [
-      ['if', eq(item, vv),
+      ['if', match.eq(item),
         ['then', ['local.set', `$${result}`, ['local.get', `$${i}`]], ['br', exit]]]
     ], len, ptr, true, ['local.get', `$${from.local}`], { fixed: true, dense: recv.dense })
     return typed(['block', ['result', 'f64'],
       recv.setup,
       ['local.set', `$${value}`, asF64(val === undefined ? undefExpr() : storedValue(val))],
+      ...match.setup,
       ...positions.setup,
       ['local.set', `$${ptr}`, ['call', '$__ptr_offset', ['i64.reinterpret_f64', recv.value]]],
       ['local.set', `$${len}`, ['i32.load', ['i32.sub', ['local.get', `$${ptr}`], ['i32.const', 8]]]],

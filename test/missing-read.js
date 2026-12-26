@@ -83,3 +83,17 @@ for (const [receiver, row] of Object.entries(receivers))
       }
     }
   })
+
+// What a search looks for, and a lone argument of Array, is undefined where the element that gave it is missing,
+// whatever keeps it on the way.
+test('missing read: a search for one, and an array of one', () => {
+  const keepers = [['', '', 'a[k]'], ['', 'const box = { v: a[k], w: 1 }', 'box.v'], ['', 'let v = 1; const h = () => { v = a[k] }; h()', 'v'], ['const at = (a, k) => a[k]', '', 'at(a, k)'],
+    ['class Held { constructor(v) { this.v = v } get() { return this.v } }', 'const p = new Held(a[k])', 'p.get()']]
+  const asks = x => `[[NaN, undefined, 2].indexOf(${x}), [2, undefined, null, 5].lastIndexOf(${x}), [1, undefined].includes(${x}), [NaN, 1].includes(+${x}), [NaN, 1].indexOf(+${x}), new Array(${x}).length].join()`
+  const src = keepers.map(([pre, decl, x], i) => `${pre}\nexport const f${i} = (k) => { const a = new Uint16Array([3, 2, 0, 5]); ${decl}; return ${asks(x)} }`).join('\n')
+  const want = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const got = jz(src, { optimize }).exports
+    for (let i = 0; i < keepers.length; i++) for (const k of [1, 2, 4, -1]) ok(got[`f${i}`](k) === want[`f${i}`](k), `${keepers[i][2]} at ${k}, ${optimize}: ${got[`f${i}`](k)}, not ${want[`f${i}`](k)}`)
+  }
+})
