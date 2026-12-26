@@ -297,15 +297,22 @@ export const releaseScratchSet = (s) => {
  * The walk deliberately keeps no visited set: AST is a tree, and optimizer IR
  * may share a subtree whose occurrences must each retain their original visit. */
 export function walkAst(node, { enter, boundary, exit } = {}) {
-  const visit = (value, parent, index) => {
-    if (!Array.isArray(value)) return
-    if (enter && enter(value, parent, index) === false) return
-    if (boundary && boundary(value, parent, index)) return
-    for (let i = 1; i < value.length; i++) visit(value[i], value, i)
-    if (exit) exit(value, parent, index)
-  }
-  visit(node, null, -1)
+  if (!Array.isArray(node)) return node
+  if (enter && !boundary && !exit) enterNodes(node, null, -1, enter)
+  else visitNodes(node, null, -1, enter, boundary, exit)
   return node
+}
+// Declared once, not a closure a walk, and called for array nodes alone: most walks hand `enter` and
+// nothing else, over a handful of nodes, and the leaves are most of what a loop over children meets.
+const enterNodes = (node, parent, index, enter) => {
+  if (enter(node, parent, index) === false) return
+  for (let i = 1; i < node.length; i++) { const c = node[i]; if (Array.isArray(c)) enterNodes(c, node, i, enter) }
+}
+const visitNodes = (node, parent, index, enter, boundary, exit) => {
+  if (enter && enter(node, parent, index) === false) return
+  if (boundary && boundary(node, parent, index)) return
+  for (let i = 1; i < node.length; i++) { const c = node[i]; if (Array.isArray(c)) visitNodes(c, node, i, enter, boundary, exit) }
+  if (exit) exit(node, parent, index)
 }
 
 // === Assignment / reassignment ===
