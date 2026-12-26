@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `parseInt` of a number reads its text in the radix asked (`parseInt(10, 2)` was 10 for 2); of an array, `null` or `undefined`, its string.
 - An argument after a spread is the parameter its place in the whole list names: `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` answered 4 for 701, by every way to call a function of the program.
 - An element handed to a local by the block that computes its key or by a conditional's arm (`hi = stack[top]`, `k = c ? a[i] : b[i]`) is tested for an integer in a loop's specialized copy, as one handed to it directly is: bench/quicksort runs in 0.95 of its time.
 - A product of integers a double would round is held in an integer register in a loop's specialized copy, which leaves where its magnitude passes 2^51 (an engine's multiply overflow check): ALAC's adaptive Golomb decoder steps its mean so, and bench/decode-alac runs in 0.73 of its time on an Apple M4 and 0.90 on an EPYC 9V74.

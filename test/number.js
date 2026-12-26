@@ -471,6 +471,26 @@ test('Number: parseInt whitespace / radix / numeric-arg spec edges', () => {
   is(run(`export let f = () => parseFloat(" 1.5")`).f(), 1.5)    // parseFloat same skip
 })
 
+// The text of what is no string is read in the radix asked (19.2.5 steps 1, 2 and 8): a number's
+// trunc stood for it in every radix, so `parseInt(10, 2)` answered 10, and an array was NaN, null
+// and undefined in every radix. Beside Node: in a radix that is no power of two, nor 10, an
+// answer past 2^53 is each implementation's approximation (step 13), so none is asked for.
+test('Number: parseInt reads the text of a number, an array or null in the radix asked', () => {
+  const src = `export let number = (x, r) => parseInt(x, r)
+    export let binary = (x) => parseInt(x, 2)
+    export let list = (x, r) => parseInt([x, 7], r)
+    export let others = (x, r) => [parseInt(null, r), parseInt(undefined, r), parseInt(NaN, r), parseInt(x > 1, r), parseInt({}, r)].join()`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const m = jz(src, { optimize }).exports
+    for (const x of [0, -0, 1, 9, 10, 255, -255.9, 123.9, 0.5, -0.5, 1e21, 1.5e300, 1e-7, 2 ** 32, Infinity, NaN]) {
+      is(m.binary(x), js.binary(x), `parseInt(${x}, 2) at ${optimize}`)
+      for (const r of [undefined, 0, 1, 2, 8, 10, 16, 24, 36, 37]) for (const k of ['number', 'list', 'others'])
+        is(m[k](x, r), js[k](x, r), `${k}: ${x} in ${r} at ${optimize}`)
+    }
+  }
+})
+
 // Ryū shortest round-trip String(number) (2026-07-11, Ring 2): reference values
 // verified against live V8 (node) String() — spec Number::toString, incl.
 // notation boundaries (1e21 / 1e-7), subnormals, ties, and -0.

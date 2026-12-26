@@ -1818,22 +1818,16 @@ export default (ctx) => {
       (i32.or (i32.lt_s (local.get $radix) (i32.const 2)) (i32.gt_s (local.get $radix) (i32.const 36))))
       (then (return (f64.const nan))))
     (local.set $f (f64.reinterpret_i64 (local.get $str)))
-    (if ${print(numberNanIR(['local.get', '$f']))} (then (return (local.get $f))))
-    ;; Number input takes ToString like any other value. In the plain-decimal range
-    ;; (finite, 1e-6 ≤ |x| < 1e21, or ±0) ToString has no exponent, so parsing its
-    ;; leading digits IS trunc — keep that as the fast path. Outside it ("1e+21",
-    ;; "1e-7", "Infinity") route through the real formatter: parseInt(1e21) is 1,
-    ;; parseInt(Infinity) is NaN.
-    (if (f64.eq (local.get $f) (local.get $f)) (then
-      ;; ±0 → +0: ToString(-0) is "0", no sign survives.
-      (if (f64.eq (local.get $f) (f64.const 0)) (then (return (f64.const 0))))
-      (if (i32.and (f64.lt (f64.abs (local.get $f)) (f64.const 1e21))
-        (f64.ge (f64.abs (local.get $f)) (f64.const 0.000001)))
-        (then (return (f64.trunc (local.get $f)))))
-      (local.set $str (call $__to_str (local.get $str)))))
-    ;; If NaN-boxed but not a string → return NaN
-    (if (i32.ne (call $__ptr_type (local.get $str)) (i32.const 4))
-      (then (return (f64.const nan))))
+    ;; ToString of what is no string (19.2.5 step 1). A number with no exponent in its
+    ;; decimal (±0, or 1e-6 ≤ |x| < 1e21) needs no text in radix 10: its leading digits
+    ;; are its trunc, +0 for -0.
+    (if (i32.and (i32.or (i32.eqz (local.get $radix)) (i32.eq (local.get $radix) (i32.const 10)))
+      (f64.lt (f64.abs (local.get $f)) (f64.const 1e21)))
+      (then
+        (if (f64.eq (local.get $f) (f64.const 0)) (then (return (f64.const 0))))
+        (if (f64.ge (f64.abs (local.get $f)) (f64.const 0.000001)) (then (return (f64.trunc (local.get $f)))))))
+    (if (i32.or (f64.eq (local.get $f) (local.get $f)) (i32.ne (call $__ptr_type (local.get $str)) (i32.const 4)))
+      (then (local.set $str (call $__to_str (local.get $str)))))
     (local.set $len (call $__str_length (local.get $str)))
     ;; Skip StrWhiteSpace (UTF-16 units: NBSP, LS/PS, Zs — not just ASCII).
     (local.set $i (call $__skipws (local.get $str) (i32.const 0) (local.get $len)))
@@ -2332,7 +2326,6 @@ export default (ctx) => {
     rejectObjectArg(x, 'parseInt')
     rejectObjectArg(radix, 'parseInt')
     const radixIR = radix == null ? ['i32.const', 0] : toI32(toNumF64(radix, emit(radix)))
-    // (`__parseInt` reads a value that is no string or number as NaN)
     const str = converts() && !primitiveKind(ctx.summary?.at(ctx.func.current), x) ? toStrI64(x, emit(x)) : strInputI64(x)
     return typed(['call', '$__parseInt', str, radixIR], 'f64')
   }
