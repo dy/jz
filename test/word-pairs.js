@@ -82,7 +82,6 @@ check('a doubled word times a word, added', [
 const ADD = 't = al + cl | 0; ah = ah + ch + (t >>> 0 < al >>> 0 ? 1 : 0) | 0; al = t;'
 check('what the arms of a choice and the ways out of a loop bring', [
   `if (al & 1) { t = al << 7 | ah >>> 25; ah = ah << 7 | al >>> 25; al = t } else { t = al ^ cl; u = ah ^ ch; al = t + cl | 0; ah = u + ch + (al >>> 0 < t >>> 0 ? 1 : 0) | 0 } ${ADD}`,
-  'if (i & 1) { al = al + cl | 0; ah = ah + ch + (al >>> 0 < cl >>> 0 ? 1 : 0) | 0 } t = al << 9 | ah >>> 23; ah = (ah << 9 | al >>> 23) ^ i; al = t ^ cl;',
   `let k = 0; while (true) { ${ADD} if (al & 4) { t = al ^ dl; ah = ah ^ ch; al = t; break } if (++k > 3) break } t = al << 9 | ah >>> 23; ah = ah << 9 | al >>> 23; al = t;`,
   // a sum one of the ways out of a label passes by
   `far: { near: { if (i & 1) { if (al > bl) break near; ${ADD} } else { bl = bl ^ cl; bh = bh ^ ch } ${ADD} break far } bl = bl ^ al; bh = bh ^ ah; } t = al ^ bl; u = ah ^ bh; bl = t >>> 9 | u << 23; bh = u >>> 9 | t << 23;`,
@@ -104,6 +103,12 @@ test('word pairs: a product a function computes', () => {
 test('word pairs: a carry chosen by arms that do something beside', () => {
   for (const arms of ['(cl = cl ^ 5, M[3] = u, u + 1 | 0) : (ch = u, u)', '(HI = t, u + 1 | 0) : (HI = u, u)', '(u = u + 1 | 0) : (cl = u)'])
     agrees(program(`t = al + bl | 0; u = ah + bh | 0; ah = t >>> 0 < al >>> 0 ? ${arms}; al = t;${SETTLE} dl = dl ^ HI;`))
+})
+
+// (an arm the program does not write brings no pair, nor one that leaves the word as the choice's own: words, the values the same)
+test('word pairs: a value the arms leave in two forms', () => {
+  for (const other of ['', ' else { al = al ^ dl; ah = ah ^ dh }'])
+    agrees(program(`if (i & 1) { al = al + cl | 0; ah = ah + ch + (al >>> 0 < cl >>> 0 ? 1 : 0) | 0 }${other} t = al << 9 | ah >>> 23; ah = (ah << 9 | al >>> 23) ^ i; al = t ^ cl;`))
 })
 
 test('word pairs: words that are no halves stay words', () => {

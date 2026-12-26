@@ -41,6 +41,8 @@ if (process.argv.includes('--one')) {
 }
 
 if (arg('sets').startsWith('why-')) process.exit(spawnSync(process.execPath, [join(HERE, 'scripts/why.mjs'), arg('base'), arg('sets').slice(4)], { stdio: 'inherit' }).status)
+if (arg('sets') === 'package') process.exit(spawnSync(process.execPath, [join(HERE, 'scripts/package.mjs'), 'all'], { stdio: 'inherit' }).status)
+if (arg('sets') === 'hosted') process.exit(spawnSync(process.execPath, [join(HERE, 'test/bootstrap.mjs'), '--touched=' + arg('touched', 'af4bdb687')], { stdio: 'inherit', cwd: HERE }).status)
 if (arg('sets') === 'ablate') process.exit(spawnSync(process.execPath, [join(HERE, 'scripts/ablate.mjs'), 'all'], { stdio: 'inherit' }).status)
 const base = arg('base')
 if (!base) throw new Error('loop-probe: --base=<a checkout of the compiler to time against> is required')

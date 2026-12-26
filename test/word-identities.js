@@ -1,7 +1,7 @@
 // The identities a 64-bit value kept as two words is joined by (src/optimize/word-values.js, word-pairs.js), a row each and
 // each alone: what the two words are computed as, and the value they are the halves of, in BigInt. A row is checked three
-// ways over random words and the ends of their range: the spelling answers what BigInt does (the identity holds), the joined
-// function answers the same, and it holds the 64-bit operator the row names.
+// ways over random words and the ends of their range, the value taken once, twice and three times over: the spelling answers
+// what BigInt does (the identity holds), the joined function answers the same, and it holds the 64-bit operator the row names.
 import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { compile as assemble } from 'watr'
@@ -58,15 +58,16 @@ let seed = 0x2545F491
 const word = () => { seed = Math.imul(seed, 1664525) + 1013904223 | 0; return seed & 3 ? (seed ^ seed >>> 15) >>> 0 : EDGES[(seed >>> 8) % EDGES.length] }
 const clone = (n) => Array.isArray(n) ? n.map(clone) : n
 const holds = (n, name) => Array.isArray(n) && (n[0] === name || n.some(x => holds(x, name)))
-// the function that reads the words of A, B and C from memory and leaves the two there
-const written = (lo, hi) => ['func', '$f', ['export', '"f"'], ['param', '$p', 'i32'], ...[...NAMES, '$l', '$h'].map(name => ['local', name, 'i32']),
-  ...NAMES.map((name, i) => ['local.set', name, ['i32.load', `offset=${4 * i}`, ['local.get', '$p']]]),
-  ['local.set', '$l', clone(lo)], ['local.set', '$h', clone(hi)],
-  ['i32.store', 'offset=24', ['local.get', '$p'], ['local.get', '$l']], ['i32.store', 'offset=28', ['local.get', '$p'], ['local.get', '$h']]]
+// the function that reads the words of A, B and C from memory, gives A the row's two words as often as asked and leaves it there
+const written = (lo, hi) => ['func', '$f', ['export', '"f"'], ['param', '$n', 'i32'], ...[...NAMES, '$l', '$h'].map(name => ['local', name, 'i32']),
+  ...NAMES.map((name, i) => ['local.set', name, ['i32.load', `offset=${4 * i}`, none]]),
+  ['loop', '$r', ['local.set', '$l', clone(lo)], ['local.set', '$h', clone(hi)], ['local.set', '$al', ['local.get', '$l']], ['local.set', '$ah', ['local.get', '$h']],
+    ['br_if', '$r', ['local.tee', '$n', sub(['local.get', '$n'], c(1))]]],
+  ['i32.store', 'offset=24', none, al()], ['i32.store', 'offset=28', none, ah()]]
 const made = (fn) => {
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(assemble(['module', ['memory', ['export', '"m"'], 1], fn])))
   const m = new Uint32Array(exports.m.buffer)
-  return (w) => { m.set(w); exports.f(0); return BigInt(m[7]) << 32n | BigInt(m[6]) }
+  return (w, n) => { m.set(w); exports.f(n); return BigInt(m[7]) << 32n | BigInt(m[6]) }
 }
 const J = (l, h) => BigInt(h) << 32n | BigInt(l)
 
@@ -77,9 +78,11 @@ test('word identities: each alone, against BigInt', () => {
     const pair = made(fn)
     let wrong = ''
     for (let i = 0; i < 4000 && !wrong; i++) {
-      const w = Array.from({ length: 6 }, word), want = value(J(w[0], w[1]), J(w[2], w[3]), J(w[4], w[5])) & M
-      if (words(w) !== want) wrong = `the words of ${w} are ${words(w)}, not ${want}`
-      else if (pair(w) !== want) wrong = `the pair of ${w} is ${pair(w)}, not ${want}`
+      const w = Array.from({ length: 6 }, word), n = 1 + i % 3
+      let want = J(w[0], w[1])
+      for (let k = 0; k < n; k++) want = value(want, J(w[2], w[3]), J(w[4], w[5])) & M
+      if (words(w, n) !== want) wrong = `the words of ${w}, ${n} times, are ${words(w, n)}, not ${want}`
+      else if (pair(w, n) !== want) wrong = `the pair of ${w}, ${n} times, is ${pair(w, n)}, not ${want}`
     }
     is(wrong, '', name)
   }

@@ -22,7 +22,6 @@
   "seq/typed@field/gather/2": {"ops":1792},
   "seq/typed@field/gather/speed": {"ops":608},
   "seq/typed@this/dot/speed": {"ops":32},
-  "seq/typed@this/prefix/2": {"ops":256},
   "seq/typed@this/gather/2": {"ops":1792},
   "seq/typed@this/gather/speed": {"ops":1088},
   "seq/typed@this/mask/speed": {"ops":256},

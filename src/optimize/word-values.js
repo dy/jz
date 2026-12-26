@@ -5,50 +5,56 @@
  *
  * A sum is its constant and its terms with a coefficient each, an exclusive or the set of its words
  * and a constant, so their order is no part of them. The carry of a sum and the borrow of a
- * difference are one form (`<`: whether x + y wrapped, whichever operand it is compared with), a
- * condition that adds one a sum with it, two shifts that share no bit a window on two words (`f`),
- * and four products of half words, added with their carries, the high word of one product (`H`).
+ * difference are one form (`<`), a condition that adds one a sum with it, two shifts that share no
+ * bit a window on two words (`f`), and four products of half words, added with their carries, the
+ * high word of one product (`H`).
  *
  * The values are read in the order the function runs. A local or a global holds what its last write
  * gave it; where ways meet, one value if every way brings it, else one of its own (`join`), and at a
- * loop's head one of its own (`phi`) for each local the loop writes. A load is one value with
- * another of the same address where nothing between them may write memory. A call is read as the
- * words it computes where its function is register operations alone (wordCalls).
+ * loop's head one of its own (`phi`) for each local the loop writes. A load is a value of its own. A
+ * call is read as the words it computes where its function is register operations alone (wordCalls).
  *
  * @module optimize/word-values
  */
 import { findBodyStart, localsWritten } from '../ir.js'
 import { carry, wordOf } from './address.js'
-import { TESTS } from './op-sets.js'
 
 const isArr = Array.isArray
 const last = (n) => isArr(n) ? n[n.length - 1] : null
 const FLIP = { 'i32.lt_u': [0, 0], 'i32.gt_u': [1, 0], 'i32.ge_u': [0, 1], 'i32.le_u': [1, 1] }   // [operands swapped, negated] of `<u`
-const NEGATED = { 'i32.eq': 'i32.ne', 'i32.ne': 'i32.eq', 'i32.lt_s': 'i32.ge_s', 'i32.ge_s': 'i32.lt_s', 'i32.gt_s': 'i32.le_s', 'i32.le_s': 'i32.gt_s' }
 const WORDS = 24, TERMS = 96   // the words an exclusive or, the terms a sum is read to: past them an operand is one
 
 // ---- Whether a function holds a seed: one scan ----
 
 const below = (n) => isArr(n) && (FLIP[n[0]] !== undefined || n[0] === 'i32.eqz' && below(n[1]))
+const halfWord = (n) => isArr(n) && n[0] === 'i32.and' && (wordOf(n[2]) === 65535 || wordOf(n[1]) === 65535)
 const plusOne = (n) => isArr(n) && (n[0] === 'i32.add' || n[0] === 'i32.sub') && Math.abs(wordOf(n[2]) ?? 0) === 1
-const COUNTS = new Set(['i32.add', 'i32.sub', 'local.set', 'local.tee', 'global.set'])
-/** Whether `n` holds a carry (an unsigned comparison counted), or two shifts of different words that meet in one. */
-export const seeded = (n, calls = null) => {
-  if (!isArr(n)) return false
-  const op = n[0]
-  if (op === 'call' && calls?.get(n[1])?.seed) return true
-  if (COUNTS.has(op) && (below(n[1]) || below(n[2]))) return true
-  if (op === 'select' && below(n[3]) && (plusOne(n[1]) || plusOne(n[2]))) return true
-  if (op === 'if') { const i = n.findIndex((c, j) => j > 0 && isArr(c) && c[0] === 'then'); if (i > 0 && below(n[i - 1])) { const t = last(n[i]); if (plusOne(t) || isArr(t) && plusOne(t[2])) return true } }
-  if ((op === 'i32.or' || op === 'i32.add' || op === 'i32.xor') && isArr(n[1]) && isArr(n[2])) {
-    const [a, b] = n[1][0] === 'i32.shl' ? [n[1], n[2]] : [n[2], n[1]]
-    if (a[0] === 'i32.shl' && b[0] === 'i32.and' && wordOf(a[2]) === 16 && (wordOf(b[2]) === 65535 || wordOf(b[1]) === 65535)) return true
-    if (a[0] === 'i32.shl' && b[0] === 'i32.shr_u') { const s = wordOf(a[2]), t = wordOf(b[2]); if (s > 0 && t > 0 && s + t === 32 || rounds(a[2], b[2]) || rounds(b[2], a[2])) return true }
+/**
+ * Whether the statements of `list` hold a carry (an unsigned comparison, or a local that holds one, in a sum or choosing
+ * between a word and it plus one) or two shifts that put two words, or two half words, together.
+ */
+export const seeded = (list, from = 0, calls = null) => {
+  const held = new Set(), asked = new Set()   // (the locals that hold a comparison or a half word, those asked for one)
+  const counts = (n) => below(n) || isArr(n) && n[0] === 'local.get' && !asked.add('<' + n[1])
+  const seed = (n) => {
+    const op = n[0]
+    if (op === 'call' && calls?.get(n[1])?.seed) return true
+    if ((op === 'i32.add' || op === 'i32.sub') && (counts(n[1]) || counts(n[2]))) return true
+    if (op === 'local.set' || op === 'local.tee') { if (below(n[2])) held.add('<' + n[1]); else if (halfWord(n[2])) held.add('&' + n[1]) }
+    if (op === 'select' && (plusOne(n[1]) || plusOne(n[2])) && counts(n[3])) return true
+    if (op === 'if') { const i = n.findIndex((c, j) => j > 0 && isArr(c) && c[0] === 'then'), t = last(n[i]); if ((plusOne(t) || isArr(t) && plusOne(t[2])) && counts(n[i - 1])) return true }
+    if ((op === 'i32.or' || op === 'i32.add' || op === 'i32.xor') && isArr(n[1]) && isArr(n[2])) {
+      const [a, b] = n[1][0] === 'i32.shl' ? [n[1], n[2]] : [n[2], n[1]]
+      if (a[0] === 'i32.shl' && wordOf(a[2]) === 16 && (halfWord(b) || b[0] === 'local.get' && !asked.add('&' + b[1]))) return true
+      if (a[0] === 'i32.shl' && b[0] === 'i32.shr_u' && wordOf(a[2]) > 0 && wordOf(a[2]) + wordOf(b[2]) === 32) return true
+    }
+    for (let i = 1; i < n.length; i++) if (isArr(n[i]) && seed(n[i])) return true
+    return false
   }
-  for (let i = 1; i < n.length; i++) if (seeded(n[i], calls)) return true
+  for (let i = from; i < list.length; i++) if (isArr(list[i]) && seed(list[i])) return true
+  for (const x of held) if (asked.has(x)) return true
   return false
 }
-const rounds = (x, y) => isArr(x) && x[0] === 'i32.sub' && wordOf(x[1]) === 32 && y[0] === 'local.get' && x[2][0] === 'local.get' && x[2][1] === y[1]
 
 // ---- The values ----
 
@@ -56,10 +62,10 @@ const rounds = (x, y) => isArr(x) && x[0] === 'i32.sub' && wordOf(x[1]) === 32 &
 // coefficient (`+`), an exclusive or as its set and constant (`^`), so two orders of one are one
 // value; `bit`, it is 0 or 1. `a` of a sum or an exclusive or are the operands it was first read of.
 const valueOf = (id, op, a, m) => ({ id, op, a, c: m.c ?? null, k: m.k ?? 0, terms: m.terms ?? null, set: m.set ?? null, bit: m.bit ?? false,
-  // of a comparison `x <u y`, its operands and x - y; of a load, its offset and the memory it read
-  x: m.x ?? null, y: m.y ?? null, d: m.d ?? null, off: m.off ?? null, mem: m.mem ?? 0,
-  // of a loop's variable, the loop and its name; where ways meet, those and what each brought
-  loop: m.loop ?? null, name: m.name ?? null, ways: m.ways ?? null, ins: m.ins ?? null,
+  // of a comparison `x <u y`, x - y
+  d: m.d ?? null,
+  // where ways meet or a loop opens, the ways into it and what each brought
+  ways: m.ways ?? null, ins: m.ins ?? null,
   // where it stands, what reads it, whether another operation than a sum of sums does; its other half and which it is;
   // what `partial` and `crossed` said of it
   sites: [], users: [], whole: false, mate: null, low: false, part: undefined, cross: undefined })
@@ -77,7 +83,7 @@ class Values {
       this.table.set(key, v)
       for (const x of a) {
         x.users.push(v)
-        if ((x.op === '^' || x.op === '+' && x.terms.size > 1) && op !== x.op && op !== '<' && v.off === null) x.whole = true
+        if ((x.op === '^' || x.op === '+') && op !== x.op && op !== '<') x.whole = true
       }
     }
     return v
@@ -101,7 +107,7 @@ class Values {
   // it) where something else has read it by then, so a sum of sums stays of the few words it was written with
   linear(x, y, n, told = false) {
     let tx = this.terms(x), ty = this.terms(y), k = this.k(x), m = this.k(y)
-    const p = ty.has(x) || told && x.whole && !(n < 0 && tx.has(y)), q = tx.has(y) || told && y.whole && !(n < 0 && ty.has(x)), many = tx.size + ty.size > TERMS
+    const p = ty.has(x) || told && x.whole, q = tx.has(y) || told && y.whole, many = tx.size + ty.size > TERMS
     if (p || many) { if (x.op !== 'c') { tx = new Map([[x, 1]]); k = 0 } }
     if (q || many) { if (y.op !== 'c') { ty = new Map([[y, 1]]); m = 0 } }
     const t = new Map(tx)
@@ -113,9 +119,9 @@ class Values {
   xor(x, y, told = false) {
     let c = 0
     const s = new Set()
-    for (const [v, w] of [[x, y], [y, x]]) {
+    for (const v of [x, y]) {
       if (v.op === 'c') c ^= v.c
-      else if (v.op === '^' && !(told && v.whole) && !w.set?.has(v) && v.set.size + s.size <= WORDS) { c ^= v.k; for (const t of v.set) if (!s.delete(t)) s.add(t) }
+      else if (v.op === '^' && !(told && v.whole) && v.set.size + s.size <= WORDS) { c ^= v.k; for (const t of v.set) if (!s.delete(t)) s.add(t) }
       else if (!s.delete(v)) s.add(v)
     }
     return this.either(c, s, [x, y])
@@ -124,26 +130,20 @@ class Values {
   either(c, s, a = []) {
     if (!s.size) return this.word(c)
     if (c === 0 && s.size === 1) return [...s][0]
-    return this.make('^' + c + ',' + [...s].map(v => v.id).sort((x, y) => x - y).join(','), '^', a, { k: c, set: s, bit: c >>> 0 <= 1 && [...s].every(v => v.bit) })
+    return this.make('^' + c + ',' + [...s].map(v => v.id).sort((x, y) => x - y).join(','), '^', a, { k: c, set: s })
   }
   pure(op, a, k = '', more = PLAIN) { return this.make(op + k + ':' + a.map(v => v.id).join(','), op, a, more) }
-  // `x <u y`: the carry of `y + (x - y)`, one value whichever operand it is compared with
-  less(x, y) {
-    if (x.op === 'c' && y.op === 'c') return this.word(x.c >>> 0 < y.c >>> 0 ? 1 : 0)
-    if (y.op === 'c' && y.c === 0) return this.word(0)
-    const d = this.sub(x, y)
-    return this.pure('<', [x, d.id < y.id ? d : y], '', { bit: true, x, y, d })
-  }
+  // `x <u y`: the carry of `y + (x - y)`, the borrow of `x - y`
+  less(x, y) { return this.pure('<', [x, y], '', { bit: true, d: this.sub(x, y) }) }
   mul(x, y) {
     if (x.op === 'c' || y.op !== 'c' && x.id > y.id) [x, y] = [y, x]
     if (x.op === 'c') return this.word(Math.imul(x.c, y.c))
-    if (y.op === 'c' && y.c === 0) return y
-    return y.op === 'c' && y.c === 1 ? x : this.pure('*', [x, y])
+    return y.op === 'c' && y.c === 0 ? y : this.pure('*', [x, y])
   }
   // the high word of the product of two words read unsigned
-  over(x, y) { return (x.op === 'c' && x.c >>> 0 < 2) || (y.op === 'c' && y.c >>> 0 < 2) ? this.word(0) : this.pure('H', x.op === 'c' || y.op !== 'c' && x.id > y.id ? [y, x] : [x, y]) }
-  // the word `v` is the low sixteen bits of (itself, where it has no more)
-  wholeOf(v) { return v.op === 'c' ? (v.c >>> 16 ? null : v) : v.op === '&' && v.a[1].op === 'c' && !(v.a[1].c >>> 16) ? (v.a[1].c === 65535 ? v.a[0] : v) : null }
+  over(x, y) { return this.pure('H', x.op === 'c' || y.op !== 'c' && x.id > y.id ? [y, x] : [x, y]) }
+  // the word `v` is the low sixteen bits of
+  wholeOf(v) { return v.op === '&' && v.a[1].op === 'c' && v.a[1].c === 65535 ? v.a[0] : null }
   // the words `v` is the low sixteen bits of: that one, and the one the other factors `q` hold the high half word of
   wholes(v, q) {
     const x = this.wholeOf(v), out = x ? [x] : []
@@ -190,23 +190,19 @@ class Values {
       const c = this.crossed(t.a[0])
       if (!c) continue
       const u = this.shift('>>>', c.u, 16), top = this.mul(this.shift('>>>', c.x, 16), this.shift('>>>', c.y, 16))
-      if (terms.get(u) !== 1 || top.op !== 'c' && !terms.has(top)) continue
+      if (terms.get(u) !== 1 || !terms.has(top)) continue
       const out = new Map(terms), h = this.over(c.x, c.y)
       out.delete(t); out.delete(u)
-      if (top.op === 'c') { if (top.c) continue } else { const m = out.get(top) - 1; if (m) out.set(top, m); else out.delete(top) }
+      const m = out.get(top) - 1; if (m) out.set(top, m); else out.delete(top)
       out.set(h, (out.get(h) ?? 0) + 1)
       return out
     }
     return null
   }
   not(b) { return this.sub(this.word(1), b) }
-  // whether `v` is not zero, as a number
-  truth(v) { return v.bit ? v : v.op === 'c' ? this.word(v.c ? 1 : 0) : this.not(this.less(v, this.word(1))) }
   choice(c, x, y) {
-    if (x === y) return x
     const d = this.sub(x, y)
-    if (d.op === 'c' && (d.c === 1 || d.c === -1)) return this.linear(y, this.truth(c), d.c, true)
-    return null
+    return c.bit && d.op === 'c' && (d.c === 1 || d.c === -1) ? this.linear(y, c, d.c, true) : null
   }
   shift(op, x, k) {
     k &= 31
@@ -217,22 +213,15 @@ class Values {
     // (a mask over bits the shift drops)
     if (x.op === '&' && x.a[1].op === 'c') {
       const m = x.a[1].c, all = op === '<<' ? -1 << k : -1 >>> k
-      if ((op === '<<' ? m << k : m >>> k) === (all | 0) || (op === '>>>' && m >>> k === all)) x = x.a[0]
+      if ((op === '<<' ? m << k : m >>> k) === all) x = x.a[0]
     }
-    if (op === '>>' && x.op === '>>') { k = Math.min(31, k + x.k); x = x.a[0] }
     return this.pure(op, [x], k, { k })
   }
   or(op, x, y) {   // of `|`, `+` or `^`: two shifts that share no bit are one word of a pair
     for (const [s, r] of [[x, y], [y, x]]) { const p = this.low(s, r); if (p) return p }
-    for (const [s, r] of [[x, y], [y, x]]) if (s.op === '<<' && r.op === '>>>' && s.k + r.k === 32) {
-      // (read here alone, neither shift is a word of its own)
-      s.sites.pop(); r.sites.pop()
-      return this.window(r.a[0], s.a[0], r.k)
-    }
+    for (const [s, r] of [[x, y], [y, x]]) if (s.op === '<<' && r.op === '>>>' && s.k + r.k === 32) return this.pure('f', [r.a[0], s.a[0]], r.k, { k: r.k })
     return null
   }
-  // the low word of J(l, h) >>> k
-  window(l, h, k) { return this.pure('f', [l, h], k, { k }) }
   and(x, y) {
     if (x.op === 'c') [x, y] = [y, x]
     if (x.op === 'c') return this.word(x.c & y.c)
@@ -242,8 +231,6 @@ class Values {
       else if (x.op === '>>>' && (y.c | ~(-1 >>> x.k)) === -1) return x
       else if (x.op === 'f' && !(y.c >>> 32 - x.k)) return this.and(this.shift('>>>', x.a[0], x.k), y)
       if (y.c === -1) return x
-      if (y.c === 0) return y
-      if (x.op === '&' && x.a[1].op === 'c') return this.and(x.a[0], this.word(x.a[1].c & y.c))
     } else if (x.id > y.id) [x, y] = [y, x]
     return this.pure('&', [x, y], '', { bit: x.bit || y.bit || y.c === 1 })
   }
@@ -252,7 +239,7 @@ class Values {
     if (x.op === 'c') return this.word(x.c | y.c)
     if (y.c === 0) return x
     if (y.op !== 'c' && x.id > y.id) [x, y] = [y, x]
-    return this.pure('|', [x, y], '', { bit: x.bit && y.bit })
+    return this.pure('|', [x, y], '')
   }
 }
 const NONE = new Map(), PLAIN = {}
@@ -272,7 +259,7 @@ export const wordCalls = (funcs) => {
 }
 const wordsOf = (fn) => {
   const start = findBodyStart(fn), params = [], body = []
-  let results = 0, size = 0, work = 0, ok = fn.length - start <= 64
+  let results = 0, size = 0, work = 0, ok = true
   for (let i = 2; i < start && ok; i++) if (isArr(fn[i])) {
     if (fn[i][0] === 'param') { params.push(fn[i][1]); ok = fn[i].length === 3 && fn[i][2] === 'i32' }
     else if (fn[i][0] === 'result') results += fn[i].length - 1
@@ -298,7 +285,7 @@ const wordsOf = (fn) => {
     }
   }
   list(fn, start, true)
-  return ok ? { params, body: body.map(copy), work, seed: body.some(n => seeded(n)) } : null
+  return ok ? { params, body: body.map(copy), work, seed: seeded(body) } : null
 }
 const UNSURE = ['load', 'store', 'div', 'rem', 'trunc', 'atomic']
 /** The values `f` (wordCalls) computes of `a`: `{ v, sets }`, its result and the globals it sets. */
@@ -327,7 +314,7 @@ const called = (V, f, a) => {
  * takes); `roots`, the nodes that do something. Null where the function holds a control form it does not follow.
  */
 export const readBody = (fn, start, fx, calls = null) => {
-  const V = new Values(), info = new Map(), stmts = new Map(), roots = [], loops = []
+  const V = new Values(), info = new Map(), stmts = new Map(), roots = []
   const written = new WeakMap()
   // What each local and global holds (`env`), every change of it on a log: the ways into a place are told apart by what
   // each changed since they parted, never by a copy of all.
@@ -339,7 +326,7 @@ export const readBody = (fn, start, fx, calls = null) => {
   // The writes of globals that something out of sight may read: what each holds where the function is left, calls or loops.
   const seen = []
   const shown = (clear, only) => { for (const k of globals) { const d = env.get(k); if (d && (!only || only(k.slice(2)))) { if (d.node || d.ins) seen.push([d, seq]); if (clear) set(k, undefined) } } }
-  let seq = 0, alive = true, stmt = null, mem = 0, memories = 0
+  let seq = 0, alive = true, stmt = null
   // a region: code each statement of which runs where the one after it does; `up`, the region it is in
   const child = (up, depth = up.depth) => { const r = { up, depth, kids: [], n: 0, end: 0, cond: null, mark: 0 }; up?.kids.push(r); return r }
   let region = child(null, 0)
@@ -357,15 +344,14 @@ export const readBody = (fn, start, fx, calls = null) => {
     if (fn[i][0] === 'local' && fn[i][2] === 'i32') d.v = V.word(0)
     else (d.v = V.opaque('local')).sites.push(siteOf(top, 0, null, null, name, d, body))
   }
-  const leave = (label, cond) => {
+  const leave = (label) => {
     for (let i = labels.length - 1; i >= 0; i--) if (labels[i].name === label) {
       const l = labels[i]
       if (l.loop) shown(false)
       out = Math.min(out, i)
-      l.exits.push({ held: l.loop ? null : since(l.from), region, stmt, seq: ++seq, end: null, mem })
+      l.exits.push({ held: l.loop ? null : since(l.from), region, stmt, seq: ++seq, end: null })
       if (l.loop) for (const [name, d] of l.phis) d.ins.push(env.get(name))
-      else l.left = true
-      return labels[i]
+      return l
     }
     ok = false
     return null
@@ -378,15 +364,13 @@ export const readBody = (fn, start, fx, calls = null) => {
     for (const name of names) {
       const ds = ways.map(w => w.held.has(name) ? w.held.get(name) : env.get(name)), d = ds[0]
       if (ds.every(e => e === d)) { if (env.get(name) !== d) set(name, d); continue }
-      const same = ds.every(e => e && e.v === d?.v)
-      if (globals.has(name)) { if (ds.some(e => e)) holds(name, same ? d.v : V.opaque('global'), null, ds); continue }
-      const v = same ? d.v : (c && locals.get(name) === 'i32' ? V.choice(c, ds[0].v, ds[1].v) : null) ?? V.opaque('join', ds.map(e => e.v), { ways, ins: ds.map(e => e.v) })
+      if (globals.has(name)) { if (ds.some(e => e)) holds(name, V.opaque('global'), null, ds); continue }
+      const v = (c && locals.get(name) === 'i32' ? V.choice(c, ds[0].v, ds[1].v) : null) ?? V.opaque('join', ds.map(e => e.v), { ways, ins: ds.map(e => e.v) })
       const at = defOf(v, name, null, ds, ways, stmt)
-      set(name, at); met.push([v, at]); joins.push(at)
+      set(name, at); met.push([v, at])
     }
   }
   let met = []
-  const joins = []
   const common = (ways, was) => {
     let r = ways[0].region
     for (const w of ways) { const up = new Set([was]); for (let x = w.region; x !== was; x = x.up) up.add(x); while (!up.has(r)) r = r.up }
@@ -396,7 +380,6 @@ export const readBody = (fn, start, fx, calls = null) => {
   const after = (ways, was, n, c = null) => {
     if (!ways.length) { alive = false; region = was; return }
     alive = true
-    mem = ways.every(w => w.mem === ways[0].mem) ? ways[0].mem : ++memories
     met = []
     meet(ways, c)
     region = common(ways, was)
@@ -411,12 +394,12 @@ export const readBody = (fn, start, fx, calls = null) => {
       if (!alive) return
       // (a node two parents hold is a node at each)
       if (info.has(n[i])) n[i] = copy(n[i])
-      const outer = stmt, s = { node: n[i], list: n, from: ++seq, to: 0, region, mem: 0, plain: i < n.length - values, whole: !BRANCHES.has(n[i][0]) }
+      const outer = stmt, s = { node: n[i], list: n, from: ++seq, to: 0, region, plain: i < n.length - values, whole: !BRANCHES.has(n[i][0]) }
       if (outer) outer.whole = false
       stmt = s
       stmts.set(s.node, s)
       visit(n[i], n, i)
-      s.to = ++seq; s.mem = mem; s.region = region
+      s.to = ++seq; s.region = region
       if (!alive) s.plain = false
       stmt = outer
     }
@@ -458,28 +441,17 @@ export const readBody = (fn, start, fx, calls = null) => {
       return v
     }
     if (op === 'loop') return round(n)
-    if (op === 'br') {
-      for (let i = 2; i < n.length; i++) val(n[i], n, i)
-      note(n, null); root(n); leave(n[1], false); alive = false
-      return null
-    }
-    if (op === 'br_if') {
-      if (n.length !== 3) { ok = false; return null }
-      val(n[2], n, 2)
+    if (op === 'br' || op === 'br_if' || op === 'br_table') {
+      const to = n.slice(1).filter(x => !isArr(x)), last = to.length + 1
+      // (a value carried is not followed)
+      if (n.length - last !== (op === 'br' ? 0 : 1)) { ok = false; return null }
+      if (op !== 'br') val(n[last], n, last)
       note(n, null); root(n)
-      const l = leave(n[1], true)
+      let l = null
+      for (const name of new Set(to)) l = leave(name)
+      if (op !== 'br_if') alive = false
       // (what follows runs only where the branch is not taken)
-      if (l && !l.loop) region = child(region)
-      return null
-    }
-    if (op === 'br_table') {
-      let i = 1
-      const to = new Set()
-      for (; typeof n[i] === 'string' || typeof n[i] === 'number'; i++) to.add(n[i])
-      for (; i < n.length; i++) val(n[i], n, i)
-      note(n, null); root(n)
-      for (const l of to) leave(l, false)
-      alive = false
+      else if (l && !l.loop) region = child(region)
       return null
     }
     if (LEAVES.has(op)) {
@@ -500,7 +472,6 @@ export const readBody = (fn, start, fx, calls = null) => {
       }
       shown(false)
       for (const k of globals) if (env.get(k) && (!name || fx.sets(name, k.slice(2)))) set(k, undefined)
-      if (!name || fx.writes(name)) mem = ++memories
       const v = V.opaque('call', a)
       note(n, v); root(n)
       if (name && !fx.returns(name)) alive = false
@@ -514,68 +485,64 @@ export const readBody = (fn, start, fx, calls = null) => {
     for (let i = 1; i < n.length; i++) if (isArr(n[i])) a.push(val(n[i], n, i)); else tail += ' ' + n[i]
     if (!ok) return null
     if (op.includes('.store') || op.startsWith('memory.') || op.startsWith('table.') || op.includes('atomic')) {
-      if (op !== 'memory.size') mem = ++memories
       const v = note(n, op.includes('.store') || op.startsWith('memory.') && op !== 'memory.size' && op !== 'memory.grow' ? null : V.opaque(op, a))
       root(n)
       return v
     }
-    if (op.includes('.load')) return note(n, V.pure(op, a, tail + '@' + mem, { off: tail, mem }))
+    if (op.includes('.load')) return note(n, V.opaque('load', a))
     return note(n, compute(V, op, a, tail))
   }
   const typed = (n) => { for (let i = 1; i < 4 && i < n.length; i++) if (isArr(n[i]) && n[i][0] === 'result') return n[i]; return null }
   const block = (n) => {
-    const res = typed(n), at = { name: typeof n[1] === 'string' ? n[1] : null, exits: [], loop: null, left: false, from: log.length }, was = region
+    const res = typed(n), at = { name: typeof n[1] === 'string' ? n[1] : null, exits: [], loop: false, from: log.length }, was = region
     note(n, null)
     labels.push(at)
     list(n, res ? n.indexOf(res) + 1 : at.name ? 2 : 1, res ? 1 : 0)
     labels.pop()
     if (!ok) return null
-    if (at.left) {
-      if (alive) at.exits.push({ held: since(at.from), region, stmt: null, seq: ++seq, end: res ? null : n, mem })
+    const left = at.exits.length > 0
+    if (left) {
+      if (alive) at.exits.push({ held: since(at.from), region, stmt: null, seq: ++seq, end: res ? null : n })
       undo(at.from)
       after(at.exits, was, n)
     }
     if (!res) return null
-    const v = at.left ? V.opaque('block') : info.get(last(n))?.v ?? V.opaque('?')
-    info.get(n).v = v
-    if (at.left) root(n)
+    if (left) ok = false
+    const v = info.get(n).v = info.get(last(n))?.v ?? V.opaque('?')
     v.sites.push(siteOf(region, ++seq, stmt, n))
     return v
   }
   const choose = (n) => {
     const res = typed(n), t = n.findIndex((c, j) => j > 0 && isArr(c) && c[0] === 'then'), e = isArr(n[t + 1]) && n[t + 1][0] === 'else' ? n[t + 1] : null
     if (typeof n[1] === 'string' || t < 2) { ok = false; return null }
-    const c = val(n[t - 1], n, t - 1), was = region, from = log.length, mem0 = mem, ways = [], vals = []
+    const c = val(n[t - 1], n, t - 1), was = region, from = log.length, ways = [], vals = []
     note(n, null)
     for (const arm of [n[t], e]) {
-      alive = true; mem = mem0
+      alive = true
       region = child(was); region.cond = n[t - 1]
       if (arm) { list(arm, 1, res ? 1 : 0); if (!ok) return null }
-      if (alive) { ways.push({ held: since(from), region, mem, stmt: null, seq: ++seq, end: res ? null : arm, skip: arm || stmt.node !== n ? null : stmt }); if (res) vals.push(info.get(last(arm))?.v ?? V.opaque('?')) }
+      if (alive) { ways.push({ held: since(from), region, stmt: null, seq: ++seq, end: res ? null : arm }); if (res) vals.push(info.get(last(arm))?.v ?? V.opaque('?')) }
       undo(from)
     }
     after(ways, was, n, ways.length === 2 ? c : null)
     if (!alive) return null
     if (!res) return null
     const i32 = res[1] === 'i32'
-    const v = vals.length < 2 ? vals[0] : (i32 ? V.choice(c, vals[0], vals[1]) : null) ?? V.pure('if', [c, ...vals])
+    const v = vals.length < 2 ? vals[0] : (i32 ? V.choice(c, vals[0], vals[1]) : null) ?? V.opaque('if')
     info.get(n).v = v
     v.sites.push(siteOf(region, ++seq, stmt, n))
     return v
   }
   const round = (n) => {
     if (typed(n)) { ok = false; return null }
-    const at = { name: typeof n[1] === 'string' ? n[1] : null, exits: [], loop: n, phis: new Map() }, was = region
+    // (the way in, then each branch back)
+    const was = region, ways = [{ held: null, region: was, stmt, seq: ++seq, end: null }], at = { name: typeof n[1] === 'string' ? n[1] : null, exits: ways, loop: true, phis: new Map() }
     note(n, null)
-    const own = { node: n, stmt, phis: at.phis, backs: at.exits, region: null, seq: 0 }
-    loops.push(own)
     shown(true)
-    mem = ++memories
-    region = child(was, was.depth + 1)
-    own.region = region; own.seq = ++seq
+    region = child(was, was.depth + 1); seq++
     for (const name of localsWritten(n, new Set(), written)) {
-      const v = V.opaque('phi', [], { loop: own, name }), d = defOf(v, name, null, [env.get(name)], null, null)
-      own.phis.set(name, d)
+      const v = V.opaque('phi', [], { ways }), d = defOf(v, name, null, [env.get(name)], ways, null)
+      at.phis.set(name, d)
       set(name, d)
       v.sites.push(siteOf(region, seq, null, null, name, d, { node: n, from: at.name ? 2 : 1 }))
     }
@@ -588,13 +555,13 @@ export const readBody = (fn, start, fx, calls = null) => {
   }
   let results = 0
   for (let i = 2; i < start; i++) if (isArr(fn[i]) && fn[i][0] === 'result') results += fn[i].length - 1
+  if (results > 1) return null
   list(fn, start, results)
   if (!ok) return null
   if (alive) shown(false)
-  // (what the function ends with: the values it hands back, or a call that hands back several)
   const ends = alive ? fn.slice(fn.length - results) : []
-  if (results > 1 && alive && info.get(last(fn)).root) ends.length = 0
-  else if (ends.some(n => !info.get(n)?.v)) return null
+  if (ends.some(n => !info.get(n)?.v)) return null
+  for (const v of V.list) if (v.op === 'phi') v.ins = v.sites[0].def.ins.map(d => d?.v ?? null)
   // (whether one region is in another: by the order of a walk over them)
   let n = 0
   for (let r = top, i = [0]; r;) {
@@ -602,7 +569,7 @@ export const readBody = (fn, start, fx, calls = null) => {
     const k = r.kids[i[i.length - 1]++]
     if (k) { r = k; i.push(0) } else { r.end = n; r = r.up; i.pop() }
   }
-  return { V, info, stmts, roots, seen, loops, met: joins, start, head: { seq: 0, region: top, head: body }, results: ends }
+  return { V, info, stmts, roots, seen, head: { seq: 0, region: top, head: body }, results: ends }
 }
 export const HEADS = new Set(['type', 'param', 'result']), BRANCHES = new Set(['br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'return_call', 'return_call_indirect']), LEAVES = new Set(['return', 'unreachable', 'throw', 'return_call', 'return_call_indirect'])
 const copy = (n) => isArr(n) ? carry(n, n.map(copy)) : n
@@ -617,15 +584,11 @@ const compute = (V, op, a, tail) => {
     case 'i32.or': return V.or('|', x, y) ?? V.union(x, y)
     case 'i32.and': return V.and(x, y)
     case 'i32.shl': case 'i32.shr_u': case 'i32.shr_s': if (y.op === 'c') return V.shift(op === 'i32.shl' ? '<<' : op === 'i32.shr_u' ? '>>>' : '>>', x, y.c); break
-    case 'i32.rotl': case 'i32.rotr': if (y.op === 'c') return y.c & 31 ? V.window(x, x, op === 'i32.rotr' ? y.c & 31 : 32 - (y.c & 31)) : x; break
     case 'i32.mul': return V.mul(x, y)
-    case 'i32.eqz': return x.bit ? V.not(x) : V.less(x, V.word(1))
+    case 'i32.eqz': if (x.bit) return V.not(x); break
     case 'select': { const v = V.choice(a[2], x, y); if (v) return v; break }
-    case 'i32.wrap_i64': return x.op === 'i64.shr_u' && x.a[1].op === '64' && x.a[1].c === '32' ? V.pure('hi', [x.a[0]]) : V.pure('lo', [x])
-    case 'i64.const': return V.pure('64', [], tail, { c: tail.trim() })
   }
   const f = FLIP[op]
   if (f) { const b = f[0] ? V.less(y, x) : V.less(x, y); return f[1] ? V.not(b) : b }
-  if (NEGATED[op] && NEGATED[op] < op) return V.not(V.pure(NEGATED[op], a, tail, { bit: true }))
-  return V.pure(op, a, tail, { bit: TESTS.has(op) })
+  return V.pure(op, a, tail)
 }
