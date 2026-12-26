@@ -31,7 +31,6 @@ const ROWS = [
   ['a sum, its carry against the first word', sum(), carried(), (a, b) => a + b, 'i64.add'],
   ['a sum, its carry against the second', sum(), add(highs(), below(sum(), bl())), (a, b) => a + b, 'i64.add'],
   ['a sum, its carry by the word above', sum(), add(highs(), above(al(), sum())), (a, b) => a + b, 'i64.add'],
-  ['a sum, its carry the word not below', sum(), add(highs(), sub(c(1), op('ge_u')(sum(), al()))), (a, b) => a + b, 'i64.add'],
   ['a sum, its carry chosen', sum(), pick(add(highs(), c(1)), highs(), below(sum(), al())), (a, b) => a + b, 'i64.add'],
   ['a sum, its carry by the arms of a choice', sum(), ['if', ['result', 'i32'], below(sum(), al()), ['then', add(highs(), c(1))], ['else', highs()]], (a, b) => a + b, 'i64.add'],
   ['a sum of three', add(sum(), cl()), add(add(carried(), ch()), below(add(sum(), cl()), cl())), (a, b, d) => a + b + d, 'i64.add'],

@@ -31,7 +31,8 @@
  *   - an arm that leaves a word as the other arm's and a number brings no pair;
  *   - a function called is read as words where it holds no branch: a rotate by a count, its case of
  *     32 and more an `if`, is joined inside itself or where it is inlined, not across its call;
- *   - sums in fractions, the carry a division by 2^32, are not read as carries;
+ *   - a carry counted by its opposite (`t >= x ? 0 : 1`), or in fractions by a division by 2^32, is
+ *     none it reads;
  *   - a function whose control this does not follow (a value carried by a branch, more than one
  *     result, a loop with a result, a `try`) is left as it is.
  *
@@ -89,7 +90,7 @@ const findMates = ({ V }) => {
   const drain = () => { while (todo.length) { const l = todo.pop(), h = l.mate; down(l, h); up(l); up(h) } }
   // the carries: of a word's candidates for its high half, the one no other is made of
   const highs = new Map()
-  for (const h of V.list) if (h.op === '+' && !h.bit && known(h)) for (const t of h.terms.keys()) if (t.op === '<') {
+  for (const h of V.list) if (h.op === '+' && known(h)) for (const t of h.terms.keys()) if (t.op === '<') {
     const n = h.terms.get(t), l = n === 1 ? t.a[0] : n === -1 ? t.d : null
     if (!l || !known(l) || l.op === 'c') continue
     // (a word less than another it is no sum with: the borrow of a difference, beside what is taken away)

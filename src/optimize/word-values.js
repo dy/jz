@@ -21,12 +21,11 @@ import { carry, wordOf } from './address.js'
 
 const isArr = Array.isArray
 const last = (n) => isArr(n) ? n[n.length - 1] : null
-const FLIP = { 'i32.lt_u': [0, 0], 'i32.gt_u': [1, 0], 'i32.ge_u': [0, 1], 'i32.le_u': [1, 1] }   // [operands swapped, negated] of `<u`
+const below = (n) => isArr(n) && (n[0] === 'i32.lt_u' || n[0] === 'i32.gt_u')
 const WORDS = 24, TERMS = 96   // the words an exclusive or, the terms a sum is read to: past them an operand is one
 
 // ---- Whether a function holds a seed: one scan ----
 
-const below = (n) => isArr(n) && (FLIP[n[0]] !== undefined || n[0] === 'i32.eqz' && below(n[1]))
 const halfWord = (n) => isArr(n) && n[0] === 'i32.and' && (wordOf(n[2]) === 65535 || wordOf(n[1]) === 65535)
 const plusOne = (n) => isArr(n) && (n[0] === 'i32.add' || n[0] === 'i32.sub') && Math.abs(wordOf(n[2]) ?? 0) === 1
 /**
@@ -60,8 +59,8 @@ export const seeded = (list, from = 0, calls = null) => {
 
 // A value: `op` over the values `a`, or a constant `c`. A sum is kept as its terms, `k` and value →
 // coefficient (`+`), an exclusive or as its set and constant (`^`), so two orders of one are one
-// value; `bit`, it is 0 or 1. `a` of a sum or an exclusive or are the operands it was first read of.
-const valueOf = (id, op, a, m) => ({ id, op, a, c: m.c ?? null, k: m.k ?? 0, terms: m.terms ?? null, set: m.set ?? null, bit: m.bit ?? false,
+// value. `a` of a sum or an exclusive or are the operands it was first read of.
+const valueOf = (id, op, a, m) => ({ id, op, a, c: m.c ?? null, k: m.k ?? 0, terms: m.terms ?? null, set: m.set ?? null,
   // of a comparison `x <u y`, x - y
   d: m.d ?? null,
   // where ways meet or a loop opens, the ways into it and what each brought
@@ -89,7 +88,7 @@ class Values {
     return v
   }
   opaque(op, a = [], more = PLAIN) { return this.make('o:' + this.list.length, op, a, more) }
-  word(c) { c |= 0; return this.make('c' + c, 'c', [], { c, bit: c === 0 || c === 1 }) }
+  word(c) { c |= 0; return this.make('c' + c, 'c', [], { c }) }
   // a value read as a sum: its constant and its terms
   k(v) { return v.op === 'c' ? v.c : v.op === '+' ? v.k : 0 }
   terms(v) { return v.op === 'c' ? NONE : v.op === '+' ? v.terms : new Map([[v, 1]]) }
@@ -99,9 +98,7 @@ class Values {
     if (terms.size > 1) { const h = this.high(terms); if (h) terms = h }
     if (k === 0 && terms.size === 1) for (const [v, n] of terms) if (n === 1) return v
     const key = '+' + k + ',' + [...terms].map(([v, n]) => v.id + '*' + n).sort().join(',')
-    let bit = false
-    if (k === 1 && terms.size === 1) for (const [v, n] of terms) bit = n === -1 && v.bit
-    return this.make(key, '+', a, { k, terms, bit })
+    return this.make(key, '+', a, { k, terms })
   }
   // x + n·y. An operand is read as its terms: as one where the other holds it as one, and (`told`, as the program wrote
   // it) where something else has read it by then, so a sum of sums stays of the few words it was written with
@@ -134,7 +131,7 @@ class Values {
   }
   pure(op, a, k = '', more = PLAIN) { return this.make(op + k + ':' + a.map(v => v.id).join(','), op, a, more) }
   // `x <u y`: the carry of `y + (x - y)`, the borrow of `x - y`
-  less(x, y) { return this.pure('<', [x, y], '', { bit: true, d: this.sub(x, y) }) }
+  less(x, y) { return this.pure('<', [x, y], '', { d: this.sub(x, y) }) }
   mul(x, y) {
     if (x.op === 'c' || y.op !== 'c' && x.id > y.id) [x, y] = [y, x]
     if (x.op === 'c') return this.word(Math.imul(x.c, y.c))
@@ -199,10 +196,9 @@ class Values {
     }
     return null
   }
-  not(b) { return this.sub(this.word(1), b) }
   choice(c, x, y) {
     const d = this.sub(x, y)
-    return c.bit && d.op === 'c' && (d.c === 1 || d.c === -1) ? this.linear(y, c, d.c, true) : null
+    return c.op === '<' && d.op === 'c' && (d.c === 1 || d.c === -1) ? this.linear(y, c, d.c, true) : null
   }
   shift(op, x, k) {
     k &= 31
@@ -232,7 +228,7 @@ class Values {
       else if (x.op === 'f' && !(y.c >>> 32 - x.k)) return this.and(this.shift('>>>', x.a[0], x.k), y)
       if (y.c === -1) return x
     } else if (x.id > y.id) [x, y] = [y, x]
-    return this.pure('&', [x, y], '', { bit: x.bit || y.bit || y.c === 1 })
+    return this.pure('&', [x, y])
   }
   union(x, y) {
     if (x.op === 'c') [x, y] = [y, x]
@@ -586,10 +582,9 @@ const compute = (V, op, a, tail) => {
     case 'i32.and': return V.and(x, y)
     case 'i32.shl': case 'i32.shr_u': case 'i32.shr_s': if (y.op === 'c') return V.shift(op === 'i32.shl' ? '<<' : op === 'i32.shr_u' ? '>>>' : '>>', x, y.c); break
     case 'i32.mul': return V.mul(x, y)
-    case 'i32.eqz': if (x.bit) return V.not(x); break
-    case 'select': { const v = V.choice(a[2], x, y); if (v) return v; break }
+    case 'i32.lt_u': return V.less(x, y)
+    case 'i32.gt_u': return V.less(y, x)
+    case 'select': return V.choice(a[2], x, y) ?? V.pure(op, a, tail)
   }
-  const f = FLIP[op]
-  if (f) { const b = f[0] ? V.less(y, x) : V.less(x, y); return f[1] ? V.not(b) : b }
   return V.pure(op, a, tail)
 }

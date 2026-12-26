@@ -77,7 +77,7 @@ export const PASSES = [
   P('inlinePureFns', 'module', '+vectorizeLaneLocal +inlinePureFns', { takes: 'pureFuncMap', why: 'the vectorizer sees the callee arithmetic' }),
   P('dvArmFns', 'module', '', { takes: 'constFnArrays', makes: 'dvArmFns', why: 'a function pass cannot see its siblings' }),
   P('sinkParamConversions', 'module', 'intNarrow', { after: [['dvArmFns', 'the functions a table\'s calls are written out to keep their form'], ['inlinePureFns', 'the calls it spliced']], takes: 'dvArmFns' }),
-  P('optimizeFuncs', 'module', '', { makes: 'effects vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
+  P('optimizeFuncs', 'module', '', { makes: 'effects wordCalls vectorized loopVerdicts', why: 'each function by the func entries below, what each call does known; a kept function\'s lift handed back with it' }),
   // -- each function --------------------------------------------------------------------------------------
   P('holdWordNumbers', 'func', 'fusedRewrite', { first: true, reads: 'wordOf', why: 'a word local only float code reads holds its number', drops: 'irange' }),
   P('promoteCells', 'func', 'promoteCells', {
@@ -140,7 +140,7 @@ export const PASSES = [
   P('propagateConstants', 'func', 'propagateConstants', {
     after: [['forwardStores', 'the temporaries its forwarded loads read'], ['specializeLoops', 'each copy\'s own'], ['narrowInts', 'the constants of the integer registers']] }),
   P('settledTests', 'func', 'settledTests', { after: [['combineGuards', 'over the guards every pass above left'], ['specializeLoops', 'the same']] }),
-  P('joinWordPairs', 'func', 'intNarrow', { after: [['settledTests', 'the words as the passes above left them']], takes: 'effects', drops: 'irange unsigned mem' }),
+  P('joinWordPairs', 'func', 'intNarrow', { after: [['settledTests', 'the words as the passes above left them']], takes: 'effects wordCalls', drops: 'irange unsigned mem' }),
   P('keepLocations', 'func', '+keepLocations', {
     after: [['vectorizeLaneLocal', 'the lifts read a loop\'s accesses as written'], ['specializeLoops', 'each copy keeps its own'], ['reuseLoads', 'a load an earlier one read is gone first']],
     takes: 'freshTypedGlobals shared', reads: 'mem', lost: 'mem', why: 'the loops as the loop passes leave them, the allocations they read still told apart' }),

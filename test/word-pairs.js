@@ -41,7 +41,6 @@ check('a sum, however its carry is counted', [
   't = al + bl | 0; u = ah + bh | 0; ah = t >>> 0 < al >>> 0 ? u + 1 | 0 : u; al = t;' + SETTLE,
   't = al + bl | 0; ah = ah + bh + (t >>> 0 < al >>> 0) | 0; al = t;' + SETTLE,
   't = al + bl | 0; ah = ah + bh | 0; if (bl >>> 0 > t >>> 0) ah = ah + 1 | 0; al = t;' + SETTLE,
-  't = al + bl | 0; ah = ah + bh + (t >>> 0 >= al >>> 0 ? 0 : 1) | 0; al = t;' + SETTLE,
   // a word added, its carry counted in another; a constant, one whose high word is not zero
   't = al + bl | 0; cl = cl + (t >>> 0 < al >>> 0 ? 1 : 0) | 0; al = t; bl = bl ^ 77;',
   't = al + 0x3c6ef372 | 0; ah = ah + 0xa54ff53a + (t >>> 0 < 0x3c6ef372) | 0; al = t;' + SETTLE,
@@ -103,6 +102,8 @@ test('word pairs: a product a function computes', () => {
 test('word pairs: a carry chosen by arms that do something beside', () => {
   for (const arms of ['(cl = cl ^ 5, M[3] = u, u + 1 | 0) : (ch = u, u)', '(HI = t, u + 1 | 0) : (HI = u, u)', '(u = u + 1 | 0) : (cl = u)'])
     agrees(program(`t = al + bl | 0; u = ah + bh | 0; ah = t >>> 0 < al >>> 0 ? ${arms}; al = t;${SETTLE} dl = dl ^ HI;`))
+  // (counted by the comparison's opposite, it is no carry: words, the values the same)
+  agrees(program('t = al + bl | 0; ah = ah + bh + (t >>> 0 >= al >>> 0 ? 0 : 1) | 0; al = t;' + SETTLE))
 })
 
 // (an arm the program does not write brings no pair, nor one that leaves the word as the choice's own: words, the values the same)
