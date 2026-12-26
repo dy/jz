@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A key that is a sum (`a[x + 1]`) is tested as the sum: rounding makes one whole where `x` is a fraction, and the element was missed.
 - A function called in place inside a generator, a getter or a setter reads that function's names, not a module's binding of the same name.
 - `parseInt` of a number reads its text in the radix asked (`parseInt(10, 2)` was 10 for 2); of an array, `null` or `undefined`, its string.
 - An argument after a spread is the parameter its place in the whole list names: `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` answered 4 for 701, by every way to call a function of the program.
