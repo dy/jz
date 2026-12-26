@@ -15,6 +15,26 @@ const snapFeatureEq = (a, b) => Array.isArray(a)
   : a === b
 const snapshotFeatures = (ctx, keys, into) => { for (const k of keys) into[k] = snapFeatureVal(ctx.features[k]); return into }
 
+// The facts of a solve as they stand: each table by its entries, a list or a record in one (a range, a shape) by its
+// values, a node as itself.
+const factsNow = (v, depth = 0) => v instanceof Set ? new Map(Array.from(v, x => [x, true]))
+  : v instanceof Map ? new Map(Array.from(v, ([k, x]) => [k, factsNow(x, depth + 1)]))
+  : depth < 6 && (Array.isArray(v) ? depth < 2 || typeof v[0] !== 'string' : v !== null && typeof v === 'object') ? new Map(Object.entries(v).map(([k, x]) => [k, factsNow(x, depth + 1)]))
+  : v
+// The first fact that differs between two of those, by its path, or null.
+function movedFact(was, now, at = '') {
+  if (!(was instanceof Map && now instanceof Map)) return Object.is(was, now) ? null : `${at}: ${was} to ${now}`
+  for (const [k, x] of was) { const moved = now.has(k) ? movedFact(x, now.get(k), `${at}/${k}`) : `${at}/${k}, gone`; if (moved) return moved }
+  for (const k of now.keys()) if (!was.has(k)) return `${at}/${k}, new`
+  return null
+}
+
+/** A settled solve (summary/index.js): one more `round` of it moves none of its `facts`. */
+export function assertSettled(facts, round) {
+  const was = factsNow(facts), again = round(), moved = movedFact(was, factsNow(facts))
+  if (again || moved) throw new Error(`summary: one more round of a settled solve moves ${moved ?? 'a fact of its own'}`)
+}
+
 export function resetInvariants(bridge) {
   sessionPhase = null
   _featureSnapshot = null

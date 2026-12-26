@@ -2009,6 +2009,33 @@ test('summary: a read in a function no call has bound yet waits for its paramete
   }
 })
 
+// A round walks the functions ahead of the module's statements, a caller ahead of what it calls. A fact the
+// walk of a later one moves is read a round late by the one before it: its move has to ask for another
+// round, or the solve ends with what was read. Armed (JZ_DEBUG_INVARIANTS=1) every solve walks one round
+// more, which moves nothing (src/summary/index.js fixpoint).
+test('summary: what a later walk finds reaches the functions walked ahead of it', () => {
+  const table = 'const A = new Float64Array(8), P = [1, 4]\nfor (let i = 0; i < 8; i++) A[i] = i * 3 + 1\nconst at = (i) => P[i]\nexport let g = () => at(1)\n'
+  const late = "const list = [0, 0], one = 1\nlist[1] = parseFloat('3')\n", or = (v) => `const v = ${v}; return v === undefined ? -1 : v`
+  const programs = {
+    "an array's element in a constant": `${table}const list = [0, 0]\nexport let f = (x) => { list[1] = x; const j = list[1]; if (j < 0 || j >= 8) return -5; ${or('A[j]')} }`,
+    "a module's constant, handed on": `${late}const K = list[one] | 0\n${table}export let f = (x) => { ${or('at(K)')} }`,
+    "a module's constant, a loop's bound": `${late}const K = list[one] | 0\n${table}export let f = (x) => { let s = 0; for (let i = 0; i <= K; i++) s += P[i] === undefined ? 100 : 1; return s }`,
+    "a module's variable, handed on": `${late}let K = list[one] | 0\n${table}export let f = (x) => { ${or('at(K)')} }`,
+    "a module's variable, a key": `${late}let K = (list[one] | 0) * 2\n${table}export let f = (x) => { ${or('P[K]')} }`,
+    'the last of a chain of calls, a read': `let out = 0\nexport let f = (x) => { out = 0; one([1, 2, 3, 4], x + 0); return out === undefined ? -1 : out }
+      const one = (t, i) => { two(t, i) }\nconst two = (t, i) => { three(t, i) }\nconst three = (t, i) => { four(t, i) }\nconst four = (t, i) => { out = t[i] }`,
+    'the last of a chain of calls, a store': `let out = 0\nexport let f = (x) => { out = 0; one([1, 2, 3, 4], x + 0); return out }
+      const one = (t, i) => { two(t, i) }\nconst two = (t, i) => { three(t, i) }\nconst three = (t, i) => { four(t, i) }\nconst four = (t, i) => { t[i] = 5; out = t.length }`,
+  }
+  for (const [name, src] of Object.entries(programs)) {
+    const js = oracle(src)
+    for (const optimize of levels(0, 2, 'size', 'speed')) {
+      const { f } = jz(src, { optimize }).exports
+      for (const x of [1, 2.5, 7, NaN]) is(f(x), js.f(x), `${name}: ${x} at ${optimize}`)
+    }
+  }
+})
+
 test('summary: the seeded solve starts with nothing the solve before it stored beside a cell\'s elements', () => {
   // The kinds are solved once with an export's parameters anything, and again with those the demand
   // makes Numbers seeded so (index.js `solve`): `n` of `for (let i = 0; i < n; i++)`. The second solve

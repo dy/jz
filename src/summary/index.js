@@ -68,6 +68,7 @@ import { PROMISE_KEYS } from '../std/async.js'
 import { VAL } from '../reps.js'
 import { typedElementKey, typedCtorName, keepsTypedLength, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
+import { DBG_INVARIANTS, assertSettled } from '../debug.js'
 import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
@@ -895,7 +896,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   let steady = new Map()         // cell → { len, init }: the lengths this solve takes as given; `init` for one the module grows
   let builtLens = steady         // and those it found (`steadyOf`), which the query reads (builtLenOf)
   const wanted = new Set()       // cell roots an index of nonnegative integers met with the count open
-  // (an element read the walk holds present, where its array's numbers are integers of one hull: its span)
+  // (an element read this round's walk holds present, where its array's numbers are integers of one hull: its span)
   const readSpans = new Map()
   // and the element stores whose index it found a span of integers (a counter's, a parameter's whose every
   // argument is one): where the array's length is fixed, which holds the span, the cell's own store
@@ -1395,7 +1396,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (!moves) shapeMoves.set(name, moves = [])
         if ((moves[i] = (moves[i] ?? 0) + 1) >= 4) entry.shapes[i] = null
       }
-      if (!last) argRanges.set(name, last = { ranges: [], ints: [], shapes: [] })
+      // (a function bound for the first time runs from here on: the next round walks it as one that does, `runs`)
+      if (!last) { argRanges.set(name, last = { ranges: entry.ranges.map(() => null), ints: entry.ranges.map(() => true), shapes: entry.ranges.map(() => null) }); changed = true }
       const reusable = last.ranges, reusableInts = last.ints, reusableShapes = last.shapes
       last.ranges = entry.ranges; entry.ranges = reusable
       last.ints = entry.ints; entry.ints = reusableInts
@@ -1489,6 +1491,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     hulls.set(name, [nlo, nhi]); changed = true
   }
   const hulls = new Map(), hullLost = new Set()   // name → [lo, hi]; the names whose hull an assignment lost
+  const loseHull = (name) => { hullLost.add(name); if (hulls.delete(name)) changed = true }
   // A hull is of integers: its readers take it for a span (spanOf: an element's index) and for
   // the binding's integer range (query.js hullOf). A name declared or assigned a value that may
   // be a fraction (`let x = i / 2`, `x = k ? 1 : 1.5`) has none, whatever interval holds it.
@@ -1501,7 +1504,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     const name = d[1]
     if (d.lo == null || hullLost.has(name)) return
     const r = rangeOf(d[2]), lo = r ? Math.max(d.lo, r[0]) : d.lo, hi = Math.min(d.hi ?? HULL_TOP, r ? r[1] : HULL_TOP)
-    if (!(lo <= hi)) { hullLost.add(name); hulls.delete(name); return }
+    if (!(lo <= hi)) { loseHull(name); return }
     widenHull(name, lo, hi)
     if (d.bound != null && !boundLost.has(name) && indexBounds.get(name) !== d.bound) { indexBounds.set(name, d.bound); changed = true }
   }
@@ -1532,7 +1535,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         return
       }
     }
-    hullLost.add(name); hulls.delete(name); changed = true
+    loseHull(name)
   }
   const hullWidened = new Set()   // the names an assignment widened the hull of
   const lengthAliases = new Map()   // binding id → the array binding whose length it holds
@@ -5189,14 +5192,19 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         if (n[0] === 'const') {
           if (current !== null && branch === 0 && Array.isArray(d[2]) && d[2][0] === '[' && literalCount(d[2]) >= 0 && keyOf(d[1]) !== null && buildsAlone(n, d, d[1])) ownBuilds.set(keyOf(d[1]), d[2])
           if (Array.isArray(d[2]) && d[2][0] == null && Number.isInteger(d[2][1])) ints.set(d[1], d[2][1])
+        }
+        const dk = cursorOpen(d[1], d[2]) ?? (Array.isArray(d[2]) && d[2][0] === '.' || typeof d[2] === 'string' ? mixedValue(d[2]) : literalInto(d[1], d[2]))
+        // (the value's numbers once its walk has ended: an element read's are the ones that walk found, readSpans)
+        if (n[0] === 'const') {
           const r = rangeOf(d[2]), key = keyOf(d[1])
           if (r) constRanges.set(key, r)
           else constRanges.delete(key)
           if (current !== null && key !== null) { const nums = r ? numRangeOf(d[2]) : null; if (nums && nums.int && Number.isFinite(nums.lo) && Number.isFinite(nums.hi)) constNums.set(key, nums); else constNums.delete(key) }
-          // (a module's constant holds its initializer's interval in every function: a frame's reset keeps it)
+          // (a module's constant holds its initializer's interval in every function: a frame's reset keeps it,
+          // and the functions this round walked ahead of the module's statements read the round before's)
           if (current === null && key !== null) {
             const was = moduleConstRanges.get(key)
-            if (r ? !was || was[0] !== r[0] || was[1] !== r[1] : was) intervalsMoved = true
+            if (r ? !was || was[0] !== r[0] || was[1] !== r[1] : was) changed = intervalsMoved = true
             if (r) moduleConstRanges.set(key, r); else moduleConstRanges.delete(key)
           }
           // (an integer one keys an element as its initializer does: spanOf)
@@ -5205,8 +5213,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
           else if (key !== null) constSpans.delete(key)
         }
         if (d.lo != null) noteHull(d)
-        else if (n[0] === 'let' && !hullLost.has(d[1])) { const r = wholeValued(d[2]) ? rangeOf(d[2]) : null; if (r) widenHull(d[1], r[0], r[1]); else if (hulls.has(d[1])) { hulls.delete(d[1]); hullLost.add(d[1]) } }
-        { const dk = cursorOpen(d[1], d[2]) ?? (Array.isArray(d[2]) && d[2][0] === '.' || typeof d[2] === 'string' ? mixedValue(d[2]) : literalInto(d[1], d[2])); declare(d[1], dk); bindMixed(d[1], dk); noteLengthAlias(d[1], d[2]) }
+        else if (n[0] === 'let' && !hullLost.has(d[1])) { const r = wholeValued(d[2]) ? rangeOf(d[2]) : null; if (r) widenHull(d[1], r[0], r[1]); else if (hulls.has(d[1])) loseHull(d[1]) }
+        declare(d[1], dk); bindMixed(d[1], dk); noteLengthAlias(d[1], d[2])
       }
     }
   }
@@ -7134,11 +7142,12 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // fixpoint. Every key rises through a lattice of finite height, so the
   // rounds are bounded; a bound this far above any program is a bug.
   const rounds = (step) => { for (let round = 0; ; round++) { if (round === 10000) throw new Error('summary: no fixpoint'); if (!step()) return } }
-  const fixpoint = () => rounds(() => {
+  const walkAll = () => {
     changed = false
     numsDeferred = false; intervalsMoved = false; deferredCells.length = 0
     numRound++
     grown.clear()   // the init pushes are counted afresh by every round's walk
+    readSpans.clear()   // and an element's numbers, which a later round may open
     decisions.clear()   // as are the tests: the round without a change, its kinds settled, decides
     ownBuilds.clear(); lateOwners.clear(); lateRuns.clear(); builds.clear()   // and the arrays functions build
     retainSeen.clear(); hostSeen.clear()   // the walks' records, afresh each round (retain)
@@ -7177,7 +7186,13 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     settleArgs()
     if (numsDeferred && !numsStrict && (!changed || !intervalsMoved)) { numsStrict = true; changed = true; for (const id of deferredCells) raiseNums(cell(id), null) }
     return changed
-  })
+  }
+  // A fact a walk reads ahead of the walk that finds it (the functions go ahead of the module's statements) is the round
+  // before's: its move is a change, or what read it stays a round old. Armed, one more round of a settled solve moves none.
+  const fixpoint = () => {
+    rounds(walkAll)
+    if (DBG_INVARIANTS) assertSettled(queryFacts, walkAll)
+  }
   // What the host may pass: an exported function's parameters; one the export
   // contract normalizes at entry (`boundaryTyped`, narrow/param-abi.js: its
   // constructor, then `+` when written) arrives as that typed array. A rest
