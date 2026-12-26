@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A constructor that may be called without `new` (`if (!(this instanceof F)) return new F(x)`, `!new.target`), one whose prototype is made from a base's (`Object.create(B.prototype)`, `Object.setPrototypeOf`, `inherits`, with `B.call(this, …)`), a prototype given as one literal and an accessor defined on it are the class they spell. What no class says is refused with the reason: the base's call after `this`, or none.
+- A function handed its receiver where it is written reads it: `function () { … this.k … }.call(o)`, `.apply(this, arguments)`, `.bind(this)`, a generator and an async function among them.
+- `async function () { … }.call(this)` and `async function () { … }().then(f)` call the async function: what followed it was taken into it.
+- `new F()` of a function that returns no object is an object: `typeof new F()` was `undefined`.
+- A class called on a receiver (`C.call(this, x)`) is refused, as JavaScript throws there: it made an instance of its own and left the receiver as it was.
 - A constant a mask, a shift or a narrow store reads the low bits of is spelled by those bits: `Math.imul(k, 0x9e3779b1) & 16383` multiplies by -1615, one instruction on arm64 for two (bench/hashjoin).
 - Work every round of a loop repeats runs once, ahead of it: an inner loop from the same start over arrays the loop does not write, or a call that only computes. `for (…) h = mix(h, dot(a, b))` sums its product once (bench/dotprod, bench/poly). A loop that reads a clock beside the work keeps it.
 - Node's `Buffer`, as the global or from `node:buffer`: compiled in, only what the program calls (`Buffer.from(s).length` is 13.6 KB). Held to Node's own by random calls of every method, errors included; a host's goes in as one and comes out as one.

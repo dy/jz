@@ -1419,7 +1419,7 @@ test('vars: a var of an arrow or a class read before its statement is undefined'
 // constructor (the form before `class`: `function Body(x) { this.x = x }`, `new Body(1)`):
 // folded to the class with its prototype's methods at the module level, it is folded now
 // with none, and in a function's statements as in the module's (jzify/classes.js
-// foldPseudoClassical). Each was refused: "`this` not supported: use explicit parameter",
+// foldConstructors, jzify/es5.js). Each was refused: "`this` not supported: use explicit parameter",
 // which three programs of the held-out lane ended in.
 test('classes: a constructor function that is only constructed is a class', () => {
   const BODY = `function Body(x, v) { this.x = x; this.v = v }`

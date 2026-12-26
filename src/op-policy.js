@@ -55,6 +55,11 @@ export const JZIFY_CLASS_ERRORS = {
   superProp: '`super` property access is not supported: no class inheritance',
   prototypeStore: 'a store to a class\'s prototype names a member of the class only as a statement of the scope that declares the class, or of its static block, under a literal name that holds either functions or other values — move it there, or declare the member in the class',
   prototypeRead: 'jz makes no prototype object: a method is read off one by its literal name (`C.prototype.m`, to call with a receiver, to keep or to pass on), `C` a class of a module\'s own statements, and nothing else is asked of it',
+  baseCallLate: 'a class calls its base before it reads or writes `this`: put the `Base.call(this, …)` of this constructor first',
+  baseCallMissing: 'a constructor whose prototype is made from a base\'s calls that base (`Base.call(this, …)`), once, among its own statements: jz makes the instance there, and no prototype object apart from it',
+  baseCallNested: 'the `Base.call(this, …)` of a constructor is one statement of its body, or `var self = Base.call(this, …) || this`: jz makes the instance there',
+  baseReturns: 'its base returns a value of its own, which `Base.call(this, …)` leaves and the `super(…)` jz makes of it would take for the instance',
+  classOnReceiver: 'a class makes its own instance: `C.call(this, …)` runs its constructor on no other (JavaScript throws there for a `class`, and runs a constructor function on the receiver) – derive from it (`class D extends C`, or `D.prototype = Object.create(C.prototype)` beside the call), or hold an instance of it',
   prototypeCompare: 'jz binds a method read off an instance to it, so `o.m === C.prototype.m` tells nothing of an override: compare the classes\' methods (`D.prototype.m === C.prototype.m`), or have the class say so in a member of its own',
 }
 

@@ -304,8 +304,21 @@ for (const name of ['function', 'class']) atWord(name, (read, p) => {
   if (Array.isArray(n) && (handed || starts && n[1])) declared.add(n)
   return n
 })
+// `async` belongs to the function after it, whatever the expression goes on with (§15.8 AsyncFunctionExpression
+// is a primary): `async function () { … }.call(this)` calls the async function, as `async function () { … }()` does.
+const ofFunction = (n) => {
+  const chain = []
+  let f = n[1]
+  while (Array.isArray(f) && (f[0] === '()' && f.length > 2 || f[0] === '.' || f[0] === '?.' || f[0] === '?.()' || f[0] === '[]' && f.length > 2)) { chain.push(f); f = f[1] }
+  if (!chain.length || !Array.isArray(f) || f[0] !== 'function' && f[0] !== 'function*') return n
+  const own = ['async', f]
+  if (f.loc != null) own.loc = f.loc
+  chain[chain.length - 1][1] = own
+  return chain[0]
+}
 atWord('async', (read, p) => {
-  const n = handsOn(read, headAt === idx || startsStatement(p))
+  let n = handsOn(read, headAt === idx || startsStatement(p))
+  if (Array.isArray(n) && n[0] === 'async') n = ofFunction(n)
   if (Array.isArray(n) && declared.has(n[1])) declared.add(n)
   return n
 })

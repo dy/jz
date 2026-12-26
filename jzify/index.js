@@ -16,7 +16,8 @@ import { foldStaticExportHelpers, foldStaticBundlerHelpers, canonicalizeObjectId
 import { linkCommonJS } from './link-cjs.js'
 import { runOnce } from '../src/prepare/run-once.js'
 import { createSwitchLowering, normalizeCaseBody } from './switch.js'
-import { createClassLowering, foldPseudoClassical, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
+import { createClassLowering, foldPrototypeStores, classBodyItems, constStringKey } from './classes.js'
+import { bindReceivers, foldConstructors, linksPrototypes } from './es5.js'
 import { hoistVars, prependDecls } from './hoist-vars.js'
 import { settleVars } from './settle-vars.js'
 import { renameThis, receiverless } from '../src/prepare/rename.js'
@@ -421,7 +422,7 @@ const enterMachineScope = (owners, stmts, copies = true) => {
 }
 const { lowerArguments, transformPattern, bindTransform } = createArgumentsLowering(names)
 
-let lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
+let lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses, transformSwitch
 let transform, transformScope, transformStatement, transformParams
 
 ;({ transform, transformScope, transformStatement, transformParams } = createTransform({
@@ -433,6 +434,7 @@ let transform, transformScope, transformStatement, transformParams
   lowerClass: () => lowerClass,
   classBrand: (name) => classBrand(name),
   classStaticAccessor: (name, slot) => classStaticAccessor(name, slot),
+  namesClass: (name) => namesClass(name),
   isClass: declaredClass,
   prototypeOf: (name) => prototypeOf(name),
   prototypeMember: (cls, member, call) => prototypeMember(cls, member, call),
@@ -451,7 +453,7 @@ let transform, transformScope, transformStatement, transformParams
 bindTransform(transform)
 
 const constStrings = new Map()
-;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
+;({ lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses } = createClassLowering({ transform, names, JC, constStrings, atModuleScope, aliasOf, lowerArguments, shadowsBuiltin: shadowsJzifyBuiltin, classBindingScope, readsConstructor: () => ctorUse.on, inherits: (name) => inherits(name), storedOn: (name) => census.receivers.has(name), written: (prop) => census.stored.has(prop), declaresStatic, declaredClass, reassigned: (name) => census.names.has(name) }))
 const generatorNames = new Set()
 // the ones whose return() runs code (closesOnReturn): loops over them close
 const generatorCloses = new Set()
@@ -519,6 +521,7 @@ function canonSymbols(node, bindings = false) {
       iterProto.helpers = true
     if (op === 'instanceof' && node[2] === 'Iterator' && !shadowsJzifyBuiltin('Iterator')) iterProto.helpers = true
     if ((op === '.' || op === '?.') && node[2] === 'constructor') ctorUse.on = true
+    if (linksPrototypes(node)) heritage.any = true   // (a constructor's prototype linked to its base's: es5.js)
     if (op === 'class' && node[2] != null) {
       if (typeof node[2] !== 'string') heritage.any = true
       else if (declaredClass(node[2])) heritage.names.add(node[2])
@@ -773,7 +776,9 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // statements and through its arrows: `(function main(n) { … }).call(this, n)`, a script's last line.
   // A member of it (`this.x`) throws wherever it runs: it stays the name prepare refuses, with what to write.
   // So is the `this` of a function no call hands a receiver (src/prepare/rename.js receiverless).
+  // One handed its receiver where it is written reads it by name (es5.js bindReceivers).
   const noReceiver = (member) => member ? 'this' : [null, undefined]
+  ast = bindReceivers(ast, () => names.genTemp('rv'))
   ast = receiverless(renameThis(forUsing(ast), noReceiver), noReceiver)
   activeBuiltinScope = null
   builtinScopes = buildBuiltinScopes(ast)
@@ -818,7 +823,7 @@ export default function jzify(ast, { structs = true, importedBinding = null, std
   // every lowering, which then reads their classes and functions as the module's own, a function
   // a linked body calls once among them (src/prepare/run-once.js)
   ast = runOnce(linkCommonJS(ast))
-  if (Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldPseudoClassical(ast.slice(1))]
+  if (Array.isArray(ast) && ast[0] === ';') ast = [';', ...foldConstructors(ast.slice(1))]
   if (Array.isArray(ast)) { const stmts = foldPrototypeStores(ast[0] === ';' ? ast.slice(1) : [ast]); ast = stmts.length === 1 ? stmts[0] : [';', ...stmts] }
   ;({ ast, direct: directAsync } = splitDirectAsync(ast, (t) => names.genTemp(t), declarationCounts))
   builtinScopes = buildBuiltinScopes(ast)

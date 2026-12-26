@@ -6,7 +6,8 @@
 import { rewriteChildren, withLoc, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, objectLiteralEntries } from '../src/ast.js'
 import { ctx, err } from '../src/ctx.js'
 import { isDestructurePat } from './hoist-vars.js'
-import { foldPrototypeStores, foldPseudoClassical, literalStringKey } from './classes.js'
+import { foldPrototypeStores, literalStringKey } from './classes.js'
+import { foldConstructors } from './es5.js'
 import { ERR_CLASS_NAMES } from '../err-codes.js'
 import { JZIFY_CLASS_ERRORS as JC } from '../src/op-policy.js'
 import { TYPED_ELEM_NAMES, PTR } from '../layout.js'
@@ -300,8 +301,8 @@ export function createTransform(opts) {
     if (op === ';') {
       const hoisted = [], rest = []
       // a function's statements fold their classes' prototype stores as the module's do (jzify/index.js)
-      // (and their constructor functions fold to classes first, as the module's)
-      const stmts = fnDepth > 0 ? foldPrototypeStores(foldPseudoClassical(args)) : args
+      // (and their constructor functions fold to classes first, as the module's: es5.js)
+      const stmts = fnDepth > 0 ? foldPrototypeStores(foldConstructors(args)) : args
       // A class folded from a function declaration is declared where the function was, above
       // the list's statements: a `new` of it ahead of its declaration finds it. (The module's
       // is a schema, declared above already, or a function prepare lifts.)
@@ -329,7 +330,8 @@ export function createTransform(opts) {
           continue
         }
         if (Array.isArray(stmt) && stmt[0] === 'class' && stmt[1]) {
-          (wasFn?.has(stmt[1]) ? hoisted : rest).push(...lowerClassDecl(stmt[1], stmt[2], stmt[3]).slice(1))
+          // (one with a base stands where the base is known, below its declaration)
+          (wasFn?.has(stmt[1]) && stmt[2] == null ? hoisted : rest).push(...lowerClassDecl(stmt[1], stmt[2], stmt[3]).slice(1))
           continue
         }
         const bound = classBinding(stmt)
@@ -475,16 +477,13 @@ export function createTransform(opts) {
         const body = Array.isArray(inner[2]) && inner[2][0] === '{}' ? inner[2] : ['return', inner[2]]
         return transform(_gen.lowerAsync(params, body))
       }
-      // `async function () {}()` — the parser binds the CALL inside the async
-      // wrapper; lower the callee, keep the call.
-      if (inner[0] === '()' && Array.isArray(inner[1]) && (inner[1][0] === 'function' || inner[1][0] === '=>'))
-        return transform(['()', ['async', inner[1]], ...inner.slice(2)])
     },
 
     '()'(callee, ...rest) {
       if (callee === '__ctor' && prototypeOf(rest[0])) return rest[0][1]
       if (prototypeRead(callee)) err('jzify: ' + JC.prototypeRead)   // called on the prototype itself
       if (Array.isArray(callee) && callee[0] === '.' && callee[1] === 'Object' && callee[2] === 'hasOwn' && Array.isArray(rest[0]) && !shadowsBuiltin('Object')) prototypeAsked(rest[0][1])
+      if (Array.isArray(callee) && callee[0] === '.' && (callee[2] === 'call' || callee[2] === 'apply') && typeof callee[1] === 'string' && opts.namesClass(callee[1])) err('jzify: ' + JC.classOnReceiver)
       const read = Array.isArray(callee) && callee[0] === '.' && callee[2] === 'call' ? prototypeRead(callee[1]) : null
       if (read && read[1] !== 'constructor' && rest.length === 1) {
         const args = Array.isArray(rest[0]) && rest[0][0] === ',' ? rest[0].slice(1) : [rest[0] ?? []]

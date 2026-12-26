@@ -12,7 +12,7 @@ import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
 import { isAccessor } from './generators.js'
-import { occurs, usesThis, renameThis } from '../src/prepare/rename.js'
+import { usesThis, renameThis } from '../src/prepare/rename.js'
 import { MAX_CLOSURE_ARITY } from '../src/ir.js'
 import { JZIFY_CLASS_ERRORS } from '../src/op-policy.js'
 import { TYPED_BYTES, TYPED_CTORS } from '../src/std/typed.js'
@@ -1237,6 +1237,8 @@ function lowerClass(name, heritage, body, hoists, trailers) {
 
   /** The brand of a class lowered to a schema, by the name this module knows it by; null otherwise. */
   const classBrand = (name) => resolveClass(name)?.brand ?? null
+  /** Whether the name denotes a class this module declares or imports. */
+  const namesClass = (name) => declaredClass(name) || resolveClass(name) != null
   /** Whether the class the name denotes has the static accessor slot (`x__get` / `x__set`): by its declaration
    *  in this module, lowered yet or not, up to a base of another module; or as the class lowered under the name. */
   const classStaticAccessor = (name, slot) => declaresStatic(name, slot, importedClass) || resolveClass(name)?.staticAccessors.has(slot) === true
@@ -1244,97 +1246,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
    *  module's imports for the classes of others; `structs` false keeps every class a closure. */
   let structsOn = true
   const resetClasses = (structs = true, imports = null) => { structClasses.clear(); protoReads = []; localClasses = new WeakMap(); localStatics = new WeakMap(); structsOn = structs; moduleImports = imports }
-  return { lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
-}
-
-// ── Pseudo-classical fold ────────────────────────────────────────────────────
-// `function P(x) { this.x = x }` + `P.prototype.m = function (…) {…}` siblings
-// fold into the class lowering (`class P { constructor(x){…} m(…){…} }`) — the
-// single biggest `this`-blocker in pre-class npm code. Method-by-method
-// prototype assignments with FUNCTION values only: an arrow RHS keeps lexical
-// `this` (folding it would rebind), and a whole-`prototype = {…}` replacement
-// is a different idiom — both stay untouched (and reject on `this` as before).
-// The ctor must not be reassigned at top level (conservative fail-closed).
-export function foldPseudoClassical(stmts) {
-  const protoAssign = (st) => {
-    // ['=', ['.', ['.', NAME, 'prototype'], m], ['function', '', params, body]]
-    if (!Array.isArray(st) || st[0] !== '=' || !Array.isArray(st[1])) return null
-    const lhs = st[1]
-    if (lhs[0] !== '.' || typeof lhs[2] !== 'string') return null
-    const base = lhs[1]
-    if (!Array.isArray(base) || base[0] !== '.' || base[2] !== 'prototype' || typeof base[1] !== 'string') return null
-    const rhs = st[2]
-    if (!Array.isArray(rhs) || rhs[0] !== 'function') return null
-    return { ctor: base[1], methods: [{ method: lhs[2], params: rhs[2], body: rhs[3] }] }
-  }
-  // Object.assign(NAME.prototype, { m: function (…) {…}, … }) — the batch
-  // idiom. Whole-or-nothing: any non-function prop value (arrow = lexical
-  // this, data prop = prototype state) skips the fold for this statement.
-  const protoAssignBatch = (st) => {
-    if (!Array.isArray(st) || st[0] !== '()' || !Array.isArray(st[1])) return null
-    if (st[1][0] !== '.' || st[1][1] !== 'Object' || st[1][2] !== 'assign') return null
-    const args = Array.isArray(st[2]) && st[2][0] === ',' ? st[2].slice(1) : [st[2]]
-    if (args.length !== 2) return null
-    const [proto, lit] = args
-    if (!Array.isArray(proto) || proto[0] !== '.' || proto[2] !== 'prototype' || typeof proto[1] !== 'string') return null
-    if (!Array.isArray(lit) || lit[0] !== '{}') return null
-    const props = Array.isArray(lit[1]) && lit[1][0] === ',' ? lit[1].slice(1) : lit[1] === undefined ? [] : [lit[1]]
-    const methods = []
-    for (const pr of props) {
-      if (!Array.isArray(pr) || pr[0] !== ':' || typeof pr[1] !== 'string') return null
-      if (!Array.isArray(pr[2]) || pr[2][0] !== 'function') return null
-      methods.push({ method: pr[1], params: pr[2][2], body: pr[2][3] })
-    }
-    return methods.length ? { ctor: proto[1], methods } : null
-  }
-  const matchProto = (st) => protoAssign(st) ?? protoAssignBatch(st)
-  const methods = new Map()   // ctorName → [{method, params, body}]
-  for (const st of stmts) {
-    const pa = matchProto(st)
-    if (pa) { const l = methods.get(pa.ctor); l ? l.push(...pa.methods) : methods.set(pa.ctor, [...pa.methods]) }
-  }
-  // A function that reads or writes its `this` and is only ever constructed (`new P(…)`,
-  // `x instanceof P`) is the constructor of a class with no method, the same fold: one
-  // called as a function, or handed on as a value, stays a function.
-  const constructions = (n, name) => !Array.isArray(n) ? 0
-    : (n[0] === 'new' && (Array.isArray(n[1]) && n[1][0] === '()' ? n[1][1] : n[1]) === name || n[0] === 'instanceof' && n[2] === name ? 1 : 0) +
-      n.reduce((s, c, i) => i ? s + constructions(c, name) : s, 0)
-  const spelled = (n, name) => n === name ? 1 : Array.isArray(n) ? n.reduce((s, c, i) => i ? s + spelled(c, name) : s, 0) : 0
-  // (a statement of a module's export or import form is counted by its spellings: no fewer)
-  const named = (st, name) => { try { return occurs(st, name) } catch { return spelled(st, name) } }
-  for (const st of stmts) {
-    if (!Array.isArray(st) || st[0] !== 'function' || typeof st[1] !== 'string' || methods.has(st[1]) || !usesThis(st[3])) continue
-    const made = stmts.reduce((s, x) => s + constructions(x, st[1]), 0)
-    if (made > 0 && stmts.reduce((s, x) => s + named(x, st[1]), 0) === made + 1) methods.set(st[1], [])
-  }
-  if (!methods.size) return stmts
-
-  const reassigned = (name) => stmts.some(st =>
-    Array.isArray(st) && st[0] === '=' && st[1] === name)
-  const wholeProtoReplaced = (name) => stmts.some(st =>
-    Array.isArray(st) && st[0] === '=' && Array.isArray(st[1]) &&
-    st[1][0] === '.' && st[1][1] === name && st[1][2] === 'prototype')
-  // Decide up front — prototype assignments may appear BEFORE the constructor
-  // declaration (function decls hoist in JS), so consumption can't depend on
-  // visit order.
-  const foldable = new Set([...methods.keys()].filter(name =>
-    stmts.some(st => Array.isArray(st) && st[0] === 'function' && st[1] === name) &&
-    !reassigned(name) && !wholeProtoReplaced(name)))
-  if (!foldable.size) return stmts
-
-  const out = []
-  for (const st of stmts) {
-    if (Array.isArray(st) && st[0] === 'function' && typeof st[1] === 'string' && foldable.has(st[1])) {
-      const ms = methods.get(st[1])
-      const ctor = [':', 'constructor', ['function', null, st[2] ?? null, st[3]]]
-      out.push(['class', st[1], null, ms.length ? [';', ctor, ...ms.map(m => [':', m.method, ['function', null, m.params ?? null, m.body]])] : ctor])
-      continue
-    }
-    const pa = matchProto(st)
-    if (pa && foldable.has(pa.ctor)) continue   // consumed by the fold
-    out.push(st)
-  }
-  return out
+  return { lowerClass, lowerObjectLiteralThis, lowerObjectLiteralAccessors, classBrand, namesClass, classStaticAccessor, prototypeOf, prototypeMember, prototypeReads, resetClasses }
 }
 
 // ── Prototype stores ─────────────────────────────────────────────────────────
