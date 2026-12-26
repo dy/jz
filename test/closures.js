@@ -898,6 +898,31 @@ const agreesWithJS = (src, args = [0, 1, 7]) => {
   }
 }
 
+// How many values stand before an argument after a spread is known only as the call runs
+// (ECMA-262 13.3.8.1), so from its first spread on a call's arguments are one array's elements
+// (src/ast.js placedArgs). One was taken for the parameter at its own place in the written list:
+// `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` answered 4 for 701. Each function has one call
+// here: what the compiler knows of a parameter is what its calls agree on.
+test('spread call: an argument after a spread is the parameter its place in the whole list names', () => {
+  const word = '(a, b) => (b | 0) + a', text = "a + ',' + b + ',' + c"
+  const forms = [
+    [`const F = ${word}`, 'F(...two, 3)'], [`const F = ${word}`, 'F(...none, x, 3)'], [`const F = ${word}`, 'F(...none, ...two, 3)'],
+    [`const F = (a, b, c) => (c | 0) * 100 + (b | 0) + a`, 'F(x, ...two, 3)'], [`const F = (a, b = 5, c = 6) => ${text}`, 'F(...one, 3)'],
+    [`const F = (a, ...r) => a + ':' + r.length + r.join()`, 'F(...two, 3, ...none, x)'], [`const F = ((k) => ${word} + k)(1000)`, 'F(...two, 3)'],
+    [`class F { constructor(a, b, c) { this.v = ${text} } }`, 'new F(...one, 3).v'], [`class F { m(a, b) { return (b | 0) + a } }`, 'new F().m(...two, 3)'],
+    [`class F { static m(a, b) { return (b | 0) + a } }`, 'F.m(...two, 3)'], [`const F = { k: 1, m(a, b) { return (b | 0) + a } }`, 'F.m(...two, 3)'],
+    [`const F = ${word}`, 'F.call(null, ...two, 3)'], [`const F = ${word}`, 'F.bind(null, x)(...none, 3)'], [`const F = ${word}`, 'F?.(...two, 3)'],
+    [`const F = [${word}, (a, b) => a - b]`, 'F[x & 1](...two, 3)'], [`function* F(a, b) { yield (b | 0) + a }`, 'F(...two, 3).next().value'],
+    ['', 'Math.max(...two, x)'], ['', 'String.fromCharCode(...two, 67)'],
+  ]
+  const src = `const none = [], one = [7], two = [10, 70]\n` + forms.map(([decl, call], i) => `${decl}\nexport let f = (x) => ${call}`.replace(/\b[Ff]\b/g, `$&${i}`)).join('\n')
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const m = jz(src, { optimize }).exports
+    forms.forEach(([, call], i) => { for (const x of [1, 2.5, 700]) is(m[`f${i}`](x), js[`f${i}`](x), `${call} of ${x} at ${optimize}`) })
+  }
+})
+
 test('rest view: length and slot reads of 0, 1 and many arguments', () => {
   agreesWithJS(`const len = (...xs) => xs.length
 const pick = (...xs) => xs[0] + xs[1] * 10 + (xs[2] === undefined ? 1000 : xs[2] * 100)
