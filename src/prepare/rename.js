@@ -121,13 +121,16 @@ function renameThisNode(node, to) {
 // OrdinaryCallBindThis): the function's own `this` is undefined, read as `to` reads the module's.
 // A mention is the name spelled anywhere but as a property or in a literal: one too many counted
 // (a key, a label, another scope's binding of the name) only leaves a function as it was.
-const spelled = (node, name) => node === name ? 1 : !Array.isArray(node) || node[0] == null || node[0] === 'str' || node[0] === '//' ? 0
-  : node.reduce((n, c, i) => n + (i === 0 || i === 2 && (node[0] === '.' || node[0] === '?.') ? 0 : spelled(c, name)), 0)
+const mentions = (node, visit) => {
+  if (typeof node === 'string') visit(node)
+  else if (Array.isArray(node) && node[0] != null && node[0] !== 'str' && node[0] !== '//')
+    for (let i = 1; i < node.length; i++) if (i !== 2 || node[0] !== '.' && node[0] !== '?.') mentions(node[i], visit)
+}
 const declares = (n) => Array.isArray(n) && n[0] === 'function' && typeof n[1] === 'string' && n[1] !== ''
 // (a declaration stands as a statement: in a list or a block, or as the one statement of a function's body)
 const statementOf = (parent, i) => parent == null || parent[0] === ';' || parent[0] === '{}' || (parent[0] === 'function' || parent[0] === 'function*') && i === 3
 export function receiverless(ast, to) {
-  const decls = new Map(), calls = new Map()
+  const decls = new Map(), calls = new Map(), spelled = new Map()
   const count = (m, k) => m.set(k, (m.get(k) ?? 0) + 1)
   const census = (n, parent, i) => {
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '//') return
@@ -136,11 +139,13 @@ export function receiverless(ast, to) {
     for (let j = 1; j < n.length; j++) census(n[j], n, j)
   }
   census(ast, null, 0)
+  mentions(ast, k => count(spelled, k))
   const only = new Set()
-  for (const [name, d] of decls) if (spelled(ast, name) === d + (calls.get(name) ?? 0)) only.add(name)
+  for (const [name, d] of decls) if (spelled.get(name) === d + (calls.get(name) ?? 0)) only.add(name)
+  const names = (name, f) => { let found = false; mentions([';', f[2], f[3]], k => { if (k === name) found = true }); return found }
   const own = (f) => usesThis(f[2]) || usesThis(f[3]) ? withLoc([f[0], f[1], renameThis(f[2], to), renameThis(f[3], to)], f) : f
   // (a function called where it is written, its name no value of its own body's)
-  const written = (c) => Array.isArray(c) && c[0] === '()' && c.length === 2 ? written(c[1]) : Array.isArray(c) && c[0] === 'function' && (!c[1] || !spelled([';', c[2], c[3]], c[1])) ? c : null
+  const written = (c) => Array.isArray(c) && c[0] === '()' && c.length === 2 ? written(c[1]) : Array.isArray(c) && c[0] === 'function' && (!c[1] || !names(c[1], c)) ? c : null
   const walk = (n, parent, i) => {
     if (!Array.isArray(n) || n[0] == null || n[0] === 'str' || n[0] === '//') return n
     let out = n
