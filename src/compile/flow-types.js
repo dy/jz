@@ -18,9 +18,10 @@
  */
 
 import { ctx, getFactStore } from '../ctx.js'
-import { VAL } from '../reps.js'
+import { VAL, repOf } from '../reps.js'
 import { isReassigned, TYPEOF, typeofPredicate, isNumberGuard, walkAst, MUTATE_OPS, isBrand } from '../ast.js'
 import { constIntExpr } from '../static.js'
+import { exprType } from '../type/expr-type.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { mayHoldHostValue } from './func-exports.js'
 
@@ -66,11 +67,9 @@ export function extractRefinements(cond, out, sense = true) {
   if ((op === '&&' || eager && op === '__eager&&') && sense)  { extractRefinements(cond[1], out, true);  extractRefinements(cond[2], out, true);  return out }
   if ((op === '||' || eager && op === '__eager||') && !sense) { extractRefinements(cond[1], out, false); extractRefinements(cond[2], out, false); return out }
   // typeof x == 'number' | 'string' | 'function' — sense must be positive for "==", negative for "!="
-  // Ordered int compares refine a name's closed integer hull for the guarded
+  // Ordered int compares refine an integer name's closed hull for the guarded
   // arm (`x >= 0 && x < W` → x ∈ [0, W-1] inside the chain — the int twin of
   // the discriminant refinements; trace's dominating bounds conjuncts).
-  // Consumers (intExprRange via mul/div/index proofs) are gated on the name
-  // being i32-typed, so the int tightening (K−1 for `<`) is sound there.
   if (op === '<' || op === '<=' || op === '>' || op === '>=') {
     refineIntCompareRange(op, cond[1], cond[2], out, sense)
     return out
@@ -333,9 +332,13 @@ function instanceofRefinement(rhs) {
   return null
 }
 
-/** Merge a refinement fact into the per-name slot. Later facts override; non-overlapping
- *  fields union. Keeps the call-side simple (always assign through this). */
-/** `name OP const` (either side) under `sense` → tightest closed int bound.
+/** Whether `name` holds an integer where a comparison of it came out `sense`: a word, a name of an integer hull, or,
+ *  where the comparison holds, one integral but for NaN. A NaN holds of none, so a guard that leaves (`if (j < 0 ||
+ *  j >= n) return`) lets it by; a fraction inside the hull is no value of it (`a[j]` of 2.5 is undefined). */
+const integerWhere = (name, sense) =>
+  exprType(name, ctx.func.locals) === 'i32' || repOf(name)?.range != null || sense && repOf(name)?.intCertain === true
+
+/** `name OP const` (either side) under `sense` → tightest closed int bound of a name of integers.
  *  Bounds come from constIntExpr (literals + module const-ints), so a named
  *  W/H/MASK proves like a literal. Repeated conjuncts intersect. */
 function refineIntCompareRange(op, a, b, out, sense) {
@@ -346,6 +349,7 @@ function refineIntCompareRange(op, a, b, out, sense) {
     name = b; k = ka
     dir = op === '<' ? '>' : op === '<=' ? '>=' : op === '>' ? '<' : '<='
   } else return
+  if (!integerWhere(name, sense)) return
   if (!sense) dir = dir === '<' ? '>=' : dir === '<=' ? '>' : dir === '>' ? '<=' : '<'
   if (dir === '<') { dir = '<='; k = k - 1 }
   if (dir === '>') { dir = '>='; k = k + 1 }

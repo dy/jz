@@ -84,6 +84,26 @@ test('index key: a sum or a product rounding makes whole names its element', () 
   }
 })
 
+// A key a guard bounds is no integer for it: a fraction passes `j >= 0 && j < n`, and NaN a guard
+// that leaves (`if (j < 0 || j >= n) return`). Neither names an element, and a read of a plain
+// array took the word ahead of its elements (1.36e-312 for undefined).
+test('index key: a fraction or a NaN past a guard names no element', () => {
+  const src = `const made = new Array(64).fill(0), typed = new Float64Array(64), list = [1, 2, 3, 4, 5, 6, 7, 8]
+    for (let i = 0; i < 64; i++) { made[i] = i * 3 + 1; typed[i] = i * 3 + 1 }
+    export let inside = (x) => { const j = x * 2; if (j >= 0 && j < 64) return [made[j], typed[j]].map(String).join(); return 'out' }
+    export let literal = (x) => { if (x >= 0 && x < 8) return String(list[x]); return 'out' }
+    export let nested = (x) => { if (x >= 0) { if (x < list.length) return String(list[x]) } return 'out' }
+    export let leaves = (x) => { const j = Math.floor(x); if (j < 0 || j >= 64) return 'out'; return [made[j], typed[j]].map(String).join() }
+    export let chosen = (x) => { const v = x < 0 || x >= 8 ? -5 : list[x]; return String(v) }
+    export let stored = (x) => { const u = new Float64Array(8); if (!(x < 0 || x >= 8)) { u[x] = 9 } return u.join() }
+    export let whole = (x) => { const j = Math.floor(x); if (j >= 0 && j < 64) return made[j] + typed[j]; return -1 }`
+  const js = oracle(src)
+  for (const optimize of levels(0, 2, 'size', 'speed')) {
+    const m = run(src, { optimize })
+    for (const name of Object.keys(js)) for (const x of [2.5, 0.5, 1.0000000000000002, 0.25, 1, 7, 7.999999999999999, 8, 70, -0.5, -0, NaN, Infinity]) is(m[name](x), js[name](x), `${name}(${x}) at ${optimize}`)
+  }
+})
+
 // A name of another kind than Number converts before a key steps from it: `null + 1` is 1,
 // `'3' - 1` is 2 and `true - 1` is 0, where the raw box is no integer and the access missed.
 test('index key: a name a key steps from converts first where it may hold no Number', () => {
