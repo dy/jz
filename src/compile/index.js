@@ -302,11 +302,15 @@ export function assemble(ast, profiler) {
   ctx.summary = summarizeProgram()
   // A loop's counter the summary holds a Number reaches every reader in the one
   // form, whatever it was declared from (src/normalize.js, its second caller).
+  // The summary stands until the plan's first look: a name holds what it held or
+  // less (a countdown starts one lower), and a node written anew has no fact, which
+  // permits nothing to the sweeps ahead of that look. The one rewrite that turns a
+  // test over (`if (c) break` first in a `while (true)`) needs no kinds: the first
+  // caller has made it.
   if (phase(profiler, 'normalize', () => normalizeProgram(ast, ctx.summary).changed)) {
     getFactStore().revision++
     resetBindingUsesCache()
     resetMutationNamesCache()
-    ctx.summary = summarizeProgram()
   }
   // A syntactic method name alone does not make its native value reachable.
   // Root the prepared reader only when a receiver's settled kind admits it.
