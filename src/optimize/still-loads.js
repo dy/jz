@@ -1,7 +1,10 @@
 /**
- * A loop that writes no memory and calls nothing that returns reads the same
- * value from an address it does not change: such a read, and the work over
- * reads alone, runs once before the loop (speed tier, before watr).
+ * A loop that writes no memory and calls nothing that may reads the same value
+ * from an address it does not change: such a read, and the work over reads
+ * alone, runs once before the loop (before watr). So does a call
+ * that only computes (optimize/effects.js `still`), its operands the same, and
+ * a run of the loop's statements that every round repeats whole, its inner
+ * loops among them (optimize/still-runs.js).
  *
  * The planes of a frustum read for every sphere it culls, spliced into the loop
  * over the spheres and written out pass by pass (plan/exit-tests.js): `planes[k]`,
@@ -29,20 +32,24 @@
  * into a local of its own, and such a write whose value holds one moves whole;
  * a write of a value without a load moves only ahead of a read that moves and
  * needs it (watr's LICM moves the rest, and the pass leaves it that work). A loop
- * with a call, a store, a memory or table operation that writes, a global's write
- * or a handler keeps its reads; a call a trap follows (`__throw_property_nullish`
- * in a missing row's arm) returns to no round, so it keeps none.
+ * with a call that does more than compute, a store, a memory or table operation
+ * that writes, a global's write or a handler keeps its reads; a call a trap follows
+ * (`__throw_property_nullish` in a missing row's arm) returns to no round, so it
+ * keeps none. A clock read is such a call: a loop that times its own rounds runs
+ * them all.
  *
  * @module optimize/still-loads
  */
 import { isMemWrite } from 'watr/optimize'
+import { NO_MODULE } from './effects.js'
+import { stillRuns } from './still-runs.js'
 
 const isArr = Array.isArray
 // (sets, not patterns: the compiler compiles itself, and its source keeps to plain string tests)
 const LISTS = new Set(['func', 'block', 'loop', 'then', 'else'])
 const LABELLED = new Set(['block', 'loop', 'if', 'try', 'try_table'])
 const BRANCHES = new Set(['br', 'br_if', 'br_table', 'return', 'unreachable', 'throw', 'throw_ref', 'rethrow', 'delegate', 'return_call', 'return_call_indirect', 'return_call_ref'])
-const OPAQUE = new Set(['call', 'call_indirect', 'call_ref', 'return_call', 'return_call_indirect', 'return_call_ref', 'try', 'try_table', 'catch', 'catch_all', 'global.set'])
+const OPAQUE = new Set(['call_indirect', 'call_ref', 'return_call', 'return_call_indirect', 'return_call_ref', 'try', 'try_table', 'catch', 'catch_all', 'global.set'])
 const WRITES = new Set(['local.set', 'local.tee'])
 const HEADER = new Set(['export', 'param', 'result', 'local', 'type'])
 const NUMBERS = new Set(['i32', 'i64', 'f32', 'f64'])
@@ -53,28 +60,28 @@ const label = (n) => typeof n[1] === 'string' && n[1][0] === '$' ? n[1] : null
 const testAt = (e) => { let t = label(e) ? 2 : 1; while (isArr(e[t]) && (e[t][0] === 'result' || e[t][0] === 'type' || e[t][0] === 'param')) t++; return t }
 const some = (n, f) => isArr(n) && (f(n) || n.some((c, i) => i > 0 && some(c, f)))
 const isLoad = (op) => typeof op === 'string' && op.includes('.load') && !op.includes('.atomic.')
-const branches = (n) => some(n, m => BRANCHES.has(m[0]))
 const same = (a, b) => a === b || isArr(a) && isArr(b) && a.length === b.length && a.every((c, i) => same(c, b[i]))
 // whether `x` traps before anything else it does: `unreachable`, or an operator whose first operand does
 const traps = (x) => isArr(x) && (x[0] === 'unreachable' || !LABELLED.has(x[0]) && traps(x.find((c, i) => i > 0 && isArr(c))))
-// whether `n` writes memory, calls, sets a global or handles a throw; a call a trap follows (a
-// thrower's) returns to no round, so what it writes no round reads: its operands alone count
-const opaque = (n) => {
+// whether `n` writes memory, calls what may do more than compute, sets a global or handles a throw; a
+// call a trap follows (a thrower's) returns to no round, so what it writes no round reads: its
+// operands alone count
+const opaque = (n, fx) => {
   if (!isArr(n)) return false
-  if (typeof n[0] === 'string' && (isMemWrite(n[0]) || OPAQUE.has(n[0]))) return true
+  if (typeof n[0] === 'string' && (isMemWrite(n[0]) || OPAQUE.has(n[0]) || n[0] === 'call' && !fx().still(n[1]))) return true
   for (let i = 1; i < n.length; i++) {
     const c = n[i]
     if (!isArr(c)) continue
-    if (c[0] === 'call' && traps(n[i + 1])) { for (let j = 2; j < c.length; j++) if (opaque(c[j])) return true }
-    else if (opaque(c)) return true
+    if (c[0] === 'call' && traps(n[i + 1])) { for (let j = 2; j < c.length; j++) if (opaque(c[j], fx)) return true }
+    else if (opaque(c, fx)) return true
   }
   return false
 }
 
-/** Move the invariant reads of `loop` before it: the statements it puts there, or null. */
-function stillLoop(loop, fresh) {
-  // (nothing in the loop writes memory, calls, sets a global or handles a throw)
-  if (opaque(loop)) return null
+/** Move the invariant reads and calls of `loop`, which is not opaque, before it: the statements it puts there, or null. */
+function stillLoop(loop, fresh, fx) {
+  // (a call that may throw may leave the round)
+  const branches = (n) => some(n, m => BRANCHES.has(m[0]) || m[0] === 'call' && fx().throws(m[1]))
   const start = label(loop) ? 2 : 1
   if (loop.slice(start).some(c => isArr(c) && (c[0] === 'result' || c[0] === 'param' || c[0] === 'type'))) return null
   const writes = new Map()
@@ -92,7 +99,7 @@ function stillLoop(loop, fresh) {
     return true
   }
   const noteReads = (e) => some(e, m => { if (m[0] === 'local.get' && typeof m[1] === 'string') read.add(m[1]); return false })
-  const holdsLoad = (e) => some(e, m => isLoad(m[0]))
+  const holdsLoad = (e) => some(e, m => isLoad(m[0]) || m[0] === 'call')
   const move = (w, parent, i) => {
     need(w)   // (its value may be another's local, or such a write, as it is)
     out.push(['local.set', w[1], w[2]])
@@ -176,18 +183,20 @@ function stillLoop(loop, fresh) {
   return out
 }
 
-/** Move the invariant reads of every function's loops that write no memory and call nothing that returns ahead of them. */
-export function hoistStillLoads(ast) {
+/** Move what every round of a loop repeats ahead of it, in every function's loops that write no memory and
+ *  call only functions that compute: its invariant reads and calls, and its runs of statements. `effects`:
+ *  the module's (optimize/effects.js), solved where a loop calls. */
+export function hoistStillLoads(ast, effects = () => NO_MODULE) {
   if (!isArr(ast)) return ast
   for (const fn of ast) {
     if (!isArr(fn) || fn[0] !== 'func' || !some(fn, n => n[0] === 'loop')) continue
     const locals = new Map()
     for (const c of fn) if (isArr(c) && (c[0] === 'local' || c[0] === 'param') && typeof c[1] === 'string') locals.set(c[1], c[2])
-    const decls = []
+    const decls = [], handled = some(fn, n => n[0] === 'try_table' || n[0] === 'try')
     let id = 0
     // a local for `e`'s value, of its type (null where the type is not one a local takes)
     const fresh = (e) => {
-      const t = typeOf(e, locals)
+      const t = typeOf(e, locals, effects)
       if (!t) return null
       let name = `$__still${id++}`
       while (locals.has(name)) name = `$__still${id++}`
@@ -202,8 +211,10 @@ export function hoistStillLoads(ast) {
         if (!isArr(c)) continue
         walk(c)
         if (c[0] === 'loop' && LISTS.has(n[0])) {
-          const moved = stillLoop(c, fresh)
-          if (moved) { n.splice(i, 0, ...moved); i += moved.length }
+          if (opaque(c, effects)) continue
+          const runs = stillRuns(c, effects, handled), reads = stillLoop(c, fresh, effects)
+          if (runs) { n.splice(i, 0, ...runs); i += runs.length }
+          if (reads) { n.splice(i, 0, ...reads); i += reads.length }
         }
       }
     }
@@ -218,11 +229,12 @@ export function hoistStillLoads(ast) {
 }
 
 // The value type of a scalar expression (a load's, an operator's by its prefix, a test's i32, a
-// local's), or null for one a local here should not take.
-const typeOf = (e, locals) => {
+// local's, a call's one result), or null for one a local here should not take.
+const typeOf = (e, locals, effects) => {
   if (!isArr(e) || typeof e[0] !== 'string') return null
   const op = e[0]
   if (op === 'local.get') return locals.get(e[1]) ?? null
+  if (op === 'call') { const r = effects().results(e[1]); return r?.length === 1 ? r[0] : null }
   const dot = op.indexOf('.')
   if (dot < 0) return null
   const p = op.slice(0, dot)

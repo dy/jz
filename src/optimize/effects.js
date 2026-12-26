@@ -102,7 +102,9 @@ export const SHIMS = new Map([
 ])
 
 // A row's leading bits; the typed globals' then the globals' follow.
-const MEM = 1, HDR = 2, THROW = 4, HOST = 8, MARK = 16, FLAGS = 5
+// (VARIES: a second call may answer another thing, or the first leaves something: a write of memory
+// at all, a fresh block's and the runtime's records among them, or an answer of the host's)
+const MEM = 1, HDR = 2, THROW = 4, HOST = 8, MARK = 16, VARIES = 32, FLAGS = 6
 const QUIET = new Set(['pure', 'header'])
 
 /**
@@ -129,7 +131,7 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
   // What a name the module does not define does: its flags, or -1, every bit (the host).
   const foreign = (name) => {
     if (!raw && QUIET.has(helperKind(name))) return 0
-    if (callsNothing?.has(name)) return THROW | (SHIMS.get(name)?.mem ? MEM | MARK : 0)
+    if (callsNothing?.has(name)) return THROW | VARIES | (SHIMS.get(name)?.mem ? MEM | MARK : 0)
     return -1
   }
   const foreignNoret = (name) => !!(callsNothing?.has(name) && SHIMS.get(name)?.noret)
@@ -153,6 +155,7 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
     else if (THROWS.has(op)) flags |= THROW
     else if (op === 'return') leaving = true
     else if (typeof op === 'string' && isMemWrite(op)) {
+      flags |= VARIES
       if (op.includes('.store')) (stores ??= []).push(n)
       else flags |= MEM
       if (!HEADER_STORE_FREE.has(op)) flags |= HDR
@@ -271,6 +274,7 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
     return memo.get(name)
   }
   const has = (r, b) => (r[b >>> 5] & (1 << (b & 31))) !== 0
+  const returns = (name) => !(noret.has(name) || !ids.has(name) && (foreignNoret(name) || helperKind(name) === 'throw'))
   const typedNames = [...tIds.keys()]
   return {
     /** May a call of `name` set module global `g`. */
@@ -293,7 +297,11 @@ export function solveEffects(funcs, { imports = null, callsNothing = null, later
     /** May it reach the host (a function the user imports, an indirect call). */
     host: (name) => (row(name)[0] & HOST) !== 0,
     /** Does it ever return. */
-    returns: (name) => !(noret.has(name) || !ids.has(name) && (foreignNoret(name) || helperKind(name) === 'throw')),
+    returns,
+    /** Does it only compute: it writes nothing at all, a fresh block among it, sets no global and
+     *  reaches no host, so two calls with the same operands and nothing written between them answer
+     *  the same, or throw the same (`throws`). */
+    still: (name) => returns(name) && row(name).every((w, i) => (i ? w : w & ~(MARK | THROW)) === 0),
     kind,
     /** Its result types, where the module defines or imports it. */
     results: (name) => results.get(name) ?? null,
@@ -307,7 +315,7 @@ export const lazyEffects = (solve) => {
   const get = () => fx ??= solve()
   return { sets: (name, g) => get().sets(name, g), setsAny: (name) => get().setsAny(name), setAfterStart: (g) => get().setAfterStart(g), writes: (name) => get().writes(name),
     memOf: (name) => get().memOf(name), header: (name) => get().header(name), throws: (name) => get().throws(name), marked: (name) => get().marked(name),
-    host: (name) => get().host(name), returns: (name) => get().returns(name), results: (name) => get().results(name), kind }
+    host: (name) => get().host(name), returns: (name) => get().returns(name), still: (name) => get().still(name), results: (name) => get().results(name), kind }
 }
 
 /** The summary of a module of no functions: a helper answers as HELPERS says, any other name

@@ -767,8 +767,8 @@ export const TAIL = [
   ['foldWrappedWords', (t) => { foldWrappedWords(t.m) }],
   // (a boxed pointer in a local the function only unboxes: the local holds the pointer)
   ['narrowBoxedLocals', (t) => { for (const n of t.m) narrowBoxedLocals(n) }],
-  // (a loop that writes no memory and calls nothing: its reads every round runs, ahead of it)
-  ['stillLoads', (t) => { t.time('stillLoads', () => hoistStillLoads(t.m)) }],
+  // (a loop that writes nothing the program reads: the reads, the calls and the inner loops every round repeats, ahead of it)
+  ['stillLoads', (t, cfg, x) => { t.time('stillLoads', () => hoistStillLoads(t.m, () => t.effects(x))) }],
   // Generic local rewrites run only here, after link consumed JZ annotations.
   // Fast mode uses the same passes without the full module fixpoint.
   ['laneExtremes', (t, cfg, x) => { if (!x.noSimd) laneExtremes(t.m) }],

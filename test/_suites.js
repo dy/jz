@@ -47,7 +47,7 @@ export const QUICK = new Set([
   // one or more pins a family of passes: rules, LICM, narrowing, loads and stores, branches,
   // the speed tier's, inlining, versioning, unrolling, devirtualization, representation,
   // canons, vector lifts, watr's tail
-  'rules', 'address', 'licm-typed-views', 'hoist-loop-global', 'int-narrow', 'numbering', 'liveness', 'forward-store', 'static-scratch', 'store-merge', 'still-loads',
+  'rules', 'address', 'licm-typed-views', 'hoist-loop-global', 'int-narrow', 'numbering', 'liveness', 'forward-store', 'static-scratch', 'store-merge', 'still-loads', 'still-runs',
   'optimizer-branches', 'select-order', 'pair-tests', 'skip-latches', 'extreme-guards', 'carry-stores', 'share-quotients', 'shift-remainder',
   'inline-tiny', 'specialize', 'alias-locals', 'wide-accumulator', 'unroll-cost', 'optimizer-unroll', 'dyn-closure-tables', 'optimizer-promote', 'slot-hazards', 'optimizer-nan-canon',
   'slp', 'cond-vectorize', 'simd-intrinsics', 'schedule', 'lazy-select',

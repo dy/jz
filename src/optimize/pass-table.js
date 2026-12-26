@@ -195,7 +195,7 @@ export const PASSES = [
   P('watrOptions', 'tail', '', { takes: 'funcCount boundaryPins kept keptCheck', makes: 'watrOpts' }),
   P('foldWrappedWords', 'tail', '', { why: 'before watr: a wrapped word operation over extended words is the word operation' }),
   P('narrowBoxedLocals', 'tail', ''),
-  P('stillLoads', 'tail', '+stillLoads'),
+  P('stillLoads', 'tail', '+stillLoads', { takes: 'callsNothing' }),
   P('laneExtremes', 'tail', '+selectBits', { takes: 'noSimd' }),
   P('watOptimize', 'tail', '?watr', { after: [['shareSplitSlots', 'the function the source wrote'], ['foldWrappedWords', 'the words'], ['narrowBoxedLocals', 'the pointers'], ['stillLoads', 'the loads ahead of the loop'], ['laneExtremes', 'a lane choice as written: past it a local holds two values and an arm reads what the other writes']], takes: 'watrOpts' }),
   P('guardTables', 'tail', '?watr', { after: [['watOptimize', 'the runs watr leaves, each read through the local its narrowing left']], takes: 'watrOpts' }),

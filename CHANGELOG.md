@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Work every round of a loop repeats runs once, ahead of it: an inner loop from the same start over arrays the loop does not write, or a call that only computes. `for (…) h = mix(h, dot(a, b))` sums its product once (bench/dotprod, bench/poly). A loop that reads a clock beside the work keeps it.
 - Node's `Buffer`, as the global or from `node:buffer`: compiled in, only what the program calls (`Buffer.from(s).length` is 13.6 KB). Held to Node's own by random calls of every method, errors included; a host's goes in as one and comes out as one.
 - `class V extends Float32Array` makes instances: `subarray`, `slice`, `map`, `filter`, `from` and `of` answer them, `instanceof` tells one from a plain array, `super.fill(…)` is the builtin's, and a method on an instance is a direct call.
 - `class B extends Array {}` without a constructor makes the array it is given: `new B()` had holes for elements.

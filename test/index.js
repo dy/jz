@@ -275,6 +275,7 @@ const TESTS = [
   'relaxed-extremes',
   'exit-tests',
   'still-loads',
+  'still-runs',
   'pair-tests',
   'carry-keys',
   'array-view',
