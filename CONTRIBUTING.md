@@ -50,7 +50,7 @@ layout-kinds.js  region-arena relocation arms per heap kind (executable registry
 interop.js      host↔wasm value marshalling: NaN-box decode/encode at the JS boundary (exports, imports, memory views)
 err-codes.js    compile/runtime error-code registry (host decode of trapped error classes)
 wasi.js         WASI shim; linked by interop.js, no public subpath
-cli.js          the `jz` binary: starts src/cli.js (flags → compile opts, file IO, --why), or dist/cli.js, the same in one file, where installed from npm
+cli.js          the `jz` binary: starts src/cli.js (flags → compile opts, file IO, --why), or dist/cli.cjs, the same in one file, where installed from npm
 test/ bench/ scripts/ examples/   suites and gates, the bench corpus and its claims, build and census tools, the gallery
 ```
 

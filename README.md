@@ -72,6 +72,9 @@ jz kernel.js --source-map   # debug build + kernel.wasm.map, with source content
 
 `jz --help` lists the rest: `-D`, `--memory`, `--no-simd`, `--no-relaxed-simd`, `--no-tail-call`, `--names`, and `-O '{…}'` for the optimize object.
 
+An installed `jz` keeps the code V8 made of it for its next run, 8 to 12 MB in Node's compile cache
+directory; `NODE_DISABLE_COMPILE_CACHE=1` turns that off.
+
 A `--host wasi` module is a WASI command: its `_start`, which `wasmtime` runs, runs the top-level
 code, then the program's own `export function _start()` where it has one, then the timers they
 armed until none is pending. A program that exports its own `_initialize` and no `_start` is a

@@ -11,10 +11,13 @@
 // Wired into the suite → `prepublishOnly` runs it on every publish.
 import test from 'tst'
 import { ok, is } from 'tst/assert.js'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { Buffer } from 'node:buffer'
+import module from 'node:module'
+import zlib from 'node:zlib'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { join, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { highlight, highlightWat } from '../assets/highlight.js'
 
@@ -53,7 +56,7 @@ test('web-smoke: dist/jz.js compiles the REPL sample + hero grid with no Node gl
   // Fresh browser bundle — the artifact under test is what ships, not the source tree.
   const built = spawnSync(process.execPath, [join(ROOT, 'scripts/build-dist.mjs'), '--js-only'], { cwd: ROOT, timeout: 120_000, encoding: 'utf8' })
   is(built.status, 0, `dist build: ${built.stderr}`)
-  for (const file of ['dist/jz.js', 'dist/cli.js', 'dist/interop.js', 'assets/sprae.js', 'assets/grid-current.wasm'])
+  for (const file of ['dist/jz.js', 'dist/cli.cjs', 'dist/interop.js', 'assets/sprae.js', 'assets/grid-current.wasm'])
     ok(built.stdout.includes(`wrote ${file}`), `${file} freshly built for Pages`)
   ok(!built.stdout.includes('wrote dist/jz.wasm'), 'browser build omits self-compilation')
   const bundle = readFileSync(join(ROOT, 'dist/jz.js'), 'utf8')
@@ -97,20 +100,21 @@ test('web-smoke: dist/jz.js compiles the REPL sample + hero grid with no Node gl
     ok(run.stdout.includes(`ok ${name}`), `${name} compiled + ran in browser condition`)
 })
 
-// cli.js runs dist/cli.js where it stands under node_modules, the sources anywhere else: the
+// cli.js runs dist/cli.cjs where it stands under node_modules, the sources anywhere else: the
 // package here holds no sources, so what it prints and writes is the one file's.
 test('web-smoke: the installed command is the checkout\'s, from one file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jz-installed-')), pkg = join(dir, 'node_modules/jz')
   try {
     mkdirSync(join(pkg, 'dist'), { recursive: true })
-    for (const file of ['cli.js', 'package.json', 'dist/cli.js']) copyFileSync(join(ROOT, file), join(pkg, file))
+    for (const file of ['cli.js', 'package.json', 'dist/cli.cjs']) copyFileSync(join(ROOT, file), join(pkg, file))
     writeFileSync(join(dir, 'dep.js'), 'export const scale = 3\n')
     writeFileSync(join(dir, 'main.js'), `import { scale } from './dep.js'
 export let f = (n) => { const a = new Float64Array(64); let s = 0; for (let i = 0; i < n; i++) { a[i & 63] = i * scale; s += a[i & 63] } return s }
 export let where = () => import.meta.url\n`)
     writeFileSync(join(dir, 'bad.js'), 'export let f = () => missing\n')
+    const env = { ...process.env, NODE_COMPILE_CACHE: join(dir, 'cache') }
     const run = (root, ...args) => {
-      const r = spawnSync(process.execPath, [join(root, 'cli.js'), ...args], { cwd: dir, encoding: 'latin1', maxBuffer: 1 << 26 })
+      const r = spawnSync(process.execPath, [join(root, 'cli.js'), ...args], { cwd: dir, env, encoding: 'latin1', maxBuffer: 1 << 26 })
       return { status: r.status, out: r.stdout, err: r.stderr }
     }
     for (const args of [['--version'], ['--help'], ['main.js', '-o', '-'], ['main.js', '-O3', '--wat', '-o', '-'], ['main.js', '-O0', '--why', '-o', '-'], ['bad.js'], ['main.js', '--nope'], []]) {
@@ -119,5 +123,18 @@ export let where = () => import.meta.url\n`)
       ok(installed.out === checkout.out, `jz ${args.join(' ')}: ${checkout.out.length} characters of output`)
       is(installed.err, checkout.err, `jz ${args.join(' ')}: messages`)
     }
+    // the code kept from those runs, and what of it a later run may not take: a broken file, or one of another source as long
+    if (!zlib.crc32 || !module.getCompileCacheDir) return
+    const file = join(pkg, 'dist/cli.cjs')
+    const kept = () => { const at = readdirSync(env.NODE_COMPILE_CACHE, { recursive: true }).filter(f => basename(f).startsWith('jz-')); is(at.length, 1, 'one file of kept code'); return join(env.NODE_COMPILE_CACHE, at[0]) }
+    const code = readFileSync(kept()), wasm = run(ROOT, 'main.js', '-o', '-').out
+    for (const [name, broken] of [['cut short', code.subarray(0, code.length >> 1)], ['empty', Buffer.alloc(0)], ['with a byte changed', Buffer.from(code).fill(code[code.length >> 1] ^ 1, code.length >> 1, (code.length >> 1) + 1)]]) {
+      writeFileSync(kept(), broken)
+      const r = run(pkg, 'main.js', '-o', '-')
+      ok(r.status === 0 && r.out === wasm, `kept code ${name}: the same output`)
+      ok(readFileSync(kept()).length > code.length >> 1, `kept code ${name}: kept anew`)
+    }
+    writeFileSync(file, readFileSync(file, 'latin1').replace('No input file specified', 'NO INPUT FILE SPECIFIED'), 'latin1')
+    ok(run(pkg, '').err.startsWith('NO INPUT FILE'), 'another source of the same length runs as written')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
