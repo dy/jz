@@ -222,21 +222,18 @@ const rewriteFunc = (fn) => {
     if (!label(L)) return
     const written = new Set(), nested = new Set()
     for (let i = 2; i < L.length; i++) if (isArr(L[i])) writes(L[i], written, nested, L[i][0] === 'loop')
+    const stores = new Map()
+    const collect = (n) => { if (!isArr(n)) return; if (n[0] === 'local.set') { if (!stores.has(n[1])) stores.set(n[1], []); stores.get(n[1]).push(n) } for (let i = 1; i < n.length; i++) collect(n[i]) }
+    collect(L)
     for (const x of written) {
       if (types.get(x) !== 'i32' || nested.has(x)) continue
-      const plan = planFor(L, x, written)
+      const plan = planFor(L, x, written, stores.get(x) ?? [])
       if (plan) { apply(L, parent, x, plan); return }
     }
   }
 
   // The addresses of loop L one pointer beside x serves and the writes it follows, or null.
-  const planFor = (L, x, written) => {
-    let per = 0
-    for (let i = 2; i < L.length; i++) per += most(L[i], x, true)
-    if (per !== 1) return null
-    const stores = []
-    const collect = (n) => { if (!isArr(n)) return; if (n[0] === 'local.set' && n[1] === x) stores.push(n); for (let i = 1; i < n.length; i++) collect(n[i]) }
-    collect(L)
+  const planFor = (L, x, written, stores) => {
     const plans = []
     for (const w of stores) {
       if (stepBy(w[2], x) !== null) { plans.push({ w, step: true }); continue }
@@ -245,6 +242,14 @@ const rewriteFunc = (fn) => {
       else if (isArr(w[2]) && (w[2][0] === 'block' || w[2][0] === 'if') && resultOf(w[2])) return null
       else plans.push({ w })
     }
+    // the values x takes: a variable that only steps is strength reduction's, one that only
+    // jumps forms the address again at each jump
+    let steps = 0, jumps = 0
+    for (const p of plans) for (const v of p.ys ? p.ys.map(valueOf) : [p.w[2]]) { if (stepBy(v, x) !== null) steps++; else jumps++ }
+    if (!steps || !jumps) return null
+    let per = 0
+    for (let i = 2; i < L.length; i++) per += most(L[i], x, true)
+    if (per !== 1) return null
 
     // a forward walk: each i32 local the loop writes holds a form while its value is known
     const sites = []
@@ -359,12 +364,7 @@ const rewriteFunc = (fn) => {
     }
     let best = null
     for (const g of groups.values()) if (g.some(s => s.head) && (!best || g.length > best.length)) best = g
-    // the values x takes: a variable that only steps is strength reduction's, one that only
-    // jumps forms the address again at each jump
-    let steps = 0, jumps = 0
-    for (const p of plans) for (const v of p.ys ? p.ys.map(valueOf) : [p.w[2]]) { if (stepBy(v, x) !== null) steps++; else jumps++ }
-    if (!best || !steps || !jumps) return null
-    return { sites: best, plans }
+    return best && { sites: best, plans }
   }
 
   const apply = (L, parent, x, { sites, plans }) => {
