@@ -106,3 +106,27 @@ const elements = Object.entries({ constant: ['const v = a[k]', 'v'], changed: ['
 test(sampled('missing read: a typed element as a key, a count and an identity'), () => {
   population('missing element', elements, { configs: levels(0, 2, 'size', 'speed'), chunk: 6 })
 })
+
+// What keeps such an element keeps undefined where it is missing, whatever integer every other one of its writes is.
+const keepers = {
+  "a literal's field": ['', 'const box = { v: a[k], w: 1 }', 'box.v'],
+  "a kept object's field": ['const keep = []', 'const box = { v: 0, w: 1 }; keep.push(box); box.v = a[k]', 'box.v'],
+  "a class's field": ['class Held { constructor(v) { this.v = v } get() { return this.v } }', 'const p = new Held(a[k])', 'p.get()'],
+  'an element': ['', 'const l = []; l.push(a[k])', 'l[0]'],
+  "a module's name": ['let held = 0', 'held = a[k]', 'held'],
+  "a closure's write": ['', 'let v = 1; const h = () => { v = a[k] }; h()', 'v'],
+  'a result': ['const at = (a, k) => a[k]', '', 'at(a, k)'],
+}
+const askers = {
+  itself: x => `${x} === undefined ? 1 : 0`, type: x => `typeof ${x}`, text: x => `'' + ${x}`, number: x => `String(+${x})`, 'its number kept': x => `[+${x}][0] === undefined ? 1 : 0`,
+  floor: x => `[Math.floor(${x})][0] === undefined ? 1 : 0`, json: x => `JSON.stringify([${x}, { a: ${x} }])`, nullish: x => `${x} ?? 7`, 'an argument': x => `or7(${x})`, key: x => `t[${x}]`, 'a sum as key': x => `t[${x} + 1]`,
+  'a key of a map': x => `new Map([[undefined, 5], [2, 6]]).get(${x})`, 'a case': x => `(() => { switch (${x}) { case undefined: return 1; case 2: return 2; default: return 3 } })()`, 'a pattern': x => `(({ q = 3 }) => q)({ q: ${x} })`,
+  'a search': x => `[NaN, undefined, 2].indexOf(${x})`, 'a search from the end': x => `[2, undefined, null, 5].lastIndexOf(${x})`, 'a search of a NaN too': x => `[1, undefined].includes(${x}) ? 1 : 0`, 'an array of it': x => `new Array(${x}).length`,
+}
+const kept = Object.entries(keepers).flatMap(([keeper, [pre, decl, x]]) => Object.entries(askers).map(([asker, of]) => ({
+  name: `${keeper}, ${asker}`, args: [[1], [2], [4], [-1]],
+  src: `${pre}\nconst or7 = (x = 7) => x\nexport const f = (k) => { const a = new Uint16Array([3, 2, 0, 5]), t = new Float64Array(9); for (let i = 0; i < 9; i++) t[i] = i + 0.5; ${decl}; return ${of(x)} }`,
+})))
+test(sampled('missing read: what keeps a typed element'), () => {
+  population('kept element', kept, { configs: levels(0, 2, 'size', 'speed'), own: ['keep', 'Held', 'held', 'at', 'or7'], chunk: Object.keys(askers).length })
+})
