@@ -321,6 +321,7 @@ const TESTS = [
   'cond-vectorize',
   'vector-legality',
   'loop-forms',
+  'loop-heads',
   'vector-dependence',
   'boxed-counters-population',
   'rules-population',
