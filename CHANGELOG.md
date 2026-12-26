@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.0.6
+
+Each fault below was in 1.0.0 to 1.0.5 and gave a wrong answer without an error, but where an error is named.
+
+- Count every step of a loop's counter, its cursors and its bound, wherever the step stands (src/compile/plan/integral-loops.js `wordSteps`; src/type/loop-versioning.js `heldThroughCalls`; src/type/loop-versioning-nest.js; src/type/canonical-bounds.js; src/static.js): a loop over a typed array runs unchecked where a guard bounds its indexes, and the guard missed a step inside an expression or under a test, in a nested loop's head, test or step, in a later declarator of the head, past a `continue`, and one a call, a getter or a host function's callback makes. At the default level and `'speed'`, `while (i < n) s += i++ * 3 + i` gave 84 for 91 at n = 7, and `let i = 0, v = i++; while (i < n) { r++; i++ }` ran a round too many; at every level, `for (let i = 0, n = 4; i < n; i++) { a[i] = i; if (i === 2) n = m }` wrote past a Float64Array of eight at m = 40. test/loop-heads.js and test/loop-writes.js pin it.
+- Hold a recurrence's cell in a local only where nothing else reaches the cell (src/compile/loop-recurrence.js): at the default level and `'speed'`, `a[i] = a[i - 1] * 2 + 1; if (a[i] > 50) a[i] -= 50` read the cell before the second store, and so where the array is written under another name or by a getter, or the loop runs past the end of a typed array.
+- End a guard's range where something moves the index (src/compile/flow-types.js `heldRange`): at every level, `i >= 0 && i < 8 && next() ? a[i] : 0` read past the end of a typed array where `next()` moves the module's `i`.
+- Take a guard's range for a proof of an integer alone (src/compile/flow-types.js `integerWhere`): at `optimize: false`, `if (j >= 0 && j < 4) a[j]` of a plain array read ahead of its elements where j is 0.5, and `if (j < 0 || j >= 4) return` let NaN do so.
+- Test a key that is a sum as the sum (src/compile/emit/dispatch.js): at every level, `a[x + 1]` of a plain array was `undefined` where rounding makes the sum whole and x is a fraction (x = 2^-54).
+- Take a value a closure writes into a local for what it is (src/compile/plan/integral-loops.js `allWrites`): at the default level and `'speed'`, a fraction a kept closure wrote was cut to an integer in a loop's sum.
+- Read the text of what `parseInt` is given, in the radix asked (module/number.js): `parseInt(10, 2)` gave 10 for 2, and `parseInt([12])` NaN for 12.
+- Look a name up through the generator, getter or setter it stands in (src/prepare/lift-iife.js): `function* F(b) { yield (() => b + 1)() }` under a module's `b` of 100 gave 101 for 8.
+- Widen what an assignment answers as a read of the name does (src/ir/vars.js): `d = c = u[i]` of a Uint32Array gave `d` the number less 2^32 past 2^31.
+- Build a literal asked for its keys alone where building it runs code (module/object.js): `Object.keys({ ...o })` ran none of `o`'s getters.
+- Tell undefined from NaN in `Object.is(v, NaN)` (module/object.js) where `v` is what `find` missed: it answered true.
+- Search for undefined where the number searched for is missing (module/array.js `searchMatch`): `[1, undefined].includes(a[k])` was false, `indexOf` and `lastIndexOf` -1, and `new Array(a[k])` threw a RangeError, where `a[k]` is past the end of a typed array.
+- Take watr 5.13.10 (from 5.13.2): at `'size'`, a value read after a loop's exit held a later round's.
+
 ## 1.0.5
 
 - Pair each argument after a spread with the parameter its place in the whole list names (src/ast.js `placedArgs`; src/prepare/handlers.js; src/compile/emit/call-args.js `itemsOf`): the compiler took an argument written after a spread for the parameter at its own place in the written list, so a parameter was given the kind, the range or the constant of another argument. In 1.0.0 to 1.0.4 at every level, `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` gave 4 at x = 1 where Node gives 701, without an error; so did a class's constructor, `super(...)` and a static method, `f.call(null, ...xs, 3)`, a function that is a property of a function, a generator, a recursive call and a function with a rest parameter. A call with nothing after its spread, a builtin such as `Math.max(...xs, 3)` or `push(...xs, 3)`, a closure called in the function that makes it and an object's method answered right and still do. test/closures.js pins it.
