@@ -247,12 +247,6 @@
  "watr/~closure105$s1": {
   "typed_idx_tagged?": 1
  },
- "watr/normalize.s1": {
-  "dyn_has?": 1,
-  "ext_has?": 1,
-  "to_str?": 1,
-  "typed_idx?": 1
- },
  "watr/normalize.s2": {
   "dyn_get_expr_t_h?": 1
  },
@@ -286,10 +280,6 @@
   "dyn_get_any?": 4,
   "is_str_key?": 4,
   "typed_idx_tagged?": 4
- },
- "watr/~closure34$s2": {
-  "to_num?": 14,
-  "to_str?": 2
  },
  "watr/~closure35$s0": {
   "dyn_get_any?": 1,
@@ -418,6 +408,7 @@
   "dyn_get_any?": 2,
   "dyn_get_any_t_h?": 2,
   "to_num?": 2,
+  "to_str?": 1,
   "typed_get_idx?": 4,
   "typed_idx_tagged?": 2
  },
@@ -595,7 +586,7 @@
  "webaudio/taylor.s0$s7": {
   "to_num?": 1
  },
- "webaudio/dpss.s0$s10": {
+ "webaudio/dpss.s0$s11": {
   "to_num?": 1
  },
  "webaudio/dpss.s0$s13": {
