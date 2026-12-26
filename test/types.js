@@ -15,7 +15,7 @@ import { T } from '../src/ast.js'
 import { summarize, K, kind } from '../src/summary/index.js'
 import { hasAmbiguousBoolMerge, censusMaybeUndefinedKind, censusMaybeUndefined, censusShapedNode } from '../src/kind.js'
 import { PRESENCE, contractVal } from '../src/summary/index.js'
-import { cases, run, jz, compile, funcWat } from './util.js'
+import { cases, run, jz, compile, funcWat, oracle } from './util.js'
 
 const coerce = v => v === undefined ? UNDEF_NAN : v === null ? NULL_NAN : v
 
@@ -1504,6 +1504,63 @@ test('untyped receiver: a method named like a builtin on a receiver that may own
 // A value the host hands the module (an exported function's argument, what an
 // import returns, a callback's argument) may be a host object owning a method
 // of any name: the host calls it (method-dispatch hostReceiverFork).
+// Only the guard types the call's result, and what reads the whole expression has none: the Boolean is its atom.
+test('a builtin\'s Boolean under a guard, its name also a member of the program\'s', () => {
+  const rows = {
+    every: ['Array.isArray(n)', '[1, 2]', 'x => x > 0'], some: ['n instanceof Int32Array', 'new Int32Array(3).fill(2)', 'x => x === 2'],
+    includes: ['Array.isArray(n)', '[1, 2]', '2'], hasOwnProperty: ['Array.isArray(n)', '[1]', '0'], startsWith: ["typeof n === 'string'", "'cab'", "'c'"],
+    test: ['n instanceof RegExp', '/a/', "'cab'"], has: ['n instanceof Set', 'new Set([3])', '3'], delete: ['n instanceof Map', 'new Map([[1, 2]])', '1'],
+  }
+  for (const [name, [guard, recv, arg]] of Object.entries(rows)) for (const body of [`${guard} ? n.${name}(x) : 'no'`, `${guard} && n.${name}(x)`, `!(${guard}) || n.${name}(x)`]) {
+    const src = `const o = { ${name}: 1 }
+      const g = (n, x) => ${body}
+      export let f = () => { const r = g(${recv}, ${arg}); return [r === true, r, typeof r, [r].includes(true), g(1, 2), o.${name}].join() }`
+    for (const optimize of levels(0, 2)) is(jz(src, { optimize }).exports.f(), oracle(src).f(), body)
+  }
+})
+
+// A member some object of the program holds beyond its layout says nothing of a guarded array's:
+// its builtin's Boolean is one, and an array handed a method through a parameter of any kind runs it.
+test('a builtin\'s Boolean where a store names its method, and an array\'s own method stored through any receiver', () => {
+  const stores = [`const o = JSON.parse('{"a":1}'); o.some = 1`, `const o = l[k]; o.some = 1`, `const o = k ? { x: 1 } : { y: 1 }; o.hasOwnProperty = 1`]
+  const reads = ['(n, x) => Array.isArray(n) && n.some(x)', "(n, x) => Array.isArray(n) ? n.some(x) : 'no'", "(n, x) => { if (!Array.isArray(n)) return 'no'; return n.some(x) }",
+    '(n, x) => { let r = 0; if (Array.isArray(n)) r = n.some(x); return r }', '(n, x) => { const l = [0]; if (Array.isArray(n)) l[0] = n.some(x); return l[0] }', '(n, x) => Array.isArray(n) && (x(n) || n.some(x))',
+    "(n, x) => { const h = JSON.parse('{\"a\":1}'); return h.hasOwnProperty('a') && x(2) }", "(n, x) => ({ a: 1 }).hasOwnProperty('a')"]
+  for (const store of stores) for (const read of reads) {
+    const src = `const l = [{ x: 1 }, { y: 1 }]
+      const g = ${read}
+      export let f = (k, v) => { ${store}; const a = v ?? [1, 2], r = g(a, x => x === 2); return [r === true, r, typeof r, [r].includes(true)].join() }`
+    for (const optimize of levels(0, 2)) is(jz(src, { optimize }).exports.f(1, [1, 2]), oracle(src).f(1, [1, 2]), `${store} | ${read}`)
+  }
+  for (const [m, own, call] of [['some', '[1, 2]', 'b.some(x => x === 2)'], ['map', '[1, 2]', 'b.map(x => x)'], ['has', 'new Map()', 'b.has(3)']]) {
+    const src = `const put = (t, v) => { t.${m} = v }
+      export let f = (a) => { const l = [${own}, a]; put(l[a.length - 2], () => 5); const b = l[0]; return b instanceof Map || Array.isArray(b) ? ${call} : 0 }`
+    for (const optimize of levels(0, 2)) is(jz(src, { optimize }).exports.f([1, 2]), 5, `${m}, O${optimize}`)
+  }
+})
+
+// One array, Map or Set of the program holds a method of its own under the name: what the builtin does to
+// every other is counted all the same (the length `syms.length` reads was 0 past two pushes).
+test('a builtin under a name one receiver of its kind holds a method by', () => {
+  const rows = {
+    push: `const hs = []\nhs.push = (x) => x\nconst syms = []\nexport let f = () => { syms.push('a'); const n = syms.length; syms.push('b'); return [n, syms.length, syms.join(), hs.push(4)].join('|') }`,
+    set: `const hs = new Map()\nhs.set = (x) => x\nexport let f = () => { const a = [], m = new Map(); for (let i = 0; i < 9; i++) { a.push(i); m.set(i, a) } return [m.size, m.get(3).length, hs.set(4)].join('|') }`,
+    add: `const hs = new Set()\nhs.add = (x) => x\nexport let f = () => { const s = new Set(); for (let i = 0; i < 9; i++) s.add([i]); let t = 0; for (const x of s) t += x[0]; return [s.size, t, hs.add(4)].join('|') }`,
+    splice: `const hs = []\nhs.splice = (x) => x\nconst a = [1, 2]\nexport let f = () => { a.splice(1, 0, 'x', [5]); return [a.length, a.join(), a[2][0], hs.splice(4)].join('|') }`,
+    unshift: `const hs = []\nhs.unshift = (x) => x\nconst a = [1, 2]\nexport let f = () => { a.unshift('x', [5]); return [a.length, a.join(), a[1][0], hs.unshift(4)].join('|') }`,
+    fill: `const hs = []\nhs.fill = (x) => x\nconst a = new Array(3)\nexport let f = () => { a.fill('x'); return [a.length, a.join(), a[1] + 1, hs.fill(4)].join('|') }`,
+    sort: `const hs = []\nhs.sort = (x) => x\nconst a = [[3, 'c'], [1, 'a']]\nexport let f = () => { a.sort((x, y) => x[0] - y[0]); return [a.length, a.join(), a[0][1], hs.sort(4)].join('|') }`,
+    map: `const hs = []\nhs.map = (x) => x\nconst a = [3, 4]\nexport let f = () => { const b = a.map(x => [x]); return [b.length, b[1][0], hs.map(4)].join('|') }`,
+    filter: `const hs = []\nhs.filter = (x) => x\nconst a = [3, 4]\nexport let f = () => { const b = a.filter(x => x > 3); b.push('q'); return [b.length, b[1] + 1, hs.filter(4)].join('|') }`,
+    forEach: `const hs = []\nhs.forEach = (x) => x\nconst a = [3, 4]\nexport let f = () => { let t = 'q'; a.forEach(x => { t = x }); return [t + 1, hs.forEach(4)].join('|') }`,
+    tset: `const hs = new Uint8Array(2)\nhs.set = (x) => x\nconst a = new Uint8Array(4)\nexport let f = () => { a.set([7, 8], 1); return [a.join(), hs.set(4)].join('|') }`,
+    pop: `const hs = []\nhs.pop = () => 1\nconst a = [3, 4]\nexport let f = () => { const x = a.pop(); return [a.length, x, a.pop(), a.pop(), hs.pop()].join('|') }`,
+    del: `const hs = new Map()\nhs.delete = () => 1\nconst a = new Map([[3, 4]])\nexport let f = () => { const x = a.delete(3); return [a.size, x, a.get(3), hs.delete()].join('|') }`,
+    clos: `const hs = []\nhs.push = (x) => x\nconst fns = []\nconst g = (h) => { fns.push(h) }\nexport let f = () => { g(x => x + 'a'); g(x => x * 2); return [fns.length, fns[0](1), fns[1](4), hs.push(2)].join('|') }`,
+  }
+  for (const [name, src] of Object.entries(rows)) for (const optimize of levels(0, 2)) is(String(jz(src, { optimize }).exports.f()), String(oracle(src).f()), `${name}, O${optimize}`)
+})
+
 test('untyped receiver: a host object\'s method named like a builtin is its own', () => {
   if (onWasi()) return  // wasi: host objects
   const host = { charCodeAt: (i) => i + 6, includes: () => 'yes', toUpperCase: () => 5, slice: () => 42, indexOf: (o) => o.k + 1, lastIndexOf: () => '3', split: () => 'xy' }

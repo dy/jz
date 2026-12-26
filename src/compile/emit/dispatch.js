@@ -1721,6 +1721,14 @@ export function emitIdentitySafe(node) {
   if (!Array.isArray(node) || !hasAmbiguousBoolMerge(node)) return emit(node)
   return emitIdentitySafeArms(node)
 }
+/** An arm's value by `emitter`, under what the guard ahead of it proves (`refs`). A Boolean that
+ *  alone types (`isArray(x) && x.includes(y)` where an object of the program holds an `includes` of
+ *  its own) is its atom: the join and its reader type the arm without the guard, a value of any kind. */
+export function armUnder(refs, arm, emitter = emit) {
+  let bool = false
+  const ir = withRefinements(refs, arm, () => { const v = emitter(arm); bool = refs?.size > 0 && valTypeOf(arm) === VAL.BOOL; return v })
+  return bool && valTypeOf(arm) !== VAL.BOOL ? boolBoxIR(ir) : ir
+}
 // An arm of an identity-safe join as the join carries it: a Boolean as its atom
 // box, any other value as its f64.
 const joinArm = (arm, v) => resolveValType(arm, valTypeOf, lookupValType) === VAL.BOOL ? boolBoxIR(v) : asF64(numberCarrierIR(arm, v))
@@ -1737,8 +1745,8 @@ export function emitIdentitySafeArms(node) {
     const cond = ca
     const thenRefs = extractRefinements(a, new Map(), true)
     const elseRefs = extractRefinements(a, new Map(), false)
-    const fb = joinArm(b, withRefinements(thenRefs, b, () => emitIdentitySafe(b)))
-    const fc = joinArm(c, withRefinements(elseRefs, c, () => emitIdentitySafe(c)))
+    const fb = joinArm(b, armUnder(thenRefs, b, emitIdentitySafe))
+    const fc = joinArm(c, armUnder(elseRefs, c, emitIdentitySafe))
     const ib = ['i64.reinterpret_f64', fb], ic = ['i64.reinterpret_f64', fc]
     const bits = selectOK(cond, fb, fc)
       ? ['select', ib, ic, cond]
@@ -1751,7 +1759,7 @@ export function emitIdentitySafeArms(node) {
     const refs = extractRefinements(a, new Map(), op === '&&')
     const vtA = resolveValType(a, valTypeOf, lookupValType)
     const vtB = resolveValType(b, valTypeOf, lookupValType)
-    const fb0 = withRefinements(refs, b, () => emitIdentitySafe(b))
+    const fb0 = armUnder(refs, b, emitIdentitySafe)
     const fb = vtB === VAL.BOOL ? boolBoxIR(fb0) : asF64(numberCarrierIR(b, fb0))
     if (vtA === VAL.BOOL) {
       // A Boolean left operand is its own condition: one raw i32 test, the

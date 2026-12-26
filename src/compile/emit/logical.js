@@ -13,10 +13,10 @@ import { valTypeOf } from '../../kind.js'
 import { VAL, lookupValType } from '../../reps.js'
 import { NUMBER } from '../../summary/kind.js'
 import { intLiteralValue } from '../../static.js'
-import { extractRefinements, withRefinements } from '../flow-types.js'
+import { extractRefinements } from '../flow-types.js'
 import { REP_EDGE_BOX, REP_EDGE_REJECT, representationJoinArmAction } from '../representation-plan.js'
 import { tagFnArrayDispatch } from './call.js'
-import { emit, foldsDrop, markDropped, toBool, truthOf } from './dispatch.js'
+import { armUnder, emit, foldsDrop, markDropped, toBool, truthOf } from './dispatch.js'
 import { emitTagSet } from './comparisons.js'
 import { methodRead } from './method-presence.js'
 import { REF_EQ_KINDS, boolEagerBody, eagerSelectOK, i32JoinRep, isCanonicalBoolExpr, isCmp, isNumArm, selectOK } from './shared.js'
@@ -41,7 +41,7 @@ const settled = (self, side, ir) => {
   return whole === VAL.BOOL ? ir : whole === VAL.NUMBER ? numericBoolArm(ir) : boolBoxIR(ir)
 }
 // the right side of a settled left one, under what the left proves
-const rightOf = (self, a, b, sense) => settled(self, b, withRefinements(extractRefinements(a, new Map(), sense), b, () => emit(b)))
+const rightOf = (self, a, b, sense) => settled(self, b, armUnder(extractRefinements(a, new Map(), sense), b))
 
 // One arm of a plan-materialized join, a tagged carrier: the plan's action
 // normalized its BigInt member; a boolean arm still carries its atom, the
@@ -218,8 +218,8 @@ export const logicalOps = {
     // Flow-sensitive refinement: each arm sees narrowing consistent with `a` being truthy / falsy.
     const thenRefs = extractRefinements(a, new Map(), true)
     const elseRefs = extractRefinements(a, new Map(), false)
-    const vb = withRefinements(thenRefs, b, () => emit(b))
-    const vc = withRefinements(elseRefs, c, () => emit(c))
+    const vb = armUnder(thenRefs, b)
+    const vc = armUnder(elseRefs, c)
     const repB = representationJoinArmAction(ctx, self, b)
     const repC = representationJoinArmAction(ctx, self, c)
     if (repB !== REP_EDGE_REJECT && repC !== REP_EDGE_REJECT) {
@@ -367,7 +367,7 @@ export const logicalOps = {
       const t0 = temp()
       const teed0 = typed(['local.tee', `$${t0}`, asF64(va0)], 'f64')
       const rightRefs0 = extractRefinements(a, new Map(), true)
-      const vb0 = withRefinements(rightRefs0, b, () => emit(b))
+      const vb0 = armUnder(rightRefs0, b)
       const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
       const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
       return typed(['f64.reinterpret_i64',
@@ -389,7 +389,7 @@ export const logicalOps = {
     // `x.slice && x.slice(1)`: a builtin's method, where the receiver has it, is there and never the value; else what the member holds is both.
     const held = temp(), there = methodRead(a, () => ['i32.const', 1], v => truthOf(a, typed(['local.tee', `$${held}`, v], 'f64')))
     if (there) return typed(['if', ['result', 'f64'], there,
-      ['then', taggedArm(b, withRefinements(extractRefinements(a, new Map(), true), b, () => emit(b)))], ['else', ['local.get', `$${held}`]]], 'f64')
+      ['then', taggedArm(b, armUnder(extractRefinements(a, new Map(), true), b))], ['else', ['local.get', `$${held}`]]], 'f64')
     const va = emit(a)
     // Constant-folded literal: b runs only when a was truthy.
     if (isLit(va)) {
@@ -414,7 +414,7 @@ export const logicalOps = {
       typeof a[2][1] === 'string' && ctx.scope.dynFnTableCandidates?.has(a[2][1]) &&
       Array.isArray(b) && b[0] === '()' && b[1] === a[1] ? a[2][1] : null
     const emitRight = () => {
-      const vr = withRefinements(rightRefs, b, () => emit(b))
+      const vr = armUnder(rightRefs, b)
       return dvArrName ? tagFnArrayDispatch(vr, dvArrName) : vr
     }
     // Mixed BOOL/non-NUMBER sides: the merge kills the static type (VT['&&']
@@ -502,7 +502,7 @@ export const logicalOps = {
       const t0 = temp()
       const teed0 = typed(['local.tee', `$${t0}`, asF64(va0)], 'f64')
       const rightRefs0 = extractRefinements(a, new Map(), false)
-      const vb0 = withRefinements(rightRefs0, b, () => emit(b))
+      const vb0 = armUnder(rightRefs0, b)
       const faBoxed = taggedArm(a, applyBigintRepresentationAction(typed(['local.get', `$${t0}`], 'f64'), a, repA0))
       const fb0 = taggedArm(b, applyBigintRepresentationAction(vb0, b, repB0))
       return typed(['f64.reinterpret_i64',
@@ -528,7 +528,7 @@ export const logicalOps = {
     // a is falsy in the right-arm — `x == null || ...` proves x is null/undefined in b;
     // De Morgan'd via the sense=false branch of extractRefinements (mirrors the ?: else-arm).
     const rightRefs = extractRefinements(a, new Map(), false)
-    const emitRight = () => withRefinements(rightRefs, b, () => emit(b))
+    const emitRight = () => armUnder(rightRefs, b)
     // Mixed BOOL/non-NUMBER sides — see `&&`: a surfacing bool carries its atom box.
     {
       const vtA = resolveValType(a, valTypeOf, lookupValType)

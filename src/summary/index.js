@@ -3084,7 +3084,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
    *  slot a builtin copies into a target (`Object.assign`). `lit`: the literal key a stored string is. */
   const storeThrough = (recv, prop, v, lit) => {
     const t = tagOf(recv)
-    markBuiltinOwn(t, prop)
+    markBuiltinOwn(recv, prop, v)
     if (hasTag(recv, K.TYPED)) raise(elems, typedPropsCellOf(recv), v)
     if (t === K.OBJECT && paramOf(recv) !== UNKNOWN) for (const sid of shapesOf(paramOf(recv))) storeMember(sid, prop, v, lit)
     else if (dictOrObject(recv)) {
@@ -3467,8 +3467,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   const OBJECT_PROTO_TESTS = new Set(['hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf'])
   const builtinReceiverTag = t => t === K.ARRAY || t === K.TYPED ||
     t === K.MAP || t === K.SET || t === K.REGEX || t === K.CLOSURE
-  const markBuiltinOwn = (t, prop) => {
-    if (builtinReceiverTag(t)) builtinOwnProps.set(prop, (builtinOwnProps.get(prop) ?? 0) | bitOf(t))
+  // A receiver of several kinds, or of none known, may be each of them it names; it is asked of a
+  // function alone: what is no function takes no call (`node.at = 3` on any node of a tree would
+  // have every `xs.at(i)` of the program look for a member).
+  const BUILTIN_TAGS = bitOf(K.ARRAY) | bitOf(K.TYPED) | bitOf(K.MAP) | bitOf(K.SET) | bitOf(K.REGEX) | bitOf(K.CLOSURE)
+  const markBuiltinOwn = (recv, prop, v) => {
+    const t = tagOf(recv), old = builtinOwnProps.get(prop) ?? 0
+    const now = old | (builtinReceiverTag(t) ? bitOf(t) : hasTag(v, K.CLOSURE) ? recv & BUILTIN_TAGS : 0)
+    if (now !== old) { builtinOwnProps.set(prop, now); changed = true }
   }
   const builtinReceiverMayHaveOwn = (t, prop) =>
     builtinReceiverTag(t) && ((builtinOwnProps.get(prop) ?? 0) & bitOf(t)) !== 0
@@ -3774,7 +3780,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     if (hasTag(recv, K.TYPED) && tagOf(core(typedMember(name))) !== K.NONE) r = merge(r, method(kind(K.TYPED), name, base, n, node))
     return r
   }
-  const method = (recv, name, base, n, node = null) => {
+  const method = (recv, name, base, n, node = null, builtin = false) => {
     const t = tagOf(recv)
     if (name === 'hasOwnProperty' || name === 'propertyIsEnumerable') seeKeys(recv)
     // `f.m(…)` on a function `f` whose property `m` prepare lifted to the
@@ -3867,13 +3873,15 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     }
     // A proven builtin receiver still permits an own data property to shadow
     // its prototype method. The packed summary does not retain per-instance
-    // sidecar values, so decline to ANY rather than assert the builtin result.
-    if (builtinReceiverMayHaveOwn(t, name)) {
+    // sidecar values, so decline to ANY rather than assert the builtin result;
+    // the receivers without one take what the builtin does (`xs.push(v)`, `m.set(k, v)`).
+    if (!builtin && builtinReceiverMayHaveOwn(t, name)) {
       // The own closure the summary holds runs (its body is reached, its
       // parameters bound); the result stays unknown.
       const own = t === K.ARRAY && paramOf(recv) !== UNKNOWN ? propOf(recv, name) : t === K.CLOSURE && closureOwn(recv) ? core(closureRead(recv, name)) : K.NONE
       if (knownClosure(own)) callClosure(paramOf(own), base, n, node, recv)
       escapeArgs(base, n)
+      method(recv, name, base, n, node, true)
       return ANY
     }
     // A builtin carries no `@@iterator` or `next` member: `E[Symbol.iterator]()`

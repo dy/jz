@@ -44,6 +44,8 @@ const builtinResult = (method, kind, value) => {
   value = materializeDeferredBigint(value)
   return methodValType(method, null, kind, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
 }
+// The same of a call that runs the builtin alone, a raw Boolean where its kind says Boolean.
+const builtinAlone = ({ obj, method, vt }, value) => methodValType(method, obj, vt, ctx) == null && methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : value
 
 // Map/Set methods whose generic (`.${method}`) emitter assumes a collection
 // receiver and dereferences a key/value argument. Every one needs ≥1 argument
@@ -415,7 +417,7 @@ function trySidecarToPrimitive(c) {
       const onFallback = (o) => asF64(vt ? callMethod(o, builtin) : orHosts(c, o, dateAuxFallback(o, method, callMethod, callMethod(o, builtin))))
       return sidecarOverride(emit(obj), method,
         (p, o) => ctx.closure.call(typed(['local.get', `$${p}`], 'f64'), [], false, false, typed(['local.get', `$${o}`], 'f64')),  // CALL the override
-        onFallback)                                                          // else the builtin method
+        onFallback, vt)                                                      // else the builtin method
     }
   }
 }
@@ -423,17 +425,18 @@ function trySidecarToPrimitive(c) {
 // 7. Known type → static dispatch. Sidecar-bearing builtins can still have an
 // own callable property with the same name; when the summary observed such a
 // write, probe it before falling back to the prototype emitter.
-function tryStaticDispatch({ obj, method, parsed, vt, callMethod }) {
+function tryStaticDispatch(c) {
+  const { obj, method, parsed, vt, callMethod } = c
   const emitter = vt && builtinMethod(method, vt)
   if (!emitter) return
   const mayShadow = vt !== VAL.STRING && usesDynProps(vt) &&
     ctx.summary?.memberMayBeOwnOn(method, vt) && ctx.closure.call && ctx.core.emit.str
-  if (!mayShadow) return callMethod(obj, emitter)
+  if (!mayShadow) return builtinAlone(c, callMethod(obj, emitter))
 
   includeModule('collection')
   const callOverride = (prop, receiver) => ownMethodCall(typed(['local.get', `$${prop}`], 'f64'),
     parsed, false, typed(['local.get', `$${receiver}`], 'f64'))
-  return sidecarOverride(emit(obj), method, callOverride, receiver => builtinResult(method, vt, callMethod(receiver, emitter)))
+  return sidecarOverride(emit(obj), method, callOverride, receiver => builtinResult(method, vt, callMethod(receiver, emitter)), vt)
 }
 
 // Block-bodied callbacks require closures in every arm of a fork. Lower each
@@ -839,7 +842,7 @@ function tryGenericEmitter(c) {
           return methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
         })
     }
-    return callFlat(obj)
+    return builtinAlone(c, callFlat(obj))
   }
 }
 

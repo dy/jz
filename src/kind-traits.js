@@ -226,11 +226,12 @@ function builtinMethodValType(method, obj, objType, ctx) {
   // A builtin-looking name is not a result-kind proof when this receiver
   // family can carry an own method with that name. Passing a null `obj` asks
   // specifically for the prototype builtin's contract (used by a fallback
-  // arm after an explicit sidecar probe).
+  // arm after an explicit sidecar probe). Each family is asked what the emission
+  // asks of it (compile/emit/method-dispatch.js tryGenericEmitter): one that ran the
+  // builtin beside a kind that says unknown left its Boolean a raw 0 or 1.
   const ownSlot = obj != null && ctx?.summary?.at(ctx.func.current).shapesOfExpr(obj)?.some(sid =>
     ctx.schema.list[sid]?.some(p => p === method || p === method + ACCESSOR_GET))
-  if (obj != null && (ownSlot || ctx?.summary?.memberMayBeOwn(method) ||
-      ctx?.summary?.memberMayBeOwnOn(method, objType)) &&
+  if (obj != null && (ownSlot || (objType === VAL.OBJECT || objType === VAL.HASH ? ctx?.summary?.memberMayBeOwn(method) : ctx?.summary?.memberMayBeOwnOn(method, objType))) &&
       (objType === VAL.ARRAY || objType === VAL.TYPED || objType === VAL.MAP ||
        objType === VAL.SET || objType === VAL.REGEX || objType === VAL.CLOSURE ||
        objType === VAL.OBJECT || objType === VAL.HASH)) return null

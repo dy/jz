@@ -25,8 +25,10 @@ const STRING_TAG_HEX = i64Hex(BigInt(PTR.STRING) << BigInt(LAYOUT.TAG_SHIFT))
  *  table (`__dyn_get_expr_t` reads the same word), so a plain array reaches
  *  the builtin without a lookup: a `push` through a receiver of no known kind
  *  paid a key hash and a probe per element. The rest look the key up prehashed,
- *  and a layout that holds the key is a slot load (optimize/devirt.js). */
-export function sidecarOverride(objIR, name, onOverride, onFallback) {
+ *  and a layout that holds the key is a slot load (optimize/devirt.js).
+ *  A receiver of the known kind `vt` is asked only what its kind leaves open:
+ *  the zero word of an array, nothing of the others. */
+export function sidecarOverride(objIR, name, onOverride, onFallback, vt = null) {
   const o = temp('vo'), p = temp('vp')
   const box = () => typed(['local.get', `$${o}`], 'f64')
   const bits = () => ['i64.reinterpret_f64', ['local.get', `$${o}`]]
@@ -41,7 +43,7 @@ export function sidecarOverride(objIR, name, onOverride, onFallback) {
       ['i32.const', strHashLiteral(name)]]
     if ((ctx.transform.optFlags & OPTF.devirtDynProps) && !ctx.func._schemaSpecSlow) call.dvProp = name
     const base = tempI32('vb')
-    probe = ['if', ['result', 'f64'],
+    probe = vt && vt !== VAL.ARRAY ? ['f64.reinterpret_i64', call] : ['if', ['result', 'f64'],
       ['if', ['result', 'i32'], boxedPtrTypeEq(box(), PTR.ARRAY),
         ['then', ['local.set', `$${base}`, ptrOffsetIR(box(), VAL.ARRAY)],
           ['if', ['result', 'i32'], ['i32.ge_u', ['local.get', `$${base}`], ['i32.const', 16]],
@@ -56,7 +58,7 @@ export function sidecarOverride(objIR, name, onOverride, onFallback) {
   }
   return block64(
     ['local.set', `$${o}`, asF64(objIR)],
-    ['local.set', `$${p}`, ['if', ['result', 'f64'],
+    ['local.set', `$${p}`, vt ? probe : ['if', ['result', 'f64'],
       ['i32.and', ['f64.ne', box(), box()],
         ['i64.ne', ['i64.and', bits(), ['i64.const', TAG_MASK_HEX]], ['i64.const', STRING_TAG_HEX]]],
       ['then', probe],
