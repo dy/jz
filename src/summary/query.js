@@ -4,7 +4,7 @@
  * call.
  */
 import { ACCESSOR_GET, ACCESSOR_SET, COMPOUND_OPS, EXACT_MATH, CLASS_T, STATIC_BASE, isBrand, schemaKey, isArrayIndexKey, spreadExclusions } from '../ast.js'
-import { encodeTypedElemAux, ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
+import { ctorFromElemAux, intElemSpan, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG } from '../../layout.js'
 import { ATOMICS_VALUE_OPS, builtinCalleeVal, methodValType } from '../kind-traits.js'
 import { VAL } from '../reps.js'
 import { isStartLoop } from '../function.js'
@@ -16,8 +16,8 @@ import { ITER_RECORD_KEYS } from '../std/iter-helpers.js'
 
 import {
   K, kind, tagOf, paramOf, isNullable, hasTag, join, valOf, valBesidePresence, kindOfVal, core, UNKNOWN,
-  ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind,
-  TYPED_CTOR, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, primitiveLacks, ABSENT, canonicalNumeric, keyKind } from './kind.js'
+  ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, orAbsent, plus, arith, typedStore, typedAux, typedCtorsOf, typedElemKind, typedMethodKind, logicalMask, selectKind, lengthTop,
+  typedMade, isCount, ARRAY_METHODS, FUNCTION_MEMBERS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS, bitOf, TAGS, NULL_BITS, outsideKind, emptySpreadKind, primArray, primitiveLacks, ABSENT, canonicalNumeric, keyKind } from './kind.js'
 const NO_LITERALS = new Set()
 // Names every object has from its prototype: a read of one is never undefined.
 const INHERITED = new Set(['constructor', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf',
@@ -36,8 +36,8 @@ export const viewThrough = (view, orig, number = null) => ({
 })
 
 export function summaryQueries(facts, internal = false) {
-  const { kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, joinedCalls,
-    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
+  const { kinds, incoming, internalIncoming, fields, slotLits, results, receivers, closures, closuresByBody, declared, parent, nameKeys, forwards, siteResults, madeAt,
+    scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, builtLens, lengthsRead, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, unions, shapeUnions,
     schemas, layouts, sitesByLayout, foldedLayouts, objectKinds, methods, sidByKey, funcNames, imports, numeric, strung, computed, asked, elemsOf, dynamicProps, builtinOwnProps, typedReadPresent: solverTypedReadPresent, typedLengths, scalarValues, scalarFields, typedProps, typedPropsByAux, openSchemas, indexedSchemas,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, escaped, iterSites, reached, defaultRuns, boolKeys, storeBits, paramKeys, fnAssigned, mixed, exitJoins, hulls, indexBounds, strayProps, propArrays, mapKeys, heldKeys, absentStored, recast } = facts
   // The solver owns union-find compression; querying a root never writes it.
@@ -257,10 +257,10 @@ export function summaryQueries(facts, internal = false) {
   ])
   const literalKind = v => v == null ? NULLISH : typeof v === 'number' ? NUMBER : typeof v === 'string' ? STRING : typeof v === 'boolean' ? BOOL : typeof v === 'bigint' ? BIGINT : ANY
   const args = a => a == null ? [] : Array.isArray(a) && a[0] === ',' ? a.slice(1) : [a]
-  const builtinResult = name => {
+  const builtinResult = (name, count) => {
     if (name.startsWith('new.')) {
-      const m = TYPED_CTOR.exec(name)
-      if (m) { const aux = encodeTypedElemAux(m[1], !!m[2]); return kind(K.TYPED, aux == null ? UNKNOWN : aux) }
+      const made = typedMade(name, count)
+      if (made !== null) return made
       if (name === 'new.RegExp') return kind(K.REGEX)
       if (name === 'new.ArrayBuffer' || name === 'new.SharedArrayBuffer') return kind(K.BUFFER)
     }
@@ -441,17 +441,16 @@ export function summaryQueries(facts, internal = false) {
       if (op === 'nan') return NUMBER   // the solver's rule (summary/index.js): NaN's own literal
       if (op === 'bigint') return BIGINT
       if (op === '//') return kind(K.REGEX)
+      // What the walk found the node to make (index.js `madeAt`): a call's array, Map or Set (`xs.slice(1)`, `new Map`,
+      // `Object.keys(o)`), the object of a literal with a spread. An array literal's construction owns its cell
+      // (the solver's cellOf).
+      if ((op === '()' || op === '{}') && madeAt.has(n)) return canon(madeAt.get(n))
+      if (op === '[') { const c = cells.get(n); return c === undefined || c >= UNKNOWN ? kind(K.ARRAY) : canon(kind(K.ARRAY, c)) }
       if (op === '{}' && n.length === 2 && n[1]?.[0] === '...' && !spreadExclusions(n[1])) {
         const source = spreadSourceKind(n[1][1], n[1]), t = tagOf(source)
         if (t === K.NONE) return K.NONE
         if (clones(source)) return source
       }
-      // A construction site owns its cell (the solver's cellOf): an array literal, a `new Map`, an
-      // array constructor, `JSON.parse`, and the array methods that build a fresh array.
-      // A method call on a receiver of several kinds (index.js `joinedCalls`):
-      // a cell at the node is one kind's construction, the value the solver's join.
-      if (op === '()' && cells.has(n) && joinedCalls.has(n)) return canon(joinedCalls.get(n))
-      if (op === '[' || (op === '()' || op === '{}') && cells.has(n)) { const c = cells.get(n), t = op === '{}' ? K.HASH : n[1] === 'new.Map' ? K.MAP : n[1] === 'new.Set' ? K.SET : K.ARRAY; return c === undefined || c >= UNKNOWN ? kind(t) : canon(kind(t, c)) }
       if (op === '{}' && objectKinds.has(n)) return objectKinds.get(n)
       if (op === '()' && n[1] === 'JSON.parse' && jsonKinds.has(n)) return canon(jsonKinds.get(n))
       if (op === '=>') { const id = closures.get(n) ?? closuresByBody.get(n[2]); return id === undefined || id >= UNKNOWN ? kind(K.CLOSURE) : kind(K.CLOSURE, id) }
@@ -485,7 +484,8 @@ export function summaryQueries(facts, internal = false) {
         return t === K.HASH ? orAbsent(elemOf(r)) : t === K.ARRAY ? orAbsent(entryOf(r, kindOfExpr(n[2]))) : t === K.STRING ? orAbsent(STRING) : ANY
       }
       if (op === '()' && typeof n[1] === 'string') {
-        if (n[1].startsWith('new.') && TYPED_CTOR.test(n[1])) return builtinResult(n[1])
+        const made = n[1].startsWith('new.') ? typedMade(n[1], args(n[2]).length) : null
+        if (made !== null) return made
         const key = keyOf(n[1])
         if (key === null && funcNames.has(n[1])) return siteResults.get(n) ?? (results.has(n[1]) ? resultOfId(n[1]) : ANY)
         const k = key === null ? undefined : kinds[key]
@@ -509,7 +509,7 @@ export function summaryQueries(facts, internal = false) {
           const src = kindOfExpr(args(n[2])[0]), t = tagOf(src)
           return t === K.MAP ? n[1] === '__coll_key' ? keysOf(src) : elemOf(src) : t === K.SET ? elemOf(src) : t === K.NONE ? K.NONE : ANY
         }
-        return imports.has(n[1]) ? kindOfVal(imports.get(n[1])) : builtinResult(n[1])
+        return imports.has(n[1]) ? kindOfVal(imports.get(n[1])) : builtinResult(n[1], args(n[2]).length)
       }
       if (op === '()' && Array.isArray(n[1]) && n[1][0] === '.' && typeof n[1][2] === 'string') {
         const r = kindOfExpr(n[1][1])
@@ -886,6 +886,9 @@ export function summaryQueries(facts, internal = false) {
       // The same with the module's arrays, for the code of this scope: the module's functions meet one
       // built, where none runs ahead of its last push (index.js steadyAt); its own statements meet it as it grows.
       steadyLenOf: e => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init && starting ? null : st.len },
+      // The same for a store at the target `node`: an array a loop fills is as long as that once the loop has run, so a store
+      // in it is inside the length where the walk found this very one there (`steadyStores`), never one the walk did not meet.
+      storeLenOf: (e, node) => { const st = builtOf(kindOfExpr(e)); return st === undefined || st.init && starting || st.fills && !steadyStores.has(node) ? null : st.len },
       // The finite interval each parameter of a function receives over every
       // call the walk binds (index.js `argRanges`), null per position a call
       // leaves unbounded; null for a function the host or a dispatcher may call.
@@ -1035,6 +1038,9 @@ export function summaryQueries(facts, internal = false) {
       valOfExpr: e => valOf(kindOfExpr(e)),
       arrayNumericPropertiesAbsent: e => { const k = core(kindOfExpr(e)); return tagOf(k) === K.ARRAY && paramOf(k) !== UNKNOWN && numericPropsOf(k) === K.NONE },
       mayBeNullishExpr: e => { const k = kindOfExpr(e); return hasTag(k, K.NULLISH) || hasTag(k, K.ABSENT) },
+      // The most `n`, a read `x.length`, answers where it stands (kind.js lengthTop), or null: by what x holds, or held at
+      // that read (index.js lengthsRead).
+      lengthTop: n => lengthTop(kindOfExpr(n[1])) ?? (lengthsRead.has(n) ? lengthTop(lengthsRead.get(n)) : null),
       // Whether the slot `obj.prop` reads may hold a nullish a store put there, in a shape of
       // the receiver that holds the field (a shape without it is not read through the slot);
       // null where the receiver names no shape holding it.
@@ -1111,6 +1117,17 @@ export function summaryQueries(facts, internal = false) {
     // identity is its name (`v => …`): the closure's scope, not a function's.
     at: x => view(scopeOfParams.has(x) ? scopeOfParams.get(x) : typeof x === 'string' || typeof x === 'number' ? x
       : scopeOfSig.get(x) ?? scopeOfBody.get(x) ?? closuresByBody.get(x) ?? (x?.scope != null ? scopeOfParams.get(x.scope) : undefined) ?? ''),
+    // Code `to` copied from `from` node for node, run where `from` stood, each name it replaced a value the name takes there (a
+    // loop's body the emitter copies out, its counter a literal): what the walk found of an element read or stored holds of its copy.
+    copied: (from, to) => {
+      const walk = (a, b) => {
+        if (a === b || !Array.isArray(a) || !Array.isArray(b)) return
+        if (lengthsRead.has(a)) lengthsRead.set(b, lengthsRead.get(a))
+        if (a[0] === '[]') for (const found of [presentReads, builtReads, presentStores, steadyStores, facts.fillStores]) if (found.has(a)) found.add(b)
+        for (let i = 1; i < a.length; i++) walk(a[i], b[i])
+      }
+      walk(from, to)
+    },
     resultContract,
     valOfKind: valOf,
     valBesidePresence,

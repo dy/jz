@@ -771,13 +771,15 @@ export function boolCarrier(name, node, ir) {
 export const bindingStore = (name, node) => boolCarrier(name, node, applyBindingWriteAction(
   boolTagged(name) && hasAmbiguousBoolMerge(node) ? emitIdentitySafe(node) : emit(node), node, name, representationBindingWriteAction(ctx, name, node)))
 
-/** Emit let/const initializations as typed local.set instructions. */
-// A typed element the emitter loaded bare (its index proven inside the array),
-// widened to f64 where the element is narrower. A checked read carries its own tag.
-const presentElement = v => Array.isArray(v) && !v.checkedNumRead && (
+// An element read `node` the emitter loaded bare as `v` (its index proven inside the array), widened to f64 where
+// the element is narrower: present where the array holds no missing value, as a typed array never does. A checked
+// read carries its own tag; a slot's load or a cell's is what was stored there, missing or not.
+const presentElement = (node, v) => Array.isArray(node) && node[0] === '[]' && node.length === 3 &&
+  Array.isArray(v) && !v.checkedNumRead && (
   v[0] === 'f64.load' ||
   ((v[0] === 'f64.promote_f32' || v[0] === 'f64.convert_i32_s' || v[0] === 'f64.convert_i32_u') &&
-    Array.isArray(v[1]) && typeof v[1][0] === 'string' && /^(?:f32|i32)\.load/.test(v[1][0])))
+    Array.isArray(v[1]) && typeof v[1][0] === 'string' && /^(?:f32|i32)\.load/.test(v[1][0]))) &&
+  (valTypeOf(node[1]) === VAL.TYPED || ctx.summary?.at(ctx.func.current)?.arrayDenseOfExpr(node[1]) === true)
 
 /**
  * A pattern's temp bound to a multi-value call and read by position
@@ -1190,7 +1192,7 @@ export function emitDecl(...inits) {
     // elements may be null or undefined themselves (`[undefined]` beside
     // `[{ b0 }]`) holds whatever the element holds.
     if (localType === 'f64' && !ctx.func.boxed?.has(name) &&
-        (presentElement(val) || val.presentRead === true || val.ptrKind != null || val.srcPtrKind != null) && mayBeUndefined(name) &&
+        (presentElement(init, val) || val.presentRead === true || val.ptrKind != null || val.srcPtrKind != null) && mayBeUndefined(name) &&
         !hasTag(ctx.summary?.at(ctx.func.current)?.kindOfExpr(name) ?? 0, K.NULLISH)) (ctx.func.presentInits ??= []).push(name)
     // ptrKind inheritance for alias-init decls is predicted at PLAN time
     // (inheritPtrAliases — slice-4 P1); emit only asserts parity here.

@@ -193,11 +193,10 @@ const copyOf = (stmts, fresh) => {
     for (let j = 1; j < n.length; j++) declare(n[j])
   }
   stmts.forEach(declare)
-  const name = (c) => typeof c === 'string' && names.has(c) ? names.get(c) : c
+  // (every node is copied, the test of a construct without a label too: the passes after this rewrite nodes in place)
   const copy = (n) => {
-    if (!isArr(n)) return n
     const br = n[0] === 'br' || n[0] === 'br_if' || n[0] === 'br_table'
-    return n.map((c, j) => j === 0 ? c : j === 1 && LABELLED.has(n[0]) || br && typeof c === 'string' ? name(c) : copy(c))
+    return n.map((c, j) => isArr(c) ? copy(c) : (br || j === 1 && LABELLED.has(n[0])) && names.has(c) ? names.get(c) : c)
   }
   return stmts.map(copy)
 }

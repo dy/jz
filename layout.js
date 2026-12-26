@@ -169,6 +169,9 @@ export const DYN_CACHE_EMPTY = 1
 export const TYPED_ELEM_NAMES = ['Int8Array', 'Uint8Array', 'Int16Array', 'Uint16Array',
   'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array']
 
+/** The bytes an element of a typed array takes, by its base code. */
+export const TYPED_ELEM_BYTES = [1, 1, 2, 2, 4, 4, 4, 8]
+
 /** The integers an element of an integer typed array holds, `[lo, hi]` by its
  *  aux: its width's, signed or not (a clamped byte's are a byte's). null for a
  *  float (a half float rides the 16-bit code), a BigInt (the code of the widest

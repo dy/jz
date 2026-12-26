@@ -27,7 +27,7 @@ import { typedElemAux, intElemSpan } from '../../layout.js'
 import { nrBinary, nrUnary, nrMath, nrInts, nrPoint, nrValue, nrJoin, nrEqual, nrSpan, nrWord, NR_WHOLE } from '../summary/num-range.js'
 import { exprType } from './expr-type.js'
 import { idxKey, collectRedeclared, collectDecls, maxAdvanceBudget, mostRounds, stepsWord, scanBoundedLoops } from './canonical-bounds.js'
-import { K, NUMBER, bitOf, TAGS, NULL_BITS, core } from '../summary/kind.js'
+import { K, NUMBER, core } from '../summary/kind.js'
 import { VAL, lookupValType, repOfGlobal } from '../reps.js'
 import { propValType } from '../kind-traits.js'
 import { runsImplicitly, ranImplicitly, runsCode, holdsImplicitCode } from '../evaluation-effects.js'
@@ -108,19 +108,6 @@ const inWord = (h) => h != null && h[0] >= I32_MIN && h[1] <= I32_MAX
 const NEGATED = { '<': '>=', '<=': '>', '>': '<=', '>=': '<', '===': '!==', '!==': '===' }
 // (a comparison read with its sides changed over)
 const FLIPPED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=', '===': '===', '!==': '!==' }
-// The most a `length` counts where the summary holds the name to only arrays,
-// typed arrays and strings: a count below 2^32, an array's below 2^29 (its
-// 8-byte cells in a 32-bit memory) and a typed array's what that memory holds of
-// its width (static.js typedLengthCap), as static.js intExprRange reads them; null
-// for any other name.
-const MAX_COUNT = 2 ** 32 - 1, ARRAY_COUNT = 2 ** 29 - 1
-const COUNTED = bitOf(K.ARRAY) | bitOf(K.TYPED) | bitOf(K.STRING)
-const countOf = (x) => {
-  const k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(x)
-  const t = k == null ? 0 : k & TAGS & ~NULL_BITS
-  return t === 0 || (t & ~COUNTED) !== 0 ? null : t === bitOf(K.ARRAY) ? ARRAY_COUNT
-    : t === bitOf(K.TYPED) ? typedLengthCap(x, typedCtorRawOf(x) ?? ctx.summary.at(ctx.func.current).typedCtorOf?.(x)) ?? MAX_COUNT : MAX_COUNT
-}
 // Initializer roots whose true result can carry range facts through a named const.
 const RANGE_GUARD_OPS = new Set(['&&', '<', '<=', '>', '>=', '===', '!=='])
 
@@ -448,8 +435,8 @@ function scanBody(body, lens, { out = null, ranges = null, calls = null, entry =
       if (L != null) return nrPoint(L)
       // Any other array's, typed array's or string's length is a count of
       // its elements (a nullish receiver throws before it reads).
-      const n = op === '.' ? countOf(x) : null
-      if (n != null) return nrInts(0, n)
+      const top = view?.lengthTop(e) ?? typedLengthCap(x)
+      if (top != null) return nrInts(0, top)
     }
     // `Math`'s functions are pure: the table's rule over the arguments' numbers.
     if (op === '()' && e.length === 3 && typeof x === 'string' && x.startsWith('math.')) return nrMath(x.slice(5), callArgs(e).map(a => ev(a)))

@@ -2,7 +2,7 @@
 import { COMPARE_OPS } from '../ast.js'
 import { VAL } from '../reps.js'
 import { FRESH_TYPED_RESULT_METHODS, RECEIVER_TYPED_RESULT_METHODS } from '../typed-provenance.js'
-import { TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE } from '../../layout.js'
+import { encodeTypedElemAux, TYPED_ELEM_BIGINT_FLAG, TYPED_ELEM_VIEW_FLAG, TYPED_ELEM_ANY_VIEW_FLAG, DATA_VIEW_FLAG, TYPED_ELEM_F16_FLAG, TYPED_ELEM_CLAMPED_FLAG, TYPED_ELEM_CODE, TYPED_ELEM_BYTES } from '../../layout.js'
 
 export const K = {
   NONE: 0, NUMBER: 1, STRING: 2, BOOL: 3, BIGINT: 4, NULLISH: 5, TYPED: 6, ARRAY: 7,
@@ -105,12 +105,35 @@ export const kindOfVal = v => { const t = VAL_OF.indexOf(v); return v == null ? 
 export const valsOf = k => { const out = []; for (let t = K.NUMBER; t < K.ANY; t++) if (t !== K.NULLISH && t !== K.ABSENT && hasTag(k, t)) out.push(VAL_OF[t]); return out }
 
 export const TYPED_CTOR = /^new\.(\w+Array)(\.view)?$/
+/** What `new X(…)` makes of `count` arguments where X is a typed array's constructor, else null. Three name a view of a buffer,
+ *  whose descriptor is stored in place of element bytes; two view a buffer and copy anything else: either form. */
+export const typedMade = (callee, count) => {
+  const m = TYPED_CTOR.exec(callee)
+  if (!m) return null
+  const aux = encodeTypedElemAux(m[1], !!m[2] || count >= 3)
+  return kind(K.TYPED, aux == null ? UNKNOWN : !m[2] && count === 2 ? aux | VIEW_BITS : aux)
+}
 // A typed array constructor's static builder: `Uint8Array.from(src)`.
 export const TYPED_STATIC = /^((?:Int8|Uint8|Uint8Clamped|Int16|Uint16|Int32|Uint32|Float16|Float32|Float64|BigInt64|BigUint64)Array)\.from$/
 /** A generic TYPED kind includes DataView; only an element aux proves length. */
 const COUNT_PROPS = new Map([['length', [K.ARRAY, K.TYPED, K.STRING]], ['size', [K.MAP, K.SET]], ['byteLength', [K.TYPED, K.BUFFER]], ['byteOffset', [K.TYPED]]])
 export const isCount = (prop, k) => COUNT_PROPS.get(prop)?.includes(tagOf(k)) === true &&
   (prop !== 'length' || tagOf(k) !== K.TYPED || paramOf(k) !== UNKNOWN)
+// The most elements a sequence holds in a 2^32-byte memory: an array's are eight bytes each, fewer than 2^29 (module/core.js
+// DENSE_MAX, the allocation's own limit, is below this); a string's length is an i32 field (abi/string.js); a typed array's are
+// its width's, less the word at 0 no allocation takes and the length word before the data.
+export const ARRAY_LENGTH_TOP = 0x1fffffff, STRING_LENGTH_TOP = 0x7fffffff
+export const typedLengthTop = bytes => Math.floor((0x100000000 - 16) / bytes)
+const SEQUENCES = bitOf(K.ARRAY) | bitOf(K.STRING) | bitOf(K.TYPED)
+/** The most a read of `length` answers for a value of kind `k` (a missing one throws), or null where it may be no such
+ *  count: an object's own field, a DataView's undefined. */
+export const lengthTop = k => {
+  const t = k & TAGS_NOT_NULL
+  if (t === 0 || (t & ~SEQUENCES) !== 0) return null
+  if (!hasTag(k, K.TYPED)) return hasTag(k, K.STRING) ? STRING_LENGTH_TOP : ARRAY_LENGTH_TOP
+  return tagOf(k) !== K.TYPED || !isTypedArray(k) ? null
+    : typedLengthTop(paramOf(k) === TYPED_FLOAT ? 4 : paramOf(k) === TYPED_NUMBER ? 1 : TYPED_ELEM_BYTES[paramOf(k) & 7])
+}
 // The inherited result is used only after ruling out an own method or getter.
 export const OBJECT_PROTO_METHODS = new Set(['hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf'])
 // A property name a Number answers to (`String(+p) === p`): a canonical number

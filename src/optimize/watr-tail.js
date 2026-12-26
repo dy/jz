@@ -57,6 +57,7 @@ import { inlineTiny } from './inline-tiny.js'
 import { numberValues, CHECKED } from './numbering.js'
 import { joinReads } from './byte-reads.js'
 import { stage, on } from './pass-table.js'
+import { DBG_INVARIANTS, assertTree } from '../debug.js'
 import { optimizes } from './config.js'
 import { T } from '../ast.js'
 import { ERR, errorCodeLiteral } from '../../err-codes.js'
@@ -881,5 +882,6 @@ export function watrTail(module, cfg, {
   }
   const t = { m: module, watrOpts: null, user, time, effects }
   for (let i = 0; i < TAIL_STEPS.length; i++) if (on(TAIL_STEPS[i], cfg)) TAIL[i][1](t, cfg, x, null)
+  if (DBG_INVARIANTS) assertTree(t.m)
   return t.m
 }

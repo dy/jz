@@ -150,6 +150,8 @@ export function exprType(expr, locals, valTypes, strict, bodyRoot, readPresent) 
   // The membership lives in one place — `propValType` (src/kind-traits.js).
   if (op === '.') {
     if (typeof expr[1] === 'string' && propValType(expr[2], lookupValType(expr[1]), expr[2] === 'length' ? typedElemCtorOf(expr[1], locals) : null) === VAL.NUMBER) return 'i32'
+    // (a name a test ahead of the read holds to a sequence: its count, a word)
+    if (typeof expr[1] === 'string' && expr[2] === 'length' && isI32(ctx.summary?.at(bodyRoot ?? ctx.func.current)?.lengthTop(expr))) return 'i32'
     // Strict-int32 schema slot (write census): the read emits as a raw i32
     // (emitSchemaSlotRead's trunc route), so the static local-slot classifier
     // must agree — `const x = hitX ? p.x : nx` then declares x i32 instead of

@@ -9,8 +9,8 @@
 import { I32_MIN, I32_MAX, RELATIONAL_OPS, isBrand, isReassigned, nodeKey, hasOwnContinue, some } from './ast.js'
 import { ctx } from './ctx.js'
 import { keptLen, repOf, VAL } from './reps.js'
-import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN } from './summary/kind.js'
-import { TYPED_ELEM_CODE, DATA_VIEW_FLAG } from '../layout.js'
+import { STRING, K, tagOf, paramOf, typedAux, UNKNOWN, ARRAY_LENGTH_TOP, STRING_LENGTH_TOP, typedLengthTop } from './summary/kind.js'
+import { TYPED_ELEM_CODE, TYPED_ELEM_BYTES, DATA_VIEW_FLAG } from '../layout.js'
 import { typedCtorName } from './typed-provenance.js'
 import { nrBinary, nrInts, nrSpan, int32 } from './summary/num-range.js'
 
@@ -20,11 +20,6 @@ import { nrBinary, nrInts, nrSpan, int32 } from './summary/num-range.js'
 // runtime bitwise conversion saturates outside i64 (summary/num-range.js `int32`).
 // A count or an operand read off the source goes through it before any `&`, `|`, shift.
 export { int32 }
-
-// Byte width per TYPED_ELEM_CODE index (0..7) — parallel to module/typedarray.js's
-// own private SHIFT table (log2 of this), duplicated here (layout.js-adjacent, no
-// compiler-state dependency) since that module isn't importable from this leaf file.
-const TYPED_ELEM_BYTE_WIDTH = [1, 1, 2, 2, 4, 4, 4, 8]
 
 // Bare-name typed-array ctor resolution — the raw 'new.X' / 'new.X.view' string,
 // same multi-source chain resolveElem (module/typedarray.js) and this compiler's
@@ -36,13 +31,13 @@ const TYPED_ELEM_BYTE_WIDTH = [1, 1, 2, 2, 4, 4, 4, 8]
 export const typedLengthCap = (name, raw = typedCtorRawOf(name)) => {
   const width = typedElemWidth(name, raw)
   if (width == null) return null
-  const cap = Math.floor((0x100000000 - 16) / width)
-  return cap <= 0x7fffffff ? cap : null
+  const cap = typedLengthTop(width)
+  return cap <= I32_MAX ? cap : null
 }
 /** The bytes an element of the typed array this name holds takes, or null. */
 export const typedElemWidth = (name, raw = typedCtorRawOf(name)) => {
   const code = raw == null ? null : TYPED_ELEM_CODE[typedCtorName(raw)]
-  return code != null ? TYPED_ELEM_BYTE_WIDTH[code] ?? null : null
+  return code != null ? TYPED_ELEM_BYTES[code] ?? null : null
 }
 export const typedCtorRawOf = (name) =>
   ctx.func?.localTypedElemsOverlay?.get(name) ?? ctx.func?.typedElem?.get(name) ?? ctx.scope?.globalTypedElem?.get(name) ?? null
@@ -239,10 +234,10 @@ export function intExprRange(n, nameRange = null) {
     const len = ctx.func?.typedLen?.get(n[1]) ?? repOf(n[1])?.arrayLen ?? keptLen(n[1])
     if (len != null) return [len, len]
     // An array's elements are eight bytes each in the same 2^32-byte memory:
-    // its count is below 2^29, whatever it grows to.
-    if (repOf(n[1])?.val === VAL.ARRAY) return [0, 0x1fffffff]
-    const cap = typedLengthCap(n[1])
-    if (cap != null) return [0, cap]
+    // its count is below 2^29, whatever it grows to. A string's is an i32.
+    // (or what a test ahead of the read holds the name to there: summary/query.js lengthTop)
+    const own = lengthTop(n[1]) ?? ctx.summary?.at?.(ctx.func?.current)?.lengthTop?.(n)
+    if (own != null && own <= I32_MAX) return [0, own]
     // A typed array of a width the program does not name (a constructor a
     // table picks) reads its length as the signed word of its byte count's
     // shift (module/core.js `__len`): a word, whatever the count.
@@ -549,15 +544,8 @@ export function counterInit(init, name) {
   return initExpr
 }
 
-// A string's length is an i32 field (abi/string.js): below 2^31 by construction.
-const STRING_LENGTH_TOP = 0x7fffffff
-// An array's elements are eight bytes each in a 2^32-byte memory: fewer than 2^29
-// of them (module/core.js DENSE_MAX, the allocation's own limit, is below this).
-export const ARRAY_LENGTH_TOP = 0x1fffffff
-
-/** The most elements a receiver of this name can hold, by its kind alone, or null:
- *  an array's are eight bytes each in a 2^32-byte memory, a typed array's of two
- *  bytes or more no more than that memory holds, a string's length an i32 field. */
+/** The most elements a receiver of this name can hold (summary/kind.js), by its kind
+ *  alone, or null: a typed array's of two bytes or more. */
 const lengthTop = (name) => {
   const k = ctx.summary?.at?.(ctx.func?.current)?.kindOfExpr?.(name)
   if (repOf(name)?.val === VAL.ARRAY || k != null && tagOf(k) === K.ARRAY) return ARRAY_LENGTH_TOP
@@ -722,7 +710,7 @@ const typedElements = (name) => {
 const isStringName = (name) => repOf(name)?.val === VAL.STRING || ctx.summary?.at?.(ctx.func?.current)?.kindOfExpr?.(name) === STRING
 const operands = (args) => Array.isArray(args) && args[0] === ',' ? args.slice(1) : [args]
 /** The top of an expression's hull where the hull has no finite bottom: the least top
- *  of a minimum's operands, a string's length, a conditional's larger arm. */
+ *  of a minimum's operands, a conditional's larger arm. */
 export const topOf = (e, rangeOf = intExprRange) => {
   const r = rangeOf(e)
   if (r) return r[1]
@@ -738,7 +726,6 @@ export const topOf = (e, rangeOf = intExprRange) => {
     return tops.every(t => t != null) ? Math.max(...tops) : null
   }
   if (e[0] === '?:' && e.length === 4) { const a = topOf(e[2], rangeOf), b = topOf(e[3], rangeOf); return a != null && b != null ? Math.max(a, b) : null }
-  if (e[0] === '.' && e.length === 3 && e[2] === 'length' && typeof e[1] === 'string' && isStringName(e[1])) return STRING_LENGTH_TOP
   return null
 }
 /** The bottom of an expression's hull where the hull has no finite top: the mirror of `topOf`. */
@@ -755,7 +742,6 @@ export const bottomOf = (e, rangeOf = intExprRange) => {
     return bottoms.every(t => t != null) ? Math.min(...bottoms) : null
   }
   if (e[0] === '?:' && e.length === 4) { const a = bottomOf(e[2], rangeOf), b = bottomOf(e[3], rangeOf); return a != null && b != null ? Math.min(a, b) : null }
-  if (e[0] === '.' && e.length === 3 && e[2] === 'length' && typeof e[1] === 'string' && isStringName(e[1])) return 0
   return null
 }
 

@@ -1454,27 +1454,10 @@ const handlers = {
     let r
     if (Array.isArray(head) && head[0] === ';') {
       prescanBlockDecls(body)
+      // (a length in the test is read there each round, as JavaScript reads it: a body may grow or shrink the array through
+      // a name this frame does not see, and an object's own `length` may be any Number, a clip's length in seconds)
       let [, init, cond, step] = head
       cond = stripBoolNot(cond)
-      // Keep a `.length` / `.size` / `.byteLength` for-bound i32 without snapshotting it:
-      //   `i < arr.length` → `i < (arr.length | 0)`   (re-read every iteration)
-      // The `| 0` forces i32 even for unknown-typed receivers (where __length returns
-      // f64), so the counter `i` stays i32 through the comparison and `i++` — no
-      // per-iteration f64.convert_i32_s + f64.lt + f64.add + i32.trunc_sat round-trip.
-      // It must stay INLINE, not hoisted into a pre-loop local: JS re-reads the bound
-      // each step, and a loop body can grow/shrink the array mid-iteration — including
-      // through an alias the compiler can't see locally (e.g. `arr` shares identity with
-      // a field a called helper pushes to, as compilePendingClosures does over
-      // ctx.closure.bodies). A snapshot diverges from JS and silently truncates such loops.
-      if (cond && Array.isArray(cond) && (cond[0] === '<' || cond[0] === '<=' || cond[0] === '>' || cond[0] === '>=')) {
-        const lenExpr = cond[0] === '<' || cond[0] === '<=' ? cond[2] : cond[1]
-        if (Array.isArray(lenExpr) && lenExpr[0] === '.' &&
-            (lenExpr[2] === 'length' || lenExpr[2] === 'size' || lenExpr[2] === 'byteLength')) {
-          const bound = ['|', lenExpr, [, 0]]
-          if (cond[0] === '<' || cond[0] === '<=') cond = [cond[0], cond[1], bound]
-          else cond = [cond[0], bound, cond[2]]
-        }
-      }
       r = ['for', init ? prep(init) : null, cond ? prep(cond) : null, step ? dropDeadPostfix(prepStatement(step)) : null, dropDeadPostfix(prepStatement(body))]
     } else if (Array.isArray(head) && head[0] === 'of') {
       // Capture the iterable once, then read its current length each step.
@@ -1490,7 +1473,7 @@ const handlers = {
       // array, while an Array/String/TypedArray passes through untouched (no
       // copy). Without this, `coll[i]` on a Set/Map reads raw open-addressing
       // slot words instead of live entries.
-      // Keep the live bound i32 even for unknown receivers, as above.
+      // (what __iter_arr answers is a sequence, its length a word, whatever the source's kind)
       const lenE = ['|', ['.', arrVar, 'length'], [, 0]]
       const decls = ['let', ['=', arrVar, ['()', '__iter_arr', src]], ['=', idx, [, 0]]]
       const cond = ['<', idx, lenE]

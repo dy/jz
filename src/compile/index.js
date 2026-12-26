@@ -261,6 +261,7 @@ export function assemble(ast, profiler) {
       hasMethod: alwaysHasMethod,
       // whether the source may define a `valueOf`/`toString` an operator can run (the census above)
       conversions: ctx.transform.userConversions !== false,
+      resizable: ctx.features.resizable === true,   // a buffer the program makes may shrink under its views
       // `losses`: the first cause the summary loses each object shape by (its reads and stores are dynamic from then on)
       onLose: losses && ((...loss) => losses.push(loss)),
       // `why` only (a sink alone reports the shape and read advisories): the first cause an array built at a fixed count keeps its guards by

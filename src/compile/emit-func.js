@@ -18,7 +18,7 @@ import { emitResult } from './emit/statements.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
 import { emitCharDecompPrologue, fillStringDecls } from '../abi/string.js'
 import { recordParamClosureDefault, recordDirectReturnClosure } from './dyn-closure-tables.js'
-import { enterFunc, emitPreboxedLocalInits, placePreboxedLocalInits } from './func-entry.js'
+import { enterFunc, declareLocals, emitPreboxedLocalInits, placePreboxedLocalInits } from './func-entry.js'
 import { isBoundaryWrapped } from './boundary-wrap.js'
 import { hoistUnionCursorUnbox } from './coercion-hoist.js'
 import { isExported } from './func-exports.js'
@@ -288,7 +288,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     dropUnreadFieldCaches(stmts)
     const cursorUnboxInits = hoistUnionCursorUnbox(stmts, func)
     const paramInits = collectParamInits()
-    for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+    declareLocals(fn)
     // I: Skip trailing fallback when last statement is return (unreachable code)
     const lastStmt = stmts.at(-1)
     const endsWithReturn = lastStmt && (lastStmt[0] === 'return' || lastStmt[0] === 'return_call')
@@ -303,7 +303,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
   } else if (multi) {
     const values = emitVoid(['return', body])
     const paramInits = collectParamInits()
-    for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+    declareLocals(fn)
     fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, ...values, ['unreachable'])
   } else {
     const ir = emitResult(body)
@@ -312,7 +312,7 @@ export function emitFunc(func, functionPlan, programFacts, arrayGlobals) {
     // a direct-return closure factory, no defaulted-param indirection needed.
     recordDirectReturnClosure(name, ir)
     const paramInits = collectParamInits()
-    for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+    declareLocals(fn)
     fn.push(...boxedParamInits, ...paramInits, ...preboxedLocalInits, tcoTailRewrite(ir, sig.results[0]))
   }
 

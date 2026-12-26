@@ -5,13 +5,13 @@ import { hasAmbiguousBoolMerge } from '../kind.js'
 import { VAL, updateRep } from '../reps.js'
 import {
   MAX_CLOSURE_ARITY, asF64, boxedAddr, isUndef, undefExpr, carrierF64,
-  applyBigintRepresentationAction, freshId, dollar,
+  applyBigintRepresentationAction, freshId,
 } from '../ir.js'
 import { restoreActiveFunction, publishLoopRewinds } from './active-function.js'
 import { enterPreparedFunction, publishPreparedFunctionPlan } from './function-plan.js'
 import { makeMapOverlay } from './map-overlay.js'
 import { unboxPointers, inheritPtrAliases, boxedCaptures, reanalyzeBody } from './analyze.js'
-import { restViewAliases } from './analyze-scans.js'
+import { cellName, restViewAliases } from './analyze-scans.js'
 import { inferLocals } from './infer.js'
 import { cellNumbers } from './analyze-for-emit.js'
 import {
@@ -21,7 +21,7 @@ import { mintTypedStoragePlan } from './typed-storage-plan.js'
 import { emit, emitBlockBody, emitIdentitySafe, bindingStore } from './emit.js'
 import { fillStringDecls } from '../abi/string.js'
 import { dropUnreadFieldCaches } from './emit/field-caches.js'
-import { enterFunc, declareDefaults, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryShape, seedSummaryLocals } from './func-entry.js'
+import { enterFunc, declareDefaults, declareLocals, emitPreboxedLocalInits, placePreboxedLocalInits, seedSummaryParam, seedSummaryShape, seedSummaryLocals } from './func-entry.js'
 import { paramAllUsesNumeric } from './param-numeric.js'
 import { unbounded } from '../summary/index.js'
 import { arraySliceViews } from './array-view.js'
@@ -69,7 +69,7 @@ function seedClosureFrame(cb, prevTypedElems) {
   ctx.func.typedLen = cb.typedLens
     ? makeMapOverlay(globalTL, new Map(cb.typedLens))
     : globalTL ? makeMapOverlay(globalTL) : null
-  if (cb.boxed) for (const v of cb.boxed) ctx.func.boxed.set(v, v)
+  if (cb.boxed) for (const v of cb.boxed) ctx.func.boxed.set(v, cellName(v))
   // The closure record's sets are read (`has`) and never written past this
   // point: the frame keeps them as they are.
   ctx.func.cellTypes = cb.cellI32
@@ -127,7 +127,7 @@ function seedClosureFrame(cb, prevTypedElems) {
       (ctx.func.taggedLocals ??= new Set()).add(p)
 
   for (const name of cb.captures)
-    ctx.func.locals.set(name, ctx.func.boxed.has(name) ? 'i32' : 'f64')
+    ctx.func.locals.set(name, cb.cellI32?.has(name) ? 'i32' : 'f64')
   if (cb.self != null) ctx.func.locals.set(cb.self, 'f64')
   return parentBoxedCaptures
 }
@@ -157,9 +157,6 @@ export function analyzeClosureBodyForEmit(cb) {
       ctx.func.arrayViews = ctx.transform.optimize?.arrayViews !== false ? arraySliceViews(cb.body) : null
       inferLocals(cb.body, cb.params.filter(p => !ctx.func.localReps?.get(p)?.val))
       boxedCaptures(frameNode(cb), cb.params, cb.self != null ? [...cb.captures, cb.self] : cb.captures)
-      for (const name of ctx.func.boxed.keys())
-        if (parentBoxedCaptures.has(name) && ctx.func.locals.get(name) === 'f64')
-          ctx.func.locals.set(name, 'i32')
       // the closure's own cells hold what their writes in it and its closures store
       const ownCells = new Set([...ctx.func.boxed.keys()].filter(name => !cb.captures.includes(name) && name !== cb.self))
       if (ownCells.size) cellNumbers(cb.body, ownCells, ctx.func.current?.params || [])
@@ -176,7 +173,6 @@ export function analyzeClosureBodyForEmit(cb) {
     // Classification happens before emission because emitDecl consults
     // preboxed while lowering the body. Reordering this after emit previously
     // made mutually-recursive arrows capture stale null cells.
-    const seeded = new Set([...boxedCaptureNames, ...boxedValueCaptureNames, ...boxedParamNames])
     const aux = ctx.func.closureAux ??= new Map()
     aux.set('parentBoxedCaptures', parentBoxedCaptures)
     aux.set('boxedCaptureNames', boxedCaptureNames)
@@ -186,9 +182,7 @@ export function analyzeClosureBodyForEmit(cb) {
       const preboxed = ctx.func.preboxed ??= new Set()
       for (const [name, cell] of ctx.func.boxed) {
         preboxed.add(name)
-        if (seeded.has(name)) {
-          if (!boxedCaptureNames.has(name)) ctx.func.locals.set(cell, 'i32')
-        } else ctx.func.locals.set(cell, 'i32')
+        ctx.func.locals.set(cell, 'i32')
       }
     }
 
@@ -312,7 +306,7 @@ export function emitClosureBody(cb, functionPlan) {
     }
   }
 
-  for (const [l, t] of ctx.func.locals) fn.push(['local', dollar(l), t])
+  declareLocals(fn)
 
   // Load captures from env: boxed → i32.load (raw cell pointer), immutable → f64.load value.
   // env is the CLOSURE pointer (PTR.CLOSURE) — never an ARRAY, no forwarding chain.
@@ -324,7 +318,7 @@ export function emitClosureBody(cb, functionPlan) {
       const name = cb.captures[i]
       const addr = ['i32.add', ['local.get', `$${envBase}`], ['i32.const', i * 8]]
       if (parentBoxedCaptures.has(name)) {
-        fn.push(['local.set', `$${name}`, ['i32.load', addr]])
+        fn.push(['local.set', `$${ctx.func.boxed.get(name)}`, ['i32.load', addr]])
       } else if (boxedValueCaptureNames.has(name)) {
         fn.push(
           ['local.set', `$${ctx.func.boxed.get(name)}`, ['call', '$__alloc', ['i32.const', 8]]],

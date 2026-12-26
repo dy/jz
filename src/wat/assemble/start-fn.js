@@ -19,6 +19,7 @@ import { frameRoots } from '../../function.js'
 import { analyzeValTypes, analyzeBody } from '../../compile/analyze.js'
 import { closureAssignedNames } from '../../compile/analyze-scans.js'
 import { enterActiveFunction, restoreActiveFunction } from '../../compile/active-function.js'
+import { declareLocals } from '../../compile/func-entry.js'
 import { enterPreparedFunction, functionPlanOf, publishPreparedFunctionPlan, retireFunctionPlan } from '../../compile/function-plan.js'
 import { mintRepresentationPlan, representationProgramHasBigint } from '../../compile/representation-plan.js'
 import { mintTypedStoragePlan } from '../../compile/typed-storage-plan.js'
@@ -388,7 +389,7 @@ export function buildStartFn(ast, sec, closureFuncs, compilePendingClosures) {
   if (moduleInits.length || init?.length || schemaInit.length || typeofInit.length || wasiTimers) {
     const initIR = normalizeEmittedIR(init)
     const startFn = ['func', '$__start']
-    for (const [l, t] of ctx.func.locals) startFn.push(['local', `$${l}`, t])
+    declareLocals(startFn)
     startFn.push(...typeofInit, ...schemaInit,
       ...(wasiTimers ? [['call', '$__timer_init']] : []),
       ...moduleInits, ...initIR,

@@ -1,6 +1,6 @@
 import { ctx } from '../ctx.js'
 import { enterActiveFunction } from './active-function.js'
-import { nullExpr } from '../ir.js'
+import { nullExpr, dollar } from '../ir.js'
 import { VAL, updateRep } from '../reps.js'
 import { refsName, some, REFS_THROUGH_ARROWS } from '../ast.js'
 import { analyzeBody } from './analyze/body-facts.js'
@@ -54,6 +54,12 @@ export function declareDefaults(fn) {
     for (const [name, type] of facts.locals) if (!ctx.func.locals.has(name)) ctx.func.locals.set(name, type)
     for (const [name, val] of facts.valTypes) updateRep(name, { val })
   }
+}
+
+/** Declare the frame's locals on its function. A variable closures share lives in its cell (`boxed`): its name is no
+ *  local, so a read that passes the cell by is refused when the module is assembled. */
+export const declareLocals = (fn) => {
+  for (const [name, type] of ctx.func.locals) if (!ctx.func.boxed?.has(name)) fn.push(['local', dollar(name), type])
 }
 
 // Allocate + null-init a heap cell for every boxed local that isn't seeded
