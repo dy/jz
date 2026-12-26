@@ -12,7 +12,6 @@ import { verifyFn } from '../ir.js'
 import { stage, on } from './pass-table.js'
 import { recursionUnroll } from './recurse.js'
 import { dropSettledTests } from './settled-tests.js'
-import { joinWordPairs } from './word-pairs.js'
 import { stripDeadCanons } from './nan-canon.js'
 import { sinkStores } from './sink-stores.js'
 import { earlyStores } from './early-stores.js'
@@ -143,8 +142,6 @@ export const RUN = [
   ['propagateConstants', (fn) => numberValues(fn, CONSTANT)],
   // One a dominating test settled goes.
   ['settledTests', (fn) => dropSettledTests(fn)],
-  // Two words that are the halves of one 64-bit value: that value, where it takes fewer operations.
-  ['joinWordPairs', (fn, cfg, facts) => joinWordPairs(fn, facts.effects, facts.wordCalls)],
   // (a location a loop stores at an address it does not change, overlapped by no other access: a local across the loop)
   ['keepLocations', (fn, cfg, facts) => keepLocations(fn, facts)],
   // Preserve source-unrolled SSA scratch before propagation sinks its single
