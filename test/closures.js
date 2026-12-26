@@ -1613,6 +1613,25 @@ test('IIFE lift: a block binding of the module, a var, a class, this, a capture 
   if (!onKernel() && !belowOpt(2)) ok(!/call_indirect/.test(wat('export let f = (a) => { let n = a; const g = () => n + 1; return (() => n * 2.0)() + g() }')), 'a capture only read lifts')
 })
 
+// Every form of a function has a frame of its own. A generator, a getter and a setter had none, so
+// a function called in place in one read the module's binding of its parameter's name
+// (`function* F(b) { yield (() => b + 1)() }` under a module `b` of 100 answered 101 for 8), or was
+// refused where there is none ("'b' is not in scope").
+test('IIFE lift: a generator, a getter and a setter bind their own names', () => {
+  const forms = {
+    generator: `function* F(b) { yield (() => b + 1)() }\nexport let f = (x) => F(x).next().value`,
+    held: `const F = function* (b) { yield (() => b + 1)() }\nexport let f = (x) => F(x).next().value`,
+    local: `function* F(x) { const b = x * 2; yield (() => b + 1)() }\nexport let f = (x) => F(x).next().value`,
+    loop: `function* F(b) { yield 1; yield (() => { let s = 0; for (let i = 0; i < b; i++) s += i; return s })() }\nexport let f = (x) => { const g = F(x); g.next(); return g.next().value }`,
+    method: `class K { *m(b) { yield (() => b + 1)() } }\nexport let f = (x) => new K().m(x).next().value`,
+    getter: `export let f = (x) => { const o = { y: x, get v() { const b = this.y; return (() => b + 1)() } }; return o.v }`,
+    setter: `export let f = (x) => { const o = { y: 0, set v(b) { this.y = (() => b + 1)() } }; o.v = x; return o.y }`,
+    accessors: `class K { constructor() { this.y = 0 } get v() { const b = this.y; return (() => b * 2)() } set v(b) { this.y = (() => b + 1)() } }\nexport let f = (x) => { const k = new K(); k.v = x; return k.v }`,
+  }
+  for (const [name, form] of Object.entries(forms)) for (const src of [form, 'const b = 100\n' + form]) for (const optimize of levels(0, 2, 'speed'))
+    is(jz(src, { optimize }).exports.f(7), oracle(src).f(7), `${name}${src === form ? '' : " under a module's b"} at ${optimize}`)
+})
+
 // A module binding made by a factory run once (gl-matrix's `export const rotationTo =
 // (() => { const tmp = create(); …; return (out, a, b) => { … } })()`) held a closure:
 // every call rode the closure ABI with boxed arguments, and the arrow's parameters, and

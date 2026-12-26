@@ -66,6 +66,10 @@ const plainParamNames = (arrow) => {
   return out
 }
 
+// A function in each of its source forms, and what declares a name.
+const FUNCS = new Set(['=>', 'function', 'function*', 'get', 'set'])
+const DECLS = new Set(['let', 'const', 'var', 'function', 'function*', 'class'])
+
 // Names a function binds: its plain params + every let/const/var name in its body, NOT
 // descending into nested arrows (their locals are their own). Over-approximating
 // within a frame is safe — a free ident only resolves to one of these if it's
@@ -78,8 +82,7 @@ function functionLocals(paramNodes, body, names = new Set()) {
     else if (c[PARAM_PATTERN]) collectParamName(c[PARAM_PATTERN], names)
   }
   walkAst(body, { enter: n => {
-    if (n[0] === '=>') return false
-    if (n[0] === 'function' || n[0] === 'class') { if (typeof n[1] === 'string') names.add(n[1]); return false }
+    if (FUNCS.has(n[0]) || n[0] === 'class') { if (DECLS.has(n[0]) && typeof n[1] === 'string') names.add(n[1]); return false }
     if (n[0] === 'let' || n[0] === 'const' || n[0] === 'var') for (const d of n.slice(1)) collectParamName(d, names)
   } })
   return names
@@ -96,7 +99,6 @@ const readsThis = (body) => {
 // Names the module's blocks and loops bind: every declaration of a top-level
 // statement that is no declaration itself (`for (let i …)`, `{ const k = … }`).
 // A top-level declaration is a module binding, which a module function reads.
-const DECLS = new Set(['let', 'const', 'var', 'function', 'function*', 'class'])
 function moduleBlockNames(ast) {
   const names = new Set()
   for (let st of Array.isArray(ast) && ast[0] === ';' ? ast.slice(1) : [ast]) {
@@ -110,7 +112,6 @@ function moduleBlockNames(ast) {
 // frame around it. `node` is what binds them, whose nested functions may assign one.
 const frame = (names, node, up) => ({ names, node, up, written: null })
 const frameOf = (f, name) => { while (f && !f.names.has(name)) f = f.up; return f }
-const FUNCS = new Set(['=>', 'function', 'function*', 'get', 'set'])
 // The names of a frame that a function nested in it assigns (by name: one that
 // shadows the name counts, which only keeps a closure a closure).
 function writtenIn(f) {
@@ -148,9 +149,9 @@ export function liftIIFEs(ast) {
       return handler === node[2] ? node : copyMeta(['catch', node[1], handler], node)
     }
 
-    // Both source function forms establish a frame before jzify runs.
-    if (node[0] === '=>' || node[0] === 'function') {
-      const p = node[0] === 'function' ? 2 : 1
+    // Every form of a function has a frame of its own, a generator and an accessor too.
+    if (FUNCS.has(node[0])) {
+      const p = node[0] === '=>' ? 1 : 2
       const inner = frame(functionLocals(extractParams(node[p]), node[p + 1]), node, locals)
       let changed = false
       const out = node.map((c, i) => { if (i === 0) return c; const v = visit(c, inner); if (v !== c) changed = true; return v })
