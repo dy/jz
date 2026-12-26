@@ -6789,18 +6789,40 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   }
   const readWhole = (sid) => { const props = schemas[sid]; if (!props) return; const held = slots(sid); for (let i = 0; i < props.length; i++) if (!isPrivate(props[i]) && namesBeside(held[i], NUMBER_BIT)) deny(slotKey(sid, props[i])) }
   const indexedKey = (recv, idx) => typedElementKey(idx, kindOfExpr(idx) === NUMBER) ? elementKey(recv) : null
-  let demandChanged = false
-  const deny = (key) => { if (numeric.get(key) !== false) { numeric.set(key, false); demandChanged = true } }
-  const string = (key) => { deny(key); if (!strung.has(key)) { strung.add(key); demandChanged = true } }
-  const strungInto = (into) => into !== null && (typeof into === 'string' || typeof into === 'number' ? strung.has(into) : into.some(k => strung.has(k)))
+  // The walk of a function's body, a closure's or a module statement (a frame) depends on the
+  // settled kinds and on what is asked of the keys its values flow into, and only adds to what is
+  // asked of others. So the rounds walk again the frames that read a key asked more since: `askers`
+  // is each key's frames, `due` the frames to walk, `frameAt` the one being walked.
+  const askers = new Map(), due = []
+  let frameAt = -1, demandChanged = false, lastRead = null, lastReader = -1
+  const askedKey = (key) => { const l = askers.get(key); if (l === undefined) askers.set(key, [frameAt]); else if (l[l.length - 1] !== frameAt) l.push(frameAt) }
+  /** The frame being walked reads what is asked of `into`, a key or a list of them. */
+  const readsAsked = (into) => {
+    if (into === null || into === lastRead && lastReader === frameAt) return
+    lastRead = into; lastReader = frameAt
+    if (Array.isArray(into)) for (const key of into) askedKey(key); else askedKey(into)
+  }
+  /** More is asked of `key`: the frames that read it are due. */
+  const askedMore = (key) => {
+    demandChanged = true
+    const l = askers.get(key)
+    if (l !== undefined) for (const f of l) due[f] = true
+    const of = elemsFrom.get(key)   // (the elements of what a binding holds are read by the binding, elemsInto)
+    if (of !== undefined) askedMore(of)
+  }
+  const deny = (key) => { if (numeric.get(key) !== false) { numeric.set(key, false); askedMore(key) } }
+  const string = (key) => { deny(key); if (!strung.has(key)) { strung.add(key); askedMore(key) } }
+  const strungInto = (into) => { readsAsked(into); return isStrung(into) }
+  const isStrung = (into) => into !== null && (typeof into === 'string' || typeof into === 'number' ? strung.has(into) : into.some(k => strung.has(k)))
   /** A read at `level` (NUM or COMPAT): the key holds the weakest level of its reads. */
-  const mark = (key, level) => { const cur = numeric.get(key); if (cur === false) return; const next = cur === undefined ? level : Math.min(cur, level); if (next !== cur) { numeric.set(key, next); demandChanged = true } }
+  const mark = (key, level) => { const cur = numeric.get(key); if (cur === false) return; const next = cur === undefined ? level : Math.min(cur, level); if (next !== cur) { numeric.set(key, next); askedMore(key) } }
   /** What a flow into `into` (a key, or every key of a list) demands: false once
    *  any is denied, else the weakest level among the marked. A key nothing reads
    *  is no evidence: the slot of a literal in a function nothing calls (the one
    *  every site spliced) is stored beside the live one and never read. */
   const demandOf = (into) => {
     if (into === null) return false
+    readsAsked(into)
     if (typeof into === 'string' || typeof into === 'number') return numeric.get(into)
     let level
     for (const k of into) { const v = numeric.get(k); if (v === false) return false; if (v !== undefined && (level === undefined || v < level)) level = v }
@@ -6814,9 +6836,10 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // ruling of 2026-12-04, narrow/param-abi.js), however many reads hand an element on as it is; one whose
   // elements some read asks the kind of is an array of what the host means it to be.
   const EVIDENCE = [computed, asked]
-  const note = (set, key) => { if (!set.has(key)) { set.add(key); demandChanged = true } }
+  const note = (set, key) => { if (!set.has(key)) { set.add(key); askedMore(key) } }
   const notedInto = (set, into) => Array.isArray(into) ? into.some(k => set.has(k)) : set.has(into)
-  const elemsKey = (key) => { let k = elemsOf.get(key); if (k === undefined) elemsOf.set(key, k = 'elems\0' + key); return k }
+  const elemsFrom = new Map()   // the key of a binding's elements → the binding's
+  const elemsKey = (key) => { let k = elemsOf.get(key); if (k === undefined) { elemsOf.set(key, k = 'elems\0' + key); elemsFrom.set(k, key) } return k }
   // The elements of what `recv` holds: the array cell's where the summary names one (the host's or not), else the binding's.
   const elementsOf = (recv) => {
     const r = kindOfExpr(recv)
@@ -6839,7 +6862,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // (Made once: a closure made at each test is memory the hosted compiler keeps for the whole compile.)
   const otherKind = (e) => { const k = kindOfExpr(e); return tagOf(k) !== K.NONE && !hasTag(k, K.NUMBER) }
   const asks = (a, b) => { if (Array.isArray(a) && a[0] === 'typeof') noteValue(asked, a[1]); else if (otherKind(b)) noteValue(asked, a) }
-  const flows = (key, into, elems = false) => { for (const set of EVIDENCE) { if (notedInto(set, into)) note(set, key); if (elems && elemsInto(set, into)) note(set, elemsKey(key)) } }
+  const flows = (key, into, elems = false) => { readsAsked(into); for (const set of EVIDENCE) { if (notedInto(set, into)) note(set, key); if (elems && elemsInto(set, into)) note(set, elemsKey(key)) } }
   const useOf = (n, cx, into) => {
     // `n` is read in context `cx`; `into` names the key(s) it flows into under FLOW.
     if (typeof n === 'string') {
@@ -6991,13 +7014,14 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
         }
         else { demand(t); plain |= 1 << OTHER }
       }
+      if (stored) readsAsked(stored)
       if (stored) for (const set of EVIDENCE) if (notedInto(set, stored)) noteValue(set, v)
       if (keys.length) useOf(v, FLOW, keys.length === 1 ? keys[0] : keys)
       for (let c = OTHER; c <= RECEIVER; c++) if (plain & 1 << c) useOf(v, c)
       return
     }
     // `+` and `+=` convert a number, a boolean or a nullish operand and concatenate a string; against a string operand the other is a string.
-    if (op === '+=' && typeof n[1] === 'string' && keyOf(n[1]) !== null && strung.has(keyOf(n[1]))) { useOf(n[1], STR); useOf(n[2], STR); return }
+    if (op === '+=' && typeof n[1] === 'string' && keyOf(n[1]) !== null && strungInto(keyOf(n[1]))) { useOf(n[1], STR); useOf(n[2], STR); return }
     // (a value joined to a string, or ordered against one, is asked what it is: it may be a string itself)
     if ((op === '+' || op === '+=' || op === '<' || op === '<=' || op === '>' || op === '>=') && n.length === 3) { if (isStringExpr(n[2])) noteValue(asked, n[1]); if (isStringExpr(n[1])) noteValue(asked, n[2]) }
     if (op === '+=') { const str = isStringExpr(n[1]) || isStringExpr(n[2]), num = tagOf(core(kindOfExpr(n[1]))) === K.NUMBER && tagOf(core(kindOfExpr(n[2]))) === K.NUMBER; useOf(n[1], str ? OTHER : num ? NUM : COMPAT); useOf(n[2], str ? OTHER : num ? NUM : COMPAT); return }
@@ -7642,15 +7666,27 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // handed it, its identity lost at a join. A field of it that holds something
   // beside a Number is read as it is (`JSON.stringify({ ok })` writes `true`).
   for (const whole of [keysSeen, copiedSchemas, deepRead, hostSchemas, opaqueSchemas]) for (const sid of whole) readWhole(sid)
+  // The frames in their order: the functions (a parameter default runs in the frame: its uses of
+  // the parameters count), the closures, the module's statements.
+  const closuresAt = funcs.length, topsAt = closuresAt + closureBodies.length, framesEnd = topsAt + tops.length
+  const walkFrame = (at) => {
+    frameAt = at
+    if (at < closuresAt) { const f = funcs[at]; frame(f.name, f.body, f.defaults) }
+    else if (at < topsAt) frame(at - closuresAt, closureBodies[at - closuresAt], closureDefaults[at - closuresAt])
+    else { current = null; run(tops[at - topsAt]) }
+  }
+  for (let at = 0; at < framesEnd; at++) due.push(true)
   rounds(() => {
-    demandChanged = false
-    // a parameter default runs in the frame: its uses of the parameters count
-    for (const f of funcs) frame(f.name, f.body, f.defaults)
-    for (let id = 0; id < closureBodies.length; id++) frame(id, closureBodies[id], closureDefaults[id])
-    current = null
-    for (const top of tops) run(top)
-    return demandChanged
+    let walked = false
+    for (let at = 0; at < framesEnd; at++) if (due[at]) { due[at] = false; walked = true; walkFrame(at) }
+    return walked
   })
+  if (DBG_INVARIANTS) {
+    demandChanged = false
+    for (let at = 0; at < framesEnd; at++) walkFrame(at)
+    if (demandChanged) throw new Error('summary: a function not walked again had more to ask')
+  }
+  current = null
   const seeded = [...seedable].filter(p => (entryNumeric.has(p) || isCompatible(p)) && tagOf(kinds[p] ?? K.NONE) === K.ANY)
   if (seeded.length) {
     resetSolve()
