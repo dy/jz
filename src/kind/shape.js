@@ -5,8 +5,27 @@
  */
 
 import { ctx } from '../ctx.js'
-import { spreadExclusions } from '../ast.js'
-import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS } from '../../err-codes.js'
+import { commaList, literalProps, spreadExclusions } from '../ast.js'
+import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../../err-codes.js'
+
+/** The `cause` property's value in the options `Error(message, options)` writes out as a literal: its node, undefined
+ *  where the literal, a primitive one or none at all, names none; null where only the run reads the options. */
+export function causeOf(options) {
+  if (options == null || options === 'undefined') return undefined
+  if (!Array.isArray(options)) return null
+  if (options[0] === 'str' || options[0] == null) return undefined
+  if (options[0] !== '{}') return null
+  const props = literalProps(options)
+  if (!props.every(p => p == null || Array.isArray(p) && p[0] === ':' && typeof p[1] === 'string')) return null
+  return props.findLast(p => p?.[1] === 'cause')?.[2]
+}
+/** Whether the Error a call makes has a cause: null where only the run knows. */
+export const errorCause = (call) => {
+  const args = commaList(call[2]), v = args.some(a => Array.isArray(a) && a[0] === '...') ? null : causeOf(args[1])
+  return v === null ? null : v !== undefined
+}
+/** The properties of the Error a call makes: those of its layout, null where only the run knows which. */
+export const errorCallProps = (call) => { const caused = errorCause(call); return caused === null ? null : caused ? CAUSED_ERR_PROPS : ERR_SCHEMA_PROPS }
 
 export function jsonConstString(expr) {
   if (Array.isArray(expr) && expr[0] === 'str' && typeof expr[1] === 'string') return expr[1]
@@ -65,10 +84,9 @@ export function spreadSchema(obj, site, merged = false) {
   }
   // Literal `new X(...)`/`X(...)` Error-constructor call — mirrors module/
   // object.js `resolveSchema`'s identical branch (.work/archive/todo.md §deletion-sweep
-  // finding-1/3). Same physical layout for every one of the 7 classes, so no
-  // class-name branching needed.
+  // finding-1/3).
   if (Array.isArray(obj) && obj[0] === '()' && typeof obj[1] === 'string' && ERR_CLASS_NAMES.includes(obj[1]))
-    return ERR_SCHEMA_PROPS
+    return errorCallProps(obj)
   if (Array.isArray(obj) && obj[0] === '{}')
     return obj.slice(1).filter(p => Array.isArray(p) && p[0] === ':').map(p => p[1])
   return null

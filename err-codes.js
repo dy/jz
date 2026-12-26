@@ -32,6 +32,8 @@ export const errorClass = (name) => ERR_CLASS_NAMES.includes(name) ? name : 'Err
  *  had been taught the slot existed at all). No reservation, no unspellable
  *  name, no filtering: `{ __errcls__: 1 }` is now an ordinary user object. */
 export const ERR_SCHEMA_PROPS = ['message', 'name']
+/** The layout of an Error made with a cause (`new Error(m, { cause })`), under an id of its own beside its class's. */
+export const CAUSED_ERR_PROPS = [...ERR_SCHEMA_PROPS, 'cause']
 
 export const ERR = {
   // ── 1xx TypeError-class ──────────────────────────────────────────────────

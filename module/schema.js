@@ -13,7 +13,7 @@ import { K, NUMBER, NULL_BITS, hasTag, tagOf } from '../src/summary/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, inc, declGlobal } from '../src/ctx.js'
 import { BRAND, isBrand, canonicalKeyOrder, isArrayIndexKey, schemaKey, layoutView, accessorOf, ACCESSOR_GET, ACCESSOR_SET } from '../src/ast.js'
-import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS } from '../err-codes.js'
+import { ERR_CLASS_NAMES, ERR_SCHEMA_PROPS, CAUSED_ERR_PROPS } from '../err-codes.js'
 import { PROMISE_KEYS } from '../src/std/async.js'
 
 // A promise (std/async.js) keeps its state in slots, none its own property
@@ -271,20 +271,26 @@ export function initSchema(ctx) {
   // `toStrI64` check site runs first — whichever runs first mints the id, the
   // other reuses it.
   const errorSidByClass = new Map()   // className → sid
+  const causedSidByClass = new Map()  // className → the sid of those made with a cause
   const errorClassBySid = new Map()   // sid → className (reverse index)
-  ctx.schema.errorSid = (className) => {
-    let id = errorSidByClass.get(className)
+  ctx.schema.errorSid = (className, caused = false) => {
+    const byClass = caused ? causedSidByClass : errorSidByClass
+    let id = byClass.get(className)
     if (id == null) {
-      id = ctx.schema.register(ERR_SCHEMA_PROPS, className)
-      // `message` is an Error's own, `name` its class's; neither enumerates
-      ctx.schema.hidden.set(ctx.schema.list[id], new Set(ERR_SCHEMA_PROPS))
+      const props = caused ? CAUSED_ERR_PROPS : ERR_SCHEMA_PROPS
+      id = ctx.schema.register(props, className)
+      // `message` and `cause` are an Error's own, `name` its class's; none enumerates
+      ctx.schema.hidden.set(ctx.schema.list[id], new Set(props))
       ctx.schema.inherited.set(ctx.schema.list[id], new Set(['name']))
-      errorSidByClass.set(className, id)
+      byClass.set(className, id)
       errorClassBySid.set(id, className)
     }
     return id
   }
-  /** True iff `id` is one of the (lazily minted) 7 Error-class schema ids. */
+  /** The sids an Error of the class may have: its own, and that of one made with a cause where the program may make one. */
+  ctx.schema.errorSids = (className) => ctx.summary?.causedErrors.has(className) || causedSidByClass.has(className)
+    ? [ctx.schema.errorSid(className), ctx.schema.errorSid(className, true)] : [ctx.schema.errorSid(className)]
+  /** True iff `id` is one of the (lazily minted) Error-class schema ids. */
   ctx.schema.isErrorSid = (id) => errorClassBySid.has(id)
   /** className for an Error-class sid, or null. */
   ctx.schema.errorClassOf = (id) => errorClassBySid.get(id) ?? null

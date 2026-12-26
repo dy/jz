@@ -1084,3 +1084,7 @@ export const regexGroups = (pattern) => {
   }
   return n
 }
+
+/** The properties of an object literal's node. Two or more arrive under one comma, `['{}', [',', p1, p2, …]]`. */
+export const literalProps = (node) =>
+  node.length === 2 && Array.isArray(node[1]) && node[1][0] === ',' ? node[1].slice(1) : node.slice(1)

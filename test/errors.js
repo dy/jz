@@ -2,7 +2,7 @@ import test from 'tst'
 import { is, ok } from 'tst/assert.js'
 import { askerOf } from '../src/compiler.js'
 import { onWasi, onKernel, levels, ownedLevels } from './_matrix.js'
-import { run, cases, oracle, jz, compile } from './util.js'
+import { run, cases, oracle, jz, compile, agree } from './util.js'
 import watrCompile from 'watr/compile'
 import { instantiate } from '../interop.js'
 import { nestingOf } from '../src/parse.js'
@@ -1637,3 +1637,40 @@ test('errors: a reference nothing resolves names the function it stands in', () 
   is(askerOf(module, 'nope'), null, 'no function asks')
 })
 
+
+// ECMA-262 20.5.8.1 InstallErrorCause: an own property, not enumerable, where the options hold one.
+test('an Error keeps its cause', () => {
+  for (const [label, src] of [
+    ['an error, by identity', `export let f = () => { const a = new Error('in'); const e = new Error('out', { cause: a }); return (e.cause === a) + e.cause.message }`],
+    ['without new', `export let f = () => { const e = TypeError('out', { cause: 5 }); return e.cause }`],
+    ['options only the run knows', `export let f = (n) => { const o = n > 2 ? { cause: n } : {}; const e = new Error('out', o); return [e.cause, 'cause' in e, e.hasOwnProperty('cause'), Object.keys(e).length].join() }`],
+    ['options without one', `export let f = (n) => { const o = n > 9 ? { cause: n } : {}; const e = new Error('out', o); return [e.cause, 'cause' in e, e.hasOwnProperty('cause'), Object.keys(e).length].join() }`],
+    ['none', `export let f = () => [new Error('a'), new Error('b', undefined), new Error('c', 5)].map((e) => [e.cause, 'cause' in e].join()).join('|')`],
+    ['undefined is one', `export let f = () => { const e = new Error('out', { cause: undefined }); return [e.cause, 'cause' in e].join() }`],
+    ['no key, and no text', `export let f = () => { const e = new Error('x', { cause: 1 }); return [Object.keys(e).length, JSON.stringify(e), JSON.stringify({ ...e }), String(e)].join('|') }`],
+    ['a computed read', `export let f = (n) => { const e = new Error('x', { cause: n }); return e[n > 2 ? 'cause' : 'message'] }`],
+    ['a pattern', `export let f = (n) => { const { cause, message } = new Error('x', { cause: n }); return cause + message }`],
+    ['the options run once, after the message', `export let f = () => { const l = []; const e = new Error((l.push('m'), 'x'), { cause: (l.push('c'), l.length) }); return l.join() + e.cause }`],
+    ['a chain, thrown', `const wrap = (f, m) => { try { return f() } catch (e) { throw new Error(m, { cause: e }) } }
+      export let f = () => { try { wrap(() => wrap(() => { throw new TypeError('a') }, 'b'), 'c') } catch (e) { const out = []; for (let x = e; x; x = x.cause) out.push(x.name + x.message); return out.join() } }`],
+    ['through a class', `class E extends RangeError { constructor(m, o) { super(m, o); this.code = 3 } }
+      export let f = (n) => { try { throw new E('x', { cause: n }) } catch (e) { return [e.cause, e.code, e.message, e instanceof RangeError].join() } }`],
+    ['through a class without a constructor', `class E extends RangeError {}
+      export let f = (n) => { try { throw new E('x', { cause: n }) } catch (e) { return [e.cause, e.name, e instanceof RangeError].join() } }`],
+    ['stored later, a key', `export let f = () => { const e = new Error('x'); e.cause = 4; return [e.cause, Object.keys(e).join()].join('|') }`],
+  ]) agree(src, 'f', [5], undefined, label)
+})
+
+test('an Error at the host is the host\'s, its cause and one held in a value too', () => {
+  for (const optimize of levels(0, 2)) {
+    const { thrown, held } = jz(`export let thrown = () => { try { throw new TypeError('in') } catch (e) { throw new Error('out', { cause: e }) } }
+      export let held = () => [new RangeError('a', { cause: 1 }), { e: new Error('b') }]`, { optimize }).exports
+    let e
+    try { thrown() } catch (x) { e = x }
+    ok(e instanceof Error && e.message === 'out' && e.cause instanceof TypeError && e.cause.message === 'in', `a cause that is an Error @${optimize}`)
+    is(Object.keys(e), [], `not enumerable @${optimize}`)
+    const [a, { e: b }] = held()
+    ok(a instanceof RangeError && a.message === 'a' && a.cause === 1, `in an array @${optimize}`)
+    ok(b instanceof Error && b.message === 'b' && !('cause' in b), `in an object @${optimize}`)
+  }
+})

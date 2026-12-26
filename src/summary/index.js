@@ -73,11 +73,12 @@ import { literalNullish, literalTruthiness } from '../kind/lattice.js'
 import { summaryQueries } from './query.js'
 import { buildResultContracts, unbounded, unboundedPresent } from './contract.js'
 import { assignedByCalls, definitelyAssigned } from './definite.js'
+import { ERR_CLASS_NAMES } from '../../err-codes.js'
 import { ASYNC_RET, AWAIT, AWAITED, COMBINATORS, CURSOR_CALLS, ITERATORS, IT_ARR, IT_FROM, IT_MK, IT_OPEN, PROMISES, P_ALL, P_DONE } from '../runtime-names.js'
 export { CARRIER, PRESENCE, contractVal, unbounded } from './contract.js'
 
 import {
-  K, UNKNOWN, bitOf, TAGS, NULL_BITS, kind, tagOf, tagsOf, paramOf, hasTag, isNullable,
+  K, UNKNOWN, bitOf, TAGS, NULL_BITS, NO_OPTIONS, kind, tagOf, tagsOf, paramOf, hasTag, isNullable,
   ANY, NUMBER, STRING, BOOL, BIGINT, NULLISH, ABSENT, core, orAbsent, join,
   valOf, kindOfVal, TYPED_CTOR, TYPED_STATIC, isCount, ARRAY_METHODS, OBJECT_PROTO_METHODS, objectProtoResult, NUMBER_OPS, BOOL_OPS,
   plus, arith, typedStore, typedAux, typedElemKind, typedMethodKind, typedInstance, instanceIds, ofClass, refineAux, logicalMask, selectKind, outsideKind, emptySpreadKind,
@@ -2194,6 +2195,8 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
   // Own properties on builtin receiver families are tracked by family, not as
   // one global name set: `{push: fn}` must not pessimize every real Array#push.
   const builtinOwnProps = new Map()
+  // the Error classes a call of the program may make with a cause
+  const causedErrors = new Set()
   // A call the summary cannot see through may store anything into the object, under
   // its slots' names or any other: every slot and every name beside them holds anything.
   const escapeObjectValue = (k, typedProps = escapeTypedProps) => { if (tagOf(k) === K.OBJECT && paramOf(k) !== UNKNOWN) for (const sid of shapesOf(paramOf(k))) { poisonSchema(sid); raiseSideWild(sid, ANY) } if (hasTag(k, K.TYPED)) typedProps(k); escape(k) }
@@ -3065,6 +3068,11 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
       // the typed constructors above is a DataView (a typed view) or unknown.
       let builtin = builtinCalleeVal(callee)
       if (builtin === VAL.TYPED && callee !== 'new.DataView') builtin = null
+      // the cause of an Error's options is the error's own property (module/core/error-object.js withCause)
+      if (n > 1 && ERR_CLASS_NAMES.includes(callee) && (ks[base + 1] & TAGS & ~NO_OPTIONS) !== 0) {
+        if (!causedErrors.has(callee)) { causedErrors.add(callee); changed = true }
+        storeThrough(kind(K.OBJECT), 'cause', member(ks[base + 1], 'cause'), null)
+      }
       if (callee === 'Object.freeze' && n === 1) return ks[base]
       if (KEEPING_BUILTINS.test(callee)) return kindOfValue(builtin)
       if (builtin != null || PURE_BUILTINS.test(callee)) { escapeArgs(base, n); return kindOfValue(builtin) }
@@ -6753,7 +6761,7 @@ function solveSummary(ast, { inits = [], funcs, schemas, brandOf, boundSchema = 
     scopeOfSig, scopeOfBody, scopeOfParams, cellUp, elems, ownElems, elemNums, elemShapes, tuples, lens, stores, built, grown, short, unknown, presentReads, builtReads, presentStores, steadyStores, spreadSources, paramRanges: argRanges, cellProps, cellWild, cellNumeric, hostArrays, retainedArrays, closureSets, closureSetIds, cells, jsonKinds, closuresByBody, unions, shapeUnions,
     schemas, layouts, layoutCount, sitesByLayout, untracked, foldedLayouts, objectKinds, methods, sidByKey,
     funcNames: new Set(funcByName.keys()), imports: new Map(imports), mixed, exitJoins, hulls, indexBounds,
-    numeric, strung, computed, asked, elemsOf, dynamicProps, strayProps, propArrays, builtinOwnProps, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
+    numeric, strung, computed, asked, elemsOf, dynamicProps, strayProps, propArrays, builtinOwnProps, causedErrors, escaped, typedReadPresent, typedProps, typedPropsByAux, openSchemas, indexedSchemas, hostSchemas, opaqueSchemas, copiedSchemas, deletable, deleteReach, assignedProps, keysSeen, deepRead,
     sideProps, sideWild, wildStore, keyedCells, cellShapes, cellLostObject, shapeCells, closureProps, closureWild, iterSites, reached, defaultRuns, decisions,
     mapKeys, heldKeys, absentStored,
     held, recast,

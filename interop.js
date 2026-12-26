@@ -821,7 +821,8 @@ const codec = (mem, src) => {
       // an object literal with an accessor reads through it: the module copies its data
       if (S.viewSchemas?.has(a) && S.viewData && !S.errorSidToClass?.has(a) && !S.regexOfSid?.has(a)) return S.read(S.viewData(p), fnOf)
       if (!keys) { if (off >= S.above) S.held = true; return p }
-      const re = S.regexOfSid?.get(a), obj = re ? new RegExp(re[0], re[1]) : {}
+      const re = S.regexOfSid?.get(a), cls = S.errorSidToClass?.get(a)
+      let obj = re ? new RegExp(re[0], re[1]) : {}
       // a deleted slot's bit (layout.js deletedSlotWat; from 31 on one bit for the undefined ones)
       const mask = S.objDeleted ? S.objDeleted(p) : 0
       for (let i = 0; i < keys.length; i++) {
@@ -834,6 +835,7 @@ const codec = (mem, src) => {
         const d = S.objProps(p, which)
         if (d) for (const [key, value] of pairs(forward(dv(), offset(d)), 7, fnOf)) obj[key] = value
       }
+      if (cls) obj = hostError(cls, obj, keys)
       fnOf?.owners.set(obj, p)
       if (fnOf && S.fns !== fns && off >= S.above) { S.held = true; pinAt(blockEnd(m, off)) }
       return obj
@@ -927,13 +929,18 @@ const codec = (mem, src) => {
 // (src/prepare/handlers.js exportName).
 const ABI_EXPORT = /^(?:memory|_initialize)$|^__jz_/
 
-// An Error of the program as the host's Error of its class (jz:errcls): its
+// An Error of the program as the host's Error of the class its schema id names
+// (jz:errcls), which no source write can forge, wherever one is read: its
 // message, a name it set (a class deriving Error, `e.name = …`) and its other
-// own properties, as the object JavaScript would have thrown holds them.
-const hostError = (cls, value) => {
+// own properties, as the object JavaScript would have thrown holds them: the
+// cause it was made with, a slot of its layout (`keys`), is not enumerable.
+const hostError = (cls, value, keys) => {
   const e = new (globalThis[cls] ?? Error)(value.message)
   if (value.name !== undefined && value.name !== e.name) e.name = value.name
-  for (const key of Object.keys(value)) if (key !== 'message' && key !== 'name') e[key] = value[key]
+  for (const key of Object.keys(value)) if (key !== 'message' && key !== 'name') {
+    if (keys.includes(key)) Object.defineProperty(e, key, { value: value[key], writable: true, enumerable: false, configurable: true })
+    else e[key] = value[key]
+  }
   return e
 }
 // An error the runtime raises (err-codes.js): the class and message its site
@@ -1092,19 +1099,7 @@ export const wrap = (src, state) => {
   const hostOf = (writeBack, raw) => {
     if (typeof raw === 'bigint') for (const [back, b] of writeBack) if (b === raw && back.to) return back.to
   }
-  // The Error class an object's schema id names (jz:errcls), for a result or
-  // a throw: an object pointer's sid, which no source write can forge. A
-  // returned Error, or each of a tuple's, is the host's Error of that class.
-  const errorSidClassOf = (raw) => {
-    const b = typeof raw === 'bigint' ? raw : typeof raw === 'number' && raw !== raw ? f64ToI64(raw) : null
-    return b != null && isBox(b) && type(b) === 6 ? (mem.errorSidToClass?.get(aux(b)) ?? null) : null
-  }
-  const readRet = (r) => {
-    if (Array.isArray(r)) return r.map(readRet)
-    const decoded = mem.read(r, fnOf)
-    const errClassName = errorSidClassOf(r)
-    return errClassName != null ? hostError(errClassName, decoded) : decoded
-  }
+  const readRet = (r) => Array.isArray(r) ? r.map(readRet) : mem.read(r, fnOf)
   // an export's result: one crossing as a Number is a Number (numberRet), a closure's is any value
   const exportRet = (r) => typeof r === 'number' ? numberRet(r) : readRet(r)
   // The thrown value's bits (`__jz_last_err_bits`), consumed at each decode so a
@@ -1136,8 +1131,7 @@ export const wrap = (src, state) => {
     // An error the runtime raises crosses as its code (err-codes.js), which only
     // the private transport tag marks: a user's number stays a thrown number.
     if (Number(errBits >> 32n) === ERROR_CODE_HI) throw raisedAt(runtimeError(Number(errBits & 0xffffffffn)), error)
-    const value = mem.read(errBits, fnOf), cls = value != null ? errorSidClassOf(errBits) : null
-    const thrown = cls != null ? raisedAt(hostError(cls, value), error) : value
+    const value = mem.read(errBits, fnOf), thrown = isBox(errBits) && type(errBits) === 6 && mem.errorSidToClass?.has(aux(errBits)) ? raisedAt(value, error) : value
     // a rethrow through a host import keeps the value's bits (catchingImport)
     if (state?.inHost && thrown !== null && (typeof thrown === 'object' || typeof thrown === 'function')) (state.caught ??= new WeakMap()).set(thrown, errBits)
     throw thrown

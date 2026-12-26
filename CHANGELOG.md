@@ -7,6 +7,7 @@
 - `async function () { … }.call(this)` and `async function () { … }().then(f)` call the async function: what followed it was taken into it.
 - `new F()` of a function that returns no object is an object: `typeof new F()` was `undefined`.
 - An Error is its text wherever text is asked: `e.toString()`, `[e].join()`, `e == 'Error: x'`, `o[e]`, a class's own `name` or `message` among them. Those were `[object Object]`.
+- `new Error(message, { cause })` keeps the cause, which was dropped. An Error read by the host, in a value or as a cause, is the host's Error.
 - A store on an instance goes ahead of its prototype's data (`E.prototype.k = 1; e.k = 2`) in every class: over `Map`, `Array`, `Error` or a typed array the prototype's was read back, and in a class of a function the store threw.
 - A class without a constructor passes its base all it is given: a base that counts them (`...args`, `arguments`) was handed eight, and one past eight was lost.
 - A setter of a class over `Array`, `Map` or `Set` takes a store from outside the class; it was passed over.

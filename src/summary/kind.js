@@ -57,6 +57,8 @@ export const onlyMissing = k => (k & NULL_BITS) !== 0 && (k & TAGS_NOT_NULL) ===
 export const receiverMayMiss = k => isNullable(k) || onlyMissing(k)
 export const tagsOf = k => k & TAGS
 export const hasTag = (k, tag) => (k & bitOf(tag)) !== 0
+/** The tags of a value that is no object: an Error's options of these give it no cause. */
+export const NO_OPTIONS = NULL_BITS | bitOf(K.NUMBER) | bitOf(K.STRING) | bitOf(K.BOOL) | bitOf(K.BIGINT)
 // These primitives contribute no keys to an object spread. Bottom proves nothing.
 const EMPTY_SPREAD_TAGS = NULL_BITS | bitOf(K.NUMBER) | bitOf(K.BOOL) | bitOf(K.BIGINT)
 export const emptySpreadKind = k => (k & TAGS) !== 0 && (k & TAGS & ~EMPTY_SPREAD_TAGS) === 0

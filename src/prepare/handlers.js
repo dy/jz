@@ -34,6 +34,7 @@ import { definitelyAssigned } from '../summary/definite.js'
 import { NO_VALUE, staticObjectProps, staticPropertyKey, staticValue } from '../static.js'
 import { TYPED_ELEM_NAMES } from '../../layout.js'
 import { ERR_CLASS_NAMES } from '../../err-codes.js'
+import { errorCause } from '../kind/shape.js'
 import { hasFunc, isFuncValueLocal, isUnresolvableBareIdent, renameFunc, shadowsBuiltin } from './closure-lift.js'
 import { liftIIFEs } from './lift-iife.js'
 import { moduleCode } from './module-code.js'
@@ -2785,7 +2786,10 @@ function prepDecl(op, ...inits) {
         // NAME's schema rather than re-inspecting its init expression —
         // instanceof's tier-2 fold and module/object.js's spread/Object.assign
         // source-schema check both only ever see the literal-call-shaped case.
-        bindSchema(declName, ctx.schema.errorSid(normed[1]))
+        // (one whose options only the run reads is of either layout, with a cause or without)
+        const caused = errorCause(normed)
+        if (caused !== null) bindSchema(declName, ctx.schema.errorSid(normed[1], caused))
+        else censusUnknownInitDecl(declName)
       }
       // Any other initializer: no shape claim. An empty `{}` is still the
       // name's own mint (its layout is decided later: a dictionary, a box,

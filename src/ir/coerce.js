@@ -689,7 +689,7 @@ function coerceRest(node, v, vt, nullable = false) {
 /** Whether a value (a local's read) is an Error's object: one compare of its box for each class the program
  *  constructs, in ERR_CLASS_NAMES' fixed order, so the chain depends only on which there are. */
 export const isErrorIR = (value) => typed(ERR_CLASS_NAMES.filter(c => ctx.features.errorClasses?.has(c))
-  .map(c => ['i64.eq', ['i64.and', asI64(typed(cloneIR(value), 'f64')), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(ctx.schema.errorSid(c))]])
+  .flatMap(c => ctx.schema.errorSids(c)).map(sid => ['i64.eq', ['i64.and', asI64(typed(cloneIR(value), 'f64')), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(sid)]])
   .reduce((x, y) => ['i32.or', x, y], ['i32.const', 0]), 'i32')
 
 /** Pack a ≤6-char ALL-ASCII compile-time-known literal directly into an SSO

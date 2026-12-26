@@ -154,7 +154,7 @@ function emitErrorInstanceof(a, rhs) {
   const recv = () => typed(['local.get', `$${t}`], 'f64'), bits = () => ['i64.reinterpret_f64', recv()]
   // (the classes in ERR_CLASS_NAMES' order, never the order the scan met them in: each takes its schema id here)
   let body = !own ? ['i32.const', 0]
-    : isOneLayout(recv, (rhs === 'Error' ? ERR_CLASS_NAMES.filter(c => used.has(c)) : [rhs]).map(c => ctx.schema.errorSid(c)))
+    : isOneLayout(recv, (rhs === 'Error' ? ERR_CLASS_NAMES.filter(c => used.has(c)) : [rhs]).flatMap(c => ctx.schema.errorSids(c)))
   if (external) {
     ctx.module.include('collection'); inc('__ext_is_error')
     body = ['if', ['result', 'i32'], boxedPtrTypeEq(['local.get', `$${t}`], PTR.EXTERNAL),

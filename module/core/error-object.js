@@ -8,10 +8,12 @@
  */
 import print from 'watr/print'
 import { typed, asF64, asI64, temp, tempI32, isErrorIR, isUndef, truthyIR, toStrI64, mkPtrIR, NULL_NAN, UNDEF_NAN } from '../../src/ir.js'
-import { emit } from '../../src/bridge.js'
+import { emit, storedValue } from '../../src/bridge.js'
 import { valTypeOf } from '../../src/kind.js'
 import { TO_PRIMITIVE_METHODS } from '../../src/member-uses.js'
-import { literalNumber } from '../../src/ast.js'
+import { literalNumber, literalProps } from '../../src/ast.js'
+import { K, tagsOf, NO_OPTIONS } from '../../src/summary/kind.js'
+import { causeOf } from '../../src/kind/shape.js'
 import { VAL } from '../../src/reps.js'
 import { ctx, err, inc, LAYOUT, PTR } from '../../src/ctx.js'
 import { dataLen } from '../../src/static-data.js'
@@ -271,23 +273,48 @@ export const registerErrorClasses = () => {
   // salt that never becomes a property), not in any slot: no hidden marker to
   // filter out of enumeration/dyn-dispatch/JSON, nothing to un-spell — the two
   // slots this object carries are the two ordinary, fully public properties a
-  // real Error has. Construction reuses the exact runtime object-literal path
+  // real Error has (three where it was made with a cause, `makeError`). Construction reuses the exact runtime object-literal path
   // (module/object.js: $__alloc_hdr + one store per slot + mkPtrIR) — no new
   // allocation primitive, no new heap pointer tag. Reachability-gated like
   // every stdlib emitter: minting the schema and emitting this block only
   // happens when a program actually calls one of these 7 ctors, so an
   // Error-free module pays nothing.
-  const buildErrorObject = (className, msg) => {
+  const buildErrorObject = (className, msgIR, cause = null) => {
     inc('__alloc_hdr')
-    const sid = ctx.schema.errorSid(className)
-    const t = tempI32('errp')
+    const sid = ctx.schema.errorSid(className, cause !== null)
+    const t = tempI32('errp'), store = (slot, value) => ctx.abi.object.ops.store(['local.get', `$${t}`], slot, value)
     const nameIR = asF64(emit(['str', className]))
-    const msgIR = errorMessageIR(msg)
     return typed(['block', ['result', 'f64'],
-      ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(2)]]],
-      ctx.abi.object.ops.store(['local.get', `$${t}`], 0, msgIR),
-      ctx.abi.object.ops.store(['local.get', `$${t}`], 1, nameIR),
+      ['local.set', `$${t}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', ctx.abi.object.ops.allocSlots(cause === null ? 2 : 3)]]],
+      store(0, msgIR), store(1, nameIR), ...(cause === null ? [] : [store(2, cause)]),
       mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${t}`])], 'f64')
+  }
+  const isObject = (name) => {
+    const value = () => ['local.get', `$${name}`], tag = tempI32('errt')
+    inc('__ptr_type')
+    return ['if', ['result', 'i32'], ['f64.ne', value(), value()], ['then', ['block', ['result', 'i32'],
+      ['local.set', `$${tag}`, ['call', '$__ptr_type', ['i64.reinterpret_f64', value()]]],
+      [PTR.ATOM, PTR.STRING, PTR.BIGINT].map(t => ['i32.ne', ['local.get', `$${tag}`], ['i32.const', t]]).reduce((a, b) => ['i32.and', a, b])]],
+      ['else', ['i32.const', 0]]]
+  }
+  // `Error(message, options)`: the `cause` of the options, where they are an object that has one, is the error's own
+  // property, which no enumeration lists (InstallErrorCause, ES2024 20.5.8.1): the third slot of a layout of its own.
+  // Options the summary knows for no object, those a class without a constructor passes on of a call that gave none,
+  // are evaluated and asked nothing.
+  const makeError = (className, msg, options) => {
+    if (options == null) return buildErrorObject(className, errorMessageIR(msg))
+    const cause = causeOf(options), alone = cause != null && literalProps(options).length === 1
+    const kinds = tagsOf(ctx.summary?.at(ctx.func.current)?.kindOfExpr(options) ?? K.ANY)
+    const m = temp('errm'), text = typed(['local.get', `$${m}`], 'f64'), said = ['local.set', `$${m}`, errorMessageIR(msg)]
+    if (alone) return typed(['block', ['result', 'f64'], said, buildErrorObject(className, text, storedValue(cause))], 'f64')
+    if (cause === undefined || (kinds & ~NO_OPTIONS) === 0)
+      return typed(['block', ['result', 'f64'], said, ['drop', asF64(emit(options))], buildErrorObject(className, text)], 'f64')
+    const o = temp('erro'), held = ['local.set', `$${o}`, asF64(emit(options))]
+    ctx.module.include('collection')
+    return typed(['block', ['result', 'f64'], said, held,
+      ['if', ['result', 'f64'], ['if', ['result', 'i32'], isObject(o), ['then', emit(['in', ['str', 'cause'], o])], ['else', ['i32.const', 0]]],
+        ['then', buildErrorObject(className, text, storedValue(['.', o, 'cause']))],
+        ['else', buildErrorObject(className, text)]]], 'f64')
   }
   // `__error_text(e, slot, v)`: the message (0) or the name (1) a class over an error answers with a getter
   // (jzify/classes.js givesText), stored where the instance holds it. A message given to the base is the
@@ -310,5 +337,5 @@ export const registerErrorClasses = () => {
   // ctx.core.emit['Error'] key a bare call resolves to. Correct per spec:
   // `Error(x)` without `new` also constructs a fresh Error.
   for (const cls of ERR_CLASS_NAMES)
-    ctx.core.emit[cls] = ctx.core.emit['new.' + cls] = (msg) => buildErrorObject(cls, msg)
+    ctx.core.emit[cls] = ctx.core.emit['new.' + cls] = (msg, options) => makeError(cls, msg, options)
 }

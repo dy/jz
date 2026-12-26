@@ -23,9 +23,10 @@ import { NUMBER } from '../src/summary/kind.js'
 import { isPresentNumber, valTypeOf, conditionalSpreadGroup, spreadSchema, spreadSourceSchemas } from '../src/kind.js'
 import { VAL, lookupValType, repOf } from '../src/reps.js'
 import { ctx, err, inc, PTR, LAYOUT, declGlobal, setLinkDemand } from '../src/ctx.js'
-import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf, callNode } from '../src/ast.js'
+import { isReassigned, MUTATE_OPS, some, isBrand, canonicalKeyOrder, spreadExclusions, accessorOf, callNode, literalProps } from '../src/ast.js'
 import { staticObjectProps, dictCapacity } from '../src/static.js'
-import { errorCodeLiteral, ERR, ERR_CLASS_NAMES, ERR_SCHEMA_PROPS } from '../err-codes.js'
+import { errorCodeLiteral, ERR, ERR_CLASS_NAMES } from '../err-codes.js'
+import { errorCallProps } from '../src/kind/shape.js'
 import { deletedMaskIR, deletedSlotIR, HEAP, DATA_VIEW_FLAG, nanPrefixHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../layout.js'
 import { schemaValueIR, enumView, enumKeys, ownKeys, inheritingSids, viewsOn, enumViewsOn, ownViewsOn, ENUM_DATA, ENUM_GET, schemaRows } from './schema.js'
 import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
@@ -587,7 +588,7 @@ export default (ctx) => {
     // a Date's layout, minted where it is first made, is minted here when the Date module is in
     const dateSid = ctx.schema.dateSid ?? ctx.schema.ensureDateSid?.()
     if (dateSid != null) tags.push([dateSid, '[object Date]'])
-    for (const c of ERR_CLASS_NAMES) if (ctx.features.errorClasses?.has(c)) tags.push([ctx.schema.errorSid(c), '[object Error]'])
+    for (const c of ERR_CLASS_NAMES) if (ctx.features.errorClasses?.has(c)) for (const sid of ctx.schema.errorSids(c)) tags.push([sid, '[object Error]'])
     return tags
   }
   ctx.core.emit['__object_toString'] = (obj) => {
@@ -1050,9 +1051,8 @@ const hasOutOfSchemaWrites = (obj, schema) => {
 
 // Recognizes a literal `new X(...)`/`X(...)` Error-constructor-call node
 // (the same AST shape emitErrorInstanceof's tier-1 fold and `isErrorSchemaSource`
-// used to check) as carrying the physical Error schema `['message','name']`
-// — every one of the 7 classes shares this exact layout (module/schema.js's
-// `errorSid`, salted-but-content-identical registration). A BOUND Error name
+// used to check) as carrying the physical Error schema, `['message','name']`
+// or that with a `cause` (src/kind/shape.js errorCallProps). A BOUND Error name
 // already resolves through `ctx.schema.resolve` below (its declaration-schema
 // binding, src/prepare/schema.js's `bindSchema`) with no help needed here;
 // this closes the one shape that binding doesn't cover — an Error constructed
@@ -1061,15 +1061,7 @@ const hasOutOfSchemaWrites = (obj, schema) => {
 // unknown and routes the copy through runtime enumeration.
 const errorLiteralSchema = (obj) =>
   Array.isArray(obj) && obj[0] === '()' && typeof obj[1] === 'string' && ERR_CLASS_NAMES.includes(obj[1])
-    ? ERR_SCHEMA_PROPS : null
-
-// A `{}` literal AST NODE's own props, flattened. Comma-grouped children
-// arrive as `['{}', [',', p1, p2, …]]` (prep's grouping of 2+ props) —
-// same unwrap needed everywhere a tagged '{}' node (not yet destructured
-// into an emit call's `...rawProps`) is inspected directly: resolveSchema
-// and conditionalSpreadGroup must agree on its props.
-const literalProps = (node) =>
-  node.length === 2 && Array.isArray(node[1]) && node[1][0] === ',' ? node[1].slice(1) : node.slice(1)
+    ? errorCallProps(obj) : null
 
 // The enumerable keys of `obj` by the summary: its objects have one closed
 // layout — no computed-key store, no literal store outside the layout, no
