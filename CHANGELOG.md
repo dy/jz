@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5
+
+- Pair each argument after a spread with the parameter its place in the whole list names (src/ast.js `placedArgs`; src/prepare/handlers.js; src/compile/emit/call-args.js `itemsOf`): the compiler took an argument written after a spread for the parameter at its own place in the written list, so a parameter was given the kind, the range or the constant of another argument. In 1.0.0 to 1.0.4 at every level, `f(...[x, 700], 3)` of `(a, b) => (b | 0) + a` gave 4 at x = 1 where Node gives 701, without an error; so did a class's constructor, `super(...)` and a static method, `f.call(null, ...xs, 3)`, a function that is a property of a function, a generator, a recursive call and a function with a rest parameter. A call with nothing after its spread, a builtin such as `Math.max(...xs, 3)` or `push(...xs, 3)`, a closure called in the function that makes it and an object's method answered right and still do. test/closures.js pins it.
+
 ## 1.0.4
 
 - Keep the key a store inserts (src/compile/analyze/frame-effects.js `siteKeyed`; src/compile/emit/dispatch.js `keyNoted`; module/core.js `__ink_note`): a string a running call made, stored as the key of an object older than the call (`obj[key] = v`), was freed as the call returned where the object's table had room for the entry, and the table then named memory the next call wrote over. In 1.0.0 to 1.0.3 at the default level, level 3, `'size'` and `'speed'`, a class's static field stored through a bundler's helpers read undefined (esbuild below ES2022 writes `static x = v` as `__publicField(Class, 'x', v)`, which stores `obj[key + ''] = value`), where the class had a static method and the name was too long to be held in its pointer; and at `'size'` a dictionary keyed by a slice or a concatenation made in a helper read undefined, a word count among them (`const w = text.slice(a, b); counts[w] = (counts[w] | 0) + 1`). A Map's and a Set's keys were kept and are. test/frame-effects.js pins it.
