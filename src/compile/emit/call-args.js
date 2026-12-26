@@ -246,8 +246,13 @@ function stageSpreadSource(expr, ranges = false) {
 // A staged view's first element; an ordinary source copies from its own start.
 const rangeBase = (sec) => sec.start ? (inc('__ptr_offset'), viewBase(sec.local, sec)) : null
 
-export function buildArrayWithSpreads(items) {
+/** The items of an argument list, a spread of a literal (prepare's placedArgs) as the literal's own, a hole of it undefined. */
+const itemsOf = (items) => items.flatMap(item => Array.isArray(item) && item[0] === '__spread' && Array.isArray(item[1]) && item[1][0] === '['
+  ? itemsOf(item[1].slice(1).map(x => x == null ? [, undefined] : Array.isArray(x) && x[0] === '...' ? ['__spread', x[1]] : x)) : [item])
+
+export function buildArrayWithSpreads(given) {
   includeForArrayLiteral()
+  const items = itemsOf(given)
   if (!items.some(item => Array.isArray(item) && item[0] === '__spread'))
     return emit(['[', ...items])
 

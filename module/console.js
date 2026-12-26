@@ -29,6 +29,7 @@ import { emit, bool, deps, reg, wat, hostImport, storedValue } from '../src/brid
 import { valTypeOf, censusMaybeUndefined } from '../src/kind.js'
 import { exprType } from '../src/type.js'
 import { VAL } from '../src/reps.js'
+import { isSpread } from '../src/ast.js'
 import { inc, PTR, LAYOUT } from '../src/ctx.js'
 import { symbolFork } from './symbol.js'
 
@@ -36,7 +37,6 @@ import { symbolFork } from './symbol.js'
 // values as the run decides: they print from the array they build, `one(bits,
 // last)` each element with a space after all but the last, `end(n)` the newline
 // (`n` the element count).
-const isSpread = (a) => Array.isArray(a) && a[0] === '...'
 const printSpread = (ctx, args, one, end) => {
   inc('__ptr_offset', '__len')
   const arr = temp('pa'), base = tempI32('pb'), n = tempI32('pn'), i = tempI32('pi')

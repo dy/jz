@@ -539,6 +539,15 @@ export const callNode = (callee, ...args) => ['()', callee, argList(args)]
 /** The arguments of a call site, held in one slot (a comma group for several). */
 export const siteArgs = (node) => commaList(node[2])
 
+export const isSpread = (a) => Array.isArray(a) && a[0] === '...'
+
+/** A call's raw arguments with none after a spread: from the first spread on they are one array's elements
+ *  (`f(u, ...xs, 3)` is `f(u, ...[...xs, 3])`), so every other argument stands at the place of its parameter. */
+export function placedArgs(args) {
+  const at = args.findIndex(isSpread)
+  return at < 0 || at === args.length - 1 ? args : [...args.slice(0, at), ['...', ['[]', [',', ...args.slice(at)]]]]
+}
+
 /** Write a call site's arguments back. */
 export function setCallArgs(node, args) { node[2] = argList(args) }
 

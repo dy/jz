@@ -21,7 +21,7 @@
 
 import { ctx, declGlobal } from '../../ctx.js'
 import { createFunction, frameRoots } from '../../function.js'
-import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs } from '../../ast.js'
+import { ASSIGN_OPS, MUTATE_OPS, STATIC_BASE, T, copyNode, withLoc, I32_MIN, I32_MAX, ACCESSOR_GET, ACCESSOR_SET, CLASS_T, extractParams, classifyParam, PARAM_KIND, PARAM_NAME, collectParamNames, walkAst, isBlockBody, argList, lazyWrite, callNode, siteArgs, isSpread } from '../../ast.js'
 import { VAL, updateGlobalRep, repOfGlobal } from '../../reps.js'
 import { constNumExpr } from '../../static.js'
 import { CONVERTS_NOTHING, NUMBER_OPERATORS, convertsNothing, opsBut, runsImplicitly } from '../../evaluation-effects.js'
@@ -1118,9 +1118,9 @@ export const resolveHeldMethods = (ast) => {
     const by = out[0] === '()' && out.length === 3 && Array.isArray(out[1]) && out[1][0] === '.' && (out[1][2] === 'call' || out[1][2] === 'apply') ? out[1][2] : null
     const target = by ? (typeof out[1][1] === 'string' ? held.get(out[1][1]) : heldBuiltin(out[1][1])) : undefined
     if (target != null && target.namespace === undefined) {
-      const b = target, given = siteArgs(out), spread = (a) => Array.isArray(a) && a[0] === '...'
+      const b = target, given = siteArgs(out)
       // (a spread that holds the receiver, or `apply`'s list, is read where the call runs)
-      if (spread(given[0]) || by === 'apply' && spread(given[1])) return out
+      if (isSpread(given[0]) || by === 'apply' && isSpread(given[1])) return out
       const args = by === 'apply' && given.length > 1 ? [given[0], ['...', given[1]]] : given
       if (b.proto === 'Object' && b.method === 'toString' && args.length === 1) { includeForNamedCall('__object_toString'); changed = true; return callNode('__object_toString', args[0]) }
       if (b.proto === 'Object' && b.method === 'hasOwnProperty' && args.length === 2) { includeForGenericMethod('hasOwnProperty'); changed = true; return callNode(['.', args[0], 'hasOwnProperty'], args[1]) }

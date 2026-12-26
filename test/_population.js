@@ -43,6 +43,22 @@ export const sample = (list, label) => {
 /** A sampled test's name: under JZ_TEST_SAMPLE, the sample it takes. */
 export const sampled = name => SAMPLE === 1 ? name : `${name} (one program in ${SAMPLE}, seed ${SEED})`
 
+/** The programs of a grid that meet every pair of its sides' values once at least, in the grid's
+ *  order: each program names its place in `sides`, one value a side. A grid of five sides and
+ *  14,000 programs comes to 290, and a fault that takes two of its sides to show stands in one. */
+export const everyPair = (all) => {
+  const pairs = all.map(({ sides }) => sides.flatMap((a, i) => sides.slice(i + 1).map((b, j) => `${i}:${a}|${i + 1 + j}:${b}`)))
+  const order = all.map((_, i) => [rank(`${SEED}:${i}`), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, i]) => i)
+  const met = new Set(), kept = new Set()
+  // (those that meet the most new pairs first)
+  for (let least = pairs[0].length; least > 0; least--) for (const i of order) {
+    if (kept.has(i) || pairs[i].filter(k => !met.has(k)).length < least) continue
+    kept.add(i)
+    for (const k of pairs[i]) met.add(k)
+  }
+  return all.filter((_, i) => kept.has(i))
+}
+
 // A value as both sides are compared: -0 and NaN told apart, an array or a typed array by its elements.
 export const norm = x => typeof x === 'number' ? (Number.isNaN(x) ? 'NaN' : Object.is(x, -0) ? '-0' : String(x))
   : x === undefined ? 'undefined' : x === null ? 'null' : typeof x === 'bigint' ? x + 'n'

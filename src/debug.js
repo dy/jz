@@ -2,6 +2,7 @@
  * release builds remove the calls and this module. No compiler policy lives here. */
 import { isInactiveFunction } from './compile/active-function.js'
 import { frameRoots } from './function.js'
+import { placedArgs, siteArgs } from './ast.js'
 
 export const DBG_INVARIANTS = typeof process === 'undefined' ? false : process.env?.JZ_DEBUG_INVARIANTS === '1'
 
@@ -40,6 +41,10 @@ const assertPrepared = (ctx, ast, fail) => {
   const walk = (n) => {
     if (!Array.isArray(n) || n[0] === 'str') return
     if (typeof n[0] === 'string' && !ctx.core.emit[n[0]] && !TAKEN_APART.has(n[0])) fail(`the prepared tree holds '${n[0]}', which nothing past prepare reads`)
+    if (n[0] === '()' && !(typeof n[1] === 'string' && ctx.core.emit[n[1]] && !ctx.funcs.names.has(n[1]))) {
+      const args = siteArgs(n)
+      if (placedArgs(args) !== args) fail(`the prepared tree holds an argument after a spread, in a call of ${typeof n[1] === 'string' ? `'${n[1]}'` : 'a value'}`)
+    }
     if (n[0] != null) for (let i = 1; i < n.length; i++) walk(n[i])
   }
   walk(ast)

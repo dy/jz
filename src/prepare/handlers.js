@@ -24,7 +24,7 @@ import { lowerIteratorPattern, hasArrayPattern } from '../iterator-pattern.js'
 import { addSource, ctx, declGlobal, emitArity, err, here, holds, modKey, modOf, scopeKey, setFeature, warn } from '../ctx.js'
 import { INTRINSIC_ARITY } from '../builtin-signatures.js'
 import { createFunction } from '../function.js'
-import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, refsName, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
+import { copyLoc, markSource, MUTATE_OPS, PARAM_DEFAULT, PARAM_KIND, PARAM_NAME, PARAM_PATTERN, REFS_THROUGH_ARROWS, T, TYPEOF, accessorOf, argList, isAccessorSlot, alwaysReturns, blockList, classifyParam, isBlockBody, cloneNode, collectAllBoundNames, collectParamNames, extractParams, handlerArgs, hasOptionalChain, isBrand, isSpread, placedArgs, refsName, some, walkAst, withLoc, isArrayIndexKey } from '../ast.js'
 import { HOST_GLOBALS, isNamedCallee, COLLECTION_CTORS, CTORS, hasModule, includeForArrayAccess, includeForArrayLiteral, includeForCallableValue, includeForGenericMethod, includeForNamedCall, includeForNumericCoercion, includeForObjectLiteral, includeForObjectPattern, includeForOp, includeForProperty, includeForRuntimeCtor, includeForStringOnly, includeForStringValue, includeMods, includeModule } from '../autoload.js'
 import { censusShapedNode } from '../kind.js'
 import { anyMethod } from '../kind/methods.js'
@@ -1198,6 +1198,9 @@ const handlers = {
     if (folded !== undefined) return folded
 
     callee = resolveCallee(callee, args)
+    // (a builtin called by name reads its spreads where they stand)
+    const list = handlerArgs(args), placed = typeof callee === 'string' && ctx.core.emit[callee] && !hasFunc(callee) ? list : placedArgs(list)
+    if (placed !== list) args = [argList(placed)]
     // `Object.assign` of literals onto a literal written at the call makes one object: that literal.
     const assigned = callee === 'Object.assign' ? assignedLiteral(handlerArgs(args)) : null
     if (assigned) return prep(assigned)
@@ -2854,8 +2857,8 @@ function foldPrototypeBorrow(callee, args) {
   if (!Array.isArray(proto) || proto[0] !== '.' || proto[2] !== 'prototype' || typeof proto[1] !== 'string') return undefined
   const ctor = proto[1]
   if (!BORROW_CTORS.has(ctor) || shadowsBuiltin(ctor) || (scopes.length && isDeclared(ctor))) return undefined
-  const [recv, ...given] = handlerArgs(args), spread = (a) => Array.isArray(a) && a[0] === '...'
-  if (recv == null || spread(recv) || callee[2] === 'apply' && (given.length > 1 || spread(given[0]))) return undefined
+  const [recv, ...given] = handlerArgs(args)
+  if (recv == null || isSpread(recv) || callee[2] === 'apply' && (given.length > 1 || isSpread(given[0]))) return undefined
   const rest = callee[2] === 'apply' ? given.map(list => ['...', list]) : given
   if (PRIMITIVE_CTORS.has(ctor)) includeForGenericMethod(method[2])
   let base = recv
@@ -2885,9 +2888,9 @@ function foldFnCallApply(callee, args) {
     const fnName = hasFunc(key) ? key : hasFunc(ctx.scope.chain[key]) ? ctx.scope.chain[key] : null
     if (fnName == null && !isFuncValueLocal(key)) return undefined
   }
-  const [thisArg, ...rest] = handlerArgs(args), spread = (a) => Array.isArray(a) && a[0] === '...'
+  const [thisArg, ...rest] = handlerArgs(args)
   // (a receiver, or `apply`'s list, that a spread holds is known where the call runs)
-  if (spread(thisArg) || meth === 'apply' && spread(rest[0])) return undefined
+  if (isSpread(thisArg) || meth === 'apply' && isSpread(rest[0])) return undefined
   const trivialThis = thisArg == null || typeof thisArg === 'string' ||
     (Array.isArray(thisArg) && thisArg[0] == null)
   const seq = (node) => trivialThis ? prep(node) : prep([',', thisArg, node])
@@ -2899,7 +2902,7 @@ function foldFnCallApply(callee, args) {
   const arr = rest[0]
   if (Array.isArray(arr) && arr[0] === '[]' && arr.length <= 2) {
     const elems = arr.length === 1 ? [] : (Array.isArray(arr[1]) && arr[1][0] === ',') ? arr[1].slice(1) : [arr[1]]
-    if (!elems.some(e => Array.isArray(e) && e[0] === '...')) return seq(['()', name, argsSlot(elems)])
+    if (!elems.some(isSpread)) return seq(['()', name, argsSlot(elems)])
   }
   return seq(['()', name, rest.length ? ['...', rest[0]] : null])
 }

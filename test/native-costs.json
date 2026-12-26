@@ -1224,7 +1224,7 @@
    }
   },
   "generated-default": {
-   "measured": "2026-11-18 at 7a53f62c0 on Apple M4 Max, 4 processes at a time, load average 17 at the start and 14 at the end; step dups re-timed vector-coverage (its own Node battery dropped) on 2026-11-18 at 177ad88a9's tree plus that change, one process beside the parent's, load 77 to 89; the four files main gained, timed on 2026-11-19 at load 17 to 66 (they had no entry, and limits weighed 327 s by its bytes): compare-population and constant-reads-population by --costs in one process; limits (at 9d56c891c's test) and compact-stress each alone by /usr/bin/time, the processes they start counted, since each runs its rows in processes of its own and --costs, which counts the test process's own, read them at 0.3 and 0.4 s; the 36 files that had no row (the populations since 2026-11-19, reduce-coverage and silent-cliffs, weighed by their bytes until then: a WASI slice of 22 minutes stood beside one past its hour) timed on 2026-12-24 at 42825dd9a's parent by --costs, each in a process of its own, six at a time, load average 17 to 28; the six files of the fault landing (word-steps, recurrence, nested-rounds, implicit-code, vector-alias, reentry) timed on 2026-12-25 by --costs, each in a process of its own, load average 25 to 139; name-writes-population likewise, load average 100 to 170 (which swells CPU seconds)",
+   "measured": "2026-11-18 at 7a53f62c0 on Apple M4 Max, 4 processes at a time, load average 17 at the start and 14 at the end; step dups re-timed vector-coverage (its own Node battery dropped) on 2026-11-18 at 177ad88a9's tree plus that change, one process beside the parent's, load 77 to 89; the four files main gained, timed on 2026-11-19 at load 17 to 66 (they had no entry, and limits weighed 327 s by its bytes): compare-population and constant-reads-population by --costs in one process; limits (at 9d56c891c's test) and compact-stress each alone by /usr/bin/time, the processes they start counted, since each runs its rows in processes of its own and --costs, which counts the test process's own, read them at 0.3 and 0.4 s; the 36 files that had no row (the populations since 2026-11-19, reduce-coverage and silent-cliffs, weighed by their bytes until then: a WASI slice of 22 minutes stood beside one past its hour) timed on 2026-12-24 at 42825dd9a's parent by --costs, each in a process of its own, six at a time, load average 17 to 28; the six files of the fault landing (word-steps, recurrence, nested-rounds, implicit-code, vector-alias, reentry) timed on 2026-12-25 by --costs, each in a process of its own, load average 25 to 139; name-writes-population likewise, load average 100 to 170 (which swells CPU seconds); spread-args-population likewise on 2026-12-25, load average 9 to 15",
    "files": {
     "wat-invariants": [57.3, 18, 34],
     "vector-dependence": [137.4, 1, 54072],
@@ -1300,6 +1300,7 @@
     "operand-population": [112.8, 2, 3],
     "known-records-population": [237.1, 2, 2],
     "object-locals-population": [138, 2, 2],
+    "spread-args-population": [55.6, 1, 1],
     "compact-stress": [543.2, 1, 12],
     "fuzz": [423, 12, 67],
     "perf-ratchet": [106.3, 11, 17],
