@@ -5,7 +5,7 @@
  * dynamic `+`) call by name: an own `toString`/`valueOf` slot is probed and
  * called, a class instance reaches its class function, and a method that
  * returns an object falls through to the next method or the TypeError the spec
- * requires. The inherited Object.prototype.toString resolves to `[object Object]`.
+ * requires. The inherited Object.prototype.toString resolves to `[object Object]`, an Error's to its text.
  *
  * A program that defines or stores a `[Symbol.toPrimitive]` (jzify spells the
  * key `@@toPrimitive`) looks it up first, once (GetMethod): undefined or null
@@ -28,7 +28,7 @@
 import { ctx, inc, PTR } from '../../ctx.js'
 import { createFunction } from '../../function.js'
 import { ACCESSOR_GET, ACCESSOR_SET, callNode } from '../../ast.js'
-import { typed, asF64, asI64, ptrTypeEq, boxedPtrTypeEq, isNullish, UNDEF_NAN, TOMB_NAN, TO_PRIMITIVE } from '../../ir.js'
+import { typed, asF64, asI64, isErrorIR, ptrTypeEq, boxedPtrTypeEq, isNullish, UNDEF_NAN, TOMB_NAN, TO_PRIMITIVE } from '../../ir.js'
 import { emit } from '../../bridge.js'
 import { errorCodeLiteral, ERR } from '../../../err-codes.js'
 import { stringHash } from '../../string-data.js'
@@ -111,6 +111,12 @@ export function synthesizeToPrimitive() {
     ctx.core.emit.__tp_isregex = r => { inc('__is_regexp'); return typed(['call', '$__is_regexp', asI64(emit(r))], 'i32') }
     ctx.core.emit.__tp_regex_string = r => { inc('__regex_string'); return typed(['f64.reinterpret_i64', ['call', '$__regex_string', asI64(emit(r))]], 'f64') }
   }
+  // An Error's inherited toString is its class's own (ECMA-262 20.5.3.4).
+  const error = ctx.features.error
+  if (error) {
+    ctx.core.emit.__tp_iserror = r => isErrorIR(asF64(emit(r)))
+    ctx.core.emit.__tp_error_string = r => { inc('__err_str'); return typed(['f64.reinterpret_i64', ['call', '$__err_str', asI64(emit(r))]], 'f64') }
+  }
   // The kernels hand on a typed array where a class over one converts itself: any other joins, as an Array does.
   const typedArray = typedClassDefines(TO_PRIMITIVE_METHODS)
   if (typedArray) {
@@ -125,6 +131,7 @@ export function synthesizeToPrimitive() {
     // this method; an object result proceeds to the next lookup, after effects.
     let inherited = prop === 'toString' ? ['return', ['str', '[object Object]']] : block()
     if (regex && prop === 'toString') inherited = ['if', ['__tp_isregex', R], ['return', call('__tp_regex_string', R)], inherited]
+    if (error && prop === 'toString') inherited = ['if', ['__tp_iserror', R], ['return', call('__tp_error_string', R)], inherited]
     if (date) inherited = ['if', ['__tp_isdate', R],
       ['return', call(prop === 'toString' ? '__tp_date_string' : '__tp_date_value', R)], inherited]
     if (typedArray && prop === 'toString') inherited = ['if', ['__tp_istyped', R], ['return', call('__tp_typed_string', R)], inherited]

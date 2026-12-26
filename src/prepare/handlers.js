@@ -3547,8 +3547,8 @@ function prepareModule(specifier, source) {
       const renamed = (n) => moduleExports.get(n) ?? n
       e.factory = renamed(e.factory); e.init = renamed(e.init)
       for (const members of [e.methods, e.members]) if (members) for (const [m, fn] of members) members.set(m, renamed(fn))
-      // its statics' functions of the receiver, which a class deriving it calls
-      for (const m of e.staticMembers?.values() ?? []) if (m.fn) m.fn = renamed(m.fn)
+      // its statics' functions of the receiver, and its prototype's data, which a class deriving it calls
+      for (const held of [e.staticMembers, e.shared]) for (const m of held?.values() ?? []) if (m.fn) m.fn = renamed(m.fn)
     }
   }
 

@@ -1034,7 +1034,8 @@ function classSetterStore(obj, prop, val) {
 
 function accessorStore(obj, prop, val) {
   const vt = typeof obj === 'string' ? lookupValType(obj) : valTypeOf(obj)
-  if (vt != null && vt !== VAL.OBJECT && vt !== VAL.CLOSURE) return null
+  // (a class over a builtin installs one beside its storage, as module/core.js accessorRead has it)
+  if (vt != null && vt !== VAL.OBJECT && vt !== VAL.CLOSURE && !ctx.transform.dynamicAccessorNames?.has(prop)) return null
   const setter = prop + ACCESSOR_SET, getter = prop + ACCESSOR_GET
   // a schema carrying the slot calls it statically; a literal without the slot
   // stores plainly; anything else probes (see module/core.js accessorRead)

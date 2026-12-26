@@ -7,12 +7,13 @@
  * @module core/error-object
  */
 import print from 'watr/print'
-import { typed, asF64, temp, tempI32, isUndef, truthyIR, toStrI64, mkPtrIR, NULL_NAN, UNDEF_NAN } from '../../src/ir.js'
+import { typed, asF64, asI64, temp, tempI32, isErrorIR, isUndef, truthyIR, toStrI64, mkPtrIR, NULL_NAN, UNDEF_NAN } from '../../src/ir.js'
 import { emit } from '../../src/bridge.js'
 import { valTypeOf } from '../../src/kind.js'
 import { TO_PRIMITIVE_METHODS } from '../../src/member-uses.js'
+import { literalNumber } from '../../src/ast.js'
 import { VAL } from '../../src/reps.js'
-import { ctx, err, inc, PTR } from '../../src/ctx.js'
+import { ctx, err, inc, LAYOUT, PTR } from '../../src/ctx.js'
 import { dataLen } from '../../src/static-data.js'
 import { errorCodeLiteral, ERR, ERR_CLASS_NAMES } from '../../err-codes.js'
 import { nanPrefixHex, nanPrefixMaskHex, i64Hex, encodePtrHi } from '../../layout.js'
@@ -288,6 +289,21 @@ export const registerErrorClasses = () => {
       ctx.abi.object.ops.store(['local.get', `$${t}`], 1, nameIR),
       mkPtrIR(PTR.OBJECT, sid, ['local.get', `$${t}`])], 'f64')
   }
+  // `__error_text(e, slot, v)`: the message (0) or the name (1) a class over an error answers with a getter
+  // (jzify/classes.js givesText), stored where the instance holds it. A message given to the base is the
+  // instance's own, ahead of the prototype's. Of any other object, nothing.
+  ctx.core.emit.__error_text = (obj, slot, value) => {
+    const t = temp('erro'), v = temp('errv'), get = () => typed(['local.get', `$${t}`], 'f64'), at = literalNumber(slot)
+    const off = () => ['i32.wrap_i64', ['i64.and', asI64(get()), ['i64.const', LAYOUT.OFFSET_MASK]]]
+    if (!ctx.features.error) return typed(['block', ['result', 'f64'], ['drop', asF64(emit(obj))], ['drop', asF64(emit(value))], ['f64.const', 0]], 'f64')
+    const free = at === 1 ? isErrorIR(get()) : ['if', ['result', 'i32'], isErrorIR(get()), ['then', ['i64.eq', ctx.abi.object.ops.loadBits(off(), 0), asI64(emit(['str', '']))]], ['else', ['i32.const', 0]]]
+    return typed(['block', ['result', 'f64'],
+      ['local.set', `$${t}`, asF64(emit(obj))],
+      ['local.set', `$${v}`, asF64(emit(value))],
+      ['if', free, ['then', ctx.abi.object.ops.store(off(), at, ['local.get', `$${v}`])]],
+      ['f64.const', 0]], 'f64')
+  }
+
   // `new Error(x)`/`Error(x)` (with or without `new`) both route here: Error is
   // absent from includeForRuntimeCtor (src/autoload.js), so prepare's `new`
   // handler falls to the generic "unknown ctor → plain call" path — the same

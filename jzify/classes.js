@@ -7,7 +7,7 @@
  * @module jzify/classes
  */
 
-import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
+import { BUILTIN_MEMBER, CLASS_OF, extractParams, objectLiteralEntries, blockStmts, stmtList, refsName, REFS_IN_EXPR, ACCESSOR_GET, ACCESSOR_SET, MUTATE_OPS, BRAND, CLASS_T, STATIC_BASE, T, withLoc, cloneNode, collectParamNames, collectAllBoundNames } from '../src/ast.js'
 import { keyName } from '../src/function.js'
 import { ctx, err, here, warn } from '../src/ctx.js'
 import { usesArguments } from './arguments.js'
@@ -81,7 +81,15 @@ export function createClassLowering({ transform, names, JC, constStrings, atModu
 // computed name (a static's `super.foo` and `super.m()`: static inheritance
 // below). Private `#name` members are
 // kept as the literal key string `#name` (jz allows it).
-const DEFAULT_DERIVED_CTOR_ARITY = 8
+//
+// A constructor left out passes its base the arguments it is given: as many as
+// the base's own has parameters, or all of them, by a rest, where the base's
+// counts them (a rest of its own, `arguments`) or nothing here says what the
+// base is. `takes` of a class is those two facts of its constructor.
+const takesOf = (list) => ({ arity: list.length, counts: list.some(p => Array.isArray(p) && p[0] === '...') })
+const TAKES_ANY = { arity: 0, counts: true }
+const BUILTIN_TAKES = { arity: 3, counts: false }   // (an AggregateError's errors, message and options; a typed array's buffer, start and length)
+const passedOn = (takes) => takes.counts ? [['...', names.classSuperArg(0)]] : Array.from({ length: takes.arity }, (_, i) => names.classSuperArg(i))
 
 const arrowParams = params => Array.isArray(params) && params[0] === '()' ? params : ['()', params]
 const block = b => Array.isArray(b) && b[0] === '{}' ? b : ['{}', b]
@@ -675,7 +683,17 @@ const returning = (n, self) => !Array.isArray(n) || OWN_RETURN.has(n[0]) ? n
   : n[0] !== 'return' ? withLoc(n.map((c, i) => i ? returning(c, self) : c), n)
   : n[1] == null || literal(n[1]) ? withLoc(['return', self], n) : withLoc(['{}', [';', n[1], ['return', self]]], n)
 
-function lowerStruct({ name, heritage, base, nativeCollection, typed, species, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers }) {
+// A member JS keeps on the prototype, held by the instance: no key enumeration lists, and no own property.
+const hideMember = (obj, key) => { ctx.transform.hidesMembers = true; return ['()', '__hide_member', [',', obj, key]] }
+
+// A prototype's data property an instance may be older than: read as it is by then, up to the instance's own store,
+// which the pair of closures over `state` keeps (and enumeration does not list).
+function liveMember(value) {
+  const has = names.genTemp('ph'), own = names.genTemp('pv'), v = names.genTemp('v')
+  return { state: ['let', ['=', has, [null, 0]], ['=', own, []]], get: ['return', ['?', has, own, value]], set: [v, ['{}', [';', ['=', has, [null, 1]], ['=', own, v]]]] }
+}
+
+function lowerStruct({ name, heritage, base, nativeCollection, typed, species, ctorParams, ctorBody, methods, fields, statics, superMethods, dataGetters, liveGetters, hoists, trailers }) {
   const cls = name ?? names.classStatic()
   const id = ctx.transform.classId = (ctx.transform.classId ?? 0) + 1
   const brand = BRAND + id
@@ -702,6 +720,16 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
       entry.methods.delete(mname + ACCESSOR_SET)
     }
     entry.methods.set(mname, methodFn(cls, mname))
+  }
+  // A prototype's data property, which a store on an instance shadows: a collection's instance holds it itself (below),
+  // so no function of the class answers it; a typed array's is asked ahead of it (compile/typed-classes.js).
+  if (nativeCollection || typed) {
+    entry.shared = new Map(base?.shared)
+    for (const [mname] of methods) entry.shared.delete(mname.endsWith(ACCESSOR_GET) || mname.endsWith(ACCESSOR_SET) ? mname.slice(0, -ACCESSOR_GET.length) : mname)
+    for (const get of dataGetters) if (entry.methods.has(get)) {
+      entry.shared.set(get.slice(0, -ACCESSOR_GET.length), { fn: methodFn(cls, get), live: liveGetters.has(get) })
+      if (nativeCollection) entry.methods.delete(get)
+    }
   }
   // (nor a base's accessor through a field declared here, nor one of this class through a base's field)
   entry.declared = new Set([...base?.declared ?? [], ...fields.map(([f]) => f)])
@@ -753,11 +781,9 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   // The initializer: the base's first, then the field initializers, then the constructor body.
   const derived = base || nativeCollection || typed, target = typed ? names.genTemp('nt') : null
   const split = derived ? splitCtorSuper(ctorBody) : { args: null, body: ctorBody }
-  const forwarded = ctorParams == null && derived ? nativeCollection
-    ? [['...', names.classSuperArg(0)]]
-    : Array.from({ length: typed ? base?.arity ?? 3 : DEFAULT_DERIVED_CTOR_ARITY }, (_, i) => names.classSuperArg(i)) : null
+  const forwarded = ctorParams == null && derived ? passedOn(nativeCollection ? TAKES_ANY : base ? base.takes : BUILTIN_TAKES) : null
   const ctorList = forwarded ?? (ctorParams == null ? [] : extractParams(rewrite(ctorParams)))
-  if (typed) ctx.transform.classes.get(brand).arity = entry.arity = ctorList.some(p => Array.isArray(p) && p[0] === '...') ? DEFAULT_DERIVED_CTOR_ARITY : ctorList.length
+  ctx.transform.classes.get(brand).takes = entry.takes = takesOf(ctorList)
   const initStmts = []
   // The statements before `super(…)` run first, in the scope of the rest.
   if (derived && split.pre) initStmts.push(...split.pre)
@@ -801,15 +827,17 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
   const lit = nativeCollection ? ['()', 'new.' + nativeCollection, null] : ['{}', props.length === 1 ? props[0] : [',', ...props]]
   const install = []
   if (nativeCollection) {
-    for (const [mname, fn] of entry.methods) {
-      install.push(['=', ['.', self, mname], ['()', fn + BIND, self]],
-        ['()', '__hide_member', [',', self, ['str', mname]]])
+    const put = (slot, value) => install.push(['=', ['.', self, slot], value], hideMember(self, ['str', slot]))
+    for (const [mname, fn] of entry.methods) put(mname, ['()', fn + BIND, self])
+    for (const [prop, { fn, live }] of entry.shared) {
+      if (!live) { put(prop, ['()', fn, self]); continue }
+      const { state, get, set } = liveMember(['()', fn, self])
+      install.push(state)
+      put(prop + ACCESSOR_GET, transform(['=>', ['()', null], get]))
+      put(prop + ACCESSOR_SET, transform(['=>', ['()', set[0]], set[1]]))
     }
-    for (let e = entry; e; e = ctx.transform.classes.get(e.base))
-      if (e.nominal) install.push(['=', ['.', self, e.nominal], [null, 1]],
-        ['()', '__hide_member', [',', self, ['str', e.nominal]]])
-    if (readsConstructor()) install.push(['=', ['.', self, 'constructor'], cls],
-      ['()', '__hide_member', [',', self, ['str', 'constructor']]])
+    for (let e = entry; e; e = ctx.transform.classes.get(e.base)) if (e.nominal) put(e.nominal, [null, 1])
+    if (readsConstructor()) put('constructor', cls)
   }
   const fbody = typed ? [['return', ['()', entry.init, fargs.length ? [',', [null, id], ...fargs] : [null, id]]]]
     : [['let', ['=', self, lit]], ...install, ['()', entry.init, [',', self, ...fargs]], ['return', self]]
@@ -882,7 +910,7 @@ function lowerStruct({ name, heritage, base, nativeCollection, typed, species, c
 
 function lowerClass(name, heritage, body, hoists, trailers) {
   let ctorParams = null, ctorBody = null
-  const methods = [], fields = [], statics = [], dataGetters = new Set()
+  const methods = [], fields = [], statics = [], dataGetters = new Set(), liveGetters = new Set()
   // A computed member name (`[expr]`) is evaluated once, where the class is
   // defined, in member order (ClassDefinitionEvaluation): a temp each, bound
   // after the heritage and before the static parts. The member then names it
@@ -910,7 +938,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       statics.push([accessorSlot(acc[0], key), ['function', null, acc[2], acc[3]], true])
       continue
     }
-    if (it[0] === 'get' || it[0] === 'set') { methods.push(accessorMethod(it, constStrings)); if (it[4] === PROTO_DATA) dataGetters.add(methods[methods.length - 1][0]); continue }
+    if (it[0] === 'get' || it[0] === 'set') { methods.push(accessorMethod(it, constStrings)); if (it[4] === PROTO_DATA || it[4] === PROTO_LIVE) dataGetters.add(methods[methods.length - 1][0]); if (it[4] === PROTO_LIVE) liveGetters.add(methods[methods.length - 1][0]); continue }
     // a bare field: `'x';`, `[k];`
     if (literalStringKey(it) != null || it[0] === '[]' && it.length === 2) { fields.push([keyOf(it), null]); continue }
     // A method `m() {}`, `async m() {}`, `*g() {}`, `async *g() {}`: the value
@@ -1008,7 +1036,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   // statics, its own or its base's, are stored after the class's declaration
   const staticsPlaced = statics.length === 0 && !base?.chainStatics || trailers
   if (nativeCollection && hoists && staticsPlaced)
-    return lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers })
+    return lowerStruct({ name, heritage, base, nativeCollection, ctorParams, ctorBody, methods, fields, statics, superMethods, dataGetters, liveGetters, hoists, trailers })
   // (a constructor that may return an Object makes instances no schema names: its factory tests the value)
   const returnsValue = mayReturnObject(ctorBody)
   const typed = base?.typed ?? (TYPED_CTORS.has(heritage) && !shadowsBuiltin(heritage) ? heritage : null)
@@ -1017,7 +1045,7 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     const cls = name ?? names.classStatic(), placed = trailers ?? []
     const species = speciesMembers(cls, typed, base, methods, statics)
     for (const m of species) if (SPECIES.includes(m)) superMethods.add(m)
-    const factory = lowerStruct({ name: cls, heritage, base, typed, species, ctorParams, ctorBody, methods, fields, statics, superMethods, hoists, trailers: placed })
+    const factory = lowerStruct({ name: cls, heritage, base, typed, species, ctorParams, ctorBody, methods, fields, statics, superMethods, dataGetters, liveGetters, hoists, trailers: placed })
     if (trailers) return factory
     hoists.push(['let', ['=', cls, factory]], ...placed)
     return cls
@@ -1031,12 +1059,31 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   const self = names.classSelf()
   const UNDEF = []                                  // jessie's node for `undefined`
   const memberRef = (obj, key) => typeof key === 'string' ? ['.', obj, key] : ['[]', obj, key.computed]
-  const hide = (obj, key) => ['()', '__hide_member', [',', obj, typeof key === 'string' ? ['str', key] : key.computed]]
+  const hide = (obj, key) => hideMember(obj, typeof key === 'string' ? ['str', key] : key.computed)
   // The members run in the class's scope, not the constructor's: where the
   // constructor binds a name a field initializer or a method reads, the
   // factory makes the instance with a function of the class scope (`members`).
   const members = readsCtorBinding(ctorParams, ctorBody, [...fields.map(([, init]) => init), ...methods.flatMap(([, mparams, mbody]) => [mparams, mbody])])
     ? names.genTemp('cm') : null
+  // A prototype's data property (`C.prototype.k = 1`), which an instance reads until it stores its own (dataGetters):
+  // the instance holds the value from the start. Where the value may come later than the instance (liveGetters), it is
+  // read as it is by then, up to the instance's own store.
+  const shared = [], lets = []
+  for (let i = 0; i < methods.length; i++) {
+    const [get, , body] = methods[i]
+    if (!dataGetters.has(get)) continue
+    const prop = get.slice(0, -ACCESSOR_GET.length), value = stmtList(body)[0][1]
+    if (!liveGetters.has(get)) { shared.push([prop, value]); methods.splice(i--, 1); descriptors.set(prop, 'data'); continue }
+    const member = liveMember(value)
+    lets.push(member.state)
+    methods[i] = [get, null, member.get]
+    methods.push([prop + ACCESSOR_SET, ...member.set])
+  }
+  // An error keeps its message and its name in the instance (module/core/error-object.js), where a getter of a class
+  // over one is what a read by a computed key and the error's text find: the instance takes what the getter gives,
+  // once the constructor is done.
+  const givesText = () => heritage == null ? [] : ['message', 'name'].flatMap((prop, slot) => methods.some(m => m[0] === prop + ACCESSOR_GET)
+    ? [['()', '__error_text', [',', self, [null, slot], ['()', ['.', self, prop + ACCESSOR_GET], null]]]] : [])
   // Object literal: every field, every method as its self-capturing arrow;
   // declaring all fields up front fixes the object shape. The field
   // initializers run in declaration order: inline, up to the first that reads
@@ -1056,7 +1103,8 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   // Those assigned without a declaration are declared `undefined` here (after a computed field, where the fields
   // are no slots, they are added as assigned). One under an accessor's name is a call of its setter, and no field.
   const made = heritage != null || anyComputedField ? [] : instanceFields(fields, ctorBody, methods).filter(f => typeof descriptors.get(f) !== 'object')
-  if (made.length) litProps = made.flatMap(f => { const at = litProps.filter(p => p[1] === f); return at.length ? at : [[':', f, UNDEF]] })
+  if (made.length) litProps = made.flatMap(f => { const at = litProps.filter(p => p[1] === f); return at.length ? at : [[':', f, shared.find(([k]) => k === f)?.[1] ?? UNDEF]] })
+  for (const [k, value] of shared) if (!litProps.some(p => p[1] === k)) litProps.push([':', k, value])
   for (const it of items)
     if (Array.isArray(it) && (it[0] === 'get' || it[0] === 'set'))
       (ctx.transform.literalAccessorNames ??= new Set()).add(typeof it[1] === 'string' ? it[1] : constStringKey(it[1], constStrings))
@@ -1083,7 +1131,10 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   const dynamicBase = heritage != null && typeof heritage !== 'string'
   // the base a name the class does not hold reads through: a class, or a value an expression or a binding holds
   const linked = heritage != null && (dynamicBase || (baseStatics ? !!baseStatics.chainStatics : !!classBindingScope(heritage)))
-  const info = { staticMembers, staticAccessors, chainStatics: statics.length > 0 || storedOn(cls) || linked }
+  // (Array counts its arguments: of one Number it makes the length)
+  const passes = ctorParams != null || heritage == null ? null : baseStatics ? baseStatics.takes : linked || heritage === 'Array' ? TAKES_ANY : BUILTIN_TAKES
+  const info = { staticMembers, staticAccessors, chainStatics: statics.length > 0 || storedOn(cls) || linked,
+    takes: passes ?? takesOf(extractParams(ctorParams)) }
   if (atModuleScope() && heritage != null) {
     const id = ctx.transform.classId = (ctx.transform.classId ?? 0) + 1
     const brand = BRAND + id
@@ -1100,9 +1151,9 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   // The instance holds its class's members as slots, which JS keeps on the
   // prototype: a brand gives the instance a layout of its own, whose members
   // enumeration hides (module/schema.js ctx.schema.hidden).
-  if (heritage == null && (methods.length || ctorMember)) {
+  if (heritage == null && (methods.length || shared.length || ctorMember)) {
     const brand = BRAND + (ctx.transform.classId = (ctx.transform.classId ?? 0) + 1)
-    const slots = methods.map(([mname]) => mname).filter(m => typeof m === 'string' && !made.includes(m))
+    const slots = [...methods, ...shared].map(([mname]) => mname).filter(m => typeof m === 'string' && !made.includes(m) && !placed.has(m))
     ;(ctx.transform.classMembers ??= new Map()).set(brand, new Set(ctorMember ? [...slots, 'constructor'] : slots))
     litProps.push([':', brand, UNDEF])
   }
@@ -1115,11 +1166,10 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   if (heritage != null) {
     const split = splitCtorSuper(ctorBody)
     ctorBody = split.body
-    // `Array` counts its arguments: a constructor left out makes the array of those it is given, a rest's
+    // a constructor left out over `Array` makes the array of the arguments it is given, a rest's
     const counted = ctorParams == null && heritage === 'Array' && !base && !shadowsBuiltin('Array') ? names.classSuperArg(0) : null
-    const defaultArgs = ctorParams != null ? null : counted ? [['...', counted]]
-      : Array.from({ length: DEFAULT_DERIVED_CTOR_ARITY }, (_, i) => names.classSuperArg(i))
-    const baseArgs = split.args ?? (defaultArgs ? [defaultArgs.length === 1 ? defaultArgs[0] : [',', ...defaultArgs]] : extractParams(ctorParams))
+    const defaultArgs = passes && passedOn(passes)
+    const baseArgs = split.args ?? (defaultArgs ? defaultArgs.length < 2 ? [defaultArgs[0] ?? null] : [[',', ...defaultArgs]] : extractParams(ctorParams))
     // The statements before `super(…)` run first, in the scope of the rest.
     if (split.pre) {
       const pre = transform([';', ...split.pre])
@@ -1138,12 +1188,17 @@ function lowerClass(name, heritage, body, hoists, trailers) {
     }
     // The class's own members on the instance: its methods (the prototype's,
     // there before any field initializer runs), then its fields in order.
-    const own = []
+    const own = [...lets]
     for (const [mname, mparams, mbody, kind] of methods) {
       if (typeof mname === 'string' && (mname.endsWith(ACCESSOR_GET) || mname.endsWith(ACCESSOR_SET))) recordAccessor(mname.slice(0, -ACCESSOR_GET.length), true)
       own.push(['=', memberRef(self, mname), methodValue(mparams, rewriteSuperMethodCalls(mbody, superMethodVars, self, true), kind, self)], hide(self, mname))
     }
     if (ctorMember) own.push(['=', ['.', self, 'constructor'], cls], hide(self, 'constructor'))
+    // (a value its base's constructor stored is the instance's own: it stays)
+    for (const [k, value] of shared) {
+      const absent = k === 'message' ? ['!', ['.', self, k]] : ['!', ['()', ['.', 'Object', 'hasOwn'], [',', self, [null, k]]]]
+      own.push(['if', absent, k === 'message' || k === 'name' ? ['=', ['.', self, k], value] : ['{}', [';', ['=', ['.', self, k], value], hide(self, k)]]])
+    }
     for (const [fname, init] of fields)
       own.push(['=', memberRef(self, fname), init != null ? transform(renameThis(rewriteSuperMethodCalls(init, superMethodVars, self, true), self)) : UNDEF])
     if (members) {
@@ -1152,11 +1207,11 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       stmts.push(['()', members, receiver])
     } else stmts.push(...own)
     ctorBody = rewriteSuperMethodCalls(ctorBody, superMethodVars, self, true)
-    if (defaultArgs) params = ['()', defaultArgs.length === 1 ? defaultArgs[0] : [',', ...defaultArgs]]
+    if (defaultArgs) params = ['()', defaultArgs.length === 0 ? null : defaultArgs.length === 1 ? defaultArgs[0] : [',', ...defaultArgs]]
   } else {
     // the instance, its methods named at run time, and the field initializers
     // that run after the literal, in declaration order, before the ctor
-    const make = [['let', ['=', self, lit]], ...installs,
+    const make = [...lets, ['let', ['=', self, lit]], ...installs,
       ...deferred.map(([fname, init]) => ['=', memberRef(self, fname), init == null ? UNDEF : transform(renameThis(init, self))])]
     if (members) {
       membersFn = ['=>', ['()', null], ['{}', [';', ...make, ['return', self]]]]
@@ -1165,8 +1220,9 @@ function lowerClass(name, heritage, body, hoists, trailers) {
   }
   if (nominal) {
     stmts.push(['=', ['.', self, nominal], [null, 1]])
-    stmts.push(['()', '__hide_member', [',', self, ['str', nominal]]])
+    stmts.push(hideMember(self, ['str', nominal]))
   }
+  const ending = [...givesText(), ['return', self]], done = ending.length > 1 ? ['{}', [';', ...ending]] : ending[0]
   if (ctorBody != null) {
     // The body stands in the factory: each `return` of its own gives the instance, or the
     // Object it names, tested at run time.
@@ -1175,16 +1231,16 @@ function lowerClass(name, heritage, body, hoists, trailers) {
       if (!Array.isArray(n) || OWN_RETURN.has(n[0])) return n
       if (n[0] !== 'return') return withLoc(n.map((c, i) => i ? ends(c) : c), n)
       const v = n[1]
-      if (v == null || v === self || literal(v)) return withLoc(['return', self], n)
+      if (v == null || v === self || literal(v)) return withLoc(done.slice(), n)
       const r = names.genTemp('cr')
-      return withLoc(['{}', [';', ['let', ['=', r, v]], ['if', isObject(r), ['return', r]], ['return', self]]], n)
+      return withLoc(['{}', [';', ['let', ['=', r, v]], ['if', isObject(r), ['return', r]], done]], n)
     }
     let cb = transform(ends(renameThis(ctorBody, self)))
     if (Array.isArray(cb) && cb[0] === '{}') cb = cb[1]
     if (Array.isArray(cb) && cb[0] === ';') stmts.push(...cb.slice(1).filter(s => s != null))
     else if (cb != null) stmts.push(cb)
   }
-  stmts.push(['return', self])
+  stmts.push(...ending)
   const factory = ['=>', arrowParams(params), ['{}', [';', ...stmts]]]
   if (!dynamicBase && statics.length === 0 && !linked && !ctorMember && !computed && !membersFn) return factory
 
@@ -1253,6 +1309,8 @@ function lowerClass(name, heritage, body, hoists, trailers) {
 // A getter standing for a prototype's data property carries this mark: an
 // instance's store shadows it, where one to a declared getter alone throws.
 const PROTO_DATA = CLASS_T + 'data'
+// …and this one where an instance may be older than the store: it reads the value the prototype has by then.
+const PROTO_LIVE = CLASS_T + 'live'
 // `C.prototype.p = v` on a class `C` of the scope, in a static block of `C`
 // (`this.prototype.p` there) or among the scope's statements, with
 // `Object.assign(C.prototype, {…})` as its batch form, names a member of the
@@ -1306,7 +1364,10 @@ export function foldPrototypeStores(stmts) {
     return ['function', null, args.length > 1 ? [',', ...args] : args[0] ?? null, ['return', ['()', ['.', v, 'call'], args.length ? [',', 'this', ...args] : 'this']]]
   }
 
-  // Every store of a name, in order; `early` where no instance precedes it.
+  const isLiteral = (v) => Array.isArray(v) && (v[0] === 'bool' || v[0] == null && v.length === 2)
+
+  // Every store of a name, in order; `early` where no instance precedes it: from the class's declaration on, only
+  // declarations, constants and other such stores.
   const stores = new Map()   // class → name → [{ value, early }]
   const note = (cls, name, value, early) => {
     let byName = stores.get(cls)
@@ -1315,18 +1376,22 @@ export function foldPrototypeStores(stmts) {
     if (!l) byName.set(name, l = [])
     l.push({ value, early })
   }
-  const noteAll = (st, self, early) => { const f = storesOf(st, self); if (f) for (const [n, v] of f.props) note(f.cls, n, v, f.cls === early); return f }
-  let run = null   // the class whose declaration the statements so far follow directly
+  const noteAll = (st, self, early) => { const f = storesOf(st, self); if (f) for (const [n, v] of f.props) note(f.cls, n, v, early.has(f.cls)); return f }
+  const plain = (v) => isLiteral(v) || Array.isArray(v) && (v[0] === 'function' || v[0] === '=>')
+  const inert = (st) => !Array.isArray(st) || st[0] == null || st[0] === 'function' || (st[0] === 'export' || st[0] === 'default') && inert(st[1]) ||
+    (st[0] === 'let' || st[0] === 'const' || st[0] === 'var') && st.every((d, i) => i === 0 || typeof d === 'string' || d[0] === '=' && typeof d[1] === 'string' && plain(d[2]))
+  const fresh = new Set()   // the classes no instance can be of yet
   for (const st of stmts) {
     const c = declOf(st)
     if (c) {
-      for (const it of list(c[3])) if (isBlock(it)) for (const s of list(it[1][1])) noteAll(s, declared.has(c[1]) ? c[1] : null, c[1])
-      run = c[1]
-    } else if (!noteAll(st, null, run)) run = null
+      const made = list(c[3]).some(it => Array.isArray(it) && (it[0] === 'static' || it[0] === '=' && Array.isArray(it[1]) && it[1][0] === 'static'))
+      if (made) fresh.clear()   // (its static parts run as it is declared)
+      fresh.add(c[1])
+      for (const it of list(c[3])) if (isBlock(it)) for (const s of list(it[1][1])) noteAll(s, declared.has(c[1]) ? c[1] : null, fresh)
+    } else if (!noteAll(st, null, fresh) && !inert(st)) fresh.clear()
   }
   if (!stores.size) return stmts
 
-  const isLiteral = (v) => Array.isArray(v) && (v[0] === 'bool' || v[0] == null && v.length === 2)
   const anon = (v) => v[0] === 'async' ? ['async', anon(v[1])] : [v[0], null, v[2], v[3]]
   const kindOf = (l) => l.every(s => isFn(s.value)) ? (l.length === 1 || l.every(s => s.early) ? 'method' : null) : l.some(s => isFn(s.value)) ? null
     : l.length === 1 && l[0].early && isLiteral(l[0].value) ? 'literal' : 'binding'
@@ -1366,7 +1431,10 @@ export function foldPrototypeStores(stmts) {
       const k = kindOf(l)
       if (k === 'method') items.push([':', name, anon(l[l.length - 1].value)])
       else if (k === 'literal') items.push(['get', name, null, ['return', l[0].value], PROTO_DATA])
-      else if (k === 'binding') { bindings.push(binding(c[1], name)); items.push(['get', name, null, ['return', binding(c[1], name)], PROTO_DATA]) }
+      else if (k === 'binding') {
+        bindings.push(binding(c[1], name))
+        items.push(['get', name, null, ['return', binding(c[1], name)], l.every(s => s.early) ? PROTO_DATA : PROTO_LIVE])
+      }
     }
     return ['class', c[1], c[2], items.length === 0 ? null : items.length === 1 ? items[0] : [';', ...items]]
   }

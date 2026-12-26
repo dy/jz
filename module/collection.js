@@ -28,7 +28,7 @@ import { VAL, lookupValType } from '../src/reps.js'
 import { isLiteralStr, ACCESSOR_GET, ACCESSOR_SET, STATIC_BASE, isReassigned, callNode } from '../src/ast.js'
 import { ctx, inc, PTR, LAYOUT, FORWARDING_MASK, registerGetter, declGlobal, setLinkDemand } from '../src/ctx.js'
 import { stringHash } from '../src/string-data.js'
-import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, STR_INTERN_BIT, STR_HCACHE_BIT, ssoBitI64Hex, encodePtrHi, i64Hex, deletedMaskWat, deletedSlotWat, markDeletedSlotWat, DATA_VIEW_FLAG, HIDDEN_PROPERTY_SEQ, DYN_CACHE_EMPTY, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
+import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, STR_INTERN_BIT, STR_HCACHE_BIT, ssoBitI64Hex, encodePtrHi, i64Hex, deletedMaskWat, deletedSlotWat, markDeletedSlotWat, DATA_VIEW_FLAG, HIDDEN_PROPERTY_SEQ, UNLISTED_PROPERTY_SEQ, DYN_CACHE_EMPTY, nanPrefixHex, nanPrefixMaskHex } from '../layout.js'
 import { ssoEncode } from './string.js'
 import { errorCodeLiteral, ERR } from '../err-codes.js'
 import { requireReceiverWat, requireObjectWat, throwErrorWat } from './core/error-object.js'
@@ -391,7 +391,9 @@ export default (ctx) => {
     __hash_slot: () => ['__str_hash', '__key_eq', '__alloc_hdr_n', '__ptr_type', '__ptr_offset', '__ptr_offset_fwd', '__zomb_scan', '__coll_rehash', ...(needsDurableFwdLog() ? ['__durable_fwd_log'] : []), ...tblSnapDeps(), ...noteDeps()],
     __hash_lookup_slot: ['__str_hash', '__key_eq', '__ptr_offset_fwd'],
     __hash_hide: ['__hash_lookup_slot'],
-    __hide_member: ['__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hide'],
+    __hash_hides: ['__hash_lookup_slot'],
+    __hides_member: ['__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hides', '__is_str_key', '__to_key'],
+    __hide_member: () => [...(recordsOn() ? ['__rec_hash'] : []), '__ptr_type', '__ptr_offset', '__ptr_aux', '__ihash_get_local', '__hash_hide'],
     __hash_slot_eph: ['__str_hash', '__key_eq', '__alloc_hdr_n', '__ptr_offset_fwd'],
     __hash_slot_eph_fixed: ['__str_hash', '__key_eq'],
     __hash_reuse_eph: ['__ptr_type', '__ptr_offset_fwd', '__alloc_hdr_n', '__mkptr'],
@@ -1818,10 +1820,15 @@ export default (ctx) => {
     (local.get $val))`
   ctx.core.stdlib['__hash_slot'] = () => genUpsert('__hash_slot', MAP_ENTRY, '$__str_hash', propEqG, PTR.HASH, true, false, true)
   ctx.core.stdlib.__hash_lookup_slot = () => genLookup('__hash_lookup_slot', MAP_ENTRY, '$__str_hash', propEqG, PTR.HASH, 'slot')
-  ctx.core.stdlib.__hash_hide = `(func $__hash_hide (param $props i64) (param $key i64)
+  ctx.core.stdlib.__hash_hide = `(func $__hash_hide (param $props i64) (param $key i64) (param $mark i32)
     (local $slot i32)
     (local.set $slot (call $__hash_lookup_slot (local.get $props) (local.get $key)))
-    (if (local.get $slot) (then (i32.store offset=4 (local.get $slot) (i32.const ${HIDDEN_PROPERTY_SEQ})))))`
+    (if (local.get $slot) (then (i32.store offset=4 (local.get $slot) (local.get $mark)))))`
+  ctx.core.stdlib.__hash_hides = `(func $__hash_hides (param $props i64) (param $key i64) (result i32)
+    (local $slot i32)
+    (local.set $slot (call $__hash_lookup_slot (local.get $props) (local.get $key)))
+    (if (result i32) (local.get $slot)
+      (then (i32.eq (i32.load offset=4 (local.get $slot)) (i32.const ${HIDDEN_PROPERTY_SEQ}))) (else (i32.const 0))))`
   ctx.core.stdlib['__hash_slot_eph'] = () => genEphemeralSlotUpsert('__hash_slot_eph', MAP_ENTRY)
   ctx.core.stdlib['__hash_slot_eph_fixed'] = genEphemeralFixedSlot('__hash_slot_eph_fixed', MAP_ENTRY)
   // Tombstones an entry in a HASH (string keys). Returns 1 if found+deleted, 0 otherwise.
@@ -3060,25 +3067,44 @@ export default (ctx) => {
   // A lowered class installs methods as own storage, but they carry no own
   // enumeration rank. Mark both property homes; ordinary assignment creates
   // an own rank and table relocation copies the complete hash/sequence word.
-  ctx.core.emit.__hide_member = (obj, key) => {
+  // `own`: an own property all the same, which an assignment leaves unlisted.
+  ctx.core.emit.__hide_member = (obj, key, own) => {
     setLinkDemand('hiddenMembers')
     inc('__hide_member')
-    return typed(['block', ['result', 'f64'], ['call', '$__hide_member', asI64(emit(obj)), asI64(emit(key))], ['f64.const', 0]], 'f64')
+    return typed(['block', ['result', 'f64'], ['call', '$__hide_member', asI64(emit(obj)), asI64(emit(key)), ['i32.const', (own ? UNLISTED_PROPERTY_SEQ : HIDDEN_PROPERTY_SEQ) | 0]], ['f64.const', 0]], 'f64')
   }
-  ctx.core.stdlib.__hide_member = () => `(func $__hide_member (param $obj i64) (param $key i64)
+  // Whether `obj` holds `key` as such a member (`hasOwnProperty`), of the tables __hide_member marks one in.
+  ctx.core.stdlib.__hides_member = () => `(func $__hides_member (param $obj i64) (param $key i64) (result i32)
+    (local $off i32) (local $type i32) (local $props i64)
+    (if (i32.eqz (call $__is_str_key (local.get $key))) (then (local.set $key (call $__to_key (local.get $key)))))
+    (local.set $type (call $__ptr_type (local.get $obj)))
+    (if (i32.eq (local.get $type) (i32.const ${PTR.HASH})) (then (return (call $__hash_hides (local.get $obj) (local.get $key)))))
+    (local.set $off (call $__ptr_offset (local.get $obj)))
+    (if (i32.and (i32.ge_u (local.get $off) (i32.const 16)) ${hasPropsSidecarWat('(local.get $type)', '(local.get $obj)')})
+      (then (if (call $__hash_hides (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)) (local.get $key))
+        (then (return (i32.const 1))))))
+    (if (f64.eq (global.get $__dyn_props) (f64.const 0)) (then (return (i32.const 0))))
+    (call $__hash_hides (call $__ihash_get_local (i64.reinterpret_f64 (global.get $__dyn_props))
+      (i64.reinterpret_f64 (f64.convert_i32_s (local.get $off)))) (local.get $key)))`
+  ctx.core.stdlib.__hide_member = () => `(func $__hide_member (param $obj i64) (param $key i64) (param $mark i32)
     (local $off i32) (local $type i32) (local $props i64)
     (global.set $__enumc_epoch (i32.add (global.get $__enumc_epoch) (i32.const 1)))
     (local.set $type (call $__ptr_type (local.get $obj)))
     (if (i32.eq (local.get $type) (i32.const ${PTR.HASH}))
-      (then (call $__hash_hide (local.get $obj) (local.get $key)) (return)))
+      (then (call $__hash_hide (local.get $obj) (local.get $key) (local.get $mark)) (return)))
     (local.set $off (call $__ptr_offset (local.get $obj)))
     (if (i32.and (i32.ge_u (local.get $off) (i32.const 16)) ${hasPropsSidecarWat('(local.get $type)', '(local.get $obj)')})
       (then
-        (local.set $props (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)))
-        (call $__hash_hide (local.get $props) (local.get $key))))
+        (local.set $props (i64.and (i64.load (i32.sub (local.get $off) (i32.const 16))) (i64.const -2)))${recordsOn() ? `
+        ;; a record's slots have no mark: its properties move to a dictionary, whose entries have
+        (if ${isRecordWat('(local.get $props)')}
+          (then
+            (local.set $props (call $__rec_hash (local.get $props)))
+            (i64.store (i32.sub (local.get $off) (i32.const 16)) (local.get $props))))` : ''}
+        (call $__hash_hide (local.get $props) (local.get $key) (local.get $mark))))
     (if (f64.ne (global.get $__dyn_props) (f64.const 0))
       (then (call $__hash_hide (call $__ihash_get_local (i64.reinterpret_f64 (global.get $__dyn_props))
-        (i64.reinterpret_f64 (f64.convert_i32_s (local.get $off)))) (local.get $key)))))`
+        (i64.reinterpret_f64 (f64.convert_i32_s (local.get $off)))) (local.get $key) (local.get $mark)))))`
 
   // Tag-dispatched delete (mirrors __dyn_set's dispatch). Successful deletion
   // returns 1, including absent properties; nonconfigurable own properties throw.
@@ -3474,7 +3500,10 @@ export default (ctx) => {
     const sids = own && Array.isArray(key) && key[0] === 'str' ? inheritingSids(key[1]) : null
     const lacks = !own ? null : sids ? (sids.length ? sids.map(layoutIs).reduce((a, b) => ['i32.or', a, b]) : null)
       : ctx.schema.inherited.size ? ownLacks(objVal, keyVal) : null
-    const answer = lacks ? ['i32.and', ['local.get', `$${outTmp}`], ['i32.eqz', lacks]] : ['local.get', `$${outTmp}`]
+    // (nor is a class's member the instance holds beside its layout one: __hide_member)
+    const hides = own && ctx.transform.hidesMembers ? (inc('__hides_member'), ['call', '$__hides_member', ['i64.reinterpret_f64', objVal], ['i64.reinterpret_f64', keyVal]]) : null
+    const none = lacks && hides ? ['i32.or', lacks, hides] : lacks ?? hides
+    const answer = none ? ['if', ['result', 'i32'], ['local.get', `$${outTmp}`], ['then', ['i32.eqz', none]], ['else', ['i32.const', 0]]] : ['local.get', `$${outTmp}`]
 
     return typed(['block', ['result', 'i32'],
       ['local.set', `$${keyTmp}`, asF64(storedValue(key))],

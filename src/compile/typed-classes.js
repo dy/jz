@@ -50,8 +50,8 @@ export function writeTypedClassSites(ast) {
   const bodied = (body, visit) => { const at = made; visit(); return made > at && !isBlockBody(body) ? ['{}', [';', ['return', body]]] : body }
   const sites = [], names = new Set(), funcs = new Set(ctx.funcs.list.map(f => f.name)), stored = new Set()
   for (const e of classes) for (const m of e.members.keys()) { names.add(m); if (isAccessorSlot(m)) names.add(m.slice(0, -ACCESSOR_GET.length)) }
-  // a name some access stores under: the instance's own property of it is ahead of its class's member
-  if (classes.length) for (const r of roots) some(r, n => { const m = MUTATE_OPS.has(n[0]) ? memberOf(n[1]) : null; if (m !== null && classes.some(e => e.members.has(m))) stored.add(m); return false }, { skipArrow: false })
+  // a name some access stores under: the instance's own property of it is ahead of its class's method, or its prototype's data
+  if (classes.length) for (const r of roots) some(r, n => { const m = MUTATE_OPS.has(n[0]) ? memberOf(n[1]) : null; if (m !== null && classes.some(e => e.members.has(m) || e.shared.has(m))) stored.add(m); return false }, { skipArrow: false })
 
   const setters = new Set([...names].filter(m => classes.some(e => e.members.has(m + ACCESSOR_SET) || e.members.has(m + ACCESSOR_GET))))
 

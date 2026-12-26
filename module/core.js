@@ -36,7 +36,7 @@ import { inlineArraySid, inlineArrayUnion } from '../src/static.js'
 import { packedI32, structInline } from '../src/abi/index.js'
 import { VAL, lookupValType, repOf, keptLen } from '../src/reps.js'
 import { ctx, err, inc, warnDeopt, exprText, PTR, LAYOUT, HEAP, FORWARDING_MASK, emitArity, followForwardingWat, declGlobal, registerGetter, setLinkDemand } from '../src/ctx.js'
-import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, HIDDEN_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
+import { ptrOffsetFwdWat, deletedMaskWat, SYMBOL_MIN, UNLISTED_PROPERTY_SEQ, ssoBitI64Hex, numTypedWat, numTypedBytesWat, numTypedBytesRzWat, numTypedElemWat, ptrIsWat, ptrTagWat } from '../layout.js'
 import { nanPrefixHex, nanPrefixMaskHex, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, TYPED_ELEM_BIGINT_FLAG, DATA_VIEW_FLAG, i64Hex, ARRAY_RAW } from '../layout.js'
 import { schemaValueIR, initSchema } from './schema.js'
 import { strHashLiteral, heapResetWat, durableLenLogIR, durableArrSnapIR, LENGTH_SSO_I64, MAP_ENTRY, collectionLaneBytes, stringIndexWat } from './collection.js'
@@ -1512,7 +1512,7 @@ export default (ctx) => {
       (if ${propKeys && !symbols ? '(i32.and (call $__is_str_key (i64.load offset=8 (local.get $slot)))' : ''}(i32.and
             (i64.ne (i64.load (local.get $slot)) (i64.const 0))
             ;; skip healed zombie entries (durable-slot heal: key = TOMB sentinel)
-            ${ctx.linkDemand.hiddenMembers ? `(i32.and (i32.ne (i32.load offset=4 (local.get $slot)) (i32.const ${HIDDEN_PROPERTY_SEQ}))` : ''}
+            ${ctx.linkDemand.hiddenMembers ? `(i32.and (i32.lt_u (i32.load offset=4 (local.get $slot)) (i32.const ${UNLISTED_PROPERTY_SEQ}))` : ''}
             (i64.ne (i64.load (i32.add (local.get $slot) (i32.const 8))) (i64.const ${TOMB_NAN}))${ctx.linkDemand.hiddenMembers ? ')' : ''})${propKeys && !symbols ? ')' : ''}
         (then
           ${propKeys ? `(local.set $rank (i64.or ${symbols ? '(select (i64.const 0x100000000) (i64.const 0x200000000) (call $__is_str_key (i64.load offset=8 (local.get $slot))))' : '(i64.const 0x100000000)'} (i64.shr_u (i64.load (local.get $slot)) (i64.const 32))))

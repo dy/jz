@@ -196,6 +196,8 @@ export const internProbeWat = () => ctx.scope.globals.has('__internBase') ? `
 
 
 export default (ctx) => {
+  // the layouts of the Error classes the program makes, by the time the runtime is linked
+  const errorSids = () => ctx.funcs.runtimeRoots.has('__jz_tp_str') ? [] : [...ctx.schema.errorSidEntries().keys()]
   // Size tier: the runtime walks link their plain bodies (see `__str_eq`).
   const lean = !!ctx.transform.optimize?.leanRuntime
   const ssoPack = lean ? ['__sso_pack'] : []
@@ -278,7 +280,8 @@ export default (ctx) => {
     __str_encode_into: ['__utf8_encode', '__byte_length', '__typed_data', '__ptr_type', '__ptr_aux'],
     __key_eq: ['__str_eq'],
     __to_key: ['__is_symbol', '__to_str'],
-    __to_str: () => [...(ctx.schema.regexSids.size ? ['__is_regexp', '__regex_string'] : []), '__ftoa', '__static_str', '__str_join', '__mkptr',
+    __err_str: ['__to_str', '__str_length', '__str_concat_fresh'],
+    __to_str: () => [...(errorSids().length ? ['__err_str'] : []), ...(ctx.schema.regexSids.size ? ['__is_regexp', '__regex_string'] : []), '__ftoa', '__static_str', '__str_join', '__mkptr',
       ...(ctx.module.required.has('date') && ctx.schema.dateSid != null ? ['__ptr_aux', '__date_to_string'] : []),
       ...(symbolsMade() ? ['__is_symbol', symbolToStringThrow()] : [])],
     __str_length: ['__ptr_type', '__ptr_aux', '__str_len'],
@@ -1169,6 +1172,22 @@ export default (ctx) => {
   // BigInt's payload through the number module's `__radix_str` (loaded for
   // the literal or the constructor); any other program has no BigInt to print
   // and links no formatter.
+  // An Error's text is its own (Error.prototype.toString, ECMA-262 20.5.3.4): the
+  // name, `: ` and the message, either alone beside an empty one.
+  const text = (s) => print(asI64(ctx.core.emit['str'](s)))
+  const given = (v, other) => `(if (result i64) (i64.eq ${v} (i64.const ${UNDEF_NAN})) (then ${text(other)}) (else (call $__to_str ${v})))`
+  wat('__err_str', () => `(func $__err_str (param $e i64) (result i64)
+    (local $m i64) (local $n i64) (local $o i32)
+    (local.set $o (i32.wrap_i64 (i64.and (local.get $e) (i64.const ${LAYOUT.OFFSET_MASK}))))
+    (local.set $m (i64.load (local.get $o)))
+    (local.set $n (i64.load offset=8 (local.get $o)))
+    (local.set $n ${given('(local.get $n)', 'Error')})
+    (local.set $m ${given('(local.get $m)', '')})
+    (if (i32.eqz (call $__str_length (local.get $n))) (then (return (local.get $m))))
+    (if (i32.eqz (call $__str_length (local.get $m))) (then (return (local.get $n))))
+    (i64.reinterpret_f64 (call $__str_concat_fresh
+      (i64.reinterpret_f64 (call $__str_concat_fresh (local.get $n) ${text(': ')}))
+      (local.get $m))))`)
   // A user conversion's primitive (ToString, ECMA-262 7.1.19 steps 10-12) is
   // taken first and takes the arms below: it is no object (step 11), so one
   // pass serves, and the helper never calls itself.
@@ -1217,6 +1236,7 @@ export default (ctx) => {
           (then (return (i64.reinterpret_f64 (call $__date_to_string (f64.load (i32.wrap_i64 (local.get $val))))))))` : ''}
         ${ctx.schema.regexSids.size ? `(if (call $__is_regexp (local.get $val))
           (then (return (call $__regex_string (local.get $val)))))` : ''}
+        ${errorSids().map(sid => `(if (i32.eq (call $__ptr_aux (local.get $val)) (i32.const ${sid})) (then (return (call $__err_str (local.get $val)))))`).join('\n        ')}
         (return (i64.reinterpret_f64 (call $__static_str (i32.const 12))))))
     (if (i32.eq (local.get $type) (i32.const ${PTR.HASH}))
       (then (return (i64.reinterpret_f64 (call $__static_str (i32.const 12))))))`}

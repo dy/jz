@@ -141,6 +141,7 @@ const CALL_MODULES = dict({
   [T + 'key']: ['core', 'string'],
   __to_property_key: ['core', 'string'],
   __hide_member: ['core', 'collection', 'string'],
+  __error_text: ['core', 'string'],
   ArrayBuffer: ['core', 'typedarray'],
   DataView: ['core', 'typedarray'],
   BigInt64Array: ['core', 'typedarray'],

@@ -74,8 +74,9 @@ export const ARRAY_RAW = 1
  *  tests membership in one shl+and, replacing a 4-way tag-equality OR. */
 export const FORWARDING_MASK = (1 << PTR.ARRAY) | (1 << PTR.HASH) | (1 << PTR.SET) | (1 << PTR.MAP)
 
-// A hidden property has no enumeration rank. Keep the shared entry width intact.
-export const HIDDEN_PROPERTY_SEQ = 0xffffffff
+// A property no enumeration lists has no rank, its entry one of two marks in the rank's place:
+// a class's member the instance holds for its prototype, no own property of it, and an own one.
+export const HIDDEN_PROPERTY_SEQ = 0xffffffff, UNLISTED_PROPERTY_SEQ = 0xfffffffe
 
 // A Set's and a Map's table of `cap` buckets (module/collection/ordered.js),
 // entries of `es` bytes: `load` eighths of the buckets less one hold entries

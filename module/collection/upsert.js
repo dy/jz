@@ -26,7 +26,7 @@
 
 import { TOMB_NAN, UNDEF_NAN } from '../../src/ir.js'
 import { ctx, PTR, LAYOUT } from '../../src/ctx.js'
-import { STR_HCACHE_BIT, HIDDEN_PROPERTY_SEQ } from '../../layout.js'
+import { STR_HCACHE_BIT, HIDDEN_PROPERTY_SEQ, UNLISTED_PROPERTY_SEQ } from '../../layout.js'
 import { durableLenLogIR, durableTblSnapIR } from './durable.js'
 import { stubLogIR } from '../core/stub-log.js'
 import { arrayKeysOn } from './identity.js'
@@ -229,7 +229,7 @@ const zombieRescan = (entrySize) => hasProbeLane()
 // rides along for free. Iteration reads it back (via __coll_order) to
 // restore JS insertion order. Emitted only on the insert-new branch — updates
 // keep the original entry (and its sequence) in place.
-const seqStore = () => `${ctx.linkDemand.hiddenMembers ? `(if (i32.eq (global.get $__seq) (i32.const ${HIDDEN_PROPERTY_SEQ})) (then (global.set $__seq (i32.const 0))))` : ''}
+const seqStore = () => `${ctx.linkDemand.hiddenMembers ? `(if (i32.eq (global.get $__seq) (i32.const ${UNLISTED_PROPERTY_SEQ})) (then (global.set $__seq (i32.const 0))))` : ''}
           (i64.store (local.get $slot)
             (i64.or (i64.extend_i32_u (local.get $h)) (i64.shl (i64.extend_i32_u (global.get $__seq)) (i64.const 32))))
           (global.set $__seq (i32.add (global.get $__seq) (i32.const 1)))`

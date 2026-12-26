@@ -2,8 +2,8 @@
  * ToNumber/ToString/ToPrimitive coercion: toNumF64/toStrI64 (the two big
  * dispatch chains), the OrdinaryToPrimitive method-fallback machinery
  * (objectToPrimitive), the nullish-sentinel
- * coercion pair (coerceNullishToNum/Str), the Error-schema toString special
- * case (coerceRest/errToStringIR/ssoStrI64), and cloneIR (the IR-aliasing-safe
+ * coercion pair (coerceNullishToNum/Str), the test for an Error's object
+ * (isErrorIR), and cloneIR (the IR-aliasing-safe
  * duplication these all lean on).
  *
  * @module ir/coerce
@@ -20,7 +20,7 @@ import { K, bitOf, hasTag, tagOf, NULL_BITS, TAGS, NUMBER_OPS } from '../summary
 import { COMPOUND_NUMERIC_OPS } from '../kind-traits.js'
 import { COMPARE_OPS, literalNumber, callNode } from '../ast.js'
 import { typed } from './tag.js'
-import { temp, tempI32, tempI64 } from './locals.js'
+import { temp, tempI64 } from './locals.js'
 import { asF64, asI64 } from './numeric.js'
 import { isPlanTaggedBigint, isPlanRawBigint, materializeDeferredBigint, readI64 } from './bigint.js'
 import { NULL_NAN, UNDEF_NAN, TRUE_NAN, FALSE_NAN, truthyIR, nullableBoolBoxIR, isNullish, numberCarrierIR, numberOfCanonIR } from './sentinels.js'
@@ -611,45 +611,17 @@ export function toStrI64(node, v) {
     inc('__to_str')
     return typed(['call', '$__to_str', asI64(materializeDeferredBigint(v))], 'i64')
   }
-  // Error-schema special case (.work/archive/todo.md §deletion-sweep §Consequence): `${e}`/
-  // String(e) on a real Error object must format via spec's Error.prototype.toString
-  // (name if message empty / message if name empty / name+': '+message otherwise /
-  // 'Error' if both empty — ECMA-262 20.5.3.4), not the generic OBJECT
-  // objectToPrimitive below (which knows nothing about Error, and Error exposes no
-  // toString/valueOf slot for it to find) nor __to_str's fallback (raw pointer bits
-  // reinterpreted as a string — wrong for every OBJECT kind __to_str
-  // doesn't special-case, e.g. `${anyDynamicObject}` → "").
-  // Gated on ctx.features.error (prepare's whole-program "is an Error class ever
-  // constructed" scan, order-independent for the same reason ctx.features.bigint
-  // is a prescan, not a during-emit flag — see toNumF64 above): a program that never
-  // constructs an Error takes NONE of this, zero added bytes. Narrowed further to
-  // vt == null (unknown/dynamic) || vt === VAL.OBJECT: a provably-non-OBJECT operand
-  // (NUMBER/ARRAY/MAP/…) can never be our Error schema, so even an Error-using
-  // program's non-Error toStrI64 call sites pay nothing extra.
-  if (ctx.features.error && (vt == null || vt === VAL.OBJECT)) {
-    const used = ctx.features.errorClasses
-    const t = temp('everr')
-    const get = () => typed(['local.get', `$${t}`], 'f64')
-    // Brand model: each Error class carries its OWN sid, so
-    // recognizing "this is SOME Error object" (any of the 7) needs one masked-
-    // i64 guard per class the program actually constructs, OR'd together —
-    // ERR_CLASS_NAMES' fixed order (not Set insertion order) so the emitted
-    // chain depends only on WHICH classes exist, never incidental AST-walk
-    // order. Same masked-i64-compare shape as module/core.js's
-    // emitSchemaSlotGuarded / objectSchemaGuardHex (shared via layout.js) per
-    // arm: proves "is an OBJECT" AND "is exactly this class's schema" in one
-    // compare each.
-    const guard = ERR_CLASS_NAMES.filter(c => used.has(c))
-      .map(c => ['i64.eq',
-        ['i64.and', asI64(get()), ['i64.const', OBJECT_SCHEMA_HI_MASK]],
-        ['i64.const', objectSchemaGuardHex(ctx.schema.errorSid(c))]])
-      .reduce((x, y) => ['i32.or', x, y])
-    const off = ['i32.wrap_i64', ['i64.and', asI64(get()), ['i64.const', LAYOUT.OFFSET_MASK]]]
+  // An object that may be an Error's layout: its text is Error.prototype.toString's ($__err_str, module/string.js),
+  // where another's without a conversion of its own is the inherited tag. A value of no known kind asks at run time
+  // ($__to_str), and so does any in a program with a toString of its own (compile/emit/to-primitive.js).
+  if (ctx.features.error && vt === VAL.OBJECT && !ctx.funcs.runtimeRoots.has(TO_PRIMITIVE.string)) {
+    const t = temp('everr'), get = () => typed(['local.get', `$${t}`], 'f64')
+    ctx.module.include('string')
+    inc('__err_str')
     return typed(['block', ['result', 'i64'],
       ['local.set', `$${t}`, asF64(v?.type ? v : typed(v, 'f64'))],
-      ['if', ['result', 'i64'],
-        guard,
-        ['then', errToStringIR(off)],
+      ['if', ['result', 'i64'], isErrorIR(get()),
+        ['then', ['call', '$__err_str', asI64(get())]],
         ['else', coerceRest(node, get(), vt, objectNullable(node, v, summaryKind))]]], 'i64')
   }
   return coerceRest(node, v, vt, objectNullable(node, v, summaryKind))
@@ -661,12 +633,9 @@ export function toStrI64(node, v) {
 const objectNullable = (node, v, kind) => (kind & NULL_BITS) !== 0 || censusMaybeUndefined(node) ||
   kind === K.NONE && mayMissValue(node, v)
 
-/** Everything toStrI64 did before the Error-schema special case existed — split
- *  out so that arm's runtime-guard "else" branch (a non-Error OBJECT, or any
- *  other kind, once the guard has already proven it isn't our Error schema)
- *  falls to EXACTLY this, unchanged. When ctx.features.error is false (no Error
- *  ever constructed) toStrI64 calls this directly with no wrapping at all — the
- *  zero-cost path for every Error-free program. */
+/** ToString of what is no string, truth value, present Number or BigInt known
+ *  as one, and no Error: toStrI64's last step, and the other side of its test
+ *  for an Error's object. */
 function coerceRest(node, v, vt, nullable = false) {
   // An empty closed object literal may use the dictionary carrier because it
   // has no schema slots, but its JS ToString is still the inherited ordinary-
@@ -717,38 +686,11 @@ function coerceRest(node, v, vt, nullable = false) {
   return typed(['call', '$__to_str', asI64(vt === VAL.NUMBER ? numberCarrierIR(node, v) : v)], 'i64')
 }
 
-/** Spec's Error.prototype.toString (20.5.3.4) for a proven Error-schema object,
- *  given `off` — an i32 IR expr for its payload byte offset (cloned per use: the
- *  emitted tree references it three times, and IR-aliasing corrupts a later
- *  local-lifetime pass — see cloneIR's doc). Loads message (slot 0) / name (slot
- *  1) once each, then: both empty → "Error"; message empty → name; name empty →
- *  message; else → name + ": " + message, via the same $__str_concat_fresh the
- *  ordinary `+` string-concat operator itself calls (not a new primitive). Every
- *  built-in class's `name` is a non-empty static literal (module/core.js's
- *  buildErrorObject) — the nameEmpty arm only fires if a caught Error's `.name`
- *  was reassigned to `''` after construction. */
-function errToStringIR(off) {
-  inc('__str_length', '__str_concat_fresh')
-  const tm = tempI64('emsg'), tn = tempI64('ename')
-  const ml = tempI32('emlen'), nl = tempI32('enlen')
-  return typed(['block', ['result', 'i64'],
-    ['local.set', `$${tm}`, ctx.abi.object.ops.loadBits(cloneIR(off), 0)],
-    ['local.set', `$${tn}`, ctx.abi.object.ops.loadBits(cloneIR(off), 1)],
-    ['local.set', `$${ml}`, ['call', '$__str_length', ['local.get', `$${tm}`]]],
-    ['local.set', `$${nl}`, ['call', '$__str_length', ['local.get', `$${tn}`]]],
-    ['if', ['result', 'i64'],
-      ['i32.eqz', ['local.get', `$${ml}`]],
-      ['then', ['if', ['result', 'i64'],
-        ['i32.eqz', ['local.get', `$${nl}`]],
-        ['then', ssoStrI64('Error')],
-        ['else', ['local.get', `$${tn}`]]]],
-      ['else', ['if', ['result', 'i64'],
-        ['i32.eqz', ['local.get', `$${nl}`]],
-        ['then', ['local.get', `$${tm}`]],
-        ['else', ['i64.reinterpret_f64', ['call', '$__str_concat_fresh',
-          ['i64.reinterpret_f64', ['call', '$__str_concat_fresh', ['local.get', `$${tn}`], ssoStrI64(': ')]],
-          ['local.get', `$${tm}`]]]]]]]], 'i64')
-}
+/** Whether a value (a local's read) is an Error's object: one compare of its box for each class the program
+ *  constructs, in ERR_CLASS_NAMES' fixed order, so the chain depends only on which there are. */
+export const isErrorIR = (value) => typed(ERR_CLASS_NAMES.filter(c => ctx.features.errorClasses?.has(c))
+  .map(c => ['i64.eq', ['i64.and', asI64(typed(cloneIR(value), 'f64')), ['i64.const', OBJECT_SCHEMA_HI_MASK]], ['i64.const', objectSchemaGuardHex(ctx.schema.errorSid(c))]])
+  .reduce((x, y) => ['i32.or', x, y], ['i32.const', 0]), 'i32')
 
 /** Pack a ≤6-char ALL-ASCII compile-time-known literal directly into an SSO
  *  NaN-boxed string i64 constant — no heap, no runtime call. This file has a
@@ -756,9 +698,8 @@ function errToStringIR(off) {
  *  path isn't reachable here (module/string.js imports FROM this file — the
  *  reverse import would cycle), so this duplicates the packing arithmetic of
  *  module/string.js's `ssoEncode` (the single runtime source of truth for
- *  user string literals) for the two FIXED literals errToStringIR needs
- *  ("Error", ": ") rather than import it. Both fit MAX_SSO=6 with room to
- *  spare; not a general-purpose literal builder. */
+ *  user string literals) for the fixed literals toStrI64 needs rather than
+ *  import it; not a general-purpose literal builder. */
 function ssoStrI64(str) {
   let offset = 0, auxChars = 0
   for (let i = 0; i < str.length; i++) {

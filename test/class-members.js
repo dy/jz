@@ -116,6 +116,75 @@ test('class members: a store to the class\'s prototype names a member', () => ag
 ]))
 
 // three.js: Vector3 stores `this.x` beside Quaternion's `set x(v)`.
+// The bases an instance is made by, each its own lowering: none and a class (a schema), a collection, an array, an error, a typed array.
+const BASES = [['no base', ''], ['a class', 'extends B'], ['Map', 'extends Map'], ['Set', 'extends Set'], ['Array', 'extends Array'], ['Error', 'extends Error'], ['a typed array', 'extends Float64Array']]
+const B = 'class B { constructor() { this.a = 1 } }'
+/** A program by each base, at a module's top level and inside a function: `decl(ext)` the classes, `body` what is asked of them. */
+const byBase = (decl, body, bases = BASES) => bases.flatMap(([base, ext]) => {
+  const src = (ext === 'extends B' ? B + '\n' : '') + decl(ext)
+  return [[`${base}, of a module`, `${src}\nexport const f = () => { ${body} }`], [`${base}, of a function`, `export const f = () => { ${src}\n${body} }`]]
+})
+
+test('class members: a prototype\'s data property is read until the instance stores its own', () => {
+  const sup = (ext) => ext ? 'super(); ' : ''
+  agrees(byBase((ext) => `let q = 4
+    class V ${ext} { bump() { this.k++; return this.k } tag() { return this.t } }
+    V.prototype.k = 5; V.prototype.t = 'proto'; V.prototype.m = q * 2
+    class W ${ext} { constructor() { ${sup(ext)}this.z = 1; this.k = 2 } }
+    W.prototype.k = 5
+    class X ${ext} { constructor() { ${sup(ext)}this.z = 1 } }
+    X.prototype.k = 5
+    class L ${ext} { }
+    const old = new L()
+    L.prototype.k = 5`,
+    `const v = new V(), u = new V(), w = new W(), x = new X(), out = [v.k, v.m, v.tag(), v.bump(), v.bump(), u.k]
+    v.t = 'own'; v.m = 1; out.push(v.tag(), u.tag(), v.m, u.m, w.k, x.k, old.k)
+    old.k = 6; for (const o of [v, u, { t: 'x' }]) out.push(o.t)
+    return out.concat(Object.keys(w), '/', Object.keys(x), '/', old.k, new L().k)`))
+  agrees([
+    ['over a base\'s', `class A extends Array { constructor() { super(); this.z = 1 } } A.prototype.k = 1; class C extends A { } C.prototype.k = 2
+      export const f = () => { const a = new A(), c = new C(); return [a.k, c.k, Object.keys(c).join()] }`],
+    ['under what the base\'s constructor stores', `class A extends Map { constructor() { super(); this.k = 1 } } class C extends A { } C.prototype.k = 2
+      class D extends Array { constructor() { super(); this.k = 1 } } class E extends D { } E.prototype.k = 2
+      export const f = () => [new C().k, new E().k, Object.keys(new C()).join(), Object.keys(new E()).join()]`],
+    ...['Map', 'Array', 'Float64Array'].map(base => [`a member of a class deriving it takes its place: ${base}`, `class A extends ${base} { m() { return this.k } } A.prototype.k = 1
+      class P extends A { } class G extends A { get k() { return 9 } } class F extends A { k = 7 } class M extends A { k() { return 8 } }
+      export const f = () => { const p = new P(), g = new G(), d = new F(); const out = [p.k, p.m(), g.k, g.m(), d.k, d.m(), new M().k()]; p.k = 5; return out.concat(p.k, p.m(), Object.keys(p), Object.keys(d)) }`]),
+    ['stored undefined', `class A extends Map { } A.prototype.k = 1; export const f = () => { class C { } C.prototype.k = 1; const a = new A(), c = new C(); a.k = c.k = undefined; return [String(a.k), String(c.k)] }`],
+    ['by a key known at run time', `class A extends Map { } A.prototype.k = 1; class C extends Array { } C.prototype.k = 1
+      export const f = () => { const out = []; for (const o of [new A(), new C()]) for (const q of ['k']) { out.push(o[q]); o[q] = 4; out.push(o.k, o[q]) } return out }`],
+  ])
+  const modules = { './a.js': 'export class A extends Map { m() { return this.k } }\nlet q = 3\nA.prototype.k = q * 2\nexport class P extends Array { }\nP.prototype.k = q * 3' }
+  for (const optimize of levels(false, true)) is(jz(`import { A, P } from './a.js'\nclass B extends A { }\nclass Q extends P { }
+    export let f = () => { let b = new B(), q = new Q(); const out = [b.k, b.m(), new A().k, q.k]; b.k = 1; q.k = 2; return out.concat(b.k, b.m(), q.k, new P().k).join() }`, { modules, optimize }).exports.f(), '6,6,6,9,1,1,2,9', 'of another module')
+})
+
+test('class members: a setter of a class over a builtin takes the store from outside', () => agrees(byBase(
+  (ext) => `class V ${ext} { set k(v) { this.z = v } get k() { return 5 } }`,
+  `const w = new V(), n = [1]; w.k = 6; n.k = 7; return [w.k, w.z, n.k]`)))
+
+test('class members: a member is no property of the instance\'s own', () => agrees([
+  ...byBase((ext) => `class V ${ext} { m() { return 1 } }\nV.prototype.k = 5`,
+    `const b = new V(), out = []; b.z = 1
+    for (const q of ['m', 'k', 'z', 'none']) out.push(b.hasOwnProperty(q), Object.hasOwn(b, q))
+    return out.concat(b.hasOwnProperty('m'), Object.hasOwn(b, 'k'), Object.hasOwn(b, 'z'), 'm' in b, Object.keys(b), JSON.stringify(Object.entries(b)), Object.keys({ ...b }), b.m())`, BASES.filter(([, ext]) => ext !== 'extends Float64Array')),
+  ['of an array with elements', `class V extends Array { m() { return this.length } } export const f = () => { const v = new V(); v.push(4, 5); v.z = 1; const out = []; for (const k in v) out.push(k); return out.concat(Object.keys(v), JSON.stringify(v), v.m()) }`],
+]))
+
+test('class members: a constructor left out passes its base what it is given', () => {
+  const news = (c) => `new ${c}().n, new ${c}(1).n, new ${c}(1, 2, 3).n, new ${c}(1, 2, 3, 4, 5, 6, 7, 8).n`
+  agrees(byBase((ext) => `class A ${ext} { constructor(...a) { ${ext ? 'super(); ' : ''}this.n = a.length } } class C extends A { } class D extends C { }
+    class E ${ext} { constructor() { ${ext ? 'super(); ' : ''}this.n = arguments.length } } class F extends E { }
+    class G ${ext} { constructor(a, b, c, d, e, f, g = 7, h) { ${ext ? 'super(); ' : ''}this.n = g + (h ?? 'none') } } class H extends G { }`,
+    `return [${news('C')}, ${news('D')}, ${news('F')}, ${news('H')}]`))
+  agrees([
+    ['an array\'s', `class A extends Array { } class C extends A { } export const f = () => [new C().length, new C(3).length, new C(1, 2, 3).join('-'), new C('x').length, new A('x').length]`],
+    ['a base given at run time', `const mixed = (X) => class extends X { m() { return this.n } }; class A { constructor(...a) { this.n = a.length } }
+      export const f = () => { const M = mixed(A); return [new M().m(), new M(1, 2).m()] }`],
+    ['an error\'s', `class E extends Error { } class F extends E { } export const f = () => [new F('m').message, new F().message, String(new F('m')), new F('m') instanceof E]`],
+  ])
+})
+
 test('class members: a field stored under another class\'s accessor name keeps its slot', () => {
   const src = `class Q { constructor() { this._x = 0 } get x() { return this._x } set x(v) { this._x = v * 2 } }
     class V { constructor(x = 0, y = 0) { this.x = x; this.y = y } min(v) { this.x = Math.min(this.x, v.x); this.y = Math.min(this.y, v.y); return this } fromArray(a, o = 0) { this.x = a[o]; this.y = a[o + 1]; return this } }

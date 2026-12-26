@@ -5,6 +5,7 @@ const TESTS = [
   'test-infrastructure',
   'bench-build',
   'errors',
+  'error-text',
   'source-map',
   'error-location',
   'identifiers',
