@@ -16,6 +16,7 @@ import print from 'watr/print'
 import { throwErrorWat, throwHelperName } from './core/error-object.js'
 import { TOMB_NAN, TRUE_NAN, FALSE_NAN } from '../src/ir/sentinels.js'
 import { replacementHasPatterns, replaceWith } from './string.js'
+import { casesOf } from './regex/case.js'
 import { heldPatterns } from './regex/held.js'
 import { memberUses } from '../src/member-uses.js'
 import { REGEX_FLAG_PROPS } from '../src/evaluation-effects.js'
@@ -378,6 +379,12 @@ const CHAR_CLASS_WAT = {
   s: '(call $__strws (local.get $char))'
 }
 
+// The test of `\d`, `\w` or `\s`. Under `i` with `u` the word characters are also those that fold to one (WordCharacters).
+const FOLDED_WORD = [0x17F, 0x212A]
+const foldsWord = (cls, c) => cls === 'w' && c.unicode && c.ignoreCase
+const classTest = (cls, c) => !foldsWord(cls, c) ? CHAR_CLASS_WAT[cls]
+  : FOLDED_WORD.reduce((test, u) => `(i32.or ${test} (i32.eq (local.get $char) (i32.const ${u})))`, CHAR_CLASS_WAT.w)
+
 // The unit at $pos
 const LOAD_CHAR = '(local.set $char (i32.load16_u (i32.add (local.get $str) (i32.shl (local.get $pos) (i32.const 1)))))'
 
@@ -510,13 +517,16 @@ const both = (a, b) => a === DONE || b === DONE ? DONE : a === ANY || b === ANY 
 const apart = (a, b) => a !== ANY && b !== ANY && a !== DONE && b !== DONE && !a.some(([lo, hi]) => b.some(([from, to]) => lo <= to && from <= hi))
 /** The characters a node of one reads. */
 const charsOf = (node, c) => {
-  if (typeof node === 'string') { const n = codeOf(node, c); return c.ignoreCase ? casesOf(n, n) : [[n, n]] }
+  if (typeof node === 'string') { const n = codeOf(node, c); return c.ignoreCase ? casesOf(n, n, c.unicode) : [[n, n]] }
   const op = node[0]
   if (op === '.') return c.dotAll ? EVERY : without(TERMINATORS)
-  if (op[0] === '\\') { const set = SETS[op[1].toLowerCase()]; return op[1] < 'a' ? without(set) : set }
+  if (op[0] === '\\') {
+    const cls = op[1].toLowerCase(), set = foldsWord(cls, c) ? [...SETS.w, ...FOLDED_WORD.map(u => [u, u])] : SETS[cls]
+    return op[1] < 'a' ? without(set) : set
+  }
   const all = []
   for (const item of node.slice(1)) {
-    if (Array.isArray(item) && item[0] === '-') { const lo = codeOf(item[1], c), hi = codeOf(item[2], c); all.push(...c.ignoreCase ? casesOf(lo, hi) : [[lo, hi]]) }
+    if (Array.isArray(item) && item[0] === '-') { const lo = codeOf(item[1], c), hi = codeOf(item[2], c); all.push(...c.ignoreCase ? casesOf(lo, hi, c.unicode) : [[lo, hi]]) }
     else all.push(...charsOf(item, c))
   }
   return op === '[^]' ? without(all) : all
@@ -723,7 +733,7 @@ const failing = c => c.failLabel ? `(br ${c.failLabel})` : c.head < 0 ? '(return
 const emitFail = c => c.code.push(`(then ${failing(c)})`)
 
 const compileLiteral = (ch, c) => {
-  const code = codeOf(ch, c), cases = c.ignoreCase ? casesOf(code, code) : [[code, code]]
+  const code = codeOf(ch, c), cases = c.ignoreCase ? casesOf(code, code, c.unicode) : [[code, code]]
   c.code.push(`(if ${noChar(c)}`); emitFail(c); c.code.push(')')
   c.code.push(loadChar(c))
   const not = cases.map(([lo, hi]) => lo === hi ? `(i32.ne (local.get $char) (i32.const ${lo}))` : `(i32.eqz ${rangeTest([lo, hi])})`)
@@ -1052,35 +1062,16 @@ const emitLook = (node, c) => {
   if (!wanted) resetCaptures(body, c)
 }
 
-// Under /i a character matches those of its canonical form (22.2.2.9.3 Canonicalize, step 3): its upper case where that
-// is one unit, and no ASCII one of a character that is not.
-const canonical = (ch) => { const up = ch.toUpperCase(); return up.length !== 1 || ch.charCodeAt(0) > 127 && up.charCodeAt(0) < 128 ? ch : up }
-// The blocks of the BMP that have letters of two cases, past ASCII.
-const CASED = [[0x80, 0x2E7F], [0xA640, 0xABFF], [0xFF21, 0xFF5A]]
-/** The ranges of characters that match one of `lo`…`hi` under /i, in order and apart. */
-const casesOf = (lo, hi) => {
-  const all = [[lo, hi]], add = (a, b) => { if (a <= b && !(a >= lo && b <= hi)) all.push([a, b]) }
-  // ASCII's letters, the range's part of each case in the other
-  add(Math.max(lo, 65) + 32, Math.min(hi, 90) + 32); add(Math.max(lo, 97) - 32, Math.min(hi, 122) - 32)
-  if (hi > 127) {
-    const forms = new Set()
-    for (const [a, b] of CASED) for (let x = Math.max(a, lo); x <= Math.min(b, hi); x++) forms.add(canonical(String.fromCharCode(x)))
-    for (const [a, b] of CASED) for (let x = a; x <= b; x++) if ((x < lo || x > hi) && forms.has(canonical(String.fromCharCode(x)))) all.push([x, x])
-  }
-  const out = []
-  for (const [a, b] of all.sort((x, y) => x[0] - y[0])) { const last = out[out.length - 1]; if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b); else out.push([a, b]) }
-  return out
-}
 const either = (tests) => tests.length ? tests.reduce((a, b) => `(i32.or ${a} ${b})`) : '(i32.const 0)'
 const rangeTest = ([lo, hi]) => lo === hi ? `(i32.eq (local.get $char) (i32.const ${lo}))`
   : `(i32.and (i32.ge_u (local.get $char) (i32.const ${lo})) (i32.le_u (local.get $char) (i32.const ${hi})))`
 const codeOf = (ch, c) => c.unicode ? ch.codePointAt(0) : ch.charCodeAt(0)
-const rangeOf = (lo, hi, c) => either((c.ignoreCase ? casesOf(lo, hi) : [[lo, hi]]).map(rangeTest))
+const rangeOf = (lo, hi, c) => either((c.ignoreCase ? casesOf(lo, hi, c.unicode) : [[lo, hi]]).map(rangeTest))
 
 const compileClassItem = (item, c) => {
   if (typeof item === 'string') return rangeOf(codeOf(item, c), codeOf(item, c), c)
   if (item[0] === '-') return rangeOf(codeOf(item[1], c), codeOf(item[2], c), c)
-  const set = CHAR_CLASS_WAT[item[0][1].toLowerCase()]
+  const set = classTest(item[0][1].toLowerCase(), c)
   return item[0][1] < 'a' ? `(i32.eqz ${set})` : set
 }
 
@@ -1096,7 +1087,7 @@ const compileClassN = (items, negated, c) => {
 const compileCharClassN = (cls, negated, c) => {
   c.code.push(`(if ${noChar(c)}`); emitFail(c); c.code.push(')')
   c.code.push(loadChar(c))
-  const condition = CHAR_CLASS_WAT[cls]
+  const condition = classTest(cls, c)
   const check = negated ? condition : `(i32.eqz ${condition})`
   c.code.push(`(if ${check}`); emitFail(c); c.code.push(')')
   c.code.push(advanceChar(c))
@@ -1141,7 +1132,7 @@ const compileCapture = (id, c, inner) => {
 }
 
 const compileWordBoundary = (negated, c) => {
-  const isWord = CHAR_CLASS_WAT.w
+  const isWord = classTest('w', c)
   c.code.push('(local.set $match (i32.const 0))')
   c.code.push('(if (i32.gt_u (local.get $pos) (i32.const 0))')
   c.code.push('(then')

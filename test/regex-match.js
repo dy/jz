@@ -4,6 +4,7 @@ import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
 import { jz, compile, oracle } from './util.js'
 import { parseRegex, compileRegex } from '../module/regex.js'
+import { casesOf } from '../module/regex/case.js'
 
 // Every way a program asks a pattern, of one text, as one string: undefined and null keep apart from their names.
 const PROBE = `
@@ -60,7 +61,34 @@ test('regex match: classes, escapes and lone braces answer as the host', () => {
   agree([['{', ''], ['{{(\\w+)}}', ''], ['a{', ''], ['[z-]', ''], ['[a-z-_]', ''], ['[\\w-.]', ''], [']', ''], ['\\{5,3}', ''], ['x{,3}', ''], ['[\\--a]', ''], ['[a-\\d]', ''], ['(?:|a)', 'g'], ['[^]', ''], ['[]', ''],
     ['a|b*', ''], ['(?=a)*', ''], ['(?<=(a)+)A', ''], ['[^\\S\\n]', ''], ['(a)\\1', 'i'], ['[\\b]', ''], ['\\cB', ''], ['é', 'gi'], ['[à-ü]', 'gi'], ['[_-b]', 'i'], ['\\12', ''], ['(a)\\2', ''], ['σ', 'gi'], ['[\\D]', 'g'], ['[\\W_]', 'g'], ['#(?:a)?', ''],
     ['K', 'i'], ['[^k]', 'gi'], ['.', 'gu'], ['[^a]', 'gu'], ['\\u{61}', 'u'], ['[A-Z]', 'gu'],
+    ['k', 'giu'], ['s', 'giu'], ['[j-l]', 'giu'], ['\\w', 'giu'], ['\\W', 'giu'], ['\\b.', 'giu'], ['[^\\w]+', 'giu'], ['ß', 'giu'], ['ß', 'gi'], ['ς', 'giu'],
   ].map(([p, f]) => [p, f, texts]), brief)
+})
+
+// The letters past ASCII come from a table of the compiler's own (module/regex/case.js). Held to the host's, of which an
+// older Unicode may leave a letter unpaired: it is asked of those it pairs, and of all where it is as new.
+test('regex match: the letters of two cases are the host\'s', () => {
+  const latest = +process.versions.unicode >= 17, off = []
+  const upper = (c) => { const up = String.fromCharCode(c).toUpperCase(); return up.length !== 1 || c > 127 && up.charCodeAt(0) < 128 ? c : up.charCodeAt(0) }
+  const alike = new Map()
+  for (let c = 0; c < 65536; c++) { const k = upper(c); alike.has(k) ? alike.get(k).push(c) : alike.set(k, [c]) }
+  const listed = (ranges) => ranges.flatMap(([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i))
+  for (let c = 0; c < 65536; c++) {
+    const want = alike.get(upper(c))
+    if ((latest || want.length > 1) && listed(casesOf(c, c, false)).join() !== want.join()) off.push(c)
+  }
+  is(off.join(), '')
+  // folding, by the host's own matcher over every letter that has a case
+  const letters = Array.from({ length: 0x1F000 }, (_, c) => c).filter(c => (c < 0xD800 || c > 0xDFFF) && /\p{Changes_When_Casemapped}/u.test(String.fromCodePoint(c)))
+  const all = letters.map(c => String.fromCodePoint(c)).join('')
+  for (let i = 0; i < letters.length; i += 3) {
+    const c = letters[i], want = [...all.matchAll(new RegExp(`\\u{${c.toString(16)}}`, 'giu'))].map(m => m[0].codePointAt(0))
+    if ((latest || want.length > 1) && listed(casesOf(c, c, true)).join() !== want.join()) off.push(c)
+  }
+  is(off.join(), '')
+  // a range is what its letters are
+  for (const [lo, hi] of [[0x61, 0x7A], [0xC0, 0xDF], [0x370, 0x3FF], [0x400, 0x42F], [0x1F00, 0x1FFF], [0x80, 0xFFFF]]) for (const unicode of [false, true])
+    is(listed(casesOf(lo, hi, unicode)).join() === [...new Set(Array.from({ length: hi - lo + 1 }, (_, i) => listed(casesOf(lo + i, lo + i, unicode))).flat())].sort((a, b) => a - b).join(), true)
 })
 
 // A seeded grammar of patterns: what the host takes jz takes, what it refuses jz refuses, and both answer alike.
