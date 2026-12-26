@@ -7,7 +7,7 @@
 import { positionArgs, storedValue } from '../../bridge.js'
 import { i64Hex, oobNanIR, OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex } from '../../../layout.js'
 import { K, tagOf, tagsOf, paramOf, isNullable, hasTag, UNKNOWN } from '../../summary/index.js'
-import { bitOf } from '../../summary/kind.js'
+import { bitOf, core } from '../../summary/kind.js'
 import { bodyOnlyCharCodeAtCalls } from '../../abi/string.js'
 import { T, ACCESSOR_GET, isLeaf, isReassigned, callNode } from '../../ast.js'
 import { RESOLVED_PROP_MODULES, includeForRuntimeKeyIteration, includeModule } from '../../autoload.js'
@@ -37,6 +37,12 @@ const builtinMethod = (method, kind = null) => {
   if (!RESOLVED_PROP_MODULES[method]) return null
   const key = kind ? `.${kind}:${method}` : `.${method}`
   return ctx.core.getters.has(key) ? null : ctx.core.emit[key]
+}
+
+// A builtin's answer as a value among the answers other receivers give.
+const builtinResult = (method, kind, value) => {
+  value = materializeDeferredBigint(value)
+  return methodValType(method, null, kind, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
 }
 
 // Map/Set methods whose generic (`.${method}`) emitter assumes a collection
@@ -427,11 +433,41 @@ function tryStaticDispatch({ obj, method, parsed, vt, callMethod }) {
   includeModule('collection')
   const callOverride = (prop, receiver) => ownMethodCall(typed(['local.get', `$${prop}`], 'f64'),
     parsed, false, typed(['local.get', `$${receiver}`], 'f64'))
-  const callBuiltin = receiver => {
-    const value = materializeDeferredBigint(callMethod(receiver, emitter))
-    return methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
-  }
-  return sidecarOverride(emit(obj), method, callOverride, callBuiltin)
+  return sidecarOverride(emit(obj), method, callOverride, receiver => builtinResult(method, vt, callMethod(receiver, emitter)))
+}
+
+// Block-bodied callbacks require closures in every arm of a fork. Lower each
+// source callback once, then reuse its construction expression on the mutually
+// exclusive paths. Re-emitting the AST minted a whole body (including its
+// nested closures) per arm. Expression arrows stay available for inlining.
+function onceCallbacks(c) {
+  const { method, parsed } = c, isBlock = arg => Array.isArray(arg) && arg[0] === '=>' && arg[2]?.[0] === '{}'
+  if (!parsed.normal.some(isBlock)) return c
+  const once = { ...parsed, normal: parsed.normal.map(arg => {
+    if (!isBlock(arg)) return arg
+    const name = temp('callback'), value = emit(arg)
+    copyReceiverFacts(arg, name)
+    ctx.summary?.at(ctx.func.current).alias(name, arg)
+    // Keep the source kind visible to builtin overload selection. A bare
+    // WAT construction loses CLOSURE and replace treats it as text.
+    return [',', ['=', name, value], name]
+  }) }
+  return { ...c, parsed: once, callMethod: (recv, emitter) => emitMethodCallSpread(recv, emitter, once, method) }
+}
+
+// 7b. A RegExp's `test` and `exec` over a receiver of no static type: an instance is
+// an OBJECT of its literal's layout, which the run asks (module/regex.js
+// `__is_regexp`); any other value takes the chain below.
+const REGEX_METHODS = new Set(['test', 'exec'])
+function tryRegexFork(c) {
+  if (c.vt || c.regexTested || !REGEX_METHODS.has(c.method) || !ctx.module.demanded.has('regex')) return
+  const { method, obj } = c, emitter = builtinMethod(method, VAL.REGEX), k = ctx.summary?.at(ctx.func.current)?.kindOfExpr(obj)
+  if (!emitter || k != null && !hasTag(k, K.REGEX)) return
+  if (k != null && tagOf(core(k)) === K.REGEX) return c.callMethod(obj, emitter)
+  const t = temp('regexRecv'), value = storedValue(obj), once = onceCallbacks({ ...c, obj: t, regexTested: true })
+  inc('__is_regexp')
+  return block64(['local.set', `$${t}`, value], ['if', ['result', 'f64'], ['call', '$__is_regexp', ['i64.reinterpret_f64', ['local.get', `$${t}`]]],
+    ['then', builtinResult(method, VAL.REGEX, once.callMethod(t, emitter))], ['else', asF64(runTyped(once))]])
 }
 
 // 8. Unknown receiver with registered family emitters → runtime
@@ -467,22 +503,7 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
   const bufferEmitter = builtinMethod(method, VAL.BUFFER)
   const genEmitter = strIndex ? null : builtinMethod(method)
   if (!vt && (strEmitter || typedEmitter || bufferEmitter)) {
-    // Block-bodied callbacks require closures in every arm. Lower each source
-    // callback once, then reuse its construction expression on the mutually
-    // exclusive paths. Re-emitting the AST minted a whole body (including its
-    // nested closures) per arm. Expression arrows stay available for inlining.
-    if (parsed.normal.some(arg => Array.isArray(arg) && arg[0] === '=>' && arg[2]?.[0] === '{}')) {
-      parsed = { ...parsed, normal: parsed.normal.map(arg => {
-        if (!Array.isArray(arg) || arg[0] !== '=>' || arg[2]?.[0] !== '{}') return arg
-        const name = temp('callback'), value = emit(arg)
-        copyReceiverFacts(arg, name)
-        ctx.summary?.at(ctx.func.current).alias(name, arg)
-        // Keep the source kind visible to builtin overload selection. A bare
-        // WAT construction loses CLOSURE and replace treats it as text.
-        return [',', ['=', name, value], name]
-      }) }
-      callMethod = (recv, emitter) => emitMethodCallSpread(recv, emitter, parsed, method)
-    }
+    ({ parsed, callMethod } = onceCallbacks({ method, parsed, callMethod }))
     const t = `${T}rt${freshId(ctx)}`, tt = `${T}rtt${freshId(ctx)}`
     ctx.func.locals.set(t, 'f64'); ctx.func.locals.set(tt, 'i32')
     // Finite numbers have no tag. Boxed primitives are selected below before
@@ -495,10 +516,7 @@ function tryRuntimePtrTypeFork({ obj, method, parsed, vt, callMethod }) {
     const mayBeUndef = view?.mayBeNullishExpr(obj) !== false
     // A runtime tag must select the builtin's receiver family. Other objects
     // use a property call; primitive payloads must never reach an array helper.
-    const materializeBuiltinResult = (kind, value) => {
-      value = materializeDeferredBigint(value)
-      return methodValType(method, null, kind, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
-    }
+    const materializeBuiltinResult = (kind, value) => builtinResult(method, kind, value)
     // A spread call probes too (ownMethodCall): an unknown `out.push(...bytes)`
     // with an own `push` ran the array builtin over the object's memory otherwise.
     const canShadowProbe = genEmitter && ctx.closure.call && ctx.core.emit.str
@@ -731,10 +749,7 @@ function tryGenericEmitter(c) {
     // object where its tag says so, whose own method of the name the host calls;
     // any other value takes the builtin below.
     if (mayBeHosts(c))
-      return hostReceiverFork(c, recv => {
-        const value = materializeDeferredBigint(tryGenericEmitter({ ...c, obj: recv, hostTested: true }))
-        return methodValType(method, null, vt, ctx) === VAL.BOOL ? boolBoxIR(value) : asF64(value)
-      })
+      return hostReceiverFork(c, recv => builtinResult(method, vt, tryGenericEmitter({ ...c, obj: recv, hostTested: true })))
     // Only an actual Date-only alias needs a brand guard. Shared names such
     // as toString/valueOf retain their generic inherited implementation.
     const generic = builtinMethod(method)
@@ -1075,7 +1090,7 @@ function externalMethodFallback({ obj, method, parsed, leg = false }) {
 }
 
 const TYPED_STRATEGIES = [
-  tryBoxedDelegate, trySchemaClosureCall, trySidecarToPrimitive, tryStaticDispatch, tryRuntimePtrTypeFork,
+  tryBoxedDelegate, trySchemaClosureCall, trySidecarToPrimitive, tryStaticDispatch, tryRegexFork, tryRuntimePtrTypeFork,
   tryRuntimeNumberMethod, tryGenericEmitter, tryDynamicPropCall,
   externalMethodFallback,
 ]

@@ -2,7 +2,7 @@
 // the patterns real programs use, patterns made at random, and what each method hands on.
 import test from 'tst'
 import { is, ok, throws } from 'tst/assert.js'
-import { jz, oracle } from './util.js'
+import { jz, compile, oracle } from './util.js'
 import { parseRegex, compileRegex } from '../module/regex.js'
 
 // Every way a program asks a pattern, of one text, as one string: undefined and null keep apart from their names.
@@ -27,7 +27,7 @@ const agree = (patterns, asked = probe) => {
   is(off.join('\n'), '')
 }
 
-test('regex match: patterns of real programs answer as the host', () => agree([
+const REAL = [
   ['^(?:[a-z0-9!#$%&\'*+/=?^_`{|}~-]+(?:\\.[a-z0-9!#$%&\'*+/=?^_`{|}~-]+)*)@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)$'.replace(/\//g, '\\/'), 'i', ['a.b@c.de', 'a..b@c.de', 'x@y', 'foo+bar@ex-ample.co.uk', 'x@-a.com']],
   ['^(\\d{4})-(\\d{2})-(\\d{2})(?:T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(Z|[+-]\\d{2}:?\\d{2})?)?$', '', ['2026-12-26', '2026-12-26T10:20Z', '2026-12-26T10:20:30.123+05:00', '2026-1-1']],
   ['"(?:[^"\\\\]|\\\\.)*"', 'g', ['a "b" c', '"a\\"b" x "', '"abc\\"', '""']],
@@ -51,7 +51,8 @@ test('regex match: patterns of real programs answer as the host', () => agree([
   ['(\\s*)(--?[\\w-]+)(?:=("[^"]*"|\\S+))?', 'g', ['  --foo="a b" -x=1 --y', '-', '--a=']],
   ['(?<=(a|ab)(c?))d', '', ['abcd', 'acd', 'abd', 'cd']],
   ['(?<year>\\d{4})-(?<month>\\d\\d)', 'g', ['2026-12 2027-01', '99-1']],
-]))
+]
+test('regex match: patterns of real programs answer as the host', () => agree(REAL))
 
 // The forms a class, an escape and a brace take where no `u` flag holds them to the letter (Annex B 1.4).
 test('regex match: classes, escapes and lone braces answer as the host', () => {
@@ -143,6 +144,63 @@ test('replace: a value that is no function is put in as its text', () => {
   const got = jz(src).exports, want = oracle(src)
   for (const name of [...values.keys()].map(i => 'v' + i).concat('none')) is(got[name]('abcxabb'), want[name]('abcxabb'), name)
   throws(() => jz(`export let f = (s) => s.replaceAll(/b/, 'x')`), /replaceAll requires the \/g flag/)
+})
+
+// A pattern no one literal is known for: which of the program's it is, the run tells.
+/** The same as `agree`, every pattern reached through a table of them all. */
+const agreeHeld = (patterns, optimize) => {
+  const src = PROBE + `const T = [${patterns.map(([p, f]) => `/${p}/${f}`).join(', ')}]
+export let f = (s, k, at) => { const re = T[k], o = [], groups = (m) => [shown(m), m && m.groups ? JSON.stringify(m.groups) : '']
+  const from = (v) => { o.push(v, re.lastIndex); re.lastIndex = at }
+  re.lastIndex = at
+  from(re.test(s)); from(groups(re.exec(s))); from(s.search(re)); from(s.replace(re, '<$&$1$<year>>')); from(parts(s.split(re))); from(parts(s.split(re, 3)))
+  from(s.replace(re, (...a) => '<' + parts(a.map(x => typeof x === 'object' ? JSON.stringify(x) : x)).join('~') + '>'))
+  from(re.global ? s.match(re) : groups(s.match(re)))
+  if (re.global) { from([...s.matchAll(re)].map(groups)); from(s.replaceAll(re, '[$\`]')) }
+  return JSON.stringify([o, re.source, re.flags, String(re)]) }`
+  const want = oracle(src).f, got = jz(src, optimize && { optimize }).exports.f, off = []
+  patterns.forEach(([p, f, texts], k) => { for (const [i, t] of texts.entries()) { const w = want(t, k, i % 3), g = got(t, k, i % 3); if (w !== g) { off.push(`/${p}/${f} on ${JSON.stringify(t)}\n  host ${w}\n  jz   ${g}`); break } } })
+  is(off.join('\n'), '')
+}
+test('held patterns: every method over a pattern of a table answers as the host', () => {
+  agreeHeld(REAL)
+  const g = grammar(SEED + 1), taken = []
+  while (taken.length < 40) { const [p, f] = g.pattern(); try { new RegExp(p, f) } catch { continue } taken.push([p, f, Array.from({ length: 6 }, g.text)]) }
+  agreeHeld(taken.slice(0, 20), 'size')
+  agreeHeld(taken.slice(20))
+})
+test('held patterns: in the shapes programs hold them', () => {
+  const src = `
+    const RULES = { num: /\\d+/y, id: /[a-z_]\\w*/y, ws: /\\s+/y, op: /[-+*/()=]/y }
+    export let lexer = (s) => { const out = []; let i = 0
+      while (i < s.length) { let hit = false; for (const k in RULES) { const re = RULES[k]; re.lastIndex = i; const m = re.exec(s); if (m) { if (k !== 'ws') out.push(k + ':' + m[0]); i = re.lastIndex; hit = true; break } } if (!hit) out.push('?' + s[i++]) }
+      return out.join(' ') }
+    const up = (m) => m.toUpperCase() + '.', PAIRS = [[/a/g, 'z'], [/b/g, up], ['c', up], [/(x)(y)?/, '$1$1'], ['1', 1]]
+    export let pairs = (s) => { for (const [re, to] of PAIRS) s = s.replace(re, to); return s }
+    export let split = (s) => [s.split(s.length > 3 ? /[ ,]/ : ','), s.split(s.length > 3 ? ',' : /b/), s.split([/[ab]/, 'b'][s.length & 1], 2)].map(x => x.join('|')).join('#')
+    const f = (t, re = /a/g, to = '-') => t.replace(re, to)
+    export let params = (s) => f(s) + f(s, 'b') + f(s, /c/, 'C') + f(s, undefined, (m) => m + m)
+    class Lex { constructor(t) { this.t = t; this.re = null } use(re) { this.re = re; return this } next() { const m = this.re.exec(this.t); return m ? m[0] : null } }
+    export let field = (s) => { const l = new Lex(s); return [l.use(/a./g).next(), l.next(), l.use(/b/).next(), l.next()].join() }
+    export let own = (s) => [/a/, { test: (x) => x.length > 3 }, { test(x) { return this.n === x.length }, n: 2 }].map(t => t.test(s)).join()
+    export let nested = (s) => { const T = [/(a)(b)?/g, /(\\w)(\\w)/g]; return s.replace(T[0], (m, a, b, i) => '<' + m.replace(T[1], (x, y, z) => z + y) + a + b + i + '>') }
+    const m = new Map([['g', /b/g], ['', /b/]])
+    export let global = (s) => ['g', ''].map(k => { try { return s.replaceAll(m.get(k), '.') + [...s.matchAll(m.get(k))].length } catch (e) { return e.name } }).join()
+    export let maybe = (s) => { const o = s.length > 3 ? { re: /a/ } : {}; try { return [o.re?.test(s), o.re.exec(s)?.index].join() } catch (e) { return e.name } }`
+  for (const optimize of [undefined, 'size']) {
+    const got = jz(src, optimize && { optimize }).exports, want = oracle(src)
+    for (const name of Object.keys(want)) for (const s of ['', 'abc', 'bcab a, cc', 'aaab 12 = x1+ab?']) is(got[name](s), want[name](s), `${name} ${s}`)
+  }
+})
+test('a pattern gives its source as the literal spells it', () => {
+  const src = `export let f = () => [/[/]\\/a[\\]/]/.source, new RegExp('a/[/]b').source, String(/[^/]/g), new RegExp('').source, new RegExp('\\n').source].join(' ')`
+  is(jz(src).exports.f(), oracle(src).f())
+})
+test('held patterns: a program that holds none carries nothing for them', () => {
+  const held = (src) => /\$__rx_/.test(compile(src, { wat: true }))
+  is(held(`export let f = (s) => s.replace(/a/g, 'b') + /b/.test(s) + s.split(/c/)`), false)
+  is(held(`const T = ['a', 'b']; export let f = (s, k) => s.replace(T[k], 'b') + /b/.test(s)`), false)
+  is(held(`const T = [/a/, 'b']; export let f = (s, k) => s.replace(T[k], 'b')`), true)
 })
 
 // ECMA-262 22.2.1.1 and Annex B 1.4: what a pattern may not hold, and what it may only without `u`.

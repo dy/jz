@@ -10,10 +10,11 @@
 - A call of a function that only throws, through another that calls it, is not copied into its callers at the speed tier.
 - A regex gives back what a repeated group, an alternative or a lookaround took, however deep: `/^(\d+,)*\d+$/.test('1,22,3')` and `/^(?:a|ab)*c$/.test('abc')` were false. A part with one way to match keeps no list of choices.
 - `s.replace(p, fn)` calls `fn` wherever it is held: a top-level function by its name wrote an empty string. It is handed every argument, the object of named groups included, and a replacement that is no string is put in as its text.
+- A pattern may be held anywhere a value may: in a table, a field, a parameter, a variable with a second store. `test`, `exec` and the string methods ask the run which it is; they were refused, or looked for its text.
 - `replaceAll` takes a pattern, and a function.
 - `split` by a pattern hands on its captures and stops at the limit.
 - `match`, `matchAll`, `replace` and `replaceAll` read and move a pattern's `lastIndex` as its `g` and `y` ask.
-- `[\W]`, `[\b]`, `\cJ`, octal escapes, a lone brace and case-blind letters past ASCII (`/é/i`) mean what they do in JS, and what a pattern may not hold (`{`, `\-` under `u`) is an early error.
+- `[\W]`, `[\b]`, `\cJ`, octal escapes, a lone brace, a slash in a class (`/[/]/.source`) and case-blind letters past ASCII (`/é/i`) mean what they do in JS, and what a pattern may not hold (`{`, `\-` under `u`) is an early error.
 - `x == 'text'` over a constant of more than six characters converts whatever `x` is: `1245185 == '1245185'` was false, and an object's text could be missed the same way.
 - `if (a) b = { x: 1 }; else …` compiles, and a pattern that begins with `#`.
 - The names of a program are counted once, not once a function: a 1 MB bundle passes the front end in 3.5 s where it took 25.

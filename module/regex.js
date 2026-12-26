@@ -13,12 +13,13 @@ import { emit, argIR, deps, storedValue } from '../src/bridge.js'
 import { ctx, err, inc, PTR, LAYOUT, registerGetter, declGlobal, registerResetHook } from '../src/ctx.js'
 import { OBJECT_SCHEMA_HI_MASK, objectSchemaGuardHex, encodePtrHi } from '../layout.js'
 import print from 'watr/print'
-import { throwErrorWat } from './core/error-object.js'
+import { throwErrorWat, throwHelperName } from './core/error-object.js'
 import { TOMB_NAN, TRUE_NAN, FALSE_NAN } from '../src/ir/sentinels.js'
 import { replacementHasPatterns, replaceWith } from './string.js'
+import { heldPatterns } from './regex/held.js'
 import { memberUses } from '../src/member-uses.js'
 import { REGEX_FLAG_PROPS } from '../src/evaluation-effects.js'
-import { K, core, tagOf } from '../src/summary/kind.js'
+import { K, core, hasTag, isNullable, tagOf } from '../src/summary/kind.js'
 
 const fullUnicode = flags => flags.includes('u') || flags.includes('v')
 // Past the unit at `at` of the units at `off`, or past the pair that begins there (AdvanceStringIndex, 22.2.7.3).
@@ -1408,14 +1409,6 @@ export default (ctx) => {
     return null
   }
 
-  /** The matcher of a string method's pattern, null for a string. An expression no one literal gives is
-   *  refused, as `test` and `exec` refuse one: the method would look for its text. */
-  const patternId = (search, method) => {
-    const id = resolveRegex(search)
-    if (id == null && tagOf(core(ctx.summary?.at(ctx.func.current)?.kindOfExpr(search) ?? K.NONE)) === K.REGEX)
-      err(`${method}: a regex must be a literal /pattern/flags or a variable assigned one directly: jz resolves regexes at compile time`)
-    return id
-  }
 
   // Matcher code is shared by pattern; every evaluated literal owns fresh state.
   const regexSid = (pattern, flags = '') => {
@@ -1454,11 +1447,12 @@ export default (ctx) => {
   const flagProps = REGEX_FLAG_PROPS
   const flagString = flags => [...'dgimsuvy'].filter(c => flags.includes(c)).join('')
   const sourceString = pattern => {
-    let out = ''
+    let out = '', inClass = false   // (a slash needs no escape in a class)
     for (let i = 0; i < pattern.length; i++) {
       const c = pattern[i]
-      if (c === '\\' && i + 1 < pattern.length) out += c + pattern[++i]
-      else out += c === '/' ? '\\/' : c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\u2028' ? '\\u2028' : c === '\u2029' ? '\\u2029' : c
+      if (c === '\\' && i + 1 < pattern.length) { out += c + pattern[++i]; continue }
+      if (c === '[') inClass = true; else if (c === ']') inClass = false
+      out += c === '/' && !inClass ? '\\/' : c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\u2028' ? '\\u2028' : c === '\u2029' ? '\\u2029' : c
     }
     return out || '(?:)'
   }
@@ -1506,10 +1500,41 @@ export default (ctx) => {
     ? ctx.abi.object.ops.store(['i32.wrap_i64', ['i64.reinterpret_f64', receiver]], 0, value)
     : ['nop']
 
+  // A pattern no one literal is known for (regex/held.js)
+  const held = heldPatterns({ text: stringWat, matcherOf: (pattern, flags) => {
+    const id = compileRegexToStdlib(pattern, flags)
+    return { id, groups: ctx.runtime.regex.groups.get(id) || 0, names: ctx.runtime.regex.groupNames.get(id) || [] }
+  } })
+  const globalOf = (re) => { inc('__rx_global'); return ['call', '$__rx_global', re] }
+  const subject = (str) => asI64(emit(callNode('String', str ?? [, undefined])))
+  /** `str.method(search, …rest)` where no one literal gives the pattern: `over(s, re, …rest)`, `s` and `re` the bits of
+   *  the string and the instance, and `text(str, search, …rest)`, the method over any other value; the run tells which
+   *  where the summary cannot. */
+  const byValue = (str, search, rest, over, text) => {
+    const view = ctx.summary?.at(ctx.func.current), k = search === undefined ? K.NONE : view?.kindOfExpr(search)
+    if (!ctx.module.demanded.has('regex') || k != null && !hasTag(k, K.REGEX)) return text(str, search, ...rest)
+    if (k != null && tagOf(core(k)) === K.REGEX && !isNullable(k)) return over(asI64(emit(str)), asI64(emit(search)), ...rest)
+    inc('__is_regexp')
+    const named = [], keep = (node) => {
+      if (node === undefined || Array.isArray(node) && node[0] === 'str') return node
+      const name = temp('rxv')
+      named.push([name, ['local.set', `$${name}`, storedValue(node)]])
+      view?.alias(name, node)
+      return name
+    }
+    const [s, re, ...args] = [str, search, ...rest].map(keep)
+    try {
+      return typed(['block', ['result', 'f64'], ...named.map(([, hold]) => hold),
+        ['if', ['result', 'f64'], ['call', '$__is_regexp', textOf(re)],
+          ['then', asF64(over(textOf(s), textOf(re), ...args))],
+          ['else', asF64(text(s, re, ...args))]]], 'f64')
+    } finally { for (const [name] of named) view?.unalias(name) }
+  }
+
   // regex.test(str) → search, return 1/0
   ctx.core.emit['.regex:test'] = (obj, str) => {
     const id = resolveRegex(obj)
-    if (id == null) err('regex.test: argument must be a literal /pattern/flags or a variable assigned one directly — jz resolves regexes at compile time')
+    if (id == null) return held('__rx_test', asI64(emit(obj)), subject(str))
     const r = Array.isArray(obj) && obj[0] === '//' ? null : temp('rrecv'), recv = r ? ['local.get', `$${r}`] : null
     const s = temp('rt'), mstart = tempI32('rms'), mend = tempI32('rme')
     const flags = flagsOf(obj)
@@ -1541,7 +1566,7 @@ export default (ctx) => {
   // For /g (and /y) regexes: stateful — reads lastIndex, advances on match, resets on miss.
   ctx.core.emit['.regex:exec'] = (obj, str) => {
     const id = resolveRegex(obj)
-    if (id == null) err('regex.exec: argument must be a literal /pattern/flags or a variable assigned one directly — jz resolves regexes at compile time')
+    if (id == null) return held('__rx_exec', asI64(emit(obj)), subject(str))
     const nGroups = ctx.runtime.regex.groups.get(id) || 0
     const groupNames = ctx.runtime.regex.groupNames.get(id) || []
     const flags = flagsOf(obj)
@@ -1649,8 +1674,8 @@ export default (ctx) => {
 
   // str.search(/re/) → first match position or -1
   ctx.core.emit['.string:search'] = (str, search) => {
-    const id = patternId(search, 'search')
-    if (id == null) return ctx.core.emit['.search'](str, search)
+    const id = resolveRegex(search)
+    if (id == null) return byValue(str, search, [], (s, re) => held('__rx_search', re, s), ctx.core.emit['.search'])
     const s = temp('ss'), ms = tempI32('ssms'), me = tempI32('ssme')
     return typed(['block', ['result', 'f64'],
       ['local.set', `$${s}`, asF64(emit(str))],
@@ -1660,8 +1685,8 @@ export default (ctx) => {
 
   // str.match(/re/): exec's answer, or with /g every match's text (22.2.6.8), null where there is none.
   ctx.core.emit['.string:match'] = (str, search) => {
-    const id = patternId(search, 'match')
-    if (id == null) return ctx.core.emit['.match'](str, search)
+    const id = resolveRegex(search)
+    if (id == null) return byValue(str, search, [], (s, re) => held('__rx_match', re, s), ctx.core.emit['.match'])
     const m = patternOf(search, id), s = temp('sm')
     if (!m.global) {
       const { recv, hold } = m.sticky ? holdPattern(search) : { recv: null, hold: [] }, ms = tempI32('smms'), me = tempI32('smme')
@@ -1703,14 +1728,14 @@ export default (ctx) => {
 
   // str.replace(/re/, repl) → replaced string. With the `g` flag every match is replaced; otherwise only the first.
   ctx.core.emit['.string:replace'] = (str, search, repl) => {
-    const id = patternId(search, 'replace')
-    if (id == null) return ctx.core.emit['.replace'](str, search, repl)
+    const id = resolveRegex(search)
+    if (id == null) return byValue(str, search, [repl], (s, re, repl) => held('__rx_replace', re, s, asI64(storedValue(repl ?? [, undefined]))), ctx.core.emit['.replace'])
     const m = patternOf(search, id)
     return replaceWith(str, search, repl, replaceByCall(m), replaceByText(m))
   }
   // str.replaceAll(/re/g, repl): the same, over a pattern that must be global (22.1.3.20 throws, and flags are static).
   ctx.core.emit['.string:replaceAll'] = (str, search, repl) => {
-    if (patternId(search, 'replaceAll') == null) return ctx.core.emit['.replaceAll'](str, search, repl)
+    if (resolveRegex(search) == null) return byValue(str, search, [repl], (s, re, repl) => held('__rx_replace', globalOf(re), s, asI64(storedValue(repl ?? [, undefined]))), ctx.core.emit['.replaceAll'])
     if (!flagsOf(search).includes('g')) err('replaceAll requires the /g flag (TypeError in JS)')
     return ctx.core.emit['.string:replace'](str, search, repl)
   }
@@ -1815,27 +1840,33 @@ export default (ctx) => {
   // str.matchAll(/re/g) → array of match arrays, each exec's (its groups under `.groups` where the pattern names them).
   // JS yields a lazy iterator, but an array satisfies both `[...m]` and `for (const x of m)`. The walk starts at the
   // instance's cursor and leaves it (22.2.6.9: a copy of the pattern is walked).
-  const matchAll = (recvIR, search) => {
+  const matchAll = (str, textIR, search) => {
     const id = resolveRegex(search)
-    if (id == null) err('matchAll: argument must be a literal /pattern/flags or a variable assigned one directly — jz resolves regexes at compile time')
+    if (id == null) return byValue(str, search, [], (s, re) => held('__rx_match_all', globalOf(re), textIR(s)), noPattern)
     // 22.1.3.14: matchAll throws a TypeError without /g; flags are static here, so it is refused at compile time.
     if (!flagsOf(search).includes('g')) err('matchAll requires the /g flag (TypeError in JS)')
     inc('__alloc_hdr', '__list_put', '__mkptr')
     const m = patternOf(search, id), s = temp('mas'), arr = tempI32('mao'), { recv, hold } = holdPattern(search)
     return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, recvIR()], ...hold,
+      ['local.set', `$${s}`, ['f64.reinterpret_i64', textIR(asI64(emit(str)))]], ...hold,
       ['local.set', `$${arr}`, ['call', '$__alloc_hdr', ['i32.const', 0], ['i32.const', 8]]],
       ...eachMatch(m, s, lastIndexRead(recv), (at, end) => [
         ['local.set', `$${arr}`, ['call', '$__list_put', get(arr), buildMatchArr(s, at, end, m.groups, m.names)]]]),
       mkPtrIR(PTR.ARRAY, 0, get(arr))], 'f64')
   }
-  ctx.core.emit['.string:matchAll'] = (str, search) => matchAll(() => asF64(emit(str)), search)
+  ctx.core.emit['.string:matchAll'] = (str, search) => matchAll(str, bits => bits, search)
   // Generic twin (unknown receiver): the method converts its receiver with ToString, so route through the coercion into
   // the same walk. Its presence also arms emit's runtime string-fork: with only the `.string:` key, a receiver of no
   // proven kind (`let src = tbl[k]` narrowed by a typeof-continue guard the static types can't follow) fell through to
   // the dyn-prop probe, yielded `undefined`, and for-of swallowed it silently: the self-compile global-snapshot sweep
   // scanned nothing (byte-parity root #2, pinned in test/regex.js).
-  ctx.core.emit['.matchAll'] = (str, search) => matchAll(() => typed(['f64.reinterpret_i64', toStrI64(null, asF64(emit(str)))], 'f64'), search)
+  ctx.core.emit['.matchAll'] = (str, search) => matchAll(str, bits => toStrI64(null, typed(['f64.reinterpret_i64', bits], 'f64')), search)
+  // A text is no pattern here: jz makes none of it at run time.
+  const noPattern = () => {
+    const thrower = throwHelperName(ctx, 'TypeError', 'matchAll takes a RegExp')
+    inc(thrower)
+    return typed(['block', ['result', 'f64'], ['call', `$${thrower}`], ['unreachable']], 'f64')
+  }
 
   // One more element of an array that a walk of a pattern's matches fills, whose header holds how many it has: the
   // array, moved where it was full. Nothing else names it until the walk is over, so the old block needs no forwarding.
@@ -1855,8 +1886,8 @@ export default (ctx) => {
 
   // str.split(/re/, limit) (22.2.6.14): the text between the matches, each match's captures between them, `limit` in all.
   ctx.core.emit['.string:split'] = (str, sep, limit) => {
-    const id = patternId(sep, 'split')
-    if (id == null) return ctx.core.emit['.split'](str, sep, limit)
+    const id = resolveRegex(sep)
+    if (id == null) return byValue(str, sep, [limit], (s, re, limit) => held('__rx_split', re, s, limitOf(limit)), ctx.core.emit['.split'])
     const splitName = `__regex_split_${id}`
     if (!ctx.core.stdlib[splitName]) {
       inc('__str_to_buf', '__str_slice', '__alloc_hdr', '__dense_check', '__list_put')
@@ -1892,13 +1923,15 @@ export default (ctx) => {
         (call $__mkptr (i32.const ${PTR.ARRAY}) (i32.const 0) (local.get $arr)))`
       inc(splitName)
     }
-    // ToUint32 of the limit; a string has no more pieces than INT32_MAX, and none given is no limit
+    return typed(['call', `$${splitName}`, asI64(emit(str)), limitOf(limit)], 'f64')
+  }
+  // ToUint32 of the limit; a string has no more pieces than INT32_MAX, and none given is no limit
+  const limitOf = (limit) => {
     const all = ['i32.const', 0x7fffffff]
-    if (limit === undefined) return typed(['call', `$${splitName}`, asI64(emit(str)), all], 'f64')
-    const s = temp('sps'), l = temp('spl'), n = tempI32('spn'), lv = typed(['local.get', `$${l}`], 'f64')
-    return typed(['block', ['result', 'f64'],
-      ['local.set', `$${s}`, asF64(emit(str))], ['local.set', `$${l}`, storedValue(limit)],
+    if (limit === undefined) return all
+    const l = temp('spl'), n = tempI32('spn'), lv = typed(get(l), 'f64')
+    return ['block', ['result', 'i32'], ['local.set', `$${l}`, storedValue(limit)],
       ['local.set', `$${n}`, ['if', ['result', 'i32'], ['i64.eq', asI64(lv), ['i64.const', UNDEF_NAN]], ['then', all], ['else', toInt32(toNumF64(limit, lv))]]],
-      ['call', `$${splitName}`, ['i64.reinterpret_f64', ['local.get', `$${s}`]], ['select', all, ['local.get', `$${n}`], ['i32.lt_s', ['local.get', `$${n}`], ['i32.const', 0]]]]], 'f64')
+      ['select', all, get(n), ['i32.lt_s', get(n), ['i32.const', 0]]]]
   }
 }

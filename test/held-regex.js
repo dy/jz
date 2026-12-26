@@ -5,9 +5,9 @@
 // member of the function (stdlib's regexp/function-name, read by
 // utils/constructor-name). Every form answers what the host answers.
 import test from 'tst'
-import { is, throws } from 'tst/assert.js'
+import { is } from 'tst/assert.js'
 import { levels } from './_matrix.js'
-import { oracle, jz, compile } from './util.js'
+import { oracle, jz } from './util.js'
 
 const WORDS = ['function abc(x) {}', '  function  named () {}', 'FUNCTION Up() {}', 'nope', '', 'function (x) {}']
 // [source]: `f( s )` answers the first group, or what the program makes of a miss
@@ -57,7 +57,7 @@ test('held regex: across the modules of a library', () => {
   }
 })
 
-test('held regex: a name that may hold another, or a cursor a call makes anew, is not held', () => {
+test('held regex: a name that may hold another runs the one it holds', () => {
   const open = {
     // it ran the pattern registered last, whatever the name held
     'a second store, in a function': 'function reName() { return /a/ }\nvar RE = reName()\nexport let set = () => { RE = /b/ }\nexport let f = (s) => RE.test(s)',
@@ -74,8 +74,12 @@ test('held regex: a name that may hold another, or a cursor a call makes anew, i
     'a second literal, split at': 'export let f = (s, c) => { let r = /a/; if (c) r = /b/; return s.split(r).join() }',
     'a second literal at the module, matched': 'let RE = /a/\nconst set = () => { RE = /b/ }\nset()\nconst was = String("abc".match(RE))\nexport let f = (s) => was',
   }
-  for (const [name, src] of Object.entries(open)) throws(() => compile(src), /regex|literal/, name)
   // the same literal stored again is the expression the name held
-  const same = 'export let f = (s, c) => { let r = /a/i; if (c) r = /a/i; return r.test(s) }'
-  for (const optimize of levels(0, 2, 3)) is(jz(same, { optimize }).exports.f('A', 1), true, `the same literal twice at ${optimize}`)
+  open['the same literal twice'] = 'export let f = (s, c) => { let r = /a/i; if (c) r = /a/i; return r.test(s) }'
+  for (const [name, src] of Object.entries(open)) for (const optimize of levels(0, 2, 3)) {
+    const host = oracle(src), m = jz(src, { optimize }).exports
+    const asked = (x) => ['abc', 'b', 'A', ''].flatMap(s => [0, 1].map(c => x.f(s, c))).join('|')
+    is(asked(m), asked(host), `${name} at ${optimize}`)
+    if (host.set) { host.set(); m.set(); is(asked(m), asked(host), `${name} at ${optimize}, after the store`) }
+  }
 })
