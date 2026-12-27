@@ -172,3 +172,25 @@ test('host functions: one under a standard global\'s name is that global, howeve
   is(main('import * as p from "performance"', 'p.now'), false, 'of the namespace')
   is(main('import { now } from "env"', 'now'), true, 'another host\'s `now`')
 })
+
+// While it runs a host function may call an export back, handed nothing itself: what the export
+// allocates and the module keeps outlives the frame, or the round, that called the host.
+test('host functions: what an export it calls back makes the module keep stays, whatever the call hands on', () => {
+  const uses = {
+    'a call': 'const t = "a" + k; let s = t.length; for (let i = 0; i < 40; i++) { cb(); s += kept.length } return s',
+    'a round': 'let s = 0; for (let i = 0; i < 40; i++) { const t = "a" + i + k; cb(); s += t.length + kept.length } return s',
+    'a function between': 'const t = "a" + k; let s = t.length; for (let i = 0; i < 40; i++) { via(); s += kept.length } return s',
+    'a function held': 'const t = "a" + k; let s = t.length; [1, 2, 3, 4, 5, 6, 7, 8, 9].forEach(cb); return s + kept.length',
+  }
+  for (const [name, body] of Object.entries(uses)) {
+    const src = `import { cb } from "h"
+let kept = [3, 2, 9]
+const via = () => { cb(); cb() }
+export let grow = () => { kept.push(kept.length); return 2 }
+export let f = (k) => { ${body} }
+export let sum = () => { let s = 0; for (let i = 0; i < kept.length; i++) s = s * 3 % 1000003 + kept[i]; return s }`
+    const run = (of) => { let m; const h = { cb: () => m.grow() }; m = of(h); return [m.f(1), m.f(2), m.sum()] }
+    const want = run(h => new Function('cb', `${src.replace(/import.*\n/, '').replace(/export /g, '')}\nreturn { grow, f, sum }`)(h.cb))
+    for (const optimize of [0, 1, 2, 3, 'size', 'speed']) is(run(h => jz(src, { optimize, imports: { h } }).exports), want, `${name} at ${optimize}`)
+  }
+})

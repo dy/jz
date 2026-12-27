@@ -23,6 +23,7 @@
 import { VAL } from '../reps.js'
 import { ctx } from '../ctx.js'
 import { T, walkAst } from '../ast.js'
+import { quietImport } from '../evaluation-effects.js'
 import { createFunction, frameRoots, keyName } from '../function.js'
 import { includeForArrayLiteral } from '../autoload.js'
 import { freshPrepareId } from './state.js'
@@ -43,6 +44,8 @@ const importOf = (key, width) => {
       ['func', `$${fn}`, ...Array(list ? 1 : width).fill(['param', 'i64']), ['result', 'i64']]])
     const kind = resultOf(spec)
     if (kind) ctx.module.hostImportValTypes.set(fn, kind)
+    // (the clock or the seed under its own name, `imports: { performance: { now } }`)
+    if (!width && quietImport(fn)) ctx.module.keepsNothing.add(`$${fn}`)
   }
   return fn
 }

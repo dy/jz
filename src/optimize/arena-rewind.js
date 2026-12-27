@@ -272,7 +272,7 @@ const EXT_READS = new Set(['$__ext_get', '$__ext_method', '$__ext_has', '$__ext_
  *  @param censused   Set of `$name`: the functions and closures the frame census walked; a
  *                    write there to a module binding (`userGlobals`) is the census's to judge:
  *                    a heap value it flagged as a site, anything else keeps nothing fresh
- *  @param keepsNothing Set of `$name`: runtime imports that keep nothing they are handed
+ *  @param keepsNothing Set of `$name`: imports that keep nothing they are handed and call no export
  *  @param optimize   the resolved optimize config: `arenaRewind: false` proves the functions without rewriting
  *                    them (the returned set only); `rewindGuard: false` (the size tier) leaves out the comparison before a release
  *                    and the late entry (`placed`)
@@ -604,9 +604,10 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         // object hands it values it may keep (a typed array is a view of the
         // module's memory, a closure its environment). The runtime's other
         // imports keep nothing but a callback they schedule (`keepsNothing`,
-        // bridge.js hostImport). A user import that takes an argument may
-        // keep whatever it is handed.
-        if (imports.has(callee)) { if (T.next[T.a[id]] !== NONE && !EXT_READS.has(callee) && !keepsNothing.has(callee)) escapeAt(rec, id, 'calls ' + hostName(callee.slice(1)) + ", the host's"); return }
+        // bridge.js hostImport). A function the user imports may keep
+        // whatever it is handed, and handed nothing it may call an export
+        // back, whose allocations the module keeps.
+        if (imports.has(callee)) { if (!EXT_READS.has(callee) && !keepsNothing.has(callee)) escapeAt(rec, id, 'calls ' + hostName(callee.slice(1)) + ", the host's"); return }
         rec.calls.add(callee)
         // A call that never returns (a throw helper, or one the code marks
         // unreachable after) allocates only on a path that leaves the frame
@@ -817,7 +818,7 @@ export function arenaRewind(root, { rewindable, numberResult = NO_NAMES, asked =
         const callee = text(T.a[n])
         if (LOWERS.has(callee)) { why = 'lowers the flag'; return }
         if (callee === null || callee === ASKS || callee === MADE || callee === '$__alloc' || callee === '$__alloc_hdr' || callee === '$__alloc_hdr_n' || ARENA_SAFE.includes(callee) || CENSUS_SITED.test(callee)) return
-        if (imports.has(callee)) { if (T.next[T.a[n]] !== NONE && !EXT_READS.has(callee) && !keepsNothing.has(callee)) why = 'calls ' + hostName(callee.slice(1)) + ", the host's"; return }
+        if (imports.has(callee)) { if (!EXT_READS.has(callee) && !keepsNothing.has(callee)) why = 'calls ' + hostName(callee.slice(1)) + ", the host's"; return }
         const g = info.get(callee)
         if (g === undefined) why = 'calls ' + callee + ' (undefined)'
         else if (g.tapeUnsafe) why = 'calls ' + callee + ': ' + g.tapeWhy

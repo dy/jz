@@ -528,7 +528,7 @@ export function reset(proto, globals, bridge) {
     hostImports: null,
     hostFns: new Map(),    // the host's functions the program imports, by its name for each: { mod, name, spec } (prepare/host-functions.js)
     hostImportValTypes: new Map(),
-    keepsNothing: new Set(),   // `$name`s of runtime imports that keep nothing they are handed (bridge.js hostImport)
+    keepsNothing: new Set(),   // `$name`s of imports that keep nothing they are handed and call no export (bridge.js hostImport, prepare/host-functions.js)
     callsNothing: new Set(),   // `$name`s of the runtime's own imports, which call no export (bridge.js hostImport)
     ast: null,          // the module being prepared (root or bundled)
     resolvedModules: new Map(),

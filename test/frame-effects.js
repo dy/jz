@@ -1324,19 +1324,20 @@ test('arena rewind on the tape: the unsafe set vetoes a candidate and every call
   is(why.join(' | '), '$leak: escape | $f: calls $leak: escape', 'the report names the vetoing callee')
 })
 
-test('arena rewind on the tape: an import taking arguments vetoes, an interop import or a bare import does not', () => {
+test('arena rewind on the tape: a user import vetoes, handed anything or nothing; an interop read or the clock does not', () => {
   const m = (callee, args) => ['module', HEAP,
     ['import', '"env"', '"x"', ['func', callee, ['param', 'f64'], ['result', 'f64']]],
     ['import', '"env"', '"now"', ['func', '$__now', ['result', 'f64']]],
     ['func', '$f', ['result', 'i32'], ['drop', ['call', callee, ...args]], ['drop', ['call', '$__now']], alloc],
   ]
-  const run = (callee, args) => /heap_save/.test(src(onTape(m(callee, args), root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null }))))
+  const run = (callee, args) => /heap_save/.test(src(onTape(m(callee, args), root => arenaRewind(root, { rewindable: new Map([['$f', 'i32']]), heapAddr: null, keepsNothing: new Set(['$__now']) }))))
   ok(!run('$env.x', [['f64.const', 1]]), 'a user import with an argument may keep it')
   ok(!run('$__ext_call', [['f64.const', 1]]), 'a host function jz calls may keep its arguments')
   ok(run('$__ext_method', [['f64.const', 1]]), 'an unbound host property read hands the host nothing')
   ok(run('$__ext_get', [['f64.const', 1]]), 'a property read with the native container codec hands the host nothing')
   ok(!run('$__ext_invoke', [['f64.const', 1]]), 'calling the captured function may keep its arguments')
-  ok(run('$env.x', []), 'an import without arguments receives nothing')
+  ok(!run('$env.x', []), 'an import without arguments may call an export back, whose allocations the module keeps')
+  ok(run('$__now', []), 'an import that keeps nothing and calls nothing back does not')
 })
 
 test('arena rewind on the tape: a kernel storing through a module-wide table vetoes, one storing into its own allocation or its parameter does not', () => {
