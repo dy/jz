@@ -23,7 +23,7 @@ import { inBoundsArrIdx, typedIdxProven, wholeKey, idxKey } from '../src/type.js
 import { emit, spread, deps, idx as emitIndex, storedValue, storedValuePlanned, storedValueNarrow, positionArgs } from '../src/bridge.js'
 import { numericArrayExpr, numericArraysOn, builtCount } from '../src/compile/numeric-arrays.js'
 import { arrCellWat, arrCellHelper, HEAP_EXHAUSTED_THROW } from './core.js'
-import { arrayKeysOn } from './collection/identity.js'
+import { arrayKeysOn, noteProbeKeyOf } from './collection/identity.js'
 import { isPresentNumber, typedNumberOrMissingKey, valTypeOf } from '../src/kind.js'
 import { extractParams, classifyParam, PARAM_NAME, ASSIGN_OPS, isArrayIndexKey, isReassigned, some } from '../src/ast.js'
 import { staticPropertyKey, staticObjectProps, inlineArraySid, inlineArrayUnion, staticIndexKey, intLiteralValue, structLiteralFields, intExprRange } from '../src/static.js'
@@ -3094,6 +3094,7 @@ export default (ctx) => {
     }
     ctx.module.include('collection')
     inc('__same_value_zero')
+    noteProbeKeyOf(val)
     const svz = (a) => ['call', '$__same_value_zero', a, bits(v)]
     // An array, a set or a map is one value before and after it moved
     // (module/core.js __same_ref), where the search value may be one.

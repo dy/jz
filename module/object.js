@@ -33,6 +33,7 @@ import { ACCESSOR_CALL } from '../src/compile/emit/accessor-call.js'
 import { demandHostReceiver } from '../src/compile/func-exports.js'
 import { isGlobal } from '../src/ir/vars.js'
 import { durableObjSnapNode, hasDurableReset } from './collection/durable.js'
+import { noteProbeKeyOf } from './collection/identity.js'
 import { RECORD_HI } from './collection/record.js'
 import { recordsOn } from '../src/compile/array-records.js'
 import { runsOnce } from '../src/compile/flow-state.js'
@@ -306,7 +307,7 @@ export default (ctx) => {
     const nan = (g) => ['f64.ne', ['f64.reinterpret_i64', g], ['f64.reinterpret_i64', g]]
     // (a missing element's undefined is a NaN box as well)
     const numbers = isPresentNumber(ctx, a) && isPresentNumber(ctx, b)
-    if (!numbers) { ctx.module.include('collection'); inc('__same_value_zero', '__same_ref') }
+    if (!numbers) { ctx.module.include('collection'); inc('__same_value_zero', '__same_ref'); noteProbeKeyOf(a) }
     // two boxes: SameValueZero's arms, or one array (set, map) before and after it moved
     const boxes = ['if', ['result', 'i32'], ['call', '$__same_value_zero', ga, gb], ['then', ['i32.const', 1]], ['else', ['call', '$__same_ref', ga, gb]]]
     return typed(['block', ['result', 'i32'], ['local.set', `$${ia}`, va], ['local.set', `$${ib}`, vb],

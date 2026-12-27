@@ -5528,3 +5528,25 @@ test('bigint: the copies an unrolled loop makes keep the plan\'s facts', () => {
     for (const name of Object.keys(want)) is(answer(got[name]), answer(want[name]), `${name}() O${optimize}`)
   }
 })
+
+// A search that compares by SameValueZero says what it looks for, as a Set's probe does: the
+// helper keeps only the arms the program's keys reach at 'size'.
+test('data: includes and Object.is find text and BigInts where no Set or Map holds one', () => {
+  const src = `export let text = (n) => ["abcdefgh2", "x"].includes("abcdefgh" + n)
+export let whole = (n) => [1n, 12345678901234567890n].includes(12345678901234567889n + BigInt(n))
+const pick = (n) => n > 2 ? n : n > 1 ? "abcdefgh" + n : 12345678901234567890n + BigInt(n)
+export let is = (a, b) => Object.is(pick(a), pick(b))
+export let any = (a, b) => [pick(a), 0].includes(pick(b))`
+  const js = oracle(src)
+  for (const optimize of levels(false, true, 'size', 'speed')) {
+    const m = jz(src, { optimize }).exports
+    for (const n of [1, 2, 3]) {
+      is(m.text(n), js.text(n), `text ${n} at ${optimize}`)
+      is(m.whole(n), js.whole(n), `whole ${n} at ${optimize}`)
+      for (const k of [0, 1, 2, 3]) {
+        is(m.is(n, k), js.is(n, k), `Object.is ${n}, ${k} at ${optimize}`)
+        is(m.any(n, k), js.any(n, k), `includes ${n}, ${k} at ${optimize}`)
+      }
+    }
+  }
+})
